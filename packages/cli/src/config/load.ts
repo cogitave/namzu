@@ -2186,11 +2186,16 @@ const CONFIG_READERS: ConfigReaders = {
 					)
 				continue
 			}
+			if (key === 'sizeWarningTokens') {
+				if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+					return invalidConfigValue(context, [key], 'must be a whole number of at least 1')
+				continue
+			}
 			if (key !== 'maxConcurrency' && key !== 'maxAgents')
 				return invalidConfigValue(
 					context,
 					[key],
-					'is not a workflow setting (enabled, keywordTrigger, maxConcurrency, maxAgents, sizeGuideline)',
+					'is not a workflow setting (enabled, keywordTrigger, maxConcurrency, maxAgents, sizeGuideline, sizeWarningTokens)',
 				)
 			if (
 				typeof value !== 'number' ||

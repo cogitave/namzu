@@ -141,6 +141,21 @@ describe('a script that builds text from data', () => {
 		expect(long.length).toBeLessThan(100)
 	})
 
+	it('closes with the total tokens of every agent, not only what they wrote', () => {
+		const settled = {
+			...runRailWorkflow({ ...run, status: 'completed', endedAt: NOW }, []),
+			name: 'audit',
+			total: 6,
+			tokens: 6_821_505,
+			outputTokens: 30_000,
+		}
+		expect(workflowNotice(settled, NOW).content).toBe(
+			'Workflow audit finished · 6s · 6 agents · 6.82M tokens',
+		)
+		const unreported = { ...settled, tokens: undefined }
+		expect(workflowNotice(unreported, NOW).content).toContain('30.0k tokens written')
+	})
+
 	it('is spelled out in the /workflows list', () => {
 		const option = workflowRunOption({
 			...run,

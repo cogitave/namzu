@@ -21,7 +21,7 @@
 
 import { wrapUntrusted } from '@namzu/sdk'
 import { WORKFLOW_BACKGROUND_NOTE } from '../integrations/workflows/offering.js'
-import { wroteBy, wroteLineParts, wroteOf } from './agent-tokens.js'
+import { spentText, wroteBy, wroteLineParts, wroteOf } from './agent-tokens.js'
 import { SYSTEM_ROW_GLYPH, endWord } from './system-rows.js'
 import { EXPAND_HINT } from './truncation.js'
 
@@ -388,7 +388,9 @@ export function workflowNotice(workflow: RailWorkflow, now = Date.now()): Workfl
 		`Workflow ${scriptText(workflow.name, { maxCells: WORKFLOW_NAME_CELLS })} ${word}`,
 		elapsed,
 		...(workflow.total > 0 ? [workflowAgentTotal(workflow.total)] : []),
-		...wroteLineParts(workflow.outputTokens),
+		...(spentText(workflow.tokens) !== undefined
+			? [spentText(workflow.tokens) as string]
+			: wroteLineParts(workflow.outputTokens)),
 	]
 	return {
 		content: parts.join(' · '),

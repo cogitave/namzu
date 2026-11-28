@@ -53,6 +53,18 @@ describe('the workflow tool, over the real subagent runtime', () => {
 		expect(h.released).toHaveLength(1)
 	})
 
+	it('refuses a script that can only run one agent, and starts nothing', async () => {
+		const h = await make()
+		const result = await h.start({
+			script:
+				"export const meta = { name: 'fix-docs', description: 'Fix one page', phases: [{ title: 'Fix' }] }\nreturn await agent('fix it', { label: 'fix:docs', phase: 'Fix' })",
+		})
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('single agent')
+		expect(result.error).toContain('No workflow was started')
+		expect(h.prompts).toHaveLength(0)
+	})
+
 	it('files each agent as a real child under the workflow label, never a subagent row', async () => {
 		const h = await make()
 		const result = await h.start({ script: TWO_PHASE_SCRIPT })
@@ -292,7 +304,9 @@ describe('the configured caps', () => {
 
 		it('still backgrounds a run that asks for an agent, and tells the end as before', async () => {
 			const h = await make({ held: true })
-			const result = await h.start({ script: `${META}return await agent('hi')` })
+			const result = await h.start({
+				script: `${META}return await parallel([() => agent('hi'), () => agent('ho')])`,
+			})
 			expect(result.success).toBe(true)
 			expect(result.output).toContain('started in the background')
 			expect(h.host.registry.running()).toHaveLength(1)
@@ -307,7 +321,7 @@ describe('the configured caps', () => {
 			const context = { ...h.context, abortSignal: controller.signal } as typeof h.context
 			controller.abort()
 			const result = await h.host.tool.execute(
-				{ script: `${META}return await agent('hi')` },
+				{ script: `${META}return await parallel([() => agent('hi'), () => agent('ho')])` },
 				context,
 			)
 			expect(result.success).toBe(true)

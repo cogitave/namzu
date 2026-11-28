@@ -28,7 +28,7 @@ import {
 
 import type { SubagentRuntime } from '../subagents/runtime.js'
 import { completionNotice, interruptedNotice, launchedText } from './notice.js'
-import { WORKFLOW_TOOL_DESCRIPTION, WORKFLOW_TOOL_NAME } from './offering.js'
+import { WORKFLOW_TOOL_DESCRIPTION, WORKFLOW_TOOL_NAME, singleAgentRefusal } from './offering.js'
 import { storeInterruptedNotice } from './orphans.js'
 import { type WorkflowRunEnd, WorkflowRunRegistry } from './registry.js'
 import {
@@ -319,6 +319,10 @@ export function createWorkflowHost(options: WorkflowHostOptions): WorkflowHost {
 			}
 			const control = controlCharacterProblem(script)
 			if (control !== undefined) return { success: false, output: '', error: control }
+			if (given.resumeFromRunId === undefined) {
+				const single = singleAgentRefusal(script)
+				if (single !== undefined) return { success: false, output: '', error: single }
+			}
 			let meta: WorkflowMeta
 			try {
 				meta = parseWorkflowMeta(script)

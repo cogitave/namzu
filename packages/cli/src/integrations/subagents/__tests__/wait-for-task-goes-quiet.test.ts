@@ -83,7 +83,7 @@ describe('wait_for_task on an agent that has gone quiet', () => {
 		open.push(h)
 		await h.start({
 			script: `export const meta = { name: 'quiet', description: 'one held agent', phases: [] }
-return await agent('Return a greeting, no tools.', { label: 'held' })`,
+return await parallel([() => agent('Return a greeting, no tools.', { label: 'held' }), () => 'inline'])`,
 		})
 		await h.until(() => h.gate.waiting() === 1)
 		const listed = JSON.parse((await h.runtime.agentTaskListTool.execute({}, h.context)).output)
