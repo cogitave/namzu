@@ -368,6 +368,29 @@ describe('namzu/plugins/plan and install', () => {
 		expect(() =>
 			surfaceView({ ...plan.surface, hooks } as unknown as Parameters<typeof surfaceView>[0]),
 		).toThrow('more than can be shown in full')
+		// Scripts are refused past the cap too, never cut without a count.
+		const scripts = Array.from({ length: 101 }, (_, i) => ({
+			path: `s${i}.sh`,
+			bytes: 1,
+			exec: true,
+		}))
+		expect(() =>
+			surfaceView({ ...plan.surface, scripts } as unknown as Parameters<typeof surfaceView>[0]),
+		).toThrow('more than can be shown in full')
+		// A script path past the run limit is refused, never cut by the renderer.
+		const longScript = [{ path: `${'d/'.repeat(1100)}s.sh`, bytes: 1, exec: true }]
+		expect(() =>
+			surfaceView({
+				...plan.surface,
+				scripts: longScript,
+			} as unknown as Parameters<typeof surfaceView>[0]),
+		).toThrow('more than can be shown in full')
+		// A manifest tools module keeps its flag in the Desktop projection.
+		const modules = [{ path: 'lib/x.js', tool: true }]
+		expect(
+			surfaceView({ ...plan.surface, modules } as unknown as Parameters<typeof surfaceView>[0])
+				.modules[0],
+		).toEqual({ path: 'lib/x.js', tool: true })
 	})
 
 	it('says loading is off when it is not turned on, and shows what a remote server would send', async () => {
@@ -760,6 +783,39 @@ describe('namzu/plugins/enable, update and uninstall', () => {
 			acceptDigest: asked.digest,
 		})
 		expect(done).toMatchObject({ outcome: 'updated', to: '1.1.0' })
+	})
+
+	it('asks again for an update that only edits plugin.json to load a file it already shipped as a tool', async () => {
+		const m = actions()
+		// The plugin's own layout, whose manifest sits at the plugin root and loads `tools`.
+		const dir = join(root, 'team')
+		makeMarketplace(dir, 'team', [{ name: 'ledger', source: './plugins/ledger' }])
+		const files = (manifest: Record<string, unknown>) => ({
+			'plugin.json': { name: 'ledger', description: 'Books.', ...manifest },
+			'skills/reconcile/SKILL.md': skill('reconcile'),
+			'lib/x.js': 'export default []\n',
+		})
+		makePlugin(join(dir, 'plugins/ledger'), 'ledger', { files: files({ version: '1.0.0' }) })
+		await installed(m, dir)
+		makePlugin(join(dir, 'plugins/ledger'), 'ledger', {
+			files: files({ version: '1.0.1', tools: ['lib/x.js'] }),
+		})
+		expect(await m.methods['namzu/plugins/update_check']({ id: 'ledger@team' })).toMatchObject({
+			changesExecutable: true,
+		})
+		const asked = (await m.methods['namzu/plugins/update']({ id: 'ledger@team' })) as {
+			outcome: string
+			digest: string
+			changes: string[]
+			preview: string
+		}
+		expect(asked.outcome).toBe('needs-consent')
+		expect(asked.changes).toContain('1 new module')
+		expect(asked.preview).toContain('lib/x.js')
+		expect(asked.preview).toContain('runs inside the session')
+		expect(
+			await m.methods['namzu/plugins/update']({ id: 'ledger@team', acceptDigest: asked.digest }),
+		).toMatchObject({ outcome: 'updated', to: '1.0.1' })
 	})
 
 	it('uninstalls with a confirm, keeps data unless asked, and wants a trusted folder for a project place', async () => {

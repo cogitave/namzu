@@ -15,8 +15,8 @@
  * `namzu/ops/cancel` stops the step at its next check, before anything is written.
  */
 
-import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 
 import {
@@ -257,6 +257,7 @@ function assertViewable(surface: InstallPlan['surface']): void {
 	for (const m of surface.mcpRemote) runnable.push(m.name, m.origin, ...m.sendsEnv, ...m.headers)
 	for (const m of surface.modules) runnable.push(m.path, ...(m.declares ?? []), m.refused ?? '')
 	for (const r of surface.allowedTools) runnable.push(r.name, ...r.tools)
+	for (const s of surface.scripts) runnable.push(s.path)
 	const lists = [
 		surface.hooks,
 		surface.fileHooks,
@@ -264,6 +265,7 @@ function assertViewable(surface: InstallPlan['surface']): void {
 		surface.mcpRemote,
 		surface.modules,
 		surface.allowedTools,
+		surface.scripts,
 	]
 	const tooMany = lists.some((l) => l.length > LIST_MAX)
 	const tooLong = runnable.some((v) => v.length > RUN_MAX)
@@ -292,7 +294,13 @@ export interface PluginSurfaceView {
 		headers: string[]
 		needsSetup?: true
 	}[]
-	modules: { path: string; declares?: string[]; isolated?: boolean; refused?: string }[]
+	modules: {
+		path: string
+		tool?: true
+		declares?: string[]
+		isolated?: boolean
+		refused?: string
+	}[]
 	allowedTools: { kind: string; name: string; tools: string[] }[]
 	scripts: { path: string; bytes: number; exec: boolean }[]
 	scriptsTotal: number
@@ -340,6 +348,7 @@ export function surfaceView(surface: InstallPlan['surface']): PluginSurfaceView 
 		})),
 		modules: surface.modules.map((module) => ({
 			path: text(module.path),
+			...(module.tool === true ? { tool: true as const } : {}),
 			...(module.declares !== undefined ? { declares: names(module.declares) } : {}),
 			...(module.isolated !== undefined ? { isolated: module.isolated } : {}),
 			...(module.refused !== undefined ? { refused: text(module.refused) } : {}),
@@ -576,24 +585,57 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 					(record.projectPath !== undefined && samePath(record.projectPath, projectCwd()))),
 		)
 
-	/** `marketplaces/add` for a repository or an https address: fetch aside, read, then move into place. */
-	const addRemote = async (source: MarketplaceSource, scope: RecordScope, context: OpContext) => {
+	/** Fetches a marketplace aside and reads its catalog, for `marketplaces/review` and `marketplaces/add`. The caller discards `staging`. */
+	const readRemote = async (
+		source: MarketplaceSource,
+		staging: string,
+		context: OpContext,
+	): Promise<{
+		fetched: Awaited<ReturnType<typeof fetchMarketplace>>
+		catalog: Extract<ReturnType<typeof readFetchedCatalog>, { ok: true }>['catalog']
+	}> => {
 		const display = describeSource(source)
 		// Before anything is fetched: the settings may forbid this marketplace.
 		if (isBlockedSource(source, blocked())) throw new Error(MARKETPLACE_BLOCKED)
+		context.check()
+		context.progress('downloading')
+		const fetched = await fetchMarketplace(source, staging, fetchOf(context))
+		context.check()
+		context.progress('reading')
+		const read = readFetchedCatalog(fetched.dir, display)
+		if (!read.ok) throw new Error(read.message)
+		const problem = marketplaceNameProblem(read.catalog.name)
+		if (problem !== undefined) throw new Error(problem)
+		return { fetched, catalog: read.catalog }
+	}
+
+	/** A fingerprint of what the review showed, for an address that has no commit to pin. */
+	const catalogDigest = (catalog: { file: string }): string =>
+		createHash('sha256').update(readFileSync(catalog.file)).digest('hex')
+
+	/** `marketplaces/add` for a repository or an https address: fetch aside, read, then move into place. */
+	const addRemote = async (
+		source: MarketplaceSource,
+		scope: RecordScope,
+		context: OpContext,
+		expectedCommit?: string,
+		expectedDigest?: string,
+	) => {
 		const known = knownRead()
 		const staging = newStaging(home)
 		try {
-			context.check()
-			context.progress('downloading')
-			const fetched = await fetchMarketplace(source, staging, fetchOf(context))
-			context.check()
-			context.progress('reading')
-			const read = readFetchedCatalog(fetched.dir, display)
-			if (!read.ok) throw new Error(read.message)
-			const { catalog } = read
-			const problem = marketplaceNameProblem(catalog.name)
-			if (problem !== undefined) throw new Error(problem)
+			const { fetched, catalog } = await readRemote(source, staging, context)
+			// What the person reviewed is what is kept: a repository that moved on since is asked about again.
+			if (expectedCommit !== undefined && fetched.commit === undefined)
+				throw new Error(
+					'This marketplace has no commit to match the one you looked at. Review it again.',
+				)
+			if (expectedCommit !== undefined && fetched.commit !== expectedCommit)
+				throw new Error(
+					`The marketplace changed since you looked at it (commit ${(fetched.commit ?? '').slice(0, 7)}, not ${expectedCommit.slice(0, 7)}). Review it again.`,
+				)
+			if (expectedDigest !== undefined && catalogDigest(catalog) !== expectedDigest)
+				throw new Error('The marketplace changed since you looked at it. Review it again.')
 			const where = { home, cwd: effectiveCwd() }
 			const notInstallable = await countNotInstallable(catalog, source.source === 'url', allowFile)
 			const notes = [
@@ -659,11 +701,121 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 				notice: MARKETPLACE_NOTICE,
 			}
 		},
+		/**
+		 * What a marketplace is, read from the marketplace itself and nothing kept: who owns it, how
+		 * many plugins it lists and, for a repository, the commit that would be added. The person reads
+		 * this before `marketplaces/add`, which is then given the commit so a moved repository asks again.
+		 */
+		'namzu/marketplaces/review': async (params: Record<string, unknown>) => {
+			guard()
+			const record = exactKeys(params, ['source', 'opId'], ['source'], 'marketplace review')
+			const source = field(record, 'source', PLUGIN_PATH_MAX_CHARS)
+			const context = op(record.opId)
+			try {
+				const address = parseMarketplaceAddress(source, deps.cwd)
+				if (address.kind === 'refused') throw new Error(address.message)
+				const known = knownRead()
+				const view = (
+					catalog: {
+						name: string
+						owner?: string
+						entries: readonly unknown[]
+						warnings: readonly string[]
+					},
+					rest: {
+						notInstallable: number
+						commit?: string
+						digest?: string
+						ref?: string
+						notes: readonly string[]
+					},
+					sameAs: (existing: { source: Record<string, unknown> }) => boolean,
+				) => {
+					const existing = known.marketplaces.get(catalog.name)
+					return {
+						name: catalog.name,
+						...(catalog.owner !== undefined ? { owner: line(catalog.owner) } : {}),
+						plugins: catalog.entries.length,
+						notInstallable: rest.notInstallable,
+						...(rest.commit !== undefined ? { commit: rest.commit } : {}),
+						...(rest.digest !== undefined ? { digest: rest.digest } : {}),
+						...(rest.ref !== undefined ? { ref: line(rest.ref) } : {}),
+						...(existing !== undefined
+							? {
+									existing: sameAs(existing as { source: Record<string, unknown> })
+										? 'same'
+										: 'other',
+								}
+							: {}),
+						warnings: [...catalog.warnings, ...rest.notes].slice(0, FINDINGS_MAX).map(line),
+					}
+				}
+				if (address.kind === 'remote') {
+					const staging = newStaging(home)
+					try {
+						const { fetched, catalog } = await readRemote(address.source, staging, context)
+						const notInstallable = await countNotInstallable(
+							catalog,
+							address.source.source === 'url',
+							allowFile,
+						)
+						return view(
+							catalog,
+							{
+								notInstallable,
+								...(fetched.commit !== undefined ? { commit: fetched.commit } : {}),
+								digest: catalogDigest(catalog),
+								...('ref' in address.source && address.source.ref !== undefined
+									? { ref: address.source.ref }
+									: {}),
+								notes: fetchNotes(fetched),
+							},
+							(existing) => sameSource(existing.source as never, address.source),
+						)
+					} finally {
+						discardStaging(staging)
+					}
+				}
+				const real = realPathOf(address.path)
+				if (real === undefined) throw new Error(`${line(address.path)} was not found.`)
+				if (/^\\\\/.test(real))
+					throw new Error(
+						'A network share is not accepted. Copy the marketplace to this computer first.',
+					)
+				let kind: 'directory' | 'file'
+				try {
+					const stat = lstatSync(real)
+					if (stat.isDirectory()) kind = 'directory'
+					else if (stat.isFile() && real.toLowerCase().endsWith('.json')) kind = 'file'
+					else
+						throw new Error('Not a marketplace address. A marketplace is a folder or a .json file.')
+				} catch (error) {
+					if (error instanceof Error && error.message.startsWith('Not a marketplace')) throw error
+					throw new Error(`${line(real)} was not found.`)
+				}
+				context.check()
+				context.progress('reading')
+				const read = readCatalog(real, kind)
+				if (!read.ok) throw new Error(read.reason)
+				const problem = marketplaceNameProblem(read.catalog.name)
+				if (problem !== undefined) throw new Error(problem)
+				return view(
+					read.catalog,
+					{ notInstallable: 0, notes: [] },
+					(existing) =>
+						existing.source.source === kind && samePath(String(existing.source.path ?? ''), real),
+				)
+			} catch (error) {
+				rethrow(error)
+			} finally {
+				context.end()
+			}
+		},
 		'namzu/marketplaces/add': async (params: Record<string, unknown>) => {
 			guard()
 			const record = exactKeys(
 				params,
-				['source', 'scope', 'accepted', 'opId'],
+				['source', 'scope', 'accepted', 'commit', 'digest', 'opId'],
 				['source', 'scope', 'accepted'],
 				'marketplace add',
 			)
@@ -675,7 +827,16 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 			try {
 				const address = parseMarketplaceAddress(source, deps.cwd)
 				if (address.kind === 'refused') throw new Error(address.message)
-				if (address.kind === 'remote') return await addRemote(address.source, scope, context)
+				if (address.kind === 'remote') {
+					// The commit the person reviewed, when the review had one: the add refuses another.
+					const commit = record.commit === undefined ? undefined : field(record, 'commit', 64)
+					if (commit !== undefined && !/^[0-9a-f]{7,64}$/i.test(commit))
+						throw new Error('The commit is not a commit id.')
+					const digest = record.digest === undefined ? undefined : field(record, 'digest', 64)
+					if (digest !== undefined && !/^[0-9a-f]{64}$/.test(digest))
+						throw new Error('The digest is not a digest.')
+					return await addRemote(address.source, scope, context, commit?.toLowerCase(), digest)
+				}
 				const real = realPathOf(address.path)
 				if (real === undefined) throw new Error(`${line(address.path)} was not found.`)
 				if (/^\\\\/.test(real))

@@ -31,6 +31,7 @@ import type {
 	MarketplaceListView,
 	MarketplacePreviewView,
 	MarketplaceRemoveView,
+	MarketplaceReviewView,
 	MarketplaceUpdateView,
 	OpProgressView,
 	PluginEnableView,
@@ -1262,9 +1263,22 @@ export interface DesktopApi {
 	stagePlugin?(path: string, opId?: string, projectId?: string): Promise<PluginStageView | null>
 	/** What an address would be, from its text alone: no network. */
 	previewMarketplace?(source: string, projectId?: string): Promise<MarketplacePreviewView | null>
-	/** Adds a marketplace after the person read the notice. */
+	/** Reads the marketplace itself, keeping nothing: its owner, how many plugins it lists and the commit. Null where the engine cannot. */
+	reviewMarketplace?(
+		source: string,
+		opId?: string,
+		projectId?: string,
+	): Promise<MarketplaceReviewView | null>
+	/** Adds a marketplace after the person read the notice and what the review showed; `commit` is the one reviewed. */
 	addMarketplace?(
-		change: { source: string; scope: PluginScope; accepted: 'marketplace-v1'; opId?: string },
+		change: {
+			source: string
+			scope: PluginScope
+			accepted: 'marketplace-v1'
+			commit?: string
+			digest?: string
+			opId?: string
+		},
 		projectId?: string,
 	): Promise<MarketplaceAddView | null>
 	marketplaces?(projectId?: string): Promise<MarketplaceListView | null>
