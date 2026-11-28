@@ -316,6 +316,13 @@ export function consentSections(
 	for (const module of surface.modules) {
 		if (module.refused !== undefined)
 			runs.push(row(`Module (not run: ${module.refused})`, module.path))
+		else if (module.tool === true)
+			runs.push(
+				row(
+					'Tools module (JavaScript that runs inside the session when the plugin is turned on)',
+					module.path,
+				),
+			)
 		else if (module.isolated === true)
 			runs.push(
 				row(

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { COMMON_MARKETPLACE_DIR } from '@namzu/sdk'
 import { afterEach, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { readPluginInventory } from './inventory.js'
@@ -186,10 +187,10 @@ it('uses the exact live runtime and keeps its current and next-start state disti
 it('shows the skills of a plugin in the common layout, whose manifest is not at the plugin root', async () => {
 	const { cwd, userRoot } = await fixture()
 	const pluginRoot = join(cwd, '.namzu', 'plugins', 'books')
-	await mkdir(join(pluginRoot, '.claude-plugin'), { recursive: true })
+	await mkdir(join(pluginRoot, COMMON_MARKETPLACE_DIR), { recursive: true })
 	await mkdir(join(pluginRoot, 'skills', 'reconcile'), { recursive: true })
 	await writeFile(
-		join(pluginRoot, '.claude-plugin', 'plugin.json'),
+		join(pluginRoot, COMMON_MARKETPLACE_DIR, 'plugin.json'),
 		JSON.stringify({ name: 'books', version: '1.0.0', description: 'Books.' }),
 	)
 	await writeFile(

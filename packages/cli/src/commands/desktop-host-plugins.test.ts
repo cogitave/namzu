@@ -368,6 +368,21 @@ describe('namzu/plugins/plan and install', () => {
 		expect(() =>
 			surfaceView({ ...plan.surface, hooks } as unknown as Parameters<typeof surfaceView>[0]),
 		).toThrow('more than can be shown in full')
+		// Scripts are refused past the cap too, never cut without a count.
+		const scripts = Array.from({ length: 101 }, (_, i) => ({
+			path: `s${i}.sh`,
+			bytes: 1,
+			exec: true,
+		}))
+		expect(() =>
+			surfaceView({ ...plan.surface, scripts } as unknown as Parameters<typeof surfaceView>[0]),
+		).toThrow('more than can be shown in full')
+		// A manifest tools module keeps its flag in the Desktop projection.
+		const modules = [{ path: 'lib/x.js', tool: true }]
+		expect(
+			surfaceView({ ...plan.surface, modules } as unknown as Parameters<typeof surfaceView>[0])
+				.modules[0],
+		).toEqual({ path: 'lib/x.js', tool: true })
 	})
 
 	it('says loading is off when it is not turned on, and shows what a remote server would send', async () => {

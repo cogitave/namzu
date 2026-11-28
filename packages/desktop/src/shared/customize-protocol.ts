@@ -490,6 +490,8 @@ export interface MarketplaceReviewView {
 	notInstallable: number
 	/** The commit a repository would be added at; the add is given it back. */
 	commit?: string
+	/** A fingerprint of the catalog the review read; the add is given it back when there is no commit. */
+	digest?: string
 	ref?: string
 	/** `same` when this address is already added, `other` when the name is taken from another place. */
 	existing?: 'same' | 'other'
@@ -512,6 +514,9 @@ export function readMarketplaceReview(value: unknown): MarketplaceReviewView | n
 		notInstallable,
 		...(owner ? { owner } : {}),
 		...(commit ? { commit } : {}),
+		...(typeof row.digest === 'string' && /^[0-9a-f]{64}$/.test(row.digest)
+			? { digest: row.digest }
+			: {}),
 		...(ref ? { ref } : {}),
 		...(row.existing === 'same' || row.existing === 'other' ? { existing: row.existing } : {}),
 		warnings: textList(row.warnings, PLUGIN_FINDINGS_MAX),
@@ -718,7 +723,13 @@ export interface PluginSurfaceView {
 		headers: string[]
 		needsSetup?: true
 	}[]
-	modules: { path: string; declares?: string[]; isolated?: boolean; refused?: string }[]
+	modules: {
+		path: string
+		tool?: true
+		declares?: string[]
+		isolated?: boolean
+		refused?: string
+	}[]
 	allowedTools: { kind: string; name: string; tools: string[] }[]
 	scripts: { path: string; bytes: number; exec: boolean }[]
 	scriptsTotal: number
@@ -798,6 +809,7 @@ export function readPluginSurface(value: unknown): PluginSurfaceView | null {
 			const refused = runLine(item.refused)
 			return {
 				path,
+				...(item.tool === true ? { tool: true as const } : {}),
 				...(Array.isArray(item.declares) ? { declares: runList(item.declares) } : {}),
 				...(typeof item.isolated === 'boolean' ? { isolated: item.isolated } : {}),
 				...(refused ? { refused } : {}),

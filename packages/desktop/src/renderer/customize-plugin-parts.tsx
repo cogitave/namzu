@@ -749,6 +749,7 @@ export function AddMarketplaceForm({
 						scope: 'user',
 						accepted: 'marketplace-v1',
 						...(review.commit !== undefined ? { commit: review.commit } : {}),
+						...(review.digest !== undefined ? { digest: review.digest } : {}),
 						opId: id,
 					},
 					projectId,

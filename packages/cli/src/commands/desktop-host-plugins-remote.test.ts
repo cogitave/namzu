@@ -317,6 +317,20 @@ describe('namzu/marketplaces/review, before an address is added', () => {
 		expect(rewrites).toEqual([])
 	})
 
+	it('pins an https address by a digest of what was reviewed, and refuses a pin it cannot match', async () => {
+		const m = actions()
+		// A commit the source cannot have is refused rather than passed.
+		const repo = teamRepo()
+		addresses.set(TEAM, repo.url)
+		const seen = await review(m, 'acme/team-tools')
+		expect(seen.digest).toMatch(/^[0-9a-f]{64}$/)
+		await expect(add(m, 'acme/team-tools', { digest: '0'.repeat(64) })).rejects.toThrow(
+			'changed since you looked at it',
+		)
+		expect(existsSync(knownMarketplacesPath(join(home, '.namzu')))).toBe(false)
+		expect((await add(m, 'acme/team-tools', { digest: seen.digest })).outcome).toBe('added')
+	})
+
 	it('makes the add refuse a repository that moved on after it was reviewed', async () => {
 		const repo = teamRepo()
 		addresses.set(TEAM, repo.url)

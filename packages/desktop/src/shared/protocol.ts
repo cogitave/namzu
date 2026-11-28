@@ -1276,6 +1276,7 @@ export interface DesktopApi {
 			scope: PluginScope
 			accepted: 'marketplace-v1'
 			commit?: string
+			digest?: string
 			opId?: string
 		},
 		projectId?: string,

@@ -1630,7 +1630,7 @@ export class Operator {
 			'namzu/marketplaces/add',
 			change,
 			{
-				allowed: ['source', 'scope', 'accepted', 'commit', 'opId'],
+				allowed: ['source', 'scope', 'accepted', 'commit', 'digest', 'opId'],
 				required: ['source', 'scope', 'accepted'],
 				what: 'marketplace',
 				check: (r) =>

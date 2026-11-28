@@ -15,8 +15,8 @@
  * `namzu/ops/cancel` stops the step at its next check, before anything is written.
  */
 
-import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 
 import {
@@ -264,6 +264,7 @@ function assertViewable(surface: InstallPlan['surface']): void {
 		surface.mcpRemote,
 		surface.modules,
 		surface.allowedTools,
+		surface.scripts,
 	]
 	const tooMany = lists.some((l) => l.length > LIST_MAX)
 	const tooLong = runnable.some((v) => v.length > RUN_MAX)
@@ -292,7 +293,13 @@ export interface PluginSurfaceView {
 		headers: string[]
 		needsSetup?: true
 	}[]
-	modules: { path: string; declares?: string[]; isolated?: boolean; refused?: string }[]
+	modules: {
+		path: string
+		tool?: true
+		declares?: string[]
+		isolated?: boolean
+		refused?: string
+	}[]
 	allowedTools: { kind: string; name: string; tools: string[] }[]
 	scripts: { path: string; bytes: number; exec: boolean }[]
 	scriptsTotal: number
@@ -340,6 +347,7 @@ export function surfaceView(surface: InstallPlan['surface']): PluginSurfaceView 
 		})),
 		modules: surface.modules.map((module) => ({
 			path: text(module.path),
+			...(module.tool === true ? { tool: true as const } : {}),
 			...(module.declares !== undefined ? { declares: names(module.declares) } : {}),
 			...(module.isolated !== undefined ? { isolated: module.isolated } : {}),
 			...(module.refused !== undefined ? { refused: text(module.refused) } : {}),
@@ -600,26 +608,33 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 		return { fetched, catalog: read.catalog }
 	}
 
+	/** A fingerprint of what the review showed, for an address that has no commit to pin. */
+	const catalogDigest = (catalog: { file: string }): string =>
+		createHash('sha256').update(readFileSync(catalog.file)).digest('hex')
+
 	/** `marketplaces/add` for a repository or an https address: fetch aside, read, then move into place. */
 	const addRemote = async (
 		source: MarketplaceSource,
 		scope: RecordScope,
 		context: OpContext,
 		expectedCommit?: string,
+		expectedDigest?: string,
 	) => {
 		const known = knownRead()
 		const staging = newStaging(home)
 		try {
 			const { fetched, catalog } = await readRemote(source, staging, context)
 			// What the person reviewed is what is kept: a repository that moved on since is asked about again.
-			if (
-				expectedCommit !== undefined &&
-				fetched.commit !== undefined &&
-				fetched.commit !== expectedCommit
-			)
+			if (expectedCommit !== undefined && fetched.commit === undefined)
 				throw new Error(
-					`The marketplace changed since you looked at it (commit ${fetched.commit.slice(0, 7)}, not ${expectedCommit.slice(0, 7)}). Review it again.`,
+					'This marketplace has no commit to match the one you looked at. Review it again.',
 				)
+			if (expectedCommit !== undefined && fetched.commit !== expectedCommit)
+				throw new Error(
+					`The marketplace changed since you looked at it (commit ${(fetched.commit ?? '').slice(0, 7)}, not ${expectedCommit.slice(0, 7)}). Review it again.`,
+				)
+			if (expectedDigest !== undefined && catalogDigest(catalog) !== expectedDigest)
+				throw new Error('The marketplace changed since you looked at it. Review it again.')
 			const where = { home, cwd: effectiveCwd() }
 			const notInstallable = await countNotInstallable(catalog, source.source === 'url', allowFile)
 			const notes = [
@@ -706,7 +721,13 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 						entries: readonly unknown[]
 						warnings: readonly string[]
 					},
-					rest: { notInstallable: number; commit?: string; ref?: string; notes: readonly string[] },
+					rest: {
+						notInstallable: number
+						commit?: string
+						digest?: string
+						ref?: string
+						notes: readonly string[]
+					},
 					sameAs: (existing: { source: Record<string, unknown> }) => boolean,
 				) => {
 					const existing = known.marketplaces.get(catalog.name)
@@ -716,6 +737,7 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 						plugins: catalog.entries.length,
 						notInstallable: rest.notInstallable,
 						...(rest.commit !== undefined ? { commit: rest.commit } : {}),
+						...(rest.digest !== undefined ? { digest: rest.digest } : {}),
 						...(rest.ref !== undefined ? { ref: line(rest.ref) } : {}),
 						...(existing !== undefined
 							? {
@@ -741,6 +763,7 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 							{
 								notInstallable,
 								...(fetched.commit !== undefined ? { commit: fetched.commit } : {}),
+								digest: catalogDigest(catalog),
 								...('ref' in address.source && address.source.ref !== undefined
 									? { ref: address.source.ref }
 									: {}),
@@ -791,7 +814,7 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 			guard()
 			const record = exactKeys(
 				params,
-				['source', 'scope', 'accepted', 'commit', 'opId'],
+				['source', 'scope', 'accepted', 'commit', 'digest', 'opId'],
 				['source', 'scope', 'accepted'],
 				'marketplace add',
 			)
@@ -808,7 +831,10 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 					const commit = record.commit === undefined ? undefined : field(record, 'commit', 64)
 					if (commit !== undefined && !/^[0-9a-f]{7,64}$/i.test(commit))
 						throw new Error('The commit is not a commit id.')
-					return await addRemote(address.source, scope, context, commit?.toLowerCase())
+					const digest = record.digest === undefined ? undefined : field(record, 'digest', 64)
+					if (digest !== undefined && !/^[0-9a-f]{64}$/.test(digest))
+						throw new Error('The digest is not a digest.')
+					return await addRemote(address.source, scope, context, commit?.toLowerCase(), digest)
 				}
 				const real = realPathOf(address.path)
 				if (real === undefined) throw new Error(`${line(address.path)} was not found.`)

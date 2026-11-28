@@ -197,6 +197,7 @@ describe('the consent sections', () => {
 				modules: [
 					{ path: 'm1.js', isolated: true, declares: ['network'] },
 					{ path: 'm2.js' },
+					{ path: 'm4.js', tool: true },
 					{ path: 'm3.js', refused: 'no manifest' },
 				],
 			}),
@@ -209,6 +210,9 @@ describe('the consent sections', () => {
 		expect(runs).toContain('Module (runs in an isolated worker; network): m1.js')
 		expect(runs).toContain('Module (JavaScript that runs inside the session')
 		expect(runs).toContain('Module (not run: no manifest): m3.js')
+		expect(runs).toContain(
+			'Tools module (JavaScript that runs inside the session when the plugin is turned on): m4.js',
+		)
 		expect(sections.find((s) => s.id === 'left')?.lines).toEqual([
 			'hooks.json entry 2 was left out.',
 		])
