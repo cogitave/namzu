@@ -5,6 +5,14 @@ const WHERE: Record<McpServerView['origin'], string> = {
 	'your-config': 'Your own settings',
 	'this-project': 'This project’s settings',
 	'project-file': '.mcp.json in this project',
+	plugin: 'Plugin',
+}
+
+/** Where a server is set, as the person would name it: a plugin's by its name. */
+export function serverSourceLabel(server: Pick<McpServerView, 'origin' | 'plugin'>): string {
+	return server.origin === 'plugin' && server.plugin
+		? `Plugin ${server.plugin}`
+		: WHERE[server.origin]
 }
 
 const STATE: Record<McpServerView['state'], string> = {
@@ -12,6 +20,24 @@ const STATE: Record<McpServerView['state'], string> = {
 	waiting: 'Waiting for your approval',
 	failed: 'Failed',
 	idle: 'Not connected right now',
+	'needs-setup': 'Needs setup',
+}
+
+/** The Customize page asks Settings to open the form for a new tool server. */
+export const ADD_CONNECTOR_EVENT = 'namzu:add-connector'
+let addConnectorPending = false
+
+/** Asks for the add form; it opens when the tool servers are on screen, now or once Settings has opened. */
+export function requestAddConnector(): void {
+	addConnectorPending = true
+	if (typeof window !== 'undefined') window.dispatchEvent(new Event(ADD_CONNECTOR_EVENT))
+}
+
+/** True once for each ask, so one ask opens one form. */
+export function takeAddConnector(): boolean {
+	const asked = addConnectorPending
+	addConnectorPending = false
+	return asked
 }
 
 export interface McpServerRowView {
@@ -30,11 +56,13 @@ export function mcpServerRowView(server: McpServerView): McpServerRowView {
 	return {
 		name: server.name,
 		origin: server.origin,
-		where: WHERE[server.origin],
+		where: serverSourceLabel(server),
 		state: server.state,
 		stateLabel: STATE[server.state],
 		...(server.detail ? { detail: server.detail } : {}),
-		...(server.state === 'failed' && server.reason ? { reason: server.reason } : {}),
+		...((server.state === 'failed' || server.state === 'needs-setup') && server.reason
+			? { reason: server.reason }
+			: {}),
 	}
 }
 
@@ -45,6 +73,23 @@ export function waitingServers(view: McpServersView | undefined) {
 			? [{ name: server.name, fingerprint: server.fingerprint }]
 			: [],
 	)
+}
+
+/**
+ * What each waiting plugin server will reach and send, one line each: a remote server is not a
+ * program, so the approval says which address it contacts and which environment variables go in its headers.
+ */
+export function pluginWaitingNotes(view: McpServersView | undefined): string[] {
+	return (view?.servers ?? [])
+		.filter((server) => server.state === 'waiting' && server.origin === 'plugin')
+		.map((server) => {
+			const reach = server.detail ? ` reaches ${server.detail}` : ' is a remote server'
+			const sends =
+				server.sends && server.sends.length > 0
+					? ` and sends headers read from ${server.sends.join(', ')}`
+					: ''
+			return `${server.name} (plugin ${server.plugin ?? 'unknown'})${reach}${sends}.`
+		})
 }
 
 export function approveLabel(count: number): string {

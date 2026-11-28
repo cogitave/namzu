@@ -28,6 +28,8 @@ on Linux, macOS, Windows and WSL.
 
 ```sh
 namzu schedule service install
+# or a service of its own, kept in ~/.namzu/services/<name>:
+# namzu schedule service install autodev
 namzu schedule add nightly-deps \
   --prompt "Check for outdated dependencies and summarise what changed." \
   --when "0 3 * * *" --permissions read-only
@@ -214,7 +216,7 @@ there is no default permission set.
 | `--approval-ttl 7d` | How long a parked model run waits for you before it is abandoned; refused for a pure `script` job |
 | `--keep-sessions 20` | Completed-run sessions kept visible before older ones are archived; refused for a pure `script` job, which opens no session |
 | `--pause-after-failures 5` | Failed runs in a row before the job pauses itself (0: never); `check-failed` counts as a failure, a `skipped` run does not |
-| `--add-dir <dir>` | Another directory the file tools may reach |
+| `--add-dir <dir>` | Another directory the file tools may reach. On `edit` it joins the job's stored list; a `--permissions` that names no list (a preset, or a file without `additionalDirectories`) keeps the stored list, and a file that names one replaces it |
 | `--notify-summary` | Put the run's one-line summary in its notification |
 | `--notify-finished true\|false` | Send Namzu's generic notice after a successful run. Default `true`; use `false` for a polling script that sends its own change notification. Failure and approval notices stay on. |
 | `--paused` | Create it paused |
@@ -300,7 +302,11 @@ not every way. A job whose rules allow `bash` without asking, or that uses
 to; give such a job `execution: sandbox`, or keep `bash` on `ask`.
 
 A folder may not be `/`, your home directory itself, a folder that contains
-`NAMZU_HOME`, or anything inside `NAMZU_HOME`.
+`NAMZU_HOME`, or anything inside `NAMZU_HOME`. The same two rules hold for the
+default Namzu home (`~/.namzu`) and for the home of every installed scheduler
+service, which sits inside it (`~/.namzu/services/<name>`): a job's folder cannot
+be next to your keys or another service's jobs. A no-project job's own scratch
+folder, beside its home, is the one place inside the Namzu folder a job may run.
 
 ## What a run may do
 
@@ -730,7 +736,9 @@ with the reason.
 
 The run's system prompt says nobody is watching, gives the local time, and
 asks for the final answer — the run's record — in the language the job's
-prompt is written in. The `schedule-task` skill asks the model to write a
+prompt is written in. It also tells the model to state, in its first line, the
+reading it chose when the request can be read two ways, and to stop before a
+choice that cannot be undone and set it out in the final answer. The `schedule-task` skill asks the model to write a
 proposed job's prompt in the language you write to it in.
 
 A run is not sent the tools its job can never use: a tool a `deny` names
@@ -792,7 +800,7 @@ checkpoint.
 ### Credentials
 
 A service does not see what your shell exported. A run finds its provider
-credential in namzu's own store (`namzu login`), a provider's own sign-in file,
+credential in namzu's own store (`namzu auth login`), a provider's own sign-in file,
 or `NAMZU_HOME/schedule/daemon.env` — `KEY=value` lines, mode 0600, read by the
 run and handed to provider discovery only, never put into the environment a
 shell tool inherits. A run that used another program's sign-in (another coding
@@ -982,7 +990,7 @@ created with `--execution sandbox` and off for one on the host (only for a job
 that can run a command: one whose `bash` is denied, such as `read-only`,
 continues the same either way), and with exactly
 the job's `--add-dir` roots, no more and no fewer, and with a credential for the
-job's provider (`namzu login`, or its API key). A session that differs is
+job's provider (`namzu auth login`, or its API key). A session that differs is
 refused before anything is asked, and the refusal names the difference and the
 command that opens a matching session
 (`cd <folder> && namzu --add-dir <dir> resume <session-id>`).
@@ -1089,6 +1097,23 @@ serves instead of the current `NAMZU_HOME`
 (`namzu schedule pause nightly --service autodev`); see
 [the scheduler service](scheduler-service.md#named-services).
 
+Without `--service` a job command finds the job by name (or id prefix) in the current
+home and in the home of every installed scheduler service. One match acts on it, and
+for a service's job says so in one line (`Using the scheduler service autodev (<home>).`);
+a name in several homes is refused with one line that lists them and the `--service
+<name>` (or `--home <dir>`) form; no match is the usual not-found error. `--home` or
+`--service` skips the search. `namzu schedule list` without them lists the current
+home's jobs first (`This home (<home>)`), then each service's jobs under
+`Service <name> (<home>)`; a service home that cannot be opened reads
+`cannot read: <reason>` instead of failing the list, and `--json` adds a `services`
+array (`name`, `home`, and `jobs` or `unreadable`) after `jobs`. A service's
+`daemon.env` and other secret files are never opened. A reference that is ambiguous
+or unreadable in the current home is reported as that, never settled by a service's
+job; two services that show one name are listed under their registered names. In the
+TUI, `--service <name>` and `--home` are read for confirm, pause, resume, run, remove,
+show and history only (an added job's prompt keeps them), and `--home` must name the
+current home.
+
 `remove` refuses a job with a run in progress, waiting for approval or holding
 a result not yet delivered unless you pass `--force`. A forced removal leaves
 a running run to finish, and its end is still written to the removed job's
@@ -1132,7 +1157,7 @@ job, state, history }`; `history` prints `{ "v": 1, "job": { id, name },
 run record and `lastRun` carry `refusedCalls` and `failedCalls` when a run had
 any (see [One run](#one-run)).
 
-In the TUI, `/schedule` is the same list with actions, and the `schedule` tool
+In the TUI, `/schedule` is the same list (this home, then each installed service under its name) with actions, and the `schedule` tool
 lets a model propose a job — always confirmed by you on a screen namzu draws
 from its own computation, never from the model's words. That screen is the
 only question: the tool's `create`, `resume` and `delete` skip the ordinary

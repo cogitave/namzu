@@ -79,6 +79,10 @@ vi.mock('@namzu/computer-use', () => ({
 }))
 
 vi.mock('@namzu/browser', () => ({
+	// The session asks the package for a pane provider; no pane is offered here, so it is never called.
+	createPaneProvider: () => {
+		throw new Error('no pane in this test')
+	},
 	PlaywrightBrowserHost: class {
 		readonly id = 'test-browser'
 		readonly profile: string
@@ -159,6 +163,7 @@ vi.mock('../../integrations/subagents/runtime.js', () => ({
 		gatewayForTurn: async () => ({}) as never,
 		completionInboxForTurn: async () => new (await import('@namzu/sdk')).CompletionInbox(),
 		releaseTurn: async () => {},
+		liveChildSessionIds: () => new Set<string>(),
 		agentTool: {
 			name: 'Agent',
 			description: 'stub',
@@ -268,14 +273,20 @@ async function createSession(
 describe('computer use session reachability', () => {
 	it('routes an existing browser window to computer_use only when both tools are ready', async () => {
 		const both = await createSession(true, 'anthropic', true)
-		for await (const _ of both.send([
-			{ role: 'user', content: 'my open browser window' } as never,
-		])) {
+		for await (const _ of both.send(
+			[{ role: 'user', content: 'my open browser window' } as never],
+			{ onQuestion: async () => ({ kind: 'skipped' }) as never },
+		)) {
 			// drain into the mocked query boundary
 		}
 		expect(queryToolNames).toEqual(expect.arrayContaining(['browser', 'computer_use']))
-		expect(querySystemPrompt).toContain('already open desktop browser window')
+		expect(querySystemPrompt).toContain('desktop browser window that is already open')
 		expect(querySystemPrompt).toContain('separate Namzu-managed browser profile')
+		expect(querySystemPrompt).toContain('needs their yes')
+		expect(querySystemPrompt).toContain('allow it for this conversation')
+		expect(querySystemPrompt).toContain('continue in the Namzu browser profile')
+		expect(querySystemPrompt).toContain('they click while you guide them from screenshots')
+		expect(querySystemPrompt).not.toMatch(/reload/i)
 
 		querySystemPrompt = ''
 		desktop.failInitialize = true
@@ -285,7 +296,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		desktop.failInitialize = false
@@ -297,7 +308,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		desktop.failInitialize = false
@@ -308,7 +319,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		const browserOnly = await createSession(false, 'anthropic', true)
@@ -317,7 +328,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 	})
 	it('mounts the initialized host into the registry used by a real send and owns its cleanup', async () => {
 		const session = await createSession(true)
@@ -350,6 +361,8 @@ describe('computer use session reachability', () => {
 				'update_memory',
 				'wait_for_task',
 				'web_fetch',
+				// Hands a finished file to the person; deferred behind the tool search.
+				'present_file',
 				// The built-in skills are loaded through it.
 				'skill',
 				// The Pal tools are mounted but not sent: this owner has no Pals

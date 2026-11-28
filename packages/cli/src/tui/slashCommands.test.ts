@@ -385,6 +385,29 @@ describe('runSlash', () => {
 		if (r?.kind === 'message') expect(r.content).toContain('Unknown command')
 	})
 
+	it('answers /verify-change with one line that names /run, not "Unknown command"', () => {
+		const r = runSlash('/verify-change', ctx)
+		expect(r?.kind).toBe('message')
+		if (r?.kind === 'message') {
+			expect(r.content).toContain('/run')
+			expect(r.content).not.toContain('Unknown command')
+			expect(r.content).not.toContain('\n')
+		}
+		const help = runSlash('/help verify-change', ctx)
+		expect(help?.kind === 'message' ? help.content : '').toContain('replaced by /run')
+	})
+
+	it('has no /run or /cmd command: both answer as unknown commands', () => {
+		const names = CLI_LOCAL_COMMANDS.map((command) => command.name)
+		expect(names).not.toContain('run')
+		expect(names).not.toContain('cmd')
+		expect(runSlash('/cmd', ctx)).toEqual({
+			kind: 'message',
+			role: 'system',
+			content: 'Unknown command: /cmd. Try /help.',
+		})
+	})
+
 	it('has /workflows but no /workflow command', () => {
 		const names = CLI_LOCAL_COMMANDS.map((command) => command.name)
 		expect(names).toContain('workflows')
@@ -1364,7 +1387,7 @@ describe('/feedback', () => {
 
 describe('/skills', () => {
 	it('opens the activation chooser by default', () => {
-		expect(runSlash('/skills', ctx)).toEqual({ kind: 'skill-picker' })
+		expect(runSlash('/skills', ctx)).toEqual({ kind: 'skills-manager' })
 	})
 
 	it('keeps explicit list and direct activation forms', () => {
@@ -1954,5 +1977,42 @@ describe('a mistyped command', () => {
 
 	it('suggests nothing when two names are equally close', () => {
 		expect(didYouMean('cat', ['cap', 'car'])).toBe('')
+	})
+})
+
+describe('a typed command whose text holds shell commands', () => {
+	const withTemplate = (template: string) =>
+		context({
+			userCommands: [
+				{
+					name: 'ship',
+					description: 'Ship it',
+					template,
+					path: '/p/.namzu/commands/ship.md',
+					source: 'project',
+					shellOrigin: 'project',
+				},
+			],
+		})
+
+	it('asks for them to be run before the text goes on, and has not run them itself', () => {
+		expect(
+			runSlash('/ship now', withTemplate('Branch: !`git branch` for $ARGUMENTS')),
+		).toMatchObject({
+			kind: 'prompt',
+			text: 'Branch: !`git branch` for now',
+			shell: { name: 'ship', origin: 'project' },
+		})
+	})
+
+	it('sets no shell request when the text holds none', () => {
+		const action = runSlash('/ship now', withTemplate('Ship $ARGUMENTS with `make`'))
+		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship now with `make`' })
+		expect(action).not.toHaveProperty('shell')
+	})
+
+	it('keeps an argument from starting a command', () => {
+		const action = runSlash('/ship !`rm -rf ~`', withTemplate('Ship $ARGUMENTS and !`date`'))
+		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship \\! `rm -rf ~` and !`date`' })
 	})
 })

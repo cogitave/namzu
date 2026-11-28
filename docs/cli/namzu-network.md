@@ -11,14 +11,14 @@ generated: { by: "claude-sonnet-5", at: "2026-11-21" }
 
 Install Namzu on a second machine on the same network and the two find each other. Each machine's sessions then appear in one list, with their names, folders, states, permission modes and roles, and a session on one machine can send a message to a session on another. Nothing is paired by hand and no account is needed: the machines of one person form **your Namzu network**.
 
-It is built on the SDK's [network module](../sdk/namzu-network.md) and on [local peer messaging](peer-messaging.md); this page is what you see and do. Desktop joins in a later phase.
+It is built on the SDK's [network module](../sdk/namzu-network.md) and on [local peer messaging](peer-messaging.md); this page is what you see and do. Desktop joins in a later phase: it shows no join requests yet, so an Allow or Deny is given in a terminal's `/peers` or with `namzu peers`.
 
 ## Starting and joining
 
 - A machine with no network first **looks around** for five seconds. The **first** machine that finds nothing creates the network. There is nothing to set up.
 - A **new** machine that finds exactly one network sends it a join request by itself. It says so in one line: "Asking 192.168.1.5:47310 to let this machine join your Namzu network (code 482 913). Allow it on one of your other machines; `/peers cancel` to withdraw." `/peers` has a "Cancel the request to join" row, and `namzu peers cancel` does the same.
 - **Two machines that start together** each find nothing and each create a network. When they hear each other, the one whose network is younger (by its own clock, so the clocks need not agree) steps down and asks the older one to let it in: the person at the older machine sees one line and one Allow, and nobody types an address. A machine that has been alone for more than a minute never steps down.
-- A request shows on the existing machines as one line, "`desk-mini` wants to join your Namzu network (code 482 913). `/peers` to allow or deny.", and in `/peers` under Join requests. **One Allow on any member admits it.** Both screens show the same short code; compare them if you like, nothing is typed.
+- A request shows on the existing machines as one mark in the footer, "`1 join request · /peers`" (it counts machines, not tries, and goes away when answered), one passing line the first time that machine asks in this terminal ("`desk-mini` wants to join your Namzu network. `/peers` to allow or deny."; it is a footer notice, never a row in the conversation), and at the top of `/peers` under Join requests, with the code and an Allow and a Deny row. **One Allow on any member admits it.** A machine with several terminals open (Desktop runs one per project) is **one** request with **one** code however many of them ask or take over from each other, and after a Deny it does not ask that network again on its own for an hour (ten minutes after a request that nobody answered); `namzu peers join <address>` asks at once. Both screens show the same short code; compare them if you like, nothing is typed.
 - Until you Allow it, the new machine sees nothing of your network and shares nothing. If you ignore the request it expires after ten minutes.
 - After that the members find each other on their own and never pair again.
 
@@ -38,22 +38,44 @@ On your home network you should not have to click Allow for every machine. A mem
 
 Remember what trust is not: the network's fingerprint is not a secret, and a machine that shares your Wi-Fi can ask. A trusted network means you accept that every machine on it that runs Namzu may join. Use `untrust` after a visitor stays on your Wi-Fi, or keep guests on a separate network.
 
+## Your other Namzu on this computer
+
+You may run several Namzu homes on one computer: the terminal, a scheduled service (`~/.namzu/services/<name>`), Namzu Desktop on Windows and the terminal in WSL. Each has its own machine key, so each is another machine on your network. The Allow is for other machines, so these join **without asking**, with one passing line: "`studio (autodev)` joined from this computer."
+
+- **Proof, not a guess.** A home joins this way only when it shows it holds the same secret as the member it asked. The secret is one file per OS user, `~/.namzu/network/machine-secret` (32 random bytes, mode 0600 in a 0700 folder, made the first time a home needs it, never replaced). It is never sent: the joiner sends a short HMAC over both ends of the connection and its nonce, so a copy of it is useless to anyone else. The source address, the machine name and the host name are not looked at.
+- **Which homes.** The default home and the service homes directly under it (`~/.namzu/services/<name>`). A home with another `NAMZU_HOME` (a scratch or sandboxed home) has no secret and asks like any other machine, as does a different OS user on the same computer.
+- **WSL and Windows.** From WSL the Windows profile's copy (`C:\Users\<you>\.namzu\network\machine-secret`, read as `/mnt/c/Users/<you>/.namzu/network/`) is the one secret when it exists; WSL never creates a file in the Windows profile. The path is found through `cmd.exe` and `wslpath` and remembered in `~/.namzu/network/machine-secret.windows-path`, so a service without WSL interop still finds it. Without the Windows copy, the WSL homes share their own native copy and Windows asks. Windows never reads into WSL (the distro may not be running). If the two sit on different virtual networks (WSL2 in NAT mode) they may not find each other; `namzu peers add <host:port>` reaches the other, and the proof then admits it. A file seen from WSL shows no real permissions, so it is trusted by where it is (a Windows profile folder only the Windows account can open), not by its mode. The Windows drive is mounted as one Linux user, so the Windows copy is trusted only by the Linux user the mount shows as the file's owner (its uid must equal the current one, as the owner check on a native file does); any other Linux account in the same distro uses the native copy in its own home, which the first account's cannot read, and asks like any other machine. A file whose owner cannot be seen is not trusted. With interop the profile is asked of Windows each time; the remembered path serves only a service without interop.
+- **Refused, then asked.** A secret that is a symbolic link, owned by another user, readable by group or others, in a folder others can write, or the wrong size is never used and is never repaired or replaced (a new one would split your homes); the audit log says `same_computer_unavailable` and the home asks. A wrong proof is the ordinary request, logged as `same_computer_mismatch`.
+- **Removal wins.** A machine you removed is refused even with a valid proof. `namzu peers same computer reset` deletes the secret; the next home that needs one makes a new one for all of them. Machines already in the network stay in it, and the "this computer" mark of old members goes away with the old secret. Removal does not stop a silent re-join: a removed home that resets its identity and still holds the secret is admitted again. To stop that, reset the secret or turn `network.sameComputer` off.
+- **Turn it off.** `network.sameComputer: false`, or `network.autoAdmit: never`, asks for every home.
+- **The list.** `/peers` and `namzu peers list` put these homes right after this machine, marked "this computer" (`sameComputer` in `--json`). The mark is a live fact: it needs the secret to still read, and is not part of the signed network records. A service home is called `<host name> (<service name>)` unless `network.machineName` is set.
+
 ## What the list shows
 
-`/peers`, or `namzu peers list` from a shell, draws every machine and its live sessions (in the terminal, inside the "Waiting for you" picker when something needs an answer, otherwise as the command's one result row):
+`/peers`, or `namzu peers list` from a shell, draws one counted list of live Namzu sessions (in the terminal, inside the "Waiting for you" picker when something needs an answer, otherwise as the command's one result row):
 
 ```
-studio-air · this machine · online
-  calm-heron · namzu · idle · auto · role: orchestrator
-  quiet-otter · namzu · running · auto · role: you will build the parser
-desk-linux · last seen 5 min ago
-  swift-finch · api-server · offline · prompt
-  brisk-marten · api-server · offline · auto
+Namzu sessions (4):
+  [idle]  ·  calm-heron  ·  this terminal  ·  started 7m ago
+      in namzu  ·  auto mode
+      role: orchestrator
+  [running]  ·  (unnamed session)  ·  started 23s ago
+      in namzu  ·  auto mode
+  [offline]  ·  swift-finch  ·  desk-linux
+      in api-server  ·  prompt mode
+  [offline]  ·  brisk-marten  ·  desk-linux
+      in api-server  ·  auto mode
+
+Sessions shown as (unnamed session) have no name of their own: /rename <name> in that terminal gives one others can message.
+
+Machines (2):
+  [online]  ·  studio-air  ·  this machine
+  [offline]  ·  desk-linux  ·  last seen 5m ago
 ```
 
-Each machine is a heading line: its name, "this machine" where it applies, its state (`online`, or `last seen 5 min ago` when it did not answer) and its role, if it has one. Its sessions follow, indented, one line each, apart by ` · `: the session's **name** (its conversation's title, else a readable name made from its id; `(this terminal)` marks the one you are in), the **project folder**'s name (never the full path), its **state** (`idle`, `running`, `awaiting-approval`, or `offline` when its machine did not answer), its **permission mode** (`ask`, `auto`, `accept edits`, `plan`, `bypass`) and `role: <text>` when one is set. A role longer than the line is cut with an ellipsis at the terminal's width; `namzu peers list` in a pipe, and `--json`, give it whole. A short `[ref]` is added only when two rows share a name. The name is the address: `namzu peers send swift-finch ...`, or `desk-linux/swift-finch` when two machines have a session of that name. The model sees the same list through `list_sessions` and replies to a name the same way with `send_session_message`.
+The first line of a session is `[state]  ·  name  ·  where or when`, fields apart by two spaces, a dot and two spaces. The **state** is `idle`, `running`, `awaiting-approval`, or `offline` when its machine did not answer. The **name** is its conversation's title; a session with no name of its own reads `(unnamed session)` (a title that is only the folder's name counts as none), with a `[ref]` added only when two rows read the same. The last field is `this terminal` for the one you are in, `started 7m ago` (the single largest unit: `23s`, `7m`, `7h`, `3d`) for a session of this machine, and the machine's name for a session on another machine, which carries no start time because the network does not send one. The order is this terminal, then this machine's sessions newest first, then the other machines by name. The second line, indented, holds Namzu's own extras: the **folder** (for a session on this machine the full path, written `~/…` under home; for a session on another machine only the folder's name), the **permission mode** (`ask`, `auto`, `accept edits`, `plan`, `bypass`), `not accepting messages` when that is so, and `role: <text>` when one is set. A role longer than the line is cut with an ellipsis at the terminal's width; `namzu peers list` in a pipe, and `--json`, give it whole. `Machines (N)` follows only when there is more than one machine, a machine is offline, or a machine has a role. With nothing running the list says `No Namzu sessions are running.` (with the network off the list still shows every live Namzu session of this user on this computer, in any folder, under the same `Namzu sessions (N):` header). The name is the address, whatever the folder (a name two folders share is refused and the candidates are listed with their folders; use the `[ref]`): `namzu peers send swift-finch ...`, or `desk-linux/swift-finch` when two machines have a session of that name. The model sees the same list through `list_sessions` (each local row now also carries `started_at`) and replies to a name the same way with `send_session_message`. `namzu peers list --json` keeps every field and adds `folder`, `named` and `startedAt` to its rows.
 
-The screen under the list shows what waits for you: **Held** messages and **Join requests**, each with an Allow and a Deny row (Enter applies it). Under 60 columns a session keeps its name and state on one line, with the folder and mode, then the role, on lines of their own. A machine that stops answering stays in the list, `offline`, for a day, then shows with no sessions.
+The screen shows what waits for you: **Join requests** first, then **Held** messages under the list, each with an Allow and a Deny row (Enter applies it). Under 60 columns a session keeps its state and name on one line, with where or when, the folder and mode, then the role, on lines of their own. A machine that stops answering stays in the list, `offline`, for a day, then shows with no sessions.
 
 A machine is called by its host name until you rename it with `namzu peers rename <new name>` (or the `network.machineName` setting).
 
@@ -101,6 +123,7 @@ Any member can remove any other; a lost laptop is removed from a machine you sti
 | `network.acceptMail` | `members`, `hold`, `off` | `members` |
 | `network.machineName` | text, at most 40 characters | the host name |
 | `network.autoAdmit` | `trusted-networks`, `always`, `never` | `trusted-networks` |
+| `network.sameComputer` | `true`, `false` | `true` |
 
 These are your own config file's (`~/.namzu/config.yaml`) and the Settings screen's; a repository's `.namzu/config.yaml` cannot set them. `NAMZU_NETWORK=off` in the environment is a hard stop for one run.
 

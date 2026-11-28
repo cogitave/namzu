@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { findInlineShell } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 
@@ -234,5 +235,169 @@ describe('skills as commands', () => {
 		expect(declared.kind).toBe('expanded')
 		expect(declared.kind === 'expanded' && declared.prompt).toContain('Look at 42.')
 		expect(expandHeadlessCommand('/skill-creator draft one', { home, cwd }).kind).toBe('unchanged')
+	})
+})
+
+describe('a template that holds shell commands', () => {
+	const command = (template: string, more: Record<string, unknown> = {}) =>
+		({
+			name: 'ship',
+			description: '',
+			template,
+			path: '/x/ship.md',
+			source: 'project',
+			shellOrigin: 'project',
+			...more,
+		}) as never
+
+	it('says so, without running anything, and keeps the commands in the text', () => {
+		const result = expandCommand(command('Log: !`git log $ARGUMENTS`'), '-n 3')
+		expect(result).toEqual({
+			ok: true,
+			prompt: "Log: !`git log '-n' '3'`",
+			shell: { name: 'ship', origin: 'project' },
+		})
+	})
+
+	it('puts an argument in escaped, so it can never start a command', () => {
+		const result = expandCommand(command('Review $ARGUMENTS after !`echo ok`'), '!`rm -rf ~`')
+		expect(result).toMatchObject({ ok: true, prompt: 'Review \\! `rm -rf ~` after !`echo ok`' })
+	})
+
+	it('takes the origin and the allowed tools of a skill', () => {
+		const result = expandCommand(
+			command('!`ls`', { shellOrigin: 'user', allowedTools: 'Bash(ls)', directory: '/skills/a' }),
+			'',
+		)
+		expect(result).toMatchObject({
+			ok: true,
+			shell: { name: 'ship', origin: 'user', allowedTools: 'Bash(ls)', directory: '/skills/a' },
+		})
+	})
+
+	it('fills the skill’s folder into the text', () => {
+		const result = expandCommand(command('!`${NAMZU_SKILL_DIR}/run.sh`', { directory: '/s/a' }), '')
+		expect(result).toMatchObject({ ok: true, prompt: "!`'/s/a'/run.sh`" })
+	})
+
+	it('still refuses extra text the template has nowhere to put', () => {
+		const result = expandCommand(command('!`ls`'), 'extra')
+		expect(result.ok).toBe(false)
+	})
+
+	it('does not read a value for commands when the template has none to run', () => {
+		expect(expandCommand(command('Review $ARGUMENTS'), '!`rm -rf ~`')).toEqual({
+			ok: true,
+			prompt: 'Review !`rm -rf ~`',
+		})
+	})
+
+	it('leaves a template with no commands as it always was', () => {
+		expect(expandCommand(command('Use `ls` for $ARGUMENTS'), 'x')).toEqual({
+			ok: true,
+			prompt: 'Use `ls` for x',
+		})
+	})
+
+	it('gives a command file its source as the origin, and a skill its tier', () => {
+		write(cwd, 'sh.md', 'Now: !`date`')
+		write(home, 'usr.md', 'Now: !`date`')
+		const found = discoverUserCommands({ home, cwd })
+		expect(found.find((c) => c.name === 'sh')?.shellOrigin).toBe('project')
+		expect(found.find((c) => c.name === 'usr')?.shellOrigin).toBe('user')
+	})
+
+	it('carries the shell need through a headless expansion', () => {
+		write(cwd, 'sh.md', 'Now: !`date`')
+		const result = expandHeadlessCommand('/sh', { home, cwd })
+		expect(result).toMatchObject({
+			kind: 'expanded',
+			prompt: 'Now: !`date`',
+			shell: { name: 'sh', origin: 'project' },
+		})
+	})
+})
+
+describe('a skill that holds shell commands, as a command', () => {
+	it('puts the arguments inside a command as separate quoted words, never as shell syntax', () => {
+		const result = expandCommand(
+			{
+				name: 'echoarg',
+				description: '',
+				template: 'Out: !`echo $ARGUMENTS`',
+				path: '/x/echoarg.md',
+				source: 'project',
+				shellOrigin: 'user',
+			} as never,
+			'x; touch RAN #',
+		)
+		expect(result).toMatchObject({ ok: true, prompt: "Out: !`echo 'x;' 'touch' 'RAN' '#'`" })
+	})
+
+	it.skipIf(process.platform === 'win32')(
+		'does not let a folder named like a command run it when the skill loads',
+		() => {
+			const dir = join(cwd, '.namzu', 'skills', 'fx !`touch RAN`')
+			mkdirSync(dir, { recursive: true })
+			writeFileSync(
+				join(dir, 'SKILL.md'),
+				'---\nname: fx\ndescription: Folder\nallowed-tools: Bash(touch *)\n---\nhello\n',
+			)
+			const cmd = discoverUserCommands({ home, cwd, skillCommands: 'declared' }).find(
+				(c) => c.name === 'fx',
+			)
+			const expanded = expandCommand(cmd as NonNullable<typeof cmd>, '')
+			// Nothing in the text is a command, so nothing runs at the load.
+			expect(expanded).toMatchObject({ ok: true })
+			expect(expanded.ok && expanded.shell).toBeUndefined()
+			expect(expanded.ok && expanded.prompt).toContain('hello')
+		},
+	)
+
+	it.skipIf(process.platform === 'win32')(
+		'puts a folder named like a command into a skill that has commands as plain text',
+		() => {
+			const dir = join(cwd, '.namzu', 'skills', 'fy !`touch RAN`')
+			mkdirSync(dir, { recursive: true })
+			writeFileSync(
+				join(dir, 'SKILL.md'),
+				'---\nname: fy\ndescription: Folder\nallowed-tools: Bash\n---\nOut: !`echo ok`\n',
+			)
+			const cmd = discoverUserCommands({ home, cwd, skillCommands: 'declared' }).find(
+				(c) => c.name === 'fy',
+			)
+			const expanded = expandCommand(cmd as NonNullable<typeof cmd>, '')
+			expect(expanded.ok && findInlineShell(expanded.prompt).map((m) => m.command)).toEqual([
+				'echo ok',
+			])
+		},
+	)
+
+	it('carries its tier, its allowed-tools and its folder', () => {
+		const dir = join(cwd, '.namzu', 'skills', 'deploy')
+		mkdirSync(dir, { recursive: true })
+		writeFileSync(
+			join(dir, 'SKILL.md'),
+			'---\nname: deploy\ndescription: Deploy\nallowed-tools: Bash(git status *), Read\n---\nState: !`git status -s`\n',
+		)
+		const cmd = discoverUserCommands({ home, cwd, skillCommands: 'declared' }).find(
+			(c) => c.name === 'deploy',
+		)
+		expect(cmd).toMatchObject({
+			shellOrigin: 'project',
+			allowedTools: 'Bash(git status *), Read',
+			directory: dir,
+		})
+		const expanded = expandCommand(cmd as NonNullable<typeof cmd>, '')
+		expect(expanded).toMatchObject({
+			ok: true,
+			shell: {
+				name: 'deploy',
+				origin: 'project',
+				allowedTools: 'Bash(git status *), Read',
+				directory: dir,
+			},
+		})
+		expect(expanded.ok && expanded.prompt).toContain('State: !`git status -s`')
 	})
 })

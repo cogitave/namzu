@@ -25,6 +25,7 @@ import type { Preferences } from '../../integrations/providers/index.js'
 import { subagentParentFixture } from '../../integrations/subagents/__fixtures__/parent.js'
 import type { SubagentActivity } from '../../integrations/subagents/activity.js'
 import { createSubagentRuntime } from '../../integrations/subagents/runtime.js'
+import type { TeamMailEvent } from '../../integrations/teams/view.js'
 import { testToolset } from '../../test-support/toolset.js'
 import {
 	AgentCockpit,
@@ -149,6 +150,52 @@ const childMessageBridge: {
  */
 /** The rows `x` stopped on the rail, in order. */
 const stoppedChildren: string[] = vi.hoisted(() => [])
+/** The teammates whose turn Esc cut short from their open transcript, in order. */
+const interruptedTeammates: string[] = vi.hoisted(() => [])
+/** The team the session reports, when a test gives it one. */
+const teamState = vi.hoisted(() => {
+	const listeners = new Set<() => void>()
+	const mailListeners = new Set<(event: TeamMailEvent) => void>()
+	const state: {
+		members: readonly {
+			name: string
+			viewId: string
+			state: 'working' | 'idle' | 'waiting' | 'stopped'
+			since: number
+			color: string
+			awaitingPlan?: boolean
+			ask?: { tool: string; action?: string }
+		}[]
+		tasks: readonly {
+			id: string
+			subject: string
+			status: 'pending' | 'in_progress' | 'completed' | 'failed'
+			owner?: string
+			blockedBy: string[]
+		}[]
+	} = { members: [], tasks: [] }
+	return {
+		state,
+		listeners,
+		mailListeners,
+		/** The team writes a piece of mail: a screen that listens draws its row. */
+		mail(event: Record<string, unknown>) {
+			for (const listener of [...mailListeners])
+				listener({
+					team: 'team-test',
+					from: 'one',
+					to: 'lead',
+					kind: 'message',
+					text: '',
+					...event,
+				})
+		},
+		set(next: Partial<typeof state>) {
+			Object.assign(state, next)
+			for (const listener of [...listeners]) listener()
+		},
+	}
+})
 const savedChildren: {
 	current: readonly SubagentActivity[]
 	reads: number
@@ -172,6 +219,7 @@ vi.mock('../../integrations/peers/runtime.js', async (importOriginal) => {
 			take: () => [],
 			roleContext: () => undefined,
 			held: () => [],
+			startTimes: () => new Map<string, number>(),
 			takeExact: () => undefined,
 			close: async () => {},
 		}),
@@ -222,6 +270,10 @@ vi.mock('../agent.js', async (importOriginal) => {
 				stoppedChildren.push(viewId)
 				return true
 			},
+			interruptTeammate: (viewId: string) => {
+				interruptedTeammates.push(viewId)
+				return true
+			},
 			hasProvider: true,
 			sandbox: { unconfined: true, enforced: [], required: [] },
 			providerSummary: 'provider',
@@ -237,6 +289,20 @@ vi.mock('../agent.js', async (importOriginal) => {
 			mcpFailed: [],
 			agentIds: ['general-purpose'],
 			subagents: activity.source as AgentSession['subagents'],
+			team: {
+				team: () => 'team-test',
+				members: () => teamState.state.members,
+				tasks: async () => teamState.state.tasks,
+				colorOf: (name: string) => (name === 'one' ? 'green' : undefined),
+				onMail: (listener: (event: TeamMailEvent) => void) => {
+					teamState.mailListeners.add(listener)
+					return () => teamState.mailListeners.delete(listener)
+				},
+				subscribe: (listener: () => void) => {
+					teamState.listeners.add(listener)
+					return () => teamState.listeners.delete(listener)
+				},
+			},
 			savedChildren: async () => {
 				savedChildren.reads += 1
 				await savedChildren.gate
@@ -1097,6 +1163,55 @@ describe('the agents cockpit', () => {
 		}
 	})
 
+	it.each([
+		['a single choice', false],
+		['a multi-select card', true],
+	])(
+		'gives the screen to %s from the model while the workflow detail is open',
+		async (_name, multiSelect) => {
+			activity.set([
+				agent({ viewId: 'agent-alpha', description: 'Alpha audit' }),
+				agent({ viewId: 'agent-beta', description: 'Beta build' }),
+			])
+			let release!: () => void
+			const gate = new Promise<void>((resolve) => {
+				release = resolve
+			})
+			sendOverride.current = async function* (_messages, opts) {
+				await gate
+				await opts?.onQuestion?.({
+					questionId: 'q1',
+					question: 'Which audience is this for?',
+					header: 'Audience',
+					options: [
+						{ id: 'opt_1', label: 'Board', description: 'High level' },
+						{ id: 'opt_2', label: 'Engineers', description: 'Details' },
+					],
+					multiSelect,
+					allowFreeText: false,
+				})
+				yield { kind: 'done', stopReason: 'end_turn' }
+			}
+			try {
+				const screen = await renderToScreen(<App ctx={ctx} />, { cols: 110, rows: 28 })
+				mounted = screen
+				await waitUntil(screen, () => painted(screen).includes('model'), 'not ready')
+				await submit(screen, 'go')
+				await openCockpit(screen)
+				release()
+				await waitUntil(
+					screen,
+					() => screen.viewport().join('\n').includes('Which audience is this for?'),
+					'the question was hidden behind the detail',
+				)
+				expect(screen.viewport().join('\n')).not.toContain('Agents · 2 agents')
+			} finally {
+				release()
+				delete sendOverride.current
+			}
+		},
+	)
+
 	it('shows active children automatically and preserves a draft through inspect and completion', async () => {
 		const alpha = agent({
 			viewId: 'agent-alpha',
@@ -1542,7 +1657,7 @@ describe('the agents cockpit', () => {
 			expect([...stoppedChildren].sort()).toEqual(['wf-a', 'wf-c'])
 		})
 
-		it('opens the workflow on its phases with enter and returns to the row with escape', async () => {
+		it('opens the workflow on its phases with enter and returns to the message box with escape', async () => {
 			activity.set([
 				flow('wf-a', { startedAt: Date.now() - 9_000 }),
 				flow('wf-c', { startedAt: Date.now() - 8_000 }),
@@ -1563,12 +1678,14 @@ describe('the agents cockpit', () => {
 			screen.press('\x1b')
 			await waitUntil(
 				screen,
-				() => /^ *❯ ◯ Release audit/mu.test(screen.viewport().join('\n')),
-				'escape did not return to the workflow row',
+				() => screen.viewport().join('\n').includes('Type a message'),
+				'escape did not give the message box back',
 			)
+			// The keyboard is the message box's, not the row's.
+			expect(screen.viewport().join('\n')).not.toMatch(/^ *❯ ◯ Release audit/mu)
 		})
 
-		it('draws the detail above the message box, with the status line still under it', async () => {
+		it('draws the detail in place of the message box and the status line, and gives them back on escape', async () => {
 			activity.set([
 				flow('wf-a', { startedAt: Date.now() - 9_000 }),
 				flow('wf-c', { startedAt: Date.now() - 8_000 }),
@@ -1584,28 +1701,34 @@ describe('the agents cockpit', () => {
 				'enter did not open the workflow phases',
 			)
 			const rows = screen.viewport()
+			const text = rows.join('\n')
 			const at = (pattern: RegExp) => rows.findIndex((row) => pattern.test(row))
 			const rules = rows.flatMap((row, index) => (/^─{20,}$/u.test(row) ? [index] : []))
-			const detail = at(/ Phases /u)
-			// The detail's own rule, then the message box's two rules (the box itself reads `…` while the
-			// detail has the keys), then the status line: the box is not replaced, the line is not hidden.
-			expect(rules.length, rows.join('\n')).toBeGreaterThanOrEqual(3)
-			const [first, boxTop, boxBottom] = [
-				rules[0] as number,
-				rules.at(-2) as number,
-				rules.at(-1) as number,
-			]
-			expect(detail).toBeGreaterThan(first)
-			expect(boxTop).toBeGreaterThan(detail)
-			expect(at(/model/u)).toBeGreaterThan(boxBottom)
-			// The detail ends on its key line right above the box (one spacing row), with no blank rows
-			// kept for log lines the workflow never wrote.
-			expect(boxTop - at(/esc back/u), rows.join('\n')).toBeLessThanOrEqual(2)
-			// The detail is one block of the height the rule gives, never the whole screen, and the
-			// conversation's header stays readable above it.
-			expect(boxTop - first).toBeLessThanOrEqual(workflowDetailHeight(40, false) + 1)
+			// One rule across the top of the detail, and no other: the message box's two rules are gone.
+			expect(rules, text).toHaveLength(1)
+			expect(text).not.toContain('Type a message')
+			expect(text).not.toContain('(/help for commands)')
+			expect(text).not.toMatch(/model/u)
+			const first = rules[0] as number
+			const top = at(/ Phases /u)
+			const key = at(/esc back/u)
+			expect(top).toBeGreaterThan(first)
+			// The key line is the last drawn row, directly under the box's bottom border.
+			expect(key, text).toBe(rows.map((row) => row.trim() !== '').lastIndexOf(true))
+			expect(rows[key - 1]).toMatch(/^ *╰/u)
+			// The box fills the rest of the screen: the detail is the rule's height, no matter how few agents it lists.
+			expect(key - first + 2).toBeGreaterThanOrEqual(workflowDetailHeight(40) - 1)
 			expect(first).toBeGreaterThan(2)
-			expect(rows.join('\n')).toContain('Namzu')
+			expect(text).toContain('Namzu')
+			expect(rows[key]).toContain('↑↓ select')
+			expect(rows[key]).toContain('x stop workflow')
+			expect(rows[key]).not.toContain('space close')
+			screen.press('\x1b')
+			await waitUntil(
+				screen,
+				() => screen.viewport().join('\n').includes('Type a message'),
+				'the message box did not come back',
+			)
 		})
 
 		it('moves with j and k, goes deeper with right and back with left, and closes with left at the top or with space', async () => {
@@ -1645,15 +1768,16 @@ describe('the agents cockpit', () => {
 				() => / Phases /u.test(screen.viewport().join('\n')),
 				'left did not go back',
 			)
-			// Left at the top closes the view and gives the row its keys back.
+			// Left at the top closes the view and gives the message box its keys back.
 			screen.press('\x1b[D')
 			await waitUntil(
 				screen,
-				() => /^ *❯ ◯ Release audit/mu.test(screen.viewport().join('\n')),
+				() => screen.viewport().join('\n').includes('Type a message'),
 				'left at the top did not close',
 			)
 			expect(screen.viewport().join('\n')).not.toMatch(/ Phases /u)
 			// Space closes it from anywhere.
+			await focusWorkflow(screen, 1)
 			screen.press('\r')
 			await waitUntil(screen, () => / Phases /u.test(screen.viewport().join('\n')), 'not reopened')
 			screen.press(' ')
@@ -2858,10 +2982,10 @@ describe('agent explorer projection', () => {
 					selectedId={research.viewId}
 					focus="phases"
 					terminalRows={28}
-					terminalColumns={120}
+					terminalColumns={60}
 				/>
 			</Box>,
-			{ cols: 120, rows: 28 },
+			{ cols: 60, rows: 28 },
 		)
 		mounted = screen
 		const frame = screen.viewport().join('\n')
@@ -4786,5 +4910,310 @@ describe('Up and Down between the box and the task rows', () => {
 		await until(screen, () => !railLive(screen))
 		screen.press('h')
 		await until(screen, () => /❯ h/u.test(text(screen)))
+	})
+})
+
+describe('teammates on the rail', () => {
+	const mount = async () => {
+		const screen = await renderToScreen(<App ctx={ctx} />, { cols: 110, rows: 28 })
+		mounted = screen
+		await waitUntil(screen, () => painted(screen).includes('model'), 'not ready')
+		return screen
+	}
+	const text = (screen: Screen) => screen.viewport().join('\n')
+	const idleTeammate = () => {
+		const since = Date.now() - 2_000
+		activity.set([
+			agent({
+				viewId: 'v-one',
+				agentId: 'teammate-type',
+				description: 'one works',
+				background: true,
+				status: 'completed',
+				completedAt: since,
+			}),
+		])
+		teamState.set({
+			members: [{ name: 'one', viewId: 'v-one', state: 'idle', color: 'blue', since }],
+			tasks: [
+				{ id: '1', subject: 'write the parser', status: 'completed', owner: 'one', blockedBy: [] },
+			],
+		})
+	}
+	afterEach(() => {
+		teamState.set({ members: [], tasks: [] })
+	})
+
+	it('lists an idle teammate by name with its state, which a finished background agent would not have', async () => {
+		idleTeammate()
+		const screen = await mount()
+		await waitUntil(screen, () => /one\s.*idle · \d+s/u.test(text(screen)), 'no idle row')
+	})
+
+	it('asks before stopping a teammate: the first x asks on the key line, the second stops it', async () => {
+		stoppedChildren.length = 0
+		idleTeammate()
+		const screen = await mount()
+		await waitUntil(screen, () => /idle · \d+s/u.test(text(screen)), 'no idle row')
+		screen.press('\x1b[B')
+		await waitUntil(
+			screen,
+			() => text(screen).includes('enter to view · x to stop'),
+			'rail not focused',
+		)
+		screen.press('x')
+		await waitUntil(screen, () => text(screen).includes('x again to stop one'), 'no question')
+		expect(stoppedChildren).toEqual([])
+		screen.press('x')
+		await waitUntil(screen, () => stoppedChildren.length === 1, 'second x did not stop it')
+		expect(stoppedChildren).toEqual(['v-one'])
+	})
+
+	it('writes /team as the members and /team tasks as every task', async () => {
+		idleTeammate()
+		teamState.set({
+			tasks: [
+				{ id: '1', subject: 'write the parser', status: 'completed', owner: 'one', blockedBy: [] },
+				{ id: '2', subject: 'test the parser', status: 'pending', blockedBy: ['1'] },
+			],
+		})
+		const screen = await mount()
+		await submit(screen, '/team')
+		await waitUntil(screen, () => painted(screen).includes('1/2 tasks done'), 'no /team answer')
+		await submit(screen, '/team tasks')
+		await waitUntil(screen, () => painted(screen).includes('#2 □ test the parser'), 'no task list')
+	})
+
+	it('writes what the team mails to the lead as folded lines and a finished line', async () => {
+		idleTeammate()
+		const screen = await mount()
+		teamState.mail({ summary: 'first', text: 'one body' })
+		teamState.mail({ summary: 'second', text: 'two body' })
+		await waitUntil(screen, () => text(screen).includes('2 messages from @one'), 'no folded line')
+		expect(text(screen)).toContain('(ctrl+o to expand)')
+		expect(text(screen)).not.toContain('one body')
+		teamState.mail({
+			kind: 'idle',
+			text: JSON.stringify({ idleReason: 'available', result: 'wrote the parser' }),
+		})
+		await waitUntil(
+			screen,
+			() => text(screen).includes('Teammate @one finished'),
+			'no finished line',
+		)
+		expect(text(screen)).toContain('wrote the parser')
+		expect(text(screen)).not.toContain('is idle')
+		teamState.mail({ kind: 'shutdown_response', text: JSON.stringify({ approve: true }) })
+		await waitUntil(
+			screen,
+			() => text(screen).includes('Teammate @one shut down'),
+			'no shut down line',
+		)
+		expect(text(screen)).not.toContain('left the team')
+	})
+
+	it('shows a refused shutdown and a plan waiting, in plain rows', async () => {
+		idleTeammate()
+		const screen = await mount()
+		teamState.mail({
+			kind: 'shutdown_response',
+			text: JSON.stringify({ approve: false, reason: 'tests still run' }),
+		})
+		await waitUntil(screen, () => text(screen).includes('Shutdown refused by @one'), 'no refusal')
+		expect(text(screen)).toContain('Reason: tests still run')
+		teamState.mail({ kind: 'plan_request', text: JSON.stringify({ plan: 'step one' }) })
+		await waitUntil(
+			screen,
+			() => text(screen).includes('Plan approval request from @one'),
+			'no plan request',
+		)
+	})
+
+	it('opens a teammate with its name on the prompt and says what Esc does', async () => {
+		childMessageBridge.current = vi.fn(async () => ({
+			kind: 'queued' as const,
+			taskId: 'task',
+			state: 'running',
+			parentNotice: 'admitted',
+		}))
+		idleTeammate()
+		const screen = await mount()
+		await waitUntil(screen, () => /idle · \d+s/u.test(text(screen)), 'no idle row')
+		screen.press('\x1b[B')
+		await waitUntil(screen, () => text(screen).includes('enter to'), 'rail not focused')
+		screen.press('\x1b[B')
+		await waitUntil(screen, () => text(screen).includes('enter to view'), 'row not selected')
+		screen.press('\r')
+		await waitUntil(screen, () => text(screen).includes('esc to return to team lead'), 'no hint')
+		expect(text(screen)).toMatch(/@one\s+Message this teammate/u)
+	})
+
+	it('interrupts a working teammate with Esc, keeping its transcript open; Esc on an idle one goes back', async () => {
+		interruptedTeammates.length = 0
+		stoppedChildren.length = 0
+		childMessageBridge.current = vi.fn(async () => ({
+			kind: 'queued' as const,
+			taskId: 'task',
+			state: 'running',
+			parentNotice: 'admitted',
+		}))
+		activity.set([
+			agent({
+				viewId: 'v-one',
+				agentId: 'teammate-type',
+				description: 'one works',
+				background: true,
+				status: 'working',
+			}),
+		])
+		teamState.set({
+			members: [{ name: 'one', viewId: 'v-one', state: 'working', color: 'blue', since: 0 }],
+			tasks: [],
+		})
+		const screen = await mount()
+		await waitUntil(screen, () => /one\s.*working/u.test(text(screen)), 'no working row')
+		screen.press('\x1b[B')
+		await waitUntil(screen, () => text(screen).includes('enter to'), 'rail not focused')
+		screen.press('\x1b[B')
+		await waitUntil(screen, () => text(screen).includes('enter to view'), 'row not selected')
+		screen.press('\r')
+		await waitUntil(screen, () => text(screen).includes('esc to interrupt'), 'no interrupt hint')
+		screen.press('\x1b')
+		await waitUntil(screen, () => interruptedTeammates.length === 1, 'Esc did not interrupt')
+		expect(interruptedTeammates).toEqual(['v-one'])
+		// Not stopped, and still open.
+		expect(stoppedChildren).toEqual([])
+		expect(text(screen)).toMatch(/@one\s+Message this teammate/u)
+		// Once the teammate is idle, the hint changes and Esc goes back to the lead.
+		const since = Date.now()
+		activity.set([
+			agent({
+				viewId: 'v-one',
+				agentId: 'teammate-type',
+				description: 'one works',
+				background: true,
+				status: 'cancelled',
+				interrupted: true,
+				completedAt: since,
+			}),
+		])
+		teamState.set({
+			members: [{ name: 'one', viewId: 'v-one', state: 'idle', color: 'blue', since }],
+		})
+		await waitUntil(
+			screen,
+			() => text(screen).includes('esc to return to team lead'),
+			'no return hint',
+		)
+		screen.press('\x1b')
+		await waitUntil(
+			screen,
+			() => !/@one\s+Message this teammate/u.test(text(screen)),
+			'did not return',
+		)
+		expect(interruptedTeammates).toEqual(['v-one'])
+		// The cut-short turn is not written as a stopped agent: the team's own line says it.
+		expect(text(screen)).not.toContain('was stopped')
+	})
+
+	it('opens the folded idle row with Enter', async () => {
+		const since = Date.now() - 2_000
+		const names = ['a', 'b', 'c', 'd']
+		activity.set(
+			names.map((name) =>
+				agent({
+					viewId: `v-${name}`,
+					agentId: 'teammate-type',
+					description: `${name} works`,
+					background: true,
+					status: 'completed',
+					completedAt: since,
+				}),
+			),
+		)
+		teamState.set({
+			members: names.map((name) => ({
+				name,
+				viewId: `v-${name}`,
+				state: 'idle' as const,
+				color: 'blue',
+				since,
+			})),
+			tasks: [],
+		})
+		const screen = await mount()
+		await waitUntil(screen, () => text(screen).includes('4 idle agents'), 'no folded row')
+		screen.press('\x1b[B')
+		await waitUntil(
+			screen,
+			() => text(screen).includes('enter to expand'),
+			'folded row not selected',
+		)
+		expect(text(screen)).not.toContain('ctrl+x ctrl+k')
+		screen.press('\r')
+		await waitUntil(screen, () => !text(screen).includes('4 idle agents'), 'did not expand')
+		for (const name of names) expect(text(screen)).toMatch(new RegExp(`◯ ${name}\\s`, 'u'))
+	})
+
+	it("draws the waiting box in a waiting teammate's own transcript", async () => {
+		childMessageBridge.current = vi.fn(async () => ({
+			kind: 'queued' as const,
+			taskId: 'task',
+			state: 'running',
+			parentNotice: 'admitted',
+		}))
+		activity.set([
+			agent({
+				viewId: 'v-one',
+				agentId: 'teammate-type',
+				description: 'one works',
+				background: true,
+				status: 'working',
+			}),
+		])
+		teamState.set({
+			members: [
+				{
+					name: 'one',
+					viewId: 'v-one',
+					state: 'waiting',
+					color: 'blue',
+					since: 0,
+					ask: { tool: 'bash', action: 'touch a.txt' },
+				},
+			],
+			tasks: [],
+		})
+		const screen = await mount()
+		await waitUntil(screen, () => /one\s.*waiting for you/u.test(text(screen)), 'no waiting row')
+		screen.press('\x1b[B')
+		await waitUntil(screen, () => text(screen).includes('enter to'), 'rail not focused')
+		screen.press('\x1b[B')
+		await waitUntil(screen, () => text(screen).includes('enter to view'), 'row not selected')
+		screen.press('\r')
+		await waitUntil(
+			screen,
+			() => text(screen).includes('Waiting for team lead approval'),
+			'no waiting box',
+		)
+		expect(text(screen)).toContain('touch a.txt')
+		expect(text(screen)).toContain('The request was sent to the team lead.')
+		teamState.set({
+			members: [
+				{
+					name: 'one',
+					viewId: 'v-one',
+					state: 'waiting',
+					color: 'blue',
+					since: 0,
+					awaitingPlan: true,
+				},
+			],
+		})
+		await waitUntil(
+			screen,
+			() => text(screen).includes('Plan submitted for team lead approval'),
+			'no plan box',
+		)
 	})
 })

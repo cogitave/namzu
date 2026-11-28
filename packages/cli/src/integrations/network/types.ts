@@ -5,6 +5,8 @@ export interface JoinRequestView {
 	readonly requestId: string
 	/** What the joining machine calls itself. */
 	readonly name: string
+	/** The joining machine's id, so one machine that asks again is one request, not several. */
+	readonly machineId?: string
 	/** The short code both screens show, `482 913`. */
 	readonly code: string
 	readonly sourceAddr: string
@@ -28,7 +30,7 @@ export interface TrustedNetworkView {
 export interface AutoJoinView {
 	readonly machineId: string
 	readonly name: string
-	readonly mode: 'trusted-network' | 'always'
+	readonly mode: 'trusted-network' | 'always' | 'same-computer'
 	/** The trusted network's name, when that is why. */
 	readonly network?: string
 	readonly at: number
@@ -141,5 +143,7 @@ export type NetworkSettings = {
 	readonly enabled: 'auto' | boolean
 	readonly acceptMail: MailSetting
 	readonly autoAdmit: AutoAdmitSetting
+	/** Absent means true. */
+	readonly sameComputer?: boolean
 	readonly machineName?: string
 }

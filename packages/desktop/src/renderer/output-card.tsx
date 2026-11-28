@@ -5,6 +5,8 @@ import {
 	Download,
 	ExternalLink,
 	FileText,
+	FolderOpen,
+	Image as PictureIcon,
 	TriangleAlert,
 } from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -16,6 +18,7 @@ import {
 	type OutputGroupView,
 	cardAccessibleName,
 	outputGroupView,
+	sharedFilesOf,
 	turnOutputCards,
 } from './output-card-model.js'
 import type { OutputFile } from './outputs-model.js'
@@ -30,6 +33,8 @@ export interface OutputCardsContextValue {
 		'readSessionOutput' | 'openSessionOutput' | 'describeSessionOutputs' | 'saveSessionOutput'
 	>
 	sessionId: string
+	/** The conversation's folder: a handed-over file outside it opens in its own program, not beside the conversation. */
+	projectPath?: string
 	/** Result files found by the host that no receipt names. */
 	made: readonly OutputFile[]
 	/** Shows the output beside the conversation. */
@@ -68,19 +73,32 @@ function CardActions({ card, ctx }: { card: OutputCard; ctx: OutputCardsContextV
 	useEffect(() => () => window.clearTimeout(timer.current), [])
 	if (card.state !== 'done') return null
 	const fail = (what: string) => (failure: unknown) => ctx.onNotice(plainErrorText(failure, what))
-	const open = (target: 'browser' | 'system') =>
+	const open = (target: 'browser' | 'system' | 'file-manager') =>
 		void (
 			ctx.api.openSessionOutput
 				? ctx.api.openSessionOutput(ctx.sessionId, card.path, target)
 				: Promise.reject(new Error('Opening is not available.'))
-		).catch(fail(target === 'browser' ? 'open the page' : 'open the file'))
+		).catch(
+			fail(
+				target === 'browser'
+					? 'open the page'
+					: target === 'file-manager'
+						? 'show the file in its folder'
+						: 'open the file',
+			),
+		)
 	const copy = () =>
 		void (async () => {
 			const read = ctx.api.readSessionOutput
 			if (!read) throw new Error('Copying is not available.')
 			const content = await read(ctx.sessionId, card.path)
-			if (content.text === undefined) throw new Error('This file is not text.')
-			await copyPlainText(content.text)
+			if (card.generated) {
+				if (content.image === undefined) throw new Error('This picture is too large to copy.')
+				await copyImageDataUrl(content.image)
+			} else {
+				if (content.text === undefined) throw new Error('This file is not text.')
+				await copyPlainText(content.text)
+			}
 			setCopied(true)
 			window.clearTimeout(timer.current)
 			timer.current = window.setTimeout(() => setCopied(false), 1500)
@@ -115,12 +133,29 @@ function CardActions({ card, ctx }: { card: OutputCard; ctx: OutputCardsContextV
 					<ExternalLink aria-hidden />
 				</button>
 			)}
+			{card.canShowInFolder && (
+				<button
+					type="button"
+					className="output-card-action"
+					title="Show in folder"
+					aria-label={`Show ${card.name} in its folder`}
+					onClick={() => open('file-manager')}
+				>
+					<FolderOpen aria-hidden />
+				</button>
+			)}
 			{card.canCopy && (
 				<button
 					type="button"
 					className="output-card-action"
-					title={copied ? 'Copied' : 'Copy the text'}
-					aria-label={copied ? 'Copied' : `Copy the text of ${card.name}`}
+					title={copied ? 'Copied' : card.generated ? 'Copy the picture' : 'Copy the text'}
+					aria-label={
+						copied
+							? 'Copied'
+							: card.generated
+								? `Copy the picture ${card.name}`
+								: `Copy the text of ${card.name}`
+					}
 					onClick={copy}
 				>
 					<Copy aria-hidden />
@@ -141,33 +176,87 @@ function CardActions({ card, ctx }: { card: OutputCard; ctx: OutputCardsContextV
 	)
 }
 
-/** One compact row: a document icon, the title, one state word, a chevron. */
+/** Puts a picture on the clipboard from the `data:` URL the host read it as. */
+async function copyImageDataUrl(dataUrl: string): Promise<void> {
+	const blob = await (await fetch(dataUrl)).blob()
+	await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })])
+}
+
+/** The picture of a generated image card, read through the host like a copy; nothing while it loads or when it is too large to show. */
+function useCardPicture(card: OutputCard, ctx: OutputCardsContextValue): string | undefined {
+	const [picture, setPicture] = useState<string | undefined>(undefined)
+	const read = ctx.api.readSessionOutput
+	const wanted = card.generated !== undefined && card.state === 'done'
+	useEffect(() => {
+		if (!wanted || !read) return
+		let current = true
+		read(ctx.sessionId, card.path).then(
+			(content) => current && setPicture(content.image),
+			() => undefined,
+		)
+		return () => {
+			current = false
+		}
+	}, [wanted, read, ctx.sessionId, card.path])
+	return picture
+}
+
+const slashes = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+
+/** A handed-over file that sits outside the conversation's folder, which the Files pane cannot show. */
+function outsideFolder(card: OutputCard, projectPath: string | undefined): boolean {
+	if (!card.shared || !projectPath) return false
+	const root = slashes(projectPath)
+	return !slashes(card.path).startsWith(`${root}/`)
+}
+
+/** One compact row: a document icon (a picture icon for a generated image), the title, one state word, a chevron. */
 export function OutputCardView({ card, ctx }: { card: OutputCard; ctx: OutputCardsContextValue }) {
 	const [opened, setOpened] = useState(false)
+	const outside = outsideFolder(card, ctx.projectPath)
+	const picture = useCardPicture(card, ctx)
+	const beside = card.canOpen && !outside
+	const press = () => {
+		setOpened(true)
+		if (!outside) return ctx.onOpen(card.path)
+		const target = card.canOpenWithSystem ? 'system' : 'file-manager'
+		void (
+			ctx.api.openSessionOutput
+				? ctx.api.openSessionOutput(ctx.sessionId, card.path, target)
+				: Promise.reject(new Error('Opening is not available.'))
+		).catch((failure: unknown) => ctx.onNotice(plainErrorText(failure, 'open the file')))
+	}
 	const word = opened && card.state === 'done' ? 'Opened' : card.stateWord
 	const failed = card.state === 'failed'
 	const body = (
 		<>
 			<span className="output-card-icon" aria-hidden="true">
-				{failed ? <TriangleAlert /> : <FileText />}
+				{failed ? <TriangleAlert /> : card.generated ? <PictureIcon /> : <FileText />}
 			</span>
 			<span className="output-card-name">{card.name}</span>
 			<span className="output-card-state">{word}</span>
-			{card.canOpen && <ChevronRight className="output-card-chevron" aria-hidden />}
+			{beside && <ChevronRight className="output-card-chevron" aria-hidden />}
 		</>
 	)
 	const title = card.reason ? `${card.kindLine}. ${card.reason}` : card.kindLine
 	return (
-		<div className="output-card" data-output-card={card.path} data-state={card.state} title={title}>
+		<div
+			className="output-card"
+			data-output-card={card.path}
+			data-state={card.state}
+			data-generated={card.generated ? '' : undefined}
+			title={title}
+		>
 			{card.canOpen ? (
 				<button
 					type="button"
 					className="output-card-main"
-					aria-label={cardAccessibleName(card)}
-					onClick={() => {
-						setOpened(true)
-						ctx.onOpen(card.path)
-					}}
+					aria-label={
+						outside
+							? `${card.name}, ${card.kindLine}. ${card.canOpenWithSystem ? 'Open with the app for this kind of file.' : 'Show in its folder.'}`
+							: cardAccessibleName(card)
+					}
+					onClick={press}
 				>
 					{body}
 				</button>
@@ -176,7 +265,17 @@ export function OutputCardView({ card, ctx }: { card: OutputCard; ctx: OutputCar
 					{body}
 				</div>
 			)}
+			{picture && card.generated && (
+				<img
+					className="output-card-picture"
+					src={picture}
+					alt={card.generated.prompt}
+					data-generated-image={card.path}
+				/>
+			)}
+			{card.generated && <span className="output-card-caption">{card.generated.prompt}</span>}
 			{failed && card.reason && <span className="output-card-reason">{card.reason}</span>}
+			{card.caption && <span className="output-card-caption">{card.caption}</span>}
 			<CardActions card={card} ctx={ctx} />
 			{card.state === 'writing' && <span className="output-card-progress" aria-hidden="true" />}
 		</div>
@@ -223,8 +322,11 @@ export function TurnOutputs({
 		() => [
 			...(changes?.files.map((file) => file.path) ?? []),
 			...(ctx?.made.filter((file) => file.turn === turn).map((file) => file.path) ?? []),
+			...sharedFilesOf({ timeline: thread.timeline, tools: thread.tools }, turn).map(
+				(file) => file.path,
+			),
 		],
-		[changes, ctx?.made, turn],
+		[changes, ctx?.made, turn, thread.timeline, thread.tools],
 	)
 	const details = useDetails(ctx, paths, settled)
 	const { timeline, tools, turns, undo, running, activeToolIds } = thread

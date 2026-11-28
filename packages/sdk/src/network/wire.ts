@@ -110,9 +110,21 @@ export const JoinRequestSchema = z
 			.max(MAX_NAME_LENGTH * 2),
 		publicKey: z.string().min(1).max(256),
 		nonce: z.string().min(16).max(64),
+		/**
+		 * Proof that the joiner holds this computer's secret (base64 HMAC; see `computer.ts`). Optional: an
+		 * older member rejects the field, so a joiner that gets `bad_request` asks again without it.
+		 */
+		computerProof: z.string().length(44).optional(),
 	})
 	.strict()
 export type JoinRequest = z.infer<typeof JoinRequestSchema>
+
+/**
+ * The joiner withdraws its waiting request (the person cancelled). Sent on a connection of its own, because
+ * a request that merely loses its connection stays waiting: another terminal of the same machine asks again.
+ * It names no request: the machine's certificate says whose request goes.
+ */
+export const JoinCancelRequestSchema = z.object({ ...head('join_cancel') }).strict()
 
 export const HelloRequestSchema = z
 	.object({
@@ -229,6 +241,7 @@ export type NetNoticeRequest = z.infer<typeof NetNoticeRequestSchema>
 export const NetRequestSchema = z.discriminatedUnion('op', [
 	PingNetRequestSchema,
 	JoinRequestSchema,
+	JoinCancelRequestSchema,
 	HelloRequestSchema,
 	MembersSyncRequestSchema,
 	JoinPendingRequestSchema,
@@ -242,7 +255,11 @@ export type NetRequest = z.infer<typeof NetRequestSchema>
 export type NetOp = NetRequest['op']
 
 /** The only operations a machine that is not a member may use. */
-export const PREAUTH_OPS: ReadonlySet<NetOp> = new Set<NetOp>(['ping_net', 'join_request'])
+export const PREAUTH_OPS: ReadonlySet<NetOp> = new Set<NetOp>([
+	'ping_net',
+	'join_request',
+	'join_cancel',
+])
 
 export const DeliverReplySchema = z
 	.object({ status: z.enum(['queued', 'held', 'refused']), reason: z.string().max(200).optional() })

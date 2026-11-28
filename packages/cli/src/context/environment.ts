@@ -43,7 +43,12 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { type as osType, release } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { type CommandShell, hostCommandShell, isWindowsBash } from '@namzu/sdk'
+import {
+	type CommandShell,
+	hostCommandShell,
+	isWindowsBash,
+	nodeDirectoryToAppend,
+} from '@namzu/sdk'
 
 import type { PermissionMode } from '../permissions/mode.js'
 
@@ -239,10 +244,20 @@ export interface EnvironmentFacts {
 	/** The resolver used by host command execution, never the login `$SHELL`. */
 	readonly executionShell?: CommandShell
 	/**
+	 * Set when the user's PATH has no `node`: the directory of the runtime's own
+	 * binary, which shell commands get at the end of their PATH.
+	 */
+	readonly nodeDirectory?: string
+	/**
 	 * This surface offers computer use as a switch the person controls. Said whether the switch is
 	 * on or off, so turning it on never rewrites the cached prompt prefix.
 	 */
 	readonly computerUseOffer?: boolean
+	/**
+	 * What this session can do with skills: `save` is true when the `save_skill` tool is among its
+	 * tools (the interactive terminal and the desktop app), false for a run nobody confirms in.
+	 */
+	readonly skills?: { readonly save: boolean }
 	/** The switch is on but the desktop did not start: why, in one line. */
 	readonly computerUseFailure?: string
 }
@@ -277,6 +292,7 @@ export interface EnvironmentProbe {
 	readonly git?: (cwd: string, args: readonly string[]) => Promise<string | null>
 	readonly osVersion?: () => string
 	readonly executionShell?: () => CommandShell
+	readonly nodeDirectory?: () => string | undefined
 }
 
 export async function readEnvironmentFacts(
@@ -309,7 +325,17 @@ export async function readEnvironmentFacts(
 			: {}),
 		osVersion: (probe.osVersion ?? (() => `${osType()} ${release()}`))(),
 		executionShell: (probe.executionShell ?? hostCommandShell)(),
+		...nodeDirectoryFact((probe.nodeDirectory ?? ownNodeDirectory)()),
 	}
+}
+
+function ownNodeDirectory(): string | undefined {
+	const path = process.env.PATH
+	return path === undefined ? undefined : nodeDirectoryToAppend(path)
+}
+
+function nodeDirectoryFact(dir: string | undefined): { nodeDirectory?: string } {
+	return dir === undefined ? {} : { nodeDirectory: dir }
 }
 
 /** How {@link composeEnvironmentPrompt} is read. */
@@ -368,6 +394,17 @@ const FACTS_FRAMING =
 export const COMPUTER_USE_OFFER_FACT =
 	'Computer use (seeing the screen, the mouse and the keyboard) is a switch the person controls. When no computer_use tool is in your tool list it is off, or it is on and could not start (a reason is given to you when that is so). The person turns it on with /config computerUse.enabled on (or Settings, Tools), and the tool appears from their next message. You never turn it on yourself; if you need it, say so in one line and tell them that.'
 
+/** What a session knows about creating skills, so a question about it is answered without a search. */
+export function skillFactLines(save: boolean): string[] {
+	if (!save)
+		return [
+			'Skills: saving a skill is not available in this place (no save_skill tool). A question about creating skills is answered directly, without exploring the file system; show a draft if asked and say plainly that saving is not available in this place. Never tell the person to open a terminal.',
+		]
+	return [
+		'Skills: a skill is a folder with one SKILL.md (a name, a description, instructions) that later conversations load. Create or improve one with the skill-creator skill (interview, show the draft, then save with the save_skill tool: the person sees the whole file, picks where it goes or cancels, and it is usable from their next message). Never write a SKILL.md into a skills folder by hand. A question about creating skills is answered directly, without exploring the file system. Do not tell the person to open a terminal.',
+	]
+}
+
 export function composeEnvironmentPrompt(
 	facts: EnvironmentFacts,
 	options: EnvironmentPromptOptions = {},
@@ -403,9 +440,15 @@ export function composeEnvironmentPrompt(
 			)
 		}
 	}
+	if (facts.nodeDirectory) {
+		lines.push(
+			`No \`node\` is on the user's PATH. Shell commands still find the runtime's own \`node\` because its directory, \`${facts.nodeDirectory}\`, is added at the end of their PATH; so are the tools beside it. Use that one rather than searching the machine for another.`,
+		)
+	}
 	if (facts.boundary) lines.push(...boundaryLines(facts.boundary, stable))
 	if (facts.wsl) lines.push(...wslLines(facts.wsl, facts.boundary))
 	if (facts.host === 'desktop') lines.push(DESKTOP_PREVIEW_FACT)
+	if (facts.skills) lines.push(...skillFactLines(facts.skills.save))
 	if (facts.computerUseOffer) lines.push(COMPUTER_USE_OFFER_FACT)
 	if (facts.computerUseOffer && facts.computerUseFailure)
 		lines.push(
@@ -519,7 +562,7 @@ function wslLines(wsl: WslFacts, boundary: ExecutionBoundary | undefined): strin
 		? 'They are outside the sandbox, so a command there needs `/add dir` or the sandbox escape.'
 		: `They are outside the working directory, so ${fileTools}.`
 	const interop = wsl.interop
-		? `Windows programs start from the shell through WSL interop, by their \`.exe\` name: \`powershell.exe -NoProfile -Command ...\`, \`cmd.exe /c ...\`, \`explorer.exe .\` (it exits 1 even when it succeeds). \`cmd.exe\` started from a Linux directory warns that UNC paths are unsupported and falls back to C:\\Windows, so \`cd\` under \`${root}c\` first or use \`powershell.exe\`. If a name is not found, the Windows side of \`PATH\` was not appended; \`cmd.exe\` is under \`${wslSystem32(root)}\` and \`powershell.exe\` under its \`WindowsPowerShell/v1.0\`.${sandboxed ? ' The sandbox does not mount the Windows drives those programs live on, so running one needs the sandbox escape.' : ''}`
+		? `Windows programs start from the shell through WSL interop, by their \`.exe\` name: \`powershell.exe -NoProfile -Command ...\`, \`cmd.exe /c ...\`, \`explorer.exe .\` (it exits 1 even when it succeeds). A Windows program with a window does not return until it is closed, so open one detached, as \`cmd.exe /c start "" <path>\`, or run it in the background. After opening a program or file for the person, do not check or focus its window with the screen tools unless asked. \`cmd.exe\` started from a Linux directory warns that UNC paths are unsupported and falls back to C:\\Windows, so \`cd\` under \`${root}c\` first or use \`powershell.exe\`. If a name is not found, the Windows side of \`PATH\` was not appended; \`cmd.exe\` is under \`${wslSystem32(root)}\` and \`powershell.exe\` under its \`WindowsPowerShell/v1.0\`.${sandboxed ? ' The sandbox does not mount the Windows drives those programs live on, so running one needs the sandbox escape.' : ''}`
 		: 'WSL interop is off here, so Windows `.exe` programs cannot be started from the shell.'
 	return [
 		`This machine is Windows Subsystem for Linux${wsl.distro ? ` (distro \`${wsl.distro}\`)` : ''}. ${drives} ${reach}`,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { networkInterfaces } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import {
 	type AuditEntry,
@@ -23,6 +23,7 @@ import { runsUnderAny } from '../peers/process-ancestry.js'
 import { resolvePeerRuntime } from '../peers/runtime.js'
 import type { NetworkLink } from '../peers/runtime.js'
 import { restrictToOwner } from '../providers/credential-store.js'
+import { secretForHome } from './computer-secret.js'
 import {
 	type ControlServer,
 	PERSON_ONLY_OPS,
@@ -56,6 +57,13 @@ export interface NetworkRuntimeOptions {
 	readonly interactive: boolean
 	/** A one-line notice for the person: a join request, a machine joined, held mail, how a message ended. */
 	readonly notify: (text: string) => void
+	/**
+	 * A quiet, passing notice for the footer (not a transcript row): one for each machine that asks to join,
+	 * once per session of this terminal. Without it the same sentence goes through `notify`.
+	 */
+	readonly notice?: (key: string, text: string) => void
+	/** How many machines wait for an Allow, whenever that number changes (and once at the first look). */
+	readonly onJoinRequests?: (count: number) => void
 	/** The ref of the session this terminal runs, once it has one. */
 	readonly ownRef?: () => string | undefined
 	// Seams for tests; production passes none of them.
@@ -70,6 +78,8 @@ export interface NetworkRuntimeOptions {
 	readonly listenPort?: number
 	readonly browseMs?: number
 	readonly hostname?: string
+	/** The OS user's home directory; the default Namzu home is `<osHome>/.namzu`. Tests only. */
+	readonly osHome?: string
 	/** Which local network an address is on; tests pass one so no gateway is read. */
 	readonly networkIdentity?: (address: string) => Promise<string | undefined>
 }
@@ -181,6 +191,9 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
 	let previous: NetworkSummary | undefined
 	let previousMachines: ReadonlyMap<string, string> | undefined
 	const seenOutcomes = new Set<string>()
+	/** Machines this terminal already said something about: a machine that asks again is the same news. */
+	const announcedJoiners = new Set<string>()
+	let reportedJoinCount: number | undefined
 	const pid = options.pid ?? process.pid
 
 	const current = (): NetworkControl => controller ?? client
@@ -225,8 +238,17 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
 					interfaces: eligible,
 					clock,
 				})
+			const own = await secretForHome(options.home, env, hardenDirectory, options.osHome)
+			const hostName = (options.hostname ?? hostname()).split('.')[0] || 'this-machine'
+			// A service home is a machine of its own: say which one, so a roster of one computer reads.
+			const machineName =
+				options.settings.machineName ??
+				(own.serviceName ? `${hostName} (${own.serviceName})` : undefined)
 			service = createNamzuNetwork({
 				home: options.home,
+				...(own.source ? { machineSecret: own.source } : {}),
+				hardenDirectory,
+				sameComputer: () => options.settings.sameComputer !== false,
 				host,
 				interactive: true,
 				discovery,
@@ -238,7 +260,7 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
 				...(options.networkIdentity ? { networkIdentity: options.networkIdentity } : {}),
 				...(options.allowLoopback ? { allowLoopback: true } : {}),
 				...(options.settings.enabled === true ? { anyNetwork: true } : {}),
-				...(options.settings.machineName ? { machineName: options.settings.machineName } : {}),
+				...(machineName ? { machineName } : {}),
 				...(options.listenPort !== undefined ? { listenPort: options.listenPort } : {}),
 				...(options.browseMs !== undefined ? { browseMs: options.browseMs } : {}),
 				...(options.hostname ? { hostname: options.hostname } : {}),
@@ -306,20 +328,32 @@ export function createNetworkRuntime(options: NetworkRuntimeOptions): NetworkRun
 		}
 		const before = previous
 		previous = now
-		const joinsBefore = new Set(before?.joinRequests.map((j) => j.requestId))
-		for (const join of now.joinRequests)
-			if (!joinsBefore.has(join.requestId))
-				options.notify(
-					`${join.name} wants to join your Namzu network (code ${join.code}, from ${join.sourceAddr}). /peers to allow or deny.`,
-				)
+		// Join requests are one footer mark (how many wait) and, for each machine, one passing line the first
+		// time it asks: never a transcript row per request, however often the machine asks again.
+		const waiting = now.joinRequests.length
+		if (waiting !== reportedJoinCount) {
+			reportedJoinCount = waiting
+			options.onJoinRequests?.(waiting)
+		}
+		for (const join of now.joinRequests) {
+			const who = join.machineId ?? `${join.name}@${join.sourceAddr}`
+			if (announcedJoiners.has(who)) continue
+			announcedJoiners.add(who)
+			const text = `${join.name} wants to join your Namzu network. /peers to allow or deny.`
+			if (options.notice) options.notice(`network-join:${who}`, text)
+			else options.notify(text)
+		}
+		if (announcedJoiners.size > 256) announcedJoiners.clear()
 		const ref = options.ownRef?.()
 		const autoBefore = new Set(before?.autoJoined.map((j) => `${j.machineId}:${j.at}`))
 		for (const joined of now.autoJoined)
 			if (!autoBefore.has(`${joined.machineId}:${joined.at}`) && before !== undefined)
 				options.notify(
-					joined.mode === 'always'
-						? `${joined.name} joined your Namzu network automatically (setting network.autoAdmit is always). Set it to trusted-networks to be asked again.`
-						: `${joined.name} joined your Namzu network automatically (trusted network ${joined.network}). \`namzu peers untrust ${joined.network}\` stops that.`,
+					joined.mode === 'same-computer'
+						? `${joined.name} joined from this computer.`
+						: joined.mode === 'always'
+							? `${joined.name} joined your Namzu network automatically (setting network.autoAdmit is always). Set it to trusted-networks to be asked again.`
+							: `${joined.name} joined your Namzu network automatically (trusted network ${joined.network}). \`namzu peers untrust ${joined.network}\` stops that.`,
 				)
 		const heldBefore = new Set(before?.held.map((h) => h.id))
 		for (const held of now.held)

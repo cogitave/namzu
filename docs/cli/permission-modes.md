@@ -53,7 +53,7 @@ Under `strict`, `auto` and the unattended mode a refused call is not followed by
 | How | Mode |
 | --- | --- |
 | `--permission-mode prompt\|accept-edits\|plan\|bypass\|auto\|strict` | that mode, for this launch only |
-| `--dangerously-skip-permissions`, `--yolo` | `bypass` (a `--permission-mode` given as well wins) |
+| `--dangerously-skip-permissions` | `bypass` (a `--permission-mode` given as well wins) |
 | `--allow-dangerously-skip-permissions` | keeps the launch mode, but lets Shift+Tab and `/permissions` reach `bypass` |
 | `/permissions` | a menu of every mode; only `strict` and the rules are under "More options" |
 | `/permissions <word>` | that mode, for this conversation |
@@ -61,7 +61,7 @@ Under `strict`, `auto` and the unattended mode a refused call is not followed by
 | nothing of the above, in the interactive terminal | `auto` when the classifier can reach a model, `prompt` when it cannot ([Auto is the terminal's default](#auto-is-the-terminals-default)) |
 | Shift+Tab | the cycle below |
 
-`--permission-mode auto` is the classifier. It used to mean "approve everything the gates did not stop", and that is now `bypass`; to keep the old no-prompt behaviour, use `--yolo` or `--permission-mode bypass`.
+`--permission-mode auto` is the classifier. It used to mean "approve everything the gates did not stop", and that is now `bypass`; to keep the old no-prompt behaviour, use `--dangerously-skip-permissions` or `--permission-mode bypass`.
 
 ### The cycle
 
@@ -75,7 +75,7 @@ The question before the screen opens when bypass starts (the one-time "Run witho
 
 ## Which modes are available
 
-**Bypass** is available only when the launch opened it: `--yolo`, `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode bypass`, or `permissions.defaultMode: bypass` or `permissions.allowBypassMode: true` in your own user file or the managed file. A project file cannot open it. `allowBypassMode` is the opt-in for choosing bypass from a menu: with it off (the default) Desktop's permission chip and an ACP client do not offer bypass, and Shift+Tab does not stop on it; a flag you type still starts the session you asked for. `permissions.disableBypassMode: true` in any file shuts it for good (it has no Settings row: it is for administrators and the managed file, and written in a file it works as before), and a flag that names it is then an error (`Bypass mode is turned off by permissions.disableBypassMode in your configuration.`). Switching to bypass from inside a session when the launch did not open it is refused with a sentence that says how to start one that can.
+**Bypass** is available only when the launch opened it: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode bypass`, or `permissions.defaultMode: bypass` or `permissions.allowBypassMode: true` in your own user file or the managed file. A project file cannot open it. `allowBypassMode` is the opt-in for choosing bypass from a menu: with it off (the default) Desktop's permission chip and an ACP client do not offer bypass, and Shift+Tab does not stop on it; a flag you type still starts the session you asked for. `permissions.disableBypassMode: true` in any file shuts it for good (it has no Settings row: it is for administrators and the managed file, and written in a file it works as before), and a flag that names it is then an error (`Bypass mode is turned off by permissions.disableBypassMode in your configuration.`). Switching to bypass from inside a session when the launch did not open it is refused with a sentence that says how to start one that can.
 
 **The first time** a person enters bypass, one question is asked: before the screen opens when the launch is in bypass (`Start in bypass mode? [y/N]`), or in the terminal when the switch is made from inside. The answer is kept in `~/.namzu/acknowledgements.json`; answering no leaves the session in the mode it was in.
 
@@ -141,11 +141,13 @@ The kernel owns the mechanism ([The auto-review classifier](../sdk/auto-review.m
 
 ## When auto mode cannot decide
 
-When the classifier cannot answer (no credential, the provider errors, an unreadable reply, retries used up) the call is held back, never allowed. The model is told `Auto mode could not check this action: <reason>. Nothing was run. This is not a judgement on the action: if it is still needed, it may be tried again, and if the check keeps failing, tell the user.`
+When the classifier cannot answer (no credential, the provider errors, an unreadable reply, retries used up) the call is never allowed on the strength of that. The reason names the class of failure in a few words, never the provider's own text: *no credential for the check model*, *provider returned 400*, *timed out after 60 s*, *could not reach the provider*. The cause itself (the error's own message) is written to the log, not to the transcript or to the model.
+
+**With you in front of the terminal**, the check being down is not a refusal: Namzu says *Auto mode asks you instead: the safety check could not be completed (provider returned 400).* and puts the same question to you that `prompt` mode would. Your yes runs the call, your no refuses it like any no, and nothing about the mode changes. This does not count toward the stop below. **With nobody to ask** (`namzu exec`, a scheduled run, an unattended host) the call is held back, never allowed: The model is told `Auto mode could not check this action: <reason>. Nothing was run. This is not a judgement on the action: if it is still needed, it may be tried again, and if the check keeps failing, tell the user.`
 
 An action too long for the check to read in full (over 8000 characters) is held back the same way, without asking a model, and the model is told to split it into smaller steps, since sending it again is refused the same way; it does not count towards the stop below.
 
-After three answers in a row with no verdict the turn stops instead of holding calls back one by one: the batch is refused, nothing runs, each refused call says the turn was stopped, and the transcript says *Auto mode could not get a safety decision, so nothing was run and Namzu stopped. Send a message to try again, or press Shift+Tab to change the mode.* The mode stays `auto` when you chose it. A terminal that was in auto only because nothing chose another mode goes back to `prompt` instead, as at the block limit, and says *This terminal now asks before changes: send a message to carry on, or use /permissions auto to go back to auto mode.* In Desktop the refused calls' cards carry the sentence. The run counts across the conversation and starts over on any real verdict; a cancelled check does not count. With nobody to ask the turn ends the same way. The three-in-a-row and twenty-in-a-conversation limits on blocks above still apply and still fall back to asking you; when one answer completes both, the turn stops.
+With nobody to ask, after three answers in a row with no verdict the turn stops instead of holding calls back one by one: the batch is refused, nothing runs, each refused call says the turn was stopped, and the transcript says *Auto mode could not get a safety decision, so nothing was run and Namzu stopped. Send a message to try again, or press Shift+Tab to change the mode.* followed by the last answer, which names the cause, and then one line of what was done and what is left: *Stopped before the task was finished · changed 6 files so far · 2 calls not run · send a message to carry on*. The line counts files the edit tools changed, so a shell command's changes are not in it; the same line follows a turn a plain No stopped The mode stays `auto` when you chose it. A terminal that was in auto only because nothing chose another mode goes back to `prompt` instead, as at the block limit, and says *This terminal now asks before changes: send a message to carry on, or use /permissions auto to go back to auto mode.* (also followed by the cause and the closing line) In Desktop the refused calls' cards carry the sentence. The run counts across the conversation and starts over on any real verdict; a cancelled check does not count. With nobody to ask the turn ends the same way. The three-in-a-row and twenty-in-a-conversation limits on blocks above still apply and still fall back to asking you; when one answer completes both, the turn stops.
 
 ## Settings
 
@@ -226,7 +228,7 @@ A sub-agent borrows the review channel of the turn that started it, so each call
 
 ## Headless runs
 
-`namzu exec` and `exec --json` take `--permission-mode` and `--yolo` the same way. With neither flag and nobody to ask, the kernel's own unattended default applies (it has no word of its own): routine calls run and anything out of bounds is refused. `--yolo` there means `bypass`, so a path outside the folder runs and the immune list above is refused. `--permission-mode auto` needs a model it can reach and exits 64 with the reason when there is none; when it gets no verdict three times in a row, the turn stops, nothing more runs, and `exec` says so and exits 1. Auto is not the default here: the interactive terminal's default does not reach `exec`. `--allow-dangerously-skip-permissions` is for the interactive session only.
+`namzu exec` and `exec --json` take `--permission-mode` and `--dangerously-skip-permissions` the same way. With neither flag and nobody to ask, the kernel's own unattended default applies (it has no word of its own): routine calls run and anything out of bounds is refused. `--dangerously-skip-permissions` there means `bypass`, so a path outside the folder runs and the immune list above is refused. `--permission-mode auto` needs a model it can reach and exits 64 with the reason when there is none; when it gets no verdict three times in a row, the turn stops, nothing more runs, and `exec` says so and exits 1. Auto is not the default here: the interactive terminal's default does not reach `exec`. `--allow-dangerously-skip-permissions` is for the interactive session only.
 
 ## Desktop and ACP
 

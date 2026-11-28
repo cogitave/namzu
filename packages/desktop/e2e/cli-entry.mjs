@@ -20,6 +20,31 @@ if (process.argv[2] === "hooks" && process.env.NAMZU_E2E_NO_HOOKS_COMMAND) {
 	process.exit(2);
 }
 createRequire(import.meta.url)("./redirect-fetch.cjs");
+// A flow about the sign-in card for a page in the Browser pane: the engine that would say so is not under
+// test here, so the one answer that carries a handoff is rewritten to name the pane. Nothing else changes.
+if (process.env.NAMZU_E2E_HANDOFF_WINDOW === "pane") {
+	const write = process.stdout.write.bind(process.stdout);
+	process.stdout.write = (chunk, ...rest) => {
+		const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+		if (!text.includes('"handoff"')) return write(chunk, ...rest);
+		const lines = text.split("\n").map((line) => {
+			if (!line.includes('"handoff"')) return line;
+			try {
+				const message = JSON.parse(line);
+				const handoff = message?.result?.handoff;
+				if (handoff) {
+					handoff.window = "pane";
+					delete handoff.loginCommand;
+				}
+				return JSON.stringify(message);
+			} catch {
+				return line;
+			}
+		});
+		return write(lines.join("\n"), ...rest);
+	};
+}
+
 // A flow about time (an idle conversation, an expiry) moves the engine's clock with a preload of its
 // own, named here, instead of waiting. Nothing else changes; without the variable the clock is real.
 if (process.env.NAMZU_E2E_CLOCK_PRELOAD) createRequire(import.meta.url)(process.env.NAMZU_E2E_CLOCK_PRELOAD);
@@ -28,6 +53,10 @@ if (process.env.NAMZU_E2E_CLOCK_PRELOAD) createRequire(import.meta.url)(process.
 // else about the CLI changes; without the variable the real package is used.
 if (process.env.NAMZU_E2E_PAL_COMPUTER === "fake" || process.env.NAMZU_E2E_PAL_COMPUTER === "fake-fails")
 	register(pathToFileURL(join(here, "fake-pal-computer-hooks.mjs")).href);
+// A flow about a browser window asks for a computer whose only window is a browser: the optional
+// computer-use package keeps everything but its host. Nothing else changes.
+if (process.env.NAMZU_E2E_BROWSER_COMPUTER === "1")
+	register(pathToFileURL(join(here, "fake-browser-computer-hooks.mjs")).href);
 // A flow that needs a slow answer asks for it: the first per-conversation provider read is held back, as
 // a busy machine holds it, so a change of model made meanwhile overtakes it. Nothing else changes.
 const holdMs = Number(process.env.NAMZU_E2E_HOLD_FIRST_PROVIDER_READ_MS ?? 0);

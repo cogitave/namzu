@@ -85,8 +85,15 @@ import {
 } from '../permissions/mode.js'
 import { sandboxRunsShellUnasked } from '../permissions/sandbox-shell.js'
 import { readChangelog, renderReleaseNotes } from '../release-notes.js'
+import { retiredSkillNotice } from '../skills/retired.js'
 import { SKILL_NAME_MAX_CHARS, SKILL_NAME_PATTERN } from '../skills/save.js'
-import { ARGUMENTS_TOKEN, type UserCommand, expandCommand } from '../user-commands/store.js'
+import {
+	ARGUMENTS_TOKEN,
+	type ShellExpansion,
+	type UserCommand,
+	expandCommand,
+	findUserCommand,
+} from '../user-commands/store.js'
 import { timeLeft } from './background-view.js'
 import { VIM_USAGE, parseVimArgument } from './editor-mode.js'
 import { keysHelpText } from './keymap.js'
@@ -117,6 +124,8 @@ export type SlashAction =
 	/** User-selected MCP prompts/resources, resolved asynchronously by the session host. */
 	| { kind: 'mcp-person'; args: readonly string[] }
 	| { kind: 'peers'; args: readonly string[] }
+	/** `/team`: the teammates and the team's tasks, or stop one. */
+	| { kind: 'team'; args: readonly string[] }
 	/** Open the list of this conversation's workflow runs. */
 	| { kind: 'workflows' }
 	/** Open the Background dialog: this session's commands, monitors and subagents. */
@@ -210,7 +219,7 @@ export type SlashAction =
 	| { kind: 'import-notes' }
 	| { kind: 'list-skills' }
 	| { kind: 'plugins'; list: boolean; name?: string }
-	| { kind: 'skill-picker' }
+	| { kind: 'skills-manager' }
 	| { kind: 'load-skill'; name: string }
 	/** `/skills new [idea]`: start the skill-creator interview. */
 	| { kind: 'new-skill'; idea: string }
@@ -265,8 +274,6 @@ export type SlashAction =
 	| { kind: 'context'; details: boolean }
 	/** Choose a raw source region from the latest available assistant output. */
 	| { kind: 'copy' }
-	/** Put a command from the latest answer in the prompt, after `!`, to run it. */
-	| { kind: 'run' }
 	/** Toggle or explicitly select copy-friendly plain transcript rendering. */
 	| { kind: 'raw'; enabled: boolean | 'toggle' }
 	/** Choose whether the verified Markdown projection goes to the clipboard or a file. */
@@ -325,6 +332,8 @@ export type SlashAction =
 			skillHooks?: { name: string; dirPath: string; hooksSource: string }
 			/** Set when a command the person typed expanded into `text`: what `user_prompt_expansion` hooks are told. */
 			expansion?: { commandName: string; commandArgs: string; commandSource: string }
+			/** The text still holds shell commands: run them (`session.skillShell`) before it goes on. */
+			shell?: ShellExpansion
 	  }
 	/**
 	 * Sign in to a subscription without leaving namzu.
@@ -644,7 +653,7 @@ export function matchSlashCommands(
 	/** The session state `listedWhen` reads; without it every command is listed. */
 	listing?: SlashContext,
 ): SlashCommand[] {
-	const m = /^\/([\w-]*(?: [\w-]*)?)$/.exec(value)
+	const m = /^\/([\w:-]*(?: [\w-]*)?)$/.exec(value)
 	if (!m) return []
 	const prefix = (m[1] ?? '').toLowerCase()
 
@@ -879,7 +888,7 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 			].join('\n'),
 		}
 	}
-	const user = ctx.userCommands.find((entry) => entry.name === name)
+	const user = findUserCommand(ctx.userCommands, name)
 	if (user) {
 		const acceptsArguments = user.template.includes(ARGUMENTS_TOKEN)
 		return {
@@ -902,6 +911,8 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 			].join('\n'),
 		}
 	}
+	const retiredName = retiredSkillNotice(name)
+	if (retiredName) return { kind: 'message', role: 'system', content: retiredName }
 	return {
 		kind: 'message',
 		role: 'system',
@@ -1099,6 +1110,14 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 			],
 		},
 		action: (_ctx, args) => ({ kind: 'peers', args }),
+	},
+	{
+		name: 'team',
+		modelRun: 'never',
+		immediate: true,
+		description: 'List your teammates and what each is on, or stop one.',
+		help: { usage: ['/team', '/team tasks', '/team stop <name>'] },
+		action: (_ctx, args) => ({ kind: 'team', args }),
 	},
 	{
 		name: 'workflows',
@@ -1548,15 +1567,18 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 				'/skills <name>',
 			],
 			details: [
+				'/skills opens the skills screen: Space changes the selected skill (on, name-only, user-only, off), / searches, t sorts by listing cost, Esc saves the changes for this project and closes. name-only tells the model the skill exists without its description; user-only keeps it from the model while /<name> still runs it; off hides it from both. To activate a skill for this conversation use /<name> or /skills <name>.',
 				'/skills new starts the skill-creator interview; the model drafts a SKILL.md and nothing is saved until you choose where on its confirmation screen.',
 				'/skills save turns what this conversation just did into a skill, generalised and without secrets or tool output, ending on the same confirmation screen.',
+				'To add a skill from a file or folder, or to remove one, run `namzu skills add`, `namzu skills create` or `namzu skills remove` in a terminal.',
 				'/skills save off stops the proposal printed after a multi-step task, in your user config; /skills save on turns it back on.',
 			],
 		},
-		description: 'Choose an available skill; /skills list shows them all, /skills new makes one.',
+		description:
+			'Turn skills on, name-only, user-only or off for this project; /skills <name> activates one, /skills new makes one.',
 		action: (_ctx, args) => {
 			const choice = args.join(' ').trim()
-			if (choice.length === 0) return { kind: 'skill-picker' }
+			if (choice.length === 0) return { kind: 'skills-manager' }
 			if (choice.toLowerCase() === 'list') return { kind: 'list-skills' }
 			if (args[0]?.toLowerCase() === 'new')
 				return { kind: 'new-skill', idea: args.slice(1).join(' ').trim() }
@@ -1578,10 +1600,34 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		},
 	},
 	{
+		name: 'plugin',
+		modelRun: 'never',
+		immediate: true,
+		description: 'See tool servers, plugins and skills, their errors and use.',
+		help: {
+			usage: ['/plugin', '/plugin list', '/plugin <name>'],
+			details: [
+				'One screen with three tabs: Installed (tool servers, plugins and skills), Errors (what failed to load) and Stats (what each skill costs the listing and how often it ran). ←/→ switch tabs and Esc closes. Space turns the selected plugin on or off for this conversation; Enter opens a row, and a plugin there can also be kept enabled or disabled after restart. Changes wait until the current reply has finished. Plugin loading must first be enabled in configuration. /plugins is the same command.',
+			],
+		},
+		action: (_ctx, args) =>
+			args.length > 1
+				? {
+						kind: 'message',
+						role: 'system',
+						content: 'Usage: /plugin [list|name]',
+					}
+				: {
+						kind: 'plugins',
+						list: args[0] === 'list',
+						...(args[0] && args[0] !== 'list' ? { name: args[0] } : {}),
+					},
+	},
+	{
 		name: 'plugins',
 		modelRun: 'never',
 		immediate: true,
-		description: 'See plugins and turn them on or off.',
+		description: 'Same as /plugin.',
 		help: {
 			usage: ['/plugins', '/plugins list', '/plugins <name>'],
 			details: [
@@ -1832,6 +1878,8 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	{
 		name: 'context',
 		modelRun: 'run',
+		// Pure information, read from state a reply only replaces when it ends.
+		immediate: true,
 		help: { usage: ['/context [details]'] },
 		description: 'Show where the context goes, as a grid.',
 		action: (ctx, args) => {
@@ -1908,14 +1956,6 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		// the reply has ended, like the commands that change the conversation.
 		description: 'Copy the latest answer, a code block or a quote.',
 		action: () => ({ kind: 'copy' }),
-	},
-	{
-		name: 'run',
-		modelRun: 'confirm',
-		// Finds the shell commands in the latest finished answer and puts the one you
-		// choose in the prompt after `!`: nothing runs until you press Enter.
-		description: 'Put a command from the latest answer in the prompt, to run it.',
-		action: () => ({ kind: 'run' }),
 	},
 	{
 		name: 'raw',
@@ -3344,7 +3384,7 @@ export function runSlash(
 			: cmd.action(commandContext, parsed.args)
 	}
 
-	const user = ctx.userCommands.find((c) => c.name === parsed.name)
+	const user = findUserCommand(ctx.userCommands, parsed.name)
 	if (!user) {
 		const renamed = RENAMED_SLASH[parsed.name]
 		if (renamed) {
@@ -3364,6 +3404,7 @@ export function runSlash(
 						commandArgs: parsed.args.join(' '),
 						commandSource: user.source,
 					},
+					...(expanded.shell ? { shell: expanded.shell } : {}),
 					...(user.source === 'skill' && user.hooksSource !== undefined
 						? {
 								skillHooks: {
@@ -3377,6 +3418,8 @@ export function runSlash(
 			: { kind: 'message', role: 'system', content: expanded.reason }
 	}
 
+	const retiredParsed = retiredSkillNotice(parsed.name)
+	if (retiredParsed) return { kind: 'message', role: 'system', content: retiredParsed }
 	return {
 		kind: 'message',
 		role: 'system',

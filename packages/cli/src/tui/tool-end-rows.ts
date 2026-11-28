@@ -5,6 +5,7 @@ import { connectorToolLabel, plainConnectorSummary } from './connector-label.js'
 import { conversationEvidenceView } from './conversation-evidence-view.js'
 import { type ProposedChange, proposedBody } from './diff-rows.js'
 import { spansText } from './diff-view.js'
+import { GENERATE_IMAGE_TOOL, generatedImageRows } from './generated-image-rows.js'
 import { commandSection } from './group-rows.js'
 import { modelCatalogueView } from './model-catalogue-view.js'
 import { EMPTY_GROUP, type FoldOp, foldOp, groupText } from './read-search-group.js'
@@ -50,6 +51,8 @@ export type ToolRow = Pick<TranscriptMessage, 'role' | 'content'> &
 			| 'glyph'
 			| 'glyphColor'
 			| 'contentColor'
+			| 'spans'
+			| 'box'
 			| 'meta'
 			| 'detail'
 			| 'activity'
@@ -197,12 +200,29 @@ export function interruptedCallHeads(
 }
 
 /** Rows for a finished call, from the branches that need nothing but the call and its result. */
+/** The receipts `send_message` gives for a message to a teammate and for a request to stop one. */
+const TEAM_SEND_RECEIPT = /^(?:Message sent to teammate|Shutdown requested of teammate) /u
+
 export function toolEndRows(
 	event: ToolEndEvent,
 	start: ToolEndStart | undefined,
 	ctx: ToolEndContext,
 ): ToolEndRows {
 	const rows = (list: readonly ToolRow[]): ToolEndRows => ({ kind: 'rows', rows: list })
+	if (event.toolName === GENERATE_IMAGE_TOOL && !event.declined && !event.cancelled) {
+		const drawn = generatedImageRows(event.output, event.isError)
+		if (drawn) return rows(drawn)
+	}
+	// What the lead sent a teammate has its own line (`→ Sent to @one`); the receipt the model reads
+	// (`Message sent to teammate one ...`, `Shutdown requested of teammate ...`) adds nothing to it.
+	if (
+		event.toolName === 'send_message' &&
+		!event.isError &&
+		!event.declined &&
+		!event.cancelled &&
+		TEAM_SEND_RECEIPT.test(event.output ?? event.summary ?? '')
+	)
+		return { kind: 'none' }
 	// A call to a tool that does not exist did no work: it is not counted with the looks.
 	const fold = event.unknownTool ? undefined : foldOf(start)
 	if (!event.isError && !event.declined && fold) {

@@ -13,8 +13,15 @@ import {
 	isEntityId,
 } from '@namzu/sdk'
 import { checkSetting, readSettings, writeSetting } from '../config/desktop-settings.js'
+import { loadConfig } from '../config/load.js'
+import type { SkillsConfig } from '../config/schema.js'
+import { planSettingChange } from '../config/setting-cli.js'
 import { userConfigPath } from '../config/user-config.js'
-import { approveListedMcpServers, listMcpServers } from '../integrations/mcp/server-listing.js'
+import {
+	approveListedAnyMcpServers,
+	listAllMcpServers,
+	pluginConfigFor,
+} from '../integrations/mcp/all-servers.js'
 import {
 	checkUserMcpServerSave,
 	listEntryForUserMcpServer,
@@ -82,6 +89,12 @@ import { palPublicAssistantText } from '../pals/public-transcript.js'
 import { createPal, deletePal, getPal, listPals, palAtWorkspace, updatePal } from '../pals/store.js'
 import { canonicalProjectPath } from '../permissions/canonical-project.js'
 import { isPermissionMode } from '../permissions/mode.js'
+import {
+	type CatalogPlugin,
+	buildSkillCatalog,
+	readSkillFile,
+	skillFiles,
+} from '../skills/desktop-catalog.js'
 import { ANSWER_QUESTION_METHOD } from './acp-desktop-question.js'
 import type { CliHarnessRuntime } from './acp-harness.js'
 import type { CliAcpRuntime } from './acp.js'
@@ -97,7 +110,9 @@ import { readContextRequest } from './desktop-context.js'
 import { createProjectChanges } from './desktop-host-changes.js'
 import { type ProjectGitState, capMarkdown, createProjectGit } from './desktop-host-header.js'
 import { createMemoryHost } from './desktop-host-memory.js'
+import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
+import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
 import { storedContextReport } from './desktop-stored-context.js'
@@ -918,9 +933,60 @@ export function createDesktopHostExtensions(
 				? (runtime.suggestCommitMessage?.(sessionId, request, signal) ?? Promise.resolve(undefined))
 				: Promise.resolve(undefined),
 	}),
+	/** Progress of a long step (a marketplace read, a plugin plan) goes to the app through this. */
+	notify?: (method: string, params: Record<string, unknown>) => void,
 ) {
 	const cwd = canonicalProjectPath(directory)
 	const pal = () => palAtWorkspace(cwd)
+	const pluginActions = createDesktopPluginActions({
+		cwd,
+		pal: () => Boolean(pal()),
+		isTrusted,
+		...(notify ? { notify } : {}),
+		// A settings file that cannot be read stops the step: a block list nobody could read is not "empty".
+		blockedMarketplaces: () => loadConfig({ cwd }).plugins?.blockedMarketplaces ?? [],
+		loadingOn: () => {
+			try {
+				return loadConfig({ cwd }).plugins?.enabled === true
+			} catch {
+				return false
+			}
+		},
+		enableLoading: () => {
+			const plan = planSettingChange('plugins.enabled', 'true')
+			if (!plan.ok) throw new Error(plan.error)
+			return plan.apply().replace(/^Plugins is now/, 'Plugin loading is now')
+		},
+	})
+	const skillActions = createDesktopSkillActions({
+		cwd,
+		pal: () => Boolean(pal()),
+		isTrusted,
+	})
+	/** What the skill catalog reads: the project's skills and settings only once the folder is trusted. */
+	const catalogOptions = async () => {
+		const trusted = isTrusted(cwd)
+		let config: SkillsConfig | undefined
+		let plugins: readonly CatalogPlugin[] | undefined
+		if (trusted) {
+			try {
+				config = loadConfig({ cwd }).skills
+			} catch {
+				// A settings file that cannot be read leaves every skill on.
+			}
+			try {
+				plugins = (await runtime.plugins(cwd)).plugins
+			} catch {
+				// Plugins that cannot be listed add no skills.
+			}
+		}
+		return {
+			cwd,
+			includeProject: trusted,
+			...(config ? { config } : {}),
+			...(plugins ? { plugins } : {}),
+		}
+	}
 	const withState = async <T>(
 		run: (state: Awaited<ReturnType<typeof openSessions>>) => Promise<T>,
 	): Promise<T> => {
@@ -1737,9 +1803,10 @@ export function createDesktopHostExtensions(
 				throw new Error('Invalid tool servers request.')
 			// A folder nobody trusted reads none of its own files.
 			if (!isTrusted(cwd) || pal()) return { servers: [] }
-			return listMcpServers({
+			return listAllMcpServers({
 				cwd,
 				live: runtime.mcpStatus?.(cwd) ?? { connected: [], failed: [] },
+				plugins: pluginConfigFor(cwd),
 			})
 		},
 		/** Which browser the engine would drive here, for the Connected browsers table; launches nothing. */
@@ -1764,6 +1831,10 @@ export function createDesktopHostExtensions(
 				...(headless ? { headless } : {}),
 			})
 		},
+		/** Stage, install, create and remove skills for the Customize page. */
+		...skillActions.methods,
+		/** Marketplaces and plugins for the Customize page: read, show, install, update, remove. */
+		...pluginActions.methods,
 		/** The skills this folder's engine finds, names and tiers only; reads files, runs nothing. */
 		'namzu/skills/list': async (params: Record<string, unknown> = {}) => {
 			if (
@@ -1775,6 +1846,44 @@ export function createDesktopHostExtensions(
 				throw new Error('Invalid skills request.')
 			const { listInstalledSkills } = await import('../skills/installed-list.js')
 			return { skills: listInstalledSkills({ cwd, includeProject: isTrusted(cwd) && !pal() }) }
+		},
+		/** Every skill with what the Customize page shows of it: state, place, time, use. Reads files, runs nothing. */
+		'namzu/skills/catalog': async (params: Record<string, unknown> = {}) => {
+			if (
+				!params ||
+				typeof params !== 'object' ||
+				Array.isArray(params) ||
+				Object.keys(params).length > 0
+			)
+				throw new Error('Invalid skills request.')
+			if (pal()) throw new Error('Pals do not read the host skills.')
+			return { skills: buildSkillCatalog(await catalogOptions()) }
+		},
+		/** The files in one skill's folder: relative paths and sizes, at most 200. */
+		'namzu/skills/files': async (params: Record<string, unknown>) => {
+			if (
+				!params ||
+				typeof params !== 'object' ||
+				Object.keys(params).some((key) => key !== 'name')
+			)
+				throw new Error('Invalid skill files request.')
+			if (pal()) throw new Error('Pals do not read the host skills.')
+			return { files: skillFiles(text(params, 'name', 200), await catalogOptions()) }
+		},
+		/** One text file of a skill's folder, up to 256 KiB. */
+		'namzu/skills/read_file': async (params: Record<string, unknown>) => {
+			if (
+				!params ||
+				typeof params !== 'object' ||
+				Object.keys(params).some((key) => key !== 'name' && key !== 'path')
+			)
+				throw new Error('Invalid skill file request.')
+			if (pal()) throw new Error('Pals do not read the host skills.')
+			return readSkillFile(
+				text(params, 'name', 200),
+				text(params, 'path', 512),
+				await catalogOptions(),
+			)
 		},
 		/** The tool servers in the user's own config file, as the Settings form edits them. */
 		'namzu/mcp/user-servers': async (params: Record<string, unknown> = {}) => {
@@ -1797,7 +1906,7 @@ export function createDesktopHostExtensions(
 				!params ||
 				typeof params !== 'object' ||
 				Object.keys(params).some(
-					(key) => !['mode', 'name', 'command', 'args', 'url', 'dryRun'].includes(key),
+					(key) => !['mode', 'name', 'command', 'args', 'url', 'headers', 'dryRun'].includes(key),
 				)
 			)
 				throw new Error('Saving a tool server names only the server and what it runs or reaches.')
@@ -1811,10 +1920,21 @@ export function createDesktopHostExtensions(
 				throw new Error('The arguments are a list of words.')
 			if (params.dryRun !== undefined && typeof params.dryRun !== 'boolean')
 				throw new Error('dryRun is true or false.')
+			const headers = params.headers
+			if (
+				headers !== undefined &&
+				(typeof headers !== 'object' ||
+					headers === null ||
+					Array.isArray(headers) ||
+					Object.keys(headers).length > 20 ||
+					Object.values(headers).some((value) => typeof value !== 'string' || value.length > 200))
+			)
+				throw new Error('Headers are names with a value written as an environment reference.')
 			const input = {
 				...(typeof params.command === 'string' ? { command: params.command } : {}),
 				...(args ? { args: args as string[] } : {}),
 				...(typeof params.url === 'string' ? { url: params.url } : {}),
+				...(headers ? { headers: headers as Record<string, string> } : {}),
 			}
 			const name = text(params, 'name', 64)
 			// A dry run says whether the change would be taken, and writes nothing.
@@ -1866,7 +1986,14 @@ export function createDesktopHostExtensions(
 				const row = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
 				return { name: text(row, 'name', 64), fingerprint: text(row, 'fingerprint', 128) }
 			})
-			return { approved: approveListedMcpServers(cwd, checked) }
+			const approved = await approveListedAnyMcpServers({
+				cwd,
+				plugins: pluginConfigFor(cwd),
+				shown: checked,
+			})
+			// A plugin server just approved starts in the conversations that are open now.
+			runtime.syncPluginServers?.(cwd)
+			return { approved }
 		},
 		'namzu/project/pr': async (params: Record<string, unknown> = {}) => {
 			if (
@@ -1968,7 +2095,9 @@ export function createDesktopHostExtensions(
 					canChange: false,
 					notice: 'Host plugins are not inherited by Pals.',
 				}
-			return runtime.plugins(cwd, id)
+			return pluginActions.enrichList(
+				await pluginActions.withInstalled(await runtime.plugins(cwd, id)),
+			)
 		},
 		'namzu/plugins/set_enabled': async (params: Record<string, unknown>) => {
 			if (!isTrusted(cwd)) throw new Error('Trust this folder first.')
@@ -2078,6 +2207,22 @@ export function createDesktopHostExtensions(
 							params.answer,
 						)
 						return { answered: true }
+					},
+				}
+			: {}),
+		/** The person took a browser's click-and-type yes back; the engine asks again. */
+		...(runtime.revokeBrowserGrant
+			? {
+					'namzu/session/revoke-browser': async (params: Record<string, unknown>) => {
+						if (Object.keys(params).some((key) => !['sessionId', 'app'].includes(key)))
+							throw new Error('Revoking a browser accepts only sessionId and app.')
+						const app = text(params, 'app')
+						if (app.length > 120) throw new Error('Invalid application.')
+						return {
+							revoked: (
+								runtime.revokeBrowserGrant as NonNullable<CliAcpRuntime['revokeBrowserGrant']>
+							)(await ownedSession(params), app),
+						}
 					},
 				}
 			: {}),

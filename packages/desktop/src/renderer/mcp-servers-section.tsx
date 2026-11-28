@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { UserMcpServerView } from '../shared/config-lists-protocol.js'
 import { ListEditor } from './config-settings-lists.js'
 import {
+	ADD_CONNECTOR_EVENT,
 	OPEN_A_PROJECT_FOR_SERVERS,
 	type ServerDraft,
 	approveLabel,
@@ -11,7 +12,9 @@ import {
 	emptyDraft,
 	mcpServerRowView,
 	mcpServersNote,
+	pluginWaitingNotes,
 	serverConfirmationCopy,
+	takeAddConnector,
 	userServerDetail,
 	variablesNote,
 	waitingServers,
@@ -219,6 +222,17 @@ export function McpServersRows({
 }) {
 	const [draft, setDraft] = useState<ServerDraft>()
 	const [removing, setRemoving] = useState<string>()
+	const canAdd = Boolean(own)
+	// Customize's "Add custom connector" lands here with the form open.
+	useEffect(() => {
+		if (!canAdd) return
+		const open = () => {
+			if (takeAddConnector()) setDraft(emptyDraft())
+		}
+		open()
+		window.addEventListener(ADD_CONNECTOR_EVENT, open)
+		return () => window.removeEventListener(ADD_CONNECTOR_EVENT, open)
+	}, [canAdd])
 	const ownByName = new Map((own?.view?.servers ?? []).map((server) => [server.name, server]))
 	const file = own?.view?.file
 	const dialog = own?.confirmation && (
@@ -309,6 +323,7 @@ export function McpServersRows({
 			</Row>
 		)
 	const waiting = waitingServers(servers.view)
+	const pluginNotes = pluginWaitingNotes(servers.view)
 	// A broken settings file is said once, at the top of the page; this list waits for it.
 	const fileBroken = isSettingsFileError(servers.error) || isSettingsFileError(servers.view?.error)
 	const rows = (servers.view?.servers ?? []).map(mcpServerRowView)
@@ -333,10 +348,19 @@ export function McpServersRows({
 					<div className="mcp-waiting">
 						<p>
 							{waiting.length === 1
-								? 'A tool server from this project’s .mcp.json is waiting for your approval and has not started.'
-								: `${waiting.length} tool servers from this project’s .mcp.json are waiting for your approval and have not started.`}{' '}
-							Approving lets them run the programs listed below on your computer.
+								? 'A tool server from this project’s .mcp.json or from an installed plugin is waiting for your approval and has not started.'
+								: `${waiting.length} tool servers from this project’s .mcp.json or from installed plugins are waiting for your approval and have not started.`}{' '}
+							Approving lets project servers run the programs listed below on your computer.
+							{pluginNotes.length > 0 &&
+								' A plugin’s remote server only connects to the address named here.'}
 						</p>
+						{pluginNotes.length > 0 && (
+							<ul className="settings-note">
+								{pluginNotes.map((note) => (
+									<li key={note}>{note}</li>
+								))}
+							</ul>
+						)}
 						<Button
 							variant="outline"
 							size="sm"

@@ -162,7 +162,7 @@ describe('read', () => {
 			totalLines: 2,
 			returnedLines: 2,
 		})
-		expect(result.output).toContain('1\t')
+		expect(result.output).toContain('     1→')
 	})
 
 	it('marks a file that is not text and still gives the model its rendering', async () => {
@@ -384,5 +384,30 @@ describe('admitToolFacts', () => {
 			jobId: 'b00000001',
 			timeLimitMs: 120_000,
 		})
+	})
+})
+
+describe('a shared file that is a generated image', () => {
+	it('keeps the prompt it was made from, and drops a prompt that is not text', () => {
+		expect(
+			admitToolFacts({
+				kind: 'shared',
+				files: [{ path: '/h/generated_images/s/c.png', bytes: 10 }],
+				caption: 'a fox',
+				generatedImage: { prompt: 'a fox' },
+			}),
+		).toEqual({
+			kind: 'shared',
+			files: [{ path: '/h/generated_images/s/c.png', bytes: 10 }],
+			caption: 'a fox',
+			generatedImage: { prompt: 'a fox' },
+		})
+		expect(
+			admitToolFacts({
+				kind: 'shared',
+				files: [{ path: '/x.png' }],
+				generatedImage: { prompt: 42 },
+			}),
+		).toEqual({ kind: 'shared', files: [{ path: '/x.png' }] })
 	})
 })

@@ -435,6 +435,9 @@ export function withProviderRetry(
 					supportsImageInputFor: (model: string) => provider.supportsImageInputFor?.(model) ?? true,
 				}
 			: {}),
+		...(provider.imageModelFor
+			? { imageModelFor: (model: string) => provider.imageModelFor?.(model) }
+			: {}),
 		...(provider.acceptsForcedToolChoiceFor
 			? {
 					acceptsForcedToolChoiceFor: (
@@ -495,6 +498,12 @@ export function withProviderRetry(
 			? {
 					resolveContextWindow: (model: string, signal?: AbortSignal) =>
 						provider.resolveContextWindow?.(model, signal) ?? Promise.resolve(undefined),
+				}
+			: {}),
+		...(provider.resolveAutoCompactLimit
+			? {
+					resolveAutoCompactLimit: (model: string, signal?: AbortSignal) =>
+						provider.resolveAutoCompactLimit?.(model, signal) ?? Promise.resolve(undefined),
 				}
 			: {}),
 	} as LLMProvider

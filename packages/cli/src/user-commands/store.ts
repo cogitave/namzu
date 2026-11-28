@@ -40,11 +40,18 @@
 import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { platform } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { parseFrontmatter } from '@namzu/sdk'
+import {
+	InlineShellError,
+	expandPluginRootText,
+	findInlineShell,
+	parseFrontmatter,
+	substituteEscaped,
+} from '@namzu/sdk'
 import type { SkillsConfig } from '../config/schema.js'
 import { CHECK_HINT } from '../integrations/plugins/check-hint.js'
 import { namzuHomePath } from '../integrations/state/home.js'
-import { type SkillInfo, discoverSkills, loadSkillBody } from '../skills/store.js'
+import type { SkillShellOrigin } from '../skills/skill-shell.js'
+import { type SkillInfo, discoverSkills, loadSkillFile } from '../skills/store.js'
 
 export type UserCommandSource = 'user' | 'project' | 'skill' | 'plugin'
 
@@ -58,8 +65,19 @@ export interface UserCommand {
 	readonly source: UserCommandSource
 	/** What the composer shows after `/<name> ` (`argument-hint`). */
 	readonly argumentHint?: string
+	/** A command of a plugin read through the common plugin layout: `/<plugin>:<command>` also names it. */
+	readonly commonLayout?: true
 	/** For a command that is a skill: the `hooks` block it carries, attached when the person runs it. */
 	readonly hooksSource?: string
+	/**
+	 * Whose text this is, for the shell commands it may hold: a command file's own source, and a
+	 * skill's tier (`system`, `user` or `project`). Absent for a command built by hand.
+	 */
+	readonly shellOrigin?: SkillShellOrigin
+	/** For a command that is a skill: its `allowed-tools`, as written. */
+	readonly allowedTools?: string
+	/** For a command that is a skill: its folder. */
+	readonly directory?: string
 	/**
 	 * Why this command cannot be used, when it cannot.
 	 *
@@ -110,7 +128,14 @@ export function parseCommandText(
 ): UserCommand {
 	try {
 		if (!raw.trimStart().startsWith('---')) {
-			return { name, description: '(no description)', template: raw.trim(), path, source }
+			return {
+				name,
+				description: '(no description)',
+				template: raw.trim(),
+				path,
+				source,
+				...shellOriginOf(source),
+			}
 		}
 		const { values, body } = parseFrontmatter(raw, path, { lists: ['argument-hint'] })
 		const description =
@@ -124,6 +149,7 @@ export function parseCommandText(
 			path,
 			source,
 			...(hint ? { argumentHint: displayHint(hint) } : {}),
+			...shellOriginOf(source),
 		}
 	} catch (err) {
 		return {
@@ -137,6 +163,10 @@ export function parseCommandText(
 	}
 }
 
+function shellOriginOf(source: UserCommandSource): { shellOrigin?: SkillShellOrigin } {
+	return source === 'skill' ? {} : { shellOrigin: source }
+}
+
 /** The frontmatter keys a command file reads. Any other is ignored. */
 export const COMMAND_FILE_KEYS: readonly string[] = ['description', 'argument-hint']
 
@@ -145,12 +175,19 @@ function readCommandsFrom(
 	source: UserCommandSource,
 	/** A plugin's name: the command is then `/<plugin>__<file>`. */
 	plugin?: string,
+	/** One file of `dir` (its name without `.md`) when a plugin named a file, not a folder. */
+	only?: string,
+	/** The plugin's folder, put in for `${NAMZU_PLUGIN_ROOT}` in the command's text. */
+	pluginRoot?: string,
+	/** The plugin was read through the common plugin layout. */
+	commonLayout?: boolean,
 ): UserCommand[] {
 	let files: string[]
 	try {
 		files = readdirSync(dir, { withFileTypes: true })
 			.filter((e) => e.isFile() && e.name.endsWith('.md'))
 			.map((e) => e.name)
+			.filter((file) => only === undefined || file === `${only}.md`)
 	} catch {
 		// No directory is not an error: most projects define no commands.
 		return []
@@ -167,7 +204,16 @@ function readCommandsFrom(
 			continue
 		}
 
-		const command = parseCommandText(raw, path, name, source)
+		const parsed = parseCommandText(raw, path, name, source)
+		const expanded =
+			pluginRoot !== undefined && parsed.template !== ''
+				? {
+						...parsed,
+						template: expandPluginRootText(parsed.template, pluginRoot),
+					}
+				: parsed
+		const command: UserCommand =
+			commonLayout === true ? { ...expanded, commonLayout: true } : expanded
 		// A plugin's command that cannot be used says where its author can see why.
 		out.push(
 			plugin !== undefined && command.problem
@@ -207,7 +253,13 @@ export function discoverUserCommands(
 		 * named `<plugin>__<file>`, so a plugin cannot take another command's
 		 * name; the user's and project's own files still shadow a plugin's.
 		 */
-		pluginCommandDirs?: readonly { readonly plugin: string; readonly dir: string }[]
+		pluginCommandDirs?: readonly {
+			readonly plugin: string
+			readonly dir: string
+			readonly only?: string
+			readonly root?: string
+			readonly commonLayout?: boolean
+		}[]
 	} = {},
 ): UserCommand[] {
 	const reserved = new Set(opts.reserved ?? [])
@@ -225,7 +277,15 @@ export function discoverUserCommands(
 	const byName = new Map<string, UserCommand>()
 	for (const c of skillCommands(opts)) byName.set(c.name, c) // a command file shadows a skill
 	for (const source of opts.pluginCommandDirs ?? []) {
-		for (const c of readCommandsFrom(source.dir, 'plugin', source.plugin)) byName.set(c.name, c)
+		for (const c of readCommandsFrom(
+			source.dir,
+			'plugin',
+			source.plugin,
+			source.only,
+			source.root,
+			source.commonLayout,
+		))
+			byName.set(c.name, c)
 	}
 	for (const c of user) byName.set(c.name, c)
 	for (const c of project) byName.set(c.name, c) // project wins
@@ -239,6 +299,27 @@ export function discoverUserCommands(
 		.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/**
+ * The command a typed name means. An exact name wins; otherwise
+ * `<plugin>:<command>` finds `<plugin>__<command>` when that command came from
+ * a plugin read through the common plugin layout, so the plugin's own
+ * documentation works as written.
+ */
+export function findUserCommand(
+	commands: readonly UserCommand[],
+	name: string,
+): UserCommand | undefined {
+	const exact = commands.find((command) => command.name === name)
+	if (exact !== undefined) return exact
+	const at = name.indexOf(':')
+	if (at <= 0 || at === name.length - 1) return undefined
+	const spelled = `${name.slice(0, at)}__${name.slice(at + 1)}`
+	return commands.find((command) => command.name === spelled && command.commonLayout === true)
+}
+
+/** Where the template's first line says the skill's folder goes; never a name a skill author writes. */
+const BASE_DIRECTORY_TOKEN = '${NAMZU_BASE_DIRECTORY}'
+
 /** A skill as a command: its body is the template, its folder is named so relative files resolve. */
 function skillAsCommand(skill: SkillInfo): UserCommand {
 	const base = {
@@ -248,11 +329,19 @@ function skillAsCommand(skill: SkillInfo): UserCommand {
 		source: 'skill' as const,
 		...(skill.argumentHint ? { argumentHint: displayHint(skill.argumentHint) } : {}),
 		...(skill.hooksSource !== undefined ? { hooksSource: skill.hooksSource } : {}),
+		shellOrigin: skill.source,
+		directory: dirname(skill.path),
 	}
 	if (skill.problem) return { ...base, template: '', problem: skill.problem }
 	try {
-		const body = loadSkillBody(skill)
-		return { ...base, template: `Base directory for this skill: ${dirname(skill.path)}\n\n${body}` }
+		const { body, allowedTools } = loadSkillFile(skill)
+		return {
+			...base,
+			...(allowedTools ? { allowedTools } : {}),
+			// The folder is written as its variable and put in with the arguments, escaped, when the
+			// text is loaded: a folder named like a command must never be read as one.
+			template: `Base directory for this skill: ${BASE_DIRECTORY_TOKEN}\n\n${body}`,
+		}
 	} catch (err) {
 		return { ...base, template: '', problem: err instanceof Error ? err.message : String(err) }
 	}
@@ -296,7 +385,13 @@ function samePhysicalDirectory(left: string, right: string): boolean {
 export type HeadlessExpansion =
 	/** Not a command. Send it as written. */
 	| { readonly kind: 'unchanged'; readonly prompt: string }
-	| { readonly kind: 'expanded'; readonly prompt: string; readonly name: string }
+	| {
+			readonly kind: 'expanded'
+			readonly prompt: string
+			readonly name: string
+			/** Set when the text still holds shell commands, which the caller runs before sending it. */
+			readonly shell?: ShellExpansion
+	  }
 	/**
 	 * `fixable` says whether the caller can get what it asked for by sending
 	 * something else.
@@ -370,12 +465,17 @@ export function expandHeadlessCommand(
 		skillCommands: 'declared',
 		reserved: [...builtins],
 	})
-	const found = commands.find((c) => c.name === name)
+	const found = findUserCommand(commands, name)
 	if (!found) return { kind: 'unchanged', prompt }
 
 	const expanded = expandCommand(found, rest.join(' '))
 	return expanded.ok
-		? { kind: 'expanded', prompt: expanded.prompt, name }
+		? {
+				kind: 'expanded',
+				prompt: expanded.prompt,
+				name,
+				...(expanded.shell ? { shell: expanded.shell } : {}),
+			}
 		: // A command whose FILE is the problem is not fixable by sending a
 			// different prompt. Taken from `found.problem` rather than from the
 			// refusal reason, because that is where the fact lives — reading it back
@@ -383,8 +483,20 @@ export function expandHeadlessCommand(
 			{ kind: 'refused', reason: expanded.reason, fixable: found.problem === undefined }
 }
 
+/**
+ * What the loader needs to run the shell commands a template holds: set on an
+ * expansion whose text holds any. The commands have NOT run; `prompt` still has
+ * them in it, with the arguments already put in and escaped.
+ */
+export interface ShellExpansion {
+	readonly name: string
+	readonly origin: SkillShellOrigin
+	readonly allowedTools?: string
+	readonly directory?: string
+}
+
 export type ExpandResult =
-	| { readonly ok: true; readonly prompt: string }
+	| { readonly ok: true; readonly prompt: string; readonly shell?: ShellExpansion }
 	| { readonly ok: false; readonly reason: string }
 
 /**
@@ -411,11 +523,49 @@ export function expandCommand(command: UserCommand, args: string): ExpandResult 
 	if (command.problem) return { ok: false, reason: command.problem }
 
 	const trimmed = args.trim()
-	if (command.template.includes(ARGUMENTS_TOKEN)) {
-		return { ok: true, prompt: command.template.split(ARGUMENTS_TOKEN).join(trimmed) }
+	// A template that holds shell commands has its values escaped, so that what a person
+	// types after the name can never start a command, and then read for them once. A
+	// template without any is filled in exactly as it always was.
+	if (findInlineShell(command.template).length > 0) {
+		const shell: ShellExpansion = {
+			name: command.name,
+			origin: command.shellOrigin ?? 'project',
+			...(command.allowedTools ? { allowedTools: command.allowedTools } : {}),
+			...(command.directory ? { directory: command.directory } : {}),
+		}
+		if (trimmed.length > 0 && !command.template.includes(ARGUMENTS_TOKEN)) {
+			return noExtraText(command, trimmed)
+		}
+		try {
+			const prompt = substituteEscaped(command.template, {
+				[ARGUMENTS_TOKEN]: trimmed,
+				...(command.directory
+					? {
+							[BASE_DIRECTORY_TOKEN]: command.directory,
+							'${NAMZU_SKILL_DIR}': command.directory,
+							'${CLAUDE_SKILL_DIR}': command.directory,
+						}
+					: {}),
+			})
+			return { ok: true, prompt, shell }
+		} catch (error) {
+			if (error instanceof InlineShellError) return { ok: false, reason: error.message }
+			throw error
+		}
 	}
-	if (trimmed.length === 0) return { ok: true, prompt: command.template }
+	// No command in the text, so a value cannot start one: put the folder in as written.
+	const template =
+		command.directory !== undefined
+			? command.template.split(BASE_DIRECTORY_TOKEN).join(command.directory)
+			: command.template
+	if (template.includes(ARGUMENTS_TOKEN)) {
+		return { ok: true, prompt: template.split(ARGUMENTS_TOKEN).join(trimmed) }
+	}
+	if (trimmed.length === 0) return { ok: true, prompt: template }
+	return noExtraText(command, trimmed)
+}
 
+function noExtraText(command: UserCommand, trimmed: string): ExpandResult {
 	// Which file, not where it lives: a skill's file is always named SKILL.md,
 	// so it is told by its folder.
 	const file = basename(command.path)
