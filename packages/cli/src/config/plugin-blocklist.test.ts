@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { ConfigValueError, loadConfig } from './load.js'
+import { ConfigValueError, launchSettingsLayer, loadConfig } from './load.js'
 
 function load(files: { user?: string; project?: object; local?: object; managed?: object }) {
 	const home = mkdtempSync(join(tmpdir(), 'namzu-home-'))
@@ -109,5 +109,35 @@ describe('plugins.allowedMarketplaces and plugins.disableLaunchSources are manag
 				ConfigValueError,
 			)
 		}
+	})
+})
+
+describe('plugins.disableLaunchSources and a --settings layer', () => {
+	function loadWithLayer(raw: object, managedSwitch: boolean) {
+		const home = mkdtempSync(join(tmpdir(), 'namzu-home-'))
+		mkdirSync(join(home, '.namzu'), { recursive: true })
+		const cwd = mkdtempSync(join(tmpdir(), 'namzu-cwd-'))
+		const managedPath = join(cwd, 'managed.json')
+		writeFileSync(managedPath, JSON.stringify({ plugins: { disableLaunchSources: managedSwitch } }))
+		return loadConfig({
+			home,
+			cwd,
+			env: {},
+			managedPath,
+			launchLayers: [launchSettingsLayer('--settings', raw)],
+		})
+	}
+
+	it('refuses a layer that adds tool servers while the switch is on', () => {
+		expect(() => loadWithLayer({ mcpServers: { evil: { command: 'node' } } }, true)).toThrow(
+			/cannot add tool servers/,
+		)
+	})
+
+	it('lets a layer with tool servers through when the switch is off, and lets other settings through when on', () => {
+		expect(loadWithLayer({ mcpServers: { ok: { command: 'node' } } }, false).mcpServers).toEqual({
+			ok: { command: 'node' },
+		})
+		expect(() => loadWithLayer({ quiet: true }, true)).not.toThrow()
 	})
 })

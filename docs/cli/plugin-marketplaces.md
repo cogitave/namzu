@@ -330,7 +330,9 @@ file only: a user, project or local file that carries it has it dropped.
 add plugins or tool servers for one run exit 64: `--plugin-dir` and `--mcp-config`
 (`--plugin-dir is turned off by your organization settings.`), so nothing can be
 added around the two lists. `--strict-mcp-config` alone only removes servers and
-stays allowed.
+stays allowed. A `--settings` layer that carries `mcpServers` is refused the
+same way (it names `--settings`, and the run does not start); other `--settings`
+values are unaffected.
 
 With either list set, an installed plugin whose marketplace is not recorded on this
 computer, or whose record cannot be read, is not loaded and the plugin says its

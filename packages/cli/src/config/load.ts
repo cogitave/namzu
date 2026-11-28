@@ -212,6 +212,22 @@ export function launchSettingsLayer(label: string, raw: unknown): LaunchSettings
 }
 
 /**
+ * Under the managed `plugins.disableLaunchSources` switch, a launch layer may not add tool
+ * servers for one run: `--settings` would otherwise do what `--mcp-config` is refused for.
+ * `plugins.launchDirs` is not a setting a layer can carry, so `--plugin-dir` has no such route.
+ */
+function refuseLaunchAdditions(layer: LaunchSettingsLayer, refuse: boolean): MutableConfig {
+	if (!refuse) return layer.config
+	if (layer.config.mcpServers && Object.keys(layer.config.mcpServers).length > 0)
+		throw new ConfigLoadError(
+			layer.label,
+			`${layer.label} cannot add tool servers (mcpServers): that is turned off by your organization settings.`,
+			{ complete: true },
+		)
+	return layer.config
+}
+
+/**
  * A machine-wide config that wins the cascade.
  *
  * It exists for the case where the person running namzu is not the person
@@ -467,7 +483,10 @@ function resolveConfigWithProvenance(
 		// environment (a flag is this launch, a variable is this shell), below
 		// the managed file.
 		...(opts.launchLayers ?? []).map((layer) =>
-			constantLayer(layer.config, { kind: 'launch', label: layer.label }),
+			constantLayer(
+				refuseLaunchAdditions(layer, managedCfg.plugins?.disableLaunchSources === true),
+				{ kind: 'launch', label: layer.label },
+			),
 		),
 		// Last, so it beats the project file and the environment both. That
 		// ordering is the whole of what a managed layer is.

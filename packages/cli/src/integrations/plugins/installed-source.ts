@@ -105,7 +105,7 @@ export type InstalledRefusal = Refusal | 'unverifiable'
 /** The sentence for an installed plugin the policy no longer admits. */
 export function installedRefusalText(id: string, refusal: InstalledRefusal): string {
 	if (refusal === 'unverifiable')
-		return `${id} was not loaded: its marketplace source cannot be checked against your settings, because the marketplace is not recorded on this computer or its record cannot be read.`
+		return `${id} was not loaded: the source of marketplace ${splitPluginId(id).marketplace} cannot be checked against your settings, because it is not recorded on this computer or its record cannot be read. Add the marketplace again to record it.`
 	return refusal === 'blocked'
 		? `${id} was not loaded: its marketplace is turned off in your settings.`
 		: `${id} was not loaded: its marketplace is not among the sources your settings allow.`
