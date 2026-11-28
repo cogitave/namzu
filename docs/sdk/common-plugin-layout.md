@@ -245,7 +245,7 @@ argument list, never a shell line, in the project folder, 30 seconds by default 
 dispatch ends; the listing says "runs commands", and a module that runs `sh` has
 a shell like any program has);
 `$.env.get('NAME')` (only a name written out as a string literal); `$.ui.log` and
-`$.http.fetch` (through the host; the listing says "uses the network"). Every
+`$.http.fetch` (through the host; the listing says "uses the network"; https only, redirects followed by the host one hop at a time, and every address, the first and each hop, refused when the name resolves to or is a loopback, private, link-local or cloud metadata address; a `Metadata`-style or `Host` request header is dropped). Every
 other noun or method (`$.tool`, `$.fs.write`, `$.session`, ...) is listed by the
 scan as not used and throws "`$.x.y is not available in Namzu`" where it is
 called. `console.*` goes to the debug log. `options` is empty until a plugin can

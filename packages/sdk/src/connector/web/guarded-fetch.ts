@@ -162,6 +162,45 @@ export function isPrivateAddress(address: string): boolean {
 	return false
 }
 
+/**
+ * Why `hostname` may not be fetched because of where it points, or `undefined`
+ * when every address it resolves to is outside the host's own network.
+ *
+ * The same check {@link GuardedFetchProvider} makes, for a caller that does its
+ * own fetching (a plugin download, a hook module's `$.http.fetch`) and so
+ * walks its own redirects: call it for the first address and for every hop.
+ * It fails closed: a name that cannot be resolved, or resolves to nothing, is
+ * refused, since the fetch that follows would resolve it again for real.
+ */
+export async function privateAddressProblem(
+	hostname: string,
+	options: {
+		readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+		readonly signal?: AbortSignal
+	} = {},
+): Promise<string | undefined> {
+	const name = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+	let addresses: readonly string[]
+	if (isIP(name) !== 0) {
+		addresses = [name]
+	} else {
+		const resolve =
+			options.resolve ??
+			(async (value: string) => (await lookup(value, { all: true })).map((r) => r.address))
+		try {
+			addresses = await resolve(name, options.signal)
+		} catch (error) {
+			return `${name} could not be resolved (${error instanceof Error ? error.message : String(error)}), so nothing here can say where it points`
+		}
+		if (addresses.length === 0) return `${name} resolves to no addresses`
+	}
+	for (const address of addresses) {
+		if (isPrivateAddress(address))
+			return `${name} resolves to ${address}, inside this host's own network`
+	}
+	return undefined
+}
+
 /** A canonical IPv6 address (as `new URL` writes it, no dots) as its eight 16-bit groups. */
 function expandHextets(canonical: string): number[] {
 	const [head = '', tail] = canonical.split('::')

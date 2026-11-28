@@ -1868,6 +1868,7 @@ export {
 	GuardedFetchProvider,
 	WebFetchRefusedError,
 	isPrivateAddress,
+	privateAddressProblem,
 } from './connector/web/index.js'
 
 // Where an attachment's bytes live when the message does not carry them.

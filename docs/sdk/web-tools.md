@@ -56,6 +56,12 @@ it is one of the above (a public one passes: that is what the prefixes are
 for), plus the local-use NAT64 prefix `64:ff9b:1::/48`, which is refused whole
 because its embedded address has no fixed position.
 
+`privateAddressProblem(hostname, { resolve?, signal? })` is the same check for a caller
+that does its own fetching (a plugin download, a hooks module's `$.http.fetch`): it
+resolves the name, returns the sentence for the first private answer, and fails
+closed for a name that cannot be resolved or resolves to nothing. Such a caller
+calls it for the first address and for every redirect hop.
+
 ## What it returns
 
 1. The request asks for `Accept: text/markdown, text/html, */*`.
