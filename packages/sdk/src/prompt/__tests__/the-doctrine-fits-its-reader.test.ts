@@ -251,6 +251,13 @@ describe('the coding-agent doctrine', () => {
 		)
 	})
 
+	it('has the final answer name what was not run or checked, and label a partial count as partial', () => {
+		expect(CODING_AGENT_WORKING_DOCTRINE).toContain('Say what you did not run or check;')
+		expect(CODING_AGENT_WORKING_DOCTRINE).toContain(
+			'label a partial count, such as a subset of tests, as partial',
+		)
+	})
+
 	it('narrates only work of several calls: one line first, one on a finding, none per call', () => {
 		const text = CODING_AGENT_WORKING_DOCTRINE.slice(
 			CODING_AGENT_WORKING_DOCTRINE.indexOf('### Keeping the user informed'),

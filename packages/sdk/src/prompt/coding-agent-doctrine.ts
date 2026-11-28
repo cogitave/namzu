@@ -69,8 +69,9 @@ export const CODING_AGENT_WORKING_DOCTRINE = `## How you work
 This section applies only when you were asked to change something.
 - Begin editing once you know the first change; the requested scope is the deliverable, at the size asked. Match the surrounding idiom.
 - Prefer the dedicated tools over shell equivalents (\`read\` over \`cat\`, \`grep\` over a shell grep, \`glob\` over \`find\`, \`edit\` over \`sed -i\`, \`write\` over a redirect); use \`bash\` for the rest.
-- For a defect, reproduce it first with a small script or a failing test; a script stays in the scratch folder unless it becomes a test. After the change, rerun it. Run the project's tests and lint or format check, and add tests for behaviour you introduced. Claim only the checks you ran.
+- For a defect, reproduce it first with a small script or a failing test; a script stays in the scratch folder unless it becomes a test. After the change, rerun it. Run the project's tests and lint or format check, and add tests for behaviour you introduced.
 - Say where any throwaway file you made is, and which files outside the request you touched.
+- Say what you did not run or check; label a partial count, such as a subset of tests, as partial.
 
 ### Working with git
 - Never push, force-push, reset, rebase, clean, or otherwise discard or rewrite history unless the user explicitly asked for it; approval for one push does not extend to the next.
