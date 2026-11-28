@@ -9,7 +9,7 @@ import type { PluginConfig } from '../../config/schema.js'
 import { recordLayerPath, setEnabledPlugin } from './enabled-records.js'
 import { pluginDataDir } from './hook-entries.js'
 import { installManifestPath } from './install-manifest.js'
-import { installedPluginsPath, putKnownMarketplace } from './records.js'
+import { installedPluginsPath, knownMarketplacesPath, putKnownMarketplace } from './records.js'
 import { type CliPluginRuntime, createCliPluginRuntime } from './runtime.js'
 
 let root: string
@@ -85,6 +85,66 @@ describe('a plugin installed before its marketplace was refused is not loaded', 
 		expect(names(await start({ enabled: true, allowedMarketplaces: ['acme/*'] }))).toEqual([
 			'ledger',
 		])
+	})
+})
+
+describe('a list is active and the marketplace record cannot say where a plugin came from', () => {
+	const lists: PluginConfig[] = [
+		{ enabled: true, blockedMarketplaces: ['other/*'] },
+		{ enabled: true, allowedMarketplaces: ['*'] },
+	]
+
+	it('does not load a plugin whose marketplace is not recorded, and says its source cannot be checked', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		on('user', 'ledger@m')
+		for (const config of lists) {
+			const runtime = await start(config)
+			expect(names(runtime)).toEqual([])
+			expect(runtime.installedProblems()[0]?.message).toContain('cannot be checked')
+			await runtime.close()
+			runtimes.pop()
+		}
+	})
+
+	it('does not load it when the marketplace record cannot be read', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		on('user', 'ledger@m')
+		mkdirSync(join(home, 'plugins'), { recursive: true })
+		writeFileSync(knownMarketplacesPath(home), '{ damaged')
+		for (const config of lists) {
+			const runtime = await start(config)
+			expect(names(runtime)).toEqual([])
+			expect(runtime.installedProblems()[0]?.message).toContain('cannot be checked')
+			await runtime.close()
+			runtimes.pop()
+		}
+	})
+
+	it('changes nothing while no list is set', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		on('user', 'ledger@m')
+		expect(names(await start({ enabled: true }))).toEqual(['ledger'])
+		expect(names(await start({ enabled: true, blockedMarketplaces: [] }))).toEqual(['ledger'])
+		writeFileSync(knownMarketplacesPath(home), '{ damaged')
+		expect(names(await start({ enabled: true }))).toEqual(['ledger'])
+	})
+
+	it('still judges a folder install by its own recorded path when the marketplace record cannot be read', async () => {
+		installFixture(home, { id: 'ledger@local-uploads' })
+		const manifest = installManifestPath(home, 'ledger@local-uploads')
+		const raw = JSON.parse(readFileSync(manifest, 'utf8'))
+		raw.installedFrom = { marketplace: 'local-uploads', source: '/work/ledger' }
+		writeFileSync(manifest, JSON.stringify(raw))
+		on('user', 'ledger@local-uploads')
+		mkdirSync(join(home, 'plugins'), { recursive: true })
+		writeFileSync(knownMarketplacesPath(home), '{ damaged')
+		expect(names(await start({ enabled: true, blockedMarketplaces: ['other/*'] }))).toEqual([
+			'ledger',
+		])
+		expect(names(await start({ enabled: true, allowedMarketplaces: ['/work'] }))).toEqual([
+			'ledger',
+		])
+		expect(names(await start({ enabled: true, allowedMarketplaces: ['/elsewhere'] }))).toEqual([])
 	})
 })
 

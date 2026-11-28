@@ -96,8 +96,16 @@ export function sourcePolicyOf(
 	return { blocked: config?.blockedMarketplaces, allowed: config?.allowedMarketplaces }
 }
 
+/**
+ * Why an installed plugin is refused: a list says so, or a list is active and the plugin's
+ * marketplace source cannot be read to be checked against it.
+ */
+export type InstalledRefusal = Refusal | 'unverifiable'
+
 /** The sentence for an installed plugin the policy no longer admits. */
-export function installedRefusalText(id: string, refusal: Refusal): string {
+export function installedRefusalText(id: string, refusal: InstalledRefusal): string {
+	if (refusal === 'unverifiable')
+		return `${id} was not loaded: its marketplace source cannot be checked against your settings, because the marketplace is not recorded on this computer or its record cannot be read.`
 	return refusal === 'blocked'
 		? `${id} was not loaded: its marketplace is turned off in your settings.`
 		: `${id} was not loaded: its marketplace is not among the sources your settings allow.`
@@ -105,17 +113,18 @@ export function installedRefusalText(id: string, refusal: Refusal): string {
 
 /**
  * Why the policy refuses an installed plugin, judged by the recorded source of its marketplace, or
- * `undefined`. A plugin whose marketplace is no longer recorded (or whose list cannot be read) is
- * not judged here.
+ * `undefined`. With a list active, a plugin whose marketplace is no longer recorded (or whose
+ * record cannot be read) is refused as `unverifiable`: its source cannot be checked. With no list
+ * active nothing is judged.
  */
 export function installedPluginRefusal(
 	home: string,
 	id: string,
 	policy: SourcePolicy,
-): Refusal | undefined {
+): InstalledRefusal | undefined {
 	if ((policy.blocked?.length ?? 0) === 0 && policy.allowed === undefined) return undefined
 	const known = readKnownMarketplaces(home)
-	if (known.state === 'unreadable') return undefined
+	if (known.state === 'unreadable') return unverifiableUnlessLocal(home, id, undefined, policy)
 	return judgeInstalled(home, known.marketplaces, id, undefined, policy)
 }
 
@@ -131,17 +140,38 @@ function judgeInstalled(
 	id: string,
 	installPath: string | undefined,
 	policy: SourcePolicy,
-): Refusal | undefined {
+): InstalledRefusal | undefined {
 	const name = splitPluginId(id).marketplace
-	if (name === LOCAL_UPLOADS_MARKETPLACE) {
-		const recorded = readInstallManifest(home, id)
-		const from = recorded.state === 'ok' ? recorded.manifest.installedFrom?.source : undefined
-		const path = typeof from === 'string' && from !== '' ? from : installPath
-		// Nothing says where it came from: judged by `*` alone, which names every local source.
-		return sourceRefusal({ source: 'directory', path: path ?? '/' }, policy)
-	}
+	if (name === LOCAL_UPLOADS_MARKETPLACE) return judgeLocalUpload(home, id, installPath, policy)
 	const market = marketplaces.get(name)
-	return market === undefined ? undefined : sourceRefusal(market.source, policy)
+	// A list is active and nothing says where this marketplace came from: fail closed.
+	return market === undefined ? 'unverifiable' : sourceRefusal(market.source, policy)
+}
+
+/** A plugin installed straight from a folder or file: judged as the local source it came from. */
+function judgeLocalUpload(
+	home: string,
+	id: string,
+	installPath: string | undefined,
+	policy: SourcePolicy,
+): Refusal | undefined {
+	const recorded = readInstallManifest(home, id)
+	const from = recorded.state === 'ok' ? recorded.manifest.installedFrom?.source : undefined
+	const path = typeof from === 'string' && from !== '' ? from : installPath
+	// Nothing says where it came from: judged by `*` alone, which names every local source.
+	return sourceRefusal({ source: 'directory', path: path ?? '/' }, policy)
+}
+
+/** The marketplace list is unreadable: a local upload is still judged by its own path, others fail closed. */
+function unverifiableUnlessLocal(
+	home: string,
+	id: string,
+	installPath: string | undefined,
+	policy: SourcePolicy,
+): InstalledRefusal | undefined {
+	return splitPluginId(id).marketplace === LOCAL_UPLOADS_MARKETPLACE
+		? judgeLocalUpload(home, id, installPath, policy)
+		: 'unverifiable'
 }
 
 /** A record's scope as `plugins.allowedScopes` counts it: a local record is the project's. */
@@ -208,8 +238,11 @@ export function planInstalledPlugins(options: PlanInstalledOptions): InstalledPl
 		if (applicable.length === 0) continue
 		const chosen = [...applicable].sort((a, b) => SPECIFICITY[b.scope] - SPECIFICITY[a.scope])[0]
 		if (chosen === undefined) continue
-		if (policy !== undefined && known !== undefined && known.state !== 'unreadable') {
-			const refusal = judgeInstalled(home, known.marketplaces, id, chosen.installPath, policy)
+		if (policy !== undefined && known !== undefined) {
+			const refusal =
+				known.state === 'unreadable'
+					? unverifiableUnlessLocal(home, id, chosen.installPath, policy)
+					: judgeInstalled(home, known.marketplaces, id, chosen.installPath, policy)
 			if (refusal !== undefined) {
 				problems.push({
 					id,
