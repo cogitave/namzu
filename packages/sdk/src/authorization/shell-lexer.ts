@@ -308,6 +308,11 @@ class Context {
 		if (this.bracketSeen) this.opaque('arithmetic')
 	}
 
+	/**
+	 * A value that may hold a subscript was stored: a literal one, an
+	 * expanding one, or one a `read`, `mapfile`, `printf -v`, `getopts` or
+	 * loop variable stores. The lexer cannot see what they hold.
+	 */
 	bracketAssigned(): void {
 		this.bracketSeen = true
 		if (this.integerDeclared) this.opaque('arithmetic')
@@ -469,6 +474,11 @@ const ASSIGNMENT_BUILTINS = new Set(['declare', 'typeset', 'local', 'export', 'r
 /** A `let` argument that evaluates nothing but numbers and an assignment of one. */
 const PLAIN_ARITHMETIC = /^(?:[A-Za-z_][A-Za-z0-9_]*=)?[0-9\s+\-*/%()<>=!&|^~?:,]*$/
 /** A `declare -i` argument: a bare name, or a name given a plain number. */
+/** A name word that carries a subscript, or one that expands into something that might. */
+function subscriptOrExpands(word: ShellWord): boolean {
+	return word.value.includes('[') || word.expands
+}
+
 const PLAIN_INTEGER_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:=[0-9\s+\-*/%()<>=!&|^~?:,]*)?$/
 
 const WORD_BREAK = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>'])
@@ -930,6 +940,8 @@ class Parser {
 		const name = this.takePlainWord()
 		if (name.kind !== 'word') throw this.unexpected(name)
 		this.context.compoundWords.push(name.word)
+		// The loop variable takes whatever the list holds.
+		this.context.bracketAssigned()
 		this.newlines()
 		token = this.peek()
 		if (token.kind === 'word' && !token.word.quoted && token.word.value === 'in') {
@@ -1403,22 +1415,35 @@ class Parser {
 				const value = (args[i] as ShellWord).value
 				if (value === '--') break
 				if (!value.startsWith('-')) break
+				// The last -v wins, so every leading option is read.
 				if (value === '-v') {
-					if ((args[i + 1]?.value ?? '').includes('[')) this.context.opaque('arithmetic')
-					break
+					this.context.bracketAssigned()
+					const target = args[i + 1]
+					if (target !== undefined && subscriptOrExpands(target)) this.context.opaque('arithmetic')
+					i += 1
+					continue
 				}
-				if (value.startsWith('-v') && value.includes('[')) this.context.opaque('arithmetic')
+				if (value.startsWith('-v')) {
+					this.context.bracketAssigned()
+					if (subscriptOrExpands(args[i] as ShellWord)) this.context.opaque('arithmetic')
+				}
 			}
 			return
 		}
 		if (name === 'read') {
+			this.context.bracketAssigned()
 			this.inspectRead(args)
+			return
+		}
+		if (name === 'mapfile' || name === 'readarray' || name === 'getopts') {
+			this.context.bracketAssigned()
+			if (args.some((word) => subscriptOrExpands(word))) this.context.opaque('arithmetic')
 			return
 		}
 		if (name === 'test' || name === '[') {
 			for (let i = 0; i < args.length - 1; i += 1) {
 				const value = (args[i] as ShellWord).value
-				if ((value === '-v' || value === '-R') && (args[i + 1] as ShellWord).value.includes('['))
+				if ((value === '-v' || value === '-R') && subscriptOrExpands(args[i + 1] as ShellWord))
 					this.context.opaque('arithmetic')
 			}
 			return
@@ -1444,7 +1469,8 @@ class Parser {
 			if (flags && word.value.startsWith('-') && !word.expands) continue
 			const equals = word.value.indexOf('=')
 			const nameFor = equals < 0 ? word.value : word.value.slice(0, equals)
-			if (nameFor.includes('[')) this.context.opaque('arithmetic')
+			if (nameFor.includes('[') || (word.expands && /[$`]/.test(nameFor)))
+				this.context.opaque('arithmetic')
 			else if (nameref && word.value.slice(equals + 1).includes('[') && equals >= 0)
 				this.context.opaque('arithmetic')
 			else if (integer && !PLAIN_INTEGER_ARGUMENT.test(word.value))
@@ -1475,7 +1501,7 @@ class Parser {
 				}
 				continue
 			}
-			if (value.includes('[')) this.context.opaque('arithmetic')
+			if (subscriptOrExpands(args[i] as ShellWord)) this.context.opaque('arithmetic')
 		}
 	}
 
@@ -1483,7 +1509,9 @@ class Parser {
 	private noteBracketAssignment(word: ShellWord | undefined): void {
 		if (word === undefined) return
 		const equals = word.value.indexOf('=')
-		if (equals > 0 && word.value.slice(equals + 1).includes('[')) this.context.bracketAssigned()
+		if (equals <= 0) return
+		const value = word.value.slice(equals + 1)
+		if (value.includes('[') || (word.expands && /[$`]/.test(value))) this.context.bracketAssigned()
 	}
 
 	/** Read the payload of `bash -c payload` as a command line of its own. */

@@ -567,6 +567,27 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		"x='a[$(touch M)]'; declare -i x",
 		"declare -i x=1; x+='a[$(touch M)]'",
 		"declare -n x='a[$(touch M)]'; x=1",
+		// A name held in a variable reaches the subscript sinks.
+		'x=\'a[$(touch M)]\'; printf -v "$x" y',
+		'x=\'a[$(touch M)]\'; [ -v "$x" ]',
+		'set -- \'a[$(touch M)]\'; read "$1" <<< x',
+		'set -- \'a[$(touch M)]\'; declare "$1"=1',
+		'set -- \'a[$(touch M)]\'; printf -v "$1" y',
+		"printf -v x -v 'a[$(touch M)]' z",
+		"printf -vx -v'a[$(touch M)]' z",
+		// An integer name written by something other than a literal assignment.
+		"declare -i x; read x <<< 'a[$(touch M)]'",
+		"declare -i x; printf -v x '%s' 'a[$(touch M)]'",
+		"declare -i x; mapfile x <<< 'a[$(touch M)]'",
+		"declare -i x; readarray x <<< 'a[$(touch M)]'",
+		"declare -i x; for x in 'a[$(touch M)]'; do :; done",
+		"declare -i x; select x in 'a[$(touch M)]'; do break; done <<< 1",
+		"declare -i x; set -- 'a[$(touch M)]'; x=$1",
+		"declare -i x; set -- 'a[$(touch M)]'; x=$@",
+		'declare -i x; set -- \'a[$(touch M)]\'; x="$*"',
+		"declare -i x; echo 'a[$(touch M)]' | { read x; }",
+		"read x <<< 'a[$(touch M)]'; declare -i x",
+		"declare -n x; getopts a x 'a[$(touch M)]'",
 	])('reads %j as opaque', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(true)
 	})
@@ -592,6 +613,10 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		'printf -v out %s hi',
 		'[ -v NAME ]',
 		"x='a[1]'",
+		'printf -v x -v out %s hi',
+		'read -r line < /dev/null',
+		'for x in a b; do echo $x; done',
+		'x=$1',
 	])('reads %j as plain', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(false)
 	})
