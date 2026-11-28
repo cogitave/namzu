@@ -126,9 +126,12 @@ the source `Plugin <name>` and is named `<plugin>-<server>`. Plugins must be on
 lists nothing and disconnects its servers at once, and turning it on starts the ones
 you approved.
 
-`namzu mcp approve [name...]` approves plugin servers by that name too (all waiting
-servers, project and plugin, when no name is given) and says which address each one
-reaches and which environment variables its headers read. The same environment rule as
+`namzu mcp approve [name...]` approves plugin servers by that name too and says which
+address each one reaches and which environment variables its headers read, for a project
+server as for a plugin one. With no name it would approve every waiting server, project
+and plugin, so it lists them first: at a terminal it asks `[y/N]`; off a terminal, or with
+`--format json`, it approves nothing and exits with a usage error unless you name the
+servers or pass `--yes`. The same environment rule as
 the other servers holds: only a bare `${VAR}` in a header value is read, at connect
 time. An unset variable, or a `${VAR}` in the address or anywhere else that is not
 expanded, marks the server `needs setup` with the reason, and it cannot be approved

@@ -24,6 +24,7 @@ import {
 	isEntityId,
 	newPasteNonce,
 	openSessionIndex,
+	startedBySession,
 } from '@namzu/sdk'
 import { limitsSources } from '../integrations/limits/sources.js'
 import { type LimitsFeed, createLimitsFeed } from './desktop-limits-feed.js'
@@ -2652,7 +2653,30 @@ export function desktopServerExtensions(
 	}
 }
 
-export async function runAcpCommand(ctx: CommandContext, desktop = false): Promise<number> {
+/**
+ * Why a desktop host must not start in this environment, or `undefined` when it may. The host
+ * answers the app's consent questions (plugin install, marketplace add, MCP approval, settings
+ * writes) from what a request says, on the assumption that the app is its only writer. A process
+ * a running session started, a model's own shell included, is not the app, so it is refused.
+ */
+export function desktopHostRefusal(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+	return startedBySession(env)
+		? 'namzu acp --desktop answers consent questions for the Namzu desktop application and cannot be started from inside a session.'
+		: undefined
+}
+
+export async function runAcpCommand(
+	ctx: CommandContext,
+	desktop = false,
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<number> {
+	const refusal = desktop ? desktopHostRefusal(env) : undefined
+	if (refusal !== undefined) {
+		process.stderr.write(`${refusal}\n`)
+		return 1
+	}
 	const transport = new ServerStdioTransport()
 	// Desktop only: how full each conversation is, and when it is being compacted.
 	// The shared bridge carries neither, so the host announces them itself.

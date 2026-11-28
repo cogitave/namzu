@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 
 import { loadConfig, pendingProjectMcpServers } from '../config/load.js'
 import { userConfigPath } from '../config/user-config.js'
@@ -10,6 +11,7 @@ import {
 	headerVariablesOf,
 	pluginServerApproved,
 	readFolderRemoteServers,
+	variablesInHeaders,
 } from '../integrations/mcp/plugin-remote.js'
 import {
 	approveProjectMcpServers,
@@ -69,8 +71,10 @@ const HELP = [
 	'                                 read the value from your environment when the server starts',
 	'      -H, --header "NAME: value" header for an HTTP server; repeat. The value must be',
 	'                                 \u0024{ENV_VAR} or Bearer \u0024{ENV_VAR}; literal secrets are refused',
-	"  namzu mcp approve [name...] [--new-list]    Start this project's .mcp.json servers and the remote servers",
-	'      of installed plugins (all when no name; a plugin server is named as namzu mcp servers shows it);',
+	"  namzu mcp approve [name...] [--yes] [--new-list]    Start this project's .mcp.json servers and the remote servers",
+	'      of installed plugins. With no name it lists every pending server, with the variables their',
+	'      headers send, and asks at a terminal; off a terminal it needs --yes (or names).',
+	'      A plugin server is named as namzu mcp servers shows it;',
 	'      --new-list starts a new approvals list when ~/.namzu/mcp-approvals.json cannot be read',
 	'      (the old one is kept in ~/.namzu/backups/)',
 	'  namzu mcp test <name> [--trust]    Check the effective server and its tools',
@@ -111,7 +115,12 @@ type McpAction =
 			readonly timeoutMs: number
 	  }
 	| { readonly kind: 'logout'; readonly name: string }
-	| { readonly kind: 'approve'; readonly names: readonly string[]; readonly newList: boolean }
+	| {
+			readonly kind: 'approve'
+			readonly names: readonly string[]
+			readonly newList: boolean
+			readonly yes: boolean
+	  }
 	| { readonly kind: 'error'; readonly message: string }
 
 /** What a person is told a plugin's remote server would reach and send, before it starts. */
@@ -122,11 +131,52 @@ function pluginServerLine(server: PluginRemoteServer): string {
 	})`
 }
 
-/** Answer yes for the servers this project's `.mcp.json` and its installed plugins declare, as they read now. */
-async function approveProjectServers(
+/** What a project server's line says it runs or reaches, and the variables its headers would send. */
+function projectServerLine(name: string, entry: unknown): string {
+	const spec = (entry ?? {}) as {
+		command?: string
+		url?: string
+		headers?: Record<string, unknown>
+	}
+	const variables = variablesInHeaders(spec.headers)
+	return `  ${oneLine(name)}: ${oneLine(spec.command ?? spec.url ?? 'invalid entry')}${
+		variables.length > 0 ? ` (sends headers read from ${variables.map(oneLine).join(', ')})` : ''
+	}`
+}
+
+/** How `mcp approve` asks. Real by default; a test passes its own. */
+export interface McpApproveIo {
+	readonly isTTY: boolean
+	readonly ask: (question: string) => Promise<string>
+}
+
+function realApproveIo(): McpApproveIo {
+	return {
+		isTTY: Boolean(process.stdin.isTTY && process.stderr.isTTY),
+		ask: (question) =>
+			new Promise((done) => {
+				const rl = createInterface({ input: process.stdin, output: process.stderr })
+				rl.question(question, (answer) => {
+					rl.close()
+					done(answer)
+				})
+			}),
+	}
+}
+
+/**
+ * Answer yes for the servers this project's `.mcp.json` and its installed plugins declare, as they read now.
+ *
+ * Named servers are approved as asked. With no name, every pending server would be, so the
+ * command lists them first (with the variables their headers send) and goes on only when a
+ * person answers yes at a terminal or `--yes` says so; with neither it changes nothing.
+ */
+export async function approveProjectServers(
 	names: readonly string[],
 	newList: boolean,
+	yes: boolean,
 	ctx: CommandContext,
+	io: McpApproveIo = realApproveIo(),
 ): Promise<number> {
 	try {
 		const cwd = process.cwd()
@@ -192,6 +242,29 @@ async function approveProjectServers(
 		}
 		const chosenProject = chosen.filter((name) => Object.hasOwn(declared, name))
 		const chosenPlugin = startable.filter((server) => chosen.includes(server.runtimeName))
+		const describe = (name: string): string => {
+			const fromPlugin = chosenPlugin.find((server) => server.runtimeName === name)
+			return fromPlugin ? pluginServerLine(fromPlugin) : projectServerLine(name, declared[name])
+		}
+		if (names.length === 0 && !yes) {
+			const listing = [
+				`${chosen.length === 1 ? '1 tool server' : `${chosen.length} tool servers`} would be approved:`,
+				...chosen.map(describe),
+			].join('\n')
+			const asking = io.isTTY && ctx.formatter.name === 'text'
+			if (!asking) {
+				ctx.formatter.error({
+					message: `${listing}\nNothing was approved. Name the servers to approve, or pass --yes to approve all of them.`,
+				})
+				return EXIT_USAGE
+			}
+			process.stderr.write(`${listing}\n`)
+			const answer = (await io.ask('Approve these tool servers? [y/N] ')).trim().toLowerCase()
+			if (answer !== 'y' && answer !== 'yes') {
+				ctx.formatter.print({ approved: [], text: 'Nothing was approved.' })
+				return EXIT_OK
+			}
+		}
 		const approved: string[] = []
 		if (chosenProject.length > 0)
 			approved.push(...approveProjectMcpServers(home, cwd, declared, chosenProject))
@@ -206,12 +279,7 @@ async function approveProjectServers(
 			)
 			approved.push(...chosenPlugin.map((server) => server.runtimeName))
 		}
-		const lines = approved.map((name) => {
-			const fromPlugin = chosenPlugin.find((server) => server.runtimeName === name)
-			if (fromPlugin) return pluginServerLine(fromPlugin)
-			const entry = declared[name] as { command?: string; url?: string }
-			return `  ${oneLine(name)}: ${oneLine(entry.command ?? entry.url ?? 'invalid entry')}`
-		})
+		const lines = approved.map(describe)
 		ctx.formatter.print({
 			approved,
 			...(kept ? { keptAt: kept } : {}),
@@ -309,7 +377,9 @@ export const mcpCommand: CommandDef = {
 				cwd: process.cwd(),
 			})
 		}
-		if (action.kind === 'approve') return approveProjectServers(action.names, action.newList, ctx)
+		if (action.kind === 'approve') {
+			return approveProjectServers(action.names, action.newList, action.yes, ctx)
+		}
 		if (action.kind === 'servers') return listAllServers(ctx)
 		if (action.kind === 'test') {
 			return testMcpServer(action.name, action.trust, ctx)
@@ -796,11 +866,14 @@ function parseMcpAction(args: readonly string[]): McpAction {
 	if (verb === 'approve') {
 		const rest = args.slice(1)
 		const newList = rest.includes('--new-list')
-		const names = rest.filter((entry) => entry !== '--new-list')
+		const yes = rest.includes('--yes') || rest.includes('-y')
+		const names = rest.filter(
+			(entry) => entry !== '--new-list' && entry !== '--yes' && entry !== '-y',
+		)
 		const flag = names.find((entry) => entry.startsWith('-'))
 		return flag
 			? { kind: 'error', message: `Unknown mcp approve option: ${oneLine(flag)}` }
-			: { kind: 'approve', names, newList }
+			: { kind: 'approve', names, newList, yes }
 	}
 	if (verb === 'list' && args.length === 1) return { kind: 'list' }
 	if (verb === 'servers' && args.length === 1) return { kind: 'servers' }
