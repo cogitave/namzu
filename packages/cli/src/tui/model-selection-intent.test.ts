@@ -205,3 +205,56 @@ it('takes a catalogue name when the live list cannot be read, and refuses an unk
 		kind: 'rejected',
 	})
 })
+
+it('takes a name that starts one live model at a dash, even when an unrelated provider cannot be listed', async () => {
+	const codex = {
+		entry: PROVIDER_REGISTRY.codex,
+		apiKey: 'fixture',
+		source: { kind: 'codex-file' as const, path: '/fixture/auth.json' },
+		codex: { accountId: 'fixture', origin: 'codex-file' as const },
+		alternatives: [],
+	}
+	const anthropic = {
+		entry: PROVIDER_REGISTRY.anthropic,
+		apiKey: 'fixture',
+		source: { kind: 'env' as const, envName: 'KEY' },
+		alternatives: [],
+	}
+	const options = {
+		currentProvider: 'codex' as const,
+		detected: [anthropic, codex],
+		describeModels: async (id: string) =>
+			id === 'codex'
+				? {
+						kind: 'ok' as const,
+						models: [
+							{ id: 'gpt-6.2-sol', name: 'Sol' },
+							{ id: 'gpt-6.1-sol', name: 'Old' },
+						],
+					}
+				: { kind: 'timeout' as const },
+	}
+	expect(await resolveModelSelectionIntent('gpt-6.2', options)).toMatchObject({
+		kind: 'resolved',
+		selection: { id: 'codex', model: 'gpt-6.2-sol' },
+		note: expect.stringContaining('gpt-6.2-sol'),
+	})
+	// An unknown name names the provider that could not be read, not a blanket failure.
+	expect(await resolveModelSelectionIntent('gpt-9.9', options)).toMatchObject({
+		kind: 'rejected',
+		reason: expect.stringContaining('could not read: anthropic'),
+	})
+	// Two models start with the name: refused.
+	expect(
+		await resolveModelSelectionIntent('gpt-6', {
+			...options,
+			describeModels: async () => ({
+				kind: 'ok' as const,
+				models: [
+					{ id: 'gpt-6-a', name: 'A' },
+					{ id: 'gpt-6-b', name: 'B' },
+				],
+			}),
+		}),
+	).toMatchObject({ kind: 'rejected' })
+})

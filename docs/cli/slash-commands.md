@@ -272,7 +272,10 @@ Standalone `/model <ID>`, “modeli opus-5 yapar mısın” and
 “gpt-5.6 lunaya geçer misin” are host selections: they resolve the detected
 catalogues without sending the request to the model. The composer previews the
 requested model before Enter. Exact IDs win; a unique complete suffix such as
-`opus-5` can resolve to `claude-opus-5`. Ambiguous selections require an explicit
+`opus-5` can resolve to `claude-opus-5`, and a name that is the start of exactly one
+listed model at a dash (`gpt-6.2` for `gpt-6.2-sol`) resolves to it with a note saying which
+model was picked. A provider whose list cannot be read does not stop a match in the
+list that was read; it is named in the refusal when nothing matched. Ambiguous selections require an explicit
 provider or the picker. When a provider's live model list cannot be read, a name the
 built-in model catalogue knows for it (exactly, or as the start of exactly one catalogue
 name at a dash) is accepted, and the transcript says it came from the catalogue; a name the catalogue does not know is

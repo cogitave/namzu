@@ -80,6 +80,7 @@ export async function resolveModelSelectionIntent(
 		model: string
 	}> = []
 	let unavailable = false
+	let readable = 0
 	// Providers whose live list could not be read; the built-in catalogue stands in for them.
 	const unlisted: ModelSwitchResolverOptions['currentProvider'][] = []
 	const seen = new Set<string>()
@@ -100,6 +101,7 @@ export async function resolveModelSelectionIntent(
 					unlisted.push(detected.entry.id)
 					return
 				}
+				readable += 1
 				for (const item of listing.models) {
 					if (canSelectModel(detected.entry, detected.apiKey, item.id))
 						candidates.push({ provider: detected.entry.id, model: item.id })
@@ -114,12 +116,18 @@ export async function resolveModelSelectionIntent(
 	options.signal?.throwIfAborted()
 	const needle = normalized(modelQuery)
 	let exact = candidates.filter((item) => normalized(item.model) === needle)
+	let prefixed = false
 	let matches =
 		exact.length > 0
 			? exact
 			: candidates.filter(
 					(item) => /\d/.test(needle) && normalized(item.model).endsWith(`-${needle}`),
 				)
+	// A name that is the start of one listed model at a dash (`gpt-6.2` for `gpt-6.2-sol`).
+	if (matches.length === 0 && /\d/.test(needle)) {
+		matches = candidates.filter((item) => normalized(item.model).startsWith(`${needle}-`))
+		prefixed = matches.length > 0
+	}
 	// Turkish dative endings are a fallback, never edits to an already listed ID.
 	if (matches.length === 0) {
 		const stems = new Set<string>()
@@ -141,9 +149,17 @@ export async function resolveModelSelectionIntent(
 	const unique = [
 		...new Map(matches.map((item) => [`${item.provider}:${item.model}`, item])).values(),
 	]
-	if (unique.length === 1 && (!unavailable || exact.length > 0)) {
-		const match = unique[0]
-		if (match) return { kind: 'resolved', selection: { id: match.provider, model: match.model } }
+	const only = unique.length === 1 ? unique[0] : undefined
+	// An unreadable provider could hold a rival match, so a partial name is taken
+	// then only from the provider already in use.
+	if (only && (!unavailable || exact.length > 0 || only.provider === options.currentProvider)) {
+		return {
+			kind: 'resolved',
+			selection: { id: only.provider, model: only.model },
+			...(prefixed
+				? { note: `"${modelQuery}" is the start of one model, so ${only.model} was picked.` }
+				: {}),
+		}
 	}
 	if (unique.length === 0 && unlisted.length > 0) {
 		const known = catalogueMatch(needle, unlisted, options.currentProvider)
@@ -160,9 +176,11 @@ export async function resolveModelSelectionIntent(
 		reason:
 			unique.length > 1
 				? `"${query}" matches more than one model, so nothing changed. Use /model to pick one.`
-				: unavailable
-					? `Couldn’t check "${query}" against the model lists right now, so the model was not changed. Use /model to pick one.`
-					: `No model called "${query}" is available to you, so the model was not changed. Use /model to see what is.`,
+				: unavailable && readable > 0
+					? `No model called "${query}" is in the model lists that could be read (could not read: ${unlisted.join(', ')}), so the model was not changed. Use /model to pick one.`
+					: unavailable
+						? `Couldn’t check "${query}" against the model lists right now, so the model was not changed. Use /model to pick one.`
+						: `No model called "${query}" is available to you, so the model was not changed. Use /model to see what is.`,
 		...(unique.length > 0 ? { choices: unique.slice(0, 8) } : {}),
 	}
 }
