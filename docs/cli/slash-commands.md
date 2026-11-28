@@ -264,14 +264,20 @@ supported effort menu opens for the new session. Enter applies the selected
 effort for this session; Esc keeps the successfully selected model at its default
 effort. Queued work waits until this step closes. Models with no supported effort
 choices, or no known exact menu, return directly to the composer. `/effort`
-remains available to change effort later.
+remains available to change effort later. A command typed while that menu is up
+(text starting with `/`) closes it, keeping the model at its default effort as Esc
+does, and runs as the next command; it is not read as a menu choice.
 
 Standalone `/model <ID>`, “modeli opus-5 yapar mısın” and
 “gpt-5.6 lunaya geçer misin” are host selections: they resolve the detected
 catalogues without sending the request to the model. The composer previews the
 requested model before Enter. Exact IDs win; a unique complete suffix such as
 `opus-5` can resolve to `claude-opus-5`. Ambiguous selections require an explicit
-provider or the picker. These selections preserve history and saved defaults.
+provider or the picker. When a provider's live model list cannot be read, a name the
+built-in model catalogue knows for it (exactly, or as the start of exactly one catalogue
+name at a dash,) is accepted, and
+the transcript says it came from the catalogue; a name the catalogue does not know is
+refused and nothing changes. These selections preserve history and saved defaults.
 Attachments and requests mixing model selection with other work remain ordinary
 prompts. A selection typed while a reply is being written is never refused; see
 [Commands while a reply is running](#commands-while-a-reply-is-running).

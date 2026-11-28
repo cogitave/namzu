@@ -21,7 +21,12 @@ export interface ModelSwitchRejection {
 }
 
 export type ModelSwitchResolution =
-	| { readonly kind: 'resolved'; readonly selection: ModelSwitchSelection }
+	| {
+			readonly kind: 'resolved'
+			readonly selection: ModelSwitchSelection
+			/** Said to the person when the name was accepted on weaker evidence than a live list. */
+			readonly note?: string
+	  }
 	| ModelSwitchRejection
 
 /** Acceptance schedules a change; only the interactive host can commit it. */

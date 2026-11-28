@@ -13420,6 +13420,7 @@ function AppBody({
 				return
 			}
 			const { selection } = resolved
+			if (resolved.note) pushMessage('system', resolved.note)
 			const target = `${selection.id}/${selection.model}`
 			if (selection.id === currentProvider && !autoActiveRef.current) {
 				if (refusalFallbackActiveRef.current) {
@@ -13627,6 +13628,7 @@ function AppBody({
 					return
 				}
 				pending.selection = resolved.selection
+				if (resolved.note) pushMessage('system', resolved.note)
 				if (
 					!options.hooksAsked &&
 					!(await askModelSwitchHooks(session, resolved.selection, source, query, pending.signal))
@@ -19257,6 +19259,22 @@ function AppBody({
 				if (/^[1-9]$/.test(input)) {
 					const index = Number(input) - 1
 					if (options[index]) applyVisibleChoice(index)
+					return
+				}
+				// The reasoning menu that follows a model pick was not asked for by a
+				// command, so a command typed over it is the person's next move: the menu
+				// is left (the model keeps its default effort, as with Esc) and the text
+				// goes to the composer, not into the menu where Enter would then pick a level.
+				if (
+					picker.kind === 'reasoning-effort' &&
+					picker.selectedSession !== undefined &&
+					!key.ctrl &&
+					!key.meta &&
+					/^\/\S/.test(input)
+				) {
+					setChoicePicker(null)
+					composerDraftTokenRef.current += 1
+					setComposerDraft({ token: composerDraftTokenRef.current, text: input })
 				}
 				return
 			}

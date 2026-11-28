@@ -1,3 +1,4 @@
+import { VENDOR_RATES } from '@namzu/sdk'
 import { canSelectModel } from '../integrations/providers/access.js'
 import type { ModelSwitchResolution, ModelSwitchResolverOptions } from './model-switch.js'
 
@@ -36,6 +37,35 @@ const normalized = (id: string) =>
 		.toLowerCase()
 		.replace(/[_\s]+/g, '-')
 
+/** The vendor whose built-in rate table names a provider's models (a Codex subscription is priced like the API). */
+const catalogueVendor = (provider: string) => (provider === 'codex' ? 'openai' : provider)
+
+/**
+ * A model the built-in catalogue knows for one of the providers whose live list
+ * could not be read: an exact name, or a name that is the start of exactly one
+ * catalogue name at a dash (`gpt-6.2` for `gpt-6.2-sol`). Unknown names match nothing.
+ */
+function catalogueMatch(
+	needle: string,
+	providers: readonly ModelSwitchResolverOptions['currentProvider'][],
+	current: ModelSwitchResolverOptions['currentProvider'],
+): { provider: ModelSwitchResolverOptions['currentProvider']; model: string } | undefined {
+	if (!/\d/.test(needle)) return undefined
+	const found: Array<{ provider: ModelSwitchResolverOptions['currentProvider']; model: string }> =
+		[]
+	for (const provider of new Set(providers)) {
+		const vendor = VENDOR_RATES.find((v) => v.providerId === catalogueVendor(provider))
+		if (!vendor) continue
+		const ids = [...vendor.models.keys()].map(normalized)
+		const exact = ids.filter((id) => id === needle)
+		const hits = exact.length > 0 ? exact : ids.filter((id) => id.startsWith(`${needle}-`))
+		if (hits.length === 1 && hits[0]) found.push({ provider, model: hits[0] })
+	}
+	const own = found.filter((item) => item.provider === current)
+	const pick = own.length > 0 ? own : found
+	return pick.length === 1 ? pick[0] : undefined
+}
+
 /** Exact IDs first, then a unique complete suffix; never infer a model family or effort. */
 export async function resolveModelSelectionIntent(
 	query: string,
@@ -50,6 +80,8 @@ export async function resolveModelSelectionIntent(
 		model: string
 	}> = []
 	let unavailable = false
+	// Providers whose live list could not be read; the built-in catalogue stands in for them.
+	const unlisted: ModelSwitchResolverOptions['currentProvider'][] = []
 	const seen = new Set<string>()
 	await Promise.all(
 		options.detected.map(async (detected) => {
@@ -65,6 +97,7 @@ export async function resolveModelSelectionIntent(
 				const listing = await options.describeModels(detected.entry.id, detected, options.signal)
 				if (listing.kind !== 'ok') {
 					unavailable = true
+					unlisted.push(detected.entry.id)
 					return
 				}
 				for (const item of listing.models) {
@@ -74,6 +107,7 @@ export async function resolveModelSelectionIntent(
 			} catch {
 				options.signal?.throwIfAborted()
 				unavailable = true
+				unlisted.push(detected.entry.id)
 			}
 		}),
 	)
@@ -110,6 +144,16 @@ export async function resolveModelSelectionIntent(
 	if (unique.length === 1 && (!unavailable || exact.length > 0)) {
 		const match = unique[0]
 		if (match) return { kind: 'resolved', selection: { id: match.provider, model: match.model } }
+	}
+	if (unique.length === 0 && unlisted.length > 0) {
+		const known = catalogueMatch(needle, unlisted, options.currentProvider)
+		if (known) {
+			return {
+				kind: 'resolved',
+				selection: { id: known.provider, model: known.model },
+				note: `The ${known.provider} model list could not be checked, so ${known.model} was taken from the built-in model catalogue.`,
+			}
+		}
 	}
 	return {
 		kind: 'rejected',
