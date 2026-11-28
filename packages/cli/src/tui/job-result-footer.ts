@@ -8,7 +8,24 @@ const JOB_RESULT_FOOTER = /\n*\[(?:job \S+ is [^;\]\n]+; )?next_offset \d+[^\]\n
 
 const JOB_TOOLS: ReadonlySet<string> = new Set(['job', 'wait_for_job'])
 
-/** A job tool's result as the person is shown it: the output without the model's cursor line. */
+/** `Job <id> is killed.`: the answer to a stop, in the model's words. */
+const JOB_STATUS_SENTENCE = /^Job \S+ is (\w+)\.$/gmu
+/** `Job <id> has been running for 45s without finishing. It has not been stopped — call ...`. */
+const JOB_STILL_RUNNING =
+	/^Job \S+ (has been running for [^.\n]+ without finishing\.) (It has not been stopped) — [^\n]*$/gmu
+
+/**
+ * A job tool's result as the person is shown it: the output without the
+ * model's cursor line, and the sentences that name the job by its id say
+ * `The job` instead. The id is how the model finds the job again; the person
+ * sees the command in the row above and has no use for it.
+ */
 export function withoutJobFooter(toolName: string, result: string): string {
-	return JOB_TOOLS.has(toolName) ? result.replace(JOB_RESULT_FOOTER, '') : result
+	if (!JOB_TOOLS.has(toolName)) return result
+	return result
+		.replace(JOB_RESULT_FOOTER, '')
+		.replace(JOB_STILL_RUNNING, 'The job $1 $2.')
+		.replace(JOB_STATUS_SENTENCE, (_whole, status: string) =>
+			status === 'killed' ? 'The job was stopped.' : `The job is ${status}.`,
+		)
 }

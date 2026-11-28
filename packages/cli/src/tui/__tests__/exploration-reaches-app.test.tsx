@@ -158,7 +158,7 @@ it('groups observations, keeps a failed look in its line, and shows every call w
 	expect(transcript).not.toContain('Explored')
 	expect(transcript.match(/Searched for 1 pattern, read 1 file/g)).toHaveLength(1)
 	expect(transcript).not.toContain('Read one.ts')
-	expect(transcript).toContain('Read background output · job-one')
+	expect(transcript).toContain('Read background output')
 	expect(transcript).not.toContain('missing.ts')
 	expect(transcript).not.toContain('Error: missing file')
 	expect(transcript).not.toContain('FIRST evidence')

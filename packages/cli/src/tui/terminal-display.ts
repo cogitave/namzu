@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util'
+
 import stringWidth from 'string-width'
 
 /**
@@ -40,6 +42,18 @@ export function terminalDisplayText(source: string): string {
 	}
 
 	return projected ?? source
+}
+
+/**
+ * A live output line without its colour and cursor codes. A command that
+ * colours its output through a pipe prints them anyway; `terminalDisplayText`
+ * would show each as `\u{001b}[32m`, so a line that is read, not painted, has
+ * them removed first.
+ */
+export function withoutTerminalEscapes(text: string): string {
+	if (!text.includes('\u001b') && !text.includes('\u009b')) return text
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape byte is what this removes
+	return stripVTControlCharacters(text).replace(/\u001b/gu, '')
 }
 
 function visibleCodePoint(codePoint: number): string {

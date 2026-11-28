@@ -95,6 +95,15 @@ const QUOTE_MARK = /^\s*>[ \t]?/
  * and nothing else on the line. `--` is text; `- - -` is a rule, not a list.
  */
 const RULE = /^\s*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/
+/**
+ * A collapsible section's wrapper (`<details>`, `</details>`, a lone
+ * `<summary>` or `</summary>` tag) on a line of its own. A terminal cannot fold
+ * a section, so the tags begin nothing and draw nothing: the body shows, and a
+ * one-line `<summary>` reads as a bold line (see {@link SUMMARY_LINE}).
+ */
+const HTML_WRAPPER = /^\s*<\/?(?:details|summary)(?:\s[^>]*)?>\s*$/iu
+/** `<summary>Title</summary>` on one line; inner tags such as `<strong>` come off. */
+const SUMMARY_LINE = /^\s*<summary(?:\s[^>]*)?>(.*?)<\/summary>\s*$/iu
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_SEP = /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/
 
@@ -164,8 +173,16 @@ function classify(line: string, next: string | undefined, terminated: boolean): 
 	if (terminated && RULE.test(line)) return 'rule'
 	if (BLOCKQUOTE.test(line)) return 'quote'
 	if (BULLET.test(line)) return 'bullet'
-	if (line.trim().length === 0) return 'blank'
+	if (line.trim().length === 0 || HTML_WRAPPER.test(line)) return 'blank'
 	return 'text'
+}
+
+/** A paragraph line as drawn: a one-line `<summary>` becomes a bold line, the rest is unchanged. */
+function withoutSummaryTags(line: string): string {
+	const summary = SUMMARY_LINE.exec(line)
+	if (summary === null) return line
+	const title = (summary[1] ?? '').replace(/<[^>]*>/gu, '').trim()
+	return title.length > 0 ? `**${title.replace(/\*/gu, '')}**` : ''
 }
 
 /** Where one top-level block sits in its source, and what it is. */
@@ -349,7 +366,13 @@ export function parseBlock(raw: string, as?: 'text'): MdBlock {
 			}
 		}
 		default:
-			return { type: 'paragraph', text: lines.map((l) => l.trim()).join(' ') }
+			return {
+				type: 'paragraph',
+				text: lines
+					.map((l) => withoutSummaryTags(l).trim())
+					.filter((l) => l.length > 0)
+					.join(' '),
+			}
 	}
 }
 

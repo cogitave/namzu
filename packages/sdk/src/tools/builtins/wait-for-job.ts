@@ -4,6 +4,7 @@ import { invalidBackgroundJobIdInput } from '../../runtime/jobs/job-id.js'
 import { LIVENESS_STALLED_MS } from '../../runtime/jobs/liveness.js'
 import { readPositiveIntEnv } from '../../utils/env.js'
 import { defineTool } from '../defineTool.js'
+import { stripTerminalEscapes } from '../host-output.js'
 import { describeJobWaitTimeout, waitForJobWithBounds } from './wait-for-job-bounds.js'
 
 /**
@@ -119,7 +120,9 @@ export const WaitForJobTool = defineTool({
 		return {
 			kind: 'generic',
 			presentation: 'activity',
-			label: `${input.output_contains === undefined ? 'Wait for background job' : 'Wait for job output'} · ${input.id ?? '(missing id)'}`,
+			// No id in the row: it is the model's handle on the job, not something the person reads.
+			label:
+				input.output_contains === undefined ? 'Wait for background job' : 'Wait for job output',
 		}
 	},
 
@@ -212,7 +215,7 @@ export const WaitForJobTool = defineTool({
 									: `Output marker was not observed before the ${outcome.cause} timeout (${outcome.elapsedMs} ms); this wait did not stop the job.`
 				return {
 					success: outcome.kind !== 'aborted',
-					output: `${reason}\n\n${notices.length > 0 ? `${notices.join('\n')}\n` : ''}${outcome.output || '(no new output)'}\n\n[job ${input.id} is ${status}; next_offset ${outcome.nextOffset}${savedTo()}]`,
+					output: `${reason}\n\n${notices.length > 0 ? `${notices.join('\n')}\n` : ''}${stripTerminalEscapes(outcome.output) || '(no new output)'}\n\n[job ${input.id} is ${status}; next_offset ${outcome.nextOffset}${savedTo()}]`,
 					data: {
 						jobId: input.id,
 						outcome: outcome.kind,
@@ -291,7 +294,7 @@ export const WaitForJobTool = defineTool({
 				? [`[${outcome.omittedOutputBytes} earlier bytes omitted from this bounded wait result]`]
 				: []),
 		]
-		const observed = `${notices.length > 0 ? `${notices.join('\n')}\n` : ''}${outcome.output || '(no new output)'}`
+		const observed = `${notices.length > 0 ? `${notices.join('\n')}\n` : ''}${stripTerminalEscapes(outcome.output) || '(no new output)'}`
 
 		if (outcome.kind === 'timeout') {
 			return {
