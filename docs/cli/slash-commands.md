@@ -272,14 +272,18 @@ Standalone `/model <ID>`, “modeli opus-5 yapar mısın” and
 “gpt-5.6 lunaya geçer misin” are host selections: they resolve the detected
 catalogues without sending the request to the model. The composer previews the
 requested model before Enter. Exact IDs win; a unique complete suffix such as
-`opus-5` can resolve to `claude-opus-5`, and a name that is the start of exactly one
-listed model at a dash (`gpt-6.2` for `gpt-6.2-sol`) resolves to it with a note saying which
-model was picked. A provider whose list cannot be read does not stop a match in the
-list that was read; it is named in the refusal when nothing matched. Ambiguous selections require an explicit
-provider or the picker. When a provider's live model list cannot be read, a name the
-built-in model catalogue knows for it (exactly, or as the start of exactly one catalogue
-name at a dash) is accepted, and the transcript says it came from the catalogue; a name the catalogue does not know is
-refused and nothing changes. These selections preserve history and saved defaults.
+`opus-5` can resolve to `claude-opus-5`. The family names `sonnet`, `opus` and
+`haiku` resolve to the newest listed model of that family on the provider in use
+(`anthropic/opus` names the provider), and `default` to that provider's own default
+model when it is listed; a family the provider does not list is not guessed. A
+name that is only the start of a model (`gpt-6.2`) is not taken: the model stays as it
+was, and the refusal gives the one close listed name (one edit away, or the one
+model the name starts at a dash) as `Did you mean gpt-6.2-sol?`. A provider whose list
+cannot be read does not stop a match in the list that was read; it is named in the
+refusal when nothing matched. When the list of the provider in use cannot be read,
+the change is refused and says so, whatever the built-in model catalogue knows.
+Ambiguous selections require an explicit provider or the picker. These selections
+preserve history and saved defaults.
 Attachments and requests mixing model selection with other work remain ordinary
 prompts. A selection typed while a reply is being written is never refused; see
 [Commands while a reply is running](#commands-while-a-reply-is-running).

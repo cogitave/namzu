@@ -405,9 +405,6 @@ export function workflowNotice(workflow: RailWorkflow, now = Date.now()): Workfl
  */
 export const SETTLE_LINE_MIN_MS = 3_000
 
-/** A wait on the person shorter than this is not named on the closing line. */
-export const SETTLE_LINE_WAITED_MIN_MS = 10_000
-
 /** The clock time a closing line was written at, `3:45 PM` in the person's own locale. */
 export function doneClock(at: Date): string {
 	return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -424,9 +421,9 @@ export function doneClock(at: Date): string {
  * The tokens appear only when a child reported spend, and `· 1 failed` only
  * when one did.
  *
- * `Worked for` is the time the agent spent working: the time spent waiting on
- * the person is left out, and a wait of `waitedMs` (10 s or more) is named on
- * the line (`Worked for 6m 42s · waited 4m 0s for you · done 4:23 PM`).
+ * `Worked for` is the time the agent spent working: `elapsedMs` is the clock
+ * from the turn's start to its end less the time spent waiting on the person,
+ * and the line does not name that wait.
  *
  * With `showDuration` false the `Worked for … · done …` part is left out. A
  * turn that delegated still says what its agents came to (`3 agents · 27.0k
@@ -440,17 +437,9 @@ export function settleLine(
 	/** What the agents spent in all, when the caller knows it and the agents do not carry it. */
 	spentInAll?: number,
 	showDuration: boolean = DEFAULT_SHOW_TURN_DURATION,
-	/**
-	 * Time the turn spent waiting on the person (a permission, a question, a plan
-	 * to approve). `elapsedMs` leaves it out, so the line names it when it is long
-	 * enough to be missed: the clock on the wall then agrees with the line.
-	 */
-	waitedMs = 0,
 ): string | undefined {
-	const waited =
-		waitedMs >= SETTLE_LINE_WAITED_MIN_MS ? ` · waited ${formatElapsed(waitedMs)} for you` : ''
 	const worked = (ms: number): string =>
-		`Worked for ${formatElapsed(Math.max(0, ms))}${waited}${doneAt ? ` · done ${doneClock(doneAt)}` : ''}`
+		`Worked for ${formatElapsed(Math.max(0, ms))}${doneAt ? ` · done ${doneClock(doneAt)}` : ''}`
 	if (agents.length <= 0)
 		return showDuration && elapsedMs >= SETTLE_LINE_MIN_MS ? worked(elapsedMs) : undefined
 	const spent = spentInAll ?? wroteBy(agents)

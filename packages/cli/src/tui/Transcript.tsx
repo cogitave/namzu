@@ -15,6 +15,7 @@ import { EXPAND_HINT, clipText, hiddenLinesHint } from './truncation.js'
 import { cutUserText, hiddenTextNote, hiddenTextRule } from './user-text-view.js'
 
 import { Checklist, checklistLine } from './Checklist.js'
+import { ColouredText } from './ColouredText.js'
 import { ContextGridRow } from './ContextGridRow.js'
 import { ContentWidth, Markdown, SpanLine, WrappedSpans, useContentWidth } from './Markdown.js'
 import { ReadSearchGroup } from './ReadSearchGroup.js'
@@ -23,6 +24,7 @@ import { type AttachmentRow, attachmentLine } from './attachment-rows.js'
 import { type BoxRow, boxColour, layoutBox } from './box-rows.js'
 import { grammarState, grammarVersion, languagesIn, subscribeGrammars } from './code-highlight.js'
 import { laterReplyBlocks } from './reply-mark.js'
+import { plainOf } from './sgr-colour.js'
 import { type ShellOutput, shellCollapses, shellResultRows, shellToneColor } from './shell-cell.js'
 import { type ReplyPiece, isPlainReply, printedPieces, tailPiece } from './stream-flow.js'
 import {
@@ -421,9 +423,7 @@ function RawMessageRow({
 	const text = [
 		`${fullHeader !== undefined ? terminalDisplayText(fullHeader) : content}${message.meta ? `${metaSeparator(message.meta)}${terminalDisplayText(message.meta)}` : ''}`,
 		...(message.shell
-			? shellResultRows(message.shell, { expanded: true }).map((row) =>
-					terminalDisplayText(row.text),
-				)
+			? shellResultRows(message.shell, { expanded: true }).map((row) => plainOf(row.text))
 			: []),
 		...(message.checklist ?? []).map(checklistLine),
 		...(message.detail && message.detail.length > 0 && !message.shell
@@ -824,14 +824,18 @@ export function ShellBlock({
 						<Text color={theme.text.muted}>{i === 0 ? '⎿' : ' '}</Text>
 					</Box>
 					<Box flexGrow={1}>
-						<Text color={shellToneColor(row.tone)} wrap="wrap">
-							{row.text.length > 0
-								? fitHintPlain(
-										terminalDisplayText(row.text),
-										Math.max(10, width - SHELL_RESULT_INDENT),
-									)
-								: ' '}
-						</Text>
+						{row.text.includes('\u001b') ? (
+							<ColouredText text={row.text} color={shellToneColor(row.tone)} wrap="wrap" />
+						) : (
+							<Text color={shellToneColor(row.tone)} wrap="wrap">
+								{row.text.length > 0
+									? fitHintPlain(
+											terminalDisplayText(row.text),
+											Math.max(10, width - SHELL_RESULT_INDENT),
+										)
+									: ' '}
+							</Text>
+						)}
 					</Box>
 				</Box>
 			))}

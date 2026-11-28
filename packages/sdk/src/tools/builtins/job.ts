@@ -7,7 +7,6 @@ import {
 	judgeLiveness,
 } from '../../runtime/jobs/liveness.js'
 import { defineTool } from '../defineTool.js'
-import { stripTerminalEscapes } from '../host-output.js'
 
 /**
  * Read, list and stop the work `bash run_in_background` started.
@@ -167,7 +166,7 @@ export const JobTool = defineTool({
 			const outputFile = jobs.get(input.id)?.outputFile
 			return {
 				success: true,
-				output: `${notice}${stripTerminalEscapes(read.chunk) || '(no new output)'}\n\n[job ${input.id} is ${status}; next_offset ${read.nextOffset}${outputFile === undefined ? '' : `; the whole output is in ${outputFile}`}]`,
+				output: `${notice}${read.chunk || '(no new output)'}\n\n[job ${input.id} is ${status}; next_offset ${read.nextOffset}${outputFile === undefined ? '' : `; the whole output is in ${outputFile}`}]`,
 				data: {
 					jobId: input.id,
 					status: read.status,

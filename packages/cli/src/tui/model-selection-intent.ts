@@ -1,4 +1,3 @@
-import { VENDOR_RATES } from '@namzu/sdk'
 import { canSelectModel } from '../integrations/providers/access.js'
 import type { ModelSwitchResolution, ModelSwitchResolverOptions } from './model-switch.js'
 
@@ -37,36 +36,112 @@ const normalized = (id: string) =>
 		.toLowerCase()
 		.replace(/[_\s]+/g, '-')
 
-/** The vendor whose built-in rate table names a provider's models (a Codex subscription is priced like the API). */
-const catalogueVendor = (provider: string) => (provider === 'codex' ? 'openai' : provider)
+/** The model families a short name stands for: the newest model of the family on the provider in use. */
+const FAMILY_ALIASES: ReadonlySet<string> = new Set(['sonnet', 'opus', 'haiku'])
 
-/**
- * A model the built-in catalogue knows for one of the providers whose live list
- * could not be read: an exact name, or a name that is the start of exactly one
- * catalogue name at a dash (`gpt-6.2` for `gpt-6.2-sol`). Unknown names match nothing.
- */
-function catalogueMatch(
-	needle: string,
-	providers: readonly ModelSwitchResolverOptions['currentProvider'][],
-	current: ModelSwitchResolverOptions['currentProvider'],
-): { provider: ModelSwitchResolverOptions['currentProvider']; model: string } | undefined {
-	if (!/\d/.test(needle)) return undefined
-	const found: Array<{ provider: ModelSwitchResolverOptions['currentProvider']; model: string }> =
-		[]
-	for (const provider of new Set(providers)) {
-		const vendor = VENDOR_RATES.find((v) => v.providerId === catalogueVendor(provider))
-		if (!vendor) continue
-		const ids = [...vendor.models.keys()].map(normalized)
-		const exact = ids.filter((id) => id === needle)
-		const hits = exact.length > 0 ? exact : ids.filter((id) => id.startsWith(`${needle}-`))
-		if (hits.length === 1 && hits[0]) found.push({ provider, model: hits[0] })
-	}
-	const own = found.filter((item) => item.provider === current)
-	const pick = own.length > 0 ? own : found
-	return pick.length === 1 ? pick[0] : undefined
+/** The words of a model id: `vendor/model-sonnet-4-5` is vendor, model, sonnet, 4, 5. */
+const words = (id: string): string[] =>
+	normalized(id)
+		.split(/[^a-z0-9]+/u)
+		.filter(Boolean)
+
+/** The version in a model id as numbers, dates left out: `model-sonnet-4-5-20250929` is 4, 5. */
+function versionOf(id: string): number[] {
+	return words(id)
+		.filter((word) => /^\d{1,4}$/u.test(word))
+		.map(Number)
 }
 
-/** Exact IDs first, then a unique complete suffix; never infer a model family or effort. */
+function compareVersions(a: readonly number[], b: readonly number[]): number {
+	for (let i = 0; i < Math.max(a.length, b.length); i++) {
+		const diff = (a[i] ?? -1) - (b[i] ?? -1)
+		if (diff !== 0) return diff
+	}
+	return 0
+}
+
+/** The newest listed model of a family, or undefined when the provider lists none. */
+function newestOfFamily<T extends { model: string }>(
+	family: string,
+	candidates: readonly T[],
+): T | undefined {
+	let best: T | undefined
+	for (const candidate of candidates) {
+		if (!words(candidate.model).includes(family)) continue
+		if (best === undefined) {
+			best = candidate
+			continue
+		}
+		const order = compareVersions(versionOf(candidate.model), versionOf(best.model))
+		// Same version: the undated name over a dated one, then the shorter, then the later.
+		const dated = (id: string) => words(id).some((word) => /^\d{6,}$/u.test(word))
+		if (
+			order > 0 ||
+			(order === 0 &&
+				(dated(best.model) && !dated(candidate.model)
+					? true
+					: dated(best.model) === dated(candidate.model) &&
+						candidate.model.length < best.model.length))
+		) {
+			best = candidate
+		}
+	}
+	return best
+}
+
+/** Whether two names differ by at most one inserted, removed or changed character. */
+function withinOneEdit(a: string, b: string): boolean {
+	if (a === b) return true
+	if (Math.abs(a.length - b.length) > 1) return false
+	let i = 0
+	while (i < a.length && i < b.length && a[i] === b[i]) i++
+	if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1)
+	return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1)
+}
+
+/**
+ * The one listed model a wrong name was most likely meant for: a name one edit
+ * away, the same name without its vendor prefix, or (when there is no such
+ * name) the one listed model the name is the start of at a dash. Never selects;
+ * it is only said.
+ */
+function closeSuggestion(
+	needle: string,
+	candidates: readonly { provider: string; model: string }[],
+	current: string,
+): string | undefined {
+	const label = (item: { provider: string; model: string }) =>
+		item.provider === current ? item.model : `${item.provider}/${item.model}`
+	const own = [...candidates].sort(
+		(a, b) => Number(b.provider === current) - Number(a.provider === current),
+	)
+	for (const item of own) {
+		const id = normalized(item.model)
+		const bare = id.slice(id.lastIndexOf('/') + 1)
+		if (withinOneEdit(needle, id) || withinOneEdit(needle, bare)) return label(item)
+	}
+	if (/\d/.test(needle)) {
+		const starts = own.filter((item) => normalized(item.model).startsWith(`${needle}-`))
+		const ids = new Set(starts.map((item) => item.model))
+		if (ids.size === 1 && starts[0]) return label(starts[0])
+	}
+	return undefined
+}
+
+/** The name with a Turkish dative ending taken off (`opus'a` is `opus`), for each ending it could carry. */
+function stemsOf(needle: string): string[] {
+	const stems: string[] = []
+	for (const ending of ['ya', 'ye', 'a', 'e']) {
+		if (needle.endsWith(ending)) stems.push(needle.slice(0, -ending.length).replace(/['’]$/, ''))
+	}
+	return stems
+}
+
+/**
+ * Exact IDs and the family aliases (`sonnet`, `opus`, `haiku`, `default`) first,
+ * then a unique complete suffix. A prefix never selects: a wrong name gets one
+ * close suggestion and the model is left as it was.
+ */
 export async function resolveModelSelectionIntent(
 	query: string,
 	options: ModelSwitchResolverOptions,
@@ -81,7 +156,7 @@ export async function resolveModelSelectionIntent(
 	}> = []
 	let unavailable = false
 	let readable = 0
-	// Providers whose live list could not be read; the built-in catalogue stands in for them.
+	// Providers whose live list could not be read.
 	const unlisted: ModelSwitchResolverOptions['currentProvider'][] = []
 	const seen = new Set<string>()
 	await Promise.all(
@@ -116,24 +191,15 @@ export async function resolveModelSelectionIntent(
 	options.signal?.throwIfAborted()
 	const needle = normalized(modelQuery)
 	let exact = candidates.filter((item) => normalized(item.model) === needle)
-	let prefixed = false
 	let matches =
 		exact.length > 0
 			? exact
 			: candidates.filter(
 					(item) => /\d/.test(needle) && normalized(item.model).endsWith(`-${needle}`),
 				)
-	// A name that is the start of one listed model at a dash (`gpt-6.2` for `gpt-6.2-sol`).
-	if (matches.length === 0 && /\d/.test(needle)) {
-		matches = candidates.filter((item) => normalized(item.model).startsWith(`${needle}-`))
-		prefixed = matches.length > 0
-	}
 	// Turkish dative endings are a fallback, never edits to an already listed ID.
 	if (matches.length === 0) {
-		const stems = new Set<string>()
-		for (const ending of ['ya', 'ye', 'a', 'e']) {
-			if (needle.endsWith(ending)) stems.add(needle.slice(0, -ending.length).replace(/['’]$/, ''))
-		}
+		const stems = new Set(stemsOf(needle))
 		exact = candidates.filter((item) => stems.has(normalized(item.model)))
 		matches =
 			exact.length > 0
@@ -144,43 +210,49 @@ export async function resolveModelSelectionIntent(
 						),
 					)
 	}
+	// A family alias or `default`, from the provider in use (or the one named).
+	if (matches.length === 0) {
+		const aliasProvider = selectedProvider ?? options.currentProvider
+		const own = candidates.filter((item) => item.provider === aliasProvider)
+		const names = [needle, ...stemsOf(needle)]
+		const family = names.find((name) => FAMILY_ALIASES.has(name))
+		let pick: { provider: ModelSwitchResolverOptions['currentProvider']; model: string } | undefined
+		if (family !== undefined) pick = newestOfFamily(family, own)
+		else if (names.includes('default')) {
+			const fallback = options.detected.find(({ entry }) => entry.id === aliasProvider)?.entry
+				.defaultModel
+			pick = own.find((item) => normalized(item.model) === normalized(fallback ?? ''))
+		}
+		if (pick) {
+			exact = [pick]
+			matches = [pick]
+		}
+	}
 	const currentExact = exact.filter((item) => item.provider === options.currentProvider)
 	if (currentExact.length === 1) matches = currentExact
 	const unique = [
 		...new Map(matches.map((item) => [`${item.provider}:${item.model}`, item])).values(),
 	]
 	const only = unique.length === 1 ? unique[0] : undefined
-	// An unreadable provider could hold a rival match, so a partial name is taken
-	// then only from the provider already in use.
+	// An unreadable provider could hold a rival match, so a suffix match is taken
+	// then only from the provider already in use. A name that cannot be checked
+	// is never taken from anywhere else: the change is refused and says so.
 	if (only && (!unavailable || exact.length > 0 || only.provider === options.currentProvider)) {
-		return {
-			kind: 'resolved',
-			selection: { id: only.provider, model: only.model },
-			...(prefixed
-				? { note: `"${modelQuery}" is the start of one model, so ${only.model} was picked.` }
-				: {}),
-		}
+		return { kind: 'resolved', selection: { id: only.provider, model: only.model } }
 	}
-	if (unique.length === 0 && unlisted.length > 0) {
-		const known = catalogueMatch(needle, unlisted, options.currentProvider)
-		if (known) {
-			return {
-				kind: 'resolved',
-				selection: { id: known.provider, model: known.model },
-				note: `The ${known.provider} model list could not be checked, so ${known.model} was taken from the built-in model catalogue.`,
-			}
-		}
-	}
+	const suggestion =
+		unique.length === 0 ? closeSuggestion(needle, candidates, options.currentProvider) : undefined
+	const didYouMean = suggestion ? ` Did you mean ${suggestion}?` : ''
 	return {
 		kind: 'rejected',
 		reason:
 			unique.length > 1
 				? `"${query}" matches more than one model, so nothing changed. Use /model to pick one.`
 				: unavailable && readable > 0
-					? `No model called "${query}" is in the model lists that could be read (could not read: ${unlisted.join(', ')}), so the model was not changed. Use /model to pick one.`
+					? `No model called "${query}" is in the model lists that could be read (could not read: ${unlisted.join(', ')}), so the model was not changed.${didYouMean} Use /model to pick one.`
 					: unavailable
 						? `Couldn’t check "${query}" against the model lists right now, so the model was not changed. Use /model to pick one.`
-						: `No model called "${query}" is available to you, so the model was not changed. Use /model to see what is.`,
+						: `No model called "${query}" is available to you, so the model was not changed.${didYouMean} Use /model to see what is.`,
 		...(unique.length > 0 ? { choices: unique.slice(0, 8) } : {}),
 	}
 }
