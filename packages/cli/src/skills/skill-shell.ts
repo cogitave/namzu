@@ -10,7 +10,9 @@
  *
  * 1. the session's permission mode answers as it does for the model's own
  *    `bash` call: `plan` runs only commands that read, `strict` only those a
- *    rule allows, and a skill's `allowed-tools` lifts neither;
+ *    rule allows, `auto` only those that read or a narrow rule allows (the
+ *    reviewer answers a direct call and has no seat here), and a skill's
+ *    `allowed-tools` lifts none of them;
  *    then the session's authorization gate decides (the operator's rules and the
  *    dangerous-command floor, exactly as for a model's call). A command the
  *    gate denies, or would send to a person, fails the load with the reason:
@@ -29,6 +31,7 @@
 import { randomUUID } from 'node:crypto'
 import {
 	type AuthorizationGate,
+	CLASSIFY_NESTED_REFUSAL,
 	type InlineShellBlock,
 	type InlineShellHost,
 	type PluginLifecycleManager,
@@ -38,13 +41,16 @@ import {
 	type ToolContext,
 	type ToolDefinition,
 	type TurnId,
+	allowedCallTooWide,
 	createPreToolUseShellHook,
 	createSkillShellHook,
+	effectiveBashWorkingDirectory,
 	expandInlineShell,
 	findInlineShell,
 	getBuiltinTools,
 	nestedCallModeRefusal,
 	parseAllowedTools,
+	pinBashWorkingDirectory,
 	shellLineEscalation,
 	skillShellAllow,
 	skillShellOutcomeOf,
@@ -82,11 +88,13 @@ export interface SkillShellRequest {
 	/** The skill's folder, for `${NAMZU_SKILL_DIR}` in an `allowed-tools` pattern. */
 	readonly directory?: string
 	/**
-	 * The permission mode the load happens under, as the caller knows it (the
-	 * terminal's live mode, the `--permission-mode` of a headless run). Absent:
-	 * the session's own (`SessionSkillShellDeps.mode`).
+	 * The permission mode the load happens under. A caller that owns the live
+	 * mode passes a getter, read at the start and again right before the command
+	 * runs. A caller's answer outranks the session's own
+	 * (`SessionSkillShellDeps.mode`), which can lag an idle session; the session's
+	 * answer stands only for a request that names none.
 	 */
-	readonly mode?: string
+	readonly mode?: string | (() => string | undefined)
 	readonly signal?: AbortSignal
 }
 
@@ -171,6 +179,26 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 			const turnId = randomUUID() as TurnId
 			const run: InlineShellHost['run'] = async (command, beforeRun) => {
 				const input = { command }
+				// The folder the shell tool runs this in is the one a `cd` in an earlier call of the
+				// session left it in, not the session's base. The check and the run use the same one,
+				// and the run is pinned to it so a change in between stops the command.
+				const shellCwd = effectiveBashWorkingDirectory(deps.sessionId(), deps.cwd(), {
+					sandboxed: sandboxPlan !== undefined,
+				})
+				const modeOf = (matched: { ruleAllowed: boolean; wide: boolean }) => {
+					const refusal = nestedCallModeRefusal(
+						(typeof request.mode === 'function' ? request.mode() : request.mode) ?? deps.mode?.(),
+						{
+							readOnly: bash.isReadOnly?.(input as never) === true,
+							allowedByRule: matched.ruleAllowed,
+							ruleTooWide: matched.wide,
+						},
+					)
+					// No model reads this text, so there is none to hand the command to: say where it is.
+					return refusal === CLASSIFY_NESTED_REFUSAL
+						? `${refusal}. The command is in the skill's file: read it there and run it yourself with the bash tool`
+						: refusal
+				}
 				const verdict = deps.gate().evaluate({
 					toolName: 'bash',
 					toolInput: input,
@@ -181,17 +209,28 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 					return { kind: 'denied', reason: verdict.reason }
 				}
 				// The mode answers before any grant can: a skill's `allowed-tools` is not a rule.
-				const modeRefusal = nestedCallModeRefusal(request.mode ?? deps.mode?.(), {
-					readOnly: bash.isReadOnly?.(input as never) === true,
-					allowedByRule: verdict.decision === 'allow' && verdict.matchedRule !== null,
-				})
+				const matched = {
+					ruleAllowed: verdict.decision === 'allow' && verdict.matchedRule !== null,
+					wide:
+						verdict.decision === 'allow' &&
+						allowedCallTooWide({
+							name: 'bash',
+							tool: bash,
+							input,
+							allowRule: verdict.matchedRule,
+						}),
+				}
+				const modeRefusal = modeOf(matched)
 				if (modeRefusal !== undefined) return { kind: 'denied', reason: modeRefusal }
 				if (verdict.decision === 'review') {
 					const granted = verdict.matchedRule === null && allow?.({ name: 'bash', input }) === true
 					if (!granted) {
 						return {
 							kind: 'denied',
-							reason: `${verdict.reason}. A command in a skill cannot wait for approval, so it needs an allow rule (or the skill's allowed-tools) for this command.`,
+							reason:
+								verdict.matchedRule === null
+									? `${verdict.reason}. A command in a skill cannot wait for approval, so it needs an allow rule (or the skill's allowed-tools) for this command.`
+									: `${verdict.reason}. A rule or safety check asked for it and no allow rule lifts that. Run it as a direct call so a person can review it.`,
 						}
 					}
 				}
@@ -206,7 +245,7 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 				// has no person, so it fails, as the nested call does.
 				const reach = await shellLineEscalation(command, {
 					roots: deps.roots?.() ?? [deps.cwd()],
-					cwd: deps.cwd(),
+					cwd: shellCwd,
 					sandboxed: sandboxPlan !== undefined,
 					dialect: bash.commandDialect?.({ sandboxed: sandboxPlan !== undefined }) ?? 'sh',
 				})
@@ -250,6 +289,11 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 					log: () => {},
 					...(sandbox ? { sandbox } : {}),
 				} as unknown as ToolContext
+				pinBashWorkingDirectory(context, shellCwd)
+				// The mode is read once more, after the hooks and the sandbox had their time: a switch
+				// to a stricter one in that window must still stop this command before it starts.
+				const lateRefusal = modeOf(matched)
+				if (lateRefusal !== undefined) return { kind: 'denied', reason: lateRefusal }
 				try {
 					// The tool's own reading of its input, as the executor does it: the deadline and the
 					// other defaults the schema fills in.
