@@ -66,7 +66,7 @@ describe('plugins.blockedMarketplaces', () => {
 	})
 })
 
-describe('plugins.allowedMarketplaces and plugins.disableLaunchDirs are managed-only', () => {
+describe('plugins.allowedMarketplaces and plugins.disableLaunchSources are managed-only', () => {
 	it('reads them from the managed file, an empty allow list included', () => {
 		expect(
 			load({ managed: { plugins: { allowedMarketplaces: ['acme/*', '*.corp.example'] } } }).plugins,
@@ -74,15 +74,17 @@ describe('plugins.allowedMarketplaces and plugins.disableLaunchDirs are managed-
 		expect(load({ managed: { plugins: { allowedMarketplaces: [] } } }).plugins).toEqual({
 			allowedMarketplaces: [],
 		})
-		expect(load({ managed: { plugins: { disableLaunchDirs: true } } }).plugins).toEqual({
-			disableLaunchDirs: true,
+		expect(load({ managed: { plugins: { disableLaunchSources: true } } }).plugins).toEqual({
+			disableLaunchSources: true,
 		})
 	})
 
 	it('drops them from the user file, a project file and a local file, so none can widen the managed policy', () => {
 		const config = load({
-			user: 'plugins:\n  enabled: true\n  allowedMarketplaces: ["*"]\n  disableLaunchDirs: false\n',
-			project: { plugins: { allowedMarketplaces: ['*'], disableLaunchDirs: false, enabled: true } },
+			user: 'plugins:\n  enabled: true\n  allowedMarketplaces: ["*"]\n  disableLaunchSources: false\n',
+			project: {
+				plugins: { allowedMarketplaces: ['*'], disableLaunchSources: false, enabled: true },
+			},
 			local: { plugins: { allowedMarketplaces: ['*'], enabled: true } },
 		})
 		expect(config.plugins).toEqual({ enabled: true })
@@ -91,9 +93,9 @@ describe('plugins.allowedMarketplaces and plugins.disableLaunchDirs are managed-
 	it('keeps them when a layer below the managed file also sets plugins', () => {
 		const config = load({
 			user: 'plugins:\n  enabled: true\n',
-			managed: { plugins: { allowedMarketplaces: ['acme/*'], disableLaunchDirs: true } },
+			managed: { plugins: { allowedMarketplaces: ['acme/*'], disableLaunchSources: true } },
 		})
-		expect(config.plugins).toEqual({ allowedMarketplaces: ['acme/*'], disableLaunchDirs: true })
+		expect(config.plugins).toEqual({ allowedMarketplaces: ['acme/*'], disableLaunchSources: true })
 	})
 
 	it('refuses values of the wrong kind', () => {
@@ -101,7 +103,7 @@ describe('plugins.allowedMarketplaces and plugins.disableLaunchDirs are managed-
 			{ allowedMarketplaces: 'acme/*' },
 			{ allowedMarketplaces: [1] },
 			{ allowedMarketplaces: [''] },
-			{ disableLaunchDirs: 'yes' },
+			{ disableLaunchSources: 'yes' },
 		]) {
 			expect(() => load({ managed: { plugins: bad } }), JSON.stringify(bad)).toThrow(
 				ConfigValueError,

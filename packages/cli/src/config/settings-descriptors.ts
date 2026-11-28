@@ -2922,8 +2922,8 @@ export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
 			'The only marketplace sources an organisation admits, written in the managed file by hand; no other file can set it, and there is no single value for Settings to show.',
 	},
 	{
-		key: 'plugins.disableLaunchDirs',
+		key: 'plugins.disableLaunchSources',
 		reason:
-			'An organisation switch that refuses --plugin-dir, written in the managed file by hand; no other file can set it.',
+			'An organisation switch that refuses --plugin-dir and --mcp-config, written in the managed file by hand; no other file can set it.',
 	},
 ]

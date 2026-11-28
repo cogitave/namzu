@@ -326,12 +326,20 @@ download to a content host. A plugin installed from a marketplace the list no
 longer names is not loaded and cannot be turned on. It is read from the managed
 file only: a user, project or local file that carries it has it dropped.
 
-`plugins.disableLaunchDirs: true`, also managed-only, makes `--plugin-dir` exit
-64 (`--plugin-dir is turned off by your organization settings.`), so a folder
-cannot be loaded around the two lists.
+`plugins.disableLaunchSources: true`, also managed-only, makes the launch flags that
+add plugins or tool servers for one run exit 64: `--plugin-dir` and `--mcp-config`
+(`--plugin-dir is turned off by your organization settings.`), so nothing can be
+added around the two lists. `--strict-mcp-config` alone only removes servers and
+stays allowed.
+
+With either list set, an installed plugin whose marketplace is not recorded on this
+computer, or whose record cannot be read, is not loaded and the plugin says its
+source cannot be checked: with a list active, a source nobody can read is not
+assumed to be allowed. A plugin installed from a folder or file is still judged by
+the path its install manifest records. With no list set nothing changes.
 
 ```json
-{ "plugins": { "allowedMarketplaces": ["acme/*", "git.corp.example"], "disableLaunchDirs": true } }
+{ "plugins": { "allowedMarketplaces": ["acme/*", "git.corp.example"], "disableLaunchSources": true } }
 ```
 
 ## Tests

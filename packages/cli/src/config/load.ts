@@ -714,9 +714,9 @@ function folderFileLabel(file: FolderConfigFile): string {
  */
 const MANAGED_ONLY_PLUGIN_KEYS = [
 	'plugins.allowedMarketplaces',
-	'plugins.disableLaunchDirs',
+	'plugins.disableLaunchSources',
 	'profiles.*.plugins.allowedMarketplaces',
-	'profiles.*.plugins.disableLaunchDirs',
+	'profiles.*.plugins.disableLaunchSources',
 ] as const
 
 /** Keys a project file cannot carry; see the note where the project files are read. */
@@ -2231,7 +2231,7 @@ const CONFIG_READERS: ConfigReaders = {
 			'hookTimeoutMs',
 			'blockedMarketplaces',
 			'allowedMarketplaces',
-			'disableLaunchDirs',
+			'disableLaunchSources',
 		])
 		for (const key of Object.keys(v)) {
 			if (!known.has(key)) {
@@ -2245,7 +2245,7 @@ const CONFIG_READERS: ConfigReaders = {
 			hookTimeoutMs?: unknown
 			blockedMarketplaces?: unknown
 			allowedMarketplaces?: unknown
-			disableLaunchDirs?: unknown
+			disableLaunchSources?: unknown
 		}
 		const sourceList = (
 			key: 'blockedMarketplaces' | 'allowedMarketplaces',
@@ -2271,8 +2271,8 @@ const CONFIG_READERS: ConfigReaders = {
 		const blockedMarketplaces = sourceList('blockedMarketplaces', false)
 		// An empty allow list is a policy (nothing is admitted), so it is kept.
 		const allowedMarketplaces = sourceList('allowedMarketplaces', true)
-		if (raw.disableLaunchDirs !== undefined && typeof raw.disableLaunchDirs !== 'boolean')
-			return invalidConfigValue(context, ['disableLaunchDirs'], 'must be a boolean')
+		if (raw.disableLaunchSources !== undefined && typeof raw.disableLaunchSources !== 'boolean')
+			return invalidConfigValue(context, ['disableLaunchSources'], 'must be a boolean')
 		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
 			return invalidConfigValue(context, ['enabled'], 'must be a boolean')
 		}
@@ -2318,7 +2318,9 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.hookTimeoutMs !== undefined ? { hookTimeoutMs: raw.hookTimeoutMs as number } : {}),
 			...(blockedMarketplaces !== undefined ? { blockedMarketplaces } : {}),
 			...(allowedMarketplaces !== undefined ? { allowedMarketplaces } : {}),
-			...(raw.disableLaunchDirs !== undefined ? { disableLaunchDirs: raw.disableLaunchDirs } : {}),
+			...(raw.disableLaunchSources !== undefined
+				? { disableLaunchSources: raw.disableLaunchSources }
+				: {}),
 		}
 	},
 	// Read field by field rather than shape-only, unlike the two above.
@@ -3811,12 +3813,12 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				// Policy that only the managed file carries is kept from it whatever a later layer says.
 				const allowed = layer.config.plugins.allowedMarketplaces ?? out.plugins?.allowedMarketplaces
 				const noLaunchDirs =
-					layer.config.plugins.disableLaunchDirs ?? out.plugins?.disableLaunchDirs
+					layer.config.plugins.disableLaunchSources ?? out.plugins?.disableLaunchSources
 				out.plugins = {
 					...layer.config.plugins,
 					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
 					...(allowed !== undefined ? { allowedMarketplaces: allowed } : {}),
-					...(noLaunchDirs !== undefined ? { disableLaunchDirs: noLaunchDirs } : {}),
+					...(noLaunchDirs !== undefined ? { disableLaunchSources: noLaunchDirs } : {}),
 				}
 				provenance[key] = layer.sourceFor(key)
 				continue

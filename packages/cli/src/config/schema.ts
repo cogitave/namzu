@@ -663,10 +663,11 @@ export interface PluginConfig {
 	 */
 	readonly allowedMarketplaces?: readonly string[]
 	/**
-	 * Refuse `--plugin-dir` at launch, so a folder cannot be loaded around the
+	 * Refuse the launch flags that add plugins or tool servers for one run
+	 * (`--plugin-dir` and `--mcp-config`), so none can be added around the
 	 * marketplace lists. Managed file only.
 	 */
-	readonly disableLaunchDirs?: boolean
+	readonly disableLaunchSources?: boolean
 }
 
 export interface NamzuCliConfig {
