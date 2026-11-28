@@ -63,6 +63,8 @@ A job's id is `b` followed by eight characters of `0-9a-z`, drawn from `crypto.r
 
 The registry keeps a job's output as the process wrote it, escape sequences included, and its output file is raw. `job` read and `wait_for_job` remove terminal escape sequences (colour, cursor movement) from the text they return, so a test runner that forces colour through a pipe does not spend the model's tokens on `ESC[32m`.
 
+The `/tasks` detail view drops the same colour and cursor codes from the output it shows, so a coloured test run reads as plain text; any other control character in the output, and an escape in the command itself, is shown as `\u{…}` text rather than obeyed.
+
 # Watching and managing shells in the TUI
 
 While a shell job runs, a line below the composer footer shows `N shells` (and `N monitors` beside it while a monitor runs) and points to `/tasks`. The line stays visible after the model's reply and updates when a job starts or ends, including during a turn. It does not take the Down key from the delegated-agent panel.

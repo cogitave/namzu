@@ -152,7 +152,9 @@ describe('the Background dialog shell rows', () => {
 		expect(visible).toContain('Output:')
 		expect(visible).toContain('npm run dev\\u{001b}[2J')
 		expect(visible).toContain('Earlier output was dropped')
-		expect(visible).toContain('\\u{001b}[31munsafe')
+		// Colour codes in the output are dropped; the command's own escape stays visible.
+		expect(visible).toContain('unsafe')
+		expect(visible).not.toContain('\\u{001b}[31m')
 		expect(visible).toContain('last line')
 		expect(visible).toContain('x stop')
 		expect(screen.bufferType()).toBe('normal')
@@ -246,6 +248,13 @@ describe('the Background dialog shell rows', () => {
 		expect(rows.join('\n')).toContain('TAIL')
 		expect(rows.join('\n')).not.toContain('HEAD')
 		expect(maxBackgroundJobTailOffset(output('one\ntwo\nthree\nfour\nfive'), 20, 40)).toBe(1)
+	})
+
+	it('shows a coloured test run as plain text, not as escape codes', () => {
+		const rows = backgroundJobOutputRows(output('\u001b[32m✓\u001b[39m adds two numbers\n'), 60)
+		expect(rows.join('\n')).toContain('✓ adds two numbers')
+		expect(rows.join('\n')).not.toContain('\\u{001b}')
+		expect(rows.join('\n')).not.toContain('\u001b')
 	})
 })
 

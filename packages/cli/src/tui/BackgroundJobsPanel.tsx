@@ -17,7 +17,7 @@ import {
 import { permissionReviewRows } from './permission-review.js'
 import { SYSTEM_ROW_GLYPH, endOutcome } from './system-rows.js'
 import { choiceDisplayWidth, truncateChoiceText } from './terminal-choice-text.js'
-import { terminalDisplayText } from './terminal-display.js'
+import { terminalDisplayText, withoutTerminalEscapes } from './terminal-display.js'
 import { theme } from './theme.js'
 
 /** Keep a live log readable without projecting a whole retained 1 MiB on every repaint. */
@@ -92,7 +92,12 @@ export function backgroundJobOutputRows(
 	if (!output) return ['No output available']
 	const bytes = Buffer.from(output.chunk, 'utf8')
 	const omittedHere = Math.max(0, bytes.length - MAX_VISIBLE_OUTPUT_BYTES)
-	const latest = bytes.subarray(omittedHere).toString('utf8').replace(/\n$/u, '')
+	// Colour and cursor codes from a test runner or a forced-colour tool are
+	// dropped; any other control character is still shown, not obeyed.
+	const latest = withoutTerminalEscapes(bytes.subarray(omittedHere).toString('utf8')).replace(
+		/\n$/u,
+		'',
+	)
 	const lines = [
 		...(output.droppedBytes > 0
 			? [`Earlier output was dropped (${formatSize(output.droppedBytes)}).`]
