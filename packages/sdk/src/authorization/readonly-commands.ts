@@ -321,6 +321,18 @@ function valueFits(value: string, kind: 'none' | 'string' | 'number'): boolean {
 	return kind === 'string'
 }
 
+/**
+ * A path that reads a process's environment (`/proc/<pid>/environ`, or a
+ * glob under `/proc` that can reach it). `env` and `printenv` are not
+ * read-only here, so neither is reading the same bytes through a file.
+ */
+function namesProcessEnvironment(word: ShellWord | string): boolean {
+	const value = typeof word === 'string' ? word : word.value
+	if (/(?:^|\/)environ$/.test(value)) return true
+	const text = typeof word === 'string' ? word : word.text
+	return /(?:^|\/)proc\//.test(value) && hasUnquotedGlob(text)
+}
+
 /** A flag's value that is dynamic or names a network path. */
 function dangerousValue(value: string): boolean {
 	return /[$`]/.test(value) || looksLikeNetworkPath(value)
@@ -653,6 +665,9 @@ function awkIsReadOnly(args: readonly string[]): boolean {
 	// Operands are files, or `name=value` assignments, or a gawk special file
 	// that opens a socket.
 	for (const operand of args.slice(i + 1)) {
+		// An awk whose option parsing permutes would read a later `-f file`
+		// as a program file; only a lone `-` (standard input) is an operand.
+		if (operand.startsWith('-') && operand !== '-') return false
 		if (AWK_NETWORK_FILE.test(operand)) return false
 		if (operand.includes('=') && dangerousValue(operand.slice(operand.indexOf('=') + 1)))
 			return false
@@ -661,7 +676,7 @@ function awkIsReadOnly(args: readonly string[]): boolean {
 	return true
 }
 
-const AWK_NETWORK_FILE = /^\/(?:inet[46]?|dev\/(?:tcp|udp))(?:\/|$)/
+const AWK_NETWORK_FILE = /^\/(?:inet[46]?|dev\/(?:tcp|udp))(?:\/|$)/i
 
 /** Names a program may call. Every other `name(` is refused, user functions included. */
 const AWK_CALLS = new Set([
@@ -896,6 +911,7 @@ function redirectionsAreHarmless(
 		}
 		if (operator === '<') {
 			if (looksLikeNetworkPath(value)) return false
+			if (namesProcessEnvironment(target)) return false
 			if (/^~(?!\/|$)/.test(target.text)) return false
 			continue
 		}
@@ -949,6 +965,7 @@ export function isReadOnlyCommandLine(line: string, dialect: ShellDialect = 'bas
 		const glob = words.some((word) => word.expands && hasUnquotedGlob(word.text))
 		if (glob && !GLOB_OK.has(head.value)) return false
 		if (words.some((word) => looksLikeNetworkPath(word.value))) return false
+		if (words.some(namesProcessEnvironment)) return false
 
 		const argv = words.map((word) => word.value)
 		if (!commandIsReadOnly(argv, command.text)) return false
