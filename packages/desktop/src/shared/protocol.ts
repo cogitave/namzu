@@ -25,6 +25,32 @@ import type {
 	ConfigSettingsView,
 } from './config-settings-protocol.js'
 import type { ContextReport } from './context-protocol.js'
+import type {
+	MarketplaceAddView,
+	MarketplaceAvailableView,
+	MarketplaceListView,
+	MarketplacePreviewView,
+	MarketplaceRemoveView,
+	MarketplaceUpdateView,
+	OpProgressView,
+	PluginEnableView,
+	PluginInstallView,
+	PluginPlanView,
+	PluginScope,
+	PluginStageView,
+	PluginUninstallView,
+	PluginUpdateCheckView,
+	PluginUpdateView,
+	SkillCatalogView,
+	SkillCreateView,
+	SkillFileTextView,
+	SkillFilesView,
+	SkillInstallView,
+	SkillPathChoiceView,
+	SkillRemoveView,
+	SkillScope,
+	SkillStageView,
+} from './customize-protocol.js'
 import type { EngineDeliveryView } from './engine-delivery-protocol.js'
 import type {
 	EngineUpdateAnnouncement,
@@ -216,6 +242,17 @@ export interface PluginInventoryView {
 		status: string
 		startupEnabled?: boolean
 		startupError?: string
+		/** What the manifest says the plugin brings; absent from an engine that predates it. */
+		skills?: { name: string; description: string }[]
+		servers?: { name: string }[]
+		author?: string
+		updatedAt?: string
+		id?: string
+		marketplace?: string
+		layout?: 'common' | 'namzu'
+		installed?: ('user' | 'project' | 'local')[]
+		findings?: Record<string, number>
+		updateKnown?: true
 	}[]
 	live: boolean
 	canChange: boolean
@@ -336,19 +373,26 @@ export interface ProjectPrView {
 	review: 'approved' | 'changes' | 'pending' | 'merged' | 'draft'
 }
 /** Where a tool server is defined. */
-export type McpServerOrigin = 'your-config' | 'this-project' | 'project-file'
-/** `idle`: set up and approved, and no conversation has started it yet. */
-export type McpServerState = 'connected' | 'waiting' | 'failed' | 'idle'
+export type McpServerOrigin = 'your-config' | 'this-project' | 'project-file' | 'plugin'
+/**
+ * `idle`: set up and approved, and no conversation has started it yet. `needs-setup`: a plugin's
+ * server that cannot start until a variable it names is set (`reason` says which).
+ */
+export type McpServerState = 'connected' | 'waiting' | 'failed' | 'idle' | 'needs-setup'
 export interface McpServerView {
 	name: string
 	origin: McpServerOrigin
 	state: McpServerState
-	/** Why it failed; only on `failed`. */
+	/** The plugin it comes from; only on origin `plugin`. */
+	plugin?: string
+	/** Why it failed or needs setup; only on `failed` and `needs-setup`. */
 	reason?: string
 	/** The command name or web address it uses; never its arguments or secrets. */
 	detail?: string
 	/** Only on `waiting`: what an approval is bound to, handed back with the approval. */
 	fingerprint?: string
+	/** Only on a plugin's `waiting` server: the environment variables its headers will send. */
+	sends?: string[]
 }
 export interface McpServersView {
 	servers: McpServerView[]
@@ -787,6 +831,8 @@ export type DesktopEvent = (
 	| ({ kind: 'usage' } & UsageNotice)
 	/** What each provider in use says about its account; see `LimitsNotification`. Account data, kept in memory. */
 	| { kind: 'limits'; limits: LimitsNotification }
+	/** Which phase a long marketplace or plugin step (one the app named with an `opId`) is in. */
+	| ({ kind: 'op-progress' } & OpProgressView)
 	/** What a finished turn changed and what checked it; see `OutcomeNotice`. */
 	| ({ kind: 'outcome' } & OutcomeNotice)
 	/** What the model saw after a computer action, small, with where a click landed. */
@@ -1118,6 +1164,38 @@ export interface DesktopApi {
 	onVoiceInputEvent?(
 		listener: (event: import('./voice-input-protocol.js').VoiceInputEvent) => void,
 	): () => void
+	/** Whether Record your screen is offered on this computer, and why not. */
+	recordingAvailability?(): Promise<import('./recording-protocol.js').RecordingAvailability>
+	/** Opens the chooser; resolves when the person has started, cancelled or been refused. */
+	recordingStart?(options: {
+		provider: string
+		microphones?: import('./recording-protocol.js').ChooserMicrophone[]
+		microphone?: string
+	}): Promise<
+		| { started: true }
+		| { started: false; reason: 'cancelled' | 'unavailable' | 'busy' | 'failed'; message?: string }
+	>
+	/** The recording waiting for review, if one is. */
+	recordingReview?(): Promise<import('./recording-protocol.js').RecordingReviewView | undefined>
+	recordingEdit?(
+		edit:
+			| { kind: 'step'; id: number }
+			| { kind: 'picture'; index: number }
+			| { kind: 'pictures' }
+			| { kind: 'voice' },
+	): Promise<import('./recording-protocol.js').RecordingReviewView | undefined>
+	recordingDiscard?(): Promise<void>
+	/** Send: puts the recording into this draft as one attachment; the text goes in the message box. */
+	recordingSend?(
+		ownerId: string,
+		note?: string,
+	): Promise<{ attachments: AttachmentView[]; text: string }>
+	/** About 100 ms of 16 kHz mono narration audio. */
+	recordingAudio?(samples: Float32Array): Promise<void>
+	recordingNarrationLost?(): Promise<void>
+	onRecordingNotice?(
+		listener: (notice: import('./recording-protocol.js').RecordingNotice) => void,
+	): () => void
 	workspace?(): Promise<WorkspaceView>
 	workspaceAction?(action: WorkspaceAction): Promise<WorkspaceView>
 	workspaceReady?(transferId: string): Promise<WorkspaceView>
@@ -1137,6 +1215,108 @@ export interface DesktopApi {
 	existingFolders?(paths: string[]): Promise<string[]>
 	/** The installed skills (names and where they live), for a project or the person's own; null where the engine cannot say. */
 	installedSkills?(projectId?: string): Promise<InstalledSkillsView | null>
+	/** Every skill with its state, place, time and use, for the Customize page; null where the engine cannot say. */
+	skillCatalog?(projectId?: string): Promise<SkillCatalogView | null>
+	/** The files in one skill's folder; null where the engine cannot say. */
+	skillFiles?(name: string, projectId?: string): Promise<SkillFilesView | null>
+	/** One text file of a skill's folder, up to 256 KiB; null where the engine cannot say. */
+	skillFile?(name: string, path: string, projectId?: string): Promise<SkillFileTextView | null>
+	/** The file dialog for skills (.skill, .zip, .md); what was chosen, registered for staging. Empty when cancelled. */
+	chooseSkillFiles?(): Promise<SkillPathChoiceView[]>
+	/** The folder dialog for a skill folder. */
+	chooseSkillFolder?(): Promise<SkillPathChoiceView[]>
+	/** Files dropped on the page, by the paths the preload read from them; registered after a check. */
+	dropSkillFiles?(files: File[]): Promise<SkillPathChoiceView[]>
+	/** Reads what was chosen and says what each would do; nothing is written. Null where the engine cannot. */
+	stageSkills?(paths: string[], projectId?: string): Promise<SkillStageView | null>
+	/** Writes the staged skills the person said yes to, replacing and accepting only the names listed. */
+	installSkills?(
+		change: {
+			stageId: string
+			scope: SkillScope
+			replace?: string[]
+			accept?: string[]
+		},
+		projectId?: string,
+	): Promise<SkillInstallView | null>
+	/** Makes a skill from a name, a description and instructions. */
+	createSkill?(
+		change: {
+			name: string
+			description: string
+			instructions: string
+			scope: SkillScope
+			replace?: boolean
+		},
+		projectId?: string,
+	): Promise<SkillCreateView | null>
+	/** Moves a skill the person added into the backups folder. */
+	removeSkill?(name: string, tier: SkillScope, projectId?: string): Promise<SkillRemoveView | null>
+	/** The file dialog for a plugin archive (.zip, .plugin); what was chosen, registered for staging. Empty when cancelled. */
+	choosePluginFile?(): Promise<SkillPathChoiceView[]>
+	/** The folder dialog for a plugin folder. */
+	choosePluginFolder?(): Promise<SkillPathChoiceView[]>
+	/** A plugin file dropped on the page, by the path the preload read from it; registered after a check. */
+	dropPluginFile?(files: File[]): Promise<SkillPathChoiceView[]>
+	/** Reads a chosen plugin aside and keeps it for ten minutes; null where the engine cannot. Nothing is installed. */
+	stagePlugin?(path: string, opId?: string, projectId?: string): Promise<PluginStageView | null>
+	/** What an address would be, from its text alone: no network. */
+	previewMarketplace?(source: string, projectId?: string): Promise<MarketplacePreviewView | null>
+	/** Adds a marketplace after the person read the notice. */
+	addMarketplace?(
+		change: { source: string; scope: PluginScope; accepted: 'marketplace-v1'; opId?: string },
+		projectId?: string,
+	): Promise<MarketplaceAddView | null>
+	marketplaces?(projectId?: string): Promise<MarketplaceListView | null>
+	removeMarketplace?(
+		change: { name: string; confirm: true },
+		projectId?: string,
+	): Promise<MarketplaceRemoveView | null>
+	updateMarketplaces?(
+		change: { name?: string; opId?: string },
+		projectId?: string,
+	): Promise<MarketplaceUpdateView | null>
+	availablePlugins?(
+		marketplace: string,
+		projectId?: string,
+	): Promise<MarketplaceAvailableView | null>
+	/** Reads a plugin and says what it would do, with the digest an install must send back. */
+	planPlugin?(
+		change: { id?: string; stageId?: string; scope: PluginScope; opId?: string },
+		projectId?: string,
+	): Promise<PluginPlanView | null>
+	/** Installs what a plan showed, only with its digest. */
+	installPlugin?(
+		change: {
+			planId: string
+			digest: string
+			scope: PluginScope
+			consent: true
+			enableLoading?: boolean
+			opId?: string
+		},
+		projectId?: string,
+	): Promise<PluginInstallView | null>
+	/** Writes the saved yes or no for an installed plugin. */
+	enablePlugin?(
+		change: { id: string; scope: PluginScope; enabled: boolean },
+		projectId?: string,
+	): Promise<PluginEnableView | null>
+	checkPluginUpdate?(
+		change: { id: string; opId?: string },
+		projectId?: string,
+	): Promise<PluginUpdateCheckView | null>
+	/** Updates an installed plugin; when what runs changed it answers `needs-consent` with the digest to send back as `acceptDigest`. */
+	updatePlugin?(
+		change: { id: string; acceptDigest?: string; opId?: string },
+		projectId?: string,
+	): Promise<PluginUpdateView | null>
+	uninstallPlugin?(
+		change: { id: string; scope: PluginScope; deleteData?: boolean; confirm: true },
+		projectId?: string,
+	): Promise<PluginUninstallView | null>
+	/** Stops a long step by the id the app named it with. */
+	cancelOp?(opId: string, projectId?: string): Promise<boolean>
 	/** Which browser the engine would drive on this computer, read without launching it; null where the engine cannot say. */
 	engineBrowser?(): Promise<EngineBrowserView | null>
 	/** The person's own instructions every conversation starts from; null where the engine cannot say. */

@@ -592,6 +592,7 @@ export {
 	substituteEscaped,
 	PRE_SKILL_SHELL_COMMAND_EVENT,
 	SKILL_SHELL_TOOL_NAME,
+	createPreToolUseShellHook,
 	createSkillShellHook,
 	createToolSkillShellHost,
 	skillShellOutcomeOf,
@@ -606,6 +607,7 @@ export type {
 	InlineShellMarker,
 	InlineShellOptions,
 	InlineShellOutcome,
+	PreToolUseShellHookOptions,
 	SkillShellHookOptions,
 	ToolSkillShellHostOptions,
 } from './skills/index.js'
@@ -844,6 +846,40 @@ export {
 	worktreeHookVerdict,
 	worktreeHookPrinted,
 	WORKTREE_HOOK_SHOWN_CHARS,
+	expandPluginPaths,
+	expandPluginRootText,
+	COMMON_MARKETPLACE_DIR,
+	COMMON_MARKETPLACE_FILE,
+	findCommonLayoutRoot,
+	isOfficialLookingMarketplaceName,
+	loadPluginManifestWithFindings,
+	readCommonLayout,
+	hookModuleConsentEntry,
+	hookModuleConsentLines,
+	locateHookModule,
+	scanHookModule,
+	startHookModule,
+	summarizeHookModule,
+} from './plugin/index.js'
+export type {
+	CommonLayoutOptions,
+	CommonLayoutRead,
+	CommonLayoutSource,
+	ExpandedPaths,
+	LayoutFinding,
+	LayoutFindingLevel,
+	HookModuleConsentEntry,
+	HookModuleHandle,
+	HookModuleLocation,
+	HookModuleScan,
+	HookModuleSummary,
+	LayoutSetupServer,
+	LoadedPluginManifest,
+	PluginPathValues,
+	ScanRefusal,
+	ScannedCall,
+	ScannedHook,
+	StartHookModuleOptions,
 } from './plugin/index.js'
 export type { DefinedPlugin, DefinePluginOptions } from './plugin/define.js'
 
@@ -1478,6 +1514,7 @@ export {
 	assertPluginStatus,
 	PluginManifestSchema,
 	PluginMCPServerConfigSchema,
+	PluginRemoteMCPServerConfigSchema,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 } from './types/plugin/index.js'
 export { toMemoryCandidate } from './types/session/memory-promotion.js'
@@ -1772,6 +1809,7 @@ export {
 	isReviewMode,
 	modeReviewsAllowedCalls,
 	mustAskPerson,
+	nestedCallModeRefusal,
 } from './runtime/query/review-policy.js'
 // The model that decides, in the `classify` review mode, what a person would
 // otherwise be asked. See `runtime/query/auto-review/`.

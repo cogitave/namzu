@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BrowserPaneState } from './shared/browser-pane.js'
 import type { EngineDeliveryView } from './shared/engine-delivery-protocol.js'
 import type { EngineUpdateNotice, EngineUpdatesState } from './shared/engine-update-protocol.js'
@@ -6,6 +6,7 @@ import type { LocalListeningEvent } from './shared/local-listening-protocol.js'
 import type { LocalSpeechEvent } from './shared/local-speech-protocol.js'
 import type { PalComputerSetupState } from './shared/pal-computer-setup.js'
 import type { DesktopApi, DesktopBoot, DesktopEvent } from './shared/protocol.js'
+import type { RecordingNotice } from './shared/recording-protocol.js'
 import type { TerminalEvent } from './shared/terminal-view.js'
 import type { UpdateState } from './shared/update-protocol.js'
 import type { VoiceInputEvent } from './shared/voice-input-protocol.js'
@@ -94,6 +95,19 @@ const api: DesktopApi = {
 	voiceInputStart: (sessionId) => invoke('voiceInputStart', sessionId),
 	voiceInputAudio: (sessionId, samples) => invoke('voiceInputAudio', sessionId, samples),
 	voiceInputStop: () => invoke('voiceInputStop'),
+	recordingAvailability: () => invoke('recordingAvailability'),
+	recordingStart: (options) => invoke('recordingStart', options),
+	recordingReview: () => invoke('recordingReview'),
+	recordingEdit: (edit) => invoke('recordingEdit', edit),
+	recordingDiscard: () => invoke('recordingDiscard'),
+	recordingSend: (ownerId, note) => invoke('recordingSend', ownerId, note),
+	recordingAudio: (samples) => invoke('recordingAudio', samples),
+	recordingNarrationLost: () => invoke('recordingNarrationLost'),
+	onRecordingNotice: (listener) => {
+		const handler = (_event: unknown, data: RecordingNotice) => listener(data)
+		ipcRenderer.on('namzu:recording-notice', handler)
+		return () => ipcRenderer.removeListener('namzu:recording-notice', handler)
+	},
 	onVoiceInputEvent: (listener) => {
 		const handler = (_event: unknown, data: VoiceInputEvent) => listener(data)
 		ipcRenderer.on('namzu:voice-input-event', handler)
@@ -110,6 +124,48 @@ const api: DesktopApi = {
 	pickFolder: () => invoke('pickFolder'),
 	existingFolders: (paths) => invoke('existingFolders', paths),
 	installedSkills: (projectId) => invoke('installedSkills', projectId),
+	skillCatalog: (projectId) => invoke('skillCatalog', projectId),
+	skillFiles: (name, projectId) => invoke('skillFiles', name, projectId),
+	skillFile: (name, path, projectId) => invoke('skillFile', name, path, projectId),
+	chooseSkillFiles: () => invoke('chooseSkillFiles'),
+	chooseSkillFolder: () => invoke('chooseSkillFolder'),
+	// The path of a dropped file is read here, where Electron allows it; main registers it after its own check.
+	dropSkillFiles: (files) =>
+		invoke(
+			'dropSkillFiles',
+			Array.from(files)
+				.slice(0, 20)
+				.map((file) => webUtils.getPathForFile(file))
+				.filter((path) => path.length > 0),
+		),
+	stageSkills: (paths, projectId) => invoke('stageSkills', paths, projectId),
+	installSkills: (change, projectId) => invoke('installSkills', change, projectId),
+	createSkill: (change, projectId) => invoke('createSkill', change, projectId),
+	removeSkill: (name, tier, projectId) => invoke('removeSkill', name, tier, projectId),
+	choosePluginFile: () => invoke('choosePluginFile'),
+	choosePluginFolder: () => invoke('choosePluginFolder'),
+	dropPluginFile: (files) =>
+		invoke(
+			'dropPluginFile',
+			Array.from(files)
+				.slice(0, 1)
+				.map((file) => webUtils.getPathForFile(file))
+				.filter((path) => path.length > 0),
+		),
+	stagePlugin: (path, opId, projectId) => invoke('stagePlugin', path, opId, projectId),
+	previewMarketplace: (source, projectId) => invoke('previewMarketplace', source, projectId),
+	addMarketplace: (change, projectId) => invoke('addMarketplace', change, projectId),
+	marketplaces: (projectId) => invoke('marketplaces', projectId),
+	removeMarketplace: (change, projectId) => invoke('removeMarketplace', change, projectId),
+	updateMarketplaces: (change, projectId) => invoke('updateMarketplaces', change, projectId),
+	availablePlugins: (marketplace, projectId) => invoke('availablePlugins', marketplace, projectId),
+	planPlugin: (change, projectId) => invoke('planPlugin', change, projectId),
+	installPlugin: (change, projectId) => invoke('installPlugin', change, projectId),
+	enablePlugin: (change, projectId) => invoke('enablePlugin', change, projectId),
+	checkPluginUpdate: (change, projectId) => invoke('checkPluginUpdate', change, projectId),
+	updatePlugin: (change, projectId) => invoke('updatePlugin', change, projectId),
+	uninstallPlugin: (change, projectId) => invoke('uninstallPlugin', change, projectId),
+	cancelOp: (opId, projectId) => invoke('cancelOp', opId, projectId),
 	engineBrowser: () => invoke('engineBrowser'),
 	standingInstructions: () => invoke('standingInstructions'),
 	saveStandingInstructions: (text, revision) => invoke('saveStandingInstructions', text, revision),

@@ -39,6 +39,7 @@ The kernel.
 * [Tool discovery](tool-discovery.md) - Deferred tool search, host readiness, source-bound receipts and allowed-tool filtering.
 * [Toolsets](toolsets.md) - The unit every tool comes from, its composable wrappers, and combineToolsets's atomic conflict detection.
 * [Host capabilities](host-capabilities.md) - Reusable per-run instructions, toolsets, guardrails, prompt contributions and model settings for runAgent.
+* [The common plugin layout](common-plugin-layout.md) - How a plugin folder written in the layout other tools share is read: which file speaks, every field, the findings and the refusals.
 * [Plugin toolsets and lifecycle](plugins.md) - File and in-code plugins, source ownership, MCP servers, request context and revocation.
 * [Tool metadata and selectors](tool-metadata-and-selectors.md) - ToolDefinition.metadata as a host-only, never-on-the-wire data bag, matchesToolSelector's three selector shapes, and how an MCP server's annotations land in it.
 * [Portable tool schemas](tool-schema-portability.md) - One rendering valid in draft-07 and 2020-12, the profile that defines it, the normaliser that enforces it, and the sibling sweep for an undescribed field.
@@ -47,7 +48,7 @@ The kernel.
 
 * [The computer_use tool](computer-actions.md) - Fitted, numbered screenshots and the coordinate contract, a screenshot after every action, batches, zoom, wait, windows, provider gating and exact per-host action declarations.
 * [The computer-use host contract](computer-use-host.md) - Physical pixels at the host boundary, the display a capture shows, and the optional window, region-capture and accessibility-tree methods behind their capability flags.
-* [The native Windows helper](native-windows-helper.md) - namzu-win, the compiled helper that replaces the PowerShell scripts behind Windows computer use: its namzu-win/1 line protocol, refs, fingerprints, key names, DPI math, conformance vectors and CI.
+* [The native helper](native-helper.md) - namzu-native, the compiled helper that replaces the PowerShell scripts behind Windows computer use: its namzu-native/1 line protocol, refs, fingerprints, key names, DPI math, conformance vectors and CI.
 * [The foreground ladder](foreground-ladder.md) - How computer use takes the user's screen when background delivery is impossible: idle gate, screen lease, watched burst, conditional restore, the one question, the Escape stop and security refusals, with every threshold.
 * [Local Pal computers](local-pal-computer.md) - Persistent local container desktops with Pal-owned volumes, authenticated guest control, explicit installation and shared SDK admission.
 * [Code analysis](code-analysis.md) - The code_analysis tool and CodeAnalysisProvider: a paged, cited index of JavaScript and TypeScript that finds a string, the function around it, its source and its callers, with observed, inferred and coverage evidence.

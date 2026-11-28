@@ -41,6 +41,53 @@ import {
 	readContextReport,
 } from '../shared/context-protocol.js'
 import { QUESTION_TOOL } from '../shared/conversation-status.js'
+import {
+	type MarketplaceAddView,
+	type MarketplaceAvailableView,
+	type MarketplaceListView,
+	type MarketplacePreviewView,
+	type MarketplaceRemoveView,
+	type MarketplaceUpdateView,
+	OP_ID_PATTERN,
+	OP_PROGRESS_NOTIFICATION,
+	type PluginEnableView,
+	type PluginInstallView,
+	type PluginPlanView,
+	type PluginStageView,
+	type PluginUninstallView,
+	type PluginUpdateCheckView,
+	type PluginUpdateView,
+	type SkillCatalogView,
+	type SkillCreateView,
+	type SkillFileTextView,
+	type SkillFilesView,
+	type SkillInstallView,
+	type SkillRemoveView,
+	type SkillStageView,
+	readMarketplaceAdd,
+	readMarketplaceAvailable,
+	readMarketplaceList,
+	readMarketplacePreview,
+	readMarketplaceRemove,
+	readMarketplaceUpdate,
+	readOpCancel,
+	readOpProgress,
+	readPluginEnable,
+	readPluginInstall,
+	readPluginPlan,
+	readPluginStage,
+	readPluginUninstall,
+	readPluginUpdate,
+	readPluginUpdateCheck,
+	readSkillCatalog,
+	readSkillCreate,
+	readSkillFileText,
+	readSkillFiles,
+	readSkillInstall,
+	readSkillRemove,
+	readSkillStage,
+	withManifestDetails,
+} from '../shared/customize-protocol.js'
 import { EXTENSION_BRIDGE_METHODS, readStateEvent } from '../shared/extensions-view.js'
 import {
 	type HistoryWorkSnapshot,
@@ -162,6 +209,7 @@ import {
 	type AdmittedAttachment,
 	MAX_ATTACHMENT_COUNT,
 	admitAttachment,
+	admitRecording,
 	readChosenFile,
 	validateAttachmentBatch,
 } from './attachments.js'
@@ -434,8 +482,8 @@ function withoutPin(view: ConversationView): ConversationView {
 /** Each project returns at most this many conversations for one search. */
 const CONVERSATION_SEARCH_LIMIT = 20
 
-const MCP_ORIGINS = ['your-config', 'this-project', 'project-file']
-const MCP_STATES = ['connected', 'waiting', 'failed', 'idle']
+const MCP_ORIGINS = ['your-config', 'this-project', 'project-file', 'plugin']
+const MCP_STATES = ['connected', 'waiting', 'failed', 'idle', 'needs-setup']
 
 function readSearchHits(value: unknown): ConversationSearchHit[] {
 	const hits = (value as { hits?: unknown } | null)?.hits
@@ -469,6 +517,7 @@ function readMcpServers(value: unknown): McpServersView | null {
 			typeof field === 'string' && field ? withoutControls(field).slice(0, max) : undefined
 		const reason = text(row.reason, 300)
 		const detail = text(row.detail, 200)
+		const plugin = row.origin === 'plugin' ? text(row.plugin, 64) : undefined
 		const fingerprint = text(row.fingerprint, 128)
 		rows.push({
 			name: row.name,
@@ -476,6 +525,7 @@ function readMcpServers(value: unknown): McpServersView | null {
 			state: row.state as McpServersView['servers'][number]['state'],
 			...(reason ? { reason } : {}),
 			...(detail ? { detail } : {}),
+			...(plugin ? { plugin } : {}),
 			...(fingerprint && row.state === 'waiting' ? { fingerprint } : {}),
 		})
 	}
@@ -893,7 +943,8 @@ export class Operator {
 				? { collapsedSections: collapsedSectionsFrom([...this.collapsedSections]) }
 				: {}),
 			attachments: [...this.attachmentFiles.values()]
-				.filter((item) => item.draft)
+				// A screen recording stays in memory: it is never written to the drafts file.
+				.filter((item) => item.draft && !item.recording)
 				.map((item) => ({ ...item, draft: true as const })),
 		}
 		try {
@@ -1347,6 +1398,418 @@ export class Operator {
 		if (project && !project.view.palId && this.projects.get(project.view.id) !== project)
 			return null
 		return readInstalledSkills(result)
+	}
+	/** The client that answers skill questions for a project (or the person's own), or null without the catalog. */
+	private async skillsClient(
+		projectId: unknown,
+	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
+		const project =
+			projectId === undefined || projectId === null ? undefined : this.project(projectId)
+		const client = project && !project.view.palId ? project.client : await this.registry(false)
+		if (!client.supportsSkillsCatalog()) return null
+		return {
+			client,
+			current: () =>
+				!project ||
+				project.view.palId !== undefined ||
+				this.projects.get(project.view.id) === project,
+		}
+	}
+	/** Every skill with what the Customize page shows of it; null where the engine does not know the question. */
+	async skillCatalog(projectId?: unknown): Promise<SkillCatalogView | null> {
+		const skills = await this.skillsClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/catalog', {})
+		return skills.current()
+			? { ...readSkillCatalog(result), canManage: skills.client.supportsSkillsManage() }
+			: null
+	}
+	/** The files in one skill's folder. */
+	async skillFiles(name: unknown, projectId?: unknown): Promise<SkillFilesView | null> {
+		if (typeof name !== 'string' || !name.trim() || name.length > 200)
+			throw new Error('Invalid skill name.')
+		const skills = await this.skillsClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/files', { name })
+		return skills.current() ? readSkillFiles(result) : null
+	}
+	/** One text file of a skill's folder. */
+	async skillFile(
+		name: unknown,
+		path: unknown,
+		projectId?: unknown,
+	): Promise<SkillFileTextView | null> {
+		if (typeof name !== 'string' || !name.trim() || name.length > 200)
+			throw new Error('Invalid skill name.')
+		if (typeof path !== 'string' || !path.trim() || path.length > 512)
+			throw new Error('Invalid file path.')
+		const skills = await this.skillsClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/read_file', { name, path })
+		return skills.current() ? readSkillFileText(result) : null
+	}
+	/** The client that adds, makes and removes skills, or null when the engine cannot. */
+	private async skillsManageClient(
+		projectId: unknown,
+	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
+		const project =
+			projectId === undefined || projectId === null ? undefined : this.project(projectId)
+		const client = project && !project.view.palId ? project.client : await this.registry(false)
+		if (!client.supportsSkillsManage()) return null
+		return {
+			client,
+			current: () =>
+				!project ||
+				project.view.palId !== undefined ||
+				this.projects.get(project.view.id) === project,
+		}
+	}
+	/**
+	 * Reads what the person chose and says what each would do; writes nothing. The paths come from
+	 * main's registry, never from the page. Null where the engine cannot.
+	 */
+	async stageSkills(paths: string[], projectId?: unknown): Promise<SkillStageView | null> {
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/stage', { paths })
+		return skills.current() ? readSkillStage(result) : null
+	}
+	/** Writes the staged skills the person said yes to. */
+	async installSkills(change: unknown, projectId?: unknown): Promise<SkillInstallView | null> {
+		const row = change && typeof change === 'object' ? (change as Record<string, unknown>) : {}
+		if (
+			typeof row.stageId !== 'string' ||
+			(row.scope !== 'user' && row.scope !== 'project') ||
+			Object.keys(row).some((key) => !['stageId', 'scope', 'replace', 'accept'].includes(key))
+		)
+			throw new Error('Invalid skill install.')
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/install', {
+			stageId: row.stageId,
+			scope: row.scope,
+			replace: row.replace ?? [],
+			accept: row.accept ?? [],
+		})
+		return skills.current() ? readSkillInstall(result) : null
+	}
+	/** Makes a skill from the form's three fields. */
+	async createSkill(change: unknown, projectId?: unknown): Promise<SkillCreateView | null> {
+		const row = change && typeof change === 'object' ? (change as Record<string, unknown>) : {}
+		if (
+			typeof row.name !== 'string' ||
+			typeof row.description !== 'string' ||
+			typeof row.instructions !== 'string' ||
+			(row.scope !== 'user' && row.scope !== 'project') ||
+			(row.replace !== undefined && typeof row.replace !== 'boolean') ||
+			Object.keys(row).some(
+				(key) => !['name', 'description', 'instructions', 'scope', 'replace'].includes(key),
+			)
+		)
+			throw new Error('Invalid skill.')
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/create', row)
+		return skills.current() ? readSkillCreate(result) : null
+	}
+	/** Moves a skill the person added into the engine's backups folder. */
+	async removeSkill(
+		name: unknown,
+		tier: unknown,
+		projectId?: unknown,
+	): Promise<SkillRemoveView | null> {
+		if (typeof name !== 'string' || !name.trim() || name.length > 200)
+			throw new Error('Invalid skill name.')
+		if (tier !== 'user' && tier !== 'project') throw new Error('Invalid skill place.')
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/remove', {
+			name,
+			tier,
+		})
+		return skills.current() ? readSkillRemove(result) : null
+	}
+	/** The client that adds marketplaces and installs plugins, or null when the engine cannot. */
+	private async pluginsManageClient(
+		projectId: unknown,
+	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
+		const project =
+			projectId === undefined || projectId === null ? undefined : this.project(projectId)
+		const client = project && !project.view.palId ? project.client : await this.registry(false)
+		if (!client.supportsPluginsManage()) return null
+		return {
+			client,
+			current: () =>
+				!project ||
+				project.view.palId !== undefined ||
+				this.projects.get(project.view.id) === project,
+		}
+	}
+	/**
+	 * One plugin or marketplace request: the keys the page may send are checked here, the engine
+	 * answers, and the answer is read by `read`. Null where the engine cannot.
+	 */
+	private async pluginRequest<T>(
+		method: string,
+		change: unknown,
+		shape: {
+			allowed: readonly string[]
+			required: readonly string[]
+			what: string
+			check?: (row: Record<string, unknown>) => boolean
+		},
+		read: (value: unknown) => T | null,
+		projectId: unknown,
+	): Promise<T | null> {
+		const row =
+			change && typeof change === 'object' && !Array.isArray(change)
+				? (change as Record<string, unknown>)
+				: undefined
+		if (
+			!row ||
+			Object.keys(row).some((key) => !shape.allowed.includes(key)) ||
+			shape.required.some((key) => row[key] === undefined) ||
+			(row.opId !== undefined && (typeof row.opId !== 'string' || !OP_ID_PATTERN.test(row.opId))) ||
+			(row.scope !== undefined &&
+				row.scope !== 'user' &&
+				row.scope !== 'project' &&
+				row.scope !== 'local') ||
+			(shape.check !== undefined && !shape.check(row))
+		)
+			throw new Error(`Invalid ${shape.what}.`)
+		const plugins = await this.pluginsManageClient(projectId)
+		if (!plugins) return null
+		const result = await plugins.client.request(method, row)
+		return plugins.current() ? read(result) : null
+	}
+	async previewMarketplace(
+		source: unknown,
+		projectId?: unknown,
+	): Promise<MarketplacePreviewView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/preview',
+			{ source },
+			{
+				allowed: ['source'],
+				required: ['source'],
+				what: 'marketplace address',
+				check: (r) =>
+					typeof r.source === 'string' && r.source.trim() !== '' && r.source.length <= 4096,
+			},
+			readMarketplacePreview,
+			projectId,
+		)
+	}
+	async addMarketplace(change: unknown, projectId?: unknown): Promise<MarketplaceAddView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/add',
+			change,
+			{
+				allowed: ['source', 'scope', 'accepted', 'opId'],
+				required: ['source', 'scope', 'accepted'],
+				what: 'marketplace',
+				check: (r) =>
+					typeof r.source === 'string' &&
+					r.source.length <= 4096 &&
+					r.accepted === 'marketplace-v1',
+			},
+			readMarketplaceAdd,
+			projectId,
+		)
+	}
+	async marketplaces(projectId?: unknown): Promise<MarketplaceListView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/list',
+			{},
+			{ allowed: [], required: [], what: 'marketplace list' },
+			readMarketplaceList,
+			projectId,
+		)
+	}
+	async removeMarketplace(
+		change: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceRemoveView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/remove',
+			change,
+			{
+				allowed: ['name', 'confirm'],
+				required: ['name', 'confirm'],
+				what: 'marketplace removal',
+				check: (r) => typeof r.name === 'string' && r.name.length <= 64 && r.confirm === true,
+			},
+			readMarketplaceRemove,
+			projectId,
+		)
+	}
+	async updateMarketplaces(
+		change: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceUpdateView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/update',
+			change ?? {},
+			{
+				allowed: ['name', 'opId'],
+				required: [],
+				what: 'marketplace update',
+				check: (r) => r.name === undefined || (typeof r.name === 'string' && r.name.length <= 64),
+			},
+			readMarketplaceUpdate,
+			projectId,
+		)
+	}
+	async availablePlugins(
+		marketplace: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceAvailableView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/available',
+			{ marketplace },
+			{
+				allowed: ['marketplace'],
+				required: ['marketplace'],
+				what: 'marketplace name',
+				check: (r) => typeof r.marketplace === 'string' && r.marketplace.length <= 64,
+			},
+			readMarketplaceAvailable,
+			projectId,
+		)
+	}
+	async planPlugin(change: unknown, projectId?: unknown): Promise<PluginPlanView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/plan',
+			change,
+			{
+				allowed: ['id', 'stageId', 'scope', 'opId'],
+				required: ['scope'],
+				what: 'plugin plan',
+				check: (r) =>
+					(r.id === undefined) !== (r.stageId === undefined) &&
+					(r.id === undefined || (typeof r.id === 'string' && r.id.length <= 200)) &&
+					(r.stageId === undefined || (typeof r.stageId === 'string' && r.stageId.length <= 100)),
+			},
+			readPluginPlan,
+			projectId,
+		)
+	}
+	/** Reads a chosen plugin aside. The path comes from main's registry, never from the page. */
+	async stagePlugin(
+		path: string,
+		opId?: unknown,
+		projectId?: unknown,
+	): Promise<PluginStageView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/stage',
+			{ path, ...(opId === undefined ? {} : { opId }) },
+			{
+				allowed: ['path', 'opId'],
+				required: ['path'],
+				what: 'plugin file',
+				check: (r) => typeof r.path === 'string' && r.path.length <= 4096,
+			},
+			readPluginStage,
+			projectId,
+		)
+	}
+	async installPlugin(change: unknown, projectId?: unknown): Promise<PluginInstallView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/install',
+			change,
+			{
+				allowed: ['planId', 'digest', 'scope', 'consent', 'enableLoading', 'opId'],
+				required: ['planId', 'digest', 'scope', 'consent'],
+				what: 'plugin install',
+				check: (r) =>
+					typeof r.planId === 'string' &&
+					r.planId.length <= 100 &&
+					typeof r.digest === 'string' &&
+					/^[0-9a-fA-F]{64}$/.test(r.digest) &&
+					r.consent === true &&
+					(r.enableLoading === undefined || typeof r.enableLoading === 'boolean'),
+			},
+			readPluginInstall,
+			projectId,
+		)
+	}
+	async enablePlugin(change: unknown, projectId?: unknown): Promise<PluginEnableView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/enable',
+			change,
+			{
+				allowed: ['id', 'scope', 'enabled'],
+				required: ['id', 'scope', 'enabled'],
+				what: 'plugin choice',
+				check: (r) =>
+					typeof r.id === 'string' && r.id.length <= 200 && typeof r.enabled === 'boolean',
+			},
+			readPluginEnable,
+			projectId,
+		)
+	}
+	async checkPluginUpdate(
+		change: unknown,
+		projectId?: unknown,
+	): Promise<PluginUpdateCheckView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/update_check',
+			change,
+			{
+				allowed: ['id', 'opId'],
+				required: ['id'],
+				what: 'plugin update check',
+				check: (r) => typeof r.id === 'string' && r.id.length <= 200,
+			},
+			readPluginUpdateCheck,
+			projectId,
+		)
+	}
+	async updatePlugin(change: unknown, projectId?: unknown): Promise<PluginUpdateView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/update',
+			change,
+			{
+				allowed: ['id', 'acceptDigest', 'opId'],
+				required: ['id'],
+				what: 'plugin update',
+				check: (r) =>
+					typeof r.id === 'string' &&
+					r.id.length <= 200 &&
+					(r.acceptDigest === undefined ||
+						(typeof r.acceptDigest === 'string' && /^[0-9a-fA-F]{64}$/.test(r.acceptDigest))),
+			},
+			readPluginUpdate,
+			projectId,
+		)
+	}
+	async uninstallPlugin(change: unknown, projectId?: unknown): Promise<PluginUninstallView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/uninstall',
+			change,
+			{
+				allowed: ['id', 'scope', 'deleteData', 'confirm'],
+				required: ['id', 'scope', 'confirm'],
+				what: 'plugin removal',
+				check: (r) =>
+					typeof r.id === 'string' &&
+					r.id.length <= 200 &&
+					r.confirm === true &&
+					(r.deleteData === undefined || typeof r.deleteData === 'boolean'),
+			},
+			readPluginUninstall,
+			projectId,
+		)
+	}
+	/** Stops a long step by the id the page named it with; false when nothing by that id was running. */
+	async cancelOp(opId: unknown, projectId?: unknown): Promise<boolean> {
+		if (typeof opId !== 'string' || !OP_ID_PATTERN.test(opId)) throw new Error('Invalid opId.')
+		// The step runs on the client it started on: a project's own host holds its ops.
+		const plugins = await this.pluginsManageClient(projectId)
+		if (!plugins) return false
+		return (
+			readOpCancel(await plugins.client.request('namzu/ops/cancel', { opId }))?.cancelled === true
+		)
 	}
 	private async instructionsHost(): Promise<RuntimeClient> {
 		const client = await this.registry(false)
@@ -2264,6 +2727,7 @@ export class Operator {
 			event.kind !== 'providers-changed' &&
 			event.kind !== 'config-file-changed' &&
 			event.kind !== 'limits' &&
+			event.kind !== 'op-progress' &&
 			event.kind !== 'extensions-state' &&
 			event.kind !== 'extension-page' &&
 			event.kind !== 'unread'
@@ -4954,7 +5418,7 @@ export class Operator {
 			session ? { sessionId: session.runtimeSessionId } : {},
 		)) as PluginInventoryView
 		assertCurrent()
-		return result
+		return withManifestDetails(result)
 	}
 	async setPluginEnabled(
 		sessionId: string,
@@ -4980,11 +5444,13 @@ export class Operator {
 		this.changingPlugins.add(sessionId)
 		session.selectionRevision = (session.selectionRevision ?? 0) + 1
 		try {
-			return (await session.client.request('namzu/plugins/set_enabled', {
-				sessionId: session.runtimeSessionId,
-				name,
-				enabled,
-			})) as PluginInventoryView
+			return withManifestDetails(
+				(await session.client.request('namzu/plugins/set_enabled', {
+					sessionId: session.runtimeSessionId,
+					name,
+					enabled,
+				})) as PluginInventoryView,
+			)
 		} finally {
 			this.changingPlugins.delete(sessionId)
 		}
@@ -5098,7 +5564,7 @@ export class Operator {
 		)
 		validateAttachmentBatch([...existing, ...incoming])
 		const retainedBytes = [...this.attachmentFiles.values()].reduce(
-			(total, file) => total + file.view.size,
+			(total, file) => total + (file.retained ?? file.view.size),
 			0,
 		)
 		if (
@@ -5109,6 +5575,25 @@ export class Operator {
 		for (const file of incoming)
 			this.attachmentFiles.set(file.view.id, { ...file, ownerId, draft: true })
 		this.persistDesktop()
+		return this.attachments(ownerId)
+	}
+	/**
+	 * A reviewed screen recording as one attachment of the draft: the message block as text and its
+	 * pictures in order. Memory only; the pictures reach the model only when the message is sent.
+	 */
+	addRecording(ownerId: string, input: unknown): AttachmentView[] {
+		const projectId = this.attachmentProject(ownerId)
+		if (!this.project(projectId).view.trusted)
+			throw new Error('Trust this folder before attaching a recording.')
+		const incoming = admitRecording(input)
+		const existing = [...this.attachmentFiles.values()].filter(
+			(file) => file.ownerId === ownerId && file.draft && !file.recording,
+		)
+		validateAttachmentBatch([...existing, incoming])
+		// A newer recording takes the place of one still waiting in the same draft.
+		for (const [id, file] of this.attachmentFiles)
+			if (file.recording && file.draft && file.ownerId === ownerId) this.attachmentFiles.delete(id)
+		this.attachmentFiles.set(incoming.view.id, { ...incoming, ownerId, draft: true })
 		return this.attachments(ownerId)
 	}
 	async addChosenFiles(ownerId: string, paths: string[]): Promise<AttachmentView[]> {
@@ -5489,7 +5974,10 @@ export class Operator {
 			return file
 		})
 		validateAttachmentBatch(files)
-		if (files.some((file) => file.image) && !session.client.supportsPromptAttachments())
+		if (
+			files.some((file) => file.image || file.images?.length) &&
+			!session.client.supportsPromptAttachments()
+		)
 			throw new Error('Update Namzu to a version that can receive image attachments.')
 		if (
 			options?.effort !== undefined &&
@@ -6431,7 +6919,9 @@ export class Operator {
 			]
 				.filter(Boolean)
 				.join('\n\n')
-			const images = files.flatMap((file) => (file.image ? [file.image] : []))
+			const images = files.flatMap((file) =>
+				file.images ? file.images : file.image ? [file.image] : [],
+			)
 			const result = (await session.client.request(
 				'session/prompt',
 				{
@@ -7139,6 +7629,10 @@ export class Operator {
 			// What the providers say about the account. A notice that does not read is dropped.
 			const limits = readLimitsNotice(frame.params)
 			if (limits) this.emit({ kind: 'limits', limits })
+		} else if (frame.method === OP_PROGRESS_NOTIFICATION) {
+			// Which phase a marketplace or plugin step the person started is in. One that does not read is dropped.
+			const progress = readOpProgress(frame.params)
+			if (progress) this.emit({ kind: 'op-progress', ...progress })
 		} else if (frame.method === TITLE_NOTIFICATION) {
 			// The name the model gave a conversation. It replaces the words of the first message only
 			// while the title is still those words: a name the person typed is never overwritten.

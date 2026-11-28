@@ -2,12 +2,24 @@ export {
 	assertEnableable,
 	discoverPlugins,
 	loadPluginManifest,
+	loadPluginManifestWithFindings,
 	discoverAllPluginDirs,
 	parsePluginManifestText,
 } from './loader.js'
 export { definePlugin } from './define.js'
 export type { DefinedPlugin, DefinePluginOptions } from './define.js'
-export type { PluginDiscoveryOptions, PluginEnablementCapabilities } from './loader.js'
+export type {
+	LoadedPluginManifest,
+	PluginDiscoveryOptions,
+	PluginEnablementCapabilities,
+} from './loader.js'
+export * from './common-layout/index.js'
+export * from './hook-module/index.js'
+export {
+	COMMON_MARKETPLACE_FILE,
+	COMMON_MANIFEST_DIR as COMMON_MARKETPLACE_DIR,
+	isOfficialLookingMarketplaceName,
+} from './common-layout-names.js'
 export {
 	boundCompactionSummary,
 	boundHookContext,

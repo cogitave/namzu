@@ -140,6 +140,8 @@ import {
 	type HooksConfig,
 	LEGACY_DECISION_POINT_NAMES,
 	type NamzuCliConfig,
+	SKILL_OVERRIDE_STATES,
+	type SkillOverride,
 	type WebConfig,
 } from './schema.js'
 import {
@@ -706,6 +708,7 @@ function folderFileLabel(file: FolderConfigFile): string {
 
 /** Keys a project file cannot carry; see the note where the project files are read. */
 const PROJECT_DROPPED_KEYS = [
+	'plugins.blockedMarketplaces',
 	'decision',
 	'model',
 	'routing',
@@ -730,6 +733,7 @@ const PROJECT_DROPPED_KEYS = [
 
 /** Keys a local file cannot carry: the same limits, less the person's own taste. */
 const LOCAL_DROPPED_KEYS = [
+	'plugins.blockedMarketplaces',
 	'decision',
 	'model',
 	'routing',
@@ -968,6 +972,7 @@ const COMPOSER_TRIGGERS_KEYS: readonly string[] = ['enabled', 'suggest', 'langua
 const SKILLS_CONFIG_KEYS: readonly string[] = [
 	'builtin',
 	'disabled',
+	'overrides',
 	'suggest',
 	'suggestMinToolCalls',
 ]
@@ -2199,7 +2204,13 @@ const CONFIG_READERS: ConfigReaders = {
 	},
 	plugins: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
-		const known = new Set(['enabled', 'autoDiscovery', 'allowedScopes', 'hookTimeoutMs'])
+		const known = new Set([
+			'enabled',
+			'autoDiscovery',
+			'allowedScopes',
+			'hookTimeoutMs',
+			'blockedMarketplaces',
+		])
 		for (const key of Object.keys(v)) {
 			if (!known.has(key)) {
 				return invalidConfigValue(context, [key], 'is not a recognized plugin setting')
@@ -2210,6 +2221,24 @@ const CONFIG_READERS: ConfigReaders = {
 			autoDiscovery?: unknown
 			allowedScopes?: unknown
 			hookTimeoutMs?: unknown
+			blockedMarketplaces?: unknown
+		}
+		let blockedMarketplaces: readonly string[] | undefined
+		if (raw.blockedMarketplaces !== undefined) {
+			if (!Array.isArray(raw.blockedMarketplaces))
+				return invalidConfigValue(context, ['blockedMarketplaces'], 'must be a list')
+			if (raw.blockedMarketplaces.length > 500)
+				return invalidConfigValue(context, ['blockedMarketplaces'], 'may list at most 500 entries')
+			const bad = raw.blockedMarketplaces.findIndex(
+				(entry) => typeof entry !== 'string' || entry.trim() === '' || entry.length > 300,
+			)
+			if (bad >= 0)
+				return invalidConfigValue(
+					context,
+					['blockedMarketplaces', bad],
+					'must be a marketplace address such as owner/repo or host/*',
+				)
+			blockedMarketplaces = (raw.blockedMarketplaces as string[]).map((entry) => entry.trim())
 		}
 		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
 			return invalidConfigValue(context, ['enabled'], 'must be a boolean')
@@ -2254,6 +2283,7 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.autoDiscovery !== undefined ? { autoDiscovery: raw.autoDiscovery } : {}),
 			...(allowedScopes !== undefined ? { allowedScopes } : {}),
 			...(raw.hookTimeoutMs !== undefined ? { hookTimeoutMs: raw.hookTimeoutMs as number } : {}),
+			...(blockedMarketplaces !== undefined ? { blockedMarketplaces } : {}),
 		}
 	},
 	// Read field by field rather than shape-only, unlike the two above.
@@ -2446,6 +2476,7 @@ const CONFIG_READERS: ConfigReaders = {
 		const raw = v as {
 			builtin?: unknown
 			disabled?: unknown
+			overrides?: unknown
 			suggest?: unknown
 			suggestMinToolCalls?: unknown
 		}
@@ -2474,8 +2505,30 @@ const CONFIG_READERS: ConfigReaders = {
 		) {
 			return invalidConfigValue(context, ['disabled'], 'must be a list of skill names')
 		}
+		let overrides: Record<string, SkillOverride> | undefined
+		if (raw.overrides !== undefined) {
+			if (!isConfigMapping(raw.overrides)) {
+				return invalidConfigValue(
+					context,
+					['overrides'],
+					'must be a mapping from a skill name to a state',
+				)
+			}
+			overrides = {}
+			for (const [name, state] of Object.entries(raw.overrides)) {
+				if (!(SKILL_OVERRIDE_STATES as readonly unknown[]).includes(state)) {
+					return invalidConfigValue(
+						context,
+						['overrides', name],
+						`must be one of ${SKILL_OVERRIDE_STATES.join(', ')}`,
+					)
+				}
+				overrides[name] = state as SkillOverride
+			}
+		}
 		return {
 			...(raw.builtin !== undefined ? { builtin: raw.builtin as boolean } : {}),
+			...(overrides !== undefined ? { overrides } : {}),
 			...(raw.disabled !== undefined
 				? { disabled: (raw.disabled as string[]).map((name) => name.trim()) }
 				: {}),
@@ -3242,6 +3295,17 @@ function readEnv(env: NodeJS.ProcessEnv): {
 export const CONFIG_KEYS: readonly string[] = Object.keys(CONFIG_READERS)
 
 /**
+ * The two keys of a settings file that record installed plugins. They are read
+ * by `integrations/plugins/enabled-records.ts`, a reader of exactly these keys,
+ * and not by the config layers, so config precedence is untouched; they are
+ * listed here so no check calls them unknown.
+ */
+export const PLUGIN_RECORD_KEYS: readonly string[] = ['enabledPlugins', 'extraKnownMarketplaces']
+
+/** Every top-level key a settings file may carry: the settings, and the plugin records. */
+export const KNOWN_FILE_KEYS: readonly string[] = [...CONFIG_KEYS, ...PLUGIN_RECORD_KEYS]
+
+/**
  * Run the loader's own reader for one top-level key. Throws `ConfigValueError`
  * with the sentence the loader would print. For callers that validate a value
  * before they write it, so a write cannot make the next launch refuse to start.
@@ -3262,6 +3326,17 @@ function sanitize(
 ): MutableConfig {
 	const v = value as Record<string, unknown>
 	const out: MutableConfig = {}
+	if (!allowProfiles) {
+		// A profile may be selected by the environment, so it may not name plugins to turn on.
+		for (const key of PLUGIN_RECORD_KEYS) {
+			if (Object.hasOwn(v, key))
+				throw new ConfigValueError(
+					source,
+					formatSettingPath([...prefix, key]),
+					'cannot be declared inside a profile because profiles may be selected by the environment',
+				)
+		}
+	}
 	for (const key of Object.keys(CONFIG_READERS) as (keyof NamzuCliConfig)[]) {
 		if (!Object.hasOwn(v, key)) continue
 		if (!allowProfiles && (key === 'profiles' || key === 'plugins')) {
@@ -3541,6 +3616,20 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				)
 				continue
 			}
+			if (key === 'skills' && layer.config.skills !== undefined) {
+				// A stronger layer's keys replace the weaker one's, and the per-skill states
+				// merge by name: the project's local file that `/skills` writes holds only
+				// `overrides`, and must not drop the user's `builtin` or `disabled`.
+				out.skills = {
+					...out.skills,
+					...layer.config.skills,
+					...(out.skills?.overrides || layer.config.skills.overrides
+						? { overrides: { ...out.skills?.overrides, ...layer.config.skills.overrides } }
+						: {}),
+				}
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
 			if (key === 'teams' && layer.config.teams !== undefined) {
 				out.teams = { ...out.teams, ...layer.config.teams }
 				provenance[key] = layer.sourceFor(key)
@@ -3673,6 +3762,22 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 								describeSource(source),
 							)
 				provenance[key] = source
+				continue
+			}
+			if (key === 'plugins' && layer.config.plugins) {
+				// A layer's `plugins` replaces the one below it, except the block list: it only grows,
+				// so a managed file that sets `plugins` keeps what the user's file blocked.
+				const blocked = [
+					...new Set([
+						...(out.plugins?.blockedMarketplaces ?? []),
+						...(layer.config.plugins.blockedMarketplaces ?? []),
+					]),
+				]
+				out.plugins = {
+					...layer.config.plugins,
+					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
+				}
+				provenance[key] = layer.sourceFor(key)
 				continue
 			}
 			if (key === 'memory' && layer.config.memory) {

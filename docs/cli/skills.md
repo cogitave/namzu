@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Skills
-description: Where the CLI finds SKILL.md skills, which tier wins a name, how the model loads them, how to audit model readiness and manifest cost, the built-in skills, making and saving skills, and the skills config keys.
+description: Where the CLI finds SKILL.md skills, which tier wins a name, how the model loads them, how to audit model readiness and manifest cost, the built-in skills, making, saving, adding and removing skills, and the skills config keys.
 resource: packages/cli/src/skills/
 tags: [cli, skills, config]
 status: stable
@@ -14,8 +14,10 @@ A skill is a directory holding a `SKILL.md`: YAML frontmatter with a `name`
 and a `description`, then a markdown body of instructions. The model sees
 every usable skill's name and description in its prompt and loads a body with
 the `skill` tool when a task matches the description. The operator can also
-activate one for the whole conversation with `/skills <name>`, or for one
-headless turn with `namzu exec --skills <a,b>`.
+activate one for the whole conversation with `/skills <name>` (or `/<name>`),
+or for one headless turn with `namzu exec --skills <a,b>`. Bare `/skills` opens
+[the skills screen](#the-skills-screen), where each skill is turned on, listed
+by name only, left to you, or turned off for the project.
 
 ## Where skills come from
 
@@ -214,12 +216,13 @@ model calls `save_skill`, and a screen shows:
   characters shown as `<U+XXXX>`, scrollable with ↑/↓ and PgUp/PgDn;
 - where each choice writes: `~/.namzu/skills/<name>/SKILL.md` (user) or
   `./.namzu/skills/<name>/SKILL.md` (project), and the one the model suggested;
-- `replaces <tier> skill <path>` for every existing skill of that name it would
+- `replaces <place> skill <path>` (the place in words: `user`, `project`, `built-in`) for every existing skill of that name it would
   overwrite or shadow, and `hidden by …` when a higher tier would keep winning;
 - warnings for invisible characters, instructions to ignore instructions,
-  mentions of secrets, and piping a download into a shell.
+  mentions of secrets, piping a download into a shell, and shell commands in the
+  body (`` !`cmd` `` or a fence opened with a bang) that run every time the skill loads.
 
-Choose **Save to user**, **Save to project** or **Cancel** (←/→ or 1–3, then
+Choose **Save skill** (your user skills), **Save to project** or **Cancel** (←/→ or 1–3, then
 Enter; Esc cancels). Cancel is selected when the screen opens, so a stray
 Enter writes nothing.
 
@@ -255,11 +258,33 @@ not ask about it, and the screen asks every time, `bypass` and `auto` included. 
 A session that can save a skill also carries the `skill` tool, so the saved
 skill is loadable on the next turn.
 
+**A save never writes through a symbolic link.** Before writing, every part of the
+path below the working folder (project) or the skills folder (user) is checked; a link
+at any of them, or a real path that leaves the folder, refuses the save with a line
+naming it, and nothing is written. An existing skill is matched by its real path, so
+a project skill folder linked to your own `~/.namzu/skills/<name>` is shown as the
+file it would overwrite, and the save is refused. A path shown on the screen or the
+card is `./…` inside the working folder, `~/…` under the home folder, and the full
+path otherwise (another drive on Windows, or a folder above the working folder).
+
+## Adding, creating and removing from the command line
+
+`namzu skills add <file.zip|file.skill|file.md|folder>...` puts skills you were
+given into `~/.namzu/skills` (or, with `--scope project`, `./.namzu/skills` in a
+trusted folder); `namzu skills create <name> --description … --instructions …`
+writes one from flags; `namzu skills remove <name>` moves one to
+`~/.namzu/backups/skills/`. They share the name, description and instructions
+rules of `save_skill`, show what a skill can run before it is added, never
+delete (a replaced or removed folder is kept in backups) and never write through
+a link. A skill added this way carries a `.namzu-install.json` the skill reader
+ignores. The full reference, with the limits, the JSON shapes and the exit
+statuses, is [namzu skills add, create and remove](skills-add.md).
+
 ## Skills in Desktop
 
 The Desktop app makes the same flow a card instead of a screen:
 
-1. **Ways in.** *Settings, Skills, New skill* opens a new conversation with the
+1. **Ways in.** *Settings, Skills, Create skill* opens a new conversation with the
    `skills new` request in its message box, ready to send. The composer's `/` menu has
    `skills new [what it should do]`, which puts the same request back in the box. The
    engine also lists a `skills` command in its ACP `initialize` answer
@@ -273,12 +298,12 @@ The Desktop app makes the same flow a card instead of a screen:
    and no "allow for this conversation" answers it, and anything but a pick of exactly
    one place (cancel, an answer that does not read, the turn stopping, a closed stream)
    saves nothing.
-3. **The card.** *Save the skill "name"?* shows the whole file in a box that
-   scrolls (never a cut of it), both places (the suggested one marked), a warning line for each skill the
+3. **The card.** *Save skill "name"?* shows the whole file in a box that
+   scrolls (never a cut of it), both places under the headings *User* and *Project* (the suggested one marked), a warning line for each skill the
    file would replace and for each tripwire the host raised, and the buttons
-   *Save to my skills*, *Save to this project* and *Cancel* (Esc). Cancel holds the focus when the card opens, so saving takes a click.
+   *Save skill*, *Save to project* and *Cancel* (Esc). Cancel holds the focus when the card opens, so saving takes a click.
 4. **After saving.** The result of a finished `save_skill` call (`Saved skill "name" to <path>`; the same line from any other tool draws nothing) is drawn, outside the folded work, as
-   a saved card: *usable from your next message*, with *Open Skills in Settings*; any
+   a saved card: *usable from your next message*, with *Open in Customize*, which opens Customize on Skills; any
    open Skills list reads the installed skills again at once and lists the new skill
    with its on/off switch.
 
@@ -352,11 +377,11 @@ for a turn whose save you asked for. Alt+W drops the trigger before you send;
 user config (`$NAMZU_HOME/config.yaml`, keeping the rest of the file as it
 was) and says which file; `/skills save on` writes `true`. Either applies to
 the running session at once. It then reads the whole cascade back: when a
-project file, a selected profile or the managed file sets its own `skills`
-block (which replaces the user file's whole block, see [Config](#config)) and
-so resolves to the other value, the message names that file, says what
-`skills.suggest` will be from the next start, and asks you to add `suggest`
-there (`packages/cli/src/tui/skills/suggest-setting.ts`). `/skills save` and `/skills new` keep working
+project file, a selected profile or the managed file sets `skills.suggest`
+itself (the `skills` keys merge one by one, see [Config](#config)) and so
+resolves to the other value, the message names the strongest file with a
+`skills` block, says what `skills.suggest` will be from the next start, and
+asks you to set `suggest` there (`packages/cli/src/tui/skills/suggest-setting.ts`). `/skills save` and `/skills new` keep working
 when proposals are off.
 
 **It stops by itself.** A proposal counts as unused until you type
@@ -393,7 +418,13 @@ An ordinary backtick span or fence is never read for commands, so a skill can sh
 
 Only when the text is **loaded**: a command you type (`/name`), a headless prompt (`namzu exec "/name"`), and the model's own `skill` tool. They never run when a skill is only listed (`/skills list`, the manifest, the audit, mentions). A skill preloaded into an agent through the agent file's `skills` key is a load too, but none of its commands run today: each is replaced by `[shell commands in a skill preloaded into an agent are not run ...]`.
 
-Arguments come first. `$ARGUMENTS` (and the skill's folder as `${NAMZU_SKILL_DIR}` or `${CLAUDE_SKILL_DIR}`) are put into the text, **escaped**, and only then is the text read for commands. A value that would start a command (`` !`rm -rf ~` ``, an opening fence) is broken so it cannot, and a load whose value still managed to add one is refused. So `` !`git log $ARGUMENTS` `` runs with the arguments you typed, and a prompt that merely quotes a command in its arguments runs nothing. A template that holds no command is filled in exactly as before. A template that holds commands and is given arguments it has no `$ARGUMENTS` for is refused, as any command is.
+Arguments come first. `$ARGUMENTS` (and the skill's folder as `${NAMZU_SKILL_DIR}` or `${CLAUDE_SKILL_DIR}`, and the folder named in the first line a skill command carries, `Base directory for this skill`) are put into the text, **escaped**, and only then is the text read for commands. These are the only substitutions there are: there are no positional or named forms. Where a value lands decides how it is escaped:
+
+- **Outside a command**, a value that would start a command (`` !`rm -rf ~` ``, an opening fence) is broken so it cannot. A skill folder named like a command is plain text there, and loading the skill runs nothing.
+- **Inside a command**, a value is quoted for the shell, one word at a time, so it is read as arguments and never as shell syntax. `` !`git log $ARGUMENTS` `` with `-n 5` runs `git log '-n' '5'`, still two arguments, while `;`, `|`, `&`, `$(`, backticks, redirections, newlines and `#` in a value are ordinary characters. Quotes you type group words (`"two words"` is one argument). Inside quotes the command's author wrote (`"$ARGUMENTS"`, `'$ARGUMENTS'`) the value is escaped for that quote and stays one piece. The text `namzu exec "/name"` takes from standard input is part of the arguments and is quoted the same way.
+- A value cannot go into a command at all, and the load is refused, when it contains a backtick, or when it would land inside a comment, right after a backslash the template wrote, inside a here-document, a `${...}` or arithmetic expansion, or a backtick or `$'...'` string. Where the shell is the Windows command interpreter, only words made of letters, digits and `. \ / : = + , @ -` go in.
+
+A load whose value still managed to add a command is refused. A prompt that merely quotes a command in its arguments runs nothing. A template that holds no command is filled in exactly as before. A template that holds commands and is given arguments it has no `$ARGUMENTS` for is refused, as any command is.
 
 ### Permission
 
@@ -402,6 +433,10 @@ Each command goes through the **same shell tool** a model's own call goes throug
 ```yaml
 allowed-tools: Bash(git status *), Bash(git log *)
 ```
+
+The session's **permission mode** answers a command first, the way it answers the model's own `bash` call, on every route (a typed `/name` reads the mode the terminal is in now, `namzu exec` the one `--permission-mode` set, the `skill` tool the mode the turn is decided under). In `plan` mode only a command that reads runs; in `strict` mode only a command a rule allows by name or pattern runs. The `skill` tool only reads, and that does not let its commands run where the mode forbids them. A skill's `allowed-tools` never lifts either: it is not a rule. A command refused this way fails the load with a line that names the command and the mode, for example `Shell command permission check failed for pattern "touch x": plan mode only runs commands that read, and this one can change something`. In the other modes a command no rule decided still needs a rule or the skill's `allowed-tools`, as below.
+
+A command sees the environment the model's own `bash` call sees: the inherited variables with the ones whose names look like a credential (`KEY`, `TOKEN`, `SECRET`, `PASSWORD` and the like) left out, on every route. A secret whose name does not look like one is still passed on, as it is for `bash`.
 
 A command that reaches a protected path, a removal the floor stops, a path outside the working folders or a program Namzu cannot read goes to a person even for a model's own call, so a load, which has no person, fails on it however it was started (typed, `namzu exec`, or the `skill` tool) and whatever the rules or `allowed-tools` say. Run such a command as a direct call instead.
 
@@ -437,7 +472,9 @@ Commands run one after another, in order.
 
 ### Guarding the commands with a hook
 
-A hook on [`pre_skill_shell_command`](../sdk/hooks.md#shell-commands-inside-a-skill) is asked about each command **after** the permission check allowed it and **before** it starts. It can refuse that one command (the text keeps `[not run: blocked by hook: <reason>]` and you get a warning, `Not run in /<name>: <command> (blocked by hook: <reason>)`), or stop the load with `continue: false`. A hook that gives no answer or cannot start refuses the command; one that runs out of time warns and lets it run. Only command hooks are run for this event.
+A hook on [`pre_skill_shell_command`](../sdk/hooks.md#shell-commands-inside-a-skill) is asked about each command **after** the permission check allowed it and **before** it starts. It can refuse that one command (the text keeps `[not run: blocked by hook: <reason>]` and you get a warning, `Not run in /<name>: <command> (blocked by hook: <reason>)`), or stop the load with `continue: false`. A hook that gives no answer, cannot start or runs out of time refuses the command. Only command hooks are run for this event.
+
+The `pre_tool_use` hooks that match the shell tool are asked about each command first, as they are asked about the model's own `bash` call, whether the skill is loaded by the model, typed as `/name`, run as `namzu exec "/name"` or preloaded into a sub-agent; a refusal, a timeout or a stop fails the load. A skill's own `hooks:` (its `pre_skill_shell_command` and `pre_tool_use` entries) are attached before its commands run, so they guard them, and come off again if the load fails; for a skill that runs as a delegated agent (`context: fork`) they apply to the agent's run only, and its `pre_skill_shell_command` entry is set aside with a note. For a typed command, `user_prompt_expansion` hooks are asked before any command runs.
 
 ## Frontmatter
 
@@ -499,6 +536,8 @@ operator can still activate it.
 skills:
   builtin: false          # leave the built-in tier out; default true
   disabled: [noisy]       # neither the model nor /skills may use these
+  overrides:              # per skill: on, name-only, user-only or off (the /skills screen writes this)
+    release-notes: name-only
   suggest: false          # no "save it as a skill?" line after a task; default true
   suggestMinToolCalls: 8  # successful tool calls a turn needs first; default 6
 ```
@@ -507,6 +546,7 @@ skills:
 | --- | --- | --- | --- |
 | `skills.builtin` | boolean | `true` | Offer the built-in tier. |
 | `skills.disabled` | list of names | `[]` | Skills neither the model nor `/skills` may use, in any tier. |
+| `skills.overrides` | mapping, name to `on`, `name-only`, `user-only` or `off` | `{}` | A state per skill, which wins over `skills.disabled` for that name ([the skills screen](#the-skills-screen)). `on` lifts a name a weaker layer's `disabled` list turned off. |
 | `skills.suggest` | boolean | `true` | Propose saving a multi-step task as a skill ([Learning from a task](#learning-from-a-task)). `/skills save off` and `on` write it to the user config. |
 | `skills.suggestMinToolCalls` | whole number ≥ 1 | `6` | Successful tool calls a turn needs before it is proposed. |
 
@@ -519,14 +559,81 @@ A separate, top-level key switches the shell commands inside skills off for ever
 `skills.disabled` applies to a name in every tier. A disabled skill stays in
 listings, marked, with the reason. Every key is read from the config files
 (user, project, managed) and profiles, never from the environment
-(`packages/cli/src/config/load.ts`). A later layer replaces the whole `skills`
-mapping of an earlier one, so a project file that sets `skills.disabled`
-also resets `suggest` to its default unless it sets it too.
+(`packages/cli/src/config/load.ts`). A stronger layer's `builtin`, `disabled`,
+`suggest` and `suggestMinToolCalls` replace the weaker layer's, and
+`overrides` merges by skill name, so the project's local file that the skills
+screen writes (which holds only `overrides`) leaves your own `builtin` and
+`disabled` alone.
+
+## The skills screen
+
+Bare `/skills` opens a screen of every skill, one row each:
+
+```
+ Skills
+ 22 skills
+ ╭───────────────────────────────╮
+ │ ⌕ Search skills…              │
+ ╰───────────────────────────────╯
+ ❯ ✓ release-notes   name-only · project · ~20 tokens
+   ✓ review-diff     project · < 20 tokens
+   ◯ db-migrate      project · ~30 tokens
+ Its author made it run only from /name.
+ ↑/↓ to navigate · Space to change · / to search · t to sort · Esc to close
+```
+
+A tick is a skill that is not off; a ring is one that is off, and a row whose
+`SKILL.md` cannot be used reads `locked` and cannot be changed (the line under
+the list says why). The words after the name are the state (only `name-only`
+and `user-only` are spelled out), where the skill lives, and what its one-line
+listing costs the model each turn: the name and description at four characters
+a token, shown as `~N tokens` to the nearest ten and `< 20 tokens` under 20.
+It is an estimate, not the model's count. The line under the rows is dim and says
+something only when the selected skill has a thing worth knowing (it is
+locked, it hides a skill of the same name from a lower folder, or its author set
+it to run only from `/name` or for the model only).
+
+| Key | What it does |
+| --- | --- |
+| Space, Enter | Moves the selected skill on, then `name-only`, then `user-only`, then `off`, then back to `on`. A locked row does not move. |
+| `/` | Puts the keys in the search box: typing matches a name, a description or where the skill lives. Enter keeps the text and gives the keys back; Esc clears it and gives them back. |
+| `t` | Sorts by listing cost, largest first (the subtitle adds ` · sorted by tokens`); again for the default order, where a skill lives and then its name. |
+| Esc | Saves the net change for this project, closes, and leaves one row: `No changes`, `Updated N skills in this project`, or `Couldn't save skill settings: <why>`. |
+| Ctrl+C | Closes without saving. |
+
+What the states mean:
+
+- **on** is the default: the model is told the skill's name and description, and you can run it with `/<name>`.
+- **name-only**: the model is told the skill exists and where it lives, without its description, so it costs a few tokens a turn and the model still loads it by name when a task calls for it.
+- **user-only**: the model is not told of it and its `skill` tool refuses it by name; `/<name>` and `/skills <name>` still run it. It is what a `SKILL.md` with `invocation: operator` already was, set from the screen instead of the file.
+- **off**: neither the model nor you can use it, as if it were in `skills.disabled`; it stays in `/skills list`, marked.
+
+The change is written to `skills.overrides` in `.namzu/settings.local.json`, the project's
+local settings file, this computer's and this project's only. Only the skills you changed
+are written; a skill put back to what the layers below already say (their `disabled` list or
+their `overrides`) has its key removed, so a full round of Space leaves the file as it was. A
+name the local file already sets is always written out, since what lies beneath it is not
+known. A skill set to name-only is listed to the model by name alone, in the per-turn listing
+as well as the system prompt. The next turn and `/skills <name>` use the new
+states at once, without a restart. A folder that is not trusted, a file that is not valid JSON,
+or a file Git tracks is left alone, and the closing row says why. Desktop's Settings switches
+still write `skills.disabled` in your user config; a project's `overrides` entry for a name
+wins over that list, in both directions.
+
+Bare `/skills` used to be a picker titled "Activate a skill". It is now this screen. To
+activate a skill for the conversation, type `/<name>` or `/skills <name>`.
 
 ## Listing
 
 `/skills list` in the TUI and `namzu skills list [--cwd <path>]` show each skill
-with its source and directory tier, the `SKILL.md` files it shadows, whether
+with where it lives in words: `built-in`, `user`, `user, shared`
+(`~/.agents/skills`), `project`, `project, shared` (`.agents/skills`) and
+`project, legacy` (`./skills`); `namzu skills list` puts the file's path on the line below. With no skill the
+answer is `No skills yet. Create skills in .namzu/skills/ or ~/.namzu/skills/.` The words
+replace the old folder names in the text output only; the JSON output keeps its
+`tier` and `path`. In Settings the list has a *Create skill* button and says *No
+skills yet* when it is empty. The skill is found in a search for *New skill* or
+*Save to my skills*, the old names. A listing also shows the `SKILL.md` files a skill shadows, whether
 it is operator-only or gated, and why one cannot be used. `namzu --format json
 skills list` adds `tier`, `shadows`, `disabled`, `invocation` and
 `requiresTools` to each item. `namzu skills list --json` (for host UIs) prints

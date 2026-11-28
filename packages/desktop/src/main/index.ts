@@ -58,6 +58,7 @@ import {
 	readTerminalAttachOptions,
 	readTerminalOpenRequest,
 } from '../shared/terminal-view.js'
+import { readVoiceChunk } from '../shared/voice-input-protocol.js'
 import {
 	type WorkspaceWindowBounds,
 	locateWorkspaceTab,
@@ -144,6 +145,9 @@ import {
 	QUICK_ENTRY_SUBMIT,
 	quickEntryUrl,
 } from './quick-entry-page.js'
+import { RecordingHost } from './recording/host.js'
+import { RecordingQuitGuard } from './recording/quit-guard.js'
+import { readRecordingStart } from './recording/start-options.js'
 import { recoveryCardPage, recoveryCardUrl } from './recovery-card.js'
 import { selectRendererPage } from './renderer-page.js'
 import { DESKTOP_BROWSER_PANE_CAPABILITY } from './required-extensions.js'
@@ -160,6 +164,7 @@ import { SettingsConfirmation } from './settings-confirmation.js'
 import { ShortcutController } from './shortcut-controller.js'
 import { runShutdown } from './shutdown-sequence.js'
 import { SidebarSnapshotStore } from './sidebar-snapshot-store.js'
+import { createSkillPathRegistry } from './skill-paths.js'
 import { SleepGuard } from './sleep-guard.js'
 import { nodeStateFs } from './state-store/node-fs.js'
 import { StateStore } from './state-store/store.js'
@@ -1277,6 +1282,27 @@ localListening.subscribe((event) => {
 		if (!window.isDestroyed()) window.webContents.send('namzu:local-listening-event', event)
 	voiceInput.noteEngine(event.state)
 })
+/**
+ * Record your screen. A recording lives in this process's memory: the pictures, the controls the
+ * person used and their words reach no file, and no window sees them until Send on the review sheet.
+ */
+const recording = new RecordingHost({
+	settings: () => settingsStore.get(),
+	saveSettings: (patch) => settingsStore.set(patch),
+	listening: localListening,
+	broadcast: (notice, only) => {
+		for (const [, window] of windows.entries())
+			if (
+				!window.isDestroyed() &&
+				!window.webContents.isDestroyed() &&
+				(only === undefined || window.webContents.id === only)
+			)
+				window.webContents.send('namzu:recording-notice', notice)
+	},
+	openSettings: () => showMainWindow(),
+	fake: testProfile !== undefined && process.env.NAMZU_RECORDING_FAKE === '1',
+})
+app.on('browser-window-created', (_event, window) => recording.watchWindow(window))
 /** `NAMZU_HOME`, default `~/.namzu`: where the command line keeps conversations and its trust list. */
 function namzuHome(): string {
 	const configured = process.env.NAMZU_HOME
@@ -1427,6 +1453,7 @@ function register(): void {
 		['saveDraftSettings', 0],
 		['voiceInputStart', 0],
 		['voiceInputAudio', 0],
+		['recordingSend', 0],
 		['cancel', 0],
 		['takeQueued', 0],
 		['removeQueued', 0],
@@ -1777,6 +1804,133 @@ function register(): void {
 	})
 	handle('existingFolders', (paths: unknown) => existingFolders(paths))
 	handle('installedSkills', (projectId?: string) => operator.installedSkills(projectId))
+	handle('skillCatalog', (projectId?: string) => operator.skillCatalog(projectId))
+	handle('skillFiles', (name: unknown, projectId?: string) => operator.skillFiles(name, projectId))
+	handle('skillFile', (name: unknown, path: unknown, projectId?: string) =>
+		operator.skillFile(name, path, projectId),
+	)
+	// Skills the person adds: main opens the dialog or takes the drop, checks each path and
+	// remembers it; the engine is asked only about paths remembered for this window.
+	const skillPaths = createSkillPathRegistry()
+	// An end-to-end run (never a packaged app) names the files the dialog would have returned.
+	const e2ePick = !app.isPackaged ? process.env.NAMZU_E2E_SKILL_PICK : undefined
+	// The same for the plugin file dialog: the paths an end-to-end run names instead of a dialog.
+	const e2ePluginPick = !app.isPackaged ? process.env.NAMZU_E2E_PLUGIN_PICK : undefined
+	handleWindow('chooseSkillFiles', async ({ id, window }) => {
+		if (!window) return []
+		if (e2ePick) {
+			const paths: unknown = JSON.parse(e2ePick)
+			return skillPaths.register(
+				id,
+				Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+			)
+		}
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Add a skill',
+			properties: ['openFile', 'multiSelections'],
+			filters: [{ name: 'Skills', extensions: ['skill', 'zip', 'md'] }],
+		})
+		return picked.canceled ? [] : skillPaths.register(id, picked.filePaths)
+	})
+	handleWindow('chooseSkillFolder', async ({ id, window }) => {
+		if (!window) return []
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Choose a folder',
+			properties: ['openDirectory'],
+		})
+		return picked.canceled ? [] : skillPaths.register(id, picked.filePaths)
+	})
+	handleWindow('dropSkillFiles', ({ id }, paths: unknown) =>
+		skillPaths.register(
+			id,
+			Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+		),
+	)
+	handleWindow('stageSkills', ({ id }, paths: unknown, projectId?: string) => {
+		const taken = skillPaths.take(id, paths)
+		if ('error' in taken) throw new Error(taken.error)
+		return operator.stageSkills(taken.paths, projectId)
+	})
+	handle('installSkills', (change: unknown, projectId?: string) =>
+		operator.installSkills(change, projectId),
+	)
+	handle('createSkill', (change: unknown, projectId?: string) =>
+		operator.createSkill(change, projectId),
+	)
+	handle('removeSkill', (name: unknown, tier: unknown, projectId?: string) =>
+		operator.removeSkill(name, tier, projectId),
+	)
+	// Plugins the person adds: the same registry as skills; one file or folder at a time.
+	handleWindow('choosePluginFile', async ({ id, window }) => {
+		if (!window) return []
+		if (e2ePluginPick) {
+			const paths: unknown = JSON.parse(e2ePluginPick)
+			return skillPaths.registerPlugin(
+				id,
+				Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+			)
+		}
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Add a plugin',
+			properties: ['openFile'],
+			filters: [{ name: 'Plugins', extensions: ['zip', 'plugin'] }],
+		})
+		return picked.canceled ? [] : skillPaths.registerPlugin(id, picked.filePaths)
+	})
+	handleWindow('choosePluginFolder', async ({ id, window }) => {
+		if (!window) return []
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Choose a folder',
+			properties: ['openDirectory'],
+		})
+		return picked.canceled ? [] : skillPaths.registerPlugin(id, picked.filePaths)
+	})
+	handleWindow('dropPluginFile', ({ id }, paths: unknown) =>
+		skillPaths.registerPlugin(
+			id,
+			Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+		),
+	)
+	handleWindow('stagePlugin', ({ id }, path: unknown, opId?: unknown, projectId?: string) => {
+		const taken = skillPaths.takePlugin(id, path)
+		if ('error' in taken) throw new Error(taken.error)
+		return operator.stagePlugin(taken.path, opId, projectId)
+	})
+	handle('previewMarketplace', (source: unknown, projectId?: string) =>
+		operator.previewMarketplace(source, projectId),
+	)
+	handle('addMarketplace', (change: unknown, projectId?: string) =>
+		operator.addMarketplace(change, projectId),
+	)
+	handle('marketplaces', (projectId?: string) => operator.marketplaces(projectId))
+	handle('removeMarketplace', (change: unknown, projectId?: string) =>
+		operator.removeMarketplace(change, projectId),
+	)
+	handle('updateMarketplaces', (change: unknown, projectId?: string) =>
+		operator.updateMarketplaces(change, projectId),
+	)
+	handle('availablePlugins', (marketplace: unknown, projectId?: string) =>
+		operator.availablePlugins(marketplace, projectId),
+	)
+	handle('planPlugin', (change: unknown, projectId?: string) =>
+		operator.planPlugin(change, projectId),
+	)
+	handle('installPlugin', (change: unknown, projectId?: string) =>
+		operator.installPlugin(change, projectId),
+	)
+	handle('enablePlugin', (change: unknown, projectId?: string) =>
+		operator.enablePlugin(change, projectId),
+	)
+	handle('checkPluginUpdate', (change: unknown, projectId?: string) =>
+		operator.checkPluginUpdate(change, projectId),
+	)
+	handle('updatePlugin', (change: unknown, projectId?: string) =>
+		operator.updatePlugin(change, projectId),
+	)
+	handle('uninstallPlugin', (change: unknown, projectId?: string) =>
+		operator.uninstallPlugin(change, projectId),
+	)
+	handle('cancelOp', (opId: unknown, projectId?: string) => operator.cancelOp(opId, projectId))
 	handle('engineBrowser', () => operator.engineBrowser())
 	handle('standingInstructions', () => operator.standingInstructions())
 	handle('saveStandingInstructions', (text: unknown, revision: unknown) =>
@@ -1863,6 +2017,38 @@ function register(): void {
 	registerHandler('voiceInputStart', ({ id }, args) => voiceInput.start(id, args[0]))
 	registerHandler('voiceInputAudio', ({ id }, args) => voiceInput.audio(id, args[0], args[1]))
 	registerHandler('voiceInputStop', ({ id }) => voiceInput.stop(id))
+	handle('recordingAvailability', () => recording.availability())
+	handleWindow('recordingStart', ({ window }, options: unknown) =>
+		recording.begin(window, readRecordingStart(options)),
+	)
+	handle('recordingReview', () => recording.controller.review())
+	handle('recordingEdit', (edit: unknown) => {
+		if (!edit || typeof edit !== 'object') throw new Error('Invalid recording change.')
+		const change = edit as { kind?: unknown; id?: unknown; index?: unknown }
+		if (change.kind === 'step' && Number.isInteger(change.id))
+			return recording.controller.removeStep(change.id as number)
+		if (change.kind === 'picture' && Number.isInteger(change.index))
+			return recording.controller.removePicture(change.index as number)
+		if (change.kind === 'pictures') return recording.controller.removePictures()
+		if (change.kind === 'voice') return recording.controller.removeVoice()
+		throw new Error('Invalid recording change.')
+	})
+	handle('recordingDiscard', () => recording.controller.discardReview())
+	handle('recordingSend', (ownerId: string, note: unknown) => {
+		if (note !== undefined && (typeof note !== 'string' || note.length > 5_000))
+			throw new Error('Invalid note.')
+		const delivery = recording.controller.deliver(note)
+		// The review closes only once the draft has taken the recording.
+		const attachments = operator.addRecording(ownerId, delivery.attachment)
+		recording.controller.confirmSent()
+		return { attachments, text: delivery.composerText }
+	})
+	handleWindow('recordingAudio', ({ window }, samples: unknown) => {
+		if (recording.isNarrator(window)) recording.controller.audio(readVoiceChunk(samples))
+	})
+	handleWindow('recordingNarrationLost', ({ window }) => {
+		if (recording.isNarrator(window)) recording.controller.narrationLost()
+	})
 	handleWindow('setComputerKeyboardCapture', ({ window }, enabled: boolean) => {
 		if (typeof enabled !== 'boolean') throw new Error('Invalid computer keyboard focus.')
 		window.webContents.setIgnoreMenuShortcuts(enabled)
@@ -2906,6 +3092,7 @@ const engineUpdates = new EngineUpdates({
 let quitting = false
 let stopped = false
 const replyGuard = new RunningReplyGuard(dialog, () => operator.runningReplies())
+const recordingGuard = new RecordingQuitGuard(dialog, () => recording.holdsRecording)
 let shutdownRun: Promise<void> | undefined
 /** Our graceful stop, shared by every way out: a normal quit and an app update. */
 function shutdown(): Promise<void> {
@@ -2969,9 +3156,18 @@ app.on('before-quit', (event) => {
 		})
 		return
 	}
+	if (!recordingGuard.approved && recording.holdsRecording) {
+		void recordingGuard.confirm().then((quit) => {
+			if (quit) app.quit()
+		})
+		return
+	}
 	if (shutdownRun) return
 	void shutdown()
-		.then(() => app.quit())
+		.then(() => {
+			recording.dispose()
+			app.quit()
+		})
 		.catch((error: unknown) => {
 			diagnostics.record('shutdown_failed', { error })
 			dialog.showErrorBox('Namzu couldn’t close cleanly', nativeFailureBody(error, 'stop'))
@@ -3007,6 +3203,12 @@ void app
 		// Listening never survives the computer going to sleep or being locked.
 		powerMonitor.on('suspend', () => void voiceInput.stopAll('sleep'))
 		powerMonitor.on('lock-screen', () => void voiceInput.stopAll('sleep'))
+		// A recording stops on lock or sleep and can be taken up again within the hour.
+		powerMonitor.on('suspend', () => recording.away('sleep'))
+		powerMonitor.on('lock-screen', () => recording.away('lock'))
+		screen.on('display-removed', (_event, display) =>
+			recording.controller.displayLost(String(display.id)),
+		)
 		installStreamRendererPolicy({
 			protocol: session.defaultSession.protocol,
 			fetch: (request, options) => net.fetch(request, options),

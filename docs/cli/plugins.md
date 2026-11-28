@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Plugins in the CLI
-description: Load trusted Namzu plugins and inspect or change their contributions through the session menu.
+description: Load trusted Namzu plugins and inspect or change them, with their errors and skill use, on the /plugin screen.
 resource: packages/cli/src/integrations/plugins/runtime.ts
 tags: [cli, plugins, tools, skills, hooks]
 ---
@@ -68,8 +68,64 @@ handshake and discovery. Unknown fields inside a plugin MCP server declaration
 are refused at manifest load time. In particular, plugin manifests do not
 accept `url`, `headers`, `inheritEnv` or `requireApproval`: configure a remote
 server in `mcpServers`, and use a source permission rule for a plugin-owned
-server. `connectors` and `personas` in plugin manifests are not supported and
-are refused rather than ignored.
+server. A remote server in a Namzu `plugin.json` goes under `remoteMcpServers`
+(an `url`, an optional `transport` and `headers`): it is read and listed and not
+started yet. `connectors` and `personas` in a Namzu `plugin.json` are not
+supported and are refused rather than ignored.
+
+### Plugins in the common plugin layout
+
+A plugin folder written in the layout other tools share loads without a
+`plugin.json`: put it under `.namzu/plugins/` or `~/.namzu/plugins/`, or name it
+with `namzu --plugin-dir <folder>`. Namzu reads its manifest, or just its
+conventional folders (`skills/`, `commands/`, `agents/`, `hooks/` and a root
+servers file), and every skill, command and agent in them is found without being
+listed. A scan of `.namzu/plugins` finds a folder that has a manifest; a folder
+with only conventional folders is loaded when you name it with `--plugin-dir`.
+
+Namzu's own names stay: skills are `<plugin>__<skill>`, commands are
+`/<plugin>__<command>` (for these plugins `/<plugin>:<command>` is accepted too,
+so the plugin's own documentation works), and a command or agent file may be a
+single file as well as a folder. `${NAMZU_PLUGIN_ROOT}` in a skill, command or
+agent text is replaced by the plugin's folder. A hook of such a plugin also finds
+its folders under the three names it was written for. Remote servers are read and
+listed, and an installed plugin's connect only after you approve each one (see
+[Remote servers of installed plugins](mcp-servers.md#remote-servers-of-installed-plugins)),
+and a plugin in this layout may hold up to 64 skills
+and 16 servers. A hand-placed folder Namzu refuses is reported and the other
+plugins still load. What Namzu has no place for (themes, settings, saved options) is said
+once at launch; `namzu plugin validate` shows the whole report. The full rules
+are in [the common plugin layout](../sdk/common-plugin-layout.md). You can place
+the folder yourself, or install it from a folder, an archive or a marketplace
+(a folder, a Git repository or an https address) with `namzu plugin install`; see
+[Install plugins](plugin-install.md) and [Marketplaces and downloads](plugin-marketplaces.md).
+
+### Hooks modules (common layout)
+
+A plugin in the common layout may name one hooks module in `hooks/hooks.json`
+(`"modules": ["./mod.js"]`, the path relative to the hooks file). Namzu runs it
+in an isolated worker while the plugin is on and stops it the moment the plugin
+is turned off or the session ends; the SDK page [hooks modules](../sdk/common-plugin-layout.md#hooks-modules)
+has the API, the limits and what is refused. What you see before it runs:
+
+- **The trust screen** for a project folder lists it among the hooks the folder
+  runs without asking, as `hooks module (plugin <name>): hooks/mod.js runs in an
+  isolated worker: hooks PreToolUse, Stop; runs commands; uses the network`, or
+  says the module is not run and why.
+- **`namzu plugin validate`** prints the same lines, each pattern and each call
+  ([a hooks module](plugin-validate.md#a-hooks-module)).
+- **`plugins.enabled`** and your saved yes for the plugin still decide whether
+  the plugin is on at all; a module never starts before both. A hooks switch
+  that leaves plugin hook entries listed and not attached (`disableHooks`,
+  `hooksManagedOnly`) leaves the module unstarted too.
+
+A module that cannot load (refused by the scan, throws as it registers,
+registers nothing that runs here) is said once at launch as `Plugin <name>:
+hooks module <file> not loaded: <reason>`, and the plugin's other parts keep
+loading. A hook of a module that fails refuses the tool call it guards (on
+`pre_tool_use`), with the reason, instead of letting the call through. A plugin
+that ships only `.js` hooks under its own `plugin.json` is unchanged: those
+modules run in the process, not in a worker.
 
 ### Hook entries
 
@@ -180,8 +236,27 @@ is not a sandbox for plugin startup code. Project trust and admitted scope roots
 still apply. Refused manifests stop plugin startup and roll back already loaded
 contributions. A failed or timed-out MCP handshake starts bounded transport
 shutdown before rollback completes. The shipped stdio transport escalates to
-process termination if its child does not exit. Namzu does not install another
-application's plugin format or download a marketplace through this menu.
+process termination if its child does not exit. This menu does not install
+plugins. `namzu plugin install` does, from a folder, an archive or a marketplace
+(a folder, a Git repository or an https address); see
+[Install plugins](plugin-install.md) and [Marketplaces and downloads](plugin-marketplaces.md). Plugins that were installed on this
+computer (they have an install record) load as a third source and are managed
+with `namzu plugin list`, `details`, `enable`, `disable`, `update` and
+`uninstall`; see [Installed plugins](plugin-records.md).
+
+## Installed plugins
+
+A plugin installed on this computer is a copy under `$NAMZU_HOME/plugins/cache/`
+with an install record, an install manifest and a recorded yes or no in a
+settings file. When `plugins.enabled` is true the runtime loads these after the
+hand-placed plugins above and before folders named with `--plugin-dir`. They
+are explicit records, so `plugins.autoDiscovery: false` does not hide them;
+`plugins.allowedScopes` and folder trust still decide which records apply. A
+plugin whose executable files changed since you accepted it, or that cannot be
+read, is skipped and reported; the others load. The folders `cache`, `marketplaces`
+and `data` under `plugins/` are Namzu's own state and are never scanned for
+hand-placed plugins. Everything about the records, the settings keys, who may
+turn a plugin on and the four commands is on [Installed plugins](plugin-records.md).
 
 ## Check a plugin before you share it
 
@@ -196,17 +271,81 @@ folder cannot be read. See [namzu plugin validate](plugin-validate.md).
 When a plugin is refused at startup, or a command or agent folder or file of
 one is skipped, the message ends with a line pointing at that command.
 
-## Inspect and control the session
+## The plugin screen
 
-- `/plugins` opens a searchable list of discovered plugins. Select one to view
-  details, enable/disable it for this session, or remember its current state.
-- `/plugins list` prints the current roster.
-- `/plugins <name>` prints one plugin's full directory, version, scope and
-  contributions. `/help plugins` explains the command without running it.
+`/plugin` (and `/plugins`, the same command) opens one screen with a tab row,
+`Plugins  Installed  Errors  Stats`. ←/→ switch tabs and Esc closes; inside a
+detail view Esc goes back one step first.
 
-Opening the menu does not discover plugin directories, import code or call a
+```
+ Plugins  Installed  Errors  Stats
+
+ ╭────────────────────────────────────╮
+ │ ⌕ Search installed items…          │
+ ╰────────────────────────────────────╯
+   MCP servers
+ ❯ ✓ tickets       MCP     connected · 12 tools
+
+   Plugins
+   ✓ ledger        Plugin  project · 2 skills
+
+   Skills
+   ✓ release-notes Skill   project · ~20 tok · 3× 2d
+   ✓ review-diff   Skill   project · < 20 tok · never used
+ ↑/↓ to navigate · ←/→ to switch · Space to toggle · / to search · Enter to select · Esc to close
+```
+
+**Installed** lists what this conversation has, in three sections: tool
+servers (connected, connecting or failed), plugins, and skills. A section whose
+search matches nothing is left out; with no plugin loaded the Plugins heading
+stays and says why (loading off, discovery off, or none found). `/` searches
+name, kind and place.
+
+- **Space** turns the selected plugin on or off for this conversation, the same
+  per-conversation change as before. On a skill or a tool server it explains
+  where to change it instead (`/skills`, `/mcp` and your configuration).
+- **Enter** opens a detail view. A tool server shows its status, its command or
+  address (without credentials or query string) and its tool count, with
+  **View tools** to list them. A plugin shows its directory and contributions
+  (what `/plugins <name>` prints) with **Disable/Enable for this conversation**
+  and **Keep enabled/disabled after restart**. A skill shows its file, place,
+  state, listing cost and use. Esc or **Back** returns to the list.
+
+A skill's row reads `<place> · ~N tok · <uses>×  <age>` or `never used`.
+
+**Errors** lists what failed to load, each with what to do: a plugin whose
+startup setting or manifest is bad, a tool server that did not connect, a skill
+whose `SKILL.md` does not parse. When there is nothing it says `No plugin errors`.
+
+**Stats** is the *Skills loaded this session* table: Skill, Source, Context (the
+skill's one-line listing cost, a dash when it is not in the listing), 7d tokens,
+Uses and Last used, least used first. At narrow widths Source goes first, then
+7d tokens. Uses, Last used and 7d tokens come from a small record Namzu keeps in
+`$NAMZU_HOME/skill-usage.json`: each load of a skill (the model's `skill` tool
+or a typed `/<name>`) adds one use and the size of what it loaded, loads of one
+skill within a minute count once, and a load's size is kept for seven days. The
+file counts from the day it was first written, which the screen states; skills
+used earlier show `0` and `never`. 7d tokens is the estimated size added to the
+conversation (4 characters per token), not a billed figure. A conversation that
+is not kept writes nothing. The record is best effort: it is replaced whole
+without a lock, so two conversations loading skills at the same moment can lose
+one of the two uses.
+
+There is no Discover or Marketplaces tab and no favorites: this screen lists
+what the conversation has, and installing and marketplaces are the
+`namzu plugin` commands ([Install plugins](plugin-install.md)); nothing yet
+gives a favorite a meaning. Tool servers are not
+grouped by scope because a connected server does not carry where it was
+configured.
+
+Also, `/plugins list` prints the current roster and `/plugins <name>` prints one
+plugin's full directory, version, scope and contributions. `/help plugin`
+explains the command without running it.
+
+Opening the screen does not discover plugin directories, import code or call a
 model. It reads the current session's runtime and saved startup settings. When
-loading or discovery is off, or there are no loaded plugins, the report explains the state and shows full
+loading or discovery is off, or there are no loaded plugins, the Plugins section
+says why; `/plugins list` with no plugin prints the full report with the
 configuration and admitted plugin directory paths.
 
 Tool and skill lists are registered runtime contributions. Hook modules and
@@ -214,16 +353,16 @@ MCP server names are explicitly labelled as manifest declarations; a declaration
 does not establish a live MCP connection. MCP environment values and hook bodies
 are not included in the operator snapshot.
 
-Choose **Disable for this session** to remove a plugin's tools, skills and hooks
-and disconnect its MCP servers. **Enable for this session** registers them again
-using the existing SDK lifecycle. A failed change is reported and the menu reads
+Choose **Disable for this conversation** to remove a plugin's tools, skills and hooks
+and disconnect its MCP servers. **Enable for this conversation** registers them again
+using the existing SDK lifecycle. A failed change is reported and the screen reads
 the runtime's resulting state. Changes require an idle session: the host refuses
 them during sends, compaction or durable resume, and refuses new invocations
 while a change is settling. Closing the session waits before releasing resources.
 
 Session enable/disable changes do not edit configuration or delete plugin files.
 They reset when Namzu restarts or a model/provider switch reconstructs the
-session. The details menu shows both the live state and the startup setting.
+session. The detail view shows both the live state and the startup setting.
 Already recorded conversation history is retained.
 
 ## Remember a plugin's state
@@ -233,7 +372,7 @@ After changing the session state, select **Keep disabled after restart** or
 it does not call a model or repeat plugin activation. A failed save leaves the
 live state unchanged and reports the error. Other already-running sessions keep
 their current state; the setting applies when their plugin runtime next starts.
-Opening plugin details reads the saved setting again, so another session's save
+Opening a plugin's detail view reads the saved setting again, so another session's save
 is visible without changing the current live contributions. A setting damaged
 after startup is shown as blocking the next startup, with its error in Details.
 
@@ -250,8 +389,8 @@ An absent setting uses normal enabled-at-startup behavior. An unreadable or
 invalid setting stops plugin startup rather than silently re-enabling code.
 The error includes the exact record path for repair or removal.
 
-A remembered disabled plugin still has its manifest validated and appears in
-the menu, but its tool and hook modules are not imported, skills are not loaded,
+A remembered disabled plugin still has its manifest validated and appears on
+the screen, but its tool and hook modules are not imported, skills are not loaded,
 and MCP processes are not started. Invalid manifests still stop startup.
 Remembering an enabled state does not override project trust, `plugins.enabled`,
 discovery or allowed scopes. To change installed plugin files or loading
