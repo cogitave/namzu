@@ -49,6 +49,7 @@ import type {
 import type { ApprovalPolicy } from '../../types/hitl/policy.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
 import {
+	CLASSIFY_NESTED_REFUSAL,
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
 	STRICT_MODE_REFUSAL,
@@ -154,6 +155,7 @@ export function isReviewMode(value: unknown): value is ReviewMode {
 }
 
 export {
+	CLASSIFY_NESTED_REFUSAL,
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
 	STRICT_MODE_REFUSAL,

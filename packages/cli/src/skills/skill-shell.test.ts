@@ -422,6 +422,12 @@ describe('auto mode (the classifier answers a direct call and has no seat here)'
 			reason: 'permission',
 			message: expect.stringContaining('auto mode'),
 		})
+		// No model reads a typed load, so the refusal says where the command is.
+		await expect(
+			run.expand(request(touch('classify-a'), { ...grant, mode: 'classify' })),
+		).rejects.toMatchObject({
+			message: expect.stringContaining("The command is in the skill's file"),
+		})
 		expect(existsSync(join(cwd, 'classify-a'))).toBe(false)
 	})
 

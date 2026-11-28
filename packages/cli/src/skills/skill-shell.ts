@@ -31,6 +31,7 @@
 import { randomUUID } from 'node:crypto'
 import {
 	type AuthorizationGate,
+	CLASSIFY_NESTED_REFUSAL,
 	type InlineShellBlock,
 	type InlineShellHost,
 	type PluginLifecycleManager,
@@ -184,8 +185,8 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 				const shellCwd = effectiveBashWorkingDirectory(deps.sessionId(), deps.cwd(), {
 					sandboxed: sandboxPlan !== undefined,
 				})
-				const modeOf = (matched: { ruleAllowed: boolean; wide: boolean }) =>
-					nestedCallModeRefusal(
+				const modeOf = (matched: { ruleAllowed: boolean; wide: boolean }) => {
+					const refusal = nestedCallModeRefusal(
 						(typeof request.mode === 'function' ? request.mode() : request.mode) ?? deps.mode?.(),
 						{
 							readOnly: bash.isReadOnly?.(input as never) === true,
@@ -193,6 +194,11 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 							ruleTooWide: matched.wide,
 						},
 					)
+					// No model reads this text, so there is none to hand the command to: say where it is.
+					return refusal === CLASSIFY_NESTED_REFUSAL
+						? `${refusal}. The command is in the skill's file: read it there and run it yourself with the bash tool`
+						: refusal
+				}
 				const verdict = deps.gate().evaluate({
 					toolName: 'bash',
 					toolInput: input,

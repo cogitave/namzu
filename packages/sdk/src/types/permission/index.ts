@@ -51,6 +51,9 @@ export const PLAN_MODE_REFUSAL_WITH_PLAN_FILE =
  * Every other mode answers a call that no rule decided by asking a person,
  * which a load cannot do; that stays the caller's refusal.
  */
+export const CLASSIFY_NESTED_REFUSAL =
+	'auto mode reviews only the commands you run yourself, so it does not run this one from inside a skill; run it as a direct call so it can be reviewed'
+
 export function nestedCallModeRefusal(
 	mode: string | undefined,
 	call: {
@@ -61,7 +64,7 @@ export function nestedCallModeRefusal(
 	},
 ): string | undefined {
 	if (mode === 'classify' && !call.readOnly && !(call.allowedByRule && call.ruleTooWide !== true)) {
-		return 'auto mode reviews only the commands you run yourself, so it does not run this one from inside a skill; run it as a direct call so it can be reviewed'
+		return CLASSIFY_NESTED_REFUSAL
 	}
 	if (mode === 'plan' && !call.readOnly) {
 		return 'plan mode only runs commands that read, and this one can change something'

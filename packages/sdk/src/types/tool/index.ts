@@ -638,6 +638,13 @@ export interface ToolDispatchOptions {
 	 */
 	readonly allow?: (call: { readonly name: string; readonly input: unknown }) => boolean
 	/**
+	 * For a tool that is loading text for a model: a call that the turn's auto mode
+	 * would send to its reviewer (and that no rule denies) is not run and not treated
+	 * as a failure. It comes back unsuccessful with `data.handedOff === true`, so the
+	 * caller can ask the model to make the call itself, where the reviewer sees it.
+	 */
+	readonly handOff?: boolean
+	/**
 	 * Asked after the call is allowed and before it starts. Returns `undefined`
 	 * to let it run, or the reason it is not to run, which comes back as the
 	 * dispatch's failure with nothing started and no tool event written.

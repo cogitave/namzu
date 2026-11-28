@@ -571,6 +571,12 @@ export type InlineShellHookVerdict =
 export type InlineShellOutcome =
 	/** The permission rules said no, or would have asked a person who is not there. */
 	| { readonly kind: 'denied'; readonly reason: string }
+	/**
+	 * Not run here: the session's auto-mode reviewer judges only the commands the model
+	 * runs itself, so the text asks the model to run this one in its own `bash` call and
+	 * the load goes on. Only a host with a model to hand it to answers this.
+	 */
+	| { readonly kind: 'handoff' }
 	/** The hook, which runs after permission and before the shell, refused or stopped. */
 	| { readonly kind: 'hook'; readonly verdict: Exclude<InlineShellHookVerdict, { kind: 'run' }> }
 	| {
@@ -673,6 +679,7 @@ export async function expandInlineShell(
 	}
 
 	const replacements: string[] = []
+	const handedOff: string[] = []
 	let total = 0
 	for (const marker of markers) {
 		options.signal?.throwIfAborted()
@@ -687,6 +694,12 @@ export async function expandInlineShell(
 				`Shell command permission check failed for pattern "${pattern}": ${outcome.reason}`,
 				'permission',
 			)
+		}
+		if (outcome.kind === 'handoff') {
+			handedOff.push(marker.command)
+			// The note is final once the count is known; this holds the place.
+			replacements.push(`\u0000${handedOff.length}\u0000`)
+			continue
 		}
 		if (outcome.kind === 'hook') {
 			const verdict = outcome.verdict
@@ -731,7 +744,42 @@ export async function expandInlineShell(
 		replacements.push(shaped)
 	}
 	let n = 0
-	return replaceMarkers(source, markers, () => replacements[n++] as string)
+	const body = replaceMarkers(source, markers, () => replacements[n++] as string)
+	if (handedOff.length === 0) return body
+	return withHandOff(body, handedOff)
+}
+
+/** A command as it is written in a hand-off note: in backticks, or fenced when it holds a backtick or a newline. */
+function fenced(command: string): string {
+	const longest = Math.max(0, ...(command.match(/`+/g) ?? []).map((run) => run.length))
+	const fence = '`'.repeat(Math.max(3, longest + 1))
+	return `${fence}\n${command}\n${fence}`
+}
+
+/**
+ * Put the hand-off notes in the text. One command: its note stands where the command
+ * was. Several: a short list of them goes first, and each spot names its number.
+ */
+function withHandOff(body: string, commands: readonly string[]): string {
+	const plain = (command: string) => !/[`\n]/.test(command)
+	if (commands.length === 1) {
+		const command = commands[0] as string
+		const lead = '[run this first, exactly as written, with the bash tool and use its output:'
+		const note = plain(command) ? `${lead} \`${command}\`]` : `${lead}]\n${fenced(command)}`
+		return body.replace('\u00001\u0000', () => note)
+	}
+	const header = `[Run these ${commands.length} commands first, exactly as written, with the bash tool, and use their output where each is named below. Run them one per call.]`
+	const list = commands.map((command, i) =>
+		plain(command) ? `${i + 1}. \`${command}\`` : `${i + 1}.\n${fenced(command)}`,
+	)
+	let out = body
+	commands.forEach((command, i) => {
+		const spot = plain(command)
+			? `[output of command ${i + 1}, \`${command}\`]`
+			: `[output of command ${i + 1}]`
+		out = out.replace(`\u0000${i + 1}\u0000`, () => spot)
+	})
+	return `${[header, ...list].join('\n')}\n\n${out}`
 }
 
 function replaceMarkers(

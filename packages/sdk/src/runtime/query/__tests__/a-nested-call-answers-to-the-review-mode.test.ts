@@ -211,6 +211,87 @@ describe('a nested call under the turn’s review mode', () => {
 		expect(h.outcome[0]?.error).toContain('auto mode')
 	})
 
+	describe('for a tool loading text for a model (handOff)', () => {
+		const handOff: ToolDispatchOptions = { allow: () => true, handOff: true }
+
+		it('hands a call auto mode would review back unrun, marked, even with a grant', async () => {
+			const h = harness([allowParent], handOff, { mode: 'classify', childReadOnly: false })
+			await h.run()
+			expect(h.ran).toEqual([])
+			expect(h.outcome[0]).toMatchObject({ success: false, data: { handedOff: true } })
+		})
+
+		it('hands back a whole-tool allow rule, which auto mode does not trust', async () => {
+			const h = harness([allowParent, allowChild], handOff, {
+				mode: 'classify',
+				childReadOnly: false,
+				shell: true,
+			})
+			await h.run()
+			expect(h.ran).toEqual([])
+			expect(h.outcome[0]?.data).toEqual({ handedOff: true })
+		})
+
+		it('still runs a read inline', async () => {
+			const h = harness([allowParent], handOff, { mode: 'classify', childReadOnly: true })
+			await h.run()
+			expect(h.ran).toEqual(['ls'])
+			expect(h.outcome[0]?.success).toBe(true)
+		})
+
+		it('still runs a call a narrow rule allows', async () => {
+			const narrow: AuthorizationRule = {
+				type: 'argument_pattern',
+				toolNames: ['child'],
+				argument: 'command',
+				pattern: '^ls$',
+				decision: 'allow',
+			}
+			const h = harness([allowParent, narrow], handOff, {
+				mode: 'classify',
+				childReadOnly: false,
+				shell: true,
+			})
+			await h.run()
+			expect(h.ran).toEqual(['ls'])
+		})
+
+		it('does not hand back a call a rule denies, and says the rule’s reason', async () => {
+			const deny: AuthorizationRule = {
+				type: 'argument_pattern',
+				toolNames: ['child'],
+				argument: 'command',
+				pattern: '.*',
+				decision: 'deny',
+			}
+			const h = harness([allowParent, deny], handOff, {
+				mode: 'classify',
+				childReadOnly: false,
+				shell: true,
+			})
+			await h.run()
+			expect(h.ran).toEqual([])
+			expect(h.outcome[0]?.data).toBeUndefined()
+			expect(h.outcome[0]?.error).toContain('Blocked by the authorization gate')
+		})
+
+		it('does not hand back in plan or strict mode', async () => {
+			for (const mode of ['plan', 'strict']) {
+				const h = harness([allowParent], handOff, { mode, childReadOnly: false })
+				await h.run()
+				expect(h.ran).toEqual([])
+				expect(h.outcome[0]?.data).toBeUndefined()
+				expect(h.outcome[0]?.error).toContain(`${mode} mode`)
+			}
+		})
+
+		it('is not offered unless the caller asks: the refusal stays a failure', async () => {
+			const h = harness([allowParent], grant, { mode: 'classify', childReadOnly: false })
+			await h.run()
+			expect(h.outcome[0]?.data).toBeUndefined()
+		})
+	})
+
 	it('stops the call when the mode turns strict while a hook waits before it starts', async () => {
 		const setup = { mode: 'prompt' as string | undefined, childReadOnly: false }
 		const h = harness(

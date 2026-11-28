@@ -117,7 +117,7 @@ import { seedObservationLedger } from './file-evidence-seed.js'
 import { DEFAULT_TOOL_RESULT_GUARDRAILS } from './guardrail-presets.js'
 import { declaredWriteEscalation, shellEscalations } from './path-escalation.js'
 import type { ToolResultObservation } from './project-instructions.js'
-import { allowedCallTooWide } from './review-policy.js'
+import { CLASSIFY_NESTED_REFUSAL, allowedCallTooWide } from './review-policy.js'
 import { savedPresentation } from './saved-presentation.js'
 import { ToolCallBudget, assertMaxToolCalls } from './tool-call-budget.js'
 import {
@@ -2396,6 +2396,14 @@ export class ToolExecutor {
 					})
 		}
 		const modeRefusal = askMode()
+		// A model loaded the text that made this call, and auto mode would have sent the call
+		// to its reviewer: it is not run and not a failure. The model is asked to make the call
+		// itself (see `ToolDispatchOptions.handOff`), where the reviewer does see it. A rule's
+		// deny still fails the load, and so does every other mode's refusal.
+		const handedOff =
+			options?.handOff === true &&
+			modeRefusal === CLASSIFY_NESTED_REFUSAL &&
+			gateResult?.decision !== 'deny'
 		const runGranted =
 			modeRefusal === undefined &&
 			gateResult?.decision === 'review' &&
@@ -2408,7 +2416,8 @@ export class ToolExecutor {
 			(gateResult && gateResult.decision !== 'allow' && !runGranted)
 		) {
 			const reason =
-				modeRefusal !== undefined
+				modeRefusal !== undefined &&
+				!(modeRefusal === CLASSIFY_NESTED_REFUSAL && gateResult?.decision === 'deny')
 					? `Blocked: ${modeRefusal}.`
 					: nestedEscalation
 						? 'Blocked: this nested call reaches a protected path, removal floor, outside-root boundary or another safety escalation. Call it directly so it can be reviewed.'
@@ -2453,7 +2462,12 @@ export class ToolExecutor {
 				outputLength: output.length,
 				...(via ? { via } : {}),
 			})
-			return { success: false, output: '', error: reason }
+			return {
+				success: false,
+				output: '',
+				error: reason,
+				...(handedOff ? { data: { handedOff: true } } : {}),
+			}
 		}
 
 		// A review approved the PARENT's escalation, as the parent's input
