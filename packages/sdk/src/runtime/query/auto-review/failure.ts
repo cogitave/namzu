@@ -4,6 +4,26 @@ import { classifyProviderError } from '../../../types/provider/errors.js'
 /** The most characters of the provider's own wording that are shown. */
 const DETAIL_CHARS = 140
 
+/** A query-parameter or field name that says its value is a credential. */
+const SENSITIVE_NAME = String.raw`[A-Za-z0-9_.-]*(?:key|token|secret|passw(?:or)?d|pwd|sig|signature|auth|credential|cookie|session)[A-Za-z0-9_.-]*`
+
+/**
+ * Credential shapes that carry no vendor prefix: URL userinfo, a query
+ * parameter or `name: value` / `name=value` pair whose name says secret, and
+ * an `x-api-key` style header.
+ */
+function scrubCredentialShapes(input: string): string {
+	return input
+		.replace(/(\/\/)[^/@\s]+@/g, '$1[REDACTED:userinfo]@')
+		.replace(
+			new RegExp(
+				String.raw`(\b${SENSITIVE_NAME}\b)(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&;,"']+)`,
+				'gi',
+			),
+			'$1$2[REDACTED:secret]',
+		)
+}
+
 /**
  * The provider's own wording, fit to show: one line, anything shaped like a
  * credential replaced, and cut short. A refusal that says only "provider
@@ -15,6 +35,7 @@ export function checkFailureDetail(error: unknown): string {
 		pattern.lastIndex = 0
 		text = text.replace(pattern, `[REDACTED:${label}]`)
 	}
+	text = scrubCredentialShapes(text)
 	text = text.replace(/\s+/g, ' ').trim()
 	return text.length > DETAIL_CHARS ? `${text.slice(0, DETAIL_CHARS - 1)}…` : text
 }

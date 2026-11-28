@@ -649,7 +649,93 @@ function awkIsReadOnly(args: readonly string[]): boolean {
 	}
 	const program = args[i]
 	if (program === undefined) return false
-	return !/\b(?:system|getline|close|fflush|ENVIRON|PROCINFO)\b|[|>@]|`|\$\(/.test(program)
+	if (!awkProgramIsPlain(program)) return false
+	// Operands are files, or `name=value` assignments, or a gawk special file
+	// that opens a socket.
+	for (const operand of args.slice(i + 1)) {
+		if (AWK_NETWORK_FILE.test(operand)) return false
+		if (operand.includes('=') && dangerousValue(operand.slice(operand.indexOf('=') + 1)))
+			return false
+		if (dangerousValue(operand)) return false
+	}
+	return true
+}
+
+const AWK_NETWORK_FILE = /^\/(?:inet[46]?|dev\/(?:tcp|udp))(?:\/|$)/
+
+/** Names a program may call. Every other `name(` is refused, user functions included. */
+const AWK_CALLS = new Set([
+	'for',
+	'if',
+	'while',
+	'length',
+	'substr',
+	'index',
+	'split',
+	'sprintf',
+	'tolower',
+	'toupper',
+	'int',
+	'sqrt',
+	'match',
+])
+
+/** Names a program may not mention at all, called or not. */
+const AWK_FORBIDDEN_NAMES = new Set([
+	'system',
+	'getline',
+	'close',
+	'fflush',
+	'ENVIRON',
+	'PROCINFO',
+	'SYMTAB',
+	'FUNCTAB',
+	'ARGV',
+	'ARGC',
+	'function',
+	'func',
+	'include',
+	'load',
+	'namespace',
+	'nextfile',
+	'srand',
+	'rand',
+	'strftime',
+	'systime',
+	'mktime',
+	'gensub',
+	'typeof',
+	'isarray',
+	'patsplit',
+	'asort',
+	'asorti',
+	'and',
+	'or',
+	'xor',
+	'lshift',
+	'rshift',
+	'compl',
+	'strtonum',
+])
+
+/**
+ * An awk program that stays inside the stream. A blacklist on awk text cannot
+ * be complete (a number glued to a name lexes as two tokens, and gawk's
+ * `SYMTAB` builds a name at run time), so the whole family is refused:
+ * a digit directly followed by a letter or `_`, any name on the forbidden
+ * list, and any call that is not on the short list of pure functions.
+ */
+function awkProgramIsPlain(program: string): boolean {
+	if (/[|>@`\\]|\$\(/.test(program)) return false
+	// A number glued to a name (`1system`, `0x1system`, `1e1system`).
+	if (/[0-9][A-Za-z_]/.test(program)) return false
+	const name = /(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g
+	for (let m = name.exec(program); m !== null; m = name.exec(program)) {
+		const word = m[1] as string
+		if (AWK_FORBIDDEN_NAMES.has(word)) return false
+		if (m[2] !== undefined && !AWK_CALLS.has(word)) return false
+	}
+	return true
 }
 
 function sedIsReadOnly(args: readonly string[]): boolean {
