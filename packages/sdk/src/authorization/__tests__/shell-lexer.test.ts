@@ -588,6 +588,15 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		"declare -i x; echo 'a[$(touch M)]' | { read x; }",
 		"read x <<< 'a[$(touch M)]'; declare -i x",
 		"declare -n x; getopts a x 'a[$(touch M)]'",
+		"unset 'a[$(id)]'",
+		"unset -v 'a[$(id)]'",
+		"unset -n -- 'a[$(id)]'",
+		"unset -fv 'a[$(id)]'",
+		"unset -v'a[$(id)]'",
+		'unset "$name"',
+		'unset -v "$name"',
+		"unset FOO 'a[$(id)]'",
+		'declare -n r=x; read r',
 	])('reads %j as opaque', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(true)
 	})
@@ -617,6 +626,10 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		'read -r line < /dev/null',
 		'for x in a b; do echo $x; done',
 		'x=$1',
+		'unset FOO',
+		'unset -f fn',
+		'unset -v FOO BAR',
+		"unset -f 'a[1]'",
 	])('reads %j as plain', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(false)
 	})

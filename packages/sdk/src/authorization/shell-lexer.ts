@@ -1372,6 +1372,36 @@ class Parser {
 	 * plainly safe is opaque: the line asks instead of showing a command with
 	 * no inner one.
 	 */
+	/**
+	 * `unset` evaluates a subscript in a name operand, `unset 'a[$(cmd)]'`,
+	 * and runs `cmd`. `--` and the options `-v`, `-n` and `-f` (also
+	 * clustered, `-fv`) are read; the last of `-f` and `-v` decides, and with
+	 * `-f` the operands are function names, which evaluate nothing. Any other
+	 * word that holds a `[` or expands, a fused `-v'a[$(cmd)]'` included, is
+	 * opaque.
+	 */
+	private inspectUnset(args: ShellWord[]): void {
+		let functions = false
+		let options = true
+		for (const word of args) {
+			if (options && !word.expands && word.value === '--') {
+				options = false
+				continue
+			}
+			if (options && !word.expands && /^-[fvn]+$/.test(word.value)) {
+				const last = word.value.replace(/[^fv]/g, '').slice(-1)
+				if (last === 'f') functions = true
+				else if (last === 'v') functions = false
+				continue
+			}
+			if (functions && !word.expands) continue
+			if (subscriptOrExpands(word)) {
+				this.context.opaque('arithmetic')
+				return
+			}
+		}
+	}
+
 	private inspectArithmeticBuiltin(command: ShellCommand): void {
 		for (let i = 0; i < command.assignments; i += 1) this.noteBracketAssignment(command.words[i])
 		let at = command.assignments
@@ -1433,6 +1463,10 @@ class Parser {
 		if (name === 'read') {
 			this.context.bracketAssigned()
 			this.inspectRead(args)
+			return
+		}
+		if (name === 'unset') {
+			this.inspectUnset(args)
 			return
 		}
 		if (name === 'mapfile' || name === 'readarray' || name === 'getopts') {
