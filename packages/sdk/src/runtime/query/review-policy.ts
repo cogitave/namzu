@@ -1219,12 +1219,15 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		// below shows the whole batch, so its yes also answers any question
 		// the rest of this function would ask; nobody is asked twice.
 		let answered: ToolReviewAnswer | undefined
-		const ask = async (screenConsent?: true): Promise<ToolReviewAnswer> =>
+		const ask = async (
+			screenConsent?: true,
+			shown?: readonly ToolCallSummary[],
+		): Promise<ToolReviewAnswer> =>
 			answered ??
 			(prompt as ToolReviewPrompt)({
 				sessionId: request.sessionId,
 				turnId: request.turnId,
-				toolCalls: request.toolCalls,
+				toolCalls: shown ?? request.toolCalls,
 				...(screenConsent ? { screenConsent } : {}),
 				...(request.perCall ? { perCall: true as const } : {}),
 				...(request.perCall && context?.signal ? { signal: context.signal } : {}),
@@ -1330,8 +1333,11 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		if (isPermissive(mode)) {
 			// A person's answer on the whole batch, as a decision. An escape is
 			// confirmed by id only here, only for a person's yes.
-			const askPerson = async (escapes: readonly string[]): Promise<HITLResumeDecision> => {
-				const answer = await ask()
+			const askPerson = async (
+				escapes: readonly string[],
+				shown?: readonly ToolCallSummary[],
+			): Promise<HITLResumeDecision> => {
+				const answer = await ask(undefined, shown)
 				if (answer.kind === 'reject') {
 					return {
 						action: 'reject_tools',
@@ -1351,6 +1357,24 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 			if (mode === 'classify' && !classified) {
 				const classifier = options.classifier as AutoReviewClassifier
 				const transcript = context?.transcript() ?? []
+				// When the check cannot give a verdict and a person is asked, the
+				// question is about the calls nothing else settled. A read the static
+				// rules already allow runs without a prompt; it is not put to the
+				// person beside the call that is, so one outage does not turn every
+				// glob and grep of a batch into something to approve.
+				const unsettled = async (): Promise<readonly ToolCallSummary[]> => {
+					const kept: ToolCallSummary[] = []
+					for (const call of request.toolCalls) {
+						if (
+							call.authorization?.decision === 'deny' ||
+							isBypassImmune(call) ||
+							!(await neverSent(call, request.sessionId))
+						) {
+							kept.push(call)
+						}
+					}
+					return kept
+				}
 				for (const tc of live) {
 					// The questions a person must answer are asked of a person, never of a model.
 					if (isBypassImmune(tc) || (await neverSent(tc, request.sessionId))) continue
@@ -1382,7 +1406,7 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 								reason: 'auto mode stopped: the conversation is too long for the safety check',
 							}
 						}
-						return askPerson(escapes)
+						return askPerson(escapes, await unsettled())
 					}
 					transcriptTooLong = false
 					// A check that could not be completed says nothing about the call,
@@ -1393,7 +1417,7 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 					if (decision.cause === 'unavailable' || decision.cause === 'unreadable') {
 						if (prompt) {
 							options.onClassifierFellBack?.({ reason: decision.reason })
-							return askPerson(escapes)
+							return askPerson(escapes, await unsettled())
 						}
 					}
 					// With nobody to ask, a check that keeps giving no verdict ends the
