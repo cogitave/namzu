@@ -17,6 +17,12 @@ import {
 } from '../shell-hook.js'
 import { type CapabilityBridge, createCapabilityBridge } from './capabilities.js'
 import {
+	endedSentence,
+	hookFailureRecovery,
+	hookModuleRecovery,
+	withHookModuleRecovery,
+} from './consent.js'
+import {
 	MODULE_HOOK_EVENTS,
 	classicEventName,
 	classicWrittenName,
@@ -281,13 +287,65 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		log.warn('Hooks module not loaded', { ...attrs, 'namzu.hook_module.reason': why })
 		options.onUnload?.(why)
 	}
-	const unloaded = (why: string): HookModuleHandle => {
+	let disposed = false
+	const recovery = hookModuleRecovery(plugin.name)
+	/** A refusal says how to get past it; a message that already says so is not told twice. */
+	const withRecovery = (text: string): string => withHookModuleRecovery(text, plugin.name)
+	const commandLabel = `module ${label}`
+	const failurePolicy = (event: ShellHookEvent, why: string): PluginHookResult => {
+		log.warn('Hooks module hook failed', {
+			...attrs,
+			'namzu.hook.event': event,
+			'namzu.hook_module.reason': why,
+		})
+		// A hook that failed leaves the module loaded, so its way out is not a new session; a message that
+		// is already an unload or refusal text carries its own recovery.
+		const closed = why.includes(recovery)
+			? why
+			: `${endedSentence(why)} ${hookFailureRecovery(plugin.name)}`
+		const line = `${commandLabel}: ${closed}`
+		// A guard that failed does not wave the call through: the call is refused and the model is told why.
+		if (event === 'pre_tool_use') return { action: 'error', message: line }
+		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }
+		// A permission request that gets no decision stays with the person: the prompt is still asked.
+		return { action: 'continue', notice: line }
+	}
+	/** The events whose hooks gate a call: a gate that did not load must not read as a gate that passed. */
+	const guards = new Set<ShellHookEvent>([
+		'pre_tool_use',
+		'pre_skill_shell_command',
+		'permission_request',
+	])
+
+	const unloaded = (why: string, refusedGuards?: ReadonlySet<ShellHookEvent>): HookModuleHandle => {
 		unload(why)
-		return { scan, status, message: why, hooks: [], dispose: async () => undefined }
+		// A refused module's guards never attached, which reads as a guard that passed. The events its
+		// scan saw it hook are still answered as a failed guard is, so a refusal does not wave calls through.
+		const hooks: PluginHookDefinition[] = []
+		for (const event of MODULE_HOOK_EVENTS) {
+			if (!refusedGuards?.has(event)) continue
+			hooks.push({
+				event,
+				handler: async (): Promise<PluginHookResult> =>
+					disposed ? { action: 'continue' } : failurePolicy(event, why),
+			} as PluginHookDefinition)
+		}
+		return {
+			scan,
+			status,
+			message: why,
+			hooks,
+			dispose: async () => {
+				disposed = true
+			},
+		}
 	}
 
 	if (scan.refusals.length > 0 || scan.program === undefined) {
-		return unloaded(`hooks module ${label} not loaded: ${refusalLine(scan)}`)
+		// A refusal can come from a name the scan does not follow, so which events the module hooks is
+		// unknown, and unknown reads as guarding: every guarding event is answered as a failed guard.
+		const seen = guards
+		return unloaded(withRecovery(`hooks module ${label} not loaded: ${refusalLine(scan)}`), seen)
 	}
 	const program = scan.program
 	const runnable = new Set<ShellHookEvent>()
@@ -305,6 +363,8 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		...(plugin.dataDir !== undefined ? { dataDir: plugin.dataDir } : {}),
 		projectDir: options.projectDir,
 		envNames: scan.envNames,
+		// What the module's own scan declared is all its calls reach, whatever the worker sends.
+		allowedCalls: scan.calls.filter((call) => call.supported).map((call) => call.call),
 		...(options.environment !== undefined ? { environment: options.environment } : {}),
 		...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
 		log,
@@ -526,7 +586,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		try {
 			await start()
 		} catch (error) {
-			const why = `hooks module ${label} failed to load: ${toErrorMessage(error)}`
+			const why = withRecovery(`hooks module ${label} failed to load: ${toErrorMessage(error)}`)
 			unload(why)
 			return { kind: 'failed', message: why }
 		}
@@ -574,20 +634,6 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 	}
 
 	// --- the hooks ---------------------------------------------------------
-	const commandLabel = `module ${label}`
-	const failurePolicy = (event: ShellHookEvent, why: string): PluginHookResult => {
-		log.warn('Hooks module hook failed', {
-			...attrs,
-			'namzu.hook.event': event,
-			'namzu.hook_module.reason': why,
-		})
-		const line = `${commandLabel}: ${why}`
-		// A guard that failed does not wave the call through: the call is refused and the model is told why.
-		if (event === 'pre_tool_use') return { action: 'error', message: line }
-		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }
-		return { action: 'continue', notice: line }
-	}
-
 	const hooks: PluginHookDefinition[] = []
 	for (const event of MODULE_HOOK_EVENTS) {
 		if (!runnable.has(event)) continue
@@ -595,7 +641,11 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		hooks.push({
 			event,
 			handler: async (context: PluginHookContext): Promise<PluginHookResult> => {
-				if (status === 'unloaded') return { action: 'continue' }
+				if (status === 'unloaded') {
+					// A module that never loaded guards nothing, so a guarding event is answered as a failed guard is.
+					if (disposed || !guards.has(event)) return { action: 'continue' }
+					return failurePolicy(event, message ?? `hooks module ${label} is not loaded`)
+				}
 				const input = shellHookInputFor(event, context, options.shell, { toolNames: 'written' })
 				const payload = JSON.parse(shellHookPayload(input)) as Record<string, unknown>
 				const e = event === 'pre_tool_use' ? toolEnvelope(payload) : payload
@@ -603,9 +653,9 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 				try {
 					await start()
 				} catch (error) {
-					const why = `hooks module ${label} failed to load: ${toErrorMessage(error)}`
+					const why = withRecovery(`hooks module ${label} failed to load: ${toErrorMessage(error)}`)
 					unload(why)
-					return { action: 'continue', notice: why }
+					return guards.has(event) ? failurePolicy(event, why) : { action: 'continue', notice: why }
 				}
 				const registrations: number[] = []
 				for (const [index, events] of registrationEvents.entries()) {
@@ -642,6 +692,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		},
 		hooks,
 		dispose: async () => {
+			disposed = true
 			status = 'unloaded'
 			await endWorker('the hooks worker was stopped')
 		},

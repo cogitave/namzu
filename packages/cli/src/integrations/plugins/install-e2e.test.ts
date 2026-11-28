@@ -29,6 +29,7 @@ afterEach(async () => {
 
 function deps(): PluginInstallDeps {
 	return {
+		insideSession: () => false,
 		out: () => undefined,
 		err: () => undefined,
 		cwd: () => cwd,

@@ -154,6 +154,8 @@ const api: DesktopApi = {
 		),
 	stagePlugin: (path, opId, projectId) => invoke('stagePlugin', path, opId, projectId),
 	previewMarketplace: (source, projectId) => invoke('previewMarketplace', source, projectId),
+	reviewMarketplace: (source, opId, projectId) =>
+		invoke('reviewMarketplace', source, opId, projectId),
 	addMarketplace: (change, projectId) => invoke('addMarketplace', change, projectId),
 	marketplaces: (projectId) => invoke('marketplaces', projectId),
 	removeMarketplace: (change, projectId) => invoke('removeMarketplace', change, projectId),

@@ -245,6 +245,8 @@ describe('asynchronous tool preparation through the real query loop', () => {
 		await drainQuery({ ...f.params, pluginManager, authorizationGate: policy(['shell'], true) })
 
 		expect(refine).toHaveBeenCalledTimes(2)
+		// The hooks run once for the call: the rewrite is judged by the permission check, not re-sent.
+		expect(hooks.mock.calls.filter(([event]) => event === 'pre_tool_use')).toHaveLength(1)
 		expect(hooks).toHaveBeenCalledWith(
 			'pre_tool_use',
 			expect.objectContaining({ toolInput: { command: 'status' } }),

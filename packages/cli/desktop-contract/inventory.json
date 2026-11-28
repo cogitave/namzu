@@ -112,6 +112,9 @@
       "namzu/skills/create",
       "namzu/skills/remove"
     ],
+    "marketplaceReview": [
+      "namzu/marketplaces/review"
+    ],
     "pluginsManage": [
       "namzu/marketplaces/preview",
       "namzu/marketplaces/add",

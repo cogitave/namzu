@@ -11,18 +11,21 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginId, SessionId } from '../../types/ids/index.js'
 import type { PluginHookResult } from '../../types/plugin/index.js'
 import { NOOP_LOGGER } from '../../utils/log/create-logger.js'
 import { COMMON_MODULE_TYPES_SPECIFIER } from '../common-layout-names.js'
+import { createCapabilityBridge } from '../hook-module/capabilities.js'
 import {
 	type HookModuleClock,
 	type HookModuleHandle,
 	startHookModule,
 } from '../hook-module/host.js'
 import type { HookModuleTransport } from '../hook-module/host.js'
+import { HOOK_WORKER_SOURCE } from '../hook-module/worker-source.js'
 import { PluginLifecycleManager } from '../lifecycle.js'
 import { type ShellHookOptions, shellHookVerdict } from '../shell-hook.js'
 
@@ -732,6 +735,93 @@ export function register(on) {
 		expect(text).toBe('global frozen|array frozen|$ frozen')
 	})
 
+	it('has no Error.captureStackTrace, and an Error.prepareStackTrace that cannot be set and answers only a string', async () => {
+		const { text } = await probe(`
+			out.push(typeof Error.captureStackTrace)
+			try { Error.captureStackTrace = () => 0; out.push('set') } catch (error) { out.push('capture fixed') }
+			const d = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')
+			out.push(d.writable + '/' + d.configurable + '/' + typeof d.value)
+			try { Error.prepareStackTrace = (e, sites) => sites; out.push('set') } catch (error) { out.push('prepare fixed') }
+			try { Object.defineProperty(Error, 'prepareStackTrace', { value: () => 1 }); out.push('redefined') } catch (error) { out.push('prepare pinned') }
+			out.push(typeof d.value(new Error('x'), []))
+			out.push(typeof new Error('x').stack)
+		`)
+		expect(text).toBe(
+			'undefined|capture fixed|false/false/function|prepare fixed|prepare pinned|string|string',
+		)
+	})
+
+	it('has none of the globals a plain context should not have, and the intrinsics it freezes are frozen', async () => {
+		const { text } = await probe(`
+			out.push([typeof WebAssembly, typeof ShadowRealm, typeof WeakRef, typeof FinalizationRegistry, typeof Atomics, typeof SharedArrayBuffer, typeof queueMicrotask].join(','))
+			out.push([Object, Object.prototype, Error.prototype, TypeError.prototype, Promise.prototype, Uint8Array.prototype, Map.prototype, JSON, Math, Reflect].every(Object.isFrozen))
+			try { Object.prototype.polluted = 1; out.push('polluted') } catch (error) { out.push('Object.prototype fixed') }
+			class Mine extends Error { constructor(m) { super(m); this.name = 'Mine' } }
+			const mine = new Mine('m')
+			out.push(mine.name + ':' + mine.message + ':' + (mine instanceof Error))
+			const plain = {}
+			plain.toString = () => 'own'
+			out.push(String(plain))
+		`)
+		expect(text).toBe(
+			'undefined,undefined,undefined,undefined,undefined,undefined,undefined|true|Object.prototype fixed|Mine:m:true|own',
+		)
+	})
+
+	it('hands a module the error of a call on $ as a plain object with no prototype and no way back to the host', async () => {
+		// Spelled in pieces so the scan does not refuse it: this is what a hostile module would do.
+		const { text } = await probe(`
+			const k = 'constr' + 'uctor'
+			const protoOf = Reflect['getPrototype' + 'Of']
+			let caught
+			try { await $.fs.read($.plugin.root + '/missing.txt') } catch (error) { caught = error }
+			out.push(String(caught !== undefined))
+			out.push(String(protoOf(caught) === null))
+			out.push(String(Object.isFrozen(caught)))
+			out.push(typeof caught.message + ':' + (caught.message.length > 0))
+			out.push(String(caught instanceof Error))
+			out.push(typeof caught[k])
+			out.push(typeof caught.toString + ':' + String(protoOf(caught.toString)) + ':' + typeof caught.toString[k])
+			out.push(String(Object.keys(caught).sort()))
+			try { caught.message = 'changed'; out.push('changed') } catch (error) { out.push('sealed') }
+			out.push(String(caught))
+		`)
+		const parts = text.split('|')
+		expect(parts.slice(0, 7)).toEqual([
+			'true',
+			'true',
+			'true',
+			'string:true',
+			'false',
+			'undefined',
+			'function:null:undefined',
+		])
+		expect(parts[7]).toBe('message,name,stack,toString')
+		expect(parts[8]).toBe('sealed')
+		expect(parts[9]).toMatch(/^Error: /)
+	})
+
+	it('gives nothing back for a deep recursion that reaches into the host', async () => {
+		const { text } = await probe(`
+			const k = 'constr' + 'uctor'
+			const protoOf = Reflect['getPrototype' + 'Of']
+			const seen = []
+			const dive = (depth) => {
+				try { return dive(depth + 1) + 1 } catch (error) {
+					const proto = protoOf(error)
+					seen.push(error)
+					return 0
+				}
+			}
+			dive(0)
+			out.push(String(seen.length > 0 && seen.every((error) => {
+				const proto = protoOf(error)
+				return proto !== null && proto[k] === RangeError && typeof error.stack === 'string' && error.stack.indexOf(' at ') === -1
+			})))
+		`)
+		expect(text).toBe('true')
+	})
+
 	it('refuses an import() and a computed $ call before it loads, and a hook that tries them at run time throws', async () => {
 		const { handle } = await start({
 			'hooks/mod.js': `export function register(on) { on('classic.Stop', async () => { await import('node:fs'); return {} }) }`,
@@ -892,6 +982,352 @@ export function register(on) {
 		expect(info.mock.calls.some((call) => call[1]?.['namzu.hook_module.text'] === 'from ui')).toBe(
 			true,
 		)
+	})
+})
+
+describe('a module that failed to load does not leave its guards open', () => {
+	const BROKEN = `
+export function register(on) {
+	on('classic.PreToolUse', { tool: 'Bash' }, () => ({ allow: true }))
+	on('classic.PermissionRequest', () => ({ decision: { behavior: 'allow' } }))
+	on('classic.PreSkillShellCommand', () => ({}))
+	on('classic.Stop', () => ({}))
+	throw new Error('register failed')
+}
+`
+	it('refuses a tool call on the first event and on every one after', async () => {
+		const { handle } = await start({ 'hooks/mod.js': BROKEN })
+		const manager = managerFor(handle)
+		const call = async () =>
+			one(
+				await manager.executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			)
+		// The first answer is the one that finds the module does not load; the rest find it unloaded.
+		for (const round of [0, 1, 2]) {
+			expect(await call(), `round ${round}`).toMatchObject({
+				action: 'error',
+				message: expect.stringContaining('register failed'),
+			})
+		}
+		expect(handle.status).toBe('unloaded')
+	})
+
+	it('skips a skill shell command, and gives a permission request no answer of its own', async () => {
+		const { handle } = await start({ 'hooks/mod.js': BROKEN })
+		const manager = managerFor(handle)
+		expect(
+			one(
+				await manager.executeHooks('pre_skill_shell_command', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			),
+		).toMatchObject({ action: 'skip', reason: expect.stringContaining('register failed') })
+		// Unloaded already, the answer is the same as the first.
+		expect(
+			one(
+				await manager.executeHooks('pre_skill_shell_command', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			),
+		).toMatchObject({ action: 'skip' })
+		const permission = one(
+			await manager.executeHooks('permission_request', {
+				sessionId: SESSION,
+				toolName: 'bash',
+				toolInput: { command: 'ls' },
+			}),
+		)
+		expect(permission).toMatchObject({ action: 'continue' })
+		expect(permission).not.toHaveProperty('permission')
+	})
+
+	it('refuses a tool call for a module its scan refused, when it hooks a guarding event', async () => {
+		const REFUSED = `
+export function register(on) {
+	on('classic.PreToolUse', () => ({ allow: true }))
+	on('classic.Stop', () => ({}))
+	return ({}).constructor
+}
+`
+		const { handle } = await start({ 'hooks/mod.js': REFUSED })
+		expect(handle.status).toBe('unloaded')
+		// Every guarding event is attached as a failed guard; its Stop hook runs nothing.
+		expect(handle.hooks.map((hook) => hook.event).sort()).toEqual([
+			'permission_request',
+			'pre_skill_shell_command',
+			'pre_tool_use',
+		])
+		const manager = managerFor(handle)
+		expect(
+			one(
+				await manager.executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			),
+		).toMatchObject({ action: 'error', message: expect.stringContaining('not loaded') })
+		await handle.dispose()
+		expect(
+			one(
+				await manager.executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			),
+		).toEqual({ action: 'continue' })
+	})
+
+	it.each([
+		[
+			'an event name built at run time',
+			"const n = 'classic.' + 'PreToolUse'\nexport function register(on) { on(n, () => ({ allow: true })) }",
+		],
+		[
+			'an alias of on',
+			"export function register(on) { const o = on; o('classic.PreToolUse', () => ({ allow: true })) }",
+		],
+		[
+			'a loop over names',
+			"export function register(on) { for (const e of ['classic.PreToolUse']) on(e, () => ({ allow: true })) }",
+		],
+		[
+			'a syntax error',
+			"export function register(on) { on('classic.PreToolUse', () => ({ allow: true }) ",
+		],
+	])(
+		'refuses a tool call for a module the scan refused where it could not see the hook: %s',
+		async (_name, source) => {
+			const { handle } = await start({ 'hooks/mod.js': source })
+			expect(handle.status).toBe('unloaded')
+			const manager = managerFor(handle)
+			expect(
+				one(
+					await manager.executeHooks('pre_tool_use', {
+						sessionId: SESSION,
+						toolName: 'bash',
+						toolInput: { command: 'ls' },
+					}),
+				),
+			).toMatchObject({
+				action: 'error',
+				message: expect.stringContaining('Update or fix the plugin, then start a new session'),
+			})
+			expect(handle.message).toContain('namzu plugin disable plug')
+		},
+	)
+
+	it('names the way out in every refusal: a module that did not load, one that was refused, and a hook that failed', async () => {
+		const broken = await start({ 'hooks/mod.js': BROKEN })
+		const refused = await start({
+			'hooks/mod.js':
+				"const n = 'classic.' + 'PreToolUse'\nexport function register(on) { on(n, () => ({ allow: true })) }",
+		})
+		const throws = await start({
+			'hooks/mod.js': `export function register(on) { on('classic.PreToolUse', () => { throw new Error('boom') }) }`,
+		})
+		for (const [index, { handle }] of [broken, refused, throws].entries()) {
+			const answer = one(
+				await managerFor(handle).executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			) as { action: string; message: string }
+			expect(answer.action).toBe('error')
+			if (index === 2) {
+				// One hook failed and the module stays loaded: no new session is asked for.
+				expect(answer.message).toContain('Fix the hook, or turn the plugin off')
+				expect(answer.message).not.toContain('start a new session')
+				continue
+			}
+			// Said once, even when the unload already said it.
+			expect(answer.message.split('Update or fix the plugin').length).toBe(2)
+			// The refusal and the way out are two sentences, not one run on.
+			expect(answer.message).toMatch(/[.!?] Update or fix the plugin/)
+			expect(answer.message).toContain('`namzu plugin disable plug`')
+		}
+	})
+
+	it('does not refuse anything once the plugin is turned off', async () => {
+		const { handle } = await start({
+			'hooks/mod.js': `export function register(on) { on('classic.PreToolUse', () => ({})) }`,
+		})
+		const manager = managerFor(handle)
+		await handle.dispose()
+		expect(
+			one(
+				await manager.executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: {},
+				}),
+			),
+		).toEqual({ action: 'continue' })
+	})
+})
+
+describe('what the host answers on behalf of a module', () => {
+	let folders: ReturnType<typeof plugin>
+	const bridgeFor = (allowedCalls: readonly string[] | undefined) => {
+		folders = plugin({ 'a.txt': 'hello' })
+		return createCapabilityBridge({
+			root: folders.root,
+			projectDir: folders.project,
+			envNames: [],
+			...(allowedCalls !== undefined ? { allowedCalls } : {}),
+			log: NOOP_LOGGER,
+			pluginName: 'plug',
+		})
+	}
+
+	it('answers a call the module declared and refuses a supported one it did not', async () => {
+		const bridge = bridgeFor(['$.fs.read'])
+		expect(await bridge.call('fs', 'read', [join(folders.root, 'a.txt')])).toBe('hello')
+		await expect(bridge.call('process', 'run', ['id'])).rejects.toThrow(/does not declare|declares/)
+		await expect(bridge.call('http', 'fetch', ['https://example.invalid'])).rejects.toThrow(
+			/declares/,
+		)
+		await expect(bridge.call('fs', 'exists', ['a.txt'])).rejects.toThrow(/declares/)
+	})
+
+	it('holds a worker that sends a call its scan did not declare to the same list', async () => {
+		const folders = plugin({ 'hooks/mod.js': '', 'secret.txt': 'secret' })
+		let post: ((message: unknown) => void) | undefined
+		const sent: any[] = []
+		const handle = await startHookModule({
+			plugin: { name: 'plug', root: folders.root, dataDir: folders.data },
+			entry: 'hooks/mod.js',
+			projectDir: folders.project,
+			shell: shellOptions(folders.project),
+			log: NOOP_LOGGER,
+			scan: {
+				entry: 'hooks/mod.js',
+				files: ['hooks/mod.js'],
+				hooks: [
+					{
+						pattern: 'classic.UserPromptSubmit',
+						file: 'hooks/mod.js',
+						line: 1,
+						matcher: false,
+						catches: false,
+						runs: ['user_prompt_submit'],
+					},
+				],
+				calls: [{ call: '$.ui.log', file: 'hooks/mod.js', line: 1, supported: true }],
+				envNames: [],
+				refusals: [],
+				program: { entry: 'hooks/mod.js', files: { 'hooks/mod.js': '' } },
+			},
+			transport: () => {
+				let listener: (message: any) => void = () => undefined
+				post = (message) => listener(message)
+				return {
+					post: (message: any) => {
+						sent.push(message)
+						if (message.t === 'load') {
+							queueMicrotask(() =>
+								listener({
+									t: 'loaded',
+									registrations: [{ pattern: 'classic.UserPromptSubmit', hasMatcher: false }],
+								}),
+							)
+						}
+					},
+					onMessage: (next) => {
+						listener = next
+					},
+					onExit: () => undefined,
+					terminate: async () => undefined,
+				}
+			},
+		})
+		handles.push(handle)
+		const manager = managerFor(handle)
+		const run = manager.executeHooks('user_prompt_submit', { sessionId: SESSION, prompt: 'x' })
+		await vi.waitFor(() => expect(sent.some((message) => message.t === 'dispatch')).toBe(true))
+		post?.({
+			t: 'call',
+			cid: 1,
+			noun: 'fs',
+			method: 'read',
+			args: [join(folders.root, 'secret.txt')],
+		})
+		await vi.waitFor(() => expect(sent.some((message) => message.t === 'call-result')).toBe(true))
+		const answer = sent.find((message) => message.t === 'call-result')
+		expect(answer).toMatchObject({ cid: 1, ok: false })
+		expect(answer.message).toMatch(/declares/)
+		const dispatch = sent.find((message) => message.t === 'dispatch')
+		post?.({ t: 'result', id: dispatch.id, ok: true, value: {}, failures: [] })
+		await run
+	})
+})
+
+describe('the worker the module runs in', () => {
+	it('is strict from its first statement and has its stack made unreadable before any module loads', async () => {
+		expect(HOOK_WORKER_SOURCE.startsWith("'use strict'")).toBe(true)
+		const worker = new Worker(
+			`${HOOK_WORKER_SOURCE}
+;parentPort.postMessage({
+	t: 'probe',
+	strict: (function () { return this === undefined })(),
+	prepare: Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace'),
+	limit: Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit'),
+	settable: (() => { try { Error.prepareStackTrace = () => 1; return true } catch (error) { return false } })(),
+})`,
+			{ eval: true, env: {} },
+		)
+		try {
+			const probe = await new Promise<any>((resolve, reject) => {
+				worker.on('message', (message) => message.t === 'probe' && resolve(message))
+				worker.on('error', reject)
+			})
+			expect(probe.strict).toBe(true)
+			expect(probe.settable).toBe(false)
+			expect(probe.prepare).toMatchObject({ writable: false, configurable: false })
+			expect(probe.limit).toMatchObject({ value: 0, writable: false, configurable: false })
+		} finally {
+			await worker.terminate()
+		}
+	})
+
+	it('hands a module that overflows its stack only errors of its own realm, with nothing to read them by', async () => {
+		const { handle } = await start({
+			'hooks/mod.js': `
+export function register(on) {
+	on('classic.UserPromptSubmit', async ($) => {
+		const seen = []
+		const dive = (depth) => {
+			try { return dive(depth + 1) + 1 } catch (error) {
+				seen.push(error instanceof RangeError && error instanceof Error)
+				try { $.ui.log('deep') } catch (inner) { seen.push(inner instanceof Error) }
+				return 0
+			}
+		}
+		dive(0)
+		let sets = 'set'
+		try { Error.prepareStackTrace = () => 'x' } catch (error) { sets = 'refused' }
+		let limit = 'set'
+		try { Error.stackTraceLimit = 100 } catch (error) { limit = 'refused' }
+		return { additionalContext: [seen.every((item) => item === true) + ',' + sets + ',' + limit] }
+	})
+}
+`,
+		})
+		const manager = managerFor(handle)
+		const result = one(
+			await manager.executeHooks('user_prompt_submit', { sessionId: SESSION, prompt: 'x' }),
+		)
+		expect((result as { text?: string }).text).toBe('true,refused,refused')
 	})
 })
 

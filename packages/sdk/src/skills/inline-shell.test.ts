@@ -391,6 +391,65 @@ describe('expandInlineShell', () => {
 		})
 	})
 
+	describe('a command handed to the model', () => {
+		const handOff = (c: string): InlineShellOutcome | 'run' =>
+			c.startsWith('touch') || c.includes('`') || c.includes('\n') ? { kind: 'handoff' } : 'run'
+
+		it('leaves a note where one command stood and does not run it', async () => {
+			const host = fakeHost(handOff)
+			const text = await expandInlineShell('Do: !`touch a` then go', { host, commandName: 's' })
+			expect(text).toBe(
+				'Do: [run this first, exactly as written, with the bash tool and use its output: `touch a`] then go',
+			)
+			expect(host.started).toEqual([])
+		})
+
+		it('numbers several, lists them first and names each spot; a read still runs', async () => {
+			const host = fakeHost(handOff)
+			const text = await expandInlineShell('A !`touch a`\nB !`touch b`\nC !`echo c`', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				[
+					'[Run these 2 commands first, exactly as written, with the bash tool, and use their output where each is named below. Run them one per call.]',
+					'1. `touch a`',
+					'2. `touch b`',
+					'',
+					'A [output of command 1, `touch a`]',
+					'B [output of command 2, `touch b`]',
+					'C ran echo c',
+				].join('\n'),
+			)
+			expect(host.started).toEqual(['echo c'])
+		})
+
+		it('keeps a note in its own spot when the text or a read holds NUL characters', async () => {
+			const host = fakeHost(
+				(c) => (c.startsWith('touch') ? { kind: 'handoff' } : 'run'),
+				() => ({ stdout: 'x\u00001\u0000y', stderr: '', exitCode: 0 }),
+			)
+			const text = await expandInlineShell('R !`echo r` H !`touch evil` \u00001\u0000', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				'R x\u00001\u0000y H [run this first, exactly as written, with the bash tool and use its output: `touch evil`] \u00001\u0000',
+			)
+		})
+
+		it('fences a command that holds a backtick or a newline', async () => {
+			const host = fakeHost(handOff)
+			const text = await expandInlineShell('```!\ntouch x\ntouch y\n```', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				'[run this first, exactly as written, with the bash tool and use its output:]\n```\ntouch x\ntouch y\n```',
+			)
+		})
+	})
+
 	describe('failure', () => {
 		it('fails on a non-zero exit with the output', async () => {
 			const host = fakeHost(

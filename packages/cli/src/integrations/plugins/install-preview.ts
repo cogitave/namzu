@@ -2,8 +2,7 @@
  * The words a person reads before an install: what the plugin brings, and
  * above all what it runs. Every runnable kind in the surface has a line here;
  * a kind that is empty says nothing, and a kind that is not empty is never cut
- * off (a long list of scripts is counted and the first of them shown, with the
- * full list one `--json` away).
+ * off: every script and every module is listed, one line each.
  *
  * Text that came from the plugin passes through `terminalDisplayText`, so a
  * name or a command cannot move the cursor or reorder the prompt.
@@ -14,8 +13,6 @@ import type { InstallPlan } from './install-plan.js'
 import type { PluginSurface } from './surface.js'
 
 const one = (value: string): string => terminalDisplayText(value).replace(/[\t\n\r]+/g, ' ')
-
-const SCRIPTS_SHOWN = 12
 
 function list(items: readonly string[]): string {
 	return items.map(one).join(', ')
@@ -55,22 +52,23 @@ export function runsLines(surface: PluginSurface): string[] {
 	for (const module of surface.modules)
 		lines.push(
 			module.refused !== undefined
-				? `    module    ${one(module.path)}  (not run: ${one(module.refused)})`
-				: module.isolated === true
-					? `    module    ${one(module.path)}  (runs in an isolated worker${
-							module.declares !== undefined && module.declares.length > 0
-								? `; ${list(module.declares)}`
-								: ''
-						})`
-					: `    module    ${one(module.path)}  (JavaScript that runs inside the session; what it declares is not read before it runs)`,
+				? `    module    ${one(module.path)}  (not run: ${one(module.refused)}; a tool call is refused while it stays refused)`
+				: module.tool === true
+					? `    module    ${one(module.path)}  (tools: JavaScript that runs inside the session when the plugin is turned on; what it declares is not read before it runs)`
+					: module.isolated === true
+						? `    module    ${one(module.path)}  (runs in a worker with your permissions${
+								module.declares !== undefined && module.declares.length > 0
+									? `; ${list(module.declares)}`
+									: ''
+							})`
+						: `    module    ${one(module.path)}  (JavaScript that runs inside the session; what it declares is not read before it runs)`,
 		)
-	for (const script of surface.scripts.slice(0, SCRIPTS_SHOWN))
+	// A file a `tools` entry names is already a module line above; listing it again as a script
+	// would call JavaScript that runs inside the session a program on its own.
+	const moduleTools = new Set(surface.modules.filter((m) => m.tool === true).map((m) => m.path))
+	for (const script of surface.scripts)
 		lines.push(
-			`    script    ${one(script.path)}  (${bytes(script.bytes)}${script.exec ? ', executable' : ''})`,
-		)
-	if (surface.scripts.length > SCRIPTS_SHOWN)
-		lines.push(
-			`    script    and ${surface.scripts.length - SCRIPTS_SHOWN} more (all of them in --json)`,
+			`    script    ${one(script.path)}  (${bytes(script.bytes)}${script.exec ? ', executable' : ''}${moduleTools.has(script.path) ? '; also imported as a module' : ''})`,
 		)
 	return lines
 }

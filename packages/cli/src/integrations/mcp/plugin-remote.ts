@@ -225,8 +225,16 @@ export async function readFolderRemoteServers(options: {
 
 /** The names of the environment variables a server's headers read, for the approval screen. */
 export function headerVariablesOf(server: PluginRemoteServer): readonly string[] {
+	return variablesInHeaders(server.spec?.headers)
+}
+
+/** The environment variable names the header values of a remote server read, sorted. */
+export function variablesInHeaders(
+	headers: Readonly<Record<string, unknown>> | undefined,
+): readonly string[] {
 	const found = new Set<string>()
-	for (const value of Object.values(server.spec?.headers ?? {})) {
+	for (const value of Object.values(headers ?? {})) {
+		if (typeof value !== 'string') continue
 		for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
 			if (match[1]) found.add(match[1])
 		}
