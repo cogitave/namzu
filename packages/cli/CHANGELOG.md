@@ -1,5 +1,480 @@
 # @namzu/cli
 
+## 60.0.0
+
+### Major Changes
+
+- 0a11e87: Bare `/plugins` no longer opens the plugin picker (Details, Enable or Disable for this conversation, Keep enabled or disabled after restart, chosen with the keys 1 to 3); it, and the new name `/plugin`, open a screen with tabs Installed, Errors and Stats (←/→ switch, Esc closes or goes back). On Installed, Space turns the selected plugin on or off for this conversation and Enter opens a detail view where the same three actions live, now for plugins only; tool servers and skills get detail views too. With no plugin loaded the screen still opens and says why, where `/plugins` used to print that report; `/plugins list` still prints it. `/plugins list` and `/plugins <name>` are unchanged. Skill loads (the model's `skill` tool and a typed `/<name>`) now add to `skill-usage.json` in the Namzu home, which feeds the Stats tab; delete the file to reset the counts. If you scripted the picker's number keys, use `/plugins <name>` to read a plugin and the Enter flow to change it.
+- 0a11e87: Bare `/skills` no longer opens the "Activate a skill" picker; it opens a screen of every skill where Space moves the selected one through on, name-only, user-only and off, `/` searches, `t` sorts by listing cost, and Esc saves the change for the project (a row says `No changes`, `Updated N skills in this project` or `Couldn't save skill settings`). To activate a skill for the conversation, as the picker did, type `/<name>` or `/skills <name>`, which are unchanged along with `/skills list`, `/skills new` and `/skills save`. The change is written to the new `skills.overrides` key in `.namzu/settings.local.json`: `name-only` tells the model a skill exists without its description, `user-only` keeps it from the model and its `skill` tool while `/<name>` still runs it, and `off` is the same as naming it in `skills.disabled`. A project's `overrides` entry wins over that list, and `on` lifts a name a weaker layer disabled. Also, a stronger config layer's `skills` keys now merge with a weaker layer's instead of replacing the whole table (`overrides` merges by skill name): a project file that sets `skills.disabled` no longer resets your own `skills.builtin` or `skills.suggest`. If you relied on that reset, set the keys you want in the project file.
+
+### Patch Changes
+
+- cc45e90: The skill save screen and the skill list use plain labels. The terminal screen offers "Save skill" (your user skills), "Save to project" and "Cancel"; `/skills list` and `namzu skills list` show where a skill lives as `user`, `user, shared`, `project`, `project, shared`, `project, legacy` or `built-in` instead of a folder (JSON output keeps `tier` and `path`); an empty list says "No skills yet. Create skills in .namzu/skills/ or ~/.namzu/skills/." Scripts that match the old text should match the new words. The terminal save screen wraps its question and warnings between words. `save_skill` now writes through the SDK's shared atomic write and still refuses symbolic links.
+- 0a11e87: A skill set to name-only in `/skills` is now listed to the model by name alone in the per-turn skill listing too; before, that listing still carried its description. The `/skills` screen also takes a lower layer's `skills.overrides` into account when deciding whether a change needs a key in the local file, so putting a skill back to what the user or shared config gives no longer reports a change that does not take effect.
+- Updated dependencies [cc45e90]
+- Updated dependencies [0a11e87]
+  - @namzu/sdk@69.2.0
+
+## 59.0.0
+
+### Major Changes
+
+- 4fefc15: New built-in skills: `run` starts the project's app and uses it to see a change work (the project's own run skill first, else a pattern for the kind of project, then the project's check as a plain command and one verdict), and `run-skill-generator` writes that per-project skill. Operator-only skills `simplify`, `commit`, `pr`, `update-config`, `fewer-permission-prompts`, `batch`, `debug` and `security-review` are added; the model never starts them on its own and they take no room in its skill list.
+
+  `verify-change` is replaced by `run`. Typing `/verify-change`, or a model asking the `skill` tool for it, now gets one line saying it was replaced by `/run`; a skill of that name you wrote yourself still takes precedence and works. `run` keeps the old rule that the project's own check is run as a command of its own so the turn's record can read it.
+
+  Breaking for anyone who typed `/run`: that command, which put a shell command from the latest answer in the prompt, is removed. `/run` is now the new skill. To run a command, type `! <command>` in the prompt.
+
+  Because a command you may have typed or scripted changes meaning, this release is a major bump for `@namzu/cli`.
+
+- f314853: `namzu schedule list` and the TUI's `/schedule` now show the jobs of every installed scheduler service, each under the service's name after the current home's jobs, and `namzu schedule <show|history|pause|resume|run|remove|edit|confirm> <job>` finds the job by name in the current home and in every service (one match acts on it and says which service; a name found in several homes is refused with the `--service <name>` form). `/schedule confirm|pause|resume|run|remove <job>` act on the service's home too, and a confirmation still needs a person. `schedule list --json` gains a `services` array when services are installed; nothing changes when none is. Pass `--service <name>` or `--home <dir>` to keep acting on one home.
+
+  **Breaking: a named scheduler service now lives in the Namzu folder, and `--name` is gone.** `namzu schedule service install --name <n>` no longer runs: it prints one line and exits 64. Write `namzu schedule service install <n>` instead; the service's home is then `~/.namzu/services/<n>` (created if missing), where it used to be whatever `NAMZU_HOME` or `--home` pointed at. `namzu schedule service install` with no name is unchanged (the current home's own scheduler), and `--home <dir>` still picks a folder yourself. A script or unit that passed `--name` must be changed; a service you already installed keeps working where it is, and `namzu schedule service move <n> [--dry-run]` brings it into `~/.namzu/services/<n>` (refused while a run is in progress, never copy-then-delete). A job's confirmation survives the move when its folder is a project folder; a no-project job's scratch folder is part of the move, so that job must be confirmed again with `namzu schedule confirm <job> --service <n>`.
+
+  **A job folder may no longer be inside or contain the default Namzu home or any installed service's home** (before, only the job's own home). A job that was confirmed in such a folder is refused when it next runs; edit it to use a project folder. `namzu state purge` never reaches `services/`.
+
+- a99633c: A skill or a custom command can now hold shell commands that run while its text loads, a new hook event guards each one, and one setting turns them off.
+
+  What is new: `` !`cmd` `` inline and a fence opened by three backticks and a bang are run when the text is loaded (a command you type, `namzu exec "/name"`, or the model's `skill` tool), and each is replaced by its trimmed output (with a `[stderr]` block when there is any). `$ARGUMENTS` is put in first, escaped, so a value can never start a command. Each command goes through the shell tool and the session's permission rules, not a second executor: a command a rule denies, or that would need a question, fails the load, and a skill's `allowed-tools` allows its own commands for that load only. A non-zero exit fails the load. Limits are 256 commands, 32 768 characters per command and 4 000 000 characters of output. Project skills and commands run only in a trusted folder, text from a tool server never runs, and a skill preloaded into an agent runs nothing yet. This runs commands from files on your machine at load time, so read a skill you did not write before you use it.
+
+  The switch: `disableSkillShellExecution: true` in your config, a project's or the managed file turns all of it off (each command becomes a line saying so); once on, no layer turns it off. The new hook event `pre_skill_shell_command` (`PreSkillShellCommand` in the common shape) is asked after permission and before the command starts and can refuse it or stop the load; with no such hook attached nothing changes.
+
+  A command that reaches a protected path, a removal the floor stops, a path outside the working folders or an unreadable program fails the load on every route (typed, headless, `skill` tool), whatever the rules or `allowed-tools` say.
+
+  Breaking for `@namzu/cli`: a skill or command file whose text already holds `` !`...` `` or a fence opened by three backticks and a bang now runs it when it loads, or fails to load when no rule allows the command, where before the text was sent as written. To keep the old behaviour, set `disableSkillShellExecution: true`.
+
+  Nothing is removed. `@namzu/sdk` also adds `findInlineShell`, `substituteEscaped`, `expandInlineShell` and the other pieces a host needs, `createSkillTool({ shell })`, `shellLineEscalation`, and `allow` and `beforeRun` on `ToolDispatchOptions`; a host that passes no `shell` sees no change.
+
+### Minor Changes
+
+- d8a7b95: New setting `computerUse.browserWindows` (`look`, `ask`, `act`; default `ask`). Computer use could only look at a browser window you had open, and Namzu's own browser has none of your sign-ins. Now the first action aimed at a browser window in a conversation asks you whether Namzu may click and type in it for this conversation, and only your answer allows it (no permission mode answers it, and a scheduled or unattended run stays look-only). Set `look` to keep the old behaviour. A project file can only tighten the setting.
+
+  Looking at a browser (a screenshot, a list of windows) never asks. The Desktop host also offers `namzu/session/revoke-browser` so a browser taken back in Desktop is taken back in the engine too.
+
+- 520ecdc: The sub-agent runtime accepts an optional `childTaskStore`, the task list the children of a turn work from. Nothing sets it yet, so a sub-agent still has no task tools and behaviour is unchanged.
+- 3a2a66a: Computer use screenshots are sized by the model answering the turn: an Anthropic model of version 4.7 or later gets the high-resolution tier (up to 2576 px), every other model the standard 1568 px tier, and the choice follows Auto routing and `/model`. The model is also no longer told to zoom on a shrunken display screenshot. Nothing to change on your side; a high-resolution display now reads small text without a zoom step.
+- 9811dab: You can now create and save a skill from the Desktop app. Ask Namzu to make one (or use Settings, Skills, New skill, or `skills new` in the message box), answer its questions, and a card shows the whole file, where it would be saved and what it would replace; nothing is written until you pick "Save to my skills" or "Save to this project". The skill is usable from your next message. No setting or permission mode answers that card for you. Nothing breaks: a conversation without an app to confirm in (`namzu exec`, scheduled runs, sub-agents) still has no `save_skill`, and the built-in `skill-creator` now shows the draft and says saving is not available there instead of telling you to open a terminal. `save_skill` no longer needs a `search_tools` call first, and a question about whether Namzu can make skills is answered directly.
+- 567db45: Add `generate_image`: create and edit images with the person's subscription plan, whichever model leads the conversation (DeepSeek, OpenRouter, Anthropic or a local one, not only OpenAI models). It is offered while a subscription sign-in is connected and the plan is not Free; an OpenAI API key alone does not enable it. Images are saved to `<Namzu home>/generated_images/<session>/<call>.png`, shown in the terminal as "Generated image", the prompt and "Saved to <path>" after the answer, and readable by that session's file tools. The new `imageGeneration.enabled` setting (default `true`, a project file can only turn it off) switches it, with an "Image generation" row in Settings. To keep the old behaviour of having no image tool, set `imageGeneration.enabled` to `false`.
+
+  It asks before each call like `web_fetch` (it is not in the read-only allowance `web_search` has). A scheduled job withholds it unless the job grants it by name, like the web tools.
+
+  The saved path is drawn on one line with the home folder as `~`, and a resumed conversation draws the image rows after the answer, as the live turn does. `generate_image` presents its result as an activity, not a terminal view, so no host counts it as a command.
+
+- b14e72f: Your other Namzu homes on the same computer (the terminal, a scheduled service, Desktop, WSL) now join your Namzu network without asking you, with one line, "<name> joined from this computer." They prove it with a secret only your OS user can read, `~/.namzu/network/machine-secret`; a home with another `NAMZU_HOME`, another OS user, or a secret that others can read still asks. To be asked for every one, set `network.sameComputer: false` (or `network.autoAdmit: never`). `namzu peers same computer reset` deletes the secret so a new one is made. `/peers` and `namzu peers list` group these homes as "this computer", and a service home is named `<host> (<service>)`.
+- 4be0f14: New built-in skill `pdf`: read, extract tables and images from, merge, split or make PDF files with the tools found on the machine, and rotate, watermark, fill, encrypt or OCR only where the tool for it exists. It checks what is installed first, never installs anything, and reads each result back before saying it worked. The `document` skill now sends PDF requests to it and no longer says a PDF cannot be made; Word, slide and spreadsheet files are still not made.
+
+  The model now sees seven built-in skill descriptions instead of six, about 400 characters more in the skill list. On a context window under about 37,800 tokens the last descriptions are named without text; they stay loadable. A skill of your own named `pdf` still takes precedence.
+
+- 1470d60: `/peers` and `namzu peers list` now print one counted list, `Namzu sessions (N):`, with a line per session shaped `[state]  ·  name  ·  started 7m ago` (this terminal, or the machine's name, in the last field). A session with no name of its own reads `(unnamed session)` instead of its folder's name; its folder, permission mode and role move to an indented second line, and the other machines go in a short `Machines` section. The old one-line forms (`ref  title  state  mode` in a shell, `name [ref] · state · mode` in the terminal) are gone, so a script that parses the text should read `--json`, which keeps every field and adds `folder`, `named` and `startedAt` to its rows. The model's `list_sessions` rows gain `started_at`.
+
+  The local list now shows every live Namzu session of this user on this computer, in any folder (before, only the current project's), and a listed session can be messaged by name or ref from any folder with `/peers send`, `namzu peers send` and `send_session_message`; the receiving terminal no longer refuses a terminal or command-line sender for being in another folder. A name two folders share is refused with the candidates (use the ref). Mail from another session is still held, never treated as the person, and mode, bypass and consent rules are unchanged. The folder on a printed row is the full path, `~/…` under home; `--json` keeps `folder` as the folder's name and adds `path` with the full path (the network view still gives the name only). The error text for no match reads `No matching terminal on this computer`.
+
+- ae3f0ea: Namzu now ships a `deep-research` skill. Ask it to compare options or survey a topic and it plans a few sub-questions, runs researchers in parallel, and writes one Markdown report where every claim cites a URL a researcher reported fetching in that run; the writer re-fetches the pages behind the most important claims and confirms the quotes, and claims that fail are dropped or marked unverified. A run costs several million tokens. It is offered only in sessions that have sub-agents and web search and fetch, so nothing changes elsewhere. Nothing breaks; to turn it off, add `deep-research` to `skills.disabled`.
+- c895737: With teammates on, more of the team's transcript is drawn as bordered boxes: a task handed to a teammate, a request to stop it, its refusal, a plan waiting for you and your answer to it, and, in a teammate's own transcript, a warning box while its call or plan waits on you. Esc in an open teammate that is working now cuts its current turn short instead of leaving the view: it stays on the team, goes idle and can be messaged again (the key line says `esc to interrupt`; for an idle one it says `esc to return to team lead` and Esc goes back). The folded `N idle agents` row on the rail can be selected and opened with Enter, and a teammate row's key line names `ctrl+x ctrl+k to stop all agents` when more than one agent runs on a line at least 90 columns wide. A teammate's expanded idle row shows `Last message: <summary>` when it wrote to the lead that turn. Wording changes: the refusal, plan request and plan answer rows are boxes now (the answer keeps its words, `Plan from @name approved` or `Plan from @name rejected`); anything that read those rows from the screen as single lines needs to read the box. Teams-off transcripts do not change.
+- b7fd235: With teammates on, the terminal shows the team. Each teammate is a row of the agents rail with its name, the task it holds and its state (working, waiting for you, idle, stopped); Enter opens its transcript, what you type there reaches it as a message from you, Esc comes back, and `x` stops it after a second press. Idle rows leave after the whole rail has been idle for 30 seconds and more than three collapse into "N idle teammates"; Ctrl+T shows the team's whole task list with owners and blockers. New `/team`, `/team tasks` and `/team stop <name>` commands. Mail to a teammate is labelled for what it is ("sent to", "task given to", "asked ... to stop") instead of "correction sent", and a teammate that ends its turn leaves one "<name> is idle · finished <task>" row. Only with `teams.enabled`; with teammates off nothing changes.
+- 64b62a9: With teammates on, the team reads more plainly in the terminal. Each teammate has a colour (eight, in the order they join) on its rail row, its rows in the conversation, its tasks and the prompt of its open transcript; its messages are one dim `› Message from @name` line you open with Ctrl+O; a finished teammate reads `Teammate @name finished` with the first line of its answer under it; shutdowns, refusals and plans have their own rows; the task list shows `(@owner)` and `› blocked by #n` under a count heading and a row cap; the rail says `N idle agents`; an open teammate shows `@name` on the prompt and no system prompt. Wording changes: `/team tasks` now reads `#2 □ test it › blocked by #1` (was `· waits on #1`), the rail's idle summary is `N idle agents` (was `N idle teammates`) and the key line is `↑/↓ to select · enter to view · x to stop · esc to collapse`. Anything that read the old words from the screen needs the new ones. Teams-off transcripts do not change.
+- b7fd235: Teammates' permission asks and plans reach you in the lead's conversation. A teammate's call that needs a yes is asked in your terminal box with the member's name first ("writer wants to run a command"), tied to that call and answered for that teammate only; nothing a teammate or its mail says can answer it, and the lead's mode and rules decide what is asked exactly as they do for a sub-agent. A teammate sends a plan with `exit_plan_mode`: it is mailed to the lead, shown as a row and put to you as a question titled "writer sent a plan for approval" with the plan as its text; it is asked in every mode, never approved by a mode or a remembered answer, and the teammate waits (yes starts it on the plan, no sends your words back). The ACP permission request carries `teammate` for the Desktop engine. The `teammate_idle` hook (exit 2 keeps the teammate working, up to `limits.maxHookRefusals` times in a row), `teammate_start` and `teammate_stop` run for the lead's team, and `task_created` and `task_completed` name the teammate that caused them. Only with `teams.enabled`; with teammates off nothing changes.
+- 520ecdc: Adds the switch for teammates, off by default and not yet acting on anything: the settings `teams.enabled`, `teams.maxTeammates` (5) and `teams.idleExitMinutes` (30), the `NAMZU_TEAMS` variable (`0` is a hard stop) and the `namzu --teams` flag for one launch. They are read from your own config file and the managed file only, never from a repository, and never apply in one-shot, scheduled or served runs. Settings has a row for each under Helpers and workflows. Nothing changes for anyone who does not turn it on.
+- b7fd235: Teammates run. With `teams.enabled` on (or `NAMZU_TEAMS=1`, or `--teams`), an `Agent` call that gives a `name` starts a teammate instead of a one-shot sub-agent: a helper with its own conversation inside your session that goes idle between turns, wakes on mail from the lead or another teammate (`send_message`, labelled as another session, never as you) or on the lowest ready task of the team's shared list, and ends after `teams.idleExitMinutes`. The lead and every teammate work from one task list under their own names. `teams.maxTeammates` is enforced with a plain refusal. With teammates off, or without a name, nothing changes. In a conversation with teammates on, the lead's own task list is the team's list, so its tasks outlive the session in `~/.namzu/tasks/`.
+
+  The lead can ask a teammate to shut down (`send_message` with `shutdown: true`); the teammate approves or refuses with `shutdown_response`, and is stopped if it does not answer within the new `teams.shutdownGraceSeconds` (default 20, 1 to 600). Teammates can message each other by name, and 12 messages between teammates in a row without new work are cut off and reported to the lead.
+
+- e3c5ca2: Tool servers can now offer skills, per server, and it is off until you turn it on. Set `skills: true` on an `mcpServers` entry (for a server that declares the `io.modelcontextprotocol/skills` extension on the 2026-07-28 revision) and its skills appear as `server:skill` in the model's skill list, the `/` menu and the `skill` tool. A server's skill is read when used, checked against the size and digest the server listed, and shown to the model as the server's own text. It grants nothing: `allowed-tools`, hooks, shell, model, agent and effort in its frontmatter are ignored. A server's `deny` list and `Skill(server:name)` rules decide it, and a server with `requireApproval` offers none. `disableMcpSkills: true` in your own or the managed config file turns the whole feature off; a project file cannot set it. Nothing changes for a server you do not opt in.
+
+  SDK: new `MCPClientConfig.skills`, `MCPClient.listSkillPage()` and `getSkill()`, `isMethodNotFoundError()`, `validateMcpSkillEntry()`, `admitMcpSkillEntries()`, `nameMcpSkills()`, `McpSkillSource`, `loadMcpSkillBody()` and `mcpSkillMetadata()`. The extension is declared only when `skills` is `true`, so existing clients send exactly what they sent before.
+
+- da7e4ee: Mail from an agent in another terminal whose session runs in a different folder than the receiving one is now held for the person at the receiving terminal (allow once or deny; the sender is told it was held and why), as a permission-mode mismatch already is. Listing every session and messaging across folders still work, and a person's own message, same-folder mail and mail from another machine on your Namzu network follow their earlier rules. Mail you want delivered without a prompt must come from a session in the receiver's folder.
+
+### Patch Changes
+
+- 567db45: Under Auto, a turn that carries your own picture is no longer routed to a configured tier whose model cannot read it. When no tier reads images the default model runs, and if that one cannot either, the turn is refused naming it, as for a model you chose yourself.
+- cd12a4c: An extension now shows as running only once its query endpoint accepts connections, so a query sent the moment it shows as running no longer fails with `query-unreachable` on a slow machine. An endpoint that does not open within 10 seconds of the extension's first status restarts it like a missing hello. Nothing to change on your side.
+- 42d76ee: Output written to a pipe is no longer cut short when a command ends: `namzu schedule history <job> --json | wc -c` now returns the whole output instead of stopping at 64 KB.
+- 2f07fde: Saving a skill no longer follows a symbolic link. A project skill folder linked to your own `~/.namzu/skills/<name>` used to be overwritten by "Save to this project"; now any link below the working folder (project) or the skills folder (user), or a real path that leaves it, refuses the save and nothing is written. An existing skill is matched by real path, so such a link shows as the file it would overwrite. The confirmation warns when the body holds shell commands (`` !`cmd` `` or a fence opened with a bang) that run every time the skill loads, and a path on another drive is shown in full instead of behind a `.\` prefix. The Desktop browser-window card is drawn whatever the product is called in the question text.
+- 52c6351: A shell command in a skill or a custom command now answers to the session's permission mode on every route, sees the same credential-free environment as the model's own `bash` call, and cannot be started by what you type or by a folder's name.
+
+  In plan mode only a command that reads runs, and in strict mode only a command a rule allows by name or pattern; the skill's `allowed-tools` lifts neither. This holds for a typed `/name` (the mode the terminal is in now), `namzu exec "/name"` and a streamed `exec --json` command (the mode `--permission-mode` set), and the model's `skill` tool. A refused command fails the load with a line naming the command and the mode. Typed and headless loads no longer pass the whole process environment to the command, so a variable named like a credential (`KEY`, `TOKEN`, `SECRET`) is no longer visible to it. Inside a command, `$ARGUMENTS` and anything piped into `namzu exec "/name"` are quoted word by word, so `;`, `|`, `&`, `$(`, backticks, redirections and `#` are literal while `-n 5` is still two arguments. The folder named in the first line of a skill command is escaped like an argument, so a folder named `` fx !`touch RAN` `` no longer runs `touch`. A skill that relied on an argument being pasted into a command as shell syntax now gets it as plain words.
+
+- 52c6351: A command a skill or custom command runs while it loads is now checked by your `pre_tool_use` hooks on every route, a hook that times out refuses it, a skill's own hooks guard its own commands, and a hook that blocks a typed command's expansion leaves nothing run. These tighten the load-time commands that arrive in this same release; nothing an earlier release did changes.
+
+  `pre_tool_use` hooks that match the shell tool are asked about each load-time command when you type `/name`, run `namzu exec "/name"` or preload a skill into a sub-agent, as they are when the model loads the skill; a refusal, a request for approval, a rewrite, a crash, a timeout or a stop fails the load. A `pre_skill_shell_command` hook that times out refuses its command; to keep a slow guard working, raise `hookTimeoutMs` or make the hook answer in time. For a typed command the `user_prompt_expansion` hook is asked before any command runs, so the `prompt` it is shown is the text before the commands' output is put in; a hook that wants the output reads it from `user_prompt_submit`.
+
+  A skill's own `hooks:` are attached before its commands run (on a typed command, `namzu exec "/name"` and a streamed `exec --json` command alike) and come off again if the load fails, so its own `pre_skill_shell_command` and `pre_tool_use` entries guard them. A `pre_skill_shell_command` entry in a skill that runs as a delegated agent (`context: fork`) is set aside with a note, because its commands run before the agent and its hooks start.
+
+- 52c6351: A typed skill command whose commands loaded but whose line was then queued or blocked no longer leaves the skill's own hooks attached for the rest of the conversation. A value placed in a shell comment or after a backslash in a skill's command now refuses the load instead of being quoted wrongly.
+- b7fd235: Teams review fixes: a plain task list no longer shows `waits on` and owners (only a team's list does); a teammate stays "working" on the lead's screen until its `teammate_idle` hook has let it go; a teammate that approved a shutdown leaves a "left the team" row; the plan notice tells the lead it cannot approve the plan; and only a teammate's question, not a sub-agent's, stays open after the lead's turn ends.
+- b7fd235: With teammates on, a teammate's permission question stays open when the lead ends its own turn; before, it was closed as rejected the moment the lead's turn ended, so the teammate's command never reached you. The composer in a teammate's transcript names the teammate, and mail in that transcript reads "from lead: ..." instead of the framed text the model received.
+- 7c36290: Dragging the terminal window edge in fullscreen no longer leaves the screen black until you let go. The clean-slate empty frame is now drawn only after the size has stopped changing for a moment; during the drag the interface keeps repainting at the new size.
+- d93d323: On a team's shared task list, the task tools name a task by its number (`#2`, the same count the team's screens use) instead of only its long id. The receipts of `task_create`, `task_update` and `task_get` read `Task #2 (id <id>)` so the model still has the id for its next call, `data.number` carries the number, and `task_list` rows carry it too. A teammate's transcript shows `Task #2 updated — status: completed`. The new `plainTaskReceipt` export removes the id part for a host that draws a receipt as text. A list only one session uses is unchanged.
+- da7e4ee: On WSL the Windows profile's same-computer secret is now trusted only by the Linux user the Windows drive mount maps the file to (its owner id must equal the current user's); another Linux user of the same distro uses the native secret in their own home and is asked like any other machine. `ResolveSecretDeps` gains optional `fileOwner` and `uid`; a host that does not supply them gets the native copy instead of the Windows one. Before, any Linux user of the distro joined without an Allow; the old behaviour has no setting to bring it back, because it let one user admit another; each user is asked once.
+- Updated dependencies [8f9c8a1]
+- Updated dependencies [8f9c8a1]
+- Updated dependencies [06a1280]
+- Updated dependencies [d7303ef]
+- Updated dependencies [06a1280]
+- Updated dependencies [c6abf1e]
+- Updated dependencies [06a1280]
+- Updated dependencies [3a2a66a]
+- Updated dependencies [567db45]
+- Updated dependencies [e3c5ca2]
+- Updated dependencies [567db45]
+- Updated dependencies [d8a7b95]
+- Updated dependencies [3a2a66a]
+- Updated dependencies [3a2a66a]
+- Updated dependencies [3a2a66a]
+- Updated dependencies [520ecdc]
+- Updated dependencies [567db45]
+- Updated dependencies [b14e72f]
+- Updated dependencies [b7fd235]
+- Updated dependencies [567db45]
+- Updated dependencies [52c6351]
+- Updated dependencies [52c6351]
+- Updated dependencies [52c6351]
+- Updated dependencies [d93d323]
+- Updated dependencies [b7fd235]
+- Updated dependencies [b7fd235]
+- Updated dependencies [b7fd235]
+- Updated dependencies [520ecdc]
+- Updated dependencies [da7e4ee]
+- Updated dependencies [a99633c]
+  - @namzu/computer-use@4.5.0
+  - @namzu/sdk@69.1.0
+  - @namzu/deepseek@2.5.1
+  - @namzu/openai@4.8.0
+
+## 58.0.0
+
+### Major Changes
+
+- cbcc424: Three commands changed their spelling, and one is new.
+
+  Retired, each now prints one line naming the new form and exits 64 without doing anything:
+
+  - `namzu upgrade` is now `namzu update` (same `--check` option).
+  - `namzu login <claude|codex>` is now `namzu auth login <claude|codex>` (same `--no-browser`, `--code` and `--timeout`).
+  - `namzu logout [provider]` is now `namzu auth logout [provider]`.
+
+  Change any script, scheduled task or CI step that runs the old names. The `/login` and `/logout` slash commands inside a session are unchanged.
+
+  New:
+
+  - `namzu auth status [--json]` lists each stored or detected credential (provider, where it comes from, kind, usable or expired) and exits 0 when one is usable, 1 when none is. It never prints a token, key or any part of one.
+  - `namzu state purge [path] [--dry-run] [--yes] [--all]` deletes what Namzu keeps in its home for one project (conversations, checkpoints, file history, plans, memory, backups, prompt-history lines, index rows) or for all of them, and never touches files in the project folder. It asks first, needs `--yes` with no terminal, and refuses a project with a running session or leftover Namzu worktrees.
+
+- cbcc424: Commands follow one grammar: words separated by spaces, no second names. Four spellings are retired. Each now prints one line naming the new spelling and exits 64 without doing anything:
+
+  - `namzu spaces` is `namzu workspaces`. The `tui.spacesPrefix` setting is still read.
+  - `namzu e "<prompt>"` is `namzu exec "<prompt>"`.
+  - `namzu config reset <key>` is `namzu config unset <key>`.
+  - `--yolo` (on every command) is `--dangerously-skip-permissions`. Scripts that pass `--yolo` must be changed; it no longer runs.
+
+  `namzu computer stop-idle` is now `namzu computer stop idle`. The old spelling is what Namzu Desktop builds already installed run, so it keeps working and is hidden from the help; change your own scripts to `stop idle`.
+
+  New: `namzu help [command] [action...]` prints exactly what `namzu <command> [action...] --help` prints. `--help`, `-h`, `--version`, `-V` and `help` now work when `NAMZU_HOME` names a folder that does not exist (`namzu <command> --help` used to exit 70) and never create it. Every usage line starts with `namzu` (`namzu eval` did not), and `namzu serve` now says what it does.
+
+- cbcc424: `namzu mcp serve` runs Namzu's built-in tools (`read`, `write`, `edit`, `glob`, `grep`, `bash`) as a tool server on stdin and stdout, so another program can use them. Your permission rules apply to every call and a `deny` always wins; a call that would need your approval is refused with a message naming the rule to add, unless the launch flags allow it (`--permission-mode`, `--allowed-tools`, `--disallowed-tools`, `--add-dir`, `--trust`).
+
+  `namzu mcp add json <name> '<json>'` adds a server from one JSON object with the shape of a config entry. `json` is the JSON form only when exactly two arguments follow it and the second is a JSON object; `namzu mcp add json node server.js` still adds a server named `json`.
+
+  `namzu mcp add` and `namzu mcp remove` take `-s, --scope user|project` (project writes `.mcp.json` and the server waits for `namzu mcp approve`). `add` takes `-t, --transport stdio|http`, `-e, --env NAME=value` and `-H, --header 'NAME: value'`.
+
+  Two spellings are retired and now print the new form and exit 64 without saving anything:
+
+  - `--env NAME` is now `--env NAME=${NAME}` (it saved the variable name to pass through; the new form saves a reference to it).
+  - `--header NAME=VALUE` is now `--header 'NAME: VALUE'` (the value must still be `${ENV_VAR}` or `Bearer ${ENV_VAR}`).
+
+  Scripts that call `namzu mcp add` with the old spellings must change to the new ones. Nothing shipped in this repository (Desktop, the installer, workflows) used them.
+
+- dd59c26: One tool, `stop_task`, now ends the delegated work the model started: an agent task (by task id or name) or a workflow run (by the run id `agent_task_list` returns). A stopped run aborts its running agents, never starts its queued ones and keeps its journal, so a later `workflow` call with `resumeFromRunId` reuses what finished. Something that already ended answers "already ended". `stop_task` replaces `cancel_agent`, which leaves the model's tool list and the `cancel_agent` input name `task_id` becomes `id`; a permission rule, `--allowed-tools` or `--disallowed-tools` entry that names `cancel_agent` now applies to `stop_task`, and a resumed conversation whose history calls `cancel_agent` still loads. Shell jobs and monitors keep the `job` tool. `stop_task` is always loaded wherever `Agent` or `workflow` can be offered. The model is also told when to use it: background work it started is its to end when the person changed course, a result in hand answers the question or an earlier stage failed, not when it is only slow, and to say in one sentence what it stopped. The Agent description, the workflow launch receipt, the large-run notice and the hypermode reminders say so, and the Agent text now says a background agent is still running and prefers `send_message` to a finished agent over starting a new one. Only permission rules and tool flags map the old name: a hook matcher that names `cancel_agent` no longer matches and must name `stop_task` (`task_id` is now `id`). Nothing else to change.
+
+### Minor Changes
+
+- 2842ccd: In the Desktop app, the agent's browser can now work in a tab of the app's Browser pane. When the app says it can host one (`namzu/browser-pane` at `initialize`), `namzu acp --desktop` drives that tab with the same browser code and asks the app for it with `namzu/browser/pane/open`, `/cdp` and `/close`; the app sends page events back as `namzu/browser/pane/event` and `/state`, which the engine now lists among its methods. If the app does not offer it, cannot open a tab, or the browser is set to run without a window (`browser.headless: always`), the engine opens its own browser as before, with one line saying why. A paused sign-in reports `window: 'pane'` and no terminal login command. The Desktop contract number does not change: an older app is never asked and keeps its card text, and an older engine is never sent a tab event. `/browser` in the terminal names the pane when that is where the browser runs.
+- dd59c26: Auto mode now asks you when its safety check cannot be completed, instead of refusing the call and stopping the turn. The terminal says why in a few words (`no credential for the check model`, `provider returned 400`, `timed out after 60 s`) and puts the same question `prompt` mode would; your answer decides, and the mode stays as it is. The cause is written to the log. With nobody to ask (`namzu exec`, a scheduled run) the call is still refused, now with the cause in the reason, and three answers in a row still stop the turn.
+
+  A turn stopped by a refusal or by a check that gave no verdict now ends with one line of what was done and what is left (`Stopped before the task was finished · changed 6 files so far · 2 calls not run · send a message to carry on`). The line under a turn names the newest result of each check, so a command that failed and later passed (also as a background job) is not drawn as failed.
+
+- cbcc424: New launch options, on `namzu`, `namzu resume`, `namzu exec` and `namzu -p`: `--system-prompt <text|@file>` replaces Namzu's own system prompt text for the launch (tools, `--append-system-prompt`, project instructions and memory still apply); `--tools <list>` offers the model only the named tools (`""` none, `default` all), which removes tools rather than setting a permission rule; `-n, --name <name>` names the conversation; `--bare` starts without hooks, plugins, project instruction files, saved memory notes, learning, the code index, the background model catalogue refresh and the update check; `--debug-file <path>` writes every log record, debug level included, to a file; `--settings <file-or-json>` adds one settings layer above your files and the environment and below flags and the managed file; `--mcp-config <file-or-json>` now also works on the interactive launch and takes inline JSON; `--strict-mcp-config` uses only those servers. Nothing existing changes meaning, and a launch that does not use them behaves as before. A bad `--settings` or `--mcp-config` is one line and exit status 64. The hooks report's `setBy.kind` can now be `launch` (with a `flag`), for a hook switch set by `--bare` or `--settings`.
+- 096202b: `namzu <area> <action> --help` (and `namzu help <area> <action>`) now prints that action's own help: its usage line, what it does, its options and an example. Before, it printed the whole area's help. `namzu <area> --help` ends with one line per action and says `namzu <area> <action> --help for details.` Covers schedule (and schedule service), extension, browser, mcp, auth, state, computer, config, skills, providers, worktree, pal, peers, plugin, github and archive. Nothing a command accepts or prints other than help changes. `CommandDef` gains an optional `actions` table.
+- 096202b: The agent can hand you a finished file with `present_file`. A file it wrote inside your own folder is already there, so it says where; it uses `present_file` for a file that lives only in the scratch folder or that you should open now. The terminal shows one row, `Shared report.pdf · /tmp/out/report.pdf`. The tool is deferred like the other tools outside the always-sent list; nothing you configure changes.
+
+  A deny or review rule written under `read` (for example `read(.env)`) now also applies to `present_file`: a file you denied for reading is not handed over.
+
+- cbcc424: `namzu "<prompt>"` starts the interactive session on that first message, and `namzu -p "<prompt>"` answers a prompt and exits, running exactly what `namzu exec "<prompt>"` runs. With `-p` the root takes exec's options with the same meaning (`--output-format text|json|stream-json`, `--input-format`, `--max-budget-usd`, `--mcp-config`, `-c`, `-r <id>`, `--model`, `--provider`, `--permission-mode`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--no-session-persistence`, `--fallback-model`, `--max-output-tokens`, `--effort`) and reads piped input as exec does; `namzu exec -r <id>` now means `--resume <id>`. A prompt that begins with a dash or is a command name goes after `--`: `namzu -- "providers"`.
+
+  Without `-p`, `--output-format`, `--input-format` and `--max-budget-usd` are refused with one line saying they need `-p` (exit 64); before this, `--max-budget-usd` was refused with a line pointing at exec. `--message` still works, hidden from `--help`, because builds already installed pass it; write `namzu "<text>"` in anything new. Nothing to change in scripts that call `namzu exec`. Desktop's terminal tab now starts Namzu with the composer's text after `--`.
+
+- f50c78b: The session prompt tells the model to read a page with `web_fetch` first and to open the browser only for a sign-in, a script-drawn page or interaction, and not to repeat a search or reopen a page in the same turn. `web_fetch` is always loaded in a session that defers tools, and the agent and workflow tools are loaded while hypermode is on or delegated work runs. Nothing to change on your side.
+- f50c78b: Transcript rows for work-status tools are one plain line. `agent_task_list` reads `Checking agents` then how many agents and workflow runs are running; `wait_for_task` reads `Waiting for background work` then `Finished`, `Failed` or `Still running`; `search_tools` names the tools it loaded. The frame that marks a delegated agent's or a fetched page's text is no longer shown in any row, live or after a resume (the model's copy is unchanged). A page fetch row is `Fetch(url)` instead of `Web fetch(url)`, and a hosted search that ran several queries says `Did N searches`. Anything that read the old row text needs the new wording. The same lines now appear after a conversation is reopened, and a workflow or background-command notice that was injected for the model reads as one line (`Workflow <name> finished · 1m 1s · 2 agents`) instead of its raw text.
+
+### Patch Changes
+
+- 2842ccd: The agent's tab in the Browser pane is no longer closed when the engine's browser is disposed: it lets go and the tab stays for you, so a page you signed in on survives a delegated run, a profile switch or a release. A delegated run under another profile, or a switched profile, uses the engine's own browser, so its cookies stay apart from the pane's. An empty site rule set is now sent when the open request is made, replacing stricter rules an earlier engine left. `signInNotice` takes an optional fifth argument, the place the person signs in (default "the browser window"), and the pane path passes "the Browser pane".
+- 096202b: The browser guidance no longer asks again for a step the person asked for exactly, and a scheduled run decides instead of asking; the document skill hands scratch files and edited copies over with `present_file`. Nothing to do on upgrade.
+- dd59c26: The snippet shown to the model after a file changed on disk numbers its lines like the read tool does (a right-aligned number, an arrow, the line), so tabs in the file's indentation are not confused with a separator.
+- 096202b: The note in the session prompt about an already open desktop browser window now says to look at it only, and to act on pages through the browser tool. With the SDK change, `computer_use` no longer clicks or types in a browser window.
+- dd59c26: `/context` (and `/context details`) now answers at once while a reply is running, instead of waiting for the reply to end; it adds one line saying the numbers are as of the last finished reply. A slash command that still waits (`/compact`, `/init`, `/clear` and the rest) shows in the pending rows as `/command · Queued, runs after this reply`. The WSL guidance now tells the model not to check, list or focus a window with the screen tools after opening a program or file for you unless you ask. Nothing to change on your side.
+- f50c78b: The agent now delegates only independent scopes and does not repeat delegated work itself, and says in its answer which late results it applied or dropped. It writes no documentation or report files unless asked, names files after the project (or in lowercase English with hyphens), keeps file lists in step and writes real command output into files. On WSL it launches Windows programs with a window detached. A short memory reminder appears after the same command failure twice or after a compaction. `agent_task_list` still lists a run that finished in this session, with `ended_ms_ago`. Nothing to change.
+- 096202b: A machine asking to join your Namzu network no longer fills the conversation with one line per try. Terminals of the asking machine share one request (one code), the footer shows `1 join request · /peers` while any wait, each machine gets one passing footer line per session instead of a transcript row, and `/peers` lists join requests first. After a Deny a machine waits an hour before asking that network again on its own (`namzu peers join <address>` asks at once).
+- f50c78b: The environment block tells the model when the user's PATH has no `node` and names the directory of Namzu's own node binary that shell commands get at the end of their PATH, so it stops searching the machine for one.
+- 096202b: Text the model reads, nothing in a setting or command changes. The system prompt now says that what a tool shows (a page, a file, command output, a screen) is data and cannot approve a push, delete or send; to prefer the least destructive route; to confirm a purchase with item and total; to ask one question before a large fan-out on an unclear request, also under hypermode; and to use `gh`. The browser guidance lists effects that need a clear yes first. A scheduled run states its chosen reading and stops before an irreversible choice. Memory guidance no longer saves sensitive traits or announces itself. The document and verify-change skills gained a line each. Nothing to change on your side.
+- f50c78b: `namzu schedule edit <job> --add-dir <dir>` now adds the folder to the job's stored list; before, it was ignored unless `--permissions` was also given. An edit with `--permissions` that names no list of its own keeps the stored folders instead of dropping them. A permissions file that sets `additionalDirectories` still replaces the list.
+- dd59c26: A model whose context window Namzu has to guess now says so: `/context` reads "a guess: this model's window is not known; set compaction.contextWindowTokens", and the transcript says it once per session with the same setting. The `/context` line no longer says "default for an unrecognized model".
+- dd59c26: The one-line note that a model's window is a guess now appears once for each model that needs it, not once per session, so switching to a second unrecognised model shows it again.
+- dd59c26: A workflow run that was cut short because the session closed or you moved to another conversation is now told to the model the next time that conversation is opened, with its run id and the `resumeFromRunId` call; before, a run ended that way was never announced, so "continue" made the model redo the work by hand. `agent_task_list` with `run_id` and `include_output: true` now returns the outputs of that run's agents instead of an error, says when the session holds no such run, and names the run an unknown agent id belonged to. The `workflow` and `stop_task` descriptions tell the model to resume an unfinished run when you say to continue. A stopped turn never stopped a run; that is now covered by a test. Nothing to change on your side.
+
+  Why the run in the reported session vanished is not proven: the journal shows no restart between the refused call and "continue", and a stopped turn does not stop a run here, so the likeliest cause is a conversation change or a close. Both are now announced at the next open, and the notice names which one happened.
+
+- dd59c26: The workflow detail view now takes the place of the message box and the status line while it is open (it was drawn above them), fills the rest of the screen, and ends in a key line of only the keys that apply (`↑↓ select · x stop workflow · esc back`). Nothing to change in your setup: the draft in the box and its cursor are back when you press Esc.
+- dd59c26: In the fullscreen view, `ctrl+c` while text is selected no longer interrupts the running reply. It copies the selection, or lets go of one that was already copied when you released the mouse; with nothing selected `ctrl+c` interrupts as before.
+- 096202b: In the fullscreen view, `ctrl+shift+c` copies the selected text and never interrupts the reply, also in terminals that report it in xterm's `modifyOtherKeys` form (which used to be typed into the message box as text). With nothing selected it does nothing. A terminal that sends it as a plain `ctrl+c` byte still gives `ctrl+c`.
+- f50c78b: A session that can launch an agent or a workflow now holds its task tools (wait, list, send, cancel) loaded from the start, so a turn that launches its first agent waits for it without a search and the tool list stays the same between turns. A skill carried across a compaction no longer loses steps that follow a `# Example` comment line inside a code fence. No action needed.
+- Updated dependencies [2842ccd]
+- Updated dependencies [2842ccd]
+- Updated dependencies [2842ccd]
+- Updated dependencies [f50c78b]
+- Updated dependencies [f50c78b]
+- Updated dependencies [f50c78b]
+- Updated dependencies [dd59c26]
+- Updated dependencies [f50c78b]
+- Updated dependencies [dd59c26]
+- Updated dependencies [2842ccd]
+- Updated dependencies [dd59c26]
+- Updated dependencies [096202b]
+- Updated dependencies [f50c78b]
+- Updated dependencies [096202b]
+- Updated dependencies [dd59c26]
+- Updated dependencies [f50c78b]
+- Updated dependencies [096202b]
+- Updated dependencies [f50c78b]
+- Updated dependencies [096202b]
+- Updated dependencies [dd59c26]
+- Updated dependencies [096202b]
+- Updated dependencies [dd59c26]
+- Updated dependencies [dd59c26]
+- Updated dependencies [f50c78b]
+  - @namzu/browser@3.2.0
+  - @namzu/sdk@69.0.0
+  - @namzu/openai@4.7.0
+  - @namzu/computer-use@4.4.0
+  - @namzu/anthropic@7.2.1
+  - @namzu/ollama@2.4.0
+  - @namzu/openrouter@3.3.0
+  - @namzu/sandbox@44.0.0
+
+## 57.1.0
+
+### Minor Changes
+
+- a51f3a8: Turning on `computerUse.enabled` now works in the conversation you already have open. Before, the computer tool was added only when a conversation started, so enabling it in `/config` or Settings did nothing until a new one. The switch is now read before every message: it applies from your next message, and turning it off takes the tool out again. The desktop helper is started only the first time the switch is on. The model is also told, in one fixed line, that computer use is a switch you control and how you turn it on. The default is unchanged (off). `/config computerUse.enabled` now says "Applies from your next message."; `computerUse.deniedApps` still applies to new conversations. Nothing needs to change for existing configurations.
+- e3c977e: New setting `tui.showTurnDuration` (default on) with `/config showTurnDuration on|off|list`: off leaves the `Worked for 24s · done 10:47 PM` line out after a reply, for live and restored conversations. A reply that delegated work still ends with its `N agents · tokens` line, without the duration.
+
+  Visible changes to know about: a message you send while a reply is running no longer shows a `sent while working` label (an `N files attached` note stays); `/peers` now draws its roster inside the "Waiting for you" picker and writes nothing to the transcript when the picker opens or is dismissed, and when nothing waits for you it writes the screen once as the command's result. Nothing to do on upgrade; to hide the time line, run `/config showTurnDuration off`.
+
+- 7d285ab: A reply the browser paused for a sign-in is no longer a dead end in the terminal. A message you type while it waits now continues it, with your words passed to the model as yours to answer first (before, it was refused and the pause was lost, so Enter did nothing). Esc stops it even with a draft in the box, slash commands such as `/help` leave the pause alone, and Enter on an empty box continues a paused reply whose pause had dropped off the screen, or says why there is nothing to continue. The notices now name Enter, a typed message and Esc, and say the browser is namzu's own profile, not Brave, Chrome or Edge. A mistyped command names the nearest one (`/abondon` suggests `/abandon`).
+
+  With a visible browser window, namzu now looks at the open page every 3 seconds while the pause waits and continues by itself once the page stops asking for you (two looks in a row, at most twice before you act, for up to 10 minutes). It only reads the page: no navigation, typing, clicks, cookies or storage. New `peekHumanRequired()` on `PlaywrightBrowserHost` in `@namzu/browser`. To keep the old behaviour of waiting for Enter, set `browser.signInWatch: false`.
+
+  `@namzu/sdk`: the text of a `browser_human_required` refusal gains one sentence telling the model the browser is namzu's own profile; nothing else changes.
+
+### Patch Changes
+
+- 98933f0: The workflow detail is now as tall as what it lists (never under 8 rows, never more than the free rows) instead of always filling them, so a run with a few agents no longer shows a screenful of blank rows above the input box. Long lists keep the full height and scroll as before.
+- Updated dependencies [7d285ab]
+  - @namzu/browser@3.1.0
+  - @namzu/sdk@68.0.1
+
+## 57.0.0
+
+### Major Changes
+
+- 0cbf195: `goal.checkInEvery` now defaults to 0 (off): an automatic goal no longer pauses after every 50 turns. It still stops when it makes no progress, repeats the same failure, reaches `goal.tokenBudget` or `goal.maxRounds`. To keep the old pause, set `goal.checkInEvery` to 50.
+
+### Patch Changes
+
+- a646ab3: A deny rule for a command (for example bash 'gh _' or 'rm _') now matches where that command starts, anywhere in the line, and no longer matches the same letters inside another word: 'gh _' denies 'gh pr list' and 'x && gh api', not 'through' or 'ghost'. A rule that starts with '_' still matches anywhere.
+- e230177: A scheduler service installed with --platform wsl-windows-task --name <n> is now addressed as <n> (it was registered as <n>-wsl-<distro>); services installed before are found by <n> too.
+
+## 56.0.0
+
+### Major Changes
+
+- 431e297: A goal no longer stops after a fixed 256 automatic turns, and it can no longer be completed by a bare report.
+
+  What changes: a goal now stops when 3 automatic turns in a row change and check nothing, or when the same check fails in 3 turns in a row; it pauses for a check-in every 50 automatic turns; it runs up to 1000 turns; and `update_goal complete` needs an `evidence` list with one entry per requirement. With the decision model on, a small model checks the report and sends back what is missing; with it off, the first report of a goal is handed back once for a self-audit.
+
+  To keep a goal going: run `/goal resume` after a check-in or a stop (a check-in resumes with no count reset); raise `goal.maxRounds` for the backstop (a resume takes the larger value); set `goal.checkInEvery` to `0` for no check-ins (a `/goal resume` applies it to a goal that already exists); set `goal.stallRounds` higher for more patience. New settings `goal.tokenBudget` (none by default; one last turn is given at the budget) and `goal.judgeModel`, and `/goal set --token-budget <n> --max-rounds <n>`. The decision point `goal` (on once a decision model is connected, `goal: off` to switch it off) controls the check of the report. `/goal status` and the line that starts each round show automatic turns, tokens and cost; the words "Up to 256 automatic replies" are gone from the goal editor.
+
+- 109d0fc: Fast mode now works on OpenAI models, so a saved `fast: true` now also takes effect on OpenAI models that offer fast mode (an API key on a listed model, or a Codex subscription model whose account lists a fast tier), where it used to be reported as not applied. That costs more on an API key (a multiple of the standard rate, 2.5 times on `gpt-5.5`) and uses more of your plan allowance on a subscription. To keep the old behaviour, remove `fast` from your config file or set it to `false`; `--fast` and `/fast` still start from off. Applying it at launch now says what it costs in one line. New: `/ultrafast` asks for the faster tier on the Codex subscription models whose account lists it, for that conversation only (it is never saved and has no launch flag; `--fast` stays a flag with no value); the footer shows `ultrafast`; `/fast` turns fast mode on, off when it is on, and switches ultrafast to fast, and `/ultrafast` does the same for its tier. Both only toggle: `/fast on` and `/fast off` are gone and answer with the usage line `Usage: /fast`, so type `/fast` alone to switch it. Each command shows in the command menu only on a model that offers the tier (typed anyway, it answers with the reason, and `/help` lists both). A model change keeps the mode only when the new model offers the tier on now, and otherwise turns it off with the reason. Any other provider is still refused, now with "Fast mode is available on Anthropic and OpenAI models only."
+
+### Minor Changes
+
+- 266aa39: You can ask for your Namzu commands in words. "Set a goal: write the changelog" or "turn on fast mode" now makes the model run `/goal` or `/fast` for you through a new `command` tool, in the interactive terminal only (not delegated agents, scheduled runs or headless runs). Each slash command declares what the model may do with it: read forms run at once, changing forms ask you first with the exact line (answer no and nothing runs), and commands such as `/login`, `/config`, `/settings`, `/peers`, `/plugins`, `/permissions` and `/exit` are never run by the model, which tells you to type them. Commands that end or replace the conversation run after the reply ends.
+
+  Behaviour change: the model's `switch_model` tool now asks you to approve each model change. Before, a request in chat switched the model with no question. Nothing is needed to keep the new behaviour; to switch without being asked, type `/model <model>` yourself.
+
+- 2c90bd2: A scheduler service can be stopped, started and inspected by name from any shell. `namzu schedule service install --name <name>` now records the service and the home it serves in `~/.namzu/schedule/services.json`, and `namzu schedule service status|start|stop|logs|uninstall <name>` (new optional name) and `--service <name>` on the job commands act on that service's home without setting `NAMZU_HOME`. New: `namzu schedule service list [--json]`. Install now refuses a `--name` that is already recorded for a different home; uninstall the other service or pick another name. Nothing existing changes: without a name every command acts on the current `NAMZU_HOME` as before.
+
+### Patch Changes
+
+- Updated dependencies [109d0fc]
+- Updated dependencies [109d0fc]
+- Updated dependencies [431e297]
+- Updated dependencies [266aa39]
+- Updated dependencies [109d0fc]
+  - @namzu/anthropic@7.2.1
+  - @namzu/openai@4.6.0
+  - @namzu/sdk@68.0.0
+  - @namzu/browser@3.0.0
+  - @namzu/computer-use@4.4.0
+  - @namzu/ollama@2.4.0
+  - @namzu/openrouter@3.3.0
+  - @namzu/sandbox@43.0.0
+
+## 55.0.0
+
+### Major Changes
+
+- c1989fd: The interactive terminal now starts in auto mode by default. The old default was `prompt` (ask before changes); the new one is `auto`, the mode in which a second model checks each action that would otherwise ask you and blocks the risky ones.
+
+  It applies only when nothing chose a mode: no `--permission-mode`, no `--yolo` or `--dangerously-skip-permissions`, and no `permissions.defaultMode` in your user file, the managed file or the project's file (a project's `defaultMode` keeps the terminal out of auto and starts it in `prompt`, as before). It does not apply when `permissions.disableAutoMode: true` is set anywhere, and the terminal starts in `prompt` as before when the classifier cannot reach a model (for example a `permissions.autoMode.model` this machine has no credential for). `namzu exec`, `exec --json`, scheduled runs, sub-agents and workflows, Pals, and the sessions Desktop and ACP clients own keep their current modes.
+
+  `namzu peers send` with no `--mode` now acts in the mode a new terminal would plan to start in, so it reaches a terminal in its default (auto). A script that sends to a terminal that started in `prompt` because auto could not be used there, or to one someone switched to `prompt`, passes `--mode prompt`.
+
+  To keep being asked before changes, set this in `~/.namzu/config.yaml`:
+
+  ```yaml
+  permissions:
+    defaultMode: prompt
+  ```
+
+  or start with `--permission-mode prompt`, or press Shift+Tab once. `permissions.disableAutoMode: true` removes auto mode altogether.
+
+  Also in this release:
+
+  - The first time a terminal starts in auto because of the default, the transcript shows a one-time notice saying so, what auto does, how to change it and that `/permissions` explains the modes. It is recorded as `autoModeDefault` in `~/.namzu/acknowledgements.json` and never shown when you chose auto yourself. A later `/model` that takes a terminal in its default into or out of auto says so in one line.
+  - When auto mode gets no verdict three times in a row (the model cannot be reached, or its answers cannot be read), the turn stops with one sentence and nothing runs. If you chose auto, it stays on: send a message to try again or press Shift+Tab. A terminal in auto only by default goes back to asking before changes, as it does after too many blocks; `/permissions auto` turns it on again. `exec` says the same and exits 1, and in Desktop each refused call says the turn was stopped. A call held back for want of a verdict is told it may be tried again, not that it was blocked, and a command too long for the check to read is told to be split up.
+  - The Settings row for `permissions.defaultMode` shows auto as its default for the terminal, and clearing a saved value now asks first, since it turns auto back on; the agent's `get_settings` reports that default with the same note. `/permissions` with details says when auto is the terminal's default.
+
+- ce8b85d: Namzu now removes old conversations by default, and keeps prompt history across conversations.
+
+  What changes for you: `cleanupPeriodDays` (default 30, minimum 1) removes a conversation from this computer when nothing in it has changed for that many days. The sweep runs at most once a day when the terminal app starts. It never touches a conversation with an open turn, a live writer, a desktop-started conversation or an untrusted folder. The first start after upgrading only counts and tells you once, and deletes nothing for seven days; a period you set yourself applies at once. To keep everything, set `cleanupPeriodDays: 3650` (or any large number) in `~/.namzu/config.yaml` before then; a project file cannot set it. The same start clears old scratch folders, dead hook folders and dangling short names from the private temp folder.
+
+  New: `~/.namzu/history.jsonl` (mode 0600) records the prompts you send from the box, so Up and Ctrl+R in a new conversation recall the project's earlier ones; pasted text is read back from the conversation's log, not copied. Set `promptHistory: false` to stop writing it. The first start in a project seeds it from its newest 20 conversations.
+
+- 1e2106a: Commands are spelled as words, never with a hyphen, and a scheduler service
+  command now sits under `schedule service`. The old spellings stop running:
+  typed, each prints one line naming the new one (and exits 64 on the command
+  line). Change scripts and habits as follows.
+
+  - `namzu schedule run-now <job>` is `namzu schedule run <job>`.
+  - `namzu schedule install`, `uninstall`, `status`, `start`, `stop`, `logs` and
+    `daemon` are `namzu schedule service install`, `uninstall`, `status`,
+    `start`, `stop`, `logs` and `daemon`. The job commands (`add`, `list`,
+    `run`, `pause` and the rest) stay where they were.
+  - `namzu state move-legacy` is `namzu state move legacy`.
+  - `namzu skills-json` is `namzu skills list --json`, printing the same JSON.
+    `namzu skills` alone now shows usage; the human list is `namzu skills list`,
+    and `--audit` goes with it (`namzu skills list --audit`).
+  - `namzu providers-json` is `namzu providers list --json`, printing the same
+    JSON. `namzu providers list` prints a short table.
+  - `/add-dir`, `/release-notes` and `/terminal-setup` are `/add dir`,
+    `/release notes` and `/terminal setup`. Typing only the first word of one of
+    them shows the usage of its second word.
+
+  One old spelling keeps working on purpose: a scheduler service installed
+  before this release starts `schedule daemon`, and that form still runs the
+  scheduler so the installed service does not break. Reinstalling it with
+  `namzu schedule service install` rewrites it to `schedule service daemon`. A
+  scheduled run's read-only floor now lets `schedule service status` and
+  `schedule service logs` through, as it did `status` and `logs`.
+
+- 735ab77: A message from a terminal in another permission mode is no longer refused: the receiving terminal now **holds** it for its person, and so it does every agent's message while it is in bypass mode (a terminal in bypass used to refuse a sender in any other mode, and accept one in bypass too). The sender is told `held` with the reason. The person sees one line and `/peers` lists it with an Allow-once row and a Deny row; allowing queues it under the mode the terminal is in now and remembers nothing, denying refuses it, and a message nobody answers for ten minutes expires. The sender hears `queued`, `refused` or `expired` afterwards. A person's own message (`namzu send`) is unchanged.
+
+  `namzu peers send` can no longer be sure of acceptance, so it has a new receipt, **Held**, and a new exit status **4**. A script that treated exit 1 as "the other terminal is in a different mode" must handle 4 as well (and `--json`'s `status` can now be `held`). Nothing in a config file keeps the old behaviour: to avoid held mail, send from the same mode as the receiver (`--mode`) and do not message a terminal in bypass.
+
+  New and additive: your Namzu network. On a private network the interactive terminal finds your other machines running Namzu, with no pairing and no account. `/peers` and `namzu peers list` show every machine's sessions (name, project folder, state, permission mode, role); `namzu peers send` and `send_session_message` reach a session on another machine by name or `machine/name`; a new machine joins with one Allow on any machine (`/peers` or `namzu peers allow`), and any member can `remove` a lost one; `namzu peers role` (also `/peers role` and the model's `set_session_role` tool) describes what a session is for, which reaches the model as context and never grants a permission, approves anything or changes the permission mode; `namzu peers add <host[:port]>`, `join`, `status`, `rename`, `on`, `off` and `log` cover networks without multicast (WSL2's default for one), the machine's name and the audit log. Messages across machines are wrapped as untrusted peer context and held under the rules above. Settings: `network.enabled` (`auto` by default: interactive terminals on a network known to be private; never for `exec`, scheduled runs or any headless host), `network.acceptMail` and `network.machineName`, your own config file only. `NAMZU_NETWORK=off` is a hard stop. Nothing is created under `~/.namzu/network` until the network runs.
+
+  Your Namzu network starts without a person typing anything: a machine with no network looks around for five seconds before it creates one; with exactly one network nearby it asks it to let it join (one line with the code, and `/peers cancel` or `namzu peers cancel` to withdraw), and two machines that started together and each created a network merge: the younger asks the older, whose person sees one request and one Allow. With two or more networks nearby it asks none and `/peers` (or `namzu peers join`) lists one address for each. A machine name is sent to that one network's members only; nothing is admitted without that network's own Allow. New: `namzu peers cancel` and the `/peers cancel` verb; `namzu peers list` says why its list has no machines after a removal; a message to a machine that left says so.
+
+  Wording: modes are named as the screen names them (the kernel's `classify` is `auto`) in notices, held-mail reasons, `list_sessions` and the wrapper of a message from another terminal. Only JSON (`--json`, files) keeps the internal name. The held-mail rows in `/peers` fit 80 columns, with the reason on the Held line.
+
+  A role reaches the model as request-only context on every request while it is set (after the history, never in it), so the first request after it was set already has it and a resume or a compaction cannot lose it; nothing is re-armed and a cleared role simply stops being said. The audit log now records role changes (who, target, the size and a hash of the text) and every mail decision (accepted, held, allowed, denied, expired, refused) on both machines with a direction, never message text, and mail between two terminals of one machine is written too when the network runs. The leader lock is renewed every tick and a lock not renewed for 30 seconds is taken over, so a process number reused after a restart cannot keep the network from starting; a bridge record started by a session's own tool is refused.
+
+  Your Namzu network, hardened: the model's `set_session_role` refuses a target on another machine (the person sets it with `/peers role`); `allow`, `remove` and allowing held mail are refused to a command a Namzu session ran; remote mail is checked again against the terminal's mode when it arrives, so a switch to bypass after it was admitted does not let it in. Because a removal now always takes the machines the removed one admitted along, `namzu peers remove` without `--and-its-admissions` no longer leaves them in. `namzu peers allow <name>` refuses a name that two requests share. Held mail is told `expired` to its senders when the terminal that holds it closes.
+
+  Trusted networks: the first Allow on a network can also trust it ("Allow and trust this network (Network 1)" in `/peers`, `namzu peers allow <code> --trust [--as <name>]`); afterwards a new machine that asks from that network joins without asking, with one line on every terminal ("<machine> joined your Namzu network automatically (trusted network <name>). `namzu peers untrust <name>` stops that.") and an audit entry. A network counts only when its gateway's hardware address can be read without administrator rights; otherwise it is unknown and always asks. On other networks (café, office, hotel, a guest's Wi-Fi) the one-time Allow stays. `namzu peers networks [rename <name> <new name>]` and `namzu peers untrust <name>` list, rename and remove them, and `/peers` has a Trusted networks section with a "Stop trusting" row. New setting `network.autoAdmit`: `trusted-networks` (default), `never` (always ask) or `always` (any private network joins without asking: anyone on that network can then join and see your sessions; the Settings screen says so before saving). WSL2 in NAT mode gives each WSL2 machine a network of its own; use mirrored networking to share one trusted network. `/peers` lists this terminal's own session first under its machine.
+
+### Minor Changes
+
+- ce8b85d: An API key you add with `/auth` is now stored once, in `accounts.json`, instead of also being copied into `api-keys.json`. Startup finds it from the account, so nothing changes for you. A copy an earlier version left behind is removed at the first start, only when it is exactly the account's key, with a one-line notice; a different key is kept. Removing an account removes its key, so a key you typed in the picker that is identical to an account's is retired too and goes if you remove the account. `/logout <provider>` (and Desktop's remove key) removes the saved key and only the `/auth` accounts holding that same key; accounts with other keys stay, and the next oldest becomes the startup key. If an account cannot be removed, the saved key is kept and you are told. If you go back to an older version, it does not find a retired key in `api-keys.json` and shows the provider as not detected; the key is still in the account, and adding it again with the older version's key entry restores it.
+- ce8b85d: A project's local settings now live in `.namzu/settings.local.json` instead of `namzu.config.local.json` at the top of the folder, and `.namzu/settings.json` is read as a second shared project file beside `namzu.config.json`.
+
+  What you see: a "don't ask again" answer and `/permissions add` are saved to `.namzu/settings.local.json`. The first session in a trusted folder moves an existing `namzu.config.local.json` there: it copies the file's exact bytes, reads them back, and keeps the same bytes in the Namzu home as `~/.namzu/backups/projects/<folder>/namzu.config.local.json.backup.<ms>` before it removes the old file. Nothing to do; the saved answers keep working. To undo it, copy that backup back to `namzu.config.local.json` and delete `.namzu/settings.local.json`. The old file stays (and is still read, under the new one) when git tracks it, when it is not valid JSON, when both files hold different settings, when it changed while it was being moved, or when the backup could not be written; the session start says why in one sentence, once, until that changes. The global git ignore line is now `**/.namzu/settings.local.json*` (the old `**/namzu.config.local.json` line stays), written after `/permissions add` and `remove` too, and at session start when a local file exists; when git still would not ignore the file, the session start says so once.
+
+  An answer is no longer saved in three cases, and the answer says so: the folder is not trusted (its local file was never read there), git tracks the local file, or the rule looks like it holds a password or a token (for example `curl -u user:pass`, `mysql -p<password>`, an `Authorization:` header). It holds for the conversation only, also across `/permissions add` and `remove`, and `/permissions remove <rule>` takes it out. `/permissions add` refuses the last two, and both `/permissions add` and `remove` refuse a folder that is not trusted.
+
+  One change to notice: in a folder whose `.namzu` is a link, answers were saved to `namzu.config.local.json` at the top of the folder; now Namzu does not write through the link, so they hold for the conversation only, and the answer says so. Make `.namzu` a real folder to keep them.
+
+  `.namzu/settings.json` takes the same keys and limits as `namzu.config.json`; where both set a key, `.namzu/settings.json` wins, and both files' rules and hooks apply. `namzu doctor` and `/status` say when both files of a layer are there so you can keep one. A scheduled job pins `.namzu/settings.json` once it holds hooks, servers, plugins or permissions; a job confirmed before that is not stopped. `namzu state` names an old `namzu.config.local.json` while it is there, and its JSON report gains `legacyLocalConfig`. The Desktop commit preview leaves Namzu's local settings files out (`skippedLocalSettings`) and refuses a commit that names one.
+
+- 9ebda0f: `namzu login claude` now works from a shell that cannot take a paste (a chat tool's shell, a script). When standard input is not a terminal and closes, the command no longer fails: it keeps the sign-in for 10 minutes in an owner-only file under the Namzu home (`login-pending/anthropic.json`, never printed), prints the address, and exits 0 meaning "waiting for the code". Finish with `namzu login claude --code <code>`, where the value is the bare code, `code#state` or the finished address. A missing, expired or state-mismatched sign-in is refused in plain words. A script that treated exit 0 as "signed in" should check for the stored credential or run `--code` before relying on it. The interactive terminal flow and the Codex sign-in are unchanged.
+- ce8b85d: `namzu state` now names the state an earlier Namzu kept inside a project's own
+  `.namzu` folder (`cli.json`, `projects/`, `sessions/`, `checkpoints/`,
+  `worktrees/` and the rest) as `legacy`, where it used to count `cli.json` and
+  `projects/` as current runtime state and miss `projects/prj_*` entirely; the
+  memory curation log in the Namzu home is no longer called legacy. The new
+  `namzu state move legacy` moves that state into `~/.namzu/legacy/<folder>/<time>/`
+  when you ask (`--dry-run` lists what would move): only in a folder you trust,
+  only names an earlier Namzu wrote, never what git tracks or a git worktree with
+  changes, and a copy across disks is compared with the original before the
+  original is removed. Until you move it, a session in a trusted git checkout
+  adds one block to the clone's `info/exclude` so git does not list it, and says
+  so once. Nothing to do unless you want the old files out of the folder.
+- a611250: In WSL, the terminal now uses a Claude or Codex sign-in made in Namzu Desktop on Windows when the terminal has none of its own for that provider, so you no longer have to sign in again on the terminal. It reads Desktop's sign-in file in place and writes refreshes back to that same file under the same lock, so there is one sign-in, not two copies that invalidate each other. A sign-in made on the terminal always wins and is kept separate, and `namzu logout` in the terminal never signs Desktop out. To keep the terminal to its own sign-ins, set `shareDesktopSignIn: false` in your config file or `NAMZU_SHARE_DESKTOP_SIGNIN=0`. Nothing changes outside WSL, with `NAMZU_HOME` set, or for a terminal that already has its own sign-in.
+- ce8b85d: Saved state is no longer lost when the terminal, the Desktop engine and `namzu exec` change it at the same time. `config.yaml`, `trust.json`, `mcp-approvals.json` and the tip and hint counters are now changed under a lock file beside them (`<file>.lock`) and re-read under it, so two changes made together are both kept; a Settings save holds that lock across its checks and its writes. If another Namzu process keeps the lock for more than about two seconds, the change is refused with "... is being saved by another Namzu process right now, so this change was not made. Try again in a moment." A lock left behind by a process that has exited, by one that could not write its lock (a full disk), or by an earlier process that had the same pid is taken over by the next change, so it never blocks the file for good; `namzu doctor` names one it finds.
+
+  A damaged `trust.json` or `mcp-approvals.json` (not valid JSON, the wrong shape, or a newer version) used to read as empty, and the next folder trust or server approval replaced it, losing every earlier one. Now it trusts and approves nothing, is copied to `~/.namzu/backups/<file>.corrupted.<epoch ms>`, and any change to it is refused with a sentence naming the file, the copy and the newest recovery copy (with the time it was taken, and that the change it was taken for is not in it). To go on, either fix the file, or start a new list: press `s` in the trust box (a new list with this folder), or run `namzu mcp approve --new-list`; the old file stays in `backups/`. `namzu exec` names the list instead of saying nobody trusted the folder; creating a Pal is refused before anything is made. An empty or blank file reads as no file.
+
+  Before each change, `config.yaml`, `trust.json`, `mcp-approvals.json`, `accounts.json` and `preferences.json` are copied to `~/.namzu/backups/<file>.backup.<epoch ms>` (mode 0600, at most one a minute per file, five kept). `namzu mcp remove` also cuts the removed server, with its headers and environment, out of every `config.yaml` copy. A `config.yaml` that does not parse is still refused, now naming the newest copy. `namzu doctor` has a new `runtime.state-files` line that names an unreadable list or lock and says where the copies are, and `namzu state` counts `backups/`, `accounts.json` and `mcp-approvals.json` as configuration. Nothing is restored on its own: to go back, close Namzu and copy a `.backup.` file over the file.
+
+### Patch Changes
+
+- 9ebda0f: Fix the Claude sign-in failing with "Authorization failed / Invalid request format": the sign-in address now asks for the scopes the sign-in page registers (adding `user:plugins` and `user:privacy_consents:write`) and sends a 32-byte state.
+- ce8b85d: The old-conversation sweep no longer removes a conversation that a scheduled job delivers its results to (or has results queued for), so a monthly job keeps reaching the conversation that made it. The seven-day notice period now starts when the notice is shown on screen, not when it is written. Prompt history trims by time, and conversations the desktop app started are no longer copied into it.
+- ce8b85d: A folder whose `.namzu` is the live Namzu home no longer gets a git exclude block or an "earlier Namzu" notice. The notice says git does not list the untracked part, since git still lists tracked files. `namzu state move legacy` across file systems keeps folder modes and times, and `namzu state` counts the home's `legacy/` folder as `legacy` instead of `unknown`. The refusal for `#note` when no stored memory is open no longer says Namzu could not open the folder's saved data.
+- ce8b85d: `#note` and `/memory add` no longer write into the repository's
+  `.namzu/MEMORY.md`. A session refused at start (no provider yet, an unknown
+  provider, an account to sign in again, plugins that would not load) now saves
+  the note to this folder's stored memory under the Namzu home, as a working
+  session does, and keeps the `--type` you gave. Where no stored memory is open,
+  while the first session is still starting or when Namzu could not open the
+  folder's saved data, the note is not saved and the terminal says so. If you
+  used that fallback to add notes for your whole team, edit `.namzu/MEMORY.md`
+  by hand; it is still read into every prompt.
+- ce8b85d: The worktree location error and the Settings placeholder now say that new worktrees go in the Namzu home by default, not inside the project. Nothing changes where they are made; clear the setting to keep the default.
+- ce8b85d: Namzu creates its home folder (`~/.namzu` or `NAMZU_HOME`) with mode 0700 when
+  it is the one creating it, and the `/restore` copies under `file-history/` and
+  the `logs/` folder of crash logs are owner-only too. A home that already exists
+  keeps its mode; the conversation index inside it is narrowed to 0600 on the
+  next start. A `/restore` still writes back each file's own mode.
+- Updated dependencies [c1989fd]
+- Updated dependencies [735ab77]
+- Updated dependencies [ce8b85d]
+- Updated dependencies [ce8b85d]
+- Updated dependencies [ce8b85d]
+- Updated dependencies [ce8b85d]
+- Updated dependencies [ce8b85d]
+- Updated dependencies [ce8b85d]
+  - @namzu/sdk@67.0.0
+  - @namzu/browser@3.0.0
+  - @namzu/computer-use@4.4.0
+  - @namzu/anthropic@7.2.0
+  - @namzu/ollama@2.4.0
+  - @namzu/openai@4.5.0
+  - @namzu/openrouter@3.3.0
+  - @namzu/sandbox@42.0.0
+
 ## 54.0.0
 
 ### Major Changes

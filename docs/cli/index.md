@@ -3,13 +3,15 @@
 * [Process-local model profiles](model-profiles.md) - Export main, side and delegated model choices, effort, output allowance and automatic-summary window for one process.
 
 * [Pals in the CLI](pals.md) - Saved identities, local guest computers, terminal chat and exact conversation ownership.
+* [Command words and help](command-words.md) - How commands are spelled, `namzu help`, help before the Namzu home exists, and the retired spellings with what to type instead.
 * [namzu computer](computer.md) - Check, set up and stop the Windows Pal computer, in plain words and as JSON lines for Desktop.
 * [Local authenticated Pal channel adapters](pal-channels.md) - Private local fixture verification, shared SDK inboxes and native recorded reply/review-action routing.
 
 * [Sending spans and metrics to a collector](telemetry-export.md) - opt in with NAMZU_ENABLE_TELEMETRY or telemetry.otlp and the CLI sends spans and metrics to an OpenTelemetry collector.
-* [Updates](updates.md) - Background updates in the terminal: which installs update themselves, the safety steps, the `updates` keys and environment variables, and `namzu upgrade`.
+* [Updates](updates.md) - Background updates in the terminal: which installs update themselves, the safety steps, the `updates` keys and environment variables, and `namzu update`.
 * [Installing and reopening Namzu](installation.md) - Correct shell commands, installer diagnostics and portable conversation resume handoffs.
 * [Code analysis in the terminal](code-analysis.md) - The `code_analysis` tool: cited, paged lookups of a string, its function, source and callers; where its index lives, what it costs, and the `codeAnalysis` key that turns it off.
+* [Image generation](image-generation.md) - The `generate_image` tool: create and edit images with the person's subscription plan whichever model leads, when it is offered, where the files go, and the `imageGeneration` key.
 * [Auto model routing](auto-model-routing.md) - `model: auto` and the `routing` block: per-task fast, default or big model, sized by the decision model, failing open to `routing.default`.
 * [Decision points](decision-points.md) - `decision.points`: yes/no questions the CLI can ask the decision model beside its own rule, in `off`, `shadow` or `on` mode, starting with whether a finished reply is worth a chime.
 * [Scheduled tasks](scheduled-tasks.md) - Prompts that run later in a folder while namzu is closed: jobs, the required permission set, approvals, missed runs, notifications and history.
@@ -17,8 +19,9 @@
 * [The scheduler service](scheduler-service.md) - Installing the scheduler under systemd, launchd, Windows Task Scheduler and WSL; single owner, upgrades, status, uninstall.
 * [Web search](web-search.md) - Explicit provider-hosted search, source links, and shell-independent activity.
 * [Opening a page in your browser](open-url.md) - The open_url tool: which sessions have it, how it reaches the browser on each platform (the Windows browser under WSL), its review, and what its result claims.
-* [Computer use settings](computer-use-settings.md) - `computerUse.enabled` (off by default, user and managed files only) and `computerUse.deniedApps`, where each is checked, and what the Settings rows do.
+* [Computer use settings](computer-use-settings.md) - `computerUse.enabled` (off by default, user and managed files only), `computerUse.browserWindows` (look, ask or act in your own browser window) and `computerUse.deniedApps`, where each is checked, and what the Settings rows do.
 * [The browser](browser.md) - The browser the interactive terminal drives: which browser runs where, profiles and `namzu browser login`, the `browser.sites` rules, the review screen, the pause when a page needs you, and what the controls do not stop.
+* [Print mode and the prompt argument](print-mode.md) - namzu "<prompt>" and namzu -p "<prompt>": the first message of the session, the headless answer that runs namzu exec, which options -p takes, and the print-only options refused without it.
 * [Startup time](startup.md) - What loads before the first screen or request, the lazy command list, the compile cache, how `exec` treats piped input, and `scripts/bench-startup.mjs` with reference numbers.
 
 * [Conversation evidence](conversation-evidence.md) - Bounded recovery of retained original tool and assistant output after compaction.
@@ -40,8 +43,12 @@ The operator application.
 * [Managed Git worktrees](worktrees.md) - Create separate checkouts, fork a settled conversation into one, and reopen its project.
 * [Session storage](session-storage.md) - Every file the CLI keeps under NAMZU_HOME, the one log per session, the rebuildable index, and which files are safe to delete.
 * [Watching a session from another terminal](watching-a-session.md) - `namzu watch` and `namzu send`: follow a running or finished session from a second terminal, say something to it as yourself, what each can and cannot do, states and exit statuses.
-* [Messages between live terminals](peer-messaging.md) - Discover independent terminals in the same project and send attributed context at safe request boundaries, from a terminal or with `namzu peers`.
+* [Messages between live terminals](peer-messaging.md) - Discover independent terminals on this computer and send attributed context at safe request boundaries, from a terminal or with `namzu peers`.
+* [Teammates](teams.md) - How teammates are turned on (the teams.enabled setting, NAMZU_TEAMS and --teams), how a teammate's permission asks and plans reach you, its hook events, the team on the terminal (rows, transcript, stop, /team, the task list), the limits that apply, and where they do not run.
+* [Your Namzu network](namzu-network.md) - See your other machines and their sessions, message them, give them roles, and let a new machine join with one Allow.
 * [Accounts in the terminal](accounts.md) - `/auth` and `--account`: choose the account a conversation uses, add a Codex sign-in or labelled API key, and what happens when an account runs out of allowance.
+* [namzu auth](auth.md) - `namzu auth login`, `logout` and `status`: sign in or out, and list stored or detected credentials as usable or expired, never printing a secret.
+* [namzu state purge](state-purge.md) - Delete what Namzu keeps in its home for one project or all of them: what is listed, how it asks, and what it refuses.
 * [Provider credentials and private state](credentials.md) - Existing subscription profiles, credential discovery, the provider list and its credential entry, and Windows and POSIX storage privacy checks.
 * [Native conversation engines](native-engines.md) - Installed native execution, engine catalogues, exact durable continuation, live reviews and confirmed shutdown.
 
@@ -50,7 +57,7 @@ The operator application.
 * [Where tools run](tool-boundary.md) - Host execution under the permission system by default, a path outside the working directory as an approval request, the opt-in sandbox and its per-command escape, and WSL.
 * [Permission modes](permission-modes.md) - The six modes (prompt, accept-edits, plan, bypass, auto, strict), the flags and Shift+Tab that reach them, what bypass and auto still ask, the `permissions.defaultMode`, `disableBypassMode`, `disableAutoMode` and `autoMode` settings, and how the auto classifier picks its model.
 * [Permission layers and remembered answers](permission-layers.md) - How the permissions tables of the config layers combine (a deny from any layer wins), where "don't ask again" is written, and which shell commands run without a prompt.
-* [Launch flags](launch-flags.md) - `--provider`, `--model`, `--effort` and `--permission-mode` on the interactive session: session-only, how they combine with the saved choice and `--yolo`, and what happens when one cannot be honoured.
+* [Launch flags](launch-flags.md) - `--provider`, `--model`, `--effort` and `--permission-mode` on the interactive session: session-only, how they combine with the saved choice and `--dangerously-skip-permissions`, and what happens when one cannot be honoured.
 * [Flags for one run](run-flags.md) - `--append-system-prompt`, `--allowed-tools`, `--disallowed-tools`, `--fallback-model` and `--max-budget-usd`: where each goes, how each combines with the config, and what a bad value does.
 * [Proxies and certificates](network.md) - `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` for providers, tool servers and the web tools, `NODE_EXTRA_CA_CERTS`, a client certificate, the doctor row, and what the setting does not reach.
 * [Adding a directory](add-dir.md) - How a session lets the file tools reach a directory besides the working directory, and what changes for the tools, the sandbox and the model.
@@ -61,8 +68,12 @@ The operator application.
 * [Turn limits](turn-limits.md) - Limits for interactive and headless turns, headless override flags and honest closing stop reasons.
 * [Slash commands](slash-commands.md) - Every builtin slash command the interactive session answers to, one line each, with the composer keys that are not commands.
 * [Plugins](plugins.md) - Trusted extension loading, live contributions and session enable/disable controls.
+* [Installed plugins](plugin-records.md) - The install records, the settings that turn an installed plugin on, how it meets discovery and trust, and `namzu plugin list`, `details`, `enable` and `disable`.
+* [Install plugins](plugin-install.md) - `namzu plugin install`, `update`, `uninstall`, `prune` and `marketplace add`, `list`, `remove` for folders, archives and marketplaces: the preview of everything a plugin runs, the digest you accept, scopes, exit codes and what a crash leaves behind.
+* [Marketplaces and downloads](plugin-marketplaces.md) - `namzu plugin marketplace add` from a repository or an https address, `marketplace update`, how an address is read, the safe way Git and downloads are run, entry sources and pins, `--ref` and `--sparse`, the block list and `plugin update` with the change in what runs.
 * [namzu plugin validate](plugin-validate.md) - Check a plugin folder and every part it carries without running anything from it: problems with file and line, the codes, the JSON shape and the exit statuses.
 * [Skills](skills.md) - Where SKILL.md skills come from and which tier wins a name, how the model is offered them and loads one with the skill tool, which directory it is told a skill's files are in, the manifest budget, tool gating, and the skills config keys.
+* [namzu skills add, create and remove](skills-add.md) - Add skills from a zip, .skill, .md or folder, write one from flags and remove one: the checks, what is asked before a skill that can run commands, backups, the provenance file, the JSON shapes and the exit statuses.
 * [Where files go](where-files-go.md) - The two-line standing guidance on where a session puts what it creates, and the home-folder startup line.
 * [The composer prefixes](composer-prefixes.md) - What a line starting with `!` or `#` does in the composer: a command run on the host without the model, or a note remembered, and what the model learns of either.
 * [Composer triggers](composer-triggers.md) - Words in a message that name one namzu action for it — the hypermode keyword, save-as-skill phrases in English and Turkish — how they are matched and shown, Alt+W, what they change about the turn, and the composerTriggers key that turns them off.
@@ -97,9 +108,12 @@ The operator application.
 * [CLI ACP live input](acp.md) - Owned live operator messages, bounded receipt reconciliation and safe delegation wait release.
 * [namzu workspaces (preview)](workspaces.md) - Workspaces (project folders) with tabs and tiled panes of live sessions in one terminal, opened with `←` from a conversation or by the command: status dots, panes and tabs, keys, mouse, the tab bar, theme colours, starting a session on an account, the remembered layout, the navigate-key setting, a session that stops, and the plain fallback.
 * [Pasting images into the composer](clipboard-and-images.md) - Which key pastes an image on each platform, how WSL reaches the Windows clipboard, what a paste of file paths does, and what each message means.
-* [Goals](goals.md) - `/goal`: how a goal continues, how it ends, and ending it by the record of the work (confirmed, stated and not checked, not confirmed), with the `goal.confirmedBy` setting, `--confirmed-by`, the refusal bound and whose record counts.
+* [Goals](goals.md) - `/goal`: how a goal continues, what stops it (no progress, the same failure, an optional check-in (off by default), a token budget, a backstop), how a completion report is checked with evidence, and ending it by the record of the work, with the `goal.*` settings, `--token-budget`, `--max-rounds` and `--confirmed-by`.
 * [The setting description](setting-description.md) - The one typed description every setting has: its default, plain-worded choices and when a change applies; who reads it and the guard that keeps it complete.
 * [Settings tools for the model](agent-settings-tools.md) - get_settings and set_setting, the deferred tools that let the model read the safe settings and change one with your yes on a card: the allow-list, what is refused, who decides a value, and the Let Namzu change settings switch.
 * [Extensions](extensions.md) - Separate programs added from a signed file: what `namzu extension` does, the notice you acknowledge once, updates that ask for more, the licence key, what the host refuses at run time and how a running extension says so.
 * [Extension manifest](extension-manifest.md) - The namzu-extension.json a package carries: permissions with a purpose each, data and retention, languages, the process entry, licensing and signing, and the fields refused in this version.
+* [Customize in Desktop](desktop-customize.md) - the Customize page: Skills, Connectors and Plugins, a skill's detail with Overview and Contents, a plugin's detail, the connectors table, the ways in, and the host methods behind it.
+* [Record your screen in Desktop](desktop-record-your-screen.md) - Windows only: a recording of pictures, the controls you use, ordinary text and optional voice kept in memory, the chooser and pill, the limits, the review sheet, how it becomes a message and a skill through the save card, the Privacy settings and the antivirus note.
 * [Extensions in Desktop](desktop-extensions.md) - Settings, Extensions: one row for each extension and its own screen, the notice screen, What is collected, the pages an extension draws in the main pane, where its tray mark belongs and the namzu/extensions methods.
+* [Releasing by hand](releasing.md) - `pnpm release local` and `pnpm release desktop`: the checks, the gate record, signing in to npm, dry runs, the Windows packaging step and the feed upload.

@@ -23,6 +23,7 @@ export type {
 	PalReferenceImageImportOptions,
 	PalReferenceImageToolOptions,
 } from './pals/reference-images.js'
+export type { PresentedFile } from './tools/builtins/present-file.js'
 export type { ViewImageToolOptions } from './tools/builtins/view-image.js'
 export type * from './types/message/index.js'
 export type * from './types/message/inbound-delivery.js'
@@ -180,6 +181,12 @@ export type {
 	ShellCompressOptions,
 	ShellCompressResult,
 } from './utils/shell-compress.js'
+export type { FileLockOptions, FileLockState, FileLockSyncOptions } from './utils/file-lock.js'
+export type {
+	StateBackupFileOptions,
+	StateBackupOptions,
+	StateFileCopy,
+} from './utils/state-backup.js'
 
 export type { QueryParams } from './runtime/query/index.js'
 export type {
@@ -318,6 +325,13 @@ export type {
 export type { TaskContextScope } from './store/task/context.js'
 
 export type { TaskToolScope } from './tools/task/index.js'
+export type {
+	ClaimableTaskStore,
+	FileTaskStoreConfig,
+	TaskClaimFailure,
+	TaskClaimResult,
+	TaskListErrorCode,
+} from './store/task/file.js'
 
 export type { MappedStreamEvent } from './bridge/sse/index.js'
 
@@ -395,6 +409,7 @@ export type * from './types/guardrail/index.js'
 export type {
 	HostCommandContext,
 	HostCommandDescriptor,
+	HostCommandModelRun,
 	HostCommandOutcome,
 	HostCommandRow,
 	SerializableHostCommand,
@@ -425,6 +440,7 @@ export type {
 	DiskSessionGoalStoreConfig,
 	EditSessionGoalParams,
 	InMemorySessionGoalStoreConfig,
+	ResumeSessionGoalOptions,
 	SessionGoalStore,
 } from './store/goal/index.js'
 export type { ResolveGoalRoundAuthority } from './tools/goal/index.js'
@@ -434,7 +450,12 @@ export type {
 	GoalDecisionInput,
 	GoalEnding,
 	GoalEndingReport,
+	GoalEvidence,
+	GoalJudge,
+	GoalJudgeInput,
+	GoalJudgement,
 	GoalStatement,
+	SelfAuditDecision,
 } from './tools/goal/confirmation.js'
 export type { ActiveSessionGoal } from './manager/goal/activation.js'
 export type { HandBack, HandBackKind } from './types/session/hand-back.js'
@@ -740,6 +761,67 @@ export type {
 	ResolvePeerRuntimeDirOptions,
 } from './peers/dir.js'
 export type { PeerExchange, PeerRecord } from './peers/record.js'
+export type { RemoteOrigin } from './peers/protocol.js'
+export type { RoleContextInput } from './peers/envelope.js'
+export type {
+	Admission,
+	Advertisement,
+	AuditEntry,
+	AuditEventName,
+	AuditSink,
+	AutoAdmitSetting,
+	DgramLike,
+	DgramSocketLike,
+	DiscoveredEndpoint,
+	DiscoveryHub,
+	FakeDiscovery,
+	FileAuditSinkOptions,
+	CommandRunner,
+	Gateway,
+	GatewayReader,
+	NetworkIdentityOptions,
+	SystemGatewayOptions,
+	HeldMail,
+	HostPort,
+	ListenAddress,
+	ComputerSecretRead,
+	ComputerSecretSource,
+	ReadSecretOptions,
+	LocalSession,
+	MailDecision,
+	MailDecisionInput,
+	MailSetting,
+	ManualClock,
+	HeldEntry,
+	HoldQueueOptions,
+	MachineKey,
+	MdnsOptions,
+	MembershipState,
+	MembershipView,
+	NetworkClock,
+	NetworkDiscovery,
+	NetworkErrorCode,
+	NetworkEvent,
+	NetworkHost,
+	NetworkRef,
+	NetworkService,
+	NetworkServiceOptions,
+	NetworkState,
+	NetworkStatus,
+	NetworkStore,
+	NetworkStoreOptions,
+	PendingJoin,
+	PrivateInterfaceOptions,
+	RemoteMail,
+	ResolveSecretDeps,
+	ResolveSecretInput,
+	Revocation,
+	RosterMachineView,
+	RosterSession,
+	RosterView,
+	TargetResolution,
+	TrustedNetwork,
+} from './network/index.js'
 export type { AccountBoundRecord } from './types/session/records.js'
 export type {
 	Account,
@@ -811,3 +893,19 @@ export type {
 } from './pals/activity/subscription-policy.js'
 export type { PalActivitySubscriptionRunnerOptions } from './pals/activity/subscriptions.js'
 export type { PalActivityCausalityOptions } from './pals/activity/causality.js'
+
+export type {
+	CreateTeamInput,
+	MailDraft,
+	MailEntry,
+	MailKind,
+	MailReadOptions,
+	ReserveMemberInput,
+	TeamBackendKind,
+	TeamConfig,
+	TeamMember,
+	TeamStoreErrorCode,
+	TeamStoreOptions,
+	TeammateBackend,
+	TeammateStartSpec,
+} from './teams/index.js'

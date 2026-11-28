@@ -26,6 +26,8 @@ export interface RuntimeCommand {
 	extraEnv?: Readonly<Record<string, string>>
 	/** The app's own version, told to the host at initialize. Read from the app, never written here. */
 	clientVersion?: string
+	/** Capabilities added to the app's own at each `initialize`, read when the host starts. */
+	capabilities?: () => readonly string[]
 	/**
 	 * Chooses the engine at every start. When present, `program`, `args` and `env` above are only
 	 * the defaults the launcher's spawn specification is laid over.
@@ -45,6 +47,15 @@ export class RuntimeClient extends EventEmitter {
 	private palInboxStart = false
 	supportsPalInboxStart(): boolean {
 		return this.palInboxStart
+	}
+	private agentBrowserPane = false
+	/**
+	 * The engine takes the Browser pane's events (`namzu/browser/pane/event` and `/state`), so its
+	 * browser tools can work in a tab of the pane. Whether it does is up to the engine at each
+	 * session: it asks for the pane only when this app named the capability at `initialize`.
+	 */
+	supportsAgentBrowserPane(): boolean {
+		return this.agentBrowserPane
 	}
 	private palComputerControl = false
 	supportsPalComputerControl(): boolean {
@@ -73,6 +84,11 @@ export class RuntimeClient extends EventEmitter {
 	/** The engine takes the person's answer to a question it asked; without it no card is drawn for one. */
 	supportsQuestionAnswer(): boolean {
 		return this.questionAnswer
+	}
+	private browserRevoke = false
+	/** The engine takes back a browser's click-and-type yes when the person revokes it here. */
+	supportsBrowserRevoke(): boolean {
+		return this.browserRevoke
 	}
 	private conversationActions = false
 	supportsConversationActions(): boolean {
@@ -119,6 +135,21 @@ export class RuntimeClient extends EventEmitter {
 	/** A host that predates the skills list does not list `namzu/skills/list`. */
 	supportsSkillsList(): boolean {
 		return this.skillsList
+	}
+	private skillsCatalog = false
+	/** A host that predates the skill catalog does not list its three methods. */
+	supportsSkillsCatalog(): boolean {
+		return this.skillsCatalog
+	}
+	private skillsManage = false
+	/** A host that predates adding skills does not list stage, install, create and remove. */
+	supportsSkillsManage(): boolean {
+		return this.skillsManage
+	}
+	private pluginsManage = false
+	/** A host that predates installing plugins does not list the marketplace and plugin methods. */
+	supportsPluginsManage(): boolean {
+		return this.pluginsManage
 	}
 	private browserStatus = false
 	/** A host that predates the browser status does not list `namzu/browser/status`. */
@@ -379,7 +410,7 @@ export class RuntimeClient extends EventEmitter {
 		})
 		const result = (await this.request(
 			'initialize',
-			desktopInitializeParams(command.clientVersion),
+			desktopInitializeParams(command.clientVersion, command.capabilities?.()),
 			30_000,
 		)) as AcpInitializeResult
 		this.promptAttachments = result.promptAttachments === true
@@ -403,6 +434,9 @@ export class RuntimeClient extends EventEmitter {
 		this.mcpServers = offers('mcpServers')
 		this.userMcpServers = offers('userMcpServers')
 		this.skillsList = offers('skillsList')
+		this.skillsCatalog = offers('skillsCatalog')
+		this.skillsManage = offers('skillsManage')
+		this.pluginsManage = offers('pluginsManage')
 		this.browserStatus = offers('browserStatus')
 		this.hooksView = offers('hooksView')
 		this.standingInstructions = offers('standingInstructions')
@@ -418,9 +452,11 @@ export class RuntimeClient extends EventEmitter {
 		this.liveInput = offers('liveInput')
 		this.livePermissionMode = offers('livePermissionMode')
 		this.questionAnswer = offers('questionAnswer')
+		this.browserRevoke = offers('browserRevoke')
 		this.pals = offers('pals')
 		this.palInboxStart = offers('palInboxStart')
 		this.palComputerControl = offers('palComputerControl')
+		this.agentBrowserPane = offers('agentBrowserPane')
 		if (
 			result.agentInfo?.name !== 'namzu' ||
 			!REQUIRED_EXTENSIONS.every((method) => result.extensions?.includes(method))
@@ -469,6 +505,18 @@ export class RuntimeClient extends EventEmitter {
 	}
 	answer(id: string | number, result: unknown): void {
 		this.write({ jsonrpc: '2.0', id, result })
+	}
+	/** Answers a request of the host with an error: plain words, and a stable word to pick wording by. */
+	answerError(id: string | number, code: number, message: string, reason?: string): void {
+		this.write({
+			jsonrpc: '2.0',
+			id,
+			error: { code, message, ...(reason ? { data: { code: reason } } : {}) },
+		})
+	}
+	/** Says something to the host that needs no answer. */
+	notify(method: string, params: Record<string, unknown>): void {
+		this.write({ jsonrpc: '2.0', method, params })
 	}
 	private write(value: unknown): void {
 		if (!this.child || this.closed) return

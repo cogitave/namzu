@@ -150,6 +150,7 @@ describe('the typed setting description', () => {
 			'plugins.enabled': 'next-start',
 			'telemetry.otlp.endpoint': 'next-start',
 			modelCatalogueRefresh: 'next-start',
+			shareDesktopSignIn: 'next-start',
 			routing: 'next-start',
 			format: 'next-start',
 			model: 'next-start',
@@ -243,7 +244,9 @@ describe('the typed setting description', () => {
 		expect(text('updates.auto')).toMatch(/^on\. Off in automated runs/)
 		expect(text('learningGenerator.enabled')).toBe('on')
 		expect(text('composerTriggers.languages')).toBe('English, Turkish')
-		expect(text('permissions.defaultMode')).toBe('Ask before risky actions')
+		expect(text('permissions.defaultMode')).toBe(
+			'A model decides. In the terminal app, when a model can check actions; otherwise Ask before risky actions.',
+		)
 		expect(text('sandbox.enabled')).toMatch(/^off\./)
 		// Words written by hand are left alone.
 		expect(text('limits.maxIterations')).toBe('no limit')
@@ -261,6 +264,14 @@ describe('the words of the apply sentence', () => {
 		expect(appliesTextFor({ path: 'limits.maxIterations', appliesWhen: 'next-conversation' })).toBe(
 			'Applies to new conversations. Open ones keep what they have.',
 		)
+	})
+
+	it('reads the computer use switch every turn, and its denied apps once per conversation', () => {
+		expect(appliesWhenFor('computerUse.enabled')).toBe('next-turn')
+		expect(appliesTextFor({ path: 'computerUse.enabled', appliesWhen: 'next-turn' })).toBe(
+			'Applies from your next message.',
+		)
+		expect(appliesWhenFor('computerUse.deniedApps')).toBe('next-conversation')
 	})
 
 	it('keeps the old name of a renamed row as a search word', () => {
@@ -307,10 +318,19 @@ describe('where each setting sits', () => {
 		expect(sectionOf('browser.enabled')?.description).not.toMatch(/only the terminal app/i)
 	})
 
+	it('puts the image generation switch in Tools, worded for the person, not the vendor tool', () => {
+		const row = sectionOf('imageGeneration.enabled')
+		expect(row?.section).toBe('tools')
+		expect(row?.label).toBe('Image generation')
+		expect(row?.description).toMatch(/^Create and edit images with your .+ plan/)
+		expect(row?.description).not.toMatch(/codex|gpt-image/i)
+		expect(row?.default).toBe(true)
+	})
+
 	it('keeps the terminal app rows apart from the command line rows', () => {
 		const terminal = SETTING_DESCRIPTORS.filter((entry) => entry.section === 'terminal')
 		for (const row of terminal) {
-			const app = /^(tui\.|composerTriggers\.|statusLine$)/.test(row.path)
+			const app = /^(tui\.|composerTriggers\.|network\.|statusLine$)/.test(row.path)
 			if (!app) expect(row.group, row.path).toBe('command-line')
 			else expect(row.group, row.path).toMatch(/^terminal-/)
 		}

@@ -29,6 +29,7 @@ The kernel.
 
 * [Native structured output](native-structured-output.md) - Query response schemas, local validation and bounded correction.
 * [Native provider admission](native-provider-capabilities.md) - Explicit driver support and fallback route checks.
+* [Prompt cache routing](prompt-cache-routing.md) - The conversation cache key and the opening bytes the subscription route keeps identical between requests.
 
 * [Structured output review](structured-output-review.md) - Parsed-result validation, bounded corrections and checkpoint recovery.
 * [Tool call budgets](tool-call-budget.md) - Durable per-turn admissions, batch limits and recovery accounting.
@@ -38,6 +39,7 @@ The kernel.
 * [Tool discovery](tool-discovery.md) - Deferred tool search, host readiness, source-bound receipts and allowed-tool filtering.
 * [Toolsets](toolsets.md) - The unit every tool comes from, its composable wrappers, and combineToolsets's atomic conflict detection.
 * [Host capabilities](host-capabilities.md) - Reusable per-run instructions, toolsets, guardrails, prompt contributions and model settings for runAgent.
+* [The common plugin layout](common-plugin-layout.md) - How a plugin folder written in the layout other tools share is read: which file speaks, every field, the findings and the refusals.
 * [Plugin toolsets and lifecycle](plugins.md) - File and in-code plugins, source ownership, MCP servers, request context and revocation.
 * [Tool metadata and selectors](tool-metadata-and-selectors.md) - ToolDefinition.metadata as a host-only, never-on-the-wire data bag, matchesToolSelector's three selector shapes, and how an MCP server's annotations land in it.
 * [Portable tool schemas](tool-schema-portability.md) - One rendering valid in draft-07 and 2020-12, the profile that defines it, the normaliser that enforces it, and the sibling sweep for an undescribed field.
@@ -46,6 +48,7 @@ The kernel.
 
 * [The computer_use tool](computer-actions.md) - Fitted, numbered screenshots and the coordinate contract, a screenshot after every action, batches, zoom, wait, windows, provider gating and exact per-host action declarations.
 * [The computer-use host contract](computer-use-host.md) - Physical pixels at the host boundary, the display a capture shows, and the optional window, region-capture and accessibility-tree methods behind their capability flags.
+* [The native helper](native-helper.md) - namzu-native, the compiled helper that replaces the PowerShell scripts behind Windows computer use: its namzu-native/1 line protocol, refs, fingerprints, key names, DPI math, conformance vectors and CI.
 * [The foreground ladder](foreground-ladder.md) - How computer use takes the user's screen when background delivery is impossible: idle gate, screen lease, watched burst, conditional restore, the one question, the Escape stop and security refusals, with every threshold.
 * [Local Pal computers](local-pal-computer.md) - Persistent local container desktops with Pal-owned volumes, authenticated guest control, explicit installation and shared SDK admission.
 * [Code analysis](code-analysis.md) - The code_analysis tool and CodeAnalysisProvider: a paged, cited index of JavaScript and TypeScript that finds a string, the function around it, its source and its callers, with observed, inferred and coverage evidence.
@@ -55,6 +58,7 @@ The kernel.
 * [Framework and computer-use gap audit](framework-gap-audit.md) - Verified boundaries against Pydantic AI, AG-UI and OpenBot, with next acceptance checks.
 
 * [Model-owned reasoning capabilities](model-reasoning.md) - Provider-neutral catalogue metadata and exact session effort menus.
+* [Fast mode on OpenAI models](fast-mode.md) - The fast and ultrafast tiers on the API key and the Codex subscription, which models admit them, what is refused before any request, how the served tier is read back and what each costs.
 * [Model prices, and what an absent one means](model-prices.md) - Optional per-million rates on ModelInfo, why a driver omits a rate it never learned, and how a reader renders the absence.
 
 * [Tool execution barriers](tool-execution.md) - Explicit batch ordering while independent read segments remain parallel.
@@ -79,6 +83,7 @@ The kernel.
 * [Zen and Zen Go](zen.md) - Native model protocol routing, conversation attribution, validated reasoning replay and catalogue limits.
 * [Bounded file discovery](file-discovery.md) - Explicit glob scope, incremental sandbox enumeration and recoverable incomplete results.
 * [File tools - reads, edits and searches](file-tool-limits.md) - The read size and token caps, the read-before-edit rule, grep output modes and paging, and the combined result budget for one assistant message.
+* [Handing a file to the person](present-file.md) - The present_file tool: the roots and file checks, the refusals, the shared fact, and the terminal row and desktop card.
 * [Bounded code execution](code-execution.md) - Opt-in tool batching, structured results and interpreter resource limits.
 * [Advisory context](advisory-context.md) - Public trajectory records, source attribution, bounded text and consultation limits.
 * [Answer verification](verification.md) - Command-backed review, cancellation, interrupted checks and honest completion boundaries.
@@ -91,6 +96,8 @@ The kernel.
 * [Ids](ids.md) - Opaque UUIDs, nominal entity types and strict storage admission.
 * [Delegation events](delegation-events.md) - What the kernel says when a turn delegates to a child session, which fields a host may act on, which are captions for a screen, and what the logs keep.
 * [Cross-session peer messaging (SDK)](peer-messaging.md) - The live-session registry, the namzu-peer/1 transport and the runtime-context rendering a delivered message or notice.
+* [Teams (SDK)](teams.md) - The membership file, member names, mailboxes and orphan sweep that teammates stand on, with the locking rules, the files and the limits.
+* [Your Namzu network (SDK)](namzu-network.md) - How machines of one person find each other, join with one Allow, share a roster and roles, and exchange held-or-delivered messages, with the files, wire protocol and limits.
 * [Hook events](hooks.md) - The events the kernel fires for extensions and shell hooks (`turn_start`, `turn_end`, `session_start`, …), what each carries, which can answer with a verdict, the exit codes and JSON a shell hook answers with, and the limits on what a hook may decide.
 * [Skills and allowed-tools](skills.md) - Loading a SKILL.md through the skill tool, the directory a host tells the model a skill's files are in, and allowed-tools as a turn-scoped pre-approval that never narrows the tool set.
 * [The bash tool](bash-tool.md) - Which shell the bash tool runs a command in, on the host and in a sandbox, and how the permission rules follow that choice.
@@ -103,6 +110,7 @@ The kernel.
 * [The salience-scored working set](salience-working-set.md) - Context scoring, multimodal token estimates, retention and recovery limits.
 
 * [Accounts](accounts.md) - More than one credential per provider: the account registry, its additive accounts.json store, the account_bound session record and the usage_limit error code.
+* [State file locks and recovery copies](state-files.md) - The lock-file protocol for small files several processes change, and the recovery copies kept in the Namzu home before such a file is replaced or when it cannot be read.
 
 * [Session log](session-log.md) - The one append-only, hash-chained JSONL file per session: record schema, turn rules, the fold, and the layout under NAMZU_HOME.
 

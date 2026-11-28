@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import {
+	COMMON_LAYOUT_MAX_AGENTS,
+	COMMON_LAYOUT_MAX_COMMANDS,
+	COMMON_LAYOUT_MAX_MCP_SERVERS,
+	COMMON_LAYOUT_MAX_SKILLS,
 	MAX_AGENT_DIRS_PER_PLUGIN,
 	MAX_COMMAND_DIRS_PER_PLUGIN,
 	MAX_CONNECTORS_PER_PLUGIN,
@@ -227,6 +231,15 @@ export type PluginHookEvent =
 	 */
 	| 'user_prompt_expansion'
 	/**
+	 * A shell command written inside a skill or a custom command is about to run
+	 * while that text loads (`!`cmd`` or a fenced block opened with three backticks
+	 * and a bang), after the permission check allowed it and before it starts.
+	 * Carries `toolName`, `toolInput` (`command`), `toolCallId` (new for each
+	 * command) and `skillShell`. `skip` refuses that one command, which stays
+	 * out of the text; `continue` with `halt` stops the whole load.
+	 */
+	| 'pre_skill_shell_command'
+	/**
 	 * A task is being created (`task_create`), before it is. Carries `task`.
 	 * `skip` refuses it, and the reason reaches the model.
 	 */
@@ -237,6 +250,16 @@ export type PluginHookEvent =
 	 * reason reaches the model.
 	 */
 	| 'task_completed'
+	/**
+	 * A teammate has finished its turn and is about to go idle. Carries
+	 * `teammateName` and `teamName`. `skip` keeps it working: the reason is sent
+	 * to it as feedback (shell exit code 2).
+	 */
+	| 'teammate_idle'
+	/** A teammate was started. Carries `teammateName` and `teamName`. Observational. */
+	| 'teammate_start'
+	/** A teammate left the team (shut down, stopped or ended). Carries `teammateName` and `teamName`. Observational. */
+	| 'teammate_stop'
 	| 'pre_llm_call'
 	| 'post_llm_call'
 	| 'iteration_start'
@@ -287,8 +310,12 @@ export function assertPluginHookEvent(event: PluginHookEvent): void {
 		case 'directory_added':
 		case 'instructions_loaded':
 		case 'user_prompt_expansion':
+		case 'pre_skill_shell_command':
 		case 'task_created':
 		case 'task_completed':
+		case 'teammate_idle':
+		case 'teammate_start':
+		case 'teammate_stop':
 		case 'pre_llm_call':
 		case 'post_llm_call':
 		case 'iteration_start':
@@ -483,6 +510,22 @@ export interface PluginPromptExpansionInfo {
 	readonly commandSource?: string
 }
 
+/** Who asked for a skill or command to load, on `pre_skill_shell_command`. */
+export type PluginSkillShellInvoker = 'user' | 'model' | 'other'
+
+/** What a `pre_skill_shell_command` hook is shown beside the command itself. */
+export interface PluginSkillShellInfo {
+	/** The skill or command whose text holds the shell command, without the slash. */
+	readonly commandName: string
+	/** Where it came from (`user`, `project`, `plugin`, `skill`, `system`), when known. */
+	readonly commandSource?: string
+	/**
+	 * `user` for a command the person typed, `model` for the skill tool, `other`
+	 * for a preload into a sub-agent or anything not known.
+	 */
+	readonly invokedBy: PluginSkillShellInvoker
+}
+
 /** What a task hook is shown. */
 export interface PluginTaskInfo {
 	/** Absent on `task_created`: the task has no id yet. */
@@ -538,8 +581,17 @@ export interface PluginHookContext {
 	readonly instructions?: PluginInstructionsInfo
 	/** The command that expanded, on `user_prompt_expansion`. */
 	readonly expansion?: PluginPromptExpansionInfo
+	/** The skill or command that holds the shell command, on `pre_skill_shell_command`. */
+	readonly skillShell?: PluginSkillShellInfo
 	/** The task, on `task_created` and `task_completed`. */
 	readonly task?: PluginTaskInfo
+	/**
+	 * The teammate's name, on `teammate_idle`, `teammate_start` and `teammate_stop`, and on
+	 * `task_created` and `task_completed` when a teammate makes or completes the task.
+	 */
+	readonly teammateName?: string
+	/** The team that teammate belongs to; present wherever `teammateName` is. */
+	readonly teamName?: string
 	/** The pass, on `pre_compact` and `post_compact`. */
 	readonly compaction?: PluginCompactionInfo
 	readonly toolName?: string
@@ -761,46 +813,56 @@ export type PluginHookResultFor<E extends PluginHookEvent> = E extends 'user_pro
 	? Extract<PluginHookResult, { action: 'continue' | 'annotate' | 'skip' | 'error' }>
 	: E extends 'user_prompt_expansion'
 		? Extract<PluginHookResult, { action: 'continue' | 'annotate' | 'skip' | 'error' }>
-		: E extends
-					| 'pre_model_switch'
-					| 'elicitation'
-					| 'elicitation_result'
-					| 'task_created'
-					| 'task_completed'
+		: E extends 'pre_skill_shell_command'
 			? Extract<PluginHookResult, { action: 'continue' | 'skip' | 'error' }>
-			: E extends 'post_model_switch'
-				? Extract<PluginHookResult, { action: 'continue' | 'annotate' | 'error' }>
-				: E extends 'directory_added' | 'instructions_loaded'
-					? Extract<PluginHookResult, { action: 'continue' }>
-					: E extends 'subagent_start'
-						? Extract<PluginHookResult, { action: 'continue' | 'annotate' | 'error' }>
-						: E extends 'pre_tool_use'
-							? Extract<PluginHookResult, { action: 'continue' | 'skip' | 'modify' | 'error' }>
-							: E extends 'post_tool_use'
-								? Extract<PluginHookResult, { action: 'continue' | 'replace' | 'retry' | 'error' }>
-								: E extends 'post_tool_use_failure'
-									? Extract<PluginHookResult, { action: 'continue' | 'error' }>
-									: E extends 'permission_request'
-										? Extract<PluginHookResult, { action: 'continue' | 'skip' }>
-										: E extends 'pre_compact'
-											? Extract<
-													PluginHookResult,
-													{ action: 'continue' | 'annotate' | 'skip' | 'error' }
-												>
-											: E extends 'turn_end' | 'subagent_stop'
-												? Extract<PluginHookResult, { action: 'continue' | 'skip' | 'error' }>
-												: E extends 'session_start'
-													? Extract<PluginHookResult, { action: 'continue' | 'annotate' }>
-													: E extends
-																| 'turn_interrupt'
-																| 'session_end'
-																| 'notification'
-																| 'turn_failure'
-																| 'permission_denied'
-																| 'file_changed'
-																| 'cwd_changed'
-														? Extract<PluginHookResult, { action: 'continue' }>
-														: Extract<PluginHookResult, { action: 'continue' | 'error' }>
+			: E extends
+						| 'pre_model_switch'
+						| 'elicitation'
+						| 'elicitation_result'
+						| 'task_created'
+						| 'task_completed'
+						| 'teammate_idle'
+				? Extract<PluginHookResult, { action: 'continue' | 'skip' | 'error' }>
+				: E extends 'post_model_switch'
+					? Extract<PluginHookResult, { action: 'continue' | 'annotate' | 'error' }>
+					: E extends 'directory_added' | 'instructions_loaded'
+						? Extract<PluginHookResult, { action: 'continue' }>
+						: E extends 'subagent_start'
+							? Extract<PluginHookResult, { action: 'continue' | 'annotate' | 'error' }>
+							: E extends 'pre_tool_use'
+								? Extract<PluginHookResult, { action: 'continue' | 'skip' | 'modify' | 'error' }>
+								: E extends 'post_tool_use'
+									? Extract<
+											PluginHookResult,
+											{ action: 'continue' | 'replace' | 'retry' | 'error' }
+										>
+									: E extends 'post_tool_use_failure'
+										? Extract<PluginHookResult, { action: 'continue' | 'error' }>
+										: E extends 'permission_request'
+											? Extract<PluginHookResult, { action: 'continue' | 'skip' }>
+											: E extends 'pre_compact'
+												? Extract<
+														PluginHookResult,
+														{
+															action: 'continue' | 'annotate' | 'skip' | 'error'
+														}
+													>
+												: E extends 'turn_end' | 'subagent_stop'
+													? Extract<PluginHookResult, { action: 'continue' | 'skip' | 'error' }>
+													: E extends 'session_start'
+														? Extract<PluginHookResult, { action: 'continue' | 'annotate' }>
+														: E extends
+																	| 'turn_interrupt'
+																	| 'session_end'
+																	| 'notification'
+																	| 'turn_failure'
+																	| 'permission_denied'
+																	| 'file_changed'
+																	| 'cwd_changed'
+																	| 'teammate_start'
+																	| 'teammate_stop'
+															? Extract<PluginHookResult, { action: 'continue' }>
+															: Extract<PluginHookResult, { action: 'continue' | 'error' }>
 
 /** The event and its handler verdict stay correlated, including in hook arrays. */
 export type PluginHookDefinition<E extends PluginHookEvent = PluginHookEvent> =
@@ -846,6 +908,19 @@ export interface PluginMCPServerConfig {
 	readonly connectTimeoutMs?: number
 }
 
+/**
+ * A server a plugin reaches over the network instead of starting. It is read
+ * and reported; nothing connects to it yet, and the plugin file holds no
+ * secret (a header value may name an environment variable as `${NAME}`).
+ */
+export interface PluginRemoteMCPServerConfig {
+	readonly name: string
+	readonly url: string
+	/** Absent means `http`. */
+	readonly transport?: 'http' | 'sse'
+	readonly headers?: Readonly<Record<string, string>>
+}
+
 // ---------------------------------------------------------------------------
 // Plugin manifest — validated at load time
 // ---------------------------------------------------------------------------
@@ -872,6 +947,8 @@ export interface PluginManifest {
 	 */
 	readonly hookEntries?: Readonly<Record<string, unknown>>
 	readonly mcpServers?: readonly PluginMCPServerConfig[]
+	/** Servers reached over the network: read and reported, never started by the lifecycle. */
+	readonly remoteMcpServers?: readonly PluginRemoteMCPServerConfig[]
 	readonly connectors?: readonly string[]
 	readonly personas?: readonly string[]
 	/**
@@ -890,6 +967,11 @@ export interface PluginManifest {
 	readonly platforms?: readonly string[]
 	/** Runtime versions the plugin supports. Absent means any. */
 	readonly engines?: { readonly namzu?: string }
+	/**
+	 * Which layout the manifest was read from. Set only by the common-layout
+	 * reader, never by the schema: a `plugin.json` cannot claim it.
+	 */
+	readonly layout?: 'common'
 }
 
 export const PluginMCPServerConfigSchema = z
@@ -899,6 +981,15 @@ export const PluginMCPServerConfigSchema = z
 		args: z.array(z.string()).optional(),
 		env: z.record(z.string(), z.string()).optional(),
 		connectTimeoutMs: z.number().int().positive().max(3_600_000).optional(),
+	})
+	.strict()
+
+export const PluginRemoteMCPServerConfigSchema = z
+	.object({
+		name: z.string().min(1),
+		url: z.string().min(1).max(2048),
+		transport: z.enum(['http', 'sse']).optional(),
+		headers: z.record(z.string(), z.string()).optional(),
 	})
 	.strict()
 
@@ -912,29 +1003,51 @@ const PluginRelativeDirSchema = z
 		'must be a folder inside the plugin, with no ".." and no absolute path',
 	)
 
-export const PluginManifestSchema = z.object({
-	name: z
-		.string()
-		.min(1)
-		.max(PLUGIN_NAME_MAX_LENGTH)
-		.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Plugin name must be lowercase kebab-case'),
-	version: z.string().min(1),
-	description: z.string().min(1),
-	author: z.string().optional(),
-	instructions: z.string().min(1).optional(),
-	tools: z.array(z.string()).max(MAX_TOOLS_PER_PLUGIN).optional(),
-	skills: z.array(z.string()).max(MAX_SKILLS_PER_PLUGIN).optional(),
-	hooks: z.array(z.string()).max(MAX_HOOKS_PER_PLUGIN).optional(),
-	hookEntries: z.record(z.string(), z.unknown()).optional(),
-	mcpServers: z.array(PluginMCPServerConfigSchema).max(MAX_MCP_SERVERS_PER_PLUGIN).optional(),
-	connectors: z.array(z.string()).max(MAX_CONNECTORS_PER_PLUGIN).optional(),
-	personas: z.array(z.string()).max(MAX_PERSONAS_PER_PLUGIN).optional(),
-	commands: z.array(PluginRelativeDirSchema).max(MAX_COMMAND_DIRS_PER_PLUGIN).optional(),
-	agents: z.array(PluginRelativeDirSchema).max(MAX_AGENT_DIRS_PER_PLUGIN).optional(),
-	/** Operating systems the plugin supports, as `process.platform` names them. Absent means all. */
-	platforms: z.array(z.string().min(1)).max(16).optional(),
-	/** Runtime versions the plugin supports. Absent means any. */
-	engines: z.object({ namzu: z.string().min(1).max(200).optional() }).optional(),
+const makePluginManifestSchema = (limits: {
+	readonly mcpServers: number
+	readonly skills: number
+	readonly commands: number
+	readonly agents: number
+}) =>
+	z.object({
+		name: z
+			.string()
+			.min(1)
+			.max(PLUGIN_NAME_MAX_LENGTH)
+			.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Plugin name must be lowercase kebab-case'),
+		version: z.string().min(1),
+		description: z.string().min(1),
+		author: z.string().optional(),
+		instructions: z.string().min(1).optional(),
+		tools: z.array(z.string()).max(MAX_TOOLS_PER_PLUGIN).optional(),
+		skills: z.array(z.string()).max(limits.skills).optional(),
+		hooks: z.array(z.string()).max(MAX_HOOKS_PER_PLUGIN).optional(),
+		hookEntries: z.record(z.string(), z.unknown()).optional(),
+		mcpServers: z.array(PluginMCPServerConfigSchema).max(limits.mcpServers).optional(),
+		remoteMcpServers: z.array(PluginRemoteMCPServerConfigSchema).max(limits.mcpServers).optional(),
+		connectors: z.array(z.string()).max(MAX_CONNECTORS_PER_PLUGIN).optional(),
+		personas: z.array(z.string()).max(MAX_PERSONAS_PER_PLUGIN).optional(),
+		commands: z.array(PluginRelativeDirSchema).max(limits.commands).optional(),
+		agents: z.array(PluginRelativeDirSchema).max(limits.agents).optional(),
+		/** Operating systems the plugin supports, as `process.platform` names them. Absent means all. */
+		platforms: z.array(z.string().min(1)).max(16).optional(),
+		/** Runtime versions the plugin supports. Absent means any. */
+		engines: z.object({ namzu: z.string().min(1).max(200).optional() }).optional(),
+	})
+
+export const PluginManifestSchema = makePluginManifestSchema({
+	mcpServers: MAX_MCP_SERVERS_PER_PLUGIN,
+	skills: MAX_SKILLS_PER_PLUGIN,
+	commands: MAX_COMMAND_DIRS_PER_PLUGIN,
+	agents: MAX_AGENT_DIRS_PER_PLUGIN,
+})
+
+/** The same shape with the larger limits a plugin in the common plugin layout may use. */
+export const CommonLayoutManifestSchema = makePluginManifestSchema({
+	mcpServers: COMMON_LAYOUT_MAX_MCP_SERVERS,
+	skills: COMMON_LAYOUT_MAX_SKILLS,
+	commands: COMMON_LAYOUT_MAX_COMMANDS,
+	agents: COMMON_LAYOUT_MAX_AGENTS,
 })
 
 // ---------------------------------------------------------------------------

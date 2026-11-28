@@ -3,9 +3,23 @@ import { z } from 'zod'
 
 import { parseAllowedTools } from '../../authorization/skill-grant.js'
 import { forkedSkillReportNote } from '../../compaction/loaded-skills.js'
+import {
+	type SkillShellHookOptions,
+	createSkillShellHook,
+	createToolSkillShellHost,
+	skillShellAllow,
+} from '../../skills/inline-shell-host.js'
+import {
+	type InlineShellBlock,
+	InlineShellError,
+	expandInlineShell,
+	findInlineShell,
+	substituteEscaped,
+} from '../../skills/inline-shell.js'
+import type { PluginSkillShellInvoker } from '../../types/plugin/index.js'
 import type { Sandbox } from '../../types/sandbox/index.js'
 import { isInvocableBy, skillInvocation } from '../../types/skills/index.js'
-import type { SkillHooksPlan, ToolContext } from '../../types/tool/index.js'
+import type { SkillHooksPlan, ToolContext, ToolResult } from '../../types/tool/index.js'
 import { defineTool } from '../defineTool.js'
 
 export { parseAllowedTools }
@@ -80,6 +94,38 @@ export interface SkillToolOptions {
 	 * given. The skill is still LOADED from the registry's own path.
 	 */
 	readonly resolveModelDirectory?: SkillDirectoryResolver
+	/**
+	 * Run the shell commands a skill's text holds (`!`cmd`` and a fenced block
+	 * opened with three backticks and a bang) while the skill loads. Absent, the
+	 * text is handed over as written and nothing runs.
+	 */
+	readonly shell?: SkillToolShellOptions
+}
+
+/** What the host says about the shell commands inside a skill's text. */
+export interface SkillToolShellOptions {
+	/** True while commands in skill text must not run; read at each load. */
+	readonly disabled?: () => boolean
+	/**
+	 * Where a skill came from, as the label a hook is told (`user`, `project`,
+	 * `plugin`, `system`), and whether its commands may run at all: a skill from
+	 * a tool server or other remote source, or a project's before its folder is
+	 * trusted, gets `block` and its commands become a placeholder. A host that
+	 * gives this function and answers `undefined` for a skill has not placed it,
+	 * and that skill's commands do not run either.
+	 */
+	readonly sourceOf?: (skill: string) =>
+		| {
+				readonly source?: string
+				readonly block?: InlineShellBlock
+		  }
+		| undefined
+	/** The hook manager of the session; absent, no hook is asked. */
+	readonly hooks?: () => SkillShellHookOptions['manager']
+	/** The session's id, as a hook is told it. */
+	readonly sessionId?: () => string
+	/** A line for the person: a refused command, a hook's own message. */
+	readonly warn?: (line: string) => void
 }
 
 const inputSchema = z.object({
@@ -315,6 +361,17 @@ function pageSkillBody(input: {
 
 export const SKILL_TOOL_NAME = 'skill'
 
+/**
+ * A skill that could not load because a command in it failed, was refused or
+ * was stopped, as the tool's own failure. `undefined` for anything else,
+ * including the turn's own cancellation, which belongs to the turn.
+ */
+function shellLoadFailure(error: unknown, context: ToolContext): ToolResult | undefined {
+	if (context.abortSignal.aborted) return undefined
+	if (!(error instanceof InlineShellError)) return undefined
+	return { success: false, output: '', error: error.message }
+}
+
 /** The tool a skill that sets `context: fork` is handed to. */
 const DELEGATION_TOOL_NAME = 'Agent'
 
@@ -324,6 +381,70 @@ const DELEGATION_TOOL_NAME = 'Agent'
  */
 export function createSkillTool(options: SkillToolOptions = {}) {
 	const resolveModelDirectory = options.resolveModelDirectory
+	// A load that ran commands is read again for each page of a long skill, and
+	// must not run them again: the first load's text is kept for its pages.
+	const expanded = new Map<string, string>()
+	const expandShell = async (input: {
+		readonly name: string
+		readonly body: string
+		readonly args: string | undefined
+		readonly directory: string | undefined
+		readonly allowedTools: readonly string[] | undefined
+		readonly invokedBy: PluginSkillShellInvoker
+		readonly context: ToolContext
+		readonly reuse: boolean
+	}): Promise<string> => {
+		const shell = options.shell
+		if (shell === undefined || findInlineShell(input.body).length === 0) return input.body
+		const key = `${input.name}\u0000${input.body}`
+		const kept = input.reuse ? expanded.get(key) : undefined
+		if (kept !== undefined) return kept
+		const where = shell.sourceOf?.(input.name)
+		// A host that answers where skills come from, and has no answer for this one, has not
+		// placed it: its commands do not run.
+		const block: InlineShellBlock | undefined =
+			shell.disabled?.() === true
+				? 'off'
+				: shell.sourceOf !== undefined && where === undefined
+					? 'remote'
+					: where?.block
+		const values: Record<string, string> = { $ARGUMENTS: input.args?.trim() ?? '' }
+		if (input.directory !== undefined) {
+			values['${CLAUDE_SKILL_DIR}'] = input.directory
+			values['${NAMZU_SKILL_DIR}'] = input.directory
+		}
+		const text = substituteEscaped(input.body, values)
+		const hook = createSkillShellHook({
+			manager: shell.hooks?.(),
+			sessionId: shell.sessionId?.() ?? String(input.context.sessionId),
+			...(input.context.turnId !== undefined ? { turnId: String(input.context.turnId) } : {}),
+			signal: input.context.abortSignal,
+			info: {
+				commandName: input.name,
+				...(where?.source !== undefined ? { commandSource: where.source } : {}),
+				invokedBy: input.invokedBy,
+			},
+		})
+		const allow = skillShellAllow(input.allowedTools, {
+			...(input.directory !== undefined ? { skillDirectory: input.directory } : {}),
+		})
+		const result = await expandInlineShell(text, {
+			host: createToolSkillShellHost({
+				context: input.context,
+				...(allow ? { allow } : {}),
+			}),
+			commandName: input.name,
+			...(block !== undefined ? { block } : {}),
+			...(hook
+				? { hook: (command: string) => hook(command, `skillshell_${crypto.randomUUID()}`) }
+				: {}),
+			...(shell.warn ? { warn: shell.warn } : {}),
+			signal: input.context.abortSignal,
+		})
+		if (expanded.size >= 8) expanded.delete(expanded.keys().next().value as string)
+		expanded.set(key, result)
+		return result
+	}
 	return defineTool({
 		name: SKILL_TOOL_NAME,
 		description:
@@ -511,17 +632,39 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 								),
 							)
 						: ''
-					// The delegated prompt is known before the agent starts: the host
-					// recognises the agent that receives it, among any others that
-					// start at the same time, and binds the skill's hooks to that one.
-					const forkPrompt = forkedPrompt(forkHeader, argsLine, skill.body)
-					const forkHooks = hooksPlanFor(skill, context, true, forkPrompt)
+					// The skill's hooks are read once, before any command runs: the same plan
+					// decides what its `allowed-tools` may pre-approve for its own commands as
+					// on an inline load. The delegated prompt is not known yet, so the host is
+					// told it when the hooks attach, and recognises the agent that receives it,
+					// among any others that start at the same time.
+					const forkHooks = hooksPlanFor(skill, context, true)
+					let forkBody = skill.body
+					if (forkBody !== undefined) {
+						try {
+							forkBody = await expandShell({
+								name: input.name,
+								body: forkBody,
+								args: input.args,
+								directory: skill.dirPath,
+								allowedTools: grantedTools(skill, forkHooks),
+								invokedBy: 'model',
+								context,
+								reuse: false,
+							})
+						} catch (error) {
+							const failed = shellLoadFailure(error, context)
+							if (failed) return failed
+							throw error
+						}
+					}
+					const forkPrompt = forkedPrompt(forkHeader, argsLine, forkBody)
 					const forkResult = await runForkedSkill({
 						name: input.name,
 						skill,
 						prompt: forkPrompt,
 						dispatch: context.dispatchTool,
 						hooks: forkHooks,
+						hooksPrompt: forkPrompt,
 					})
 					return forkHooks?.notice
 						? { ...forkResult, output: `[${forkHooks.notice}]\n\n${forkResult.output}` }
@@ -535,9 +678,7 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 			// that guards its work cannot be loaded, the skill's pre-approval is
 			// withheld, whatever else it says.
 			const hooksPlan = hooksPlanFor(skill, context, false)
-			const allowed = hooksPlan?.withholdGrants
-				? undefined
-				: parseAllowedTools(skill.metadata.allowedTools)
+			const allowed = grantedTools(skill, hooksPlan)
 			// Asked on every call, first page or continuation: the digest binds
 			// the answer, so a mount that changed between pages is a stale cursor
 			// rather than a second half written for a different directory.
@@ -549,99 +690,137 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 						),
 					)
 				: undefined
-			const snapshot: SkillSnapshot = {
-				name: input.name,
-				body: skill.body ?? '(this skill has no body)',
-				allowedTools: allowed,
-				// The model's path when the host gave one: `${CLAUDE_SKILL_DIR}` in a
-				// pattern is matched against a command line the model writes, and it
-				// writes the path it was told.
-				skillDirectory: resolveModelDirectory ? modelDirectory : skill.dirPath,
-				header: forkUnavailable + (resolveModelDirectory ? directoryHeader(modelDirectory) : ''),
-				invocation,
-			}
-			const digest = snapshotDigest(snapshot)
-			let start = 0
-			if (input.cursor !== undefined) {
-				const parsed = parseCursor(input.cursor)
-				if (
-					!parsed ||
-					parsed.digest !== digest ||
-					parsed.offset >= snapshot.body.length ||
-					!isCodePointBoundary(snapshot.body, parsed.offset)
-				) {
+			let loadedBody = skill.body ?? '(this skill has no body)'
+			// A skill's own hooks guard its own load-time commands, so a skill that holds
+			// commands attaches them first and takes them off again when the load fails.
+			// Any other skill keeps the rule that they go live once its instructions
+			// were delivered.
+			const attachedEarly =
+				skill.body !== undefined &&
+				options.shell !== undefined &&
+				findInlineShell(skill.body).length > 0
+					? hooksPlan?.attach()
+					: undefined
+			let delivered = false
+			try {
+				if (skill.body !== undefined) {
+					try {
+						loadedBody = await expandShell({
+							name: input.name,
+							body: skill.body,
+							args: input.args,
+							directory: resolveModelDirectory ? modelDirectory : skill.dirPath,
+							allowedTools: allowed,
+							invokedBy: 'model',
+							context,
+							reuse: input.cursor !== undefined,
+						})
+					} catch (error) {
+						const failed = shellLoadFailure(error, context)
+						if (failed) return failed
+						throw error
+					}
+				}
+				const snapshot: SkillSnapshot = {
+					name: input.name,
+					body: loadedBody,
+					allowedTools: allowed,
+					// The model's path when the host gave one: `${CLAUDE_SKILL_DIR}` in a
+					// pattern is matched against a command line the model writes, and it
+					// writes the path it was told.
+					skillDirectory: resolveModelDirectory ? modelDirectory : skill.dirPath,
+					header: forkUnavailable + (resolveModelDirectory ? directoryHeader(modelDirectory) : ''),
+					invocation,
+				}
+				const digest = snapshotDigest(snapshot)
+				let start = 0
+				if (input.cursor !== undefined) {
+					const parsed = parseCursor(input.cursor)
+					if (
+						!parsed ||
+						parsed.digest !== digest ||
+						parsed.offset >= snapshot.body.length ||
+						!isCodePointBoundary(snapshot.body, parsed.offset)
+					) {
+						return {
+							success: false,
+							output: '',
+							error: `The continuation cursor for "${input.name}" is stale or invalid. Call skill again without a cursor to read the current instructions.`,
+						}
+					}
+					start = parsed.offset
+				}
+
+				// Compiled before paging so the notice can say what the grant is, and
+				// committed only after paging succeeded: a load that fails here gave
+				// the model no instructions, so it must not have approved anything.
+				// Idempotent: a continuation call grants the same entries again, and
+				// the turn's set keeps one copy.
+				let grant: ReturnType<NonNullable<typeof context.grantSkillTools>> | undefined
+				if (allowed !== undefined && allowed.length > 0 && context.grantSkillTools) {
+					grant = context.grantSkillTools({
+						skill: skill.metadata.name,
+						allowedTools: allowed,
+						...(snapshot.skillDirectory ? { skillDirectory: snapshot.skillDirectory } : {}),
+					})
+				}
+				const notice =
+					(hooksPlan?.notice ? `\n\n[${hooksPlan.notice}]` : '') +
+					grantNotice(allowed, grant, context.grantSkillTools !== undefined)
+				const page = pageSkillBody({
+					snapshot:
+						start === 0 && argsLine
+							? { ...snapshot, header: argsLine + snapshot.header }
+							: snapshot,
+					digest,
+					start,
+					notice,
+					maxChars: context.maxToolOutputChars,
+				})
+				if (!page) {
 					return {
 						success: false,
 						output: '',
-						error: `The continuation cursor for "${input.name}" is stale or invalid. Call skill again without a cursor to read the current instructions.`,
+						error: `The model-visible tool-output budget is too small to read "${input.name}" safely. Increase maxToolOutputChars and retry.`,
 					}
 				}
-				start = parsed.offset
-			}
+				grant?.commit()
+				// Live only now that the instructions were delivered, like the grant (a skill
+				// that holds commands attached them before it ran them).
+				delivered = true
+				if (attachedEarly === undefined) hooksPlan?.attach()
+				// Kept with the conversation, so a host that continues it later can
+				// attach the same hooks again. Once, on the first page of a load.
+				let output = page.output
+				if (hooksPlan?.resumable === true && start === 0 && skill.dirPath !== undefined) {
+					const kept = context.recordSkillHooks
+						? await context
+								.recordSkillHooks({
+									skill: skill.metadata.name,
+									directory: skill.dirPath,
+									grantsWithheld: hooksPlan.withholdGrants,
+									...(context.toolUseId !== undefined ? { toolCallId: context.toolUseId } : {}),
+								})
+								.catch(() => false)
+						: false
+					if (!kept) {
+						output += `\n\n[${SKILL_HOOKS_NOT_KEPT}]`
+					}
+				}
 
-			// Compiled before paging so the notice can say what the grant is, and
-			// committed only after paging succeeded: a load that fails here gave
-			// the model no instructions, so it must not have approved anything.
-			// Idempotent: a continuation call grants the same entries again, and
-			// the turn's set keeps one copy.
-			let grant: ReturnType<NonNullable<typeof context.grantSkillTools>> | undefined
-			if (allowed !== undefined && allowed.length > 0 && context.grantSkillTools) {
-				grant = context.grantSkillTools({
-					skill: skill.metadata.name,
-					allowedTools: allowed,
-					...(snapshot.skillDirectory ? { skillDirectory: snapshot.skillDirectory } : {}),
-				})
-			}
-			const notice =
-				(hooksPlan?.notice ? `\n\n[${hooksPlan.notice}]` : '') +
-				grantNotice(allowed, grant, context.grantSkillTools !== undefined)
-			const page = pageSkillBody({
-				snapshot:
-					start === 0 && argsLine ? { ...snapshot, header: argsLine + snapshot.header } : snapshot,
-				digest,
-				start,
-				notice,
-				maxChars: context.maxToolOutputChars,
-			})
-			if (!page) {
 				return {
-					success: false,
-					output: '',
-					error: `The model-visible tool-output budget is too small to read "${input.name}" safely. Increase maxToolOutputChars and retry.`,
+					success: true,
+					output,
+					data: {
+						skill: skill.metadata.name,
+						...(modelDirectory === undefined ? {} : { directory: modelDirectory }),
+						...(allowed === undefined ? {} : { allowedTools: allowed }),
+						...(grant ? { granted: grant.granted, ignored: grant.ignored } : {}),
+						...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
+					},
 				}
-			}
-			grant?.commit()
-			// Live only now that the instructions were delivered, like the grant.
-			hooksPlan?.attach()
-			// Kept with the conversation, so a host that continues it later can
-			// attach the same hooks again. Once, on the first page of a load.
-			let output = page.output
-			if (hooksPlan?.resumable === true && start === 0 && skill.dirPath !== undefined) {
-				const kept = context.recordSkillHooks
-					? await context
-							.recordSkillHooks({
-								skill: skill.metadata.name,
-								directory: skill.dirPath,
-								grantsWithheld: hooksPlan.withholdGrants,
-								...(context.toolUseId !== undefined ? { toolCallId: context.toolUseId } : {}),
-							})
-							.catch(() => false)
-					: false
-				if (!kept) {
-					output += `\n\n[${SKILL_HOOKS_NOT_KEPT}]`
-				}
-			}
-
-			return {
-				success: true,
-				output,
-				data: {
-					skill: skill.metadata.name,
-					...(modelDirectory === undefined ? {} : { directory: modelDirectory }),
-					...(allowed === undefined ? {} : { allowedTools: allowed }),
-					...(grant ? { granted: grant.granted, ignored: grant.ignored } : {}),
-					...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
-				},
+			} finally {
+				if (!delivered) attachedEarly?.remove()
 			}
 		},
 	})
@@ -650,6 +829,19 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 /** Said to the model when a skill's hooks could not be written into the conversation's record. */
 const SKILL_HOOKS_NOT_KEPT =
 	"This conversation could not keep a record of this skill's hooks, so if it is continued later they will not be attached again: load the skill again then."
+
+/**
+ * What a skill's `allowed-tools` may pre-approve, for its own commands and its
+ * grant alike: nothing when the host withheld the pre-approval (a hook that
+ * guards its work could not be loaded, or hooks cannot be attached here). One
+ * decision, for the inline load and the delegated one.
+ */
+function grantedTools(
+	skill: { readonly metadata: { readonly allowedTools?: string } },
+	plan: SkillHooksPlan | undefined,
+): readonly string[] | undefined {
+	return plan?.withholdGrants ? undefined : parseAllowedTools(skill.metadata.allowedTools)
+}
 
 /**
  * What the host says of the hooks a skill carries, or `undefined` for a skill
@@ -785,9 +977,13 @@ async function runForkedSkill(input: {
 	readonly dispatch: NonNullable<ToolContext['dispatchTool']>
 	/** The skill's hooks, made live for the delegated agent's run only. */
 	readonly hooks?: SkillHooksPlan
+	/** The prompt the hooks are bound to, told to the host when they attach. */
+	readonly hooksPrompt?: string
 }) {
 	const { metadata } = input.skill
-	const attached = input.hooks?.attach()
+	const attached = input.hooks?.attach(
+		input.hooksPrompt !== undefined ? { prompt: input.hooksPrompt } : undefined,
+	)
 	let ended = false
 	const end = (): void => {
 		if (ended) return

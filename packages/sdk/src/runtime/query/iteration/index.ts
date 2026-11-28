@@ -1335,6 +1335,7 @@ export class IterationOrchestrator {
 							maxTokens:
 								outputCapOverride ?? step.maxResponseTokens ?? turnConfig.maxResponseTokens,
 							cacheControl: { type: 'auto' },
+							cacheKey: recorder.sessionId,
 							...(turnConfig.thinking ? { thinking: turnConfig.thinking } : {}),
 							...(stepEffort ? { effort: stepEffort } : {}),
 							...(turnConfig.speed ? { speed: turnConfig.speed } : {}),
@@ -2117,7 +2118,7 @@ export class IterationOrchestrator {
 						}
 						const endNote =
 							!forceFinalize && closingStopReason === undefined
-								? await this.askBeforeEnd()
+								? await this.askBeforeEnd(response.message.content ?? '')
 								: undefined
 						if (endNote !== undefined) {
 							recorder.pushMessage(createRuntimeContextMessage(endNote, 'progress-nudge'))
@@ -3617,14 +3618,17 @@ export class IterationOrchestrator {
 	 * for the model, or `undefined` to let the turn end. Bounded, and a hook that
 	 * fails never fails the turn.
 	 */
-	async askBeforeEnd(): Promise<string | undefined> {
+	async askBeforeEnd(finalMessage = ''): Promise<string | undefined> {
 		const hook = this.ctx.turnConfig.outcome?.beforeEnd
 		if (hook === undefined || this.beforeEndNotes >= MAX_BEFORE_END_NOTES) return undefined
 		try {
-			const note = await hook(async () => {
-				this.hydrateOutcome()
-				return await this.outcomeLedger.preview()
-			})
+			const note = await hook(
+				async () => {
+					this.hydrateOutcome()
+					return await this.outcomeLedger.preview()
+				},
+				{ finalMessage },
+			)
 			if (typeof note !== 'string' || note.trim() === '') return undefined
 			this.beforeEndNotes += 1
 			return note
@@ -3863,6 +3867,7 @@ export class IterationOrchestrator {
 				temperature: this.ctx.turnConfig.temperature,
 				maxTokens: this.ctx.turnConfig.maxResponseTokens,
 				cacheControl: { type: 'auto' },
+				cacheKey: this.ctx.recorder.sessionId,
 				...(this.ctx.turnConfig.thinking ? { thinking: this.ctx.turnConfig.thinking } : {}),
 				// This turn is a hand-maintained duplicate of the one above, which
 				// is exactly the shape a field goes missing from — so it is tested

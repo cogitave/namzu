@@ -32,6 +32,7 @@
  */
 
 import { CONVERSATION_EVIDENCE_GUIDANCE } from '../integrations/sessions/conversation-search.js'
+import { toolOnOffer } from '../permissions/tool-flags.js'
 import {
 	NAMZU_DELEGATION_DOCTRINE,
 	NAMZU_PLAN_FILE_DOCTRINE,
@@ -65,9 +66,11 @@ export const BROWSER_WEB_TASK_GUIDANCE = [
 	"- Go straight to the address the task names, or use the site's own search box, before clicking through menus.",
 	'- A navigation already returns the page; take a snapshot only when you need a fresh look. Do one action and read what came back (its Effect line) before the next one. Confirm each step on the page, not by the action having run.',
 	'- If an action changed nothing twice, do not repeat it: pick another element, scroll, wait for the text, or find another way in.',
-	'- Read pages with the browser only. Do not fetch them with the shell (curl, wget) or hand them to a delegate. If the page does not show what you need to confirm, say so in your report instead of looking for it with the shell, other tools or a delegate.',
+	'- To read what a page says (an article, a paper, documentation, a URL the person gave you), use web_fetch first: it is faster and costs less than a browser. Open the browser for a sign-in, a page drawn by script, or when you must click or type. If web_fetch returns 403, an empty page or only script, use the browser instead. A local server may be reached with a shell command, but do not fetch a public page with curl or wget or hand it to a delegate. If the page does not show what you need to confirm, say so in your report instead of looking for it with other tools or a delegate.',
+	'- Do not repeat a search query or reopen a page you already opened in this turn; use what you got.',
 	'- A value the page itself shows for this task (a code displayed in another tab, a sample entry) may be typed where that same page asks for it. Passwords and one-time codes are never typed by you: the browser refuses those fields even for a demo value the page displays. Do not wait for the person.',
 	'- When a step cannot be done or confirmed (a sign-in, or an action that still shows no change after one other way), carry on with every other step the page lets you do (a step listed after it is still yours to try unless the page blocks it) instead of stopping or retrying, then report which step was left and why.',
+	'- Ask first, then act, before an effect that leaves the page or cannot be undone (sending, posting, submitting personal data, buying, deleting, publishing, accepting terms, downloading), unless the person asked for exactly that step. A site rule or a no from the person is final: do not look for another way. In a scheduled or print run, decide instead of asking.',
 	'- Finish by checking the result on the page and report what the page showed.',
 ].join('\n')
 
@@ -108,6 +111,8 @@ export interface SessionPromptInput {
 	readonly planPath?: string | undefined
 	readonly extraSystem?: string | undefined
 	readonly systemNote?: string | undefined
+	/** See {@link SessionPromptFacts.systemOverride}. */
+	readonly systemOverride?: string | undefined
 	readonly skillsOverflowNote?: string | null | undefined
 	/** See {@link SessionPromptFacts.closingSummary}. */
 	readonly closingSummary?: boolean | undefined
@@ -124,6 +129,10 @@ export interface SessionPromptFacts {
 	readonly palBlock?: string | undefined
 	readonly environment?: string | undefined
 	readonly withheldTools?: readonly string[] | undefined
+	/** `--tools`: the only tools on offer; absent offers every tool. */
+	readonly onlyTools?: readonly string[] | undefined
+	/** `--system-prompt`: replaces the composed sections; see `composeSessionSystemPrompt`. */
+	readonly systemOverride?: string | undefined
 	readonly conversationSessions?: unknown
 	/** Written once at session start, so the prefix stays byte-stable. */
 	readonly memoryGuidance?: string | undefined
@@ -175,7 +184,10 @@ export function sessionPromptInput(
 		browserWebTask: withNote(facts.browserWebTask, BROWSER_DEFERRED_NOTE),
 		palBlock: facts.palBlock,
 		environment: facts.environment,
-		delegationAvailable: !facts.withheldTools?.includes(AGENT_LAUNCH_TOOL),
+		delegationAvailable:
+			!facts.withheldTools?.includes(AGENT_LAUNCH_TOOL) &&
+			toolOnOffer(facts.onlyTools, AGENT_LAUNCH_TOOL),
+		systemOverride: facts.systemOverride,
 		conversationEvidence: withNote(
 			facts.conversationSessions ? CONVERSATION_EVIDENCE_GUIDANCE : undefined,
 			CONVERSATION_DEFERRED_NOTE,
@@ -212,6 +224,16 @@ export function attributionNote(text: string | undefined): string | undefined {
 }
 
 export function composeSessionSystemPrompt(input: SessionPromptInput): string | undefined {
+	// `--system-prompt`: the person's text stands where Namzu's identity, working
+	// rules, guidance and environment sections would. What this turn itself adds
+	// (a mode note, a hook's notice) still follows it.
+	if (input.systemOverride !== undefined) {
+		return (
+			[input.systemOverride, input.extraSystem, input.systemNote]
+				.filter((s): s is string => Boolean(s))
+				.join('\n\n') || undefined
+		)
+	}
 	const sections: (string | null | undefined)[] = [
 		NAMZU_IDENTITY,
 		input.closingSummary === false

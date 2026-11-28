@@ -57,6 +57,7 @@ import {
 	mirrorParts,
 	moveHighlight,
 	pickSlash,
+	renamedSlash,
 	slashLine,
 	slashQuery,
 } from './composer-menu-model.js'
@@ -73,6 +74,7 @@ import {
 	ComposerPermissions,
 	ComposerSettings,
 } from './composer-settings.js'
+import { ComposerSkillSave } from './composer-skill-save.js'
 import { ComposerSlashMenu, SLASH_MENU_ID } from './composer-slash-menu.js'
 import { ComposerSurface } from './composer-surface.js'
 import { prepareIndex } from './file-panel/file-search.js'
@@ -184,6 +186,7 @@ export function Composer({
 	attachmentsSupported = true,
 	reviewModes,
 	notice,
+	topSlot,
 	permissionEngine,
 	permissionScope,
 	onLeaveProject,
@@ -198,6 +201,7 @@ export function Composer({
 	onApproval,
 	onAnswerQuestion,
 	handoff,
+	onShowHandoffTab,
 	onContinueHandoff,
 	onStopHandoff,
 	attachments,
@@ -329,8 +333,12 @@ export function Composer({
 		| undefined
 	/** A turn a tool paused for the person: the card offers Continue and Stop. */
 	handoff?: DesktopTurnHandoff | undefined
+	/** Reveals the agent's tab in the Browser pane; given only when the card sends the person there. */
+	onShowHandoffTab?: (() => void) | undefined
 	onContinueHandoff?: (() => unknown) | undefined
 	onStopHandoff?: (() => unknown) | undefined
+	/** A card above the box that is not an approval: a finished screen recording waiting for Send. */
+	topSlot?: ReactNode
 	attachments: AttachmentView[]
 	draftDisabled?: boolean
 	attachmentsBusy: boolean
@@ -653,6 +661,11 @@ export function Composer({
 	// Enter and the send button first ask whether the box holds a command; one runs and sends no reply.
 	const submit = () => {
 		if (commandsEnabled) {
+			const renamed = renamedSlash(draft)
+			if (renamed) {
+				setPasteNotice(renamed)
+				return
+			}
 			const line = slashLine(rows, draft)
 			const row = line && rows.find((item) => item.name === line.entry.name)
 			if (row && line) {
@@ -967,7 +980,16 @@ export function Composer({
 							disabled={approvalDisabled}
 							aria-label="Action approval controls"
 						>
-							{permissions[0].question && onAnswerQuestion ? (
+							{permissions[0].skillSave && onAnswerQuestion ? (
+								<ComposerSkillSave
+									key={permissions[0].id}
+									permission={permissions[0]}
+									count={permissions.length}
+									onAnswer={(permission, response) =>
+										approvalDisabled ? false : onAnswerQuestion(permission, response)
+									}
+								/>
+							) : permissions[0].question && onAnswerQuestion ? (
 								<ComposerQuestion
 									key={permissions[0].id}
 									permission={permissions[0]}
@@ -1003,8 +1025,10 @@ export function Composer({
 							disabled={approvalDisabled}
 							onContinue={onContinueHandoff}
 							onStop={onStopHandoff}
+							{...(onShowHandoffTab ? { onShowTab: onShowHandoffTab } : {})}
 						/>
 					)}
+					{!permissions[0] && topSlot}
 					{/* A note about the conversation itself sits above the box, never inside what you type in. */}
 					{notice && (
 						<output data-composer-note className="block px-3 pb-1.5 text-xs text-muted-foreground">
@@ -1263,7 +1287,8 @@ export function Composer({
 														return
 													case 'send':
 														event.preventDefault()
-														if (commandsEnabled && slashLine(rows, draft)) submit()
+														if (commandsEnabled && (renamedSlash(draft) || slashLine(rows, draft)))
+															submit()
 														else if (noProvider) focusConnectCard()
 														else if (!attachmentsStranded) onSend()
 														return

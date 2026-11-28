@@ -68,7 +68,7 @@ export interface TuiConfig {
 	 */
 	readonly workspacesPrefix?: string
 	/**
-	 * @deprecated The name from before `namzu spaces` became `namzu workspaces`. It is still read
+	 * @deprecated The name from before `namzu workspaces` was renamed. It is still read
 	 * when `workspacesPrefix` is absent; move the value to `workspacesPrefix`. Removed in the next major.
 	 */
 	readonly spacesPrefix?: string
@@ -158,6 +158,13 @@ export interface TuiConfig {
 	 */
 	readonly spinnerTips?: boolean
 	/**
+	 * Close a reply with the `Worked for 24s · done 10:47 PM` line. Default
+	 * `true`; only an explicit `false` leaves the line out, for live and
+	 * restored replies alike. A reply that delegated work still says what its
+	 * agents came to, without the duration.
+	 */
+	readonly showTurnDuration?: boolean
+	/**
 	 * Colour the syntax of a fenced code block that names a language it knows
 	 * (keywords, strings, numbers, comments, names, and the added and removed
 	 * lines of a diff). Default `true`; only an explicit `false` draws every
@@ -165,6 +172,47 @@ export interface TuiConfig {
 	 * own config files only.
 	 */
 	readonly syntaxHighlight?: boolean
+}
+
+/** See `NamzuCliConfig.network`. */
+export interface NetworkConfig {
+	/**
+	 * `auto` (default): on in an interactive terminal on a network known to be private, off elsewhere and
+	 * for every headless run. `true`: on in an interactive terminal on any network. `false`: off entirely
+	 * (no advertisement, no listener).
+	 */
+	readonly enabled?: 'auto' | boolean
+	/** Messages from your other machines: `members` delivers, `hold` always asks first, `off` refuses. */
+	readonly acceptMail?: 'members' | 'hold' | 'off'
+	/** What this machine is called to the others; absent means its host name. At most 40 characters. */
+	readonly machineName?: string
+	/**
+	 * Whether a new machine on your network joins without asking you: `trusted-networks` (default) when it is
+	 * on a network you marked as trusted, `always` on any private network (anyone on that network can then
+	 * join), `never` to be asked every time.
+	 */
+	readonly autoAdmit?: 'trusted-networks' | 'always' | 'never'
+	/**
+	 * Whether another Namzu of yours on this same computer joins without asking: it must prove it holds this
+	 * computer's secret (see `namzu peers same computer`). Default true; `false` asks for each one.
+	 */
+	readonly sameComputer?: boolean
+}
+
+/** See `NamzuCliConfig.teams`. */
+export interface TeamsConfig {
+	/**
+	 * Whether the `Agent` tool, given a name, starts a teammate: a long-lived helper with its own
+	 * conversation that can message the others and share a task list. Default false. The `NAMZU_TEAMS`
+	 * variable and the `--teams` flag turn it on for one run; neither turns it on in a headless run.
+	 */
+	readonly enabled?: boolean
+	/** Most teammates alive at once in one conversation. Default 5; at most 16. */
+	readonly maxTeammates?: number
+	/** Minutes a teammate with nothing to do waits before it ends. Default 30; at most 1440. */
+	readonly idleExitMinutes?: number
+	/** Seconds a teammate has to answer a shutdown request before it is stopped. Default 20; at most 600. */
+	readonly shutdownGraceSeconds?: number
 }
 
 /** Release channel the background updater follows. */
@@ -251,6 +299,31 @@ export interface GoalCliConfig {
 	 * `record` in a later major release.
 	 */
 	readonly confirmedBy?: 'model' | 'record'
+	/**
+	 * The most automatic turns one goal may be given before it stops (a backstop,
+	 * not the way a goal normally ends). Default 1000. `/goal resume` raises a
+	 * stopped goal to this when it is larger.
+	 */
+	readonly maxRounds?: number
+	/**
+	 * Pause a goal for a check-in after this many automatic turns, and again after
+	 * each further batch. The pause says what has been spent; `/goal resume`
+	 * continues with no count reset. Default 0: no check-ins. A positive number turns them on.
+	 */
+	readonly checkInEvery?: number
+	/** Tokens a goal's automatic turns may spend; one last turn is given at the budget. Unset: no budget. */
+	readonly tokenBudget?: number
+	/**
+	 * Automatic turns in a row that change nothing, or end on the same failure,
+	 * after which a goal stops. Default 3.
+	 */
+	readonly stallRounds?: number
+	/**
+	 * The model that checks a goal's completion report when the decision model is
+	 * on, as `provider/model` or a model of the current provider. Unset: the
+	 * model for quick tasks.
+	 */
+	readonly judgeModel?: string
 }
 
 /** See `NamzuCliConfig.handBack`. */
@@ -267,7 +340,7 @@ export interface HandBackCliConfig {
 export interface WorktreesCliConfig {
 	/** A new worktree's branch is `<branchPrefix>/<name>`. Default `namzu`. */
 	readonly branchPrefix?: string
-	/** The folder new worktrees are made in. Absent means inside the project's Namzu folder. */
+	/** The folder new worktrees are made in. Absent means `<NAMZU_HOME>/projects/<slug>/worktrees`. */
 	readonly location?: string
 	/** Folders of the project a new worktree holds; the rest is left out of its files. */
 	readonly sparseFolders?: readonly string[]
@@ -398,6 +471,12 @@ export interface ComputerUseConfig {
 	 * list; none can take another file's entry out.
 	 */
 	readonly deniedApps?: readonly string[]
+	/**
+	 * What computer use does in a browser window. `look` only looks (a page is the browser tool's),
+	 * `ask` (the default) asks the person the first time in a conversation and acts after their yes,
+	 * `act` clicks and types there like in any other application. A project file can only tighten it.
+	 */
+	readonly browserWindows?: 'look' | 'ask' | 'act'
 }
 
 /** See `NamzuCliConfig.browser`. */
@@ -429,6 +508,12 @@ export interface BrowserConfig {
 	 * on any address that looks like a sign-in (`/login`, `/signin`, `/sso`, …).
 	 */
 	readonly signInDetection?: 'address' | 'page'
+	/**
+	 * While a turn waits for you to sign in, look at the open browser window
+	 * every few seconds (read-only: no clicks, no typing, no cookies) and
+	 * continue by itself once the page no longer asks. Default `true`.
+	 */
+	readonly signInWatch?: boolean
 }
 
 /** See `NamzuCliConfig.progressNudge`. */
@@ -449,6 +534,12 @@ export interface ProgressNudgeConfig {
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
 	/** Mount the `code_analysis` tool in the interactive terminal. Default `true`. */
+	readonly enabled?: boolean
+}
+
+/** See `NamzuCliConfig.imageGeneration`. */
+export interface ImageGenerationConfig {
+	/** Offer the `generate_image` tool while a subscription plan sign-in is connected. Default `true`. */
 	readonly enabled?: boolean
 }
 
@@ -544,6 +635,13 @@ export interface PluginConfig {
 	 * folder on the command line is the consent.
 	 */
 	readonly launchDirs?: readonly string[]
+	/**
+	 * Marketplaces `namzu plugin marketplace add` and every download from one
+	 * refuse: `owner/repo`, `owner/*`, `host/path`, `host/*` or a bare host,
+	 * compared with the marketplace's normalised address. Read from the user's
+	 * own file and the managed file only; a project or local file cannot set it.
+	 */
+	readonly blockedMarketplaces?: readonly string[]
 }
 
 export interface NamzuCliConfig {
@@ -641,6 +739,21 @@ export interface NamzuCliConfig {
 	 */
 	readonly archiveInactive?: ArchiveInactiveAfter
 	/**
+	 * Days a conversation is kept on this computer after it last changed. The terminal app removes
+	 * older ones when it starts, at most once a day, with their folders, their scratch folders and the
+	 * prompt history lines that old. A whole number, at least 1; absent means 30. To keep
+	 * everything, set a large number such as 3650. Read from the user and managed files only: a
+	 * repository cannot decide what is removed from the person's computer.
+	 */
+	readonly cleanupPeriodDays?: number
+	/**
+	 * Whether the prompts sent from the terminal app's box are kept in `history.jsonl`, so Up and
+	 * Ctrl+R in a new conversation bring back the project's earlier ones. Absent means on; off
+	 * writes and recalls nothing (the file is left as it is). Read from the user and managed files
+	 * only.
+	 */
+	readonly promptHistory?: boolean
+	/**
 	 * Whether the desktop app marks a conversation in its sidebar when it needs the person, is
 	 * running, failed or has a new reply. Absent means on. The marks come from state the app
 	 * already holds, never from a model call, so turning them off saves nothing but screen space.
@@ -654,10 +767,12 @@ export interface NamzuCliConfig {
 	 */
 	readonly effort?: ReasoningEffort
 	/**
-	 * Start the terminal app with fast inference on, for a model that offers it (it bills at
-	 * twice the standard rate). `--fast` and `/fast` still work; a model that cannot take it
-	 * leaves fast mode off, with a message. Absent means off. Read from the user and managed
-	 * files only.
+	 * Start the terminal app with fast inference on, for a model that offers it (a vendor's own
+	 * API models, or a Codex subscription's; it bills at a multiple of the standard rate, or uses
+	 * more of a subscription's allowance). `true` is the fast tier; the faster `ultrafast` tier is
+	 * never saved and is asked for inside a conversation with `/ultrafast`. `--fast` and
+	 * `/fast` still work; a model that cannot take it leaves fast mode off, with a message. Absent
+	 * means off. Read from the user and managed files only.
 	 */
 	readonly fast?: boolean
 	/**
@@ -752,6 +867,17 @@ export interface NamzuCliConfig {
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
 	/**
+	 * Image generation and editing on the person's subscription plan: the
+	 * `generate_image` tool, offered to every model (not only the plan's own)
+	 * while the subscription sign-in is connected and the plan is not Free. An API key
+	 * alone does not enable it.
+	 *
+	 * On by default. `{ "enabled": false }` removes the tool. Merged across
+	 * files: `enabled: false` in any file holds, and a later file cannot switch
+	 * it back on. Not settable from the environment.
+	 */
+	readonly imageGeneration?: ImageGenerationConfig
+	/**
 	 * The one-sentence nudge after a long quiet stretch: when a run has worked
 	 * for `afterSeconds` and made `afterCalls` tool calls since the person last
 	 * saw text from the assistant, the model is asked, once, to say in one
@@ -827,6 +953,27 @@ export interface NamzuCliConfig {
 	 */
 	readonly disableHooks?: boolean
 	/**
+	 * `true` ignores every `skills: true` on an `mcpServers` entry: no tool
+	 * server's skills are asked for or offered. Only the user file and the
+	 * organisation-managed file can set it; in a project or local file it is
+	 * ignored, with a note at launch. Once one of those says `true`, no later
+	 * layer undoes it.
+	 */
+	readonly disableMcpSkills?: boolean
+	/**
+	 * `true` stops the shell commands a skill or a custom command holds
+	 * (`!`cmd`` and a fenced block opened with three backticks and a bang) from
+	 * running while its text loads: each is replaced by a line saying shell
+	 * commands are turned off, and the rest of the text loads. Applies to user,
+	 * project and plugin skills and commands alike. It only tightens, so any
+	 * layer may set it (the user file, a project's file, the managed file) and
+	 * once one says `true` no later layer, the managed one included, undoes it;
+	 * a managed `true` therefore cannot be lifted from below. Absent or `false`
+	 * leaves the commands to run under the ordinary permission rules. See
+	 * `docs/cli/skills.md`.
+	 */
+	readonly disableSkillShellExecution?: boolean
+	/**
 	 * `true`, in the organisation-managed file only, attaches only the hooks
 	 * that file declares: entries from the user, project and local files are not
 	 * attached. Any other file that sets it is ignored, with a note at launch.
@@ -835,7 +982,7 @@ export interface NamzuCliConfig {
 	/**
 	 * Directories besides the working directory the file tools may reach,
 	 * relative to the project or absolute. Bound read-write into the sandbox.
-	 * `--add-dir` and `/add-dir` add to this list for one launch or session.
+	 * `--add-dir` and `/add dir` add to this list for one launch or session.
 	 */
 	readonly additionalDirectories?: readonly string[]
 	/**
@@ -881,6 +1028,17 @@ export interface NamzuCliConfig {
 	/** Interactive-terminal-only behaviour. Absent leaves notifications off. */
 	readonly tui?: TuiConfig
 	/**
+	 * Your Namzu network: finding your other machines and messaging their sessions. Absent means the
+	 * defaults (`enabled: auto`, `acceptMail: members`, the machine's host name). Your own config files
+	 * only: a repository cannot open a listener on your machine.
+	 */
+	readonly network?: NetworkConfig
+	/**
+	 * Teammates: named helpers with their own conversation that work beside the main one. Off by default.
+	 * Your own config files only: a repository cannot start helpers that spend your limit.
+	 */
+	readonly teams?: TeamsConfig
+	/**
 	 * How the terminal keeps Namzu itself up to date. Absent means the
 	 * defaults: check in the background, install quietly where Namzu may,
 	 * `latest` channel, and no installing in CI. Your own config files only
@@ -902,6 +1060,13 @@ export interface NamzuCliConfig {
 	 * before a project is trusted, so a project file does not affect it.
 	 */
 	readonly modelCatalogueRefresh?: boolean
+	/**
+	 * Inside WSL, read a subscription sign-in made in Namzu Desktop on Windows in place when
+	 * this terminal has none of its own. Absent or `true` means on; `false` keeps the terminal to
+	 * its own sign-ins. Read before a project is trusted, so a project file does not affect it.
+	 * `NAMZU_SHARE_DESKTOP_SIGNIN` overrides it.
+	 */
+	readonly shareDesktopSignIn?: boolean
 	/**
 	 * Start with hypermode on. Absent or `false` means off. The interactive
 	 * terminal starts every conversation with the mode on (`/hypermode off`
@@ -1025,6 +1190,11 @@ export interface ComposerTriggersConfig {
 	readonly builtin?: Readonly<Partial<Record<ComposerTriggerId, ComposerTriggerArming>>>
 }
 
+/** The states `skills.overrides` gives a skill; see {@link SkillsConfig.overrides}. */
+export const SKILL_OVERRIDE_STATES = ['on', 'name-only', 'user-only', 'off'] as const
+
+export type SkillOverride = (typeof SKILL_OVERRIDE_STATES)[number]
+
 /** See `NamzuCliConfig.skills`. */
 export interface SkillsConfig {
 	/**
@@ -1038,6 +1208,15 @@ export interface SkillsConfig {
 	 * tier they come from. They stay in listings, marked disabled.
 	 */
 	readonly disabled?: readonly string[]
+	/**
+	 * A per-skill state, by name. Absent means `on`. `name-only` lists the
+	 * skill to the model without its description; `user-only` keeps it out of
+	 * the model's listing and its `skill` tool and leaves `/<name>` to the
+	 * operator; `off` is the same as naming it in `disabled`. `on` is how a
+	 * layer lifts a name that a weaker layer's `disabled` list turned off. The
+	 * `/skills` screen writes this under the project's local settings file.
+	 */
+	readonly overrides?: Readonly<Record<string, SkillOverride>>
 	/**
 	 * After a turn that took several steps, the interactive terminal prints
 	 * one dim line proposing to save it as a skill (`/skills save`). Nothing
@@ -1065,7 +1244,7 @@ export interface ScheduleConfig {
  * environment variable that holds a credential, never the credential itself.
  */
 /** Every decision point the host knows, in the order the docs list them. */
-export const DECISION_POINT_IDS = ['notify', 'memory', 'skill', 'pick'] as const
+export const DECISION_POINT_IDS = ['notify', 'memory', 'skill', 'pick', 'goal'] as const
 
 export type DecisionPointId = (typeof DECISION_POINT_IDS)[number]
 
@@ -1220,7 +1399,7 @@ export interface SandboxConfig {
 	 * working directory and the added directories is an approval request,
 	 * not a refusal. `true` confines each command to the working directory
 	 * and the added directories, with the network cut where the platform can
-	 * cut it; whatever the sandbox cannot reach then needs `/add-dir` or a
+	 * cut it; whatever the sandbox cannot reach then needs `/add dir` or a
 	 * per-command escape the user approves.
 	 *
 	 * Unset, it is on when `requireIsolation` names a control or `workspace`
@@ -1233,7 +1412,7 @@ export interface SandboxConfig {
 	/**
 	 * Whether a sandboxed `bash` call may ask to run one command outside the
 	 * sandbox (`dangerously_disable_sandbox`). Default `true`: the request is
-	 * put to the user every time — `auto` and `--yolo` included; `plan` and
+	 * put to the user every time — `auto` and `--dangerously-skip-permissions` included; `plan` and
 	 * `strict` refuse it — and written to the session's audit trail. `false`
 	 * refuses every such request.
 	 */

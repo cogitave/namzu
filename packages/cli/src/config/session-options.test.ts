@@ -40,6 +40,7 @@ const FULL = {
 	smallModel: 'small',
 	hooks: { turn_end: [] },
 	disableHooks: true,
+	disableSkillShellExecution: true,
 	compaction: { clearStaleResultsAfterIdle: false },
 	memory: { recall: false },
 	limits: {
@@ -59,9 +60,11 @@ const FULL = {
 	sandbox: { enabled: true },
 	decision: { enabled: true },
 	codeAnalysis: { enabled: true },
+	imageGeneration: { enabled: true },
 	computerUse: { enabled: true, deniedApps: ['Banking'] },
 	additionalDirectories: ['extra'],
 	toolResultScreens: [],
+	disableMcpSkills: true,
 } as unknown as NamzuCliConfig
 
 describe('every configuration key reaches a session, or says why not', () => {

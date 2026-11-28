@@ -38,6 +38,14 @@ export interface SkillMetadata {
 	 */
 	invocation?: SkillInvocation
 
+	/**
+	 * How much of the skill the prompt's manifest lists. `name-only` lists the
+	 * name and where the skill lives but leaves its description out, so the
+	 * skill costs a few tokens a turn and the model still can load it by name.
+	 * Absent means the whole entry. A host sets this; a `SKILL.md` does not.
+	 */
+	listing?: 'full' | 'name-only'
+
 	metadata?: Record<string, string>
 
 	/**
@@ -125,6 +133,13 @@ export interface Skill {
 	body?: string
 
 	dirPath: string
+
+	/**
+	 * The folder of the plugin that contributed this skill. Set by the plugin
+	 * lifecycle; the registry puts it in for `\${NAMZU_PLUGIN_ROOT}` (and the
+	 * common layout's spelling of it) when the body is read.
+	 */
+	pluginRoot?: string
 }
 
 export type SkillDisclosureLevel = 'metadata' | 'full' | 'assets'

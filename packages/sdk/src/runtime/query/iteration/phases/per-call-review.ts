@@ -9,24 +9,19 @@ import { DECLINED_TOOL_CALL_FEEDBACK } from '../../declined.js'
 import type { CallAdmission, ReviewedExecution } from '../../executor.js'
 import { DECLINED_NOTE_MAX_CHARS } from '../../executor.js'
 import { supersededByRecovery } from '../../resume-pending.js'
+import {
+	EDIT_NOT_OFFERED,
+	NOT_THIS_QUESTION,
+	PAUSED_CALL,
+	UNANSWERED_CALL,
+} from '../../unanswered.js'
+
+export { UNANSWERED_CALL } from '../../unanswered.js'
 import { type IterationContext, awaitDecisionDurably } from './context.js'
 
 /** What a call is told when a refusal elsewhere in its batch ended the turn before it started. */
 export const REFUSED_WITH_THE_TURN =
 	'An earlier call in this batch was refused and the turn was stopped, so this call was not run. Wait for the user.'
-
-/** What a call is told when the answer to it could not be taken. */
-export const UNANSWERED_CALL =
-	'No answer was given for this call, so it was not run. Ask again if it is still needed.'
-
-const EDIT_NOT_OFFERED =
-	'Editing a call while it is asked about is not offered, so this call was not run. Ask again with the input you want.'
-
-const PAUSED_CALL =
-	'The turn was asked to wait before this call could be answered, so it was not run. Ask again if it is still needed.'
-
-const NOT_THIS_QUESTION =
-	'That answer was not an answer to a question about a tool call, so this call was not run.'
 
 /** The audit trail keeps a person's reason, cut short and without control characters. */
 /**
@@ -86,6 +81,8 @@ interface Interpreted {
 	readonly verdicts: Map<string, Verdict>
 	/** The calls were refused and the refusal ends the turn. */
 	readonly endsTurn: boolean
+	/** The refusal was a person's own No, not the safety check's. */
+	readonly byPerson?: boolean
 	/** The decision was the host stopping the turn outright. */
 	readonly cancelled: boolean
 	/** The decision was a request to wait: the park it recorded must not stay open. */
@@ -140,8 +137,12 @@ export interface PerCallReviewDeps {
  * - An answer that grants something (a remembered approval, a changed rule or
  *   mode on the host's side) re-checks the questions still open, and any call
  *   the new state covers is let through unasked. A re-check never refuses.
- * - A plain refusal ends the turn: the questions still open close, calls not
- *   yet started are refused without being asked, calls in flight are cancelled.
+ * - A refusal that ends the turn closes the questions still open and refuses,
+ *   without asking, the calls that would have needed one. When the safety
+ *   check refused, calls that need no review (a read, a search, a call a rule
+ *   already allowed) still run and calls already running finish: the refusal
+ *   is about the call it answered. A person's own No, and the host stopping
+ *   the turn (`cancelled`), cancel what is running and start nothing more.
  * - Every refusal and every call that could not be matched to a reviewed
  *   summary is a refusal. Nothing is approved by the absence of an answer.
  */
@@ -271,6 +272,10 @@ export class PerCallReview implements ReviewedExecution {
 			})
 			return { run: true }
 		}
+		// A refusal ended the turn while this call waited its turn: nobody is asked
+		// about it any more. It is refused here; a call that needed no question was
+		// let through above.
+		if (this.#endsTurn) return { run: false, reason: REFUSED_WITH_THE_TURN }
 		const interpreted = await this.#ask([summary], leave)
 		this.#noteEnd(interpreted)
 		const verdict = interpreted.verdicts.get(summary.id) ?? {
@@ -366,10 +371,10 @@ export class PerCallReview implements ReviewedExecution {
 
 	#noteEnd(interpreted: Interpreted): void {
 		if (!interpreted.endsTurn && !interpreted.cancelled) return
-		this.#end(interpreted.cancelled)
+		this.#end(interpreted.cancelled, interpreted.byPerson === true)
 	}
 
-	#end(cancelled: boolean): void {
+	#end(cancelled: boolean, byPerson = false): void {
 		if (this.#endsTurn) return
 		this.#endsTurn = true
 		this.#cancelled = cancelled
@@ -377,7 +382,10 @@ export class PerCallReview implements ReviewedExecution {
 			ask.closedBy ??= 'ended'
 			ask.controller.abort()
 		}
-		this.#endController.abort(new Error('the user stopped the turn'))
+		// A person's No, and the host stopping the turn, cancel what is running
+		// and start nothing more. A refusal by the safety check is about the call
+		// it answered: what is running and what needs no review carries on.
+		if (cancelled || byPerson) this.#endController.abort(new Error('the user stopped the turn'))
 	}
 
 	/** One request to the handler about `calls`, and what its answer means for each. */
@@ -486,6 +494,7 @@ export class PerCallReview implements ReviewedExecution {
 			interpreted.endsTurn,
 			interpreted.cancelled,
 			interpreted.paused,
+			interpreted.byPerson === true,
 		)
 	}
 
@@ -497,6 +506,7 @@ export class PerCallReview implements ReviewedExecution {
 		endsTurn: boolean,
 		cancelled: boolean,
 		paused: boolean,
+		byPerson = false,
 	): Promise<Interpreted> {
 		const { ctx } = this.#deps
 		const denials = new Map<string, string>()
@@ -539,7 +549,7 @@ export class PerCallReview implements ReviewedExecution {
 				})
 			}
 		}
-		return { verdicts: result, endsTurn, cancelled, paused }
+		return { verdicts: result, endsTurn, byPerson, cancelled, paused }
 	}
 
 	#interpret(decision: HITLResumeDecision, calls: readonly ToolCallSummary[]): Interpreted {
@@ -550,6 +560,7 @@ export class PerCallReview implements ReviewedExecution {
 		let endsTurn = false
 		let cancelled = false
 		let paused = false
+		let byPerson = false
 		switch (decision.action) {
 			case 'approve_tools':
 			case 'continue':
@@ -567,6 +578,7 @@ export class PerCallReview implements ReviewedExecution {
 					...(decision.declined ? { declined: note ? { note } : {} } : {}),
 				})
 				endsTurn = decision.endTurn === true
+				byPerson = decision.declined !== undefined
 				break
 			}
 			case 'modify_tools': {
@@ -605,7 +617,7 @@ export class PerCallReview implements ReviewedExecution {
 				})
 				refuseAll({ run: false, reason: NOT_THIS_QUESTION })
 		}
-		return { verdicts, endsTurn, cancelled, paused }
+		return { verdicts, endsTurn, byPerson, cancelled, paused }
 	}
 }
 

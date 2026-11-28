@@ -9,12 +9,18 @@ import {
 	attachShellHooks,
 	createShellHook,
 	discoverAllPluginDirs,
+	loadPluginManifestWithFindings,
+	locateHookModule,
+	startHookModule,
 } from '@namzu/sdk'
 
 import type { HooksSwitch } from '../../config/hook-layers.js'
 import type { HookEntry, HooksConfig, PluginConfig, PluginScope } from '../../config/schema.js'
 import { cliLogger } from '../../logging.js'
+import { type PluginRemoteServer, remoteServersOfPlugin } from '../mcp/plugin-remote.js'
 import { resolveNamzuHome } from '../state/home.js'
+import { isTrusted } from '../trust/store.js'
+import { recordLayerPath, setEnabledPlugin } from './enabled-records.js'
 import { listMarkdownNames, resolvePluginFileDirs } from './files.js'
 import { type SessionHookActivity, createSessionHookActivity } from './hook-activity.js'
 import {
@@ -24,6 +30,12 @@ import {
 	readPluginHookEntriesOf,
 } from './hook-entries.js'
 import { createHookPathFilter } from './hook-path-filter.js'
+import {
+	currentEnabledAnswer,
+	planInstalledPlugins,
+	readInstalledManifest,
+} from './installed-source.js'
+import { isReservedPluginDir } from './records.js'
 import { PluginSettingsStore } from './settings.js'
 
 /**
@@ -88,14 +100,31 @@ export interface CliPluginRuntime {
 	 */
 	readonly hookActivity: SessionHookActivity
 	list(): readonly CliPluginInfo[]
+	/**
+	 * Installed plugins that were not loaded, with the reason, so a listing can
+	 * say so. A plugin that fails never stops the others.
+	 */
+	installedProblems(): readonly { readonly id: string | undefined; readonly message: string }[]
 	/** The JavaScript hooks plugins registered right now: the plugin's name and the event. */
 	pluginHooks(): readonly { readonly plugin: string; readonly event: string }[]
 	/** The hook entries (commands, addresses, prompts) enabled plugins ship, apart from their JavaScript hooks. */
 	pluginHookEntries(): readonly PluginHookEntryView[]
 	/** What could not be loaded from the hook entries plugins ship, with the plugin's name. */
-	pluginHookProblems(): readonly (PluginHookProblem & { readonly plugin: string })[]
+	pluginHookProblems(): readonly (PluginHookProblem & {
+		readonly plugin: string
+	})[]
 	/** The lines the launch says once about those problems; each call returns what is new. */
 	takePluginHookWarnings(): string[]
+	/**
+	 * The remote tool servers of the installed plugins loaded here, on or off, with
+	 * the ones that need setup. Nothing in the runtime connects to them: the
+	 * session's remote host does, after the person's approval and while the plugin is on.
+	 */
+	remoteServers(): readonly PluginRemoteServer[]
+	/** Whether the installed plugin with this id (`<plugin>@<marketplace>`) is on right now. */
+	isInstalledOn(installId: string): boolean
+	/** Called after a plugin was turned on or off in this session. Returns the unsubscribe. */
+	onEnabledChange(listener: () => void): () => void
 	setEnabled(name: string, enabled: boolean): Promise<void>
 	rememberState(name: string): Promise<void>
 	close(): Promise<void>
@@ -121,6 +150,10 @@ export interface CliPluginInfo {
 	readonly commands: readonly string[]
 	/** Agent files from the plugin's agent folders, as named to the model. */
 	readonly agents: readonly string[]
+	/** `<plugin>@<marketplace>` of a plugin that was installed from a marketplace record. */
+	readonly installId?: string
+	/** The scope of the install record the plugin was loaded from. */
+	readonly installScope?: 'user' | 'project' | 'local'
 }
 
 function message(error: unknown): string {
@@ -170,7 +203,15 @@ export async function createCliPluginRuntime(
 	 * value the host hands the code that attaches a skill's and an agent file's
 	 * hooks.
 	 */
-	host?: { readonly keepForSkills?: boolean; readonly hooksSwitch?: HooksSwitch },
+	host?: {
+		readonly keepForSkills?: boolean
+		readonly hooksSwitch?: HooksSwitch
+		/**
+		 * Whether `cwd` is a trusted folder. Only then are the folder's install
+		 * records and its two settings files read. Absent: the trust list says.
+		 */
+		readonly projectTrusted?: boolean
+	},
 ): Promise<CliPluginRuntime | undefined> {
 	const pluginsEnabled = config?.enabled === true
 	const launchDirs = config?.launchDirs ?? []
@@ -216,27 +257,67 @@ export async function createCliPluginRuntime(
 		string,
 		{
 			readonly name: string
-			readonly entries: readonly { readonly event: string; readonly entry: HookEntry }[]
+			readonly entries: readonly {
+				readonly event: string
+				readonly entry: HookEntry
+			}[]
 			readonly problems: readonly PluginHookProblem[]
 			readonly off?: HooksSwitch
 		}
 	>()
 	const warningLines: string[] = []
 	const hooksSwitch = host?.hooksSwitch
+	// Installed plugins by the folder they run from, so their data lives under
+	// `plugins/data/<id>/` and not under the hand-placed plugins' folders.
+	const installedIdByRoot = new Map<string, string>()
+	const dataDirOf = (plugin: {
+		readonly name: string
+		readonly scope: PluginScope
+		readonly rootDir: string
+	}): string => {
+		const installedId = installedIdByRoot.get(plugin.rootDir)
+		return pluginDataDir(userRoot, {
+			...plugin,
+			...(installedId !== undefined ? { installedId } : {}),
+		})
+	}
 	const manager = new PluginLifecycleManager({
 		pluginRegistry: plugins,
 		skillRegistry: skills,
 		scopeRoots: { project: cwd, user: userRoot },
+		pathValues: ({ name, scope, rootDir }) => ({
+			data: dataDirOf({ name, scope, rootDir }),
+			project: cwd,
+		}),
 		log,
 		...(config?.hookTimeoutMs !== undefined ? { hookTimeoutMs: config.hookTimeoutMs } : {}),
-		hooksFor: (plugin): readonly PluginHookDefinition[] => {
-			const read = readPluginHookEntriesOf(plugin)
-			const name = plugin.manifest.name
+		// The hooks module a plugin in the common layout ships runs in a worker of its own, for as
+		// long as the plugin is on. The same switch that leaves its hook entries listed and unattached
+		// leaves its module unstarted; a module that cannot load is said once and runs nothing.
+		hookModuleFor: async (plugin) => {
+			if (plugin.manifest.layout !== 'common' || hooksSwitch !== undefined) return undefined
 			const dataDir = pluginDataDir(userRoot, {
-				name,
+				name: plugin.manifest.name,
 				scope: plugin.scope,
 				rootDir: plugin.rootDir,
 			})
+			if (dataDirOverlapsPlugin(dataDir, plugin.rootDir)) return undefined
+			const located = locateHookModule(plugin.rootDir)
+			if (located.kind !== 'found') return undefined
+			const handle = await startHookModule({
+				plugin: { name: plugin.manifest.name, root: plugin.rootDir, dataDir },
+				entry: located.entry,
+				projectDir: cwd,
+				shell: shellOptions,
+				log,
+				onUnload: (why) => warningLines.push(`Plugin ${plugin.manifest.name}: ${why}`),
+			})
+			return { hooks: handle.hooks, dispose: () => handle.dispose() }
+		},
+		hooksFor: (plugin): readonly PluginHookDefinition[] => {
+			const read = readPluginHookEntriesOf(plugin)
+			const name = plugin.manifest.name
+			const dataDir = dataDirOf({ name, scope: plugin.scope, rootDir: plugin.rootDir })
 			const problems = [...read.problems]
 			let usable = true
 			if (read.count > 0 && dataDirOverlapsPlugin(dataDir, plugin.rootDir)) {
@@ -249,7 +330,10 @@ export async function createCliPluginRuntime(
 				})
 			}
 			const entries = SHELL_HOOK_EVENTS.flatMap((event) =>
-				(read.hooks[event] ?? []).map((entry) => ({ event: event as string, entry })),
+				(read.hooks[event] ?? []).map((entry) => ({
+					event: event as string,
+					entry,
+				})),
 			)
 			shipped.set(plugin.id, {
 				name,
@@ -266,7 +350,11 @@ export async function createCliPluginRuntime(
 			if (hooksSwitch !== undefined || !usable) return []
 			const options: ShellHookOptions = {
 				...shellOptions,
-				plugin: { root: plugin.rootDir, dataDir },
+				plugin: {
+					root: plugin.rootDir,
+					dataDir,
+					...(plugin.manifest.layout === 'common' ? { layout: 'common' as const } : {}),
+				},
 			}
 			return entries.map(({ event, entry }) =>
 				createShellHook(event as (typeof SHELL_HOOK_EVENTS)[number], entry, options),
@@ -286,25 +374,164 @@ export async function createCliPluginRuntime(
 				log,
 			})
 		: { project: [], user: [] }
+	// The folders under `plugins/` that hold Namzu's own state are not plugins to scan.
+	discovered.user = discovered.user.filter((dir) => {
+		if (!isReservedPluginDir(userRoot, dir)) return true
+		// Discovery only lists folders that hold a plugin manifest, so this one was meant as a plugin.
+		warningLines.push(
+			`The folder ${dir} holds a plugin but is named for Namzu's own plugin state, so it was not loaded. Rename the folder to load it.`,
+		)
+		return false
+	})
 	const installed: Awaited<ReturnType<PluginLifecycleManager['install']>>[] = []
+	const installedInfo = new Map<string, { id: string; scope: 'user' | 'project' | 'local' }>()
+	const installedSkipped: { id: string | undefined; message: string }[] = []
+	const remoteServers: PluginRemoteServer[] = []
+	const enabledListeners = new Set<() => void>()
+	// What the common plugin layout reader left out or refused, said once per plugin.
+	const noteLayoutFindings = (
+		plugin: Awaited<ReturnType<PluginLifecycleManager['install']>>,
+	): void => {
+		for (const finding of manager.layoutFindings(plugin.id)) {
+			// A remote server waits for the person's approval; that is listed, not a warning.
+			if (finding.code === 'mcp-server-remote') continue
+			if (finding.level === 'notUsed' || finding.level === 'refused') {
+				warningLines.push(`Plugin ${plugin.manifest.name}: ${finding.message}`)
+			}
+		}
+	}
+
+	const isLayoutRefusal = (error: unknown): boolean =>
+		error instanceof Error && error.name === 'PluginLayoutRefusedError'
+
+	let projectTrusted = host?.projectTrusted
+	const folderIsTrusted = (): boolean => {
+		if (projectTrusted === undefined) {
+			try {
+				projectTrusted = isTrusted(cwd)
+			} catch {
+				projectTrusted = false
+			}
+		}
+		return projectTrusted
+	}
+	/**
+	 * The third source: plugins with an install record. One that cannot load (a
+	 * changed file, a refused manifest, a name already used, a missing folder) is
+	 * reported and skipped; the others load.
+	 */
+	const loadInstalledPlugins = async (): Promise<void> => {
+		const plan = planInstalledPlugins({
+			home: userRoot,
+			cwd,
+			projectTrusted: folderIsTrusted(),
+			allowedScopes,
+		})
+		for (const problem of plan.problems) {
+			warningLines.push(problem.message)
+			installedSkipped.push(problem)
+		}
+		if (plan.candidates.length === 0) return
+		// A `--plugin-dir` folder wins a name over an installed plugin.
+		const launchNames = new Set<string>()
+		for (const dir of launchDirs) {
+			try {
+				launchNames.add((await loadPluginManifestWithFindings(dir)).manifest.name)
+			} catch {
+				// Reported when that folder itself is loaded below.
+			}
+		}
+		for (const candidate of plan.candidates) {
+			const skip = (reason: string): void => {
+				const text = `${candidate.id} was not loaded: ${reason}`
+				warningLines.push(text)
+				installedSkipped.push({ id: candidate.id, message: text })
+			}
+			if (launchNames.has(candidate.name) || plugins.findByName(candidate.name)) {
+				skip(`the name "${candidate.name}" is already used by another plugin.`)
+				continue
+			}
+			installedIdByRoot.set(candidate.installPath, candidate.id)
+			let plugin: (typeof installed)[number]
+			try {
+				const read = await readInstalledManifest(candidate, {
+					home: userRoot,
+					cwd,
+					installedNames: new Set(plugins.getAll().map((p) => p.manifest.name)),
+				})
+				const manifestSource = read.manifest ? { manifest: read.manifest } : undefined
+				const findings = read.findings
+				plugin = await manager.install(candidate.installPath, candidate.scope, {
+					authorityRoot: candidate.installPath,
+					...(manifestSource ? { manifestSource } : {}),
+				})
+				for (const finding of findings) {
+					if (finding.code === 'mcp-server-remote') continue
+					if (finding.level === 'notUsed' || finding.level === 'refused')
+						warningLines.push(`Plugin ${plugin.manifest.name}: ${finding.message}`)
+				}
+				remoteServers.push(
+					...remoteServersOfPlugin(
+						{ id: candidate.id, name: candidate.name },
+						plugin.manifest,
+						findings,
+					),
+				)
+			} catch (error) {
+				installedIdByRoot.delete(candidate.installPath)
+				skip(message(error))
+				continue
+			}
+			installed.push(plugin)
+			installedInfo.set(plugin.id, { id: candidate.id, scope: candidate.record.scope })
+			noteLayoutFindings(plugin)
+			if (candidate.answer.on) {
+				try {
+					await manager.enable(plugin.id)
+				} catch (error) {
+					skip(`it could not be turned on (${message(error)}).`)
+				}
+			}
+		}
+	}
 
 	try {
 		for (const scope of allowedScopes) {
 			const dirs = [...discovered[scope]].sort((a, b) => a.localeCompare(b))
 			for (const dir of dirs) {
-				const plugin = await manager.install(dir, scope as PluginScope)
+				let plugin: (typeof installed)[number]
+				try {
+					plugin = await manager.install(dir, scope as PluginScope)
+				} catch (error) {
+					// A folder in the common plugin layout that is refused is reported;
+					// the other plugins still load.
+					if (isLayoutRefusal(error)) {
+						warningLines.push(message(error))
+						continue
+					}
+					throw error
+				}
 				installed.push(plugin)
-				const enabled = settings.read({ rootDir: plugin.rootDir, name: plugin.manifest.name })
+				noteLayoutFindings(plugin)
+				const enabled = settings.read({
+					rootDir: plugin.rootDir,
+					name: plugin.manifest.name,
+				})
 				if (enabled) await manager.enable(plugin.id)
 			}
 		}
+		if (pluginsEnabled) await loadInstalledPlugins()
 		// Folders named on the command line: each is its own authority, loaded
 		// without `plugins.enabled`, and a plugin already found above keeps its
 		// place.
 		for (const dir of launchDirs) {
 			const plugin = await manager.install(dir, 'user', { authorityRoot: dir })
 			installed.push(plugin)
-			const enabled = settings.read({ rootDir: plugin.rootDir, name: plugin.manifest.name })
+			noteLayoutFindings(plugin)
+			const enabled = settings.read({
+				rootDir: plugin.rootDir,
+				name: plugin.manifest.name,
+			})
 			if (enabled) await manager.enable(plugin.id)
 		}
 	} catch (error) {
@@ -365,6 +592,7 @@ export async function createCliPluginRuntime(
 					})),
 				),
 		takePluginHookWarnings: () => warningLines.splice(0),
+		installedProblems: () => installedSkipped,
 		pluginHooks: () =>
 			manager
 				.listHooks()
@@ -380,8 +608,17 @@ export async function createCliPluginRuntime(
 					const prefix = `${plugin.manifest.name}__`
 					let startupEnabled: boolean | undefined
 					let startupError: string | undefined
+					const from = installedInfo.get(plugin.id)
 					try {
-						startupEnabled = settings.read({ rootDir: plugin.rootDir, name: plugin.manifest.name })
+						startupEnabled = from
+							? currentEnabledAnswer(
+									{ home: userRoot, cwd, projectTrusted: folderIsTrusted() },
+									from.id,
+								).on
+							: settings.read({
+									rootDir: plugin.rootDir,
+									name: plugin.manifest.name,
+								})
 					} catch (error) {
 						startupError = message(error)
 					}
@@ -400,24 +637,33 @@ export async function createCliPluginRuntime(
 							.map((skill) => skill.metadata.name)
 							.filter((name) => name.startsWith(prefix))
 							.sort(),
-						hookModules: (plugin.manifest.hooks ?? []).filter(
-							(path) => !path.toLowerCase().endsWith('.json'),
-						),
+						hookModules: [
+							...(plugin.manifest.hooks ?? []).filter(
+								(path) => !path.toLowerCase().endsWith('.json'),
+							),
+							...(plugin.manifest.layout === 'common'
+								? (() => {
+										const located = locateHookModule(plugin.rootDir)
+										return located.kind === 'found' ? [located.entry] : []
+									})()
+								: []),
+						],
 						hookEntries: readPluginHookEntriesOf(plugin).count,
 						mcpServers: (plugin.manifest.mcpServers ?? []).map((server) => server.name),
+						...(from ? { installId: from.id, installScope: from.scope } : {}),
 						commands: resolvePluginFileDirs(
 							plugin.manifest.name,
 							plugin.rootDir,
 							plugin.manifest.commands,
 						).dirs.flatMap((source) =>
-							listMarkdownNames(source.dir).map((file) => `${prefix}${file}`),
+							listMarkdownNames(source.dir, source.only).map((file) => `${prefix}${file}`),
 						),
 						agents: resolvePluginFileDirs(
 							plugin.manifest.name,
 							plugin.rootDir,
 							plugin.manifest.agents,
 						).dirs.flatMap((source) =>
-							listMarkdownNames(source.dir).map((file) => `${prefix}${file}`),
+							listMarkdownNames(source.dir, source.only).map((file) => `${prefix}${file}`),
 						),
 					}
 				})
@@ -438,6 +684,18 @@ export async function createCliPluginRuntime(
 			} finally {
 				mutation = undefined
 			}
+			for (const listener of [...enabledListeners]) listener()
+		},
+		remoteServers: () => remoteServers,
+		isInstalledOn(installId) {
+			for (const plugin of plugins.getAll()) {
+				if (installedInfo.get(plugin.id)?.id === installId) return plugin.status === 'enabled'
+			}
+			return false
+		},
+		onEnabledChange(listener) {
+			enabledListeners.add(listener)
+			return () => enabledListeners.delete(listener)
 		},
 		async rememberState(name) {
 			if (closed) throw new Error('Plugin runtime is closed.')
@@ -448,6 +706,34 @@ export async function createCliPluginRuntime(
 				throw new Error('Resolve the plugin error before remembering its state.')
 			}
 			const enabled = plugin.status === 'enabled'
+			const from = installedInfo.get(plugin.id)
+			if (from) {
+				// A recorded yes for an installed plugin: the user's own file for a user
+				// install, this computer's file for the folder otherwise, so a shared
+				// file is never edited by a toggle.
+				const layer = from.scope === 'user' ? 'user' : 'local'
+				setEnabledPlugin(
+					recordLayerPath(layer, { home: userRoot, cwd }),
+					userRoot,
+					from.id,
+					enabled,
+				)
+				// This computer's file for the folder outranks the shared and the user
+				// file, so a yes or no left there still decides: write it there too.
+				if (
+					layer === 'user' &&
+					currentEnabledAnswer({ home: userRoot, cwd, projectTrusted: folderIsTrusted() }, from.id)
+						.on !== enabled
+				) {
+					setEnabledPlugin(
+						recordLayerPath('local', { home: userRoot, cwd }),
+						userRoot,
+						from.id,
+						enabled,
+					)
+				}
+				return
+			}
 			settings.write({ rootDir: plugin.rootDir, name }, enabled)
 		},
 		close() {

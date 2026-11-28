@@ -92,8 +92,14 @@
 		{
 			"file": "packages/cli/src/bin-main.ts",
 			"symbol": "process.stderr.write",
-			"count": 2,
-			"reason": "the process entrypoint's fatal-error handler, reached when runCli's own promise rejects — before any Logger exists to write through; and the one plain line printed when giving session leases back fails because the install was replaced while the process ran, on the way out where no Logger is left."
+			"count": 1,
+			"reason": "the process entrypoint's fatal-error handler, reached when runCli's own promise rejects — before any Logger exists to write through."
+		},
+		{
+			"file": "packages/cli/src/exit-process.ts",
+			"symbol": "process.stderr.write",
+			"count": 1,
+			"reason": "the one plain line printed when giving session leases back fails because the install was replaced while the process ran, on the way out where no Logger is left."
 		},
 		{
 			"file": "packages/cli/src/cli.ts",
@@ -128,8 +134,14 @@
 		{
 			"file": "packages/cli/src/commands/host-queries.ts",
 			"symbol": "process.stdout.write",
-			"count": 9,
-			"reason": "the one JSON value each host query (history, skills-json, providers-json) prints for a host UI to parse, or `[]` on failure; stderr carries NDJSON log records, so no log line lands on this channel."
+			"count": 7,
+			"reason": "the one JSON value each host query (history, skills list --json, providers list --json) prints for a host UI to parse, or `[]` on failure; stderr carries NDJSON log records, so no log line lands on this channel."
+		},
+		{
+			"file": "packages/cli/src/commands/providers.ts",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "the short human table `namzu providers list` prints (provider, found, default model, model count); `--json` goes through host-queries.ts. stderr carries NDJSON log records, so no log line lands on this channel."
 		},
 		{
 			"file": "packages/cli/src/commands/config.ts",
@@ -142,6 +154,30 @@
 			"symbol": "process.stderr.write",
 			"count": 1,
 			"reason": "the refusal or question `namzu config` prints for a person (the same sentence Desktop shows, and the y/N prompt); it is the command's own message, not a log record."
+		},
+		{
+			"file": "packages/cli/src/commands/skills.ts",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "`namzu skills add|create|remove` prints its answer (words, or one JSON object with --json) on stdout: it is the command's output, not a log record."
+		},
+		{
+			"file": "packages/cli/src/commands/skills.ts",
+			"symbol": "process.stderr.write",
+			"count": 1,
+			"reason": "`namzu skills add|create|remove` says why it refused, shows what a skill can run before a yes, and asks the y/N question on stderr: the person's own messages from this command, not log records."
+		},
+		{
+			"file": "packages/cli/src/commands/plugin.ts",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "`namzu plugin list|details|enable|disable|install|update|uninstall|prune|marketplace` prints its answer (words, or one JSON object with --json) on stdout: it is the command's output, not a log record."
+		},
+		{
+			"file": "packages/cli/src/commands/plugin.ts",
+			"symbol": "process.stderr.write",
+			"count": 1,
+			"reason": "`namzu plugin list|details|enable|disable|install|update|uninstall|prune|marketplace` says why it refused or could not read a record on stderr: the person's own message from this command, not a log record."
 		},
 		{
 			"file": "packages/cli/src/commands/extension.ts",
@@ -210,10 +246,22 @@
 			"reason": "installTuiLogSink's fatal handler. Ink owns the screen while the TUI runs, so this sink buffers rather than writes; on a crash it flushes the buffer and then writes the error itself, after Ink's render loop has stopped. This file IS the TUI's sink implementation — the one place permitted to touch the stream directly on the way out of a process that is already ending."
 		},
 		{
-			"file": "packages/cli/src/commands/upgrade.ts",
+			"file": "packages/cli/src/commands/update.ts",
 			"symbol": "process.stderr.write",
 			"count": 1,
-			"reason": "Upgrade command replays bounded, terminal-control-stripped installer output after stopping the animation; this is operator-facing subprocess output, not a structured log event."
+			"reason": "Update command replays bounded, terminal-control-stripped installer output after stopping the animation; this is operator-facing subprocess output, not a structured log event."
+		},
+		{
+			"file": "packages/cli/src/commands/auth.ts",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "the `--json` array is the command's machine-readable output."
+		},
+		{
+			"file": "packages/cli/src/commands/mcp.ts",
+			"symbol": "process.stderr.write",
+			"count": 1,
+			"reason": "a retired `mcp add` flag spelling prints the one line naming the new form, the same bare line a retired command prints."
 		},
 		{
 			"file": "packages/cli/src/network/install.ts",

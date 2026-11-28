@@ -6,6 +6,7 @@ import {
 	type SlashCommand,
 	type SlashContext,
 	commandPickerDescription,
+	didYouMean,
 	initPrompt,
 	kernelCommandDescriptors,
 	matchSlashCommands,
@@ -384,6 +385,29 @@ describe('runSlash', () => {
 		if (r?.kind === 'message') expect(r.content).toContain('Unknown command')
 	})
 
+	it('answers /verify-change with one line that names /run, not "Unknown command"', () => {
+		const r = runSlash('/verify-change', ctx)
+		expect(r?.kind).toBe('message')
+		if (r?.kind === 'message') {
+			expect(r.content).toContain('/run')
+			expect(r.content).not.toContain('Unknown command')
+			expect(r.content).not.toContain('\n')
+		}
+		const help = runSlash('/help verify-change', ctx)
+		expect(help?.kind === 'message' ? help.content : '').toContain('replaced by /run')
+	})
+
+	it('has no /run or /cmd command: both answer as unknown commands', () => {
+		const names = CLI_LOCAL_COMMANDS.map((command) => command.name)
+		expect(names).not.toContain('run')
+		expect(names).not.toContain('cmd')
+		expect(runSlash('/cmd', ctx)).toEqual({
+			kind: 'message',
+			role: 'system',
+			content: 'Unknown command: /cmd. Try /help.',
+		})
+	})
+
 	it('has /workflows but no /workflow command', () => {
 		const names = CLI_LOCAL_COMMANDS.map((command) => command.name)
 		expect(names).toContain('workflows')
@@ -753,6 +777,32 @@ describe('/permissions', () => {
 		if (r?.kind === 'message') expect(r.content).toContain('permissions.defaultMode')
 	})
 
+	it('says auto is the terminal’s default when nothing chose it, and how to start asking', () => {
+		const r = permissionsReadout(
+			context({
+				permissions: permissions({
+					currentMode: () => ({ mode: 'classify', source: 'auto-default' }),
+				}),
+			}),
+		)
+		expect(r?.kind).toBe('message')
+		if (r?.kind === 'message') {
+			expect(r.content).toContain('Namzu’s default for the terminal')
+			expect(r.content).toContain('permissions.defaultMode: prompt in ~/.namzu/config.yaml')
+		}
+	})
+
+	it('says nothing of the default once the session has left auto', () => {
+		const r = permissionsReadout(
+			context({
+				permissions: permissions({
+					currentMode: () => ({ mode: 'prompt', source: 'auto-default' }),
+				}),
+			}),
+		)
+		if (r?.kind === 'message') expect(r.content).not.toContain('Namzu’s default for the terminal')
+	})
+
 	it('lists configured rules with their verb', () => {
 		const r = permissionsReadout(
 			context({
@@ -994,18 +1044,78 @@ describe('/effort', () => {
 	})
 })
 
-describe('/fast', () => {
-	it('toggles with no argument and takes an explicit state', () => {
-		expect(runSlash('/fast', context())).toEqual({ kind: 'fast-mode', enabled: 'toggle' })
-		expect(runSlash('/fast on', context())).toEqual({ kind: 'fast-mode', enabled: true })
-		expect(runSlash('/fast off', context())).toEqual({ kind: 'fast-mode', enabled: false })
+describe('/fast and /ultrafast', () => {
+	it('toggle and take no argument', () => {
+		expect(runSlash('/fast', context())).toEqual({ kind: 'fast-mode', tier: 'fast' })
+		expect(runSlash('/ultrafast', context())).toEqual({ kind: 'fast-mode', tier: 'ultrafast' })
 	})
 
-	it('answers a bad argument with its usage', () => {
-		expect(runSlash('/fast sideways', context())).toMatchObject({
-			kind: 'message',
-			content: 'Usage: /fast [on|off]',
+	it('answer any argument, including the old on, off and ultrafast words, with their usage line', () => {
+		for (const arg of ['on', 'OFF', 'ultrafast', 'sideways']) {
+			expect(runSlash(`/fast ${arg}`, context())).toMatchObject({
+				kind: 'message',
+				content: 'Usage: /fast',
+			})
+		}
+		for (const arg of ['on', 'off', 'fast']) {
+			expect(runSlash(`/ultrafast ${arg}`, context())).toMatchObject({
+				kind: 'message',
+				content: 'Usage: /ultrafast',
+			})
+		}
+	})
+
+	describe('in the menu', () => {
+		const names = (tiers: readonly ('fast' | 'ultrafast')[] | undefined, value = '/') =>
+			matchSlashCommands(
+				value,
+				[],
+				CLI_LOCAL_COMMANDS,
+				context(tiers ? { speedTiers: () => tiers } : {}),
+			)
+				.map((c) => c.name)
+				.filter((n) => n === 'fast' || n === 'ultrafast')
+
+		it('lists only the tiers the model offers', () => {
+			expect(names([])).toEqual([])
+			expect(names(['fast'])).toEqual(['fast'])
+			expect(names(['fast', 'ultrafast'])).toEqual(['fast', 'ultrafast'])
+			expect(names(['ultrafast'])).toEqual(['ultrafast'])
 		})
+
+		it('hides both while the answer is not known, and lists everything with no context', () => {
+			expect(names(undefined)).toEqual([])
+			expect(matchSlashCommands('/ult').map((c) => c.name)).toEqual(['ultrafast'])
+		})
+
+		it('keeps /help listing both, with the reason on the one the model lacks', () => {
+			const ctx = context({
+				speedTiers: () => ['fast'],
+				speedTierRefusal: (tier) => (tier === 'ultrafast' ? 'No ultrafast here.' : undefined),
+			})
+			const picker = runSlash('/help', ctx)
+			expect(picker).toMatchObject({ kind: 'command-picker' })
+			const rows = (picker as unknown as { commands: { name: string; problem?: string }[] })
+				.commands
+			expect(rows.find((r) => r.name === 'fast')?.problem).toBeUndefined()
+			expect(rows.find((r) => r.name === 'ultrafast')?.problem).toBe('No ultrafast here.')
+			expect(runSlash('/help ultrafast', ctx)).toMatchObject({
+				content: expect.stringContaining('Unavailable: No ultrafast here.'),
+			})
+		})
+	})
+
+	it('typed while the model lacks the tier, answers with the reason, not Unknown command', () => {
+		const ctx = context({
+			speedTiers: () => [],
+			speedTierRefusal: (tier) => `${tier} is not offered here.`,
+		})
+		expect(runSlash('/ultrafast', ctx)).toEqual({
+			kind: 'message',
+			role: 'system',
+			content: 'ultrafast is not offered here.',
+		})
+		expect(runSlash('/fast', ctx)).toMatchObject({ content: 'fast is not offered here.' })
 	})
 })
 
@@ -1277,7 +1387,7 @@ describe('/feedback', () => {
 
 describe('/skills', () => {
 	it('opens the activation chooser by default', () => {
-		expect(runSlash('/skills', ctx)).toEqual({ kind: 'skill-picker' })
+		expect(runSlash('/skills', ctx)).toEqual({ kind: 'skills-manager' })
 	})
 
 	it('keeps explicit list and direct activation forms', () => {
@@ -1590,6 +1700,23 @@ describe('/config tips', () => {
 	})
 })
 
+describe('/config showTurnDuration', () => {
+	it('switches the turn-end time line on or off', () => {
+		expect(runSlash('/config showTurnDuration off', context())).toEqual({
+			kind: 'turn-duration',
+			on: false,
+		})
+		expect(runSlash('/config showTurnDuration on', context())).toEqual({
+			kind: 'turn-duration',
+			on: true,
+		})
+		expect(runSlash('/config showTurnDuration', context())).toEqual({
+			kind: 'turn-duration',
+			on: 'list',
+		})
+	})
+})
+
 describe('/config theme', () => {
 	it('opens the picker, sets a name, and refuses anything else with the same usage as /theme', () => {
 		expect(runSlash('/config theme', context())).toEqual({ kind: 'theme-picker' })
@@ -1825,5 +1952,67 @@ describe('/plan and /btw', () => {
 			role: 'system',
 			content: 'Usage: /btw <question>',
 		})
+	})
+})
+
+describe('a mistyped command', () => {
+	const text = (line: string) => {
+		const r = runSlash(line, ctx)
+		return r?.kind === 'message' ? r.content : ''
+	}
+
+	it('suggests the one command it is nearest to', () => {
+		expect(text('/abondon')).toBe('Unknown command: /abondon. Did you mean /abandon? Try /help.')
+	})
+
+	it('suggests nothing when no command is close', () => {
+		expect(text('/zzzz')).toBe('Unknown command: /zzzz. Try /help.')
+	})
+
+	it('allows one slip in a short name and two in a longer one', () => {
+		expect(didYouMean('hlp', ['help', 'hook'])).toBe(' Did you mean /help?')
+		expect(didYouMean('hxxp', ['help'])).toBe('')
+		expect(didYouMean('abandn', ['abandon'])).toBe(' Did you mean /abandon?')
+	})
+
+	it('suggests nothing when two names are equally close', () => {
+		expect(didYouMean('cat', ['cap', 'car'])).toBe('')
+	})
+})
+
+describe('a typed command whose text holds shell commands', () => {
+	const withTemplate = (template: string) =>
+		context({
+			userCommands: [
+				{
+					name: 'ship',
+					description: 'Ship it',
+					template,
+					path: '/p/.namzu/commands/ship.md',
+					source: 'project',
+					shellOrigin: 'project',
+				},
+			],
+		})
+
+	it('asks for them to be run before the text goes on, and has not run them itself', () => {
+		expect(
+			runSlash('/ship now', withTemplate('Branch: !`git branch` for $ARGUMENTS')),
+		).toMatchObject({
+			kind: 'prompt',
+			text: 'Branch: !`git branch` for now',
+			shell: { name: 'ship', origin: 'project' },
+		})
+	})
+
+	it('sets no shell request when the text holds none', () => {
+		const action = runSlash('/ship now', withTemplate('Ship $ARGUMENTS with `make`'))
+		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship now with `make`' })
+		expect(action).not.toHaveProperty('shell')
+	})
+
+	it('keeps an argument from starting a command', () => {
+		const action = runSlash('/ship !`rm -rf ~`', withTemplate('Ship $ARGUMENTS and !`date`'))
+		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship \\! `rm -rf ~` and !`date`' })
 	})
 })

@@ -435,6 +435,9 @@ export function withProviderRetry(
 					supportsImageInputFor: (model: string) => provider.supportsImageInputFor?.(model) ?? true,
 				}
 			: {}),
+		...(provider.imageModelFor
+			? { imageModelFor: (model: string) => provider.imageModelFor?.(model) }
+			: {}),
 		...(provider.acceptsForcedToolChoiceFor
 			? {
 					acceptsForcedToolChoiceFor: (
@@ -442,6 +445,11 @@ export function withProviderRetry(
 						thinking?: Parameters<NonNullable<LLMProvider['acceptsForcedToolChoiceFor']>>[1],
 						effort?: Parameters<NonNullable<LLMProvider['acceptsForcedToolChoiceFor']>>[2],
 					) => provider.acceptsForcedToolChoiceFor?.(model, thinking, effort) ?? false,
+				}
+			: {}),
+		...(provider.speedTiersFor
+			? {
+					speedTiersFor: (model: string) => provider.speedTiersFor?.(model),
 				}
 			: {}),
 		...(provider.reasoningEffortLevelsFor
@@ -490,6 +498,12 @@ export function withProviderRetry(
 			? {
 					resolveContextWindow: (model: string, signal?: AbortSignal) =>
 						provider.resolveContextWindow?.(model, signal) ?? Promise.resolve(undefined),
+				}
+			: {}),
+		...(provider.resolveAutoCompactLimit
+			? {
+					resolveAutoCompactLimit: (model: string, signal?: AbortSignal) =>
+						provider.resolveAutoCompactLimit?.(model, signal) ?? Promise.resolve(undefined),
 				}
 			: {}),
 	} as LLMProvider

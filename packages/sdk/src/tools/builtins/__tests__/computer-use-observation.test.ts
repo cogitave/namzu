@@ -193,7 +193,11 @@ describe('a call that is still put to a person in an allowed application', () =>
 	})
 })
 
-describe('what the person is shown of a call', () => {
+// Each call here decodes, scales and re-encodes a 1600x1000 PNG in plain
+// JavaScript. Locally a test takes well under a second; under the coverage
+// run on a shared CI runner the same CPU work has taken more than five, so the
+// limit is raised for this group only. Nothing here waits on a clock.
+describe('what the person is shown of a call', { timeout: 30_000 }, () => {
 	it('is the picture the model got, made small, with the click point as fractions', async () => {
 		const seen: ComputerUseObservation[] = []
 		const tool = createComputerUseTool(makeHost(), {
@@ -221,7 +225,7 @@ describe('what the person is shown of a call', () => {
 		expect(seen[0]?.point).toBeUndefined()
 	})
 
-	it('costs the host no call of its own to name the application of a call it runs', async () => {
+	it('costs the host one window read to place a display call, none to name its application', async () => {
 		const host = makeHost()
 		let lists = 0
 		const listed = host.listWindows as NonNullable<ComputerUseHost['listWindows']>
@@ -232,10 +236,11 @@ describe('what the person is shown of a call', () => {
 		const tool = createComputerUseTool(host, { settleMs: 0 })
 		await run(tool, { type: 'screenshot' })
 		await run(tool, { type: 'mouse_click', at: { x: 100, y: 100 } })
-		expect(lists).toBe(0)
+		// One read places the call for the app-kind check; naming the app adds none.
+		expect(lists).toBe(1)
 		// A review screen asking for it before the call does read the windows.
 		await tool.appOf({ type: 'mouse_click', at: { x: 100, y: 100 } })
-		expect(lists).toBe(1)
+		expect(lists).toBe(2)
 	})
 
 	it('never changes the call when the host observer throws', async () => {
@@ -264,7 +269,7 @@ describe('what the person is shown of a call', () => {
 				...first,
 				data: { firstUseOf: 'msedge.exe' },
 			}),
-		).toMatchObject({ label: 'Using Msedge' })
+		).toMatchObject({ label: 'Using Microsoft Edge' })
 		const second = await run(tool, { type: 'mouse_click', at: { x: 120, y: 120 } })
 		expect(second.data).not.toHaveProperty('firstUseOf')
 		const other = await run(tool, { type: 'mouse_click', at: { x: 1000, y: 100 } })

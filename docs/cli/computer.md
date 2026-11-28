@@ -19,7 +19,7 @@ the agent runtime never calls it, so a model cannot cause an install.
 ```bash
 namzu computer status [--json] [--bundle <dir>]
 namzu computer setup  [--json] [--plan <id>] [--yes] [--bundle <dir>] [--resume-command <command>]
-namzu computer stop-idle [--json]
+namzu computer stop idle [--json]
 ```
 
 The image ships inside the Namzu installer. `--bundle <dir>` (or
@@ -28,6 +28,12 @@ the archive beside it; Namzu Desktop sets it to `resources/pal-computer`. The
 image reference is the manifest's `imageRef`, else `namzu-local-computer:2`.
 With `NAMZU_PAL_COMPUTER_ENGINE=wslc`, no `NAMZU_PAL_COMPUTER_IMAGE` and a
 bundle, the Pal runtime uses that same `imageRef`; an explicit image wins.
+
+## Not the same as computer use for your own desktop
+
+This command is about the Pal computer. The `computer_use` tool that drives your own desktop is a different
+thing, switched by `computerUse.enabled` ([Computer use settings](computer-use-settings.md)). In WSL it
+drives the Windows desktop, and the first time it is turned on it may download its small helper.
 
 ## What people see
 
@@ -71,7 +77,7 @@ Types are those of the setup contract (`WslcReadiness`, `WslcSetupPlan`,
 {"version":1,"progress":{"step":"download-wsl","phase":"progress","done":1048576,"total":367001600,"unit":"bytes"}}
 {"version":1,"result":{"outcome":"restart-required"}}
 
-// stop-idle --json: one line
+// stop idle --json: one line
 {"version":1,"outcome":"stopped"}   // or "busy" or "not-running"
 
 // setup --json off Windows (exit 69)
@@ -115,4 +121,6 @@ Windows error number when Windows gave one ("Windows reported a problem while
 installing Linux support. Windows error 1603."), never the internal code. The
 `--json` result keeps the code, a plain `detail` and `exitCode`.
 
-Ctrl-C, Ctrl-D or a closed terminal at `Continue?` count as no: `Nothing was changed.` and exit 0. Off Windows `stop-idle` says there is no Linux machine to stop.
+Ctrl-C, Ctrl-D or a closed terminal at `Continue?` count as no: `Nothing was changed.` and exit 0. Off Windows `stop idle` says there is no Linux machine to stop.
+
+The hyphenated `namzu computer stop-idle` is what Namzu Desktop builds installed before this spelling call, so it still works and is left out of the help; Desktop now says `computer stop idle`.

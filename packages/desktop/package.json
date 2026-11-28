@@ -1,6 +1,6 @@
 {
 	"name": "@namzu/desktop",
-	"version": "0.8.7",
+	"version": "0.8.11",
 	"private": true,
 	"description": "Native Namzu operator application backed by the installed CLI runtime.",
 	"type": "module",
@@ -52,6 +52,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
+		"@namzu/computer-use": "workspace:*",
 		"@namzu/sdk": "workspace:*",
 		"@playwright/test": "1.63.0",
 		"@tailwindcss/vite": "4.2.2",

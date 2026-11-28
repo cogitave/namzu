@@ -31,7 +31,7 @@ import { type SkillDirectoryResolver, resolveWithinReal } from '@namzu/sdk'
 export interface SkillDirectoryResolverOptions {
 	/**
 	 * The directories the sandbox mounts at their own paths besides its root,
-	 * read on every call so `/add-dir` counts. Empty for an `ephemeral`
+	 * read on every call so `/add dir` counts. Empty for an `ephemeral`
 	 * workspace, which mounts none of them.
 	 */
 	readonly sandboxMounts: () => readonly string[]
@@ -42,6 +42,8 @@ export function createSkillDirectoryResolver(
 ): SkillDirectoryResolver {
 	return async (skill, context) => {
 		if (skill.directory === undefined) return undefined
+		// A skill a tool server offers has an address, not a folder.
+		if (/^[a-z][a-z0-9+.-]*:\/\//i.test(skill.directory)) return undefined
 		// On the host the model's tools open the path the CLI read the skill
 		// from: a path outside the working directory is a permission question,
 		// not a wall.
