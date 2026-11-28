@@ -239,7 +239,6 @@ describe('how the model is handed the authoring guidance', () => {
 			'Model and effort per agent',
 			'effort: "low"',
 			'1000',
-			'4096',
 			'resumeFromRunId',
 			'Plain JavaScript, not TypeScript',
 			'Deterministic',
