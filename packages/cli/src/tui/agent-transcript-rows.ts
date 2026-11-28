@@ -22,7 +22,7 @@
 import { wrapUntrusted } from '@namzu/sdk'
 import { WORKFLOW_BACKGROUND_NOTE } from '../integrations/workflows/offering.js'
 import { spentText, wroteBy, wroteLineParts, wroteOf } from './agent-tokens.js'
-import { SYSTEM_ROW_GLYPH, endWord } from './system-rows.js'
+import { END_WORDS, SYSTEM_ROW_GLYPH, endWord } from './system-rows.js'
 import { EXPAND_HINT } from './truncation.js'
 
 import { DEFAULT_SHOW_TURN_DURATION } from '../config/turn-duration-default.js'
@@ -378,11 +378,13 @@ const WORKFLOW_NAME_CELLS = 48
 
 /**
  * The one line a workflow leaves in the conversation when its last agent
- * settles: `Workflow Release audit finished · 4m02s · 7 agents · 112k tokens`.
+ * settles: `Workflow Release audit completed · 4m02s · 7 agents · 112k tokens`.
  * Written once per settled workflow, below the last agent's own row.
  */
 export function workflowNotice(workflow: RailWorkflow, now = Date.now()): WorkflowNotice {
-	const word = endWord(workflow.status)
+	// A run that ended well says `completed`; a failed or stopped one keeps its own word.
+	const ended = endWord(workflow.status)
+	const word = ended === END_WORDS.finished ? 'completed' : ended
 	const elapsed = formatElapsed(Math.max(0, (workflow.endedAt ?? now) - workflow.startedAt))
 	const parts = [
 		`Workflow ${scriptText(workflow.name, { maxCells: WORKFLOW_NAME_CELLS })} ${word}`,

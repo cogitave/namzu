@@ -188,3 +188,28 @@ describe('what the lead sent a teammate', () => {
 		expect(send('Sent to the sub-agent count-words.').kind).toBe('rows')
 	})
 })
+
+describe('the launch row of a background workflow', () => {
+	const launched = end({
+		toolName: 'workflow',
+		summary: 'Workflow "audit" started in the background as wrun00001.',
+		output: 'Workflow "audit" started in the background as wrun00001.\nIts agents are running now.',
+	})
+	const noteOf = (guideline?: string): string | undefined => {
+		const built = toolEndRows(launched, undefined, {
+			hasPlan: false,
+			...(guideline !== undefined ? { workflowSizeGuideline: guideline } : {}),
+		})
+		return built.kind === 'rows' ? built.rows[1]?.content : undefined
+	}
+
+	it('says where to monitor it, and names no size when none was configured', () => {
+		expect(noteOf()).toBe('Running in the background · /workflows to monitor')
+	})
+
+	it('names the size guideline the person set', () => {
+		expect(noteOf('medium')).toBe(
+			'Running in the background · /workflows to monitor · medium size (/config)',
+		)
+	})
+})

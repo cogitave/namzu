@@ -1,5 +1,5 @@
 import { isBackgroundLaunch } from '../integrations/workflows/notice.js'
-import { WORKFLOW_BACKGROUND_NOTE, WORKFLOW_TOOL_NAME } from '../integrations/workflows/offering.js'
+import { WORKFLOW_TOOL_NAME, workflowLaunchNote } from '../integrations/workflows/offering.js'
 import type { AgentEvent } from './agent.js'
 import { connectorToolLabel, plainConnectorSummary } from './connector-label.js'
 import { conversationEvidenceView } from './conversation-evidence-view.js'
@@ -80,6 +80,8 @@ export interface ToolEndContext {
 	readonly cwd?: string
 	/** The person stopped the turn at this call's question; it was not answered No. */
 	readonly stoppedByPerson?: boolean
+	/** The workflow size guideline the person configured (never the default), named under a workflow's launch row. */
+	readonly workflowSizeGuideline?: string
 }
 
 /** Tools headed under another name: an edit is an `Update`. */
@@ -384,7 +386,7 @@ export function toolEndRows(
 				glyph: '●',
 				glyphColor: tokenColor('accent.assistant'),
 			},
-			{ role: 'tool', content: WORKFLOW_BACKGROUND_NOTE, glyph: '⎿' },
+			{ role: 'tool', content: workflowLaunchNote(ctx.workflowSizeGuideline), glyph: '⎿' },
 		])
 	}
 	if (event.isError && event.toolName === WORKFLOW_TOOL_NAME && event.output !== undefined) {

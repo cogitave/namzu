@@ -301,7 +301,13 @@ import {
 } from '../integrations/trust/store.js'
 import { completionNotice } from '../integrations/workflows/notice.js'
 import { resumeCallText } from '../integrations/workflows/resume.js'
-import { DEFAULT_WORKFLOW_SIZE_GUIDELINE, largeRunNotice } from '../integrations/workflows/size.js'
+import {
+	LARGE_WORKFLOW_NOTICE_KEY,
+	LARGE_WORKFLOW_NOTICE_MS,
+	LARGE_WORKFLOW_STATUS_NOTICE,
+	largeRunNotice,
+	sizeGuidelineLabel,
+} from '../integrations/workflows/size.js'
 import {
 	type WorkflowRunView,
 	countAgents,
@@ -11571,6 +11577,11 @@ function AppBody({
 						hasPlan: tasksRef.current.length > 0,
 						cwd: ctxRef.current.cwd,
 						stoppedByPerson: stoppedAtPromptRef.current.delete(event.toolUseId),
+						...(sizeGuidelineLabel(ctxRef.current.workflow?.sizeGuideline) !== undefined
+							? {
+									workflowSizeGuideline: ctxRef.current.workflow?.sizeGuideline as string,
+								}
+							: {}),
 					})
 					if (built.kind === 'task-block') {
 						// The list lives under the working line and updates there; it is
@@ -12848,6 +12859,9 @@ function AppBody({
 								? { refusalFallback: ctxRef.current.refusalFallback }
 								: {}),
 							...(turnTriggers.includes('workflow') ? { workflow: true } : {}),
+							...(turnTriggers.includes('workflow') || turnTriggers.includes('hypermode')
+								? { workflowGuidance: true }
+								: {}),
 							// Read at every iteration, so an after-turn trigger a steer
 							// binds to this turn is said from the next one on.
 							hostContext: () =>
@@ -19484,7 +19498,9 @@ function AppBody({
 	teamFoldedRef.current = teamRail?.plan.folded ?? 0
 	const liveWorkflows = railWorkflows(subagents, railNow, dismissedAgents, workflowRuns, {
 		hypermode,
-		guideline: ctxRef.current.workflow?.sizeGuideline ?? DEFAULT_WORKFLOW_SIZE_GUIDELINE,
+		...(ctxRef.current.workflow?.sizeGuideline !== undefined
+			? { guideline: ctxRef.current.workflow.sizeGuideline }
+			: {}),
 		...(ctxRef.current.workflow?.sizeWarningTokens !== undefined
 			? { sizeWarningTokens: ctxRef.current.workflow.sizeWarningTokens }
 			: {}),
@@ -19506,6 +19522,19 @@ function AppBody({
 			pushSystem('notice', largeRunNotice(flow.name, flow.largeWhy))
 		}
 	}, [largeRunKey, pushSystem])
+	// While any run is large, the status area keeps a quiet warning; it goes with the last such run.
+	const anyLargeRun = liveWorkflows.some((flow) => flow.large)
+	useEffect(() => {
+		if (anyLargeRun)
+			addNotice({
+				key: LARGE_WORKFLOW_NOTICE_KEY,
+				text: LARGE_WORKFLOW_STATUS_NOTICE,
+				tone: 'warn',
+				priority: 'medium',
+				timeoutMs: LARGE_WORKFLOW_NOTICE_MS,
+			})
+		else removeNotice(LARGE_WORKFLOW_NOTICE_KEY)
+	}, [anyLargeRun, addNotice, removeNotice])
 	const closingWait = closingWaitRef.current
 	const backgroundWaitText =
 		closingWait !== null && state === 'idle'

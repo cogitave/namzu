@@ -150,7 +150,7 @@ describe('a script that builds text from data', () => {
 			outputTokens: 30_000,
 		}
 		expect(workflowNotice(settled, NOW).content).toBe(
-			'Workflow audit finished · 6s · 6 agents · 6.82M tokens',
+			'Workflow audit completed · 6s · 6 agents · 6.82M tokens',
 		)
 		const unreported = { ...settled, tokens: undefined }
 		expect(workflowNotice(unreported, NOW).content).toContain('30.0k tokens written')

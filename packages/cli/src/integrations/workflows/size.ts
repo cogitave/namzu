@@ -100,7 +100,7 @@ export interface LargeRunInput {
 	readonly totalTokens: number
 	/** The standing hypermode is on: the person already asked for scale. */
 	readonly hypermode: boolean
-	/** The session's size guideline: the configured one, else the default. */
+	/** The guideline the person configured, if any; the default never moves the cap. */
 	readonly guideline?: WorkflowSizeGuideline
 	/** The configured token threshold (`workflow.sizeWarningTokens`); the environment variable wins. */
 	readonly sizeWarningTokens?: number
@@ -122,6 +122,7 @@ export type LargeRunReason =
 export function largeRunReason(input: LargeRunInput): LargeRunReason | undefined {
 	if (input.hypermode) return undefined
 	const env = input.env ?? {}
+	// Only a guideline the person set moves the cap; without one it is 25.
 	const guided = input.guideline === undefined ? undefined : guidelineAgents(input.guideline)
 	const agentCap = positive(env.NAMZU_WORKFLOW_SIZE_WARNING_AGENTS) ?? guided ?? WARNING_AGENTS
 	const tokenCap =
@@ -139,8 +140,28 @@ export function isLargeRun(input: LargeRunInput): boolean {
 	return largeRunReason(input) !== undefined
 }
 
-/** The two words the rail row carries for a large run. */
-export const LARGE_WORKFLOW_WARNING = 'Large workflow'
+/** The warning mark: the row's narrowest tier keeps just this glyph. */
+export const LARGE_WORKFLOW_GLYPH = '⚠'
+
+/** The words the rail row carries for a large run, after the glyph. */
+export const LARGE_WORKFLOW_WARNING = `${LARGE_WORKFLOW_GLYPH} Large workflow`
+
+/** The status-area notice kept up while a workflow run is large, and how long (five hours: as long as the run lasts). */
+export const LARGE_WORKFLOW_NOTICE_KEY = 'workflow-size-warning'
+export const LARGE_WORKFLOW_NOTICE_MS = 18_000_000
+
+/** The one-line notice shown for as long as any run is large. */
+export const LARGE_WORKFLOW_STATUS_NOTICE = `${LARGE_WORKFLOW_WARNING} · /workflows to stop`
+
+/**
+ * The size guideline as the status line names it (`medium size`), or
+ * undefined when the person has not set one or set `unrestricted`.
+ */
+export function sizeGuidelineLabel(
+	guideline: WorkflowSizeGuideline | undefined,
+): string | undefined {
+	return guideline === undefined || guideline === 'unrestricted' ? undefined : `${guideline} size`
+}
 
 /**
  * The one quiet line the conversation gets when a run turns large: why, that
