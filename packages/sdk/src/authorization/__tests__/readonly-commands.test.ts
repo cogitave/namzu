@@ -74,13 +74,6 @@ describe('lines that only read', () => {
 		'ls src | wc -l',
 		// What a scan from a workflow agent is made of: git reads piped into filters.
 		'git --no-optional-locks status --short -- packages/sdk',
-		"git grep -nI 'NAMZU_' -- packages/sdk ':!*.md' ':!**/__tests__/**'",
-		"git grep -hIoE 'NAMZU_[A-Z0-9_]+' -- packages/sdk | cut -d: -f2- | sort -u",
-		"git ls-files -- packages/sdk | awk -F. '{print $NF}' | sort | uniq -c",
-		"git ls-files --format='%(objectmode)' -- packages/desktop | sort | uniq -c",
-		"git status --short --ignored=matching --untracked-files=all -- . ':(exclude)packages/**'",
-		"git ls-files --stage -- packages/cli | awk '{m[$1]++} END{for(k in m) print k,m[k]}'",
-		"awk -F: -v n=3 '$2 == n {print $1}' file.txt",
 		"echo '{a,b}'",
 	])('allows %j', (line) => {
 		expect(allowed(line)).toBe(true)
@@ -89,6 +82,16 @@ describe('lines that only read', () => {
 
 describe('lines that do not', () => {
 	it.each([
+		['a plain awk filter', "awk '{print $1}' f"],
+		['an awk filter with a field separator', "awk -F: -v n=3 '$2 == n {print $1}' file.txt"],
+		['an awk filter after a git read', "git ls-files | awk -F. '{print $NF}'"],
+		['gawk filter', "gawk '{print $1}' f"],
+		['mawk filter', "mawk '{print $1}' f"],
+		['nawk filter', "nawk '{print $1}' f"],
+		['git grep with -I', 'git grep -nI foo'],
+		['git grep with -a', 'git grep -a foo'],
+		['git ls-files with a format', "git ls-files --format='%(objectmode)'"],
+		['git status with an ignored mode', 'git status --ignored=matching'],
 		['awk that runs a command', 'awk \'BEGIN{system("id")}\''],
 		['awk that writes a file', 'awk \'{print > "out"}\' file'],
 		['awk that pipes to a command', 'awk \'{print | "sh"}\' file'],
