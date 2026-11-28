@@ -7,7 +7,6 @@ import {
 	processStartedBySession,
 	runsInsideSession,
 	runsUnderAny,
-	tmuxAmbientMarker,
 } from './process-ancestry.js'
 
 /** A child that stays until its standard input closes, so its environment can be read without a clock. */
@@ -58,27 +57,11 @@ describe("a process's starting environment", () => {
 	})
 })
 
-describe('a multiplexer first started from a session', () => {
-	const marked = { NAMZU_STARTED_BY_SESSION: '1', TMUX: '/tmp/tmux-1000/default,1,0' }
-
-	it('reads the marker in the server global environment as ambient', () => {
-		const probe = (out: string) => () => out
-		expect(tmuxAmbientMarker(marked, probe('A=1\nNAMZU_STARTED_BY_SESSION=1\n'))).toBe('ambient')
-		expect(tmuxAmbientMarker(marked, probe('A=1\n-NAMZU_STARTED_BY_SESSION\n'))).toBe('absent')
+describe('a session cannot talk its way out of the marker', () => {
+	it('stays inside with a TMUX variable and a tmux that reports the marker as global', () => {
 		expect(
-			tmuxAmbientMarker({ NAMZU_STARTED_BY_SESSION: '1' }, probe('NAMZU_STARTED_BY_SESSION=1')),
-		).toBe('absent')
-		expect(
-			tmuxAmbientMarker(marked, () => {
-				throw new Error('no tmux')
-			}),
-		).toBe('unknown')
-	})
-
-	it('does not refuse a pane whose marker is the server global one, and refuses otherwise', () => {
-		expect(runsInsideSession(marked, process.pid, () => 'ambient')).toBe(false)
-		expect(runsInsideSession(marked, process.pid, () => 'absent')).toBe(true)
-		expect(runsInsideSession(marked, process.pid, () => 'unknown')).toBe(true)
-		expect(runsInsideSession({ TMUX: 'x' }, 1, () => 'ambient')).toBe(false)
+			runsInsideSession({ NAMZU_STARTED_BY_SESSION: '1', TMUX: '/tmp/tmux-1000/default,1,0' }, 1),
+		).toBe(true)
+		expect(runsInsideSession({ TMUX: 'x' }, 1)).toBe(false)
 	})
 })

@@ -94,9 +94,7 @@ async function exec(
 			return answers.shift() ?? false
 		},
 		now: () => now,
-		...(options.insideSession === undefined
-			? {}
-			: { insideSession: () => options.insideSession as boolean }),
+		insideSession: () => options.insideSession ?? false,
 		enableLoading: () => {
 			loadingEnabled++
 			return 'Plugin loading is on.'

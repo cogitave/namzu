@@ -139,7 +139,7 @@ export interface PluginInstallDeps extends PluginRecordsDeps {
 	readonly ask: (question: string) => Promise<boolean>
 	readonly now: () => Date
 	/** Whether a session started this process (its marker, or an ancestor's). A command line never sets it. */
-	readonly insideSession?: () => boolean
+	readonly insideSession: () => boolean
 	/** Write `plugins.enabled: true` to the user config; returns the sentence to print. */
 	readonly enableLoading: () => string
 	/** Test hook: called at each step of an install or update. */
@@ -255,7 +255,7 @@ function refuseSessionYes(
 	command: string,
 ): number | undefined {
 	if (!flags.yes && flags.acceptSurface === undefined) return undefined
-	return deps.insideSession?.() === true
+	return deps.insideSession()
 		? failure(deps, flags.json, command, EXIT_USAGE, SESSION_YES_REFUSAL)
 		: undefined
 }
