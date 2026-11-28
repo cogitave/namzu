@@ -439,6 +439,7 @@ describe('classify routing', () => {
 			'go run .',
 			'make',
 			'awk \'BEGIN{system("id")}\'',
+			"awk '{print $1}' f",
 			'git -c core.pager=sh log',
 			'find . -exec sh {} ;',
 			'pwsh -c x',
@@ -697,12 +698,7 @@ describe('a classifier that gives no verdict', () => {
 			classifier,
 			prompt,
 			registry,
-		})(
-			review(
-				call('read', { path: 'src/a.ts' }),
-				bash("git ls-files | awk -F. '{print $NF}' | sort | uniq -c"),
-			),
-		)
+		})(review(call('read', { path: 'src/a.ts' }), bash('git ls-files | sort | uniq -c')))
 		expect(decision).toEqual({ action: 'approve_tools' })
 		expect(prompt).not.toHaveBeenCalled()
 		expect(seen).toHaveLength(0)

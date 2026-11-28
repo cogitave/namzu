@@ -299,7 +299,7 @@ function looksLikeNetworkPath(value: string): boolean {
 function isDynamic(word: ShellWord): boolean {
 	// `expands` is false for a single-quoted `$`, which is only text.
 	if (word.substitutes || (word.expands && /[$`]/.test(word.value))) return true
-	// A brace list inside quotes is text: `awk '{print $1,$2}'`.
+	// A brace list inside quotes is text: `echo '{a,b}'`.
 	if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(word.text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '')))
 		return true
 	// `~user` expands to another account's home; `~` and `~/x` are this one's.
@@ -394,16 +394,6 @@ function flagsAreVetted(
 			return false
 		}
 		if (kind === 'none') {
-			// `git status --ignored=matching`: the mode only widens what is listed.
-			if (
-				command === 'git' &&
-				name === '--ignored' &&
-				attached !== undefined &&
-				/^(?:traditional|matching|no)$/.test(attached)
-			) {
-				i += 1
-				continue
-			}
 			if (attached !== undefined) return false
 			i += 1
 			continue
@@ -624,135 +614,6 @@ const SED_PRINT = new RegExp(
  * line numbers, and the rest files. Anything that could write, run a program
  * or read a script from elsewhere is a switch or a command not on this list.
  */
-/**
- * `awk` as a filter: `-F` and `-v` and one inline program that cannot reach
- * outside the stream. A program that names `system`, `getline`, a pipe or a
- * redirection (`|`, `>`) can run a command or write a file, so it is refused,
- * and so is one that names a program file, `@include` or an extension.
- * Refusing `>` and `|` refuses a comparison and an alternation as well; that
- * is the cost of not parsing awk.
- */
-function awkIsReadOnly(args: readonly string[]): boolean {
-	let i = 0
-	while (i < args.length) {
-		const word = args[i] as string
-		if (word === '--') {
-			i += 1
-			break
-		}
-		if (word === '-F' || word === '-v') {
-			const value = args[i + 1]
-			if (value === undefined || dangerousValue(value)) return false
-			i += 2
-			continue
-		}
-		if (/^-F./.test(word)) {
-			if (dangerousValue(word.slice(2))) return false
-			i += 1
-			continue
-		}
-		if (/^-v./.test(word)) {
-			if (dangerousValue(word.slice(2))) return false
-			i += 1
-			continue
-		}
-		if (word.startsWith('-')) return false
-		break
-	}
-	const program = args[i]
-	if (program === undefined) return false
-	if (!awkProgramIsPlain(program)) return false
-	// Operands are files, or `name=value` assignments, or a gawk special file
-	// that opens a socket.
-	for (const operand of args.slice(i + 1)) {
-		// An awk whose option parsing permutes would read a later `-f file`
-		// as a program file; only a lone `-` (standard input) is an operand.
-		if (operand.startsWith('-') && operand !== '-') return false
-		if (AWK_NETWORK_FILE.test(operand)) return false
-		if (operand.includes('=') && dangerousValue(operand.slice(operand.indexOf('=') + 1)))
-			return false
-		if (dangerousValue(operand)) return false
-	}
-	return true
-}
-
-const AWK_NETWORK_FILE = /^\/(?:inet[46]?|dev\/(?:tcp|udp))(?:\/|$)/i
-
-/** Names a program may call. Every other `name(` is refused, user functions included. */
-const AWK_CALLS = new Set([
-	'for',
-	'if',
-	'while',
-	'length',
-	'substr',
-	'index',
-	'split',
-	'sprintf',
-	'tolower',
-	'toupper',
-	'int',
-	'sqrt',
-	'match',
-])
-
-/** Names a program may not mention at all, called or not. */
-const AWK_FORBIDDEN_NAMES = new Set([
-	'system',
-	'getline',
-	'close',
-	'fflush',
-	'ENVIRON',
-	'PROCINFO',
-	'SYMTAB',
-	'FUNCTAB',
-	'ARGV',
-	'ARGC',
-	'function',
-	'func',
-	'include',
-	'load',
-	'namespace',
-	'nextfile',
-	'srand',
-	'rand',
-	'strftime',
-	'systime',
-	'mktime',
-	'gensub',
-	'typeof',
-	'isarray',
-	'patsplit',
-	'asort',
-	'asorti',
-	'and',
-	'or',
-	'xor',
-	'lshift',
-	'rshift',
-	'compl',
-	'strtonum',
-])
-
-/**
- * An awk program that stays inside the stream. A blacklist on awk text cannot
- * be complete (a number glued to a name lexes as two tokens, and gawk's
- * `SYMTAB` builds a name at run time), so the whole family is refused:
- * a digit directly followed by a letter or `_`, any name on the forbidden
- * list, and any call that is not on the short list of pure functions.
- */
-function awkProgramIsPlain(program: string): boolean {
-	if (/[|>@`\\]|\$\(/.test(program)) return false
-	// A number glued to a name (`1system`, `0x1system`, `1e1system`).
-	if (/[0-9][A-Za-z_]/.test(program)) return false
-	const name = /(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g
-	for (let m = name.exec(program); m !== null; m = name.exec(program)) {
-		const word = m[1] as string
-		if (AWK_FORBIDDEN_NAMES.has(word)) return false
-		if (m[2] !== undefined && !AWK_CALLS.has(word)) return false
-	}
-	return true
-}
-
 function sedIsReadOnly(args: readonly string[]): boolean {
 	let script: string | undefined
 	for (const word of args) {
@@ -847,11 +708,6 @@ function commandIsReadOnly(vector: readonly string[], text: string): boolean {
 			return rest.length === 1 && (rest[0] === '-h' || rest[0] === '--help')
 		case 'uniq':
 			return uniqIsReadOnly(rest)
-		case 'awk':
-		case 'gawk':
-		case 'mawk':
-		case 'nawk':
-			return awkIsReadOnly(rest)
 		case 'jq':
 			return jqIsReadOnly(rest)
 		case 'sed':
