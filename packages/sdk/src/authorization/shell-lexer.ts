@@ -294,6 +294,30 @@ class Context {
 		this.reasons.add(reason)
 	}
 
+	/**
+	 * A name declared `-i` or `-n` evaluates what is later assigned to it as
+	 * arithmetic, and an assigned value that holds a subscript runs the
+	 * command inside it. The lexer keeps no variables, so when one line does
+	 * both, in either order, it is opaque.
+	 */
+	private integerDeclared = false
+	private bracketSeen = false
+
+	declaredArithmetic(): void {
+		this.integerDeclared = true
+		if (this.bracketSeen) this.opaque('arithmetic')
+	}
+
+	/**
+	 * A value that may hold a subscript was stored: a literal one, an
+	 * expanding one, or one a `read`, `mapfile`, `printf -v`, `getopts` or
+	 * loop variable stores. The lexer cannot see what they hold.
+	 */
+	bracketAssigned(): void {
+		this.bracketSeen = true
+		if (this.integerDeclared) this.opaque('arithmetic')
+	}
+
 	private readonly dialects = new Map<string, ShellDialect>()
 
 	/** The dialect a string is read in. A string read two ways gets the stricter. */
@@ -446,6 +470,21 @@ const RESERVED = new Set([
 const COMPOUND_AFTER = /^(?:\(|(?:\{|if|while|until|for|select|case|\[\[)(?=[\s;&|()<>]|$))/
 /** Builtins whose arguments may be array assignments. */
 const ASSIGNMENT_BUILTINS = new Set(['declare', 'typeset', 'local', 'export', 'readonly'])
+
+/** A `let` argument that evaluates nothing but numbers and an assignment of one. */
+const PLAIN_ARITHMETIC = /^(?:[A-Za-z_][A-Za-z0-9_]*=)?[0-9\s+\-*/%()<>=!&|^~?:,]*$/
+/** A `declare -i` argument: a bare name, or a name given a plain number. */
+/** A name word that carries a subscript, or one that expands into something that might. */
+function subscriptOrExpands(word: ShellWord): boolean {
+	return word.value.includes('[') || word.expands
+}
+
+/** A subscript beside something that expands, quoted or not: `a[$(cmd)]`. */
+function subscriptWithExpansion(word: ShellWord): boolean {
+	return word.value.includes('[') && (word.expands || /[$`]/.test(word.value))
+}
+
+const PLAIN_INTEGER_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:=[0-9\s+\-*/%()<>=!&|^~?:,]*)?$/
 
 const WORD_BREAK = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>'])
 
@@ -906,6 +945,8 @@ class Parser {
 		const name = this.takePlainWord()
 		if (name.kind !== 'word') throw this.unexpected(name)
 		this.context.compoundWords.push(name.word)
+		// The loop variable takes whatever the list holds.
+		this.context.bracketAssigned()
 		this.newlines()
 		token = this.peek()
 		if (token.kind === 'word' && !token.word.quoted && token.word.value === 'in') {
@@ -1284,6 +1325,7 @@ class Parser {
 				this.context.opaque('parser setting')
 			}
 		}
+		this.inspectArithmeticBuiltin(command)
 		const head = command.words[command.assignments]
 		if (head === undefined || head.expands) return
 		const name = basename(head.value)
@@ -1322,6 +1364,206 @@ class Parser {
 			return
 		}
 		this.nestedShell(nested.shell, nested.payload)
+	}
+
+	/**
+	 * `unset` evaluates a subscript in a name operand, `unset 'a[$(cmd)]'`,
+	 * and runs `cmd`. `--` and the options `-v`, `-n` and `-f` (also
+	 * clustered, `-fv`) are read; the last of `-f` and `-v` decides, and with
+	 * `-f` the operands are function names, which evaluate nothing. Any other
+	 * word that holds a `[` or expands, a fused `-v'a[$(cmd)]'` included, is
+	 * opaque.
+	 */
+	private inspectUnset(args: ShellWord[]): void {
+		let functions = false
+		let options = true
+		for (const word of args) {
+			if (options && !word.expands && word.value === '--') {
+				options = false
+				continue
+			}
+			if (options && !word.expands && /^-[fvn]+$/.test(word.value)) {
+				const last = word.value.replace(/[^fv]/g, '').slice(-1)
+				if (last === 'f') functions = true
+				else if (last === 'v') functions = false
+				continue
+			}
+			if (functions && !word.expands) continue
+			if (subscriptOrExpands(word)) {
+				this.context.opaque('arithmetic')
+				return
+			}
+		}
+	}
+
+	/**
+	 * Bash evaluates a name that carries a subscript, `a[$(cmd)]`, as
+	 * arithmetic and runs `cmd`, quoted or not. Where that happens: each
+	 * `let` argument; `declare -i` (also `typeset`, `local`, clustered flags
+	 * such as `-ia`) for each `NAME=value`; the name given to `declare`,
+	 * `typeset` or `local` with any flags, to `printf -v` and to `read`; the
+	 * operand of `-v` or `-R` in `test` and `[`; and a later plain assignment
+	 * to a name declared `-i` or `-n` in the same line. A word that is not
+	 * plainly safe is opaque: the line asks instead of showing a command with
+	 * no inner one.
+	 */
+	private inspectArithmeticBuiltin(command: ShellCommand): void {
+		for (let i = 0; i < command.assignments; i += 1) this.noteBracketAssignment(command.words[i])
+		let at = command.assignments
+		for (;;) {
+			const word = command.words[at]
+			if (word === undefined) return
+			if (word.expands) {
+				// The head may name any builtin: with a subscript that expands in a
+				// later word, the line asks.
+				if (command.words.slice(at + 1).some(subscriptWithExpansion))
+					this.context.opaque('arithmetic')
+				return
+			}
+			if ((word.value === 'builtin' || word.value === 'command') && command.words[at + 1]) {
+				let next = at + 1
+				// `--` and `-p` only step over; `-v` and `-V` run nothing; any
+				// other option is not understood, so the line asks.
+				for (;;) {
+					const option = command.words[next]
+					if (option === undefined || option.expands || !option.value.startsWith('-')) break
+					if (option.value === '--') {
+						next += 1
+						break
+					}
+					if (option.value === '-p') {
+						next += 1
+						continue
+					}
+					if (word.value === 'command' && (option.value === '-v' || option.value === '-V')) return
+					this.context.opaque('arithmetic')
+					return
+				}
+				const target = command.words[next]
+				if (target === undefined || target.expands) return
+				at = next
+				continue
+			}
+			break
+		}
+		const name = (command.words[at] as ShellWord).value
+		const args = command.words.slice(at + 1)
+		if (name === 'eval') {
+			// eval reads its words as a line again, where a name with a subscript
+			// and an expansion can reach `unset` or `declare -i`.
+			if (args.some(subscriptWithExpansion)) this.context.opaque('arithmetic')
+			return
+		}
+		if (name === 'let') {
+			if (args.some((word) => !PLAIN_ARITHMETIC.test(word.value))) this.context.opaque('arithmetic')
+			return
+		}
+		if (name === 'printf') {
+			for (let i = 0; i < args.length; i += 1) {
+				const value = (args[i] as ShellWord).value
+				if (value === '--') break
+				if (!value.startsWith('-')) break
+				// The last -v wins, so every leading option is read.
+				if (value === '-v') {
+					this.context.bracketAssigned()
+					const target = args[i + 1]
+					if (target !== undefined && subscriptOrExpands(target)) this.context.opaque('arithmetic')
+					i += 1
+					continue
+				}
+				if (value.startsWith('-v')) {
+					this.context.bracketAssigned()
+					if (subscriptOrExpands(args[i] as ShellWord)) this.context.opaque('arithmetic')
+				}
+			}
+			return
+		}
+		if (name === 'read') {
+			this.context.bracketAssigned()
+			this.inspectRead(args)
+			return
+		}
+		if (name === 'unset') {
+			this.inspectUnset(args)
+			return
+		}
+		if (name === 'mapfile' || name === 'readarray' || name === 'getopts') {
+			this.context.bracketAssigned()
+			if (args.some((word) => subscriptOrExpands(word))) this.context.opaque('arithmetic')
+			return
+		}
+		if (name === 'test' || name === '[') {
+			for (let i = 0; i < args.length - 1; i += 1) {
+				const value = (args[i] as ShellWord).value
+				if ((value === '-v' || value === '-R') && subscriptOrExpands(args[i + 1] as ShellWord))
+					this.context.opaque('arithmetic')
+			}
+			return
+		}
+		if (name !== 'declare' && name !== 'typeset' && name !== 'local') return
+		let integer = false
+		let nameref = false
+		let flags = true
+		for (const word of args) {
+			if (flags && word.value === '--') flags = false
+			else if (flags && /^-[A-Za-z]*i/.test(word.value)) integer = true
+			// A word that expands may be the flag itself.
+			else if (flags && word.expands && !word.value.includes('=')) integer = true
+			if (flags && /^-[A-Za-z]*n/.test(word.value)) nameref = true
+		}
+		if (integer || nameref) this.context.declaredArithmetic()
+		flags = true
+		for (const word of args) {
+			if (flags && word.value === '--') {
+				flags = false
+				continue
+			}
+			if (flags && word.value.startsWith('-') && !word.expands) continue
+			const equals = word.value.indexOf('=')
+			const nameFor = equals < 0 ? word.value : word.value.slice(0, equals)
+			if (nameFor.includes('[') || (word.expands && /[$`]/.test(nameFor)))
+				this.context.opaque('arithmetic')
+			else if (nameref && word.value.slice(equals + 1).includes('[') && equals >= 0)
+				this.context.opaque('arithmetic')
+			else if (integer && !PLAIN_INTEGER_ARGUMENT.test(word.value))
+				this.context.opaque('arithmetic')
+			else this.noteBracketAssignment(word)
+		}
+	}
+
+	/** The names `read` stores into, minus the arguments of its options. */
+	private inspectRead(args: ShellWord[]): void {
+		let options = true
+		for (let i = 0; i < args.length; i += 1) {
+			const value = (args[i] as ShellWord).value
+			if (options && value === '--') {
+				options = false
+				continue
+			}
+			if (options && value.startsWith('-') && value.length > 1) {
+				for (let k = 1; k < value.length; k += 1) {
+					const letter = value[k] as string
+					if ('dinNptu'.includes(letter) || letter === 'a') {
+						const rest = value.slice(k + 1)
+						const operand = rest.length > 0 ? rest : (args[i + 1]?.value ?? '')
+						if (rest.length === 0) i += 1
+						if (letter === 'a' && operand.includes('[')) this.context.opaque('arithmetic')
+						break
+					}
+				}
+				continue
+			}
+			if (subscriptOrExpands(args[i] as ShellWord)) this.context.opaque('arithmetic')
+		}
+	}
+
+	/** A plain `NAME=value` whose value holds a subscript: dangerous once NAME is `-i` or `-n`. */
+	private noteBracketAssignment(word: ShellWord | undefined): void {
+		if (word === undefined) return
+		const equals = word.value.indexOf('=')
+		if (equals <= 0) return
+		const value = word.value.slice(equals + 1)
+		if (value.includes('[') || (word.expands && /[$`]/.test(value))) this.context.bracketAssigned()
 	}
 
 	/** Read the payload of `bash -c payload` as a command line of its own. */
