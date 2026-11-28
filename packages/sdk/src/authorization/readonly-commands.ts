@@ -299,7 +299,9 @@ function looksLikeNetworkPath(value: string): boolean {
 function isDynamic(word: ShellWord): boolean {
 	// `expands` is false for a single-quoted `$`, which is only text.
 	if (word.substitutes || (word.expands && /[$`]/.test(word.value))) return true
-	if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(word.text)) return true
+	// A brace list inside quotes is text: `awk '{print $1,$2}'`.
+	if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(word.text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '')))
+		return true
 	// `~user` expands to another account's home; `~` and `~/x` are this one's.
 	return /^~(?!\/|$)/.test(word.text)
 }
@@ -317,6 +319,18 @@ function isFlag(word: string): boolean {
 function valueFits(value: string, kind: 'none' | 'string' | 'number'): boolean {
 	if (kind === 'number') return /^\d+$/.test(value)
 	return kind === 'string'
+}
+
+/**
+ * A path that reads a process's environment (`/proc/<pid>/environ`, or a
+ * glob under `/proc` that can reach it). `env` and `printenv` are not
+ * read-only here, so neither is reading the same bytes through a file.
+ */
+function namesProcessEnvironment(word: ShellWord | string): boolean {
+	const value = typeof word === 'string' ? word : word.value
+	if (/(?:^|\/)environ$/.test(value)) return true
+	const text = typeof word === 'string' ? word : word.text
+	return /(?:^|\/)proc\//.test(value) && hasUnquotedGlob(text)
 }
 
 /** A flag's value that is dynamic or names a network path. */
@@ -380,6 +394,16 @@ function flagsAreVetted(
 			return false
 		}
 		if (kind === 'none') {
+			// `git status --ignored=matching`: the mode only widens what is listed.
+			if (
+				command === 'git' &&
+				name === '--ignored' &&
+				attached !== undefined &&
+				/^(?:traditional|matching|no)$/.test(attached)
+			) {
+				i += 1
+				continue
+			}
 			if (attached !== undefined) return false
 			i += 1
 			continue
@@ -600,6 +624,135 @@ const SED_PRINT = new RegExp(
  * line numbers, and the rest files. Anything that could write, run a program
  * or read a script from elsewhere is a switch or a command not on this list.
  */
+/**
+ * `awk` as a filter: `-F` and `-v` and one inline program that cannot reach
+ * outside the stream. A program that names `system`, `getline`, a pipe or a
+ * redirection (`|`, `>`) can run a command or write a file, so it is refused,
+ * and so is one that names a program file, `@include` or an extension.
+ * Refusing `>` and `|` refuses a comparison and an alternation as well; that
+ * is the cost of not parsing awk.
+ */
+function awkIsReadOnly(args: readonly string[]): boolean {
+	let i = 0
+	while (i < args.length) {
+		const word = args[i] as string
+		if (word === '--') {
+			i += 1
+			break
+		}
+		if (word === '-F' || word === '-v') {
+			const value = args[i + 1]
+			if (value === undefined || dangerousValue(value)) return false
+			i += 2
+			continue
+		}
+		if (/^-F./.test(word)) {
+			if (dangerousValue(word.slice(2))) return false
+			i += 1
+			continue
+		}
+		if (/^-v./.test(word)) {
+			if (dangerousValue(word.slice(2))) return false
+			i += 1
+			continue
+		}
+		if (word.startsWith('-')) return false
+		break
+	}
+	const program = args[i]
+	if (program === undefined) return false
+	if (!awkProgramIsPlain(program)) return false
+	// Operands are files, or `name=value` assignments, or a gawk special file
+	// that opens a socket.
+	for (const operand of args.slice(i + 1)) {
+		// An awk whose option parsing permutes would read a later `-f file`
+		// as a program file; only a lone `-` (standard input) is an operand.
+		if (operand.startsWith('-') && operand !== '-') return false
+		if (AWK_NETWORK_FILE.test(operand)) return false
+		if (operand.includes('=') && dangerousValue(operand.slice(operand.indexOf('=') + 1)))
+			return false
+		if (dangerousValue(operand)) return false
+	}
+	return true
+}
+
+const AWK_NETWORK_FILE = /^\/(?:inet[46]?|dev\/(?:tcp|udp))(?:\/|$)/i
+
+/** Names a program may call. Every other `name(` is refused, user functions included. */
+const AWK_CALLS = new Set([
+	'for',
+	'if',
+	'while',
+	'length',
+	'substr',
+	'index',
+	'split',
+	'sprintf',
+	'tolower',
+	'toupper',
+	'int',
+	'sqrt',
+	'match',
+])
+
+/** Names a program may not mention at all, called or not. */
+const AWK_FORBIDDEN_NAMES = new Set([
+	'system',
+	'getline',
+	'close',
+	'fflush',
+	'ENVIRON',
+	'PROCINFO',
+	'SYMTAB',
+	'FUNCTAB',
+	'ARGV',
+	'ARGC',
+	'function',
+	'func',
+	'include',
+	'load',
+	'namespace',
+	'nextfile',
+	'srand',
+	'rand',
+	'strftime',
+	'systime',
+	'mktime',
+	'gensub',
+	'typeof',
+	'isarray',
+	'patsplit',
+	'asort',
+	'asorti',
+	'and',
+	'or',
+	'xor',
+	'lshift',
+	'rshift',
+	'compl',
+	'strtonum',
+])
+
+/**
+ * An awk program that stays inside the stream. A blacklist on awk text cannot
+ * be complete (a number glued to a name lexes as two tokens, and gawk's
+ * `SYMTAB` builds a name at run time), so the whole family is refused:
+ * a digit directly followed by a letter or `_`, any name on the forbidden
+ * list, and any call that is not on the short list of pure functions.
+ */
+function awkProgramIsPlain(program: string): boolean {
+	if (/[|>@`\\]|\$\(/.test(program)) return false
+	// A number glued to a name (`1system`, `0x1system`, `1e1system`).
+	if (/[0-9][A-Za-z_]/.test(program)) return false
+	const name = /(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g
+	for (let m = name.exec(program); m !== null; m = name.exec(program)) {
+		const word = m[1] as string
+		if (AWK_FORBIDDEN_NAMES.has(word)) return false
+		if (m[2] !== undefined && !AWK_CALLS.has(word)) return false
+	}
+	return true
+}
+
 function sedIsReadOnly(args: readonly string[]): boolean {
 	let script: string | undefined
 	for (const word of args) {
@@ -651,7 +804,19 @@ function dockerIsReadOnly(args: readonly string[]): boolean {
 }
 
 /** Whether one simple command, as its argument vector, is on the list. */
-function commandIsReadOnly(argv: readonly string[], text: string): boolean {
+/** Options that go before a git subcommand and change nothing about what it reads. */
+const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks', '--no-pager'])
+
+function commandIsReadOnly(vector: readonly string[], text: string): boolean {
+	// `git --no-optional-locks status`: the option keeps git from taking the
+	// index lock for an opportunistic refresh, so it only makes a read gentler.
+	let argv = vector
+	if (argv[0] === 'git' && argv[1] !== undefined && GIT_NEUTRAL_GLOBALS.has(argv[1])) {
+		argv = ['git', ...argv.slice(2)]
+		while (argv[1] !== undefined && GIT_NEUTRAL_GLOBALS.has(argv[1])) {
+			argv = ['git', ...argv.slice(2)]
+		}
+	}
 	const [head, ...rest] = argv
 	if (head === undefined) return false
 	if (ANY_ARGUMENTS.has(head)) return true
@@ -682,6 +847,11 @@ function commandIsReadOnly(argv: readonly string[], text: string): boolean {
 			return rest.length === 1 && (rest[0] === '-h' || rest[0] === '--help')
 		case 'uniq':
 			return uniqIsReadOnly(rest)
+		case 'awk':
+		case 'gawk':
+		case 'mawk':
+		case 'nawk':
+			return awkIsReadOnly(rest)
 		case 'jq':
 			return jqIsReadOnly(rest)
 		case 'sed':
@@ -741,6 +911,7 @@ function redirectionsAreHarmless(
 		}
 		if (operator === '<') {
 			if (looksLikeNetworkPath(value)) return false
+			if (namesProcessEnvironment(target)) return false
 			if (/^~(?!\/|$)/.test(target.text)) return false
 			continue
 		}
@@ -794,6 +965,7 @@ export function isReadOnlyCommandLine(line: string, dialect: ShellDialect = 'bas
 		const glob = words.some((word) => word.expands && hasUnquotedGlob(word.text))
 		if (glob && !GLOB_OK.has(head.value)) return false
 		if (words.some((word) => looksLikeNetworkPath(word.value))) return false
+		if (words.some(namesProcessEnvironment)) return false
 
 		const argv = words.map((word) => word.value)
 		if (!commandIsReadOnly(argv, command.text)) return false
