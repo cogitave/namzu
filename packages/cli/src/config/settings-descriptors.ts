@@ -526,6 +526,7 @@ export function appliesWhenFor(path: string): AppliesWhen {
 		'computerUse.',
 		'permissions.',
 		'codeAnalysis.',
+		'imageGeneration.',
 	]
 	const conversationKeys = new Set([
 		'hypermode',
@@ -546,6 +547,8 @@ export function appliesWhenFor(path: string): AppliesWhen {
 		'mcpServers',
 		'hooks',
 		'disableHooks',
+		'disableMcpSkills',
+		'disableSkillShellExecution',
 	])
 	return conversationKeys.has(path) ||
 		conversationPrefixes.some((prefix) => path.startsWith(prefix))
@@ -1010,6 +1013,27 @@ const DECLARED: readonly SettingDescriptor[] = [
 			confirm:
 				'Anyone on the same network as this machine can then join your Namzu network, see your sessions and message them, without asking you.',
 			confirmValues: ['always'],
+		},
+	),
+	d(
+		'network.sameComputer',
+		'terminal',
+		'Other Namzu on this computer',
+		'Whether another Namzu of yours on this same computer (Desktop, the terminal, WSL, a scheduled service) joins your Namzu network without asking you. Turn it off to be asked for each one.',
+		on,
+		{
+			group: 'terminal-network',
+			keywords: [
+				'peers',
+				'same computer',
+				'this computer',
+				'join',
+				'allow',
+				'wsl',
+				'desktop',
+				'pairing',
+			],
+			default: true,
 		},
 	),
 	d(
@@ -1500,6 +1524,59 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'teams.enabled',
+		'agent',
+		'Teammates',
+		'Let Namzu start named helpers that keep their own conversation, message each other and share a task list while you talk to the main one. Each one uses your limit. Off by default; the --teams flag or NAMZU_TEAMS=1 turns it on for one run. Not used in one-shot runs.',
+		on,
+		{
+			group: 'helpers-workflows',
+			keywords: ['teams', 'team', 'teammates', 'helpers', 'multi-agent', 'agent team'],
+			default: false,
+			confirm: 'Namzu may start several helpers at once, and each of them spends your limit.',
+			confirmWhen: 'on',
+		},
+	),
+	d(
+		'teams.maxTeammates',
+		'agent',
+		'Most teammates at once',
+		'How many teammates one conversation may have alive at the same time.',
+		num(1, 16),
+		{
+			group: 'helpers-workflows',
+			keywords: ['teams', 'teammates', 'limit', 'how many helpers'],
+			default: 5,
+			shownWhen: { path: 'teams.enabled', is: 'true' },
+		},
+	),
+	d(
+		'teams.idleExitMinutes',
+		'agent',
+		'Teammate idle time',
+		'How long a teammate with nothing to do waits before it ends. A message to it later brings it back with its conversation.',
+		num(1, 1440, 'min'),
+		{
+			group: 'helpers-workflows',
+			keywords: ['teams', 'teammates', 'idle', 'timeout'],
+			default: 30,
+			shownWhen: { path: 'teams.enabled', is: 'true' },
+		},
+	),
+	d(
+		'teams.shutdownGraceSeconds',
+		'agent',
+		'Teammate shutdown wait',
+		'How long a teammate has to finish its current step and answer when the main conversation asks it to shut down, before it is stopped.',
+		num(1, 600, 's'),
+		{
+			group: 'helpers-workflows',
+			keywords: ['teams', 'teammates', 'shutdown', 'stop', 'grace'],
+			default: 20,
+			shownWhen: { path: 'teams.enabled', is: 'true' },
+		},
+	),
+	d(
 		'goal.confirmedBy',
 		'agent',
 		'When a goal counts as done',
@@ -1947,10 +2024,20 @@ const DECLARED: readonly SettingDescriptor[] = [
 	d(
 		'skills.disabled',
 		'agent',
-		'Turned-off skills',
-		'Skills Namzu will not use, by name. Desktop lists the installed skills with a switch each; a name here that no installed skill has stays listed, with Remove.',
+		'Skills',
+		'Your installed skills. Turn one off and Namzu will not use it. A turned-off name that is no longer installed stays listed, with Remove.',
 		{ kind: 'list', itemLabel: 'skill name', placeholder: 'skill-name', source: 'skills' },
-		{ group: 'learning-skills', keywords: ['disabled skills'], default: [] },
+		{
+			group: 'learning-skills',
+			keywords: [
+				'disabled skills',
+				'turned-off skills',
+				'installed skills',
+				'New skill',
+				'Save to my skills',
+			],
+			default: [],
+		},
 	),
 	d(
 		'skills.suggest',
@@ -2066,6 +2153,35 @@ const DECLARED: readonly SettingDescriptor[] = [
 			confirm:
 				'Namzu will be able to see your screen and use the mouse and keyboard in apps on this computer. It still asks before it uses an app.',
 			confirmWhen: 'on',
+		},
+	),
+	d(
+		'computerUse.browserWindows',
+		'tools',
+		'Browser windows',
+		'What Namzu does in a browser window you already have open.',
+		pick(
+			['look', 'Only look', 'Namzu sees the window but does not click or type in it.'],
+			[
+				'ask',
+				'Ask me',
+				'The first time in a conversation Namzu asks whether it may click and type in that browser. Your answer covers every window of that browser until the conversation ends; switching this to Only look takes it back.',
+			],
+			[
+				'act',
+				'Click and type',
+				'Namzu clicks and types in browser windows like in other apps. It is told to ask before it sends, deletes, pays or changes admin settings, and it does not type into a password field.',
+			],
+		),
+		{
+			group: 'computer-use',
+			keywords: ['browser windows', 'browser', 'click in browser', 'open browser', 'computer use'],
+			default: 'ask',
+			requires: {
+				path: 'computerUse.enabled',
+				is: 'true',
+				note: 'Computer use is off, so this does nothing yet.',
+			},
 		},
 	),
 	d(
@@ -2234,6 +2350,18 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'code-plugins', keywords: ['lsp', 'definitions', 'references'], default: true },
 	),
 	d(
+		'imageGeneration.enabled',
+		'tools',
+		'Image generation',
+		'Create and edit images with your OpenAI plan. Works with any model while you are signed in with your OpenAI subscription on a paid plan; off removes the image tool.',
+		on,
+		{
+			group: 'code-plugins',
+			keywords: ['images', 'imagegen', 'picture', 'openai', 'chatgpt'],
+			default: true,
+		},
+	),
+	d(
 		'mcpServers',
 		'tools',
 		'Tool servers',
@@ -2250,12 +2378,36 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'servers-hooks', keywords: [] },
 	),
 	d(
+		'disableMcpSkills',
+		'tools',
+		'Turn off tool server skills',
+		'Never use the skills a tool server offers, even for a server that is set to offer them. Each server is off until you set skills to true on it in your config file. Only your own file or an administrator can set this.',
+		on,
+		{
+			group: 'servers-hooks',
+			default: false,
+			keywords: ['mcp skills', 'server skills', 'skills from servers', 'disable skills'],
+		},
+	),
+	d(
 		'disableHooks',
 		'tools',
 		'Turn off hooks',
 		"Do not run hooks from your config, project and local files. Hooks from an administrator's file and plugins' JavaScript hooks still run.",
 		on,
 		{ group: 'servers-hooks', default: false, keywords: ['disable hooks', 'run hooks', 'hooks'] },
+	),
+	d(
+		'disableSkillShellExecution',
+		'tools',
+		'Turn off commands inside skills',
+		'Do not run the shell commands a skill or a custom command holds while it loads: each is replaced by a line saying shell commands are off. Once it is on in your file, a project file or your administrator’s file, no other file turns it back off.',
+		on,
+		{
+			group: 'servers-hooks',
+			default: false,
+			keywords: ['skills', 'shell', 'commands', 'bang', 'inline', 'disable', 'custom commands'],
+		},
 	),
 	d(
 		'plugins.enabled',
@@ -2737,8 +2889,18 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
 	{ key: 'tui.spacesPrefix', reason: 'A deprecated alias of tui.workspacesPrefix; read only.' },
 	{
+		key: 'skills.overrides',
+		reason:
+			"A per-project state for each skill, written to the project's local settings file by the /skills screen in the terminal; Settings turns a skill on or off through skills.disabled.",
+	},
+	{
 		key: 'plugins.launchDirs',
 		reason:
 			'Set for one run by --plugin-dir; the loader never reads it from a file, so a saved value would do nothing.',
+	},
+	{
+		key: 'plugins.blockedMarketplaces',
+		reason:
+			'A list of marketplace addresses an organisation or a person forbids, written in the user or managed file by hand; a project file cannot set it, and there is no single value for Settings to show.',
 	},
 ]

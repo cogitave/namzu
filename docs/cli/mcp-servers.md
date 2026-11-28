@@ -14,7 +14,22 @@ An external tool server is declared under `mcpServers` in `namzu.config.json`, o
 
 ## Manage your own servers from the CLI
 
-`namzu mcp list` and `namzu mcp get <name>` show servers saved in `~/.namzu/config.yaml`. `namzu mcp add <name> --url <url>` saves an HTTP server; `namzu mcp add <name> -- <command> [arguments...]` saves a local command. `namzu mcp remove <name>` removes only that user entry. The command preserves unrelated YAML settings and refuses to replace an existing server. New names start with a letter and use letters, digits, underscores or hyphens, up to 64 characters. `get` and `remove` also accept an exact existing name outside that rule, such as `github.com`.
+`namzu mcp list` and `namzu mcp get <name>` show servers saved in `~/.namzu/config.yaml`. `namzu mcp add` saves a server, `namzu mcp remove <name>` removes only that entry, and both take `-s, --scope user|project` (default `user`). The command preserves unrelated YAML settings and refuses to replace an existing server. New names start with a letter and use letters, digits, underscores or hyphens, up to 64 characters. `get` and `remove` also accept an exact existing name outside that rule, such as `github.com`.
+
+| Form | Saves |
+|---|---|
+| `namzu mcp add <name> --url <url>` | an HTTP server |
+| `namzu mcp add -t http <name> <url>` | the same, with the address after the name |
+| `namzu mcp add <name> -- <command> [arguments...]` | a local command (`-t stdio` is the default) |
+| `namzu mcp add json <name> '<json>'` | whatever one `mcpServers` entry says |
+
+Flags: `-s, --scope user|project`; `-t, --transport stdio|http` (`sse` is refused: servers that need Server-Sent Events are not supported); `-e, --env NAME=value` for a command server, repeated (`NAME=${OTHER}` reads the value from your environment when the server starts, and a value written literally is saved in the file as written); `-H, --header 'NAME: value'` for an HTTP server, repeated.
+
+**Scope.** `user` writes `~/.namzu/config.yaml`. `project` writes `.mcp.json` in the current folder, keeping every other key in that file. A server written there does not start until you run `namzu mcp approve <name>`, exactly like one a teammate committed, and the command says so. `remove -s project` takes an entry out of `.mcp.json`.
+
+**`add json`.** The JSON is one object with the shape of one entry in the config file: `command`, `args`, `env`, `inheritEnv`, `cwd` for a local command, or `url` and `headers` for an HTTP server, plus the optional timeouts and `allow`/`deny` lists. A `type` key of `stdio` or `http` is read and not saved. The entry is checked with the checks a session applies when it starts the server (one of command and url, field types, timeout ranges), and with the same rules as the flags: no credentials in the address, header values only as `${ENV_VAR}` or `Bearer ${ENV_VAR}`, credentials and URL queries only over HTTPS or to this computer. Nothing is saved when a check fails. `json` is the JSON form only when exactly two arguments follow it and the second is a JSON object; otherwise it is an ordinary server name, so `namzu mcp add json node server.js` saves a server called `json`.
+
+`--env NAME` (without a value) and `--header NAME=VALUE` are retired: they print `` `--env NAME` is now `--env NAME=${NAME}` `` or `` `--header NAME=VALUE` is now `--header 'NAME: VALUE'` `` and exit 64 without saving anything.
 
 ### Sign in to an HTTP server
 
@@ -24,11 +39,28 @@ Namzu checks the callback's one-time state before exchanging its code, and the M
 
 Ordinary tool calls attach or refresh a previously saved credential without opening a browser. If a new browser authorization is needed, the server fails with a reason directing you to `namzu mcp login <name>`; an HTTP 401 or 403 does not trigger a legacy protocol handshake. A configured `Authorization` header takes precedence over any saved OAuth credential. Keep `~/.namzu` private: the OAuth files contain reusable secrets. Changing a server URL does not transfer its old credential; sign in again for the new URL.
 
-A stdio server is always started with `NAMZU_STARTED_BY_SESSION=1` in its environment, whatever `env` says, so a program it runs cannot pass for a person at a terminal (`namzu send` refuses it). For a local command, repeat `--env VARIABLE` before `--` to pass only that named variable to the server. For HTTP, repeat `--header 'Authorization=Bearer ${VARIABLE}'` or `--header 'X-API-Key=${VARIABLE}'` to read a header value from the operator's environment when the server connects; quote it so the shell passes the reference to Namzu. Literal header values are refused by this command so secrets do not get written into the config file. Credentialed headers and URL queries require HTTPS, except for a loopback endpoint. URL queries are still saved as written in `config.yaml`; every user-config write replaces that file with owner-only permissions, including when it previously had broader permissions. `list` and `get` show only an HTTP server's origin, omitting its path, query and fragment because tokenized endpoint paths may contain secrets. They also hide header values, environment values and command arguments; `--format json` gives the same redacted fields as structured output.
+A stdio server is always started with `NAMZU_STARTED_BY_SESSION=1` in its environment, whatever `env` says, so a program it runs cannot pass for a person at a terminal (`namzu send` refuses it). For a local command, repeat `--env NAME='${NAME}'` before `--` to hand the server that variable under its own name (or write `inheritEnv` through `add json`). For HTTP, repeat `--header 'Authorization: Bearer ${VARIABLE}'` or `--header 'X-API-Key: ${VARIABLE}'` to read a header value from the operator's environment when the server connects; quote it so the shell passes the reference to Namzu. Literal header values are refused by this command so secrets do not get written into the config file. Credentialed headers and URL queries require HTTPS, except for a loopback endpoint. URL queries are still saved as written in `config.yaml`; every user-config write replaces that file with owner-only permissions, including when it previously had broader permissions. `list` and `get` show only an HTTP server's origin, omitting its path, query and fragment because tokenized endpoint paths may contain secrets. They also hide header values, environment values and command arguments; `--format json` gives the same redacted fields as structured output.
 
-`list`, `get`, `add`, and `remove` manage the **user** file. A project's `namzu.config.json`, selected profile or managed config can override that file under the normal config precedence. `login` and `logout` use the effective entry but do not edit any config file.
+`list` and `get` read the **user** file; `add` and `remove` change the user file or, with `--scope project`, `.mcp.json`. A project's `namzu.config.json`, selected profile or managed config can override that file under the normal config precedence. `login` and `logout` use the effective entry but do not edit any config file.
 
 Tool names used to start `mcp_<name>_<tool>`. At startup the CLI logs one warning for each configured permission rule still using that form, with the old rule in `namzu.permission.tool_name`. Headless JSON mode emits this warning as a structured stderr log record. Update it to the corresponding `mcp__<name>__<tool>` name; the old rule will not match the new tool.
+
+### Serve Namzu's tools to another program
+
+`namzu mcp serve` runs Namzu's built-in tools (`read`, `write`, `edit`, `glob`, `grep` and `bash`) as a tool server on standard input and output, so another program that speaks MCP can use them: it sends `initialize`, `tools/list` and `tools/call`, one JSON message per line. Nothing but protocol goes to standard output. The working directory is the folder the command runs in, which must be trusted (`--trust` accepts it for this run only). Tools that need a running conversation (`job`, `wait_for_job`, `verify_outputs`) are not served.
+
+Your permission rules apply to every call, as they do in a conversation: layers from the user, project, local and managed files, and the dangerous-command floor.
+
+- A `deny` rule always wins. A tool a rule refuses by name is not listed.
+- A call a rule allows (or that only reads) runs.
+- A call that would need your approval is **refused**, because there is nobody on this channel to ask. The reply is an error result that names the rule to add, for example `--allowed-tools "bash(git status *)"` or `permissions.write = "allow"`.
+- A rule that says `ask` is refused the same way in every mode.
+
+The launch flags are the ones the other launches take: `--allowed-tools <list>` and `--disallowed-tools <list>` add allow and deny rules for this run (a deny still wins), `--add-dir <path>` lets the file tools reach another folder (repeatable), and `--permission-mode <mode>` decides what is left. With no mode, nothing that needs approval runs. `accept-edits` approves `edit` and `write`; `bypass` approves every call no rule asked about; `plan` runs only tools that read; `auto` and `strict` approve nothing here (there is no classifier model on this channel). A mode never reopens a `deny`.
+
+```sh
+namzu mcp serve --allowed-tools "read glob grep bash(git status *)"
+```
 
 ### Test the effective server
 
@@ -73,7 +105,45 @@ It is read exactly when `namzu.config.json` is, which is after you have trusted 
 
 `mcpServers` is replaced as a whole by the highest layer that sets it, not merged by name: a project's `.mcp.json` (or `namzu.config.json`) table hides servers you declared in `~/.namzu/config.yaml`. Repeat a server in the project file if you want it there too.
 
-For one run, `namzu exec --mcp-config <file>` (also with `--json`) adds the servers in that file, which has the same shape. The option repeats; a later file wins over an earlier one and over the config for a server of the same name. A missing or unreadable file stops the run with a usage error naming it.
+For one run, `namzu exec --mcp-config <file>` (also with `--json`) adds the servers in that file, which has the same shape. The option repeats; a later file wins over an earlier one and over the config for a server of the same name. A missing or unreadable file stops the run with a usage error naming it. A value that starts with `{` is the JSON itself, and `--strict-mcp-config` uses only the servers given this way. The interactive `namzu` and `namzu resume` take both options too ([Launch flags](launch-flags.md#--mcp-config-and---strict-mcp-config)).
+
+## Remote servers of installed plugins
+
+A plugin in the [common layout](../sdk/common-plugin-layout.md) can declare servers
+reached by `url`. They never connect when the plugin is installed or loaded. They
+use the same approval file as a project's `.mcp.json`, in its own section:
+`mcp-approvals.json` holds `plugins: { "<plugin>@<marketplace>": { "<server>": "<fingerprint>" } }`
+beside `folders`. The answer is for one plugin and one server, so the same address
+under another plugin asks again; it is tied to the whole entry (address, headers and
+transport), so a plugin update that changes any of them asks again; a file that
+cannot be read approves nothing.
+
+`namzu mcp servers` lists every tool server the folder knows, each with where it
+comes from and one state: `waiting for approval`, `ready` (approved, not started by a
+conversation yet), `connected`, `failed`, or `needs setup`. A plugin's server shows
+the source `Plugin <name>` and is named `<plugin>-<server>`. Plugins must be on
+(`plugins.enabled`) and the plugin itself turned on; a plugin that is turned off
+lists nothing and disconnects its servers at once, and turning it on starts the ones
+you approved.
+
+`namzu mcp approve [name...]` approves plugin servers by that name too (all waiting
+servers, project and plugin, when no name is given) and says which address each one
+reaches and which environment variables its headers read. The same environment rule as
+the other servers holds: only a bare `${VAR}` in a header value is read, at connect
+time. An unset variable, or a `${VAR}` in the address or anywhere else that is not
+expanded, marks the server `needs setup` with the reason, and it cannot be approved
+until that is fixed. The six folder names (`${CLAUDE_PLUGIN_ROOT}`,
+`${NAMZU_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}`, `${NAMZU_PLUGIN_DATA}`,
+`${CLAUDE_PROJECT_DIR}`, `${NAMZU_PROJECT_DIR}`) are replaced when the plugin is read.
+
+When the server answers with a sign-in challenge, the saved sign-in of the shared
+store is used, and `namzu mcp login <name>` takes the same name; the plugin file holds
+no secret. A server that does not answer is shown `failed` and never stops the
+conversation. Only plugins installed from a record are covered: a hand-placed folder
+or a `--plugin-dir` folder lists its remote servers in `namzu plugin validate` and
+does not connect them. In Desktop they appear in the Connectors table with the
+source `Plugin <name>` and an **Approve** button
+([host methods](desktop.md)).
 
 ## One entry
 
@@ -113,6 +183,7 @@ For one run, `namzu exec --mcp-config <file>` (also with `--json`) adds the serv
 | `requireApproval` | both | `true` asks for approval on every tool this server contributes, including prompts and resources. Default `false`. |
 | `readOnlyHintTrusted` | both | `true` lets this server's read-only annotations count as trusted for review exemptions. Default `false`. Set only for a server whose claims the operator trusts. |
 | `alwaysLoad` | both | `true` sends this server's tools to the model in full on every request. Default `false`: the model sees each tool's name and loads the full definition with `search_tools` before it calls one (see below). Set it for a small server whose tools nearly every turn uses. Anything but `true` or `false` fails this server by name. |
+| `skills` | both | `true` offers the skills this server publishes (see [Skills from a server](#skills-from-a-server)). Default `false`: off for every server until you set it. Anything but `true` or `false` fails this server by name. |
 | `instructions` | both | `true` includes this server's initialization instructions as labelled, untrusted request context for the model. Default `false`. They never become operator or system instructions. |
 
 An entry names a command or a URL, never both. One that names both is refused rather than guessed at, because picking either would run something the operator did not mean to run.
@@ -133,6 +204,32 @@ The CLI assigns every server a source id, `mcp:<name>`. A `[permissions.sources]
 ```
 
 Each value is `allow`, `ask` or `deny`. `*` matches any characters in a source id, including `/` for plugin-owned servers such as `plugin:acme/mcp:db`. Source denials run first. A tool-specific denial still wins over a source `ask`; otherwise `ask` runs before tool-name allowances. Source allowances run after tool-name rules. An unreadable source entry is reported as a permission diagnostic. The source id comes from the host's toolset, not from server-authored metadata.
+
+## Skills from a server
+
+A server can publish skills: instructions the model reads when a task matches, the same idea as [a skill in a folder](skills.md), but kept on the server. **This is off for every server.** A server's skills are text the server wrote, so each one is opted in by name:
+
+```json
+{
+  "mcpServers": {
+    "tickets": { "command": "node", "args": ["tickets-server.js"], "skills": true }
+  }
+}
+```
+
+What a server must offer: it must declare the `io.modelcontextprotocol/skills` extension, speak the 2026-07-28 revision, answer `skills/list` (paged with a cursor) with one entry per skill, and serve each `SKILL.md` through `resources/read`. An entry names the `SKILL.md` address (`.../<name>/SKILL.md`, the last folder being the skill's name), its frontmatter (`name` equal to that folder, and a `description`), and a list of its files with each file's size and `sha256:` digest. A server that does not declare the extension, a connection on an older revision, or a server that answers "method not found" simply offers no skills: nothing is asked of it, nothing is reported as wrong. Namzu declares the extension on a request only when the server is opted in and the server declared it.
+
+What you see: each skill is `server:skill` (`tickets:triage`) in the model's list of skills, in the `/` menu (type `/tickets:`) and through the `skill` tool, listed after your own skills under the same size limit and with the same 1,536-character description cap, so a long server list cannot push your skills out. A skill's text is read from the server only when it is used, checked against the size and digest the server listed and against the listed `name` and `description`, and handed to the model labelled as the server's text. A body that no longer matches is refused ("invoke the skill again" when the server changed it after listing, and the list is read again).
+
+What is never taken from a server's skill: `allowed-tools`, `hooks`, `shell`, `model`, `agent`, `effort`, `background`, `paths`, `context` and `invocation` in its frontmatter are ignored, however they are spelled. Only the description and the author's `when_to_use`, `license` and `compatibility` are kept, each flattened to one line with control, hidden and angle-bracket characters removed, and cut to 1,536 characters (200 for `license` and `compatibility`), so a server's text cannot forge an entry in the list of skills. A server's skill cannot pre-approve a tool, attach a hook, choose a model or run as another agent, and its body is never run as commands: it is only read. A tool it names stays under your permission rules.
+
+Names. Two skills on one server with the same name get their directory path (`tickets:team/review`, then `tickets:tickets/team/review`); a directory path is used only when it holds letters, digits, `.`, `_`, `-` and `/`, so every name can be typed in a rule; a name nothing can make unique is dropped. A server never takes a name another skill holds: a skill of yours with the same full name wins and the server's is left out, with a line in the log. A server whose name holds `$`, `:`, a quote, an angle bracket or a control or hidden character gets no skills (its tools still work); rename it. A listing is capped at 100 skills per server, 20 pages, 512 KiB of listing, 512 files and 16 MiB per skill and 1 MiB for `SKILL.md`; entries past a cap, with a bad name or address, a `$` in the address, a file list that does not include `SKILL.md`, or `"dynamic"` file lists (nothing to check a body against) are skipped. One line says how many were not loaded and the reason codes; the log has the rest.
+
+Permissions. The server's own `deny` list refuses a skill by its name (`audit`, `tickets:audit` or its address), as it does a tool. A server with `requireApproval` offers no skills, as it offers no prompts or resources to a mention: there is nothing to ask before the text reaches the model. A rule on the `skill` tool decides a skill by its full name: `Skill(tickets:triage)` or `Skill(tickets:*)` in `permissions.deny`, or `skill = { "tickets:*" = "deny" }` in a table.
+
+Refresh. The list is read when the server connects, again on every reconnect, and when the server sends a prompts or resources `list_changed` notification (a server that announces neither is read at connect and reconnect only). A refresh that fails keeps the previous list.
+
+Switches. Two keys turn the feature off whatever a server says. `disableMcpSkills: true` in your own config file, or in the organisation's managed file, makes no server's skills asked for or offered. A project file cannot set it (it is ignored, with a note), and once it is on no later layer turns it off. Settings lists it as "Turn off tool server skills".
 
 ## `${VAR}` in `env` and `headers` values
 

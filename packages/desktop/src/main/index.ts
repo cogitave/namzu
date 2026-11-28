@@ -58,16 +58,20 @@ import {
 	readTerminalAttachOptions,
 	readTerminalOpenRequest,
 } from '../shared/terminal-view.js'
+import { readVoiceChunk } from '../shared/voice-input-protocol.js'
 import {
 	type WorkspaceWindowBounds,
 	locateWorkspaceTab,
 	parseWorkspaceLayout,
 	workspaceGroups,
 } from '../shared/workspace-layout.js'
+import { hasDisplay, offersAgentPane } from './agent-pane-acp.js'
+import { AgentPaneRelay } from './agent-pane-relay.js'
+import { shrinkImage } from './agent-pane-shrink.js'
 import { OVERLAY_SIZE, overlayBitmap } from './attention-overlay.js'
 import { AttentionSignals } from './attention-signals.js'
 import { BringBack } from './bring-back.js'
-import { BrowserPaneHost, partitionOf } from './browser-pane.js'
+import { AGENT_PERSISTENT_PARTITION, BrowserPaneHost, partitionOf } from './browser-pane.js'
 import { bundledCliEntry } from './bundled-runtime.js'
 import { ClipboardTextWriter } from './clipboard-text.js'
 import { ConfigSettings } from './config-settings.js'
@@ -141,8 +145,12 @@ import {
 	QUICK_ENTRY_SUBMIT,
 	quickEntryUrl,
 } from './quick-entry-page.js'
+import { RecordingHost } from './recording/host.js'
+import { RecordingQuitGuard } from './recording/quit-guard.js'
+import { readRecordingStart } from './recording/start-options.js'
 import { recoveryCardPage, recoveryCardUrl } from './recovery-card.js'
 import { selectRendererPage } from './renderer-page.js'
+import { DESKTOP_BROWSER_PANE_CAPABILITY } from './required-extensions.js'
 import { restoreProjects } from './restore-projects.js'
 import type { RuntimeCommand } from './rpc-client.js'
 import { RunningReplyGuard } from './running-reply-guard.js'
@@ -156,6 +164,7 @@ import { SettingsConfirmation } from './settings-confirmation.js'
 import { ShortcutController } from './shortcut-controller.js'
 import { runShutdown } from './shutdown-sequence.js'
 import { SidebarSnapshotStore } from './sidebar-snapshot-store.js'
+import { createSkillPathRegistry } from './skill-paths.js'
 import { SleepGuard } from './sleep-guard.js'
 import { nodeStateFs } from './state-store/node-fs.js'
 import { StateStore } from './state-store/store.js'
@@ -174,8 +183,10 @@ import { TerminalHostClient } from './terminal-client.js'
 import { engineHost, findProgram, shellEnvironment } from './terminal-env.js'
 import { TerminalHub } from './terminal-hub.js'
 import { TerminalTabStore } from './terminal-tab-store.js'
+import { productTitle, testProfileName } from './test-profile.js'
 import { TrayController } from './tray-controller.js'
 import { trayRepresentations, trayTheme } from './tray-icons.js'
+import { paintTestMark } from './tray-mark.js'
 import { EngineTrustList } from './trust-list.js'
 import { TrustedFolderStore, createFolderTrustGuard } from './trusted-folders.js'
 import { clearInstalledPending } from './updater-cache.js'
@@ -224,6 +235,13 @@ Object.assign(
 	}),
 )
 const diagnostics = new DesktopDiagnostics(app.getPath('userData'))
+// An instance on its own user-data folder is a test copy: its window title and tray tooltip say so.
+const testProfile = testProfileName({
+	argv: process.argv,
+	userData: app.getPath('userData'),
+	defaultUserData: join(app.getPath('appData'), app.getName()),
+})
+const appTitle = productTitle(testProfile)
 /** The first time each of these happens, with how long after the process started: the open and quit timeline. */
 const timeline = new Set<string>()
 function recordOnce(
@@ -268,6 +286,23 @@ const streamProxy = new PalStreamProxy(() =>
 const windows = new WorkspaceWindowRegistry<BrowserWindow>()
 /** Each window's Browser pane pages; see browser-pane.ts for how a page is kept apart from the app. */
 const browserPanes = new Map<string, BrowserPaneHost>()
+/**
+ * The one door between the agent and the pages of the Browser pane's agent tabs (see
+ * `agent-pane-relay.ts`). The engine's requests reach it through the host's connection to the engine.
+ */
+const paneWindows = new Map<string, BrowserWindow>()
+export const agentPaneRelay = new AgentPaneRelay({
+	shrinkImage,
+	preferredHost: () => {
+		const focused = BrowserWindow.getFocusedWindow()
+		for (const [id, host] of browserPanes) if (paneWindows.get(id) === focused) return host
+		return undefined
+	},
+})
+// An end-to-end run (never a packaged app) may drive the agent's tabs through the relay directly, as the
+// engine's connection does, so a flow can show the pane without a model that opens a browser.
+if (!app.isPackaged && process.env.NAMZU_E2E_AGENT_PANE === '1')
+	(globalThis as unknown as Record<string, unknown>).__namzuAgentPane = agentPaneRelay
 /**
  * "Keep computer awake" for one conversation: a power-save blocker held while it is on. It is
  * released when the person turns it off, when the window that asked closes, and when the
@@ -529,6 +564,15 @@ const command: RuntimeCommand = {
 	// change is asked of the app by notification.
 	extraEnv: { NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json') },
 	clientVersion: app.getVersion(),
+	// Told to each engine as it starts: it may ask for a tab of the Browser pane to work in.
+	capabilities: () =>
+		offersAgentPane({
+			setting: settingsStore.get().agentBrowser,
+			windows: browserPanes.size,
+			display: hasDisplay(process.platform, process.env),
+		})
+			? [DESKTOP_BROWSER_PANE_CAPABILITY]
+			: [],
 	...(engineDelivery ? { launcher: engineDelivery.launcher() } : {}),
 }
 const palComputerSettings = palComputerSetupSettings(
@@ -537,7 +581,7 @@ const palComputerSettings = palComputerSetupSettings(
 	isEverydayLaunch(app.isPackaged, process.argv),
 )
 // How to run the same CLI as the runtime as its own short process: `computer status | setup |
-// stop-idle`, and the folder trust dialog's `hooks --cwd <folder> --json`.
+// stop idle`, and the folder trust dialog's `hooks --cwd <folder> --json`.
 const cliCommand: ComputerCliCommand | (() => Promise<ComputerCliLease>) = engineDelivery
 	? async () => {
 			const lease = await engineDelivery.lease()
@@ -816,6 +860,11 @@ const operator = new Operator(
 		needsMainWindow: () => {
 			bringBack.needed()
 		},
+		// The agent's browser work in the Browser pane, when the setting leaves it there.
+		agentPane: {
+			relay: agentPaneRelay,
+			allowed: () => settingsStore.get().agentBrowser === 'pane',
+		},
 	},
 )
 working.pill = new WorkingPill({
@@ -902,13 +951,17 @@ const settingsStore = new DesktopSettingsStore({
 		if (settings.autoDownloadUpdates !== previous.autoDownloadUpdates) updates.autoDownloadChanged()
 		if (settings.keepEngineUpToDate !== previous.keepEngineUpToDate)
 			engineDelivery?.settingChanged()
+		if (previous.browserCookies !== settings.browserCookies)
+			// The agent's tabs live in a partition the setting picks: they are let go, and re-opened in the new one.
+			agentPaneRelay.releaseAll('browser-cookies-changed', true)
 		if (previous.browserCookies === 'restarts' && settings.browserCookies !== 'restarts')
-			void session
-				.fromPartition(partitionOf('restarts', ''))
-				.clearStorageData()
-				.catch((error) =>
-					diagnostics.record('ipc_failed', { operation: 'clearBrowserSignIns', error }),
-				)
+			for (const partition of [partitionOf('restarts', ''), AGENT_PERSISTENT_PARTITION])
+				void session
+					.fromPartition(partition)
+					.clearStorageData()
+					.catch((error) =>
+						diagnostics.record('ipc_failed', { operation: 'clearBrowserSignIns', error }),
+					)
 		osRowsChanged(settings, previous)
 		if (settings.retrustOnConfigChange && !previous.retrustOnConfigChange)
 			void operator
@@ -939,13 +992,32 @@ const trayController = new TrayController({
 		for (const rep of trayRepresentations(
 			process.platform,
 			trayTheme(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI),
-		))
+		)) {
+			let buffer = rep.png
+			if (testProfile !== undefined) {
+				// A test profile's icon carries a small dot, so it is not taken for the person's own.
+				const picture = nativeImage.createFromBuffer(rep.png)
+				const { width, height } = picture.getSize()
+				if (width === rep.size && height === rep.size) {
+					buffer = nativeImage
+						.createFromBitmap(paintTestMark(picture.toBitmap(), rep.size), { width, height })
+						.toPNG()
+				} else {
+					diagnostics.record('ipc_failed', {
+						operation: 'tray',
+						error: new Error(
+							`tray icon is ${width}x${height}, not ${rep.size}x${rep.size}: test mark skipped`,
+						),
+					})
+				}
+			}
 			image.addRepresentation({
 				scaleFactor: rep.scaleFactor,
 				width: rep.size,
 				height: rep.size,
-				buffer: rep.png,
+				buffer,
 			})
+		}
 		if (!image.isEmpty()) return image
 		const fallback = await app.getFileIcon(process.execPath, { size: 'small' })
 		return fallback.isEmpty() ? undefined : fallback
@@ -955,6 +1027,7 @@ const trayController = new TrayController({
 	open: () => showMainWindow(),
 	quit: () => app.quit(),
 	record: (error) => diagnostics.record('ipc_failed', { operation: 'tray', error }),
+	title: appTitle,
 })
 // The tray follows the system's bar, not the app's own appearance choice.
 nativeTheme.on('updated', () => void trayController.refreshIcon())
@@ -1209,6 +1282,27 @@ localListening.subscribe((event) => {
 		if (!window.isDestroyed()) window.webContents.send('namzu:local-listening-event', event)
 	voiceInput.noteEngine(event.state)
 })
+/**
+ * Record your screen. A recording lives in this process's memory: the pictures, the controls the
+ * person used and their words reach no file, and no window sees them until Send on the review sheet.
+ */
+const recording = new RecordingHost({
+	settings: () => settingsStore.get(),
+	saveSettings: (patch) => settingsStore.set(patch),
+	listening: localListening,
+	broadcast: (notice, only) => {
+		for (const [, window] of windows.entries())
+			if (
+				!window.isDestroyed() &&
+				!window.webContents.isDestroyed() &&
+				(only === undefined || window.webContents.id === only)
+			)
+				window.webContents.send('namzu:recording-notice', notice)
+	},
+	openSettings: () => showMainWindow(),
+	fake: testProfile !== undefined && process.env.NAMZU_RECORDING_FAKE === '1',
+})
+app.on('browser-window-created', (_event, window) => recording.watchWindow(window))
 /** `NAMZU_HOME`, default `~/.namzu`: where the command line keeps conversations and its trust list. */
 function namzuHome(): string {
 	const configured = process.env.NAMZU_HOME
@@ -1359,6 +1453,7 @@ function register(): void {
 		['saveDraftSettings', 0],
 		['voiceInputStart', 0],
 		['voiceInputAudio', 0],
+		['recordingSend', 0],
 		['cancel', 0],
 		['takeQueued', 0],
 		['removeQueued', 0],
@@ -1709,6 +1804,133 @@ function register(): void {
 	})
 	handle('existingFolders', (paths: unknown) => existingFolders(paths))
 	handle('installedSkills', (projectId?: string) => operator.installedSkills(projectId))
+	handle('skillCatalog', (projectId?: string) => operator.skillCatalog(projectId))
+	handle('skillFiles', (name: unknown, projectId?: string) => operator.skillFiles(name, projectId))
+	handle('skillFile', (name: unknown, path: unknown, projectId?: string) =>
+		operator.skillFile(name, path, projectId),
+	)
+	// Skills the person adds: main opens the dialog or takes the drop, checks each path and
+	// remembers it; the engine is asked only about paths remembered for this window.
+	const skillPaths = createSkillPathRegistry()
+	// An end-to-end run (never a packaged app) names the files the dialog would have returned.
+	const e2ePick = !app.isPackaged ? process.env.NAMZU_E2E_SKILL_PICK : undefined
+	// The same for the plugin file dialog: the paths an end-to-end run names instead of a dialog.
+	const e2ePluginPick = !app.isPackaged ? process.env.NAMZU_E2E_PLUGIN_PICK : undefined
+	handleWindow('chooseSkillFiles', async ({ id, window }) => {
+		if (!window) return []
+		if (e2ePick) {
+			const paths: unknown = JSON.parse(e2ePick)
+			return skillPaths.register(
+				id,
+				Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+			)
+		}
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Add a skill',
+			properties: ['openFile', 'multiSelections'],
+			filters: [{ name: 'Skills', extensions: ['skill', 'zip', 'md'] }],
+		})
+		return picked.canceled ? [] : skillPaths.register(id, picked.filePaths)
+	})
+	handleWindow('chooseSkillFolder', async ({ id, window }) => {
+		if (!window) return []
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Choose a folder',
+			properties: ['openDirectory'],
+		})
+		return picked.canceled ? [] : skillPaths.register(id, picked.filePaths)
+	})
+	handleWindow('dropSkillFiles', ({ id }, paths: unknown) =>
+		skillPaths.register(
+			id,
+			Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+		),
+	)
+	handleWindow('stageSkills', ({ id }, paths: unknown, projectId?: string) => {
+		const taken = skillPaths.take(id, paths)
+		if ('error' in taken) throw new Error(taken.error)
+		return operator.stageSkills(taken.paths, projectId)
+	})
+	handle('installSkills', (change: unknown, projectId?: string) =>
+		operator.installSkills(change, projectId),
+	)
+	handle('createSkill', (change: unknown, projectId?: string) =>
+		operator.createSkill(change, projectId),
+	)
+	handle('removeSkill', (name: unknown, tier: unknown, projectId?: string) =>
+		operator.removeSkill(name, tier, projectId),
+	)
+	// Plugins the person adds: the same registry as skills; one file or folder at a time.
+	handleWindow('choosePluginFile', async ({ id, window }) => {
+		if (!window) return []
+		if (e2ePluginPick) {
+			const paths: unknown = JSON.parse(e2ePluginPick)
+			return skillPaths.registerPlugin(
+				id,
+				Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+			)
+		}
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Add a plugin',
+			properties: ['openFile'],
+			filters: [{ name: 'Plugins', extensions: ['zip', 'plugin'] }],
+		})
+		return picked.canceled ? [] : skillPaths.registerPlugin(id, picked.filePaths)
+	})
+	handleWindow('choosePluginFolder', async ({ id, window }) => {
+		if (!window) return []
+		const picked = await dialog.showOpenDialog(window, {
+			title: 'Choose a folder',
+			properties: ['openDirectory'],
+		})
+		return picked.canceled ? [] : skillPaths.registerPlugin(id, picked.filePaths)
+	})
+	handleWindow('dropPluginFile', ({ id }, paths: unknown) =>
+		skillPaths.registerPlugin(
+			id,
+			Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [],
+		),
+	)
+	handleWindow('stagePlugin', ({ id }, path: unknown, opId?: unknown, projectId?: string) => {
+		const taken = skillPaths.takePlugin(id, path)
+		if ('error' in taken) throw new Error(taken.error)
+		return operator.stagePlugin(taken.path, opId, projectId)
+	})
+	handle('previewMarketplace', (source: unknown, projectId?: string) =>
+		operator.previewMarketplace(source, projectId),
+	)
+	handle('addMarketplace', (change: unknown, projectId?: string) =>
+		operator.addMarketplace(change, projectId),
+	)
+	handle('marketplaces', (projectId?: string) => operator.marketplaces(projectId))
+	handle('removeMarketplace', (change: unknown, projectId?: string) =>
+		operator.removeMarketplace(change, projectId),
+	)
+	handle('updateMarketplaces', (change: unknown, projectId?: string) =>
+		operator.updateMarketplaces(change, projectId),
+	)
+	handle('availablePlugins', (marketplace: unknown, projectId?: string) =>
+		operator.availablePlugins(marketplace, projectId),
+	)
+	handle('planPlugin', (change: unknown, projectId?: string) =>
+		operator.planPlugin(change, projectId),
+	)
+	handle('installPlugin', (change: unknown, projectId?: string) =>
+		operator.installPlugin(change, projectId),
+	)
+	handle('enablePlugin', (change: unknown, projectId?: string) =>
+		operator.enablePlugin(change, projectId),
+	)
+	handle('checkPluginUpdate', (change: unknown, projectId?: string) =>
+		operator.checkPluginUpdate(change, projectId),
+	)
+	handle('updatePlugin', (change: unknown, projectId?: string) =>
+		operator.updatePlugin(change, projectId),
+	)
+	handle('uninstallPlugin', (change: unknown, projectId?: string) =>
+		operator.uninstallPlugin(change, projectId),
+	)
+	handle('cancelOp', (opId: unknown, projectId?: string) => operator.cancelOp(opId, projectId))
 	handle('engineBrowser', () => operator.engineBrowser())
 	handle('standingInstructions', () => operator.standingInstructions())
 	handle('saveStandingInstructions', (text: unknown, revision: unknown) =>
@@ -1795,6 +2017,38 @@ function register(): void {
 	registerHandler('voiceInputStart', ({ id }, args) => voiceInput.start(id, args[0]))
 	registerHandler('voiceInputAudio', ({ id }, args) => voiceInput.audio(id, args[0], args[1]))
 	registerHandler('voiceInputStop', ({ id }) => voiceInput.stop(id))
+	handle('recordingAvailability', () => recording.availability())
+	handleWindow('recordingStart', ({ window }, options: unknown) =>
+		recording.begin(window, readRecordingStart(options)),
+	)
+	handle('recordingReview', () => recording.controller.review())
+	handle('recordingEdit', (edit: unknown) => {
+		if (!edit || typeof edit !== 'object') throw new Error('Invalid recording change.')
+		const change = edit as { kind?: unknown; id?: unknown; index?: unknown }
+		if (change.kind === 'step' && Number.isInteger(change.id))
+			return recording.controller.removeStep(change.id as number)
+		if (change.kind === 'picture' && Number.isInteger(change.index))
+			return recording.controller.removePicture(change.index as number)
+		if (change.kind === 'pictures') return recording.controller.removePictures()
+		if (change.kind === 'voice') return recording.controller.removeVoice()
+		throw new Error('Invalid recording change.')
+	})
+	handle('recordingDiscard', () => recording.controller.discardReview())
+	handle('recordingSend', (ownerId: string, note: unknown) => {
+		if (note !== undefined && (typeof note !== 'string' || note.length > 5_000))
+			throw new Error('Invalid note.')
+		const delivery = recording.controller.deliver(note)
+		// The review closes only once the draft has taken the recording.
+		const attachments = operator.addRecording(ownerId, delivery.attachment)
+		recording.controller.confirmSent()
+		return { attachments, text: delivery.composerText }
+	})
+	handleWindow('recordingAudio', ({ window }, samples: unknown) => {
+		if (recording.isNarrator(window)) recording.controller.audio(readVoiceChunk(samples))
+	})
+	handleWindow('recordingNarrationLost', ({ window }) => {
+		if (recording.isNarrator(window)) recording.controller.narrationLost()
+	})
 	handleWindow('setComputerKeyboardCapture', ({ window }, enabled: boolean) => {
 		if (typeof enabled !== 'boolean') throw new Error('Invalid computer keyboard focus.')
 		window.webContents.setIgnoreMenuShortcuts(enabled)
@@ -2016,7 +2270,11 @@ function register(): void {
 	handleWindow('browserPane', ({ id }, sessionId: string, request: BrowserPaneRequest) => {
 		const host = browserPanes.get(id)
 		if (!host) throw new Error('The browser is not available here.')
-		return host.handle(sessionId, readBrowserRequest(request))
+		const read = readBrowserRequest(request)
+		// The person's take-over and hand-back go through the relay, which tells the engine.
+		if (read.kind === 'takeover') agentPaneRelay.takeOver(sessionId, read.tabId)
+		else if (read.kind === 'handback') agentPaneRelay.handBack(sessionId, read.tabId)
+		return host.handle(sessionId, read)
 	})
 	handleWindow('keepAwake', ({ id }, sessionId: string, on?: boolean) => {
 		if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 400)
@@ -2409,7 +2667,7 @@ async function createWindow(
 	)
 	workspace.addWindow(windowId, bounds)
 	const window = new BrowserWindow({
-		title: 'Namzu',
+		title: appTitle,
 		...(windowIcon ? { icon: windowIcon } : {}),
 		...bounds,
 		minWidth: 560,
@@ -2426,32 +2684,38 @@ async function createWindow(
 		},
 	})
 	windows.register(windowId, window)
+	// The page names itself `Namzu`; a test profile keeps the title that says which profile it is.
+	if (testProfile !== undefined)
+		window.on('page-title-updated', (event) => {
+			event.preventDefault()
+			window.setTitle(appTitle)
+		})
 	applyWindowMode(window, readWindowMode(viewState, windowId))
-	browserPanes.set(
-		windowId,
-		new BrowserPaneHost({
-			window,
-			createView: (partition) =>
-				new WebContentsView({
-					webPreferences: {
-						partition,
-						nodeIntegration: false,
-						contextIsolation: true,
-						sandbox: true,
-						webSecurity: true,
-						allowRunningInsecureContent: false,
-						safeDialogs: true,
-					},
-				}),
-			sessionOf: (partition) => session.fromPartition(partition),
-			workFolder: (sessionId) => operator.browserWorkFolder(sessionId),
-			caseless: process.platform === 'win32',
-			cookieScope: () => settingsStore.get().browserCookies,
-			send: (state) => {
-				if (!window.isDestroyed()) window.webContents.send('namzu:browser-event', state)
-			},
-		}),
-	)
+	const paneHost = new BrowserPaneHost({
+		window,
+		createView: (partition) =>
+			new WebContentsView({
+				webPreferences: {
+					partition,
+					nodeIntegration: false,
+					contextIsolation: true,
+					sandbox: true,
+					webSecurity: true,
+					allowRunningInsecureContent: false,
+					safeDialogs: true,
+				},
+			}),
+		sessionOf: (partition) => session.fromPartition(partition),
+		workFolder: (sessionId) => operator.browserWorkFolder(sessionId),
+		caseless: process.platform === 'win32',
+		cookieScope: () => settingsStore.get().browserCookies,
+		send: (state) => {
+			if (!window.isDestroyed()) window.webContents.send('namzu:browser-event', state)
+		},
+	})
+	browserPanes.set(windowId, paneHost)
+	paneWindows.set(windowId, window)
+	agentPaneRelay.addHost(paneHost)
 	// The header's menu button stands in for the menu bar; keep the native accelerators without
 	// adding the operating system's menu row on Windows and Linux.
 	if (process.platform !== 'darwin') window.setMenuBarVisibility(false)
@@ -2626,8 +2890,11 @@ async function createWindow(
 		localSpeechRouting.cancelWindow(windowId)
 		voiceInput.stopWindow(windowId)
 		terminals.releaseWindow(windowId)
-		browserPanes.get(windowId)?.dispose()
+		const closing = browserPanes.get(windowId)
+		closing?.dispose()
+		if (closing) agentPaneRelay.removeHost(closing)
 		browserPanes.delete(windowId)
+		paneWindows.delete(windowId)
 		releaseAwake((_sessionId, hold) => hold.windowId === windowId)
 		windows.remove(windowId)
 		const timer = closeTimers.get(windowId)
@@ -2825,6 +3092,7 @@ const engineUpdates = new EngineUpdates({
 let quitting = false
 let stopped = false
 const replyGuard = new RunningReplyGuard(dialog, () => operator.runningReplies())
+const recordingGuard = new RecordingQuitGuard(dialog, () => recording.holdsRecording)
 let shutdownRun: Promise<void> | undefined
 /** Our graceful stop, shared by every way out: a normal quit and an app update. */
 function shutdown(): Promise<void> {
@@ -2888,9 +3156,18 @@ app.on('before-quit', (event) => {
 		})
 		return
 	}
+	if (!recordingGuard.approved && recording.holdsRecording) {
+		void recordingGuard.confirm().then((quit) => {
+			if (quit) app.quit()
+		})
+		return
+	}
 	if (shutdownRun) return
 	void shutdown()
-		.then(() => app.quit())
+		.then(() => {
+			recording.dispose()
+			app.quit()
+		})
 		.catch((error: unknown) => {
 			diagnostics.record('shutdown_failed', { error })
 			dialog.showErrorBox('Namzu couldn’t close cleanly', nativeFailureBody(error, 'stop'))
@@ -2926,6 +3203,12 @@ void app
 		// Listening never survives the computer going to sleep or being locked.
 		powerMonitor.on('suspend', () => void voiceInput.stopAll('sleep'))
 		powerMonitor.on('lock-screen', () => void voiceInput.stopAll('sleep'))
+		// A recording stops on lock or sleep and can be taken up again within the hour.
+		powerMonitor.on('suspend', () => recording.away('sleep'))
+		powerMonitor.on('lock-screen', () => recording.away('lock'))
+		screen.on('display-removed', (_event, display) =>
+			recording.controller.displayLost(String(display.id)),
+		)
 		installStreamRendererPolicy({
 			protocol: session.defaultSession.protocol,
 			fetch: (request, options) => net.fetch(request, options),

@@ -86,6 +86,7 @@ import {
 } from '../integrations/network/format.js'
 import { networkSettings } from '../integrations/network/policy.js'
 import { type NetworkRuntime, createNetworkRuntime } from '../integrations/network/runtime.js'
+import { formatSessionList, rowsFromLocalList } from '../integrations/network/session-list.js'
 import {
 	type LivePeers,
 	buildPeerTools,
@@ -104,6 +105,7 @@ import { ProviderSetup } from './ProviderSetup.js'
 import { TranscriptScreen } from './TranscriptScreen.js'
 import { backgroundRows, isRowRunning } from './background-view.js'
 import { DetailedScreen } from './fullscreen/DetailedScreen.js'
+import { CLEAR_SCREEN, createResizeSettler } from './resize-settle.js'
 import { transcriptPlainText } from './transcript-screen.js'
 
 import {
@@ -123,7 +125,7 @@ import {
 import type { PlanApprovalAnswer, PlanApprovalFn, PlanApprovalRequest } from '../plan/approval.js'
 
 import { resolveComposerTriggers, withWorkflowKeywordSwitch } from '../config/composer-triggers.js'
-import type { DecisionConfig } from '../config/schema.js'
+import type { DecisionConfig, SkillOverride } from '../config/schema.js'
 import { hypermodeRefusal } from '../config/session-options.js'
 import { setUserConfigValue } from '../config/user-config.js'
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
@@ -380,6 +382,7 @@ import {
 	type WakeSnapshot,
 } from '../rounds/wake-ledger.js'
 import { schedulePaths } from '../schedule/paths.js'
+import { localSkillOverrideKeys, saveSkillOverrides } from '../skills/overrides.js'
 import {
 	SKILL_CREATOR_SKILL,
 	type SaveSkillAnswer,
@@ -394,9 +397,11 @@ import {
 	discoverSkills,
 	loadSkillBody,
 	renderSkillRoster,
-	skillTierLabel,
 } from '../skills/store.js'
+import { loadTypedCommand } from '../skills/typed-command-load.js'
+import { readSkillUsage, recordSkillUse } from '../skills/usage.js'
 import { hooksOf } from '../skills/use-hooks.js'
+import { withMcpSkillCommands } from '../user-commands/mcp-skill-commands.js'
 import { type UserCommand, discoverUserCommands } from '../user-commands/store.js'
 import {
 	AGENT_RAIL_WINDOW,
@@ -407,6 +412,7 @@ import {
 	AgentTranscript,
 	AgentView,
 	type RailWorkflow,
+	type TeamRail,
 	agentCockpitIsWide,
 	agentPhasePageSize,
 	agentPickerPageSize,
@@ -414,7 +420,6 @@ import {
 	agentViewPageRows,
 	agentWorkflowPageSize,
 	agentWorkflows,
-	cockpitDetailHeight,
 	cockpitEntryFocus,
 	maxAgentTranscriptTailOffset,
 	maxAgentViewTailOffset,
@@ -429,6 +434,7 @@ import {
 	railWorkflows,
 	runRailWorkflow,
 	settledWorkflows,
+	teamRailOf,
 	workflowDetailHeight,
 } from './AgentExplorer.js'
 import { BackgroundAgentRows } from './BackgroundAgentRows.js'
@@ -458,6 +464,7 @@ import {
 } from './PermissionOverlay.js'
 import { Picker } from './Picker.js'
 import { PlanApprovalOverlay } from './PlanApprovalOverlay.js'
+import { PluginScreen, maxScroll as pluginScreenMaxScroll } from './PluginScreen.js'
 import { QuestionDialog } from './QuestionDialog.js'
 import { ResumePicker } from './ResumePicker.js'
 import { RewindPicker } from './RewindPicker.js'
@@ -467,6 +474,7 @@ import {
 	ScheduleReviewOverlay,
 	type ScheduleReviewRequest,
 } from './ScheduleReviewOverlay.js'
+import { SkillsManager } from './SkillsManager.js'
 import { StatusBar } from './StatusBar.js'
 import { TaskList, type TaskListItem, taskListRows } from './TaskList.js'
 import { TextPrompt } from './TextPrompt.js'
@@ -550,14 +558,11 @@ import {
 	estimateHistoryTokens,
 } from './compaction-rows.js'
 import { approvalIsDeliberate } from './consent-timing.js'
+import { windowGuessLine } from './context-grid.js'
 import { CONTEXT_NOTICE_KEY, contextMeter, contextNotice } from './context-meter.js'
 import { buildContextRow, effectiveContextWindow } from './context-usage.js'
 import { assistantTranscriptTexts } from './conversation-history.js'
-import {
-	type CopyResponseTarget,
-	copyTargetsForResponse,
-	runnableCommands,
-} from './copy-targets.js'
+import { type CopyResponseTarget, copyTargetsForResponse } from './copy-targets.js'
 import {
 	cleanupOnStart,
 	loadEarlierPrompts,
@@ -640,6 +645,7 @@ import {
 } from './model-switch.js'
 import { reducedMotion, useReducedMotion } from './motion.js'
 import { nextTask, nextTaskLine } from './next-task.js'
+import { noticeDisplay } from './notice-display.js'
 import { isRepeatedNotice } from './notices.js'
 import { autoResumeDelayMs, startAutoResume } from './pause-auto-resume.js'
 import {
@@ -668,11 +674,17 @@ import {
 	isSpentAllowance,
 } from './plain-interruption.js'
 import {
-	emptyPluginReport,
-	pluginDetails,
-	pluginOption,
-	pluginStartupState,
-} from './plugin-view.js'
+	type PluginScreenState,
+	type ScreenEffect,
+	type ScreenInputs,
+	type ScreenKey,
+	openScreen as openPluginScreen,
+	waiting as pluginScreenWaiting,
+	refreshScreen,
+	step as stepPluginScreen,
+	withNotice,
+} from './plugin-screen.js'
+import { emptyPluginReport, noPluginsReason, pluginDetails, pluginOption } from './plugin-view.js'
 import { PointerRegionsContext } from './pointer/context.js'
 import type { PointerRegions } from './pointer/regions.js'
 import { selectPrimaryProvider } from './provider-selection.js'
@@ -712,6 +724,15 @@ import {
 } from './schedule/source-deliveries.js'
 import { SelfMendingPauseRow } from './self-mending-pause-row.js'
 import { SHELL_LIVE_LINES, type ShellOutput } from './shell-cell.js'
+import { createShellExpansionSlot } from './shell-expansion-slot.js'
+import {
+	type ManagerKey,
+	type ManagerState,
+	closingLine,
+	manage as manageSkills,
+	openManager as openSkillsManager,
+	pendingChanges as pendingSkillChanges,
+} from './skills-manager.js'
 import {
 	SUGGESTIONS_STOPPED_NOTICE,
 	type TurnActivity,
@@ -748,6 +769,35 @@ import {
 	taskOperationFor,
 	upsertTask,
 } from './task-activity.js'
+import {
+	TeamRowBatcher,
+	colorFor,
+	idleRows,
+	newlyCompleted,
+	sentRow,
+	shutDownRow,
+	taskCompletedRow,
+} from './team-rows.js'
+import {
+	EMPTY_TEAM,
+	TEAM_FOLDED_HINT,
+	TEAM_IDLE_FOLD_FOCUS,
+	TEAM_STOP_CONFIRM_MS,
+	type TeamSnapshot,
+	lastFinishedTask,
+	mailBody,
+	parseTeamCommand,
+	sameTeamSnapshot,
+	taskNumbers,
+	teamChecklistItems,
+	teamPromptBadge,
+	teamRailHint,
+	teamStopStep,
+	teamSummaryLines,
+	teamTaskLines,
+	teamViewEscHint,
+	teammateWaiting,
+} from './team-view.js'
 import { eraseLastChoiceGrapheme } from './terminal-choice-text.js'
 import { describeReducedMotion, saveReducedMotion, saveTheme } from './theme-command.js'
 import { THEME_CHOICES, type ThemeSetting } from './theme-palettes.js'
@@ -795,6 +845,7 @@ import type { QueuedHintCount } from './composer-hints.js'
 import type { ProposedChange } from './diff-rows.js'
 import { EXIT_HINT_MS } from './exit-hint.js'
 import { useExtensionIndicators } from './extension-indicators.js'
+import { GENERATE_IMAGE_TOOL } from './generated-image-rows.js'
 import { mergeGroupRows } from './group-rows.js'
 import { type MentionSources, NO_MENTION_SOURCES, loadMentionSources } from './mention-sources.js'
 import {
@@ -878,6 +929,7 @@ import {
 } from './slashCommands.js'
 import { StatusLineRows } from './status-line/StatusLineRows.js'
 import { useStatusLine } from './status-line/useStatusLine.js'
+import { isCallNotRun, stoppedTurnLine } from './stopped-turn-line.js'
 import {
 	DROPPED_REPLY_NOTICE,
 	type FlowContext,
@@ -1092,8 +1144,6 @@ type PendingExternalEditor = {
 type CopyPickerState = {
 	readonly targets: readonly CopyResponseTarget[]
 	readonly provenance: 'normal-completion' | 'persisted'
-	/** `run`: the choice goes into the prompt after `!` instead of the clipboard. */
-	readonly mode?: 'copy' | 'run'
 }
 type ReviewPreset = 'base-branch' | 'uncommitted' | 'commit' | 'custom'
 type TextPromptState = {
@@ -1132,22 +1182,13 @@ const FREE_TEXT_ANSWER = '__free_text__'
 const SHELLS_FOCUS = 'shells'
 /** The stop-all chord's armed notice; the second press removes it. */
 const STOP_ALL_CONFIRM_KEY = 'kill-agents-confirm'
-
-type PluginChoiceState = ({ readonly kind: 'plugin' } | { readonly kind: 'plugin-action' }) & {
-	readonly title: string
-	readonly notice?: string
-	readonly owner: AgentSession
-	readonly pluginName?: string
-	readonly busy?: boolean
-	readonly values: readonly string[]
-	readonly options: readonly ChoicePickerOption[]
-}
+/** Messages and answers the team writes within this long of each other are folded into one row. */
+const TEAM_ROW_FOLD_MS = 250
 
 type ChoicePickerState = {
 	readonly back?: ChoicePickerState
 	readonly request?: object
 } & (
-	| PluginChoiceState
 	| {
 			/**
 			 * `/memory`: the project's stored memories, one memory's actions, and the
@@ -1316,7 +1357,16 @@ type ChoicePickerState = {
 			readonly options: readonly ChoicePickerOption[]
 	  }
 	| {
-			readonly kind: 'skill'
+			/** Bare `/plugin`: the state lives in `pluginScreen`, the keys are read there. */
+			readonly kind: 'plugin-screen'
+			readonly title: string
+			readonly notice?: string
+			readonly values: readonly string[]
+			readonly options: readonly ChoicePickerOption[]
+	  }
+	| {
+			/** Bare `/skills`: the state lives in `skillsManager`, the keys are read there. */
+			readonly kind: 'skills-manager'
 			readonly title: string
 			readonly notice?: string
 			readonly values: readonly string[]
@@ -1620,14 +1670,24 @@ export function projectConversation(
 				return []
 			}
 			if (message.source?.type === 'runtime-context') {
+				// A notice the runtime wrote for the model reads as one plain line.
+				const shown =
+					typeof message.content === 'string' &&
+					(message.source.kind === 'task-completion' || message.source.kind === 'job-exit')
+						? noticeDisplay(message.content)
+						: undefined
 				return [
 					{
 						id: nextId(),
 						role: 'system',
-						content: runtimeContextRowLabel(message),
+						content: shown?.label ?? runtimeContextRowLabel(message),
 						glyph: SYSTEM_ROW_GLYPH,
 						glyphColor: systemRowStyle('notice').color,
-						detail: [message.content],
+						...(shown
+							? shown.detail.length > 0
+								? { detail: [...shown.detail] }
+								: {}
+							: { detail: [message.content] }),
 					},
 				]
 			}
@@ -1722,9 +1782,6 @@ interface AccountActions {
  * the transcript window takes the rest of the terminal.
  */
 const SCROLL_VIEW_RESERVED_ROWS = 9
-
-/** Longer than the renderer's frame interval, so the empty frame after a resize is drawn. */
-const FULLSCREEN_RESIZE_SETTLE_MS = 60
 
 /**
  * Rows the live region occupies apart from the transcript window: the activity
@@ -1836,18 +1893,25 @@ function AppBody({
 	)
 	// Ink's line diff knows the screen only through its own last frame. After a
 	// resize the terminal has moved things under it, so one empty frame goes out
-	// first: the screen is erased by the renderer that drew it, and the next
-	// frame is drawn whole. The timer outlasts the renderer's frame interval.
+	// once the size has stopped changing and the next frame is drawn whole. While
+	// a drag keeps resizing, real frames keep being drawn: no black screen.
 	const [fullscreenBlank, setFullscreenBlank] = useState(false)
 	const fullscreenSizeRef = useRef(`${terminal.columns}x${terminal.rows}`)
+	const clearScreenRef = useRef<() => void>(() => {})
+	clearScreenRef.current = () => {
+		if (stdout.isTTY) writeStdout(CLEAR_SCREEN)
+	}
+	const resizeSettler = useMemo(
+		() => createResizeSettler(setFullscreenBlank, () => clearScreenRef.current()),
+		[],
+	)
+	useEffect(() => () => resizeSettler.dispose(), [resizeSettler])
 	useEffect(() => {
 		const size = `${terminal.columns}x${terminal.rows}`
 		if (!fullscreenOn || fullscreenSizeRef.current === size) return
 		fullscreenSizeRef.current = size
-		setFullscreenBlank(true)
-		const timer = setTimeout(() => setFullscreenBlank(false), FULLSCREEN_RESIZE_SETTLE_MS)
-		return () => clearTimeout(timer)
-	}, [terminal.columns, terminal.rows, fullscreenOn])
+		resizeSettler.resized()
+	}, [terminal.columns, terminal.rows, fullscreenOn, resizeSettler])
 	const hyperlinks = terminalSupportsHyperlinks(process.env, stdout.isTTY === true)
 	/**
 	 * The last assistant message id the turn reported, for `/feedback`.
@@ -2219,6 +2283,15 @@ function AppBody({
 			stop?.()
 		}
 	}, [session, ctx.cwd])
+	// The skills tool servers offer join the `/` menu as they arrive and when a
+	// server changes its list. The commands read from files are not touched.
+	useEffect(() => {
+		const menu = session?.mcpSkillMenu
+		if (!menu || palDefinitionRef.current) return
+		const apply = () => setUserCommands((current) => withMcpSkillCommands(current, menu.list()))
+		apply()
+		return menu.onChange(apply)
+	}, [session])
 	/** A frequently edited file of this repository, for the first prompt's example. */
 	const [exampleFile, setExampleFile] = useState<string | undefined>(undefined)
 	/** Which example to show; chosen once per launch so it does not change while the operator reads it. */
@@ -2420,7 +2493,12 @@ function AppBody({
 	}, [session])
 	// Runs a previous process left unfinished: told to the model once with its next
 	// turn (never waking an idle model), and named to the operator in one line.
-	useEffect(() => {
+	/**
+	 * Name the runs of the open conversation that did not finish, once. Called
+	 * when the session opens and again when another conversation is resumed:
+	 * the run may have been cut short when the person left it.
+	 */
+	const announceUnfinishedRuns = useCallback((): void => {
 		const source = session?.workflows
 		if (!source) return
 		void source
@@ -2428,14 +2506,19 @@ function AppBody({
 			.then((notices) => {
 				if (previousSessionRef.current !== session || appLifetime.signal.aborted) return
 				for (const notice of notices) {
-					wakeLedgerRef.current.noteWorkflowEnd(
-						`${ORPHAN_NOTICE_PREFIX}${notice.runIds.join(',')}`,
-						notice.text,
-					)
+					const key = `${ORPHAN_NOTICE_PREFIX}${notice.runIds.join(',')}`
+					// Already waiting for the model: not named to the person twice.
+					if (wakeLedgerRef.current.workflowIds().includes(key)) continue
+					wakeLedgerRef.current.noteWorkflowEnd(key, notice.text)
 					pushMessage('system', notice.line)
 				}
 			})
 			.catch(() => undefined)
+	}, [session])
+	useEffect(() => {
+		const source = session?.workflows
+		if (!source) return
+		announceUnfinishedRuns()
 		// A run resumed before the model was told about it no longer needs the notice.
 		return source.subscribe(() => {
 			const live = new Set(source.runs().map((view) => view.runId))
@@ -2448,7 +2531,7 @@ function AppBody({
 				}
 			}
 		})
-	}, [session])
+	}, [announceUnfinishedRuns, session])
 	const [usage, setUsage] = useState<{
 		budget?: Extract<AgentEvent, { kind: 'usage' }>['budget']
 		totalTokens: number
@@ -2633,6 +2716,20 @@ function AppBody({
 	useEffect(() => {
 		copyPickerCommittedRef.current = copyPicker
 	}, [copyPicker])
+	/** Bare `/skills`: the rows and the cursor, read synchronously by the key handler. */
+	const [skillsManager, setSkillsManagerState] = useState<ManagerState | null>(null)
+	const skillsManagerRef = useRef<ManagerState | null>(null)
+	const setSkillsManager = useCallback((next: ManagerState | null) => {
+		skillsManagerRef.current = next
+		setSkillsManagerState(next)
+	}, [])
+	/** Bare `/plugin`: the tabs and the cursor, read synchronously by the key handler. */
+	const [pluginScreen, setPluginScreenState] = useState<PluginScreenState | null>(null)
+	const pluginScreenRef = useRef<PluginScreenState | null>(null)
+	const setPluginScreen = useCallback((next: PluginScreenState | null) => {
+		pluginScreenRef.current = next
+		setPluginScreenState(next)
+	}, [])
 	/** Finite slash-command choice owned synchronously until apply or cancel. */
 	const [providerSetup, setProviderSetup] = useState(false)
 	const [choicePicker, setChoicePickerState] = useState<ChoicePickerState | null>(null)
@@ -2818,6 +2915,10 @@ function AppBody({
 	 * burst of keys arrives before React commits the state.
 	 */
 	const [railFocus, setRailFocusState] = useState<string | null>(null)
+	/** The person opened the folded `N idle agents` row: every idle teammate has its own row. */
+	const [teamIdleOpen, setTeamIdleOpen] = useState(false)
+	/** How many idle teammates the rail folds into one row now. */
+	const teamFoldedRef = useRef(0)
 	const railFocusRef = useRef<string | null>(null)
 	/** Running background shells, read by key handlers that run before the render that counts them. */
 	const shellCountRef = useRef(0)
@@ -2838,6 +2939,56 @@ function AppBody({
 	const railChordRef = useRef(false)
 	/** The first press of the stop-all chord is waiting for its second (3 s). */
 	const stopAllArmedRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+	/** The team of this conversation: its members now and the shared task list. */
+	const [teamSnap, setTeamSnap] = useState<TeamSnapshot>(EMPTY_TEAM)
+	const teamSnapRef = useRef<TeamSnapshot>(EMPTY_TEAM)
+	const refreshTeamRef = useRef<() => void>(() => {})
+	/** The teammate whose `x` asked for a second press, shown on the key line for a moment. */
+	const [teamStopAsked, setTeamStopAsked] = useState<string | null>(null)
+	const teamStopArmedRef = useRef<{ viewId: string; at: number } | null>(null)
+	const teamStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+	useEffect(() => {
+		const source = session?.team
+		if (!source) {
+			teamSnapRef.current = EMPTY_TEAM
+			refreshTeamRef.current = () => {}
+			setTeamSnap(EMPTY_TEAM)
+			return
+		}
+		let live = true
+		const take = (next: TeamSnapshot) => {
+			if (!live || sameTeamSnapshot(teamSnapRef.current, next)) return
+			teamSnapRef.current = next
+			setTeamSnap(next)
+		}
+		const refreshMembers = () => {
+			take({ members: source.members(), tasks: teamSnapRef.current.tasks })
+		}
+		const refresh = () => {
+			refreshMembers()
+			void source.tasks().then(
+				(tasks) => take({ members: teamSnapRef.current.members, tasks }),
+				() => {},
+			)
+		}
+		refreshTeamRef.current = refreshMembers
+		refresh()
+		const off = source.subscribe(refresh)
+		return () => {
+			live = false
+			off()
+		}
+	}, [session])
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `subagents` is what moves; a member's row appears with its first event.
+	useEffect(() => {
+		refreshTeamRef.current()
+	}, [subagents])
+	useEffect(
+		() => () => {
+			if (teamStopTimerRef.current) clearTimeout(teamStopTimerRef.current)
+		},
+		[],
+	)
 	/** The agent whose transcript the main screen shows, or null when it shows the conversation. */
 	const viewingAgentRef = useRef<string | null>(null)
 	const viewRailRowsRef = useRef(0)
@@ -2847,15 +2998,27 @@ function AppBody({
 	// one is due instead of ticking, so a quiet session renders nothing.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `railNow` is not read here; moving it is what re-arms the timer for the next agent due to leave.
 	useEffect(() => {
-		const wait = railNextEviction(subagents, Date.now(), workflowRuns)
+		const wait = railNextEviction(
+			subagents,
+			Date.now(),
+			workflowRuns,
+			teamRailOf(teamSnap, subagents, Date.now(), teamIdleOpen, pinnedViewId),
+		)
 		if (wait === undefined) return
 		const timer = setTimeout(() => setRailNow(Date.now()), wait + 20)
 		timer.unref?.()
 		return () => clearTimeout(timer)
-	}, [subagents, workflowRuns, railNow])
+	}, [subagents, workflowRuns, railNow, teamSnap, teamIdleOpen, pinnedViewId])
 	// The rail cannot keep the keyboard once it has nothing to show.
 	const railHasRows =
-		railAgents(subagents, railNow, dismissedAgents, pinnedViewId).length > 0 ||
+		railAgents(
+			subagents,
+			railNow,
+			dismissedAgents,
+			pinnedViewId,
+			teamRailOf(teamSnap, subagents, railNow, teamIdleOpen, pinnedViewId),
+		).length > 0 ||
+		(teamRailOf(teamSnap, subagents, railNow, teamIdleOpen, pinnedViewId)?.plan.folded ?? 0) > 0 ||
 		railWorkflows(subagents, railNow, dismissedAgents, workflowRuns).length > 0
 	// The footer's shell pill is the rail's first stop, so shells keep it focused too.
 	const footerHasShells = backgroundJobs.some((job) => job.status === 'running')
@@ -3154,6 +3317,7 @@ function AppBody({
 			viewingAgentRef.current ??
 			(shellCountRef.current > 0 ? SHELLS_FOCUS : undefined) ??
 			railRowsRef.current[0]?.viewId ??
+			(teamFoldedRef.current > 0 ? TEAM_IDLE_FOLD_FOCUS : undefined) ??
 			railWorkflowsRef.current[0]?.focusId
 		if (first && (agentSurfaceRef.current === null || viewingAgentRef.current !== null)) {
 			// The ↓ that gets here is also dispatched to App's own key handler in
@@ -3206,6 +3370,10 @@ function AppBody({
 				else void openAgentCockpit()
 			} else if (target === SHELLS_FOCUS) {
 				openBackgroundTasks()
+			} else if (target === TEAM_IDLE_FOLD_FOCUS) {
+				// The folded row opens: the idle teammates get rows of their own, and the keyboard stays on the first.
+				setTeamIdleOpen(true)
+				setRailFocus(teamSnapRef.current.members.find((m) => m.state === 'idle')?.viewId ?? null)
 			} else if (flow) {
 				openWorkflowFromRail(flow.id, flow.focusId)
 			} else if (agent) {
@@ -3442,8 +3610,14 @@ function AppBody({
 	}
 	/** Calls whose question the person closed with Ctrl+C, so their rows read as stopped, not declined. */
 	const stoppedAtPromptRef = useRef(new Set<string>())
+	// Rows a finished turn shows after its answer text (a generated image), held until the turn is done.
+	const turnOutputRowsRef = useRef<ToolRow[]>([])
 	/** A plain No ended the running turn: its interruption row is still owed. */
 	const refusalEndedTurnRef = useRef(false)
+	/** The auto mode's check gave no verdict and the turn was stopped; its closing line is still owed. */
+	const checkStoppedTurnRef = useRef(false)
+	/** Calls of the running turn the review did not let run. */
+	const callsNotRunRef = useRef(0)
 	/** Open while any question waits on the person; the background learning cycle reads it. */
 	const learningQuestionsRef = useRef<QuestionGate | null>(null)
 	if (learningQuestionsRef.current === null) learningQuestionsRef.current = createQuestionGate()
@@ -3561,6 +3735,8 @@ function AppBody({
 	// the active session id used by query() — mutated in place on /resume so new
 	// turns attribute to the resumed conversation.
 	const sessionsRef = useRef<CliSessions | null>(null)
+	/** Machines waiting for an Allow to join the Namzu network, for the footer mark. */
+	const [joinRequestCount, setJoinRequestCount] = useState(0)
 	const scopeRef = useRef<SessionScope | null>(null)
 	// The highest image or document number the conversation on screen has used:
 	// a new attachment is numbered after it, so a number names one attachment for
@@ -4225,6 +4401,8 @@ function AppBody({
 			diff?: TranscriptMessage['diff'],
 			contentColor?: string,
 			attachments?: readonly AttachmentRow[],
+			spans?: TranscriptMessage['spans'],
+			box?: TranscriptMessage['box'],
 		) => {
 			// A command the model ran for the person tells the model what it printed.
 			if (role === 'system') commandCaptureRef.current?.push(content)
@@ -4286,6 +4464,8 @@ function AppBody({
 								...(shell ? { shell } : {}),
 								...(diff ? { diff } : {}),
 								...(contentColor ? { contentColor } : {}),
+								...(spans && spans.length > 0 ? { spans } : {}),
+								...(box ? { box } : {}),
 								...(attachments && attachments.length > 0 ? { attachments } : {}),
 								...(sourceDelivery ? { sourceDelivery } : {}),
 								// Numbered only if this body will actually be COLLAPSED — the
@@ -4365,6 +4545,9 @@ function AppBody({
 				row.shell,
 				row.diff,
 				row.contentColor,
+				undefined,
+				row.spans,
+				row.box,
 			),
 		[pushMessage],
 	)
@@ -4473,17 +4656,21 @@ function AppBody({
 				scopeRef.current?.sessionId !== message.parentSessionId
 			)
 				return
-			const row = childMessageRow(message)
-			pushMessage(
-				'tool',
-				row.content,
-				false,
-				'›',
-				row.detail,
-				tokenColor('text.muted'),
-				row.hint,
-				'agent-result',
-			)
+			// A teammate's message is a row of the team's own mail (folded, in its colour); the model
+			// still hears it here.
+			if (!message.teammate || !session?.team?.onMail) {
+				const row = childMessageRow(message)
+				pushMessage(
+					'tool',
+					row.content,
+					false,
+					'›',
+					row.detail,
+					tokenColor('text.muted'),
+					row.hint,
+					'agent-result',
+				)
+			}
 			wakeLedgerRef.current.noteChildMessage(childMessageNotice(message))
 			// No `notify()`: a message queued for the next turn does not release a wait the
 			// running turn is in (it is queued at `next` priority); the turn
@@ -4552,13 +4739,6 @@ function AppBody({
 		)
 		if (line) pushMessage('system', line, false, CLOSING_GLYPH, undefined, tokenColor('text.muted'))
 	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage])
-	/** The queue row chosen for editing with Up; null when no row is chosen. */
-	const [queueSelection, setQueueSelectionState] = useState<number | null>(null)
-	const queueSelectionRef = useRef<number | null>(null)
-	const setQueueSelection = useCallback((next: number | null) => {
-		queueSelectionRef.current = next
-		setQueueSelectionState(next)
-	}, [])
 	const takeQueuedPrompt = useCallback(
 		(index: number) => {
 			const pending = roundQueueRef.current.items()
@@ -4567,14 +4747,13 @@ function AppBody({
 			const remaining = [...pending.slice(0, index), ...pending.slice(index + 1)]
 			replaceQueued(remaining)
 			if (remaining.length === 0) setQueuePause(null)
-			setQueueSelection(null)
 			return {
 				text: prompt.recallText ?? prompt.text,
 				...(prompt.attachments ? { attachments: prompt.attachments } : {}),
 				...(prompt.triggers ? { triggers: prompt.triggers } : {}),
 			}
 		},
-		[replaceQueued, setQueuePause, setQueueSelection],
+		[replaceQueued, setQueuePause],
 	)
 	const recallQueuedPrompt = useCallback(() => {
 		const pending = roundQueueRef.current.items()
@@ -4587,37 +4766,36 @@ function AppBody({
 		return takeQueuedPrompt(index)
 	}, [pushMessage, takeQueuedPrompt])
 	/**
-	 * Up/Down on an empty composer walks the queued messages the operator can
-	 * still edit. Returns whether the key was used, so Up falls through to the
-	 * prompt history when there is nothing to select.
+	 * Up on an empty box (and Esc on one): every message waiting, the ones the
+	 * reply has not read yet and the ones queued for after it, moves into the box
+	 * in the order they were sent, one per line. Nothing is sent and the waiting
+	 * list is empty afterwards. A waiting item that is not a typed message (a
+	 * command, a notice) stays where it is.
 	 */
-	const moveQueueSelection = useCallback(
-		(direction: 'up' | 'down'): boolean => {
-			const editable = roundQueueRef.current
-				.items()
-				.flatMap((prompt, index) => (isRecallableHumanPrompt(prompt) ? [index] : []))
-			const current = queueSelectionRef.current
-			if (direction === 'up') {
-				if (editable.length === 0) return false
-				const older = current === null ? undefined : editable.filter((i) => i < current).at(-1)
-				setQueueSelection(current === null ? (editable.at(-1) ?? null) : (older ?? current))
-				return true
-			}
-			if (current === null) return false
-			setQueueSelection(editable.find((i) => i > current) ?? null)
-			return true
-		},
-		[setQueueSelection],
-	)
-	const loadSelectedQueued = useCallback(() => {
-		const index = queueSelectionRef.current
-		return index === null ? null : takeQueuedPrompt(index)
-	}, [takeQueuedPrompt])
-	// A chosen queue row goes with the message it pointed at (sent, recalled, dropped).
-	useEffect(() => {
-		const index = queueSelectionRef.current
-		if (index !== null && !isRecallableHumanPrompt(queued[index])) setQueueSelection(null)
-	}, [queued, setQueueSelection])
+	const takeAllPending = useCallback((): Omit<ComposerDraft, 'token'> | null => {
+		const steers = activeTurnInboxRef.current?.withdraw() ?? []
+		const waiting = mergeUndeliveredLiveInput(roundQueueRef.current.items(), steers)
+		const taken = waiting.filter(isRecallableHumanPrompt)
+		if (taken.length === 0) return null
+		const remaining = waiting.filter((prompt) => !isRecallableHumanPrompt(prompt))
+		replaceQueued(remaining)
+		if (remaining.length === 0) setQueuePause(null)
+		const attachments = taken.flatMap((prompt) => prompt.attachments ?? [])
+		const triggers = [...new Set(taken.flatMap((prompt) => prompt.triggers ?? []))]
+		return {
+			text: taken.map((prompt) => prompt.recallText ?? prompt.text).join('\n'),
+			...(attachments.length > 0 ? { attachments } : {}),
+			...(triggers.length > 0 ? { triggers } : {}),
+		}
+	}, [replaceQueued, setQueuePause])
+	/** Esc on an empty box with messages waiting: they come back to the box instead of the reply stopping. */
+	const takeAllPendingIntoBox = useCallback((): boolean => {
+		const draft = takeAllPending()
+		if (!draft) return false
+		composerDraftTokenRef.current += 1
+		setComposerDraft({ token: composerDraftTokenRef.current, ...draft })
+		return true
+	}, [takeAllPending])
 
 	/**
 	 * The skill proposal's per-conversation facts: whether this conversation
@@ -4827,9 +5005,15 @@ function AppBody({
 	const reportedWorkflowLinesRef = useRef(new Set<string>())
 	const batchSeenAtRef = useRef(new Map<string, { readonly at: number; readonly count: number }>())
 	const [receiptTick, setReceiptTick] = useState(0)
+	/** The task each teammate's idle row last named, so a turn that finished nothing new does not name it again. */
+	const finishedNamedRef = useRef(new Map<string, string>())
+	/** Teammates whose `shut down` line is already in the conversation. */
+	const shutDownNamesRef = useRef(new Set<string>())
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 	useEffect(() => {
 		reportedAgentsRef.current.clear()
+		finishedNamedRef.current.clear()
+		shutDownNamesRef.current.clear()
 		reportedFailuresRef.current.clear()
 		reportedBatchesRef.current.clear()
 		reportedWorkflowLinesRef.current.clear()
@@ -4843,6 +5027,12 @@ function AppBody({
 		reportedWorkflowLinesRef.current.add(first.workflowGroupId)
 		return true
 	}, [])
+	/** True for an agent that is a member of the team: its launch line says no `follow it with` hint. */
+	const isTeamMember = useCallback(
+		(agent: SubagentActivity): boolean =>
+			session?.team?.members().some((member) => member.viewId === agent.viewId) ?? false,
+		[session],
+	)
 	/**
 	 * Writes the receipt of every batch that is whole. `force` skips the settle
 	 * window (a reply is about to print under it); a batch whose `Agent` call is
@@ -4896,17 +5086,19 @@ function AppBody({
 				}
 				reportedBatchesRef.current.add(key)
 				if (!claimReceipt(members)) continue
-				for (const row of settledBatchRows(members, agentCallsOn)) pushRow(row)
+				for (const row of settledBatchRows(members, agentCallsOn, isTeamMember)) pushRow(row)
 			}
 			return retryIn
 		},
-		[agentCallsOn, claimReceipt, pushRow, session],
+		[agentCallsOn, claimReceipt, isTeamMember, pushRow, session],
 	)
 	flushLaunchReceiptsRef.current = () => {
 		writeLaunchReceipts(subagentsRef.current, activeToolsRef.current, true)
 	}
 	useEffect(() => {
 		void receiptTick
+		// A teammate leaving its idle hook moves the team, not the agents: look again then.
+		void teamSnap
 		const current = session?.subagents?.getSnapshot() ?? []
 		const retryIn = writeLaunchReceipts(subagents, activeTools, false)
 		const batches = new Map<string, SubagentActivity[]>()
@@ -4953,7 +5145,11 @@ function AppBody({
 			) {
 				reportedBatchesRef.current.add(key)
 				if (claimReceipt(batches.get(key) ?? [agent])) {
-					for (const row of settledBatchRows(batches.get(key) ?? [agent], agentCallsOn))
+					for (const row of settledBatchRows(
+						batches.get(key) ?? [agent],
+						agentCallsOn,
+						isTeamMember,
+					))
 						pushRow(row)
 				}
 			}
@@ -4963,10 +5159,55 @@ function AppBody({
 				reportedAgentsRef.current.add(agent.viewId)
 				continue
 			}
+			// A teammate in its idle hook is not idle yet; look again when its state moves.
+			const memberNow =
+				agent.status === 'completed'
+					? session?.team?.members().find((m) => m.viewId === agent.viewId)
+					: undefined
+			if (memberNow && memberNow.state !== 'idle' && memberNow.state !== 'stopped') continue
 			reportedAgentsRef.current.add(agent.viewId)
 			const previousFailure = reportedFailuresRef.current.get(agent.viewId)
 			if (agent.status === 'failed')
 				reportedFailuresRef.current.set(agent.viewId, failureReason(agent))
+			// A teammate whose turn the person cut short says so through its own idle line
+			// (`was interrupted`), not as a stopped agent.
+			if (
+				agent.status === 'cancelled' &&
+				agent.interrupted === true &&
+				agent.stoppedBy === undefined &&
+				session?.team?.members().some((m) => m.viewId === agent.viewId)
+			)
+				continue
+			// A teammate that finished its turn is idle, not finished: one plain row, once per turn.
+			const teammate =
+				agent.status === 'completed'
+					? session?.team?.members().find((m) => m.viewId === agent.viewId)
+					: undefined
+			if (teammate) {
+				// The team's own mail says it (see the mail effect below): one `Teammate @one finished`
+				// line with its answer under it. A session whose team has no mail feed writes the plain line.
+				if (!session?.team?.onMail)
+					for (const done of idleRows(
+						teammate.name,
+						colorFor(session?.team?.colorOf, teammate.name),
+						{ reason: 'available' },
+					))
+						pushRow(done)
+				continue
+			}
+			const leftName =
+				agent.status === 'completed' ? session?.team?.left?.(agent.viewId) : undefined
+			if (leftName !== undefined) {
+				// An approved shutdown already wrote its line from the team's mail; a forced one has not.
+				// The name is spent once this member has left, so a later teammate with the same name that
+				// is stopped by force writes its own line.
+				if (shutDownNamesRef.current.has(leftName)) shutDownNamesRef.current.delete(leftName)
+				else
+					pushRow(
+						shutDownRow([{ name: leftName, color: colorFor(session?.team?.colorOf, leftName) }]),
+					)
+				continue
+			}
 			for (const done of agentCompletionRows(agent, previousFailure, agentCallsOn)) pushRow(done)
 		}
 		if (retryIn === undefined) return
@@ -4981,6 +5222,8 @@ function AppBody({
 		writeLaunchReceipts,
 		claimReceipt,
 		agentCallsOn,
+		isTeamMember,
+		teamSnap,
 	])
 
 	/**
@@ -5043,10 +5286,90 @@ function AppBody({
 				if (!live.transcript.some((item) => item.id === row.id)) continue
 				if (reportedCorrectionsRef.current.has(row.id)) continue
 				reportedCorrectionsRef.current.add(row.id)
+				// A teammate's mail is named for what it is (sent, a task, a request to stop); only a
+				// correction to a sub-agent is a correction.
+				const member = session?.team?.members().find((m) => m.viewId === agent.viewId)
+				if (member) {
+					const sent = sentRow(
+						row.mail,
+						member.name,
+						colorFor(session?.team?.colorOf, member.name),
+						row.mail?.body ?? mailBody(row.text),
+					)
+					if (sent) pushRow(sent)
+					continue
+				}
 				pushMessage('tool', `${agent.description} · correction sent`, false, '→', [row.text])
 			}
 		}
-	}, [subagents, pushMessage, session])
+	}, [subagents, pushMessage, pushRow, session])
+
+	/**
+	 * What the team writes to the lead, as rows: a teammate's messages folded into one dim line, an
+	 * idle teammate with its answer, a shutdown, a plan waiting for the person and its answer. The
+	 * rows of one short moment are folded together, so three messages in a burst are one line.
+	 */
+	useEffect(() => {
+		const source = session?.team
+		if (!source?.onMail) return
+		const batcher = new TeamRowBatcher((name) => source.colorOf?.(name))
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const flush = (): void => {
+			timer = undefined
+			for (const row of batcher.flush()) pushRow(row)
+		}
+		const off = source.onMail((event) => {
+			if (event.kind === 'shutdown_response') {
+				try {
+					if ((JSON.parse(event.text) as { approve?: unknown }).approve === true)
+						shutDownNamesRef.current.add(event.from)
+				} catch {
+					// Not a shutdown answer we can read: it leaves its row as a refusal.
+				}
+			}
+			const taken = batcher.add(event, (name) => {
+				const last = lastFinishedTask(name, teamSnapRef.current.tasks)
+				if (!last || finishedNamedRef.current.get(name) === last.id) return undefined
+				finishedNamedRef.current.set(name, last.id)
+				return taskNumbers(teamSnapRef.current.tasks).get(last.id)
+			})
+			if (taken && timer === undefined) timer = setTimeout(flush, TEAM_ROW_FOLD_MS)
+		})
+		return () => {
+			off()
+			// Mail already taken from the runner is never sent again: write what is folded, do not drop it.
+			if (timer !== undefined) {
+				clearTimeout(timer)
+				for (const row of batcher.flush()) pushRow(row)
+			}
+		}
+	}, [session, pushRow])
+
+	/** A task a teammate completed: one dim line, from the change of the shared list. */
+	const seenTaskStatesRef = useRef<ReadonlyMap<string, string> | undefined>(undefined)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
+	useEffect(() => {
+		seenTaskStatesRef.current = undefined
+	}, [session])
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only the task list moves this; `session` is read for the colours.
+	useEffect(() => {
+		const tasks = teamSnap.tasks
+		// The first list is the baseline: tasks that were done before it are not news.
+		if (seenTaskStatesRef.current === undefined && tasks.length === 0) return
+		const done = newlyCompleted(seenTaskStatesRef.current, tasks)
+		seenTaskStatesRef.current = new Map(tasks.map((task) => [task.id, task.status]))
+		if (done.length === 0) return
+		const numbers = taskNumbers(tasks)
+		for (const task of done)
+			pushRow(
+				taskCompletedRow(
+					task.owner,
+					colorFor(session?.team?.colorOf, task.owner ?? ''),
+					numbers.get(task.id) ?? 0,
+					task.subject,
+				),
+			)
+	}, [teamSnap.tasks, pushRow])
 
 	/**
 	 * Change the permission mode, now — including while a turn runs.
@@ -5198,10 +5521,20 @@ function AppBody({
 	 */
 	const handleAutoModeLimit = useCallback(
 		(event: {
-			readonly limit: 'consecutive' | 'total' | 'unavailable'
+			readonly limit: 'consecutive' | 'total' | 'unavailable' | 'asked'
 			readonly reason: string
 		}): void => {
+			if (event.limit === 'asked') {
+				// The check could not be completed; the person is asked about this
+				// call instead. Nothing changes about the mode.
+				pushMessage(
+					'system',
+					`Auto mode asks you instead: ${event.reason.replace(/, so the action was not run$/, '')}.`,
+				)
+				return
+			}
 			if (event.limit === 'unavailable') {
+				checkStoppedTurnRef.current = true
 				// The kernel refused the batch and ended the turn. A person who chose
 				// auto keeps it. A terminal in auto only because nothing chose another
 				// mode goes back to asking, as it does at the block limit, so a model
@@ -5212,10 +5545,10 @@ function AppBody({
 					permissionModeRef.current === 'classify'
 				) {
 					commitPermissionMode('prompt', false)
-					pushMessage('system', AUTO_MODE_DEFAULT_STOPPED_NOTICE)
+					pushMessage('system', `${AUTO_MODE_DEFAULT_STOPPED_NOTICE} ${event.reason}`)
 					return
 				}
-				pushMessage('system', AUTO_MODE_STOPPED_NOTICE)
+				pushMessage('system', `${AUTO_MODE_STOPPED_NOTICE} ${event.reason}`)
 				return
 			}
 			if (permissionModeRef.current !== 'classify') return
@@ -5488,15 +5821,19 @@ function AppBody({
 
 	/** The person ran a skill that carries hooks: they attach for the rest of the conversation. */
 	const attachSkillHooks = useCallback(
-		(skill: { name: string; dirPath: string; hooksSource: string }): void => {
+		(skill: {
+			name: string
+			dirPath: string
+			hooksSource: string
+		}): { readonly remove: () => void } | undefined => {
 			if (!session?.skillHooks) {
 				pushMessage(
 					'system',
 					`Skill ${skill.name} carries hooks, but this session has no hook runtime, so they are not attached.`,
 				)
-				return
+				return undefined
 			}
-			session.skillHooks.use(skill)
+			return session.skillHooks.use(skill)
 		},
 		[session, pushMessage],
 	)
@@ -5518,6 +5855,7 @@ function AppBody({
 					{ name: info.name, body },
 				])
 				conversationLearning().skillUsed = true
+				recordSkillUse(info.name, body.length)
 				const carried = hooksOf(info)
 				if (carried) attachSkillHooks(carried)
 				pushMessage('system', `Activated skill: ${info.name}`)
@@ -5781,6 +6119,70 @@ function AppBody({
 		[ctx.cwd, clipboard, pushMessage, stableExportSource],
 	)
 
+	/** Everything the plugin screen shows, read from the session and the folder as they are now. */
+	const pluginScreenInputs = (owner: AgentSession | null | undefined): ScreenInputs => ({
+		mcp: owner
+			? (owner.mcpStatus?.() ?? {
+					connected: owner.mcpConnected ?? [],
+					failed: owner.mcpFailed ?? [],
+				})
+			: null,
+		...(ctxRef.current.mcpServers ? { mcpServers: ctxRef.current.mcpServers } : {}),
+		plugins: owner?.plugins?.list() ?? [],
+		pluginsNote: noPluginsReason(ctxRef.current.plugins),
+		skills: discoverSkills({
+			cwd: ctxRef.current.cwd,
+			...(ctxRef.current.skills ? { config: ctxRef.current.skills } : {}),
+		}),
+		usage: readSkillUsage(),
+		now: Date.now(),
+	})
+
+	/** The one thing a key on the plugin screen can ask the session for: turn a plugin on or off, or remember its state. */
+	const runPluginEffect = (screen: PluginScreenState, effect: ScreenEffect): void => {
+		const owner = session
+		if (!owner?.plugins) return
+		if (state !== 'idle' || permission) {
+			setPluginScreen(
+				withNotice(screen, 'Wait for the current reply and permission prompts to finish.'),
+			)
+			return
+		}
+		const pending = pluginScreenWaiting(
+			screen,
+			effect.kind === 'plugin-remember'
+				? 'Saving plugin setting…'
+				: effect.enabled
+					? 'Enabling plugin…'
+					: 'Disabling plugin…',
+		)
+		setPluginScreen(pending)
+		const generation = conversationGenRef.current
+		const change =
+			effect.kind === 'plugin-remember'
+				? owner.plugins.rememberState(effect.name)
+				: owner.plugins.setEnabled(effect.name, effect.enabled)
+		const stillHere = () =>
+			!appLifetime.signal.aborted &&
+			conversationGenRef.current === generation &&
+			pluginScreenRef.current === pending
+		void change.then(
+			() => {
+				if (!stillHere()) return
+				setPluginScreen(withNotice(refreshScreen(pending, pluginScreenInputs(owner)), undefined))
+			},
+			(error: unknown) => {
+				if (!stillHere()) return
+				setPluginScreen(
+					withNotice(
+						refreshScreen(pending, pluginScreenInputs(owner)),
+						explainFailure(error, 'Could not change plugin.'),
+					),
+				)
+			},
+		)
+	}
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 	const applyChoiceSelection = useCallback(
 		(index: number): void => {
@@ -5789,77 +6191,6 @@ function AppBody({
 			const value = picker.values[index]
 			if (index < 0 || index >= picker.values.length) return
 			if (picker.options[index]?.disabledReason) return
-			if (picker.kind === 'plugin' || picker.kind === 'plugin-action') {
-				if (picker.busy || picker.owner !== session) return
-				if (picker.kind === 'plugin') {
-					const child = pluginActionPicker(picker.owner, value as string)
-					setSelectedChoice(0)
-					setChoicePicker(child ? { ...child, back: picker } : null)
-					return
-				}
-				const plugin = picker.owner.plugins?.list().find((item) => item.name === picker.pluginName)
-				if (!plugin || !picker.owner.plugins) return
-				if (value === 'details') {
-					setChoicePicker(null)
-					pushMessage('system', pluginDetails(plugin))
-					return
-				}
-				if (state !== 'idle' || permission) {
-					setChoicePicker({
-						...picker,
-						notice: 'Wait for the current reply and permission prompts to finish.',
-					})
-					return
-				}
-				const enabled = value === 'enable'
-				const remembering = value === 'remember'
-				const pending: ChoicePickerState = {
-					...picker,
-					busy: true,
-					notice: remembering
-						? 'Saving plugin setting…'
-						: enabled
-							? 'Enabling plugin…'
-							: 'Disabling plugin…',
-				}
-				setChoicePicker(pending)
-				const generation = conversationGenRef.current
-				const change = remembering
-					? picker.owner.plugins.rememberState(plugin.name)
-					: picker.owner.plugins.setEnabled(plugin.name, enabled)
-				void change.then(
-					() => {
-						if (
-							appLifetime.signal.aborted ||
-							conversationGenRef.current !== generation ||
-							choicePickerRef.current !== pending
-						)
-							return
-						const updated = pluginActionPicker(picker.owner, plugin.name)
-						setSelectedChoice(0)
-						setChoicePicker(updated ? { ...updated, back: loadedPluginPicker(picker.owner) } : null)
-					},
-					(error: unknown) => {
-						if (
-							appLifetime.signal.aborted ||
-							conversationGenRef.current !== generation ||
-							choicePickerRef.current !== pending
-						)
-							return
-						const updated = pluginActionPicker(picker.owner, plugin.name)
-						setChoicePicker(
-							updated
-								? {
-										...updated,
-										back: loadedPluginPicker(picker.owner),
-										notice: explainFailure(error, 'Could not change plugin.'),
-									}
-								: null,
-						)
-					},
-				)
-				return
-			}
 			if (picker.kind === 'memory') {
 				if (picker.owner !== session) return
 				const manage = picker.owner.storedMemories
@@ -6369,10 +6700,6 @@ function AppBody({
 				recordFeedback(picker.sessionId, picker.messageId, value as 'good' | 'bad')
 				return
 			}
-			if (picker.kind === 'skill') {
-				activateSkill(value as string)
-				return
-			}
 			if (picker.kind === 'credential-logout') {
 				removeStoredCredential(value as SubscriptionProviderId | 'google' | ApiKeyLogoutTarget)
 				return
@@ -6386,6 +6713,8 @@ function AppBody({
 				accountActionsRef.current?.choose(picker, value as string)
 				return
 			}
+			// The skills screen has its own keys and never reaches here.
+			if (picker.kind === 'skills-manager' || picker.kind === 'plugin-screen') return
 			if (picker.kind === 'reasoning-effort' && value === HYPERMODE_VALUE) {
 				applyHypermode(!hypermodeRef.current, picker.selectedSession)
 				return
@@ -6393,7 +6722,6 @@ function AppBody({
 			applyReasoningEffort(value as ReasoningEffort | undefined, picker.selectedSession)
 		},
 		[
-			activateSkill,
 			advanceQueueContinuation,
 			appLifetime.signal,
 			applyHypermode,
@@ -6420,21 +6748,6 @@ function AppBody({
 			const picker = copyPickerRef.current
 			const target = picker?.targets[index]
 			if (!picker || !target) return
-			if (picker.mode === 'run') {
-				// Nothing runs here: the command is in the prompt for the person to read,
-				// change and send, like any `!` line they typed.
-				setCopyPicker(null)
-				composerDraftTokenRef.current += 1
-				setComposerDraft({
-					token: composerDraftTokenRef.current,
-					text: `!${target.text}`,
-				})
-				pushMessage(
-					'system',
-					'The command is in the prompt: press Enter to run it, or edit it first.',
-				)
-				return
-			}
 			// Release the overlay synchronously before its transcript notice lands.
 			// The queue pump still observes React state and can proceed only after
 			// this event has finished publishing the result.
@@ -6969,6 +7282,11 @@ function AppBody({
 							...(activeCtx.computerUse?.deniedApps?.length
 								? { deniedComputerApps: activeCtx.computerUse.deniedApps }
 								: {}),
+							...(activeCtx.readBrowserWindows
+								? { readBrowserWindows: activeCtx.readBrowserWindows }
+								: activeCtx.computerUse?.browserWindows
+									? { browserWindows: activeCtx.computerUse.browserWindows }
+									: {}),
 							// The terminal is watched live: the quiet-stretch nudge, unless the
 							// config turned it off.
 							...(() => {
@@ -6982,8 +7300,15 @@ function AppBody({
 							...(activeCtx.codeAnalysis?.enabled === false
 								? {}
 								: { codeAnalysis: activeCtx.codeAnalysis ?? {} }),
+							...(activeCtx.imageGeneration ? { imageGeneration: activeCtx.imageGeneration } : {}),
+							...(activeCtx.readImageGenerationEnabled
+								? { readImageGenerationEnabled: activeCtx.readImageGenerationEnabled }
+								: {}),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
+							...(activeCtx.replaceSystem ? { replaceSystem: activeCtx.replaceSystem } : {}),
+							...(activeCtx.onlyTools ? { onlyTools: activeCtx.onlyTools } : {}),
+							...(activeCtx.bare ? { bare: true } : {}),
 							...(sessionsRef.current
 								? {
 										sessionGoals: sessionsRef.current.goals,
@@ -7011,10 +7336,12 @@ function AppBody({
 							toolServers: 'background',
 							...(activeCtx.plugins ? { plugins: activeCtx.plugins } : {}),
 							...(activeCtx.skills ? { skills: activeCtx.skills } : {}),
+							skillsNow: () => ctxRef.current.skills,
 							...(activeCtx.web ? { web: activeCtx.web } : {}),
 							...(activeCtx.smallModel ? { smallModel: activeCtx.smallModel } : {}),
 							...(activeCtx.hooks ? { hooks: activeCtx.hooks } : {}),
 							...(activeCtx.hooksSwitch ? { hooksSwitch: activeCtx.hooksSwitch } : {}),
+							...(activeCtx.skillShellDisabled === true ? { skillShellDisabled: true } : {}),
 							...(activeCtx.compaction ? { compaction: activeCtx.compaction } : {}),
 							...(activeCtx.memory ? { memory: activeCtx.memory } : {}),
 							...(activeCtx.workflow ? { workflow: activeCtx.workflow } : {}),
@@ -7033,6 +7360,8 @@ function AppBody({
 							// Somebody is at this terminal, so the model may ask them one
 							// question when a decision is genuinely theirs.
 							askUser: true,
+							// A named `Agent` call starts a teammate while the setting says so, asked again at every call.
+							...(ctxRef.current.readTeams ? { teams: { config: ctxRef.current.readTeams } } : {}),
 							// Plan mode gets its plan file and approval box, and each turn
 							// the hidden reminders (plan mode's, the task-list nudge).
 							planApproval: true,
@@ -7216,7 +7545,7 @@ function AppBody({
 					settleEffort()
 				})
 			}
-			setUserCommands(commands)
+			setUserCommands(withMcpSkillCommands(commands, s.mcpSkillMenu?.list() ?? []))
 			const mentionLoadOwner = {}
 			mentionLoadOwnerRef.current = mentionLoadOwner
 			void (
@@ -7919,6 +8248,7 @@ function AppBody({
 						? peerMailLabel(prompt.mail)
 						: (prompt.recallText ?? prompt.text),
 		attachmentCount: prompt.kind === 'human' ? prompt.attachments?.length : undefined,
+		...(prompt.kind === 'human' && prompt.command ? { command: true } : {}),
 	}))
 	const pendingInputVisible =
 		phase === 'ready' &&
@@ -7968,14 +8298,18 @@ function AppBody({
 	// While a turn runs the plan is part of the live region, under the working
 	// line, and the transcript holds no copy of it: it is printed once, when the
 	// turn ends. Between turns the older rules apply.
-	const planLive = (state === 'thinking' || state === 'tool') && tasks.length > 0
+	// With a team the list is the team's: every task with its owner and what it waits on, from the
+	// shared store, not the slices this conversation's own turns happened to touch.
+	const shownTasks: readonly TaskListItem[] =
+		teamSnap.tasks.length > 0 ? teamChecklistItems(teamSnap.tasks, session?.team?.colorOf) : tasks
+	const planLive = (state === 'thinking' || state === 'tool') && shownTasks.length > 0
 	const checklistOpen =
-		checklistExpanded && tasks.length > 0 && (planLive || checklistPinned || !checklistShown)
+		checklistExpanded && shownTasks.length > 0 && (planLive || checklistPinned || !checklistShown)
 	checklistOpenRef.current = checklistOpen
-	const liveTasks = planLive || checklistOpen || !checklistShown ? tasks : []
-	const fullTaskFurniture = taskListRows(liveTasks, checklistOpen)
+	const liveTasks = planLive || checklistOpen || !checklistShown ? shownTasks : []
+	const fullTaskFurniture = taskListRows(liveTasks, checklistOpen, terminal.rows)
 	// The plan's next task, drawn under the working row; never from a sub-agent's plan.
-	const nextPlanned = nextTask(tasks)
+	const nextPlanned = nextTask(shownTasks)
 	const compactWork =
 		LIVE_FURNITURE_ROWS + fullTaskFurniture + fullToolFurniture + pendingInputFurniture >=
 		terminal.rows
@@ -8511,6 +8845,7 @@ function AppBody({
 	resumeActiveTurnRef.current = resumeActiveTurn
 	const pushMessageRef = useRef(pushMessage)
 	pushMessageRef.current = pushMessage
+	const windowGuessNotedRef = useRef<Set<string>>(new Set())
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `signInPark` is not read inside; a new pause object is what restarts the watch.
 	useEffect(() => {
 		if (signInWatchTurn === undefined) signInWatchStartRef.current = null
@@ -9181,6 +9516,7 @@ function AppBody({
 			// children are readable. Without this the first cockpit open after a resume
 			// would have nothing to find.
 			void hydrateSavedChildren()
+			announceUnfinishedRuns()
 			conversationMaterializedRef.current = true
 			sourceDeliveryPollRef.current()
 			pushMessage(
@@ -9214,6 +9550,7 @@ function AppBody({
 			pushMessage,
 			cancelPendingModelSwitch,
 			hydrateSavedChildren,
+			announceUnfinishedRuns,
 			hasUnsettledTurn,
 			hydrateSession,
 			detected,
@@ -10551,8 +10888,12 @@ function AppBody({
 			// Another agent's request waits behind every question of the person's
 			// own conversation; it never takes the screen from the one already up.
 			const background = reviewSource(req, scopeRef.current?.sessionId) !== undefined
+			// Only a teammate's question outlives the lead's turn; a sub-agent's is taken back with it.
+			const outlivesTurn =
+				background && reviewSessionRef.current?.teammateAsking?.(req) !== undefined
 			const answered = asks.enqueue(pending, {
 				background,
+				...(outlivesTurn ? { outlivesTurn } : {}),
 				...(req.signal ? { signal: req.signal } : {}),
 			})
 			if (asks.shown === pending) announceApproval()
@@ -10653,6 +10994,9 @@ function AppBody({
 				signal?.addEventListener('abort', onAbort, { once: true })
 				setSelectedChoice(0)
 				setJobSurface(null)
+				// The chooser is drawn only when no child surface is open, so a cockpit left open
+				// would leave the question on no screen at all.
+				if (agentSurfaceRef.current?.kind === 'cockpit') setAgentSurface(null)
 				setChoicePicker(picker)
 				announceApproval()
 			}),
@@ -10663,6 +11007,7 @@ function AppBody({
 			setQuestionDialog,
 			setSelectedChoice,
 			setJobSurface,
+			setAgentSurface,
 			resolveQuestion,
 		],
 	)
@@ -10864,19 +11209,24 @@ function AppBody({
 			st.taskBlockKey ??= nextId()
 			const key = st.taskBlockKey
 			const id = nextId()
+			// With a team the block shows the team's whole list, not the slice this conversation touched.
+			const shown =
+				teamSnapRef.current.tasks.length > 0
+					? teamChecklistItems(teamSnapRef.current.tasks, session?.team?.colorOf)
+					: checklist
 			setMessages(
 				(prev) =>
 					applyTaskOperation(prev, {
 						key,
 						id,
 						operation,
-						checklist,
+						checklist: shown,
 						settled: settledRef.current,
 						glyphColor: tokenColor('status.ok'),
 					}) as TranscriptMessage[],
 			)
 		},
-		[nextId],
+		[nextId, session?.team?.colorOf],
 	)
 
 	// Render one agent event onto the transcript. Shared by the local turn loop
@@ -11057,11 +11407,7 @@ function AppBody({
 					setState('tool')
 					const waitingAgent =
 						event.toolName === 'wait_for_task' && event.taskId
-							? subagentsRef.current.find(
-									(agent) =>
-										agent.taskId === event.taskId &&
-										(event.turnId === undefined || agent.workflowId === event.turnId),
-								)
+							? subagentsRef.current.find((agent) => agent.taskId === event.taskId)
 							: undefined
 					const tool: RunningTool = {
 						...(waitingAgent
@@ -11127,6 +11473,7 @@ function AppBody({
 					break
 				}
 				case 'tool-end': {
+					if (isCallNotRun(event.output)) callsNotRunRef.current += 1
 					// A background bash call or a monitor creates its job before this
 					// event. A job action may also stop one. Re-read the owning session
 					// here so the footer and rail update while the model continues.
@@ -11178,7 +11525,6 @@ function AppBody({
 						subagentsRef.current.some(
 							(agent) =>
 								agent.taskId === done.taskId &&
-								(event.turnId === undefined || agent.workflowId === event.turnId) &&
 								agent.transcript.some(
 									(row) => row.kind === 'assistant' && row.text.trim().length > 0,
 								),
@@ -11247,7 +11593,10 @@ function AppBody({
 								kept = readSearchGroup.finish(memberKey, only.detail ?? [])
 							}
 						}
-						if (!kept) for (const row of built.rows) pushRow(row)
+						// A generated image is turn output: it lands after the answer text, not before it.
+						if (!kept && event.toolName === GENERATE_IMAGE_TOOL && !event.isError)
+							turnOutputRowsRef.current.push(...built.rows)
+						else if (!kept) for (const row of built.rows) pushRow(row)
 					}
 					setState(activeToolsRef.current.length > 0 ? 'tool' : 'thinking')
 					break
@@ -11259,6 +11608,15 @@ function AppBody({
 					// waits on background agents, and their notices print above it.
 					closeAssistant()
 					st.lastUsage = event
+					// A window Namzu had to guess is said once, in plain words, with the setting that fixes it.
+					if (
+						event.windowSource === 'default' &&
+						event.contextWindowTokens !== undefined &&
+						!windowGuessNotedRef.current.has(replyModelRef.current ?? '')
+					) {
+						windowGuessNotedRef.current.add(replyModelRef.current ?? '')
+						pushMessage('system', windowGuessLine(event.contextWindowTokens))
+					}
 					// What the cache and context look like after this call; the idle
 					// compactor decides from it when the turn is over.
 					idleCompaction.compactor.recordCall(event.cache)
@@ -11511,6 +11869,11 @@ function AppBody({
 						outcome: st.completed ? 'completed' : 'stopped',
 					}
 					closeAssistant()
+					if (turnOutputRowsRef.current.length > 0) {
+						const held = turnOutputRowsRef.current
+						turnOutputRowsRef.current = []
+						for (const row of held) pushRow(row)
+					}
 					if (st.pendingFallback) {
 						const pending = st.pendingFallback
 						st.pendingFallback = undefined
@@ -11531,12 +11894,22 @@ function AppBody({
 						}
 					}
 					// A plain No stopped this turn: say so once, under the calls it left.
+					const stoppedByReview = refusalEndedTurnRef.current || checkStoppedTurnRef.current
 					if (refusalEndedTurnRef.current) {
 						refusalEndedTurnRef.current = false
 						if (event.stopReason === 'cancelled') {
 							const row = interruptionRow({ callRunning: false })
 							pushMessage('system', row.content, false, row.glyph, undefined, row.color)
 						}
+					}
+					checkStoppedTurnRef.current = false
+					// A turn stopped by a refusal or a missing verdict has no closing text
+					// from the model: say what was done and what is left.
+					if (stoppedByReview && event.stopReason === 'cancelled') {
+						pushSystem(
+							'notice',
+							stoppedTurnLine({ outcome: event.outcome, notRun: callsNotRunRef.current }),
+						)
 					}
 					// A refusal row already said it, with the model and the provider's
 					// own words; saying it again as a stop line would double it.
@@ -11751,6 +12124,8 @@ function AppBody({
 				return
 			}
 			if (prompt.kind === 'notice' && prompt.generation !== conversationGenRef.current) return
+			// Rows held for a turn that never reached its done event belong to no turn now.
+			turnOutputRowsRef.current = []
 			setContextHidden(false)
 			const { text: promptText } = prompt
 			if (prompt.kind === 'human') {
@@ -12089,6 +12464,8 @@ function AppBody({
 			abortRef.current = ac
 			replyCutOffRef.current = false
 			refusalEndedTurnRef.current = false
+			checkStoppedTurnRef.current = false
+			callsNotRunRef.current = 0
 			activeTurnTokenRef.current = turnToken
 			takeBackRef.current =
 				userEchoId !== undefined && prompt.kind === 'human' && isRecallableHumanPrompt(prompt)
@@ -12305,6 +12682,14 @@ function AppBody({
 					}
 					return delivered.map((input) => input.message)
 				},
+				withdraw(): readonly LiveInput[] {
+					if (!inboxOpen || ac.signal.aborted || activeTurnInboxRef.current !== inbox) return []
+					const taken = inboxEntries.filter((input) => isRecallableHumanPrompt(input.prompt))
+					if (taken.length === 0) return []
+					for (const input of taken) inboxEntries.splice(inboxEntries.indexOf(input), 1)
+					setPendingSteers([...inboxEntries])
+					return taken
+				},
 				close(): readonly LiveInput[] {
 					inboxOpen = false
 					for (const wake of [...inputWaiters]) wake()
@@ -12329,7 +12714,7 @@ function AppBody({
 			const turnLimits = resolveTurnGuards(ctxRef.current.limits, turnLimitsOverrideRef.current)
 			// Always carry the guarded callback. `auto` and `strict` decide before
 			// calling it in makeResumeHandler; retaining it is what lets a session
-			// launched with --yolo later return to prompt mode truthfully.
+			// launched with --dangerously-skip-permissions later return to prompt mode truthfully.
 			//
 			// A background agent this turn launched outlives it and keeps asking
 			// through this same callback, so a turn that has merely ended (or been
@@ -12733,7 +13118,7 @@ function AppBody({
 					// around it are decoration too.
 					abortRef.current = null
 					if (ownsTurn) activeTurnTokenRef.current = null
-					permissionAsksRef.current?.closeAll({
+					permissionAsksRef.current?.closeOwn({
 						kind: 'reject',
 						feedback: 'The owning turn ended.',
 					})
@@ -14014,6 +14399,8 @@ function AppBody({
 		readonly line: string
 		readonly context?: string
 	} | null>(null)
+	/** A typed command whose shell commands have run, until its line is submitted again. */
+	const shellExpandedSlot = useRef(createShellExpansionSlot()).current
 	const handleSubmitRef = useRef<
 		| ((
 				value: string,
@@ -14338,7 +14725,8 @@ function AppBody({
 				const commandName = /^\/([\w-]+)/u.exec(dispatch.trim())?.[1]
 				// The second pass of a line whose expansion hooks have answered is
 				// the same use, not another.
-				const secondPass = expansionAnsweredRef.current?.line === dispatch
+				const secondPass =
+					expansionAnsweredRef.current?.line === dispatch || shellExpandedSlot.holds(dispatch)
 				if (commandName && !secondPass) tipHistory?.recordUse(commandName.toLowerCase())
 			}
 			if (slash) {
@@ -14520,7 +14908,17 @@ function AppBody({
 								const heldLocal = peers.held()
 								let screen: string
 								if (!summary) {
-									const local = `Peer messaging ${peers.enabled ? 'on' : 'off'} · ${peers.pending} pending\n${localList.map((peer) => `${peer.self ? 'This terminal' : (peer.title as string)} [${peer.ref as string}] · ${peer.state as string} · ${peer.permission_mode as string}${peer.accepts_messages ? '' : ' · not accepting messages'}`).join('\n')}`
+									const local = [
+										formatSessionList(rowsFromLocalList(localList), {
+											now: Date.now(),
+											columns: (terminal.columns ?? 80) - SCREEN_MARGIN - 4,
+										}),
+										...(peers.enabled && peers.pending === 0
+											? []
+											: [
+													`Peer messaging ${peers.enabled ? 'on' : 'off'} · ${peers.pending} pending`,
+												]),
+									].join('\n')
 									const off = network && !network.decision.run ? `\n${network.decision.text}` : ''
 									const held = heldLocal.length
 										? `\nHeld (${heldLocal.length}): ${heldLocal.map((item) => `${item.fromName} · ${item.reason}`).join('; ')}`
@@ -14531,6 +14929,7 @@ function AppBody({
 										summary,
 										roster,
 										selfRef: peers.ref,
+										startTimes: peers.startTimes(),
 										heldLocal,
 										now: Date.now(),
 										// The picker draws it inside its frame, two columns of padding and a margin in.
@@ -14614,6 +15013,51 @@ function AppBody({
 					}
 					case 'spend': {
 						void showSpendInSession(slash.days)
+						return
+					}
+					case 'team': {
+						const source = session?.team
+						if (!source) {
+							pushMessage(
+								'system',
+								'Teams are off in this session. Turn them on with the --teams flag or the teams setting, then ask for a teammate by name.',
+							)
+							return
+						}
+						const asked = parseTeamCommand(slash.args.join(' '))
+						if (asked.kind === 'usage') {
+							pushMessage('system', asked.text)
+							return
+						}
+						const members = source.members()
+						if (asked.kind === 'stop') {
+							const wanted = asked.name.toLowerCase()
+							const member = members.find((m) => m.name.toLowerCase() === wanted)
+							if (!member) {
+								pushMessage('system', `There is no teammate named ${asked.name}. /team lists them.`)
+							} else if (member.state === 'stopped') {
+								pushMessage('system', `${member.name} is already stopped.`)
+							} else {
+								pushMessage(
+									'system',
+									session?.stopSubagent?.(member.viewId)
+										? `Asked ${member.name} to stop.`
+										: `${member.name} could not be stopped from here.`,
+								)
+							}
+							return
+						}
+						void source.tasks().then(
+							(list) =>
+								pushMessage(
+									'system',
+									(asked.kind === 'tasks'
+										? teamTaskLines(list)
+										: teamSummaryLines(members, list, Date.now())
+									).join('\n'),
+								),
+							() => pushMessage('system', 'The team list could not be read.'),
+						)
 						return
 					}
 					case 'tasks': {
@@ -15299,7 +15743,7 @@ function AppBody({
 									? pluginDetails(plugin)
 									: `Plugin "${slash.name}" is not loaded in this conversation. Use /plugins to inspect availability.`,
 							)
-						} else if (plugins.length === 0 || !session) {
+						} else if (slash.list && (plugins.length === 0 || !session)) {
 							pushMessage('system', emptyPluginReport(ctx.plugins, ctx.cwd))
 						} else if (slash.list) {
 							pushMessage(
@@ -15313,11 +15757,12 @@ function AppBody({
 							)
 						} else {
 							setSelectedChoice(0)
-							setChoicePicker(loadedPluginPicker(session))
+							setPluginScreen(openPluginScreen(pluginScreenInputs(session)))
+							setChoicePicker({ kind: 'plugin-screen', title: 'Plugins', values: [], options: [] })
 						}
 						return
 					}
-					case 'skill-picker': {
+					case 'skills-manager': {
 						const skills = discoverSkills({
 							cwd: ctx.cwd,
 							...(ctx.skills ? { config: ctx.skills } : {}),
@@ -15326,19 +15771,20 @@ function AppBody({
 							pushMessage('system', NO_SKILLS_FOUND)
 							return
 						}
-						const activeNames = new Set(activeSkills.map((skill) => skill.name))
 						setSelectedChoice(0)
+						setSkillsManager(
+							openSkillsManager(
+								skills,
+								ctx.skills?.disabled,
+								ctx.skills?.overrides,
+								localSkillOverrideKeys(ctx.cwd),
+							),
+						)
 						setChoicePicker({
-							kind: 'skill',
-							title: 'Activate a skill',
-							values: skills.map((skill) => skill.name),
-							options: skills.map((skill) => ({
-								label: skill.name,
-								description: skill.problem
-									? `Unavailable: ${skill.problem}`
-									: `${skill.description} · ${skill.source} (${skillTierLabel(skill.tier)})`,
-								current: activeNames.has(skill.name),
-							})),
+							kind: 'skills-manager',
+							title: 'Skills',
+							values: [],
+							options: [],
 						})
 						return
 					}
@@ -15602,39 +16048,96 @@ function AppBody({
 						return
 					}
 					case 'prompt': {
-						// `user_prompt_expansion` hooks hear of a command the person typed
-						// before its text goes on. The hooks are awaited, so the line is
-						// submitted again once they have answered; that second pass finds
-						// its answer in `expansionAnsweredRef` and carries on.
-						const hooks = session?.lifecycleHooks
-						const answered = expansionAnsweredRef.current
-						if (answered !== null && answered.line === dispatch) {
-							expansionAnsweredRef.current = null
-							outgoing = answered.context ? `${slash.text}\n\n${answered.context}` : slash.text
-						} else if (slash.expansion && hooks) {
+						// Hooks that hear of the command come first, then the skill's own hooks,
+						// then the shell commands its text holds, so a hook that blocks the
+						// expansion leaves no side effect and the skill's own guards cover its own
+						// commands. The line is then submitted again with their results in place;
+						// that second pass finds them in `expansionAnsweredRef` and
+						// `shellExpandedSlot`. A command that fails, or is refused, is said and
+						// nothing is sent.
+						let promptText = slash.text
+						const lifecycleHooks = session?.lifecycleHooks
+						const skillShell = slash.shell ? session?.skillShell : undefined
+						const expansionHooks = slash.expansion ? lifecycleHooks : undefined
+						const answered =
+							expansionAnsweredRef.current?.line === dispatch ? expansionAnsweredRef.current : null
+						const loadedText = shellExpandedSlot.take(dispatch)
+						if (loadedText === undefined && (skillShell || (expansionHooks && answered === null))) {
+							const shell = slash.shell
 							const expansion = slash.expansion
+							const carried = slash.skillHooks
 							const generation = conversationGenRef.current
 							void (async () => {
-								const verdict = await hooks
-									.userPromptExpansion({ expansionType: 'slash_command', ...expansion }, slash.text)
-									.catch(() => ({}) as { blocked?: string; context?: string })
+								const loaded = await loadTypedCommand({
+									...(expansionHooks && expansion
+										? {
+												expansion: () =>
+													expansionHooks.userPromptExpansion(
+														{ expansionType: 'slash_command', ...expansion },
+														slash.text,
+													),
+											}
+										: {}),
+									...(skillShell && shell
+										? {
+												...(carried ? { attachHooks: () => attachSkillHooks(carried) } : {}),
+												expand: () =>
+													skillShell.expand({
+														text: slash.text,
+														name: shell.name,
+														origin: shell.origin,
+														invokedBy: 'user',
+														...(shell.allowedTools ? { allowedTools: shell.allowedTools } : {}),
+														...(shell.directory ? { directory: shell.directory } : {}),
+														// The mode as it is now: plan and strict refuse here as they do for `bash`.
+														mode: permissionModeRef.current,
+														signal: appLifetime.signal,
+													}),
+											}
+										: {}),
+								})
 								if (conversationGenRef.current !== generation) return
-								if (verdict.blocked !== undefined) {
+								if (loaded.kind === 'blocked') {
+									shellExpandedSlot.clear()
 									pushMessage(
 										'system',
-										`A hook stopped /${expansion.commandName}: ${verdict.blocked}`,
+										`A hook stopped /${expansion?.commandName ?? slash.shell?.name ?? ''}: ${loaded.reason}`,
+									)
+									return
+								}
+								if (loaded.kind === 'failed') {
+									if (appLifetime.signal.aborted) return
+									pushMessage(
+										'system',
+										`/${shell?.name ?? ''} did not load: ${loaded.error instanceof Error ? loaded.error.message : String(loaded.error)}`,
 									)
 									return
 								}
 								expansionAnsweredRef.current = {
 									line: dispatch,
-									...(verdict.context !== undefined ? { context: verdict.context } : {}),
+									...(loaded.context !== undefined ? { context: loaded.context } : {}),
 								}
+								const entry = shellExpandedSlot.put(dispatch, loaded.text ?? slash.text)
 								handleSubmitRef.current?.(value, attachments, mode, meta)
+								// Turned aside on the way (queued, blocked): the text is not kept for a later
+								// typing of the same line.
+								shellExpandedSlot.settle(entry)
+								if (!entry.used) {
+									expansionAnsweredRef.current = null
+									// The line was not sent, so the skill it names is not in use: its hooks go.
+									loaded.hooks?.remove()
+								}
 							})()
 							return
+						}
+						if (answered !== null || loadedText !== undefined) {
+							expansionAnsweredRef.current = null
+							shellExpandedSlot.clear()
+							if (loadedText !== undefined) promptText = loadedText
+							outgoing = answered?.context ? `${promptText}\n\n${answered.context}` : promptText
 						} else {
-							outgoing = slash.text
+							shellExpandedSlot.clear()
+							outgoing = promptText
 						}
 						if (slash.skillHooks) attachSkillHooks(slash.skillHooks)
 						break
@@ -15790,6 +16293,19 @@ function AppBody({
 					}
 					case 'context': {
 						pushMessage('system', dispatch.trim(), false, '›', undefined, tokenColor('accent.user'))
+						// Typed while a reply runs, the numbers are the last finished reply's:
+						// usage, compaction and the model history settle when a reply ends.
+						if (state !== 'idle' || abortRef.current !== null || hasUnsettledTurn()) {
+							pushMessage(
+								'system',
+								'Numbers are as of the last finished reply; the running reply is not counted yet.',
+								false,
+								'⎿',
+							)
+						}
+						// The grid is built after an await; a reply that streams meanwhile
+						// writes rows with later ids, so the grid goes in ahead of them.
+						const anchorId = idRef.current
 						void (async () => {
 							const view = await buildContextRow({
 								usage,
@@ -15810,15 +16326,21 @@ function AppBody({
 								pushMessage('system', view, false, '⎿')
 								return
 							}
-							setMessages((previous) => [
-								...previous,
-								{
-									id: nextId(),
-									role: 'system',
-									content: view.text,
-									contextView: view,
-								},
-							])
+							const row = {
+								id: nextId(),
+								role: 'system' as const,
+								content: view.text,
+								contextView: view,
+							}
+							setMessages((previous) => {
+								const later = previous.findIndex((message) => {
+									const n = /^m(\d+)$/.exec(message.id)
+									return n !== null && Number(n[1]) > anchorId
+								})
+								return later < 0
+									? [...previous, row]
+									: [...previous.slice(0, later), row, ...previous.slice(later)]
+							})
 						})()
 						return
 					}
@@ -15969,36 +16491,6 @@ function AppBody({
 						setCopyPicker({
 							targets: copyTargetsForResponse(target.text),
 							provenance: target.provenance,
-						})
-						return
-					}
-					case 'run': {
-						const target = lastCompletedOutputRef.current
-						const commands = target ? runnableCommands(target.text) : []
-						if (!target || commands.length === 0) {
-							pushMessage(
-								'system',
-								'No command to run in the latest answer — /run looks for shell code blocks in the latest answer that finished normally.',
-							)
-							return
-						}
-						if (commands.length === 1) {
-							composerDraftTokenRef.current += 1
-							setComposerDraft({
-								token: composerDraftTokenRef.current,
-								text: `!${commands[0]?.text ?? ''}`,
-							})
-							pushMessage(
-								'system',
-								'The command is in the prompt: press Enter to run it, or edit it first.',
-							)
-							return
-						}
-						setSelectedCopy(0)
-						setCopyPicker({
-							targets: commands.map((c) => ({ kind: 'code', label: c.label, text: c.text })),
-							provenance: target.provenance,
-							mode: 'run',
 						})
 						return
 					}
@@ -16713,6 +17205,16 @@ function AppBody({
 			source: 'launch-message',
 		})
 	}, [phase, state, session, permission, textPrompt, choicePicker, handleSubmit])
+	// `--name`: names the conversation once the composer is ready, the way `/rename` does, so the
+	// resume picker and the terminal title carry it. Spent before the call, so a re-render or a
+	// resume cannot name it twice.
+	const launchNameRef = useRef(initialCtx.launchSettings?.name)
+	useEffect(() => {
+		const name = launchNameRef.current
+		if (name === undefined || phase !== 'ready' || !session?.hasProvider) return
+		launchNameRef.current = undefined
+		void doTitle(name, false)
+	}, [phase, session, doTitle])
 	// `applyChoiceSelection` is declared before `handleSubmit` because the
 	// picker is also used by review/export flows. Keep only this dispatch hop in
 	// a ref so selecting a help row re-enters the one ordinary slash-command
@@ -17167,6 +17669,10 @@ function AppBody({
 			settings: networkSettings(ctxRef.current.network),
 			interactive: ctxRef.current.runNetwork === true && stdout.isTTY === true,
 			notify: (text) => pushSystem('notice', text),
+			// A machine asking to join is a footer mark and one passing line, never a transcript row.
+			notice: (key, text) =>
+				addNotice({ key, text, tone: 'warn', priority: 'high', timeoutMs: 8_000 }),
+			onJoinRequests: (count) => setJoinRequestCount(count),
 			ownRef: () => peersRef.current?.ref,
 		})
 		networkRef.current = network
@@ -17235,7 +17741,7 @@ function AppBody({
 				appLifetime.signal.removeEventListener('abort', onClose)
 				if (!disposed) pushSystem('error', explainFailure(error, 'Peer messaging unavailable.'))
 			})
-	}, [phase, appLifetime.signal, pushMessage, pushSystem, stdout.isTTY])
+	}, [phase, appLifetime.signal, pushMessage, pushSystem, addNotice, stdout.isTTY])
 
 	// A rename or a generated title reaches the session's record, so the sidebar and the
 	// other sessions call it by its new name.
@@ -18063,8 +18569,14 @@ function AppBody({
 				// the order they are drawn in.
 				const ids = [
 					...(shellCountRef.current > 0 ? [SHELLS_FOCUS] : []),
-					...(railShowsMain(rows.length, viewingAgentRef.current) ? ['main'] : []),
+					...(railShowsMain(
+						rows.length + (teamFoldedRef.current > 0 ? 1 : 0),
+						viewingAgentRef.current,
+					)
+						? ['main']
+						: []),
 					...rows.map((agent) => agent.viewId),
+					...(teamFoldedRef.current > 0 ? [TEAM_IDLE_FOLD_FOCUS] : []),
 					...flows.map((f) => f.focusId),
 				]
 				const at = Math.max(0, ids.indexOf(railTarget))
@@ -18137,7 +18649,23 @@ function AppBody({
 						return
 					}
 					if (!selected) return
-					if (railActionFor(selected) === 'stop') {
+					const teammate = teamSnapRef.current.members.find((m) => m.viewId === selected.viewId)
+					if (teammate && railActionFor(selected, teammate) === 'stop') {
+						// A teammate is a long-lived member, so stopping it asks once more: the same key again.
+						if (teamStopStep(teamStopArmedRef.current, selected.viewId, Date.now()) === 'ask') {
+							teamStopArmedRef.current = { viewId: selected.viewId, at: Date.now() }
+							setTeamStopAsked(selected.viewId)
+							if (teamStopTimerRef.current) clearTimeout(teamStopTimerRef.current)
+							teamStopTimerRef.current = setTimeout(() => {
+								teamStopArmedRef.current = null
+								setTeamStopAsked(null)
+							}, TEAM_STOP_CONFIRM_MS)
+							return
+						}
+						teamStopArmedRef.current = null
+						setTeamStopAsked(null)
+						session?.stopSubagent?.(selected.viewId)
+					} else if (railActionFor(selected, teammate) === 'stop') {
 						// The row turns into a finished one by itself once the child
 						// reports its end; nothing else to update here.
 						session?.stopSubagent?.(selected.viewId)
@@ -18222,8 +18750,10 @@ function AppBody({
 								setAgentSurface({ ...agentView, focus: 'phases' })
 								return
 							}
+							// Closing hands the keyboard back to the message box, as the
+							// view replaced it while open.
 							setAgentSurface(null)
-							setRailFocus(agentView.railReturn)
+							setRailFocus(null)
 							return
 						}
 						if (agentView.focus === 'agents' && hasPhaseLevel) {
@@ -18244,7 +18774,7 @@ function AppBody({
 						} else if (agentView.focus !== 'workflows') {
 							if (agentView.railReturn !== undefined) {
 								setAgentSurface(null)
-								setRailFocus(agentView.railReturn)
+								setRailFocus(null)
 							} else if (workflows.length > 1) {
 								setAgentSurface({ ...agentView, focus: 'workflows' })
 							} else {
@@ -18388,8 +18918,15 @@ function AppBody({
 					// back either way, and interrupts the conversation's own turn too if
 					// one is running.
 					if (key.escape) {
-						if (railActionFor(selected) === 'stop') {
+						// Esc leaves a teammate's transcript for the lead's; it never stops a member of the team.
+						const teammate = teamSnapRef.current.members.find((m) => m.viewId === selected.viewId)
+						if (!teammate && railActionFor(selected) === 'stop') {
 							session?.stopSubagent?.(selected.viewId)
+							return
+						}
+						// A working teammate has its turn cut short and stays on the team; the next Esc, once it is idle, goes back.
+						if (teammate?.state === 'working' && session?.interruptTeammate?.(selected.viewId)) {
+							setViewNotice(undefined)
 							return
 						}
 						setAgentSurface(null)
@@ -18409,6 +18946,14 @@ function AppBody({
 							selected,
 							rows,
 							Math.max(1, terminal.columns - SCREEN_MARGIN),
+							teamSnapRef.current.members.some((m) => m.viewId === selected.viewId)
+								? {
+										name: '',
+										hint: teamViewEscHint(
+											teamSnapRef.current.members.find((m) => m.viewId === selected.viewId)?.state,
+										),
+									}
+								: undefined,
 						)
 						const offset = Math.min(agentView.tailOffset, max)
 						const next = key.home
@@ -18481,12 +19026,106 @@ function AppBody({
 			// menu, so a provider/session change cannot silently reinterpret Enter.
 			if (choicePickerRef.current) {
 				const picker = choicePickerRef.current
-				if ((picker.kind === 'plugin' || picker.kind === 'plugin-action') && picker.busy) return
 				// Composer publishes a chooser while handling Return. App receives the
 				// same input dispatch (and key repeat can arrive before the commit), so
 				// the synchronous ref is an ownership fence but not yet an actionable
 				// menu. Only the exact object React committed may consume a choice.
 				if (choicePickerCommittedRef.current !== picker) return
+				if (picker.kind === 'plugin-screen') {
+					const screen = pluginScreenRef.current
+					if (!screen) return
+					if (isAction('app:interrupt', input, key)) {
+						setPluginScreen(null)
+						setChoicePicker(null)
+						return
+					}
+					const columns = Math.max(1, (terminal.columns ?? 80) - SCREEN_MARGIN)
+					const outcome = stepPluginScreen(
+						screen,
+						{
+							input,
+							up: key.upArrow,
+							down: key.downArrow,
+							left: key.leftArrow,
+							right: key.rightArrow,
+							pageUp: key.pageUp,
+							pageDown: key.pageDown,
+							home: key.home,
+							end: key.end,
+							escape: key.escape,
+							return: key.return,
+							backspace: key.backspace,
+							delete: key.delete,
+							ctrl: key.ctrl,
+							meta: key.meta,
+						} satisfies ScreenKey,
+						pluginScreenMaxScroll(screen, columns, terminal.rows ?? 24),
+					)
+					if (outcome.close) {
+						setPluginScreen(null)
+						setChoicePicker(null)
+						return
+					}
+					setPluginScreen(outcome.state)
+					if (outcome.effect) runPluginEffect(outcome.state, outcome.effect)
+					return
+				}
+				if (picker.kind === 'skills-manager') {
+					const manager = skillsManagerRef.current
+					if (!manager) return
+					if (isAction('app:interrupt', input, key)) {
+						// Ctrl+C leaves without saving; Esc is what saves.
+						setSkillsManager(null)
+						setChoicePicker(null)
+						return
+					}
+					const step = manageSkills(manager, {
+						input,
+						up: key.upArrow,
+						down: key.downArrow,
+						pageUp: key.pageUp,
+						pageDown: key.pageDown,
+						home: key.home,
+						end: key.end,
+						escape: key.escape,
+						return: key.return,
+						backspace: key.backspace,
+						delete: key.delete,
+						ctrl: key.ctrl,
+						meta: key.meta,
+					} satisfies ManagerKey)
+					if (!step.close) {
+						setSkillsManager(step.state)
+						return
+					}
+					const changes = pendingSkillChanges(step.state)
+					const saved = saveSkillOverrides(ctx.cwd, changes)
+					setSkillsManager(null)
+					setChoicePicker(null)
+					if (saved.ok && saved.changed > 0) {
+						// The next turn and `/skills <name>` read the new states at once.
+						const overrides: Record<string, SkillOverride> = {
+							...(ctxRef.current.skills?.overrides ?? {}),
+						}
+						for (const [name, wanted] of Object.entries(changes)) {
+							if (wanted === null) delete overrides[name]
+							else overrides[name] = wanted
+						}
+						// A name the weaker layers turn off needs an explicit `on` to stay on.
+						const next = {
+							...ctxRef.current,
+							skills: { ...ctxRef.current.skills, overrides },
+						}
+						ctxRef.current = next
+						setCtx(next)
+					}
+					const line = closingLine(
+						saved.ok ? saved.changed : 0,
+						saved.ok ? undefined : saved.message,
+					)
+					pushMessage('system', line.text)
+					return
+				}
 				const searchable = choicePickerSearchable(picker)
 				const options = filterChoiceOptions(picker.options, choiceQueryRef.current)
 				const applyVisibleChoice = (index: number) => {
@@ -18677,6 +19316,12 @@ function AppBody({
 				})
 				return
 			}
+			// ctrl+shift+c is the copy chord many terminals use: it copies a selection (in the
+			// fullscreen view) and is never the interrupt, so with nothing selected it does nothing.
+			if (key.ctrl && key.shift && input === 'c') {
+				fullscreenControl.current?.takeCopy()
+				return
+			}
 			// Fullscreen: Esc closes the search or lets go of a selection before it is
 			// anything else, and ctrl+c copies a selection that was not copied on release.
 			if (fullscreenControl.current) {
@@ -18734,11 +19379,16 @@ function AppBody({
 				void resumeActiveTurn({ explain: true })
 				return
 			}
-			// A queued message chosen for editing: Esc only leaves the choice.
-			if (key.escape && queueSelectionRef.current !== null) {
-				setQueueSelection(null)
+			// Esc on an empty box with messages waiting takes them all back into the
+			// box (the reply goes on); the next Esc interrupts.
+			if (
+				key.escape &&
+				!vimOwnsEscapeRef.current &&
+				!composerHasDraft &&
+				!composerSearchingRef.current &&
+				takeAllPendingIntoBox()
+			)
 				return
-			}
 			// Esc interrupts the running turn. Its pending steer can start a fresh
 			// turn, while a next-turn queue remains visible for the operator.
 			if (
@@ -18794,8 +19444,22 @@ function AppBody({
 	// Background is left natural — we inherit the terminal's own background
 	// and only theme the foreground. Forcing
 	// a filled bg left mismatched patches around bordered areas, so we don't.
-	const liveSubagents = railAgents(subagents, railNow, dismissedAgents, pinnedViewId)
+	const teamRail: TeamRail | undefined = teamRailOf(
+		teamSnap,
+		subagents,
+		railNow,
+		teamIdleOpen,
+		pinnedViewId,
+	)
+	// The folded row goes back once no teammate is idle.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only the team's members move this.
+	useEffect(() => {
+		if (teamIdleOpen && !teamSnap.members.some((member) => member.state === 'idle'))
+			setTeamIdleOpen(false)
+	}, [teamSnap.members])
+	const liveSubagents = railAgents(subagents, railNow, dismissedAgents, pinnedViewId, teamRail)
 	railRowsRef.current = liveSubagents
+	teamFoldedRef.current = teamRail?.plan.folded ?? 0
 	const liveWorkflows = railWorkflows(subagents, railNow, dismissedAgents, workflowRuns, {
 		hypermode,
 		guideline: ctxRef.current.workflow?.sizeGuideline ?? DEFAULT_WORKFLOW_SIZE_GUIDELINE,
@@ -18991,11 +19655,14 @@ function AppBody({
 	const permissionOwner = permissionSource
 		? subagents.find((agent) => agent.sessionId === permissionSource)
 		: undefined
-	const permissionSourceLabel = permissionSource
-		? permissionOwner
-			? `from the ${permissionOwner.description} agent`
-			: 'from another agent'
-		: undefined
+	// A teammate's ask is named by the member, in the title; nothing else is said about where it came from.
+	const permissionTeammate = permission ? session?.teammateAsking?.(permission) : undefined
+	const permissionSourceLabel =
+		permissionSource && permissionTeammate === undefined
+			? permissionOwner
+				? `from the ${permissionOwner.description} agent`
+				: 'from another agent'
+			: undefined
 	const displayedPermissionMode = permissionMode
 	const highestEffort = highestReasoningEffort(session?.reasoningEffortLevels)
 	const composerTriggers: ComposerTriggerSettings | undefined = composerTriggersOn
@@ -19045,39 +19712,32 @@ function AppBody({
 		(!compacting &&
 			(state === 'thinking' || state === 'tool' || pendingModelSwitchRef.current !== null)) ||
 		(handoffPark !== null && state === 'idle')
-	// The workflow detail is drawn above the message box, which stays on screen (waiting) under it.
+	// The workflow detail takes the place of the message box and the status line: while it is open
+	// neither is drawn (the box stays mounted, so its draft and cursor are still there when it
+	// closes), and the keys are the detail's.
 	const workflowDetailOpen =
 		showComposerSurface &&
 		permission === null &&
 		scheduleReviewPrompt === null &&
+		questionDialog === null &&
+		planPrompt === null &&
+		saveSkillPrompt === null &&
+		textPrompt === null &&
+		choicePicker === null &&
+		copyPicker === null &&
 		agentSurface?.kind === 'cockpit' &&
 		!transcriptScreen &&
 		jobSurface === null
-	// Under the detail: the box as measured, the status line, the extension row and rows of the
-	// conversation, so nothing below it is pushed past the bottom of the screen.
-	const detailCap = workflowDetailHeight(
-		terminal.rows,
-		fullscreen !== undefined,
-		composerBoxRows + 1 + (extensionMarks.length > 0 ? 1 : 0) + 4,
-	)
-	// Sized to what it lists, up to the free rows, so a small run leaves no blank rows in it.
-	const detailRows =
-		workflowDetailOpen && agentSurface?.kind === 'cockpit'
-			? cockpitDetailHeight(
-					subagents,
-					workflowRuns,
-					agentSurface.selectedPhaseId,
-					agentSurface.focus,
-					terminal.rows,
-					terminal.columns,
-					detailCap,
-				)
-			: detailCap
+	// The conversation keeps its top rows; the detail is the rest of the screen (less the extension row).
+	const detailRows = workflowDetailHeight(terminal.rows - (extensionMarks.length > 0 ? 1 : 0))
+	// The folded `N idle agents` row is a row of the rail too.
+	const foldRows = (teamRail?.plan.folded ?? 0) > 0 ? 1 : 0
 	const viewRailRows =
-		liveSubagents.length > 0 || liveWorkflows.length > 0
+		liveSubagents.length > 0 || liveWorkflows.length > 0 || foldRows > 0
 			? 1 +
-				(railShowsMain(liveSubagents.length, viewingAgent?.viewId) ? 1 : 0) +
+				(railShowsMain(liveSubagents.length + foldRows, viewingAgent?.viewId) ? 1 : 0) +
 				Math.min(liveSubagents.length, AGENT_RAIL_WINDOW) +
+				foldRows +
 				(liveSubagents.length > AGENT_RAIL_WINDOW ? 1 : 0) +
 				liveWorkflows.length
 			: 0
@@ -19096,7 +19756,9 @@ function AppBody({
 		!onOpenWorkspaces &&
 		replyRunningNow &&
 		ctx.tui?.leftArrowOpensAgents !== false
-	const runningAgentCount = liveSubagents.filter((agent) => railActionFor(agent) === 'stop').length
+	const runningAgentCount = liveSubagents.filter(
+		(agent) => railActionFor(agent, teamRail?.members.get(agent.viewId)) === 'stop',
+	).length
 	// `/workflows`: `x to stop` is offered only on a run that is still going.
 	const workflowPickerCanStop = (() => {
 		if (choicePicker?.kind !== 'workflow-runs') return false
@@ -19120,16 +19782,34 @@ function AppBody({
 		showComposerSurface &&
 		permission === null &&
 		(agentSurface === null || viewingAgent !== undefined) &&
-		(liveSubagents.length > 0 || liveWorkflows.length > 0)
-			? railHint(
-					railFocus === 'main'
-						? undefined
-						: (liveSubagents.find((agent) => agent.viewId === railFocus) ??
-								liveWorkflows.find((flow) => flow.focusId === railFocus)),
-					terminal.columns,
-					liveSubagents.filter((agent) => railActionFor(agent) === 'stop').length,
-					viewingAgent?.viewId,
-				)
+		(liveSubagents.length > 0 || liveWorkflows.length > 0 || foldRows > 0)
+			? (() => {
+					if (railFocus === TEAM_IDLE_FOLD_FOCUS) return TEAM_FOLDED_HINT
+					const member = teamRail?.members.get(railFocus)
+					// A teammate's row has its own keys: enter opens its transcript, x asks twice.
+					if (member)
+						return teamRailHint(
+							member.state,
+							member.name,
+							teamStopAsked === member.viewId,
+							viewingAgent?.viewId === member.viewId,
+							{
+								running: stoppableBackgroundAgents(liveSubagents).length,
+								columns: terminal.columns,
+							},
+						)
+					return railHint(
+						railFocus === 'main'
+							? undefined
+							: (liveSubagents.find((agent) => agent.viewId === railFocus) ??
+									liveWorkflows.find((flow) => flow.focusId === railFocus)),
+						terminal.columns,
+						liveSubagents.filter(
+							(agent) => railActionFor(agent, teamRail?.members.get(agent.viewId)) === 'stop',
+						).length,
+						viewingAgent?.viewId,
+					)
+				})()
 			: undefined
 	return (
 		<PointerRegionsContext.Provider value={fullscreen?.regions ?? null}>
@@ -19322,7 +20002,6 @@ function AppBody({
 									columns={Math.max(2, (terminal.columns ?? 80) - SCREEN_MARGIN)}
 									rows={terminal.rows}
 									working={abortRef.current !== null}
-									selectedQueued={queueSelection}
 									held={queuePause}
 								/>
 							) : null}
@@ -19408,6 +20087,7 @@ function AppBody({
 									choice={permissionChoice}
 									{...(permissionCount ? { count: permissionCount } : {})}
 									{...(permissionSourceLabel ? { from: permissionSourceLabel } : {})}
+									{...(permissionTeammate ? { teammate: permissionTeammate.name } : {})}
 									{...(permissionReason !== null ? { reason: permissionReason } : {})}
 									endsTurn={endsTurnOnNo(permission)}
 									cwd={ctx.cwd}
@@ -19510,47 +20190,59 @@ function AppBody({
 								scheduleReviewPrompt === null &&
 								!childSurfaceOpen &&
 								choicePicker ? (
-								<ChoicePicker
-									busy={'busy' in choicePicker && choicePicker.busy === true}
-									columns={Math.max(1, (terminal.columns ?? 80) - SCREEN_MARGIN)}
-									title={choicePicker.title}
-									notice={choicePicker.notice}
-									{...(choicePicker.kind === 'workflow-runs'
-										? {
-												subtitle: choicePicker.subtitle,
-												hints: workflowRunsHints(workflowPickerCanStop, workflowPickerCanResume),
-											}
-										: {})}
-									{...(choicePicker.kind === 'peers-network' && choicePicker.body
-										? { body: choicePicker.body }
-										: {})}
-									{...(choicePicker.kind === 'account' ? { hints: ACCOUNT_PICKER_HINTS } : {})}
-									options={filterChoiceOptions(choicePicker.options, choiceQuery)}
-									describeSelected={
-										choicePicker.kind === 'user-question' || choicePicker.kind === 'peers-network'
-									}
-									query={choicePickerSearchable(choicePicker) ? choiceQuery : undefined}
-									selected={selectedChoice}
-									windowSize={
-										choicePicker.kind === 'command' || choicePicker.kind === 'theme'
-											? choicePicker.windowSize
-											: undefined
-									}
-									{...(choicePicker.kind === 'theme' && terminal.rows >= 26
-										? {
-												extra: <ThemeSample width={Math.max(10, (terminal.columns ?? 80) - 6)} />,
-											}
-										: {})}
-								/>
+								choicePicker.kind === 'plugin-screen' ? (
+									pluginScreen ? (
+										<PluginScreen
+											state={pluginScreen}
+											columns={Math.max(1, (terminal.columns ?? 80) - SCREEN_MARGIN)}
+										/>
+									) : null
+								) : choicePicker.kind === 'skills-manager' ? (
+									skillsManager ? (
+										<SkillsManager
+											state={skillsManager}
+											columns={Math.max(1, (terminal.columns ?? 80) - SCREEN_MARGIN)}
+										/>
+									) : null
+								) : (
+									<ChoicePicker
+										busy={'busy' in choicePicker && choicePicker.busy === true}
+										columns={Math.max(1, (terminal.columns ?? 80) - SCREEN_MARGIN)}
+										title={choicePicker.title}
+										notice={choicePicker.notice}
+										{...(choicePicker.kind === 'workflow-runs'
+											? {
+													subtitle: choicePicker.subtitle,
+													hints: workflowRunsHints(workflowPickerCanStop, workflowPickerCanResume),
+												}
+											: {})}
+										{...(choicePicker.kind === 'peers-network' && choicePicker.body
+											? { body: choicePicker.body }
+											: {})}
+										{...(choicePicker.kind === 'account' ? { hints: ACCOUNT_PICKER_HINTS } : {})}
+										options={filterChoiceOptions(choicePicker.options, choiceQuery)}
+										describeSelected={
+											choicePicker.kind === 'user-question' || choicePicker.kind === 'peers-network'
+										}
+										query={choicePickerSearchable(choicePicker) ? choiceQuery : undefined}
+										selected={selectedChoice}
+										windowSize={
+											choicePicker.kind === 'command' || choicePicker.kind === 'theme'
+												? choicePicker.windowSize
+												: undefined
+										}
+										{...(choicePicker.kind === 'theme' && terminal.rows >= 26
+											? {
+													extra: <ThemeSample width={Math.max(10, (terminal.columns ?? 80) - 6)} />,
+												}
+											: {})}
+									/>
+								)
 							) : permission === null &&
 								scheduleReviewPrompt === null &&
 								!childSurfaceOpen &&
 								copyPicker ? (
-								<CopyPicker
-									targets={copyPicker.targets}
-									selected={selectedCopy}
-									{...(copyPicker.mode ? { mode: copyPicker.mode } : {})}
-								/>
+								<CopyPicker targets={copyPicker.targets} selected={selectedCopy} />
 							) : null}
 							{scrollOpen && permission === null && scheduleReviewPrompt === null ? (
 								<TranscriptScrollView
@@ -19572,11 +20264,24 @@ function AppBody({
 									pageRows={viewPageRows}
 									terminalColumns={Math.max(1, terminal.columns - SCREEN_MARGIN)}
 									notice={viewNotice}
+									{...(teamRail?.members.has(viewingAgent.viewId)
+										? {
+												teammate: {
+													name: teamRail.members.get(viewingAgent.viewId)?.name ?? '',
+													colorOf: (name: string) => session?.team?.colorOf?.(name),
+													hint: teamViewEscHint(teamRail.members.get(viewingAgent.viewId)?.state),
+													taskNumberOf: (subject: string) => {
+														const mine = teamSnap.tasks.find((task) => task.subject === subject)
+														return mine ? taskNumbers(teamSnap.tasks).get(mine.id) : undefined
+													},
+													...teammateWaiting(teamRail.members.get(viewingAgent.viewId)),
+												},
+											}
+										: {})}
 								/>
 							) : null}
 							{workflowDetailOpen && agentSurface?.kind === 'cockpit' ? (
-								// Above the message box, never in place of it: the conversation stays readable
-								// above, and the box and the status line stay under it.
+								// In place of the message box and the status line, under the conversation.
 								<Box height={detailRows} flexShrink={0} flexDirection="column" overflowY="hidden">
 									<AgentCockpit
 										agents={subagents}
@@ -19633,15 +20338,25 @@ function AppBody({
 										textPrompt !== null ||
 										choicePicker !== null ||
 										copyPicker !== null ||
-										(childSurfaceOpen && !workflowDetailOpen)
+										childSurfaceOpen
 									}
 								>
 									<Composer
 										attachmentFloor={attachmentFloor}
 										{...(viewingAgent
-											? {
-													placeholder: `Message @${[...viewingAgent.agentId].slice(0, 20).join('')}…`,
-												}
+											? teamRail?.members.has(viewingAgent.viewId)
+												? {
+														placeholder: 'Message this teammate',
+														badge: {
+															text: teamPromptBadge(
+																teamRail.members.get(viewingAgent.viewId)?.name ?? '',
+															),
+															color: teamRail.members.get(viewingAgent.viewId)?.color ?? 'cyan',
+														},
+													}
+												: {
+														placeholder: `Message @${[...viewingAgent.agentId].slice(0, 20).join('')}…`,
+													}
 											: examplePrompts &&
 													history.length === 0 &&
 													!messages.some((message) => message.role === 'user')
@@ -19651,7 +20366,6 @@ function AppBody({
 												: promptSuggestion !== undefined
 													? { promptSuggestion }
 													: {})}
-										parked={workflowDetailOpen}
 										mayReadImage={imageReadPolicy}
 										reasoningEffortLevels={session?.reasoningEffortLevels}
 										onCycleMode={cyclePermissionMode}
@@ -19677,7 +20391,7 @@ function AppBody({
 											textPrompt !== null ||
 											choicePicker !== null ||
 											copyPicker !== null ||
-											(childSurfaceOpen && !workflowDetailOpen)
+											childSurfaceOpen
 										}
 										// A turn is running, so Esc is the interrupt and not
 										// the composer's clear.
@@ -19743,11 +20457,10 @@ function AppBody({
 										onRecallQueued={recallQueuedPrompt}
 										queuedHintCount={queuedHintCount}
 										queuedEdit={{
-											available: queued.some(isRecallableHumanPrompt),
-											selected: queueSelection !== null,
-											onMove: moveQueueSelection,
-											onLoad: loadSelectedQueued,
-											onLeave: () => setQueueSelection(null),
+											available:
+												queued.some(isRecallableHumanPrompt) ||
+												pendingSteers.some((input) => isRecallableHumanPrompt(input.prompt)),
+											onTakeAll: takeAllPending,
 										}}
 										onSendNow={sendPendingNow}
 										onBackgroundCommand={backgroundRunningCommand}
@@ -19779,6 +20492,7 @@ function AppBody({
 				    does nothing before the folder is trusted. */}
 					{phase === 'trust' ||
 					transcriptScreen ||
+					workflowDetailOpen ||
 					!showComposerSurface ||
 					statusLineText === undefined ? null : (
 						<StatusLineRows text={statusLineText} padding={ctx.statusLine?.padding ?? 0} />
@@ -19790,6 +20504,7 @@ function AppBody({
 				    its box was a stale row from the composer it replaced. */}
 					{phase === 'trust' ||
 					transcriptScreen ||
+					workflowDetailOpen ||
 					(dialogShowing && !exitHint && !noticeIsImmediate) ? null : (
 						<StatusBar
 							provider={session?.providerSummary ?? null}
@@ -19826,6 +20541,7 @@ function AppBody({
 							restingHint={ctx.statusLine === undefined}
 							shellCount={showComposerSurface && !childSurfaceOpen ? runningShellCount : 0}
 							monitorCount={showComposerSurface && !childSurfaceOpen ? runningMonitorCount : 0}
+							joinRequests={joinRequestCount}
 							pr={prStatus}
 							hyperlinks={hyperlinks}
 							// `←` is offered only where it does something: no workspaces screen to open, and a reply
@@ -19864,11 +20580,15 @@ function AppBody({
 					!scrollOpen &&
 					jobSurface === null &&
 					scheduleReviewPrompt === null &&
-					(liveSubagents.length > 0 || liveWorkflows.length > 0 || viewingAgent !== undefined) ? (
+					(liveSubagents.length > 0 ||
+						liveWorkflows.length > 0 ||
+						(teamRail?.plan.folded ?? 0) > 0 ||
+						viewingAgent !== undefined) ? (
 						// The active agents remain in memory while the schedule review
 						// owns the available rows; the panel returns after the decision.
 						<AgentTaskPanel
 							agents={liveSubagents}
+							{...(teamRail ? { team: teamRail } : {})}
 							workflows={liveWorkflows}
 							terminalRows={terminal.rows}
 							terminalColumns={terminal.columns}
@@ -19882,15 +20602,25 @@ function AppBody({
 										selectedIndex:
 											railFocus === 'main'
 												? 0
-												: railFocus.startsWith('workflow:')
+												: railFocus === TEAM_IDLE_FOLD_FOCUS
 													? liveSubagents.length +
-														(railShowsMain(liveSubagents.length, viewingAgent?.viewId) ? 1 : 0) +
-														Math.max(
-															0,
-															liveWorkflows.findIndex((flow) => flow.focusId === railFocus),
-														)
-													: liveSubagents.findIndex((agent) => agent.viewId === railFocus) +
-														(railShowsMain(liveSubagents.length, viewingAgent?.viewId) ? 1 : 0),
+														(railShowsMain(liveSubagents.length + foldRows, viewingAgent?.viewId)
+															? 1
+															: 0)
+													: railFocus.startsWith('workflow:')
+														? liveSubagents.length +
+															(railShowsMain(liveSubagents.length + foldRows, viewingAgent?.viewId)
+																? 1
+																: 0) +
+															(teamRail !== undefined && teamRail.plan.folded > 0 ? 1 : 0) +
+															Math.max(
+																0,
+																liveWorkflows.findIndex((flow) => flow.focusId === railFocus),
+															)
+														: liveSubagents.findIndex((agent) => agent.viewId === railFocus) +
+															(railShowsMain(liveSubagents.length + foldRows, viewingAgent?.viewId)
+																? 1
+																: 0),
 									}
 								: {})}
 						/>
@@ -20042,7 +20772,7 @@ function hintForPhase(
 ): string {
 	if (phase === 'probing') return 'discovering providers…'
 	if (phase === 'unhealthy') return 'esc or Ctrl+C exit'
-	if (state !== 'idle') return hasDraft ? 'enter steer · tab queue · esc interrupt' : ''
+	if (state !== 'idle') return hasDraft ? 'enter queue · tab after reply · esc interrupt' : ''
 	// The composer already points to /help. Keeping the complete key list in
 	// every idle frame made ordinary conversation read like a permanent setup
 	// screen; only state-specific actions belong in the footer.
@@ -20171,15 +20901,9 @@ function withAccountLabel(
 }
 
 function choicePickerSearchable(picker: ChoicePickerState): boolean {
-	return [
-		'command',
-		'skill',
-		'plugin',
-		'review-branch',
-		'review-commit',
-		'account',
-		'model-live',
-	].includes(picker.kind)
+	return ['command', 'plugin', 'review-branch', 'review-commit', 'account', 'model-live'].includes(
+		picker.kind,
+	)
 }
 
 /** The text `/memory show` prints: curated files, then what the store holds. */
@@ -20333,60 +21057,9 @@ function memoryRecordedConfirm(
 	}
 }
 
-function loadedPluginPicker(owner: AgentSession): ChoicePickerState {
-	const plugins = owner.plugins?.list() ?? []
-	return {
-		kind: 'plugin',
-		owner,
-		title: 'Plugins',
-		notice: 'Loaded in this conversation · select to inspect or change state',
-		values: plugins.map((plugin) => plugin.name),
-		options: plugins.map(pluginOption),
-	}
-}
-
-function pluginActionPicker(owner: AgentSession, name: string): ChoicePickerState | null {
-	const plugin = owner.plugins?.list().find((item) => item.name === name)
-	if (!plugin) return null
-	const enabled = plugin.status === 'enabled'
-	return {
-		kind: 'plugin-action',
-		owner,
-		pluginName: name,
-		title: `${plugin.name} · ${plugin.version}`,
-		notice: `${plugin.status} · after restart: ${pluginStartupState(plugin)} · ${plugin.tools.length} tool${plugin.tools.length === 1 ? '' : 's'}`,
-		values: ['details', enabled ? 'disable' : 'enable', 'remember'],
-		options: [
-			{
-				label: 'Details',
-				description: 'Show directory and contributions.',
-				selectedDescription: plugin.description,
-			},
-			{
-				label: enabled ? 'Disable for this conversation' : 'Enable for this conversation',
-				description: enabled
-					? 'Remove its tools, skills and hooks; disconnect its MCP servers.'
-					: 'Load this trusted plugin’s tools, skills, hooks and MCP servers.',
-				selectedDescription:
-					'Resets on restart or model switch. Wait for the current reply to finish first.',
-			},
-			{
-				label: `Keep ${enabled ? 'enabled' : 'disabled'} after restart`,
-				description: 'Remember this state for future conversations and model switches.',
-				selectedDescription:
-					plugin.startupError ??
-					'Applies only to this plugin directory. Other open conversations keep their state.',
-				...(plugin.startupEnabled === enabled
-					? { disabledReason: 'Already the startup setting.' }
-					: {}),
-			},
-		],
-	}
-}
-
 /** Why bypass cannot be entered, in the words a person can act on. */
 const BYPASS_UNAVAILABLE_NOTICE =
-	'Bypass mode is not available in this session. Start Namzu with --allow-dangerously-skip-permissions (or --yolo), or set permissions.allowBypassMode to true in your own config file, to use it, unless permissions.disableBypassMode is set.'
+	'Bypass mode is not available in this session. Start Namzu with --allow-dangerously-skip-permissions, or set permissions.allowBypassMode to true in your own config file, to use it, unless permissions.disableBypassMode is set.'
 const AUTO_UNAVAILABLE_NOTICE = 'Auto mode is not available in this session.'
 /** Said when the turn ended because auto mode kept getting no verdict. */
 export const AUTO_MODE_STOPPED_NOTICE =

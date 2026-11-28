@@ -92,6 +92,32 @@ describe('the CLI sub-agent activity monitor', () => {
 		)
 	})
 
+	it('shows a cut-short turn as interrupted, not as stopped by anyone', () => {
+		const monitor = new SubagentActivityMonitor()
+		const tracker = monitor.begin({ agentId: 'mate', description: 'Work', prompt: 'p' })
+		tracker.settle(handle('running'))
+		monitor.markInterrupted(tracker.viewId)
+		tracker.fail(new TurnCancelled('user'))
+		const shown = monitor.getSnapshot()[0]
+		expect(shown?.interrupted).toBe(true)
+		expect(shown?.stoppedBy).toBeUndefined()
+	})
+
+	it('forgets an earlier cut-short turn once the teammate starts another, so a later stop reads as a stop', () => {
+		const monitor = new SubagentActivityMonitor()
+		const tracker = monitor.begin({ agentId: 'mate', description: 'Work', prompt: 'p' })
+		tracker.settle(handle('running'))
+		monitor.markInterrupted(tracker.viewId)
+		expect(monitor.getSnapshot()[0]?.interrupted).toBe(true)
+		tracker.onEvent({ type: 'turn_started', sessionId: 's-1' } as never)
+		expect(monitor.getSnapshot()[0]?.interrupted).toBeUndefined()
+		monitor.markStopped(tracker.viewId, 'user')
+		tracker.fail(new TurnCancelled('user'))
+		const shown = monitor.getSnapshot()[0]
+		expect(shown?.interrupted).toBeUndefined()
+		expect(shown?.stoppedBy).toBe('user')
+	})
+
 	it('marks a launch whose wait ended before the agent did as released', () => {
 		const monitor = new SubagentActivityMonitor()
 		const tracker = monitor.begin({ agentId: 'researcher', description: 'Look', prompt: 'p' })
@@ -949,5 +975,41 @@ describe('the CLI sub-agent activity monitor', () => {
 			prompt: 'do it',
 		})
 		expect(monitor.getSnapshot()[0]?.model).toBe('test-child-model')
+	})
+})
+
+describe('a teammate task receipt', () => {
+	it('reads as the task number, never the long id, in the teammate transcript', async () => {
+		const { agentTranscriptRows } = await import('../../../tui/AgentExplorer.js')
+		const monitor = new SubagentActivityMonitor()
+		const tracker = monitor.begin({ agentId: 'worker', description: 'work', prompt: 'do it' })
+		const id = '01a20fa6-1f01-76dd-9177-e656e02647ba'
+		tracker.onEvent({
+			type: 'tool_executing',
+			sessionId,
+			turnId,
+			iteration: 1,
+			toolUseId: 'tool-task',
+			toolName: 'task_update',
+			input: { id, status: 'completed' },
+			isDestructive: false,
+		} as SessionEvent)
+		tracker.onEvent({
+			type: 'tool_completed',
+			sessionId,
+			turnId,
+			iteration: 1,
+			toolUseId: 'tool-task',
+			toolName: 'task_update',
+			isError: false,
+			result: `Task #2 (id ${id}) updated — status: completed`,
+		} as SessionEvent)
+		const snapshot = monitor.getSnapshot()[0]
+		if (!snapshot) throw new Error('no activity')
+		const shown = agentTranscriptRows(snapshot, 100, { name: 'one' })
+			.map((row) => row.text)
+			.join('\n')
+		expect(shown).toContain('Task #2 updated — status: completed')
+		expect(shown).not.toContain(id)
 	})
 })

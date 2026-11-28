@@ -18,6 +18,7 @@ import type {
 	GoalCliConfig,
 	HandBackCliConfig,
 	HooksConfig,
+	ImageGenerationConfig,
 	MemoryCliConfig,
 	NamzuCliConfig,
 	PluginConfig,
@@ -26,6 +27,7 @@ import type {
 	SandboxConfig,
 	SkillsConfig,
 	StatusLineConfig,
+	TeamsConfig,
 	TuiConfig,
 	TurnLimitsConfig,
 	UpdatesConfig,
@@ -120,6 +122,16 @@ export interface TranscriptMessage {
 	readonly glyphColor?: string
 	/** Overrides the colour of the row's text (the glyph keeps `glyphColor`). */
 	readonly contentColor?: string
+	/**
+	 * The row's text as spans, when parts of it have a colour of their own (a teammate's name).
+	 * `content` stays the same words as plain text, for copy, search and every screen that draws no spans.
+	 */
+	readonly spans?: readonly import('./markdown-wrap.js').DisplaySpan[]
+	/**
+	 * The row is a bordered box (see `box-rows.ts`) instead of a line: a title, body lines and dim
+	 * footnotes inside a rounded border. `content` carries the same words as plain text.
+	 */
+	readonly box?: import('./box-rows.js').BoxRow
 	/** On a message the person sent: the files that went with it, one quiet row each under it. */
 	readonly attachments?: readonly AttachmentRow[]
 	/** Dim suffix after the content (e.g. a tool's elapsed time). */
@@ -200,7 +212,7 @@ export interface TuiContext {
 	 * standalone CLI always supplies it; the command says when an embed did not.
 	 */
 	readonly configDebug?: ConfigDebugSnapshot
-	/** Initial TUI mode is bypass (--dangerously-skip-permissions / --yolo); /permissions may narrow it. */
+	/** Initial TUI mode is bypass (--dangerously-skip-permissions / --dangerously-skip-permissions); /permissions may narrow it. */
 	readonly skipPermissions?: boolean
 	/** --allow-dangerously-skip-permissions: Shift+Tab may reach bypass without starting in it. */
 	readonly allowDangerouslySkipPermissions?: boolean
@@ -248,6 +260,12 @@ export interface TuiContext {
 	 * already read from the file when one was named. Session-only, never saved.
 	 */
 	readonly appendSystem?: string
+	/** `--system-prompt`: replaces the default system prompt text for this launch. */
+	readonly replaceSystem?: string
+	/** `--tools`: the only tools offered to the model; an empty list offers none. */
+	readonly onlyTools?: readonly string[]
+	/** `--bare`: no project instruction files or saved memory notes in the prompt. */
+	readonly bare?: boolean
 	/**
 	 * External tool servers from the operator's config, by the same reasoning as
 	 * `rules`: a config file belongs to the user, not to a command, and a server
@@ -286,17 +304,30 @@ export interface TuiContext {
 	 * Absent: the value in `computerUse` at launch stands.
 	 */
 	readonly readComputerUseEnabled?: () => boolean
+	/**
+	 * `computerUse.browserWindows` as the settings files say it now, read at every computer use
+	 * call: switching it to `look` in an open conversation takes back what the person allowed.
+	 */
+	readonly readBrowserWindows?: () => 'look' | 'ask' | 'act'
 	/** See `NamzuCliConfig.codeAnalysis`. */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	/** See `NamzuCliConfig.imageGeneration`. */
+	readonly imageGeneration?: ImageGenerationConfig
+	/** `imageGeneration.enabled` as the settings files say it now, read for every request. */
+	readonly readImageGenerationEnabled?: () => boolean
 	/** See `NamzuCliConfig.progressNudge`. */
 	readonly progressNudge?: ProgressNudgeConfig
 	/** See `NamzuCliConfig.hooks`. */
 	readonly hooks?: HooksConfig
 	/** Set when a switch left hooks out of `hooks`; `/hooks` says so. See `hookSwitch`. */
 	readonly hooksSwitch?: HooksSwitch
+	/** See `NamzuCliConfig.disableSkillShellExecution`: commands inside a skill or custom command are not run. */
+	readonly skillShellDisabled?: boolean
 	/** See `NamzuCliConfig.statusLine`. Only the interactive terminal runs it. */
 	readonly statusLine?: StatusLineConfig
 	readonly compaction?: CompactionCliConfig
+	/** The `teams` settings as the config files and the `--teams` flag say now, read at every named `Agent` call. */
+	readonly readTeams?: () => TeamsConfig | undefined
 	readonly memory?: MemoryCliConfig
 	/** Configured per-turn limits, also applied when rebuilding a session. */
 	readonly limits?: TurnLimitsConfig

@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import { selectTaskContext } from '../../store/task/context.js'
+import { isClaimableTaskStore } from '../../store/task/file.js'
 import { type TaskStore, isTerminalTaskStatus } from '../../types/task/index.js'
 import type { ToolDefinition } from '../../types/tool/index.js'
 import { defineTool } from '../defineTool.js'
 import type { TaskToolScope } from './index.js'
+import { taskNumbers } from './number.js'
 import { countTasks, presentTaskListCall, presentTaskListResult } from './present.js'
 
 export function buildTaskListTool(
@@ -26,16 +28,22 @@ export function buildTaskListTool(
 			const all = await taskStore.list({ sessionId: scope.sessionId })
 			// Blockers resolve against every task of the session, shown or not: a
 			// blocker closed in an earlier turn is resolved, not unknown.
+			// A list several sessions share is shown whole, and a blocker only resolves by completing.
+			const shared = isClaimableTaskStore(taskStore)
 			const terminalIds = new Set(
-				all.filter((t) => isTerminalTaskStatus(t.status)).map((t) => t.id),
+				all
+					.filter((t) => (shared ? t.status === 'completed' : isTerminalTaskStatus(t.status)))
+					.map((t) => t.id),
 			)
-			const tasks = selectTaskContext(all, scope)
+			const tasks = shared ? all : selectTaskContext(all, scope)
 
+			const numbers = await taskNumbers(taskStore)
 			const summary = tasks.map((task) => {
 				const unresolvedBlockers = task.blockedBy.filter((bid) => !terminalIds.has(bid))
 
 				return {
 					id: task.id,
+					...(numbers.has(task.id) ? { number: numbers.get(task.id) } : {}),
 					subject: task.subject,
 					status: task.status,
 					owner: task.owner ?? null,

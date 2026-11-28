@@ -21,6 +21,7 @@ import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { runCli } from './cli.js'
+import { BROWSER_PANE_CAPABILITY, BROWSER_PANE_METHODS } from './commands/acp-browser-pane.js'
 import {
 	QUESTION_CLOSED_NOTIFICATION,
 	QUESTION_NOTIFICATION,
@@ -38,7 +39,7 @@ import { OUTCOME_NOTIFICATION } from './commands/desktop-outcome-feed.js'
 import { TITLE_NOTIFICATION } from './commands/desktop-title-feed.js'
 import { USAGE_NOTIFICATION } from './commands/desktop-usage-feed.js'
 import { readPalComputerBundle } from './computer/bundle.js'
-import { COMPUTER_HELP } from './computer/run.js'
+import { COMPUTER_HELP, runComputerCommand } from './computer/run.js'
 import { DESKTOP_CONTRACT } from './desktop-contract.js'
 import { createPalInboxStarter } from './pals/inbox-start.js'
 import { PERMISSION_MODE_NAMES } from './permissions/mode-names.js'
@@ -69,7 +70,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 interface Inventory {
 	schema: number
 	desktopContract: number
-	initialize: { agentName: string; answerFieldsRead: string[] }
+	initialize: {
+		client: { capabilities: string[]; optionalCapabilities: string[] }
+		agentName: string
+		answerFieldsRead: string[]
+	}
 	coreMethods: string[]
 	requiredMethods: string[]
 	optionalGroups: Record<string, string[]>
@@ -80,8 +85,8 @@ interface Inventory {
 	}
 	flags: {
 		host: { command: string; flags: string[] }
-		terminalUi: { flags: string[]; permissionModeValues: string[] }
-		shortCommands: { command: string; verbs: string[]; flags: string[] }
+		terminalUi: { flags: string[]; hiddenFlags: string[]; permissionModeValues: string[] }
+		shortCommands: { command: string; verbs: string[]; legacyVerbs?: string[]; flags: string[] }
 	}
 	kernelFolder: { files: { path: string }[] }
 	environment: {
@@ -287,6 +292,9 @@ describe('every recorded name still exists in what the host offers', () => {
 			'cli TERMINAL_NOTIFICATIONS.exit': TERMINAL_NOTIFICATIONS.exit,
 			'cli EXTENSIONS_STATE_NOTIFICATION': EXTENSIONS_STATE_NOTIFICATION,
 			'sdk ACP_CLIENT_REQUESTS.REQUEST_PERMISSION': ACP_CLIENT_REQUESTS.REQUEST_PERMISSION,
+			'cli BROWSER_PANE_METHODS.open': BROWSER_PANE_METHODS.open,
+			'cli BROWSER_PANE_METHODS.cdp': BROWSER_PANE_METHODS.cdp,
+			'cli BROWSER_PANE_METHODS.close': BROWSER_PANE_METHODS.close,
 		}
 		const recorded = [
 			...inventory.notifications.consumed,
@@ -296,6 +304,15 @@ describe('every recorded name still exists in what the host offers', () => {
 			.filter((entry) => sources[entry.from] !== entry.name)
 			.map((entry) => `${entry.name} (${entry.from} is ${sources[entry.from] ?? 'unknown'})`)
 		expect(wrong, `Notification names changed: ${wrong.join(', ')}\n${RULE}`).toEqual([])
+	})
+
+	it('serves the Browser pane group whole, and names the capability the app announces for it', () => {
+		expect(inventory.initialize.client.optionalCapabilities).toEqual([BROWSER_PANE_CAPABILITY])
+		expect(inventory.optionalGroups.agentBrowserPane?.sort()).toEqual(
+			[BROWSER_PANE_METHODS.event, BROWSER_PANE_METHODS.state].sort(),
+		)
+		// A capability is not a method: it is never in a table of methods.
+		expect(offered).not.toContain(BROWSER_PANE_CAPABILITY)
 	})
 
 	it('keeps the extension methods the Extensions page probes as one group', () => {
@@ -347,6 +364,18 @@ describe('the flags the application passes', () => {
 			(flag) => !new RegExp(`^\\s+(?:-\\w, )?${flag}(?:[ ,]|$)`, 'm').test(out),
 		)
 		expect(missing, `The terminal UI no longer takes: ${missing.join(', ')}\n${RULE}`).toEqual([])
+		// Flags an installed build passes that help no longer lists still have to be accepted,
+		// and so does the first message after `--`.
+		for (const flag of inventory.flags.terminalUi.hiddenFlags) {
+			expect(
+				await runCli({ argv: ['node', 'namzu', `${flag}=hello`] }),
+				`The terminal UI no longer takes ${flag}\n${RULE}`,
+			).toBe(0)
+		}
+		expect(
+			await runCli({ argv: ['node', 'namzu', '--', '--hello'] }),
+			`The terminal UI no longer takes a first message after --\n${RULE}`,
+		).toBe(0)
 		const words = inventory.flags.terminalUi.permissionModeValues.filter(
 			(word) => !(PERMISSION_MODE_NAMES as readonly string[]).includes(word),
 		)
@@ -375,13 +404,32 @@ describe('the flags the application passes', () => {
 		expect(err).toContain('is not a valid value')
 	})
 
-	it('keeps the short `computer` commands', () => {
+	it('keeps the short `computer` commands', async () => {
 		expect(inventory.flags.shortCommands.command).toBe('computer')
-		for (const word of [
+		// `verbs` is what the application passes now; `legacyVerbs` is what installed
+		// ones passed before the verb took two words, and stays accepted though the
+		// help does not list it. Each is checked by asking the command to run it, off
+		// Windows where nothing is touched.
+		for (const verb of [
 			...inventory.flags.shortCommands.verbs,
-			...inventory.flags.shortCommands.flags,
+			...(inventory.flags.shortCommands.legacyVerbs ?? []),
 		]) {
-			expect(COMPUTER_HELP, `namzu computer no longer documents ${word}\n${RULE}`).toContain(word)
+			const code = await runComputerCommand(verb.split(' '), {
+				platform: 'linux',
+				env: {},
+				loadSetup: async () => {
+					throw new Error('setup is not used off Windows')
+				},
+				out: () => {},
+				err: () => {},
+				interactive: false,
+				ask: async () => 'n',
+				now: () => new Date(0),
+			})
+			expect(code, `namzu computer no longer answers ${verb}\n${RULE}`).not.toBe(64)
+		}
+		for (const flag of inventory.flags.shortCommands.flags) {
+			expect(COMPUTER_HELP, `namzu computer no longer documents ${flag}\n${RULE}`).toContain(flag)
 		}
 	})
 })

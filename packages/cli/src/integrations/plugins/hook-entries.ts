@@ -29,6 +29,7 @@ import {
 import { hookIdentity } from '../../config/hook-layers.js'
 import { ConfigValueError, readPluginHookEntries } from '../../config/load.js'
 import type { HookEntry, HooksConfig, PluginScope } from '../../config/schema.js'
+import { installedPluginDataFolder } from './records.js'
 
 /** The file a plugin moved from elsewhere keeps its entries in. */
 export const CONVENTIONAL_HOOKS_FILE = 'hooks/hooks.json'
@@ -76,8 +77,15 @@ export function pluginHookSource(name: string): string {
  */
 export function pluginDataDir(
 	home: string,
-	plugin: { readonly name: string; readonly scope: PluginScope; readonly rootDir: string },
+	plugin: {
+		readonly name: string
+		readonly scope: PluginScope
+		readonly rootDir: string
+		/** `<plugin>@<marketplace>` of a plugin that has an install record: its data is `plugins/data/<id>/`. */
+		readonly installedId?: string
+	},
 ): string {
+	if (plugin.installedId !== undefined) return installedPluginDataFolder(home, plugin.installedId)
 	const base = join(home, 'plugin-data')
 	if (plugin.scope === 'project') {
 		const key = createHash('sha256').update(plugin.rootDir).digest('hex').slice(0, 12)
@@ -130,7 +138,13 @@ function add(collector: Collector, parsed: HooksConfig): void {
  * or the mapping under its `hooks` key. Other keys beside `hooks` are said and
  * not acted on, except `description`, which a wrapper may carry.
  */
-function unwrap(value: unknown, file: string, collector: Collector): unknown {
+function unwrap(raw: unknown, file: string, collector: Collector): unknown {
+	// `modules` names a hooks module, which the plugin runtime starts; it holds no entries.
+	let value = raw
+	if (isMapping(value) && value.modules !== undefined) {
+		const { modules: _modules, ...rest } = value
+		value = rest
+	}
 	if (isMapping(value) && isMapping(value.hooks)) {
 		for (const key of Object.keys(value)) {
 			if (key !== 'hooks' && key !== 'description') {

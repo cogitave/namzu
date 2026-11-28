@@ -30,6 +30,8 @@ describe('which commands run while a reply is being written', () => {
 		'/bashes',
 		'/permissions',
 		'/hooks',
+		'/context',
+		'/context details',
 		'/mcp',
 		'/mcp details',
 		'/btw why',
@@ -66,10 +68,8 @@ describe('which commands run while a reply is being written', () => {
 		'/fork',
 		'/resume',
 		'/copy',
-		'/run',
 		'/fork a title',
 		'/resume work',
-		'/context',
 		'/plan',
 		'/memory',
 		'/branch',
@@ -124,7 +124,6 @@ describe('which commands run while a reply is being written', () => {
 			'login',
 			'auth',
 			'logout',
-			'context',
 			'review',
 			'compact',
 			'export',
@@ -134,7 +133,6 @@ describe('which commands run while a reply is being written', () => {
 			'fork',
 			'resume',
 			'copy',
-			'run',
 		])
 		for (const command of CLI_LOCAL_COMMANDS) {
 			const unspecified = command.immediate === undefined

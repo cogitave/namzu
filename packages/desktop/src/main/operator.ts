@@ -41,6 +41,53 @@ import {
 	readContextReport,
 } from '../shared/context-protocol.js'
 import { QUESTION_TOOL } from '../shared/conversation-status.js'
+import {
+	type MarketplaceAddView,
+	type MarketplaceAvailableView,
+	type MarketplaceListView,
+	type MarketplacePreviewView,
+	type MarketplaceRemoveView,
+	type MarketplaceUpdateView,
+	OP_ID_PATTERN,
+	OP_PROGRESS_NOTIFICATION,
+	type PluginEnableView,
+	type PluginInstallView,
+	type PluginPlanView,
+	type PluginStageView,
+	type PluginUninstallView,
+	type PluginUpdateCheckView,
+	type PluginUpdateView,
+	type SkillCatalogView,
+	type SkillCreateView,
+	type SkillFileTextView,
+	type SkillFilesView,
+	type SkillInstallView,
+	type SkillRemoveView,
+	type SkillStageView,
+	readMarketplaceAdd,
+	readMarketplaceAvailable,
+	readMarketplaceList,
+	readMarketplacePreview,
+	readMarketplaceRemove,
+	readMarketplaceUpdate,
+	readOpCancel,
+	readOpProgress,
+	readPluginEnable,
+	readPluginInstall,
+	readPluginPlan,
+	readPluginStage,
+	readPluginUninstall,
+	readPluginUpdate,
+	readPluginUpdateCheck,
+	readSkillCatalog,
+	readSkillCreate,
+	readSkillFileText,
+	readSkillFiles,
+	readSkillInstall,
+	readSkillRemove,
+	readSkillStage,
+	withManifestDetails,
+} from '../shared/customize-protocol.js'
 import { EXTENSION_BRIDGE_METHODS, readStateEvent } from '../shared/extensions-view.js'
 import {
 	type HistoryWorkSnapshot,
@@ -150,11 +197,19 @@ import { TITLE_NOTIFICATION, readTitleNotice } from '../shared/title-protocol.js
 import { readUndoPreview, readUndoResult, readUndoStatus } from '../shared/undo-protocol.js'
 import type { UpdateBlocker } from '../shared/update-protocol.js'
 import { USAGE_NOTIFICATION, readUsageNotice } from '../shared/usage-protocol.js'
+import {
+	type AgentPaneRelayLike,
+	isAgentPaneRequest,
+	paneNotification,
+	serveAgentPane,
+} from './agent-pane-acp.js'
+import type { RelayEvent } from './agent-pane-relay.js'
 import { AttachmentPreviewBudget } from './attachment-preview-budget.js'
 import {
 	type AdmittedAttachment,
 	MAX_ATTACHMENT_COUNT,
 	admitAttachment,
+	admitRecording,
 	readChosenFile,
 	validateAttachmentBatch,
 } from './attachments.js'
@@ -427,8 +482,8 @@ function withoutPin(view: ConversationView): ConversationView {
 /** Each project returns at most this many conversations for one search. */
 const CONVERSATION_SEARCH_LIMIT = 20
 
-const MCP_ORIGINS = ['your-config', 'this-project', 'project-file']
-const MCP_STATES = ['connected', 'waiting', 'failed', 'idle']
+const MCP_ORIGINS = ['your-config', 'this-project', 'project-file', 'plugin']
+const MCP_STATES = ['connected', 'waiting', 'failed', 'idle', 'needs-setup']
 
 function readSearchHits(value: unknown): ConversationSearchHit[] {
 	const hits = (value as { hits?: unknown } | null)?.hits
@@ -462,6 +517,7 @@ function readMcpServers(value: unknown): McpServersView | null {
 			typeof field === 'string' && field ? withoutControls(field).slice(0, max) : undefined
 		const reason = text(row.reason, 300)
 		const detail = text(row.detail, 200)
+		const plugin = row.origin === 'plugin' ? text(row.plugin, 64) : undefined
 		const fingerprint = text(row.fingerprint, 128)
 		rows.push({
 			name: row.name,
@@ -469,6 +525,7 @@ function readMcpServers(value: unknown): McpServersView | null {
 			state: row.state as McpServersView['servers'][number]['state'],
 			...(reason ? { reason } : {}),
 			...(detail ? { detail } : {}),
+			...(plugin ? { plugin } : {}),
 			...(fingerprint && row.state === 'waiting' ? { fingerprint } : {}),
 		})
 	}
@@ -477,7 +534,15 @@ function readMcpServers(value: unknown): McpServersView | null {
 	return { servers: rows, ...(failed ? { error: failed } : {}) }
 }
 
-const HANDOFF_TEXT_KEYS = ['reason', 'tool', 'cause', 'origin', 'profile', 'loginCommand'] as const
+const HANDOFF_TEXT_KEYS = [
+	'reason',
+	'tool',
+	'cause',
+	'origin',
+	'profile',
+	'loginCommand',
+	'tabId',
+] as const
 /** A handoff the host sent: every field a bounded string, so the card never draws a surprise. */
 function validHandoff(value: unknown): value is DesktopTurnHandoff {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -494,7 +559,10 @@ function validHandoff(value: unknown): value is DesktopTurnHandoff {
 				item[key] === undefined ||
 				(typeof item[key] === 'string' && (item[key] as string).length <= 600),
 		) &&
-		(item.window === undefined || item.window === 'visible' || item.window === 'none')
+		(item.window === undefined ||
+			item.window === 'visible' ||
+			item.window === 'none' ||
+			item.window === 'pane')
 	)
 }
 
@@ -564,6 +632,8 @@ export class Operator {
 	private chatStarting?: Promise<ProjectView>
 	/** Retain shutdown authority even when a disconnected client leaves its UI slot. */
 	private readonly ownedClients = new Set<RuntimeClient>()
+	/** Stops forwarding the Browser pane's events to the engines. */
+	private readonly stopPaneEvents?: () => void
 	private readonly palRecords = new Map<string, PalView>()
 	private readonly computerAuthorityEpochs = new Map<string, number>()
 	private readonly operatorComputers = new Map<string, string>()
@@ -678,6 +748,11 @@ export class Operator {
 			 */
 			needsMainWindow?: (reason: 'approval' | 'question', sessionId: string) => void
 			/**
+			 * The agent's browser in the Browser pane: the relay that owns the tabs, and whether the
+			 * setting still leaves the agent's browser work to it (read at every request).
+			 */
+			agentPane?: { relay: AgentPaneRelayLike; allowed: () => boolean }
+			/**
 			 * What the system notifications need to know. Facts only (a conversation id, how a turn
 			 * ended); never a message, a file or a command.
 			 */
@@ -696,6 +771,7 @@ export class Operator {
 			diagnostics,
 		)
 		streamProxy?.onClosed((id) => this.closePalComputerStream(id))
+		this.stopPaneEvents = options.agentPane?.relay.onEvent((event) => this.sayPaneEvent(event))
 		if (registryDirectory) {
 			this.modelLists = new ModelListStore(registryDirectory, {
 				onError: (error) => diagnostics?.record('ipc_failed', { operation: 'models', error }),
@@ -867,7 +943,8 @@ export class Operator {
 				? { collapsedSections: collapsedSectionsFrom([...this.collapsedSections]) }
 				: {}),
 			attachments: [...this.attachmentFiles.values()]
-				.filter((item) => item.draft)
+				// A screen recording stays in memory: it is never written to the drafts file.
+				.filter((item) => item.draft && !item.recording)
 				.map((item) => ({ ...item, draft: true as const })),
 		}
 		try {
@@ -894,9 +971,61 @@ export class Operator {
 			.filter((item) => projects.has(item.id))
 			.map((item) => item.path)
 	}
+	/**
+	 * An engine's connection ended (a restart, a drop, or the app closing it): the debuggers on the
+	 * agent's tabs in the Browser pane are taken off. The tabs stay, so the page the person was
+	 * looking at is there when the next engine asks for its tab.
+	 */
+	private releasePanes(client: RuntimeClient, reason: string): void {
+		const relay = this.options.agentPane?.relay
+		if (!relay) return
+		for (const session of this.conversations.values())
+			if (session.client === client) relay.releaseConversation(session.view.id, reason, false)
+	}
+	/** A conversation is gone for good: its tabs in the Browser pane close. */
+	private endPanes(ids: Iterable<string>): void {
+		const relay = this.options.agentPane?.relay
+		if (relay) for (const id of ids) relay.conversationEnded(id)
+	}
+	/** One relay event, said to the engine of the conversation that owns it. */
+	private sayPaneEvent(event: RelayEvent): void {
+		const session = this.conversations.get(event.conversationId)
+		if (!session?.runtimeSessionId || !session.client.supportsAgentBrowserPane()) return
+		const said = paneNotification(event, session.runtimeSessionId)
+		if (said) session.client.notify(said.method, said.params)
+	}
+	/** A request of the engine for its conversation's tab in the Browser pane, answered on its own connection. */
+	private servePane(project: Project, frame: Record<string, unknown>): void {
+		const id = frame.id
+		if (typeof id !== 'string' && typeof id !== 'number') return
+		const agentPane = this.options.agentPane
+		const sessionId = (frame.params as { sessionId?: unknown } | undefined)?.sessionId
+		const session =
+			typeof sessionId === 'string' ? this.runtimeSession(project, sessionId) : undefined
+		if (!agentPane || !session || session.view.palId) {
+			project.client.answerError(
+				id,
+				-32000,
+				'There is no Browser pane for this conversation.',
+				'unavailable',
+			)
+			return
+		}
+		void serveAgentPane(
+			agentPane.relay,
+			session.view.id,
+			String(frame.method),
+			frame.params,
+			agentPane.allowed,
+		).then((answer) => {
+			if (answer.ok) project.client.answer(id, answer.result)
+			else project.client.answerError(id, answer.code, answer.message, answer.reason)
+		})
+	}
 	private async closeClient(client: RuntimeClient): Promise<void> {
 		for (const [id, viewer] of this.computerViewers)
 			if (viewer.client === client) this.closePalComputerStream(id)
+		this.releasePanes(client, 'engine-closed')
 		await client.close()
 		this.ownedClients.delete(client)
 	}
@@ -1039,13 +1168,25 @@ export class Operator {
 		}
 	>()
 	/** The requests that ask whether to allow applications, by request id. */
-	private readonly appRequests = new Map<string, { sessionId: string; apps: string[] }>()
+	private readonly appRequests = new Map<
+		string,
+		{ sessionId: string; apps: string[]; browser?: true }
+	>()
+	/** The requests that put the engine's own browser question to the person, by request id. */
+	private readonly browserQuestions = new Map<string, { sessionId: string; app: string }>()
 	/**
 	 * The questions the agent put to the person, by the id of the waiting request that shows each:
 	 * which conversation asked, and the engine's own id for it. Entries of a turn that ended are
 	 * dropped when the next question opens, and a request that is no longer waiting is never answered.
 	 */
 	private readonly questionRequests = new Map<string, { sessionId: string; requestId: string }>()
+	/** Forgets the open application and browser cards of a conversation whose requests were all cleared. */
+	private dropOpenAskRecords(sessionId: string): void {
+		for (const [id, entry] of this.appRequests)
+			if (entry.sessionId === sessionId) this.appRequests.delete(id)
+		for (const [id, entry] of this.browserQuestions)
+			if (entry.sessionId === sessionId) this.browserQuestions.delete(id)
+	}
 	private grantsFor(sessionId: string): ComputerGrants {
 		let grants = this.computerGrants.get(sessionId)
 		if (!grants) {
@@ -1062,8 +1203,22 @@ export class Operator {
 		this.session(sessionId)
 		if (typeof app !== 'string' || !app.trim() || app.length > 120)
 			throw new Error('Invalid application.')
+		const heldBrowser = this.grantsFor(sessionId).browserAllowed(app)
 		this.grantsFor(sessionId).revoke(app)
 		this.announceComputerApps(sessionId)
+		// The engine holds its own copy of a browser's yes; take it back there too, or it would keep
+		// acting in the browser without asking while this side shows it as taken away.
+		if (heldBrowser) {
+			const session = this.session(sessionId)
+			if (session.client.supportsBrowserRevoke() && session.runtimeSessionId)
+				void session.client
+					.request(
+						'namzu/session/revoke-browser',
+						{ sessionId: session.runtimeSessionId, app },
+						8_000,
+					)
+					.catch(() => {})
+		}
 		return this.grantsFor(sessionId).view()
 	}
 	/** The applications this conversation has allowed and the ones it has used. */
@@ -1243,6 +1398,418 @@ export class Operator {
 		if (project && !project.view.palId && this.projects.get(project.view.id) !== project)
 			return null
 		return readInstalledSkills(result)
+	}
+	/** The client that answers skill questions for a project (or the person's own), or null without the catalog. */
+	private async skillsClient(
+		projectId: unknown,
+	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
+		const project =
+			projectId === undefined || projectId === null ? undefined : this.project(projectId)
+		const client = project && !project.view.palId ? project.client : await this.registry(false)
+		if (!client.supportsSkillsCatalog()) return null
+		return {
+			client,
+			current: () =>
+				!project ||
+				project.view.palId !== undefined ||
+				this.projects.get(project.view.id) === project,
+		}
+	}
+	/** Every skill with what the Customize page shows of it; null where the engine does not know the question. */
+	async skillCatalog(projectId?: unknown): Promise<SkillCatalogView | null> {
+		const skills = await this.skillsClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/catalog', {})
+		return skills.current()
+			? { ...readSkillCatalog(result), canManage: skills.client.supportsSkillsManage() }
+			: null
+	}
+	/** The files in one skill's folder. */
+	async skillFiles(name: unknown, projectId?: unknown): Promise<SkillFilesView | null> {
+		if (typeof name !== 'string' || !name.trim() || name.length > 200)
+			throw new Error('Invalid skill name.')
+		const skills = await this.skillsClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/files', { name })
+		return skills.current() ? readSkillFiles(result) : null
+	}
+	/** One text file of a skill's folder. */
+	async skillFile(
+		name: unknown,
+		path: unknown,
+		projectId?: unknown,
+	): Promise<SkillFileTextView | null> {
+		if (typeof name !== 'string' || !name.trim() || name.length > 200)
+			throw new Error('Invalid skill name.')
+		if (typeof path !== 'string' || !path.trim() || path.length > 512)
+			throw new Error('Invalid file path.')
+		const skills = await this.skillsClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/read_file', { name, path })
+		return skills.current() ? readSkillFileText(result) : null
+	}
+	/** The client that adds, makes and removes skills, or null when the engine cannot. */
+	private async skillsManageClient(
+		projectId: unknown,
+	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
+		const project =
+			projectId === undefined || projectId === null ? undefined : this.project(projectId)
+		const client = project && !project.view.palId ? project.client : await this.registry(false)
+		if (!client.supportsSkillsManage()) return null
+		return {
+			client,
+			current: () =>
+				!project ||
+				project.view.palId !== undefined ||
+				this.projects.get(project.view.id) === project,
+		}
+	}
+	/**
+	 * Reads what the person chose and says what each would do; writes nothing. The paths come from
+	 * main's registry, never from the page. Null where the engine cannot.
+	 */
+	async stageSkills(paths: string[], projectId?: unknown): Promise<SkillStageView | null> {
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/stage', { paths })
+		return skills.current() ? readSkillStage(result) : null
+	}
+	/** Writes the staged skills the person said yes to. */
+	async installSkills(change: unknown, projectId?: unknown): Promise<SkillInstallView | null> {
+		const row = change && typeof change === 'object' ? (change as Record<string, unknown>) : {}
+		if (
+			typeof row.stageId !== 'string' ||
+			(row.scope !== 'user' && row.scope !== 'project') ||
+			Object.keys(row).some((key) => !['stageId', 'scope', 'replace', 'accept'].includes(key))
+		)
+			throw new Error('Invalid skill install.')
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/install', {
+			stageId: row.stageId,
+			scope: row.scope,
+			replace: row.replace ?? [],
+			accept: row.accept ?? [],
+		})
+		return skills.current() ? readSkillInstall(result) : null
+	}
+	/** Makes a skill from the form's three fields. */
+	async createSkill(change: unknown, projectId?: unknown): Promise<SkillCreateView | null> {
+		const row = change && typeof change === 'object' ? (change as Record<string, unknown>) : {}
+		if (
+			typeof row.name !== 'string' ||
+			typeof row.description !== 'string' ||
+			typeof row.instructions !== 'string' ||
+			(row.scope !== 'user' && row.scope !== 'project') ||
+			(row.replace !== undefined && typeof row.replace !== 'boolean') ||
+			Object.keys(row).some(
+				(key) => !['name', 'description', 'instructions', 'scope', 'replace'].includes(key),
+			)
+		)
+			throw new Error('Invalid skill.')
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/create', row)
+		return skills.current() ? readSkillCreate(result) : null
+	}
+	/** Moves a skill the person added into the engine's backups folder. */
+	async removeSkill(
+		name: unknown,
+		tier: unknown,
+		projectId?: unknown,
+	): Promise<SkillRemoveView | null> {
+		if (typeof name !== 'string' || !name.trim() || name.length > 200)
+			throw new Error('Invalid skill name.')
+		if (tier !== 'user' && tier !== 'project') throw new Error('Invalid skill place.')
+		const skills = await this.skillsManageClient(projectId)
+		if (!skills) return null
+		const result = await skills.client.request('namzu/skills/remove', {
+			name,
+			tier,
+		})
+		return skills.current() ? readSkillRemove(result) : null
+	}
+	/** The client that adds marketplaces and installs plugins, or null when the engine cannot. */
+	private async pluginsManageClient(
+		projectId: unknown,
+	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
+		const project =
+			projectId === undefined || projectId === null ? undefined : this.project(projectId)
+		const client = project && !project.view.palId ? project.client : await this.registry(false)
+		if (!client.supportsPluginsManage()) return null
+		return {
+			client,
+			current: () =>
+				!project ||
+				project.view.palId !== undefined ||
+				this.projects.get(project.view.id) === project,
+		}
+	}
+	/**
+	 * One plugin or marketplace request: the keys the page may send are checked here, the engine
+	 * answers, and the answer is read by `read`. Null where the engine cannot.
+	 */
+	private async pluginRequest<T>(
+		method: string,
+		change: unknown,
+		shape: {
+			allowed: readonly string[]
+			required: readonly string[]
+			what: string
+			check?: (row: Record<string, unknown>) => boolean
+		},
+		read: (value: unknown) => T | null,
+		projectId: unknown,
+	): Promise<T | null> {
+		const row =
+			change && typeof change === 'object' && !Array.isArray(change)
+				? (change as Record<string, unknown>)
+				: undefined
+		if (
+			!row ||
+			Object.keys(row).some((key) => !shape.allowed.includes(key)) ||
+			shape.required.some((key) => row[key] === undefined) ||
+			(row.opId !== undefined && (typeof row.opId !== 'string' || !OP_ID_PATTERN.test(row.opId))) ||
+			(row.scope !== undefined &&
+				row.scope !== 'user' &&
+				row.scope !== 'project' &&
+				row.scope !== 'local') ||
+			(shape.check !== undefined && !shape.check(row))
+		)
+			throw new Error(`Invalid ${shape.what}.`)
+		const plugins = await this.pluginsManageClient(projectId)
+		if (!plugins) return null
+		const result = await plugins.client.request(method, row)
+		return plugins.current() ? read(result) : null
+	}
+	async previewMarketplace(
+		source: unknown,
+		projectId?: unknown,
+	): Promise<MarketplacePreviewView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/preview',
+			{ source },
+			{
+				allowed: ['source'],
+				required: ['source'],
+				what: 'marketplace address',
+				check: (r) =>
+					typeof r.source === 'string' && r.source.trim() !== '' && r.source.length <= 4096,
+			},
+			readMarketplacePreview,
+			projectId,
+		)
+	}
+	async addMarketplace(change: unknown, projectId?: unknown): Promise<MarketplaceAddView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/add',
+			change,
+			{
+				allowed: ['source', 'scope', 'accepted', 'opId'],
+				required: ['source', 'scope', 'accepted'],
+				what: 'marketplace',
+				check: (r) =>
+					typeof r.source === 'string' &&
+					r.source.length <= 4096 &&
+					r.accepted === 'marketplace-v1',
+			},
+			readMarketplaceAdd,
+			projectId,
+		)
+	}
+	async marketplaces(projectId?: unknown): Promise<MarketplaceListView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/list',
+			{},
+			{ allowed: [], required: [], what: 'marketplace list' },
+			readMarketplaceList,
+			projectId,
+		)
+	}
+	async removeMarketplace(
+		change: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceRemoveView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/remove',
+			change,
+			{
+				allowed: ['name', 'confirm'],
+				required: ['name', 'confirm'],
+				what: 'marketplace removal',
+				check: (r) => typeof r.name === 'string' && r.name.length <= 64 && r.confirm === true,
+			},
+			readMarketplaceRemove,
+			projectId,
+		)
+	}
+	async updateMarketplaces(
+		change: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceUpdateView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/update',
+			change ?? {},
+			{
+				allowed: ['name', 'opId'],
+				required: [],
+				what: 'marketplace update',
+				check: (r) => r.name === undefined || (typeof r.name === 'string' && r.name.length <= 64),
+			},
+			readMarketplaceUpdate,
+			projectId,
+		)
+	}
+	async availablePlugins(
+		marketplace: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceAvailableView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/available',
+			{ marketplace },
+			{
+				allowed: ['marketplace'],
+				required: ['marketplace'],
+				what: 'marketplace name',
+				check: (r) => typeof r.marketplace === 'string' && r.marketplace.length <= 64,
+			},
+			readMarketplaceAvailable,
+			projectId,
+		)
+	}
+	async planPlugin(change: unknown, projectId?: unknown): Promise<PluginPlanView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/plan',
+			change,
+			{
+				allowed: ['id', 'stageId', 'scope', 'opId'],
+				required: ['scope'],
+				what: 'plugin plan',
+				check: (r) =>
+					(r.id === undefined) !== (r.stageId === undefined) &&
+					(r.id === undefined || (typeof r.id === 'string' && r.id.length <= 200)) &&
+					(r.stageId === undefined || (typeof r.stageId === 'string' && r.stageId.length <= 100)),
+			},
+			readPluginPlan,
+			projectId,
+		)
+	}
+	/** Reads a chosen plugin aside. The path comes from main's registry, never from the page. */
+	async stagePlugin(
+		path: string,
+		opId?: unknown,
+		projectId?: unknown,
+	): Promise<PluginStageView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/stage',
+			{ path, ...(opId === undefined ? {} : { opId }) },
+			{
+				allowed: ['path', 'opId'],
+				required: ['path'],
+				what: 'plugin file',
+				check: (r) => typeof r.path === 'string' && r.path.length <= 4096,
+			},
+			readPluginStage,
+			projectId,
+		)
+	}
+	async installPlugin(change: unknown, projectId?: unknown): Promise<PluginInstallView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/install',
+			change,
+			{
+				allowed: ['planId', 'digest', 'scope', 'consent', 'enableLoading', 'opId'],
+				required: ['planId', 'digest', 'scope', 'consent'],
+				what: 'plugin install',
+				check: (r) =>
+					typeof r.planId === 'string' &&
+					r.planId.length <= 100 &&
+					typeof r.digest === 'string' &&
+					/^[0-9a-fA-F]{64}$/.test(r.digest) &&
+					r.consent === true &&
+					(r.enableLoading === undefined || typeof r.enableLoading === 'boolean'),
+			},
+			readPluginInstall,
+			projectId,
+		)
+	}
+	async enablePlugin(change: unknown, projectId?: unknown): Promise<PluginEnableView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/enable',
+			change,
+			{
+				allowed: ['id', 'scope', 'enabled'],
+				required: ['id', 'scope', 'enabled'],
+				what: 'plugin choice',
+				check: (r) =>
+					typeof r.id === 'string' && r.id.length <= 200 && typeof r.enabled === 'boolean',
+			},
+			readPluginEnable,
+			projectId,
+		)
+	}
+	async checkPluginUpdate(
+		change: unknown,
+		projectId?: unknown,
+	): Promise<PluginUpdateCheckView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/update_check',
+			change,
+			{
+				allowed: ['id', 'opId'],
+				required: ['id'],
+				what: 'plugin update check',
+				check: (r) => typeof r.id === 'string' && r.id.length <= 200,
+			},
+			readPluginUpdateCheck,
+			projectId,
+		)
+	}
+	async updatePlugin(change: unknown, projectId?: unknown): Promise<PluginUpdateView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/update',
+			change,
+			{
+				allowed: ['id', 'acceptDigest', 'opId'],
+				required: ['id'],
+				what: 'plugin update',
+				check: (r) =>
+					typeof r.id === 'string' &&
+					r.id.length <= 200 &&
+					(r.acceptDigest === undefined ||
+						(typeof r.acceptDigest === 'string' && /^[0-9a-fA-F]{64}$/.test(r.acceptDigest))),
+			},
+			readPluginUpdate,
+			projectId,
+		)
+	}
+	async uninstallPlugin(change: unknown, projectId?: unknown): Promise<PluginUninstallView | null> {
+		return this.pluginRequest(
+			'namzu/plugins/uninstall',
+			change,
+			{
+				allowed: ['id', 'scope', 'deleteData', 'confirm'],
+				required: ['id', 'scope', 'confirm'],
+				what: 'plugin removal',
+				check: (r) =>
+					typeof r.id === 'string' &&
+					r.id.length <= 200 &&
+					r.confirm === true &&
+					(r.deleteData === undefined || typeof r.deleteData === 'boolean'),
+			},
+			readPluginUninstall,
+			projectId,
+		)
+	}
+	/** Stops a long step by the id the page named it with; false when nothing by that id was running. */
+	async cancelOp(opId: unknown, projectId?: unknown): Promise<boolean> {
+		if (typeof opId !== 'string' || !OP_ID_PATTERN.test(opId)) throw new Error('Invalid opId.')
+		// The step runs on the client it started on: a project's own host holds its ops.
+		const plugins = await this.pluginsManageClient(projectId)
+		if (!plugins) return false
+		return (
+			readOpCancel(await plugins.client.request('namzu/ops/cancel', { opId }))?.cancelled === true
+		)
 	}
 	private async instructionsHost(): Promise<RuntimeClient> {
 		const client = await this.registry(false)
@@ -1641,6 +2208,7 @@ export class Operator {
 			for (const sessionId of scope.sessionIds) this.backgroundWork.invalidate(sessionId)
 			for (const projectId of scope.projectIds) this.projects.delete(projectId)
 			for (const projectId of scope.projectIds) this.undoRetries.drop(projectId)
+			this.endPanes(scope.sessionIds)
 			for (const sessionId of scope.sessionIds) {
 				this.conversations.delete(sessionId)
 				this.attachmentPreviews.forget(sessionId)
@@ -2159,6 +2727,7 @@ export class Operator {
 			event.kind !== 'providers-changed' &&
 			event.kind !== 'config-file-changed' &&
 			event.kind !== 'limits' &&
+			event.kind !== 'op-progress' &&
 			event.kind !== 'extensions-state' &&
 			event.kind !== 'extension-page' &&
 			event.kind !== 'unread'
@@ -2357,6 +2926,7 @@ export class Operator {
 		for (const [attachmentId, file] of this.attachmentFiles)
 			if (retiredOwners.has(file.ownerId)) this.attachmentFiles.delete(attachmentId)
 		this.undoRetries.drop(projectId)
+		this.endPanes(sessionIds)
 		for (const id of sessionIds) {
 			this.conversations.delete(id)
 			this.attachmentPreviews.forget(id)
@@ -2584,6 +3154,7 @@ export class Operator {
 			if (!this.closing && this.projects.get(view.id) === project) this.onFrame(project, frame)
 		})
 		client.on('closed', (error: Error) => {
+			this.releasePanes(client, 'engine-closed')
 			if (this.closing || this.projects.get(view.id) !== project) return
 			this.backgroundWork.invalidateProject(view.id)
 			// A connection that was working and dropped is not an unopenable folder: the
@@ -2597,6 +3168,7 @@ export class Operator {
 				if (session.view.projectId !== view.id) continue
 				session.running = false
 				session.permissions.clear()
+				this.dropOpenAskRecords(session.view.id)
 				if (lost) session.connectionLost = true
 				this.state(session, failure)
 				this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
@@ -2975,6 +3547,7 @@ export class Operator {
 			if (archived) this.archivedOwners.set(sessionId, view.projectId)
 			this.pendingConversationRemovals.delete(sessionId)
 			this.backgroundWork.invalidate(sessionId)
+			this.endPanes([sessionId])
 			this.conversations.delete(sessionId)
 			this.undoRetries.forget(view.projectId, sessionId)
 			this.attentionChanged()
@@ -3148,6 +3721,7 @@ export class Operator {
 				if (item.view.projectId === projectId) sessionIds.add(item.view.id)
 			const retiredOwners = new Set(sessionIds)
 			if (this.unreadConversations.forget(sessionIds)) this.unreadChanged()
+			this.endPanes(sessionIds)
 			for (const id of sessionIds) {
 				this.conversations.delete(id)
 				this.attachmentPreviews.forget(id)
@@ -3725,9 +4299,17 @@ export class Operator {
 		const session = this.session(sessionId)
 		if (session.view.palId) throw new Error('A Pal conversation has no preview.')
 		const project = this.project(session.view.projectId)
-		const written: string[] = []
+		const written: (string | { path: string; real: string })[] = []
 		for (const tool of Object.values(session.projection.tools)) {
 			if (tool.status !== 'completed') continue
+			// A file the agent handed over is the one thing outside the folder the window may read.
+			if (tool.facts?.kind === 'shared') {
+				for (const file of tool.facts.files) {
+					if (!isAbsolute(file.path)) continue
+					written.push(file.real ? { path: file.path, real: file.real } : file.path)
+				}
+				continue
+			}
 			const path =
 				tool.facts?.kind === 'write' || tool.facts?.kind === 'edit'
 					? tool.facts.path
@@ -4836,7 +5418,7 @@ export class Operator {
 			session ? { sessionId: session.runtimeSessionId } : {},
 		)) as PluginInventoryView
 		assertCurrent()
-		return result
+		return withManifestDetails(result)
 	}
 	async setPluginEnabled(
 		sessionId: string,
@@ -4862,11 +5444,13 @@ export class Operator {
 		this.changingPlugins.add(sessionId)
 		session.selectionRevision = (session.selectionRevision ?? 0) + 1
 		try {
-			return (await session.client.request('namzu/plugins/set_enabled', {
-				sessionId: session.runtimeSessionId,
-				name,
-				enabled,
-			})) as PluginInventoryView
+			return withManifestDetails(
+				(await session.client.request('namzu/plugins/set_enabled', {
+					sessionId: session.runtimeSessionId,
+					name,
+					enabled,
+				})) as PluginInventoryView,
+			)
 		} finally {
 			this.changingPlugins.delete(sessionId)
 		}
@@ -4980,7 +5564,7 @@ export class Operator {
 		)
 		validateAttachmentBatch([...existing, ...incoming])
 		const retainedBytes = [...this.attachmentFiles.values()].reduce(
-			(total, file) => total + file.view.size,
+			(total, file) => total + (file.retained ?? file.view.size),
 			0,
 		)
 		if (
@@ -4991,6 +5575,25 @@ export class Operator {
 		for (const file of incoming)
 			this.attachmentFiles.set(file.view.id, { ...file, ownerId, draft: true })
 		this.persistDesktop()
+		return this.attachments(ownerId)
+	}
+	/**
+	 * A reviewed screen recording as one attachment of the draft: the message block as text and its
+	 * pictures in order. Memory only; the pictures reach the model only when the message is sent.
+	 */
+	addRecording(ownerId: string, input: unknown): AttachmentView[] {
+		const projectId = this.attachmentProject(ownerId)
+		if (!this.project(projectId).view.trusted)
+			throw new Error('Trust this folder before attaching a recording.')
+		const incoming = admitRecording(input)
+		const existing = [...this.attachmentFiles.values()].filter(
+			(file) => file.ownerId === ownerId && file.draft && !file.recording,
+		)
+		validateAttachmentBatch([...existing, incoming])
+		// A newer recording takes the place of one still waiting in the same draft.
+		for (const [id, file] of this.attachmentFiles)
+			if (file.recording && file.draft && file.ownerId === ownerId) this.attachmentFiles.delete(id)
+		this.attachmentFiles.set(incoming.view.id, { ...incoming, ownerId, draft: true })
 		return this.attachments(ownerId)
 	}
 	async addChosenFiles(ownerId: string, paths: string[]): Promise<AttachmentView[]> {
@@ -5371,7 +5974,10 @@ export class Operator {
 			return file
 		})
 		validateAttachmentBatch(files)
-		if (files.some((file) => file.image) && !session.client.supportsPromptAttachments())
+		if (
+			files.some((file) => file.image || file.images?.length) &&
+			!session.client.supportsPromptAttachments()
+		)
 			throw new Error('Update Namzu to a version that can receive image attachments.')
 		if (
 			options?.effort !== undefined &&
@@ -5958,6 +6564,7 @@ export class Operator {
 			session.admitting = settlement
 			session.running = false
 			session.permissions.clear()
+			this.dropOpenAskRecords(session.view.id)
 			this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 			try {
 				await this.refreshRetry(session)
@@ -6312,7 +6919,9 @@ export class Operator {
 			]
 				.filter(Boolean)
 				.join('\n\n')
-			const images = files.flatMap((file) => (file.image ? [file.image] : []))
+			const images = files.flatMap((file) =>
+				file.images ? file.images : file.image ? [file.image] : [],
+			)
 			const result = (await session.client.request(
 				'session/prompt',
 				{
@@ -6487,6 +7096,7 @@ export class Operator {
 			session.admitting = settlement
 			session.running = false
 			session.permissions.clear()
+			this.dropOpenAskRecords(session.view.id)
 			this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 			if (session.client.supportsTurnRetry()) {
 				try {
@@ -6861,6 +7471,7 @@ export class Operator {
 				},
 			],
 			question: { questions: notice.questions },
+			...(notice.skillSave ? { skillSave: notice.skillSave } : {}),
 		}
 		this.emit({ kind: 'permission', request })
 	}
@@ -6910,11 +7521,22 @@ export class Operator {
 		session.permissions.delete(requestId)
 		const appRequest = this.appRequests.get(requestId)
 		this.appRequests.delete(requestId)
+		const browserQuestion = this.browserQuestions.get(requestId)
+		this.browserQuestions.delete(requestId)
+		// The person's yes to the engine's browser question is also their yes to the application here,
+		// so Desktop's own card is not drawn for it as well.
+		if (browserQuestion && answer.outcome !== 'reject') {
+			this.grantsFor(sessionId).grant([browserQuestion.app], { browser: true })
+			this.announceComputerApps(sessionId)
+		}
 		if (appRequest) {
 			// The yes of a whole conversation is Namzu's to keep; the engine is told one plain yes,
 			// so its own "approve all" is never set by a question about an application.
 			if (answer.outcome === 'approve_all') {
-				this.grantsFor(sessionId).grant(appRequest.apps)
+				this.grantsFor(sessionId).grant(
+					appRequest.apps,
+					appRequest.browser ? { browser: true } : undefined,
+				)
 				this.announceComputerApps(sessionId)
 			}
 			session.client.answer(
@@ -6924,7 +7546,9 @@ export class Operator {
 							outcome: 'reject',
 							feedback:
 								answer.feedback ??
-								`The person did not allow Namzu to use ${appRequest.apps.join(' and ')} in this conversation.`,
+								(appRequest.browser
+									? `The person said not now to clicking and typing in ${appRequest.apps.join(' and ')} in this conversation.`
+									: `The person did not allow Namzu to use ${appRequest.apps.join(' and ')} in this conversation.`),
 							declined: answer.note ? { note: answer.note } : {},
 						}
 					: { outcome: 'approve' },
@@ -7005,6 +7629,10 @@ export class Operator {
 			// What the providers say about the account. A notice that does not read is dropped.
 			const limits = readLimitsNotice(frame.params)
 			if (limits) this.emit({ kind: 'limits', limits })
+		} else if (frame.method === OP_PROGRESS_NOTIFICATION) {
+			// Which phase a marketplace or plugin step the person started is in. One that does not read is dropped.
+			const progress = readOpProgress(frame.params)
+			if (progress) this.emit({ kind: 'op-progress', ...progress })
 		} else if (frame.method === TITLE_NOTIFICATION) {
 			// The name the model gave a conversation. It replaces the words of the first message only
 			// while the title is still those words: a name the person typed is never overwritten.
@@ -7080,6 +7708,8 @@ export class Operator {
 				)
 					this.trackBackgroundWork(session.view.id)
 			}
+		} else if (isAgentPaneRequest(frame.method)) {
+			this.servePane(project, frame)
 		} else if (
 			frame.method === 'session/request_permission' &&
 			(typeof frame.id === 'string' || typeof frame.id === 'number')
@@ -7101,6 +7731,21 @@ export class Operator {
 			const calls = readPermissionCalls(params.toolCalls)
 			// Actions in an application this conversation allowed run without a card; an
 			// application nobody allowed yet is asked about once, in place of its first action.
+			// The engine's browser question, for a browser the person already said yes to on the card
+			// that asked for it, is answered by that yes. Any other browser question is asked.
+			const browserApp =
+				calls.length === 1 && calls[0]?.name === 'browser_window' ? calls[0] : undefined
+			if (browserApp) {
+				const input = browserApp.input
+				const app =
+					typeof input === 'object' && input !== null && !Array.isArray(input)
+						? (input as Record<string, unknown>).app
+						: undefined
+				if (typeof app === 'string' && this.grantsFor(session.view.id).browserAllowed(app)) {
+					project.client.answer(frame.id, { outcome: 'approve' })
+					return
+				}
+			}
 			const decision = this.grantsFor(session.view.id).decide(calls)
 			if (decision.kind === 'allow') {
 				for (const call of calls) {
@@ -7119,13 +7764,32 @@ export class Operator {
 				sessionId: session.view.id,
 				projectId: project.view.id,
 				calls,
-				...(decision.kind === 'ask-app' ? { appRequest: { apps: decision.apps } } : {}),
+				...(decision.kind === 'ask-app'
+					? {
+							appRequest: {
+								apps: decision.apps,
+								...(decision.browser ? { browser: true as const } : {}),
+							},
+						}
+					: {}),
 			}
 			if (decision.kind === 'ask-app')
-				this.appRequests.set(id, { sessionId: session.view.id, apps: decision.apps })
+				this.appRequests.set(id, {
+					sessionId: session.view.id,
+					apps: decision.apps,
+					...(decision.browser ? { browser: true as const } : {}),
+				})
+			else if (browserApp) {
+				const input = browserApp.input as Record<string, unknown> | undefined
+				if (typeof input?.app === 'string')
+					this.browserQuestions.set(id, { sessionId: session.view.id, app: input.app })
+			}
 			this.emit({ kind: 'permission', request })
 			const driving = calls.some(
-				(call) => call.name === 'computer_use' || call.name === 'screen_moment',
+				(call) =>
+					call.name === 'computer_use' ||
+					call.name === 'screen_moment' ||
+					call.name === 'browser_window',
 			)
 			if (driving) this.computerTurns.add(session.view.id)
 			// Anything the pill cannot answer, asked while the agent is driving the computer, needs
@@ -7133,7 +7797,12 @@ export class Operator {
 			// turn that never touched the computer leaves the window where it is.
 			if (
 				this.computerTurns.has(session.view.id) &&
-				!calls.every((call) => call.name === 'computer_use' || call.name === 'screen_moment')
+				!calls.every(
+					(call) =>
+						call.name === 'computer_use' ||
+						call.name === 'screen_moment' ||
+						call.name === 'browser_window',
+				)
 			)
 				this.options.needsMainWindow?.('approval', session.view.id)
 		} else if (
@@ -7210,6 +7879,7 @@ export class Operator {
 	}
 	async close(): Promise<void> {
 		this.closing = true
+		this.stopPaneEvents?.()
 		// Closing ends these replies; the next launch says so instead of a bare "Stopped.".
 		for (const item of this.conversations.values())
 			if (item.running && !item.view.palId) item.view.closedWhileRunning = true

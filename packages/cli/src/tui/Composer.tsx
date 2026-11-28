@@ -22,6 +22,7 @@ import {
 	useRef,
 	useState,
 } from 'react'
+import stringWidth from 'string-width'
 
 import {
 	isMacScreenshotPreviewPath,
@@ -75,7 +76,7 @@ import { explainFailure } from './plain-failure.js'
 import { type SlashCommand, argumentHintFor, matchSlashCommands } from './slashCommands.js'
 import { wrapChoiceText } from './terminal-choice-text.js'
 import { terminalDisplayText } from './terminal-display.js'
-import { theme } from './theme.js'
+import { paint, theme } from './theme.js'
 import { tagRow } from './triggers/copy.js'
 import {
 	type Detection,
@@ -166,6 +167,8 @@ export interface ComposerProps {
 	/** A bounded text editor for a child conversation, without host commands or image attachments. */
 	readonly plainText?: boolean
 	readonly placeholder?: string
+	/** In place of the `❯` mark: who the line is written to (a teammate's `@name`, in its colour). */
+	readonly badge?: { readonly text: string; readonly color: string }
 	/**
 	 * A suggested next message, shown in place of the placeholder while the composer is empty;
 	 * Tab puts it in the draft. Typing anything else leaves it unused.
@@ -294,19 +297,15 @@ export interface ComposerProps {
 	/** Recall the latest operator-authored next-turn message into an empty draft. */
 	readonly onRecallQueued?: () => Omit<ComposerDraft, 'token'> | null
 	/**
-	 * Messages typed while a reply runs and still waiting. Up on an empty
-	 * draft chooses the newest editable one, Up/Down move, Enter loads the
-	 * chosen one into the draft, Esc (handled by the host) leaves the choice.
+	 * Messages typed while a reply runs and still waiting. Up on an empty draft
+	 * takes every one of them back into the draft, one per line in the order they
+	 * were sent, and empties the waiting list; nothing is sent.
 	 */
 	readonly queuedEdit?: {
-		/** At least one waiting message can be loaded back for editing. */
+		/** At least one waiting message can be taken back into the box. */
 		readonly available: boolean
-		/** A waiting message is chosen right now. */
-		readonly selected: boolean
-		/** Returns whether the key was used; false lets Up fall through to prompt history. */
-		readonly onMove: (direction: 'up' | 'down') => boolean
-		readonly onLoad: () => Omit<ComposerDraft, 'token'> | null
-		readonly onLeave: () => void
+		/** Empty the waiting list into one draft; null when there was nothing to take. */
+		readonly onTakeAll: () => Omit<ComposerDraft, 'token'> | null
 	}
 	/**
 	 * Where the queued-messages hint's appearance count lives. Absent, the count
@@ -325,12 +324,6 @@ export interface ComposerProps {
 	readonly onStopAllAgents?: () => void
 	/** The agents rail has the keyboard: the composer stays on screen, dim. */
 	readonly railFocused?: boolean
-	/**
-	 * A panel drawn above the box has the keyboard (the workflow view): the box is
-	 * not busy, only waiting, so it keeps its prompt and its hint instead of
-	 * collapsing to a bare "…".
-	 */
-	readonly parked?: boolean
 	/** Shift+Tab. Absent means the key does nothing, which the composer footer then does not advertise. */
 	readonly onCycleMode?: () => void
 	/**
@@ -769,6 +762,7 @@ export function Composer({
 	plainText = false,
 	mayReadImage,
 	placeholder = 'Type a message… (/help for commands)',
+	badge,
 	promptSuggestion,
 	onDraftChange,
 	reasoningEffortLevels,
@@ -806,7 +800,6 @@ export function Composer({
 	onBackgroundCommand,
 	onStopAllAgents,
 	railFocused = false,
-	parked = false,
 	onCycleMode,
 	triggers,
 	turnActive = false,
@@ -1737,10 +1730,6 @@ export function Composer({
 				return
 			}
 			if (isAction('task:background', input, key) && onBackgroundCommand?.()) return
-			if (chordArmed && isChordAction('chat:sendNow', input, key) && onSendNow) {
-				onSendNow()
-				return
-			}
 			if (chordArmed && isChordAction('chat:killAgents', input, key) && onStopAllAgents) {
 				onStopAllAgents()
 				return
@@ -1749,30 +1738,18 @@ export function Composer({
 				openExternalEditor(pressedKeyLabel('chat:externalEditor', input, key, true))
 				return
 			}
-			if (queuedEdit) {
-				const empty = valueRef.current.length === 0 && attachmentsRef.current.length === 0
-				// Read from the host's ref, not the last render: Up then Enter can arrive together.
-				if (empty && key.return && !key.shift && !key.meta) {
-					const loaded = queuedEdit.onLoad()
-					if (loaded) {
-						restoreDraft(loaded)
-						return
-					}
-				}
-				if (queuedEdit.selected) {
-					if (key.upArrow && !key.meta && !key.shift) {
-						queuedEdit.onMove('up')
-						return
-					}
-					if (key.downArrow && !key.shift) {
-						queuedEdit.onMove('down')
-						return
-					}
-					// Esc is the host's: it clears the choice on the same keypress.
-					if (key.escape) return
-					// Anything else is the operator going back to typing.
-					queuedEdit.onLeave()
-				} else if (empty && key.upArrow && !key.meta && !key.shift && queuedEdit.onMove('up')) {
+			if (
+				queuedEdit?.available &&
+				key.upArrow &&
+				!key.meta &&
+				!key.shift &&
+				valueRef.current.length === 0 &&
+				attachmentsRef.current.length === 0
+			) {
+				// Read from the host's ref, not the last render: Up can follow a paste.
+				const taken = queuedEdit.onTakeAll()
+				if (taken) {
+					restoreDraft(taken)
 					return
 				}
 			}
@@ -1866,7 +1843,6 @@ export function Composer({
 				vimOnRef.current &&
 				!vimBypass &&
 				historySearchRef.current === null &&
-				queuedEdit?.selected !== true &&
 				vimStep(input, key, hasLiveSuggestions)
 			)
 				return
@@ -1922,6 +1898,17 @@ export function Composer({
 					})
 				}
 				return true
+			}
+			if (chordArmed && isChordAction('chat:sendNow', input, key) && onSendNow) {
+				// With text in the box, send-now sends that text first (it reaches the
+				// reply being cut); with an empty box it sends what is already waiting.
+				// A slash or `!` line is a command, not a message: it runs on its own
+				// and leaves the reply alone.
+				const typed = valueRef.current.trim()
+				const isCommand = shellRef.current || typed.startsWith('/')
+				if (turnActive) submit('submit')
+				if (!(turnActive && isCommand)) onSendNow()
+				return
 			}
 			if (isAction('chat:newline', input, key) || input === '\n') {
 				const position = cursorRef.current
@@ -2599,7 +2586,7 @@ export function Composer({
 			</Fragment>,
 		]
 	}
-	const shown = railFocused || parked
+	const shown = railFocused
 	const shellGlyph = shellMode && !(disabled && !shown)
 	const promptGlyph = disabled && !shown ? '…' : shellGlyph ? '!' : '❯'
 	// Shell mode clears the placeholder: the `!` and the green rules already say what the line is.
@@ -2636,11 +2623,19 @@ export function Composer({
 				</Box>
 			) : null}
 			<Box>
-				<Box width={2} flexShrink={0}>
-					<Text color={shellGlyph ? theme.accent.shellMode : theme.text.muted} bold={shellGlyph}>
-						{promptGlyph}
-					</Text>
-				</Box>
+				{badge !== undefined && !shellGlyph ? (
+					<Box width={stringWidth(badge.text) + 1} flexShrink={0}>
+						<Text color={paint(badge.color)} bold>
+							{badge.text}
+						</Text>
+					</Box>
+				) : (
+					<Box width={2} flexShrink={0}>
+						<Text color={shellGlyph ? theme.accent.shellMode : theme.text.muted} bold={shellGlyph}>
+							{promptGlyph}
+						</Text>
+					</Box>
+				)}
 				<Box flexGrow={1}>
 					{showPlaceholder ? (
 						<Text color={theme.text.muted}>
