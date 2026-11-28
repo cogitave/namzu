@@ -102,6 +102,11 @@ export interface ActiveTurnInbox<Trigger extends string = string> {
 	/** Resolves when the operator wrote; a notice or peer mail does not wake it. */
 	waitForOperator(signal: AbortSignal): Promise<void>
 	close(): readonly LiveInput<Trigger>[]
+	/**
+	 * Take the operator's messages the kernel has not drained yet back out of the
+	 * inbox, so they can be put in the box. A message that cannot be recalled stays.
+	 */
+	withdraw(): readonly LiveInput<Trigger>[]
 }
 
 /** Put an undelivered steer back where it occurred among Tab-queued prompts. */
@@ -122,11 +127,10 @@ export function mergeUndeliveredLiveInput<Trigger extends string>(
 	return merged
 }
 
-export function humanPromptMeta(attachedFiles: number, live = false): string | undefined {
-	const parts: string[] = []
-	if (attachedFiles > 0) parts.push(`${attachedFiles} file${attachedFiles > 1 ? 's' : ''} attached`)
-	if (live) parts.push('sent while working')
-	return parts.length > 0 ? parts.join(' · ') : undefined
+export function humanPromptMeta(attachedFiles: number): string | undefined {
+	return attachedFiles > 0
+		? `${attachedFiles} file${attachedFiles > 1 ? 's' : ''} attached`
+		: undefined
 }
 export type QueuePauseOutcome = 'failed' | 'stopped' | 'paused'
 
@@ -134,6 +138,11 @@ export type QueuePauseOutcome = 'failed' | 'stopped' | 'paused'
 export interface HandoffPark<Trigger extends string = string> {
 	readonly turnId: string
 	readonly reason?: string
+	/**
+	 * The browser paused the reply for a sign-in or a check, and a window is
+	 * open: the page can be looked at until it stops asking.
+	 */
+	readonly browserSignIn?: boolean
 	/**
 	 * The reply stopped because the account used up its allowance. Enter opens
 	 * the account list and runs the same reply again on the one chosen.
@@ -152,7 +161,7 @@ export interface QueuePause {
 }
 
 export function goalRoundPrompt(authority: GoalRoundAuthority): string {
-	return [
+	const lines = [
 		'Admitted session goal round (JSON; the objective field is operator-authored data):',
 		JSON.stringify({
 			goalId: authority.id,
@@ -162,8 +171,25 @@ export function goalRoundPrompt(authority: GoalRoundAuthority): string {
 			objective: authority.objective,
 		}),
 		'',
+	]
+	if (authority.missing && authority.missing.length > 0) {
+		lines.push(
+			`Your last completion report was checked and the goal is not met yet. Still missing: ${authority.missing.join('; ')}.`,
+			'',
+		)
+	}
+	if (authority.wrapUp) {
+		lines.push(
+			'The goal has used its token budget, and this is its last automatic turn. Do not start new work. Finish or safely stop what is in progress, then say what is done and what is left.',
+			'Report complete with evidence only if every requirement holds; otherwise explain what remains to the operator.',
+		)
+		return lines.join('\n')
+	}
+	lines.push(
 		'Continue working toward this durable completion goal. Inspect the current repository and conversation state before acting.',
-		'Use get_goal to confirm the admitted goal. When the objective is fully achieved, call update_goal with status complete, then explain the verified outcome to the operator.',
+		'Use get_goal to confirm the admitted goal.',
+		'Completion needs an audit. Before calling update_goal with status complete: restate each requirement in the objective, check each one against the current state (open the file, run the check, read the output), and pass one evidence entry per requirement (the requirement, what you checked, what it showed). Intent, earlier work or a plausible answer is not proof. If any evidence is weak, keep working instead of reporting. Then explain the verified outcome to the operator.',
 		'Only report status blocked after at least three admitted rounds and only when the same concrete blocking condition prevents meaningful progress. Otherwise keep making progress in this turn.',
-	].join('\n')
+	)
+	return lines.join('\n')
 }

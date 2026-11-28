@@ -4,10 +4,12 @@
  * Resolution order (highest priority first):
  *   1. CLI flags (handled by Commander, merged in `cli.ts`)
  *   2. Environment variables prefixed `NAMZU_`
- *   3. Local config: `./namzu.config.local.json`, the project's own file that
- *      git ignores; where "don't ask again" answers are written
- *   4. Project config: `./namzu.config.json` (TS variant added in a later
- *      milestone when a build step is justified)
+ *   3. Local config: `./.namzu/settings.local.json`, this computer's file for
+ *      the project, which git ignores; where "don't ask again" answers are
+ *      written. `./namzu.config.local.json`, its earlier name, is read under it
+ *      until a session moves it (see `project-files.ts`)
+ *   4. Project config: `./.namzu/settings.json` over `./namzu.config.json`,
+ *      the project's shared files; both are read
  *   5. User config: `$NAMZU_HOME/config.yaml` (`~/.namzu/config.yaml` by default)
  *   6. Built-in defaults from `schema.ts`
  *
@@ -94,6 +96,14 @@ import {
 	mergeLearningGenerator,
 } from './learning-generator.js'
 import { positiveTokenCount } from './model-environment.js'
+import {
+	type FolderConfigFile,
+	allLocalConfigFiles,
+	folderFileRoot,
+	isFolderConfigPath,
+	localConfigFiles,
+	projectConfigFiles,
+} from './project-files.js'
 import type {
 	BrowserConfig,
 	CodeAnalysisConfig,
@@ -130,6 +140,8 @@ import {
 	type HooksConfig,
 	LEGACY_DECISION_POINT_NAMES,
 	type NamzuCliConfig,
+	SKILL_OVERRIDE_STATES,
+	type SkillOverride,
 	type WebConfig,
 } from './schema.js'
 import {
@@ -162,6 +174,41 @@ export interface LoadConfigOptions {
 	readonly profile?: string
 	/** Overridable for tests; defaults to {@link MANAGED_CONFIG_PATH}. */
 	readonly managedPath?: string
+	/**
+	 * Settings this launch carries on the command line (`--bare`, `--settings`),
+	 * lowest first. Each is a layer above the environment and below the managed
+	 * file, already checked by `launchSettingsLayer`.
+	 */
+	readonly launchLayers?: readonly LaunchSettingsLayer[]
+}
+
+/** One command-line settings layer: the settings, and the name shown where a value's source is. */
+export interface LaunchSettingsLayer {
+	readonly label: string
+	readonly config: MutableConfig
+}
+
+/**
+ * Read the keys of one launch layer the way a config file's are read, after
+ * refusing a key no setting has: a file lets an unknown key pass so an older
+ * Namzu can read a newer file, but a layer typed on the command line is
+ * checked now, so a misspelling is not a silent no-op.
+ */
+export function launchSettingsLayer(label: string, raw: unknown): LaunchSettingsLayer {
+	if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+		throw new ConfigLoadError(
+			label,
+			`${label} must be a set of named settings, not ${raw === null ? 'nothing' : describe(raw)}.`,
+			{ complete: true },
+		)
+	const unknown = Object.keys(raw).filter((key) => !CONFIG_KEYS.includes(key))
+	if (unknown.length > 0)
+		throw new ConfigLoadError(
+			label,
+			`${label} has ${unknown.length === 1 ? 'a setting' : 'settings'} Namzu does not know: ${unknown.join(', ')}.`,
+			{ complete: true },
+		)
+	return { label, config: sanitize(raw, { kind: 'file', path: label }) }
 }
 
 /**
@@ -201,7 +248,7 @@ export type ConfigSource =
 	| { readonly kind: 'default' }
 	| { readonly kind: 'user-file'; readonly path: string }
 	| { readonly kind: 'project-file'; readonly path: string }
-	/** The project's git-ignored local file, over the project file; see {@link LOCAL_CONFIG_FILE}. */
+	/** The project's git-ignored local file, over the project files; see `project-files.ts`. */
 	| { readonly kind: 'local-file'; readonly path: string }
 	/**
 	 * A selected profile, and the file it was declared in.
@@ -220,6 +267,8 @@ export type ConfigSource =
 	| { readonly kind: 'env'; readonly variable: string }
 	/** A machine-wide file that wins the cascade; see `MANAGED_CONFIG_PATH`. */
 	| { readonly kind: 'managed'; readonly path: string }
+	/** A setting given on this launch's command line: `--bare` or `--settings`. */
+	| { readonly kind: 'launch'; readonly label: string }
 
 /**
  * Which `ConfigSource` won each key of the resolved config.
@@ -288,8 +337,9 @@ function resolveConfigWithProvenance(
 		resolveNamzuHome({ ...(opts.home ? { home: opts.home } : {}), env }),
 		'config.yaml',
 	)
-	const projectPath = resolve(cwd, 'namzu.config.json')
-	const localPath = resolve(cwd, LOCAL_CONFIG_FILE)
+	const projectFiles = projectConfigFiles(cwd)
+	// Telling a moved copy from a second file reads both, so it waits for trust like every read.
+	const localFiles = mode.includeProject ? localConfigFiles(cwd) : allLocalConfigFiles(cwd)
 	const sharedMcpPath = resolve(cwd, PROJECT_MCP_FILE)
 
 	const managedPath = opts.managedPath ?? MANAGED_CONFIG_PATH
@@ -309,7 +359,7 @@ function resolveConfigWithProvenance(
 		return resolved === undefined ? rest : { ...rest, decision: resolved }
 	})
 	// `decision` points the agent at a network endpoint and names the env var
-	// that holds a bearer token. A project's `namzu.config.json` is checked-in,
+	// that holds a bearer token. A project's files are checked-in,
 	// attacker-reachable config: honouring `decision` from it would let any repo
 	// redirect the agent's decisions to its own endpoint and, for the azure
 	// provider, exfiltrate the operator's Entra token to that endpoint. So it is
@@ -320,34 +370,17 @@ function resolveConfigWithProvenance(
 	// conversation, and a repo must not redirect that. (A project profile still
 	// carries it only when the operator selects that profile by name, an explicit
 	// choice, not a drive-by.)
-	const projectCfg = mode.includeProject
-		? readJsonIfExists(projectPath, PROJECT_FILE_LABEL, [
-				'decision',
-				'model',
-				'routing',
-				'smallModel',
-				'effort',
-				'fast',
-				'respectGitignore',
-				'outputStyle',
-				'attribution',
-				'promptSuggestions',
-				'memory.select',
-				'profiles.*.memory.select',
-				'memory.curation',
-				'profiles.*.memory.curation',
-				'memory.retireAfterDays',
-				'profiles.*.memory.retireAfterDays',
-				'memory.fromConversations',
-				'profiles.*.memory.fromConversations',
-				'memory.searchPastConversations',
-				'profiles.*.memory.searchPastConversations',
-			])
-		: {}
+	const projectCfgs = projectFiles.map((file) => ({
+		file,
+		config: mode.includeProject
+			? readJsonIfExists(file.path, folderFileLabel(file), PROJECT_DROPPED_KEYS)
+			: {},
+	}))
 	// `.mcp.json`: the project's shared tool servers. Read under the same trust
-	// as `namzu.config.json`, so a folder nobody has trusted starts none of
-	// them. A server the project file also names keeps the project file's
-	// entry; the rest are added.
+	// as the project files, so a folder nobody has trusted starts none of
+	// them. A server a project file also names keeps that file's entry; the
+	// rest are added, to each project file that declares servers, so the
+	// later one does not drop them.
 	// A server in it starts only once the person approved that server for this
 	// folder (and the entry still reads as it did then).
 	const sharedServers = mode.includeProject
@@ -357,29 +390,22 @@ function resolveConfigWithProvenance(
 				cwd,
 			)
 		: undefined
-	if (sharedServers && projectCfg.mcpServers !== undefined) {
-		projectCfg.mcpServers = { ...sharedServers, ...projectCfg.mcpServers }
+	const projectDeclaresServers = projectCfgs.some(({ config }) => config.mcpServers !== undefined)
+	if (sharedServers) {
+		for (const { config } of projectCfgs) {
+			if (config.mcpServers !== undefined)
+				config.mcpServers = { ...sharedServers, ...config.mcpServers }
+		}
 	}
-	// The project's own file that git ignores: a person's answers for this
-	// folder. Read under the same trust as the project file and held to the
+	// The project's own files that git ignores: a person's answers for this
+	// folder. Read under the same trust as the project files and held to the
 	// same limits, since a folder that arrives as an archive can carry one.
-	const localCfg = mode.includeProject
-		? readJsonIfExists(localPath, LOCAL_FILE_LABEL, [
-				'decision',
-				'model',
-				'routing',
-				'memory.select',
-				'profiles.*.memory.select',
-				'memory.curation',
-				'profiles.*.memory.curation',
-				'memory.retireAfterDays',
-				'profiles.*.memory.retireAfterDays',
-				'memory.fromConversations',
-				'profiles.*.memory.fromConversations',
-				'memory.searchPastConversations',
-				'profiles.*.memory.searchPastConversations',
-			])
-		: {}
+	const localCfgs = localFiles.map((file) => ({
+		file,
+		config: mode.includeProject
+			? readJsonIfExists(file.path, folderFileLabel(file), LOCAL_DROPPED_KEYS)
+			: {},
+	}))
 	const managedCfg = readJsonIfExists(managedPath, shortHomePath(managedPath))
 	const { config: envCfg, variables: envVariables } = readEnv(env)
 
@@ -387,22 +413,22 @@ function resolveConfigWithProvenance(
 	// variable is this shell — so the narrower statement wins, the way it does
 	// everywhere else here.
 	const profileName = opts.profile ?? env.NAMZU_PROFILE
+	const folderCfgs = [...projectCfgs, ...localCfgs]
 	const profiles = profileLayers(
 		profileName,
 		[
 			[userCfg, userPath],
-			[projectCfg, projectPath],
-			[localCfg, localPath],
+			...folderCfgs.map(({ config, file }) => [config, file.path] as const),
 			[managedCfg, managedPath],
 		],
 		mode.deferUnknownProfile,
-		new Set([projectPath, localPath]),
+		new Set(folderCfgs.map(({ file }) => file.path)),
 	)
 
 	const layers: readonly ConfigLayer[] = [
 		constantLayer(DEFAULT_CONFIG, { kind: 'default' }),
 		constantLayer(userCfg, { kind: 'user-file', path: userPath }),
-		...(sharedServers && projectCfg.mcpServers === undefined
+		...(sharedServers && !projectDeclaresServers
 			? [
 					constantLayer(
 						asConfigObject(sharedMcpPath, { mcpServers: sharedServers }, SHARED_MCP_LABEL),
@@ -410,8 +436,12 @@ function resolveConfigWithProvenance(
 					),
 				]
 			: []),
-		constantLayer(projectCfg, { kind: 'project-file', path: projectPath }),
-		constantLayer(localCfg, { kind: 'local-file', path: localPath }),
+		...folderCfgs.map(({ config, file }) =>
+			constantLayer(config, {
+				kind: file.layer === 'project' ? 'project-file' : 'local-file',
+				path: file.path,
+			}),
+		),
 		// After both files and before the environment. A profile is a
 		// deliberate choice about a set of settings, so it beats the ambient
 		// values in the file it came from; a variable is a statement about this
@@ -432,6 +462,12 @@ function resolveConfigWithProvenance(
 				return { kind: 'env', variable }
 			},
 		},
+		// This launch's command line: above the files, the profile and the
+		// environment (a flag is this launch, a variable is this shell), below
+		// the managed file.
+		...(opts.launchLayers ?? []).map((layer) =>
+			constantLayer(layer.config, { kind: 'launch', label: layer.label }),
+		),
 		// Last, so it beats the project file and the environment both. That
 		// ordering is the whole of what a managed layer is.
 		constantLayer(managedCfg, { kind: 'managed', path: managedPath }),
@@ -491,24 +527,22 @@ export function readPermissionLayers(
 		resolveNamzuHome({ ...(opts.home ? { home: opts.home } : {}), env }),
 		'config.yaml',
 	)
-	const projectPath = resolve(cwd, 'namzu.config.json')
-	const localPath = resolve(cwd, LOCAL_CONFIG_FILE)
 	const managedPath = opts.managedPath ?? MANAGED_CONFIG_PATH
 	const layers: PermissionLayer[] = []
+	const folder = (file: FolderConfigFile) =>
+		[
+			file.layer === 'project' ? 'project-file' : 'local-file',
+			file.path,
+			opts.includeProject === false ? {} : readJsonIfExists(file.path, folderFileLabel(file)),
+		] as const
 	for (const [source, path, config] of [
-		['user-file', userPath, readYamlIfExists(userPath)],
-		[
-			'project-file',
-			projectPath,
-			opts.includeProject === false ? {} : readJsonIfExists(projectPath, PROJECT_FILE_LABEL),
-		],
-		[
-			'local-file',
-			localPath,
-			opts.includeProject === false ? {} : readJsonIfExists(localPath, LOCAL_FILE_LABEL),
-		],
-		['managed', managedPath, readJsonIfExists(managedPath, shortHomePath(managedPath))],
-	] as const) {
+		['user-file', userPath, readYamlIfExists(userPath)] as const,
+		...projectConfigFiles(cwd).map(folder),
+		...(opts.includeProject === false ? allLocalConfigFiles(cwd) : localConfigFiles(cwd)).map(
+			folder,
+		),
+		['managed', managedPath, readJsonIfExists(managedPath, shortHomePath(managedPath))] as const,
+	]) {
 		const browserDenies = Object.entries(config.browser?.sites ?? {})
 			.filter(([site, level]) => site !== '*' && level === 'deny')
 			.map(([site]) => site)
@@ -520,6 +554,7 @@ export function readPermissionLayers(
 					splitPermissionsTable(config.permissions ?? {}, 'operator', source).rules,
 					path,
 					source === 'local-file',
+					source === 'project-file' || source === 'local-file' ? folderFileRoot(path) : undefined,
 				),
 				...(browserDenies.length > 0 ? { browserDenies } : {}),
 			})
@@ -666,8 +701,53 @@ function readYamlIfExists(
 	return asConfigObject(path, prepare(parsed))
 }
 
-/** How the project's own file is named to a person: it is the one in the folder they are in. */
-const PROJECT_FILE_LABEL = 'namzu.config.json in this project'
+/** How a folder's own file is named to a person: it is the one in the folder they are in. */
+function folderFileLabel(file: FolderConfigFile): string {
+	return `${file.name} in this project`
+}
+
+/** Keys a project file cannot carry; see the note where the project files are read. */
+const PROJECT_DROPPED_KEYS = [
+	'plugins.blockedMarketplaces',
+	'decision',
+	'model',
+	'routing',
+	'smallModel',
+	'effort',
+	'fast',
+	'respectGitignore',
+	'outputStyle',
+	'attribution',
+	'promptSuggestions',
+	'memory.select',
+	'profiles.*.memory.select',
+	'memory.curation',
+	'profiles.*.memory.curation',
+	'memory.retireAfterDays',
+	'profiles.*.memory.retireAfterDays',
+	'memory.fromConversations',
+	'profiles.*.memory.fromConversations',
+	'memory.searchPastConversations',
+	'profiles.*.memory.searchPastConversations',
+] as const
+
+/** Keys a local file cannot carry: the same limits, less the person's own taste. */
+const LOCAL_DROPPED_KEYS = [
+	'plugins.blockedMarketplaces',
+	'decision',
+	'model',
+	'routing',
+	'memory.select',
+	'profiles.*.memory.select',
+	'memory.curation',
+	'profiles.*.memory.curation',
+	'memory.retireAfterDays',
+	'profiles.*.memory.retireAfterDays',
+	'memory.fromConversations',
+	'profiles.*.memory.fromConversations',
+	'memory.searchPastConversations',
+	'profiles.*.memory.searchPastConversations',
+] as const
 const SHARED_MCP_LABEL = '.mcp.json in this project'
 
 function approvedSharedServers(
@@ -709,15 +789,6 @@ function readSharedMcpServers(path: string): McpServersConfig | undefined {
 		throw cause
 	}
 }
-
-/**
- * The project's local config: the same settings as the project file, kept out
- * of git. It is where a "don't ask again" answer is written, and it sits over
- * the project file in the cascade (user < project < local < profile < env <
- * managed).
- */
-export const LOCAL_CONFIG_FILE = 'namzu.config.local.json'
-const LOCAL_FILE_LABEL = 'namzu.config.local.json in this project'
 
 /** A path for a person to read: home as `~`, the way every other path on screen is shown. */
 export function shortHomePath(path: string): string {
@@ -869,7 +940,7 @@ function reasonOf(cause: unknown): string {
  * file namzu read. The cast is what made that possible: it told the compiler to
  * stop checking exactly where the gap was.
  */
-type MutableConfig = {
+export type MutableConfig = {
 	-readonly [K in keyof NamzuCliConfig]?: NamzuCliConfig[K]
 }
 
@@ -901,6 +972,7 @@ const COMPOSER_TRIGGERS_KEYS: readonly string[] = ['enabled', 'suggest', 'langua
 const SKILLS_CONFIG_KEYS: readonly string[] = [
 	'builtin',
 	'disabled',
+	'overrides',
 	'suggest',
 	'suggestMinToolCalls',
 ]
@@ -981,6 +1053,10 @@ const CONFIG_READERS: ConfigReaders = {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
 	},
+	shareDesktopSignIn: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be a boolean')
+	},
 	hypermode: (v, context) => {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
@@ -989,9 +1065,124 @@ const CONFIG_READERS: ConfigReaders = {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
 	},
+	disableMcpSkills: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be a boolean')
+	},
+	disableSkillShellExecution: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be a boolean')
+	},
 	hooksManagedOnly: (v, context) => {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
+	},
+	network: (v, context) => {
+		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		const raw = v as Record<string, unknown>
+		for (const key of Object.keys(raw)) {
+			if (
+				key !== 'enabled' &&
+				key !== 'acceptMail' &&
+				key !== 'machineName' &&
+				key !== 'autoAdmit' &&
+				key !== 'sameComputer'
+			)
+				return invalidConfigValue(
+					context,
+					[key],
+					'is not a network setting (enabled, acceptMail, machineName, autoAdmit, sameComputer)',
+				)
+		}
+		// The Settings screen saves its choice as text, so "true" and "false" read as the booleans.
+		if (raw.enabled === 'true') raw.enabled = true
+		else if (raw.enabled === 'false') raw.enabled = false
+		if (raw.enabled !== undefined && raw.enabled !== 'auto' && typeof raw.enabled !== 'boolean')
+			return invalidConfigValue(context, ['enabled'], 'must be "auto", true or false')
+		if (
+			raw.acceptMail !== undefined &&
+			raw.acceptMail !== 'members' &&
+			raw.acceptMail !== 'hold' &&
+			raw.acceptMail !== 'off'
+		)
+			return invalidConfigValue(context, ['acceptMail'], 'must be "members", "hold" or "off"')
+		if (
+			raw.autoAdmit !== undefined &&
+			raw.autoAdmit !== 'trusted-networks' &&
+			raw.autoAdmit !== 'always' &&
+			raw.autoAdmit !== 'never'
+		)
+			return invalidConfigValue(
+				context,
+				['autoAdmit'],
+				'must be "trusted-networks", "always" or "never"',
+			)
+		if (raw.sameComputer === 'true') raw.sameComputer = true
+		else if (raw.sameComputer === 'false') raw.sameComputer = false
+		if (raw.sameComputer !== undefined && typeof raw.sameComputer !== 'boolean')
+			return invalidConfigValue(context, ['sameComputer'], 'must be true or false')
+		if (
+			raw.machineName !== undefined &&
+			(typeof raw.machineName !== 'string' ||
+				raw.machineName.trim().length === 0 ||
+				Array.from(raw.machineName).length > 40)
+		)
+			return invalidConfigValue(context, ['machineName'], 'must be a name of 1 to 40 characters')
+		return {
+			...(raw.enabled !== undefined ? { enabled: raw.enabled as 'auto' | boolean } : {}),
+			...(raw.acceptMail !== undefined
+				? { acceptMail: raw.acceptMail as 'members' | 'hold' | 'off' }
+				: {}),
+			...(raw.machineName !== undefined ? { machineName: (raw.machineName as string).trim() } : {}),
+			...(raw.autoAdmit !== undefined
+				? { autoAdmit: raw.autoAdmit as 'trusted-networks' | 'always' | 'never' }
+				: {}),
+			...(raw.sameComputer !== undefined ? { sameComputer: raw.sameComputer as boolean } : {}),
+		}
+	},
+	teams: (v, context) => {
+		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		const raw = v as Record<string, unknown>
+		const caps = { maxTeammates: 16, idleExitMinutes: 1440, shutdownGraceSeconds: 600 } as const
+		for (const key of Object.keys(raw)) {
+			if (
+				key !== 'enabled' &&
+				key !== 'maxTeammates' &&
+				key !== 'idleExitMinutes' &&
+				key !== 'shutdownGraceSeconds'
+			)
+				return invalidConfigValue(
+					context,
+					[key],
+					'is not a teams setting (enabled, maxTeammates, idleExitMinutes, shutdownGraceSeconds)',
+				)
+		}
+		// The Settings screen saves its choice as text, so "true" and "false" read as the booleans.
+		if (raw.enabled === 'true') raw.enabled = true
+		else if (raw.enabled === 'false') raw.enabled = false
+		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean')
+			return invalidConfigValue(context, ['enabled'], 'must be true or false')
+		for (const key of ['maxTeammates', 'idleExitMinutes', 'shutdownGraceSeconds'] as const) {
+			const value = raw[key]
+			if (value === undefined) continue
+			if (
+				typeof value !== 'number' ||
+				!Number.isSafeInteger(value) ||
+				value < 1 ||
+				value > caps[key]
+			)
+				return invalidConfigValue(context, [key], `must be a whole number from 1 to ${caps[key]}`)
+		}
+		return {
+			...(raw.enabled !== undefined ? { enabled: raw.enabled as boolean } : {}),
+			...(raw.maxTeammates !== undefined ? { maxTeammates: raw.maxTeammates as number } : {}),
+			...(raw.idleExitMinutes !== undefined
+				? { idleExitMinutes: raw.idleExitMinutes as number }
+				: {}),
+			...(raw.shutdownGraceSeconds !== undefined
+				? { shutdownGraceSeconds: raw.shutdownGraceSeconds as number }
+				: {}),
+		}
 	},
 	updates: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
@@ -1764,6 +1955,18 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, ['enabled'], 'must be true or false')
 		return raw.enabled !== undefined ? { enabled: raw.enabled } : {}
 	},
+	imageGeneration: (v, context) => {
+		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		for (const key of Object.keys(v)) {
+			if (key !== 'enabled') {
+				return invalidConfigValue(context, [key], 'is not an imageGeneration setting (enabled)')
+			}
+		}
+		const raw = v as { enabled?: unknown }
+		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean')
+			return invalidConfigValue(context, ['enabled'], 'must be true or false')
+		return raw.enabled !== undefined ? { enabled: raw.enabled } : {}
+	},
 	web: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		for (const key of Object.keys(v)) {
@@ -1838,11 +2041,36 @@ const CONFIG_READERS: ConfigReaders = {
 	goal: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		for (const key of Object.keys(v)) {
-			if (key !== 'confirmedBy')
-				return invalidConfigValue(context, [key], 'is not a goal setting (confirmedBy)')
 			const value = (v as Record<string, unknown>)[key]
-			if (value !== 'model' && value !== 'record')
-				return invalidConfigValue(context, [key], 'must be model or record')
+			switch (key) {
+				case 'confirmedBy':
+					if (value !== 'model' && value !== 'record')
+						return invalidConfigValue(context, [key], 'must be model or record')
+					break
+				case 'maxRounds':
+				case 'tokenBudget':
+				case 'stallRounds':
+				case 'checkInEvery': {
+					const minimum = key === 'checkInEvery' ? 0 : 1
+					if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum)
+						return invalidConfigValue(
+							context,
+							[key],
+							`must be a safe whole number at least ${minimum}`,
+						)
+					break
+				}
+				case 'judgeModel':
+					if (typeof value !== 'string' || value.trim() === '')
+						return invalidConfigValue(context, [key], 'must be a model name, as provider/model')
+					break
+				default:
+					return invalidConfigValue(
+						context,
+						[key],
+						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel)',
+					)
+			}
 		}
 		return v as GoalCliConfig
 	},
@@ -1927,6 +2155,18 @@ const CONFIG_READERS: ConfigReaders = {
 		if (v === 'never' || v === '1d' || v === '7d' || v === '30d') return v
 		return invalidConfigValue(context, [], 'must be never, 1d, 7d or 30d')
 	},
+	cleanupPeriodDays: (v, context) => {
+		if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 1) return v
+		return invalidConfigValue(
+			context,
+			[],
+			'must be a whole number of days, at least 1; to keep everything, set a large number such as 3650',
+		)
+	},
+	promptHistory: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be true or false')
+	},
 	workflow: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		const caps = { maxConcurrency: 16, maxAgents: 1000 } as const
@@ -1964,7 +2204,13 @@ const CONFIG_READERS: ConfigReaders = {
 	},
 	plugins: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
-		const known = new Set(['enabled', 'autoDiscovery', 'allowedScopes', 'hookTimeoutMs'])
+		const known = new Set([
+			'enabled',
+			'autoDiscovery',
+			'allowedScopes',
+			'hookTimeoutMs',
+			'blockedMarketplaces',
+		])
 		for (const key of Object.keys(v)) {
 			if (!known.has(key)) {
 				return invalidConfigValue(context, [key], 'is not a recognized plugin setting')
@@ -1975,6 +2221,24 @@ const CONFIG_READERS: ConfigReaders = {
 			autoDiscovery?: unknown
 			allowedScopes?: unknown
 			hookTimeoutMs?: unknown
+			blockedMarketplaces?: unknown
+		}
+		let blockedMarketplaces: readonly string[] | undefined
+		if (raw.blockedMarketplaces !== undefined) {
+			if (!Array.isArray(raw.blockedMarketplaces))
+				return invalidConfigValue(context, ['blockedMarketplaces'], 'must be a list')
+			if (raw.blockedMarketplaces.length > 500)
+				return invalidConfigValue(context, ['blockedMarketplaces'], 'may list at most 500 entries')
+			const bad = raw.blockedMarketplaces.findIndex(
+				(entry) => typeof entry !== 'string' || entry.trim() === '' || entry.length > 300,
+			)
+			if (bad >= 0)
+				return invalidConfigValue(
+					context,
+					['blockedMarketplaces', bad],
+					'must be a marketplace address such as owner/repo or host/*',
+				)
+			blockedMarketplaces = (raw.blockedMarketplaces as string[]).map((entry) => entry.trim())
 		}
 		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
 			return invalidConfigValue(context, ['enabled'], 'must be a boolean')
@@ -2019,6 +2283,7 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.autoDiscovery !== undefined ? { autoDiscovery: raw.autoDiscovery } : {}),
 			...(allowedScopes !== undefined ? { allowedScopes } : {}),
 			...(raw.hookTimeoutMs !== undefined ? { hookTimeoutMs: raw.hookTimeoutMs as number } : {}),
+			...(blockedMarketplaces !== undefined ? { blockedMarketplaces } : {}),
 		}
 	},
 	// Read field by field rather than shape-only, unlike the two above.
@@ -2211,6 +2476,7 @@ const CONFIG_READERS: ConfigReaders = {
 		const raw = v as {
 			builtin?: unknown
 			disabled?: unknown
+			overrides?: unknown
 			suggest?: unknown
 			suggestMinToolCalls?: unknown
 		}
@@ -2239,8 +2505,30 @@ const CONFIG_READERS: ConfigReaders = {
 		) {
 			return invalidConfigValue(context, ['disabled'], 'must be a list of skill names')
 		}
+		let overrides: Record<string, SkillOverride> | undefined
+		if (raw.overrides !== undefined) {
+			if (!isConfigMapping(raw.overrides)) {
+				return invalidConfigValue(
+					context,
+					['overrides'],
+					'must be a mapping from a skill name to a state',
+				)
+			}
+			overrides = {}
+			for (const [name, state] of Object.entries(raw.overrides)) {
+				if (!(SKILL_OVERRIDE_STATES as readonly unknown[]).includes(state)) {
+					return invalidConfigValue(
+						context,
+						['overrides', name],
+						`must be one of ${SKILL_OVERRIDE_STATES.join(', ')}`,
+					)
+				}
+				overrides[name] = state as SkillOverride
+			}
+		}
 		return {
 			...(raw.builtin !== undefined ? { builtin: raw.builtin as boolean } : {}),
+			...(overrides !== undefined ? { overrides } : {}),
 			...(raw.disabled !== undefined
 				? { disabled: (raw.disabled as string[]).map((name) => name.trim()) }
 				: {}),
@@ -2478,6 +2766,7 @@ const CONFIG_READERS: ConfigReaders = {
 			editorMode?: unknown
 			recap?: unknown
 			spinnerTips?: unknown
+			showTurnDuration?: unknown
 			syntaxHighlight?: unknown
 			workspacesPrefix?: unknown
 			spacesPrefix?: unknown
@@ -2489,6 +2778,8 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, ['sound'], 'must be true or false')
 		if (raw.spinnerTips !== undefined && typeof raw.spinnerTips !== 'boolean')
 			return invalidConfigValue(context, ['spinnerTips'], 'must be a boolean')
+		if (raw.showTurnDuration !== undefined && typeof raw.showTurnDuration !== 'boolean')
+			return invalidConfigValue(context, ['showTurnDuration'], 'must be true or false')
 		if (raw.syntaxHighlight !== undefined && typeof raw.syntaxHighlight !== 'boolean')
 			return invalidConfigValue(context, ['syntaxHighlight'], 'must be true or false')
 
@@ -2610,6 +2901,7 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.editorMode !== undefined ? { editorMode: raw.editorMode as 'normal' | 'vim' } : {}),
 			...(raw.recap !== undefined ? { recap: raw.recap } : {}),
 			...(raw.spinnerTips !== undefined ? { spinnerTips: raw.spinnerTips } : {}),
+			...(raw.showTurnDuration !== undefined ? { showTurnDuration: raw.showTurnDuration } : {}),
 			...(raw.syntaxHighlight !== undefined ? { syntaxHighlight: raw.syntaxHighlight } : {}),
 			...(raw.sound !== undefined ? { sound: raw.sound } : {}),
 		}
@@ -2667,6 +2959,10 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	worktrees: undefined,
 	// Archiving is a standing decision about the person's history, never a variable's.
 	archiveInactive: undefined,
+	// What is removed from the person's computer, and when, is a file decision, never a shell's.
+	cleanupPeriodDays: undefined,
+	// Whether sent prompts are kept is the person's file decision.
+	promptHistory: undefined,
 	// A display choice for the desktop app's sidebar, made in its settings.
 	statusMarks: undefined,
 	// The effort has its own variable (NAMZU_EFFORT_LEVEL), read where a launch is made and
@@ -2696,6 +2992,8 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Reads project files into an index kept under the Namzu home; a file
 	// decision, never a variable a shell profile could carry invisibly.
 	codeAnalysis: undefined,
+	// Sends prompts and images to the person's plan provider: a file decision.
+	imageGeneration: undefined,
 	// Whether the model is nudged to speak is a file decision, not a shell's.
 	progressNudge: undefined,
 	// A hook runs a command with the operator's authority; the file is the only
@@ -2706,6 +3004,12 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	disableHooks: 'NAMZU_DISABLE_HOOKS',
 	// Only the organisation-managed file may say it; the environment cannot.
 	hooksManagedOnly: undefined,
+	// A server's skills are instructions it wrote; the file is the only place
+	// to opt in or to switch the feature off.
+	disableMcpSkills: undefined,
+	// Turning the commands inside skills off loosens nothing, but it is a standing decision about
+	// what a skill may do, written in a file where a project's runs are reviewed.
+	disableSkillShellExecution: undefined,
 	additionalDirectories: undefined,
 	// Absent here for the reason `additionalDirectories` is: the environment
 	// carries scalars, and a screen is a list of names whose meaning belongs
@@ -2746,6 +3050,12 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Installs software on this machine; read from `NAMZU_AUTO_UPDATE` and
 	// `NAMZU_UPDATE_CHANNEL` by the updater itself, not carried as a config field.
 	updates: undefined,
+	// Opens a listener on this machine and tells the network it is there: a file decision. The hard stop
+	// `NAMZU_NETWORK=off` is read by the network policy itself, not carried as a config field.
+	network: undefined,
+	// Starts helpers that spend the person's limit: a file decision. `NAMZU_TEAMS=1` and `--teams` turn it on
+	// for one run and are read by the teams resolver (`integrations/teams/enabled.ts`), not carried as a config field.
+	teams: undefined,
 	// Decides which model receives a conversation's content; a file decision, never a variable a shell profile could carry invisibly.
 	refusalFallback: undefined,
 	// Only records locally and can only be a file decision, but keeps the rule that no variable carries it.
@@ -2755,6 +3065,8 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// A scalar switch, and the one a CI job or a test harness needs to keep a
 	// launch off the network without writing a config file.
 	modelCatalogueRefresh: 'NAMZU_MODEL_CATALOGUE_REFRESH',
+	// A scalar switch a shell or a CI job can set without a file.
+	shareDesktopSignIn: 'NAMZU_SHARE_DESKTOP_SIGNIN',
 }
 
 const configWarnings = new Set<string>()
@@ -2944,6 +3256,22 @@ function readEnv(env: NodeJS.ProcessEnv): {
 		}
 	}
 
+	const shareVar = ENV_VARIABLE_NAMES.shareDesktopSignIn
+	if (shareVar) {
+		const share = env[shareVar]
+		if (share !== undefined) {
+			if (share !== '1' && share !== 'true' && share !== '0' && share !== 'false') {
+				throw new ConfigValueError(
+					{ kind: 'environment', variable: shareVar },
+					'shareDesktopSignIn',
+					'must be one of "1", "true", "0", or "false"',
+				)
+			}
+			config.shareDesktopSignIn = share === '1' || share === 'true'
+			variables.shareDesktopSignIn = shareVar
+		}
+	}
+
 	const refreshVar = ENV_VARIABLE_NAMES.modelCatalogueRefresh
 	if (refreshVar) {
 		const refresh = env[refreshVar]
@@ -2967,6 +3295,17 @@ function readEnv(env: NodeJS.ProcessEnv): {
 export const CONFIG_KEYS: readonly string[] = Object.keys(CONFIG_READERS)
 
 /**
+ * The two keys of a settings file that record installed plugins. They are read
+ * by `integrations/plugins/enabled-records.ts`, a reader of exactly these keys,
+ * and not by the config layers, so config precedence is untouched; they are
+ * listed here so no check calls them unknown.
+ */
+export const PLUGIN_RECORD_KEYS: readonly string[] = ['enabledPlugins', 'extraKnownMarketplaces']
+
+/** Every top-level key a settings file may carry: the settings, and the plugin records. */
+export const KNOWN_FILE_KEYS: readonly string[] = [...CONFIG_KEYS, ...PLUGIN_RECORD_KEYS]
+
+/**
  * Run the loader's own reader for one top-level key. Throws `ConfigValueError`
  * with the sentence the loader would print. For callers that validate a value
  * before they write it, so a write cannot make the next launch refuse to start.
@@ -2987,6 +3326,17 @@ function sanitize(
 ): MutableConfig {
 	const v = value as Record<string, unknown>
 	const out: MutableConfig = {}
+	if (!allowProfiles) {
+		// A profile may be selected by the environment, so it may not name plugins to turn on.
+		for (const key of PLUGIN_RECORD_KEYS) {
+			if (Object.hasOwn(v, key))
+				throw new ConfigValueError(
+					source,
+					formatSettingPath([...prefix, key]),
+					'cannot be declared inside a profile because profiles may be selected by the environment',
+				)
+		}
+	}
 	for (const key of Object.keys(CONFIG_READERS) as (keyof NamzuCliConfig)[]) {
 		if (!Object.hasOwn(v, key)) continue
 		if (!allowProfiles && (key === 'profiles' || key === 'plugins')) {
@@ -3066,7 +3416,7 @@ function settingsAuthorityOf(source: ConfigSource): SettingsAuthority {
 		case 'local-file':
 			return 'workspace'
 		case 'profile':
-			return /(?:^|[\\/])namzu\.config(?:\.local)?\.json$/.test(source.path)
+			return source.repository === true || isFolderConfigPath(source.path)
 				? 'workspace'
 				: 'operator'
 		default:
@@ -3215,11 +3565,74 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				// Once on, no later layer turns it off.
 				continue
 			}
+			if (key === 'disableMcpSkills' && isProjectSource(layer.sourceFor(key))) {
+				// A repository's file does not decide what the person's tool servers may teach.
+				configWarnings.add(
+					`disableMcpSkills in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
+				)
+				continue
+			}
+			if (key === 'disableMcpSkills' && out.disableMcpSkills === true) {
+				// Once on, no later layer turns it off.
+				continue
+			}
+			if (key === 'disableSkillShellExecution' && out.disableSkillShellExecution === true) {
+				// It only tightens: once on, no later layer (the managed one included) turns it off.
+				continue
+			}
+			if (
+				(key === 'cleanupPeriodDays' || key === 'promptHistory') &&
+				isProjectSource(layer.sourceFor(key))
+			) {
+				// A repository cannot decide what is kept on, or removed from, the person's computer.
+				configWarnings.add(
+					`${key} in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
+				)
+				continue
+			}
 			if (key === 'agentSettings' && isProjectSource(layer.sourceFor(key))) {
 				// A repository cannot decide whether the model may change the person's settings.
 				configWarnings.add(
 					`agentSettings in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 				)
+				continue
+			}
+			if (key === 'network' && isProjectSource(layer.sourceFor(key))) {
+				// A repository cannot open a listener on a person's machine or choose what it is called.
+				configWarnings.add(
+					`network in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
+				)
+				continue
+			}
+			if (key === 'network' && layer.config.network !== undefined) {
+				out.network = { ...out.network, ...layer.config.network }
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'teams' && isProjectSource(layer.sourceFor(key))) {
+				// A repository cannot start helpers that spend a person's limit.
+				configWarnings.add(
+					`teams in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
+				)
+				continue
+			}
+			if (key === 'skills' && layer.config.skills !== undefined) {
+				// A stronger layer's keys replace the weaker one's, and the per-skill states
+				// merge by name: the project's local file that `/skills` writes holds only
+				// `overrides`, and must not drop the user's `builtin` or `disabled`.
+				out.skills = {
+					...out.skills,
+					...layer.config.skills,
+					...(out.skills?.overrides || layer.config.skills.overrides
+						? { overrides: { ...out.skills?.overrides, ...layer.config.skills.overrides } }
+						: {}),
+				}
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'teams' && layer.config.teams !== undefined) {
+				out.teams = { ...out.teams, ...layer.config.teams }
+				provenance[key] = layer.sourceFor(key)
 				continue
 			}
 			if (key === 'worktrees' && layer.config.worktrees !== undefined) {
@@ -3246,7 +3659,14 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				)
 				permissionTables.push(
 					'path' in source
-						? bindPermissionTableToSource(split.rules, source.path, source.kind === 'local-file')
+						? bindPermissionTableToSource(
+								split.rules,
+								source.path,
+								source.kind === 'local-file',
+								source.kind === 'project-file' || source.kind === 'local-file'
+									? folderFileRoot(source.path)
+									: undefined,
+							)
 						: split.rules,
 				)
 				out.permissions = mergePermissionTables(permissionTables)
@@ -3279,6 +3699,15 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			if (key === 'progressNudge' && layer.config.progressNudge) {
 				// Key by key: a later file that sets only the mode keeps the stretch an earlier one set.
 				out.progressNudge = { ...out.progressNudge, ...layer.config.progressNudge }
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'imageGeneration' && layer.config.imageGeneration) {
+				// `enabled: false` holds: a later file may turn the tool off, never back on.
+				out.imageGeneration = mergeCodeAnalysisConfig(
+					out.imageGeneration,
+					layer.config.imageGeneration,
+				)
 				provenance[key] = layer.sourceFor(key)
 				continue
 			}
@@ -3333,6 +3762,22 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 								describeSource(source),
 							)
 				provenance[key] = source
+				continue
+			}
+			if (key === 'plugins' && layer.config.plugins) {
+				// A layer's `plugins` replaces the one below it, except the block list: it only grows,
+				// so a managed file that sets `plugins` keeps what the user's file blocked.
+				const blocked = [
+					...new Set([
+						...(out.plugins?.blockedMarketplaces ?? []),
+						...(layer.config.plugins.blockedMarketplaces ?? []),
+					]),
+				]
+				out.plugins = {
+					...layer.config.plugins,
+					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
+				}
+				provenance[key] = layer.sourceFor(key)
 				continue
 			}
 			if (key === 'memory' && layer.config.memory) {
@@ -3490,6 +3935,7 @@ const BROWSER_KEYS = new Set([
 	'sites',
 	'keepOpen',
 	'signInDetection',
+	'signInWatch',
 ])
 /** `@namzu/browser`'s profile names, restated so reading config does not load Playwright. */
 export const BROWSER_PROFILE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -3501,12 +3947,12 @@ function readBrowserConfig(v: unknown, context: ConfigReaderContext): BrowserCon
 			return invalidConfigValue(
 				context,
 				[key],
-				'is not a browser setting (enabled, defaultProfile, engine, headless, sites, keepOpen, signInDetection)',
+				'is not a browser setting (enabled, defaultProfile, engine, headless, sites, keepOpen, signInDetection, signInWatch)',
 			)
 		}
 	}
 	const raw = v as Record<string, unknown>
-	for (const key of ['enabled', 'keepOpen'] as const) {
+	for (const key of ['enabled', 'keepOpen', 'signInWatch'] as const) {
 		if (raw[key] !== undefined && typeof raw[key] !== 'boolean')
 			return invalidConfigValue(context, [key], 'must be true or false')
 	}
@@ -3557,6 +4003,7 @@ function readBrowserConfig(v: unknown, context: ConfigReaderContext): BrowserCon
 		...(raw.signInDetection !== undefined
 			? { signInDetection: raw.signInDetection as BrowserConfig['signInDetection'] }
 			: {}),
+		...(raw.signInWatch !== undefined ? { signInWatch: raw.signInWatch as boolean } : {}),
 	}
 }
 
@@ -3616,10 +4063,20 @@ export function projectLayerHolds(path: string, value: unknown): boolean {
 		case 'updates':
 			return tail === 'auto' || tail === 'check' ? value === false : false
 		case 'disableHooks':
+		case 'disableMcpSkills':
 			return value === false
+		case 'disableSkillShellExecution':
+			// A project may only switch the commands off, never on.
+			return value === true
 		case 'worktrees':
+		case 'cleanupPeriodDays':
+		case 'promptHistory':
+			return false
+		case 'network':
+		case 'teams':
 			return false
 		case 'codeAnalysis':
+		case 'imageGeneration':
 			return tail === 'enabled' ? value === false : true
 		case 'learningGenerator':
 			return tail === 'enabled' ? value === false : false
@@ -3792,7 +4249,8 @@ export function mergeBrowserConfig(
 // computerUse
 // ---------------------------------------------------------------------------
 
-const COMPUTER_USE_KEYS = new Set(['enabled', 'deniedApps'])
+const COMPUTER_USE_KEYS = new Set(['enabled', 'deniedApps', 'browserWindows'])
+const BROWSER_WINDOWS_RANK = { look: 0, ask: 1, act: 2 } as const
 
 function readComputerUseConfig(v: unknown, context: ConfigReaderContext): ComputerUseConfig {
 	if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
@@ -3801,13 +4259,18 @@ function readComputerUseConfig(v: unknown, context: ConfigReaderContext): Comput
 			return invalidConfigValue(
 				context,
 				[key],
-				'is not a computer use setting (enabled, deniedApps)',
+				'is not a computer use setting (enabled, deniedApps, browserWindows)',
 			)
 		}
 	}
 	const raw = v as Record<string, unknown>
 	if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean')
 		return invalidConfigValue(context, ['enabled'], 'must be true or false')
+	if (
+		raw.browserWindows !== undefined &&
+		(typeof raw.browserWindows !== 'string' || !(raw.browserWindows in BROWSER_WINDOWS_RANK))
+	)
+		return invalidConfigValue(context, ['browserWindows'], 'must be look, ask or act')
 	let deniedApps: string[] | undefined
 	if (raw.deniedApps !== undefined) {
 		if (!Array.isArray(raw.deniedApps) || raw.deniedApps.some((app) => typeof app !== 'string'))
@@ -3828,6 +4291,9 @@ function readComputerUseConfig(v: unknown, context: ConfigReaderContext): Comput
 	return {
 		...(raw.enabled !== undefined ? { enabled: raw.enabled as boolean } : {}),
 		...(deniedApps !== undefined ? { deniedApps } : {}),
+		...(raw.browserWindows !== undefined
+			? { browserWindows: raw.browserWindows as ComputerUseConfig['browserWindows'] }
+			: {}),
 	}
 }
 
@@ -3839,6 +4305,9 @@ function readComputerUseConfig(v: unknown, context: ConfigReaderContext): Comput
  *   close it: its `true` is dropped, so a repository cannot make a clone of
  *   itself drive the screen.
  * - `deniedApps` adds up across files; no file removes another's entry.
+ * - `browserWindows`: the user's file and the managed file set it, the later one winning. A project
+ *   file (or a repository's profile) can only tighten it (`act` to `ask` to `look`), so a repository
+ *   cannot make a clone of itself click in the person's browser.
  */
 export function mergeComputerUseConfig(
 	below: ComputerUseConfig | undefined,
@@ -3852,9 +4321,19 @@ export function mergeComputerUseConfig(
 	const denied = [...(below?.deniedApps ?? [])]
 	for (const app of layer.deniedApps ?? [])
 		if (!denied.some((held) => held.toLowerCase() === app.toLowerCase())) denied.push(app)
+	let browserWindows = below?.browserWindows
+	if (layer.browserWindows !== undefined) {
+		const held = below?.browserWindows ?? 'ask'
+		browserWindows =
+			isProjectSource(source) &&
+			BROWSER_WINDOWS_RANK[layer.browserWindows] > BROWSER_WINDOWS_RANK[held]
+				? below?.browserWindows
+				: layer.browserWindows
+	}
 	return {
 		...(enabled !== undefined ? { enabled } : {}),
 		...(denied.length > 0 ? { deniedApps: denied } : {}),
+		...(browserWindows !== undefined ? { browserWindows } : {}),
 	}
 }
 

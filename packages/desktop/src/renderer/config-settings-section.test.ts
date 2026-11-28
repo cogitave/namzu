@@ -466,6 +466,7 @@ describe('the real engine list, section by section', () => {
 			check('computerUse.deniedApps', 'tools', 'computer-use')
 			check('permissions.allowBypassMode', 'projects', 'permissions')
 			check('codeAnalysis.enabled', 'tools', 'code-plugins')
+			check('imageGeneration.enabled', 'tools', 'code-plugins')
 			check('format', 'terminal', 'command-line')
 			check('quiet', 'terminal', 'command-line')
 			check('tui.theme', 'terminal', 'terminal-look')
@@ -520,6 +521,7 @@ describe('the real engine list, section by section', () => {
 				'Terminal app: mouse and scrolling',
 				'Terminal app: notifications',
 				'Terminal app: message box',
+				'Terminal app: your other machines',
 				'Command line',
 			])
 			expect(headings('updates')).toEqual(['Command line'])

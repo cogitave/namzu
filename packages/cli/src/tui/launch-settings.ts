@@ -19,7 +19,7 @@ export interface TuiLaunchSettings {
 	readonly account?: string
 	readonly model?: string
 	readonly effort?: ReasoningEffort
-	/** `--fast`: start with fast inference on, if the model takes it. */
+	/** `--fast`: start with fast inference on (the fast tier), if the model takes it. */
 	readonly fast?: boolean
 	/** The saved `fast` setting: the same start as `--fast`, worded as a saved choice when refused. */
 	readonly savedFast?: boolean
@@ -34,6 +34,8 @@ export interface TuiLaunchSettings {
 	 * or a reload.
 	 */
 	readonly message?: string
+	/** `--name`: the name this launch's conversation is listed under, applied once the composer is ready. */
+	readonly name?: string
 }
 
 /** Whether any flag changes which providers or models the session starts on. */

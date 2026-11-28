@@ -58,6 +58,23 @@ scheduled run has no one to review a script and no `workflow` tool; with the
 (adversarial verify, judge panel, loop until dry, completeness critic) and
 keeps `Agent` calls with a `workflow` label for small fan-outs.
 
+Hypermode stays a mode for substantial work, and its reminder adds three rules
+for delegating: hand over only independent scopes that the main agent will not
+read itself; once a scope is delegated, do not do the same work in the main
+conversation, wait for the result; and when a result arrives late, say in the
+answer what was applied and what was dropped. The workflow launch notice says
+the same: carry on only with work that does not overlap the run's scopes, or end
+the turn.
+
+### Memory nudge
+
+After the same kind of command failure twice (the same exit status, with a
+"command not found" line counting as exit 127) or once right after a compaction,
+a hidden reminder suggests saving a one- or two-line lesson about the machine or
+project with `save_memory`. It speaks once per failure pair or compaction, a
+memory save closes it, it is read from the conversation alone (a resumed
+conversation needs no counter), and it is not shown to the person.
+
 ## The review
 
 Starting a workflow is reviewed like a destructive call, before anything runs.
@@ -122,7 +139,7 @@ under `d`. A script whose `meta` cannot be read is still shown, with the reason.
 | Situation | What happens |
 |---|---|
 | `prompt`, `accept-edits` or `auto` mode with a person at the terminal | the review above |
-| `bypass` mode (`--yolo`, `--dangerously-skip-permissions`, "bypass permissions on") | it starts without asking, like any other call |
+| `bypass` mode (`--dangerously-skip-permissions`, "bypass permissions on") | it starts without asking, like any other call |
 | `plan` or `strict` mode | refused by the mode, as any change is |
 | no one to ask (`exec`, `exec --json`) and not `bypass` | refused, in words the model can pass on, naming `--permission-mode bypass` |
 
@@ -187,8 +204,12 @@ A workflow's agents ask their questions through the review channel of the turn
 that started the workflow, but for as long as the workflow runs, not only for as
 long as that turn does: an approval for an agent's `edit` appears on screen even
 when the model's turn is over, under the permission mode the operator has chosen
-at that moment. Leaving the conversation (`/resume`, `/new`) stops running
-workflows.
+at that moment. A turn that is stopped (Esc, or a refused call that ends the turn)
+does not stop a run it started: a run ends only when it finishes, when it is
+stopped on purpose (`x` in `/workflows`, or the model's `stop_task`), or when the
+program ends it. Leaving the conversation (`/resume`, `/new`) and closing the
+session do the last: the run is cut short, and the notice is kept beside its
+journal (see [Resuming a run](#resuming-a-run)).
 
 Limits come from the configuration below, or the SDK defaults: at most `min(16, CPUs − 2)` agents (at least 2) run at
 once, 1000 start per run, one value crossing the bridge is at most 1 MiB, and the
@@ -278,16 +299,29 @@ the detail, a frameless dialog (side by side from 64 columns, one list at a time
 
 1. **Phases**: the number (turning `✔` or `✘`), the title, and `done/total`.
    Phases the script declared in `meta.phases` are listed from the start in the
-   declared order; one nothing has started in is dim, with no count. Esc goes
-   back to the row. `x` stops the whole run: queued agents never start, running
-   ones are cancelled.
+   declared order; one nothing has started in is dim, with no count. Esc closes
+   the view and the message box has the keyboard again. `x` stops the whole run: queued agents never start, running
+   ones are cancelled. The model can stop a run it started the same way with
+   `stop_task` and the run id (see [Stopping delegated work](delegated-work.md#stopping-delegated-work)):
+   the journal is kept, so a later `workflow` call with `resumeFromRunId` reuses
+   the finished agents.
    A phase whose agents were all skipped shows `✘`, not the tick: the tick is
    for a phase where something finished. The phase's detail text (from
-   `meta.phases`) sits right under its title in the right-hand pane. The last
+   `meta.phases`) shows under its row on narrow terminals only; side by side the
+   agents column starts right under its title. The last
    `log()` line the script wrote shows under the header, the two before it dim
    (three lines from 30 terminal rows, one from 24, none below 24); the rail
    row never shows them.
-2. **`<phase> · N agents · D done`**: each agent as `✔` done, `✘` failed or skipped, `●`
+   The detail takes the place of the input box and the status line, directly under the
+   conversation: while it is open neither is drawn (the box keeps its draft and cursor
+   for when the view closes), and its box fills the rest of the screen whatever it lists,
+   at least `max(12, min(avail − 1, rows − 6))` rows (8 on a terminal of 24 rows or
+   fewer) where `avail` is the screen less ten rows of conversation; a long list scrolls
+   inside it. The key line under the box says only what applies: `↑↓ select · x stop
+   workflow · esc back` on the phases, `↑↓ agent · enter view · x skip · esc back` on the
+   agents (`x stop` for agents that are not a run's). Space still closes the view but is
+   not listed.
+2. **`<phase> · N agents`**: each agent as `✔` done, `✘` failed or skipped, `●`
    running or `◌` queued, with its label, type, model, what it wrote (and, from 110 columns, what it was sent and had cached) and time. A phase
    nothing has started in says `Not started yet`. `x` skips the selected agent:
    a queued one never starts, a running one is cancelled, and its `agent()`
@@ -351,7 +385,7 @@ gives the model the one message above, lets it take a reporting turn, and only
 then closes the session. The text printed (or the final `done`) is the report
 turn's. The `Tokens:` line on stderr (and `budget` in `exec --json`) is what the whole command spent: the first turn plus the reporting turn for `own`, and for `including descendants` also the workflow's agents, which are counted on the run and not on the turn. A first turn that failed or paused is not waited on. Nobody is there to
 review the script, so a headless run may start a workflow only in `bypass` mode
-(`--yolo`, `--dangerously-skip-permissions`) or the unattended default; in `prompt`,
+(`--dangerously-skip-permissions`) or the unattended default; in `prompt`,
 `accept-edits`, `auto`, `strict` and `plan` the model is told why it was refused.
 
 ## `/workflows`
@@ -394,6 +428,15 @@ or was skipped starts running again, and so does everything after it. A call
 that was cut off by a stop or a closed session runs again without ending reuse.
 Resuming a finished run is allowed (every unchanged call replays), and resumes
 compound. Nothing resumes by itself.
+
+A run that was going when the session closed or the person left the
+conversation is told to the model the next time that conversation is opened (the
+same message a run that never recorded an end gets): its run id, how many agents
+had finished, and the `resumeFromRunId` call, with the instruction that when the
+person says to continue the model resumes the run rather than redoing its work
+by hand or starting a new one, and says so in one line. A journal that cannot be
+resumed on this machine is reported as one to start again. A run the person or
+the model stopped is not announced this way: its end was already told.
 
 A resume goes through the same review as a start. It also shows which run it
 continues and what it can reuse:
@@ -459,7 +502,8 @@ queued and done counts and whether it is progressing, waiting or stalled; it is
 refreshed for each request and is not a completion notification.
 `agent_task_list` with `run_id` reads one run, ended or not: phase, counts, the
 last `log()` lines, previews of what finished agents answered (marked as data)
-and elapsed time, never an estimate of the end. The launch receipt allows one
+and elapsed time, never an estimate of the end. A run that ended in this session
+stays in the listing with `ended_ms_ago`, the milliseconds since it finished. The launch receipt allows one
 such read when the person asks how it is going and still forbids polling in a
 loop.
 

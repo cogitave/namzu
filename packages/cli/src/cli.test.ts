@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -42,7 +42,13 @@ describe('runCli', () => {
 	const invoke = (args: string[]) => runCli({ argv: ['node', 'namzu', ...args] })
 
 	it('does not silently ignore the interactive output schema on a subcommand', async () => {
-		const code = await invoke(['--output-schema', '/unused/schema.json', 'providers-json'])
+		const code = await invoke([
+			'--output-schema',
+			'/unused/schema.json',
+			'providers',
+			'list',
+			'--json',
+		])
 		expect(code).toBe(64)
 		expect(stderr).toContain('--output-schema applies to the interactive TUI')
 	})
@@ -54,27 +60,29 @@ describe('runCli', () => {
 	})
 
 	it('refuses the launch flags on a subcommand instead of ignoring them', async () => {
-		expect(await invoke(['--model', 'm', '--effort', 'high', 'providers-json'])).toBe(64)
+		expect(await invoke(['--model', 'm', '--effort', 'high', 'providers', 'list', '--json'])).toBe(
+			64,
+		)
 		expect(stderr).toContain('--model, --effort apply to the interactive TUI, not this subcommand')
 	})
 
 	it('refuses --fast on a subcommand instead of ignoring it', async () => {
-		expect(await invoke(['--fast', 'providers-json'])).toBe(64)
+		expect(await invoke(['--fast', 'providers', 'list', '--json'])).toBe(64)
 		expect(stderr).toContain('--fast apply to the interactive TUI, not this subcommand')
 	})
 
-	it('refuses --message on a subcommand instead of ignoring it', async () => {
-		expect(await invoke(['--message', 'hi', 'providers-json'])).toBe(64)
+	it('refuses the first message on a subcommand instead of ignoring it', async () => {
+		expect(await invoke(['--message', 'hi', 'providers', 'list', '--json'])).toBe(64)
 		expect(stderr).toContain('--message apply to the interactive TUI, not this subcommand')
 	})
 
-	it('refuses --message on resume: a resumed conversation never gets a first message', async () => {
+	it('refuses the first message on resume: a resumed conversation never gets one', async () => {
 		expect(await invoke(['--message', 'hi', 'resume', 'abc'])).toBe(64)
 		expect(flat(stderr)).toContain('not sent when resuming')
 	})
 
 	it('refuses -c and -r on a subcommand or on resume instead of ignoring them', async () => {
-		expect(await invoke(['-c', 'providers-json'])).toBe(64)
+		expect(await invoke(['-c', 'providers', 'list', '--json'])).toBe(64)
 		expect(stderr).toContain('--continue apply to the interactive TUI, not this subcommand')
 		stderr = ''
 		expect(await invoke(['-c', 'resume', 'abc'])).toBe(64)
@@ -96,6 +104,24 @@ describe('runCli', () => {
 		)
 	})
 
+	it('keeps --fast a flag with no value, so a word after it is never read as a tier', async () => {
+		expect(await invoke(['--help'])).toBe(0)
+		expect(flat(stdout)).toMatch(/--fast +Start with fast inference on for this launch only/u)
+		expect(flat(stdout)).not.toMatch(/--fast (\[|<)/u)
+	})
+
+	it('parses --fast as a bare flag: the word after it is never taken as its value', async () => {
+		expect(await invoke(['--fast', '--model', 'gpt-5.5'])).toBe(0)
+		expect(stdout).toContain('interactive TUI requires a terminal')
+		stdout = ''
+		stderr = ''
+		// A value-taking flag would swallow the first word and start the session; a bare
+		// flag leaves both as arguments, and a launch takes one prompt.
+		expect(await invoke(['--fast', 'ultrafast', 'now'])).not.toBe(0)
+		expect(flat(stderr)).toContain('Too many arguments')
+		expect(stdout).not.toContain('interactive TUI requires a terminal')
+	})
+
 	it('lists the launch flags in --help', async () => {
 		expect(await invoke(['--help'])).toBe(0)
 		for (const flag of [
@@ -104,7 +130,7 @@ describe('runCli', () => {
 			'--effort <level>',
 			'--fast',
 			'--permission-mode <mode>',
-			'--message <text>',
+			'-p, --print',
 			'-c, --continue',
 			'-r, --resume [value]',
 		])
@@ -117,15 +143,12 @@ describe('runCli', () => {
 		// Commander prints help to stdout.
 		expect(stdout).toContain('namzu')
 		expect(stdout).toContain('doctor')
-		// `providers-json` is a command; bare `providers` is not, and the
-		// difference is invisible to `toContain('providers')` — that assertion
-		// stayed green through the removal of the `providers` profile command
-		// because `providers-json` contains it as a prefix. This is the same
-		// trap `tools` fell into below, so it is anchored the same way: the
-		// sibling must be present, and the removed command must be absent as a
-		// command rather than as a substring.
-		expect(stdout).toMatch(/^\s+providers-json\b/m)
-		expect(stdout).not.toMatch(/^\s+providers\s/m)
+		// `providers` is the area that lists providers and models, and the
+		// hyphenated `providers-json` is gone: anchored to the command column
+		// so a substring cannot stand in for either.
+		expect(stdout).toMatch(/^\s+providers\b/m)
+		expect(stdout).not.toMatch(/^\s+providers-json\b/m)
+		expect(stdout).not.toMatch(/^\s+skills-json\b/m)
 		expect(stdout).toContain('skills')
 		expect(stdout).toContain('serve')
 		// Anchored to the command column, like `providers-json` above: a
@@ -136,7 +159,7 @@ describe('runCli', () => {
 		// could type, which is the defect. Deleting the line in `cli.ts` that
 		// registers it must fail HERE.
 		expect(stdout).toMatch(/^\s+drain\b/m)
-		expect(stdout).toMatch(/^\s+upgrade\b/m)
+		expect(stdout).toMatch(/^\s+update\b/m)
 		// `tools` was asserted here until the peer-daemon removal deleted the
 		// command. The assertion kept passing, because "tools" also occurs in
 		// the --dangerously-skip-permissions description ("Run tools without
@@ -162,13 +185,17 @@ describe('runCli', () => {
 		expect(stdout).toMatch(/\d+\.\d+\.\d+/)
 	})
 
-	it('unknown command returns sysexits EX_USAGE (64)', async () => {
-		const code = await invoke(['definitely-not-a-command'])
-		expect(code).toBe(64)
-		// Commander chooses between "unknown command" and "too many arguments"
-		// depending on whether a default action is registered. Either wording
-		// is acceptable — the contract is the sysexit code, not the message.
-		expect(stderr).toMatch(/unknown command|too many arguments/i)
+	it('refuses a first message given twice, by --message and after --', async () => {
+		expect(await invoke(['--message=hi', '--', 'x'])).toBe(64)
+		expect(flat(stderr)).toContain('Give the first message once')
+	})
+
+	it('a word that is not a command is the prompt; two loose words are refused with EX_USAGE (64)', async () => {
+		expect(await invoke(['definitely-not-a-command'])).toBe(0)
+		expect(stdout).toContain('interactive TUI requires a terminal')
+		stderr = ''
+		expect(await invoke(['definitely', 'not-a-command'])).toBe(64)
+		expect(flat(stderr)).toMatch(/too many arguments/i)
 	})
 
 	it.each([
@@ -181,20 +208,186 @@ describe('runCli', () => {
 	])('a removed command %j is unknown, and the error names exec', async (args, name, hint) => {
 		const code = await invoke(args)
 		expect(code).toBe(64)
-		// Commander's own wording, not "too many arguments", which is what the
+		// One line naming the replacement; not "too many arguments", which is what the
 		// root command's default action would otherwise make of the name.
-		expect(stderr).toContain(`Unknown command '${name}'.`)
 		expect(stderr).not.toContain('too many arguments')
 		expect(flat(stderr)).toContain(hint)
-		// The sentence, then the replacement command. No second pointer to --help.
-		expect(stderr.trim().split('\n')[0]).toBe(`Unknown command '${name}'.`)
+		expect(stderr).toContain(`namzu ${name}`)
+		// The one sentence (wrapped to the terminal width), with no second pointer to --help.
 		expect(stderr).not.toContain('--help')
+		expect(stderr).not.toMatch(/Unknown command/)
 	})
 
-	it('lists exec with its alias, and neither removed command', async () => {
+	it.each([
+		['skills-json', 'namzu skills list --json'],
+		['providers-json', 'namzu providers list --json'],
+	])('the hyphenated %s prints one line naming its replacement and exits 64', async (name, now) => {
+		expect(await invoke([name])).toBe(64)
+		expect(flat(stderr)).toContain(`This command is now \`${now}\`.`)
+		expect(stderr.trim().split('\n')).toHaveLength(1)
+	})
+
+	it.each([
+		[['upgrade'], '`namzu upgrade` is now `namzu update`.'],
+		[['upgrade', '--check'], '`namzu upgrade` is now `namzu update`.'],
+		[['login', 'claude'], '`namzu login` is now `namzu auth login`.'],
+		[['logout'], '`namzu logout` is now `namzu auth logout`.'],
+	])('the retired %j prints one line naming its replacement and exits 64', async (args, line) => {
+		expect(await invoke(args)).toBe(64)
+		expect(flat(stderr)).toContain(line)
+		expect(stderr.trim().split('\n')).toHaveLength(1)
+	})
+
+	it('lists update and auth, and none of the retired names', async () => {
 		expect(await invoke(['--help'])).toBe(0)
-		expect(stdout).toMatch(/^\s+exec\|e\b/m)
-		expect(stdout).not.toMatch(/^\s+run(-stream)?\b/m)
+		expect(stdout).toMatch(/^\s+update\b/m)
+		expect(stdout).toMatch(/^\s+auth\b/m)
+		expect(stdout).not.toMatch(/^\s+(upgrade|login|logout)\b/m)
+	})
+
+	it('lists exec and help without aliases, and none of the removed commands', async () => {
+		expect(await invoke(['--help'])).toBe(0)
+		expect(stdout).toMatch(/^\s+exec\b(?!\|)/m)
+		expect(stdout).toMatch(/^\s+help\b/m)
+		expect(stdout).not.toMatch(/^\s+\w+\|\w+/m)
+		expect(stdout).not.toMatch(/^\s+(run(-stream)?|spaces|e|skills-json|providers-json)\b/m)
+		expect(stdout).not.toContain('--yolo')
+	})
+
+	it.each([
+		[['spaces'], '`namzu spaces` is now `namzu workspaces`.'],
+		[['spaces', '--help'], '`namzu spaces` is now `namzu workspaces`.'],
+		[['e', 'hello'], '`namzu e` is now `namzu exec`.'],
+		[['config', 'reset', 'format'], '`namzu config reset` is now `namzu config unset`.'],
+		[['--yolo'], '`--yolo` is now `--dangerously-skip-permissions`.'],
+		[['--yolo', 'exec', 'hello'], '`--yolo` is now `--dangerously-skip-permissions`.'],
+		[['exec', '--yolo', 'hello'], '`--yolo` is now `--dangerously-skip-permissions`.'],
+		[['resume', '--yolo', 'abc'], '`--yolo` is now `--dangerously-skip-permissions`.'],
+		[['drain', '--yolo'], '`--yolo` is now `--dangerously-skip-permissions`.'],
+		[['workspaces', '--yolo'], '`--yolo` is now `--dangerously-skip-permissions`.'],
+		[['help', 'spaces'], '`namzu spaces` is now `namzu workspaces`.'],
+	])('the retired spelling %j prints one line, exits 64 and runs nothing', async (args, line) => {
+		expect(await invoke(args)).toBe(64)
+		expect(flat(stderr)).toContain(line)
+		expect(stderr.trim().split('\n')).toHaveLength(1)
+		expect(stdout).toBe('')
+	})
+
+	it('does not run the old handler of `config reset`', async () => {
+		const home = mkdtempSync(join(tmpdir(), 'namzu-cli-reset-'))
+		tempRoots.push(home)
+		const before = process.env.NAMZU_HOME
+		process.env.NAMZU_HOME = home
+		try {
+			expect(await invoke(['config', 'reset', 'format'])).toBe(64)
+			expect(existsSync(join(home, 'config.yaml'))).toBe(false)
+			expect(existsSync(join(home, 'config.json'))).toBe(false)
+		} finally {
+			// biome-ignore lint/performance/noDelete: assigning undefined to process.env stores the text "undefined"
+			if (before === undefined) delete process.env.NAMZU_HOME
+			else process.env.NAMZU_HOME = before
+		}
+	})
+
+	it('keeps `--yolo` after `--` as plain text for the prompt', async () => {
+		// Only the flag before `--` is a flag; this call is refused for another reason
+		// (no folder trust in the test), never as the retired spelling.
+		await invoke(['exec', '--', '--yolo'])
+		expect(stderr).not.toContain('is now `--dangerously-skip-permissions`')
+	})
+
+	describe('namzu help', () => {
+		const same = async (helpArgs: string[], flagArgs: string[]) => {
+			stdout = ''
+			expect(await invoke(flagArgs)).toBe(0)
+			const expected = stdout
+			stdout = ''
+			expect(await invoke(helpArgs)).toBe(0)
+			expect(stdout).toBe(expected)
+			expect(expected).not.toBe('')
+		}
+
+		it('prints the root help for a bare `namzu help`', async () => {
+			await same(['help'], ['--help'])
+		})
+
+		it.each([
+			['exec'],
+			['config'],
+			['doctor'],
+			['workspaces'],
+			['computer'],
+			['serve'],
+			['resume'],
+		])('prints what `namzu %s --help` prints', async (name) => {
+			await same(['help', name], [name, '--help'])
+		})
+
+		it('prints the help when a launch flag is written before it', async () => {
+			await same(['-n', 'x', 'help', 'exec'], ['exec', '--help'])
+			await same(['--model', 'm', 'exec', '--help'], ['exec', '--help'])
+		})
+
+		it('takes an action as well as a command', async () => {
+			await same(['help', 'config', 'set'], ['config', 'set', '--help'])
+			await same(['help', 'computer', 'stop', 'idle'], ['computer', 'stop', 'idle', '--help'])
+		})
+
+		it('names an unknown command, which on its own would be the first message', async () => {
+			expect(await invoke(['help', 'definitely-not-a-command'])).toBe(64)
+			expect(stderr).toContain("Unknown command 'definitely-not-a-command'.")
+			expect(stdout).not.toContain('interactive TUI requires a terminal')
+		})
+
+		it('prints the line of a retired name instead of help', async () => {
+			expect(await invoke(['help', 'spaces'])).toBe(64)
+			expect(flat(stderr)).toContain('`namzu spaces` is now `namzu workspaces`.')
+		})
+	})
+
+	describe('with a Namzu home that does not exist', () => {
+		let missing: string
+		let before: string | undefined
+
+		beforeEach(() => {
+			const root = mkdtempSync(join(tmpdir(), 'namzu-cli-nohome-'))
+			tempRoots.push(root)
+			missing = join(root, 'not', 'there', '.namzu')
+			before = process.env.NAMZU_HOME
+			process.env.NAMZU_HOME = missing
+		})
+
+		afterEach(() => {
+			// biome-ignore lint/performance/noDelete: assigning undefined to process.env stores the text "undefined"
+			if (before === undefined) delete process.env.NAMZU_HOME
+			else process.env.NAMZU_HOME = before
+		})
+
+		it.each([
+			[['--help']],
+			[['-h']],
+			[['--version']],
+			[['-V']],
+			[['help']],
+			[['help', 'exec']],
+			[['help', 'config', 'set']],
+			[['exec', '--help']],
+			[['doctor', '--help']],
+			[['computer', '--help']],
+			[['workspaces', '-h']],
+		])('answers %j with exit 0 and does not create it', async (args) => {
+			expect(await invoke(args)).toBe(0)
+			expect(stdout).not.toBe('')
+			expect(stderr).toBe('')
+			expect(existsSync(missing)).toBe(false)
+			expect(existsSync(join(missing, '..'))).toBe(false)
+			expect(process.env.NAMZU_HOME).toBe(missing)
+		})
+
+		it('still reports it for a command that does need it', async () => {
+			expect(await invoke(['config', 'list'])).not.toBe(0)
+			expect(existsSync(missing)).toBe(false)
+		})
 	})
 
 	it('refuses --output-schema before exec and says where it goes', async () => {
@@ -215,10 +408,10 @@ describe('runCli', () => {
 		const cwd = skillProject(
 			'---\nname: release\ndescription: prepare a verified release\n---\n\nDo the work.',
 		)
-		const code = await invoke(['skills', '--cwd', cwd, '--trust'])
+		const code = await invoke(['skills', 'list', '--cwd', cwd, '--trust'])
 		expect(code).toBe(0)
 		expect(stdout).toContain(`Skills available for ${cwd}`)
-		expect(stdout).toContain('release [project · ./skills] — prepare a verified release')
+		expect(stdout).toContain('release [project, legacy] — prepare a verified release')
 		// The output names `cwd`, and `cwd` is a random temp path: on CI it once
 		// contained "M5" and this failed a test about a milestone stub that
 		// was never printed. Look for the stub in what the command SAID, not
@@ -228,7 +421,7 @@ describe('runCli', () => {
 
 	it('skills --audit uses the model loader and fails on a skill it cannot offer', async () => {
 		const cwd = skillProject('Body without frontmatter.')
-		const code = await invoke(['skills', '--cwd', cwd, '--trust', '--audit'])
+		const code = await invoke(['skills', 'list', '--cwd', cwd, '--trust', '--audit'])
 		expect(code).toBe(1)
 		expect(stdout).toContain(`Skill audit for ${cwd}`)
 		expect(stdout).toContain('release: invalid')
@@ -243,6 +436,7 @@ describe('runCli', () => {
 			'--format',
 			'json',
 			'skills',
+			'list',
 			'--cwd',
 			cwd,
 			'--trust',
@@ -265,7 +459,7 @@ describe('runCli', () => {
 		const cwd = skillProject(
 			'---\nname: should-not-leak\ndescription: this project is not trusted\n---\n\nBody.',
 		)
-		const code = await invoke(['skills', '--cwd', cwd])
+		const code = await invoke(['skills', 'list', '--cwd', cwd])
 		expect(code).toBe(77)
 		expect(stdout).not.toContain('should-not-leak')
 		expect(stderr).toContain('folder nobody has trusted')
@@ -275,7 +469,7 @@ describe('runCli', () => {
 		const cwd = skillProject(
 			'---\nname: release\ndescription: prepare a verified release\n---\n\nDo the work.',
 		)
-		const code = await invoke(['--format', 'json', 'skills', '--cwd', cwd, '--trust'])
+		const code = await invoke(['--format', 'json', 'skills', 'list', '--cwd', cwd, '--trust'])
 		expect(code).toBe(0)
 		const parsed = JSON.parse(stdout) as {
 			cwd: string
@@ -296,7 +490,7 @@ describe('runCli', () => {
 		mkdirSync(join(root, 'skills', unsafeName), { recursive: true })
 		writeFileSync(join(root, 'skills', unsafeName, 'SKILL.md'), 'Body without frontmatter.')
 
-		const code = await invoke(['skills', '--cwd', root, '--trust'])
+		const code = await invoke(['skills', 'list', '--cwd', root, '--trust'])
 		expect(code).toBe(0)
 		expect(stdout).toContain('unsafe\\u{001b}\\u{202e}')
 		expect(stdout).not.toContain('\u001b')
@@ -305,7 +499,7 @@ describe('runCli', () => {
 
 	it('--format yaml keeps a refused skill visible with its reason', async () => {
 		const cwd = skillProject('---\nname: broken\ninvalid frontmatter')
-		const code = await invoke(['--format', 'yaml', 'skills', '--cwd', cwd, '--trust'])
+		const code = await invoke(['--format', 'yaml', 'skills', 'list', '--cwd', cwd, '--trust'])
 		expect(code).toBe(0)
 		expect(stdout).toContain('name: release')
 		// The directory name survives malformed frontmatter so one broken skill
@@ -315,7 +509,7 @@ describe('runCli', () => {
 	})
 
 	it('skills refuses malformed arguments with EX_USAGE', async () => {
-		const code = await invoke(['skills', '--cwd'])
+		const code = await invoke(['skills', 'list', '--cwd'])
 		expect(code).toBe(64)
 		expect(stderr).toContain('--cwd requires a directory path')
 	})
@@ -323,7 +517,7 @@ describe('runCli', () => {
 	it('skills --help documents discovery without crossing the project trust gate', async () => {
 		const code = await invoke(['skills', '--help'])
 		expect(code).toBe(0)
-		expect(stdout).toContain('Usage: namzu skills [--cwd <path>] [--trust]')
+		expect(stdout).toContain('Usage: namzu skills list [--json] [--cwd <path>] [--trust]')
 		expect(stdout).toMatch(/later ones shadowing earlier ones of the\s+same name/)
 	})
 

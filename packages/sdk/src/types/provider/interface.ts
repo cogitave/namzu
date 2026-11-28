@@ -37,6 +37,13 @@ export interface LLMProvider {
 	supportsImageInputFor?(model: string): boolean
 
 	/**
+	 * A model of this driver that reads images, offered to a person whose own
+	 * attachment `model` cannot read ("Select 'x'"). Absent, or `undefined`, when
+	 * the driver has none to name; the refusal then names no model.
+	 */
+	imageModelFor?(model: string): string | undefined
+
+	/**
 	 * Retry behaviour this DRIVER wants, when the generic default is wrong
 	 * for the vendor behind it.
 	 *
@@ -187,6 +194,14 @@ export interface LLMProvider {
 	 * stale on the next model release and goes stale SILENTLY — surfacing as
 	 * a vendor rejection rather than a failing build.
 	 */
+	/**
+	 * The speed tiers above standard that `model` offers on this route, when the
+	 * driver learned them from the account's own model listing. `undefined`
+	 * means unknown (the listing has not answered, or the model is not in it);
+	 * `[]` means none. Same convention as {@link ModelInfo.speedTiers}.
+	 */
+	speedTiersFor?(model: string): readonly ('fast' | 'ultrafast')[] | undefined
+
 	reasoningEffortLevelsFor?(
 		model: string,
 		thinking?: import('./chat.js').ThinkingConfig,
@@ -271,6 +286,17 @@ export interface LLMProvider {
 	 * run that would otherwise work.
 	 */
 	resolveContextWindow?(model: string, signal?: AbortSignal): Promise<number | undefined>
+
+	/**
+	 * The token count at which the provider's own service says a conversation on `model`
+	 * should be compacted, when it states one (the same listing that states the window).
+	 *
+	 * The compaction trigger uses it as `min(limit, 90% of the window)` when the host set no
+	 * threshold of its own; without it Namzu's derived trigger applies. Same contract as
+	 * `resolveContextWindow`: asked once per turn, bounded, and a rejection or `undefined`
+	 * means "no answer", never a failed turn.
+	 */
+	resolveAutoCompactLimit?(model: string, signal?: AbortSignal): Promise<number | undefined>
 
 	/**
 	 * The model to re-run a refused request on, when this provider has one.

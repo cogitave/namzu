@@ -152,6 +152,15 @@ describe('changing a setting', () => {
 		expect(readSettingRow('limits.maxIterations', opts())).toMatchObject({ set: true, value: 20 })
 	})
 
+	it('says computer use applies from the next message, and its denied apps to new conversations', () => {
+		const on = planSettingChange('computerUse.enabled', 'on', opts())
+		if (!on.ok) throw new Error(on.error)
+		expect(on.apply()).toContain('Applies from your next message.')
+		const apps = planSettingChange('computerUse.deniedApps', 'Mail', opts())
+		if (!apps.ok) throw new Error(apps.error)
+		expect(apps.apply()).toContain('Applies to new conversations. Open ones keep what they have.')
+	})
+
 	it('stores a time in milliseconds and shows it in minutes and seconds', () => {
 		const plan = planSettingChange('limits.timeoutMs', '90s', opts())
 		if (!plan.ok) throw new Error(plan.error)
@@ -179,7 +188,7 @@ describe('changing a setting', () => {
 		expect(existsSync(userConfigPath(opts()))).toBe(false)
 	})
 
-	it('asks first for a risky choice, not for a safe one, and not when clearing to a safe default', () => {
+	it('asks first for a risky choice, not for a safe one, and not when there is nothing to clear', () => {
 		const risky = planSettingChange('permissions.defaultMode', 'bypass', opts())
 		expect(risky.ok && risky.confirm).toMatch(/comfortable with/)
 		const safe = planSettingChange('permissions.defaultMode', 'plan', opts())
@@ -197,9 +206,11 @@ describe('changing a setting', () => {
 		first.apply()
 		const again = planSettingChange('permissions.defaultMode', 'bypass', opts())
 		expect(again.ok && again.confirm).toBeUndefined()
+		// Clearing goes back to the default, auto, which lets actions run without
+		// asking: that is asked about too.
 		const clear = planSettingChange('permissions.defaultMode', undefined, opts())
 		if (!clear.ok) throw new Error(clear.error)
-		expect(clear.confirm).toBeUndefined()
+		expect(clear.confirm).toMatch(/comfortable with/)
 		expect(clear.apply()).toContain('is back to its default')
 		expect(readFileSync(userConfigPath(opts()), 'utf8')).not.toContain('defaultMode')
 	})

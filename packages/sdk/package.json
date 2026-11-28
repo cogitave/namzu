@@ -1,6 +1,6 @@
 {
 	"name": "@namzu/sdk",
-	"version": "66.0.0",
+	"version": "69.2.0",
 	"description": "Open-source AI kernel for TypeScript: runs an agent the way an operating system runs a process, with an identity and a budget, scheduled tool calls and checkpointed turns.",
 	"license": "FSL-1.1-MIT",
 	"engines": {
@@ -101,6 +101,7 @@
 	},
 	"dependencies": {
 		"@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+		"acorn": "8.14.0",
 		"brace-expansion": "^2.1.7",
 		"diff": "9.0.0",
 		"fast-png": "^8.0.0",

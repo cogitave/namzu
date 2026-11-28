@@ -27,7 +27,9 @@ user service. [The scheduler service](scheduler-service.md) covers installing it
 on Linux, macOS, Windows and WSL.
 
 ```sh
-namzu schedule install
+namzu schedule service install
+# or a service of its own, kept in ~/.namzu/services/<name>:
+# namzu schedule service install autodev
 namzu schedule add nightly-deps \
   --prompt "Check for outdated dependencies and summarise what changed." \
   --when "0 3 * * *" --permissions read-only
@@ -214,7 +216,7 @@ there is no default permission set.
 | `--approval-ttl 7d` | How long a parked model run waits for you before it is abandoned; refused for a pure `script` job |
 | `--keep-sessions 20` | Completed-run sessions kept visible before older ones are archived; refused for a pure `script` job, which opens no session |
 | `--pause-after-failures 5` | Failed runs in a row before the job pauses itself (0: never); `check-failed` counts as a failure, a `skipped` run does not |
-| `--add-dir <dir>` | Another directory the file tools may reach |
+| `--add-dir <dir>` | Another directory the file tools may reach. On `edit` it joins the job's stored list; a `--permissions` that names no list (a preset, or a file without `additionalDirectories`) keeps the stored list, and a file that names one replaces it |
 | `--notify-summary` | Put the run's one-line summary in its notification |
 | `--notify-finished true\|false` | Send Namzu's generic notice after a successful run. Default `true`; use `false` for a polling script that sends its own change notification. Failure and approval notices stay on. |
 | `--paused` | Create it paused |
@@ -300,7 +302,11 @@ not every way. A job whose rules allow `bash` without asking, or that uses
 to; give such a job `execution: sandbox`, or keep `bash` on `ask`.
 
 A folder may not be `/`, your home directory itself, a folder that contains
-`NAMZU_HOME`, or anything inside `NAMZU_HOME`.
+`NAMZU_HOME`, or anything inside `NAMZU_HOME`. The same two rules hold for the
+default Namzu home (`~/.namzu`) and for the home of every installed scheduler
+service, which sits inside it (`~/.namzu/services/<name>`): a job's folder cannot
+be next to your keys or another service's jobs. A no-project job's own scratch
+folder, beside its home, is the one place inside the Namzu folder a job may run.
 
 ## What a run may do
 
@@ -469,11 +475,11 @@ The rules a run is gated by, in order (the first that matches decides):
      be; otherwise it is not: `echo "$(date)" >> run.log` runs.
 
    A refusal names the rule that matched and where, not the whole list: for
-   `powershell.exe -Command "namzu schedule stop"` it reads ``the
+   `powershell.exe -Command "namzu schedule service stop"` it reads ``the
    scheduled-run floor refused this call: `powershell.exe` runs commands the
-   floor does not read, and it holds `schedule stop` (a `namzu schedule`
-   subcommand other than list, show, status, history, logs), in the argument
-   `namzu schedule stop` ``; for `cat ~/.namzu/x`, ``the argument
+   floor does not read, and it holds `schedule service stop` (a `namzu schedule`
+   subcommand other than list, show, history, service status, service logs), in the argument
+   `namzu schedule service stop` ``; for `cat ~/.namzu/x`, ``the argument
    `~/.namzu/x` names NAMZU_HOME (…)``; for another tool, the argument by
    name (``the `content` argument names NAMZU_HOME``). The floor gives the
    gate that reason through the `predicate` rule's `describe`.
@@ -631,12 +637,14 @@ it — `__fire` re-derives the script's policy from the CURRENT config files
 on every run and refuses (`blocked-config`) if it no longer passes, the
 same freshness a live agent call already gets for free.
 
-The project's `namzu.config.json` is repository content: a `git pull` in one run
-could add a hook, a tool server, a plugin or a permission before the next. The
-sections that run code or change what may run (`hooks`, `mcpServers`,
-`plugins`, `permissions`, `permissionChecks`, `sandbox`, `web`,
-`additionalDirectories`, `profiles`), the project's `.namzu/commands/` and
-`.namzu/plugins/` are pinned when you confirm. If they change, the next run
+The project's `namzu.config.json` and `.namzu/settings.json` are repository
+content: a `git pull` in one run could add a hook, a tool server, a plugin or a
+permission before the next. The sections that run code or change what may run
+(`hooks`, `mcpServers`, `plugins`, `permissions`, `permissionChecks`,
+`sandbox`, `web`, `additionalDirectories`, `profiles`) of both files, the
+project's `.namzu/commands/` and `.namzu/plugins/` are pinned when you confirm.
+`.namzu/settings.json` is pinned only once it holds one of those sections, so a
+job confirmed before the file existed is not stopped by its absence. If they change, the next run
 stops before the model with `blocked-config: project config changed since the
 job was confirmed`, and runs again once you confirm the job.
 
@@ -728,7 +736,9 @@ with the reason.
 
 The run's system prompt says nobody is watching, gives the local time, and
 asks for the final answer — the run's record — in the language the job's
-prompt is written in. The `schedule-task` skill asks the model to write a
+prompt is written in. It also tells the model to state, in its first line, the
+reading it chose when the request can be read two ways, and to stop before a
+choice that cannot be undone and set it out in the final answer. The `schedule-task` skill asks the model to write a
 proposed job's prompt in the language you write to it in.
 
 A run is not sent the tools its job can never use: a tool a `deny` names
@@ -774,7 +784,7 @@ error), each `{ count, first: { tool, reason } }`. They are in the run's result
 and history record, the job's state (`lastRun.refusedCalls`,
 `lastRun.failedCalls`, counts only), `list` (`last completed (1 call refused)
 11:03`), `show` and `history` (`1 call was refused (bash: the scheduled-run
-floor refused this call: …)` under the run), `run-now`, `/schedule` and the
+floor refused this call: …)` under the run), `schedule run`, `/schedule` and the
 model's `schedule` tool `list`. There is no separate status for it: every
 reader of a status — the failure streak and automatic pause, which
 notification is sent, catch-up, a `v: 1` history an older namzu reads — would
@@ -790,7 +800,7 @@ checkpoint.
 ### Credentials
 
 A service does not see what your shell exported. A run finds its provider
-credential in namzu's own store (`namzu login`), a provider's own sign-in file,
+credential in namzu's own store (`namzu auth login`), a provider's own sign-in file,
 or `NAMZU_HOME/schedule/daemon.env` — `KEY=value` lines, mode 0600, read by the
 run and handed to provider discovery only, never put into the environment a
 shell tool inherits. A run that used another program's sign-in (another coding
@@ -870,7 +880,7 @@ model.
 
 A skipped run is recorded with its reason in plain words, in `schedule list`
 (`last skipped (the gate printed nothing) 10:10`), `show`, `history`, `/schedule`
-and `run-now`, as status `skipped` (and `skipKind`: `silent`, `exit`, `timeout`,
+and `schedule run`, as status `skipped` (and `skipKind`: `silent`, `exit`, `timeout`,
 `start` or `abnormal`, in `--json`):
 
 | Reason | When |
@@ -952,7 +962,7 @@ a notification, and the job's next occurrences are skipped
 Answer it in the TUI, from the job's folder: a run's conversation is stored with
 its folder, so `namzu resume <session-id>` finds it only there. Every place that
 tells you how to answer — the notification, `/schedule`, `schedule list`,
-`show`, `status` and a foreground `run-now` — gives the whole command,
+`show`, `service status` and a foreground `schedule run` — gives the whole command,
 `cd <folder> && namzu [--add-dir <dir>]… resume <session-id>`, quoted for a
 POSIX shell (the notification only when the command fits in it whole, else it
 points at `schedule show`). `namzu resume <session-id>` run from another folder
@@ -980,7 +990,7 @@ created with `--execution sandbox` and off for one on the host (only for a job
 that can run a command: one whose `bash` is denied, such as `read-only`,
 continues the same either way), and with exactly
 the job's `--add-dir` roots, no more and no fewer, and with a credential for the
-job's provider (`namzu login`, or its API key). A session that differs is
+job's provider (`namzu auth login`, or its API key). A session that differs is
 refused before anything is asked, and the refusal names the difference and the
 command that opens a matching session
 (`cd <folder> && namzu --add-dir <dir> resume <session-id>`).
@@ -1074,11 +1084,35 @@ namzu schedule show <job> [--json]        # the job in full, rules and recent hi
 namzu schedule history <job> [--json]     # runs, skips and missed occurrences with reasons
 namzu schedule edit <job> [options]       # change it; confirmed again
 namzu schedule pause|resume <job>
-namzu schedule run-now <job>              # through the scheduler, or here when it is not running
+namzu schedule run <job>                  # through the scheduler, or here when it is not running
 namzu schedule remove <job> [--yes] [--force]  # history and run files are kept
 namzu schedule prune [--older-than 30d] [--delete] # old runs and their sessions, removed jobs' too
-namzu schedule logs [--follow] [--job <name>]
+namzu schedule service logs [<name>] [--follow] [--job <name>]
+namzu schedule service list                # installed schedulers: name, home, state
 ```
+
+Every job command above takes `--service <name>` (the `service` commands take the name
+as a word right after the verb instead) to act on the scheduler that service
+serves instead of the current `NAMZU_HOME`
+(`namzu schedule pause nightly --service autodev`); see
+[the scheduler service](scheduler-service.md#named-services).
+
+Without `--service` a job command finds the job by name (or id prefix) in the current
+home and in the home of every installed scheduler service. One match acts on it, and
+for a service's job says so in one line (`Using the scheduler service autodev (<home>).`);
+a name in several homes is refused with one line that lists them and the `--service
+<name>` (or `--home <dir>`) form; no match is the usual not-found error. `--home` or
+`--service` skips the search. `namzu schedule list` without them lists the current
+home's jobs first (`This home (<home>)`), then each service's jobs under
+`Service <name> (<home>)`; a service home that cannot be opened reads
+`cannot read: <reason>` instead of failing the list, and `--json` adds a `services`
+array (`name`, `home`, and `jobs` or `unreadable`) after `jobs`. A service's
+`daemon.env` and other secret files are never opened. A reference that is ambiguous
+or unreadable in the current home is reported as that, never settled by a service's
+job; two services that show one name are listed under their registered names. In the
+TUI, `--service <name>` and `--home` are read for confirm, pause, resume, run, remove,
+show and history only (an added job's prompt keeps them), and `--home` must name the
+current home.
 
 `remove` refuses a job with a run in progress, waiting for approval or holding
 a result not yet delivered unless you pass `--force`. A forced removal leaves
@@ -1095,15 +1129,15 @@ sessions older than the cutoff, and their history once no run of theirs is left.
 A removed job's run whose history still shows it open counts as over once its
 result file says so or no process holds its session.
 
-`run-now` with no scheduler running runs the job in your terminal, recorded as
+`schedule run` with no scheduler running runs the job in your terminal, recorded as
 the job's run in progress exactly as a scheduled run is: a scheduler that
 starts meanwhile does not start the job beside it, and a run that parks waits
 for your approval, holds later occurrences and expires like any other. A run
 stopped by its wall clock, by Ctrl-C, or by closing the terminal is recorded
 (`timed-out`, `interrupted`) before the process exits; one whose process was
-killed outright is settled by the next `run-now` or the scheduler, as soon as
+killed outright is settled by the next `schedule run` or the scheduler, as soon as
 nothing holds its session. If a scheduler owns the home but its command
-endpoint is temporarily unavailable, `run-now` asks you to retry after it
+endpoint is temporarily unavailable, `schedule run` asks you to retry after it
 responds instead of starting a second copy.
 
 `--json` shapes: `list` prints `{ "v": 1, "jobs": [{ id, name, state, schedule,
@@ -1123,7 +1157,7 @@ job, state, history }`; `history` prints `{ "v": 1, "job": { id, name },
 run record and `lastRun` carry `refusedCalls` and `failedCalls` when a run had
 any (see [One run](#one-run)).
 
-In the TUI, `/schedule` is the same list with actions, and the `schedule` tool
+In the TUI, `/schedule` is the same list (this home, then each installed service under its name) with actions, and the `schedule` tool
 lets a model propose a job — always confirmed by you on a screen namzu draws
 from its own computation, never from the model's words. That screen is the
 only question: the tool's `create`, `resume` and `delete` skip the ordinary
@@ -1145,7 +1179,7 @@ other than the session's, the sandbox, a budget, a visible browser window —
 is marked on the confirmation: `Chosen by the model, not the default: time
 zone America/New_York, not this machine's Europe/Istanbul`. When no scheduler is
 installed, the line that says the job was created also says it does not run
-until `namzu schedule install`. The tool's `update` changes a job in place
+until `namzu schedule service install`. The tool's `update` changes a job in place
 the way `schedule edit` does: the confirmation starts with what changes
 (`Changed since it was last confirmed`, `-`/`+` lines), says `THE PERMISSIONS
 CHANGE` when the rules, `unmatched`, where it runs or the browser grant do,

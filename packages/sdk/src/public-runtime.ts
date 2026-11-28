@@ -230,8 +230,12 @@ export { StaleObjectiveError } from './types/topic/objective.js'
 // consumes this store; automatic continuation is a separate driver rather
 // than a side effect hidden inside persistence.
 export {
+	DEFAULT_GOAL_CHECK_IN_ROUNDS,
+	DEFAULT_GOAL_STALL_ROUNDS,
 	DEFAULT_MAX_GOAL_ROUNDS,
 	DiskSessionGoalStore,
+	GoalBudgetLimitError,
+	GoalCheckInError,
 	GoalExistsError,
 	GoalNotFoundError,
 	GoalRoundLimitError,
@@ -240,6 +244,9 @@ export {
 	InMemorySessionGoalStore,
 	MAX_GOAL_OBJECTIVE_CHARS,
 	StaleGoalError,
+	goalCostText,
+	goalTokensText,
+	goalUsageSentence,
 } from './store/goal/index.js'
 
 export {
@@ -286,10 +293,12 @@ export {
 } from './tools/goal/index.js'
 export {
 	DEFAULT_GOAL_REFUSALS,
+	GOAL_AUDIT_RUBRIC,
 	GoalConfirmation,
 	NO_CHECK_REASON_CODE,
 	decideGoalConfirmation,
 	describeGoalEnding,
+	parseGoalEvidence,
 	recordSentence,
 } from './tools/goal/confirmation.js'
 export { SessionGoalActivation } from './manager/goal/activation.js'
@@ -313,7 +322,35 @@ export {
 	resolveTempBase,
 	tempFilePath,
 } from './utils/temp.js'
+export {
+	HOOK_ENV_OWNER_FILE,
+	TEMP_SWEEP_EVERY_MS,
+	TEMP_SWEEP_MAX_AGE_MS,
+	TEMP_SWEEP_STAMP,
+	type TempSweepOptions,
+	type TempSweepReport,
+	sweepPrivateTempRoot,
+} from './utils/temp-sweep.js'
 export { extractFinalResponse } from './utils/conversation.js'
+export {
+	EMPTY_LOCK_GRACE_MS,
+	FileLockError,
+	inspectFileLock,
+	lockPathFor,
+	withFileLock,
+	withFileLockSync,
+} from './utils/file-lock.js'
+export {
+	STATE_BACKUPS_DIR,
+	STATE_BACKUP_KEEP,
+	STATE_BACKUP_MIN_INTERVAL_MS,
+	backupStateFile,
+	listStateFileCopies,
+	preserveUnreadableStateFile,
+	rewriteStateFileBackups,
+	stateBackupsDir,
+	writeFileAtomicSync,
+} from './utils/state-backup.js'
 
 // ─── router, runtime, turn ───────────────────────────────────────────────
 
@@ -536,6 +573,43 @@ export {
 	SKILL_FRONTMATTER_TOLERATED_KEYS,
 	SkillCollisionError,
 	SkillRegistry,
+	INLINE_SHELL_COMMAND_SHOWN_CHARS,
+	INLINE_SHELL_MAX_COMMANDS,
+	INLINE_SHELL_MAX_COMMAND_CHARS,
+	INLINE_SHELL_MAX_OUTPUT_CHARS,
+	INLINE_SHELL_REASON_CHARS,
+	InlineShellError,
+	SHELL_OFF_PLACEHOLDER,
+	SHELL_PRELOAD_PLACEHOLDER,
+	SHELL_REMOTE_PLACEHOLDER,
+	SHELL_UNTRUSTED_PLACEHOLDER,
+	escapeInlineShell,
+	expandInlineShell,
+	findInlineShell,
+	normalizeInlineShellText,
+	shapeShellOutput,
+	splitShellToolOutput,
+	substituteEscaped,
+	PRE_SKILL_SHELL_COMMAND_EVENT,
+	SKILL_SHELL_TOOL_NAME,
+	createPreToolUseShellHook,
+	createSkillShellHook,
+	createToolSkillShellHost,
+	skillShellOutcomeOf,
+	skillShellAllow,
+	skillShellHookVerdict,
+} from './skills/index.js'
+export type {
+	InlineShellBlock,
+	InlineShellHookVerdict,
+	InlineShellHost,
+	InlineShellKind,
+	InlineShellMarker,
+	InlineShellOptions,
+	InlineShellOutcome,
+	PreToolUseShellHookOptions,
+	SkillShellHookOptions,
+	ToolSkillShellHostOptions,
 } from './skills/index.js'
 // The one frontmatter reader. `loadSkill` is built on it, and a host reading
 // its own markdown — a command file, a prompt template — uses the same one
@@ -630,6 +704,8 @@ export {
 // closed), and the refusal of a task store bound to another session.
 export { selectTaskContext } from './store/task/context.js'
 export { TaskSessionMismatchError } from './store/task/disk.js'
+// The task list several sessions share (teams): lock files, claim result codes, both-way dependencies.
+export { FileTaskStore, TaskListError, isClaimableTaskStore } from './store/task/file.js'
 // Cross-process possession of a session: its `lease.json`. Listing what is
 // waiting (pending decisions, turns, children) is `SessionIndex`'s job, which
 // comes through `./store/session-index/index.js` at the end of this file.
@@ -770,6 +846,40 @@ export {
 	worktreeHookVerdict,
 	worktreeHookPrinted,
 	WORKTREE_HOOK_SHOWN_CHARS,
+	expandPluginPaths,
+	expandPluginRootText,
+	COMMON_MARKETPLACE_DIR,
+	COMMON_MARKETPLACE_FILE,
+	findCommonLayoutRoot,
+	isOfficialLookingMarketplaceName,
+	loadPluginManifestWithFindings,
+	readCommonLayout,
+	hookModuleConsentEntry,
+	hookModuleConsentLines,
+	locateHookModule,
+	scanHookModule,
+	startHookModule,
+	summarizeHookModule,
+} from './plugin/index.js'
+export type {
+	CommonLayoutOptions,
+	CommonLayoutRead,
+	CommonLayoutSource,
+	ExpandedPaths,
+	LayoutFinding,
+	LayoutFindingLevel,
+	HookModuleConsentEntry,
+	HookModuleHandle,
+	HookModuleLocation,
+	HookModuleScan,
+	HookModuleSummary,
+	LayoutSetupServer,
+	LoadedPluginManifest,
+	PluginPathValues,
+	ScanRefusal,
+	ScannedCall,
+	ScannedHook,
+	StartHookModuleOptions,
 } from './plugin/index.js'
 export type { DefinedPlugin, DefinePluginOptions } from './plugin/define.js'
 
@@ -971,6 +1081,21 @@ export {
 	isResourceNotFoundError,
 	isUnsupportedProtocolVersionError,
 	MCP_TASKS_EXTENSION,
+	MCP_SKILLS_EXTENSION,
+	MCP_SKILL_FILE,
+	MCP_SKILL_LIMITS,
+	MCP_SKILL_STRIPPED_KEYS,
+	McpSkillLoadError,
+	McpSkillSource,
+	admitMcpSkillEntries,
+	isMethodNotFoundError,
+	loadMcpSkillBody,
+	mcpSkillMetadata,
+	mcpSkillServerNameProblem,
+	mcpSkillStrippedKeys,
+	nameMcpSkills,
+	summarizeMcpSkillRefusals,
+	validateMcpSkillEntry,
 	LocalExecutionContext,
 	mcpEraCacheKey,
 	MCPHttpStatusError,
@@ -1009,6 +1134,18 @@ export {
 	zodToMCPJsonSchema,
 } from './connector/index.js'
 export type {
+	McpListedSkill,
+	McpNamedSkill,
+	McpSkillAdmission,
+	McpSkillEntry,
+	McpSkillEntryVerdict,
+	McpSkillFile,
+	McpSkillLoadFailure,
+	McpSkillRefusal,
+	McpSkillSourceOptions,
+	McpSkillsClient,
+	McpSkillsRefresh,
+	McpSkillsRefreshStatus,
 	McpEnvelope,
 	McpEnvelopeInput,
 	McpEraProbe,
@@ -1377,6 +1514,7 @@ export {
 	assertPluginStatus,
 	PluginManifestSchema,
 	PluginMCPServerConfigSchema,
+	PluginRemoteMCPServerConfigSchema,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 } from './types/plugin/index.js'
 export { toMemoryCandidate } from './types/session/memory-promotion.js'
@@ -1671,17 +1809,24 @@ export {
 	isReviewMode,
 	modeReviewsAllowedCalls,
 	mustAskPerson,
+	nestedCallModeRefusal,
 } from './runtime/query/review-policy.js'
 // The model that decides, in the `classify` review mode, what a person would
 // otherwise be asked. See `runtime/query/auto-review/`.
 export {
+	AUTO_REVIEW_BLOCKED_PREFIX,
 	AUTO_REVIEW_DEFAULTS_MARKER,
+	AUTO_REVIEW_UNAVAILABLE_PREFIX,
 	DEFAULT_ALLOW as DEFAULT_AUTO_REVIEW_ALLOW,
 	DEFAULT_AUTO_REVIEW_LIMITS,
 	DEFAULT_HARD_DENY as DEFAULT_AUTO_REVIEW_HARD_DENY,
 	DEFAULT_SOFT_DENY as DEFAULT_AUTO_REVIEW_SOFT_DENY,
 	autoReviewBlockedFeedback,
+	autoReviewOversizedFeedback,
+	autoReviewStoppedFeedback,
+	autoReviewUnavailableFeedback,
 	createAutoReviewClassifier,
+	describeCheckFailure,
 	resolveAutoReviewRules,
 } from './runtime/query/auto-review/index.js'
 // What the model is told when a person declines a call without words of their own.
@@ -1843,6 +1988,9 @@ export type { SingleHandoffDeps } from './session/handoff/single.js'
 export type { InterventionChainLoader } from './session/intervention/prev-artifact.js'
 export type {
 	ActionInput,
+	BrowserWindowAnswer,
+	BrowserWindowQuestion,
+	BrowserWindowsSetting,
 	ComputerUseAdvice,
 	ComputerUseAdvisor,
 	ComputerUseAdvisorCandidate,
@@ -2044,13 +2192,16 @@ export {
 	PeerSessionStateSchema,
 	PingRequestSchema,
 	PingResponseSchema,
+	RemoteOriginSchema,
 	SubscribeIdleRequestSchema,
 	SubscribeIdleResponseSchema,
 	createPeerEndpoint,
 	derivePeerRef,
 	formatPeerMessage,
 	formatPersonMessage,
+	permissionModeWord,
 	formatPeerNotice,
+	formatRoleContext,
 	hardenPeerRuntimeDir,
 	isPeerRecordLive,
 	listLivePeers,
@@ -2065,6 +2216,87 @@ export {
 	udsPeerAddress,
 	writePeerRecord,
 } from './peers/index.js'
+// ─── teams (@experimental) ──────────────────────────────────────────────
+//
+// Named helpers beside the main conversation: the membership file with its lock, a mailbox each, and
+// the seam a teammate runner plugs into. See `teams/index.ts`.
+
+export {
+	MAIL_KINDS,
+	MAX_MAIL_ENTRIES,
+	MAX_MAIL_TEXT_BYTES,
+	MailEntrySchema,
+	MailKindSchema,
+	normalizeTeamName,
+	TEAM_COLORS,
+	TEAM_CONFIG_VERSION,
+	TEAM_CREATE_GRACE_MS,
+	TEAM_LEAD_NAME,
+	TeamBackendKindSchema,
+	TeamConfigSchema,
+	TeamMemberSchema,
+	TeamStore,
+	TeamStoreError,
+	teamNameProblem,
+	teammateNameProblem,
+} from './teams/index.js'
+// ─── your Namzu network (@experimental) ───────────────────────────────────
+//
+// Machines of one person find each other, share a roster of sessions and
+// roles, and message each other under the same safety rules as local peers.
+// See `network/index.ts`.
+
+export {
+	AUDIT_EVENTS,
+	BROWSE_WINDOW_MS,
+	COMPUTER_SECRET_FILE,
+	DEFAULT_LISTEN_PORT,
+	HOLD_EXPIRY_MS,
+	HoldQueue,
+	MAX_HELD_PER_TERMINAL,
+	MAX_NET_LINE_BYTES,
+	MAX_PREAUTH_LINE_BYTES,
+	MAX_ROLE_BYTES,
+	MDNS_GROUP,
+	MDNS_PORT,
+	NET_PROTOCOL,
+	NetworkError,
+	createDiscoveryHub,
+	createFakeDiscovery,
+	createFileAuditSink,
+	createFounding,
+	createManualClock,
+	createMdnsDiscovery,
+	createMemoryAuditSink,
+	createNamzuNetwork,
+	createNetworkIdentity,
+	createNetworkStore,
+	createSystemGatewayReader,
+	decideMail,
+	ensureComputerSecret,
+	evaluateMembership,
+	formatJoinCode,
+	generateMachineKey,
+	generateSessionName,
+	homeQualifies,
+	isPrivateNetworkAddress,
+	joinCode,
+	machineLabel,
+	mergeMembership,
+	networkFingerprint,
+	parseHostPort,
+	privateInterfaces,
+	readComputerSecret,
+	resolveComputerSecret,
+	resolveSessionTarget,
+	sanitizeName,
+	sanitizeRole,
+	sessionDisplayName,
+	sessionLabel,
+	SlidingCounter,
+	systemClock,
+	textHash,
+} from './network/index.js'
 export {
 	SESSION_CHILD_ENV,
 	startedBySession,

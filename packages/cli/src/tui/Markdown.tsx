@@ -52,7 +52,7 @@ import type { MdBlock } from './markdownParser.js'
 import { terminalDisplayText } from './terminal-display.js'
 import { terminalWebHyperlink } from './terminal-hyperlinks.js'
 import { useThemeEpoch } from './theme-store.js'
-import { theme } from './theme.js'
+import { paint, theme } from './theme.js'
 
 /**
  * How many terminal cells the text beside a transcript gutter has.
@@ -493,6 +493,26 @@ export function WrappedSpans({
 	)
 }
 
+/** One row of spans already cut to fit, as one line of text (no wrapping of its own). */
+export function SpanLine({
+	line,
+	color,
+	truncate,
+}: {
+	readonly line: DisplayLine
+	readonly color: string
+	readonly truncate?: boolean
+}) {
+	return (
+		<Text color={color} wrap={truncate ? 'truncate-end' : 'wrap'}>
+			{line.map((span, j) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: spans are positional.
+				<SpanView key={`s-${j}`} span={span} color={color} hyperlinks={false} />
+			))}
+		</Text>
+	)
+}
+
 /** One drawn span: code, a link, dim text, a rule, or styled prose. */
 function SpanView({
 	span,
@@ -504,6 +524,20 @@ function SpanView({
 	readonly hyperlinks: boolean
 }) {
 	if (span.border) return <Text color={theme.border.default}>{span.text}</Text>
+	if (span.strike) {
+		return (
+			<Text color={theme.text.muted} strikethrough dimColor>
+				{span.text}
+			</Text>
+		)
+	}
+	if (span.tone !== undefined) {
+		return (
+			<Text color={paint(span.tone)} bold={span.bold} italic={span.italic} dimColor={span.muted}>
+				{span.text}
+			</Text>
+		)
+	}
 	if (span.muted) return <Text color={theme.text.muted}>{span.text}</Text>
 	if (span.code) {
 		return (

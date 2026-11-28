@@ -32,6 +32,12 @@ const CONSTANTS: Record<string, { version: number; onDisk: boolean }> = {
 	'config/hooks-report.ts#HOOKS_REPORT_VERSION': { version: 1, onDisk: false },
 	'integrations/harness/model-cache.ts#VERSION': { version: 1, onDisk: true },
 	'integrations/mcp/project-approval.ts#FILE_VERSION': { version: 1, onDisk: true },
+	// <home>/plugins/.install-manifests/<id>.json: new with plugin installs. An older command line
+	// does not know the file and never reads it; a version it does not know stops only that plugin.
+	'integrations/plugins/install-manifest.ts#INSTALL_MANIFEST_VERSION': { version: 1, onDisk: true },
+	// <home>/plugins/installed_plugins.json: new with plugin installs, version 2 from its first
+	// release (the shape of the common plugin layout's record file). An older command line ignores it.
+	'integrations/plugins/records.ts#INSTALLED_PLUGINS_VERSION': { version: 2, onDisk: true },
 	// The `--json` report of `namzu plugin validate`: printed, never stored.
 	'integrations/plugins/validate.ts#PLUGIN_VALIDATION_REPORT_VERSION': {
 		version: 1,
@@ -126,6 +132,14 @@ const LITERAL_STAMPS: { format: string; file: string; pattern: RegExp; version: 
 		format: 'schedule/service.json',
 		file: 'schedule/service/manifest.ts',
 		pattern: /readonly v: (\d+)/,
+		version: 1,
+	},
+	{
+		// <default home>/schedule/services.json: name -> home of each installed scheduler service.
+		// An older command line never opens it, so the epoch stays.
+		format: 'schedule/services.json',
+		file: 'schedule/service/registry.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-service-index'/,
 		version: 1,
 	},
 	{

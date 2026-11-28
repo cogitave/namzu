@@ -1,8 +1,10 @@
 import {
 	type LLMProvider,
+	type Logger,
 	MockLLMProvider,
 	type SessionId,
 	type TurnId,
+	createReviewHandler,
 	createUserMessage,
 } from '@namzu/sdk'
 import { describe, expect, it, vi } from 'vitest'
@@ -261,5 +263,176 @@ describe('the calls it refused', () => {
 		await inTurn(() => classifier.review(request))
 
 		expect(classifier.recentBlocks()).toEqual([])
+	})
+})
+
+describe('a run of answers with no verdict', () => {
+	const usage = { promptTokens: 40, completionTokens: 2, totalTokens: 42 }
+
+	it('marks the third in a row when no model can be reached, and starts over', async () => {
+		const { classifier } = build({
+			providerFor: async () => {
+				throw new Error('no credential')
+			},
+		})
+		const marks: boolean[] = []
+		for (let i = 0; i < 4; i += 1) {
+			const decision = await inTurn(() => classifier.review(request))
+			marks.push(decision.verdict === 'block' && decision.noVerdictLimitReached === true)
+		}
+		expect(marks).toEqual([false, false, true, false])
+	})
+
+	it('counts a model that answered nothing readable the same way', async () => {
+		// Two passes a review, three reviews: each pass answers without a verdict.
+		const provider = new MockLLMProvider({
+			turns: Array.from({ length: 6 }, () => ({ text: 'I am not sure.', usage })),
+		})
+		const { classifier } = build({ providerFor: async () => provider })
+		await inTurn(() => classifier.review(request))
+		await inTurn(() => classifier.review(request))
+		expect(await inTurn(() => classifier.review(request))).toMatchObject({
+			verdict: 'block',
+			cause: 'unreadable',
+			noVerdictLimitReached: true,
+		})
+	})
+
+	it('does not count three actions too long to read, which never reach a model', async () => {
+		const provider = new MockLLMProvider({ turns: [ALLOW] })
+		const providerFor = vi.fn(async () => provider)
+		const { classifier } = build({ providerFor })
+		const long = {
+			...request,
+			call: { ...request.call, input: { command: `${'#'.repeat(9_000)}; make` } },
+		}
+		for (let i = 0; i < 3; i += 1) {
+			const decision = await inTurn(() => classifier.review(long))
+			expect(decision).toMatchObject({ verdict: 'block', cause: 'oversized' })
+			expect(decision).not.toHaveProperty('noVerdictLimitReached')
+		}
+		expect(classifier.recentBlocks()).toEqual([])
+	})
+
+	it('starts over on a real verdict and on a reset', async () => {
+		let reachable = false
+		const { classifier } = build({
+			providerFor: async () => {
+				if (!reachable) throw new Error('no credential')
+				return new MockLLMProvider({ turns: [ALLOW] })
+			},
+		})
+		await inTurn(() => classifier.review(request))
+		await inTurn(() => classifier.review(request))
+		reachable = true
+		expect(await inTurn(() => classifier.review(request))).toMatchObject({ verdict: 'allow' })
+		reachable = false
+		await inTurn(() => classifier.review(request))
+		classifier.reset()
+		await inTurn(() => classifier.review(request))
+		expect(await inTurn(() => classifier.review(request))).not.toHaveProperty(
+			'noVerdictLimitReached',
+		)
+	})
+})
+
+describe('saying why the check could not be completed', () => {
+	const warned: { message: string; data?: Record<string, unknown> }[] = []
+	const log: Logger = {
+		debug: () => {},
+		info: () => {},
+		warn: (message, data) => warned.push({ message, data }),
+		error: () => {},
+		child: () => log,
+	}
+
+	it.each([
+		[
+			'a missing credential',
+			new Error('No API key for provider codex'),
+			'no credential for the check model',
+		],
+		[
+			'a provider that answered 400',
+			Object.assign(new Error('bad request body'), { status: 400 }),
+			'provider returned 400',
+		],
+	])('names the class for %s and keeps the cause in the log', async (_what, error, why) => {
+		warned.length = 0
+		const { classifier } = build({
+			log,
+			providerFor: async () => {
+				throw error
+			},
+		})
+
+		const decision = await inTurn(() => classifier.review(request))
+
+		expect(decision).toMatchObject({ verdict: 'block', cause: 'unavailable' })
+		expect((decision as { reason: string }).reason).toContain(why)
+		expect(JSON.stringify(warned)).toContain(String(error.message))
+	})
+
+	/** A scripted session: a classifier that throws, a bash call to review, a person or nobody. */
+	const bash = {
+		id: 'call_bash',
+		name: 'bash',
+		input: { command: 'pnpm test' },
+	}
+	const asked = (classifier: ReturnType<typeof build>['classifier']) => (prompt?: never) =>
+		createReviewHandler({
+			mode: 'classify',
+			classifier,
+			...(prompt ? { prompt } : {}),
+		})
+
+	it('with a person to ask, the person is asked instead of the call being refused', async () => {
+		const { classifier } = build({
+			providerFor: async () => {
+				throw new Error('socket hang up')
+			},
+		})
+		const prompt = vi.fn(async () => ({ kind: 'approve' as const }))
+		const fellBack = vi.fn()
+		const handler = createReviewHandler({
+			mode: 'classify',
+			classifier,
+			prompt,
+			onClassifierFellBack: fellBack,
+		})
+		const decision = await inTurn(() =>
+			handler({
+				type: 'tool_review',
+				sessionId: SESSION,
+				turnId: TURN,
+				toolCalls: [bash],
+			} as never),
+		)
+		expect(prompt).toHaveBeenCalledTimes(1)
+		expect(decision).toMatchObject({ action: 'approve_tools' })
+		expect(fellBack).toHaveBeenCalledWith({
+			reason: expect.stringContaining('the safety check could not be completed ('),
+		})
+	})
+
+	it('with nobody to ask, the call is refused with the cause in the words the model reads', async () => {
+		const { classifier } = build({
+			providerFor: async () => {
+				throw new Error('No API key for provider codex')
+			},
+		})
+		const handler = asked(classifier)()
+		const decision = await inTurn(() =>
+			handler({
+				type: 'tool_review',
+				sessionId: SESSION,
+				turnId: TURN,
+				toolCalls: [bash],
+			} as never),
+		)
+		expect(decision).toMatchObject({
+			action: 'reject_tools',
+			feedback: expect.stringContaining('no credential for the check model'),
+		})
 	})
 })

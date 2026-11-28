@@ -29,6 +29,7 @@ const card = (over: Partial<OutputCard> = {}): OutputCard => ({
 	canOpenWithSystem: true,
 	canCopy: true,
 	canSave: true,
+	canShowInFolder: false,
 	...over,
 })
 const html = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node)
@@ -53,6 +54,27 @@ describe('a card', () => {
 		// The actions sit beside the main button, never inside it.
 		expect(out.match(/<button/g)).toHaveLength(4)
 		expect(out).not.toMatch(/<button[^>]*output-card-main[^>]*>(?:(?!<\/button>).)*<button/)
+	})
+	it('draws a handed-over file with a folder action, a caption, and a chevron only inside the project', () => {
+		const shared = card({
+			path: '/work/app/out/report.md',
+			name: 'report.md',
+			stateWord: 'Shared',
+			shared: true,
+			canShowInFolder: true,
+			caption: 'The report',
+		})
+		const inside = html(
+			createElement(OutputCardView, { card: shared, ctx: { ...ctx, projectPath: '/work/app' } }),
+		)
+		expect(inside).toContain('output-card-chevron')
+		expect(inside).toContain('Show report.md in its folder')
+		expect(inside).toContain('>The report<')
+		const outside = html(
+			createElement(OutputCardView, { card: shared, ctx: { ...ctx, projectPath: '/work/other' } }),
+		)
+		expect(outside).not.toContain('output-card-chevron')
+		expect(outside).toContain('Open with the app for this kind of file.')
 	})
 	it('shows a writing card with a progress line and no actions', () => {
 		const out = html(
@@ -131,5 +153,21 @@ describe('the card’s measured shape', () => {
 		const actions = /\.output-card-actions \{([^}]*)\}/.exec(await css())?.[1] ?? ''
 		expect(actions).toMatch(/position:\s*absolute/)
 		expect(actions).toMatch(/right:/)
+	})
+})
+
+describe('a generated image card', () => {
+	it('uses the picture icon and marks itself so the card can be wider than a file row', () => {
+		const picture = html(
+			createElement(OutputCardView, {
+				card: card({ name: 'fox.png', generated: { prompt: 'a red fox' } }),
+				ctx,
+			}),
+		)
+		const file = html(createElement(OutputCardView, { card: card(), ctx }))
+		expect(picture).toContain('data-generated')
+		expect(picture).toContain('lucide-image')
+		expect(file).not.toContain('data-generated')
+		expect(file).not.toContain('lucide-image')
 	})
 })

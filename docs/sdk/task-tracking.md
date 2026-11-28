@@ -45,7 +45,7 @@ replacing an authoritative view uses `listStrict()` instead: incomplete reads
 reject, preserving the previous view rather than treating unreadable tasks as
 deleted. A session without a task directory remains a valid empty list.
 
-Deleting a task also removes its dependency edges from related tasks. Both
+`task_create` tells the model to call `task_list` first, and `task_update` to delete a task that no longer applies, so the list stays the current plan. Deleting a task also removes its dependency edges from related tasks. Both
 built-in stores publish each changed related record as `task.updated` before
 the original `task.deleted` event. Creating a task with `blockedBy` publishes
 its changed blocker rows before announcing the successfully created task.
@@ -82,6 +82,17 @@ changes may already have been applied; the receipt does not claim an atomic
 rollback. Successful task updates remain quiet in the tool presenter; an
 unconfirmed status change remains visible. On mismatch, `data.status` is the
 observed returned status and `data.requestedStatus` records the request.
+
+On a list several sessions share (a team's), a task has a number: its place in
+the list, lowest id first, from 1, the `#2` the team's screens use. The
+receipts of `task_create`, `task_update` and `task_get` name the task as
+`#2 (id <id>)`, so the model keeps the id its next call needs, and
+`data.number` carries the number (as does each row of `task_list`'s
+`data.tasks`). The presenter then shows `Task #2 added`, `started`, `completed`
+and so on instead of a hidden result. `plainTaskReceipt(output)` removes the
+`(id ...)` part for a host that draws the receipt as text, as a teammate's
+transcript does. A list one session uses has no numbers; its receipts and
+quiet presenter are unchanged.
 
 `isTerminalTaskStatus` treats completed and failed as terminal. A failed blocker
 has stopped running, so a dependent task need not wait for a future status

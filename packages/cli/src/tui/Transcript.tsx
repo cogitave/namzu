@@ -16,10 +16,11 @@ import { cutUserText, hiddenTextNote, hiddenTextRule } from './user-text-view.js
 
 import { Checklist, checklistLine } from './Checklist.js'
 import { ContextGridRow } from './ContextGridRow.js'
-import { ContentWidth, Markdown, WrappedSpans, useContentWidth } from './Markdown.js'
+import { ContentWidth, Markdown, SpanLine, WrappedSpans, useContentWidth } from './Markdown.js'
 import { ReadSearchGroup } from './ReadSearchGroup.js'
 import { StatusPanel } from './StatusPanel.js'
 import { type AttachmentRow, attachmentLine } from './attachment-rows.js'
+import { type BoxRow, boxColour, layoutBox } from './box-rows.js'
 import { grammarState, grammarVersion, languagesIn, subscribeGrammars } from './code-highlight.js'
 import { laterReplyBlocks } from './reply-mark.js'
 import { type ShellOutput, shellCollapses, shellResultRows, shellToneColor } from './shell-cell.js'
@@ -29,6 +30,7 @@ import {
 	RECAP_LABEL,
 	RESULT_GUTTER_INDENT,
 	RESULT_GUTTER_WIDTH,
+	SYSTEM_ROW_GLYPH,
 } from './system-rows.js'
 import { expandTabs, terminalDisplayText } from './terminal-display.js'
 import { terminalFileHyperlink } from './terminal-hyperlinks.js'
@@ -435,6 +437,34 @@ function RawMessageRow({
 	)
 }
 
+/** A one-time notice from Namzu: the notice dot, a bold first line, the rest dim. */
+function AnnouncementRow({
+	message,
+	prev,
+}: {
+	readonly message: TranscriptMessage
+	readonly prev: TranscriptMessage | undefined
+}) {
+	const [headline = '', ...rest] = terminalDisplayText(message.content).split('\n')
+	return (
+		<Box flexDirection="row" marginTop={prev ? 1 : 0}>
+			<Box width={2} flexShrink={0}>
+				<Text color={theme.text.muted}>{SYSTEM_ROW_GLYPH}</Text>
+			</Box>
+			<Box flexGrow={1} flexDirection="column">
+				<Text bold wrap="wrap">
+					{headline}
+				</Text>
+				{rest.length > 0 ? (
+					<Text color={theme.text.muted} wrap="wrap">
+						{rest.join('\n')}
+					</Text>
+				) : null}
+			</Box>
+		</Box>
+	)
+}
+
 /** The away recap: `※`, a bold `recap:` label and the text in italics, all dim. */
 function RecapRow({
 	message,
@@ -476,6 +506,8 @@ export function MessageRow({
 	// The row is memoised on its props; the epoch makes a new theme repaint it.
 	useThemeEpoch()
 	if (message.kind === 'recap') return <RecapRow message={message} prev={prev} />
+	if (message.kind === 'announcement') return <AnnouncementRow message={message} prev={prev} />
+	if (message.box) return <BoxMessageRow message={message} box={message.box} prev={prev} />
 	if (message.contextView) {
 		return (
 			<Box marginTop={prev ? 1 : 0}>
@@ -579,13 +611,13 @@ export function MessageRow({
 						<Text color={textColor} wrap="wrap" {...tinted}>
 							<WrappedSpans
 								spans={[
-									...(message.diff?.summary ?? [{ text: content }]),
+									...(message.spans ?? message.diff?.summary ?? [{ text: content }]),
 									...(message.meta
 										? [
 												{
 													// A hint that would be cut across two rows moves whole.
 													text: hintSuffix(
-														(message.diff?.summary ?? [{ text: content }])
+														(message.spans ?? message.diff?.summary ?? [{ text: content }])
 															.map((span) => span.text)
 															.join(''),
 														`${metaSeparator(message.meta)}${terminalDisplayText(message.meta)}`,
@@ -651,6 +683,27 @@ export function MessageRow({
 					diff={message.diff}
 				/>
 			) : null}
+		</Box>
+	)
+}
+
+/** A bordered box row (a task handed over, a plan waiting): its lines, with a blank line before it. */
+function BoxMessageRow({
+	message,
+	box,
+	prev,
+}: {
+	readonly message: TranscriptMessage
+	readonly box: BoxRow
+	readonly prev?: TranscriptMessage | undefined
+}) {
+	const width = useContentWidth()
+	const lines = layoutBox(box, width, { colour: boxColour() })
+	return (
+		<Box flexDirection="column" marginTop={prev ? 1 : 0}>
+			{lines.map((line, index) => (
+				<SpanLine key={`${message.id}-${index}`} line={line} color={theme.text.primary} />
+			))}
 		</Box>
 	)
 }

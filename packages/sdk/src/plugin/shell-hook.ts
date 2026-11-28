@@ -40,7 +40,7 @@
  *   on `pre_compact` it is instructions for the summariser.
  * - `2` — **block**, read per event: before a tool (`pre_tool_use`) the call is
  *   skipped and the model is told why, with the hook's stderr as the reason;
- *   on `user_prompt_submit` the turn ends; on `turn_end` and `subagent_stop`
+ *   on `user_prompt_submit` the turn ends; on `turn_end`, `subagent_stop` and `teammate_idle`
  *   the stderr is fed back to the model and the turn goes on; on
  *   `pre_compact` a compaction the context did not force is cancelled; on
  *   `post_tool_use` and `post_tool_use_failure` the stderr is shown to the
@@ -108,6 +108,11 @@
 import { spawn } from 'node:child_process'
 import { constants, accessSync, mkdirSync, statSync } from 'node:fs'
 import { basename, delimiter } from 'node:path'
+import {
+	COMMON_DATA_VARIABLE,
+	COMMON_PROJECT_VARIABLE,
+	COMMON_ROOT_VARIABLE,
+} from './common-layout-names.js'
 
 import { decodedCommands, decomposeCommandLine } from '../authorization/command-line.js'
 import {
@@ -132,6 +137,7 @@ import type {
 	PluginModelSwitchInfo,
 	PluginNotificationInfo,
 	PluginPromptExpansionInfo,
+	PluginSkillShellInfo,
 	PluginTaskInfo,
 	PluginToolBatchCall,
 } from '../types/plugin/index.js'
@@ -189,8 +195,12 @@ export type ShellHookEvent = Extract<
 	| 'directory_added'
 	| 'instructions_loaded'
 	| 'user_prompt_expansion'
+	| 'pre_skill_shell_command'
 	| 'task_created'
 	| 'task_completed'
+	| 'teammate_idle'
+	| 'teammate_start'
+	| 'teammate_stop'
 >
 
 export const SHELL_HOOK_EVENTS: readonly ShellHookEvent[] = [
@@ -222,8 +232,12 @@ export const SHELL_HOOK_EVENTS: readonly ShellHookEvent[] = [
 	'directory_added',
 	'instructions_loaded',
 	'user_prompt_expansion',
+	'pre_skill_shell_command',
 	'task_created',
 	'task_completed',
+	'teammate_idle',
+	'teammate_start',
+	'teammate_stop',
 ]
 
 /** What a failed hook does to the action it guards. */
@@ -382,6 +396,7 @@ const WRITTEN_TOOL_NAMES: Readonly<Record<string, string>> = Object.freeze({
 	taskcreate: 'TaskCreate',
 	taskupdate: 'TaskUpdate',
 	tasklist: 'TaskList',
+	taskget: 'TaskGet',
 })
 
 /**
@@ -754,8 +769,13 @@ export interface ShellHookInput {
 	readonly instructions?: PluginInstructionsInfo
 	/** On `user_prompt_expansion`. Sent as `expansion_type`, `command_name`, `command_args` and `command_source`. */
 	readonly expansion?: PluginPromptExpansionInfo
+	/** On `pre_skill_shell_command`. Sent as `command_name`, `command_source` and `invoked_by`, beside `tool_name`, `tool_input` and `tool_use_id`. */
+	readonly skillShell?: PluginSkillShellInfo
 	/** On `task_created` and `task_completed`. Sent as `task_id`, `task_subject` and `task_description`. */
 	readonly task?: PluginTaskInfo
+	/** On `teammate_idle`, `teammate_start`, `teammate_stop`, and on a task event a teammate caused. Sent as `teammate_name` and `team_name`. */
+	readonly teammateName?: string
+	readonly teamName?: string
 	/**
 	 * The file this hook may append `export NAME=value` lines to. Sent as
 	 * `NAMZU_ENV_FILE`; on every other event the variable is not set at all.
@@ -875,6 +895,15 @@ export function shellHookPayload(input: ShellHookInput): string {
 						: {}),
 				}
 			: {}),
+		...(input.skillShell !== undefined
+			? {
+					command_name: input.skillShell.commandName,
+					...(input.skillShell.commandSource !== undefined
+						? { command_source: input.skillShell.commandSource }
+						: {}),
+					invoked_by: input.skillShell.invokedBy,
+				}
+			: {}),
 		...(input.task !== undefined
 			? {
 					...(input.task.id !== undefined ? { task_id: input.task.id } : {}),
@@ -884,6 +913,8 @@ export function shellHookPayload(input: ShellHookInput): string {
 						: {}),
 				}
 			: {}),
+		...(input.teammateName !== undefined ? { teammate_name: input.teammateName } : {}),
+		...(input.teamName !== undefined ? { team_name: input.teamName } : {}),
 		...(input.compaction !== undefined ? compactionFields(input.event, input.compaction) : {}),
 		...(input.toolName !== undefined
 			? { tool_name: shellHookToolName(input.toolName, input.toolNames) }
@@ -984,6 +1015,13 @@ export function runShellHook(
 		NAMZU_PROJECT_DIR: projectDir,
 		...(input.plugin !== undefined
 			? { NAMZU_PLUGIN_ROOT: input.plugin.root, NAMZU_PLUGIN_DATA: input.plugin.dataDir }
+			: {}),
+		...(input.plugin?.layout === 'common'
+			? {
+					[COMMON_ROOT_VARIABLE]: input.plugin.root,
+					[COMMON_DATA_VARIABLE]: input.plugin.dataDir,
+					[COMMON_PROJECT_VARIABLE]: projectDir,
+				}
 			: {}),
 		...(input.turnId !== undefined ? { NAMZU_TURN_ID: input.turnId } : {}),
 		...(input.envFile !== undefined ? { NAMZU_ENV_FILE: input.envFile } : {}),
@@ -1260,8 +1298,12 @@ export const SHELL_HOOK_PASCAL_EVENT_NAMES: Readonly<Partial<Record<ShellHookEve
 	directory_added: 'DirectoryAdded',
 	instructions_loaded: 'InstructionsLoaded',
 	user_prompt_expansion: 'UserPromptExpansion',
+	pre_skill_shell_command: 'PreSkillShellCommand',
 	task_created: 'TaskCreated',
 	task_completed: 'TaskCompleted',
+	teammate_idle: 'TeammateIdle',
+	teammate_start: 'TeammateStart',
+	teammate_stop: 'TeammateStop',
 }
 
 /** What a hook's stdout JSON said, before it is mapped to a verdict for an event. */
@@ -1474,6 +1516,29 @@ function readShellHookJson(
 			reading.elicitation = { action: 'accept', content: specific.content }
 		}
 	}
+	if (event === 'pre_skill_shell_command') {
+		// A skill's command cannot wait for a person, and it is never rewritten:
+		// every way a hook has of saying "not as it stands" is a refusal.
+		const decision = specific.permissionDecision
+		const why = optionalString('permissionDecisionReason', specific)
+		if (decision !== undefined) {
+			if (decision === 'deny') reading.block = why ?? reason ?? 'Blocked by hook'
+			else if (decision === 'ask' || decision === 'defer') {
+				const asked = "the hook asked for approval, which a skill can't wait for"
+				reading.block = why ? `${why} (${asked})` : asked
+			} else if (decision !== 'allow') {
+				return {
+					invalid: '`permissionDecision` must be "allow", "deny", "ask" or "defer"',
+				}
+			}
+		}
+		if (specific.updatedInput !== undefined && reading.block === undefined) {
+			reading.block = "the hook changed the command, which isn't supported here"
+		}
+		if (specific.updatedPermissions !== undefined && reading.block === undefined) {
+			reading.block = "the hook asked to change permissions, which isn't supported here"
+		}
+	}
 	if (event === 'pre_tool_use' || event === 'pre_model_switch') {
 		const decision = specific.permissionDecision
 		const why = optionalString('permissionDecisionReason', specific)
@@ -1556,6 +1621,21 @@ export function shellHookVerdict(
 	// A failure of the hook itself is "carry on" unless the entry asked for
 	// it to count as a refusal, which is exit 2 with the failure as the reason.
 	const failed = (reason: string, shown: string = reason): PluginHookResult => {
+		// A command a skill is about to run: the hook that guards it failing to
+		// start refuses the command (checked below, before this is reached); any
+		// other failure of the hook is a warning and the command runs, unless the
+		// entry asked for a failure to count as a refusal.
+		if (
+			event === 'pre_skill_shell_command' &&
+			entry.onFailure !== 'block' &&
+			entry.type !== 'prompt' &&
+			!isAsyncShellHook(entry)
+		) {
+			return {
+				action: 'continue',
+				notice: `${label}: ${hint !== undefined ? `${reason}; ${hint}` : reason}`,
+			}
+		}
 		if (entry.onFailure !== 'block' || entry.type === 'prompt' || isAsyncShellHook(entry)) {
 			return hint !== undefined
 				? { action: 'continue', notice: `${label}: ${hint}` }
@@ -1583,6 +1663,11 @@ export function shellHookVerdict(
 		)
 	}
 	if (outcome.spawnError !== undefined) {
+		if (event === 'pre_skill_shell_command' && entry.onFailure !== 'block') {
+			// The guard is not in force, and nothing says the command is safe: it is not run.
+			log.warn('hook could not start', { ...attrs, 'namzu.hook.error': outcome.spawnError })
+			return { action: 'skip', reason: `the hook couldn't run (${outcome.spawnError})` }
+		}
 		log.warn('hook could not start', {
 			...attrs,
 			'namzu.hook.error': outcome.spawnError,
@@ -1609,8 +1694,12 @@ export function shellHookVerdict(
 			case 'elicitation':
 			case 'elicitation_result':
 			case 'user_prompt_expansion':
+			// The command is left out of the skill text and the rest of it loads.
+			case 'pre_skill_shell_command':
 			case 'task_created':
 			case 'task_completed':
+			// A teammate that is about to go idle is sent back to work with the hook's words.
+			case 'teammate_idle':
 				return { action: 'skip', reason }
 			// The child is starting regardless; what the hook said is its context.
 			case 'subagent_start':
@@ -1735,6 +1824,23 @@ export function shellHookVerdict(
 				? { action: 'annotate', text: reading.context }
 				: { action: 'continue' }
 		}
+		case 'pre_skill_shell_command': {
+			// `continue: false` stops the whole load; a refusal drops this command only.
+			if (reading.halt) {
+				return {
+					action: 'continue',
+					halt: reading.halt,
+					...(reading.notice ? { notice: reading.notice } : {}),
+				}
+			}
+			return reading.block !== undefined
+				? {
+						action: 'skip',
+						reason: reading.block,
+						...(reading.notice ? { notice: reading.notice } : {}),
+					}
+				: { action: 'continue', ...(reading.notice ? { notice: reading.notice } : {}) }
+		}
 		case 'pre_model_switch': {
 			const block = reading.block ?? reading.halt?.reason
 			if (block !== undefined) return { action: 'skip', reason: block, ...notes }
@@ -1828,6 +1934,27 @@ export function shellHookVerdict(
 				...(reading.halt ? { halt: reading.halt } : {}),
 				...(reading.notice ? { notice: reading.notice } : {}),
 			}
+		}
+		case 'teammate_idle': {
+			// Only a refusal (exit 2 or a block) keeps the member working; informational
+			// context from an exit-0 hook lets it go idle.
+			if (reading.halt) {
+				return {
+					action: 'continue',
+					halt: reading.halt,
+					...(reading.notice ? { notice: reading.notice } : {}),
+				}
+			}
+			return reading.block !== undefined
+				? {
+						action: 'skip',
+						reason: reading.block,
+						...(reading.notice ? { notice: reading.notice } : {}),
+					}
+				: {
+						action: 'continue',
+						...(reading.notice ? { notice: reading.notice } : {}),
+					}
 		}
 		case 'turn_end':
 		case 'subagent_stop': {
@@ -2124,6 +2251,83 @@ async function runWorktreeHook(
  */
 let nextHookEnvSlot = 0
 
+/**
+ * What a hook is told about an event: the context the kernel dispatched, turned
+ * into the input every kind of hook reads. A command gets it as JSON on stdin,
+ * a module as its `e`.
+ */
+export function shellHookInputFor(
+	event: ShellHookEvent,
+	context: PluginHookContext,
+	options: ShellHookOptions,
+	extra: { readonly envFile?: string; readonly toolNames?: ShellHookToolNames } = {},
+): ShellHookInput {
+	const transcriptPath = options.transcriptPath?.(String(context.sessionId))
+	const permissionMode = options.permissionMode?.()
+	return {
+		event,
+		// A hook told the folder changed runs in the folder entered.
+		cwd: event === 'cwd_changed' && context.newCwd !== undefined ? context.newCwd : options.cwd,
+		...(extra.envFile !== undefined ? { envFile: extra.envFile } : {}),
+		...(context.filePath !== undefined ? { filePath: context.filePath } : {}),
+		...(context.change !== undefined ? { change: context.change } : {}),
+		...(context.oldCwd !== undefined ? { oldCwd: context.oldCwd } : {}),
+		...(context.newCwd !== undefined ? { newCwd: context.newCwd } : {}),
+		...(context.worktreeName !== undefined ? { worktreeName: context.worktreeName } : {}),
+		...(context.worktreeRoot !== undefined ? { worktreeRoot: context.worktreeRoot } : {}),
+		...(context.worktreeBaseRef !== undefined ? { worktreeBaseRef: context.worktreeBaseRef } : {}),
+		...(context.worktreePath !== undefined ? { worktreePath: context.worktreePath } : {}),
+		...(context.modelSwitch !== undefined ? { modelSwitch: context.modelSwitch } : {}),
+		...(context.elicitation !== undefined ? { elicitation: context.elicitation } : {}),
+		...(context.directory !== undefined ? { directory: context.directory } : {}),
+		...(context.directorySource !== undefined ? { directorySource: context.directorySource } : {}),
+		...(context.instructions !== undefined ? { instructions: context.instructions } : {}),
+		...(context.expansion !== undefined ? { expansion: context.expansion } : {}),
+		...(context.skillShell !== undefined ? { skillShell: context.skillShell } : {}),
+		...(context.task !== undefined ? { task: context.task } : {}),
+		...(context.teammateName !== undefined ? { teammateName: context.teammateName } : {}),
+		...(context.teamName !== undefined ? { teamName: context.teamName } : {}),
+		...(options.projectDir !== undefined ? { projectDir: options.projectDir } : {}),
+		...(options.plugin !== undefined ? { plugin: options.plugin } : {}),
+		sessionId: String(context.sessionId),
+		...(context.source !== undefined ? { sessionSource: context.source } : {}),
+		...(context.endReason !== undefined ? { endReason: context.endReason } : {}),
+		...(context.turnId !== undefined ? { turnId: String(context.turnId) } : {}),
+		...(context.parentSessionId !== undefined
+			? { parentSessionId: String(context.parentSessionId) }
+			: {}),
+		...(context.parentTurnId !== undefined ? { parentTurnId: String(context.parentTurnId) } : {}),
+		...(context.agentType !== undefined ? { agentType: context.agentType } : {}),
+		...(context.prompt !== undefined ? { prompt: context.prompt } : {}),
+		...(context.compaction !== undefined ? { compaction: context.compaction } : {}),
+		...(context.toolName !== undefined ? { toolName: context.toolName } : {}),
+		...(extra.toolNames !== undefined ? { toolNames: extra.toolNames } : {}),
+		...(context.toolCallId !== undefined ? { toolCallId: context.toolCallId } : {}),
+		...(context.toolInput !== undefined ? { toolInput: context.toolInput } : {}),
+		...(context.toolResult !== undefined
+			? {
+					toolResult: {
+						success: context.toolResult.success,
+						output: context.toolResult.output,
+						...(context.toolResult.error !== undefined ? { error: context.toolResult.error } : {}),
+					},
+				}
+			: {}),
+		...(context.toolCalls !== undefined ? { toolCalls: context.toolCalls } : {}),
+		...(context.reason !== undefined ? { reason: context.reason } : {}),
+		...(context.error !== undefined ? { error: context.error } : {}),
+		...(context.notification !== undefined ? { notification: context.notification } : {}),
+		...(context.stopHookActive === true ? { stopHookActive: true } : {}),
+		...(context.lastAssistantMessage !== undefined
+			? { lastAssistantMessage: context.lastAssistantMessage }
+			: {}),
+		...(transcriptPath !== undefined ? { transcriptPath } : {}),
+		...(permissionMode !== undefined ? { permissionMode } : {}),
+		...(options.extraEnv !== undefined ? { extraEnv: options.extraEnv } : {}),
+		...(options.skillRoot !== undefined ? { skillRoot: options.skillRoot } : {}),
+	}
+}
+
 /** One entry as a hook definition the lifecycle manager accepts. */
 export function createShellHook(
 	event: ShellHookEvent,
@@ -2167,7 +2371,10 @@ export function createShellHook(
 				event === 'session_start' ||
 				event === 'session_end' ||
 				event === 'directory_added' ||
-				event === 'instructions_loaded'
+				event === 'instructions_loaded' ||
+				event === 'teammate_idle' ||
+				event === 'teammate_start' ||
+				event === 'teammate_stop'
 			)
 			const subject =
 				event === 'directory_added'
@@ -2180,11 +2387,15 @@ export function createShellHook(
 								? context.compaction?.trigger
 								: event === 'subagent_start' || event === 'subagent_stop'
 									? context.agentType
-									: event === 'session_start'
-										? context.source
-										: event === 'session_end'
-											? context.endReason
-											: context.toolName
+									: event === 'teammate_idle' ||
+											event === 'teammate_start' ||
+											event === 'teammate_stop'
+										? context.teammateName
+										: event === 'session_start'
+											? context.source
+											: event === 'session_end'
+												? context.endReason
+												: context.toolName
 			// An event that has no name to match (`turn_end`, `user_prompt_submit`,
 			// `turn_start`, `post_tool_batch`) ignores the matcher and the hook
 			// fires: a matcher cannot be read against a name that is not there, and
@@ -2207,10 +2418,20 @@ export function createShellHook(
 			) {
 				return { action: 'continue' }
 			}
+			// What a skill is about to run is checked by a command only: a model's
+			// opinion or a web request is not a guard a person can read.
+			if (
+				event === 'pre_skill_shell_command' &&
+				entry.type !== undefined &&
+				entry.type !== 'command'
+			) {
+				return {
+					action: 'skip',
+					reason: `${entry.type} hooks don't run on pre_skill_shell_command; use a command hook`,
+				}
+			}
 			if (entry.once === true && !doesTheWork) spent = true
 			options.onRun?.({ event })
-			const transcriptPath = options.transcriptPath?.(String(context.sessionId))
-			const permissionMode = options.permissionMode?.()
 			const envEvent =
 				event === 'session_start' || event === 'cwd_changed' || event === 'file_changed'
 					? event
@@ -2220,73 +2441,10 @@ export function createShellHook(
 				envEvent !== undefined && runsACommand
 					? options.hookEnv?.fileFor(envEvent, envSlot)
 					: undefined
-			const hookInput: ShellHookInput = {
-				event,
-				// A hook told the folder changed runs in the folder entered.
-				cwd: event === 'cwd_changed' && context.newCwd !== undefined ? context.newCwd : options.cwd,
+			const hookInput = shellHookInputFor(event, context, options, {
 				...(envFile !== undefined ? { envFile } : {}),
-				...(context.filePath !== undefined ? { filePath: context.filePath } : {}),
-				...(context.change !== undefined ? { change: context.change } : {}),
-				...(context.oldCwd !== undefined ? { oldCwd: context.oldCwd } : {}),
-				...(context.newCwd !== undefined ? { newCwd: context.newCwd } : {}),
-				...(context.worktreeName !== undefined ? { worktreeName: context.worktreeName } : {}),
-				...(context.worktreeRoot !== undefined ? { worktreeRoot: context.worktreeRoot } : {}),
-				...(context.worktreeBaseRef !== undefined
-					? { worktreeBaseRef: context.worktreeBaseRef }
-					: {}),
-				...(context.worktreePath !== undefined ? { worktreePath: context.worktreePath } : {}),
-				...(context.modelSwitch !== undefined ? { modelSwitch: context.modelSwitch } : {}),
-				...(context.elicitation !== undefined ? { elicitation: context.elicitation } : {}),
-				...(context.directory !== undefined ? { directory: context.directory } : {}),
-				...(context.directorySource !== undefined
-					? { directorySource: context.directorySource }
-					: {}),
-				...(context.instructions !== undefined ? { instructions: context.instructions } : {}),
-				...(context.expansion !== undefined ? { expansion: context.expansion } : {}),
-				...(context.task !== undefined ? { task: context.task } : {}),
-				...(options.projectDir !== undefined ? { projectDir: options.projectDir } : {}),
-				...(options.plugin !== undefined ? { plugin: options.plugin } : {}),
-				sessionId: String(context.sessionId),
-				...(context.source !== undefined ? { sessionSource: context.source } : {}),
-				...(context.endReason !== undefined ? { endReason: context.endReason } : {}),
-				...(context.turnId !== undefined ? { turnId: String(context.turnId) } : {}),
-				...(context.parentSessionId !== undefined
-					? { parentSessionId: String(context.parentSessionId) }
-					: {}),
-				...(context.parentTurnId !== undefined
-					? { parentTurnId: String(context.parentTurnId) }
-					: {}),
-				...(context.agentType !== undefined ? { agentType: context.agentType } : {}),
-				...(context.prompt !== undefined ? { prompt: context.prompt } : {}),
-				...(context.compaction !== undefined ? { compaction: context.compaction } : {}),
-				...(context.toolName !== undefined ? { toolName: context.toolName } : {}),
 				...(entry.toolNames !== undefined ? { toolNames: entry.toolNames } : {}),
-				...(context.toolCallId !== undefined ? { toolCallId: context.toolCallId } : {}),
-				...(context.toolInput !== undefined ? { toolInput: context.toolInput } : {}),
-				...(context.toolResult !== undefined
-					? {
-							toolResult: {
-								success: context.toolResult.success,
-								output: context.toolResult.output,
-								...(context.toolResult.error !== undefined
-									? { error: context.toolResult.error }
-									: {}),
-							},
-						}
-					: {}),
-				...(context.toolCalls !== undefined ? { toolCalls: context.toolCalls } : {}),
-				...(context.reason !== undefined ? { reason: context.reason } : {}),
-				...(context.error !== undefined ? { error: context.error } : {}),
-				...(context.notification !== undefined ? { notification: context.notification } : {}),
-				...(context.stopHookActive === true ? { stopHookActive: true } : {}),
-				...(context.lastAssistantMessage !== undefined
-					? { lastAssistantMessage: context.lastAssistantMessage }
-					: {}),
-				...(transcriptPath !== undefined ? { transcriptPath } : {}),
-				...(permissionMode !== undefined ? { permissionMode } : {}),
-				...(options.extraEnv !== undefined ? { extraEnv: options.extraEnv } : {}),
-				...(options.skillRoot !== undefined ? { skillRoot: options.skillRoot } : {}),
-			}
+			})
 			const verdictCall: ShellHookCall = {
 				...(context.toolName !== undefined ? { toolName: context.toolName } : {}),
 				...(context.toolInput !== undefined ? { toolInput: context.toolInput } : {}),

@@ -1,6 +1,7 @@
 import type { NamzuCliConfig } from '../config/schema.js'
 import type { ResolvedLogging } from '../logging.js'
 import type { Formatter } from '../output/index.js'
+import type { ActionHelp } from './action-help.js'
 
 export interface CommandContext {
 	readonly formatter: Formatter
@@ -16,6 +17,8 @@ export interface CommandContext {
 	 * `getContext()` would have produced with no flags set.
 	 */
 	readonly logging?: ResolvedLogging
+	/** `--bare` was given: the run reads no project instruction files or saved memory notes. */
+	readonly bare?: boolean
 }
 
 export interface CommandHandlerArgs {
@@ -28,8 +31,6 @@ export type CommandHandler = (args: CommandHandlerArgs) => Promise<number>
 
 export interface CommandDef {
 	readonly name: string
-	/** Other names the command answers to, listed in `namzu --help`. */
-	readonly aliases?: readonly string[]
 	readonly description: string
 	/**
 	 * When true, command-level option parsing is disabled. All arguments after
@@ -51,5 +52,11 @@ export interface CommandDef {
 	 * Leave it unset only when the command genuinely renders its own.
 	 */
 	readonly help?: string
+	/**
+	 * The command's actions, for `--help`. With it, `namzu <name> <action> --help`
+	 * prints that action's own help and the area's help ends with one line per
+	 * action. See `action-help.ts`.
+	 */
+	readonly actions?: readonly ActionHelp[]
 	readonly handler: CommandHandler
 }

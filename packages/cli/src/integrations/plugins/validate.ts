@@ -15,26 +15,36 @@
  * folder; a reference that leaves the folder is reported and not followed.
  * What that costs: a tool or hook module's exports are not checked (that takes
  * running it), so a module is checked for being a readable file inside the
- * folder and, as a warning, by what its text says.
+ * folder and, as a warning, by what its text says. The hooks module of a plugin
+ * in the common layout is parsed, never run: the report lists what it hooks and
+ * what it does (see {@link HooksModuleReport}).
  */
 
 import { constants, existsSync } from 'node:fs'
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import {
 	AGENT_FILE_KEYS,
+	type CommonLayoutRead,
+	type HookModuleSummary,
+	type LayoutFinding,
 	PluginManifestSchema,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 	SKILL_FRONTMATTER_KEYS,
 	assertEnableable,
 	assertPluginHookEvent,
+	hookModuleConsentLines,
 	isHookEntriesPath,
+	locateHookModule,
 	parseAgentMarkdown,
 	parsePluginManifestText,
 	parseSkillMarkdown,
+	readCommonLayout,
 	resolveWithinReal,
+	scanHookModule,
 	skillModelDescription,
+	summarizeHookModule,
 } from '@namzu/sdk'
 import { readSkillHooks } from '../../config/skill-hooks-reader.js'
 import { readAgentHooks } from '../subagents/agent-hooks.js'
@@ -44,6 +54,7 @@ import { SKILL_MANIFEST_MAX_CHARS } from '../../skills/catalog.js'
 import { COMMAND_FILE_KEYS, parseCommandText } from '../../user-commands/store.js'
 import { resolvePluginFileDir } from './files.js'
 import { CONVENTIONAL_HOOKS_FILE, readPluginHookEntriesOf } from './hook-entries.js'
+import { RESERVED_PLUGIN_FOLDERS } from './records.js'
 
 /** The version of the JSON shape `namzu plugin validate --json` prints. */
 export const PLUGIN_VALIDATION_REPORT_VERSION = 1
@@ -90,6 +101,50 @@ export interface PluginPart {
 	readonly status: 'ok' | 'warning' | 'error'
 }
 
+/** What the common plugin layout reader found, when the folder is read in that layout. */
+export interface PluginLayoutReport {
+	readonly source: CommonLayoutRead['source']
+	/** Every finding, including the quiet `used` and `ignored` ones. */
+	readonly findings: readonly LayoutFinding[]
+}
+
+/**
+ * What the hooks module of a plugin in the common layout hooks and does, read
+ * from its source and never run. The same facts the trust screen and an install
+ * prompt show before the plugin is allowed to run it.
+ */
+export interface HooksModuleReport {
+	/** The module, relative to the plugin. */
+	readonly entry: string
+	/**
+	 * `runs`: it loads and runs in a worker. `refused`: the scan refused it and it does not
+	 * load. `empty`: it registers nothing Namzu runs, so it does not load either.
+	 */
+	readonly status: 'runs' | 'refused' | 'empty'
+	/** Why it is refused, one line each; empty unless `status` is `refused`. */
+	/** One line per thing it does, ready to show. */
+	readonly lines: readonly string[]
+	readonly summary: HookModuleSummary
+	/** Each pattern it registers, and whether Namzu runs it. */
+	readonly hooks: readonly {
+		readonly pattern: string
+		readonly runs: boolean
+		readonly matcher: boolean
+		readonly catches: boolean
+		readonly file: string
+		readonly line: number
+	}[]
+	/** Each call it makes on `$`, and whether Namzu answers it. */
+	readonly calls: readonly {
+		readonly call: string
+		readonly supported: boolean
+		readonly file: string
+		readonly line: number
+	}[]
+	/** The files it is made of. */
+	readonly files: readonly string[]
+}
+
 export type PluginValidationStatus = 'clean' | 'warnings' | 'errors' | 'unreadable'
 
 export interface PluginValidationReport {
@@ -103,6 +158,42 @@ export interface PluginValidationReport {
 	readonly parts: readonly PluginPart[]
 	readonly problems: readonly PluginProblem[]
 	readonly summary: { readonly errors: number; readonly warnings: number }
+	/** Present when the folder has no `plugin.json` and was read in the common plugin layout. */
+	readonly layout?: PluginLayoutReport
+	/** Present when the plugin names a hooks module: what the module hooks and does. */
+	readonly hooksModule?: HooksModuleReport
+}
+
+/** Read the hooks module a folder names, without running it, as the report lists it. */
+function readHooksModule(root: string): HooksModuleReport | undefined {
+	const located = locateHookModule(root)
+	if (located.kind !== 'found') return undefined
+	const scan = scanHookModule(root, located.entry)
+	const summary = summarizeHookModule(scan)
+	const status =
+		scan.refusals.length > 0 ? 'refused' : summary.events.length === 0 ? 'empty' : 'runs'
+	return {
+		entry: located.entry,
+		status,
+		lines: hookModuleConsentLines(summary),
+		summary,
+		hooks: scan.hooks.map((hook) => ({
+			pattern: hook.pattern,
+			// A module that does not load runs none of its hooks.
+			runs: status === 'runs' && hook.runs.length > 0,
+			matcher: hook.matcher,
+			catches: hook.catches,
+			file: hook.file,
+			line: hook.line,
+		})),
+		calls: scan.calls.map((call) => ({
+			call: call.call,
+			supported: call.supported,
+			file: call.file,
+			line: call.line,
+		})),
+		files: scan.files,
+	}
 }
 
 // --- reading --------------------------------------------------------------
@@ -284,12 +375,22 @@ class Collector {
 	readonly problems: PluginProblem[] = []
 	/** Name and version read from a manifest that is otherwise refused, when they are plain text. */
 	identity: { name?: string; version?: string } = {}
-	readonly parts: { kind: PluginPartKind; name: string; file?: string; id: string }[] = []
+	readonly parts: {
+		kind: PluginPartKind
+		name: string
+		file?: string
+		id: string
+	}[] = []
 
 	part(kind: PluginPartKind, name: string, file?: string): string {
 		const id = kind === 'manifest' ? 'manifest' : `${kind}:${name}`
 		if (!this.parts.some((p) => p.id === id)) {
-			this.parts.push({ kind, name, ...(file !== undefined ? { file } : {}), id })
+			this.parts.push({
+				kind,
+				name,
+				...(file !== undefined ? { file } : {}),
+				id,
+			})
 		}
 		return id
 	}
@@ -361,9 +462,137 @@ export async function validatePluginFolder(folder: string): Promise<PluginValida
 	}
 
 	const c = new Collector()
+	// `cache`, `marketplaces` and `data` under `plugins/` hold installed plugins and their
+	// data; discovery never scans them, so a hand-placed plugin named so is not loaded.
+	if (RESERVED_PLUGIN_FOLDERS.includes(basename(root)) && basename(dirname(root)) === 'plugins') {
+		c.add({
+			level: 'warning',
+			part: 'manifest',
+			file: '',
+			code: 'plugin-folder-reserved',
+			message: `The folder name "${basename(root)}" is one Namzu keeps its own plugin state in.`,
+			consequence:
+				'A plugin placed in a folder with this name under plugins/ is not loaded; rename the folder.',
+		})
+	}
+	// A folder without Namzu's own manifest is read in the common plugin layout.
+	// The reader never runs or imports anything, the same as the rest of this check.
+	const layout = await readCommonLayout(root, {
+		// The real load gives a plugin its own data folder; a placeholder stands for it here.
+		paths: () => ({ data: join(root, '.plugin-data'), project: root }),
+	})
+	if (layout.source !== 'namzu' && layout.source !== 'none') {
+		checkCommonLayout(layout, c)
+		const hooksModule = readHooksModule(root)
+		return {
+			...c.finish(root, {
+				...(layout.manifest
+					? { name: layout.manifest.name, version: layout.manifest.version }
+					: {}),
+			}),
+			layout: { source: layout.source, findings: layout.findings },
+			...(hooksModule !== undefined ? { hooksModule } : {}),
+		}
+	}
+	if (layout.source === 'namzu') {
+		for (const finding of layout.findings) {
+			if (finding.code === 'manifest-both') {
+				c.add({
+					level: 'warning',
+					part: 'manifest',
+					file: MANIFEST_FILE,
+					code: 'manifest-both',
+					message: finding.message,
+					consequence: `${MANIFEST_FILE} is used and the other manifest is ignored.`,
+				})
+			}
+		}
+	}
 	const manifest = await checkManifest(root, c)
 	if (manifest) await checkParts(root, manifest, c)
 	return c.finish(root, manifest ? { name: manifest.name, version: manifest.version } : c.identity)
+}
+
+const NOT_USED = 'Namzu has no use for it; the plugin still loads.'
+const NOT_USED_BY_CODE: Readonly<Record<string, string>> = {
+	'folder-shadowed-by-manifest': 'The files in that folder are skipped; the plugin still loads.',
+	'mcp-server-remote': 'It connects only after you approve it; the plugin still loads.',
+	'mcp-needs-setup': 'It is not started until that is set up; the plugin still loads.',
+	'hooks-module-not-loaded': 'The module is not loaded; the plugin still loads.',
+}
+const DROPPED = 'That entry is dropped; the plugin loads without it.'
+const MODULE_NOT_RUN = 'The module does not run; the plugin loads without it.'
+
+/** The part a finding belongs to, by the field and file it names. */
+function partOf(finding: LayoutFinding, c: Collector): string {
+	const name = (path: string | undefined, fallback: string): string =>
+		path === undefined
+			? fallback
+			: (path
+					.split('/')
+					.filter((x) => x !== 'SKILL.md')
+					.pop() ?? fallback)
+	if (finding.field === 'skills' && finding.path !== undefined) {
+		return c.part('skill', name(finding.path, 'skill'), finding.path)
+	}
+	if (finding.field.startsWith('mcpServers.')) {
+		return c.part('mcp-server', finding.field.split('.')[1] ?? 'server')
+	}
+	if (finding.field === 'hooks' && finding.path !== undefined) {
+		return c.part('hook', finding.path, finding.path)
+	}
+	if (finding.field === 'commands' && finding.path !== undefined) {
+		return c.part('command', name(finding.path, 'command'), finding.path)
+	}
+	if (finding.field === 'agents' && finding.path !== undefined) {
+		return c.part('agent', name(finding.path, 'agent'), finding.path)
+	}
+	return 'manifest'
+}
+
+/** Turn the reader's findings into the report's parts and problems. */
+function checkCommonLayout(read: CommonLayoutRead, c: Collector): void {
+	c.part('manifest', 'manifest')
+	const manifest = read.manifest
+	for (const path of manifest?.skills ?? []) c.part('skill', path.split('/').pop() ?? path, path)
+	for (const server of manifest?.mcpServers ?? []) c.part('mcp-server', server.name)
+	for (const server of manifest?.remoteMcpServers ?? []) c.part('mcp-server', server.name)
+	for (const path of manifest?.hooks ?? []) c.part('hook', path, path)
+	for (const path of manifest?.commands ?? [])
+		c.part('command', path.split('/').pop() ?? path, path)
+	for (const path of manifest?.agents ?? []) c.part('agent', path.split('/').pop() ?? path, path)
+	for (const finding of read.findings) {
+		if (finding.level === 'used' || finding.level === 'ignored') continue
+		const whole = read.refusal === finding
+		c.add({
+			level: finding.level === 'refused' && whole ? 'error' : 'warning',
+			part: whole ? 'manifest' : partOf(finding, c),
+			file: finding.path ?? '',
+			code: finding.code,
+			message: finding.message,
+			consequence: whole
+				? REFUSED
+				: finding.level === 'refused'
+					? finding.code === 'hooks-module-scan-refused'
+						? MODULE_NOT_RUN
+						: DROPPED
+					: (NOT_USED_BY_CODE[finding.code] ?? NOT_USED),
+		})
+	}
+	if (manifest !== undefined) {
+		try {
+			assertEnableable(manifest, { skillsSupported: true })
+		} catch (error) {
+			c.add({
+				level: 'error',
+				part: 'manifest',
+				file: '',
+				code: 'manifest-incompatible',
+				message: message(error),
+				consequence: REFUSED,
+			})
+		}
+	}
 }
 
 type Manifest = ReturnType<typeof parsePluginManifestText>
@@ -376,7 +605,16 @@ async function checkManifest(root: string, c: Collector): Promise<Manifest | und
 		consequence = REFUSED,
 		line?: number,
 		level: PluginProblemLevel = 'error',
-	): void => c.add({ level, part, file: MANIFEST_FILE, line, code, message: text, consequence })
+	): void =>
+		c.add({
+			level,
+			part,
+			file: MANIFEST_FILE,
+			line,
+			code,
+			message: text,
+			consequence,
+		})
 
 	// The loader's own file rule: a regular file, not a link.
 	let entry: Awaited<ReturnType<typeof lstat>>
@@ -732,14 +970,20 @@ function readProblem(
 		case 'missing':
 			return { code: 'path-missing', text: `${what} "${rel}" does not exist.` }
 		case 'not-file':
-			return { code: 'path-not-file', text: `${what} "${rel}" is not a regular file.` }
+			return {
+				code: 'path-not-file',
+				text: `${what} "${rel}" is not a regular file.`,
+			}
 		case 'too-large':
 			return {
 				code: 'file-too-large',
 				text: `${what} "${rel}" is ${read.detail ?? 'very large'}, over the ${MAX_CHECKED_FILE_BYTES} bytes this check reads, so it was not read.`,
 			}
 		case 'binary':
-			return { code: 'file-binary', text: `${what} "${rel}" is not a text file.` }
+			return {
+				code: 'file-binary',
+				text: `${what} "${rel}" is not a text file.`,
+			}
 		default:
 			return {
 				code: 'file-unreadable',

@@ -9,6 +9,7 @@ import {
 	type SubagentActivityStatus,
 	type SubagentNarrationLine,
 } from '../integrations/subagents/activity.js'
+import type { TeamMemberView, TeamTaskView } from '../integrations/teams/view.js'
 import {
 	LARGE_WORKFLOW_WARNING,
 	type LargeRunReason,
@@ -21,15 +22,36 @@ import {
 	countAgents,
 	isWorkflowRunAgent,
 } from '../integrations/workflows/view.js'
+import { SpanLine } from './Markdown.js'
 import { agentUsageText, wroteBy, wroteOf, wroteRailText } from './agent-tokens.js'
+import { type BoxRow, boxColour, layoutBox } from './box-rows.js'
 import { fitHints } from './key-hints.js'
+import type { DisplaySpan } from './markdown-wrap.js'
 import { PointerRegionsContext } from './pointer/context.js'
 import { elementRect } from './pointer/regions.js'
 import { selectionWindow } from './selection-window.js'
 import { END_WORDS, endWord } from './system-rows.js'
+import {
+	planSubmittedBox,
+	shutdownRequestBox,
+	taskAssignedBox,
+	waitingForLeadBox,
+} from './team-rows.js'
+import {
+	TEAM_IDLE_FOLD_FOCUS,
+	type TeamRailPlan,
+	type TeamSnapshot,
+	foldedIdleText,
+	mailBody,
+	teamByView,
+	teamNextFade,
+	teamRailPlan,
+	teamStatusText,
+	teamTaskText,
+} from './team-view.js'
 import { truncateChoiceText } from './terminal-choice-text.js'
 import { scriptText, terminalDisplayText } from './terminal-display.js'
-import { theme } from './theme.js'
+import { paint, theme } from './theme.js'
 import { formatElapsed } from './units.js'
 import { formatCompactCount } from './units.js'
 import { nextRunEviction, runPhaseId, runRailFacts, visibleRuns } from './workflow-runs.js'
@@ -82,32 +104,75 @@ const COCKPIT_CHROME_ROWS = 2
 /** Rows the detail's own furniture takes besides its two lists: rule, title, description, a blank row, the list borders, the key line and the gap above. */
 const DETAIL_CHROME_ROWS = 8
 
+/** The stacked layout (under 64 columns) has no gap row above the key line, so its furniture is one row shorter. */
+function detailChromeRows(sideBySide: boolean): number {
+	return sideBySide ? DETAIL_CHROME_ROWS : DETAIL_CHROME_ROWS - 1
+}
+
+/** The fewest rows the detail's lists are drawn at. */
+const DETAIL_MIN_LIST_ROWS = 2
+
 /** The least the detail is ever cut to, so a very small terminal still shows a title and a row. */
 const DETAIL_MIN_ROWS = 4
 
-/** Rows under the detail when the caller does not know them: a one-line box (margin, two rules, a line), the status line and some slack. */
-const DETAIL_BELOW_ROWS = 9
+/** Rows of the conversation the detail leaves above itself: the dialog is what is left of the screen below them. */
+const DETAIL_CONVERSATION_ROWS = 10
+
+/** A terminal this short or shorter is drawn in tight mode: the detail's box may be as low as 8 rows. */
+const DETAIL_TIGHT_ROWS = 24
+
+/** Rows around the detail's bordered box: the gap, the rule, the name, the description, a blank row and the key line. */
+const DETAIL_AROUND_BOX_ROWS = 6
 
 /**
- * The height of the workflow detail drawn above the message box, in rows of a terminal that is
- * `rows` tall, with `below` rows under it (the message box with its margin, rules and draft lines,
- * the status line, an extension or update row, and one row of the conversation). The detail is
- * half the screen in the full screen view, else everything above those rows. It is never less than
- * 12 rows (8 on a terminal under 18 rows) while they fit, and never more than what is left
- * above `below`, down to {@link DETAIL_MIN_ROWS}: on a short terminal it gives way, because rows
- * past the screen are not clipped but make the whole screen repaint on every update.
+ * The height of the bordered box of the workflow detail (borders included), in a terminal `rows`
+ * tall. The detail takes the place of the message box, so the box fills what is left under the
+ * conversation: at least `max(tight ? 8 : 12, min(avail - 1, rows - 6))` rows, at most
+ * `max(tight ? 8 : 11, avail - 1)`, where `avail` is the rows left for the dialog.
  */
-export function workflowDetailHeight(
-	rows: number,
-	fullscreen: boolean,
-	below: number = DETAIL_BELOW_ROWS,
-): number {
-	const available = Math.max(1, rows - below)
-	const wanted = fullscreen ? Math.floor(rows / 2) : available
-	const least = rows < 18 ? 8 : 12
-	const height = Math.max(Math.min(wanted, available), Math.min(least, available))
-	return Math.max(DETAIL_MIN_ROWS, height)
+export function workflowDetailBoxRows(rows: number): number {
+	const tight = rows <= DETAIL_TIGHT_ROWS
+	const avail = Math.max(1, rows - DETAIL_CONVERSATION_ROWS)
+	const least = Math.max(tight ? 8 : 12, Math.min(avail - 1, rows - 6))
+	const most = Math.max(tight ? 8 : 11, avail - 1)
+	return Math.min(least, most)
 }
+
+/**
+ * The height of the whole workflow detail (rule, name, description, box and key line), which
+ * replaces the message box and the status line while it is open. It never exceeds the screen
+ * (down to {@link DETAIL_MIN_ROWS}): rows past it are not clipped but make the screen repaint.
+ */
+export function workflowDetailHeight(rows: number): number {
+	return Math.max(
+		DETAIL_MIN_ROWS,
+		Math.min(workflowDetailBoxRows(rows) + DETAIL_AROUND_BOX_ROWS, rows - 1),
+	)
+}
+
+/** Left and right pane widths of the detail's two lists, and whether they sit side by side. */
+function detailGeometry(
+	workflow: Pick<AgentWorkflow, 'runStatus'>,
+	phases: readonly AgentPhase[],
+	columns: number,
+): { readonly leftInner: number; readonly rightInner: number; readonly sideBySide: boolean } {
+	const boxWidth = columns - 2
+	const leftTitleCells = Math.min(
+		22,
+		Math.max(6, ...phases.map((item) => stringWidth(oneLine(phaseTitle(item))))),
+	)
+	const countCells = Math.max(
+		3,
+		...phases.map(
+			(item) =>
+				phaseCount(item, workflow.runStatus === 'stopped').length + phaseFailedTail(item).length,
+		),
+	)
+	const leftInner = 5 + leftTitleCells + 1 + countCells + 1
+	const rightInner = boxWidth - 3 - leftInner
+	return { leftInner, rightInner, sideBySide: columns >= DETAIL_WIDE_COLUMNS && rightInner >= 24 }
+}
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 export interface AgentNarrationBandProps {
@@ -187,10 +252,17 @@ export function railAgents(
 	now: number,
 	dismissed: ReadonlySet<string> = new Set(),
 	pinned: string | null = null,
+	team?: TeamRail,
 ): readonly SubagentActivity[] {
 	return agents
 		.filter((agent) => {
 			if (agent.replayed === true) return false
+			// A teammate lives as long as its seat, not as long as its turn: its row follows the team's plan.
+			if (team?.members.has(agent.viewId)) {
+				if (agent.viewId === pinned) return true
+				if (dismissed.has(agent.viewId)) return false
+				return team.plan.shown.has(agent.viewId)
+			}
 			// The agent on screen stays listed, however it ended, so the way back
 			// to the conversation is never a row that has just vanished.
 			if (agent.viewId === pinned && !isWorkflowRunAgent(agent)) return true
@@ -218,9 +290,15 @@ export function railNextEviction(
 	agents: readonly SubagentActivity[],
 	now: number,
 	runs: readonly WorkflowRunView[] = [],
+	team?: TeamRail,
 ): number | undefined {
 	let soonest = nextRunEviction(runs, now, AGENT_RAIL_FINISHED_LINGER_MS)
+	if (team) {
+		const wait = teamNextFade([...team.members.values()], now, team.othersBusy)
+		if (wait !== undefined && (soonest === undefined || wait < soonest)) soonest = wait
+	}
 	for (const agent of agents) {
+		if (team?.members.has(agent.viewId)) continue
 		if (agent.replayed === true || isWorkflowRunAgent(agent) || !isTerminalStatus(agent.status))
 			continue
 		if (leavesAtOnce(agent) || agent.completedAt === undefined) continue
@@ -230,8 +308,48 @@ export function railNextEviction(
 	return soonest
 }
 
-/** Whether `x` stops this agent (it is running) or only clears it (it has finished). */
-export function railActionFor(agent: SubagentActivity): 'stop' | 'clear' {
+/**
+ * The team as the rail reads it: each teammate by the id of its row, which of them are drawn, and
+ * whether anything but the team is running (so the rail is not idle).
+ */
+export interface TeamRail {
+	readonly members: ReadonlyMap<string, TeamMemberView>
+	readonly plan: TeamRailPlan
+	readonly othersBusy: boolean
+	/** Every task on the team's list, for the task a row names. */
+	readonly tasks: readonly TeamTaskView[]
+}
+
+/** The team as the rail reads it, or undefined when there is no team. */
+export function teamRailOf(
+	snapshot: TeamSnapshot,
+	agents: readonly SubagentActivity[],
+	now: number,
+	/** The person opened the folded idle row. */
+	expandIdle = false,
+	/** The teammate on screen: it has its row, so the folded count leaves it out. */
+	opened: string | null = null,
+): TeamRail | undefined {
+	if (snapshot.members.length === 0) return undefined
+	const members = teamByView(snapshot.members)
+	const othersBusy = agents.some(
+		(agent) =>
+			agent.replayed !== true && !members.has(agent.viewId) && !isTerminalStatus(agent.status),
+	)
+	return {
+		members,
+		plan: teamRailPlan(snapshot.members, now, othersBusy, expandIdle, opened),
+		othersBusy,
+		tasks: snapshot.tasks,
+	}
+}
+
+/**
+ * Whether `x` stops this agent (it is running) or only clears it (it has finished). A teammate between
+ * turns is still on the team: `x` stops it until it has been stopped.
+ */
+export function railActionFor(agent: SubagentActivity, member?: TeamMemberView): 'stop' | 'clear' {
+	if (member) return member.state === 'stopped' ? 'clear' : 'stop'
 	return isTerminalStatus(agent.status) ? 'clear' : 'stop'
 }
 
@@ -701,6 +819,8 @@ export function layoutWorkflowRow(
 export interface AgentTaskPanelProps {
 	/** Already filtered to what the rail shows — see {@link railAgents}. */
 	readonly agents: readonly SubagentActivity[]
+	/** The team, when teams are on: a teammate's row says its name, its state and its task. */
+	readonly team?: TeamRail
 	/** One row each below the agents — see {@link railWorkflows}. */
 	readonly workflows?: readonly RailWorkflow[]
 	readonly terminalRows: number
@@ -809,6 +929,7 @@ function railStatusBlock(agent: SubagentActivity, now: number, narrow: boolean):
  */
 export function AgentTaskPanel({
 	agents,
+	team,
 	workflows = [],
 	terminalColumns,
 	compact = false,
@@ -823,10 +944,20 @@ export function AgentTaskPanel({
 		setHoveredId((now) => (on ? id : now === id ? null : now))
 	const now = nowOverride ?? ticked
 	const focused = selectedIndex !== undefined
+	/** A teammate is named by its name, not by the type of agent it runs. */
+	const rowName = (agent: SubagentActivity): string =>
+		team?.members.get(agent.viewId)?.name ?? agent.agentId
+	const statusOf = (agent: SubagentActivity): string => {
+		const member = team?.members.get(agent.viewId)
+		return member ? teamStatusText(member, now) : railStatusBlock(agent, now, narrow)
+	}
 	const mainViewed = viewingId === undefined || viewingId === null
 	const mainRowBright = mainViewed || (focused && selectedIndex === 0) || hoveredId === 'main'
 	const narrow = terminalColumns < 64
-	const hasMain = railShowsMain(agents.length, viewingId, compact)
+
+	// The folded `N idle agents` row is a stop of its own, after the agents and before the workflows.
+	const fold = !compact && team !== undefined && team.plan.folded > 0 ? 1 : 0
+	const hasMain = railShowsMain(agents.length + fold, viewingId, compact)
 	// Rows before the first agent: 1 with `main` drawn, else 0.
 	const lead = hasMain ? 1 : 0
 	const selectedAgent = focused ? Math.min(agents.length, selectedIndex - lead + 1) - 1 : 0
@@ -846,7 +977,7 @@ export function AgentTaskPanel({
 		narrow ? 14 : AGENT_RAIL_NAME_WIDTH,
 		Math.max(
 			4,
-			...agents.map((agent) => stringWidth(oneLine(agent.agentId))),
+			...agents.map((agent) => stringWidth(oneLine(rowName(agent)))),
 			...workflows.map((workflow) => stringWidth(oneLine(workflow.name))),
 		),
 	)
@@ -856,9 +987,7 @@ export function AgentTaskPanel({
 		0,
 		...items.map((agent) => {
 			const queued = railQueuedText(agent)
-			return (
-				stringWidth(railStatusBlock(agent, now, narrow)) + (queued ? 3 + stringWidth(queued) : 0)
-			)
+			return stringWidth(statusOf(agent)) + (queued ? 3 + stringWidth(queued) : 0)
 		}),
 	)
 	// One step for every workflow row, so the bars and the columns after them line up.
@@ -913,8 +1042,16 @@ export function AgentTaskPanel({
 						const index = start + offset + lead
 						const selected = focused && selectedIndex === index
 						const viewed = viewingId === agent.viewId
-						const finished = isTerminalStatus(agent.status)
-						const status = railStatusBlock(agent, now, narrow)
+						const member = team?.members.get(agent.viewId)
+						const finished = member ? member.state !== 'working' : isTerminalStatus(agent.status)
+						const status = statusOf(agent)
+						const bulletColor = member
+							? member.state === 'waiting'
+								? theme.status.warn
+								: member.state === 'stopped'
+									? theme.status.error
+									: undefined
+							: railBulletColor(agent.status)
 						const bright = viewed || selected || hoveredId === agent.viewId
 						return (
 							<RailRowBox
@@ -931,8 +1068,8 @@ export function AgentTaskPanel({
 								<Box width={2} flexShrink={0}>
 									<Text
 										bold={bright}
-										color={railBulletColor(agent.status) ?? theme.text.primary}
-										dimColor={!bright && railBulletColor(agent.status) === undefined}
+										color={bulletColor ?? theme.text.primary}
+										dimColor={!bright && bulletColor === undefined}
 									>
 										{viewed ? '●' : '◯'}
 									</Text>
@@ -941,10 +1078,10 @@ export function AgentTaskPanel({
 									<Text
 										bold={bright}
 										dimColor={!bright}
-										color={theme.text.primary}
+										color={member ? paint(member.color) : theme.text.primary}
 										wrap="truncate-end"
 									>
-										{terminalDisplayText(oneLine(agent.agentId))}
+										{terminalDisplayText(oneLine(rowName(agent)))}
 									</Text>
 								</Box>
 								<Box flexGrow={1} flexShrink={1} minWidth={0} paddingLeft={2}>
@@ -954,7 +1091,11 @@ export function AgentTaskPanel({
 										color={theme.text.primary}
 										wrap="truncate-end"
 									>
-										{terminalDisplayText(oneLine(railDescription(agent)))}
+										{terminalDisplayText(
+											oneLine(
+												member ? teamTaskText(member, team?.tasks ?? []) : railDescription(agent),
+											),
+										)}
 									</Text>
 								</Box>
 								<Box flexShrink={0} marginLeft={1} minWidth={statusWidth} justifyContent="flex-end">
@@ -973,6 +1114,29 @@ export function AgentTaskPanel({
 					<Text color={theme.text.muted}>↓ {below} more</Text>
 				</Box>
 			) : null}
+			{fold > 0 && team ? (
+				<RailRowBox id={TEAM_IDLE_FOLD_FOCUS} onActivate={onActivateRow} onHover={hoverRow}>
+					<Box width={2} flexShrink={0}>
+						<Text bold color={theme.text.primary}>
+							{focused && selectedIndex === agents.length + lead ? '❯ ' : '  '}
+						</Text>
+					</Box>
+					<Box width={2} flexShrink={0}>
+						<Text dimColor color={theme.text.primary}>
+							◯
+						</Text>
+					</Box>
+					<Text
+						color={theme.text.muted}
+						bold={
+							(focused && selectedIndex === agents.length + lead) ||
+							hoveredId === TEAM_IDLE_FOLD_FOCUS
+						}
+					>
+						{foldedIdleText(team.plan.folded)}
+					</Text>
+				</RailRowBox>
+			) : null}
 			{/* Once there are more agents than the window holds, the row stays (empty
 			    when nothing is below) so the block's height does not change as the
 			    selection scrolls. */}
@@ -980,7 +1144,7 @@ export function AgentTaskPanel({
 			{compact
 				? null
 				: workflows.map((workflow, offset) => {
-						const selected = focused && selectedIndex === agents.length + lead + offset
+						const selected = focused && selectedIndex === agents.length + lead + fold + offset
 						const { variant, nameWidth: workflowNameWidth } = workflowLayouts[
 							offset
 						] as WorkflowRowLayout
@@ -1547,6 +1711,7 @@ export function WorkflowDetail({
 	now,
 }: WorkflowDetailProps) {
 	const columns = Math.max(20, terminalColumns)
+	const chromeRows = detailChromeRows(detailGeometry(workflow, phases, columns).sideBySide)
 	// The script's last log() line sits under the header; a short detail has fewer of them.
 	// Only lines the script really logged take rows: with none, the list gets them, so a detail of a
 	// given height ends on its key line and leaves no blank rows above the message box.
@@ -1554,11 +1719,24 @@ export function WorkflowDetail({
 	const logLines =
 		height === undefined
 			? detailLogLineCount(terminalRows)
-			: Math.min(detailLogLineCount(terminalRows), Math.max(0, height - 12), loggedLines)
+			: Math.min(
+					detailLogLineCount(terminalRows),
+					// A list of fewer than four rows leaves its spare rows to the log lines.
+					Math.max(
+						0,
+						height -
+							chromeRows -
+							Math.min(
+								4,
+								Math.max(phases.length, phases[selectedPhaseIndex]?.agents.length ?? 0, 1),
+							),
+					),
+					loggedLines,
+				)
 	const pageSize =
 		height === undefined
 			? workflowDetailPageSize(terminalRows)
-			: Math.max(2, height - DETAIL_CHROME_ROWS - logLines)
+			: Math.max(DETAIL_MIN_LIST_ROWS, height - chromeRows - logLines)
 	const phase = phases[selectedPhaseIndex]
 	const isRun = workflow.runId !== undefined
 	// Only an agent that completed counts as done; a failed or stopped one does not.
@@ -1588,27 +1766,25 @@ export function WorkflowDetail({
 				!isTerminalStatus(selectedAgent.status) &&
 				(!isRun || workflow.runStatus === 'running')
 	// On a run's agents `x` skips that one agent; the run goes on without it.
+	// Only what applies is said, in the words of the keys: moving, stopping, going back.
 	const hint = fitHints(
 		level === 1
 			? [
 					{ text: '↑↓ select', rank: 4 },
-					{ text: 'enter open', rank: 3 },
 					...(canStop ? [{ text: 'x stop workflow', rank: 2 }] : []),
 					{ text: 'esc back', rank: 5 },
-					{ text: 'space close', rank: 1 },
 				]
 			: [
-					{ text: '↑↓ select', rank: 4 },
+					{ text: '↑↓ agent', rank: 4 },
 					{ text: 'enter view', rank: 3 },
 					...(canStop ? [{ text: `x ${isRun ? 'skip' : 'stop'}`, rank: 2 }] : []),
 					{ text: 'esc back', rank: 5 },
-					{ text: 'space close', rank: 1 },
 				],
 		Math.max(1, columns - 2),
 	)
 	const agents = phase?.agents ?? []
 	const agentsTitle = phase
-		? `${oneLine(phaseTitle(phase))} · ${agents.length} ${agents.length === 1 ? 'agent' : 'agents'} · ${agents.filter((agent) => agent.status === 'completed').length} done`
+		? `${oneLine(phaseTitle(phase))} · ${agents.length} ${agents.length === 1 ? 'agent' : 'agents'}`
 		: ''
 	// The phase's failures follow its count, in the error colour.
 	const agentsFailed = agents.filter((agent) => agent.status === 'failed').length
@@ -1647,7 +1823,7 @@ export function WorkflowDetail({
 		}
 	}
 
-	const boxWidth = columns - 2
+	const { leftInner, rightInner, sideBySide } = detailGeometry(workflow, phases, columns)
 	const leftTitleCells = Math.min(
 		22,
 		Math.max(6, ...phases.map((item) => stringWidth(oneLine(phaseTitle(item))))),
@@ -1659,9 +1835,6 @@ export function WorkflowDetail({
 				phaseCount(item, workflow.runStatus === 'stopped').length + phaseFailedTail(item).length,
 		),
 	)
-	const leftInner = 5 + leftTitleCells + 1 + countCells + 1
-	const rightInner = boxWidth - 3 - leftInner
-	const sideBySide = columns >= DETAIL_WIDE_COLUMNS && rightInner >= 24
 
 	// The two lines before the last one are dim. `slice(-0)` is the whole array, so a
 	// terminal too short for any line must ask for none instead of for a count of zero.
@@ -1675,7 +1848,7 @@ export function WorkflowDetail({
 				{'─'.repeat(columns)}
 			</Text>
 			<Box paddingX={1}>
-				<Text color={theme.text.primary} bold wrap="truncate-end">
+				<Text color={theme.accent.assistant} bold wrap="truncate-end">
 					{title}
 				</Text>
 			</Box>
@@ -1706,7 +1879,7 @@ export function WorkflowDetail({
 	)
 	const footer = (
 		<Box paddingX={1}>
-			<Text color={theme.text.muted} wrap="truncate-end">
+			<Text color={theme.text.muted} dimColor italic wrap="truncate-end">
 				{hint}
 			</Text>
 		</Box>
@@ -1823,16 +1996,9 @@ export function WorkflowDetail({
 		)
 	}
 
-	// Side by side. The detail text the phase declared fills the right pane's
-	// free rows once its agents are listed.
-	const detailLines =
-		level === 1 && phase?.detail
-			? wrapPhaseDetailLines(phase.detail, rightInner - 2).slice(0, PHASE_DETAIL_LINE_BUDGET)
-			: []
-	const showDetail =
-		detailLines.length > 0 && detailLines.length + 1 + agentWindow.items.length <= pageSize
-	// The phase's detail sits under its title, ahead of the agents, then a blank row.
-	const detailRows = showDetail ? detailLines.length + 1 : 0
+	// Side by side. The agents column starts right under its title; the phase's
+	// detail text is not drawn here (the description line above carries the purpose).
+	const detailRows = 0
 	const border = theme.border.default
 	const leftTitle = ' Phases '
 	const rightTitle = ` ${truncateChoiceText(`${agentsTitle}${failedTail}`, Math.max(1, rightInner - 4))} `
@@ -1870,7 +2036,6 @@ export function WorkflowDetail({
 					Math.max(0, ...agentWindow.items.map((value) => stringWidth(agentDetailLabel(value)))),
 					Math.floor(rightInner * 0.45),
 				)
-				const detailRow = showDetail && row < detailLines.length ? row : -1
 				return (
 					<Box key={item?.id ?? `row-${row}`} paddingX={1}>
 						<Text color={border}>│</Text>
@@ -1945,11 +2110,6 @@ export function WorkflowDetail({
 										</Text>
 									</Box>
 								</>
-							) : detailRow >= 0 && detailLines[detailRow] !== undefined ? (
-								<Text color={theme.text.muted} wrap="truncate-end">
-									{'    '}
-									{detailLines[detailRow]}
-								</Text>
 							) : row === detailRows && emptyNote ? (
 								<Text color={theme.text.muted} dimColor wrap="truncate-end">
 									{'  '}
@@ -2313,9 +2473,37 @@ export function maxAgentViewTailOffset(
 	agent: SubagentActivity,
 	pageRows: number,
 	terminalColumns: number,
+	teammate?: TeammateView,
 ): number {
-	const room = pageRows - (agentViewUsageLine(agent, terminalColumns) !== undefined ? 1 : 0)
-	return Math.max(0, agentTranscriptRows(agent, terminalColumns + 5).length - room)
+	const room =
+		pageRows -
+		(teammate
+			? teammate.hint !== undefined
+				? 1
+				: 0
+			: agentViewUsageLine(agent, terminalColumns) !== undefined
+				? 1
+				: 0)
+	return Math.max(0, agentTranscriptRows(agent, terminalColumns + 5, teammate).length - room)
+}
+
+/**
+ * An open teammate's transcript reads as a conversation, not as a log of how it was started: the
+ * system prompt and the tool descriptions it was given are not shown, what the lead wrote is a
+ * plain `❯` row, and mail from another teammate names its sender in that teammate's colour.
+ */
+export interface TeammateView {
+	readonly name: string
+	/** The colour a name wears, for the sender of a message from another teammate. */
+	readonly colorOf?: (name: string) => string | undefined
+	/** The dim line under the transcript: what Esc does here. */
+	readonly hint?: string
+	/** The number a task of this team is shown under, from its subject. */
+	readonly taskNumberOf?: (subject: string) => number | undefined
+	/** While its call or plan waits on the lead's person: what a box at the end of the transcript says. */
+	readonly waiting?:
+		| { readonly kind: 'ask'; readonly tool: string; readonly action?: string }
+		| { readonly kind: 'plan'; readonly planFile?: string }
 }
 
 /**
@@ -2341,6 +2529,8 @@ export interface AgentViewProps {
 	readonly terminalColumns: number
 	/** One plain sentence about the last message that could not be sent. */
 	readonly notice?: string | undefined
+	/** Set while the agent is a teammate: its transcript is drawn as a conversation (see {@link TeammateView}). */
+	readonly teammate?: TeammateView
 }
 
 /**
@@ -2356,9 +2546,11 @@ export function AgentView({
 	pageRows,
 	terminalColumns,
 	notice,
+	teammate,
 }: AgentViewProps) {
-	const lines = agentTranscriptRows(agent, terminalColumns + 5)
-	const usage = agentViewUsageLine(agent, terminalColumns)
+	const lines = agentTranscriptRows(agent, terminalColumns + 5, teammate)
+	// A teammate's view has no counts; its one dim line says what Esc does.
+	const usage = teammate ? teammate.hint : agentViewUsageLine(agent, terminalColumns)
 	const room = Math.max(1, pageRows - (notice ? 1 : 0) - (usage !== undefined ? 1 : 0))
 	const offset = Math.min(Math.max(0, tailOffset), Math.max(0, lines.length - room))
 	const end = lines.length - offset
@@ -2384,13 +2576,17 @@ export function AgentView({
 								</Text>
 							</Box>
 							<Box flexGrow={1} minWidth={0}>
-								<Text
-									color={lineColor(line)}
-									bold={isOperatorLine(line) || line.heading === true}
-									wrap="truncate-end"
-								>
-									{line.text}
-								</Text>
+								{line.spans ? (
+									<SpanLine line={line.spans} color={theme.text.primary} truncate />
+								) : (
+									<Text
+										color={lineColor(line)}
+										bold={isOperatorLine(line) || line.heading === true}
+										wrap="truncate-end"
+									>
+										{line.text}
+									</Text>
+								)}
 							</Box>
 						</Box>
 					))
@@ -2488,6 +2684,10 @@ export interface AgentTranscriptLine {
 	readonly continuation: boolean
 	/** The `Error` heading of a failure section. */
 	readonly heading?: true
+	/** A colour of its own: a message from another teammate, in that teammate's. */
+	readonly tone?: string
+	/** A line of a bordered box (a task handed over, a request to stop, a wait): drawn as these spans. */
+	readonly spans?: readonly DisplaySpan[]
 	readonly source: 'prompt' | SubagentActivity['transcript'][number]
 }
 
@@ -2495,16 +2695,19 @@ export interface AgentTranscriptLine {
 export function agentTranscriptRows(
 	agent: SubagentActivity,
 	terminalColumns: number | undefined,
+	teammate?: TeammateView,
 ): readonly AgentTranscriptLine[] {
 	const sources: readonly {
 		readonly id: string
 		readonly text: string
 		readonly source: AgentTranscriptLine['source']
 	}[] = [
-		{ id: `${agent.viewId}:prompt`, text: agent.prompt, source: 'prompt' },
+		...(teammate
+			? []
+			: [{ id: `${agent.viewId}:prompt`, text: agent.prompt, source: 'prompt' as const }]),
 		...agent.transcript.map((row) => ({
 			id: row.id,
-			text: transcriptRowText(row),
+			text: teammate ? teammateRowText(row) : transcriptRowText(row),
 			source: row,
 		})),
 	]
@@ -2513,7 +2716,24 @@ export function agentTranscriptRows(
 	// hides a suffix.
 	const width = Math.max(1, (terminalColumns ?? 80) - 10)
 	const lines: AgentTranscriptLine[] = []
+	const boxLines = (id: string, box: BoxRow, source: AgentTranscriptLine['source']): void => {
+		if (lines.length > 0) lines.push({ id: `${id}:gap`, text: '', continuation: true, source })
+		layoutBox(box, width, { colour: boxColour() }).forEach((line, index) => {
+			lines.push({
+				id: `${id}:box:${index}`,
+				text: line.map((span) => span.text).join(''),
+				continuation: true,
+				spans: line,
+				source,
+			})
+		})
+	}
 	for (const source of sources) {
+		const boxed = teammate ? teammateBox(source.source, teammate) : undefined
+		if (boxed !== undefined && source.source !== 'prompt') {
+			boxLines(source.id, boxed, source.source)
+			continue
+		}
 		let sourceLine = 0
 		const failure =
 			source.source !== 'prompt' && source.source.kind === 'system' && source.source.failure
@@ -2555,7 +2775,48 @@ export function agentTranscriptRows(
 			})
 		}
 	}
-	return lines
+	if (teammate?.waiting) {
+		const last = agent.transcript.at(-1) ?? ('prompt' as const)
+		const box =
+			teammate.waiting.kind === 'plan'
+				? planSubmittedBox(teammate.waiting.planFile)
+				: waitingForLeadBox(teammate.waiting)
+		boxLines(`${agent.viewId}:waiting`, box, last)
+	}
+	if (!teammate?.colorOf) return lines
+	return lines.map((line) => {
+		const from = peerSender(line.source)
+		const tone = from === undefined ? undefined : teammate.colorOf?.(from)
+		return tone === undefined ? line : { ...line, tone }
+	})
+}
+
+/** The box a row of an open teammate's transcript is drawn as: a task it was given or a request to stop. */
+function teammateBox(
+	source: AgentTranscriptLine['source'],
+	teammate: TeammateView,
+): BoxRow | undefined {
+	if (source === 'prompt' || source.kind !== 'system' || source.direction !== 'to-child')
+		return undefined
+	const mail = source.mail
+	if (mail === undefined) return undefined
+	if (mail.kind === 'task') {
+		const subject = mail.body ?? mailBody(source.text)
+		return taskAssignedBox(teammate.taskNumberOf?.(subject), mail.from, subject)
+	}
+	if (mail.kind === 'stop') return shutdownRequestBox(mail.from, mail.body ?? mailBody(source.text))
+	return undefined
+}
+
+/** The teammate that wrote a row of mail the lead did not write, or undefined. */
+function peerSender(source: AgentTranscriptLine['source']): string | undefined {
+	return source !== 'prompt' &&
+		source.kind === 'system' &&
+		source.direction === 'to-child' &&
+		source.mail !== undefined &&
+		source.mail.from !== 'lead'
+		? source.mail.from
+		: undefined
 }
 
 /** Resolve indentation before paging; raw tabs can move the terminal beyond a row's box. */
@@ -2700,7 +2961,13 @@ function lineGlyph(line: AgentTranscriptLine): string {
 function rowGlyph(row: SubagentActivity['transcript'][number]): string {
 	if (row.kind === 'assistant') return '●'
 	if (row.kind === 'system')
-		return row.direction === 'operator-to-child' ? '❯' : row.direction === 'to-child' ? '←' : '·'
+		return row.direction === 'operator-to-child'
+			? '❯'
+			: row.direction === 'to-child'
+				? row.mail?.from === 'lead'
+					? '❯'
+					: '←'
+				: '·'
 	return row.status === 'working' ? '◌' : row.status === 'failed' ? '✗' : '✓'
 }
 
@@ -2709,8 +2976,11 @@ function rowGlyph(row: SubagentActivity['transcript'][number]): string {
  * the row's own glyph (`rowGlyph`), so only the label goes here. Every other
  * row kind keeps its own text unchanged.
  */
-function transcriptRowText(row: SubagentActivity['transcript'][number]): string {
+export function transcriptRowText(row: SubagentActivity['transcript'][number]): string {
 	if (row.kind === 'tool' && row.detail) return `${row.text}\n${row.detail}`
+	// Mail between teammates reads as who wrote it and what, not as the frame the model was given.
+	if (row.kind === 'system' && row.direction === 'to-child' && row.mail?.body !== undefined)
+		return `${row.mail.kind === 'task' ? 'task from' : 'from'} ${row.mail.from}: ${row.mail.body}`
 	if (row.kind === 'system' && row.direction === 'to-child') return `queued from main: ${row.text}`
 	// A failure is its own section: a blank line, the heading, the whole message.
 	if (row.kind === 'system' && row.failure) return `\nError\n${row.text}`
@@ -2719,7 +2989,36 @@ function transcriptRowText(row: SubagentActivity['transcript'][number]): string 
 	return row.text
 }
 
+/**
+ * A row of an open teammate's transcript: the lead's words as written, a teammate's as `@name: text`,
+ * never the frame the model was given. Everything else reads as it does for any agent.
+ */
+export function teammateRowText(row: SubagentActivity['transcript'][number]): string {
+	if (row.kind === 'system' && row.direction === 'to-child') {
+		const body = row.mail?.body ?? mailBody(row.text)
+		if (row.mail === undefined || row.mail.from === 'lead') return body
+		return `@${row.mail.from}: ${body}`
+	}
+	// The list of tools a `search_tools` call switched on is the model's own plumbing, not a thing said.
+	if (row.kind === 'tool' && /^search_tools\b/.test(row.text)) return row.text
+	// A call the lead's person declined shows what happened to it, not the text the model was handed.
+	if (row.kind === 'tool' && row.detail && DECLINED_BY_PERSON.test(row.detail)) {
+		const said = row.detail.match(/declined this and said: ([\s\S]*)$/u)?.[1]?.trim()
+		const plan = /^exit_plan_mode\b/u.test(row.text)
+		const outcome = said
+			? `${plan ? 'Plan not approved' : 'Declined'}: ${said}`
+			: plan
+				? 'Plan not approved. Revise it and send it again.'
+				: 'Declined, so it did not run.'
+		return `${row.text}\n${outcome}`
+	}
+	return transcriptRowText(row)
+}
+
+const DECLINED_BY_PERSON = /The user declined this[. ]/u
+
 function lineColor(line: AgentTranscriptLine): string {
+	if (line.tone !== undefined) return paint(line.tone)
 	if (line.source === 'prompt') return theme.text.secondary
 	return rowColor(line.source)
 }

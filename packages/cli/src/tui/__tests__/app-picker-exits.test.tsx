@@ -400,7 +400,7 @@ describe('trusted runtime config reaches hydration', () => {
 		)
 	})
 
-	it('leaves the computer tools out until computer use is turned on', async () => {
+	it('offers the computer tools with a switch that is off until computer use is turned on', async () => {
 		let seen: Parameters<typeof createSession>[2]
 		createSession = async (_prefs, _detected, options) => {
 			seen = options
@@ -410,7 +410,8 @@ describe('trusted runtime config reaches hydration', () => {
 		mounted.push(harness)
 		await vi.waitFor(() => expect(seen).toBeDefined())
 
-		expect(seen?.enableComputerUse).toBe(false)
+		expect(seen?.enableComputerUse).toBe(true)
+		expect(seen?.computerUseSwitch?.()).toBe(false)
 		expect(seen).not.toHaveProperty('deniedComputerApps')
 	})
 })
@@ -1046,7 +1047,7 @@ describe('publishing a picker selection', () => {
 		release.resolve()
 	})
 
-	it('runs an immediate command at once and holds a queued one until the reply ends', async () => {
+	it('runs an immediate command at once, /context among them, and holds a queued one until the reply ends', async () => {
 		const release = deferred<void>()
 		let sends = 0
 		createSession = async () => ({
@@ -1069,13 +1070,17 @@ describe('publishing a picker selection', () => {
 		await frameShows(harness.lastFrame, 'No usage reported yet.')
 
 		await submit(harness, '/context')
+		// Information, so it answers at once, with the note that the running reply is not counted.
+		await frameShows(harness.lastFrame, '/context details for how it was summarised.')
+		expect(harness.lastFrame()).toContain('Numbers are as of the last finished reply')
+
+		await submit(harness, '/unarchive')
 		await tick(80)
-		// Waiting: shown as a queued row, and not answered yet.
-		expect(harness.lastFrame()).toContain('/context')
-		expect(harness.lastFrame()).not.toContain('/context details for how it was summarised.')
+		// A command that changes the conversation waits, shown as a queued row.
+		expect(harness.lastFrame()).toContain('/unarchive · Queued, runs after this reply')
 
 		release.resolve()
-		await frameShows(harness.lastFrame, '/context details for how it was summarised.')
+		await vi.waitFor(() => expect(harness.lastFrame()).not.toContain('Queued, runs after'))
 		// The command ran as a command: the model was not sent it as a message.
 		expect(sends).toBe(1)
 	})
@@ -1354,9 +1359,7 @@ describe('publishing a picker selection', () => {
 	it('shows saved memory to the operator without prompt instructions or inspection writes', async () => {
 		const fact = 'Use pnpm for this project'
 		const path = '/w/.namzu/MEMORY.md'
-		const remember = vi
-			.spyOn(memoryStore, 'appendMemoryWithStatus')
-			.mockReturnValue({ path, scope: 'project', appended: true, includedInPrompt: true })
+		const remember = vi.spyOn(memoryStore, 'appendMemoryWithStatus')
 		const read = vi.spyOn(memoryStore, 'readMemory').mockReturnValue({
 			user: null,
 			memory: null,
@@ -1367,8 +1370,10 @@ describe('publishing a picker selection', () => {
 		mounted.push(harness)
 		await frameShows(harness.lastFrame, 'Type a message')
 		await tick(80)
+		// A session with no stored memory refuses the note: it never goes into
+		// the repository's .namzu/MEMORY.md.
 		await submit(harness, `/memory add ${fact}`)
-		await vi.waitFor(() => expect(remember).toHaveBeenCalledTimes(1))
+		await frameShows(harness.lastFrame, 'The note was not saved')
 
 		for (const command of ['/memory show', '/memory list']) {
 			const previousReads = read.mock.calls.length
@@ -1381,7 +1386,7 @@ describe('publishing a picker selection', () => {
 			expect(frame).not.toContain('The following is persistent context')
 			expect(frame).not.toContain('Do not repeat it back')
 		}
-		expect(remember).toHaveBeenCalledExactlyOnceWith(fact, { scope: 'project', cwd: ctx.cwd })
+		expect(remember).not.toHaveBeenCalled()
 	})
 
 	it.each([
@@ -1546,25 +1551,38 @@ describe('publishing a picker selection', () => {
 		})
 	})
 
-	it.each(['/memory add NEW_NOTE', '#NEW_NOTE'])(
-		'reports saved but clipped memory for %s',
+	it('reports saved but clipped memory for /memory --user add', async () => {
+		const path = '/home/.namzu/MEMORY.md'
+		const remember = vi
+			.spyOn(memoryStore, 'appendMemoryWithStatus')
+			.mockReturnValue({ path, scope: 'user', appended: true, includedInPrompt: false })
+		const harness = render(<App ctx={ctx} />)
+		mounted.push(harness)
+		await frameShows(harness.lastFrame, 'Type a message')
+		await tick(80)
+		await submit(harness, '/memory --user add NEW_NOTE')
+		await frameShows(harness.lastFrame, 'not be fully included')
+		expect(harness.lastFrame()).toContain(path)
+		expect(harness.lastFrame()).not.toContain('Remembered')
+		expect(remember).toHaveBeenCalledExactlyOnceWith('NEW_NOTE', {
+			scope: 'user',
+			cwd: ctx.cwd,
+		})
+	})
+
+	it.each(['/memory add NEW_NOTE', '#NEW_NOTE', '/memory add --type feedback NEW_NOTE'])(
+		'never writes %s into the repository file when the session has no stored memory',
 		async (command) => {
-			const path = '/w/.namzu/MEMORY.md'
-			const remember = vi
-				.spyOn(memoryStore, 'appendMemoryWithStatus')
-				.mockReturnValue({ path, scope: 'project', appended: true, includedInPrompt: false })
+			const remember = vi.spyOn(memoryStore, 'appendMemoryWithStatus')
 			const harness = render(<App ctx={ctx} />)
 			mounted.push(harness)
 			await frameShows(harness.lastFrame, 'Type a message')
 			await tick(80)
 			await submit(harness, command)
-			await frameShows(harness.lastFrame, 'not be fully included')
-			expect(harness.lastFrame()).toContain(path)
+			await frameShows(harness.lastFrame, 'The note was not saved')
+			expect(harness.lastFrame()).toContain('.namzu/MEMORY.md yourself')
 			expect(harness.lastFrame()).not.toContain('Remembered')
-			expect(remember).toHaveBeenCalledExactlyOnceWith('NEW_NOTE', {
-				scope: 'project',
-				cwd: ctx.cwd,
-			})
+			expect(remember).not.toHaveBeenCalled()
 		},
 	)
 
@@ -2406,7 +2424,7 @@ describe('Ctrl+C from a ready conversation', () => {
 		await submit(harness, 'keep working')
 		await started.promise
 		await submit(harness, '/unarchive')
-		expect(harness.lastFrame()).toContain('/unarchive · after this reply')
+		expect(harness.lastFrame()).toContain('/unarchive · Queued, runs after this reply')
 		expect(archivedListCalls).toBe(0)
 		expect(restoredConversationIds).toEqual([])
 		finish.resolve()

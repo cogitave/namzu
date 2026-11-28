@@ -4,6 +4,7 @@ import {
 	type TaskHandle,
 	genericLabel,
 	isTerminalAgentTaskState,
+	plainTaskReceipt,
 } from '@namzu/sdk'
 import { plainChildFailure } from './failure-words.js'
 import { stepTaskOnly } from './workflow-assignment.js'
@@ -60,6 +61,14 @@ export type SubagentActivityStatus =
  */
 export type SubagentMessageDirection = 'to-child' | 'operator-to-child'
 
+/** What a message to a teammate is, and who wrote it (`lead`, or a teammate's name). */
+export interface SubagentMailLabel {
+	readonly kind: 'message' | 'task' | 'stop'
+	readonly from: string
+	/** What was written, without the frame that says whose mail it is. */
+	readonly body?: string
+}
+
 export type SubagentTranscriptRow =
 	| {
 			readonly id: string
@@ -83,6 +92,11 @@ export type SubagentTranscriptRow =
 			 * render as before.
 			 */
 			readonly direction?: SubagentMessageDirection
+			/**
+			 * What a message to a teammate is, when it is one: the screen words the row from it
+			 * (`sent to one`, `task given to one`, `asked one to stop`) instead of calling every one a correction.
+			 */
+			readonly mail?: SubagentMailLabel
 			/** The agent's own error message, verbatim: drawn as an `Error` section in the error colour. */
 			readonly failure?: true
 	  }
@@ -148,10 +162,12 @@ export interface SubagentActivity {
 	readonly released?: boolean
 	/**
 	 * Who stopped it, when it ended as `cancelled`: the operator (rail, Esc,
-	 * Ctrl+C), or the conversation's own agent (`cancel_agent`). Absent when
+	 * Ctrl+C), or the conversation's own agent (`stop_task`). Absent when
 	 * nobody recorded it.
 	 */
 	readonly stoppedBy?: 'user' | 'parent'
+	/** A teammate whose turn the person cut short: it stays on its team and can be messaged again. */
+	readonly interrupted?: true
 	readonly prompt: string
 	/** Direct tool batch that launched this concurrent sibling cohort. */
 	readonly batchId: string
@@ -367,6 +383,8 @@ interface MutableActivity {
 	background?: boolean
 	released?: boolean
 	stoppedBy?: 'user' | 'parent'
+	/** Its turn was cut short, and it stays on its team: a later message resumes it. */
+	interrupted?: true
 	prompt: string
 	batchId: string
 	toolUseId?: string
@@ -569,7 +587,7 @@ export class SubagentActivityMonitor implements SubagentActivitySource {
 				owned.status = cancelled ? 'cancelled' : 'failed'
 				// A stop nobody recorded is the operator's (Esc or Ctrl+C aborting the
 				// parent's wait), so every stop reads "stopped by user".
-				if (cancelled && !owned.stoppedBy) owned.stoppedBy = 'user'
+				if (cancelled && !owned.stoppedBy && !owned.interrupted) owned.stoppedBy = 'user'
 				owned.completedAt = Date.now()
 				owned.latestActivity = terminalLabel(owned.status)
 				pushFailure(owned, `${owned.viewId}:failure`, errorMessage(error))
@@ -655,6 +673,7 @@ export class SubagentActivityMonitor implements SubagentActivitySource {
 		text: string,
 		direction: SubagentMessageDirection,
 		kind: 'queued' | 'started' = 'queued',
+		mail?: SubagentMailLabel,
 	): void {
 		if (this.closed) return
 		const record = [...this.records.values()].find((entry) => entry.taskId === taskId)
@@ -664,6 +683,7 @@ export class SubagentActivityMonitor implements SubagentActivitySource {
 			kind: 'system',
 			text: bounded(text, MAX_ROW_CODE_UNITS),
 			direction,
+			...(mail ? { mail } : {}),
 		})
 		// A running agent takes a message in at its next tool round; until then
 		// it counts as queued. A finished one is resumed with it instead.
@@ -679,6 +699,18 @@ export class SubagentActivityMonitor implements SubagentActivitySource {
 		const record = this.records.get(viewId)
 		if (!record || this.closed || isTerminal(record.status) || record.stoppedBy) return
 		record.stoppedBy = by
+		delete record.interrupted
+		this.scheduleNotify()
+	}
+
+	/**
+	 * Records that a running agent's turn is being cut short and the agent itself carries on (a teammate
+	 * between turns). Unlike a stop, it leaves no `stoppedBy`, so the agent can be messaged again.
+	 */
+	markInterrupted(viewId: string): void {
+		const record = this.records.get(viewId)
+		if (!record || this.closed || isTerminal(record.status) || record.stoppedBy) return
+		record.interrupted = true
 		this.scheduleNotify()
 	}
 
@@ -787,6 +819,7 @@ export class SubagentActivityMonitor implements SubagentActivitySource {
 			...(record.background ? { background: true } : {}),
 			...(record.released ? { released: true } : {}),
 			...(record.stoppedBy ? { stoppedBy: record.stoppedBy } : {}),
+			...(record.interrupted ? { interrupted: true as const } : {}),
 			prompt: record.prompt,
 			batchId: record.batchId,
 			...(record.toolUseId ? { toolUseId: record.toolUseId } : {}),
@@ -1045,6 +1078,8 @@ function projectEvent(record: MutableActivity, event: SessionEvent): void {
 			record.sessionId = String(event.sessionId)
 			record.status = 'working'
 			record.latestActivity = 'Working'
+			// A new turn is a new life: an earlier cut-short turn must not hide how this one ends.
+			delete record.interrupted
 			return
 		case 'token_usage_updated':
 			// `usage` is cumulative spend across the turn; `contextTokens` beside
@@ -1095,7 +1130,8 @@ function projectEvent(record: MutableActivity, event: SessionEvent): void {
 		case 'tool_executing': {
 			record.status = 'working'
 			record.toolCalls = (record.toolCalls ?? 0) + 1
-			const label = `${event.toolName}(${genericLabel(event.input)})`
+			const said = genericLabel(event.input)
+			const label = said ? `${event.toolName}(${said})` : event.toolName
 			record.latestActivity = bounded(label, MAX_AGENT_ACTIVITY_LABEL_CODE_UNITS)
 			pushRow(record, {
 				id: `${record.viewId}:tool:${event.toolUseId}`,
@@ -1127,7 +1163,17 @@ function projectEvent(record: MutableActivity, event: SessionEvent): void {
 					record.rows[index] = {
 						...row,
 						status: event.isError ? 'failed' : 'completed',
-						...(event.result ? { detail: bounded(event.result, MAX_ROW_CODE_UNITS) } : {}),
+						...(event.result
+							? {
+									detail: bounded(
+										// A task receipt names the task by its number, as the rest of the team's screens do.
+										event.toolName.startsWith('task_')
+											? plainTaskReceipt(event.result)
+											: event.result,
+										MAX_ROW_CODE_UNITS,
+									),
+								}
+							: {}),
 					}
 				}
 			}
@@ -1158,7 +1204,7 @@ function projectEvent(record: MutableActivity, event: SessionEvent): void {
 			record.status = 'cancelled'
 			// A stop nobody recorded is the operator's (Esc or Ctrl+C), so every
 			// stop reads "stopped by user".
-			if (!record.stoppedBy) record.stoppedBy = 'user'
+			if (!record.stoppedBy && !record.interrupted) record.stoppedBy = 'user'
 			record.completedAt = Date.now()
 			record.latestActivity = 'Cancelled'
 			return

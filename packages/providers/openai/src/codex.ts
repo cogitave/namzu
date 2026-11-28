@@ -1,6 +1,7 @@
 import type {
 	AssistantTextPart,
 	ChatCompletionParams,
+	InferenceSpeed,
 	LLMProvider,
 	ModelInfo,
 	ProviderCapabilities,
@@ -11,7 +12,6 @@ import type {
 } from '@namzu/sdk'
 import {
 	ProviderRequestError,
-	attributionHeaders,
 	isCallerAbortError,
 	isProviderRequestError,
 	providerVendorError,
@@ -31,6 +31,9 @@ import type {
 	Tool,
 } from 'openai/resources/responses/responses'
 
+import { type FastTier, assertFastModeAccepted, servedSpeed } from './fast-mode.js'
+import { CODEX_DEFAULT_BASE_URL, codexRequestHeaders } from './images.js'
+import { subscriptionLimits } from './model-limits.js'
 import type { CodexConfig } from './types.js'
 
 export const CODEX_CAPABILITIES: ProviderCapabilities = {
@@ -45,7 +48,7 @@ export const CODEX_CAPABILITIES: ProviderCapabilities = {
 	supportsToolResultDocuments: false,
 }
 
-const DEFAULT_CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex'
+const DEFAULT_CODEX_BASE_URL = CODEX_DEFAULT_BASE_URL
 
 interface SubscriptionReasoningProfile {
 	readonly default?: ReasoningEffort
@@ -260,10 +263,18 @@ function codexToolOutput(
 export function toCodexInput(
 	messages: ChatCompletionParams['messages'],
 	targetRoute: ProviderRoute,
+	openingSystemRun = messages.findIndex((message) => message.role !== 'system'),
 ): ResponseInputItem[] {
 	const input: ResponseInputItem[] = []
-	for (const message of messages) {
-		if (message.role === 'system') continue
+	const opening = openingSystemRun < 0 ? messages.length : openingSystemRun
+	for (const [at, message] of messages.entries()) {
+		if (message.role === 'system') {
+			// The opening run is `instructions`; a later one keeps its place.
+			if (at >= opening && message.content) {
+				input.push({ type: 'message', role: 'developer', content: message.content })
+			}
+			continue
+		}
 		if (message.role === 'user') {
 			input.push({
 				type: 'message',
@@ -336,12 +347,16 @@ export function toCodexTools(params: ChatCompletionParams): Tool[] | undefined {
 	return tools.length ? tools : undefined
 }
 
-function responseUsage(usage: {
-	input_tokens?: number
-	output_tokens?: number
-	total_tokens?: number
-	input_tokens_details?: { cached_tokens?: number }
-}): TokenUsage {
+function responseUsage(
+	usage: {
+		input_tokens?: number
+		output_tokens?: number
+		total_tokens?: number
+		input_tokens_details?: { cached_tokens?: number }
+	},
+	servedTier?: unknown,
+	requestedSpeed?: InferenceSpeed,
+): TokenUsage {
 	const promptTokens = usage.input_tokens ?? 0
 	const completionTokens = usage.output_tokens ?? 0
 	return {
@@ -350,7 +365,30 @@ function responseUsage(usage: {
 		totalTokens: usage.total_tokens ?? promptTokens + completionTokens,
 		cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
 		cacheWriteTokens: 0,
+		...servedSpeed(servedTier, requestedSpeed),
 	}
+}
+
+/**
+ * The speed tiers a model listing entry offers, from the current
+ * `service_tiers` objects and the older `additional_speed_tiers` strings.
+ * Only the two tiers this driver can request are kept: `priority` (or `fast`)
+ * is fast, `ultrafast` is ultrafast; anything else, flex included, is not a
+ * speed tier here.
+ */
+function subscriptionSpeedTiers(item: Record<string, unknown>): readonly FastTier[] {
+	const tiers = new Set<FastTier>()
+	const note = (id: unknown) => {
+		if (id === 'priority' || id === 'fast') tiers.add('fast')
+		else if (id === 'ultrafast') tiers.add('ultrafast')
+	}
+	if (Array.isArray(item.service_tiers)) {
+		for (const entry of item.service_tiers) note(record(entry)?.id)
+	}
+	if (Array.isArray(item.additional_speed_tiers)) {
+		for (const entry of item.additional_speed_tiers) note(entry)
+	}
+	return (['fast', 'ultrafast'] as const).filter((tier) => tiers.has(tier))
 }
 
 function buildRequest(
@@ -358,6 +396,7 @@ function buildRequest(
 	model: string,
 	targetRoute: ProviderRoute,
 	supportedEffort: readonly ReasoningEffort[] | undefined,
+	downgrade: SubscriptionDowngrade = NO_DOWNGRADE,
 ): ResponseCreateParamsStreaming {
 	if (
 		params.effort !== undefined &&
@@ -378,8 +417,22 @@ function buildRequest(
 			'CodexProvider: disabling reasoning requires `effort: "none"`; omitting that level would not prove reasoning was disabled.',
 		)
 	}
-	const instructions = params.messages
-		.filter((message) => message.role === 'system')
+	// Only the system messages that open the conversation are the standing
+	// instructions. The runtime places a step's preamble (changing guidance,
+	// skills, turn notes) later in the list; hoisting it into `instructions`
+	// put changing text at the very front of every request, so no request
+	// shared a cache prefix with the one before it. Later system messages stay
+	// where they were, as developer messages in the input.
+	let openingRun = 0
+	while (params.messages[openingRun]?.role === 'system') openingRun++
+	// After the backend refused the new shape, every system message goes back
+	// into `instructions` and none is sent as a developer item.
+	if (downgrade.legacyShape) openingRun = params.messages.length
+	const instructions = (
+		downgrade.legacyShape
+			? params.messages.filter((message) => message.role === 'system')
+			: params.messages.slice(0, openingRun)
+	)
 		.map((message) => message.content)
 		.join('\n\n')
 	const request = {
@@ -387,7 +440,10 @@ function buildRequest(
 		stream: true,
 		store: false,
 		instructions: instructions || undefined,
-		input: toCodexInput(params.messages, targetRoute),
+		input: toCodexInput(params.messages, targetRoute, openingRun),
+		// One key for the whole conversation routes every request to the same
+		// cache; without it the backend keys on the request alone.
+		...(params.cacheKey && !downgrade.noCacheKey ? { prompt_cache_key: params.cacheKey } : {}),
 		// The Codex subscription request schema deliberately has no
 		// `max_output_tokens` member. `ChatCompletionParams.maxTokens` is a public
 		// API control, but projecting it onto this route makes the whole request
@@ -422,6 +478,70 @@ function buildRequest(
 	return request as ResponseCreateParamsStreaming
 }
 
+/**
+ * What the subscription backend has refused of the newer request shape: the
+ * `developer` input item, the `session_id` header, the `prompt_cache_key` body
+ * field. Set once for the life of the process, by the one resend that the
+ * refusal triggers; later requests go straight to the older shape.
+ */
+interface SubscriptionDowngrade {
+	/** All system text joined into `instructions`, no developer items, no `session_id` header. */
+	legacyShape: boolean
+	/** The refusal named `prompt_cache_key`, so it is left off too. */
+	noCacheKey: boolean
+}
+
+const NO_DOWNGRADE: SubscriptionDowngrade = { legacyShape: false, noCacheKey: false }
+const subscriptionDowngrade: SubscriptionDowngrade = { legacyShape: false, noCacheKey: false }
+
+/** Test seam: forget a downgrade recorded earlier in this process. */
+export function resetSubscriptionDowngrade(): void {
+	subscriptionDowngrade.legacyShape = false
+	subscriptionDowngrade.noCacheKey = false
+}
+
+const REFUSED_SHAPE = /\bdeveloper\b|\brole\b|\binput\[\d*\]|session_id|prompt_cache_key/i
+
+/**
+ * A bad-request answer that names what the newer shape added. Anything else
+ * (a different 400, any other status, a network failure) is not one.
+ */
+function refusedNewShape(error: unknown): { cacheKey: boolean } | undefined {
+	if (typeof error !== 'object' || error === null) return undefined
+	const status = (error as { status?: unknown }).status
+	if (!(error instanceof OpenAI.BadRequestError) && status !== 400) return undefined
+	const message = (error as { message?: unknown }).message
+	if (typeof message !== 'string' || !REFUSED_SHAPE.test(message)) return undefined
+	return { cacheKey: /prompt_cache_key/i.test(message) }
+}
+
+/**
+ * What an account's model listing said, kept for the life of the process so a
+ * provider rebuilt around a refreshed token still honours an advertised tier.
+ * Keyed by account and endpoint, never by token.
+ */
+const listingByAccount = new Map<
+	string,
+	{
+		speedTiers: Map<string, readonly FastTier[]>
+		reasoningProfiles: Map<string, SubscriptionReasoningProfile>
+		windows: Map<string, number>
+		compactLimits: Map<string, number>
+	}
+>()
+
+/**
+ * The `client_version` the model list is asked with. The backend's own client sends the plain
+ * `major.minor.patch` of its release (its newest published release is 0.171); a version above
+ * every release reads as the newest client, so no model or field is held back for being too new.
+ */
+const MODELS_CLIENT_VERSION = '1.0.0'
+
+/** The most a subscription listing may take before the window is left to the SDK's table. */
+const WINDOW_LISTING_TIMEOUT_MS = 3_000
+/** How long a failed listing is remembered, so a turn does not ask again every time. */
+const WINDOW_LISTING_RETRY_MS = 5 * 60_000
+
 export class CodexProvider implements LLMProvider {
 	readonly id = 'codex'
 	readonly name = 'OpenAI Codex'
@@ -430,6 +550,16 @@ export class CodexProvider implements LLMProvider {
 	private client: OpenAI
 	private defaultModel?: string
 	private reasoningProfiles = new Map<string, SubscriptionReasoningProfile>()
+	/** Per model, the speed tiers the account's listing offers. Absent until a listing has answered. */
+	private speedTiers?: Map<string, readonly FastTier[]>
+	/** Per model, the window the account's listing states. Absent until a listing has answered. */
+	private windows?: Map<string, number>
+	/** Per model, the compaction threshold the account's listing states or implies. */
+	private compactLimits?: Map<string, number>
+	private windowListingRetryAt = 0
+	/** The listing in flight, shared by callers that arrive while it runs. */
+	private windowListing?: Promise<boolean>
+	private readonly listingKey: string
 
 	constructor(config: CodexConfig) {
 		if (!config.accessToken) throw new Error('Codex access token is required.')
@@ -440,14 +570,19 @@ export class CodexProvider implements LLMProvider {
 			timeout: config.timeout,
 			...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}),
 			defaultHeaders: {
-				...attributionHeaders(),
-				'ChatGPT-Account-Id': config.accountId,
-				originator: 'Codex Namzu',
-				'User-Agent': 'Codex Namzu/1.0',
+				...codexRequestHeaders(config.accountId),
 				...(config.defaultHeaders ?? {}),
 			},
 		})
 		this.defaultModel = config.model
+		this.listingKey = `${config.accountId}\u0000${config.baseURL ?? DEFAULT_CODEX_BASE_URL}`
+		const known = listingByAccount.get(this.listingKey)
+		if (known) {
+			this.speedTiers = known.speedTiers
+			this.reasoningProfiles = known.reasoningProfiles
+			this.windows = known.windows
+			this.compactLimits = known.compactLimits
+		}
 	}
 
 	private resolveModel(params: ChatCompletionParams): string {
@@ -464,6 +599,67 @@ export class CodexProvider implements LLMProvider {
 		return this.reasoningProfiles.get(model.toLowerCase())?.default
 	}
 
+	/**
+	 * The speed tiers the account's listing offers for `model`. `undefined`
+	 * until a listing has answered; once one has, a model it does not carry
+	 * offers none.
+	 */
+	speedTiersFor(model: string): readonly FastTier[] | undefined {
+		if (this.speedTiers === undefined) return undefined
+		return this.speedTiers.get(model.toLowerCase()) ?? []
+	}
+
+	/**
+	 * The window the runtime measures compaction against, as the account's model listing states
+	 * it (scaled by the effective-percent the listing sends, when it sends one), or `undefined`
+	 * when the listing states none, which leaves the SDK's table to answer.
+	 *
+	 * The listing is asked once per account and kept. A failure is remembered for a few minutes
+	 * and a listing that hangs is cut short. Neither ever fails a turn; only the caller's own
+	 * abort propagates.
+	 */
+	async resolveContextWindow(model: string, signal?: AbortSignal): Promise<number | undefined> {
+		signal?.throwIfAborted()
+		if (!this.windows) {
+			if (Date.now() < this.windowListingRetryAt) return undefined
+			this.windowListing ??= this.listForWindow().finally(() => {
+				this.windowListing = undefined
+			})
+			const abandoned = new Promise<never>((_, reject) => {
+				if (signal?.aborted) reject(signal.reason)
+				signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+			})
+			await Promise.race([this.windowListing, abandoned])
+			signal?.throwIfAborted()
+		}
+		return this.windows?.get(model.toLowerCase())
+	}
+
+	/**
+	 * The token count the account's listing says compaction starts at for `model`: its
+	 * `auto_compact_token_limit` held to 90% of the window, or 90% of the window when it sends
+	 * none. Shares the one listing `resolveContextWindow` asks for, with the same bounds.
+	 */
+	async resolveAutoCompactLimit(model: string, signal?: AbortSignal): Promise<number | undefined> {
+		await this.resolveContextWindow(model, signal)
+		return this.compactLimits?.get(model.toLowerCase())
+	}
+
+	/** One bounded listing for every caller waiting on it; a failure is remembered, never thrown. */
+	private async listForWindow(): Promise<boolean> {
+		const controller = new AbortController()
+		const timer = setTimeout(() => controller.abort(), WINDOW_LISTING_TIMEOUT_MS)
+		try {
+			await this.listModels(controller.signal)
+			return true
+		} catch {
+			this.windowListingRetryAt = Date.now() + WINDOW_LISTING_RETRY_MS
+			return false
+		} finally {
+			clearTimeout(timer)
+		}
+	}
+
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
 		const model = this.resolveModel(params)
 		const targetRoute = params.providerRoute ?? {
@@ -471,12 +667,60 @@ export class CodexProvider implements LLMProvider {
 			model,
 			chainIndex: 0,
 		}
-		const request = buildRequest(params, model, targetRoute, this.reasoningEffortLevelsFor(model))
+		const effortLevels = this.reasoningEffortLevelsFor(model)
+		const built = buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade)
+		// A tier the account's listing does not offer is refused here, before
+		// transport: the backend would drop it and serve standard speed while
+		// the caller believes the request was honoured.
+		const fast =
+			params.speed === 'fast' || params.speed === 'ultrafast'
+				? assertFastModeAccepted({
+						route: 'subscription',
+						model,
+						tier: params.speed,
+						advertised: this.speedTiersFor(model),
+						firstPartyEndpoint: true,
+					})
+				: undefined
+		const withTier = (body: ResponseCreateParamsStreaming) =>
+			(fast ? { ...body, service_tier: fast.wire } : body) as ResponseCreateParamsStreaming
+		const requestedSpeed =
+			params.speed === 'fast' || params.speed === 'ultrafast' ? params.speed : undefined
+		const send = (body: ResponseCreateParamsStreaming, sessionHeader: boolean) =>
+			this.client.responses.create(withTier(body), {
+				signal: params.signal,
+				...(fast?.header || (sessionHeader && params.cacheKey)
+					? {
+							headers: {
+								...(fast?.header ?? {}),
+								...(sessionHeader && params.cacheKey ? { session_id: params.cacheKey } : {}),
+							},
+						}
+					: {}),
+			}) as Promise<AsyncIterable<ResponseStreamEvent>>
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
-			stream = (await this.client.responses.create(request, {
-				signal: params.signal,
-			})) as AsyncIterable<ResponseStreamEvent>
+			try {
+				stream = await send(built, !subscriptionDowngrade.legacyShape)
+			} catch (error) {
+				// The backend refusing the newer shape is answered before any
+				// output exists, so one resend in the older shape is safe. It is
+				// remembered, so no later request sends the newer shape and nothing
+				// is resent twice.
+				const refused = subscriptionDowngrade.legacyShape ? undefined : refusedNewShape(error)
+				const newShapeSent =
+					built.input !== undefined &&
+					(Boolean(params.cacheKey) ||
+						(Array.isArray(built.input) &&
+							built.input.some((item) => 'role' in item && item.role === 'developer')))
+				if (!refused || !newShapeSent || params.signal?.aborted) throw error
+				subscriptionDowngrade.legacyShape = true
+				if (refused.cacheKey) subscriptionDowngrade.noCacheKey = true
+				stream = await send(
+					buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade),
+					false,
+				)
+			}
 		} catch (error) {
 			if (isCallerAbortError(error, params.signal)) throw params.signal?.reason ?? error
 			if (isProviderRequestError(error)) throw error
@@ -541,7 +785,10 @@ export class CodexProvider implements LLMProvider {
 							event.item.type === 'message' &&
 							(event.item.phase === 'commentary' || event.item.phase === 'final_answer')
 						)
-							textItems.set(event.item.id, { id: event.item.id, phase: event.item.phase })
+							textItems.set(event.item.id, {
+								id: event.item.id,
+								phase: event.item.phase,
+							})
 						if (event.item.type === 'web_search_call') {
 							yield {
 								id: responseId,
@@ -678,7 +925,10 @@ export class CodexProvider implements LLMProvider {
 							const part = textParts[partIndex]
 							if (part) textParts[partIndex] = { ...part, text: part.text + suffix }
 							// The driver's text, not the model's.
-							yield { id: responseId, delta: { content: suffix, contentOrigin: 'driver' } }
+							yield {
+								id: responseId,
+								delta: { content: suffix, contentOrigin: 'driver' },
+							}
 						}
 						const replayState: CodexReplayState = {
 							kind: 'namzu.codex.responses',
@@ -695,7 +945,11 @@ export class CodexProvider implements LLMProvider {
 							delta: {},
 							...(phased ? { textParts } : {}),
 							finishReason: calls.length > 0 ? 'tool_calls' : 'stop',
-							usage: responseUsage(event.response.usage ?? {}),
+							usage: responseUsage(
+								event.response.usage ?? {},
+								(event.response as { service_tier?: unknown }).service_tier,
+								requestedSpeed,
+							),
 							replayState,
 						}
 						break
@@ -715,7 +969,11 @@ export class CodexProvider implements LLMProvider {
 							delta: {},
 							finishReason: reason === 'content_filter' ? 'content_filter' : 'length',
 							...(reason === 'content_filter' ? { refusal: {} } : {}),
-							usage: responseUsage(event.response.usage ?? {}),
+							usage: responseUsage(
+								event.response.usage ?? {},
+								(event.response as { service_tier?: unknown }).service_tier,
+								requestedSpeed,
+							),
 						}
 						break
 					}
@@ -744,11 +1002,14 @@ export class CodexProvider implements LLMProvider {
 
 	async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
 		signal?.throwIfAborted()
-		const response = (await this.client.get('/models?client_version=1.0.0', {
+		const response = (await this.client.get(`/models?client_version=${MODELS_CLIENT_VERSION}`, {
 			signal,
 		})) as { models?: unknown }
 		signal?.throwIfAborted()
 		const profiles = new Map<string, SubscriptionReasoningProfile>()
+		const tiersBySlug = new Map<string, readonly FastTier[]>()
+		const windows = new Map<string, number>()
+		const compactLimits = new Map<string, number>()
 		const models = (Array.isArray(response.models) ? response.models : []).flatMap(
 			(value): ModelInfo[] => {
 				const item = record(value)
@@ -756,6 +1017,12 @@ export class CodexProvider implements LLMProvider {
 				if (item.visibility === 'hide' || item.visibility === 'hidden') return []
 				const profile = subscriptionReasoningProfile(item)
 				if (profile) profiles.set(item.slug.toLowerCase(), profile)
+				const speedTiers = subscriptionSpeedTiers(item)
+				tiersBySlug.set(item.slug.toLowerCase(), speedTiers)
+				const { contextWindow, autoCompactTokenLimit } = subscriptionLimits(item)
+				if (contextWindow !== undefined) windows.set(item.slug.toLowerCase(), contextWindow)
+				if (autoCompactTokenLimit !== undefined)
+					compactLimits.set(item.slug.toLowerCase(), autoCompactTokenLimit)
 				return [
 					{
 						id: item.slug,
@@ -764,11 +1031,23 @@ export class CodexProvider implements LLMProvider {
 						supportsStreaming: true,
 						...(profile ? { reasoningEffortLevels: profile.levels } : {}),
 						...(profile?.default !== undefined ? { reasoningEffortDefault: profile.default } : {}),
+						speedTiers,
+						...(contextWindow !== undefined ? { contextWindow } : {}),
+						...(autoCompactTokenLimit !== undefined ? { autoCompactTokenLimit } : {}),
 					},
 				]
 			},
 		)
 		this.reasoningProfiles = profiles
+		this.speedTiers = tiersBySlug
+		this.windows = windows
+		this.compactLimits = compactLimits
+		listingByAccount.set(this.listingKey, {
+			speedTiers: tiersBySlug,
+			reasoningProfiles: profiles,
+			windows,
+			compactLimits,
+		})
 		return models
 	}
 
@@ -794,7 +1073,7 @@ export class CodexProvider implements LLMProvider {
  */
 export function webSearchDetail(item: {
 	readonly action?: unknown
-}): { query?: string; url?: string; results?: number } {
+}): { query?: string; url?: string; results?: number; searches?: number } {
 	const action = item.action as
 		| {
 				readonly type?: unknown
@@ -818,5 +1097,7 @@ export function webSearchDetail(item: {
 		...(query ? { query } : {}),
 		...(url && !query ? { url } : {}),
 		...(Array.isArray(action.sources) ? { results: action.sources.length } : {}),
+		// One hosted item may run several queries; the count says so, the label names the first.
+		...(queries.length > 1 ? { searches: queries.length } : {}),
 	}
 }

@@ -49,10 +49,30 @@ import type { SessionId, TurnId } from '../../types/ids/index.js'
 import {
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
+	STRICT_MODE_REFUSAL,
+	nestedCallModeRefusal,
 } from '../../types/permission/index.js'
-import { type AutoReviewClassifier, autoReviewBlockedFeedback } from './auto-review/classifier.js'
+import type { AutoReviewClassifier, AutoReviewDecision } from './auto-review/classifier.js'
+import {
+	autoReviewBlockedFeedback,
+	autoReviewOversizedFeedback,
+	autoReviewStoppedFeedback,
+	autoReviewUnavailableFeedback,
+} from './auto-review/feedback.js'
 import { DECLINED_TOOL_CALL_FEEDBACK } from './declined.js'
 import { shellEscalations } from './path-escalation.js'
+
+/**
+ * What the model is told about a call the classifier did not let run: a
+ * verdict is a block not to route around, an action too long to read has to
+ * be made smaller, and any other answer with no verdict is a hold that may be
+ * tried again.
+ */
+function classifierRefusal(decision: Extract<AutoReviewDecision, { verdict: 'block' }>): string {
+	if (decision.cause === 'rule') return autoReviewBlockedFeedback(decision.reason)
+	if (decision.cause === 'oversized') return autoReviewOversizedFeedback(decision.reason)
+	return autoReviewUnavailableFeedback(decision.reason)
+}
 
 export type ReviewMode =
 	/** Ask a person. The default when a `prompt` is supplied. */
@@ -130,11 +150,12 @@ export function isReviewMode(value: unknown): value is ReviewMode {
 	return typeof value === 'string' && (REVIEW_MODES as readonly string[]).includes(value)
 }
 
-export { PLAN_MODE_REFUSAL, PLAN_MODE_REFUSAL_WITH_PLAN_FILE }
-
-/** What the model is told when a call is refused under `strict`. */
-export const STRICT_MODE_REFUSAL =
-	'Refused: this turn only permits tools an explicit rule allows, and no rule covers this call. Asking again will not change it — either the operator adds a rule, or this has to be done another way.'
+export {
+	PLAN_MODE_REFUSAL,
+	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
+	STRICT_MODE_REFUSAL,
+	nestedCallModeRefusal,
+}
 
 /** The tools `accept-edits` approves without asking. Everything else prompts. */
 export const ACCEPT_EDITS_TOOLS: ReadonlySet<string> = new Set(['edit', 'write'])
@@ -931,6 +952,23 @@ export interface ReviewPolicyOptions {
 	 * the model to try again.
 	 */
 	readonly onClassifierTranscriptTooLong?: () => void
+	/**
+	 * Called when the classifier has given no verdict several times in a row
+	 * (`AutoReviewLimits.noVerdict`): it could not be reached, or its answers
+	 * could not be read. With nobody to ask, the policy refuses the batch and
+	 * ends the turn rather than hold back call after call; with a person to ask,
+	 * the person is asked instead and this is not called. This
+	 * is where a host says so in its own words. `reason` is the last block's.
+	 */
+	readonly onClassifierUnavailable?: (event: { readonly reason: string }) => void
+	/**
+	 * Called when the classifier could not complete a check (or gave an answer
+	 * that was not a verdict) and a person was asked about the call instead.
+	 * Only with a `prompt`; without one the call is refused and
+	 * {@link onClassifierUnavailable} is how a run of them is reported.
+	 * `reason` names the class of failure.
+	 */
+	readonly onClassifierFellBack?: (event: { readonly reason: string }) => void
 }
 
 /**
@@ -980,6 +1018,27 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 	/** Set once the classifier has said the conversation is too long, until it judges something. */
 	let transcriptTooLong = false
 	const toolOf = (name: string) => registry?.get(name) ?? registry?.get(name.toLowerCase())
+	/**
+	 * The working tree's status for a shell call that runs a destructive git
+	 * command, read now; undefined for any other call, or when it cannot be read.
+	 */
+	const gitStatusOf = async (
+		tc: ToolCallSummary,
+		context: ResumeContext | undefined,
+	): Promise<string | undefined> => {
+		if (context?.gitStatus === undefined) return undefined
+		const tool = toolOf(tc.name)
+		const argument = tool?.commandArgument
+		if (tool === undefined || argument === undefined) return undefined
+		const line = (tc.input as Record<string, unknown> | null)?.[argument]
+		if (typeof line !== 'string') return undefined
+		try {
+			return await context.gitStatus(line, tool.commandDialect?.({ sandboxed: false }) ?? 'sh')
+		} catch {
+			// The status is an addition to the review; without it the review is as before.
+			return undefined
+		}
+	}
 	/** The script files a shell call launches that the agent wrote, read now; none for any other call. */
 	const launchedScriptsOf = async (
 		tc: ToolCallSummary,
@@ -1296,10 +1355,12 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 					// The questions a person must answer are asked of a person, never of a model.
 					if (isBypassImmune(tc) || (await neverSent(tc, request.sessionId))) continue
 					const scripts = await launchedScriptsOf(tc, context)
+					const gitStatus = await gitStatusOf(tc, context)
 					const decision = await classifier.review({
 						call: tc,
 						transcript,
 						...(scripts.length > 0 ? { scripts } : {}),
+						...(gitStatus !== undefined ? { gitStatus } : {}),
 						...(registry ? { tools: registry } : {}),
 						...(context?.signal ? { signal: context.signal } : {}),
 					})
@@ -1324,6 +1385,28 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 						return askPerson(escapes)
 					}
 					transcriptTooLong = false
+					// A check that could not be completed says nothing about the call,
+					// so with a person to ask the person is asked, as for a call the
+					// classifier was never going to judge. This is not a refusal and it
+					// does not count toward ending the turn. The host hears why, so it
+					// can say the check is down.
+					if (decision.cause === 'unavailable' || decision.cause === 'unreadable') {
+						if (prompt) {
+							options.onClassifierFellBack?.({ reason: decision.reason })
+							return askPerson(escapes)
+						}
+					}
+					// With nobody to ask, a check that keeps giving no verdict ends the
+					// turn: holding calls back one at a time against it gets nowhere, and
+					// nothing is run unchecked.
+					if (decision.noVerdictLimitReached === true) {
+						options.onClassifierUnavailable?.({ reason: decision.reason })
+						return {
+							action: 'reject_tools',
+							feedback: autoReviewStoppedFeedback(decision.reason),
+							endTurn: true,
+						}
+					}
 					if (decision.limitReached !== undefined) {
 						options.onClassifierLimit?.({ limit: decision.limitReached, reason: decision.reason })
 						if (!prompt) {
@@ -1334,10 +1417,7 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 						}
 						return askPerson(escapes)
 					}
-					return {
-						action: 'reject_tools',
-						feedback: autoReviewBlockedFeedback(decision.reason),
-					}
+					return { action: 'reject_tools', feedback: classifierRefusal(decision) }
 				}
 			}
 			if (!live.some(isBypassImmune)) return { action: 'approve_tools' }
