@@ -482,9 +482,10 @@ async function execPrint(
 		if (sessions) closeSessions(sessions)
 	}
 	// `--browser`: the browser tools for this run, behind the same site rules the terminal uses.
-	const browserRun = flags.browser
-		? headlessBrowser(ctx.config, permissions.rules, sessions?.root)
-		: undefined
+	const browserRun =
+		flags.browser && !ctx.bare
+			? headlessBrowser(ctx.config, permissions.rules, sessions?.root)
+			: undefined
 	for (const message of browserRun?.diagnostics ?? []) ctx.formatter.error({ message })
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,

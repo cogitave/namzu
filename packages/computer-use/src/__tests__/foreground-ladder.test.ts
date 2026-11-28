@@ -159,6 +159,23 @@ describe('the foreground ladder', () => {
 		expect(clock.time - start).toBeLessThan(20_000)
 	})
 
+	it('remembers a refusal: a second call from the same app returns at once without the gate wait', async () => {
+		const monitor = new FakeMonitor()
+		monitor.state_ = () => ({ ...baseState, userIdleMs: 0 })
+		const clock = new FakeClock()
+		const reason = 'This needs a person, and nobody is here. Nothing was sent.'
+		const approve = vi.fn(async () => ({ kind: 'refused' as const, reason }))
+		const { ladder } = makeLadder({ monitor, clock, approve })
+		const burst = vi.fn(async () => 1)
+		await ladder.run({ subject: SUBJECT }, burst)
+		const before = clock.time
+		const second = await ladder.run({ subject: SUBJECT }, burst)
+		expect(second).toMatchObject({ kind: 'blocked', block: { code: 'declined', detail: reason } })
+		expect(clock.time).toBe(before)
+		expect(approve).toHaveBeenCalledTimes(1)
+		expect(burst).not.toHaveBeenCalled()
+	})
+
 	it('succeeds in a parked run when a still moment comes', async () => {
 		const clock = new FakeClock()
 		const start = clock.time

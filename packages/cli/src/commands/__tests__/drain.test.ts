@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { DRAIN_EXCLUSIONS, oneTurnSessionOptions } from '../../config/session-options.js'
 import { fakeAgentSession } from '../../tui/__fixtures__/agent-session.js'
 import type { CommandContext } from '../types.js'
 
@@ -397,6 +398,37 @@ describe('the drain takes the saved settings as every other entry point does', (
 			deniedComputerApps: ['Banking'],
 		})
 		expect((options.computerUseSwitch as () => boolean)()).toBe(true)
+	})
+
+	it("hands the session every resolver key it does not exclude with a reason, with the resolver's own value", async () => {
+		const { ctx } = contextCapturing()
+		const config = {
+			...ctx.config,
+			hooks: { turn_end: [{ hooks: [{ type: 'command', command: 'true' }] }] },
+			effort: 'low',
+			handBack: { enabled: true },
+			workflow: { maxAgents: 2 },
+			closingSummary: false as const,
+			outputStyle: 'plain sentences',
+			attribution: 'Signed-off-by: A Person',
+			learningObservations: false,
+			disableMcpSkills: true,
+			disableSkillShellExecution: true,
+			permissionSettings: { disableAutoMode: true },
+			codeAnalysis: { enabled: true },
+			additionalDirectories: ['extra'],
+		} as never
+		await drainCommand.handler({ ctx: { ...ctx, config }, rawArgs: SCOPE_ARGS })
+		const options = spies.createAgentSession.mock.calls[0]?.[2] as Record<string, unknown>
+		const expected = oneTurnSessionOptions(
+			config,
+			{ cwd: String(options.cwd) },
+			DRAIN_EXCLUSIONS,
+		) as Record<string, unknown>
+		expect(Object.keys(expected)).toEqual(expect.arrayContaining(['hooks']))
+		for (const [key, value] of Object.entries(expected)) {
+			expect(options[key], `drain dropped or replaced ${key}`).toEqual(value)
+		}
 	})
 
 	it('keeps the old behaviour through disableAllHooks, and leaves computer use off by default', async () => {

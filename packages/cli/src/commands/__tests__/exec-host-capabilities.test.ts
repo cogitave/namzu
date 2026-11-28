@@ -94,6 +94,12 @@ describe('the browser tools in a headless run', () => {
 		expect(await run(config, ['--json'])).not.toHaveProperty('browser')
 	})
 
+	it('are left out by --bare even when --browser asks, as every extra is', async () => {
+		for (const args of [['--browser'], ['--json', '--browser']]) {
+			expect(await run(config, args, true)).not.toHaveProperty('browser')
+		}
+	})
+
 	it('are mounted for one run by --browser, unattended, behind the same site rules', async () => {
 		for (const args of [['--browser'], ['--json', '--browser']]) {
 			const seen = await run(config, args)

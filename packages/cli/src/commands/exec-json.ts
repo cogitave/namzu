@@ -457,9 +457,10 @@ export async function execJson(
 	// has to glob, read and edit files there.
 	const gate = buildGate(flags, cwd)
 	// `--browser`: the browser tools for this run, behind the same site rules the terminal uses.
-	const browserRun = flags.browser
-		? headlessBrowser(ctx.config, permissions.rules, cli?.root)
-		: undefined
+	const browserRun =
+		flags.browser && !ctx.bare
+			? headlessBrowser(ctx.config, permissions.rules, cli?.root)
+			: undefined
 	for (const message of browserRun?.diagnostics ?? []) write({ kind: 'error', message })
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,

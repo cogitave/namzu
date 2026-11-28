@@ -57,11 +57,13 @@ vi.mock('@namzu/computer-use', () => ({
 }))
 
 let queryToolNames: readonly string[] = []
+let queryPrompt = ''
 vi.mock('@namzu/sdk', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('@namzu/sdk')>()
 	return {
 		...actual,
-		query: (params: { toolsets: readonly Toolset[] }) => {
+		query: (params: { toolsets: readonly Toolset[]; systemPrompt?: string }) => {
+			queryPrompt = params.systemPrompt ?? ''
 			const manager = new ToolManager({ toolsets: params.toolsets, messages: () => [] })
 			queryToolNames = manager.toLLMTools().map((tool) => tool.function.name)
 			return (async function* () {})()
@@ -99,6 +101,7 @@ const open: Array<{ close(): Promise<void> }> = []
 beforeEach(() => {
 	workDir = mkdtempSync(join(tmpdir(), 'namzu-cu-start-'))
 	queryToolNames = []
+	queryPrompt = ''
 	desktop.failInitialize = false
 	desktop.started = 0
 	desktop.approvers = []
@@ -231,5 +234,31 @@ describe('a run with nobody to ask', () => {
 	it('still lets a host with a person answer the question: nothing changes for the terminal', async () => {
 		await startLine({ enableComputerUse: true, computerUseSwitch: () => true })
 		await expect(desktop.approvers[0]?.(subject)).resolves.toBe('unavailable')
+	})
+})
+
+describe('a one-turn run through the options the exec host produces', () => {
+	const OFFER = 'is a switch the person controls'
+	const subject = { app: 'Editor' }
+
+	it('with the default configuration says off, mounts no tool and adds no offer line to the prompt', async () => {
+		const seen = await startLine(capabilityOptionsFromConfig({}, HOSTS.exec))
+		expect(seen.line).toBe('computer-use off')
+		expect(seen.tools).not.toContain('computer_use')
+		expect(queryPrompt).not.toContain(OFFER)
+		expect(desktop.started).toBe(0)
+	})
+
+	it('with the setting on says on, mounts the tool, and refuses a screen question without asking a person', async () => {
+		const seen = await startLine(
+			capabilityOptionsFromConfig({ computerUse: { enabled: true } } as never, HOSTS.exec),
+		)
+		expect(seen.line).toBe('computer-use on')
+		expect(seen.tools).toContain('computer_use')
+		expect(queryPrompt).toContain(OFFER)
+		await expect(desktop.approvers[0]?.(subject)).resolves.toEqual({
+			kind: 'refused',
+			reason: SCREEN_NEEDS_PERSON,
+		})
 	})
 })

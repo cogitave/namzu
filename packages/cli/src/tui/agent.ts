@@ -4235,7 +4235,10 @@ export async function createAgentSession(
 	const computerUseOffered =
 		options.enableComputerUse === true &&
 		computerUsePackage?.state === 'present' &&
-		computerUseProviderRefusal === undefined
+		computerUseProviderRefusal === undefined &&
+		// A one-turn run cannot have the switch turned on mid-run, so with it off the prompt
+		// carries no offer line: the default configuration adds nothing.
+		!(options.computerUseUnattended === true && options.computerUseSwitch?.() === false)
 	// The switch is on and the desktop did not start: the model is told why, since the tool is
 	// then absent for a reason other than the switch being off.
 	const computerUseFailureFact = (): { computerUseFailure?: string } =>

@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { answerModelsListing } from '../../__fixtures__/models-endpoint.js'
+import { SCHEDULED_EXCLUSIONS, oneTurnSessionOptions } from '../../config/session-options.js'
 import { __resetCliLoggerForTests } from '../../logging.js'
 import { createAgentSession } from '../../tui/agent.js'
 import { runFire } from '../fire/fire.js'
@@ -89,6 +90,35 @@ describe('a scheduled run and the saved settings', () => {
 			computerUseUnattended: true,
 		})
 		expect((seen.computerUseSwitch as () => boolean)()).toBe(true)
+	})
+
+	it("hands the session every resolver key it does not exclude with a reason, with the resolver's own value", async () => {
+		const config = {
+			hooks: { turn_end: [{ hooks: [{ type: 'command', command: 'true' }] }] },
+			effort: 'low',
+			handBack: { enabled: true },
+			workflow: { maxAgents: 2 },
+			closingSummary: false,
+			outputStyle: 'plain sentences',
+			attribution: 'Signed-off-by: A Person',
+			learningObservations: false,
+			disableMcpSkills: true,
+			disableSkillShellExecution: true,
+			permissionSettings: { disableAutoMode: true },
+			codeAnalysis: { enabled: true },
+		} as never
+		const seen = await optionsFor(config)
+		const expected = oneTurnSessionOptions(
+			config,
+			{ cwd: String(seen.cwd) },
+			SCHEDULED_EXCLUSIONS,
+		) as Record<string, unknown>
+		expect(Object.keys(expected)).toEqual(
+			expect.arrayContaining(['hooks', 'savedEffort', 'handBack']),
+		)
+		for (const [key, value] of Object.entries(expected)) {
+			expect(seen[key], `a scheduled run dropped or replaced ${key}`).toEqual(value)
+		}
 	})
 
 	it("keeps the job's own budget, sandbox and folders over the saved ones", async () => {

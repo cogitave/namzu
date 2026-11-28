@@ -93,9 +93,11 @@ person is refused at once, in plain words, and never waits:
 - *A screen question* (an app needs the real keyboard and mouse while you are using them) is refused with
   "This needs a person to allow it, and nobody can be asked in this run ... Tell the user to run this in the
   terminal app", and nothing is sent. The ordinary still-moment gate before the question (the screen is taken
-  only when you have been still a moment) is unchanged, and no further wait follows the refusal.
+  only when you have been still a moment) is unchanged; no further wait follows the refusal, and a later call from the same app in that turn returns at once with the same words.
 - *Browser windows* stay look-only, as under `browserWindows: look`: a browser-window question cannot be answered.
 - The *Share your screen* and per-app questions are the same question and are refused the same way.
+
+With the default mode `auto` (and `bypass`) the mode itself approves a computer call, as it does any tool, and only the questions above are put to a person. If you are away from the keyboard, clicks and typing on your real screen then run unreviewed: keep the setting off for runs you do not watch, or use a stricter mode or a rule. With the setting off, the prompt carries no computer-use line at all.
 
 Anything the setting leaves off the table stays off the table: `deniedApps` is read in every entry point.
 
