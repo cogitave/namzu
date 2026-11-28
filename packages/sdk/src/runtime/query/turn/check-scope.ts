@@ -9,7 +9,9 @@
  * state that passes. A pass of a run that includes everything the failed run
  * ran, with nothing narrowing it, settles the failure. Anything the reading
  * cannot place (a different program, a different option, a path outside the
- * later run's paths, a filter the later run adds) leaves the failure standing.
+ * later run's paths, a filter the later run adds) leaves the failure standing. A
+ * run under a different program prefix (a root-level `pnpm exec biome check` against an
+ * in-package `biome check`) is not matched and also leaves it standing.
  */
 
 /** Words of a command line; a quoted run is one word. */
@@ -67,7 +69,7 @@ function scopeOf(command: string): Scope | undefined {
 		else if (!seenPath) program.push(word)
 		else return undefined
 	}
-	if (paths.length === 0 || program.length === 0) return undefined
+	if (program.length === 0) return undefined
 	return { program: program.join(' '), options: options.sort(), paths, filtered }
 }
 
@@ -78,6 +80,10 @@ export function laterRunCovers(later: string, earlier: string): boolean {
 	if (after === undefined || before === undefined) return false
 	if (after.filtered || after.program !== before.program) return false
 	if (before.options.some((option) => !after.options.includes(option))) return false
+	// A run with no path names the whole of what its program checks, so it covers any
+	// earlier run of that program; an earlier path-less run is covered only by another.
+	if (after.paths.length === 0) return true
+	if (before.paths.length === 0) return false
 	return before.paths.every((path) =>
 		after.paths.some((held) => path === held || path.startsWith(`${held}/`)),
 	)

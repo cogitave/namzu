@@ -55,7 +55,10 @@ describe('a later pass that includes what a failed run ran', () => {
 			laterRunCovers('pnpm --filter @namzu/sdk test src/a.test.ts', `${T} src/a.test.ts`),
 		).toBe(false)
 		expect(laterRunCovers(`${T} src/a.test.ts -t 'one case'`, `${T} src/a.test.ts`)).toBe(false)
-		expect(laterRunCovers('pnpm typecheck', 'pnpm typecheck')).toBe(false)
+		expect(laterRunCovers('pnpm typecheck', 'pnpm typecheck')).toBe(true)
+		expect(laterRunCovers('pnpm typecheck', 'pnpm test src/a.test.ts')).toBe(false)
+		expect(laterRunCovers('pnpm test src/a.test.ts', 'pnpm test')).toBe(false)
+		expect(laterRunCovers('pnpm test', 'pnpm test src/a.test.ts')).toBe(true)
 	})
 
 	it('settles the failure in the turn record', async () => {
@@ -65,6 +68,12 @@ describe('a later pass that includes what a failed run ran', () => {
 			[failed(`${T} src/p/rules.test.ts src/c/lists.test.ts --reporter=dot`)],
 			[bash(`NO_COLOR=1 ${T} src/p src/c/lists.test.ts`)],
 		])
+		expect(outcome?.verdict).toBe('checked')
+		expect(outcome?.checks.map((c) => c.result)).toEqual(['passed'])
+	})
+
+	it('settles a failed path-less check by a later passing run of it', async () => {
+		const outcome = await turn([[edit], [failed('pnpm typecheck')], [bash('pnpm typecheck')]])
 		expect(outcome?.verdict).toBe('checked')
 		expect(outcome?.checks.map((c) => c.result)).toEqual(['passed'])
 	})
