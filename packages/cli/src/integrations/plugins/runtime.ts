@@ -36,6 +36,7 @@ import {
 	currentEnabledAnswer,
 	planInstalledPlugins,
 	readInstalledManifest,
+	sourcePolicyOf,
 } from './installed-source.js'
 import { isReservedPluginDir } from './records.js'
 import { PluginSettingsStore } from './settings.js'
@@ -443,6 +444,7 @@ export async function createCliPluginRuntime(
 			cwd,
 			projectTrusted: folderIsTrusted(),
 			allowedScopes,
+			policy: sourcePolicyOf(config),
 		})
 		for (const problem of plan.problems) {
 			warningLines.push(problem.message)

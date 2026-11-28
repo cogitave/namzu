@@ -69,6 +69,20 @@ describe('the git environment and settings', () => {
 		expect(gitEnvironment({}, true).GIT_ALLOW_PROTOCOL).toBe('https:ssh:file')
 	})
 
+	it('reads no system or global Git configuration, so no insteadOf, helper or filter driver of the person applies', () => {
+		const posix = gitEnvironment({ GIT_CONFIG_GLOBAL: '/home/me/.gitconfig' }, false, 'linux')
+		expect(posix.GIT_CONFIG_NOSYSTEM).toBe('1')
+		expect(posix.GIT_CONFIG_GLOBAL).toBe('/dev/null')
+		expect(gitEnvironment({}, false, 'win32').GIT_CONFIG_GLOBAL).toBe('NUL')
+		// An empty value resets the helper list, whatever a file said.
+		expect(gitSettings(false, 'linux')).toContain('credential.helper=')
+	})
+
+	it('never follows an HTTP redirect, since its hops cannot be checked', () => {
+		expect(gitSettings(false, 'linux')).toContain('http.followRedirects=false')
+		expect(gitSettings(true, 'win32')).toContain('http.followRedirects=false')
+	})
+
 	it('carries no hooks, no fsmonitor, no links, no ext, fsck on every object, file only for tests', () => {
 		const settings = gitSettings(false, 'linux')
 		const joined = settings.join(' ')
@@ -415,6 +429,59 @@ describe('what git says, in plain words', () => {
 	})
 })
 
+describe('the host of a remote address is resolved before Git runs', () => {
+	const refused = {
+		code: 1,
+		stdout: '',
+		stderr: 'fatal: stop here',
+		timedOut: false,
+		missing: false,
+	}
+	const dest = (): string => join(mkdtempSync(join(tmpdir(), 'git-host-')), 'd')
+
+	it('refuses a name that points inside the machine, over https, ssh and the scp form', async () => {
+		for (const url of [
+			'https://localtest.example/a.git',
+			'ssh://git@localtest.example/a.git',
+			'git@localtest.example:a/b.git',
+		]) {
+			const runner = vi.fn(async () => refused)
+			await expect(
+				cloneRepository({ url, dest: dest() }, { runner, resolve: async () => ['127.0.0.1'] }),
+				url,
+			).rejects.toMatchObject({ code: 77, kind: 'private-address' })
+			expect(runner).not.toHaveBeenCalled()
+		}
+	})
+
+	it('refuses a name that cannot be resolved here, unless a proxy resolves for https', async () => {
+		const gone = async (): Promise<readonly string[]> => {
+			throw new Error('ENOTFOUND')
+		}
+		const runner = vi.fn(async () => refused)
+		await expect(
+			cloneRepository(
+				{ url: 'https://repo.example/a.git', dest: dest() },
+				{ runner, resolve: gone, proxied: false },
+			),
+		).rejects.toMatchObject({ kind: 'private-address' })
+		await expect(
+			cloneRepository(
+				{ url: 'https://repo.example/a.git', dest: dest() },
+				{ runner, resolve: gone, proxied: true },
+			),
+		).rejects.not.toMatchObject({ kind: 'private-address' })
+		expect(runner).toHaveBeenCalled()
+		// ssh does not go through a web proxy.
+		await expect(
+			cloneRepository(
+				{ url: 'git@repo.example:a/b.git', dest: dest() },
+				{ runner, resolve: gone, proxied: true },
+			),
+		).rejects.toMatchObject({ kind: 'private-address' })
+	})
+})
+
 describe('cloning a local bare repository (the test-only file option)', () => {
 	it('clones the default branch shallowly, reports the commit, and keeps .git for a marketplace', async () => {
 		const repo = makeRepo(root, 'm')
@@ -569,6 +636,46 @@ describe('what is never cloned', () => {
 		expect(started).toBe(0)
 	})
 
+	it('refuses a host that is inside this computer, spelled any way, before git is started', async () => {
+		let started = 0
+		const runner = async (): Promise<GitRun> => {
+			started++
+			return { code: 0, stdout: '', stderr: '', timedOut: false, missing: false }
+		}
+		for (const url of [
+			'https://127.0.0.1/x.git',
+			'https://localhost/x.git',
+			'https://repo.localhost/x.git',
+			'https://[::1]/x.git',
+			'https://169.254.169.254/x.git',
+			'https://10.1.2.3/x.git',
+			'https://2130706433/x.git',
+			'ssh://git@192.168.0.4/x.git',
+			'ssh://git@2130706433/x.git',
+			'git@127.0.0.1:acme/x.git',
+		]) {
+			const error = await failure(cloneRepository({ url, dest: join(root, 'o') }, { runner }))
+			expect(error.code, url).toBe(64)
+			expect(error.message, url).toContain('inside this computer')
+		}
+		expect(started).toBe(0)
+	})
+
+	it('runs the clone from inside the staging folder, not from the folder Namzu was started in', async () => {
+		const seen: (string | undefined)[] = []
+		const runner = async (args: readonly string[], options: { cwd?: string }): Promise<GitRun> => {
+			if (args.includes('clone')) seen.push(options.cwd)
+			return { code: 128, stdout: '', stderr: 'fatal: nothing', timedOut: false, missing: false }
+		}
+		await failure(
+			cloneRepository(
+				{ url: 'https://example.com/x.git', dest: join(root, 'staging', 'm') },
+				{ runner },
+			),
+		)
+		expect(seen).toEqual([join(root, 'staging')])
+	})
+
 	it('refuses a ref or sparse path that could pass as an option', async () => {
 		const runner = async (): Promise<GitRun> => ({
 			code: 0,
@@ -643,5 +750,33 @@ describe('timeouts are an error a person can act on', () => {
 		expect(error.message).toContain('5 seconds')
 		mkdirSync(join(root, 'unused'), { recursive: true })
 		writeFileSync(join(root, 'unused', 'f'), '')
+	})
+})
+
+describe('an address the URL parser and Git read differently', () => {
+	it('is refused before Git is run, so the host Git would contact is never reached', async () => {
+		const runner = vi.fn(
+			async (): Promise<GitRun> => ({
+				code: 0,
+				stdout: '',
+				stderr: '',
+				timedOut: false,
+				missing: false,
+			}),
+		)
+		for (const url of [
+			'https://example.com\\@127.0.0.1:9/x.git',
+			'https://example.com\\@169.254.169.254/x.git',
+			'ssh://git@example.com\\@127.0.0.1/x.git',
+		]) {
+			const error = await failure(
+				cloneRepository(
+					{ url, dest: join(root, 'o') },
+					{ runner, resolve: async () => ['93.184.216.34'], proxied: false },
+				),
+			)
+			expect(error, url).toMatchObject({ code: 64 })
+		}
+		expect(runner).not.toHaveBeenCalled()
 	})
 })

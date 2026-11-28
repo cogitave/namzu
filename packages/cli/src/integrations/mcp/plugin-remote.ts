@@ -20,11 +20,13 @@ import type { PluginManifest, PluginRemoteMCPServerConfig, Toolset } from '@namz
 import { deferred } from '@namzu/sdk'
 
 import type { PluginConfig, PluginScope } from '../../config/schema.js'
+import type { SourcePolicy } from '../plugins/fetch/policy.js'
 import {
 	type InstalledCandidate,
 	loadInstalledManifest,
 	planInstalledPlugins,
 	readInstalledManifest,
+	sourcePolicyOf,
 } from '../plugins/installed-source.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { isTrusted } from '../trust/store.js'
@@ -152,6 +154,7 @@ export async function readInstalledRemoteServers(options: {
 	readonly cwd: string
 	readonly projectTrusted: boolean
 	readonly allowedScopes: readonly PluginScope[]
+	readonly policy?: SourcePolicy
 }): Promise<InstalledRemoteRead> {
 	const plan = planInstalledPlugins(options)
 	const servers: PluginRemoteServer[] = []
@@ -220,6 +223,7 @@ export async function readFolderRemoteServers(options: {
 		cwd: options.cwd,
 		projectTrusted: trusted,
 		allowedScopes: options.plugins.allowedScopes ?? ['project', 'user'],
+		policy: sourcePolicyOf(options.plugins),
 	})
 }
 

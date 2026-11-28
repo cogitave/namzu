@@ -557,6 +557,12 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// and never reaches a file. Folders are taken relative to where Namzu was
 		// started.
 		const launchDirs = [...new Set((globalOpts.pluginDir ?? []).map((dir) => resolve(dir)))]
+		// The managed file can close this way of loading a folder around its marketplace lists.
+		if (launchDirs.length > 0 && loadedConfig.plugins?.disableLaunchSources === true)
+			program.error('--plugin-dir is turned off by your organization settings.', {
+				exitCode: EX_USAGE,
+				code: 'commander.invalidArgument',
+			})
 		const fileConfig =
 			launchDirs.length > 0
 				? { ...loadedConfig, plugins: { ...loadedConfig.plugins, launchDirs } }
@@ -1007,6 +1013,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				commandCtx.config.mcpServers,
 				launchOpts.mcpConfig ?? [],
 				launchOpts.strictMcpConfig === true,
+				commandCtx.config.plugins?.disableLaunchSources === true,
 			)
 			if ('error' in mcpCheck) {
 				commandCtx.formatter.error({ message: mcpCheck.error })
@@ -1018,6 +1025,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					resolvedCtx.config.mcpServers,
 					launchOpts.mcpConfig ?? [],
 					launchOpts.strictMcpConfig === true,
+					resolvedCtx.config.plugins?.disableLaunchSources === true,
 				)
 				if ('error' in launchMcp) throw new Error(launchMcp.error)
 				runtime().warnLegacyMcpPermissionNames(resolvedCtx.config.permissions)

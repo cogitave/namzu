@@ -3,9 +3,10 @@
  *
  * The system `git` is started with `execFile`-style arguments (never a shell),
  * in an environment with every `GIT_*` variable removed and these set: no
- * terminal prompt, no askpass program, ssh in batch mode with host keys
+ * system or global Git configuration, no terminal prompt, no askpass program, ssh in batch mode with host keys
  * checked, protocols limited to https and ssh (file only when a test says so),
- * and LFS content never downloaded. The command line adds: no hooks, no
+ * and LFS content never downloaded. The command line adds: no credential
+ * helper, no hooks, no
  * fsmonitor, links checked out as plain files, `ext::` refused, and every
  * object checked on receipt. Credentials are whatever the person's own Git
  * is set up with; a prompt cannot appear.
@@ -33,13 +34,16 @@ import {
 	readdirSync,
 	rmSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+
+import { privateAddressProblem, proxyConfigured } from '@namzu/sdk'
 
 import {
 	EXIT_DATAERR,
 	EXIT_FAIL,
 	EXIT_NOINPUT,
 	EXIT_UNAVAILABLE,
+	EXIT_UNTRUSTED,
 	EXIT_USAGE,
 } from '../../../exit-codes.js'
 import { gitUrlProblem, isCommitId, repoPathProblem } from './source.js'
@@ -112,6 +116,15 @@ export interface FetchOptions {
 	readonly allowLoopbackHttp?: boolean
 	/** Test only: replaces `fetch`. */
 	readonly fetchImpl?: typeof fetch
+	/** Test only: how a host name becomes addresses for the private-address check. */
+	readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+	/** Test only: whether web requests go through a proxy; read from the environment when absent. */
+	readonly proxied?: boolean
+	/**
+	 * The marketplace block list. A download checks every address it is sent to against it. Git is
+	 * never allowed to follow an HTTP redirect, since its own hops cannot be checked.
+	 */
+	readonly blockedMarketplaces?: readonly string[]
 	readonly timeoutMs?: number
 	/** The person asked to stop: Git is killed, a download is dropped, nothing is kept. */
 	readonly signal?: AbortSignal
@@ -352,7 +365,11 @@ export function createGitRunner(deps: RunnerDeps = {}): GitRunner {
 const defaultRunner = createGitRunner()
 
 /** The environment git runs in: the person's own, with every `GIT_*` variable removed and ours set. */
-export function gitEnvironment(base: NodeJS.ProcessEnv, allowFile: boolean): NodeJS.ProcessEnv {
+export function gitEnvironment(
+	base: NodeJS.ProcessEnv,
+	allowFile: boolean,
+	platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {}
 	for (const [key, value] of Object.entries(base))
 		if (value !== undefined && !/^GIT_/i.test(key)) env[key] = value
@@ -362,6 +379,11 @@ export function gitEnvironment(base: NodeJS.ProcessEnv, allowFile: boolean): Nod
 	env.SSH_ASKPASS_REQUIRE = 'never'
 	env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
 	env.GIT_ALLOW_PROTOCOL = allowFile ? 'https:ssh:file' : 'https:ssh'
+	// The person's own Git configuration (system, global, XDG) is not read: an `insteadOf` rule
+	// could send a clone elsewhere, a credential helper or a filter driver would run a program.
+	// ssh still finds the person's keys through HOME and the agent.
+	env.GIT_CONFIG_NOSYSTEM = '1'
+	env.GIT_CONFIG_GLOBAL = platform === 'win32' ? 'NUL' : '/dev/null'
 	env.GIT_LFS_SKIP_SMUDGE = '1'
 	env.GIT_OPTIONAL_LOCKS = '0'
 	env.LC_ALL = 'C'
@@ -387,8 +409,24 @@ export function gitSettings(
 		'submodule.recurse=false',
 		'fetch.recurseSubmodules=false',
 		'core.autocrlf=false',
+		// Empty resets the list: no credential helper runs, whatever a configuration file says.
+		'credential.helper=',
+		// A redirect from the first request would send Git to an address nothing here has checked.
+		'http.followRedirects=false',
 	]
 	return settings.flatMap((setting) => ['-c', setting])
+}
+
+/** The host a remote Git address names (https, ssh or the scp form), or `undefined` for a path. */
+function gitHostOf(url: string): string | undefined {
+	const scp = /^[^@/\s]+@([^:/\s]+):/.exec(url)
+	if (scp !== null && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return scp[1]
+	if (!/^(https|ssh):\/\//i.test(url)) return undefined
+	try {
+		return new URL(url).hostname
+	} catch {
+		return undefined
+	}
 }
 
 function hostOf(url: string): string {
@@ -515,7 +553,7 @@ class Git {
 	) {
 		const allowFile = options.allowFileProtocol === true
 		this.env = gitEnvironment(options.env ?? process.env, allowFile)
-		this.settings = gitSettings(allowFile)
+		this.settings = gitSettings(allowFile, process.platform)
 		this.timeoutMs = options.timeoutMs ?? gitTimeoutMs(options.env ?? process.env)
 		this.runner = options.runner ?? defaultRunner
 	}
@@ -589,6 +627,29 @@ export async function cloneRepository(
 			`${hostOf(request.url)} cannot be used: ${problem}.`,
 			'address',
 		)
+	if (!allowFile) {
+		// The host is resolved and judged the way a download's is: a name that points inside the
+		// machine reaches it just as an address written out would.
+		const host = gitHostOf(request.url)
+		const where =
+			host === undefined
+				? undefined
+				: await privateAddressProblem(host, {
+						...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
+						// Only Git over https goes through a proxy; ssh resolves the name on this machine.
+						proxied: /^https:\/\//i.test(request.url)
+							? (options.proxied ?? proxyConfigured(options.env ?? process.env, host))
+							: false,
+						...(options.signal !== undefined ? { signal: options.signal } : {}),
+					})
+		if (options.signal?.aborted) throw cancelledFetch()
+		if (where !== undefined)
+			throw new FetchError(
+				EXIT_UNTRUSTED,
+				`${host} was not used: ${where}. Namzu does not clone from inside this computer's own network.`,
+				'private-address',
+			)
+	}
 	const sparse = request.sparsePaths ?? []
 	for (const path of sparse) {
 		const bad = repoPathProblem(path)
@@ -632,6 +693,8 @@ export async function cloneRepository(
 				request.dest,
 			],
 			request.url,
+			// Inside the staging folder, never the folder Namzu was started in.
+			dirname(request.dest),
 		)
 		if (sparse.length > 0)
 			await git.run(

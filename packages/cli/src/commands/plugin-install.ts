@@ -21,10 +21,10 @@ import {
 } from '../integrations/plugins/enabled-records.js'
 import { FetchError, type FetchOptions } from '../integrations/plugins/fetch/git.js'
 import { fetchMarketplace } from '../integrations/plugins/fetch/index.js'
+import { type SourcePolicy, sourceRefusal } from '../integrations/plugins/fetch/policy.js'
 import {
 	type MarketplaceSource,
 	describeSource,
-	isBlockedSource,
 	refProblem,
 	repoPathProblem,
 } from '../integrations/plugins/fetch/source.js'
@@ -75,17 +75,17 @@ import {
 	splitPluginId,
 } from '../integrations/plugins/records.js'
 import {
-	DOWNLOAD_BLOCKED,
-	MARKETPLACE_BLOCKED,
 	MARKETPLACE_NOTICE,
 	type UpdateRow,
 	anotherPlace,
 	countNotInstallable,
-	downloadBlocked,
+	downloadRefusal,
+	downloadRefusalText,
 	fetchNotes,
 	isInside,
 	lstatExists,
 	marketplaceConsentText,
+	marketplaceRefusalText,
 	newStaging,
 	newerVersions,
 	placeMarketplace,
@@ -93,6 +93,7 @@ import {
 	refreshRemoteMarketplace,
 	sameSource,
 	sameVersionChanged,
+	withBlockList,
 } from '../integrations/plugins/remote-marketplace.js'
 import { compareUpdate } from '../integrations/plugins/update-compare.js'
 import {
@@ -146,6 +147,8 @@ export interface PluginInstallDeps extends PluginRecordsDeps {
 	readonly faults?: (step: InstallStep) => void
 	/** `plugins.blockedMarketplaces` from the user and managed files. */
 	readonly blockedMarketplaces?: readonly string[]
+	/** `plugins.allowedMarketplaces` from the managed file: when set, the only marketplaces admitted. */
+	readonly allowedMarketplaces?: readonly string[]
 	/** How downloads are made. Tests replace parts of it; a command never sets it. */
 	readonly fetch?: FetchOptions
 }
@@ -416,13 +419,31 @@ function catalogOf(known: KnownMarketplace): ReturnType<typeof readCatalog> {
 	return readCatalog(known.installLocation, kind)
 }
 
+/** The marketplace lists of the settings, as the checks read them. */
+function policyOf(deps: PluginInstallDeps): SourcePolicy {
+	return { blocked: deps.blockedMarketplaces, allowed: deps.allowedMarketplaces }
+}
+
+/** The fetch options an install is given: the test options, and the block list for redirect hops. */
+function fetchFor(deps: PluginInstallDeps): { fetch?: FetchOptions } {
+	const fetch = withBlockList(deps.fetch, deps.blockedMarketplaces)
+	return fetch !== undefined ? { fetch } : {}
+}
+
 async function sourceFor(
 	deps: PluginInstallDeps,
 	flags: Flags,
 	command: string,
 	arg: string,
 ): Promise<InstallSource | number> {
-	if (looksLikePath(arg)) return { kind: 'path', path: resolve(deps.cwd(), expandHome(arg)) }
+	if (looksLikePath(arg)) {
+		// A folder or file is a source too: the settings may turn local sources off.
+		const path = resolve(deps.cwd(), expandHome(arg))
+		const refusal = sourceRefusal({ source: 'directory', path }, policyOf(deps))
+		if (refusal !== undefined)
+			return failure(deps, flags.json, command, EXIT_UNTRUSTED, marketplaceRefusalText(refusal))
+		return { kind: 'path', path }
+	}
 	const known = readKnown(deps)
 	if (known.state === 'unreadable')
 		return failure(
@@ -509,6 +530,10 @@ async function sourceFor(
 		)
 	}
 	const market = known.marketplaces.get(hit.marketplace)
+	// Whatever the entry is, a plugin of a marketplace the settings refuse is not installed.
+	const refused = downloadRefusal(market, undefined, policyOf(deps))
+	if (refused !== undefined)
+		return failure(deps, flags.json, command, EXIT_UNTRUSTED, downloadRefusalText(refused))
 	const resolved = await resolveEntrySource(entry, hit.catalog, {
 		hosted: market?.source.source === 'url',
 		...(deps.fetch?.allowFileProtocol ? { allowFileProtocol: true } : {}),
@@ -531,8 +556,9 @@ async function sourceFor(
 	if (resolved.kind === 'remote') {
 		// Before any download: a marketplace or a source the settings block is never fetched from.
 		const remote = resolved.remote
-		if (downloadBlocked(market, remote, deps.blockedMarketplaces))
-			return failure(deps, flags.json, command, EXIT_UNTRUSTED, DOWNLOAD_BLOCKED)
+		const refusedRemote = downloadRefusal(market, remote, policyOf(deps))
+		if (refusedRemote !== undefined)
+			return failure(deps, flags.json, command, EXIT_UNTRUSTED, downloadRefusalText(refusedRemote))
 		return { kind: 'remote-catalog', marketplace: hit.marketplace, entry, remote }
 	}
 	const marketCommit =
@@ -615,7 +641,7 @@ async function runInstall(deps: PluginInstallDeps, flags: Flags): Promise<number
 		plan = await planInstall(source, {
 			home: deps.namzuHome,
 			cwd: ctx.cwd,
-			...(deps.fetch ? { fetch: deps.fetch } : {}),
+			...fetchFor(deps),
 		})
 	} catch (error) {
 		const failed = describeError(error)
@@ -765,6 +791,11 @@ async function runUpdate(deps: PluginInstallDeps, flags: Flags): Promise<number>
 				`${id} was installed from ${path ?? 'a file or folder'}, which is not there now. Install it again from where it is.`,
 				{ id },
 			)
+		const refusal = sourceRefusal({ source: 'directory', path }, policyOf(deps))
+		if (refusal !== undefined)
+			return failure(deps, flags.json, command, EXIT_UNTRUSTED, marketplaceRefusalText(refusal), {
+				id,
+			})
 		source = { kind: 'path', path }
 	} else {
 		const found = await sourceFor(deps, flags, command, id)
@@ -776,7 +807,7 @@ async function runUpdate(deps: PluginInstallDeps, flags: Flags): Promise<number>
 		plan = await planInstall(source, {
 			home: deps.namzuHome,
 			cwd: ctx.cwd,
-			...(deps.fetch ? { fetch: deps.fetch } : {}),
+			...fetchFor(deps),
 		})
 	} catch (error) {
 		const failed = describeError(error)
@@ -1196,6 +1227,9 @@ async function runMarketplaceAdd(deps: PluginInstallDeps, flags: Flags): Promise
 		return failure(deps, flags.json, command, EXIT_NOINPUT, `${oneLine(real)} was not found.`)
 	}
 	const source = { source: kind, path: real }
+	const localRefusal = sourceRefusal(source, policyOf(deps))
+	if (localRefusal !== undefined)
+		return failure(deps, flags.json, command, EXIT_UNTRUSTED, marketplaceRefusalText(localRefusal))
 	if (flags.dryRun) {
 		if (flags.json)
 			sayJson(deps, { command, outcome: 'dry-run', source, notice: MARKETPLACE_NOTICE })
@@ -1339,8 +1373,9 @@ async function runRemoteMarketplaceAdd(
 	const source = applied
 	const display = describeSource(source)
 	// Before anything is fetched: the settings may forbid this marketplace.
-	if (isBlockedSource(source, deps.blockedMarketplaces))
-		return failure(deps, flags.json, command, EXIT_UNTRUSTED, MARKETPLACE_BLOCKED)
+	const refusal = sourceRefusal(source, policyOf(deps))
+	if (refusal !== undefined)
+		return failure(deps, flags.json, command, EXIT_UNTRUSTED, marketplaceRefusalText(refusal))
 	if (flags.dryRun) {
 		if (flags.json)
 			sayJson(deps, { command, outcome: 'dry-run', source, notice: MARKETPLACE_NOTICE })
@@ -1369,7 +1404,11 @@ async function runRemoteMarketplaceAdd(
 	try {
 		let fetched: Awaited<ReturnType<typeof fetchMarketplace>>
 		try {
-			fetched = await fetchMarketplace(source, staging, deps.fetch)
+			fetched = await fetchMarketplace(
+				source,
+				staging,
+				withBlockList(deps.fetch, deps.blockedMarketplaces),
+			)
 		} catch (error) {
 			const failed = describeError(error)
 			return failure(deps, flags.json, command, failed.code, failed.message)
@@ -1494,6 +1533,9 @@ async function updateOne(deps: PluginInstallDeps, market: KnownMarketplace): Pro
 		now: deps.now(),
 		...(deps.blockedMarketplaces !== undefined
 			? { blockedMarketplaces: deps.blockedMarketplaces }
+			: {}),
+		...(deps.allowedMarketplaces !== undefined
+			? { allowedMarketplaces: deps.allowedMarketplaces }
 			: {}),
 		...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
 		describe: (error) => describeError(error).message,

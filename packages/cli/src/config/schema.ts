@@ -643,11 +643,31 @@ export interface PluginConfig {
 	readonly launchDirs?: readonly string[]
 	/**
 	 * Marketplaces `namzu plugin marketplace add` and every download from one
-	 * refuse: `owner/repo`, `owner/*`, `host/path`, `host/*` or a bare host,
-	 * compared with the marketplace's normalised address. Read from the user's
-	 * own file and the managed file only; a project or local file cannot set it.
+	 * refuse. An entry is `*` (every source, local ones too), `owner/repo`,
+	 * `owner/*`, `host/path`, `host/*`, a bare host (that host and its
+	 * subdomains), `*.host` (its subdomains only) or an absolute folder or file
+	 * path (that path and what is under it). Entries are compared with the
+	 * source's normalised address, so `www.`, an scp or ssh spelling and GitHub's
+	 * content hosts name the same repository. Checked again on every redirect
+	 * hop of a download, and a plugin already installed from a marketplace that
+	 * is blocked now is not loaded. Read from the user's own file and the
+	 * managed file only; a project or local file cannot set it.
 	 */
 	readonly blockedMarketplaces?: readonly string[]
+	/**
+	 * The only marketplace sources that may be added or installed from, in the
+	 * entry forms of `blockedMarketplaces`. When it is set, a source it does not
+	 * name is refused, and an empty list admits none. A plugin installed from a
+	 * marketplace it no longer admits is not loaded. Managed file only: a user,
+	 * project or local file cannot set it.
+	 */
+	readonly allowedMarketplaces?: readonly string[]
+	/**
+	 * Refuse the launch flags that add plugins or tool servers for one run
+	 * (`--plugin-dir` and `--mcp-config`), so none can be added around the
+	 * marketplace lists. Managed file only.
+	 */
+	readonly disableLaunchSources?: boolean
 }
 
 export interface NamzuCliConfig {
