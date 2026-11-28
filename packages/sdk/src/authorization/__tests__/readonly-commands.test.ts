@@ -72,6 +72,16 @@ describe('lines that only read', () => {
 		'git log --oneline | head -5',
 		'ls\ncat a',
 		'ls src | wc -l',
+		// What a scan from a workflow agent is made of: git reads piped into filters.
+		'git --no-optional-locks status --short -- packages/sdk',
+		"git grep -nI 'NAMZU_' -- packages/sdk ':!*.md' ':!**/__tests__/**'",
+		"git grep -hIoE 'NAMZU_[A-Z0-9_]+' -- packages/sdk | cut -d: -f2- | sort -u",
+		"git ls-files -- packages/sdk | awk -F. '{print $NF}' | sort | uniq -c",
+		"git ls-files --format='%(objectmode)' -- packages/desktop | sort | uniq -c",
+		"git status --short --ignored=matching --untracked-files=all -- . ':(exclude)packages/**'",
+		"git ls-files --stage -- packages/cli | awk '{m[$1]++} END{for(k in m) print k,m[k]}'",
+		"awk -F: -v n=3 '$2 == n {print $1}' file.txt",
+		"echo '{a,b}'",
 	])('allows %j', (line) => {
 		expect(allowed(line)).toBe(true)
 	})
@@ -79,6 +89,16 @@ describe('lines that only read', () => {
 
 describe('lines that do not', () => {
 	it.each([
+		['awk that runs a command', 'awk \'BEGIN{system("id")}\''],
+		['awk that writes a file', 'awk \'{print > "out"}\' file'],
+		['awk that pipes to a command', 'awk \'{print | "sh"}\' file'],
+		['awk that reads a command', 'awk \'BEGIN{"id" | getline x}\''],
+		['awk with a program file', 'awk -f prog.awk file'],
+		['awk that reads the environment', 'awk \'BEGIN{print ENVIRON["HOME"]}\''],
+		['an unquoted brace list', 'echo {a,b}'],
+		['a brace list beside a quoted word', "echo 'x'{a,b}"],
+		['git ignored with an unknown mode', 'git status --ignored=evil'],
+		['git with a config option', 'git -c core.pager=sh status'],
 		['writes a file by redirection', 'ls > out.txt'],
 		['appends', 'echo x >> out.txt'],
 		['a redirection to a device other than null', 'echo x > /dev/tcp/host/80'],

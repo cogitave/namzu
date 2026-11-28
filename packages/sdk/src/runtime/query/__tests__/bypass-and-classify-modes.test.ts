@@ -672,6 +672,42 @@ describe('a classifier that gives no verdict', () => {
 		expect(asked.toolCalls).toHaveLength(2)
 	})
 
+	it('does not put a read the static rules allow to the person beside the call that needs them', async () => {
+		const { classifier } = scripted(() => noVerdict())
+		const prompt = approve()
+		const read = call('read', { path: 'src/a.ts' })
+		const decision = await createReviewHandler({
+			mode: 'classify',
+			classifier,
+			prompt,
+			registry,
+		})(review(read, bash('npm run build')))
+		expect(decision).toMatchObject({ action: 'approve_tools' })
+		const asked = (prompt as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
+			toolCalls: readonly { name: string }[]
+		}
+		expect(asked.toolCalls.map((tc) => tc.name)).toEqual(['bash'])
+	})
+
+	it('runs a batch of reads and read-only commands with no prompt and no classifier call when the check is down', async () => {
+		const { classifier, seen } = scripted(() => noVerdict())
+		const prompt = approve()
+		const decision = await createReviewHandler({
+			mode: 'classify',
+			classifier,
+			prompt,
+			registry,
+		})(
+			review(
+				call('read', { path: 'src/a.ts' }),
+				bash("git ls-files | awk -F. '{print $NF}' | sort | uniq -c"),
+			),
+		)
+		expect(decision).toEqual({ action: 'approve_tools' })
+		expect(prompt).not.toHaveBeenCalled()
+		expect(seen).toHaveLength(0)
+	})
+
 	it('a person who says no to the fallback question refuses the call as any no does', async () => {
 		const { classifier } = scripted(() => noVerdict())
 		const decision = await createReviewHandler({

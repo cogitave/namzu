@@ -299,7 +299,9 @@ function looksLikeNetworkPath(value: string): boolean {
 function isDynamic(word: ShellWord): boolean {
 	// `expands` is false for a single-quoted `$`, which is only text.
 	if (word.substitutes || (word.expands && /[$`]/.test(word.value))) return true
-	if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(word.text)) return true
+	// A brace list inside quotes is text: `awk '{print $1,$2}'`.
+	if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(word.text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '')))
+		return true
 	// `~user` expands to another account's home; `~` and `~/x` are this one's.
 	return /^~(?!\/|$)/.test(word.text)
 }
@@ -380,6 +382,16 @@ function flagsAreVetted(
 			return false
 		}
 		if (kind === 'none') {
+			// `git status --ignored=matching`: the mode only widens what is listed.
+			if (
+				command === 'git' &&
+				name === '--ignored' &&
+				attached !== undefined &&
+				/^(?:traditional|matching|no)$/.test(attached)
+			) {
+				i += 1
+				continue
+			}
 			if (attached !== undefined) return false
 			i += 1
 			continue
@@ -600,6 +612,46 @@ const SED_PRINT = new RegExp(
  * line numbers, and the rest files. Anything that could write, run a program
  * or read a script from elsewhere is a switch or a command not on this list.
  */
+/**
+ * `awk` as a filter: `-F` and `-v` and one inline program that cannot reach
+ * outside the stream. A program that names `system`, `getline`, a pipe or a
+ * redirection (`|`, `>`) can run a command or write a file, so it is refused,
+ * and so is one that names a program file, `@include` or an extension.
+ * Refusing `>` and `|` refuses a comparison and an alternation as well; that
+ * is the cost of not parsing awk.
+ */
+function awkIsReadOnly(args: readonly string[]): boolean {
+	let i = 0
+	while (i < args.length) {
+		const word = args[i] as string
+		if (word === '--') {
+			i += 1
+			break
+		}
+		if (word === '-F' || word === '-v') {
+			const value = args[i + 1]
+			if (value === undefined || dangerousValue(value)) return false
+			i += 2
+			continue
+		}
+		if (/^-F./.test(word)) {
+			if (dangerousValue(word.slice(2))) return false
+			i += 1
+			continue
+		}
+		if (/^-v./.test(word)) {
+			if (dangerousValue(word.slice(2))) return false
+			i += 1
+			continue
+		}
+		if (word.startsWith('-')) return false
+		break
+	}
+	const program = args[i]
+	if (program === undefined) return false
+	return !/\b(?:system|getline|close|fflush|ENVIRON|PROCINFO)\b|[|>@]|`|\$\(/.test(program)
+}
+
 function sedIsReadOnly(args: readonly string[]): boolean {
 	let script: string | undefined
 	for (const word of args) {
@@ -651,7 +703,19 @@ function dockerIsReadOnly(args: readonly string[]): boolean {
 }
 
 /** Whether one simple command, as its argument vector, is on the list. */
-function commandIsReadOnly(argv: readonly string[], text: string): boolean {
+/** Options that go before a git subcommand and change nothing about what it reads. */
+const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks', '--no-pager'])
+
+function commandIsReadOnly(vector: readonly string[], text: string): boolean {
+	// `git --no-optional-locks status`: the option keeps git from taking the
+	// index lock for an opportunistic refresh, so it only makes a read gentler.
+	let argv = vector
+	if (argv[0] === 'git' && argv[1] !== undefined && GIT_NEUTRAL_GLOBALS.has(argv[1])) {
+		argv = ['git', ...argv.slice(2)]
+		while (argv[1] !== undefined && GIT_NEUTRAL_GLOBALS.has(argv[1])) {
+			argv = ['git', ...argv.slice(2)]
+		}
+	}
 	const [head, ...rest] = argv
 	if (head === undefined) return false
 	if (ANY_ARGUMENTS.has(head)) return true
@@ -682,6 +746,11 @@ function commandIsReadOnly(argv: readonly string[], text: string): boolean {
 			return rest.length === 1 && (rest[0] === '-h' || rest[0] === '--help')
 		case 'uniq':
 			return uniqIsReadOnly(rest)
+		case 'awk':
+		case 'gawk':
+		case 'mawk':
+		case 'nawk':
+			return awkIsReadOnly(rest)
 		case 'jq':
 			return jqIsReadOnly(rest)
 		case 'sed':
