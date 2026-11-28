@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, rmSync, writeSync } from 'node:fs'
 
-import { privateAddressProblem } from '@namzu/sdk'
+import { privateAddressProblem, proxyConfigured } from '@namzu/sdk'
 
 import {
 	EXIT_DATAERR,
@@ -84,6 +84,7 @@ async function addressProblem(
 	if (options.allowLoopbackHttp === true && url.hostname === '127.0.0.1') return undefined
 	const problem = await privateAddressProblem(url.hostname, {
 		...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
+		proxied: options.proxied ?? proxyConfigured(options.env ?? process.env),
 		signal,
 	})
 	if (problem === undefined) return undefined

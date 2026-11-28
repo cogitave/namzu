@@ -78,9 +78,9 @@ describe('the git environment and settings', () => {
 		expect(gitSettings(false, 'linux')).toContain('credential.helper=')
 	})
 
-	it('does not follow a redirect while a block list is set, since its hops cannot be checked', () => {
-		expect(gitSettings(false, 'linux', true).join(' ')).not.toContain('http.followRedirects')
-		expect(gitSettings(false, 'linux', false)).toContain('http.followRedirects=false')
+	it('never follows an HTTP redirect, since its hops cannot be checked', () => {
+		expect(gitSettings(false, 'linux')).toContain('http.followRedirects=false')
+		expect(gitSettings(true, 'win32')).toContain('http.followRedirects=false')
 	})
 
 	it('carries no hooks, no fsmonitor, no links, no ext, fsck on every object, file only for tests', () => {
@@ -426,6 +426,59 @@ describe('what git says, in plain words', () => {
 			code: 1,
 			kind: 'git',
 		})
+	})
+})
+
+describe('the host of a remote address is resolved before Git runs', () => {
+	const refused = {
+		code: 1,
+		stdout: '',
+		stderr: 'fatal: stop here',
+		timedOut: false,
+		missing: false,
+	}
+	const dest = (): string => join(mkdtempSync(join(tmpdir(), 'git-host-')), 'd')
+
+	it('refuses a name that points inside the machine, over https, ssh and the scp form', async () => {
+		for (const url of [
+			'https://localtest.example/a.git',
+			'ssh://git@localtest.example/a.git',
+			'git@localtest.example:a/b.git',
+		]) {
+			const runner = vi.fn(async () => refused)
+			await expect(
+				cloneRepository({ url, dest: dest() }, { runner, resolve: async () => ['127.0.0.1'] }),
+				url,
+			).rejects.toMatchObject({ code: 77, kind: 'private-address' })
+			expect(runner).not.toHaveBeenCalled()
+		}
+	})
+
+	it('refuses a name that cannot be resolved here, unless a proxy resolves for https', async () => {
+		const gone = async (): Promise<readonly string[]> => {
+			throw new Error('ENOTFOUND')
+		}
+		const runner = vi.fn(async () => refused)
+		await expect(
+			cloneRepository(
+				{ url: 'https://repo.example/a.git', dest: dest() },
+				{ runner, resolve: gone, proxied: false },
+			),
+		).rejects.toMatchObject({ kind: 'private-address' })
+		await expect(
+			cloneRepository(
+				{ url: 'https://repo.example/a.git', dest: dest() },
+				{ runner, resolve: gone, proxied: true },
+			),
+		).rejects.not.toMatchObject({ kind: 'private-address' })
+		expect(runner).toHaveBeenCalled()
+		// ssh does not go through a web proxy.
+		await expect(
+			cloneRepository(
+				{ url: 'git@repo.example:a/b.git', dest: dest() },
+				{ runner, resolve: gone, proxied: true },
+			),
+		).rejects.toMatchObject({ kind: 'private-address' })
 	})
 })
 

@@ -10,6 +10,7 @@ function bridge(
 	extra: {
 		resolve?: (name: string) => Promise<readonly string[]>
 		allowLoopbackHttp?: boolean
+		proxied?: boolean
 	} = {},
 ) {
 	return createCapabilityBridge({
@@ -20,6 +21,7 @@ function bridge(
 		pluginName: 'p',
 		fetch: fetchImpl,
 		resolve: extra.resolve ?? (async () => ['93.184.216.34']),
+		proxied: extra.proxied ?? false,
 		...(extra.allowLoopbackHttp !== undefined
 			? { allowLoopbackHttp: extra.allowLoopbackHttp }
 			: {}),
@@ -35,6 +37,26 @@ describe('$.http.fetch', () => {
 			'https://example.com/a',
 		])) as { status: number; text: string }
 		expect(result).toMatchObject({ status: 200, text: 'hello' })
+	})
+
+	it('behind a proxy fetches a name only the proxy can resolve, and still refuses a literal inside', async () => {
+		const gone = async (): Promise<readonly string[]> => {
+			throw new Error('ENOTFOUND')
+		}
+		const fetchImpl = vi.fn(async () => ok())
+		const viaProxy = bridge(fetchImpl as unknown as typeof fetch, { resolve: gone, proxied: true })
+		await expect(
+			viaProxy.call('http', 'fetch', ['https://only-proxy.example/a']),
+		).resolves.toMatchObject({
+			status: 200,
+		})
+		await expect(viaProxy.call('http', 'fetch', ['https://10.0.0.5/a'])).rejects.toThrow(
+			/inside this host/,
+		)
+		const direct = bridge(fetchImpl as unknown as typeof fetch, { resolve: gone })
+		await expect(direct.call('http', 'fetch', ['https://only-proxy.example/a'])).rejects.toThrow(
+			/could not be resolved/,
+		)
 	})
 
 	it('refuses plain http', async () => {

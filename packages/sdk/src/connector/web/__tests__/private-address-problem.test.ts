@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { privateAddressProblem } from '../guarded-fetch.js'
+import { privateAddressProblem, proxyConfigured } from '../guarded-fetch.js'
 
 describe('privateAddressProblem', () => {
 	it('answers nothing for a name that resolves only to public addresses', async () => {
@@ -35,5 +35,30 @@ describe('privateAddressProblem', () => {
 		expect(await privateAddressProblem('empty.test', { resolve: async () => [] })).toContain(
 			'no addresses',
 		)
+	})
+
+	it('behind a proxy a name this machine cannot resolve is not a refusal, but a private answer or literal still is', async () => {
+		const gone = async (): Promise<readonly string[]> => {
+			throw new Error('ENOTFOUND')
+		}
+		expect(
+			await privateAddressProblem('inside.corp.test', { resolve: gone, proxied: true }),
+		).toBeUndefined()
+		expect(await privateAddressProblem('127.0.0.1', { resolve: gone, proxied: true })).toContain(
+			'inside this host',
+		)
+		expect(
+			await privateAddressProblem('local.test', {
+				resolve: async () => ['10.1.2.3'],
+				proxied: true,
+			}),
+		).toContain('10.1.2.3')
+	})
+
+	it('reads a proxy from the environment in either spelling', () => {
+		expect(proxyConfigured({})).toBe(false)
+		expect(proxyConfigured({ HTTPS_PROXY: ' ' })).toBe(false)
+		expect(proxyConfigured({ https_proxy: 'http://p:3128' })).toBe(true)
+		expect(proxyConfigured({ ALL_PROXY: 'socks5://p:1080' })).toBe(true)
 	})
 })

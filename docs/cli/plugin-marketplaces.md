@@ -202,15 +202,23 @@ its target), `protocol.ext.allow=never`, `protocol.file.allow=never` and
 for a branch or tag, a fetch by id for a commit, and a blob-less partial clone
 with a sparse checkout for `--sparse` and `git-subdir`. The address is always
 after `--`. The clone runs with its working folder inside the staging folder,
-never the folder Namzu was started in. While `plugins.blockedMarketplaces` has
-entries Git is run with `http.followRedirects=false`, since a redirect Git
-follows by itself cannot be checked against the list.
+never the folder Namzu was started in. Git is always run with
+`http.followRedirects=false`, since a redirect Git follows by itself cannot be
+checked: a repository that has moved (GitHub answers a renamed one with a
+redirect) fails with an error until its catalog entry names the new address. The
+configuration switch-off needs Git 2.32 or later (`GIT_CONFIG_GLOBAL`); an older
+Git still reads the global files, so keep Git current on a managed machine.
 
 Only https and ssh addresses are accepted, and an address whose host is
 `localhost`, a `*.localhost` name or an IP address inside this computer's own
 network (loopback, private, link-local, in any spelling) is refused before Git
-starts. A name that merely resolves to such an address is not checked for Git:
-an internal Git server by name still works. A run is stopped after 120 seconds
+starts. The host is also resolved (an ssh host and the scp form included) and the
+clone is refused (exit 77) when it resolves to such an address or cannot be
+resolved; behind an HTTPS proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`) a name
+only the proxy can resolve is let through for https, since this computer's lookup
+says nothing about where the proxy connects. Between that lookup and Git's own
+connection the name could be answered differently (DNS rebinding); the check
+narrows what a catalog can reach, it does not pin the address. A run is stopped after 120 seconds
 (`NAMZU_PLUGIN_GIT_TIMEOUT_MS` changes it, at most 600 000) by killing its whole
 process group, or its process tree on Windows, and its result is given once Git
 has ended (or five seconds after the kill). The folder it writes into is
@@ -227,7 +235,8 @@ not https; refuse the first address and every hop that the block list names (a
 GitHub content host such as `codeload.github.com` counts as `github.com`) or
 that is inside this computer's own network, after the name is resolved (a
 loopback, private, link-local, shared-address or cloud metadata address, or a
-name that cannot be resolved), so a catalog cannot point a download at an
+name that cannot be resolved; behind an HTTPS proxy a name only the proxy can
+resolve is allowed, a literal address never), so a catalog cannot point a download at an
 internal service; stop at 10 MiB for a catalog (30 seconds) and 200 MiB for an archive
 (120 seconds); and take a catalog only if it is JSON or plain text. An archive
 goes through the shared zip reader with the plugin limits (5 000 entries, 256 MiB

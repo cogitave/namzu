@@ -10,6 +10,8 @@
  * value can never be taken for an option.
  */
 
+import { domainToASCII } from 'node:url'
+
 import { isPrivateAddress } from '@namzu/sdk'
 
 export type MarketplaceSource =
@@ -262,6 +264,9 @@ export function normalizeAddress(text: string): string {
 		.replace(/:\d*$/, '')
 		.toLowerCase()
 		.replace(/\.+$/, '')
+	// A host written in Unicode reads as the punycode the URL parser makes of it, so an entry and
+	// an address agree whichever way each was typed.
+	if (/[^\u0020-\u007e]/.test(host)) host = domainToASCII(host) || host
 	if (host.startsWith('www.') && KNOWN_GIT_HOSTS.includes(host.slice(4))) host = host.slice(4)
 	const alias = Object.hasOwn(GITHUB_CONTENT_HOSTS, host) ? GITHUB_CONTENT_HOSTS[host] : undefined
 	if (alias !== undefined) {

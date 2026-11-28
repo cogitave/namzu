@@ -2,7 +2,12 @@
 // rules are about the network and the same everywhere; searching is not,
 // and ships with no vendor. See `types.ts` for why that asymmetry is the
 // design rather than an omission.
-export { GuardedFetchProvider, isPrivateAddress, privateAddressProblem } from './guarded-fetch.js'
+export {
+	GuardedFetchProvider,
+	isPrivateAddress,
+	privateAddressProblem,
+	proxyConfigured,
+} from './guarded-fetch.js'
 export type { GuardedFetchConfig } from './guarded-fetch.js'
 export { WebFetchRefusedError } from './types.js'
 export type {

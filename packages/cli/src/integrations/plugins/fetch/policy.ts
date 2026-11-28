@@ -21,6 +21,7 @@
 
 import { realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
+import { domainToASCII } from 'node:url'
 
 import { normalizeAddress } from './source.js'
 
@@ -93,7 +94,8 @@ function entryMatches(raw: string, target: Target): boolean {
 	const key = target.key
 	if (key === undefined) return false
 	if (entry.startsWith('*.')) {
-		const host = entry.slice(2).replace(/\.+$/, '')
+		const written = entry.slice(2).replace(/\.+$/, '')
+		const host = /[^\u0020-\u007e]/.test(written) ? domainToASCII(written) || written : written
 		return host !== '' && !host.includes('/') && hostOf(key).endsWith(`.${host}`)
 	}
 	let body = entry

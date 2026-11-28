@@ -386,6 +386,22 @@ describe('where a download may go', () => {
 		expect(asked).toEqual(['https://public.test/a', 'https://public.test/meta'])
 	})
 
+	it('behind a proxy a name only the proxy resolves is downloaded, and a literal inside is still refused', async () => {
+		const { fetchImpl } = table({
+			'https://only-proxy.test/a': body,
+		})
+		const resolve = async (): Promise<readonly string[]> => {
+			throw new Error('ENOTFOUND')
+		}
+		await expect(
+			fetchCatalogText('https://only-proxy.test/a', { fetchImpl, resolve, proxied: true }),
+		).resolves.toBe('{"name":"x"}')
+		const error = await failure(
+			fetchCatalogText('https://127.0.0.1/a', { fetchImpl, resolve, proxied: true }),
+		)
+		expect(error.kind).toBe('private-address')
+	})
+
 	it('refuses a name that cannot be resolved rather than guessing it is public', async () => {
 		const { fetchImpl, asked } = table({})
 		const error = await failure(

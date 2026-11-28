@@ -36,11 +36,14 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { privateAddressProblem, proxyConfigured } from '@namzu/sdk'
+
 import {
 	EXIT_DATAERR,
 	EXIT_FAIL,
 	EXIT_NOINPUT,
 	EXIT_UNAVAILABLE,
+	EXIT_UNTRUSTED,
 	EXIT_USAGE,
 } from '../../../exit-codes.js'
 import { gitUrlProblem, isCommitId, repoPathProblem } from './source.js'
@@ -115,9 +118,11 @@ export interface FetchOptions {
 	readonly fetchImpl?: typeof fetch
 	/** Test only: how a host name becomes addresses for the private-address check. */
 	readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+	/** Test only: whether web requests go through a proxy; read from the environment when absent. */
+	readonly proxied?: boolean
 	/**
-	 * The marketplace block list. A download checks every address it is sent to against it, and Git
-	 * is told not to follow a redirect while it is set, since Git's own hops cannot be checked.
+	 * The marketplace block list. A download checks every address it is sent to against it. Git is
+	 * never allowed to follow an HTTP redirect, since its own hops cannot be checked.
 	 */
 	readonly blockedMarketplaces?: readonly string[]
 	readonly timeoutMs?: number
@@ -390,7 +395,6 @@ export function gitEnvironment(
 export function gitSettings(
 	allowFile: boolean,
 	platform: NodeJS.Platform = process.platform,
-	followRedirects = true,
 ): string[] {
 	const nullDevice = platform === 'win32' ? 'NUL' : '/dev/null'
 	const settings = [
@@ -407,9 +411,22 @@ export function gitSettings(
 		'core.autocrlf=false',
 		// Empty resets the list: no credential helper runs, whatever a configuration file says.
 		'credential.helper=',
-		...(followRedirects ? [] : ['http.followRedirects=false']),
+		// A redirect from the first request would send Git to an address nothing here has checked.
+		'http.followRedirects=false',
 	]
 	return settings.flatMap((setting) => ['-c', setting])
+}
+
+/** The host a remote Git address names (https, ssh or the scp form), or `undefined` for a path. */
+function gitHostOf(url: string): string | undefined {
+	const scp = /^[^@/\s]+@([^:/\s]+):/.exec(url)
+	if (scp !== null && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return scp[1]
+	if (!/^(https|ssh):\/\//i.test(url)) return undefined
+	try {
+		return new URL(url).hostname
+	} catch {
+		return undefined
+	}
 }
 
 function hostOf(url: string): string {
@@ -536,11 +553,7 @@ class Git {
 	) {
 		const allowFile = options.allowFileProtocol === true
 		this.env = gitEnvironment(options.env ?? process.env, allowFile)
-		this.settings = gitSettings(
-			allowFile,
-			process.platform,
-			(options.blockedMarketplaces?.length ?? 0) === 0,
-		)
+		this.settings = gitSettings(allowFile, process.platform)
 		this.timeoutMs = options.timeoutMs ?? gitTimeoutMs(options.env ?? process.env)
 		this.runner = options.runner ?? defaultRunner
 	}
@@ -614,6 +627,29 @@ export async function cloneRepository(
 			`${hostOf(request.url)} cannot be used: ${problem}.`,
 			'address',
 		)
+	if (!allowFile) {
+		// The host is resolved and judged the way a download's is: a name that points inside the
+		// machine reaches it just as an address written out would.
+		const host = gitHostOf(request.url)
+		const where =
+			host === undefined
+				? undefined
+				: await privateAddressProblem(host, {
+						...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
+						// Only Git over https goes through a proxy; ssh resolves the name on this machine.
+						proxied: /^https:\/\//i.test(request.url)
+							? (options.proxied ?? proxyConfigured(options.env ?? process.env))
+							: false,
+						...(options.signal !== undefined ? { signal: options.signal } : {}),
+					})
+		if (options.signal?.aborted) throw cancelledFetch()
+		if (where !== undefined)
+			throw new FetchError(
+				EXIT_UNTRUSTED,
+				`${host} was not used: ${where}. Namzu does not clone from inside this computer's own network.`,
+				'private-address',
+			)
+	}
 	const sparse = request.sparsePaths ?? []
 	for (const path of sparse) {
 		const bad = repoPathProblem(path)

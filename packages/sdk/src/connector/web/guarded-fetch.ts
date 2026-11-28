@@ -177,6 +177,12 @@ export async function privateAddressProblem(
 	options: {
 		readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
 		readonly signal?: AbortSignal
+		/**
+		 * The request goes out through a proxy, which resolves the name itself: this machine failing
+		 * to resolve it says nothing about where it points, so that failure is not a refusal. A name
+		 * that does resolve here is still checked, and a literal address always is.
+		 */
+		readonly proxied?: boolean
 	} = {},
 ): Promise<string | undefined> {
 	const name = hostname.toLowerCase().replace(/^\[|\]$/g, '')
@@ -190,6 +196,7 @@ export async function privateAddressProblem(
 		try {
 			addresses = await resolve(name, options.signal)
 		} catch (error) {
+			if (options.proxied === true && !options.signal?.aborted) return undefined
 			return `${name} could not be resolved (${error instanceof Error ? error.message : String(error)}), so nothing here can say where it points`
 		}
 		if (addresses.length === 0) return `${name} resolves to no addresses`
@@ -199,6 +206,18 @@ export async function privateAddressProblem(
 			return `${name} resolves to ${address}, inside this host's own network`
 	}
 	return undefined
+}
+
+/**
+ * Whether the environment sends web requests through a proxy (`HTTPS_PROXY`, `HTTP_PROXY`,
+ * `ALL_PROXY`, either case). Behind one the proxy resolves names, so {@link privateAddressProblem}
+ * is told (`proxied`) not to treat a name this machine cannot resolve as unsafe; the check is then
+ * limited to literal addresses and to names this machine can resolve.
+ */
+export function proxyConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+	return ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'].some(
+		(key) => (env[key] ?? '').trim() !== '',
+	)
 }
 
 /** A canonical IPv6 address (as `new URL` writes it, no dots) as its eight 16-bit groups. */

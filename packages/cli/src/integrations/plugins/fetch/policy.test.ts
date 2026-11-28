@@ -27,6 +27,16 @@ describe('block list matching', () => {
 		expect(isBlockedSource(git('https://badexample.com/a.git'), ['*.example.com'])).toBe(false)
 	})
 
+	it('compares a host written in Unicode as the punycode the address parser makes of it', () => {
+		const target = url('https://exämple.com/a.json')
+		expect(isBlockedSource(target, ['exämple.com'])).toBe(true)
+		expect(isBlockedSource(target, ['*.exämple.com'])).toBe(false)
+		expect(isBlockedSource(url('https://sub.exämple.com/a.json'), ['*.exämple.com'])).toBe(true)
+		expect(isBlockedSource(target, ['xn--exmple-cua.com'])).toBe(true)
+		expect(isBlockedSource(url('https://xn--exmple-cua.com/a.json'), ['exämple.com'])).toBe(true)
+		expect(isBlockedSource(git('git@exämple.com:a/b.git'), ['exämple.com'])).toBe(true)
+	})
+
 	it('keeps the entry forms it had: owner/repo, owner/*, host/path, host/*', () => {
 		expect(isBlockedSource(github('acme/x'), ['acme/x'])).toBe(true)
 		expect(isBlockedSource(github('Acme/X'), ['acme/x'])).toBe(true)
@@ -44,7 +54,7 @@ describe('block list matching', () => {
 	it('reads GitHub content hosts and pages inside a repository as the repository', () => {
 		for (const address of [
 			'https://codeload.github.com/acme/x/zip/refs/heads/main',
-			'https://raw.githubusercontent.com/acme/x/main/.claude-plugin/marketplace.json',
+			'https://raw.githubusercontent.com/acme/x/main/marketplace.json',
 			'https://api.github.com/repos/acme/x/zipball/main',
 			'https://github.com/acme/x/archive/refs/heads/main.zip',
 			'https://github.com/acme/x/releases/download/v1/p.zip',

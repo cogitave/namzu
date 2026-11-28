@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
-import { privateAddressProblem } from '../../connector/web/guarded-fetch.js'
+import { privateAddressProblem, proxyConfigured } from '../../connector/web/guarded-fetch.js'
 import type { Logger } from '../../utils/logger.js'
 
 /** The most one read, one output stream or one answer body may hold. */
@@ -49,6 +49,8 @@ export interface CapabilityBridgeOptions {
 	readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
 	/** Let `$.http.fetch` use plain http to 127.0.0.1 or `[::1]`. For a test's own server; never set by a host. */
 	readonly allowLoopbackHttp?: boolean
+	/** Test only: whether requests go through a proxy; read from the environment when absent. */
+	readonly proxied?: boolean
 }
 
 export interface CapabilityBridge {
@@ -497,6 +499,7 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		if (options.allowLoopbackHttp === true && loopback) return
 		const problem = await privateAddressProblem(target.hostname, {
 			...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
+			proxied: options.proxied ?? proxyConfigured(),
 			signal,
 		})
 		if (problem !== undefined) throw new Error(`${target.hostname} was not fetched: ${problem}`)
