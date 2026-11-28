@@ -334,7 +334,7 @@ describe('the rail and the detail view of a run', () => {
 	it('draws one row for the run, queued agents counted, and no agent rows', async () => {
 		flows.set([run()])
 		const screen = await start()
-		await waitUntil(screen, () => /◯ audit +▰+▱+ +1\/3 · \d+s · ↓ 1\.5k tokens/.test(text(screen)))
+		await waitUntil(screen, () => /◯ audit +▰+▱+ +1\/3 · \d+s · 1\.5k tokens/.test(text(screen)))
 		expect(text(screen)).not.toMatch(/main|agent:1|general-purpose/)
 	})
 
@@ -484,9 +484,7 @@ describe('a run that asks for more agents than the guideline', () => {
 	it('names the phases that are running now beside the counter when there is room', async () => {
 		flows.set([run()])
 		const screen = await start({ cols: 130 })
-		await waitUntil(screen, () =>
-			/◯ audit .*1\/3 · \d+s · ↓ 1\.5k tokens · Scan/.test(text(screen)),
-		)
+		await waitUntil(screen, () => /◯ audit .*1\/3 · \d+s · 1\.5k tokens · Scan/.test(text(screen)))
 	})
 })
 
@@ -590,7 +588,7 @@ describe('the conversation', () => {
 		flows.set([ended])
 		flows.end(ended)
 		await waitUntil(screen, () =>
-			/● Workflow audit finished · 20s · 3 agents · 1\.5k tokens written/.test(everything(screen)),
+			/● Workflow audit finished · 20s · 3 agents · 1\.5k tokens/.test(everything(screen)),
 		)
 	})
 

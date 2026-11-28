@@ -225,7 +225,15 @@ describe('workflow config', () => {
 			sizeGuideline: 'large',
 		})
 	})
+	it('reads the large-workflow token threshold', () => {
+		const home = userConfig('workflow:\n  sizeWarningTokens: 800000\n')
+		expect(loadConfig({ home, cwd: tmpdir(), env: {} }).workflow).toEqual({
+			sizeWarningTokens: 800000,
+		})
+	})
 	it.each([
+		'workflow:\n  sizeWarningTokens: 0\n',
+		'workflow:\n  sizeWarningTokens: lots\n',
 		'workflow:\n  sizeGuideline: huge\n',
 		'workflow:\n  sizeGuideline: 5\n',
 		'workflow: 4\n',
