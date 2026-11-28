@@ -1802,6 +1802,7 @@ export {
 	SCREEN_CONSENT_UNATTENDED_REFUSAL,
 	STRICT_MODE_REFUSAL,
 	UNFINISHED_CHECK_UNATTENDED_REFUSAL,
+	allowedCallTooWide,
 	batchNeedsReview,
 	createReviewHandler,
 	createReviewPolicy,

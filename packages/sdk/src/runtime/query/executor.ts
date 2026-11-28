@@ -117,6 +117,7 @@ import { seedObservationLedger } from './file-evidence-seed.js'
 import { DEFAULT_TOOL_RESULT_GUARDRAILS } from './guardrail-presets.js'
 import { declaredWriteEscalation, shellEscalations } from './path-escalation.js'
 import type { ToolResultObservation } from './project-instructions.js'
+import { allowedCallTooWide } from './review-policy.js'
 import { savedPresentation } from './saved-presentation.js'
 import { ToolCallBudget, assertMaxToolCalls } from './tool-call-budget.js'
 import {
@@ -2375,14 +2376,26 @@ export class ToolExecutor {
 		// The mode the turn is decided under answers a nested call as it answers the same
 		// call made directly: the tool that made this one reads, so the policy never saw it.
 		// Asked only when there is a mode to answer to: with none, the call is decided as before.
-		const reviewMode = this.config.reviewMode?.()
-		const modeRefusal =
-			reviewMode === undefined
+		// Asked again right before the call starts (below), because a hook or the person can
+		// change the mode while the earlier steps wait.
+		const askMode = (): string | undefined => {
+			const mode = this.config.reviewMode?.()
+			return mode === undefined
 				? undefined
-				: nestedCallModeRefusal(reviewMode, {
+				: nestedCallModeRefusal(mode, {
 						readOnly: isTrustedReadOnly(nestedTool, preparedInput, this.toolSource(name)),
 						allowedByRule: gateResult?.decision === 'allow' && gateResult.matchedRule !== null,
+						ruleTooWide:
+							gateResult?.decision === 'allow' &&
+							allowedCallTooWide({
+								name,
+								tool: nestedTool,
+								input: preparedInput,
+								allowRule: gateResult.matchedRule,
+							}),
 					})
+		}
+		const modeRefusal = askMode()
 		const runGranted =
 			modeRefusal === undefined &&
 			gateResult?.decision === 'review' &&
@@ -2403,7 +2416,9 @@ export class ToolExecutor {
 							? `Blocked: "${name}" requires the person's approval for every call, and an approval cannot be requested from inside another tool. Call it directly.`
 							: gateResult?.decision === 'deny'
 								? `Blocked by the authorization gate: ${gateResult.reason}`
-								: `Blocked by the authorization gate: this nested call requires an explicit allow rule because an operator review cannot be opened from inside another tool. ${gateResult?.reason}`
+								: gateResult?.matchedRule === null
+									? `Blocked by the authorization gate: this nested call requires an explicit allow rule because an operator review cannot be opened from inside another tool. ${gateResult.reason}`
+									: `Blocked by the authorization gate: a rule or safety check asked for this call, an operator review cannot be opened from inside another tool, and no allow rule lifts that: call it directly so a person can review it. ${gateResult?.reason}`
 			const output = deniedToolOutput(name, reason)
 			// Same fail-closed durability rule as a direct gate denial: if the
 			// configured session log cannot record the refusal, do not quietly carry
@@ -2527,6 +2542,33 @@ export class ToolExecutor {
 				isError: true,
 				durationMs: Date.now() - startedAt,
 				outputLength: message.length + 7,
+				...(via ? { via } : {}),
+			})
+			return { success: false, output: '', error: message }
+		}
+
+		// The mode is read once more, after the hooks and the veto had their time: a switch
+		// to a stricter one in that window must still stop this call before it starts.
+		const lateRefusal = askMode()
+		if (lateRefusal !== undefined) {
+			const message = `Blocked: ${lateRefusal}.`
+			if (this.config.recordAudit) {
+				await this.config.recordAudit({
+					what: { action: 'tool_call', tool: name },
+					outcome: 'refused',
+					reason: message,
+				})
+			}
+			await progress.close()
+			await this.emitEvent({
+				type: 'tool_completed',
+				turnId: this.config.turnId,
+				toolUseId: nestedId,
+				toolName: name,
+				result: deniedToolOutput(name, message),
+				isError: true,
+				durationMs: Date.now() - startedAt,
+				outputLength: message.length,
 				...(via ? { via } : {}),
 			})
 			return { success: false, output: '', error: message }

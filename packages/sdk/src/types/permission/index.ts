@@ -42,13 +42,27 @@ export const PLAN_MODE_REFUSAL_WITH_PLAN_FILE =
  * - `strict` runs only calls a rule allowed (or that only read). A skill's
  *   grant is not a rule, so it never lifts this.
  *
- * Every other mode answers a call that no rule decided by asking a person or a
- * classifier, which a load cannot do; that stays the caller's refusal.
+ * - `classify` (auto) sends every call but a read, or one a narrow rule allows, to
+ *   the classifier. A nested call has no classifier to go to, so it is refused,
+ *   as the direct call would not have run unreviewed. A rule that covers a whole
+ *   shell tool or a program that runs whatever it is given is too wide to stand
+ *   in for the reviewer (`ruleTooWide`), as it is for a direct call.
+ *
+ * Every other mode answers a call that no rule decided by asking a person,
+ * which a load cannot do; that stays the caller's refusal.
  */
 export function nestedCallModeRefusal(
 	mode: string | undefined,
-	call: { readonly readOnly: boolean; readonly allowedByRule: boolean },
+	call: {
+		readonly readOnly: boolean
+		readonly allowedByRule: boolean
+		/** The rule that allowed it covers a whole tool, or a line that launches code. */
+		readonly ruleTooWide?: boolean
+	},
 ): string | undefined {
+	if (mode === 'classify' && !call.readOnly && !(call.allowedByRule && call.ruleTooWide !== true)) {
+		return 'auto mode reviews only the commands you run yourself, so it does not run this one from inside a skill; run it as a direct call so it can be reviewed'
+	}
 	if (mode === 'plan' && !call.readOnly) {
 		return 'plan mode only runs commands that read, and this one can change something'
 	}

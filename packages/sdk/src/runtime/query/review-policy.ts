@@ -24,6 +24,7 @@
 import { homedir } from 'node:os'
 import { dirname, parse } from 'node:path'
 
+import { allowRuleScope } from '../../authorization/gate.js'
 import { unknownProgramInLine } from '../../authorization/program.js'
 import type { ShellWord } from '../../authorization/shell-lexer.js'
 import {
@@ -35,6 +36,7 @@ import { effectiveBashWorkingDirectory } from '../../tools/builtins/bash-cwd.js'
 import { BashTool } from '../../tools/builtins/bash.js'
 import { isTrustedReadOnly } from '../../tools/trusted-read-only.js'
 import type { ToolManager } from '../../toolsets/manager.js'
+import type { AuthorizationRule } from '../../types/authorization/index.js'
 import type {
 	HITLResumeDecision,
 	LaunchedScript,
@@ -52,6 +54,7 @@ import {
 	STRICT_MODE_REFUSAL,
 	nestedCallModeRefusal,
 } from '../../types/permission/index.js'
+import type { ToolDefinition } from '../../types/tool/index.js'
 import type { AutoReviewClassifier, AutoReviewDecision } from './auto-review/classifier.js'
 import {
 	autoReviewBlockedFeedback,
@@ -529,6 +532,32 @@ const CLASSIFIER_DELEGATION_TOOLS: ReadonlySet<string> = new Set([
 	'create_task',
 	'continue_task',
 ])
+
+/**
+ * Whether an allow rule is one `classify` should not defer to for this call: the
+ * rule covers a whole shell tool, the line starts an interpreter or a launcher
+ * that runs whatever it is given, or the tool starts other agents. Judged on the
+ * call as well as the rule because a rule that names a program ("python") is a
+ * rule about a program that can run anything. A nested call is judged the same
+ * way, so a skill's command is held to what a direct one is.
+ */
+export function allowedCallTooWide(call: {
+	readonly name: string
+	readonly tool: Pick<ToolDefinition, 'commandArgument' | 'commandDialect'> | undefined
+	readonly input: unknown
+	readonly allowScope?: 'tool' | 'pattern' | undefined
+	/** The rule that allowed it, when the caller has the gate's verdict and not the scope. */
+	readonly allowRule?: AuthorizationRule | null
+}): boolean {
+	if (CLASSIFIER_DELEGATION_TOOLS.has(call.name.toLowerCase())) return true
+	const argument = call.tool?.commandArgument
+	if (call.tool === undefined || argument === undefined) return false
+	if ((call.allowScope ?? allowRuleScope(call.allowRule ?? null)) === 'tool') return true
+	const line = (call.input as Record<string, unknown> | null)?.[argument]
+	if (typeof line !== 'string') return true
+	const reading = readShellLine(line, call.tool.commandDialect?.({ sandboxed: false }) ?? 'sh')
+	return !reading.complete || reading.invocations.some(launchesCode)
+}
 
 /** The shell commands `accept-edits` also approves, when every path they name is inside the roots. */
 export const ACCEPT_EDITS_SHELL_COMMANDS: ReadonlySet<string> = new Set([
@@ -1161,17 +1190,13 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 	 * Judged on the call as well as the rule because a rule that names a
 	 * program ("python") is a rule about a program that can run anything.
 	 */
-	const allowRuleTooWide = (tc: ToolCallSummary): boolean => {
-		if (CLASSIFIER_DELEGATION_TOOLS.has(tc.name.toLowerCase())) return true
-		const tool = toolOf(tc.name)
-		const argument = tool?.commandArgument
-		if (tool === undefined || argument === undefined) return false
-		if (tc.authorization?.allowScope === 'tool') return true
-		const line = (tc.input as Record<string, unknown> | null)?.[argument]
-		if (typeof line !== 'string') return true
-		const reading = readShellLine(line, tool.commandDialect?.({ sandboxed: false }) ?? 'sh')
-		return !reading.complete || reading.invocations.some(launchesCode)
-	}
+	const allowRuleTooWide = (tc: ToolCallSummary): boolean =>
+		allowedCallTooWide({
+			name: tc.name,
+			tool: toolOf(tc.name),
+			input: tc.input,
+			allowScope: tc.authorization?.allowScope,
+		})
 
 	/** Whether `classify` decides this call without the classifier: it would not be asked, or is plainly safe. */
 	const neverSent = async (tc: ToolCallSummary, sessionId?: string): Promise<boolean> => {

@@ -25,7 +25,7 @@ const sessionId = '4a71d2e5-6938-4d6c-a221-d6a65306e4cc' as SessionId
 function harness(
 	rules: AuthorizationRule[],
 	options: ToolDispatchOptions | undefined,
-	setup: { mode: string | undefined; childReadOnly: boolean },
+	setup: { mode: string | undefined; childReadOnly: boolean; shell?: boolean },
 ) {
 	const ran: string[] = []
 	const outcome: ToolResult[] = []
@@ -62,6 +62,7 @@ function harness(
 					inputSchema: z.object({ command: z.string() }),
 					category: 'shell',
 					permissions: [],
+					...(setup.shell ? { commandArgument: 'command' } : {}),
 					readOnly: setup.childReadOnly,
 					destructive: false,
 					concurrencySafe: true,
@@ -161,6 +162,92 @@ describe('a nested call under the turn’s review mode', () => {
 		})
 		await h.run()
 		expect(h.ran).toEqual(['ls'])
+	})
+
+	it.each(['classify'])(
+		'is refused in %s mode when only a pre-approval covers it',
+		async (mode) => {
+			const h = harness([allowParent], grant, { mode, childReadOnly: false })
+			await h.run()
+			expect(h.ran).toEqual([])
+			expect(h.outcome[0]?.error).toContain('auto mode')
+		},
+	)
+
+	it('runs in classify mode when it only reads', async () => {
+		const h = harness([allowParent, allowChild], undefined, {
+			mode: 'classify',
+			childReadOnly: true,
+		})
+		await h.run()
+		expect(h.ran).toEqual(['ls'])
+	})
+
+	it('runs in classify mode when a rule that names its command allows it', async () => {
+		const narrow: AuthorizationRule = {
+			type: 'argument_pattern',
+			toolNames: ['child'],
+			argument: 'command',
+			pattern: '^ls$',
+			decision: 'allow',
+		}
+		const h = harness([allowParent, narrow], undefined, {
+			mode: 'classify',
+			childReadOnly: false,
+			shell: true,
+		})
+		await h.run()
+		expect(h.ran).toEqual(['ls'])
+	})
+
+	it('is refused in classify mode when the rule allows the whole shell tool, as a direct call would be sent to the classifier', async () => {
+		const h = harness([allowParent, allowChild], undefined, {
+			mode: 'classify',
+			childReadOnly: false,
+			shell: true,
+		})
+		await h.run()
+		expect(h.ran).toEqual([])
+		expect(h.outcome[0]?.error).toContain('auto mode')
+	})
+
+	it('stops the call when the mode turns strict while a hook waits before it starts', async () => {
+		const setup = { mode: 'prompt' as string | undefined, childReadOnly: false }
+		const h = harness(
+			[allowParent],
+			{
+				allow: () => true,
+				beforeRun: async () => {
+					setup.mode = 'plan'
+					return undefined
+				},
+			},
+			setup,
+		)
+		await h.run()
+		expect(h.ran).toEqual([])
+		expect(h.outcome[0]?.error).toContain('plan mode')
+	})
+
+	it('does not offer an allow rule for a call a rule sent to review, since none can lift it', async () => {
+		const ask: AuthorizationRule = {
+			type: 'argument_pattern',
+			toolNames: ['child'],
+			argument: 'command',
+			pattern: '.*',
+			decision: 'review',
+		}
+		const h = harness([allowParent, ask], grant, { mode: 'prompt', childReadOnly: false })
+		await h.run()
+		expect(h.ran).toEqual([])
+		expect(h.outcome[0]?.error).toContain('no allow rule lifts that')
+		expect(h.outcome[0]?.error).not.toContain('requires an explicit allow rule')
+	})
+
+	it('still offers an allow rule for a call no rule decided', async () => {
+		const h = harness([allowParent], undefined, { mode: 'prompt', childReadOnly: false })
+		await h.run()
+		expect(h.outcome[0]?.error).toContain('requires an explicit allow rule')
 	})
 
 	it.each([undefined, 'auto', 'prompt', 'accept-edits', 'bypass', 'operator-tui'])(
