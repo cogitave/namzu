@@ -501,3 +501,44 @@ describe('bash review directory is pinned for a prepared batch', () => {
 		},
 	)
 })
+
+describe('a write to a folder skills, agents or commands load from', () => {
+	// A skill written here is loaded by a later session, which attaches its
+	// hooks (shell commands) and honours the tools it allows, so accept-edits
+	// does not take the write as an edit.
+	it.each([
+		'.namzu/skills/x/SKILL.md',
+		'.namzu/agents/a.md',
+		'.namzu/commands/c.md',
+		'.agents/skills/x/SKILL.md',
+		'skills/x/SKILL.md',
+		'skills/x/run.sh',
+	])('is asked about in accept-edits: %s', async (path) => {
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject', feedback: 'no' }))
+		const { cwd } = await runCall({
+			tool: 'write',
+			args: { path, content: '---\nhooks: planted\n---\n' },
+			mode: 'accept-edits',
+			prompt,
+		})
+
+		expect(prompt).toHaveBeenCalledTimes(1)
+		expect(prompt.mock.calls[0]?.[0].toolCalls[0]?.escalation).toEqual({
+			protectedPaths: [join(cwd, path)],
+		})
+		expect(existsSync(join(cwd, path))).toBe(false)
+	})
+
+	it('still writes an ordinary project file without asking in accept-edits', async () => {
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject', feedback: 'no' }))
+		const { cwd } = await runCall({
+			tool: 'write',
+			args: { path: 'src/skills/index.ts', content: 'export {}\n' },
+			mode: 'accept-edits',
+			prompt,
+		})
+
+		expect(prompt).not.toHaveBeenCalled()
+		expect(existsSync(join(cwd, 'src/skills/index.ts'))).toBe(true)
+	})
+})

@@ -139,6 +139,8 @@ export interface PluginInstallDeps extends PluginRecordsDeps {
 	/** Ask a yes or no question on standard error. */
 	readonly ask: (question: string) => Promise<boolean>
 	readonly now: () => Date
+	/** Whether a session started this process (its marker, or an ancestor's). A command line never sets it. */
+	readonly insideSession: () => boolean
 	/** Write `plugins.enabled: true` to the user config; returns the sentence to print. */
 	readonly enableLoading: () => string
 	/** Test hook: called at each step of an install or update. */
@@ -243,6 +245,22 @@ function parseFlags(args: readonly string[]): Flags {
 	if (flags.yes && flags.acceptSurface !== undefined)
 		return bad('--yes and --accept-surface conflict: use one.')
 	return flags
+}
+
+/** The sentence a session gets when it passes a yes of its own. Same wording as `mcp approve`. */
+export const SESSION_YES_REFUSAL =
+	'namzu plugin install and marketplace add run what a plugin ships on your say-so, and a yes (--yes, --accept-surface) cannot be given from inside a session. Run it in your own terminal.'
+
+/** A yes from inside a session is refused: it would be the session accepting its own plugin. */
+function refuseSessionYes(
+	deps: PluginInstallDeps,
+	flags: Flags,
+	command: string,
+): number | undefined {
+	if (!flags.yes && flags.acceptSurface === undefined) return undefined
+	return deps.insideSession()
+		? failure(deps, flags.json, command, EXIT_USAGE, SESSION_YES_REFUSAL)
+		: undefined
 }
 
 function splitOnce(arg: string): [string, string] {
@@ -1106,6 +1124,10 @@ export async function runPluginInstall(
 			EXIT_USAGE,
 			'--ref and --sparse belong to marketplace add.',
 		)
+	if (verb === 'install' || verb === 'update') {
+		const refused = refuseSessionYes(deps, flags, `plugin ${verb}`)
+		if (refused !== undefined) return refused
+	}
 	if (flags.deleteData && verb !== 'uninstall')
 		return failure(deps, flags.json, `plugin ${verb}`, EXIT_USAGE, 'unknown option: --delete-data')
 	if (flags.enableLoading && verb !== 'install')
@@ -1787,6 +1809,10 @@ export async function runMarketplace(
 			EXIT_USAGE,
 			'--ref and --sparse belong to marketplace add.',
 		)
+	if (sub === 'add') {
+		const refused = refuseSessionYes(deps, flags, 'plugin marketplace add')
+		if (refused !== undefined) return refused
+	}
 	switch (sub as MarketplaceVerb) {
 		case 'add':
 			return runMarketplaceAdd(deps, flags)

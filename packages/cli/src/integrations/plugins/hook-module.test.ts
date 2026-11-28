@@ -99,7 +99,29 @@ describe('a hooks module through the plugin runtime', () => {
 		const lines = runtime?.takePluginHookWarnings() ?? []
 		expect(lines.some((line) => line.includes('cannot import "node:fs"'))).toBe(true)
 		expect(lines.some((line) => line.includes('not loaded'))).toBe(true)
-		expect(runtime?.pluginHooks()).toEqual([])
+		expect(lines.some((line) => line.includes('namzu plugin disable badplug'))).toBe(true)
+		// A refused module still answers its guarding events, as a failed guard, so no call goes through unguarded.
+		expect(
+			runtime
+				?.pluginHooks()
+				.map((hook) => hook.event)
+				.sort(),
+		).toEqual(['permission_request', 'pre_skill_shell_command', 'pre_tool_use'])
+		await runtime?.close()
+	})
+
+	it('says so when the module a plugin names cannot be located, so its guards are known to be absent', async () => {
+		const dir = make('twomods', {
+			[MANIFEST]: { name: 'twomods', description: 'Names two modules.' },
+			'hooks/hooks.json': { modules: ['./a.js', './b.js'] },
+			'hooks/a.js': PLAIN,
+			'hooks/b.js': PLAIN,
+		})
+		const runtime = await createCliPluginRuntime({ launchDirs: [dir] }, cwd)
+		const lines = runtime?.takePluginHookWarnings() ?? []
+		expect(
+			lines.some((line) => line.includes('twomods') && line.includes('none of its hooks run')),
+		).toBe(true)
 		await runtime?.close()
 	})
 
@@ -148,7 +170,7 @@ describe('what the person is told before a module runs', () => {
 		expect(grants.hooks).toEqual([
 			{
 				event: 'hooks module (plugin modplug)',
-				runs: 'hooks/mod.js runs in an isolated worker: hooks UserPromptSubmit; runs commands',
+				runs: 'hooks/mod.js runs in a worker with your permissions: hooks UserPromptSubmit; runs commands',
 			},
 		])
 	})
@@ -191,7 +213,7 @@ describe('what the person is told before a module runs', () => {
 		])
 		const text = renderPluginReport(report)
 		expect(text).toContain(
-			'hooks module hooks/mod.js runs in an isolated worker when the plugin is on:',
+			'hooks module hooks/mod.js runs in a worker with your permissions when the plugin is on:',
 		)
 		expect(text).toContain('  runs commands')
 		// Said once, as a warning, not again in the module's block.
@@ -212,11 +234,13 @@ describe('what the person is told before a module runs', () => {
 		expect(report.hooksModule?.status).toBe('refused')
 		expect(report.hooksModule?.hooks.every((hook) => !hook.runs)).toBe(true)
 		const text = renderPluginReport(report)
-		expect(text).toContain('hooks module hooks/mod.js is not run:')
-		expect(text).not.toContain('runs in an isolated worker')
+		expect(text).toContain('hooks module hooks/mod.js is refused, so it is not run')
+		expect(text).toContain('Update or fix the plugin, then start a new session')
+		expect(text).toContain('namzu plugin disable slip')
+		expect(text).not.toContain('runs in a worker with your permissions')
 		expect(text).not.toContain('runs commands')
 		expect(text).not.toContain('hooks/mod.js:2: hooks/mod.js')
-		expect(text).toContain('The module does not run; the plugin loads without it.')
+		expect(text).toContain('a tool call is refused while it stays refused')
 	})
 
 	it('says a module that registers nothing Namzu runs is not loaded', async () => {
@@ -231,7 +255,7 @@ describe('what the person is told before a module runs', () => {
 		expect(text).toContain(
 			'hooks module hooks/mod.js is not loaded: it registers nothing Namzu runs.',
 		)
-		expect(text).not.toContain('runs in an isolated worker')
+		expect(text).not.toContain('runs in a worker with your permissions')
 		expect(report.layout?.findings.some((finding) => finding.code === 'hooks-module-used')).toBe(
 			false,
 		)

@@ -55,6 +55,7 @@ interface Options {
 	trusted?: boolean
 	loadingOn?: boolean
 	interactive?: boolean
+	insideSession?: boolean
 	answers?: boolean[]
 	faults?: (step: InstallStep) => void
 	blocked?: string[]
@@ -95,6 +96,7 @@ async function exec(
 			return answers.shift() ?? false
 		},
 		now: () => now,
+		insideSession: () => options.insideSession ?? false,
 		enableLoading: () => {
 			loadingEnabled++
 			return 'Plugin loading is on.'
@@ -509,7 +511,7 @@ describe('namzu plugin install: the preview is the consent surface', () => {
 		})
 		const result = await plugin('install', [dir, '--dry-run'])
 		expect(result.out).toMatch(
-			/module\s+hooks\/mod\.js\s+\(runs in an isolated worker; .*PreToolUse/,
+			/module\s+hooks\/mod\.js\s+\(runs in a worker with your permissions; .*PreToolUse/,
 		)
 		const [row] = (await plugin('install', [dir, '--dry-run', '--json'])).json().surface.modules
 		expect(row).toMatchObject({ path: 'hooks/mod.js', isolated: true })
@@ -1586,5 +1588,37 @@ describe('a folder install is a source the marketplace lists judge', () => {
 		const dir = folder()
 		const result = await plugin('install', [dir, '--yes'], { allowed: [dir] })
 		expect(result.code).toBe(0)
+	})
+})
+
+describe('a yes from inside a session', () => {
+	it('is refused for install, update and marketplace add, and nothing is written', async () => {
+		const dir = team()
+		const asked = { insideSession: true }
+		for (const run of [
+			() => plugin('install', ['ledger@team-tools', '--yes'], asked),
+			() => plugin('install', ['ledger@team-tools', '--accept-surface', 'abc'], asked),
+			() => plugin('update', ['ledger@team-tools', '--yes'], asked),
+			() => market(['add', dir, '--yes'], asked),
+		]) {
+			const result = await run()
+			expect(result.code).toBe(64)
+			expect(result.err).toContain('cannot be given from inside a session')
+			expect(result.err).toContain('Run it in your own terminal.')
+		}
+		expect(existsSync(knownMarketplacesPath(home))).toBe(false)
+		expect(existsSync(installedPluginsPath(home))).toBe(false)
+	})
+
+	it('still lets a session preview, and a person pass --yes outside one', async () => {
+		const dir = team()
+		expect((await market(['add', dir, '--yes'], { insideSession: false })).code).toBe(0)
+		const preview = await plugin('install', ['ledger@team-tools', '--dry-run'], {
+			insideSession: true,
+		})
+		expect(preview.err).not.toContain('inside a session')
+		expect(
+			(await plugin('install', ['ledger@team-tools', '--yes'], { insideSession: false })).code,
+		).toBe(0)
 	})
 })

@@ -1899,6 +1899,9 @@ function register(): void {
 	handle('previewMarketplace', (source: unknown, projectId?: string) =>
 		operator.previewMarketplace(source, projectId),
 	)
+	handle('reviewMarketplace', (source: unknown, opId?: unknown, projectId?: string) =>
+		operator.reviewMarketplace(source, opId, projectId),
+	)
 	handle('addMarketplace', (change: unknown, projectId?: string) =>
 		operator.addMarketplace(change, projectId),
 	)

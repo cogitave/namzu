@@ -428,6 +428,10 @@ function random(count: number, seed: number): string[] {
 
 /** Lines earlier readers of command lines got wrong. */
 const KNOWN = [
+	// bash evaluates the subscript, and so runs the command, only when the array exists.
+	"a=(1); unset 'a[$(id)]'",
+	"a=(1); unset -v 'a[$(id)]'",
+	'a=(1); eval "unset \'a[\\$(id)]\'"',
 	"git status $'\\'' ; touch pwned #'",
 	"echo $'a \\' ; b' && git push",
 	"echo $$'\\' ; git push origin main #'",

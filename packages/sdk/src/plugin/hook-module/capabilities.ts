@@ -47,6 +47,12 @@ export interface CapabilityBridgeOptions {
 	readonly projectDir: string
 	/** The variables the scan found named by literal; `$.env.get` answers no other. */
 	readonly envNames: readonly string[]
+	/**
+	 * The calls the module's own scan found, as `$.noun.method`. When given, the bridge answers
+	 * only these, so a call the module did not declare is refused here whatever the worker sent.
+	 * Without it every supported call is answered.
+	 */
+	readonly allowedCalls?: readonly string[]
 	/** The environment those variables are read from, and a child inherits. Default `process.env`. */
 	readonly environment?: Readonly<Record<string, string | undefined>>
 	readonly log: Logger
@@ -514,6 +520,8 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		})
 		if (problem !== undefined) throw new Error(`${target.hostname} was not fetched: ${problem}`)
 	}
+	const allowedCalls =
+		options.allowedCalls === undefined ? undefined : new Set(options.allowedCalls)
 
 	return {
 		endProcesses() {
@@ -527,6 +535,9 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 			children.clear()
 		},
 		async call(noun, method, args) {
+			if (allowedCalls !== undefined && !allowedCalls.has(`$.${noun}.${method}`)) {
+				throw new Error(`$.${noun}.${method} is not among the calls this module declares`)
+			}
 			switch (`${noun}.${method}`) {
 				case 'fs.read':
 					return fs.read(args)

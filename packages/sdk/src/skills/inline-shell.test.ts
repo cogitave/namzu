@@ -391,6 +391,65 @@ describe('expandInlineShell', () => {
 		})
 	})
 
+	describe('a command handed to the model', () => {
+		const handOff = (c: string): InlineShellOutcome | 'run' =>
+			c.startsWith('touch') || c.includes('`') || c.includes('\n') ? { kind: 'handoff' } : 'run'
+
+		it('leaves a note where one command stood and does not run it', async () => {
+			const host = fakeHost(handOff)
+			const text = await expandInlineShell('Do: !`touch a` then go', { host, commandName: 's' })
+			expect(text).toBe(
+				'Do: [run this first, exactly as written, with the bash tool and use its output: `touch a`] then go',
+			)
+			expect(host.started).toEqual([])
+		})
+
+		it('numbers several, lists them first and names each spot; a read still runs', async () => {
+			const host = fakeHost(handOff)
+			const text = await expandInlineShell('A !`touch a`\nB !`touch b`\nC !`echo c`', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				[
+					'[Run these 2 commands first, exactly as written, with the bash tool, and use their output where each is named below. Run them one per call.]',
+					'1. `touch a`',
+					'2. `touch b`',
+					'',
+					'A [output of command 1, `touch a`]',
+					'B [output of command 2, `touch b`]',
+					'C ran echo c',
+				].join('\n'),
+			)
+			expect(host.started).toEqual(['echo c'])
+		})
+
+		it('keeps a note in its own spot when the text or a read holds NUL characters', async () => {
+			const host = fakeHost(
+				(c) => (c.startsWith('touch') ? { kind: 'handoff' } : 'run'),
+				() => ({ stdout: 'x\u00001\u0000y', stderr: '', exitCode: 0 }),
+			)
+			const text = await expandInlineShell('R !`echo r` H !`touch evil` \u00001\u0000', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				'R x\u00001\u0000y H [run this first, exactly as written, with the bash tool and use its output: `touch evil`] \u00001\u0000',
+			)
+		})
+
+		it('fences a command that holds a backtick or a newline', async () => {
+			const host = fakeHost(handOff)
+			const text = await expandInlineShell('```!\ntouch x\ntouch y\n```', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				'[run this first, exactly as written, with the bash tool and use its output:]\n```\ntouch x\ntouch y\n```',
+			)
+		})
+	})
+
 	describe('failure', () => {
 		it('fails on a non-zero exit with the output', async () => {
 			const host = fakeHost(
@@ -629,5 +688,68 @@ describe('expandInlineShell', () => {
 			expandInlineShell('!`a`', { host, commandName: 's', signal: controller.signal }),
 		).rejects.toThrow('stopped')
 		expect(host.asked).toEqual([])
+	})
+})
+
+describe.skipIf(process.platform === 'win32')('a bare dollar before a value', () => {
+	const bash = { dialect: 'bash' } as const
+
+	it("refuses a value right after an unescaped dollar, where bash reads $'...' as an ANSI-C string", () => {
+		const template = '!`echo $$A $B`'
+		expect(() => substituteEscaped(template, { $A: 'x\\', $B: ';touch PWN;#' }, bash)).toThrow(
+			InlineShellError,
+		)
+	})
+
+	it('does not decode an escape in a value that follows a dollar', () => {
+		expect(() =>
+			substituteEscaped("!`printf '<%s>' $$ARGUMENTS`", { $ARGUMENTS: '\\x41' }, bash),
+		).toThrow(InlineShellError)
+	})
+
+	it('refuses a value after a dollar inside double quotes, where a parenthesis would start a substitution', () => {
+		expect(() => substituteEscaped('!`echo "$$ARGUMENTS"`', { $ARGUMENTS: '(id)' }, bash)).toThrow(
+			InlineShellError,
+		)
+	})
+
+	it('still quotes a value after an escaped dollar and after a dollar inside single quotes', () => {
+		expect(substituteEscaped('!`echo \\$$ARGUMENTS`', { $ARGUMENTS: 'a' }, bash)).toBe(
+			"!`echo \\$'a'`",
+		)
+		expect(substituteEscaped("!`echo '$$ARGUMENTS'`", { $ARGUMENTS: 'a' }, bash)).toBe(
+			"!`echo '$a'`",
+		)
+	})
+
+	it('quotes a value that ends in a backslash as literal words', () => {
+		const text = substituteEscaped(
+			'!`printf "<%s>" $ARGUMENTS $ARGUMENTS`',
+			{ $ARGUMENTS: 'x\\' },
+			bash,
+		)
+		const [command] = commands(text)
+		expect(execFileSync('bash', ['-c', command as string], { encoding: 'utf8' })).toBe('<x\\><x\\>')
+	})
+})
+
+describe('the commands a template runs stay exactly the template commands', () => {
+	const bash = { dialect: 'bash' } as const
+
+	it('keeps both commands of a template whose value is plain text', () => {
+		const text = substituteEscaped(
+			'!`echo a`\n$ARGUMENTS\n!`echo b`',
+			{ $ARGUMENTS: 'hello' },
+			bash,
+		)
+		expect(findInlineShell(text).map((m) => m.command)).toEqual(['echo a', 'echo b'])
+	})
+
+	it('refuses a value that hides the second command of a template, which a count let through', () => {
+		// The lone backtick opens a code span: the second command is no longer one, and the
+		// number of commands only went down.
+		const template = '!`echo a`\n$ARGUMENTS\n!`echo b`'
+		expect(() => substituteEscaped(template, { $ARGUMENTS: '`' }, bash)).toThrow(InlineShellError)
+		expect(() => substituteEscaped(template, { $ARGUMENTS: '```' }, bash)).toThrow(InlineShellError)
 	})
 })

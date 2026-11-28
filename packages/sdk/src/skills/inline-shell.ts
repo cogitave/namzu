@@ -242,7 +242,7 @@ type ShellContext = 'none' | 'single' | 'double' | 'unsafe'
 /**
  * How the shell reads the position at the end of `prefix`, the text of one
  * command up to a value: outside any quote, inside single or double quotes, or
- * somewhere a value cannot be made safe (a comment, a dangling backslash, a here-document, a `${...}`, an
+ * somewhere a value cannot be made safe (a comment, a dangling backslash or a bare `$`, a here-document, a `${...}`, an
  * arithmetic or backtick expansion, an ANSI-C string that is not closed).
  *
  * A `$( ... )` starts a fresh reading of its own, so a value inside one is
@@ -309,7 +309,9 @@ function shellContextAt(prefix: string): ShellContext {
 				i = end
 				wordStart = false
 				continue
-			}
+			} // A `$` right before the value would join its first character: `$` and a
+			// quote read as an ANSI-C string, `$` and `(` or a name as an expansion.
+			if (i === prefix.length - 1) return 'unsafe'
 		}
 		if (c === '`') {
 			const end = skipTo(i + 1, '`')
@@ -442,7 +444,7 @@ function quoteForCommand(value: string, prefix: string, dialect: ShellDialect): 
 	if (context === 'unsafe' || value.includes('`')) {
 		throw new InlineShellError(
 			context === 'unsafe'
-				? 'A value given to this skill or command would land inside a here-document or a ${...} or arithmetic expansion of a shell command, where it cannot be quoted, so it was not loaded.'
+				? 'A value given to this skill or command would land inside a here-document, a ${...} or arithmetic expansion, or right after a bare $ of a shell command, where it cannot be quoted, so it was not loaded.'
 				: 'A value given to this skill or command contains a backtick, which cannot be put inside a shell command, so it was not loaded.',
 			'injection',
 		)
@@ -470,7 +472,7 @@ interface Occurrence {
  * reads it as data ({@link quoteForCommand}), by where it sits: a person's
  * `-n 5` stays two arguments, and `x; touch f #` stays words of an argument
  * list. Throws {@link InlineShellError} when a value cannot be made safe, or the
- * substituted text holds more commands than the template does.
+ * substituted text does not hold exactly the template's commands, in order.
  */
 export function substituteEscaped(
 	template: string,
@@ -514,6 +516,8 @@ export function substituteEscaped(
 		return marker.kind === 'inline' ? marker.start + 2 : neutral.indexOf('\n', marker.start) + 1
 	}
 	let out = ''
+	// Where each value landed: its place in the neutral text (one character wide) and in the output.
+	const landed: Array<{ at: number; outAt: number; length: number }> = []
 	for (const piece of pieces) {
 		if (typeof piece === 'string') {
 			out += piece
@@ -521,7 +525,7 @@ export function substituteEscaped(
 		}
 		const value = values[piece.token] as string
 		const from = commandAt(piece.at)
-		out +=
+		const put =
 			from === undefined
 				? escapeBetween(value, piece.before, piece.after)
 				: quoteForCommand(
@@ -529,8 +533,26 @@ export function substituteEscaped(
 						neutral.slice(from, piece.at),
 						options.dialect ?? hostCommandShell().dialect,
 					)
+		landed.push({ at: piece.at, outAt: out.length, length: put.length })
+		out += put
 	}
-	if (findInlineShell(out).length > markers.length) {
+	// A neutral offset (a marker's edge) in the output text.
+	const inOutput = (at: number): number => {
+		let shift = 0
+		for (const place of landed) {
+			if (place.at >= at) break
+			shift += place.length - 1
+		}
+		return at + shift
+	}
+	// The commands the author wrote, values quoted in, are what must be there: the same
+	// ones, in the same order. A count would let a value that masks one command and
+	// creates another through.
+	const expected = markers.map(
+		(m) => `${m.kind}\u0000${out.slice(inOutput(m.start), inOutput(m.end))}`,
+	)
+	const found = findInlineShell(out).map((m) => `${m.kind}\u0000${m.raw}`)
+	if (expected.length !== found.length || expected.some((raw, index) => raw !== found[index])) {
 		throw new InlineShellError(
 			'A value given to this skill or command contains text that would start a shell command, so it was not loaded.',
 			'injection',
@@ -571,6 +593,12 @@ export type InlineShellHookVerdict =
 export type InlineShellOutcome =
 	/** The permission rules said no, or would have asked a person who is not there. */
 	| { readonly kind: 'denied'; readonly reason: string }
+	/**
+	 * Not run here: the session's auto-mode reviewer judges only the commands the model
+	 * runs itself, so the text asks the model to run this one in its own `bash` call and
+	 * the load goes on. Only a host with a model to hand it to answers this.
+	 */
+	| { readonly kind: 'handoff' }
 	/** The hook, which runs after permission and before the shell, refused or stopped. */
 	| { readonly kind: 'hook'; readonly verdict: Exclude<InlineShellHookVerdict, { kind: 'run' }> }
 	| {
@@ -672,7 +700,10 @@ export async function expandInlineShell(
 		}
 	}
 
-	const replacements: string[] = []
+	// A string is the text for that spot; a number is the place of a hand-off, whose note
+	// is final once the count is known. Never a marker inside the text, which could collide.
+	const replacements: (string | number)[] = []
+	const handedOff: string[] = []
 	let total = 0
 	for (const marker of markers) {
 		options.signal?.throwIfAborted()
@@ -687,6 +718,11 @@ export async function expandInlineShell(
 				`Shell command permission check failed for pattern "${pattern}": ${outcome.reason}`,
 				'permission',
 			)
+		}
+		if (outcome.kind === 'handoff') {
+			handedOff.push(marker.command)
+			replacements.push(handedOff.length - 1)
+			continue
 		}
 		if (outcome.kind === 'hook') {
 			const verdict = outcome.verdict
@@ -731,7 +767,53 @@ export async function expandInlineShell(
 		replacements.push(shaped)
 	}
 	let n = 0
-	return replaceMarkers(source, markers, () => replacements[n++] as string)
+	if (handedOff.length === 0) {
+		return replaceMarkers(source, markers, () => replacements[n++] as string)
+	}
+	const { header, spot } = handOffNotes(handedOff)
+	const body = replaceMarkers(source, markers, () => {
+		const r = replacements[n++] as string | number
+		return typeof r === 'number' ? spot(r) : r
+	})
+	return header === '' ? body : `${header}\n\n${body}`
+}
+
+/** A command as it is written in a hand-off note: in backticks, or fenced when it holds a backtick or a newline. */
+function fenced(command: string): string {
+	const longest = Math.max(0, ...(command.match(/`+/g) ?? []).map((run) => run.length))
+	const fence = '`'.repeat(Math.max(3, longest + 1))
+	return `${fence}\n${command}\n${fence}`
+}
+
+/**
+ * The hand-off notes for the commands a model is asked to run itself. One command: its
+ * note stands where the command was. Several: a short numbered list goes first (the
+ * header), and each spot names its number.
+ */
+function handOffNotes(commands: readonly string[]): {
+	header: string
+	spot: (index: number) => string
+} {
+	const plain = (command: string) => !/[`\n]/.test(command)
+	if (commands.length === 1) {
+		const command = commands[0] as string
+		const lead = '[run this first, exactly as written, with the bash tool and use its output:'
+		const note = plain(command) ? `${lead} \`${command}\`]` : `${lead}]\n${fenced(command)}`
+		return { header: '', spot: () => note }
+	}
+	const head = `[Run these ${commands.length} commands first, exactly as written, with the bash tool, and use their output where each is named below. Run them one per call.]`
+	const list = commands.map((command, i) =>
+		plain(command) ? `${i + 1}. \`${command}\`` : `${i + 1}.\n${fenced(command)}`,
+	)
+	return {
+		header: [head, ...list].join('\n'),
+		spot: (i) => {
+			const command = commands[i] as string
+			return plain(command)
+				? `[output of command ${i + 1}, \`${command}\`]`
+				: `[output of command ${i + 1}]`
+		},
+	}
 }
 
 function replaceMarkers(

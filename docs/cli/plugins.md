@@ -104,13 +104,13 @@ the folder yourself, or install it from a folder, an archive or a marketplace
 
 A plugin in the common layout may name one hooks module in `hooks/hooks.json`
 (`"modules": ["./mod.js"]`, the path relative to the hooks file). Namzu runs it
-in an isolated worker while the plugin is on and stops it the moment the plugin
+in a worker with your permissions while the plugin is on and stops it the moment the plugin
 is turned off or the session ends; the SDK page [hooks modules](../sdk/common-plugin-layout.md#hooks-modules)
 has the API, the limits and what is refused. What you see before it runs:
 
 - **The trust screen** for a project folder lists it among the hooks the folder
-  runs without asking, as `hooks module (plugin <name>): hooks/mod.js runs in an
-  isolated worker: hooks PreToolUse, Stop; runs commands; uses the network`, or
+  runs without asking, as `hooks module (plugin <name>): hooks/mod.js runs in a
+  worker with your permissions: hooks PreToolUse, Stop; runs commands; uses the network`, or
   says the module is not run and why.
 - **`namzu plugin validate`** prints the same lines, each pattern and each call
   ([a hooks module](plugin-validate.md#a-hooks-module)).

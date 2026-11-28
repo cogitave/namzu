@@ -151,6 +151,11 @@ export class RuntimeClient extends EventEmitter {
 	supportsPluginsManage(): boolean {
 		return this.pluginsManage
 	}
+	private marketplaceReview = false
+	/** A host that predates reading a marketplace before it is added does not list `namzu/marketplaces/review`. */
+	supportsMarketplaceReview(): boolean {
+		return this.marketplaceReview
+	}
 	private browserStatus = false
 	/** A host that predates the browser status does not list `namzu/browser/status`. */
 	supportsBrowserStatus(): boolean {
@@ -437,6 +442,7 @@ export class RuntimeClient extends EventEmitter {
 		this.skillsCatalog = offers('skillsCatalog')
 		this.skillsManage = offers('skillsManage')
 		this.pluginsManage = offers('pluginsManage')
+		this.marketplaceReview = offers('marketplaceReview')
 		this.browserStatus = offers('browserStatus')
 		this.hooksView = offers('hooksView')
 		this.standingInstructions = offers('standingInstructions')

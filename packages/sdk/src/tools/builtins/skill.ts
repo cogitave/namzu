@@ -432,6 +432,8 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 			host: createToolSkillShellHost({
 				context: input.context,
 				...(allow ? { allow } : {}),
+				// Only a model loaded this, so only a model can run a command in its own call.
+				...(input.invokedBy === 'model' ? { handOff: true } : {}),
 			}),
 			commandName: input.name,
 			...(block !== undefined ? { block } : {}),
