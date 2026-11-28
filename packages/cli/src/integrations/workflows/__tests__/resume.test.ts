@@ -126,7 +126,7 @@ describe('what the model and the list read', () => {
 		const h = await workflowHarness()
 		const result = await h.start({
 			script:
-				"export const meta = { name: 'F', description: 'd' }\nawait agent('a')\nthrow new Error('later')",
+				"export const meta = { name: 'F', description: 'd' }\nawait parallel([() => agent('a'), () => agent('b')])\nthrow new Error('later')",
 		})
 		await h.untilEnded()
 		void result

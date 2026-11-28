@@ -5239,7 +5239,12 @@ export async function createAgentSession(
 			limitsFor: (turnId) => {
 				const budget = delegationLimits.get(turnId)?.tokenBudget
 				const ceiling = workflowTokenCeiling(budget, workflowTokenTargets.get(turnId))
-				const { sizeGuideline: _advice, enabled: _enabled, ...caps } = options.workflow ?? {}
+				const {
+					sizeGuideline: _advice,
+					sizeWarningTokens: _warn,
+					enabled: _enabled,
+					...caps
+				} = options.workflow ?? {}
 				return {
 					...(ceiling !== undefined ? { tokenBudget: ceiling } : {}),
 					...caps,

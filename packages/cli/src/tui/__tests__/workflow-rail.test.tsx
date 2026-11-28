@@ -1,6 +1,6 @@
 /**
  * Workflow rows on the agents rail: one row per `workflow` label, drawn after
- * the agent rows as `◯ name  ▰▱ bar  3/7 · 2m14s · ↓ 48.2k tokens`. Which
+ * the agent rows as `◯ name  ▰▱ bar  3/7 · 2m14s · 48.2k tokens`. Which
  * workflows are listed, how a row narrows, the bullet's colours, the 30 s
  * lifetime and the key line are checked here; Enter, `x` and Esc go through
  * the real terminal in the pty lab (see docs/cli/terminal-design.md).
@@ -78,7 +78,7 @@ function sevenAgents(): SubagentActivity[] {
 			...(i < 3 ? { status: 'completed' as const, completedAt: NOW - 20_000 } : {}),
 			// What the agent wrote is the number shown; what it was sent again on
 			// every request (the cumulative figure) is far larger and never is.
-			...(i === 0 ? { tokens: 900_000, outputTokens: 48_200 } : {}),
+			...(i === 0 ? { tokens: 48_200, outputTokens: 20_000 } : {}),
 		}),
 	)
 }
@@ -147,8 +147,8 @@ describe('which workflows the rail lists', () => {
 			name: 'Release audit',
 			done: 3,
 			total: 7,
-			tokens: 900_000,
-			outputTokens: 48_200,
+			tokens: 48_200,
+			outputTokens: 20_000,
 			status: 'running',
 		})
 		expect(row.endedAt).toBeUndefined()
@@ -222,11 +222,13 @@ describe('the progress bar', () => {
 describe('narrowing a row', () => {
 	const row = workflowOf(sevenAgents())
 
-	const full = '3/7 · 2m14s · ↓ 48.2k tokens'
+	const full = '3/7 · 2m14s · 48.2k tokens'
 
-	it('never puts the cumulative figure in the row, only what the agents wrote', () => {
-		for (const variant of workflowRowVariants(row, NOW)) expect(variant.text).not.toContain('900')
-		const silent = workflowOf(sevenAgents().map(({ outputTokens: _, ...rest }) => rest))
+	it('shows the total every agent used, and what they wrote only when no total is known', () => {
+		expect(workflowRowVariants(row, NOW)[0]?.text).toContain('48.2k tokens')
+		const noTotal = workflowOf(sevenAgents().map(({ tokens: _, ...rest }) => rest))
+		expect(workflowRowVariants(noTotal, NOW)[0]?.text).toContain('↓ 20.0k tokens')
+		const silent = workflowOf(sevenAgents().map(({ outputTokens: _, tokens: __, ...rest }) => rest))
 		for (const variant of workflowRowVariants(silent, NOW))
 			expect(variant.text).not.toContain('tokens')
 	})
@@ -298,14 +300,14 @@ describe('narrowing a row', () => {
 	// is `Release audit` (13 cells) and stays whole until the last step.
 	it.each([
 		[122, 20, full, 13],
-		[71, 20, full, 13],
-		[70, 12, full, 13],
-		[63, 12, full, 13],
-		[62, 8, full, 13],
-		[59, 8, full, 13],
-		[58, 4, full, 13],
-		[55, 4, full, 13],
-		[54, 4, '3/7 · 2m14s', 13],
+		[69, 20, full, 13],
+		[68, 12, full, 13],
+		[61, 12, full, 13],
+		[60, 8, full, 13],
+		[57, 8, full, 13],
+		[56, 4, full, 13],
+		[53, 4, full, 13],
+		[52, 4, '3/7 · 2m14s', 13],
 		[38, 4, '3/7 · 2m14s', 13],
 		[37, 4, '3/7 · 2m14s', 12],
 		[33, 4, '3/7 · 2m14s', 8],
@@ -336,11 +338,11 @@ describe('narrowing a row', () => {
 		// 100 columns: no room to spare for the phases; the bar is still whole.
 		expect(at(80).variant.text).toBe(full)
 		expect(at(80).variant.barWidth).toBe(20)
-		expect(at(59).variant.barWidth).toBe(8)
-		expect(at(59).variant.text).toContain('↓ 48.2k tokens')
-		expect(at(54).variant.text).not.toContain('tokens')
-		expect(at(54).variant.text).toContain('3/7 · 2m14s')
-		expect(at(54).nameWidth).toBe(13)
+		expect(at(57).variant.barWidth).toBe(8)
+		expect(at(57).variant.text).toContain('48.2k tokens')
+		expect(at(52).variant.text).not.toContain('tokens')
+		expect(at(52).variant.text).toContain('3/7 · 2m14s')
+		expect(at(52).nameWidth).toBe(13)
 		expect(at(35).nameWidth).toBeLessThan(13)
 		expect(at(35).variant.text).toContain('3/7 · 2m14s')
 	})
@@ -356,12 +358,12 @@ describe('narrowing a row', () => {
 	it('leaves the failure out of the counter: a failed run reads the same as a clean one', () => {
 		const withFailure: RailWorkflow = { ...row, failed: 1 }
 		expect(workflowRowVariants(withFailure, NOW)).toEqual(workflowRowVariants(row, NOW))
-		expect(workflowRowVariants(withFailure, NOW)[0]?.text).toBe('3/7 · 2m14s · ↓ 48.2k tokens')
+		expect(workflowRowVariants(withFailure, NOW)[0]?.text).toBe('3/7 · 2m14s · 48.2k tokens')
 	})
 
 	it.each([
-		[100, '3/7 · 2m14s · ↓ 48.2k tokens'],
-		[60, '3/7 · 2m14s · ↓ 48.2k tokens'],
+		[100, '3/7 · 2m14s · 48.2k tokens'],
+		[60, '3/7 · 2m14s · 48.2k tokens'],
 	])('draws a failed run with no failure text at %i columns', (columns, text) => {
 		const withFailure: RailWorkflow = { ...row, failed: 1 }
 		const { variant } = layoutWorkflowRow(withFailure, NOW, columns, 4)
@@ -393,12 +395,12 @@ describe('the closing line', () => {
 
 	it('is quiet for a completed workflow, red for a failed one, yellow for a stopped one', () => {
 		expect(workflowNotice(finished('completed', 'completed'))).toEqual({
-			content: 'Workflow Release audit finished · 2m 13s · 2 agents · 112.0k tokens written',
+			content: 'Workflow Release audit finished · 2m 13s · 2 agents · 3.0M tokens',
 			tone: 'ok',
 			glyph: '●',
 		})
 		expect(workflowNotice(finished('completed', 'failed'))).toMatchObject({
-			content: 'Workflow Release audit failed · 2m 13s · 2 agents · 112.0k tokens written',
+			content: 'Workflow Release audit failed · 2m 13s · 2 agents · 3.0M tokens',
 			tone: 'error',
 			glyph: '●',
 		})
@@ -417,7 +419,7 @@ describe('the closing line', () => {
 			failed: 1,
 		}
 		expect(workflowNotice(run).content).toBe(
-			'Workflow Release audit failed · 2m 13s · 3 agents · 112.0k tokens written',
+			'Workflow Release audit failed · 2m 13s · 3 agents · 3.0M tokens',
 		)
 	})
 
