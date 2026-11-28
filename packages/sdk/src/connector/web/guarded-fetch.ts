@@ -208,16 +208,50 @@ export async function privateAddressProblem(
 	return undefined
 }
 
+/** Whether a proxy variable holds an http or https proxy address (what the client library uses). */
+function usableProxy(value: string | undefined): boolean {
+	const text = (value ?? '').trim()
+	if (text === '') return false
+	try {
+		const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`)
+		return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname !== ''
+	} catch {
+		return false
+	}
+}
+
+/** Whether `host` is on the `NO_PROXY` list of the environment (`*`, a name, or a dotted suffix). */
+function bypassesProxy(env: NodeJS.ProcessEnv, host: string): boolean {
+	const bare = host
+		.toLowerCase()
+		.replace(/^\[|\]$/g, '')
+		.replace(/\.+$/, '')
+	const lists = [env.NO_PROXY, env.no_proxy].filter((v): v is string => typeof v === 'string')
+	for (const list of lists) {
+		for (const raw of list.split(',')) {
+			const entry = raw.trim().toLowerCase().replace(/:\d+$/, '')
+			if (entry === '') continue
+			if (entry === '*') return true
+			const name = entry.replace(/^\*?\./, '')
+			if (bare === name || bare.endsWith(`.${name}`)) return true
+		}
+	}
+	return false
+}
+
 /**
- * Whether the environment sends web requests through a proxy (`HTTPS_PROXY`, `HTTP_PROXY`,
- * `ALL_PROXY`, either case). Behind one the proxy resolves names, so {@link privateAddressProblem}
- * is told (`proxied`) not to treat a name this machine cannot resolve as unsafe; the check is then
- * limited to literal addresses and to names this machine can resolve.
+ * Whether a web request to `host` goes through a proxy: `HTTPS_PROXY` or `HTTP_PROXY` (either case)
+ * holds an http or https address and `NO_PROXY` does not name the host. These are the variables
+ * the CLI's own connection setup reads, so a value it ignores (a socks address, `ALL_PROXY`) does
+ * not count. Behind a proxy the proxy resolves names, so {@link privateAddressProblem} is told
+ * (`proxied`) not to treat a name this machine cannot resolve as unsafe; the check is then limited
+ * to literal addresses and to names this machine can resolve. Without `host`, `NO_PROXY` is not
+ * consulted.
  */
-export function proxyConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-	return ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'].some(
-		(key) => (env[key] ?? '').trim() !== '',
-	)
+export function proxyConfigured(env: NodeJS.ProcessEnv = process.env, host?: string): boolean {
+	const set = [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy].some(usableProxy)
+	if (!set) return false
+	return host === undefined || !bypassesProxy(env, host)
 }
 
 /** A canonical IPv6 address (as `new URL` writes it, no dots) as its eight 16-bit groups. */

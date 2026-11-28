@@ -638,7 +638,7 @@ export async function cloneRepository(
 						...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
 						// Only Git over https goes through a proxy; ssh resolves the name on this machine.
 						proxied: /^https:\/\//i.test(request.url)
-							? (options.proxied ?? proxyConfigured(options.env ?? process.env))
+							? (options.proxied ?? proxyConfigured(options.env ?? process.env, host))
 							: false,
 						...(options.signal !== undefined ? { signal: options.signal } : {}),
 					})

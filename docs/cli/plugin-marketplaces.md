@@ -214,7 +214,7 @@ Only https and ssh addresses are accepted, and an address whose host is
 network (loopback, private, link-local, in any spelling) is refused before Git
 starts. The host is also resolved (an ssh host and the scp form included) and the
 clone is refused (exit 77) when it resolves to such an address or cannot be
-resolved; behind an HTTPS proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`) a name
+resolved; behind an HTTPS proxy (`HTTPS_PROXY` or `HTTP_PROXY` holding an http or https address, and the host not named by `NO_PROXY`) a name
 only the proxy can resolve is let through for https, since this computer's lookup
 says nothing about where the proxy connects. Between that lookup and Git's own
 connection the name could be answered differently (DNS rebinding); the check
@@ -288,6 +288,15 @@ page, archive or release asset under `github.com/owner/repo/…`) reads as that
 repository. The list also applies to the address of a plugin entry, so a blocked
 repository cannot be reached through an allowed marketplace, and to **every
 redirect hop** of a download.
+
+A git address is refused when it holds a backslash or a control character, or when the host the
+URL parser reads differs from the host Git reads (the text after the last `@` of the authority),
+so a spelling cannot hide the host that is contacted from the checks.
+
+A plugin installed straight from a folder or file (`plugin install <folder>`) is a local
+source too: the install is refused when the block list names its path or `*`, or when an
+allow list is set and does not name it. Such a plugin is judged again at every load by the path
+its install manifest records, so a list set later turns it off like any other.
 
 It applies to what is already installed too: a plugin whose marketplace's recorded
 source is blocked now is not loaded (it is reported as skipped) and `plugin enable` refuses to turn it on; `plugin disable` still works.

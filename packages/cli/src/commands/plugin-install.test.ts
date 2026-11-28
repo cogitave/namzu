@@ -57,6 +57,8 @@ interface Options {
 	interactive?: boolean
 	answers?: boolean[]
 	faults?: (step: InstallStep) => void
+	blocked?: string[]
+	allowed?: string[]
 }
 interface Result {
 	code: number
@@ -98,6 +100,8 @@ async function exec(
 			return 'Plugin loading is on.'
 		},
 		...(options.faults ? { faults: options.faults } : {}),
+		...(options.blocked ? { blockedMarketplaces: options.blocked } : {}),
+		...(options.allowed ? { allowedMarketplaces: options.allowed } : {}),
 	}
 	const code = await fn(deps)
 	return { code, out, err, json: () => JSON.parse(out), asked, loadingEnabled }
@@ -1552,5 +1556,35 @@ describe('review fixes: what is hashed, shown and removed', () => {
 		expect(result.code).toBe(0)
 		expect(result.err).toContain('Runs on this computer')
 		expect(result.err).toContain('Surface: sha256:')
+	})
+})
+
+describe('a folder install is a source the marketplace lists judge', () => {
+	const folder = (): string => {
+		const dir = join(root, 'plug')
+		makePlugin(dir, 'ledger')
+		return dir
+	}
+
+	it('refuses it when the block list is * or names the folder, exit 77, and writes nothing', async () => {
+		const dir = folder()
+		for (const blocked of [['*'], [dir], [root]]) {
+			const result = await plugin('install', [dir, '--yes'], { blocked })
+			expect(result.code, blocked.join()).toBe(77)
+			expect(existsSync(installedPluginsPath(home)), blocked.join()).toBe(false)
+		}
+	})
+
+	it('refuses it when an allow list is set and does not name the folder, even an empty one', async () => {
+		const dir = folder()
+		expect((await plugin('install', [dir, '--yes'], { allowed: [] })).code).toBe(77)
+		expect((await plugin('install', [dir, '--yes'], { allowed: ['/elsewhere'] })).code).toBe(77)
+		expect(existsSync(installedPluginsPath(home))).toBe(false)
+	})
+
+	it('installs it when the allow list names the folder', async () => {
+		const dir = folder()
+		const result = await plugin('install', [dir, '--yes'], { allowed: [dir] })
+		expect(result.code).toBe(0)
 	})
 })

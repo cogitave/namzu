@@ -752,3 +752,31 @@ describe('timeouts are an error a person can act on', () => {
 		writeFileSync(join(root, 'unused', 'f'), '')
 	})
 })
+
+describe('an address the URL parser and Git read differently', () => {
+	it('is refused before Git is run, so the host Git would contact is never reached', async () => {
+		const runner = vi.fn(
+			async (): Promise<GitRun> => ({
+				code: 0,
+				stdout: '',
+				stderr: '',
+				timedOut: false,
+				missing: false,
+			}),
+		)
+		for (const url of [
+			'https://example.com\\@127.0.0.1:9/x.git',
+			'https://example.com\\@169.254.169.254/x.git',
+			'ssh://git@example.com\\@127.0.0.1/x.git',
+		]) {
+			const error = await failure(
+				cloneRepository(
+					{ url, dest: join(root, 'o') },
+					{ runner, resolve: async () => ['93.184.216.34'], proxied: false },
+				),
+			)
+			expect(error, url).toMatchObject({ code: 64 })
+		}
+		expect(runner).not.toHaveBeenCalled()
+	})
+})

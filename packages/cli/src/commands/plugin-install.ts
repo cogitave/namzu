@@ -418,7 +418,14 @@ async function sourceFor(
 	command: string,
 	arg: string,
 ): Promise<InstallSource | number> {
-	if (looksLikePath(arg)) return { kind: 'path', path: resolve(deps.cwd(), expandHome(arg)) }
+	if (looksLikePath(arg)) {
+		// A folder or file is a source too: the settings may turn local sources off.
+		const path = resolve(deps.cwd(), expandHome(arg))
+		const refusal = sourceRefusal({ source: 'directory', path }, policyOf(deps))
+		if (refusal !== undefined)
+			return failure(deps, flags.json, command, EXIT_UNTRUSTED, marketplaceRefusalText(refusal))
+		return { kind: 'path', path }
+	}
 	const known = readKnown(deps)
 	if (known.state === 'unreadable')
 		return failure(
@@ -766,6 +773,11 @@ async function runUpdate(deps: PluginInstallDeps, flags: Flags): Promise<number>
 				`${id} was installed from ${path ?? 'a file or folder'}, which is not there now. Install it again from where it is.`,
 				{ id },
 			)
+		const refusal = sourceRefusal({ source: 'directory', path }, policyOf(deps))
+		if (refusal !== undefined)
+			return failure(deps, flags.json, command, EXIT_UNTRUSTED, marketplaceRefusalText(refusal), {
+				id,
+			})
 		source = { kind: 'path', path }
 	} else {
 		const found = await sourceFor(deps, flags, command, id)

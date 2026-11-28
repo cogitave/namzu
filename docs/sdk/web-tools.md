@@ -61,7 +61,7 @@ that does its own fetching (a plugin download, a hooks module's `$.http.fetch`):
 resolves the name, returns the sentence for the first private answer, and fails
 closed for a name that cannot be resolved or resolves to nothing. Such a caller
 calls it for the first address and for every redirect hop. Behind a proxy (`proxied: true`,
-which `proxyConfigured(env)` reads from `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`) a name
+which `proxyConfigured(env, host)` reads from `HTTPS_PROXY` or `HTTP_PROXY` holding an http or https address, unless `NO_PROXY` names `host`; `ALL_PROXY` and socks addresses do not count) a name
 this machine cannot resolve is not refused, since the proxy resolves it; a literal address,
 and a name that does resolve here to a private address, still are.
 

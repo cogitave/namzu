@@ -30,9 +30,11 @@ import {
 	resolveEnabled,
 } from './enabled-records.js'
 import { type Refusal, type SourcePolicy, sourceRefusal } from './fetch/policy.js'
-import { verifyInstalledCopy } from './install-manifest.js'
+import { readInstallManifest, verifyInstalledCopy } from './install-manifest.js'
+import { LOCAL_UPLOADS_MARKETPLACE } from './marketplace.js'
 import {
 	type InstallRecord,
+	type KnownMarketplace,
 	type RecordScope,
 	installedPluginDataFolder,
 	installedPluginsPath,
@@ -114,7 +116,31 @@ export function installedPluginRefusal(
 	if ((policy.blocked?.length ?? 0) === 0 && policy.allowed === undefined) return undefined
 	const known = readKnownMarketplaces(home)
 	if (known.state === 'unreadable') return undefined
-	const market = known.marketplaces.get(splitPluginId(id).marketplace)
+	return judgeInstalled(home, known.marketplaces, id, undefined, policy)
+}
+
+/**
+ * The policy's answer for one installed id. A plugin of a marketplace is judged by that
+ * marketplace's recorded source. A plugin installed straight from a folder or file
+ * (`local-uploads`) has no marketplace record: it is judged as the local source it came from,
+ * the path its install manifest records (the folder it runs from when none is recorded).
+ */
+function judgeInstalled(
+	home: string,
+	marketplaces: ReadonlyMap<string, KnownMarketplace>,
+	id: string,
+	installPath: string | undefined,
+	policy: SourcePolicy,
+): Refusal | undefined {
+	const name = splitPluginId(id).marketplace
+	if (name === LOCAL_UPLOADS_MARKETPLACE) {
+		const recorded = readInstallManifest(home, id)
+		const from = recorded.state === 'ok' ? recorded.manifest.installedFrom?.source : undefined
+		const path = typeof from === 'string' && from !== '' ? from : installPath
+		// Nothing says where it came from: judged by `*` alone, which names every local source.
+		return sourceRefusal({ source: 'directory', path: path ?? '/' }, policy)
+	}
+	const market = marketplaces.get(name)
 	return market === undefined ? undefined : sourceRefusal(market.source, policy)
 }
 
@@ -183,8 +209,7 @@ export function planInstalledPlugins(options: PlanInstalledOptions): InstalledPl
 		const chosen = [...applicable].sort((a, b) => SPECIFICITY[b.scope] - SPECIFICITY[a.scope])[0]
 		if (chosen === undefined) continue
 		if (policy !== undefined && known !== undefined && known.state !== 'unreadable') {
-			const market = known.marketplaces.get(splitPluginId(id).marketplace)
-			const refusal = market === undefined ? undefined : sourceRefusal(market.source, policy)
+			const refusal = judgeInstalled(home, known.marketplaces, id, chosen.installPath, policy)
 			if (refusal !== undefined) {
 				problems.push({
 					id,

@@ -84,7 +84,7 @@ async function addressProblem(
 	if (options.allowLoopbackHttp === true && url.hostname === '127.0.0.1') return undefined
 	const problem = await privateAddressProblem(url.hostname, {
 		...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
-		proxied: options.proxied ?? proxyConfigured(options.env ?? process.env),
+		proxied: options.proxied ?? proxyConfigured(options.env ?? process.env, url.hostname),
 		signal,
 	})
 	if (problem === undefined) return undefined

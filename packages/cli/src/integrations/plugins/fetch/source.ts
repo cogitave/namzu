@@ -147,6 +147,8 @@ export function parseRemoteAddress(input: string): RemoteAddress {
 }
 
 function parseHttps(value: string): RemoteAddress {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+	if (/[\\\u0000-\u001f\u007f]/.test(value)) return { ok: false, message: NOT_AN_ADDRESS }
 	const { base, ref } = splitRef(value)
 	let url: URL
 	try {
@@ -246,7 +248,9 @@ export function normalizeAddress(text: string): string {
 	} else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
 		try {
 			const url = new URL(value)
-			host = url.hostname
+			// What would be contacted is the host Git reads, which a backslash can make differ from the
+			// URL parser's; a block or allow entry is compared with that one.
+			host = gitStyleHost(value) ?? url.hostname
 			path = url.pathname
 		} catch {
 			value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
@@ -339,9 +343,42 @@ export function isInsideHost(host: string): boolean {
 	return isPrivateAddress(canonical)
 }
 
+/**
+ * The host the way Git and curl read it: the text after the last `@` of the authority, which
+ * ends at the first `/`, `?` or `#`, without a port. The URL parser reads some spellings
+ * differently (a backslash ends its authority, Git's does not), so the two are compared.
+ */
+export function gitStyleHost(url: string): string | undefined {
+	const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url)
+	if (match === null) return undefined
+	let host = (match[1] as string).slice((match[1] as string).lastIndexOf('@') + 1)
+	if (host.startsWith('[')) {
+		const close = host.indexOf(']')
+		host = close < 0 ? host : host.slice(0, close + 1)
+	} else {
+		host = host.replace(/:[^:]*$/, '')
+	}
+	host = host.toLowerCase().replace(/\.+$/, '')
+	if (/[^\u0020-\u007e]/.test(host)) host = domainToASCII(host) || host
+	return host
+}
+
+/** Whether the URL parser and Git would read different hosts out of this address. */
+function hostsDiffer(url: string, parsedHostname: string): boolean {
+	const git = gitStyleHost(url)
+	if (git === undefined) return true
+	let parsed = parsedHostname.toLowerCase().replace(/\.+$/, '')
+	if (/[^\u0020-\u007e]/.test(parsed)) parsed = domainToASCII(parsed) || parsed
+	return git !== parsed
+}
+
 /** Why a git address (not a person's typing: a catalog's) may not be used, or `undefined`. */
 export function gitUrlProblem(url: string, allowFile: boolean): string | undefined {
 	if (url.startsWith('-') || /\s/.test(url)) return 'it is not a Git address'
+	// A backslash or a control character is read one way by the URL parser and another by Git, so
+	// every check made on the parsed host could be about a different host than the one contacted.
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+	if (/[\\\u0000-\u001f\u007f]/.test(url)) return 'it is not a Git address'
 	const scpHost = SCP_FORM.exec(url)
 	if (scpHost !== null) {
 		if (!allowFile && isInsideHost(scpHost[2] as string)) return INSIDE_HOST
@@ -358,6 +395,7 @@ export function gitUrlProblem(url: string, allowFile: boolean): string | undefin
 			return 'it has sign-in details in it'
 		if (parsed.hostname === '' || parsed.hostname.startsWith('-')) return 'it names no host'
 		if (!allowFile && isInsideHost(parsed.hostname)) return INSIDE_HOST
+		if (hostsDiffer(url, parsed.hostname)) return 'it is not a Git address'
 		if (parsed.protocol === 'ssh:') {
 			let user = parsed.username
 			try {

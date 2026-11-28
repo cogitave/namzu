@@ -499,7 +499,7 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		if (options.allowLoopbackHttp === true && loopback) return
 		const problem = await privateAddressProblem(target.hostname, {
 			...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
-			proxied: options.proxied ?? proxyConfigured(),
+			proxied: options.proxied ?? proxyConfigured(process.env, target.hostname),
 			signal,
 		})
 		if (problem !== undefined) throw new Error(`${target.hostname} was not fetched: ${problem}`)

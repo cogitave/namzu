@@ -557,6 +557,11 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 
 	const planOf = async (source: InstallSource, context: OpContext): Promise<InstallPlan> => {
 		context.check()
+		if (source.kind === 'path') {
+			// A folder or file is a source too: the settings may turn local sources off.
+			const refusal = sourceRefusal({ source: 'directory', path: source.path }, policy())
+			if (refusal !== undefined) throw new Error(marketplaceRefusalText(refusal))
+		}
 		context.progress(source.kind === 'remote-catalog' ? 'downloading' : 'reading')
 		let plan: InstallPlan
 		try {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { parseMarketplaceAddress } from '../marketplace.js'
 import { isBlockedSource, sourceKey } from './policy.js'
 import {
+	gitStyleHost,
 	gitUrlProblem,
 	isCommitId,
 	parseEntrySource,
@@ -301,5 +302,36 @@ describe('blocked marketplaces', () => {
 		).toBe(true)
 		// A folder on this computer is never a blocked address.
 		expect(isBlockedSource({ source: 'directory', path: '/x' }, ['x'])).toBe(false)
+	})
+})
+
+describe('a git address is read the same way by every check and by Git', () => {
+	it('refuses a backslash or control character anywhere in the address', () => {
+		for (const url of [
+			'https://example.com\\@127.0.0.1:8080/x.git',
+			'https://example.com\\@169.254.169.254/x.git',
+			'ssh://git@example.com\\@127.0.0.1/x.git',
+			'https://example.com/x\\y.git',
+			'https://example.com/x.git\u0001',
+		])
+			expect(gitUrlProblem(url, false), url).toBeDefined()
+	})
+
+	it('refuses an address whose host differs between the URL parser and Git', () => {
+		expect(gitUrlProblem('https://example.com%2f@127.0.0.1/x.git', false)).toBeDefined()
+		expect(gitStyleHost('https://a.com?@127.0.0.1/x.git')).toBe('a.com')
+		expect(gitStyleHost('https://user@Example.com:8443/x.git')).toBe('example.com')
+		expect(gitStyleHost('https://[::1]:80/x')).toBe('[::1]')
+	})
+
+	it('matches a block entry against the host Git contacts', () => {
+		const source = { source: 'git', url: 'https://ok.com\\@evil.com/x.git' }
+		expect(isBlockedSource(source, ['evil.com'])).toBe(true)
+	})
+
+	it('still accepts an ordinary address', () => {
+		expect(gitUrlProblem('https://example.com/x.git', false)).toBeUndefined()
+		expect(gitUrlProblem('https://example.com:8443/a/b.git', false)).toBeUndefined()
+		expect(gitUrlProblem('ssh://git@example.com:22/x.git', false)).toBeUndefined()
 	})
 })

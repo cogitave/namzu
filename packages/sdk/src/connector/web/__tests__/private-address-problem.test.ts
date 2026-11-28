@@ -59,6 +59,15 @@ describe('privateAddressProblem', () => {
 		expect(proxyConfigured({})).toBe(false)
 		expect(proxyConfigured({ HTTPS_PROXY: ' ' })).toBe(false)
 		expect(proxyConfigured({ https_proxy: 'http://p:3128' })).toBe(true)
-		expect(proxyConfigured({ ALL_PROXY: 'socks5://p:1080' })).toBe(true)
+		// A value the CLI's own connection setup ignores does not count as a proxy.
+		expect(proxyConfigured({ ALL_PROXY: 'socks5://p:1080' })).toBe(false)
+		expect(proxyConfigured({ HTTPS_PROXY: 'socks5://p:1080' })).toBe(false)
+		expect(proxyConfigured({ HTTPS_PROXY: 'http://p:3128' })).toBe(true)
+		// A host on NO_PROXY goes direct, so nothing resolves it for us.
+		const env = { HTTPS_PROXY: 'http://p:3128', NO_PROXY: 'corp.example,.lan' }
+		expect(proxyConfigured(env, 'api.corp.example')).toBe(false)
+		expect(proxyConfigured(env, 'x.lan')).toBe(false)
+		expect(proxyConfigured(env, 'other.example')).toBe(true)
+		expect(proxyConfigured({ ...env, NO_PROXY: '*' }, 'other.example')).toBe(false)
 	})
 })
