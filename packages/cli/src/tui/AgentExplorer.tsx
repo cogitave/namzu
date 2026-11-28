@@ -23,7 +23,7 @@ import {
 	isWorkflowRunAgent,
 } from '../integrations/workflows/view.js'
 import { SpanLine } from './Markdown.js'
-import { agentUsageText, wroteBy, wroteOf, wroteRailText } from './agent-tokens.js'
+import { agentUsageText, spentText, wroteBy, wroteOf, wroteRailText } from './agent-tokens.js'
 import { type BoxRow, boxColour, layoutBox } from './box-rows.js'
 import { fitHints } from './key-hints.js'
 import type { DisplaySpan } from './markdown-wrap.js'
@@ -407,9 +407,9 @@ export interface RailWorkflow {
 	readonly endedAt?: number
 	readonly done: number
 	readonly total: number
-	/** Summed spend of the members that reported usage; undefined when none has. Never shown: see `outputTokens`. */
+	/** Summed spend of the members that reported usage; undefined when none has. The rail and the closing line show it. */
 	readonly tokens?: number
-	/** What the members wrote together; the number the row shows. Undefined until one has reported. */
+	/** What the members wrote together; shown only when no total has been reported. Undefined until one has reported. */
 	readonly outputTokens?: number
 	readonly failed: number
 	readonly status: RailWorkflowStatus
@@ -687,7 +687,9 @@ interface WorkflowFacts {
 
 function workflowFacts(workflow: RailWorkflow, now: number): WorkflowFacts {
 	// A million-scale figure drops its spare hundredths digit: `1.30M` reads `1.3M`.
-	const tokens = wroteRailText(workflow.outputTokens)?.replace(/(\d\.\d)0M/, '$1M')
+	// The total of every agent, not just what they wrote: a run that used 6.8M must not read as 30k.
+	const tokens =
+		spentText(workflow.tokens) ?? wroteRailText(workflow.outputTokens)?.replace(/(\d\.\d)0M/, '$1M')
 	return {
 		fields: {
 			// The counter is the agents that finished over every agent; a failure turns

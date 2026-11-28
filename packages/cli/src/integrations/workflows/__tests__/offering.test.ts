@@ -1,7 +1,7 @@
 import { parseWorkflowMeta } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
-import { WORKFLOW_TOOL_DESCRIPTION, workflowRefusal } from '../offering.js'
+import { WORKFLOW_TOOL_DESCRIPTION, singleAgentRefusal, workflowRefusal } from '../offering.js'
 
 describe('who may start one', () => {
 	it('lets a turn with someone to review it start one', () => {
@@ -154,5 +154,63 @@ describe('the wording rules the model reads', () => {
 		const used = exampleScript.match(/label: "([^"]*)"/)
 		expect(used?.[1]).toMatch(/^[a-z]+:$/)
 		expect(exampleScript).toContain('phase: "Scan"')
+	})
+})
+
+describe('the workflow design guidance in the description', () => {
+	it('tells the model to measure first, use schemas, verify per candidate and return full records', () => {
+		for (const needle of [
+			'Measure first',
+			'count the candidates per area',
+			'opts.schema',
+			'merge in code',
+			'one cheap verifier per candidate',
+			'never a truncated slice',
+			'Two parallel units at least',
+		]) {
+			expect(WORKFLOW_TOOL_DESCRIPTION).toContain(needle)
+		}
+	})
+})
+
+describe('singleAgentRefusal', () => {
+	const meta = 'export const meta = { name: "x", description: "y", phases: [] }\n'
+
+	it('refuses a script with one agent call and nothing that fans out', () => {
+		const text = singleAgentRefusal(
+			`${meta}return await agent("fix the docs", { label: "fix:docs" })`,
+		)
+		expect(text).toContain('single agent')
+		expect(text).toContain('No workflow was started')
+	})
+
+	it('lets a script that fans out, loops or chains through', () => {
+		expect(singleAgentRefusal(`${meta}return await parallel([() => agent("a")])`)).toBeUndefined()
+		expect(
+			singleAgentRefusal(`${meta}return await Promise.all(args.xs.map((x) => agent(x)))`),
+		).toBeUndefined()
+		expect(
+			singleAgentRefusal(`${meta}const a = []\nfor (const x of args.xs) a.push(await agent(x))`),
+		).toBeUndefined()
+		expect(
+			singleAgentRefusal(`${meta}const a = await agent("one")\nreturn await agent("two " + a)`),
+		).toBeUndefined()
+	})
+
+	it('does not count agent( inside a prompt or a comment', () => {
+		expect(
+			singleAgentRefusal(
+				`${meta}// agent(x)\nconst a = await agent("call agent( twice")\nreturn await agent("b")`,
+			),
+		).toBeUndefined()
+		expect(
+			singleAgentRefusal(
+				`${meta}// agent(x)\nreturn await agent("mentions agent( and parallel( in text")`,
+			),
+		).toContain('single agent')
+	})
+
+	it('leaves a script with no agent call to the runtime', () => {
+		expect(singleAgentRefusal(`${meta}return 1`)).toBeUndefined()
 	})
 })

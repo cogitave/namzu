@@ -58,6 +58,20 @@ scheduled run has no one to review a script and no `workflow` tool; with the
 (adversarial verify, judge panel, loop until dry, completeness critic) and
 keeps `Agent` calls with a `workflow` label for small fan-outs.
 
+The tool text also carries the design rules a script is written by. Work with
+fewer than two independent units is done inline, with a sentence saying so; the
+`workflow` tool enforces this: a script that has exactly one `agent(` call and
+nothing that repeats or fans out (`parallel`, `pipeline`, a loop, `.map`,
+`.forEach`, `Array.from`) is refused before it is reviewed, with the message
+"This script would run a single agent", and nothing starts. A resumed run is
+not checked again. For a find-all or audit job the model counts candidates per
+area first and sizes the split from the counts, gives every agent a JSON Schema
+and merges the records in code, fans out one cheap verifier per candidate when
+the answer lists items with evidence, and returns the full structured result
+instead of excerpts the lead would have to fetch agent by agent. The hypermode
+reminder repeats these rules in brief. There is no separate guidance page to
+read first: the tool description is the guidance.
+
 Hypermode stays a mode for substantial work, and its reminder adds three rules
 for delegating: hand over only independent scopes that the main agent will not
 read itself; once a scope is delegated, do not do the same work in the main
@@ -257,7 +271,7 @@ id, how it will hear back) is never shown:
 The agents rail gets **one row** for the run, after any subagent rows:
 
 ```text
-  ◯ denetim  ▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱  3/6 · 12s · ↓ 30 tokens
+  ◯ denetim  ▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱  3/6 · 12s · 30 tokens
 ```
 
 The count is the agents that **completed** over every agent the script has asked
@@ -274,18 +288,18 @@ token count, then `Large workflow`, then the name, which is cut with `…`. The
 `done/total` count and the elapsed time stay for as long as any of the bar does.
 The bar's width at a given terminal width depends on the length of the name,
 because the name keeps its cells first. For a workflow named `Release audit`
-(13 cells), with 3 of 7 agents done, 2m 14s in and 48.2k tokens written by its agents together, the row is
+(13 cells), with 3 of 7 agents done, 2m 14s in and 48.2k tokens used by its agents together (sent and written, the figure the run's own total reports), the row is
 whole at 100 columns, with a 20-cell bar:
 
 ```text
-  ◯ Release audit  ▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱  3/7 · 2m 14s · ↓ 48.2k tokens
+  ◯ Release audit  ▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱  3/7 · 2m 14s · 48.2k tokens
 ```
 
 and at 60 columns the bar is 8 cells and the count, the clock and the tokens are
 all still there:
 
 ```text
-  ◯ Release audit  ▰▰▰▱▱▱▱▱  3/7 · 2m 14s · ↓ 48.2k tokens
+  ◯ Release audit  ▰▰▰▱▱▱▱▱  3/7 · 2m 14s · 48.2k tokens
 ```
 
 A shorter name leaves more room, a longer one less. On a terminal so narrow that even the shortest bar leaves
@@ -353,12 +367,15 @@ The conversation gets one line when the **run** ends, whatever the model is
 doing, not when a turn ends:
 
 ```text
-● Workflow denetim finished · 13s · 6 agents · 75 tokens written
+● Workflow denetim finished · 13s · 6 agents · 75 tokens
 ● Workflow denetim failed · 4s · 3 agents
 ● Workflow denetim stopped · 8s · 5 agents
 ```
 
-It is one glyph and one of the words `finished`, `failed` or `stopped`; the
+The token figure is the total of every agent of the run, prompts sent again
+included, the same number the model's completion message reports; only before
+any agent has reported usage does it fall back to what the agents wrote
+(`N tokens written`). It is one glyph and one of the words `finished`, `failed` or `stopped`; the
 colour (green, red, amber) is what tells them apart. A name over 48 cells is cut
 with an ellipsis here; the journal keeps it whole.
 
