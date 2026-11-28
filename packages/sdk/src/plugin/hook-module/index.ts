@@ -49,5 +49,6 @@ export {
 	hookModuleConsentLines,
 	hookModuleRecovery,
 	summarizeHookModule,
+	withHookModuleRecovery,
 } from './consent.js'
 export type { HookModuleConsentEntry, HookModuleSummary } from './consent.js'

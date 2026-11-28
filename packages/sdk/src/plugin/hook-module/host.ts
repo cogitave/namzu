@@ -16,7 +16,12 @@ import {
 	shellHookVerdict,
 } from '../shell-hook.js'
 import { type CapabilityBridge, createCapabilityBridge } from './capabilities.js'
-import { hookModuleRecovery } from './consent.js'
+import {
+	endedSentence,
+	hookFailureRecovery,
+	hookModuleRecovery,
+	withHookModuleRecovery,
+} from './consent.js'
 import {
 	MODULE_HOOK_EVENTS,
 	classicEventName,
@@ -285,8 +290,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 	let disposed = false
 	const recovery = hookModuleRecovery(plugin.name)
 	/** A refusal says how to get past it; a message that already says so is not told twice. */
-	const withRecovery = (text: string): string =>
-		text.includes(recovery) ? text : `${text} ${recovery}`
+	const withRecovery = (text: string): string => withHookModuleRecovery(text, plugin.name)
 	const commandLabel = `module ${label}`
 	const failurePolicy = (event: ShellHookEvent, why: string): PluginHookResult => {
 		log.warn('Hooks module hook failed', {
@@ -294,7 +298,12 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 			'namzu.hook.event': event,
 			'namzu.hook_module.reason': why,
 		})
-		const line = `${commandLabel}: ${withRecovery(why)}`
+		// A hook that failed leaves the module loaded, so its way out is not a new session; a message that
+		// is already an unload or refusal text carries its own recovery.
+		const closed = why.includes(recovery)
+			? why
+			: `${endedSentence(why)} ${hookFailureRecovery(plugin.name)}`
+		const line = `${commandLabel}: ${closed}`
 		// A guard that failed does not wave the call through: the call is refused and the model is told why.
 		if (event === 'pre_tool_use') return { action: 'error', message: line }
 		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }

@@ -9,6 +9,23 @@ export function hookModuleRecovery(pluginName: string): string {
 	return `Update or fix the plugin, then start a new session, or turn it off with \`namzu plugin disable ${pluginName}\`.`
 }
 
+/** The text as a sentence: closed with a full stop when it does not already end in one. */
+export function endedSentence(text: string): string {
+	const trimmed = text.trimEnd()
+	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
+/** A refusal followed by the way out, the two kept apart as sentences. Said once if it already carries it. */
+export function withHookModuleRecovery(text: string, pluginName: string): string {
+	const recovery = hookModuleRecovery(pluginName)
+	return text.includes(recovery) ? text : `${endedSentence(text)} ${recovery}`
+}
+
+/** What a person does about one hook that failed while the module stays loaded. */
+export function hookFailureRecovery(pluginName: string): string {
+	return `Fix the hook, or turn the plugin off with \`namzu plugin disable ${pluginName}\`.`
+}
+
 /** What a hooks module does, in the terms a person is asked about. */
 export interface HookModuleSummary {
 	/** The module, relative to the plugin. */

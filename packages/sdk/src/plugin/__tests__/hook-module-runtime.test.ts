@@ -1135,7 +1135,7 @@ export function register(on) {
 		const throws = await start({
 			'hooks/mod.js': `export function register(on) { on('classic.PreToolUse', () => { throw new Error('boom') }) }`,
 		})
-		for (const { handle } of [broken, refused, throws]) {
+		for (const [index, { handle }] of [broken, refused, throws].entries()) {
 			const answer = one(
 				await managerFor(handle).executeHooks('pre_tool_use', {
 					sessionId: SESSION,
@@ -1144,8 +1144,16 @@ export function register(on) {
 				}),
 			) as { action: string; message: string }
 			expect(answer.action).toBe('error')
+			if (index === 2) {
+				// One hook failed and the module stays loaded: no new session is asked for.
+				expect(answer.message).toContain('Fix the hook, or turn the plugin off')
+				expect(answer.message).not.toContain('start a new session')
+				continue
+			}
 			// Said once, even when the unload already said it.
 			expect(answer.message.split('Update or fix the plugin').length).toBe(2)
+			// The refusal and the way out are two sentences, not one run on.
+			expect(answer.message).toMatch(/[.!?] Update or fix the plugin/)
 			expect(answer.message).toContain('`namzu plugin disable plug`')
 		}
 	})

@@ -13,6 +13,7 @@ import {
 	loadPluginManifestWithFindings,
 	locateHookModule,
 	startHookModule,
+	withHookModuleRecovery,
 } from '@namzu/sdk'
 
 import type { HooksSwitch } from '../../config/hook-layers.js'
@@ -306,7 +307,10 @@ export async function createCliPluginRuntime(
 			// A module that is named but cannot start guards nothing, so the person is told rather than left to assume it does.
 			if (located.kind === 'refused') {
 				warningLines.push(
-					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: ${located.message} ${hookModuleRecovery(plugin.manifest.name)}`,
+					withHookModuleRecovery(
+						`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: ${located.message}`,
+						plugin.manifest.name,
+					),
 				)
 				return undefined
 			}

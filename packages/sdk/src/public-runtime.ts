@@ -857,6 +857,7 @@ export {
 	hookModuleConsentEntry,
 	hookModuleConsentLines,
 	hookModuleRecovery,
+	withHookModuleRecovery,
 	locateHookModule,
 	scanHookModule,
 	startHookModule,
