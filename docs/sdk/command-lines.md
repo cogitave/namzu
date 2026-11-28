@@ -53,6 +53,7 @@ permission rules still decide their calls independently of this classification.
 
 - a process substitution (`<(…)`, `>(…)`), including one inside a here-document body that expands, inside `${x:-…}` (`${x:-<(cmd)}` runs `cmd`) or inside an array subscript. A command substitution (`$(…)`, backtick) in any of those places is read the same recursive way described above, not opaque on its own;
 - arithmetic that names a variable (`$((x))`, `((x))`, `${a[i]}`, `${x:i}`, `${!x}`), because bash evaluates a variable's value as arithmetic, and a value such as `a[$(cmd)]` runs `cmd`; arithmetic on literals is transparent;
+- `let`, and `declare`, `typeset` or `local` given `-i` (alone or in a cluster such as `-ia`), whose arguments are evaluated as arithmetic, quoted or not: `let 'a[$(cmd)]=1'` runs `cmd`. Only a number, or `NAME=number`, is transparent;
 - `[[ … ]]`, whose operands are arithmetic in places;
 - a function definition or `coproc`, whose body runs under a name no rule sees;
 - `time` followed by an option, which the two modes read differently;

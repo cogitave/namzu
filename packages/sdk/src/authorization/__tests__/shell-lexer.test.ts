@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { decomposeCommandLine } from '../command-line.js'
+
 import {
 	type ShellCommand,
 	type ShellLexResult,
@@ -526,5 +528,51 @@ describe('the sh dialect', () => {
 
 	it('keeps the dialect inside a backtick substitution', () => {
 		expect(sh("a `b $'c'`").reasons).toContain("not POSIX sh: $'…'")
+	})
+})
+
+describe('arithmetic evaluated by a builtin runs a command hidden in a word', () => {
+	it.each([
+		"let 'a[$(touch M)]=1'",
+		'let a[$(touch M)]=1',
+		'let "a[`touch M`]=1"',
+		"let i=1 'a[$(id)]=2'",
+		'let x=y',
+		"declare -i x='a[$(touch M)]'",
+		"typeset -i x='a[$(touch M)]'",
+		"local -i x='a[$(touch M)]'",
+		"declare -ia x='a[$(touch M)]'",
+		"declare -ri x='a[$(touch M)]'",
+		"declare -i -- x='a[$(touch M)]'",
+		'declare -i x=y',
+		"builtin declare -i x='a[$(touch M)]'",
+		"command let 'a[$(touch M)]=1'",
+		"declare $flags x='a[$(touch M)]'",
+		'(( a[$(touch M)] ))',
+		'echo $(( a[$(touch M)] ))',
+		'(( i++ ))',
+	])('reads %j as opaque', (line) => {
+		expect(lexShellCommandLine(line).opaque).toBe(true)
+	})
+
+	it.each([
+		'let i=1',
+		'let 1+2',
+		'let "i=1" j=2',
+		'declare -i n=5',
+		'declare -i n',
+		'typeset -i a=1 b=-2',
+		'local -ir n=3',
+		"declare x='a[$(touch M)]'",
+		'declare -a arr',
+		'echo $(( 1 + 2 ))',
+		'(( 1 + 2 ))',
+	])('reads %j as plain', (line) => {
+		expect(lexShellCommandLine(line).opaque).toBe(false)
+	})
+
+	it('shows the line to a deny rule as opaque, so the hidden command cannot slip past it', () => {
+		const line = "let 'a[$(touch M)]=1'"
+		expect(decomposeCommandLine(line).opaque).toBe(true)
 	})
 })

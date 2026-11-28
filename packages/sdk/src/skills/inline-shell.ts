@@ -242,7 +242,7 @@ type ShellContext = 'none' | 'single' | 'double' | 'unsafe'
 /**
  * How the shell reads the position at the end of `prefix`, the text of one
  * command up to a value: outside any quote, inside single or double quotes, or
- * somewhere a value cannot be made safe (a comment, a dangling backslash, a here-document, a `${...}`, an
+ * somewhere a value cannot be made safe (a comment, a dangling backslash or a bare `$`, a here-document, a `${...}`, an
  * arithmetic or backtick expansion, an ANSI-C string that is not closed).
  *
  * A `$( ... )` starts a fresh reading of its own, so a value inside one is
@@ -309,7 +309,9 @@ function shellContextAt(prefix: string): ShellContext {
 				i = end
 				wordStart = false
 				continue
-			}
+			} // A `$` right before the value would join its first character: `$` and a
+			// quote read as an ANSI-C string, `$` and `(` or a name as an expansion.
+			if (i === prefix.length - 1) return 'unsafe'
 		}
 		if (c === '`') {
 			const end = skipTo(i + 1, '`')
@@ -442,7 +444,7 @@ function quoteForCommand(value: string, prefix: string, dialect: ShellDialect): 
 	if (context === 'unsafe' || value.includes('`')) {
 		throw new InlineShellError(
 			context === 'unsafe'
-				? 'A value given to this skill or command would land inside a here-document or a ${...} or arithmetic expansion of a shell command, where it cannot be quoted, so it was not loaded.'
+				? 'A value given to this skill or command would land inside a here-document, a ${...} or arithmetic expansion, or right after a bare $ of a shell command, where it cannot be quoted, so it was not loaded.'
 				: 'A value given to this skill or command contains a backtick, which cannot be put inside a shell command, so it was not loaded.',
 			'injection',
 		)
@@ -470,7 +472,7 @@ interface Occurrence {
  * reads it as data ({@link quoteForCommand}), by where it sits: a person's
  * `-n 5` stays two arguments, and `x; touch f #` stays words of an argument
  * list. Throws {@link InlineShellError} when a value cannot be made safe, or the
- * substituted text holds more commands than the template does.
+ * substituted text does not hold exactly the template's commands, in order.
  */
 export function substituteEscaped(
 	template: string,
@@ -514,6 +516,8 @@ export function substituteEscaped(
 		return marker.kind === 'inline' ? marker.start + 2 : neutral.indexOf('\n', marker.start) + 1
 	}
 	let out = ''
+	// Where each value landed: its place in the neutral text (one character wide) and in the output.
+	const landed: Array<{ at: number; outAt: number; length: number }> = []
 	for (const piece of pieces) {
 		if (typeof piece === 'string') {
 			out += piece
@@ -521,7 +525,7 @@ export function substituteEscaped(
 		}
 		const value = values[piece.token] as string
 		const from = commandAt(piece.at)
-		out +=
+		const put =
 			from === undefined
 				? escapeBetween(value, piece.before, piece.after)
 				: quoteForCommand(
@@ -529,8 +533,26 @@ export function substituteEscaped(
 						neutral.slice(from, piece.at),
 						options.dialect ?? hostCommandShell().dialect,
 					)
+		landed.push({ at: piece.at, outAt: out.length, length: put.length })
+		out += put
 	}
-	if (findInlineShell(out).length > markers.length) {
+	// A neutral offset (a marker's edge) in the output text.
+	const inOutput = (at: number): number => {
+		let shift = 0
+		for (const place of landed) {
+			if (place.at >= at) break
+			shift += place.length - 1
+		}
+		return at + shift
+	}
+	// The commands the author wrote, values quoted in, are what must be there: the same
+	// ones, in the same order. A count would let a value that masks one command and
+	// creates another through.
+	const expected = markers.map(
+		(m) => `${m.kind}\u0000${out.slice(inOutput(m.start), inOutput(m.end))}`,
+	)
+	const found = findInlineShell(out).map((m) => `${m.kind}\u0000${m.raw}`)
+	if (expected.length !== found.length || expected.some((raw, index) => raw !== found[index])) {
 		throw new InlineShellError(
 			'A value given to this skill or command contains text that would start a shell command, so it was not loaded.',
 			'injection',

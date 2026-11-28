@@ -1,0 +1,5 @@
+---
+'@namzu/sdk': patch
+---
+
+Three shell checks now ask or refuse where they used to let a line through. `let` and `declare -i` (also `typeset -i`, `local -i`, clustered flags such as `-ia`) with an argument that is not a plain number or `NAME=number` are read as opaque, because bash evaluates `a[$(cmd)]` in such an argument and runs `cmd`: a deny rule or escalation check could not see it before, and the line now asks. In a skill or command template, a `$ARGUMENTS`-style value placed right after a bare `$` inside a command (for example `echo $$ARGUMENTS`) is refused, since the quote after the `$` was read by bash as an ANSI-C string and a trailing backslash could end it early. A skill load is also refused unless the commands in the filled-in text are exactly the template's commands in the same order, where it only compared their number. If a template now fails to load, move the value out of the position after `$` (quote it in the template, or put a space before it); if a plain `let`/`declare -i` now asks, it held something other than digits.

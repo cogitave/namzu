@@ -447,6 +447,11 @@ const COMPOUND_AFTER = /^(?:\(|(?:\{|if|while|until|for|select|case|\[\[)(?=[\s;
 /** Builtins whose arguments may be array assignments. */
 const ASSIGNMENT_BUILTINS = new Set(['declare', 'typeset', 'local', 'export', 'readonly'])
 
+/** A `let` argument that evaluates nothing but numbers and an assignment of one. */
+const PLAIN_ARITHMETIC = /^(?:[A-Za-z_][A-Za-z0-9_]*=)?[0-9\s+\-*/%()<>=!&|^~?:,]*$/
+/** A `declare -i` argument: a bare name, or a name given a plain number. */
+const PLAIN_INTEGER_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:=[0-9\s+\-*/%()<>=!&|^~?:,]*)?$/
+
 const WORD_BREAK = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>'])
 
 const NAME_START = /[A-Za-z_]/
@@ -1284,6 +1289,7 @@ class Parser {
 				this.context.opaque('parser setting')
 			}
 		}
+		this.inspectArithmeticBuiltin(command)
 		const head = command.words[command.assignments]
 		if (head === undefined || head.expands) return
 		const name = basename(head.value)
@@ -1322,6 +1328,48 @@ class Parser {
 			return
 		}
 		this.nestedShell(nested.shell, nested.payload)
+	}
+
+	/**
+	 * `let` evaluates each argument as arithmetic, and so does `declare -i`
+	 * (also `typeset`, `local`, clustered flags such as `-ia`) for each
+	 * `NAME=value`. Arithmetic evaluates `a[$(cmd)]` and runs `cmd`, quoted or
+	 * not, so an argument that is not a plain number (or `NAME=number`) is
+	 * opaque: the line asks instead of showing a command with no inner one.
+	 */
+	private inspectArithmeticBuiltin(command: ShellCommand): void {
+		let at = command.assignments
+		for (;;) {
+			const word = command.words[at]
+			if (word === undefined || word.expands) return
+			if ((word.value === 'builtin' || word.value === 'command') && command.words[at + 1]) {
+				const next = command.words[at + 1] as ShellWord
+				if (next.expands || next.value.startsWith('-')) return
+				at += 1
+				continue
+			}
+			break
+		}
+		const name = (command.words[at] as ShellWord).value
+		const args = command.words.slice(at + 1)
+		if (name === 'let') {
+			if (args.some((word) => !PLAIN_ARITHMETIC.test(word.value))) this.context.opaque('arithmetic')
+			return
+		}
+		if (name !== 'declare' && name !== 'typeset' && name !== 'local') return
+		let integer = false
+		let flags = true
+		for (const word of args) {
+			if (flags && word.value === '--') flags = false
+			else if (flags && /^-[A-Za-z]*i/.test(word.value)) integer = true
+			// A word that expands may be the flag itself.
+			else if (flags && word.expands && !word.value.includes('=')) integer = true
+		}
+		if (!integer) return
+		for (const word of args) {
+			if (word.value.startsWith('-') && !word.expands) continue
+			if (!PLAIN_INTEGER_ARGUMENT.test(word.value)) this.context.opaque('arithmetic')
+		}
 	}
 
 	/** Read the payload of `bash -c payload` as a command line of its own. */
