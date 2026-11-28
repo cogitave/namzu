@@ -30,5 +30,7 @@ it('exits before it opens the transport when a session started `acp --desktop`',
 	// The context is never read: the refusal comes first.
 	const code = await runAcpCommand({} as CommandContext, true, withSessionChildMarker({}))
 	expect(code).toBe(1)
-	expect(written.join('')).toMatch(/cannot be started from inside a session/)
+	expect(written.join('')).toMatch(
+		/cannot be started from inside a session\. Start it from the app or from your own terminal\./,
+	)
 })

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { startedBySession } from '@namzu/sdk'
+import { SESSION_CHILD_ENV, startedBySession } from '@namzu/sdk'
 
 /**
  * Whether a process runs under another one, for telling a person's own terminal from a tool a session
@@ -77,14 +77,53 @@ export function processStartedBySession(pid: number): boolean {
 	}
 }
 
+/** What a terminal multiplexer's global environment says about the session marker. */
+export type AmbientMarker = 'ambient' | 'absent' | 'unknown'
+
+/**
+ * Whether the session marker is only inherited by a person's own tmux server. A server first started from
+ * inside a session copies the marker into its global environment, and every pane started later carries
+ * it, though a person typed in them. `tmux show-environment -g` names that case: a marker that is in the
+ * server's global environment is ambient, not a session's. Outside tmux the answer is absent; a tmux that
+ * cannot be asked, or does not answer in 250 ms, is unknown, which counts as a session.
+ */
+export function tmuxAmbientMarker(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	run: (command: string, args: readonly string[]) => string = (command, args) =>
+		execFileSync(command, [...args], {
+			encoding: 'utf8',
+			timeout: 250,
+			stdio: ['ignore', 'pipe', 'ignore'],
+			windowsHide: true,
+		}),
+): AmbientMarker {
+	if (!env.TMUX) return 'absent'
+	try {
+		const out = run('tmux', ['show-environment', '-g'])
+		return out.split('\n').some((line) => line.startsWith(`${SESSION_CHILD_ENV}=`))
+			? 'ambient'
+			: 'absent'
+	} catch {
+		return 'unknown'
+	}
+}
+
 /**
  * Whether this process was started by a session: its own marker says so, or a process above it carries
  * the marker. A command that cleared its own environment is still seen through its ancestors.
+ *
+ * A marker that is the tmux server's global environment is a person's own multiplexer that was first
+ * started from a session, and does not count (`ambientMarker` answers it; only tmux is asked, screen has
+ * no such question). When it cannot be told, the marker counts.
  */
 export function runsInsideSession(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 	pid: number = process.pid,
+	ambientMarker: (
+		env: Readonly<Record<string, string | undefined>>,
+	) => AmbientMarker = tmuxAmbientMarker,
 ): boolean {
-	if (startedBySession(env)) return true
-	return ancestorsOf(pid).some((ancestor) => processStartedBySession(ancestor))
+	const marked = startedBySession(env) || ancestorsOf(pid).some((a) => processStartedBySession(a))
+	if (!marked) return false
+	return ambientMarker(env) !== 'ambient'
 }

@@ -2664,7 +2664,7 @@ export function desktopHostRefusal(
 	insideSession: (env: Readonly<Record<string, string | undefined>>) => boolean = runsInsideSession,
 ): string | undefined {
 	return insideSession(env)
-		? 'namzu acp --desktop answers consent questions for the Namzu desktop application and cannot be started from inside a session.'
+		? 'namzu acp --desktop answers consent questions for the Namzu desktop application and cannot be started from inside a session. Start it from the app or from your own terminal.'
 		: undefined
 }
 
