@@ -420,6 +420,16 @@ it('hands a command typed over the post-model reasoning picker to the composer i
 	expect(screen.viewport().join('\n')).not.toContain('Reasoning: provider default.')
 })
 
+it('keeps a command typed one key at a time over the post-model reasoning picker', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	for (const ch of '/ultrafast') await press(screen, ch)
+	await press(screen, '\r')
+	await shows(screen, 'Ultrafast on')
+	expect(screen.viewport().join('\n')).not.toContain('Reasoning: provider default.')
+})
+
 it('accepts a catalogue model name by typing it when the live list cannot be read, and says so', async () => {
 	const screen = await open()
 	listingDown = true

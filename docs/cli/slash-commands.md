@@ -275,8 +275,7 @@ requested model before Enter. Exact IDs win; a unique complete suffix such as
 `opus-5` can resolve to `claude-opus-5`. Ambiguous selections require an explicit
 provider or the picker. When a provider's live model list cannot be read, a name the
 built-in model catalogue knows for it (exactly, or as the start of exactly one catalogue
-name at a dash,) is accepted, and
-the transcript says it came from the catalogue; a name the catalogue does not know is
+name at a dash) is accepted, and the transcript says it came from the catalogue; a name the catalogue does not know is
 refused and nothing changes. These selections preserve history and saved defaults.
 Attachments and requests mixing model selection with other work remain ordinary
 prompts. A selection typed while a reply is being written is never refused; see

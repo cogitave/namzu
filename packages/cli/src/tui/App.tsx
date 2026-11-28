@@ -19270,7 +19270,7 @@ function AppBody({
 					picker.selectedSession !== undefined &&
 					!key.ctrl &&
 					!key.meta &&
-					/^\/\S/.test(input)
+					/^\/\S*$/.test(input)
 				) {
 					setChoicePicker(null)
 					composerDraftTokenRef.current += 1
