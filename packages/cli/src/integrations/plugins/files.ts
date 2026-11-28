@@ -11,7 +11,7 @@ import type { PluginConfig, PluginScope } from '../../config/schema.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { isTrusted } from '../trust/store.js'
 import { CHECK_HINT, checkHint } from './check-hint.js'
-import { loadInstalledManifest, planInstalledPlugins } from './installed-source.js'
+import { loadInstalledManifest, planInstalledPlugins, sourcePolicyOf } from './installed-source.js'
 import { isReservedPluginDir } from './records.js'
 import { PluginSettingsStore } from './settings.js'
 
@@ -218,6 +218,7 @@ export async function readPluginFileSources(options: {
 			cwd,
 			projectTrusted: options.projectTrusted ?? isTrustedFolder(cwd),
 			allowedScopes: config.allowedScopes ?? ['project', 'user'],
+			policy: sourcePolicyOf(config),
 		})
 		for (const candidate of plan.candidates) {
 			if (!candidate.answer.on || names.has(candidate.name) || launchNames.has(candidate.name))

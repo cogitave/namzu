@@ -3,9 +3,10 @@
  *
  * The system `git` is started with `execFile`-style arguments (never a shell),
  * in an environment with every `GIT_*` variable removed and these set: no
- * terminal prompt, no askpass program, ssh in batch mode with host keys
+ * system or global Git configuration, no terminal prompt, no askpass program, ssh in batch mode with host keys
  * checked, protocols limited to https and ssh (file only when a test says so),
- * and LFS content never downloaded. The command line adds: no hooks, no
+ * and LFS content never downloaded. The command line adds: no credential
+ * helper, no hooks, no
  * fsmonitor, links checked out as plain files, `ext::` refused, and every
  * object checked on receipt. Credentials are whatever the person's own Git
  * is set up with; a prompt cannot appear.
@@ -33,7 +34,7 @@ import {
 	readdirSync,
 	rmSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
 	EXIT_DATAERR,
@@ -112,6 +113,13 @@ export interface FetchOptions {
 	readonly allowLoopbackHttp?: boolean
 	/** Test only: replaces `fetch`. */
 	readonly fetchImpl?: typeof fetch
+	/** Test only: how a host name becomes addresses for the private-address check. */
+	readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+	/**
+	 * The marketplace block list. A download checks every address it is sent to against it, and Git
+	 * is told not to follow a redirect while it is set, since Git's own hops cannot be checked.
+	 */
+	readonly blockedMarketplaces?: readonly string[]
 	readonly timeoutMs?: number
 	/** The person asked to stop: Git is killed, a download is dropped, nothing is kept. */
 	readonly signal?: AbortSignal
@@ -352,7 +360,11 @@ export function createGitRunner(deps: RunnerDeps = {}): GitRunner {
 const defaultRunner = createGitRunner()
 
 /** The environment git runs in: the person's own, with every `GIT_*` variable removed and ours set. */
-export function gitEnvironment(base: NodeJS.ProcessEnv, allowFile: boolean): NodeJS.ProcessEnv {
+export function gitEnvironment(
+	base: NodeJS.ProcessEnv,
+	allowFile: boolean,
+	platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {}
 	for (const [key, value] of Object.entries(base))
 		if (value !== undefined && !/^GIT_/i.test(key)) env[key] = value
@@ -362,6 +374,11 @@ export function gitEnvironment(base: NodeJS.ProcessEnv, allowFile: boolean): Nod
 	env.SSH_ASKPASS_REQUIRE = 'never'
 	env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
 	env.GIT_ALLOW_PROTOCOL = allowFile ? 'https:ssh:file' : 'https:ssh'
+	// The person's own Git configuration (system, global, XDG) is not read: an `insteadOf` rule
+	// could send a clone elsewhere, a credential helper or a filter driver would run a program.
+	// ssh still finds the person's keys through HOME and the agent.
+	env.GIT_CONFIG_NOSYSTEM = '1'
+	env.GIT_CONFIG_GLOBAL = platform === 'win32' ? 'NUL' : '/dev/null'
 	env.GIT_LFS_SKIP_SMUDGE = '1'
 	env.GIT_OPTIONAL_LOCKS = '0'
 	env.LC_ALL = 'C'
@@ -373,6 +390,7 @@ export function gitEnvironment(base: NodeJS.ProcessEnv, allowFile: boolean): Nod
 export function gitSettings(
 	allowFile: boolean,
 	platform: NodeJS.Platform = process.platform,
+	followRedirects = true,
 ): string[] {
 	const nullDevice = platform === 'win32' ? 'NUL' : '/dev/null'
 	const settings = [
@@ -387,6 +405,9 @@ export function gitSettings(
 		'submodule.recurse=false',
 		'fetch.recurseSubmodules=false',
 		'core.autocrlf=false',
+		// Empty resets the list: no credential helper runs, whatever a configuration file says.
+		'credential.helper=',
+		...(followRedirects ? [] : ['http.followRedirects=false']),
 	]
 	return settings.flatMap((setting) => ['-c', setting])
 }
@@ -515,7 +536,11 @@ class Git {
 	) {
 		const allowFile = options.allowFileProtocol === true
 		this.env = gitEnvironment(options.env ?? process.env, allowFile)
-		this.settings = gitSettings(allowFile)
+		this.settings = gitSettings(
+			allowFile,
+			process.platform,
+			(options.blockedMarketplaces?.length ?? 0) === 0,
+		)
 		this.timeoutMs = options.timeoutMs ?? gitTimeoutMs(options.env ?? process.env)
 		this.runner = options.runner ?? defaultRunner
 	}
@@ -632,6 +657,8 @@ export async function cloneRepository(
 				request.dest,
 			],
 			request.url,
+			// Inside the staging folder, never the folder Namzu was started in.
+			dirname(request.dest),
 		)
 		if (sparse.length > 0)
 			await git.run(

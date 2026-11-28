@@ -350,6 +350,7 @@ function resolveConfigWithProvenance(
 	const userCfg = readYamlIfExists(userPath, (parsed) => {
 		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed
 		const mapping = parsed as Record<string, unknown>
+		for (const key of MANAGED_ONLY_PLUGIN_KEYS) dropKey(mapping, key.split('.'))
 		if (mapping.decision !== true) return parsed
 		const { decision: _shorthand, ...rest } = mapping
 		const resolved = resolveDecisionShorthand(true, {
@@ -706,9 +707,22 @@ function folderFileLabel(file: FolderConfigFile): string {
 	return `${file.name} in this project`
 }
 
+/**
+ * Plugin policy only the managed file may carry: a user, project or local file
+ * that names one has it dropped before validation, so it cannot widen what the
+ * managed file narrowed.
+ */
+const MANAGED_ONLY_PLUGIN_KEYS = [
+	'plugins.allowedMarketplaces',
+	'plugins.disableLaunchDirs',
+	'profiles.*.plugins.allowedMarketplaces',
+	'profiles.*.plugins.disableLaunchDirs',
+] as const
+
 /** Keys a project file cannot carry; see the note where the project files are read. */
 const PROJECT_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
+	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
 	'model',
 	'routing',
@@ -734,6 +748,7 @@ const PROJECT_DROPPED_KEYS = [
 /** Keys a local file cannot carry: the same limits, less the person's own taste. */
 const LOCAL_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
+	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
 	'model',
 	'routing',
@@ -2215,6 +2230,8 @@ const CONFIG_READERS: ConfigReaders = {
 			'allowedScopes',
 			'hookTimeoutMs',
 			'blockedMarketplaces',
+			'allowedMarketplaces',
+			'disableLaunchDirs',
 		])
 		for (const key of Object.keys(v)) {
 			if (!known.has(key)) {
@@ -2227,24 +2244,35 @@ const CONFIG_READERS: ConfigReaders = {
 			allowedScopes?: unknown
 			hookTimeoutMs?: unknown
 			blockedMarketplaces?: unknown
+			allowedMarketplaces?: unknown
+			disableLaunchDirs?: unknown
 		}
-		let blockedMarketplaces: readonly string[] | undefined
-		if (raw.blockedMarketplaces !== undefined) {
-			if (!Array.isArray(raw.blockedMarketplaces))
-				return invalidConfigValue(context, ['blockedMarketplaces'], 'must be a list')
-			if (raw.blockedMarketplaces.length > 500)
-				return invalidConfigValue(context, ['blockedMarketplaces'], 'may list at most 500 entries')
-			const bad = raw.blockedMarketplaces.findIndex(
+		const sourceList = (
+			key: 'blockedMarketplaces' | 'allowedMarketplaces',
+			emptyOk: boolean,
+		): readonly string[] | undefined => {
+			const value = raw[key]
+			if (value === undefined) return undefined
+			if (!Array.isArray(value)) return invalidConfigValue(context, [key], 'must be a list')
+			if (value.length > 500)
+				return invalidConfigValue(context, [key], 'may list at most 500 entries')
+			if (!emptyOk && value.length === 0) return undefined
+			const bad = value.findIndex(
 				(entry) => typeof entry !== 'string' || entry.trim() === '' || entry.length > 300,
 			)
 			if (bad >= 0)
 				return invalidConfigValue(
 					context,
-					['blockedMarketplaces', bad],
-					'must be a marketplace address such as owner/repo or host/*',
+					[key, bad],
+					'must be a marketplace address such as owner/repo, host/*, *.host or *',
 				)
-			blockedMarketplaces = (raw.blockedMarketplaces as string[]).map((entry) => entry.trim())
+			return (value as string[]).map((entry) => entry.trim())
 		}
+		const blockedMarketplaces = sourceList('blockedMarketplaces', false)
+		// An empty allow list is a policy (nothing is admitted), so it is kept.
+		const allowedMarketplaces = sourceList('allowedMarketplaces', true)
+		if (raw.disableLaunchDirs !== undefined && typeof raw.disableLaunchDirs !== 'boolean')
+			return invalidConfigValue(context, ['disableLaunchDirs'], 'must be a boolean')
 		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
 			return invalidConfigValue(context, ['enabled'], 'must be a boolean')
 		}
@@ -2289,6 +2317,8 @@ const CONFIG_READERS: ConfigReaders = {
 			...(allowedScopes !== undefined ? { allowedScopes } : {}),
 			...(raw.hookTimeoutMs !== undefined ? { hookTimeoutMs: raw.hookTimeoutMs as number } : {}),
 			...(blockedMarketplaces !== undefined ? { blockedMarketplaces } : {}),
+			...(allowedMarketplaces !== undefined ? { allowedMarketplaces } : {}),
+			...(raw.disableLaunchDirs !== undefined ? { disableLaunchDirs: raw.disableLaunchDirs } : {}),
 		}
 	},
 	// Read field by field rather than shape-only, unlike the two above.
@@ -3778,9 +3808,15 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 						...(layer.config.plugins.blockedMarketplaces ?? []),
 					]),
 				]
+				// Policy that only the managed file carries is kept from it whatever a later layer says.
+				const allowed = layer.config.plugins.allowedMarketplaces ?? out.plugins?.allowedMarketplaces
+				const noLaunchDirs =
+					layer.config.plugins.disableLaunchDirs ?? out.plugins?.disableLaunchDirs
 				out.plugins = {
 					...layer.config.plugins,
 					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
+					...(allowed !== undefined ? { allowedMarketplaces: allowed } : {}),
+					...(noLaunchDirs !== undefined ? { disableLaunchDirs: noLaunchDirs } : {}),
 				}
 				provenance[key] = layer.sourceFor(key)
 				continue

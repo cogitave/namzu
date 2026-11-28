@@ -5,8 +5,7 @@
  * is refused there before anything is written.
  */
 
-import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import { EXIT_DATAERR } from '../../../exit-codes.js'
@@ -14,7 +13,7 @@ import { FetchError, type FetchOptions } from './git.js'
 import {
 	ARCHIVE_DOWNLOAD_MAX_BYTES,
 	ARCHIVE_DOWNLOAD_TIMEOUT_MS,
-	download,
+	downloadToFile,
 	isArchiveType,
 } from './url.js'
 
@@ -31,7 +30,8 @@ export async function downloadArchive(
 	expectedSha256: string | undefined,
 	options: FetchOptions = {},
 ): Promise<ArchiveDownload> {
-	const body = await download(
+	mkdirSync(dirname(dest), { recursive: true, mode: 0o700 })
+	const { sha256, bytes } = await downloadToFile(
 		{
 			url,
 			maxBytes: ARCHIVE_DOWNLOAD_MAX_BYTES,
@@ -39,16 +39,16 @@ export async function downloadArchive(
 			acceptType: isArchiveType,
 			subject: 'archive',
 		},
+		dest,
 		options,
 	)
-	const sha256 = createHash('sha256').update(body).digest('hex')
-	if (expectedSha256 !== undefined && sha256 !== expectedSha256.toLowerCase())
+	if (expectedSha256 !== undefined && sha256 !== expectedSha256.toLowerCase()) {
+		rmSync(dest, { force: true })
 		throw new FetchError(
 			EXIT_DATAERR,
 			`The download does not match the digest the marketplace gave for it (expected ${expectedSha256.slice(0, 12)}, got ${sha256.slice(0, 12)}). Nothing was installed.`,
 			'digest',
 		)
-	mkdirSync(dirname(dest), { recursive: true, mode: 0o700 })
-	writeFileSync(dest, body, { mode: 0o600 })
-	return { file: dest, sha256, bytes: body.length }
+	}
+	return { file: dest, sha256, bytes }
 }

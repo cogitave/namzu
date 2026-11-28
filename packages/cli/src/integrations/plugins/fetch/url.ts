@@ -3,14 +3,29 @@
  * leave https: the one place a catalog file or a plugin archive is fetched.
  *
  * Nothing is sent but a plain request: no cookies, no sign-in. At most five
- * redirects are followed, and none to an address that is not https. The body
- * is read as it arrives and the download is dropped the moment it passes the
- * cap. The only way plain http is ever used is a test's own option, and only
- * for 127.0.0.1.
+ * redirects are followed, and none to an address that is not https. Every
+ * address, the first and each hop, is refused when it names a host this
+ * computer reaches inside its own network (a loopback, private, link-local or
+ * cloud metadata address, after the name is resolved) and when the block list
+ * names it. The body is read as it arrives and the download is dropped the
+ * moment it passes the cap. The only way plain http is ever used is a test's
+ * own option, and only for 127.0.0.1.
  */
 
-import { EXIT_DATAERR, EXIT_NOINPUT, EXIT_UNAVAILABLE, EXIT_USAGE } from '../../../exit-codes.js'
+import { createHash } from 'node:crypto'
+import { closeSync, openSync, rmSync, writeSync } from 'node:fs'
+
+import { privateAddressProblem } from '@namzu/sdk'
+
+import {
+	EXIT_DATAERR,
+	EXIT_NOINPUT,
+	EXIT_UNAVAILABLE,
+	EXIT_UNTRUSTED,
+	EXIT_USAGE,
+} from '../../../exit-codes.js'
 import { FetchError, type FetchOptions, cancelledFetch } from './git.js'
+import { isBlockedSource } from './policy.js'
 
 export const CATALOG_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 export const CATALOG_DOWNLOAD_TIMEOUT_MS = 30_000
@@ -52,11 +67,44 @@ export function isArchiveType(contentType: string): boolean {
 	return type !== 'text/html' && type !== 'application/json'
 }
 
-/** Download `request.url` into memory, or throw a {@link FetchError} saying why not. */
-export async function download(
+/** The refusal for one address of a download, or `undefined`: the block list, then where it points. */
+async function addressProblem(
+	url: URL,
+	declared: string,
+	options: FetchOptions,
+	signal: AbortSignal,
+): Promise<FetchError | undefined> {
+	if (isBlockedSource({ source: 'url', url: declared }, options.blockedMarketplaces))
+		return new FetchError(
+			EXIT_UNTRUSTED,
+			`${url.hostname} is on the list of sources turned off in your settings, so nothing was downloaded from it.`,
+			'blocked',
+		)
+	// The test option that allows plain http to 127.0.0.1 also lets that address through.
+	if (options.allowLoopbackHttp === true && url.hostname === '127.0.0.1') return undefined
+	const problem = await privateAddressProblem(url.hostname, {
+		...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
+		signal,
+	})
+	if (problem === undefined) return undefined
+	if (signal.aborted) return cancelledFetch()
+	return new FetchError(
+		EXIT_UNTRUSTED,
+		`${url.hostname} was not used: ${problem}. Namzu does not download from inside this computer's own network.`,
+		'private-address',
+	)
+}
+
+/**
+ * Fetch `request.url`, handing each piece of the body to `onChunk` as it arrives; throws a
+ * {@link FetchError} saying why not. `download` keeps the pieces in memory, `downloadToFile`
+ * writes them out, so an archive is never held twice.
+ */
+async function transfer(
 	request: DownloadRequest,
-	options: FetchOptions = {},
-): Promise<Buffer> {
+	options: FetchOptions,
+	onChunk: (chunk: Uint8Array) => void,
+): Promise<void> {
 	let current: URL
 	try {
 		current = new URL(options.rewriteUrl?.(request.url) ?? request.url)
@@ -83,7 +131,14 @@ export async function download(
 	}, request.timeoutMs)
 	const host = current.hostname
 	try {
+		// The first address is checked as the catalog declared it, a hop as the server named it.
+		let named = request.url
 		for (let hop = 0; ; hop++) {
+			const refused = await addressProblem(current, named, options, controller.signal)
+			if (refused !== undefined) {
+				if (options.signal?.aborted) throw cancelledFetch()
+				throw refused
+			}
 			let response: Response
 			try {
 				response = await fetcher(current.toString(), {
@@ -136,6 +191,7 @@ export async function download(
 						'redirect',
 					)
 				current = next
+				named = next.toString()
 				continue
 			}
 			if (response.status === 404 || response.status === 410)
@@ -172,9 +228,8 @@ export async function download(
 				await response.body?.cancel().catch(() => undefined)
 				throw tooBig
 			}
-			if (response.body === null) return Buffer.alloc(0)
+			if (response.body === null) return
 			const reader = response.body.getReader()
-			const chunks: Buffer[] = []
 			let total = 0
 			try {
 				for (;;) {
@@ -185,7 +240,7 @@ export async function download(
 						await reader.cancel().catch(() => undefined)
 						throw tooBig
 					}
-					chunks.push(Buffer.from(value))
+					onChunk(value)
 				}
 			} catch (error) {
 				if (error instanceof FetchError) throw error
@@ -198,12 +253,54 @@ export async function download(
 					)
 				throw new FetchError(EXIT_UNAVAILABLE, `The download from ${host} was cut off.`, 'network')
 			}
-			return Buffer.concat(chunks)
+			return
 		}
 	} finally {
 		clearTimeout(timer)
 		options.signal?.removeEventListener('abort', onAbort)
 	}
+}
+
+/** Download `request.url` into memory, or throw a {@link FetchError} saying why not. */
+export async function download(
+	request: DownloadRequest,
+	options: FetchOptions = {},
+): Promise<Buffer> {
+	const chunks: Buffer[] = []
+	await transfer(request, options, (chunk) => {
+		chunks.push(Buffer.from(chunk))
+	})
+	return Buffer.concat(chunks)
+}
+
+/**
+ * Download `request.url` straight into the file `dest` (mode 0600), hashing as it arrives, so a
+ * large archive is held in memory once, by the reader that opens it, and not twice. A failed or
+ * dropped download leaves no file.
+ */
+export async function downloadToFile(
+	request: DownloadRequest,
+	dest: string,
+	options: FetchOptions = {},
+): Promise<{ readonly sha256: string; readonly bytes: number }> {
+	const hash = createHash('sha256')
+	let bytes = 0
+	const fd = openSync(dest, 'w', 0o600)
+	try {
+		await transfer(request, options, (chunk) => {
+			hash.update(chunk)
+			bytes += chunk.byteLength
+			let written = 0
+			while (written < chunk.byteLength)
+				written += writeSync(fd, chunk, written, chunk.byteLength - written)
+		})
+	} catch (error) {
+		closeSync(fd)
+		rmSync(dest, { force: true })
+		throw error
+	}
+	closeSync(fd)
+	return { sha256: hash.digest('hex'), bytes }
 }
 
 /** A catalog file over https as text. */

@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { parseMarketplaceAddress } from '../marketplace.js'
+import { isBlockedSource, sourceKey } from './policy.js'
 import {
 	gitUrlProblem,
-	isBlockedSource,
 	isCommitId,
 	parseEntrySource,
 	parseRemoteAddress,
 	refProblem,
 	repoPathProblem,
-	sourceKey,
 } from './source.js'
 
 function source(input: string): unknown {

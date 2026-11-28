@@ -207,6 +207,9 @@ export const pluginCommand: CommandDef = {
 				isTrusted: (dir: string) => isTrusted(dir),
 				loadingOn: ctx.config.plugins?.enabled === true,
 				blockedMarketplaces: ctx.config.plugins?.blockedMarketplaces ?? [],
+				...(ctx.config.plugins?.allowedMarketplaces !== undefined
+					? { allowedMarketplaces: ctx.config.plugins.allowedMarketplaces }
+					: {}),
 				interactive,
 				ask: askYesNo,
 				now: () => new Date(),

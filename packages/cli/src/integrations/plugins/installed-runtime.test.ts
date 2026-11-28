@@ -8,7 +8,7 @@ import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import type { PluginConfig } from '../../config/schema.js'
 import { recordLayerPath, setEnabledPlugin } from './enabled-records.js'
 import { pluginDataDir } from './hook-entries.js'
-import { installedPluginsPath } from './records.js'
+import { installedPluginsPath, putKnownMarketplace } from './records.js'
 import { type CliPluginRuntime, createCliPluginRuntime } from './runtime.js'
 
 let root: string
@@ -45,6 +45,47 @@ async function start(
 }
 
 const names = (runtime: CliPluginRuntime) => runtime.list().map((p) => p.name)
+
+describe('a plugin installed before its marketplace was refused is not loaded', () => {
+	const addMarket = () =>
+		putKnownMarketplace(home, 'm', {
+			source: { source: 'github', repo: 'acme/tools' },
+			installLocation: join(home, 'plugins', 'marketplaces', 'm'),
+			lastUpdated: '2026-11-01T00:00:00.000Z',
+		})
+
+	it('loads it while nothing refuses the marketplace', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		addMarket()
+		on('user', 'ledger@m')
+		expect(names(await start({ enabled: true, blockedMarketplaces: ['other/*'] }))).toEqual([
+			'ledger',
+		])
+	})
+
+	it('does not load it once the block list names the marketplace source, by any spelling', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		addMarket()
+		on('user', 'ledger@m')
+		for (const blocked of [['acme/tools'], ['github.com'], ['*'], ['codeload.github.com/acme/*']]) {
+			const runtime = await start({ enabled: true, blockedMarketplaces: blocked })
+			expect(names(runtime), blocked.join()).toEqual([])
+			await runtime.close()
+			runtimes.pop()
+		}
+	})
+
+	it('does not load it when an allow list is set and does not name the marketplace', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		addMarket()
+		on('user', 'ledger@m')
+		expect(names(await start({ enabled: true, allowedMarketplaces: ['other/repo'] }))).toEqual([])
+		expect(names(await start({ enabled: true, allowedMarketplaces: [] }))).toEqual([])
+		expect(names(await start({ enabled: true, allowedMarketplaces: ['acme/*'] }))).toEqual([
+			'ledger',
+		])
+	})
+})
 
 describe('installed plugins are the runtime’s third source', () => {
 	it('loads a user install that the user turned on, with its skill, and keeps it off without a yes', async () => {

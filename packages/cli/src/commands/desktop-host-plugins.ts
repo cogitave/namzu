@@ -29,11 +29,8 @@ import {
 } from '../integrations/plugins/enabled-records.js'
 import { FetchError, type FetchOptions } from '../integrations/plugins/fetch/git.js'
 import { fetchMarketplace } from '../integrations/plugins/fetch/index.js'
-import {
-	type MarketplaceSource,
-	describeSource,
-	isBlockedSource,
-} from '../integrations/plugins/fetch/source.js'
+import { type SourcePolicy, sourceRefusal } from '../integrations/plugins/fetch/policy.js'
+import { type MarketplaceSource, describeSource } from '../integrations/plugins/fetch/source.js'
 import { readInstallManifest, surfaceDigest } from '../integrations/plugins/install-manifest.js'
 import {
 	type InstallPlan,
@@ -52,6 +49,8 @@ import {
 } from '../integrations/plugins/install.js'
 import {
 	currentEnabledAnswer,
+	installedPluginRefusal,
+	installedRefusalText,
 	loadInstalledManifest,
 	planInstalledPlugins,
 	readLayers,
@@ -82,14 +81,14 @@ import {
 	splitPluginId,
 } from '../integrations/plugins/records.js'
 import {
-	DOWNLOAD_BLOCKED,
-	MARKETPLACE_BLOCKED,
 	MARKETPLACE_NOTICE,
 	anotherPlace,
 	countNotInstallable,
 	describeAddition,
-	downloadBlocked,
+	downloadRefusal,
+	downloadRefusalText,
 	fetchNotes,
+	marketplaceRefusalText,
 	newStaging,
 	placeMarketplace,
 	readFetchedCatalog,
@@ -143,6 +142,8 @@ export interface PluginActionDeps {
 	readonly enableLoading: () => string
 	/** `plugins.blockedMarketplaces` of the configuration now (user and managed files). */
 	readonly blockedMarketplaces?: () => readonly string[]
+	/** `plugins.allowedMarketplaces` of the configuration now (managed file): when set, the only marketplaces admitted. */
+	readonly allowedMarketplaces?: () => readonly string[] | undefined
 	/** How downloads are made. Tests replace parts of it; the app never sets it. */
 	readonly fetch?: FetchOptions
 }
@@ -472,9 +473,11 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 
 	/** The catalog entry an id names, as a source the planner reads. */
 	const blocked = (): readonly string[] => deps.blockedMarketplaces?.() ?? []
-	/** What a download is given: the test options, and the step's signal so a cancel kills Git. */
+	const policy = (): SourcePolicy => ({ blocked: blocked(), allowed: deps.allowedMarketplaces?.() })
+	/** What a download is given: the test options, the block list for redirect hops, and the step's signal so a cancel kills Git. */
 	const fetchOf = (context?: OpContext): FetchOptions => ({
 		...(deps.fetch ?? {}),
+		...(blocked().length > 0 ? { blockedMarketplaces: blocked() } : {}),
 		...(context ? { signal: context.signal } : {}),
 	})
 	const allowFile = deps.fetch?.allowFileProtocol === true
@@ -497,6 +500,9 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 		const entry = read.catalog.entries.find((candidate) => candidate.name === name)
 		if (entry === undefined)
 			throw new Error(`Plugin "${name}" is not in marketplace "${marketplace}".`)
+		// Whatever the entry is, a plugin of a marketplace the settings refuse is not installed.
+		const marketRefused = downloadRefusal(market, undefined, policy())
+		if (marketRefused !== undefined) throw new Error(downloadRefusalText(marketRefused))
 		const resolved = await resolveEntrySource(entry, read.catalog, {
 			hosted: market.source.source === 'url',
 			...(allowFile ? { allowFileProtocol: true } : {}),
@@ -510,7 +516,8 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 			)
 		if (resolved.kind === 'remote') {
 			// Before any download: a marketplace or a source the settings block is never fetched from.
-			if (downloadBlocked(market, resolved.remote, blocked())) throw new Error(DOWNLOAD_BLOCKED)
+			const refused = downloadRefusal(market, resolved.remote, policy())
+			if (refused !== undefined) throw new Error(downloadRefusalText(refused))
 			return { kind: 'remote-catalog', marketplace, entry, remote: resolved.remote }
 		}
 		const commit =
@@ -580,7 +587,8 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 	const addRemote = async (source: MarketplaceSource, scope: RecordScope, context: OpContext) => {
 		const display = describeSource(source)
 		// Before anything is fetched: the settings may forbid this marketplace.
-		if (isBlockedSource(source, blocked())) throw new Error(MARKETPLACE_BLOCKED)
+		const refusal = sourceRefusal(source, policy())
+		if (refusal !== undefined) throw new Error(marketplaceRefusalText(refusal))
 		const known = knownRead()
 		const staging = newStaging(home)
 		try {
@@ -650,7 +658,10 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 					remote: true,
 					description: line(describeAddition(address.source)),
 					notice: MARKETPLACE_NOTICE,
-					...(isBlockedSource(address.source, blocked()) ? { blocked: MARKETPLACE_BLOCKED } : {}),
+					...(() => {
+						const refusal = sourceRefusal(address.source, policy())
+						return refusal !== undefined ? { blocked: marketplaceRefusalText(refusal) } : {}
+					})(),
 				}
 			return {
 				source: line(address.path),
@@ -693,6 +704,8 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 					if (error instanceof Error && error.message.startsWith('Not a marketplace')) throw error
 					throw new Error(`${line(real)} was not found.`)
 				}
+				const localRefusal = sourceRefusal({ source: kind, path: real }, policy())
+				if (localRefusal !== undefined) throw new Error(marketplaceRefusalText(localRefusal))
 				context.check()
 				context.progress('reading')
 				const read = readCatalog(real, kind)
@@ -884,6 +897,9 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 							home,
 							now: new Date(now()),
 							blockedMarketplaces: blocked(),
+							...(deps.allowedMarketplaces?.() !== undefined
+								? { allowedMarketplaces: deps.allowedMarketplaces() as readonly string[] }
+								: {}),
 							fetch: fetchOf(context),
 						})
 						if (row.outcome === 'failed') {
@@ -1156,6 +1172,10 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 				)
 			)
 				throw new Error(`${id} is not installed for this folder or for you.`)
+			if (record.enabled) {
+				const refusal = installedPluginRefusal(home, id, policy())
+				if (refusal !== undefined) throw new Error(installedRefusalText(id, refusal))
+			}
 			const path = recordLayerPath(scope, { home, cwd: effectiveCwd() })
 			const own = readRecordLayer(path)
 			if (own.state === 'unreadable')
@@ -1406,6 +1426,7 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 			cwd: effectiveCwd(),
 			projectTrusted: trusted(),
 			allowedScopes: ['user', 'project'],
+			policy: policy(),
 		})
 		const listed = new Set(view.plugins.map((plugin) => plugin.name))
 		const missing = plan.candidates.filter((candidate) => !listed.has(candidate.name))

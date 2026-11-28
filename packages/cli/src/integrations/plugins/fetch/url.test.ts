@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import {
 	CATALOG_DOWNLOAD_MAX_BYTES,
 	MAX_REDIRECTS,
 	download,
+	downloadToFile,
 	fetchCatalogText,
 	isArchiveType,
 	isCatalogType,
@@ -39,6 +40,8 @@ afterEach(async () => {
 
 // The fake server is plain http on 127.0.0.1, which only the test option allows.
 const loopback = { allowLoopbackHttp: true } as const
+// A name that resolves to a public address, so a test with a fake `fetch` needs no DNS.
+const publicHost = async (): Promise<readonly string[]> => ['93.184.216.34']
 
 async function failure(promise: Promise<unknown>): Promise<FetchError> {
 	try {
@@ -175,7 +178,9 @@ describe('the time limit, on a fake clock', () => {
 				new Promise((_resolve, reject) => {
 					init.signal.addEventListener('abort', () => reject(new Error('aborted')))
 				})) as unknown as typeof fetch
-			const pending = failure(fetchCatalogText('https://example.com/m.json', { fetchImpl }))
+			const pending = failure(
+				fetchCatalogText('https://example.com/m.json', { fetchImpl, resolve: publicHost }),
+			)
 			await vi.advanceTimersByTimeAsync(29_999)
 			let settled = false
 			void pending.then(() => {
@@ -289,5 +294,153 @@ describe('download', () => {
 				signal: controller.signal,
 			}),
 		).rejects.toMatchObject({ kind: 'cancelled' })
+	})
+})
+
+describe('where a download may go', () => {
+	/** A fake `fetch` that answers from a table of address to response, and records what it was asked. */
+	function table(answers: Record<string, () => Response>): {
+		fetchImpl: typeof fetch
+		asked: string[]
+	} {
+		const asked: string[] = []
+		const fetchImpl = (async (address: string) => {
+			asked.push(String(address))
+			const answer = answers[String(address)]
+			return answer === undefined ? new Response(null, { status: 404 }) : answer()
+		}) as unknown as typeof fetch
+		return { fetchImpl, asked }
+	}
+	const redirect = (to: string) => () =>
+		new Response(null, { status: 302, headers: { location: to } })
+	const body = () =>
+		new Response('{"name":"x"}', { headers: { 'content-type': 'application/json' } })
+	const resolve = async (name: string): Promise<readonly string[]> =>
+		name === 'internal.test' ? ['10.0.0.8'] : ['93.184.216.34']
+
+	it('checks the block list on every redirect hop, not only on the declared address', async () => {
+		const { fetchImpl, asked } = table({
+			'https://allowed.test/a': redirect('https://blocked.test/a.json'),
+			'https://blocked.test/a.json': body,
+		})
+		const error = await failure(
+			fetchCatalogText('https://allowed.test/a', {
+				fetchImpl,
+				resolve,
+				blockedMarketplaces: ['blocked.test'],
+			}),
+		)
+		expect(error).toMatchObject({ code: 77, kind: 'blocked' })
+		expect(asked).toEqual(['https://allowed.test/a'])
+		// The same redirect is followed when nothing blocks it.
+		const open = table({
+			'https://allowed.test/a': redirect('https://blocked.test/a.json'),
+			'https://blocked.test/a.json': body,
+		})
+		expect(
+			await fetchCatalogText('https://allowed.test/a', { fetchImpl: open.fetchImpl, resolve }),
+		).toBe('{"name":"x"}')
+		expect(open.asked).toHaveLength(2)
+	})
+
+	it('reads a hop to a GitHub content host as the repository the block list names', async () => {
+		const { fetchImpl, asked } = table({
+			'https://allowed.test/a': redirect('https://codeload.github.com/acme/x/zip/refs/heads/main'),
+		})
+		const error = await failure(
+			download(
+				{
+					url: 'https://allowed.test/a',
+					maxBytes: 1000,
+					timeoutMs: 1000,
+					acceptType: isArchiveType,
+					subject: 'archive',
+				},
+				{ fetchImpl, resolve, blockedMarketplaces: ['acme/x'] },
+			),
+		)
+		expect(error.kind).toBe('blocked')
+		expect(asked).toHaveLength(1)
+	})
+
+	it('refuses an address inside this computer: a name that resolves there, a literal, and a redirect to either', async () => {
+		const { fetchImpl, asked } = table({
+			'https://public.test/a': redirect('https://internal.test/b'),
+			'https://public.test/meta': redirect('https://169.254.169.254/latest/'),
+			'https://internal.test/b': body,
+			'https://169.254.169.254/latest/': body,
+		})
+		const options = { fetchImpl, resolve }
+		for (const address of [
+			'https://internal.test/b',
+			'https://169.254.169.254/latest/',
+			'https://[::1]/x',
+			'https://127.0.0.1/x',
+			'https://public.test/a',
+			'https://public.test/meta',
+		]) {
+			const error = await failure(fetchCatalogText(address, options))
+			expect(error, address).toMatchObject({ code: 77, kind: 'private-address' })
+		}
+		// Only the public hop was ever requested; nothing was sent to the inside.
+		expect(asked).toEqual(['https://public.test/a', 'https://public.test/meta'])
+	})
+
+	it('refuses a name that cannot be resolved rather than guessing it is public', async () => {
+		const { fetchImpl, asked } = table({})
+		const error = await failure(
+			fetchCatalogText('https://nowhere.test/a', {
+				fetchImpl,
+				resolve: async () => {
+					throw new Error('ENOTFOUND')
+				},
+			}),
+		)
+		expect(error.kind).toBe('private-address')
+		expect(asked).toEqual([])
+	})
+
+	it("still reaches the test option's own loopback server", async () => {
+		handler = (_request, response) =>
+			response.writeHead(200, { 'content-type': 'application/json' }).end('{"name":"x"}')
+		expect(await fetchCatalogText(`${base}/m.json`, loopback)).toBe('{"name":"x"}')
+	})
+})
+
+describe('downloading an archive to a file', () => {
+	const request = (address: string, maxBytes = 1024) => ({
+		url: address,
+		maxBytes,
+		timeoutMs: 5000,
+		acceptType: isArchiveType,
+		subject: 'archive',
+	})
+
+	it('writes straight to the file with the digest of what arrived, and leaves nothing when it fails', async () => {
+		const bytes = Buffer.from('PK\u0003\u0004 some archive bytes')
+		handler = (incoming, response) =>
+			incoming.url === '/big'
+				? response.writeHead(200, { 'content-type': 'application/zip' }).end(Buffer.alloc(5000))
+				: response.writeHead(200, { 'content-type': 'application/zip' }).end(bytes)
+		const dest = join(root, 'a.zip')
+		const done = await downloadToFile(request(`${base}/a`), dest, loopback)
+		expect(done).toEqual({
+			sha256: createHash('sha256').update(bytes).digest('hex'),
+			bytes: bytes.length,
+		})
+		expect(readFileSync(dest)).toEqual(bytes)
+		const tooBig = join(root, 'big.zip')
+		const error = await failure(downloadToFile(request(`${base}/big`, 100), tooBig, loopback))
+		expect(error.kind).toBe('size')
+		expect(existsSync(tooBig)).toBe(false)
+		const blocked = join(root, 'blocked.zip')
+		writeFileSync(blocked, 'stale')
+		const refused = await failure(
+			downloadToFile(request('https://blocked.test/a.zip'), blocked, {
+				blockedMarketplaces: ['blocked.test'],
+			}),
+		)
+		expect(refused.kind).toBe('blocked')
+		expect(existsSync(blocked)).toBe(false)
 	})
 })

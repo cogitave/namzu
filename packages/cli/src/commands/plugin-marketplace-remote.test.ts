@@ -75,6 +75,7 @@ interface Options {
 	interactive?: boolean
 	answers?: boolean[]
 	blocked?: string[]
+	allowed?: string[]
 	loadingOn?: boolean
 }
 interface Result {
@@ -112,6 +113,7 @@ async function exec(
 		now: () => now,
 		enableLoading: () => 'Plugin loading is on.',
 		blockedMarketplaces: options.blocked ?? [],
+		...(options.allowed !== undefined ? { allowedMarketplaces: options.allowed } : {}),
 		fetch: fetchOptions(),
 	}
 	const code = await fn(deps)
@@ -264,10 +266,14 @@ describe('namzu plugin marketplace add, from a repository', () => {
 			expect(result.err).toBe('Adding this marketplace is turned off in your settings.\n')
 		}
 		expect(rewrites).toEqual([])
-		// A folder on this computer is its own consent and is not an address.
+		// A folder on this computer is a source too: `*` names it, an address entry does not.
 		const dir = join(root, 'folder-market')
 		write(dir, catalog([], 'folder-market'))
-		expect((await market(['add', dir, '--yes'], { blocked: ['*'] })).code).toBe(0)
+		expect((await market(['add', dir, '--yes'], { blocked: ['acme/*'] })).code).toBe(0)
+		write(join(root, 'other-market'), catalog([], 'other-market'))
+		expect(
+			(await market(['add', join(root, 'other-market'), '--yes'], { blocked: ['*'] })).code,
+		).toBe(77)
 	})
 
 	it('says plainly: not a marketplace, repository not found, a bad flag, and refuses the same name from another source', async () => {
@@ -520,6 +526,50 @@ describe('namzu plugin marketplace remove and list, for a downloaded marketplace
 	})
 })
 
+describe('plugins.allowedMarketplaces', () => {
+	const notAllowed =
+		'Adding this marketplace is not allowed: your settings name the only marketplaces that may be added, and it is not one of them.\n'
+
+	it('adds only what the list names, before any download, exit 77', async () => {
+		const refused = await market(['add', 'acme/team-tools', '--yes'], { allowed: ['other/*'] })
+		expect(refused.code).toBe(77)
+		expect(refused.err).toBe(notAllowed)
+		expect((await market(['add', 'acme/team-tools', '--yes'], { allowed: [] })).code).toBe(77)
+		expect(rewrites).toEqual([])
+		const { repo } = teamRepo()
+		addresses.set(GITHUB, repo.url)
+		const added = await market(['add', 'acme/team-tools', '--yes'], { allowed: ['acme/*'] })
+		expect(added.code, added.err).toBe(0)
+	})
+
+	it('treats a folder on this computer as a source: refused unless a path entry names it', async () => {
+		const dir = join(root, 'folder-market')
+		write(dir, catalog([], 'folder-market'))
+		const refused = await market(['add', dir, '--yes'], { allowed: ['acme/*'] })
+		expect(refused.code).toBe(77)
+		expect(refused.err).toBe(notAllowed)
+		expect((await market(['add', dir, '--yes'], { allowed: [root] })).code).toBe(0)
+	})
+
+	it('refuses to install from, or refresh, a marketplace the list does not name', async () => {
+		const { repo } = teamRepo()
+		addresses.set(GITHUB, repo.url)
+		expect((await market(['add', 'acme/team-tools', '--yes'])).code).toBe(0)
+		const install = await plugin('install', ['ledger@team-tools', '--yes'], {
+			allowed: ['other/*'],
+		})
+		expect(install.code).toBe(77)
+		expect(install.err).toContain('is not allowed')
+		const update = await market(['update', 'team-tools'], { allowed: ['other/*'] })
+		expect(update.code).toBe(69)
+		expect(update.out).toContain('refreshing it is not allowed')
+		const ok = await plugin('install', ['ledger@team-tools', '--yes'], {
+			allowed: ['acme/team-tools'],
+		})
+		expect(ok.code, ok.err).toBe(0)
+	})
+})
+
 describe('namzu plugin install, from entries that are downloaded', () => {
 	async function addTeam(): Promise<{ repo: TestRepo; head: string }> {
 		const made = teamRepo()
@@ -733,8 +783,8 @@ describe('namzu plugin install, from entries that are downloaded', () => {
 		const blockedMarket = await plugin('install', ['ledger@team-tools', '--yes'], {
 			blocked: ['acme/team-tools'],
 		})
-		// A local entry of a blocked marketplace is not a download, and still installs; a remote entry is refused first.
-		expect(blockedMarket.code).toBe(0)
+		// Nothing installs from a blocked marketplace, a local entry of it included.
+		expect(blockedMarket.code).toBe(77)
 		const remoteEntry = await plugin('install', ['remote-one@team-tools', '--yes'], {
 			blocked: ['acme/remote-one'],
 		})

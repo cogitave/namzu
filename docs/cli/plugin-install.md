@@ -87,8 +87,9 @@ plugin installed from a file or a folder gets the marketplace id `local-uploads`
    a folder is not copied and is reported; `.git`, `__MACOSX` and `.DS_Store`
    are left out; at most 20 000 files and 256 MiB are copied. An archive goes
    through the shared zip checks first (5 000 entries, 256 MiB unpacked, a
-   ratio of 100, no path that climbs out, no two names that differ only by case,
-   no link or device, at most 200 MiB), and one wrapping folder is stepped into.
+   ratio of 100, no path that climbs out, no two names that differ only by case or
+   accent spelling, no name that is unsafe on Windows (`CON`, `NUL`, `COM1`, a part
+   ending in a dot or a space, a colon), no link or device, at most 200 MiB), and one wrapping folder is stepped into.
    A folder that holds the Namzu home is refused.
 2. The copy is read in its own layout. A plugin-level refusal (a bad name, a
    version with characters a folder name cannot hold, an entry whose catalog name
@@ -210,7 +211,7 @@ repository, or null), `layout`, `findings`, `surface`, `surfaceSha256`, `invento
 | 66 | not found, or an install record that cannot be read (nothing is changed and the file is kept) |
 | 69 | unavailable: `git` is missing, the host could not be reached, a download timed out, or an entry that Namzu does not install (`npm`, `command`) |
 | 75 | a yes is needed and none can be asked |
-| 77 | the folder is not trusted, or `plugins.blockedMarketplaces` refuses the marketplace |
+| 77 | the folder is not trusted, or `plugins.blockedMarketplaces` refuses the marketplace, or `plugins.allowedMarketplaces` does not name it, or a download would reach an address inside this computer's own network |
 
 ## Update, uninstall, prune
 

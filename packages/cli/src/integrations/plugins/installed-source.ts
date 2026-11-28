@@ -29,6 +29,7 @@ import {
 	recordLayerPath,
 	resolveEnabled,
 } from './enabled-records.js'
+import { type Refusal, type SourcePolicy, sourceRefusal } from './fetch/policy.js'
 import { verifyInstalledCopy } from './install-manifest.js'
 import {
 	type InstallRecord,
@@ -36,6 +37,7 @@ import {
 	installedPluginDataFolder,
 	installedPluginsPath,
 	readInstalledPlugins,
+	readKnownMarketplaces,
 	realPathOrResolved,
 	samePath,
 	splitPluginId,
@@ -73,6 +75,47 @@ export interface PlanInstalledOptions {
 	/** The folder is trusted: only then are its records and settings files read. */
 	readonly projectTrusted: boolean
 	readonly allowedScopes: readonly PluginScope[]
+	/**
+	 * The marketplace lists of the settings. A plugin whose marketplace's recorded source is blocked
+	 * now, or is not among the allowed sources, is reported and not loaded, whenever it was installed.
+	 */
+	readonly policy?: SourcePolicy
+}
+
+/** The policy a plugin configuration states: its block list and its allow list. */
+export function sourcePolicyOf(
+	config:
+		| {
+				readonly blockedMarketplaces?: readonly string[] | undefined
+				readonly allowedMarketplaces?: readonly string[] | undefined
+		  }
+		| undefined,
+): SourcePolicy {
+	return { blocked: config?.blockedMarketplaces, allowed: config?.allowedMarketplaces }
+}
+
+/** The sentence for an installed plugin the policy no longer admits. */
+export function installedRefusalText(id: string, refusal: Refusal): string {
+	return refusal === 'blocked'
+		? `${id} was not loaded: its marketplace is turned off in your settings.`
+		: `${id} was not loaded: its marketplace is not among the sources your settings allow.`
+}
+
+/**
+ * Why the policy refuses an installed plugin, judged by the recorded source of its marketplace, or
+ * `undefined`. A plugin whose marketplace is no longer recorded (or whose list cannot be read) is
+ * not judged here.
+ */
+export function installedPluginRefusal(
+	home: string,
+	id: string,
+	policy: SourcePolicy,
+): Refusal | undefined {
+	if ((policy.blocked?.length ?? 0) === 0 && policy.allowed === undefined) return undefined
+	const known = readKnownMarketplaces(home)
+	if (known.state === 'unreadable') return undefined
+	const market = known.marketplaces.get(splitPluginId(id).marketplace)
+	return market === undefined ? undefined : sourceRefusal(market.source, policy)
 }
 
 /** A record's scope as `plugins.allowedScopes` counts it: a local record is the project's. */
@@ -125,6 +168,10 @@ export function planInstalledPlugins(options: PlanInstalledOptions): InstalledPl
 	for (const bad of read.invalid)
 		problems.push({ id: bad.id, message: `A record of ${bad.id} was skipped: ${bad.reason}.` })
 
+	const policy = options.policy
+	const policyActive =
+		policy !== undefined && ((policy.blocked?.length ?? 0) > 0 || policy.allowed !== undefined)
+	const known = policyActive ? readKnownMarketplaces(home) : undefined
 	const candidates: InstalledCandidate[] = []
 	for (const [id, records] of [...read.plugins.entries()].sort(([a], [b]) => a.localeCompare(b))) {
 		const applicable = records.filter((record) => {
@@ -135,6 +182,17 @@ export function planInstalledPlugins(options: PlanInstalledOptions): InstalledPl
 		if (applicable.length === 0) continue
 		const chosen = [...applicable].sort((a, b) => SPECIFICITY[b.scope] - SPECIFICITY[a.scope])[0]
 		if (chosen === undefined) continue
+		if (policy !== undefined && known !== undefined && known.state !== 'unreadable') {
+			const market = known.marketplaces.get(splitPluginId(id).marketplace)
+			const refusal = market === undefined ? undefined : sourceRefusal(market.source, policy)
+			if (refusal !== undefined) {
+				problems.push({
+					id,
+					message: installedRefusalText(id, refusal),
+				})
+				continue
+			}
+		}
 		const verdict = verifyInstalledCopy(home, id, chosen.installPath, chosen.surfaceSha256)
 		if (!verdict.ok) {
 			problems.push({ id, message: `${id}: ${verdict.message}` })
