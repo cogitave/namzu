@@ -219,17 +219,33 @@ describe('browser session reachability', () => {
 })
 
 describe('headless surfaces never ask for the browser', () => {
-	// exec, exec --json and drain build their own
-	// session options. None of them may name the browser: a signed-in
-	// browser with nobody at the window is exactly what they must not get.
-	it.each(['../../commands/exec.ts', '../../commands/exec-json.ts', '../../commands/drain.ts'])(
-		'%s passes no browser option',
+	// exec, exec --json and drain build their own session options. A signed-in
+	// browser with nobody at the window is exactly what they must not get from
+	// the saved setting. drain never names it; exec and exec --json name it only
+	// behind their own `--browser` flag (not under --bare), through the headless
+	// builder that runs it unattended.
+	it('drain passes no browser option', () => {
+		const text = readFileSync(new URL('../../commands/drain.ts', import.meta.url), 'utf8')
+		expect(text).not.toMatch(/\bbrowser\s*:/)
+		expect(text).not.toMatch(/createBrowserControl|createBrowserTools/)
+	})
+
+	it.each(['../../commands/exec.ts', '../../commands/exec-json.ts'])(
+		'%s names the browser only for its --browser flag, unattended',
 		(file) => {
 			const text = readFileSync(new URL(file, import.meta.url), 'utf8')
-			expect(text).not.toMatch(/\bbrowser\s*:/)
 			expect(text).not.toMatch(/createBrowserControl|createBrowserTools/)
+			expect(text).toMatch(/flags\.browser && !ctx\.bare\s*\?\s*headlessBrowser\(/)
+			const named = text.match(/\bbrowser\s*:/g) ?? []
+			expect(named).toHaveLength(1)
+			expect(text).toMatch(/\.\.\.\(browserRun \? \{ browser: browserRun\.browser \} : \{\}\)/)
 		},
 	)
+
+	it('the headless builder runs the browser unattended', () => {
+		const text = readFileSync(new URL('../../commands/exec-browser.ts', import.meta.url), 'utf8')
+		expect(text).toMatch(/mode: 'unattended'/)
+	})
 
 	it('acp asks for it only for the desktop application, never for a bare client', () => {
 		const text = readFileSync(new URL('../../commands/acp.ts', import.meta.url), 'utf8')
