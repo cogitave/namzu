@@ -68,14 +68,7 @@ import { changedPaths, commitButtonState } from './commit-model.js'
 import type { AddMenuToolServers } from './composer-add-menu.js'
 import { historyEntries } from './composer-history.js'
 import { closedModeFallback, offeredPermissionModes } from './composer-permissions.js'
-import {
-	type ComposerPlugin,
-	type ComposerPluginInventory,
-	type ComposerPublicPlugin,
-	type PluginCollection,
-	type PluginSelection,
-	pluginRowId,
-} from './composer-plugins.js'
+import type { ComposerPluginInventory } from './composer-plugins.js'
 import { Composer } from './composer.js'
 import { type ComputerChatLayout, useComputerChatMotion } from './computer-chat-motion.js'
 import { ComputerInputRetiredError, computerSurfaceOwnsFocus } from './computer-input-focus.js'
@@ -83,7 +76,6 @@ import { ComputerInputQueue, computerInputOwnerMatches } from './computer-input-
 import { ComputerKeyboardOwners } from './computer-keyboard-owner.js'
 import { createComputerReadScheduler } from './computer-read-pace.js'
 import { computerWorkspaceIds } from './computer-workspace-toolbar.js'
-import { configSettingId } from './config-settings-model.js'
 import { ConfirmRemovalDialog } from './confirm-removal-dialog.js'
 import type { ContextPanelSource } from './context-panel.js'
 import { ConversationActionsMenu } from './conversation-actions-menu.js'
@@ -112,6 +104,8 @@ import {
 } from './conversation-tabs.js'
 import { useConversationUnread } from './conversation-unread-store.js'
 import { copyPlainText } from './copy-button.js'
+import type { CustomizeTab } from './customize-model.js'
+import { CustomizePage } from './customize-page.js'
 import { holdsDiscardableDraft } from './discard-draft.js'
 import { signInHelpFor } from './engine-setup.js'
 import { setEngineSignedOut } from './engine-sign-in.js'
@@ -165,6 +159,7 @@ import {
 import { KeepAwakeItem } from './keep-awake.js'
 import { LinkRoutedToasts } from './link-route.js'
 import { LocalSpeechReadAloud } from './local-speech-settings.js'
+import { requestAddConnector } from './mcp-servers-model.js'
 import { MessageActions } from './message-actions.js'
 import {
 	invalidateModelCatalogueDisplayCache,
@@ -246,7 +241,7 @@ import { type PasteRange, addPaste, confirmedRanges, trackEdit } from './paste-r
 import { pendingMessages } from './pending-messages.js'
 import type { PendingActions } from './pending-tail.js'
 import { plainError, plainErrorText } from './plain-error.js'
-import { PluginsPage, PluginsSidebar } from './plugins-page.js'
+import { NEW_PLUGIN_EVENT, NEW_PLUGIN_PROMPT } from './plugin-create.js'
 import {
 	EMPTY_CONVERSATION_TITLE,
 	emptyProjectConversation,
@@ -263,6 +258,7 @@ import { projectStage } from './project-stage.js'
 import { ProjectConnecting, ProjectFolderMissing, ProjectOpenError } from './project-views.js'
 import { ProviderNameContext } from './provider-name-context.js'
 import { quickEntryReadyToSend } from './quick-entry-ready.js'
+import { RecordingReview } from './record-review.js'
 import { RenameConversationDialog } from './rename-conversation-dialog.js'
 import { RestoreSkeleton } from './restore-skeleton.js'
 import { retryableReply } from './retry-reply.js'
@@ -331,6 +327,7 @@ import { usePalComputerSetup } from './use-pal-computer-setup.js'
 import { usePalOperatorMessages } from './use-pal-operator-messages.js'
 import { usePalStarts } from './use-pal-starts.js'
 import { usePullRequest } from './use-pull-request.js'
+import { useRecording } from './use-recording.js'
 import { useTranscriptScroll } from './use-transcript-scroll.js'
 import { useUndoKept } from './use-undo-kept.js'
 import { useBargeIn, useSpokenReplies, useVoiceInput } from './use-voice-input.js'
@@ -917,7 +914,7 @@ export function App({
 		return () => window.removeEventListener('keydown', key)
 	}, [toggleSidebar, commandOpen])
 	const setAppearance = onAppearanceChange
-	const [railSection, setRailSection] = useState<'spaces' | 'plugins' | null>(null)
+	const [railSection, setRailSection] = useState<'spaces' | 'customize' | null>(null)
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
 	const [settingsFocus, setSettingsFocus] = useState<string>()
 	// Counts every ask to open Settings, so a repeated ask for the same row still reaches the dialog.
@@ -929,8 +926,10 @@ export function App({
 	settingsOpenRef.current = settingsOpen
 	/** The control that had the focus when Settings opened, so closing puts it back. */
 	const settingsOpener = useRef<HTMLElement | null>(null)
-	/** Plugins replaces the conversation with a page of its own. */
-	const pageOpen = railSection === 'plugins'
+	/** Customize replaces the conversation with a page of its own. */
+	const pageOpen = railSection === 'customize'
+	/** The tab Customize opens on: the one left last, for as long as the window lives. */
+	const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills')
 	// Read at all times: it decides whether the strip of tabs or the bar stands above the conversation.
 	const desktopSettings = useDesktopSettings(api, true)
 	useAppearancePrefs(desktopSettings.settings)
@@ -950,7 +949,7 @@ export function App({
 	useEffect(() => {
 		const previous = previousRailSection.current
 		previousRailSection.current = railSection
-		if (previous === 'plugins' && railSection === null)
+		if (previous === 'customize' && railSection === null)
 			input.current?.focus({ preventScroll: true })
 	}, [railSection])
 	// The panes beside the conversation are showing. What they hold is the layout below; this flag is
@@ -2141,81 +2140,6 @@ export function App({
 		pluginOwner.current.key = pluginsKey
 		pluginOwner.current.generation++
 	}
-	const [pluginCollection, setPluginCollection] = useState<PluginCollection>('public')
-	const [pluginSelection, setPluginSelection] = useState<
-		PluginSelection & {
-			key: string
-			generation: number
-		}
-	>()
-	const selectedPlugin =
-		pluginSelection?.key === pluginsKey &&
-		pluginSelection.generation === pluginOwner.current.generation
-			? pluginSelection
-			: undefined
-	useEffect(() => {
-		if (railSection !== 'plugins') setPluginSelection(undefined)
-	}, [railSection])
-	const openPluginDetails = (
-		plugin: ComposerPlugin | ComposerPublicPlugin,
-		collection: PluginCollection,
-	) => {
-		if (!project?.trusted || project.status !== 'ready' || pluginOwner.current.key !== pluginsKey)
-			return
-		setPluginSelection({
-			key: pluginsKey,
-			generation: pluginOwner.current.generation,
-			collection,
-			name: plugin.name,
-			scope: 'scope' in plugin ? plugin.scope : undefined,
-		})
-		setPluginCollection(collection)
-		setSideOpen(false)
-	}
-	const tryPlugin = (plugin: ComposerPlugin) => {
-		const view = pluginStates[pluginsKey]?.value
-		if (
-			!sessionId ||
-			pal ||
-			!project?.trusted ||
-			!palCanWork ||
-			project.status !== 'ready' ||
-			!view?.live ||
-			pluginStates[pluginsKey]?.loading ||
-			!view.plugins.some(
-				(entry) =>
-					entry.name === plugin.name && entry.scope === plugin.scope && entry.status === 'enabled',
-			)
-		)
-			return
-		const generation = pluginOwner.current.generation
-		setRailSection(null)
-		setPalsPage(false)
-		setSideOpen(false)
-		requestAnimationFrame(() => {
-			if (pluginOwner.current.key !== pluginsKey || pluginOwner.current.generation !== generation)
-				return
-			paneRoot.current
-				?.querySelector<HTMLTextAreaElement>('.composer-input')
-				?.focus({ preventScroll: true })
-		})
-	}
-	const returnToPlugins = (focusSearch: boolean) => {
-		const selected = selectedPlugin
-		const generation = pluginOwner.current.generation
-		setPluginSelection(undefined)
-		setSideOpen(false)
-		requestAnimationFrame(() => {
-			if (pluginOwner.current.key !== pluginsKey || pluginOwner.current.generation !== generation)
-				return
-			const row = !focusSearch && selected ? document.getElementById(pluginRowId(selected)) : null
-			;(row ?? document.getElementById('installed-plugin-search'))?.focus({
-				preventScroll: true,
-			})
-		})
-	}
-	const backToPlugins = () => returnToPlugins(false)
-	const searchPlugins = () => returnToPlugins(true)
 	const loadPlugins = useCallback(async () => {
 		const targetProject = projectId
 		const targetSession = sessionId
@@ -2658,6 +2582,8 @@ export function App({
 				setLimitsView(event.limits)
 				return
 			}
+			// A marketplace or plugin step's phase belongs to the page that started it, not to a conversation.
+			if (event.kind === 'op-progress') return
 			// The Extensions page and the window mark listen for their own event.
 			if (event.kind === 'extensions-state') return
 			// A page of an extension speaks to its own host, not to a conversation.
@@ -4928,7 +4854,7 @@ export function App({
 		if (focused)
 			onShellState({
 				page:
-					railSection === 'plugins'
+					railSection === 'customize'
 						? railSection
 						: palsPage
 							? 'pals'
@@ -5489,15 +5415,19 @@ export function App({
 		setSideOpen(false)
 	}
 	const closeSettings = () => setSettingsOpen(false)
-	/** Settings' Extensions row: the dialog closes and the Plugins page opens in its place. */
-	const showPluginsFromSettings = () => {
+	/** Opens Customize on a tab: from the rail, a slash command, a link in a card, or Settings. */
+	const openCustomize = (tab?: CustomizeTab) => {
 		abandonTabRestore()
 		navigation.current += 1
 		setPalScreen(undefined)
 		setPalsPage(false)
-		setRailSection('plugins')
+		if (tab) setCustomizeTab(tab)
+		setRailSection('customize')
 		setSettingsOpen(false)
+		setSideOpen(false)
 	}
+	const openCustomizeRef = useRef(openCustomize)
+	openCustomizeRef.current = openCustomize
 	const settingsReturnFocus = () =>
 		settingsOpener.current?.isConnected && settingsOpener.current.getClientRects().length > 0
 			? settingsOpener.current
@@ -5580,6 +5510,8 @@ export function App({
 	const openSettingsRef = useRef(openSettings)
 	openSettingsRef.current = openSettings
 	// Settings > Skills > New skill: a new conversation that opens with the skill request in its box.
+	const sessionIdRef = useRef(sessionId)
+	sessionIdRef.current = sessionId
 	const newConversationRef = useRef(newConversation)
 	newConversationRef.current = newConversation
 	useEffect(() => {
@@ -5588,15 +5520,71 @@ export function App({
 			setSettingsOpen(false)
 			void act(newConversationRef.current)
 		}
-		// The saved-skill card's link: Settings on the Skills list.
-		const openSkills = () => openSettingsRef.current('agent', configSettingId('skills.disabled'))
+		// The saved-skill card's link: Customize on the Skills tab.
+		const openSkills = () => openCustomizeRef.current('skills')
+		// Plugins, Add, Create with Namzu: the request waits in the box, unsent.
+		const startPlugin = () => {
+			setSettingsOpen(false)
+			// An empty conversation with nothing typed in it takes the request, so no second tab is left behind.
+			const current = sessionIdRef.current
+			const empty = current ? threadsRef.current[current] : undefined
+			if (
+				current &&
+				empty &&
+				empty.messages.length === 0 &&
+				!empty.running &&
+				!draftsRef.current[current]?.trim()
+			) {
+				draftsRef.current[current] = NEW_PLUGIN_PROMPT
+				setDrafts((all) => ({ ...all, [current]: NEW_PLUGIN_PROMPT }))
+				void api.saveDraft(current, NEW_PLUGIN_PROMPT).catch(() => undefined)
+				setConversationSelection(null)
+				setPalScreen(undefined)
+				setRailSection(null)
+				setPalsPage(false)
+				setSideOpen(false)
+				setJobsOpen(false)
+				requestAnimationFrame(() => input.current?.focus())
+				return
+			}
+			pendingSeed.current = NEW_PLUGIN_PROMPT
+			void act(newConversationRef.current)
+		}
 		window.addEventListener(NEW_SKILL_EVENT, start)
+		window.addEventListener(NEW_PLUGIN_EVENT, startPlugin)
 		window.addEventListener(OPEN_SKILLS_EVENT, openSkills)
 		return () => {
+			window.removeEventListener(NEW_PLUGIN_EVENT, startPlugin)
 			window.removeEventListener(NEW_SKILL_EVENT, start)
 			window.removeEventListener(OPEN_SKILLS_EVENT, openSkills)
 		}
-	}, [act])
+	}, [act, api])
+	// Record your screen: whether the Skills Add menu offers it, and the recording waiting above the box.
+	const recording = useRecording(api, {
+		onMessage: (text) => notify(text, { tone: 'warning' }),
+		// A finished recording is shown over a conversation's message box, so leave a page for it.
+		onReview: () => {
+			if (palsPage) setPalsPage(false)
+			if (railSection !== null) setRailSection(null)
+		},
+	})
+	const startRecording = async () => {
+		// The chooser says where the recording goes once it is sent: the model this project uses.
+		let provider = 'the model you have chosen'
+		const forProject = project?.trusted && project.status === 'ready' ? projectId : undefined
+		if (forProject) {
+			try {
+				const view = await api.providers(forProject)
+				const picked = view.selected
+				const label = view.available.find((entry) => entry.id === picked?.id)
+				if (picked && label)
+					provider = `${label.label} ${picked.model ?? label.defaultModel}`.trim()
+			} catch {
+				// The generic wording stands.
+			}
+		}
+		await recording.start(provider)
+	}
 	// A toast about a program that is behind opens Settings ▸ Updates in the pane that was focused last.
 	const engineUpdates = useEngineUpdates()
 	useEffect(
@@ -6704,9 +6692,10 @@ export function App({
 			slashHandlers.tasks = () => openSessionPane()
 		}
 		if (project?.trusted && !project.isChat && !externalHarness && api.mcpServers)
-			slashHandlers.mcp = () => openSettings('tools', 'mcpServers')
+			slashHandlers.mcp = () => openCustomize('connectors')
 		if (!externalHarness) slashHandlers.hooks = () => openSettings('tools', 'hooks')
 		slashHandlers.config = () => openSettings()
+		if (!externalHarness) slashHandlers.plugins = () => openCustomize('plugins')
 		slashHandlers.theme = () => openSettings('appearance')
 		slashHandlers.login = () => openSettings('models', 'models')
 		slashHandlers['release-notes'] = () => openSettings('updates')
@@ -6729,7 +6718,7 @@ export function App({
 			: {
 					view: (sessionPanelActive ? mcp.view : composerServers.view) ?? undefined,
 					onOpen: () => setToolServersWanted(true),
-					onManage: () => openSettings('tools', 'mcpServers'),
+					onManage: () => openCustomize('connectors'),
 				}
 
 	// A pane is open while the panes are showing and the layout holds it; the Session pane is its own flag.
@@ -7493,6 +7482,7 @@ export function App({
 								section={railSection ?? 'home'}
 								onHome={goHome}
 								onSearch={openCommands}
+								onCustomize={() => openCustomize()}
 								onSettings={() => openSettings()}
 								update={update}
 								onOpenUpdates={() => openSettings('updates')}
@@ -7502,6 +7492,7 @@ export function App({
 							foot={
 								<SidebarFoot
 									section={railSection ?? 'home'}
+									onCustomize={() => openCustomize()}
 									onSettings={() => openSettings()}
 									update={update}
 									onOpenUpdates={() => openSettings('updates')}
@@ -7544,7 +7535,7 @@ export function App({
 							threads={threads}
 							backgroundWork={backgroundWork}
 							unread={unreadConversations}
-							open={!pageOpen && sideOpen}
+							open={sideOpen}
 							onRemoveProject={api.removeProject ? requestProjectRemoval : undefined}
 							onRenameProject={api.renameProject ? requestProjectRename : undefined}
 							onLocateProject={
@@ -7605,53 +7596,6 @@ export function App({
 									: undefined
 							}
 						/>
-						{railSection === 'plugins' && (
-							<>
-								{sideOpen && (
-									<button
-										type="button"
-										className="scrim"
-										aria-label="Close sidebar"
-										onClick={() => setSideOpen(false)}
-									/>
-								)}
-								<aside
-									id="namzu-plugins-sidebar"
-									className={`sidebar plugins-navigation-sidebar ${sideOpen ? 'open' : ''}`}
-									inert={sideCollapsed && !sideOpen}
-									aria-hidden={sideCollapsed && !sideOpen}
-									aria-label="Customize"
-								>
-									<PluginsSidebar
-										view={pluginStates[pluginsKey]?.value}
-										loading={pluginStates[pluginsKey]?.loading ?? false}
-										disabled={!project?.trusted || project.status !== 'ready'}
-										contextLabel={project?.name}
-										onChooseSpace={showSpaces}
-										selected={selectedPlugin}
-										onOpenPlugin={(plugin) => openPluginDetails(plugin, 'personal')}
-										onBack={backToPlugins}
-										onSearch={searchPlugins}
-									/>
-									<Button
-										variant="ghost-muted"
-										size="icon-xs"
-										className="sidebar-close plugins-sidebar-close"
-										aria-label="Close sidebar"
-										onClick={() => setSideOpen(false)}
-									>
-										<XIcon />
-									</Button>
-									<SidebarFoot
-										section={railSection ?? 'home'}
-										onHome={goHome}
-										onSettings={() => openSettings()}
-										update={update}
-										onOpenUpdates={() => openSettings('updates')}
-									/>
-								</aside>
-							</>
-						)}
 					</>,
 					shell,
 				)}
@@ -7666,7 +7610,7 @@ export function App({
 				data-computer-chat={computerPage ? chatMotion.renderedLayout : undefined}
 				data-chat-minimized={computerPage && floatingChatMinimized}
 				data-page={
-					railSection === 'plugins'
+					railSection === 'customize'
 						? railSection
 						: palsPage
 							? 'pals'
@@ -7883,7 +7827,7 @@ export function App({
 						listening={listening}
 						info={desktopInfo.info}
 						infoError={desktopInfo.error}
-						onOpenPlugins={showPluginsFromSettings}
+						onOpenPlugins={() => openCustomize('plugins')}
 						onOpenFolder={
 							api.openDataFolder
 								? (kind: DataFolderKind) =>
@@ -7895,25 +7839,31 @@ export function App({
 						now={Date.now()}
 					/>
 				)}
-				{railSection === 'plugins' && (
-					<PluginsPage
+				{railSection === 'customize' && (
+					<CustomizePage
+						api={api}
+						projectId={project?.trusted && project.status === 'ready' ? projectId : undefined}
+						tab={customizeTab}
+						onTabChange={setCustomizeTab}
 						scope={pluginsKey}
 						view={pluginStates[pluginsKey]?.value}
 						loading={pluginStates[pluginsKey]?.loading ?? false}
 						disabled={!project?.trusted || project.status !== 'ready'}
 						contextLabel={project?.name}
-						onLoad={loadPlugins}
+						onLoadPlugins={loadPlugins}
 						onSetEnabled={setPluginEnabled}
 						onChooseSpace={showSpaces}
-						collection={pluginCollection}
-						onCollectionChange={(collection) => {
-							setPluginSelection(undefined)
-							setPluginCollection(collection)
+						onCreateSkill={() => window.dispatchEvent(new Event(NEW_SKILL_EVENT))}
+						onTryInChat={(name) => {
+							pendingSeed.current = `/${name} `
+							void act(newConversation)
 						}}
-						selected={selectedPlugin}
-						onOpenPlugin={openPluginDetails}
-						onTryPlugin={tryPlugin}
-						onBack={backToPlugins}
+						onOpenConnector={() => openSettings('tools', 'mcpServers')}
+						onAddConnector={() => {
+							requestAddConnector()
+							openSettings('tools', 'mcpServers')
+						}}
+						onRecordScreen={recording.available ? () => void act(startRecording) : undefined}
 					/>
 				)}
 				{palsPage && (
@@ -8544,6 +8494,23 @@ export function App({
 													),
 											}
 										: undefined
+								}
+								topSlot={
+									recording.review ? (
+										<RecordingReview
+											view={recording.review}
+											onEdit={(change) => void act(() => recording.edit(change))}
+											onDiscard={() => void act(recording.discard)}
+											onSend={async (note) => {
+												const sent = await recording.send(draftOwner, note)
+												changeDraft(
+													draftOwner,
+													draft.trim() ? `${draft}\n\n${sent.text}` : sent.text,
+												)
+												await attached.reload(draftOwner)
+											}}
+										/>
+									) : undefined
 								}
 								attachments={attached.files}
 								attachmentsBusy={attached.busy}

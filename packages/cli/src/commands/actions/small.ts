@@ -109,6 +109,55 @@ export const SKILLS_ACTIONS: readonly ActionHelp[] = [
 		],
 		example: 'namzu skills list --audit',
 	},
+	{
+		path: ['add'],
+		operands: '<file.zip|file.skill|file.md|folder>...',
+		summary:
+			'Add skills from files or folders (up to 20, 30 MB each) to your skills or the project’s.',
+		flags: [
+			{ flag: '--scope user|project', description: 'Where it lives (default user).' },
+			{ flag: '--name <skill>', description: 'Use this name instead of the file’s (one input).' },
+			{
+				flag: '--replace',
+				description: 'Replace a skill of the same name; the old one is kept in backups.',
+			},
+			{ flag: '--yes', description: 'Accept the commands it can run and a replacement.' },
+			{ flag: '--json', description: 'Print one JSON object.' },
+		],
+		example: 'namzu skills add weekly-report.zip',
+	},
+	{
+		path: ['create'],
+		operands: '<name>',
+		summary: 'Write a skill from flags, with no model.',
+		flags: [
+			{
+				flag: '--description <text>',
+				description: 'When to use it (required, at most 1024 characters).',
+			},
+			{ flag: '--instructions <text>', description: 'The instructions.' },
+			{
+				flag: '--instructions-file <path|->',
+				description: 'Read the instructions from a file or standard input.',
+			},
+			{ flag: '--scope user|project', description: 'Where it lives (default user).' },
+			{ flag: '--replace', description: 'Replace a skill of the same name.' },
+			{ flag: '--json', description: 'Print one JSON object.' },
+		],
+		example:
+			'namzu skills create weekly-report --description "Weekly status report." --instructions-file -',
+	},
+	{
+		path: ['remove'],
+		operands: '<name>',
+		summary: 'Remove a skill you added; a copy is kept in backups.',
+		flags: [
+			{ flag: '--scope user|project', description: 'Which one, when both exist.' },
+			{ flag: '--yes', description: 'Do not ask first.' },
+			{ flag: '--json', description: 'Print one JSON object.' },
+		],
+		example: 'namzu skills remove weekly-report',
+	},
 ]
 
 export const PROVIDERS_ACTIONS: readonly ActionHelp[] = [
@@ -168,6 +217,163 @@ export const PLUGIN_ACTIONS: readonly ActionHelp[] = [
 		summary: 'Check a plugin folder and every part it carries, running nothing from it.',
 		flags: [{ flag: '--json', description: 'Print one JSON report on standard output.' }],
 		example: 'namzu plugin validate ./my-plugin --json',
+	},
+	{
+		path: ['list'],
+		summary: 'List the installed plugins that apply here: id, version, scope, on or off.',
+		flags: [
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin list --json',
+	},
+	{
+		path: ['details'],
+		operands: '<id>',
+		summary: 'Show one installed plugin: what it brings, its record, who turned it on, its data.',
+		flags: [
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin details ledger@team-tools',
+	},
+	{
+		path: ['enable'],
+		operands: '<id>',
+		summary: 'Record a yes for an installed plugin; it takes effect in new conversations.',
+		flags: [
+			{
+				flag: '--scope <user|project|local>',
+				description: 'The record to act on and the file it is written to.',
+			},
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin enable ledger@team-tools --scope user',
+	},
+	{
+		path: ['disable'],
+		operands: '<id>',
+		summary: 'Record a no for an installed plugin; it stays installed.',
+		flags: [
+			{
+				flag: '--scope <user|project|local>',
+				description: 'The record to act on and the file it is written to.',
+			},
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin disable ledger@team-tools',
+	},
+	{
+		path: ['install'],
+		operands: '<name@marketplace | folder | file.zip>',
+		summary:
+			'Install a plugin after showing everything in it that runs; nothing is installed without a yes.',
+		flags: [
+			{
+				flag: '--scope <user|project|local>',
+				description: 'Where the install applies (default user).',
+			},
+			{ flag: '--dry-run', description: 'Show what would run and install nothing.' },
+			{ flag: '--yes', description: 'Accept what is shown (it is printed on standard error).' },
+			{
+				flag: '--accept-surface <sha256>',
+				description: 'Accept only the surface whose digest was shown.',
+			},
+			{ flag: '--enable-loading', description: 'Also turn plugin loading on.' },
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin install ./my-plugin --dry-run',
+	},
+	{
+		path: ['update'],
+		operands: '<id>',
+		summary: 'Read an installed plugin again from its source and show what changed in what runs.',
+		flags: [
+			{ flag: '--dry-run', description: 'Show the changes and update nothing.' },
+			{ flag: '--yes', description: 'Accept what is shown.' },
+			{
+				flag: '--accept-surface <sha256>',
+				description: 'Accept only the surface whose digest was shown.',
+			},
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin update ledger@team-tools',
+	},
+	{
+		path: ['uninstall'],
+		operands: '<id>',
+		summary: 'Remove an installed plugin; its data is kept unless --delete-data.',
+		flags: [
+			{
+				flag: '--scope <user|project|local>',
+				description: 'The scope to remove when it is installed at several.',
+			},
+			{ flag: '--delete-data', description: 'Also delete the plugin’s data.' },
+			{ flag: '--yes', description: 'Edit a shared project file without asking.' },
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin uninstall ledger@team-tools',
+	},
+	{
+		path: ['prune'],
+		summary: 'Remove plugin copies no install record names, and leftovers of unfinished installs.',
+		flags: [
+			{ flag: '--dry-run', description: 'List what would be removed and remove nothing.' },
+			{ flag: '--yes', description: 'Remove without asking.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin prune --dry-run',
+	},
+	{
+		path: ['marketplace', 'add'],
+		operands: '<owner/repo | https://… | folder | file.json>',
+		summary:
+			'Add a marketplace: a folder or .json file on this computer (in place), or a Git repository or https address (downloaded after you say yes).',
+		flags: [
+			{ flag: '--ref <ref>', description: 'The branch, tag or commit of a repository.' },
+			{
+				flag: '--sparse <path>...',
+				description: 'Check out only these folders of a repository, and the catalog.',
+			},
+			{ flag: '--yes', description: 'Accept the notice without asking.' },
+			{
+				flag: '--scope <user|project|local>',
+				description: 'The settings file that declares it (default user).',
+			},
+			{ flag: '--dry-run', description: 'Say what would be added and add nothing.' },
+			{ flag: '--cwd <dir>', description: 'The folder whose project plugins are meant.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin marketplace add acme/team-tools',
+	},
+	{
+		path: ['marketplace', 'update'],
+		operands: '[<name>]',
+		summary:
+			'Refresh a marketplace’s catalog (all of them with no name); a marketplace pinned at a commit does not move. No plugin is installed or updated.',
+		flags: [{ flag: '--json', description: 'Print one JSON object on standard output.' }],
+		example: 'namzu plugin marketplace update team-tools',
+	},
+	{
+		path: ['marketplace', 'list'],
+		summary: 'List the marketplaces that are added, and the ones this folder declares.',
+		flags: [{ flag: '--json', description: 'Print one JSON object on standard output.' }],
+		example: 'namzu plugin marketplace list',
+	},
+	{
+		path: ['marketplace', 'remove'],
+		operands: '<name>',
+		summary: 'Remove a marketplace and uninstall its plugins; their data is kept.',
+		flags: [
+			{ flag: '--yes', description: 'Remove without asking.' },
+			{ flag: '--json', description: 'Print one JSON object on standard output.' },
+		],
+		example: 'namzu plugin marketplace remove team-tools',
 	},
 ]
 

@@ -358,6 +358,7 @@ import {
 	mcpPersonActions,
 	readMentionedMcpResource,
 } from '../integrations/mcp/person-session.js'
+import { type PluginRemoteLive, createPluginRemoteHost } from '../integrations/mcp/plugin-remote.js'
 import {
 	type ConnectedMcpServer,
 	type FailedMcpServer,
@@ -613,6 +614,7 @@ import {
 	createSessionSkillShell,
 	shellBlockFor,
 } from '../skills/skill-shell.js'
+import { recordSkillUse } from '../skills/usage.js'
 import { COMMAND_TOOL_NAME, type CommandToolHost, buildCommandTool } from './command-tool.js'
 import { projectTurnConversation } from './conversation-history.js'
 import { type ModelSwitchOutcome, buildSwitchModelTool } from './model-switch-tool.js'
@@ -1578,7 +1580,12 @@ export interface AgentSession {
 	 */
 	readonly skillShell?: SessionSkillShell
 	/** Command folders of the enabled plugins; the composer turns their files into slash commands. */
-	readonly pluginCommandDirs?: readonly { readonly plugin: string; readonly dir: string }[]
+	readonly pluginCommandDirs?: readonly {
+		readonly plugin: string
+		readonly dir: string
+		readonly only?: string
+		readonly root?: string
+	}[]
 	readonly webSearchSummary?: string
 	readonly hasProvider: boolean
 	/**
@@ -1728,7 +1735,7 @@ export interface AgentSession {
 			readonly name: string
 			readonly dirPath: string
 			readonly hooksSource: string
-		}) => void
+		}) => { readonly remove: () => void }
 		readonly subscribe: (listener: (line: string) => void) => () => void
 		/** Skills that carry hooks and attach them when used, by name. */
 		readonly carriers: () => readonly string[]
@@ -1886,6 +1893,14 @@ export interface AgentSession {
 		/** Tool servers still being reached; absent when the session waited for all of them. */
 		readonly pending?: readonly string[]
 	}
+	/**
+	 * The remote tool servers of installed plugins, by the name the roster uses: which are
+	 * connected and which failed. Kept apart from `mcpFailed`, so a plugin's server that does
+	 * not answer never refuses the conversation.
+	 */
+	readonly pluginRemoteStatus?: () => PluginRemoteLive
+	/** Start or close the plugin remote servers to match what is on and approved now. */
+	readonly syncPluginServers?: () => void
 	/**
 	 * The skills tool servers offer, for the `/` menu: each as `server:skill`
 	 * with its description. Empty until a server that was opted in answers.
@@ -2964,6 +2979,12 @@ export interface AgentSessionOptions {
 	 * `skills.disabled`). Absent offers every tier.
 	 */
 	readonly skills?: SkillsConfig
+	/**
+	 * The same config as of now, asked again each turn. The `/skills` screen's
+	 * save changes it while the session runs; without it the session offers
+	 * what the config said when it started.
+	 */
+	readonly skillsNow?: () => SkillsConfig | undefined
 	/**
 	 * Judge the answer a turn is about to settle with, and hand it back with
 	 * feedback when it is not good enough.
@@ -5730,13 +5751,13 @@ export async function createAgentSession(
 	// capability.
 	const skillCatalog = await createSessionSkillCatalog({
 		cwd,
-		...(options.skills ? { config: options.skills } : {}),
+		...(options.skillsNow || options.skills ? { config: options.skillsNow ?? options.skills } : {}),
 		log: cliLogger(),
 	})
 	// One `skill` tool for file and plugin skills alike, told which directory
 	// the model can open for each: the real one on the host, the mounted one
 	// inside the sandbox, none when the sandbox does not mount it.
-	const skillTool = createSkillTool({
+	const loadSkill = createSkillTool({
 		resolveModelDirectory: createSkillDirectoryResolver({
 			sandboxMounts: () => (sandboxWorkspace === 'working-directory' ? directories : []),
 		}),
@@ -5760,6 +5781,23 @@ export async function createAgentSession(
 			warn: (line) => pluginRuntime?.hookActivity.notify(line),
 		},
 	})
+	// The same tool, counting each first-page load by name for the plugin screen's usage
+	// figures. A conversation that is not kept leaves no trace, and a failed write is dropped.
+	const skillTool: typeof loadSkill = {
+		...loadSkill,
+		async execute(input, context) {
+			const result = await loadSkill.execute(input, context)
+			if (
+				result.success &&
+				!options.ephemeral &&
+				typeof input.name === 'string' &&
+				input.cursor === undefined
+			) {
+				recordSkillUse(input.name, result.output.length)
+			}
+			return result
+		},
+	}
 	const hasSaveSkillTool = (options.extraTools ?? []).some(
 		(tool) => tool.name === SAVE_SKILL_TOOL_NAME,
 	)
@@ -5824,6 +5862,22 @@ export async function createAgentSession(
 				: [],
 	})
 	if (pluginRuntime) toolsets.push(...pluginRuntime.manager.toolsets)
+	// Remote tool servers of installed plugins: in the roster from the start, connected only
+	// while their plugin is on and the person approved them (`mcp-approvals.json`, `plugins`).
+	const pluginRemote =
+		pluginRuntime && pluginRuntime.remoteServers().length > 0
+			? createPluginRemoteHost({
+					home: resolveNamzuHome(),
+					servers: pluginRuntime.remoteServers(),
+					isOn: (installId) => pluginRuntime.isInstalledOn(installId),
+					start: mcpStart,
+				})
+			: undefined
+	if (pluginRemote && pluginRuntime) {
+		toolsets.push(...pluginRemote.toolsets)
+		pluginRemote.sync()
+		pluginRuntime.onEnabledChange(() => pluginRemote.sync())
+	}
 	// Everything is composed by now but the deferred task tools, which no
 	// caller withholds.
 	const withheldTools = new Set(options.withheldTools ?? [])
@@ -6184,6 +6238,7 @@ export async function createAgentSession(
 						.then(() => sessionPlugins.close())
 				: undefined,
 			mcp.close(),
+			pluginRemote?.close(),
 			computerUseHost?.dispose(),
 			browserControl?.dispose(),
 			codeAnalysis?.dispose(),
@@ -7083,6 +7138,7 @@ export async function createAgentSession(
 							additionalDirectories: [...directories],
 						}
 					: undefined,
+			mode: () => readHookMode?.() ?? options.permissionMode,
 			warn: (line) => pluginRuntime?.hookActivity.notify(line),
 		}),
 		pluginCommandDirs: pluginFiles.commands,
@@ -7467,6 +7523,12 @@ export async function createAgentSession(
 			return mcp.failed
 		},
 		mcpStatus: () => mcp.current(),
+		...(pluginRemote
+			? {
+					pluginRemoteStatus: () => pluginRemote.status(),
+					syncPluginServers: () => pluginRemote.sync(),
+				}
+			: {}),
 		mcpActions: (review) =>
 			mcpPersonActions({
 				connection: mcp,

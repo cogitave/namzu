@@ -1,13 +1,32 @@
 import { resolve } from 'node:path'
 
+import { planSettingChange } from '../config/setting-cli.js'
+import { namzuHomePath } from '../integrations/state/home.js'
+import { isTrusted } from '../integrations/trust/store.js'
+
 import { EXIT_FAIL, EXIT_NOINPUT, EXIT_OK, EXIT_USAGE } from '../exit-codes.js'
 import {
 	type PluginValidationReport,
 	validatePluginFolder,
 } from '../integrations/plugins/validate.js'
 import { createFormatter } from '../output/index.js'
+import { askYesNo } from '../schedule/commands/confirm-prompt.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { PLUGIN_ACTIONS } from './actions/small.js'
+import {
+	MARKETPLACE_VERBS,
+	PLUGIN_INSTALL_HELP,
+	PLUGIN_INSTALL_VERBS,
+	type PluginInstallVerb,
+	runMarketplace,
+	runPluginInstall,
+} from './plugin-install.js'
+import {
+	PLUGIN_RECORD_HELP,
+	PLUGIN_RECORD_VERBS,
+	type PluginRecordVerb,
+	runPluginRecords,
+} from './plugin-records.js'
 import type { CommandDef } from './types.js'
 
 /**
@@ -25,11 +44,15 @@ export const PLUGIN_VALIDATE_EXIT = {
 
 const HELP = [
 	'Usage: namzu plugin validate [--json] [--] [path]',
+	'       namzu plugin list | details <id> | enable <id> | disable <id>   (installed plugins)',
+	'       namzu plugin install | uninstall | update | prune | marketplace   (see below)',
 	'',
 	'Check a plugin folder (default: the current folder) and every part it carries,',
 	'without running anything from it: no hook, MCP server, command or script is',
 	'started, no module is imported and nothing is fetched. Files are read inside',
 	'the folder only; a reference that leaves it is reported and not followed.',
+	'A hooks module is read, not run: the report lists the events it hooks, the',
+	'calls it makes, and whether it runs commands, reads files or uses the network.',
 	'',
 	'Each problem names the file, the line when it is known, what is wrong and what',
 	'the loader would do about it. An error is something that makes the loader',
@@ -46,6 +69,10 @@ const HELP = [
 	'  1   at least one error',
 	'  66  the folder could not be read',
 	'  64  the command line is wrong',
+	'',
+	PLUGIN_RECORD_HELP,
+	'',
+	PLUGIN_INSTALL_HELP,
 ].join('\n')
 
 interface ParsedArgs {
@@ -62,8 +89,8 @@ function parseArgs(rawArgs: readonly string[]): ParsedArgs {
 			json: false,
 			error:
 				sub === undefined
-					? 'plugin needs a subcommand: validate. Run `namzu plugin --help`.'
-					: `unknown plugin subcommand: ${sub}. The one there is: validate.`,
+					? 'plugin needs a subcommand: validate, list, details, enable or disable. Run `namzu plugin --help`.'
+					: `unknown plugin subcommand: ${sub}. The ones there are: validate, ${PLUGIN_RECORD_VERBS.join(', ')}, ${PLUGIN_INSTALL_VERBS.join(', ')}, marketplace (${MARKETPLACE_VERBS.join(', ')}).`,
 		}
 	}
 	let json = false
@@ -117,6 +144,37 @@ export function renderPluginReport(report: PluginValidationReport): string {
 		)
 		lines.push(`         ${oneLine(problem.consequence)}`)
 	}
+	if (report.hooksModule !== undefined) {
+		const module = report.hooksModule
+		if (module.status === 'refused') {
+			lines.push(`hooks module ${oneLine(module.entry)} is not run:`)
+			for (const line of module.summary.refused) lines.push(`  ${oneLine(line)}`)
+		} else if (module.status === 'empty') {
+			lines.push(
+				`hooks module ${oneLine(module.entry)} is not loaded: it registers nothing Namzu runs.`,
+			)
+		} else {
+			lines.push(
+				`hooks module ${oneLine(module.entry)} runs in an isolated worker when the plugin is on:`,
+			)
+			for (const line of module.lines) lines.push(`  ${oneLine(line)}`)
+		}
+		for (const hook of module.hooks) {
+			const flags = [hook.matcher ? 'with a matcher' : '', hook.catches ? 'with .catch' : '']
+				.filter((flag) => flag !== '')
+				.join(', ')
+			lines.push(
+				`  ${hook.runs ? 'hooks' : 'not used'}  ${oneLine(hook.pattern)}${flags ? ` (${flags})` : ''}  ${oneLine(hook.file)}:${hook.line}`,
+			)
+		}
+		const calls = [...new Set(module.calls.map((call) => call.call))]
+		if (calls.length > 0) lines.push(`  calls  ${calls.map(oneLine).join(', ')}`)
+		// A warning above already says it once.
+		for (const line of module.summary.notUsed) {
+			if (report.problems.some((problem) => problem.message === line)) continue
+			lines.push(`  not used  ${oneLine(line)}`)
+		}
+	}
 	const parts = `${report.parts.length} ${report.parts.length === 1 ? 'part' : 'parts'}`
 	const { errors, warnings } = report.summary
 	lines.push(
@@ -129,11 +187,40 @@ export function renderPluginReport(report: PluginValidationReport): string {
 
 export const pluginCommand: CommandDef = {
 	name: 'plugin',
-	description: 'Check a plugin folder without running anything from it',
+	description:
+		'Check a plugin folder, install plugins from folders and files, and list, inspect, update and remove them',
 	passThrough: true,
 	help: HELP,
 	actions: PLUGIN_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
+		const verb = rawArgs[0]
+		const isMarketplace = verb === 'marketplace'
+		const isRecord = (PLUGIN_RECORD_VERBS as readonly string[]).includes(verb ?? '')
+		const isInstall = (PLUGIN_INSTALL_VERBS as readonly string[]).includes(verb ?? '')
+		if (isRecord || isInstall || isMarketplace) {
+			const interactive = process.stdin.isTTY === true && process.stderr.isTTY === true
+			const deps = {
+				out: (text: string) => process.stdout.write(text),
+				err: (text: string) => process.stderr.write(text),
+				cwd: () => process.cwd(),
+				namzuHome: namzuHomePath(),
+				isTrusted: (dir: string) => isTrusted(dir),
+				loadingOn: ctx.config.plugins?.enabled === true,
+				blockedMarketplaces: ctx.config.plugins?.blockedMarketplaces ?? [],
+				interactive,
+				ask: askYesNo,
+				now: () => new Date(),
+				enableLoading: () => {
+					const plan = planSettingChange('plugins.enabled', 'true')
+					if (!plan.ok) throw new Error(plan.error)
+					return plan.apply().replace(/^Plugins is now/, 'Plugin loading is now')
+				},
+			}
+			if (isRecord) return runPluginRecords(verb as PluginRecordVerb, rawArgs.slice(1), deps)
+			return isMarketplace
+				? runMarketplace(rawArgs.slice(1), deps)
+				: runPluginInstall(verb as PluginInstallVerb, rawArgs.slice(1), deps)
+		}
 		const args = parseArgs(rawArgs)
 		if (args.error) {
 			ctx.formatter.error({ message: args.error })

@@ -136,6 +136,21 @@ export class RuntimeClient extends EventEmitter {
 	supportsSkillsList(): boolean {
 		return this.skillsList
 	}
+	private skillsCatalog = false
+	/** A host that predates the skill catalog does not list its three methods. */
+	supportsSkillsCatalog(): boolean {
+		return this.skillsCatalog
+	}
+	private skillsManage = false
+	/** A host that predates adding skills does not list stage, install, create and remove. */
+	supportsSkillsManage(): boolean {
+		return this.skillsManage
+	}
+	private pluginsManage = false
+	/** A host that predates installing plugins does not list the marketplace and plugin methods. */
+	supportsPluginsManage(): boolean {
+		return this.pluginsManage
+	}
 	private browserStatus = false
 	/** A host that predates the browser status does not list `namzu/browser/status`. */
 	supportsBrowserStatus(): boolean {
@@ -419,6 +434,9 @@ export class RuntimeClient extends EventEmitter {
 		this.mcpServers = offers('mcpServers')
 		this.userMcpServers = offers('userMcpServers')
 		this.skillsList = offers('skillsList')
+		this.skillsCatalog = offers('skillsCatalog')
+		this.skillsManage = offers('skillsManage')
+		this.pluginsManage = offers('pluginsManage')
 		this.browserStatus = offers('browserStatus')
 		this.hooksView = offers('hooksView')
 		this.standingInstructions = offers('standingInstructions')

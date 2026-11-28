@@ -1,17 +1,21 @@
 import {
 	AppWindow,
 	Archive,
+	ArrowUpDown,
 	ArrowUpRight,
 	Blocks,
+	BriefcaseBusiness,
 	ChevronsDownUp,
 	CircleCheck,
 	Circle as CircleStroke,
 	Clock,
+	Code,
 	Copy,
 	Download,
 	Ellipsis,
 	Eye,
 	FilePen,
+	File as FileStock,
 	FolderClosed,
 	FolderOpen,
 	Folders,
@@ -47,6 +51,7 @@ import {
 	SquareSplitVertical,
 	Trash2,
 	TriangleAlert,
+	Upload,
 	UserRound,
 } from 'lucide-react'
 import type { ComponentType, SVGProps } from 'react'
@@ -119,6 +124,7 @@ export const BlocksIcon = createOutlineIcon(Blocks)
 export const MessagesSquareIcon = createOutlineIcon(MessagesSquare)
 export const SettingsIcon = createOutlineIcon(Settings)
 export const PencilIcon = createOutlineIcon(Pencil)
+export const UploadIcon = createOutlineIcon(Upload)
 export const TrashIcon = createOutlineIcon(Trash2)
 export const FolderOpenIcon = createOutlineIcon(FolderOpen)
 export const FolderPlusIcon = createIcon([
@@ -294,3 +300,8 @@ export const ArrowUpRightIcon = createOutlineIcon(ArrowUpRight)
 export const CircleCheckIcon = createOutlineIcon(CircleCheck)
 export const CircleOutlineIcon = createOutlineIcon(CircleStroke)
 export const ListTreeIcon = createOutlineIcon(ListTree)
+
+export const CustomizeIcon = createOutlineIcon(BriefcaseBusiness)
+export const SortIcon = createOutlineIcon(ArrowUpDown)
+export const CodeIcon = createOutlineIcon(Code)
+export const FileIcon = createOutlineIcon(FileStock)

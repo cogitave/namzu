@@ -10,19 +10,21 @@
  * the host's own (`SaveSkillHost.confirm`), not the permission gate's, so no
  * permission mode answers it: `auto` still asks.
  *
- * A saved skill is a single `SKILL.md`, written atomically (a temporary
+ * A saved skill is a single `SKILL.md`, written atomically by the SDK's shared file write (a temporary
  * beside it, then `rename`). The session catalog discovers again every turn,
  * so the model is offered it from the next turn on.
  */
 
-import { randomBytes } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import nodePath, { join } from 'node:path'
 import {
 	type ToolDefinition,
 	type ToolResult,
+	UnsafeWritePathError,
+	atomicWriteFile,
 	defineTool,
+	findInlineShell,
 	mcpJsonSchemaToZod,
 	revealHiddenCharacters,
 	scanSchedulePrompt,
@@ -38,6 +40,28 @@ import {
 	skillTierLabel,
 	userSkillsDir,
 } from './store.js'
+import {
+	SKILL_BODY_MAX_BYTES,
+	SKILL_DESCRIPTION_MAX_CHARS,
+	SKILL_NAME_MAX_CHARS,
+	SKILL_NAME_PATTERN,
+	type SkillDraft,
+	SkillDraftError,
+	type SkillOrigin,
+	validateSkillDraft,
+} from './validate.js'
+
+// The rules live in validate.ts, shared with `namzu skills add|create`; these names stay importable from here.
+export {
+	SKILL_BODY_MAX_BYTES,
+	SKILL_DESCRIPTION_MAX_CHARS,
+	SKILL_NAME_MAX_CHARS,
+	SKILL_NAME_PATTERN,
+	type SkillDraft,
+	SkillDraftError,
+	type SkillOrigin,
+	validateSkillDraft,
+}
 
 export const SAVE_SKILL_TOOL_NAME = 'save_skill'
 
@@ -75,25 +99,7 @@ export function learnSkillPrompt(name?: string): string {
 	].join(' ')
 }
 
-/** The kernel loader's own limits, checked here so the operator is never shown a file it would refuse. */
-export const SKILL_NAME_MAX_CHARS = 64
-export const SKILL_DESCRIPTION_MAX_CHARS = 1024
-/** A skill body is instructions, not a document store. */
-export const SKILL_BODY_MAX_BYTES = 64 * 1024
-
-export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-
 export type SkillSaveScope = 'user' | 'project'
-export type SkillOrigin = 'created' | 'learned'
-
-/** What the model proposed, after validation. */
-export interface SkillDraft {
-	readonly name: string
-	readonly description: string
-	readonly body: string
-	readonly origin: SkillOrigin
-}
-
 /** Another `SKILL.md` of the same name, and what saving here does to it. */
 export interface SkillCollision {
 	/**
@@ -102,7 +108,7 @@ export interface SkillCollision {
 	 * winning, so the saved skill would not be the one used.
 	 */
 	readonly effect: 'replaces' | 'hidden-by'
-	/** The existing file's tier in the operator's words (`built-in`, `~/.namzu/skills`, …). */
+	/** The existing file's tier in the operator's words (`built-in`, `user`, `project`, …). */
 	readonly where: string
 	readonly path: string
 	/** True when it is the very file this save would overwrite. */
@@ -154,49 +160,6 @@ export interface SaveSkillHost {
 	readonly now?: () => Date
 }
 
-export class SkillDraftError extends Error {
-	override readonly name = 'SkillDraftError'
-}
-
-/**
- * Normalise and check what the model proposed. Throws {@link SkillDraftError}
- * naming the first problem.
- */
-export function validateSkillDraft(input: {
-	readonly name: string
-	readonly description: string
-	readonly body: string
-	readonly origin?: SkillOrigin
-}): SkillDraft {
-	const name = input.name.trim()
-	if (name.length === 0 || name.length > SKILL_NAME_MAX_CHARS || !SKILL_NAME_PATTERN.test(name)) {
-		throw new SkillDraftError(
-			`name "${name}" must be 1–${SKILL_NAME_MAX_CHARS} lowercase letters, digits and single hyphens (like "release-notes").`,
-		)
-	}
-	// One line: the frontmatter holds a single-line value, and a description
-	// is read by the model as one sentence or two anyway.
-	const description = input.description.replace(/\s+/g, ' ').trim()
-	if (description.length === 0) throw new SkillDraftError('description must not be empty.')
-	if (description.length > SKILL_DESCRIPTION_MAX_CHARS) {
-		throw new SkillDraftError(
-			`description is ${description.length} characters; at most ${SKILL_DESCRIPTION_MAX_CHARS}.`,
-		)
-	}
-	const body = input.body.replace(/\r\n?/g, '\n').trim()
-	if (body.length === 0) throw new SkillDraftError('body must not be empty.')
-	const bytes = Buffer.byteLength(body, 'utf8')
-	if (bytes > SKILL_BODY_MAX_BYTES) {
-		throw new SkillDraftError(`body is ${bytes} bytes; at most ${SKILL_BODY_MAX_BYTES}.`)
-	}
-	if (/^---[ \t]*$/m.test(body.split('\n', 1)[0] ?? '')) {
-		throw new SkillDraftError(
-			'body must be the instructions only; pass name and description as fields, not as frontmatter.',
-		)
-	}
-	return { name, description, body, origin: input.origin ?? 'created' }
-}
-
 /** The `SKILL.md` for a draft. Round-tripped through the reader before anyone sees it. */
 export function composeSkillMarkdown(
 	draft: SkillDraft,
@@ -232,13 +195,37 @@ export function composeSkillMarkdown(
 	return markdown
 }
 
-function displayPath(path: string, cwd: string): string {
-	const rel = relative(cwd, path)
-	if (rel && !rel.startsWith('..') && !rel.startsWith(sep)) return `.${sep}${rel}`
-	const home = homedir()
-	const fromHome = relative(home, path)
-	if (fromHome && !fromHome.startsWith('..')) return `~${sep}${fromHome}`
+/**
+ * A path as the operator reads it: `./x` inside the working folder, `~/x`
+ * under the home folder, the full path anywhere else. `relative` answers with
+ * an absolute path when the two are on different drives and with `..` when
+ * the path is outside, and neither is ever dressed up as a short form.
+ */
+export function displayPath(
+	path: string,
+	cwd: string,
+	home: string = homedir(),
+	pathApi: nodePath.PlatformPath = nodePath,
+): string {
+	const inside = (rel: string): boolean =>
+		rel.length > 0 &&
+		!pathApi.isAbsolute(rel) &&
+		rel !== '..' &&
+		!rel.startsWith(`..${pathApi.sep}`) &&
+		!rel.startsWith('../')
+	const rel = pathApi.relative(cwd, path)
+	if (inside(rel)) return `.${pathApi.sep}${rel}`
+	const fromHome = pathApi.relative(home, path)
+	if (inside(fromHome)) return `~${pathApi.sep}${fromHome}`
 	return path
+}
+
+function realOrSelf(path: string): string {
+	try {
+		return realpathSync(path)
+	} catch {
+		return path
+	}
 }
 
 /** Where each choice writes, and what already holds that name. */
@@ -264,17 +251,24 @@ export function planSkillTargets(
 		const rank = SKILL_TIERS.indexOf(tier)
 		const collisions = existing
 			.map((skill): SkillCollision => {
-				const overwrite = skill.path === path
+				// By real path: a project folder linked into the user's skills folder
+				// is the same file, not a neighbour.
+				const overwrite = skill.path === path || realOrSelf(skill.path) === realOrSelf(path)
 				const higher = !overwrite && SKILL_TIERS.indexOf(skill.tier) > rank
 				return {
 					effect: higher ? 'hidden-by' : 'replaces',
-					where: skillTierLabel(skill.tier),
+					where: skillTierLabel(skill.tier).replace(/^([^,]+), (.+)$/, '$1 ($2)'),
 					path: skill.path,
 					overwrite,
 				}
 			})
 			.sort((a, b) => Number(b.overwrite) - Number(a.overwrite))
-		return { scope, path, displayPath: displayPath(path, options.cwd), collisions }
+		return {
+			scope,
+			path,
+			displayPath: displayPath(path, options.cwd, options.home ?? homedir()),
+			collisions,
+		}
 	}
 	return { user: target('user'), project: target('project') }
 }
@@ -290,32 +284,16 @@ export function describeCollision(collision: SkillCollision, cwd: string): strin
 
 /** The prompt tripwire, worded for a skill. */
 export function skillWarnings(markdown: string): string[] {
-	return scanSchedulePrompt(markdown).map((finding) => finding.replace(/^The prompt/, 'The skill'))
-}
-
-/**
- * Write `text` to `path` so a reader sees the old file or the new one, never
- * part of either: a temporary beside it, flushed, then renamed over it.
- */
-export function writeFileAtomically(path: string, text: string): void {
-	mkdirSync(dirname(path), { recursive: true })
-	const temporary = join(
-		dirname(path),
-		`.SKILL.md.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
+	const findings = scanSchedulePrompt(markdown).map((finding) =>
+		finding.replace(/^The prompt/, 'The skill'),
 	)
-	try {
-		const fd = openSync(temporary, 'wx', 0o644)
-		try {
-			writeSync(fd, text)
-			fsyncSync(fd)
-		} finally {
-			closeSync(fd)
-		}
-		renameSync(temporary, path)
-	} catch (error) {
-		rmSync(temporary, { force: true })
-		throw error
+	const body = markdown.replace(/^---\n[\s\S]*?\n---\n/, '')
+	if (findInlineShell(body).length > 0) {
+		findings.push(
+			'The skill holds shell commands (!`…` or a ```! block) that run on this machine every time the skill loads.',
+		)
 	}
+	return findings
 }
 
 const inputSchema = mcpJsonSchemaToZod({
@@ -479,8 +457,12 @@ export function buildSaveSkillTool(host: SaveSkillHost): ToolDefinition {
 			}
 			const target = targets[answer]
 			try {
-				writeFileAtomically(target.path, markdown)
+				const anchor = answer === 'project' ? cwd : userSkillsDir(home)
+				// The shared file write, told to refuse links below the root this save
+				// trusts (the skills folder is outside the working folders on purpose).
+				await atomicWriteFile(target.path, markdown, { mode: 0o644, refuseLinksBelow: anchor })
 			} catch (error) {
+				if (error instanceof UnsafeWritePathError) return refuse(`save_skill: ${error.message}`)
 				return refuse(
 					`save_skill: could not write ${target.path}: ${error instanceof Error ? error.message : String(error)}`,
 				)

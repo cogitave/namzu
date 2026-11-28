@@ -47,11 +47,14 @@ const AREAS: ReadonlyArray<{ def: CommandDef; sources: readonly string[] }> = [
 	{ def: configCommand, sources: ['commands/config.ts'] },
 	{ def: computerCommand, sources: ['computer/run.ts'] },
 	{ def: stateCommand, sources: ['commands/state.ts'] },
-	{ def: skillsCommand, sources: ['commands/skills.ts'] },
+	{ def: skillsCommand, sources: ['commands/skills.ts', 'commands/skills-manage.ts'] },
 	{ def: providersCommand, sources: ['commands/providers.ts'] },
 	{ def: createWorktreeCommand(), sources: [] },
 	{ def: archiveCommand, sources: ['commands/archive.ts'] },
-	{ def: pluginCommand, sources: ['commands/plugin.ts'] },
+	{
+		def: pluginCommand,
+		sources: ['commands/plugin.ts', 'commands/plugin-records.ts', 'commands/plugin-install.ts'],
+	},
 	{ def: githubCommand, sources: ['commands/github.ts'] },
 	{
 		def: mcpCommand,
