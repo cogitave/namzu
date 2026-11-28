@@ -1,5 +1,17 @@
 # @namzu/sandbox
 
+## 45.0.0
+
+### Patch Changes
+
+- Updated dependencies [bb87533]
+- Updated dependencies [95189f0]
+- Updated dependencies [7026889]
+- Updated dependencies [f67678d]
+- Updated dependencies [639ff56]
+- Updated dependencies [89f3ca7]
+  - @namzu/sdk@70.0.0
+
 ## 44.0.0
 
 ### Patch Changes
