@@ -78,7 +78,7 @@ export const FLAG_TABLES: Readonly<Record<string, FlagTable>> = {
 	}),
 	'git ls-files': table({
 		none: '--cached -c --deleted -d --modified -m --others -o --ignored -i --stage -s --killed -k --unmerged -u --directory --no-empty-directory --eol --full-name --debug -z -t -v -f --exclude-standard --error-unmatch --recurse-submodules',
-		string: '--exclude -x --exclude-from -X --exclude-per-directory --format',
+		string: '--exclude -x --exclude-from -X --exclude-per-directory',
 		number: '--abbrev',
 	}),
 	'git config --get': table({
@@ -116,7 +116,7 @@ export const FLAG_TABLES: Readonly<Record<string, FlagTable>> = {
 		number: '--count',
 	}),
 	'git grep': table({
-		none: '-E --extended-regexp -G --basic-regexp -F --fixed-strings -P --perl-regexp -i --ignore-case -v --invert-match -w --word-regexp -n --line-number -c --count -I -a --text -l --files-with-matches -L --files-without-match -h -H --heading --break --full-name --color --no-color -o --only-matching --and --or --not --untracked --no-index --recurse-submodules --cached -q --quiet',
+		none: '-E --extended-regexp -G --basic-regexp -F --fixed-strings -P --perl-regexp -i --ignore-case -v --invert-match -w --word-regexp -n --line-number -c --count -l --files-with-matches -L --files-without-match -h -H --heading --break --full-name --color --no-color -o --only-matching --and --or --not --untracked --no-index --recurse-submodules --cached -q --quiet',
 		string: '-e',
 		number: '-A --after-context -B --before-context -C --context --max-depth --threads',
 	}),
