@@ -55,7 +55,7 @@ export function runsLines(surface: PluginSurface): string[] {
 	for (const module of surface.modules)
 		lines.push(
 			module.refused !== undefined
-				? `    module    ${one(module.path)}  (not run: ${one(module.refused)})`
+				? `    module    ${one(module.path)}  (not run: ${one(module.refused)}; a tool call is refused while it stays refused)`
 				: module.isolated === true
 					? `    module    ${one(module.path)}  (runs in a worker with your permissions${
 							module.declares !== undefined && module.declares.length > 0

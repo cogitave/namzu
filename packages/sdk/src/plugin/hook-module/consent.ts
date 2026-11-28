@@ -1,6 +1,14 @@
 import { classicWrittenName } from './events.js'
 import type { HookModuleScan } from './scan.js'
 
+/**
+ * What a person does about a hooks module that does not load or whose hook failed: the module guards
+ * calls, so a call is refused while it is broken, and the way out is to fix it or turn the plugin off.
+ */
+export function hookModuleRecovery(pluginName: string): string {
+	return `Update or fix the plugin, then start a new session, or turn it off with \`namzu plugin disable ${pluginName}\`.`
+}
+
 /** What a hooks module does, in the terms a person is asked about. */
 export interface HookModuleSummary {
 	/** The module, relative to the plugin. */

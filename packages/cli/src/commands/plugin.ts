@@ -1,5 +1,7 @@
 import { resolve } from 'node:path'
 
+import { hookModuleRecovery } from '@namzu/sdk'
+
 import { planSettingChange } from '../config/setting-cli.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 import { isTrusted } from '../integrations/trust/store.js'
@@ -147,7 +149,9 @@ export function renderPluginReport(report: PluginValidationReport): string {
 	if (report.hooksModule !== undefined) {
 		const module = report.hooksModule
 		if (module.status === 'refused') {
-			lines.push(`hooks module ${oneLine(module.entry)} is not run:`)
+			lines.push(
+				`hooks module ${oneLine(module.entry)} is refused, so it is not run, and a tool call is refused while it stays refused. ${oneLine(hookModuleRecovery(report.plugin.name ?? '<name>'))}`,
+			)
 			for (const line of module.summary.refused) lines.push(`  ${oneLine(line)}`)
 		} else if (module.status === 'empty') {
 			lines.push(

@@ -99,7 +99,14 @@ describe('a hooks module through the plugin runtime', () => {
 		const lines = runtime?.takePluginHookWarnings() ?? []
 		expect(lines.some((line) => line.includes('cannot import "node:fs"'))).toBe(true)
 		expect(lines.some((line) => line.includes('not loaded'))).toBe(true)
-		expect(runtime?.pluginHooks()).toEqual([])
+		expect(lines.some((line) => line.includes('namzu plugin disable badplug'))).toBe(true)
+		// A refused module still answers its guarding events, as a failed guard, so no call goes through unguarded.
+		expect(
+			runtime
+				?.pluginHooks()
+				.map((hook) => hook.event)
+				.sort(),
+		).toEqual(['permission_request', 'pre_skill_shell_command', 'pre_tool_use'])
 		await runtime?.close()
 	})
 
@@ -227,11 +234,13 @@ describe('what the person is told before a module runs', () => {
 		expect(report.hooksModule?.status).toBe('refused')
 		expect(report.hooksModule?.hooks.every((hook) => !hook.runs)).toBe(true)
 		const text = renderPluginReport(report)
-		expect(text).toContain('hooks module hooks/mod.js is not run:')
+		expect(text).toContain('hooks module hooks/mod.js is refused, so it is not run')
+		expect(text).toContain('Update or fix the plugin, then start a new session')
+		expect(text).toContain('namzu plugin disable slip')
 		expect(text).not.toContain('runs in a worker with your permissions')
 		expect(text).not.toContain('runs commands')
 		expect(text).not.toContain('hooks/mod.js:2: hooks/mod.js')
-		expect(text).toContain('The module does not run; the plugin loads without it.')
+		expect(text).toContain('a tool call is refused while it stays refused')
 	})
 
 	it('says a module that registers nothing Namzu runs is not loaded', async () => {

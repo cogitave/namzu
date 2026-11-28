@@ -9,6 +9,7 @@ import {
 	attachShellHooks,
 	createShellHook,
 	discoverAllPluginDirs,
+	hookModuleRecovery,
 	loadPluginManifestWithFindings,
 	locateHookModule,
 	startHookModule,
@@ -305,14 +306,14 @@ export async function createCliPluginRuntime(
 			// A module that is named but cannot start guards nothing, so the person is told rather than left to assume it does.
 			if (located.kind === 'refused') {
 				warningLines.push(
-					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: ${located.message}`,
+					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: ${located.message} ${hookModuleRecovery(plugin.manifest.name)}`,
 				)
 				return undefined
 			}
 			if (located.kind !== 'found') return undefined
 			if (dataDirOverlapsPlugin(dataDir, plugin.rootDir)) {
 				warningLines.push(
-					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: its data folder ${dataDir} would overlap the plugin's own folder.`,
+					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: its data folder ${dataDir} would overlap the plugin's own folder. ${hookModuleRecovery(plugin.manifest.name)}`,
 				)
 				return undefined
 			}

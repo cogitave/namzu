@@ -735,6 +735,93 @@ export function register(on) {
 		expect(text).toBe('global frozen|array frozen|$ frozen')
 	})
 
+	it('has no Error.captureStackTrace, and an Error.prepareStackTrace that cannot be set and answers only a string', async () => {
+		const { text } = await probe(`
+			out.push(typeof Error.captureStackTrace)
+			try { Error.captureStackTrace = () => 0; out.push('set') } catch (error) { out.push('capture fixed') }
+			const d = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')
+			out.push(d.writable + '/' + d.configurable + '/' + typeof d.value)
+			try { Error.prepareStackTrace = (e, sites) => sites; out.push('set') } catch (error) { out.push('prepare fixed') }
+			try { Object.defineProperty(Error, 'prepareStackTrace', { value: () => 1 }); out.push('redefined') } catch (error) { out.push('prepare pinned') }
+			out.push(typeof d.value(new Error('x'), []))
+			out.push(typeof new Error('x').stack)
+		`)
+		expect(text).toBe(
+			'undefined|capture fixed|false/false/function|prepare fixed|prepare pinned|string|string',
+		)
+	})
+
+	it('has none of the globals a plain context should not have, and the intrinsics it freezes are frozen', async () => {
+		const { text } = await probe(`
+			out.push([typeof WebAssembly, typeof ShadowRealm, typeof WeakRef, typeof FinalizationRegistry, typeof Atomics, typeof SharedArrayBuffer, typeof queueMicrotask].join(','))
+			out.push([Object, Object.prototype, Error.prototype, TypeError.prototype, Promise.prototype, Uint8Array.prototype, Map.prototype, JSON, Math, Reflect].every(Object.isFrozen))
+			try { Object.prototype.polluted = 1; out.push('polluted') } catch (error) { out.push('Object.prototype fixed') }
+			class Mine extends Error { constructor(m) { super(m); this.name = 'Mine' } }
+			const mine = new Mine('m')
+			out.push(mine.name + ':' + mine.message + ':' + (mine instanceof Error))
+			const plain = {}
+			plain.toString = () => 'own'
+			out.push(String(plain))
+		`)
+		expect(text).toBe(
+			'undefined,undefined,undefined,undefined,undefined,undefined,undefined|true|Object.prototype fixed|Mine:m:true|own',
+		)
+	})
+
+	it('hands a module the error of a call on $ as a plain object with no prototype and no way back to the host', async () => {
+		// Spelled in pieces so the scan does not refuse it: this is what a hostile module would do.
+		const { text } = await probe(`
+			const k = 'constr' + 'uctor'
+			const protoOf = Reflect['getPrototype' + 'Of']
+			let caught
+			try { await $.fs.read($.plugin.root + '/missing.txt') } catch (error) { caught = error }
+			out.push(String(caught !== undefined))
+			out.push(String(protoOf(caught) === null))
+			out.push(String(Object.isFrozen(caught)))
+			out.push(typeof caught.message + ':' + (caught.message.length > 0))
+			out.push(String(caught instanceof Error))
+			out.push(typeof caught[k])
+			out.push(typeof caught.toString + ':' + String(protoOf(caught.toString)) + ':' + typeof caught.toString[k])
+			out.push(String(Object.keys(caught).sort()))
+			try { caught.message = 'changed'; out.push('changed') } catch (error) { out.push('sealed') }
+			out.push(String(caught))
+		`)
+		const parts = text.split('|')
+		expect(parts.slice(0, 7)).toEqual([
+			'true',
+			'true',
+			'true',
+			'string:true',
+			'false',
+			'undefined',
+			'function:null:undefined',
+		])
+		expect(parts[7]).toBe('message,name,stack,toString')
+		expect(parts[8]).toBe('sealed')
+		expect(parts[9]).toMatch(/^Error: /)
+	})
+
+	it('gives nothing back for a deep recursion that reaches into the host', async () => {
+		const { text } = await probe(`
+			const k = 'constr' + 'uctor'
+			const protoOf = Reflect['getPrototype' + 'Of']
+			const seen = []
+			const dive = (depth) => {
+				try { return dive(depth + 1) + 1 } catch (error) {
+					const proto = protoOf(error)
+					seen.push(error)
+					return 0
+				}
+			}
+			dive(0)
+			out.push(String(seen.length > 0 && seen.every((error) => {
+				const proto = protoOf(error)
+				return proto !== null && proto[k] === RangeError && typeof error.stack === 'string' && error.stack.indexOf(' at ') === -1
+			})))
+		`)
+		expect(text).toBe('true')
+	})
+
 	it('refuses an import() and a computed $ call before it loads, and a hook that tries them at run time throws', async () => {
 		const { handle } = await start({
 			'hooks/mod.js': `export function register(on) { on('classic.Stop', async () => { await import('node:fs'); return {} }) }`,
@@ -1031,9 +1118,37 @@ export function register(on) {
 						toolInput: { command: 'ls' },
 					}),
 				),
-			).toMatchObject({ action: 'error', message: expect.stringContaining('not loaded') })
+			).toMatchObject({
+				action: 'error',
+				message: expect.stringContaining('Update or fix the plugin, then start a new session'),
+			})
+			expect(handle.message).toContain('namzu plugin disable plug')
 		},
 	)
+
+	it('names the way out in every refusal: a module that did not load, one that was refused, and a hook that failed', async () => {
+		const broken = await start({ 'hooks/mod.js': BROKEN })
+		const refused = await start({
+			'hooks/mod.js':
+				"const n = 'classic.' + 'PreToolUse'\nexport function register(on) { on(n, () => ({ allow: true })) }",
+		})
+		const throws = await start({
+			'hooks/mod.js': `export function register(on) { on('classic.PreToolUse', () => { throw new Error('boom') }) }`,
+		})
+		for (const { handle } of [broken, refused, throws]) {
+			const answer = one(
+				await managerFor(handle).executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			) as { action: string; message: string }
+			expect(answer.action).toBe('error')
+			// Said once, even when the unload already said it.
+			expect(answer.message.split('Update or fix the plugin').length).toBe(2)
+			expect(answer.message).toContain('`namzu plugin disable plug`')
+		}
+	})
 
 	it('does not refuse anything once the plugin is turned off', async () => {
 		const { handle } = await start({

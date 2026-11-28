@@ -249,7 +249,7 @@ function noteHookModule(root: string, out: Collector): void {
 			code: 'hooks-module-scan-refused',
 			field: 'hooks',
 			path: refusal.file,
-			message: `${refusal.file}:${refusal.line}: ${refusal.message}. The module does not run; its plain hook entries still load.`,
+			message: `${refusal.file}:${refusal.line}: ${refusal.message}. The module does not run, and a tool call is refused until it is fixed or the plugin is turned off; its plain hook entries still load.`,
 		})
 	}
 	if (scan.refusals.length > 0) return

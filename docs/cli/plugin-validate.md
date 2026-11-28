@@ -118,8 +118,10 @@ when it names an event Namzu does not have) with whether it has a matcher or a
 `import()`, a top-level `await`, an import of anything but its own files, an
 event name that is not a literal, an unknown event, a glob that selects no event,
 a `$` or `on` used other than at a call site, a syntax error) is a warning with
-the code `hooks-module-scan-refused`, naming file and line, and the plugin loads
-without the module. A call on `$` or a pattern Namzu has no place for is a
+the code `hooks-module-scan-refused`, naming file and line, the same reason the
+session gives when it refuses the module. The module does not run, and while it
+stays refused a tool call is refused, so the warning ends with how to recover:
+update or fix the plugin, or turn it off with `namzu plugin disable <name>`. A call on `$` or a pattern Namzu has no place for is a
 warning with the code `hooks-module-not-used`. A second module in `modules` is
 `hooks-modules-refused`. In `--json` the same facts are the optional
 `hooksModule` object: `entry`, `lines`, `summary` (`events`, `runsCommands`,

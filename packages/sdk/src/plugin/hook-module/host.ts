@@ -16,6 +16,7 @@ import {
 	shellHookVerdict,
 } from '../shell-hook.js'
 import { type CapabilityBridge, createCapabilityBridge } from './capabilities.js'
+import { hookModuleRecovery } from './consent.js'
 import {
 	MODULE_HOOK_EVENTS,
 	classicEventName,
@@ -282,6 +283,10 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		options.onUnload?.(why)
 	}
 	let disposed = false
+	const recovery = hookModuleRecovery(plugin.name)
+	/** A refusal says how to get past it; a message that already says so is not told twice. */
+	const withRecovery = (text: string): string =>
+		text.includes(recovery) ? text : `${text} ${recovery}`
 	const commandLabel = `module ${label}`
 	const failurePolicy = (event: ShellHookEvent, why: string): PluginHookResult => {
 		log.warn('Hooks module hook failed', {
@@ -289,7 +294,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 			'namzu.hook.event': event,
 			'namzu.hook_module.reason': why,
 		})
-		const line = `${commandLabel}: ${why}`
+		const line = `${commandLabel}: ${withRecovery(why)}`
 		// A guard that failed does not wave the call through: the call is refused and the model is told why.
 		if (event === 'pre_tool_use') return { action: 'error', message: line }
 		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }
@@ -331,7 +336,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		// A refusal can come from a name the scan does not follow, so which events the module hooks is
 		// unknown, and unknown reads as guarding: every guarding event is answered as a failed guard.
 		const seen = guards
-		return unloaded(`hooks module ${label} not loaded: ${refusalLine(scan)}`, seen)
+		return unloaded(withRecovery(`hooks module ${label} not loaded: ${refusalLine(scan)}`), seen)
 	}
 	const program = scan.program
 	const runnable = new Set<ShellHookEvent>()
@@ -572,7 +577,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		try {
 			await start()
 		} catch (error) {
-			const why = `hooks module ${label} failed to load: ${toErrorMessage(error)}`
+			const why = withRecovery(`hooks module ${label} failed to load: ${toErrorMessage(error)}`)
 			unload(why)
 			return { kind: 'failed', message: why }
 		}
@@ -639,7 +644,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 				try {
 					await start()
 				} catch (error) {
-					const why = `hooks module ${label} failed to load: ${toErrorMessage(error)}`
+					const why = withRecovery(`hooks module ${label} failed to load: ${toErrorMessage(error)}`)
 					unload(why)
 					return guards.has(event) ? failurePolicy(event, why) : { action: 'continue', notice: why }
 				}

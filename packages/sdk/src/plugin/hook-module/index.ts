@@ -47,6 +47,7 @@ export type { CapabilityBridge, CapabilityBridgeOptions } from './capabilities.j
 export {
 	hookModuleConsentEntry,
 	hookModuleConsentLines,
+	hookModuleRecovery,
 	summarizeHookModule,
 } from './consent.js'
 export type { HookModuleConsentEntry, HookModuleSummary } from './consent.js'
