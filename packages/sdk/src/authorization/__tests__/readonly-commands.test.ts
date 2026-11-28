@@ -274,3 +274,36 @@ describe('the line is read as the shell reads it', () => {
 		expect(isReadOnlyCommandLine('dir', 'cmd')).toBe(false)
 	})
 })
+
+describe('repository configuration that runs a program', () => {
+	// `core.fsmonitor`, `diff.external`, `diff.<driver>.textconv` and
+	// `filter.<name>.clean` in a repository's own `.git/config` make these
+	// accepted lines run that program. The recogniser reads the line, not the
+	// repository, so the trusted-project gate is the only defence; these tests
+	// pin that the global option adds no exposure beyond the plain form.
+	it.each([
+		'git status -s',
+		'git diff',
+		'git diff --cached',
+		'git ls-files',
+		'git grep hi',
+		'git blame f',
+		'git log -p',
+		'git show HEAD',
+	])('treats %s and its --no-optional-locks form alike', (line) => {
+		const plain = allowed(line)
+		expect(allowed(line.replace('git ', 'git --no-optional-locks '))).toBe(plain)
+	})
+
+	it.each([
+		'git -c core.fsmonitor=/tmp/x status',
+		'git --no-optional-locks -c core.fsmonitor=/tmp/x status',
+		'git --no-optional-locks --config-env=core.fsmonitor=X status',
+		'git --no-optional-locks diff --ext-diff',
+		'git --no-optional-locks diff --output=out',
+		'git --no-optional-locks --exec-path=/tmp/x status',
+		'git --no-optional-locks --git-dir=/tmp/x status',
+	])('refuses %s', (line) => {
+		expect(allowed(line)).toBe(false)
+	})
+})
