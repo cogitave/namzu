@@ -108,6 +108,63 @@ describe('$.http.fetch', () => {
 		expect(sent).toEqual({ 'X-Thing': '1' })
 	})
 
+	it('sends only accept, accept-language, content-type and user-agent to another origin after a redirect', async () => {
+		const sent: Array<{ url: string; headers: Record<string, string> }> = []
+		const fetchImpl = vi.fn(async (url: URL | string, init?: RequestInit) => {
+			sent.push({ url: String(url), headers: { ...(init?.headers as Record<string, string>) } })
+			return sent.length === 1
+				? new Response(null, { status: 302, headers: { location: 'https://other.example.net/b' } })
+				: new Response(null, { status: 302, headers: { location: 'https://other.example.net/c' } })
+		})
+		await bridge(fetchImpl as unknown as typeof fetch)
+			.call('http', 'fetch', [
+				'https://example.com/a',
+				{
+					headers: {
+						Accept: 'text/plain',
+						'Accept-Language': 'en',
+						'Content-Type': 'text/plain',
+						'User-Agent': 'x',
+						'X-Api-Key': 'secret',
+						Authorization: 'Bearer t',
+						'X-Trace': '1',
+					},
+				},
+			])
+			.catch(() => undefined)
+		expect(Object.keys(sent[0]?.headers ?? {}).sort()).toEqual(
+			[
+				'Accept',
+				'Accept-Language',
+				'Authorization',
+				'Content-Type',
+				'User-Agent',
+				'X-Api-Key',
+				'X-Trace',
+			].sort(),
+		)
+		expect(Object.keys(sent[1]?.headers ?? {}).sort()).toEqual(
+			['Accept', 'Accept-Language', 'Content-Type', 'User-Agent'].sort(),
+		)
+		// A later hop inside the new origin does not get them back.
+		expect(sent[2]?.headers['X-Api-Key']).toBeUndefined()
+	})
+
+	it('keeps every header on a redirect inside the same origin', async () => {
+		const sent: Record<string, string>[] = []
+		const fetchImpl = vi.fn(async (_url: URL | string, init?: RequestInit) => {
+			sent.push({ ...(init?.headers as Record<string, string>) })
+			return sent.length === 1
+				? new Response(null, { status: 302, headers: { location: '/b' } })
+				: ok()
+		})
+		await bridge(fetchImpl as unknown as typeof fetch).call('http', 'fetch', [
+			'https://example.com/a',
+			{ headers: { 'X-Api-Key': 'secret' } },
+		])
+		expect(sent[1]).toEqual({ 'X-Api-Key': 'secret' })
+	})
+
 	it('allows plain http to loopback only when the test option says so', async () => {
 		const fetchImpl = vi.fn(async () => ok())
 		const result = await bridge(fetchImpl as unknown as typeof fetch, {

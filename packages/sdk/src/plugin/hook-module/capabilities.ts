@@ -25,6 +25,14 @@ export const DEFAULT_PROCESS_TIMEOUT_MS = 30_000
 export const MAX_PROCESS_TIMEOUT_MS = 10 * 60_000
 export const HTTP_TIMEOUT_MS = 30_000
 const MAX_HTTP_REDIRECTS = 5
+/** The request headers that follow a redirect to another origin. */
+const CROSS_ORIGIN_HEADERS: ReadonlySet<string> = new Set([
+	'accept',
+	'accept-language',
+	'content-type',
+	'user-agent',
+])
+
 /** A request header that only a caller reaching a cloud metadata service sets. */
 const METADATA_HEADER = /metadata/i
 /** The file the module's store is kept in, inside the plugin's data folder. */
@@ -462,8 +470,10 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 				throw new Error(`${parsed.hostname} redirected to something that is not an address`)
 			}
 			if (next.origin !== parsed.origin) {
+				// Only request headers that say what is wanted cross to another origin; a custom
+				// `X-Api-Key` or a signature header is a credential whatever its name.
 				for (const key of Object.keys(headers))
-					if (/^(authorization|cookie|proxy-authorization)$/i.test(key)) delete headers[key]
+					if (!CROSS_ORIGIN_HEADERS.has(key.toLowerCase())) delete headers[key]
 			}
 			if (
 				response.status === 303 ||
