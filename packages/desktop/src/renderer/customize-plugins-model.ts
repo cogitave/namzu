@@ -1,5 +1,6 @@
 import type {
 	MarketplacePreviewView,
+	MarketplaceReviewView,
 	MarketplaceRowView,
 	PluginPlanView,
 	PluginScope,
@@ -62,6 +63,20 @@ export function previewLine(
 	if (view.blocked) return { tone: 'error', text: view.blocked }
 	if (!view.source) return undefined
 	return { tone: 'ok', text: view.description ?? `Will add ${view.source}` }
+}
+
+/** What the Add marketplace dialog shows after the marketplace was read, one line each. */
+export function reviewLines(view: MarketplaceReviewView): string[] {
+	return [
+		`Name: ${view.name}`,
+		`Owner: ${view.owner ?? 'not stated'}`,
+		`Plugins: ${view.plugins}${view.notInstallable > 0 ? ` (${view.notInstallable} cannot be installed here)` : ''}`,
+		...(view.commit !== undefined
+			? [`Commit: ${view.commit.slice(0, 7)}${view.ref !== undefined ? ` (${view.ref})` : ''}`]
+			: []),
+		...(view.existing === 'same' ? ['This marketplace is already added.'] : []),
+		...view.warnings,
+	]
 }
 
 export const marketplaceLetter = (name: string): string =>

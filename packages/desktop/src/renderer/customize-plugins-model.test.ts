@@ -18,6 +18,7 @@ import {
 	previewLine,
 	recordScope,
 	removeMarketplaceBody,
+	reviewLines,
 	shortDigest,
 	updateState,
 	updateWords,
@@ -247,5 +248,30 @@ describe('small helpers', () => {
 	})
 	it('shortens a digest to its two ends', () => {
 		expect(shortDigest('a'.repeat(8) + 'm'.repeat(48) + 'z'.repeat(8))).toBe('aaaaaaaa…zzzzzzzz')
+	})
+})
+
+describe('reviewLines', () => {
+	it('says who owns the marketplace, how many plugins it lists and the commit', () => {
+		expect(
+			reviewLines({
+				name: 'team-tools',
+				owner: 'Acme Tools',
+				plugins: 3,
+				notInstallable: 1,
+				commit: 'abcdef0123456789',
+				ref: 'main',
+				warnings: ['a note'],
+			}),
+		).toEqual([
+			'Name: team-tools',
+			'Owner: Acme Tools',
+			'Plugins: 3 (1 cannot be installed here)',
+			'Commit: abcdef0 (main)',
+			'a note',
+		])
+		expect(reviewLines({ name: 'm', plugins: 1, notInstallable: 0, warnings: [] })).toContain(
+			'Owner: not stated',
+		)
 	})
 })

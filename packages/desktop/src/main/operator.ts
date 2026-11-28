@@ -47,6 +47,7 @@ import {
 	type MarketplaceListView,
 	type MarketplacePreviewView,
 	type MarketplaceRemoveView,
+	type MarketplaceReviewView,
 	type MarketplaceUpdateView,
 	OP_ID_PATTERN,
 	OP_PROGRESS_NOTIFICATION,
@@ -69,6 +70,7 @@ import {
 	readMarketplaceList,
 	readMarketplacePreview,
 	readMarketplaceRemove,
+	readMarketplaceReview,
 	readMarketplaceUpdate,
 	readOpCancel,
 	readOpProgress,
@@ -1532,11 +1534,13 @@ export class Operator {
 	/** The client that adds marketplaces and installs plugins, or null when the engine cannot. */
 	private async pluginsManageClient(
 		projectId: unknown,
+		needs?: 'marketplaceReview',
 	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
 		const project =
 			projectId === undefined || projectId === null ? undefined : this.project(projectId)
 		const client = project && !project.view.palId ? project.client : await this.registry(false)
 		if (!client.supportsPluginsManage()) return null
+		if (needs === 'marketplaceReview' && !client.supportsMarketplaceReview()) return null
 		return {
 			client,
 			current: () =>
@@ -1560,6 +1564,7 @@ export class Operator {
 		},
 		read: (value: unknown) => T | null,
 		projectId: unknown,
+		needs?: 'marketplaceReview',
 	): Promise<T | null> {
 		const row =
 			change && typeof change === 'object' && !Array.isArray(change)
@@ -1577,7 +1582,7 @@ export class Operator {
 			(shape.check !== undefined && !shape.check(row))
 		)
 			throw new Error(`Invalid ${shape.what}.`)
-		const plugins = await this.pluginsManageClient(projectId)
+		const plugins = await this.pluginsManageClient(projectId, needs)
 		if (!plugins) return null
 		const result = await plugins.client.request(method, row)
 		return plugins.current() ? read(result) : null
@@ -1600,12 +1605,32 @@ export class Operator {
 			projectId,
 		)
 	}
+	async reviewMarketplace(
+		source: unknown,
+		opId?: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceReviewView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/review',
+			{ source, ...(opId !== undefined ? { opId } : {}) },
+			{
+				allowed: ['source', 'opId'],
+				required: ['source'],
+				what: 'marketplace address',
+				check: (r) =>
+					typeof r.source === 'string' && r.source.trim() !== '' && r.source.length <= 4096,
+			},
+			readMarketplaceReview,
+			projectId,
+			'marketplaceReview',
+		)
+	}
 	async addMarketplace(change: unknown, projectId?: unknown): Promise<MarketplaceAddView | null> {
 		return this.pluginRequest(
 			'namzu/marketplaces/add',
 			change,
 			{
-				allowed: ['source', 'scope', 'accepted', 'opId'],
+				allowed: ['source', 'scope', 'accepted', 'commit', 'opId'],
 				required: ['source', 'scope', 'accepted'],
 				what: 'marketplace',
 				check: (r) =>

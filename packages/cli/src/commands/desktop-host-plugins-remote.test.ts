@@ -8,6 +8,7 @@
 
 import { spawn } from 'node:child_process'
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -286,6 +287,51 @@ describe('namzu/marketplaces/add, for an address', () => {
 		expect(() => process.kill(pid as number, 0)).toThrow()
 		expect(stagingLeft()).toBe(0)
 		expect(() => knownJson()).toThrow()
+	})
+})
+
+describe('namzu/marketplaces/review, before an address is added', () => {
+	const review = (m: Host, source: string) =>
+		m.methods['namzu/marketplaces/review']({ source }) as Promise<Record<string, any>>
+
+	it('shows the owner, the plugin count and the commit, and keeps nothing', async () => {
+		const repo = teamRepo()
+		addresses.set(TEAM, repo.url)
+		const m = actions()
+		const seen = await review(m, 'acme/team-tools')
+		expect(seen).toMatchObject({ name: 'team-tools', owner: 'Acme Tools', plugins: 3 })
+		expect(seen.commit).toMatch(/^[0-9a-f]{40}$/)
+		expect(seen.notInstallable).toBe(1)
+		expect(seen.existing).toBeUndefined()
+		// Nothing was placed: no record, no staging folder.
+		expect(existsSync(knownMarketplacesPath(join(home, '.namzu')))).toBe(false)
+		expect(stagingLeft()).toBe(0)
+		// The same marketplace once added is said to be there already.
+		await add(m, 'acme/team-tools', { commit: seen.commit })
+		expect((await review(m, 'acme/team-tools')).existing).toBe('same')
+	})
+
+	it('refuses a blocked address before anything is fetched', async () => {
+		blocked = ['acme/*']
+		await expect(review(actions(), 'acme/team-tools')).rejects.toThrow(MARKETPLACE_BLOCKED)
+		expect(rewrites).toEqual([])
+	})
+
+	it('makes the add refuse a repository that moved on after it was reviewed', async () => {
+		const repo = teamRepo()
+		addresses.set(TEAM, repo.url)
+		const m = actions()
+		const seen = await review(m, 'acme/team-tools')
+		repo.commit({ 'NOTES.md': 'a later change' })
+		await expect(add(m, 'acme/team-tools', { commit: seen.commit })).rejects.toThrow(
+			'changed since you looked at it',
+		)
+		expect(existsSync(knownMarketplacesPath(join(home, '.namzu')))).toBe(false)
+		expect(stagingLeft()).toBe(0)
+		// Reviewed again, it is added.
+		const again = await review(m, 'acme/team-tools')
+		expect(again.commit).not.toBe(seen.commit)
+		expect((await add(m, 'acme/team-tools', { commit: again.commit })).outcome).toBe('added')
 	})
 })
 

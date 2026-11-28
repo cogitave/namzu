@@ -88,6 +88,8 @@ export interface SurfaceScript {
 
 export interface SurfaceModule {
 	readonly path: string
+	/** Set for a module the manifest lists under `tools`: it is imported into the session when the plugin is turned on. */
+	readonly tool?: true
 	readonly declares?: readonly string[]
 	readonly isolated?: boolean
 	readonly refused?: string
@@ -303,6 +305,9 @@ export function readSurface(input: SurfaceInput): SurfaceRead {
 	const modules: SurfaceModule[] = (manifest.hooks ?? [])
 		.filter((path) => !isHookEntriesPath(path))
 		.map((path) => ({ path }))
+	// A `tools` module is imported into the session when the plugin is turned on, as a hooks module is.
+	for (const path of manifest.tools ?? [])
+		if (!modules.some((module) => module.path === path)) modules.push({ path, tool: true })
 	const isolated = isolatedModuleRow(root, manifest.name)
 	if (isolated !== undefined) modules.push(isolated)
 

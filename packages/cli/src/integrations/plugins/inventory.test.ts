@@ -182,3 +182,41 @@ it('uses the exact live runtime and keeps its current and next-start state disti
 	expect(JSON.stringify(view)).not.toContain('SYNTHETIC_PRIVATE_TOKEN')
 	expect(list.mock.results[0]?.value[0]?.startupError).toContain('SYNTHETIC_PRIVATE_TOKEN')
 })
+
+it('shows the skills of a plugin in the common layout, whose manifest is not at the plugin root', async () => {
+	const { cwd, userRoot } = await fixture()
+	const pluginRoot = join(cwd, '.namzu', 'plugins', 'books')
+	await mkdir(join(pluginRoot, '.claude-plugin'), { recursive: true })
+	await mkdir(join(pluginRoot, 'skills', 'reconcile'), { recursive: true })
+	await writeFile(
+		join(pluginRoot, '.claude-plugin', 'plugin.json'),
+		JSON.stringify({ name: 'books', version: '1.0.0', description: 'Books.' }),
+	)
+	await writeFile(
+		join(pluginRoot, 'skills', 'reconcile', 'SKILL.md'),
+		'---\nname: reconcile\ndescription: Match the ledger.\n---\nBody.\n',
+	)
+	const view = await readPluginInventory({ cwd, userRoot, config: { enabled: true } })
+	expect(view.plugins[0]?.skills).toEqual([
+		{ name: 'books__reconcile', description: 'Match the ledger.' },
+	])
+	// The live list reads the same way.
+	const live = await readPluginInventory({
+		cwd,
+		userRoot,
+		runtime: {
+			list: () =>
+				[
+					{
+						name: 'books',
+						version: '1.0.0',
+						description: 'Books.',
+						scope: 'project',
+						status: 'enabled',
+						rootDir: pluginRoot,
+					},
+				] as unknown as readonly CliPluginInfo[],
+		},
+	})
+	expect(live.plugins[0]?.skills?.map((skill) => skill.name)).toEqual(['books__reconcile'])
+})
