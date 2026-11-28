@@ -597,6 +597,8 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		'unset -v "$name"',
 		"unset FOO 'a[$(id)]'",
 		'declare -n r=x; read r',
+		'a=(1); eval "unset \'a[\\$(id)]\'"',
+		"x=unset; $x 'a[$(id)]'",
 	])('reads %j as opaque', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(true)
 	})
@@ -630,6 +632,8 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		'unset -f fn',
 		'unset -v FOO BAR',
 		"unset -f 'a[1]'",
+		'eval "echo hi"',
+		"$x 'a[1]'",
 	])('reads %j as plain', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(false)
 	})

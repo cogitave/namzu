@@ -479,6 +479,11 @@ function subscriptOrExpands(word: ShellWord): boolean {
 	return word.value.includes('[') || word.expands
 }
 
+/** A subscript beside something that expands, quoted or not: `a[$(cmd)]`. */
+function subscriptWithExpansion(word: ShellWord): boolean {
+	return word.value.includes('[') && (word.expands || /[$`]/.test(word.value))
+}
+
 const PLAIN_INTEGER_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:=[0-9\s+\-*/%()<>=!&|^~?:,]*)?$/
 
 const WORD_BREAK = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>'])
@@ -1362,17 +1367,6 @@ class Parser {
 	}
 
 	/**
-	 * Bash evaluates a name that carries a subscript, `a[$(cmd)]`, as
-	 * arithmetic and runs `cmd`, quoted or not. Where that happens: each
-	 * `let` argument; `declare -i` (also `typeset`, `local`, clustered flags
-	 * such as `-ia`) for each `NAME=value`; the name given to `declare`,
-	 * `typeset` or `local` with any flags, to `printf -v` and to `read`; the
-	 * operand of `-v` or `-R` in `test` and `[`; and a later plain assignment
-	 * to a name declared `-i` or `-n` in the same line. A word that is not
-	 * plainly safe is opaque: the line asks instead of showing a command with
-	 * no inner one.
-	 */
-	/**
 	 * `unset` evaluates a subscript in a name operand, `unset 'a[$(cmd)]'`,
 	 * and runs `cmd`. `--` and the options `-v`, `-n` and `-f` (also
 	 * clustered, `-fv`) are read; the last of `-f` and `-v` decides, and with
@@ -1402,12 +1396,30 @@ class Parser {
 		}
 	}
 
+	/**
+	 * Bash evaluates a name that carries a subscript, `a[$(cmd)]`, as
+	 * arithmetic and runs `cmd`, quoted or not. Where that happens: each
+	 * `let` argument; `declare -i` (also `typeset`, `local`, clustered flags
+	 * such as `-ia`) for each `NAME=value`; the name given to `declare`,
+	 * `typeset` or `local` with any flags, to `printf -v` and to `read`; the
+	 * operand of `-v` or `-R` in `test` and `[`; and a later plain assignment
+	 * to a name declared `-i` or `-n` in the same line. A word that is not
+	 * plainly safe is opaque: the line asks instead of showing a command with
+	 * no inner one.
+	 */
 	private inspectArithmeticBuiltin(command: ShellCommand): void {
 		for (let i = 0; i < command.assignments; i += 1) this.noteBracketAssignment(command.words[i])
 		let at = command.assignments
 		for (;;) {
 			const word = command.words[at]
-			if (word === undefined || word.expands) return
+			if (word === undefined) return
+			if (word.expands) {
+				// The head may name any builtin: with a subscript that expands in a
+				// later word, the line asks.
+				if (command.words.slice(at + 1).some(subscriptWithExpansion))
+					this.context.opaque('arithmetic')
+				return
+			}
 			if ((word.value === 'builtin' || word.value === 'command') && command.words[at + 1]) {
 				let next = at + 1
 				// `--` and `-p` only step over; `-v` and `-V` run nothing; any
@@ -1436,6 +1448,12 @@ class Parser {
 		}
 		const name = (command.words[at] as ShellWord).value
 		const args = command.words.slice(at + 1)
+		if (name === 'eval') {
+			// eval reads its words as a line again, where a name with a subscript
+			// and an expansion can reach `unset` or `declare -i`.
+			if (args.some(subscriptWithExpansion)) this.context.opaque('arithmetic')
+			return
+		}
 		if (name === 'let') {
 			if (args.some((word) => !PLAIN_ARITHMETIC.test(word.value))) this.context.opaque('arithmetic')
 			return
