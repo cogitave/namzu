@@ -11,6 +11,7 @@ import {
 } from '../integrations/subagents/activity.js'
 import type { TeamMemberView, TeamTaskView } from '../integrations/teams/view.js'
 import {
+	LARGE_WORKFLOW_GLYPH,
 	LARGE_WORKFLOW_WARNING,
 	type LargeRunReason,
 	type WorkflowSizeGuideline,
@@ -640,7 +641,7 @@ export function railWorkflowElapsed(ms: number): string {
 }
 
 /** The fields of a workflow row's right-hand block, in the order they read. */
-const WORKFLOW_FIELDS = ['count', 'elapsed', 'tokens', 'warning'] as const
+const WORKFLOW_FIELDS = ['count', 'elapsed', 'tokens', 'warning', 'mark'] as const
 type WorkflowField = (typeof WORKFLOW_FIELDS)[number]
 
 /** One step of how a row narrows: a bar width, the fields kept, and which phase wording (if any) follows. */
@@ -659,7 +660,7 @@ interface WorkflowTier {
  *    to spare;
  * 2. the bar, from 20 cells to 12, 8 and 4;
  * 3. the token count;
- * 4. the `Large workflow` mark;
+ * 4. the `⚠ Large workflow` mark, down to the bare `⚠`;
  * 5. the name, cut with `…` (see {@link layoutWorkflowRow}).
  *
  * The `done/asked` counter and the elapsed time stay as long as any of the
@@ -677,9 +678,9 @@ const WORKFLOW_TIERS: readonly WorkflowTier[] = (() => {
 		{ barWidth: wide, fields: all },
 		...narrower.map((barWidth): WorkflowTier => ({ barWidth, fields: all })),
 		{ barWidth: few, fields: ['count', 'elapsed', 'warning'] },
-		{ barWidth: few, fields: ['count', 'elapsed'] },
-		{ barWidth: 0, fields: ['count', 'elapsed'] },
-		{ barWidth: 0, fields: ['count'] },
+		{ barWidth: few, fields: ['count', 'elapsed', 'mark'] },
+		{ barWidth: 0, fields: ['count', 'elapsed', 'mark'] },
+		{ barWidth: 0, fields: ['count', 'mark'] },
 	]
 })()
 
@@ -701,7 +702,7 @@ function workflowFacts(workflow: RailWorkflow, now: number): WorkflowFacts {
 			count: `${workflow.done}/${workflow.total}`,
 			elapsed: railWorkflowElapsed(Math.max(0, (workflow.endedAt ?? now) - workflow.startedAt)),
 			...(tokens !== undefined ? { tokens } : {}),
-			...(workflow.large ? { warning: LARGE_WORKFLOW_WARNING } : {}),
+			...(workflow.large ? { warning: LARGE_WORKFLOW_WARNING, mark: LARGE_WORKFLOW_GLYPH } : {}),
 		},
 		phases: railPhaseTexts(workflow.runningPhases),
 	}

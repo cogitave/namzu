@@ -499,7 +499,7 @@ rows, so the clocks of a row at `1h58m` and one at `16m08s` stay under each
 other. The clock has one fixed shape per range (`45s`, `16m08s`, `1h58m`,
 `1d02h`). As the line narrows the rows give up, together and in order, the
 phase names, then the bar shrinks from 20 to 12 to 8 to 4 cells, then the
-token number, the `Large workflow` mark, the bar, the elapsed time and last the
+token number, the `⚠ Large workflow` mark (shrinking to the bare `⚠`), the bar, the elapsed time and last the
 counter; the name is squeezed after the tokens, never below eight cells. No row
 wraps or runs past the width.
 
@@ -559,7 +559,7 @@ the declared order, a phase nothing has started in shown dim with no count and
 level 2 skips the one agent (`x to skip`), and a skipped agent does not fail its
 phase. The header adds the run's purpose after its name and, once it has ended,
 `· completed`, `· failed` or `· stopped`. At launch the conversation shows
-`● Workflow(<purpose>)` over `⎿ Running in the background · follow it with ↓ or /tasks`, and
+`● Workflow(<purpose>)` over `⎿ Running in the background · /workflows to monitor` (with `· medium size (/config)` appended when the person set a size guideline), and
 when the run ends, whatever the model is doing, `✓ Workflow <name> completed ·
 <time> · <N> agents · <tokens>` (`✗ … failed`, `■ … stopped`). See
 [Workflows in the CLI](workflows.md).

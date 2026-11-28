@@ -320,11 +320,22 @@ afterEach(async () => {
 	vi.restoreAllMocks()
 })
 
-async function start(opts: { cols?: number; rows?: number } = {}): Promise<Screen> {
-	const screen = await renderToScreen(<App ctx={ctx} />, {
-		cols: opts.cols ?? 110,
-		rows: opts.rows ?? 30,
-	})
+async function start(
+	opts: { cols?: number; rows?: number; sizeGuideline?: 'small' | 'medium' | 'large' } = {},
+): Promise<Screen> {
+	const screen = await renderToScreen(
+		<App
+			ctx={
+				opts.sizeGuideline !== undefined
+					? { ...ctx, workflow: { sizeGuideline: opts.sizeGuideline } }
+					: ctx
+			}
+		/>,
+		{
+			cols: opts.cols ?? 110,
+			rows: opts.rows ?? 30,
+		},
+	)
 	mounted = screen
 	await waitUntil(screen, () => everything(screen).includes('model'))
 	return screen
@@ -457,8 +468,8 @@ describe('a run that asks for more agents than the guideline', () => {
 
 	it('says "Large workflow" on its row and tells the conversation once how to stop it', async () => {
 		flows.set([many(11)])
-		const screen = await start({ cols: 130 })
-		await waitUntil(screen, () => /◯ audit .*Large workflow/.test(text(screen)))
+		const screen = await start({ cols: 130, sizeGuideline: 'medium' })
+		await waitUntil(screen, () => /◯ audit .*⚠ Large workflow/.test(text(screen)))
 		await waitUntil(screen, () => everything(screen).includes('has asked for 11 agents'))
 		const told = () => everything(screen).match(/has asked for \d+ agents/g)?.length ?? 0
 		// The line wraps in a terminal of this width: read it with the breaks closed up.
@@ -475,10 +486,28 @@ describe('a run that asks for more agents than the guideline', () => {
 
 	it('stays quiet at the guideline itself', async () => {
 		flows.set([many(10)])
-		const screen = await start({ cols: 130 })
+		const screen = await start({ cols: 130, sizeGuideline: 'medium' })
 		await waitUntil(screen, () => /◯ audit/.test(text(screen)))
 		expect(text(screen)).not.toContain('Large workflow')
 		expect(everything(screen)).not.toContain('has asked for')
+	})
+
+	it('measures a session with no configured guideline against 25 agents, not the default medium', async () => {
+		flows.set([many(11)])
+		const screen = await start({ cols: 130 })
+		await waitUntil(screen, () => /◯ audit .*0\/11/.test(text(screen)))
+		expect(text(screen)).not.toContain('Large workflow')
+		flows.set([many(26)])
+		await waitUntil(screen, () => /◯ audit .*⚠ Large workflow/.test(text(screen)))
+		await waitUntil(screen, () => everything(screen).includes('has asked for 26 agents'))
+	})
+
+	it('keeps a warning in the status area for as long as the run is large', async () => {
+		flows.set([many(11)])
+		const screen = await start({ cols: 130, sizeGuideline: 'medium' })
+		await waitUntil(screen, () => /⚠ Large workflow · \/workflows to stop/.test(text(screen)))
+		flows.set([many(3)])
+		await waitUntil(screen, () => !/⚠ Large workflow/.test(text(screen)))
 	})
 
 	it('names the phases that are running now beside the counter when there is room', async () => {
@@ -516,7 +545,7 @@ describe('the conversation', () => {
 		await waitUntil(screen, () => everything(screen).includes('Running in the background'))
 		const all = everything(screen)
 		expect(all).toMatch(/● Workflow\(Scan, then fix\)/)
-		expect(all).toMatch(/⎿ {2}Running in the background · follow it with ↓ or \/tasks/)
+		expect(all).toMatch(/⎿ {2}Running in the background · \/workflows to monitor/)
 		expect(all).not.toContain('wrun00001')
 		expect(all).not.toContain('started in the background as')
 	})
@@ -588,7 +617,7 @@ describe('the conversation', () => {
 		flows.set([ended])
 		flows.end(ended)
 		await waitUntil(screen, () =>
-			/● Workflow audit finished · 20s · 3 agents · 1\.5k tokens/.test(everything(screen)),
+			/● Workflow audit completed · 20s · 3 agents · 1\.5k tokens/.test(everything(screen)),
 		)
 	})
 
@@ -725,7 +754,7 @@ describe('what the model is told when a run ends', () => {
 		screen.press('\r')
 		await waitUntil(screen, () => everything(screen).includes('long work'))
 		flows.end(run({ status: 'completed', endedAt: NOW }))
-		await waitUntil(screen, () => everything(screen).includes('Workflow audit finished'))
+		await waitUntil(screen, () => everything(screen).includes('Workflow audit completed'))
 		releaseTurn()
 		await waitUntil(screen, () => delivered.length > 0)
 		expect(String(delivered[0]?.content)).toContain('Workflow "audit" (wrun00001) completed.')

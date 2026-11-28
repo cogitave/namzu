@@ -11,6 +11,7 @@
  */
 
 import { CONTINUE_RUN_GUIDANCE } from '../subagents/stop-guidance.js'
+import { WORKFLOW_AUTHORING_GUIDANCE, WORKFLOW_AUTHORING_SKILL } from './guidance.js'
 
 export const WORKFLOW_TOOL_NAME = 'workflow'
 
@@ -21,8 +22,18 @@ export const WORKFLOW_TOOL_NAME = 'workflow'
  */
 export const WORKFLOW_BACKGROUND_NOTE = 'Running in the background · follow it with ↓ or /tasks'
 
-/** The tool's description, as the model reads it. */
-export const WORKFLOW_TOOL_DESCRIPTION = [
+/**
+ * The line under a workflow's launch row: where to monitor it, and the size
+ * guideline when the person set one (`medium size (/config)`).
+ */
+export function workflowLaunchNote(sizeGuideline?: string): string {
+	return `Running in the background · /workflows to monitor${
+		sizeGuideline === undefined ? '' : ` · ${sizeGuideline} size (/config)`
+	}`
+}
+
+/** The description without the authoring guidance: the language, the limits and the rules of the run. */
+const WORKFLOW_TOOL_DESCRIPTION_CORE = [
 	'Run a workflow: a short JavaScript program you write once that starts many subagents, in order and in parallel, and returns one value. It runs in the background: this call returns once the first agent is requested, and one message arrives when the run ends. A script that fails before it requests any agent is an error of this call, and one that finishes without any returns its result here. Call it only after an explicit opt-in: the operator\'s message included the keyword "hypermode" or "workflow" (a note confirms it), hypermode is on for the session (a note confirms it), the operator asked for a workflow or multi-agent orchestration in their own words, they named a saved workflow to run, or the person asked to continue or resume a run of this conversation (resumeFromRunId). For any other task, even one that would clearly benefit from parallelism, do not call it; for a single subagent or a small fan-out, use the Agent tool. When hypermode is on, that is a standing opt-in for every substantive task, except that on an unclear request you ask one question first, and you work alone only on a conversational or trivial turn.',
 	'',
 	'The script is confined: no files, no network, no commands, no timers, no imports. Its only power is agent(), which starts a subagent with the same tools, permissions, sandbox and budget the Agent tool gives. A prompt you pass is data for that subagent and cannot widen what it may do.',
@@ -46,13 +57,7 @@ export const WORKFLOW_TOOL_DESCRIPTION = [
 	'',
 	'Limits: a handful of agents run at once (the cap comes from the configuration; usually up to 16) and at most 1000 start per run (fewer if configured); a script that asks for more fails, so give any loop a hard iteration cap. The script may be up to 256 KiB and args 64 KiB, but the operator reads the script before it starts, so keep it as short as it can be: loops over lists, shared helpers, prompts built from args. Put long per-agent instructions in a file the agents read.',
 	'',
-	'Design the script before you write it (this is the workflow guidance; there is no separate page to read first):',
-	'- Two parallel units at least. A workflow earns its cost by running independent units side by side. When the work has fewer than two (one scope, one small fix, one file), do not start a workflow: say so in a sentence and do the work yourself. A script that would run a single agent is refused.',
-	'- Measure first for find-all and audit jobs. Before writing the script, count the candidates per area with one cheap shell or search call (hits per package, files per folder), then size the split from the counts: split a heavy area further, merge the empty ones. Do not guess the split.',
-	"- Give every agent a schema (opts.schema) and merge in code. Agents return structured records, not prose; the script dedupes, sorts and counts them with plain JavaScript. Never paste one agent's free text into another agent's prompt as the merge.",
-	'- For "list every X with evidence", fan out one cheap verifier per candidate (a low effort agent that re-checks the cited site and returns confirmed or corrected), then return the verified records.',
-	'',
-	'Quality patterns, when hypermode is on or the task is large: adversarial verify (a second agent tries to disprove each finding), a judge panel (several agents score the same candidates, keep the consensus), loop until dry (repeat a sweep until a pass finds nothing new), and a completeness critic (a last agent lists what the others missed). Pick what fits; skip them for trivial or already verified work.',
+	'Design before you write: with fewer than two independent units (one scope, one small fix, one file) do not start a workflow, say so in a sentence and do the work yourself. When the work-list is not known, scout it inline first, then write the script over what you found. Give every agent a schema and merge in code, and return full records, not excerpts.',
 	'',
 	'Example call, one agent per package and one pass over what they found: {"script":"export const meta = { name: \\"check-stale-settings\\", description: \\"Check each package for stale settings\\", phases: [{ title: \\"Scan\\", detail: \\"one agent per package, side by side\\" }] }\\nconst found = await parallel(args.packages.map((p) => () => agent(\\"List stale settings in \\" + p, { label: \\"scan:\\" + p, phase: \\"Scan\\" })))\\nreturn found.filter(Boolean)","args":{"packages":["core","web"]}}.',
 	'',
@@ -60,6 +65,25 @@ export const WORKFLOW_TOOL_DESCRIPTION = [
 	'',
 	'Before it starts the operator sees the name, description, phases, limits and the script, and approves or declines. If they decline, do not retry with the same script; ask what to change.',
 ].join('\n')
+
+/** The line that points at the guidance when the model can load it. */
+export const WORKFLOW_GUIDANCE_POINTER = `Before writing a script, load the \`${WORKFLOW_AUTHORING_SKILL}\` skill with the skill tool: it holds the full authoring reference (how to scout, pipeline, verify, judge and loop, and what to leave out).`
+
+/**
+ * The tool's description. With the skill tool to hand it carries a pointer to
+ * the `workflow-authoring` skill; without one the whole guidance is inlined,
+ * so a session that cannot load the skill still reads it.
+ */
+export function workflowToolDescription(options: { readonly skillAvailable: boolean }): string {
+	return [
+		WORKFLOW_TOOL_DESCRIPTION_CORE,
+		'',
+		options.skillAvailable ? WORKFLOW_GUIDANCE_POINTER : WORKFLOW_AUTHORING_GUIDANCE,
+	].join('\n')
+}
+
+/** The description of a session with no skill tool: the guidance inline. */
+export const WORKFLOW_TOOL_DESCRIPTION = workflowToolDescription({ skillAvailable: false })
 
 /**
  * Why a turn may not start a workflow, or `undefined` when it may.
@@ -75,56 +99,4 @@ export function workflowRefusal(turn: {
 }): string | undefined {
 	if (turn.mode === 'auto' || turn.mode === 'bypass' || turn.interactive) return undefined
 	return 'A workflow starts many agents on one decision, so a person has to approve it first. This session has nobody to ask and is not set to run without asking, so no workflow was started. Run it from the terminal, or start the session with --permission-mode bypass.'
-}
-
-/**
- * The script's text with comments and string or template literals blanked
- * out, so a prompt that mentions `agent(` is not counted as a call. This is
- * for counting, not for running.
- */
-function codeOnly(script: string): string {
-	let out = ''
-	let i = 0
-	while (i < script.length) {
-		const c = script[i] as string
-		const next = script[i + 1]
-		if (c === '/' && next === '/') {
-			while (i < script.length && script[i] !== '\n') i++
-		} else if (c === '/' && next === '*') {
-			const end = script.indexOf('*/', i + 2)
-			i = end < 0 ? script.length : end + 2
-		} else if (c === '"' || c === "'" || c === '`') {
-			i++
-			while (i < script.length && script[i] !== c) {
-				if (script[i] === '\\') i++
-				i++
-			}
-			i++
-			out += '""'
-		} else {
-			out += c
-			i++
-		}
-	}
-	return out
-}
-
-const FANS_OUT =
-	/(?<![\w$.])(?:parallel|pipeline)\s*\(|\bPromise\s*\.\s*(?:all|allSettled|race|any)\b|\bfunction\b|=>|\b(?:for|while|do)\b|\.(?:map|forEach|flatMap|reduce)\s*\(|\bArray\.from\b/
-
-/**
- * Why a script is not worth a workflow, or `undefined` when it may run: it
- * has exactly one `agent(` call site and nothing that repeats or fans out
- * (`parallel`, `pipeline`, `Promise.all`, a loop, `.map`, `.forEach`,
- * `Array.from`, or any function or arrow, since a helper that wraps `agent(`
- * may be called many times), so it
- * can only ever run a single agent. A workflow of one is a subagent with a
- * review box and a large bill. A script with no `agent(` at all is left to
- * the runtime.
- */
-export function singleAgentRefusal(script: string): string | undefined {
-	const code = codeOnly(script)
-	const calls = code.match(/(?<![\w$.])agent\s*\(/g)?.length ?? 0
-	if (calls !== 1 || FANS_OUT.test(code)) return undefined
-	return 'This script would run a single agent. A workflow is for two or more independent units run side by side; with one, it only adds a review step and cost. No workflow was started. Do the work yourself, or use the Agent tool for one subagent, and say in one sentence that the task has fewer than two parallel parts.'
 }
