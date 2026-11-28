@@ -856,6 +856,8 @@ export {
 	readCommonLayout,
 	hookModuleConsentEntry,
 	hookModuleConsentLines,
+	hookModuleRecovery,
+	withHookModuleRecovery,
 	locateHookModule,
 	scanHookModule,
 	startHookModule,

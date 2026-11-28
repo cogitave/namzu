@@ -205,7 +205,7 @@ describe('the consent sections', () => {
 		const runs = sections.find((s) => s.id === 'runs')?.lines.join('\n') ?? ''
 		expect(runs).toContain('Prompt hook: When a conversation starts: say hi')
 		expect(runs).toContain('needs setup: not started until its variables are set')
-		expect(runs).toContain('Module (runs in an isolated worker; network): m1.js')
+		expect(runs).toContain('Module (runs in a worker with your permissions; network): m1.js')
 		expect(runs).toContain('Module (JavaScript that runs inside the session')
 		expect(runs).toContain('Module (not run: no manifest): m3.js')
 		expect(sections.find((s) => s.id === 'left')?.lines).toEqual([

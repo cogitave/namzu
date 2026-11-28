@@ -271,9 +271,9 @@ function walk(
 	parents.pop()
 }
 
-function isFunctionNode(node: AnyNode | undefined): boolean {
+function isFunctionNode(node: AnyNode | null | undefined): boolean {
 	return (
-		node !== undefined &&
+		node != null &&
 		(node.type === 'FunctionDeclaration' ||
 			node.type === 'FunctionExpression' ||
 			node.type === 'ArrowFunctionExpression')
