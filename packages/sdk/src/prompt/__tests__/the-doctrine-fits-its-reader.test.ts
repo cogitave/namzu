@@ -253,10 +253,7 @@ describe('the coding-agent doctrine', () => {
 
 	it('has the final answer name what was not run or checked, and label a partial count as partial', () => {
 		expect(CODING_AGENT_WORKING_DOCTRINE).toContain(
-			'Claim only checks you ran; say what you did not run or check;',
-		)
-		expect(CODING_AGENT_WORKING_DOCTRINE).toContain(
-			'label a partial count, such as a subset of tests, as partial',
+			'Claim only the checks you ran; name what you skipped, and call a partial count partial.',
 		)
 	})
 
