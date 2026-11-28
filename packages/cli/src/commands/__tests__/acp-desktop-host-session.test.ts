@@ -9,12 +9,16 @@ afterEach(() => {
 })
 
 it('does not refuse a desktop host the app started', () => {
-	expect(desktopHostRefusal({})).toBeUndefined()
-	expect(desktopHostRefusal({ PATH: '/usr/bin' })).toBeUndefined()
+	expect(desktopHostRefusal({}, () => false)).toBeUndefined()
+	expect(desktopHostRefusal({ PATH: '/usr/bin' }, () => false)).toBeUndefined()
 })
 
 it('refuses a desktop host a running session started', () => {
 	expect(desktopHostRefusal(withSessionChildMarker({}))).toMatch(/inside a session/)
+})
+
+it('refuses when an ancestor started by a session, though the environment was cleared', () => {
+	expect(desktopHostRefusal({}, () => true)).toMatch(/inside a session/)
 })
 
 it('exits before it opens the transport when a session started `acp --desktop`', async () => {

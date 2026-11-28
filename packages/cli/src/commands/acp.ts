@@ -24,9 +24,9 @@ import {
 	isEntityId,
 	newPasteNonce,
 	openSessionIndex,
-	startedBySession,
 } from '@namzu/sdk'
 import { limitsSources } from '../integrations/limits/sources.js'
+import { runsInsideSession } from '../integrations/peers/process-ancestry.js'
 import { type LimitsFeed, createLimitsFeed } from './desktop-limits-feed.js'
 import { localSpendEstimate } from './desktop-limits-spend.js'
 
@@ -2661,8 +2661,9 @@ export function desktopServerExtensions(
  */
 export function desktopHostRefusal(
 	env: Readonly<Record<string, string | undefined>> = process.env,
+	insideSession: (env: Readonly<Record<string, string | undefined>>) => boolean = runsInsideSession,
 ): string | undefined {
-	return startedBySession(env)
+	return insideSession(env)
 		? 'namzu acp --desktop answers consent questions for the Namzu desktop application and cannot be started from inside a session.'
 		: undefined
 }

@@ -76,3 +76,15 @@ export function processStartedBySession(pid: number): boolean {
 		return false
 	}
 }
+
+/**
+ * Whether this process was started by a session: its own marker says so, or a process above it carries
+ * the marker. A command that cleared its own environment is still seen through its ancestors.
+ */
+export function runsInsideSession(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	pid: number = process.pid,
+): boolean {
+	if (startedBySession(env)) return true
+	return ancestorsOf(pid).some((ancestor) => processStartedBySession(ancestor))
+}

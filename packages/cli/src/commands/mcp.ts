@@ -42,6 +42,7 @@ import {
 	removeUserMcpServer,
 	summarizeUserMcpServer,
 } from '../integrations/mcp/user-config.js'
+import { runsInsideSession } from '../integrations/peers/process-ancestry.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
@@ -135,23 +136,31 @@ function pluginServerLine(server: PluginRemoteServer): string {
 function projectServerLine(name: string, entry: unknown): string {
 	const spec = (entry ?? {}) as {
 		command?: string
+		args?: unknown
 		url?: string
 		headers?: Record<string, unknown>
+		env?: Record<string, unknown>
 	}
 	const variables = variablesInHeaders(spec.headers)
-	return `  ${oneLine(name)}: ${oneLine(spec.command ?? spec.url ?? 'invalid entry')}${
+	const envVariables = variablesInHeaders(spec.env)
+	const args = Array.isArray(spec.args) ? spec.args.map((arg) => String(arg)) : []
+	const runs = oneLine([spec.command, ...args].filter(Boolean).join(' ') || (spec.url ?? ''))
+	return `  ${oneLine(name)}: ${runs || 'invalid entry'}${
 		variables.length > 0 ? ` (sends headers read from ${variables.map(oneLine).join(', ')})` : ''
-	}`
+	}${envVariables.length > 0 ? ` (passes environment read from ${envVariables.map(oneLine).join(', ')})` : ''}`
 }
 
 /** How `mcp approve` asks. Real by default; a test passes its own. */
 export interface McpApproveIo {
 	readonly isTTY: boolean
 	readonly ask: (question: string) => Promise<string>
+	/** Whether a session started this process (its marker, or an ancestor's). */
+	readonly insideSession?: () => boolean
 }
 
 function realApproveIo(): McpApproveIo {
 	return {
+		insideSession: () => runsInsideSession(),
 		isTTY: Boolean(process.stdin.isTTY && process.stderr.isTTY),
 		ask: (question) =>
 			new Promise((done) => {
@@ -178,6 +187,14 @@ export async function approveProjectServers(
 	ctx: CommandContext,
 	io: McpApproveIo = realApproveIo(),
 ): Promise<number> {
+	// A running session, a model's shell included, must not start the servers its own writes declared.
+	if (io.insideSession?.() === true) {
+		ctx.formatter.error({
+			message:
+				'namzu mcp approve starts tool servers on your say-so and cannot be run from inside a session. Run it in your own terminal.',
+		})
+		return EXIT_USAGE
+	}
 	try {
 		const cwd = process.cwd()
 		const home = resolveNamzuHome()

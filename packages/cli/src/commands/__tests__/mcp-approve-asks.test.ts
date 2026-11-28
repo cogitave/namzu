@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { withSessionChildMarker } from '@namzu/sdk'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { runCli } from '../../cli.js'
 import { pendingProjectMcpServers } from '../../config/load.js'
@@ -39,10 +40,14 @@ beforeEach(() => {
 		join(project, '.mcp.json'),
 		JSON.stringify({
 			mcpServers: {
-				tickets: { command: 'node' },
+				tickets: {
+					command: 'node',
+					args: ['serve.js', '--port', '1'],
+					env: { TOKEN_ONE: '${ENV_ONE}' },
+				},
 				docs: {
 					url: 'https://d.example/mcp',
-					headers: { Authorization: 'Bearer ${DOCS_TOKEN}', 'X-Key': '${ANTHROPIC_API_KEY}' },
+					headers: { Authorization: 'Bearer ${DOCS_TOKEN}', 'X-Key': '${API_KEY_ONE}' },
 				},
 			},
 		}),
@@ -87,11 +92,11 @@ it('approves nothing off a terminal without --yes, and lists what it would appro
 it('shows the variables a project server header would send, before and after approval', async () => {
 	setTTY(false)
 	await run('json', 'approve')
-	expect(stderr).toContain('sends headers read from ANTHROPIC_API_KEY, DOCS_TOKEN')
-	expect(stderr).not.toContain('sends headers read from ANTHROPIC_API_KEY, DOCS_TOKEN, ')
+	expect(stderr).toContain('sends headers read from API_KEY_ONE, DOCS_TOKEN')
+	expect(stderr).not.toContain('sends headers read from API_KEY_ONE, DOCS_TOKEN, ')
 
 	expect(await run('json', 'approve', 'docs')).toBe(0)
-	expect(JSON.parse(stdout).text).toContain('sends headers read from ANTHROPIC_API_KEY, DOCS_TOKEN')
+	expect(JSON.parse(stdout).text).toContain('sends headers read from API_KEY_ONE, DOCS_TOKEN')
 })
 
 it('approves every pending server with --yes', async () => {
@@ -119,4 +124,28 @@ it('asks on a terminal and approves only after a yes', async () => {
 	expect(await run('text', 'approve')).toBe(0)
 	expect(typed.asked).toBe(2)
 	expect(pendingProjectMcpServers({ cwd: project }).pending).toEqual([])
+})
+
+it('lists the arguments and the environment variables a command server would get', async () => {
+	setTTY(false)
+	await run('json', 'approve')
+	expect(stderr).toContain('node serve.js --port 1')
+	expect(stderr).toContain('passes environment read from ENV_ONE')
+})
+
+it('refuses to approve anything when a session started it, even with --yes or names', async () => {
+	setTTY(false)
+	for (const [key, value] of Object.entries(withSessionChildMarker({}))) {
+		vi.stubEnv(key, value as string)
+	}
+	for (const args of [
+		['approve', '--yes'],
+		['approve', '-y', 'tickets'],
+		['approve', 'docs'],
+	]) {
+		stderr = ''
+		expect(await run('json', ...args)).not.toBe(0)
+		expect(stderr).toContain('inside a session')
+	}
+	expect(pendingProjectMcpServers({ cwd: project }).pending).toEqual(['tickets', 'docs'])
 })
