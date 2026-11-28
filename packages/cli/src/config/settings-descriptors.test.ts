@@ -367,10 +367,11 @@ describe('where each setting sits', () => {
 		expect(keyword?.description).toBe(
 			'Typing hypermode or workflow in a message turns workflows on for that message only.',
 		)
-		expect(paths.slice(0, 5)).toEqual([
+		expect(paths.slice(0, 6)).toEqual([
 			'workflow.enabled',
 			'workflow.keywordTrigger',
 			'workflow.sizeGuideline',
+			'workflow.sizeWarningTokens',
 			'workflow.maxConcurrency',
 			'workflow.maxAgents',
 		])

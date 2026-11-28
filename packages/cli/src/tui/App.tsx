@@ -19481,6 +19481,9 @@ function AppBody({
 	const liveWorkflows = railWorkflows(subagents, railNow, dismissedAgents, workflowRuns, {
 		hypermode,
 		guideline: ctxRef.current.workflow?.sizeGuideline ?? DEFAULT_WORKFLOW_SIZE_GUIDELINE,
+		...(ctxRef.current.workflow?.sizeWarningTokens !== undefined
+			? { sizeWarningTokens: ctxRef.current.workflow.sizeWarningTokens }
+			: {}),
 		env: process.env,
 	})
 	// A run that turns large gets one quiet line, once, saying how to stop it.

@@ -1498,6 +1498,19 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'workflow.sizeWarningTokens',
+		'agent',
+		'Large workflow warning',
+		'How many tokens a running workflow may spend before Namzu warns that it is large.',
+		num(1, undefined, 'tokens'),
+		{
+			group: 'helpers-workflows',
+			keywords: ['token warning', 'workflow cost', 'large workflow'],
+			defaultText: '1,500,000',
+			shownWhen: WORKFLOWS_ON,
+		},
+	),
+	d(
 		'workflow.maxConcurrency',
 		'agent',
 		'Helpers working at once',
