@@ -87,13 +87,13 @@ export interface SkillShellRequest {
 	/** The skill's folder, for `${NAMZU_SKILL_DIR}` in an `allowed-tools` pattern. */
 	readonly directory?: string
 	/**
-	 * The permission mode the load happens under, as the caller knew it when it
-	 * asked. It is a snapshot: where the session can say its mode now
-	 * (`SessionSkillShellDeps.mode`) that answer is the one used, at the start
-	 * and again right before the command runs; this value stands only for a
-	 * session that cannot.
+	 * The permission mode the load happens under. A caller that owns the live
+	 * mode passes a getter, read at the start and again right before the command
+	 * runs. A caller's answer outranks the session's own
+	 * (`SessionSkillShellDeps.mode`), which can lag an idle session; the session's
+	 * answer stands only for a request that names none.
 	 */
-	readonly mode?: string
+	readonly mode?: string | (() => string | undefined)
 	readonly signal?: AbortSignal
 }
 
@@ -185,11 +185,14 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 					sandboxed: sandboxPlan !== undefined,
 				})
 				const modeOf = (matched: { ruleAllowed: boolean; wide: boolean }) =>
-					nestedCallModeRefusal(deps.mode?.() ?? request.mode, {
-						readOnly: bash.isReadOnly?.(input as never) === true,
-						allowedByRule: matched.ruleAllowed,
-						ruleTooWide: matched.wide,
-					})
+					nestedCallModeRefusal(
+						(typeof request.mode === 'function' ? request.mode() : request.mode) ?? deps.mode?.(),
+						{
+							readOnly: bash.isReadOnly?.(input as never) === true,
+							allowedByRule: matched.ruleAllowed,
+							ruleTooWide: matched.wide,
+						},
+					)
 				const verdict = deps.gate().evaluate({
 					toolName: 'bash',
 					toolInput: input,

@@ -484,7 +484,7 @@ describe('a mode that changes while the load waits', () => {
 	})
 })
 
-describe('a caller that names a mode as a snapshot', () => {
+describe('a caller that names the live mode', () => {
 	it('still stops a command when the live mode turns to plan after the hooks answered', async () => {
 		let mode = 'prompt'
 		const target = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-snap-')))
@@ -498,13 +498,25 @@ describe('a caller that names a mode as a snapshot', () => {
 		const { shell: run } = shell({
 			cwd: () => target,
 			gate: () => gateWith(allowBash),
-			mode: () => mode,
 			hooks: () => hooks as never,
 		})
 		await expect(
-			run.expand(request('!`touch snap-marker`', { name: 'snap', mode: 'prompt' })),
+			run.expand(request('!`touch snap-marker`', { name: 'snap', mode: () => mode })),
 		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('plan mode') })
 		expect(existsSync(join(target, 'snap-marker'))).toBe(false)
+	})
+
+	it('is not overridden by a session answer that is stale', async () => {
+		const target = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-stale-')))
+		const { shell: run } = shell({
+			cwd: () => target,
+			gate: () => gateWith(allowBash),
+			mode: () => 'prompt',
+		})
+		await expect(
+			run.expand(request('!`touch stale-marker`', { name: 'stale', mode: 'plan' })),
+		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('plan mode') })
+		expect(existsSync(join(target, 'stale-marker'))).toBe(false)
 	})
 })
 
