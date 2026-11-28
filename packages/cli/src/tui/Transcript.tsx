@@ -25,7 +25,13 @@ import { type BoxRow, boxColour, layoutBox } from './box-rows.js'
 import { grammarState, grammarVersion, languagesIn, subscribeGrammars } from './code-highlight.js'
 import { laterReplyBlocks } from './reply-mark.js'
 import { plainOf } from './sgr-colour.js'
-import { type ShellOutput, shellCollapses, shellResultRows, shellToneColor } from './shell-cell.js'
+import {
+	type ShellOutput,
+	type ShellRow,
+	shellCollapses,
+	shellResultRows,
+	shellToneColor,
+} from './shell-cell.js'
 import { type ReplyPiece, isPlainReply, printedPieces, tailPiece } from './stream-flow.js'
 import {
 	RECAP_GLYPH,
@@ -1020,6 +1026,26 @@ export function renderedDetailLines(
 	return [...checklist, ...renderedBodyLines(message, columns, hint)]
 }
 
+/**
+ * The rows a settled shell call draws under its header, each still carrying the
+ * colour its output was printed in, or null when the message is not a shell
+ * call. The scroll view paints these rows as styled runs.
+ */
+export function renderedShellRows(
+	message: TranscriptMessage,
+	columns?: number,
+	hint?: string,
+): ShellRow[] | null {
+	if (!message.shell) return null
+	return shellResultRows(message.shell, {
+		expanded: message.detailExpanded === true,
+		...(hint !== undefined ? { hint } : {}),
+		...(message.shell.byLine === true && columns !== undefined
+			? { width: shellBodyWidth(Math.max(10, columns - 4)) }
+			: {}),
+	})
+}
+
 function renderedBodyLines(
 	message: TranscriptMessage,
 	columns?: number,
@@ -1027,13 +1053,11 @@ function renderedBodyLines(
 ): readonly string[] {
 	if (message.shell) {
 		// Hung under the `⎿` prefix: three columns of it plus the two of indent.
-		return shellResultRows(message.shell, {
-			expanded: message.detailExpanded === true,
-			...(hint !== undefined ? { hint } : {}),
-			...(message.shell.byLine === true && columns !== undefined
-				? { width: shellBodyWidth(Math.max(10, columns - 4)) }
-				: {}),
-		}).map((row) => ' '.repeat(SHELL_RESULT_INDENT) + terminalDisplayText(row.text))
+		// Plain characters: a colour the output carried is drawn by the view, and
+		// an escape byte left in would be spelled out as text.
+		return (renderedShellRows(message, columns, hint) ?? []).map(
+			(row) => ' '.repeat(SHELL_RESULT_INDENT) + terminalDisplayText(plainOf(row.text)),
+		)
 	}
 	const lines = message.detail
 	if (!lines || lines.length === 0 || (message.activity !== undefined && !message.detailExpanded))
