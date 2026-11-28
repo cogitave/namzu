@@ -373,6 +373,12 @@ export interface WorkflowCliConfig {
 	 * large run.
 	 */
 	readonly sizeGuideline?: 'unrestricted' | 'small' | 'medium' | 'large'
+	/**
+	 * Total tokens a running workflow may spend, or be on course to spend,
+	 * before the rail warns. Default 1,500,000. The environment variable
+	 * `NAMZU_WORKFLOW_SIZE_WARNING_TOKENS` wins when both are set.
+	 */
+	readonly sizeWarningTokens?: number
 }
 
 /** See `NamzuCliConfig.compaction`. */
