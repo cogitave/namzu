@@ -1,5 +1,16 @@
 # Changelog
 
+## 69.4.0
+
+### Minor Changes
+
+- 08ccadd: Auto mode's safety check works on the Codex subscription route again: it asked for no reasoning in a shape that driver refuses, and every check failed with "provider error". A refused reasoning shape is now asked again once without it. The refusal names the status, the model and a short piece of the provider's wording (`describeCheckFailure` takes an optional `model`, additive), and the log keeps the status, code and model. When the check is down the question lists only the calls nothing else settled, and calls on the read-only list (`git --no-optional-locks` and `git --no-pager` before a vetted subcommand among them) run without a question. `awk`, `git status --ignored=<mode>`, `git ls-files --format` and `git grep -I`/`-a` are not on that list and still go to the normal review. Reading a process's environment through a file (`cat /proc/self/environ`, a `/proc` glob, a `<` redirection) is no longer a read-only line, matching `env` and `printenv`. Nothing to change on your side. Known limit, not new: in a repository you do not trust, its own `.git/config` can name a program (`core.fsmonitor`, `diff.external`, `diff.<driver>.textconv`, `filter.<name>.clean`) that `git status`, `diff`, `ls-files`, `grep`, `blame`, `log -p` and `show` then run, and the read-only check reads the line, not the repository. Keep untrusted repositories out of auto mode, or use a sandboxed shell.
+
+### Patch Changes
+
+- 4ef8a63: The coding working rules now tell the model to say in its closing answer what it did not run or check, and to name a count that covers only part of the work as partial (a subset of tests is called a subset). Nothing breaks; the sentence in `CODING_AGENT_WORKING_DOCTRINE` that says to claim only the checks that were run now also says to name what was skipped and to call a partial count partial.
+- b392793: Two fixes to what a turn reports. A check that a signal cut short (a killed job) is recorded as `unsettled` instead of `failed`, and a failed check stops standing once a later passing run of the same program covers every path it ran (a later run with no path covers an earlier run of the same program; a run under a different program prefix does not settle it), so the turn outcome no longer reads `failing` beside a final state that passes. The `job` and `wait_for_job` tool rows read `Stop background job`, `Read background output` and `Wait for background job` without the job id; the id is still in the tool input and results. Command output is not changed: the `bash` result, `job` read, `wait_for_job` and the live progress message carry what the command printed, escape sequences included.
+
 ## 69.3.0
 
 ### Minor Changes
