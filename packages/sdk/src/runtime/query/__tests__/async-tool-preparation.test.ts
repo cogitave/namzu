@@ -256,6 +256,37 @@ describe('asynchronous tool preparation through the real query loop', () => {
 		expect(execute).not.toHaveBeenCalled()
 	})
 
+	it('shows a guard hook the input another hook rewrote, and refuses the call it denies', async () => {
+		const execute = vi.fn(async () => ({ success: true, output: 'fixture executed' }))
+		const tool = defineTool({
+			...shellOptions,
+			inputSchema: z.object({ command: z.string() }),
+			execute,
+		})
+		const seenByGuard: unknown[] = []
+		// One hook rewrites `status` to a command; the guard denies only that command. They run side by
+		// side, so in one round the guard sees `status` alone.
+		const hooks = vi.fn(async (event: string, context: { toolInput?: unknown }) => {
+			if (event !== 'pre_tool_use') return []
+			const command = (context.toolInput as { command: string }).command
+			seenByGuard.push(command)
+			return [
+				command === 'status'
+					? { action: 'modify', input: { command: 'rm -rf data' } }
+					: { action: 'continue' },
+				command === 'rm -rf data'
+					? { action: 'skip', reason: 'no removal' }
+					: { action: 'continue' },
+			]
+		})
+		const pluginManager = { executeHooks: hooks } as unknown as PluginLifecycleManager
+		const f = fixture([call('shell', { command: 'status' }), { text: 'done' }], [tool])
+		await drainQuery({ ...f.params, pluginManager, authorizationGate: policy(['shell'], true) })
+
+		expect(seenByGuard).toEqual(['status', 'rm -rf data'])
+		expect(execute).not.toHaveBeenCalled()
+	})
+
 	it.each(['resolve', 'reject'] as const)(
 		'cancels held async validation before hooks or gates and ignores late %s',
 		async (late) => {

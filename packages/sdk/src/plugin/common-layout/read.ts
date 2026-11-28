@@ -278,7 +278,7 @@ function noteHookModule(root: string, out: Collector): void {
 		code: 'hooks-module-used',
 		field: 'hooks',
 		path: located.entry,
-		message: `${located.entry} runs in an isolated worker (events: ${summary.events.join(', ') || 'none'}).`,
+		message: `${located.entry} runs in a worker with your permissions (events: ${summary.events.join(', ') || 'none'}).`,
 	})
 }
 

@@ -57,6 +57,13 @@ export function summarizeHookModule(scan: HookModuleScan): HookModuleSummary {
 	}
 }
 
+/** The events a hook answers for the person or against a call: a yes, a no or a changed call. */
+const GATING_EVENTS: ReadonlySet<string> = new Set([
+	'PreToolUse',
+	'PermissionRequest',
+	'PreSkillShellCommand',
+])
+
 /** One line per thing a person is told about before a module is allowed to run. */
 export function hookModuleConsentLines(summary: HookModuleSummary): string[] {
 	const lines: string[] = []
@@ -65,6 +72,10 @@ export function hookModuleConsentLines(summary: HookModuleSummary): string[] {
 			? `hooks ${summary.events.join(', ')}`
 			: 'hooks no event that Namzu runs',
 	)
+	// Naming the events is not enough: these ones decide whether a call goes ahead.
+	if (summary.events.some((event) => GATING_EVENTS.has(event))) {
+		lines.push('can approve, deny or change tool calls without asking you')
+	}
 	if (summary.runsCommands) lines.push('runs commands')
 	if (summary.readsFiles) lines.push('reads files in the plugin and the project')
 	if (summary.usesNetwork) lines.push('uses the network')

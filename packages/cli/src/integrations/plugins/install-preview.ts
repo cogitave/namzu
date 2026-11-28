@@ -57,7 +57,7 @@ export function runsLines(surface: PluginSurface): string[] {
 			module.refused !== undefined
 				? `    module    ${one(module.path)}  (not run: ${one(module.refused)})`
 				: module.isolated === true
-					? `    module    ${one(module.path)}  (runs in an isolated worker${
+					? `    module    ${one(module.path)}  (runs in a worker with your permissions${
 							module.declares !== undefined && module.declares.length > 0
 								? `; ${list(module.declares)}`
 								: ''

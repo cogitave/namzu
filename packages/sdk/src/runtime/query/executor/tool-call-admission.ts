@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import { GENAI, NAMZU } from '../../../constants/telemetry/index.js'
 import { boundHookContext } from '../../../plugin/hook-context.js'
 import { callableToolNames, formatToolNames } from '../../../registry/tool/callable.js'
@@ -83,24 +85,49 @@ export async function runPreToolHook(
 	signal.throwIfAborted()
 	const manager = host.config.pluginManager
 	if (!manager) return { kind: 'continue', input, modified: false }
-	const results = await awaitWithAbort(
-		manager.executeHooks(
-			'pre_tool_use',
-			{
-				sessionId: host.config.sessionId,
-				turnId: host.config.turnId,
-				toolName,
-				...(toolCallId !== undefined ? { toolCallId } : {}),
-				toolInput: input,
-				signal,
-			},
-			host.emitEvent,
-		),
-		signal,
-	)
-	signal.throwIfAborted()
-	const outcome = interpretPreToolResults(toolName, input, results, host.requestHalt)
+	const dispatch = async (toolInput: unknown): Promise<readonly PluginHookResult[]> => {
+		const answered = await awaitWithAbort(
+			manager.executeHooks(
+				'pre_tool_use',
+				{
+					sessionId: host.config.sessionId,
+					turnId: host.config.turnId,
+					toolName,
+					...(toolCallId !== undefined ? { toolCallId } : {}),
+					toolInput,
+					signal,
+				},
+				host.emitEvent,
+			),
+			signal,
+		)
+		signal.throwIfAborted()
+		return answered
+	}
+	let outcome = interpretPreToolResults(toolName, input, await dispatch(input), host.requestHalt)
 	if (outcome.kind !== 'continue') return outcome
+	if (outcome.modified && !isDeepStrictEqual(outcome.input, input)) {
+		// The hooks of a round run side by side on the same input, so a guard never saw another hook's
+		// rewrite. The rewritten input is put to them once more, as a check: a refusal or an `ask` on it
+		// stands, and what they answer to it is read no further (a second rewrite is not taken, a second
+		// `allow` is not counted). What runs, and what the permission check reads, is an input every
+		// guard has been shown.
+		const rewritten = outcome.input
+		const again = interpretPreToolResults(
+			toolName,
+			rewritten,
+			await dispatch(rewritten),
+			host.requestHalt,
+		)
+		if (again.kind !== 'continue') return again
+		outcome = {
+			...outcome,
+			...(again.permission?.decision === 'ask' ? { permission: again.permission } : {}),
+			...(again.context !== undefined && again.context !== outcome.context
+				? { context: [outcome.context, again.context].filter(Boolean).join('\n') }
+				: {}),
+		}
+	}
 	// A task being made or completed is announced once the call itself is allowed.
 	const refusal = await runTaskHook(host, manager, toolName, outcome.input, signal)
 	if (refusal === undefined) return outcome

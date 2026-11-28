@@ -148,7 +148,7 @@ describe('what the person is told before a module runs', () => {
 		expect(grants.hooks).toEqual([
 			{
 				event: 'hooks module (plugin modplug)',
-				runs: 'hooks/mod.js runs in an isolated worker: hooks UserPromptSubmit; runs commands',
+				runs: 'hooks/mod.js runs in a worker with your permissions: hooks UserPromptSubmit; runs commands',
 			},
 		])
 	})
@@ -191,7 +191,7 @@ describe('what the person is told before a module runs', () => {
 		])
 		const text = renderPluginReport(report)
 		expect(text).toContain(
-			'hooks module hooks/mod.js runs in an isolated worker when the plugin is on:',
+			'hooks module hooks/mod.js runs in a worker with your permissions when the plugin is on:',
 		)
 		expect(text).toContain('  runs commands')
 		// Said once, as a warning, not again in the module's block.
@@ -213,7 +213,7 @@ describe('what the person is told before a module runs', () => {
 		expect(report.hooksModule?.hooks.every((hook) => !hook.runs)).toBe(true)
 		const text = renderPluginReport(report)
 		expect(text).toContain('hooks module hooks/mod.js is not run:')
-		expect(text).not.toContain('runs in an isolated worker')
+		expect(text).not.toContain('runs in a worker with your permissions')
 		expect(text).not.toContain('runs commands')
 		expect(text).not.toContain('hooks/mod.js:2: hooks/mod.js')
 		expect(text).toContain('The module does not run; the plugin loads without it.')
@@ -231,7 +231,7 @@ describe('what the person is told before a module runs', () => {
 		expect(text).toContain(
 			'hooks module hooks/mod.js is not loaded: it registers nothing Namzu runs.',
 		)
-		expect(text).not.toContain('runs in an isolated worker')
+		expect(text).not.toContain('runs in a worker with your permissions')
 		expect(report.layout?.findings.some((finding) => finding.code === 'hooks-module-used')).toBe(
 			false,
 		)

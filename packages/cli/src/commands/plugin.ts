@@ -155,7 +155,7 @@ export function renderPluginReport(report: PluginValidationReport): string {
 			)
 		} else {
 			lines.push(
-				`hooks module ${oneLine(module.entry)} runs in an isolated worker when the plugin is on:`,
+				`hooks module ${oneLine(module.entry)} runs in a worker with your permissions when the plugin is on:`,
 			)
 			for (const line of module.lines) lines.push(`  ${oneLine(line)}`)
 		}

@@ -86,7 +86,7 @@ imports by relative path are parsed and never run, and the text report lists wha
 it will do before the plugin is ever enabled:
 
 ```text
-hooks module hooks/mod.js runs in an isolated worker when the plugin is on:
+hooks module hooks/mod.js runs in a worker with your permissions when the plugin is on:
   hooks UserPromptSubmit
   runs commands
   hooks  classic.UserPromptSubmit  hooks/mod.js:3

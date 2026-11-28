@@ -305,6 +305,8 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		...(plugin.dataDir !== undefined ? { dataDir: plugin.dataDir } : {}),
 		projectDir: options.projectDir,
 		envNames: scan.envNames,
+		// What the module's own scan declared is all its calls reach, whatever the worker sends.
+		allowedCalls: scan.calls.filter((call) => call.supported).map((call) => call.call),
 		...(options.environment !== undefined ? { environment: options.environment } : {}),
 		...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
 		log,
@@ -585,8 +587,16 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		// A guard that failed does not wave the call through: the call is refused and the model is told why.
 		if (event === 'pre_tool_use') return { action: 'error', message: line }
 		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }
+		// A permission request that gets no decision stays with the person: the prompt is still asked.
 		return { action: 'continue', notice: line }
 	}
+	/** The events whose hooks gate a call: a gate that did not load must not read as a gate that passed. */
+	const guards = new Set<ShellHookEvent>([
+		'pre_tool_use',
+		'pre_skill_shell_command',
+		'permission_request',
+	])
+	let disposed = false
 
 	const hooks: PluginHookDefinition[] = []
 	for (const event of MODULE_HOOK_EVENTS) {
@@ -595,7 +605,11 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		hooks.push({
 			event,
 			handler: async (context: PluginHookContext): Promise<PluginHookResult> => {
-				if (status === 'unloaded') return { action: 'continue' }
+				if (status === 'unloaded') {
+					// A module that never loaded guards nothing, so a guarding event is answered as a failed guard is.
+					if (disposed || !guards.has(event)) return { action: 'continue' }
+					return failurePolicy(event, message ?? `hooks module ${label} is not loaded`)
+				}
 				const input = shellHookInputFor(event, context, options.shell, { toolNames: 'written' })
 				const payload = JSON.parse(shellHookPayload(input)) as Record<string, unknown>
 				const e = event === 'pre_tool_use' ? toolEnvelope(payload) : payload
@@ -605,7 +619,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 				} catch (error) {
 					const why = `hooks module ${label} failed to load: ${toErrorMessage(error)}`
 					unload(why)
-					return { action: 'continue', notice: why }
+					return guards.has(event) ? failurePolicy(event, why) : { action: 'continue', notice: why }
 				}
 				const registrations: number[] = []
 				for (const [index, events] of registrationEvents.entries()) {
@@ -642,6 +656,7 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		},
 		hooks,
 		dispose: async () => {
+			disposed = true
 			status = 'unloaded'
 			await endWorker('the hooks worker was stopped')
 		},

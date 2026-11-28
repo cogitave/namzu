@@ -19,10 +19,11 @@
  * is made from a sandbox with no prototype and with code generation from
  * strings off, and the worker's own function constructors are replaced by ones
  * that throw, so a reference that still leaked would not reach `process`. It is
- * a worker thread, not a process boundary, and a hostile module is not
- * contained against a flaw in V8 itself; a module runs only after the person
- * has been told what it does, and what it calls on `$` is checked before it
- * runs.
+ * a worker thread, not a process boundary, and it runs with the permissions of
+ * the user who runs Namzu: these are layers that make an escape hard, not a
+ * sandbox, and a hostile module is not contained against a flaw in V8 itself. A
+ * module runs only after the person has been told what it does, and what it
+ * calls on `$` is checked before it runs.
  *
  * Messages to the worker: `load`, `dispatch`, `overrun`, `grace-over`, `abort`,
  * `call-result`. Messages from it: `loaded`, `result`, `call`, `log`.
@@ -218,7 +219,14 @@ function loadProgram(program) {
 		cache.set(rel, exports)
 		const source = program.files[rel]
 		if (typeof source !== 'string') throw new Error('no such file in the module: ' + rel)
-		const compiled = evaluate(rel, source)
+		// The worker's evaluate is outside this realm: whatever it throws (a RangeError from a stack that ran
+		// out is made in its realm) is turned into a message here, so no object of that realm is caught by a module.
+		let compiled
+		try {
+			compiled = evaluate(rel, source)
+		} catch (error) {
+			compiled = 'the module could not be compiled'
+		}
 		if (typeof compiled === 'string') throw new Error(compiled)
 		compiled(exports, load)
 		return exports
@@ -396,11 +404,22 @@ return receive
 `
 
 export const HOOK_WORKER_SOURCE =
-	`const BOOTSTRAP = ${JSON.stringify('(' + BOOTSTRAP_SOURCE.trim() + ')')}\n` +
+	// 'use strict' is the first statement: a directive after any other statement is only an expression, so
+	// it must come before the BOOTSTRAP constant for the worker's own realm to be strict.
+	`'use strict'\nconst BOOTSTRAP = ${JSON.stringify('(' + BOOTSTRAP_SOURCE.trim() + ')')}\n` +
 	String.raw`
-'use strict'
 const { parentPort } = require('node:worker_threads')
 const vm = require('node:vm')
+
+// The worker's own realm gives a script nothing to read its stack with: a stack that overflows or throws
+// is made of call sites, and a call site reaches the function that was running.
+for (const key of ['prepareStackTrace', 'stackTraceLimit']) {
+	Object.defineProperty(Error, key, {
+		value: key === 'stackTraceLimit' ? 0 : undefined,
+		writable: false,
+		configurable: false,
+	})
+}
 
 // Whatever of the worker's own realm might still be reached must not be able to make code: its
 // function constructors throw.
@@ -472,7 +491,7 @@ function freezeIntrinsics() {
 let receive
 
 function start() {
-	// No prototype on the sandbox, so nothing of the worker's realm is found through the global.
+	// No prototype on the context's global, so nothing of the worker's realm is found through the global.
 	context = vm.createContext(Object.create(null), {
 		name: 'plugin',
 		codeGeneration: { strings: false, wasm: false },

@@ -1089,7 +1089,7 @@ describe('matching hooks run in parallel and their answers combine', () => {
 		}
 	})
 
-	it('of several rewrites the last in order wins, and each hook saw the original input', async () => {
+	it('of several rewrites the last in order wins, and each hook saw the original input and then the rewrite', async () => {
 		// One file per hook: the two run in parallel, and a shared file interleaved their
 		// `cat >>` and `echo >>` appends into one unparseable line.
 		const seen = [join(scratch, 'rewrite-seen-1'), join(scratch, 'rewrite-seen-2')]
@@ -1113,8 +1113,18 @@ describe('matching hooks run in parallel and their answers combine', () => {
 		})
 		const { readFileSync } = await import('node:fs')
 		expect(executions).toEqual([{ tool: 'note', input: { text: 'second rewrite' } }])
-		const inputs = seen.map((file) => JSON.parse(readFileSync(file, 'utf8').trim()).tool_input)
-		expect(inputs).toEqual([{ text: 'original' }, { text: 'original' }])
+		// Each hook is shown the original, and the winning rewrite once more as a check.
+		const inputs = seen.map((file) =>
+			readFileSync(file, 'utf8')
+				.trim()
+				.split('\n')
+				.filter((line) => line.trim() !== '')
+				.map((line) => JSON.parse(line).tool_input),
+		)
+		expect(inputs).toEqual([
+			[{ text: 'original' }, { text: 'second rewrite' }],
+			[{ text: 'original' }, { text: 'second rewrite' }],
+		])
 	})
 
 	it('joins the additionalContext of every hook', async () => {
