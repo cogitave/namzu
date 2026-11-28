@@ -433,7 +433,7 @@ describe('ToolExecutor plugin hooks', () => {
 		}
 	})
 
-	it('takes the last of several pre_tool_use rewrites, each hook seeing the original and then the rewrite', async () => {
+	it('takes the last of several pre_tool_use rewrites, each hook having seen the original', async () => {
 		const seenInputs: unknown[] = []
 		const executeMock = vi.fn(async (_name, input) => {
 			seenInputs.push(input)
@@ -487,9 +487,6 @@ describe('ToolExecutor plugin hooks', () => {
 		expect(seenInputs).toEqual([
 			['hook1-saw', { original: true }],
 			['hook2-saw', { original: true }],
-			// The rewrite is put to every hook once more, as a check; what they answer to it is not taken.
-			['hook1-saw', { step: 2 }],
-			['hook2-saw', { step: 2 }],
 			{ step: 2 },
 		])
 	})

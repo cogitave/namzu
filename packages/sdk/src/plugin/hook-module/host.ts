@@ -281,13 +281,58 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		log.warn('Hooks module not loaded', { ...attrs, 'namzu.hook_module.reason': why })
 		options.onUnload?.(why)
 	}
-	const unloaded = (why: string): HookModuleHandle => {
+	let disposed = false
+	const commandLabel = `module ${label}`
+	const failurePolicy = (event: ShellHookEvent, why: string): PluginHookResult => {
+		log.warn('Hooks module hook failed', {
+			...attrs,
+			'namzu.hook.event': event,
+			'namzu.hook_module.reason': why,
+		})
+		const line = `${commandLabel}: ${why}`
+		// A guard that failed does not wave the call through: the call is refused and the model is told why.
+		if (event === 'pre_tool_use') return { action: 'error', message: line }
+		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }
+		// A permission request that gets no decision stays with the person: the prompt is still asked.
+		return { action: 'continue', notice: line }
+	}
+	/** The events whose hooks gate a call: a gate that did not load must not read as a gate that passed. */
+	const guards = new Set<ShellHookEvent>([
+		'pre_tool_use',
+		'pre_skill_shell_command',
+		'permission_request',
+	])
+
+	const unloaded = (why: string, refusedGuards?: ReadonlySet<ShellHookEvent>): HookModuleHandle => {
 		unload(why)
-		return { scan, status, message: why, hooks: [], dispose: async () => undefined }
+		// A refused module's guards never attached, which reads as a guard that passed. The events its
+		// scan saw it hook are still answered as a failed guard is, so a refusal does not wave calls through.
+		const hooks: PluginHookDefinition[] = []
+		for (const event of MODULE_HOOK_EVENTS) {
+			if (!refusedGuards?.has(event)) continue
+			hooks.push({
+				event,
+				handler: async (): Promise<PluginHookResult> =>
+					disposed ? { action: 'continue' } : failurePolicy(event, why),
+			} as PluginHookDefinition)
+		}
+		return {
+			scan,
+			status,
+			message: why,
+			hooks,
+			dispose: async () => {
+				disposed = true
+			},
+		}
 	}
 
 	if (scan.refusals.length > 0 || scan.program === undefined) {
-		return unloaded(`hooks module ${label} not loaded: ${refusalLine(scan)}`)
+		const seen = new Set<ShellHookEvent>()
+		for (const hook of scan.hooks) {
+			for (const event of hook.runs) if (guards.has(event)) seen.add(event)
+		}
+		return unloaded(`hooks module ${label} not loaded: ${refusalLine(scan)}`, seen)
 	}
 	const program = scan.program
 	const runnable = new Set<ShellHookEvent>()
@@ -576,28 +621,6 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 	}
 
 	// --- the hooks ---------------------------------------------------------
-	const commandLabel = `module ${label}`
-	const failurePolicy = (event: ShellHookEvent, why: string): PluginHookResult => {
-		log.warn('Hooks module hook failed', {
-			...attrs,
-			'namzu.hook.event': event,
-			'namzu.hook_module.reason': why,
-		})
-		const line = `${commandLabel}: ${why}`
-		// A guard that failed does not wave the call through: the call is refused and the model is told why.
-		if (event === 'pre_tool_use') return { action: 'error', message: line }
-		if (event === 'pre_skill_shell_command') return { action: 'skip', reason: line }
-		// A permission request that gets no decision stays with the person: the prompt is still asked.
-		return { action: 'continue', notice: line }
-	}
-	/** The events whose hooks gate a call: a gate that did not load must not read as a gate that passed. */
-	const guards = new Set<ShellHookEvent>([
-		'pre_tool_use',
-		'pre_skill_shell_command',
-		'permission_request',
-	])
-	let disposed = false
-
 	const hooks: PluginHookDefinition[] = []
 	for (const event of MODULE_HOOK_EVENTS) {
 		if (!runnable.has(event)) continue

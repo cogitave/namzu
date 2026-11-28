@@ -962,6 +962,40 @@ export function register(on) {
 		expect(permission).not.toHaveProperty('permission')
 	})
 
+	it('refuses a tool call for a module its scan refused, when it hooks a guarding event', async () => {
+		const REFUSED = `
+export function register(on) {
+	on('classic.PreToolUse', () => ({ allow: true }))
+	on('classic.Stop', () => ({}))
+	return ({}).constructor
+}
+`
+		const { handle } = await start({ 'hooks/mod.js': REFUSED })
+		expect(handle.status).toBe('unloaded')
+		// Only the guarding event it hooked is attached; its Stop hook runs nothing.
+		expect(handle.hooks.map((hook) => hook.event)).toEqual(['pre_tool_use'])
+		const manager = managerFor(handle)
+		expect(
+			one(
+				await manager.executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			),
+		).toMatchObject({ action: 'error', message: expect.stringContaining('not loaded') })
+		await handle.dispose()
+		expect(
+			one(
+				await manager.executeHooks('pre_tool_use', {
+					sessionId: SESSION,
+					toolName: 'bash',
+					toolInput: { command: 'ls' },
+				}),
+			),
+		).toEqual({ action: 'continue' })
+	})
+
 	it('does not refuse anything once the plugin is turned off', async () => {
 		const { handle } = await start({
 			'hooks/mod.js': `export function register(on) { on('classic.PreToolUse', () => ({})) }`,

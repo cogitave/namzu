@@ -245,6 +245,8 @@ describe('asynchronous tool preparation through the real query loop', () => {
 		await drainQuery({ ...f.params, pluginManager, authorizationGate: policy(['shell'], true) })
 
 		expect(refine).toHaveBeenCalledTimes(2)
+		// The hooks run once for the call: the rewrite is judged by the permission check, not re-sent.
+		expect(hooks.mock.calls.filter(([event]) => event === 'pre_tool_use')).toHaveLength(1)
 		expect(hooks).toHaveBeenCalledWith(
 			'pre_tool_use',
 			expect.objectContaining({ toolInput: { command: 'status' } }),
@@ -253,37 +255,6 @@ describe('asynchronous tool preparation through the real query loop', () => {
 		expect(evaluate).toHaveBeenCalledWith(
 			expect.objectContaining({ toolInput: { command: 'git push origin main' } }),
 		)
-		expect(execute).not.toHaveBeenCalled()
-	})
-
-	it('shows a guard hook the input another hook rewrote, and refuses the call it denies', async () => {
-		const execute = vi.fn(async () => ({ success: true, output: 'fixture executed' }))
-		const tool = defineTool({
-			...shellOptions,
-			inputSchema: z.object({ command: z.string() }),
-			execute,
-		})
-		const seenByGuard: unknown[] = []
-		// One hook rewrites `status` to a command; the guard denies only that command. They run side by
-		// side, so in one round the guard sees `status` alone.
-		const hooks = vi.fn(async (event: string, context: { toolInput?: unknown }) => {
-			if (event !== 'pre_tool_use') return []
-			const command = (context.toolInput as { command: string }).command
-			seenByGuard.push(command)
-			return [
-				command === 'status'
-					? { action: 'modify', input: { command: 'rm -rf data' } }
-					: { action: 'continue' },
-				command === 'rm -rf data'
-					? { action: 'skip', reason: 'no removal' }
-					: { action: 'continue' },
-			]
-		})
-		const pluginManager = { executeHooks: hooks } as unknown as PluginLifecycleManager
-		const f = fixture([call('shell', { command: 'status' }), { text: 'done' }], [tool])
-		await drainQuery({ ...f.params, pluginManager, authorizationGate: policy(['shell'], true) })
-
-		expect(seenByGuard).toEqual(['status', 'rm -rf data'])
 		expect(execute).not.toHaveBeenCalled()
 	})
 
