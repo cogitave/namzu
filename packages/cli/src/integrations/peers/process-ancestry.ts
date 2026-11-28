@@ -76,3 +76,19 @@ export function processStartedBySession(pid: number): boolean {
 		return false
 	}
 }
+
+/**
+ * Whether this process was started by a session: its own marker says so, or a process above it carries
+ * the marker. A command that cleared its own environment is still seen through its ancestors.
+ *
+ * Nothing the process itself can say clears it: a tmux server's global environment, TMUX and PATH are all
+ * writable by the session, so asking tmux would let a session talk its way out of a refusal. The cost is
+ * that a person's tmux or screen server first started from inside a session keeps the marker for its
+ * later panes; they start it again from a fresh terminal.
+ */
+export function runsInsideSession(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	pid: number = process.pid,
+): boolean {
+	return startedBySession(env) || ancestorsOf(pid).some((a) => processStartedBySession(a))
+}

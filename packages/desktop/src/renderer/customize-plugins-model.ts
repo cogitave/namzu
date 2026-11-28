@@ -326,7 +326,7 @@ export function consentSections(
 		else if (module.isolated === true)
 			runs.push(
 				row(
-					`Module (runs in an isolated worker${module.declares?.length ? `; ${joinList(module.declares)}` : ''})`,
+					`Module (runs in a worker with your permissions${module.declares?.length ? `; ${joinList(module.declares)}` : ''})`,
 					module.path,
 				),
 			)

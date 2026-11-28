@@ -75,6 +75,8 @@ removed with it.
 
 ## Install
 
+A yes of your own is a person's: `plugin install` and `plugin update` with `--yes` or `--accept-surface`, and `plugin marketplace add` with `--yes`, exit 64 with "cannot be given from inside a session. Run it in your own terminal." when a session started the process (the session marker on it or on a process above it), the same rule as `namzu mcp approve`. A preview with `--dry-run` still works. Nothing the process says about itself clears the marker (a tmux global entry, `TMUX` and `PATH` are all writable by a session), so a person's tmux or screen server first started from a session keeps it for later panes; start that server again from a fresh terminal. A guard, not a sandbox (`packages/cli/src/commands/plugin-install.ts`, `packages/cli/src/integrations/peers/process-ancestry.ts`).
+
 `install` takes one argument. It is read as a path when it has a path
 separator, starts with `.` or `~`, or ends `.zip` or `.plugin`; otherwise as
 `<name>@<marketplace>`, or as a bare name that exactly one added marketplace
@@ -124,7 +126,7 @@ that is not set here is still listed); **modules**, the JavaScript a
 manifest lists as hooks or as `tools`, which runs inside the session when the plugin is turned on (a
 file named under `tools` is shown as a module that runs inside the session, and its script line says it
 is also imported as one), and the hooks module a
-common-layout plugin names in its hooks file, which runs in an isolated worker;
+common-layout plugin names in its hooks file, which runs in a worker with your permissions;
 **scripts**, meaning every file
 with an execute bit, a program extension (`.js .mjs .cjs .sh .ps1 .bat .cmd .py
 .rb .pl`) or a place under `bin/` or `hooks/`; and the **tools a skill or command

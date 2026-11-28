@@ -3,13 +3,52 @@ import { describe, expect, it } from 'vitest'
 import { PROTECTED_DIRECTORIES, PROTECTED_FILE_NAMES, isProtectedPath } from '../protected-paths.js'
 
 describe('isProtectedPath', () => {
+	// A skill written here is loaded by a later session, which attaches its
+	// hooks and honours the tools it allows: a local session asks first.
+	it.each([
+		'/repo/.namzu/skills/review/SKILL.md',
+		'/repo/.namzu/skills/review/helper.sh',
+		'/repo/.namzu/agents/reviewer.md',
+		'/repo/.namzu/commands/ship.md',
+		'/repo/.NAMZU/Skills/x.md',
+		'/repo/.agents/skills/x/SKILL.md',
+		'/repo/.agents/skills/x/run.sh',
+		'/repo/packages/app/.AGENTS/Skills/x/SKILL.md',
+		'/repo/skills/x/SKILL.md',
+		'/repo/src/skills/x/SKILL.md',
+		'/home/u/.agents/skills/x/SKILL.md',
+	])('asks about the folders skills, agents and commands load from: %s', (path) => {
+		expect(isProtectedPath(path)).toBe(true)
+	})
+
+	it('protects a legacy skills folder spelled relative to the working root', () => {
+		expect(isProtectedPath('skills/x/SKILL.md')).toBe(true)
+		expect(isProtectedPath('skills/x/run.sh')).toBe(true)
+	})
+
+	it('leaves a nested folder that is not a skills folder alone', () => {
+		expect(isProtectedPath('src/skills/index.ts')).toBe(false)
+		expect(isProtectedPath('/repo/src/skills/index.ts')).toBe(false)
+		expect(isProtectedPath('/repo/.agents/notes.md')).toBe(false)
+		expect(isProtectedPath('skills')).toBe(false)
+	})
+
 	it.each([
 		'/repo/.namzu/skills/review/SKILL.md',
 		'/repo/.namzu/agents/reviewer.md',
 		'/repo/.namzu/commands/ship.md',
 		'/repo/.NAMZU/Skills/x.md',
-	])('lets authored project folders be written: %s', (path) => {
-		expect(isProtectedPath(path)).toBe(false)
+	])('excuses the authored folders under .namzu only for a remote session: %s', (path) => {
+		expect(isProtectedPath(path, { remoteSession: true })).toBe(false)
+		expect(isProtectedPath(path, { remoteSession: false })).toBe(true)
+	})
+
+	it.each([
+		'/repo/.namzu/settings.json',
+		'/repo/.namzu/skills/.git/config',
+		'/repo/.namzu/skills/x/.namzu/agents/a.md',
+	])('keeps protecting the rest of .namzu in a remote session: %s', (path) => {
+		expect(isProtectedPath(path, { remoteSession: true })).toBe(true)
 	})
 
 	it.each([

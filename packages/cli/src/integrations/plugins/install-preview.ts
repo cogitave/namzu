@@ -52,11 +52,11 @@ export function runsLines(surface: PluginSurface): string[] {
 	for (const module of surface.modules)
 		lines.push(
 			module.refused !== undefined
-				? `    module    ${one(module.path)}  (not run: ${one(module.refused)})`
+				? `    module    ${one(module.path)}  (not run: ${one(module.refused)}; a tool call is refused while it stays refused)`
 				: module.tool === true
 					? `    module    ${one(module.path)}  (tools: JavaScript that runs inside the session when the plugin is turned on; what it declares is not read before it runs)`
 					: module.isolated === true
-						? `    module    ${one(module.path)}  (runs in an isolated worker${
+						? `    module    ${one(module.path)}  (runs in a worker with your permissions${
 								module.declares !== undefined && module.declares.length > 0
 									? `; ${list(module.declares)}`
 									: ''

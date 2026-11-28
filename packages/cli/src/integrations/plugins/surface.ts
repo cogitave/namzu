@@ -103,7 +103,7 @@ export interface PluginSurface {
 	/**
 	 * Hook modules. A module the manifest lists as hooks runs inside the session
 	 * and is not read before it runs. The hooks module a common-layout plugin
-	 * names in its hooks file runs in an isolated worker (`isolated`); its source
+	 * names in its hooks file runs in a worker with your permissions (`isolated`); its source
 	 * is scanned, and `declares` says what it hooks and reaches, or `refused` why
 	 * it will not run.
 	 */

@@ -89,7 +89,10 @@ export {
 	execHostShell,
 } from './tools/builtins/bash.js'
 // Authorization and execution must agree after a session carries its shell cwd.
-export { effectiveBashWorkingDirectory } from './tools/builtins/bash-cwd.js'
+export {
+	effectiveBashWorkingDirectory,
+	pinBashWorkingDirectory,
+} from './tools/builtins/bash-cwd.js'
 // The same reach questions the executor asks of a nested shell call, for a host that runs one without a turn.
 export {
 	type ShellLineEscalationContext,

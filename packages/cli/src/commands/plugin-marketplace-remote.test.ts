@@ -94,6 +94,7 @@ async function exec(
 	const asked: string[] = []
 	const answers = [...(options.answers ?? [])]
 	const deps: PluginInstallDeps = {
+		insideSession: () => false,
 		out: (t) => {
 			out += t
 		},
