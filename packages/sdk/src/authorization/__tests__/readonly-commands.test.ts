@@ -72,6 +72,16 @@ describe('lines that only read', () => {
 		'git log --oneline | head -5',
 		'ls\ncat a',
 		'ls src | wc -l',
+		// What a scan from a workflow agent is made of: git reads piped into filters.
+		'git --no-optional-locks status --short -- packages/sdk',
+		"git grep -nI 'NAMZU_' -- packages/sdk ':!*.md' ':!**/__tests__/**'",
+		"git grep -hIoE 'NAMZU_[A-Z0-9_]+' -- packages/sdk | cut -d: -f2- | sort -u",
+		"git ls-files -- packages/sdk | awk -F. '{print $NF}' | sort | uniq -c",
+		"git ls-files --format='%(objectmode)' -- packages/desktop | sort | uniq -c",
+		"git status --short --ignored=matching --untracked-files=all -- . ':(exclude)packages/**'",
+		"git ls-files --stage -- packages/cli | awk '{m[$1]++} END{for(k in m) print k,m[k]}'",
+		"awk -F: -v n=3 '$2 == n {print $1}' file.txt",
+		"echo '{a,b}'",
 	])('allows %j', (line) => {
 		expect(allowed(line)).toBe(true)
 	})
@@ -79,6 +89,44 @@ describe('lines that only read', () => {
 
 describe('lines that do not', () => {
 	it.each([
+		['awk that runs a command', 'awk \'BEGIN{system("id")}\''],
+		['awk that writes a file', 'awk \'{print > "out"}\' file'],
+		['awk that pipes to a command', 'awk \'{print | "sh"}\' file'],
+		['awk that reads a command', 'awk \'BEGIN{"id" | getline x}\''],
+		['awk with a program file', 'awk -f prog.awk file'],
+		['awk that reads the environment', 'awk \'BEGIN{print ENVIRON["HOME"]}\''],
+		['awk call glued to a number', 'awk \'BEGIN{x=1system("id")}\''],
+		['awk call glued to a bare number', 'awk \'BEGIN{1system("id")}\''],
+		['awk write glued to a number', 'awk \'BEGIN{x=1system("touch /tmp/x/pwned")}\''],
+		['awk call glued to a hex number', 'gawk \'BEGIN{x=0x1system("id")}\''],
+		['awk call glued to an exponent', 'awk \'BEGIN{x=1e1system("id")}\''],
+		['awk getline glued to a number', 'awk \'BEGIN{x=1getline y < "/etc/hostname"; print y}\''],
+		['awk ENVIRON glued to a number', 'awk \'BEGIN{print 1ENVIRON["HOME"]}\''],
+		['awk close glued to a number', 'awk \'BEGIN{x=1close("x")}\''],
+		['awk SYMTAB reaching the environment', 'awk \'BEGIN{print SYMTAB["ENVI" "RON"]["HOME"]}\''],
+		['awk SYMTAB reaching process info', 'awk \'BEGIN{print SYMTAB["PROC" "INFO"]["pid"]}\''],
+		['awk FUNCTAB', "awk 'BEGIN{for (k in FUNCTAB) print k}'"],
+		['awk ARGV', "awk 'BEGIN{print ARGV[1]}' x"],
+		['awk ARGC', "awk 'BEGIN{print ARGC}'"],
+		['awk user function', "awk 'function f(x){return x} {print f($1)}'"],
+		['awk call that is not on the list', "awk 'BEGIN{print strftime()}'"],
+		['awk reading a tcp socket file', "awk '{print}' /inet/tcp/0/example.com/80"],
+		['awk reading a device socket file', "awk 'END{print NR}' /dev/tcp/1.2.3.4/80"],
+		['awk udp device file', "awk 'END{print NR}' /dev/udp/1.2.3.4/80"],
+		['awk assignment operand with a substitution', "awk '{print x}' 'x=$(id)' file"],
+		['awk with a program file after the program', "awk '{print $1}' f -f g"],
+		['awk with a long program file option after the program', "awk '{print}' f --file g"],
+		['awk socket file in capitals', "awk 'BEGIN{print 1}' /INET/tcp/0/1.2.3.4/80"],
+		['awk reading the process environment', "awk '{print $1}' /proc/self/environ"],
+		['cat reading the process environment', 'cat /proc/self/environ'],
+		['cat reading another process environment', 'cat /proc/1/environ'],
+		['a glob under proc', 'cat /proc/*/env*'],
+		['a relative environ file', 'cat self/environ'],
+		['the process environment by redirection', 'cat < /proc/self/environ'],
+		['an unquoted brace list', 'echo {a,b}'],
+		['a brace list beside a quoted word', "echo 'x'{a,b}"],
+		['git ignored with an unknown mode', 'git status --ignored=evil'],
+		['git with a config option', 'git -c core.pager=sh status'],
 		['writes a file by redirection', 'ls > out.txt'],
 		['appends', 'echo x >> out.txt'],
 		['a redirection to a device other than null', 'echo x > /dev/tcp/host/80'],
@@ -233,5 +281,38 @@ describe('the line is read as the shell reads it', () => {
 
 	it('refuses the cmd dialect', () => {
 		expect(isReadOnlyCommandLine('dir', 'cmd')).toBe(false)
+	})
+})
+
+describe('repository configuration that runs a program', () => {
+	// `core.fsmonitor`, `diff.external`, `diff.<driver>.textconv` and
+	// `filter.<name>.clean` in a repository's own `.git/config` make these
+	// accepted lines run that program. The recogniser reads the line, not the
+	// repository, so the trusted-project gate is the only defence; these tests
+	// pin that the global option adds no exposure beyond the plain form.
+	it.each([
+		'git status -s',
+		'git diff',
+		'git diff --cached',
+		'git ls-files',
+		'git grep hi',
+		'git blame f',
+		'git log -p',
+		'git show HEAD',
+	])('treats %s and its --no-optional-locks form alike', (line) => {
+		const plain = allowed(line)
+		expect(allowed(line.replace('git ', 'git --no-optional-locks '))).toBe(plain)
+	})
+
+	it.each([
+		'git -c core.fsmonitor=/tmp/x status',
+		'git --no-optional-locks -c core.fsmonitor=/tmp/x status',
+		'git --no-optional-locks --config-env=core.fsmonitor=X status',
+		'git --no-optional-locks diff --ext-diff',
+		'git --no-optional-locks diff --output=out',
+		'git --no-optional-locks --exec-path=/tmp/x status',
+		'git --no-optional-locks --git-dir=/tmp/x status',
+	])('refuses %s', (line) => {
+		expect(allowed(line)).toBe(false)
 	})
 })

@@ -357,6 +357,11 @@ describe('saying why the check could not be completed', () => {
 			Object.assign(new Error('bad request body'), { status: 400 }),
 			'provider returned 400',
 		],
+		[
+			'a failure with no status',
+			new Error('CodexProvider: the driver refused the request'),
+			'provider error (',
+		],
 	])('names the class for %s and keeps the cause in the log', async (_what, error, why) => {
 		warned.length = 0
 		const { classifier } = build({
