@@ -245,18 +245,18 @@ describe('narrowing a row', () => {
 		])
 	})
 
-	it('keeps the two-word large mark until the tokens are gone and the name is next', () => {
+	it('keeps the warning mark: the words until the tokens are gone, then the bare glyph to the narrowest tier', () => {
 		const large: RailWorkflow = { ...row, large: true }
-		const marked = `${full} · Large workflow`
+		const marked = `${full} · ⚠ Large workflow`
 		expect(workflowRowVariants(large, NOW)).toEqual([
 			{ barWidth: 20, text: marked },
 			{ barWidth: 12, text: marked },
 			{ barWidth: 8, text: marked },
 			{ barWidth: 4, text: marked },
-			{ barWidth: 4, text: '3/7 · 2m14s · Large workflow' },
-			{ barWidth: 4, text: '3/7 · 2m14s' },
-			{ barWidth: 0, text: '3/7 · 2m14s' },
-			{ barWidth: 0, text: '3/7' },
+			{ barWidth: 4, text: '3/7 · 2m14s · ⚠ Large workflow' },
+			{ barWidth: 4, text: '3/7 · 2m14s · ⚠' },
+			{ barWidth: 0, text: '3/7 · 2m14s · ⚠' },
+			{ barWidth: 0, text: '3/7 · ⚠' },
 		])
 	})
 
@@ -395,7 +395,7 @@ describe('the closing line', () => {
 
 	it('is quiet for a completed workflow, red for a failed one, yellow for a stopped one', () => {
 		expect(workflowNotice(finished('completed', 'completed'))).toEqual({
-			content: 'Workflow Release audit finished · 2m 13s · 2 agents · 3.0M tokens',
+			content: 'Workflow Release audit completed · 2m 13s · 2 agents · 3.0M tokens',
 			tone: 'ok',
 			glyph: '●',
 		})

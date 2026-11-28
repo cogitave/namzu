@@ -1,7 +1,16 @@
 import { parseWorkflowMeta } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
-import { WORKFLOW_TOOL_DESCRIPTION, singleAgentRefusal, workflowRefusal } from '../offering.js'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { WORKFLOW_AUTHORING_GUIDANCE, WORKFLOW_AUTHORING_SKILL } from '../guidance.js'
+import {
+	WORKFLOW_GUIDANCE_POINTER,
+	WORKFLOW_TOOL_DESCRIPTION,
+	workflowRefusal,
+	workflowToolDescription,
+} from '../offering.js'
 
 describe('who may start one', () => {
 	it('lets a turn with someone to review it start one', () => {
@@ -85,12 +94,12 @@ describe('the opt-in rule the model reads', () => {
 		)
 	})
 
-	it('points to the quality patterns', () => {
+	it('carries the quality patterns without a skill tool, through the inlined guidance', () => {
 		for (const pattern of [
-			'adversarial verify',
-			'judge panel',
-			'loop until dry',
-			'completeness critic',
+			'Adversarial verify',
+			'Judge panel',
+			'Loop until dry',
+			'Completeness critic',
 		])
 			expect(WORKFLOW_TOOL_DESCRIPTION).toContain(pattern)
 	})
@@ -157,76 +166,87 @@ describe('the wording rules the model reads', () => {
 	})
 })
 
-describe('the workflow design guidance in the description', () => {
-	it('tells the model to measure first, use schemas, verify per candidate and return full records', () => {
-		for (const needle of [
-			'Measure first',
-			'count the candidates per area',
-			'opts.schema',
-			'merge in code',
-			'one cheap verifier per candidate',
-			'never a truncated slice',
-			'Two parallel units at least',
-		]) {
-			expect(WORKFLOW_TOOL_DESCRIPTION).toContain(needle)
+describe('how the model is handed the authoring guidance', () => {
+	const withSkill = workflowToolDescription({ skillAvailable: true })
+	const without = workflowToolDescription({ skillAvailable: false })
+
+	it('points at the skill when the model can load it, and does not inline the reference', () => {
+		expect(withSkill).toContain(WORKFLOW_GUIDANCE_POINTER)
+		expect(withSkill).toContain('Before writing a script, load the `workflow-authoring` skill')
+		expect(withSkill).not.toContain(WORKFLOW_AUTHORING_GUIDANCE)
+		expect(withSkill).not.toContain('Adversarial verify')
+		expect(withSkill.length).toBeLessThan(without.length - 3_000)
+	})
+
+	it('inlines the whole reference, and no pointer, when there is no skill tool', () => {
+		expect(without).toContain(WORKFLOW_AUTHORING_GUIDANCE)
+		expect(without).not.toContain(WORKFLOW_GUIDANCE_POINTER)
+		expect(WORKFLOW_TOOL_DESCRIPTION).toBe(without)
+	})
+
+	it('keeps what the description itself says either way', () => {
+		for (const text of [withSkill, without]) {
+			for (const needle of [
+				'Return the full merged records',
+				'stop_task',
+				'label of the form kind:target',
+				'do the work yourself',
+				'fewer than two independent units',
+			])
+				expect(text).toContain(needle)
 		}
 	})
-})
 
-describe('singleAgentRefusal', () => {
-	const meta = 'export const meta = { name: "x", description: "y", phases: [] }\n'
+	it('has no refusal for a one-agent script', () => {
+		expect(withSkill).not.toContain('is refused')
+		expect(without).not.toContain('is refused')
+	})
 
-	it('refuses a script with one agent call and nothing that fans out', () => {
-		const text = singleAgentRefusal(
-			`${meta}return await agent("fix the docs", { label: "fix:docs" })`,
+	it('is the same text as the built-in skill body', () => {
+		const file = readFileSync(
+			fileURLToPath(
+				new URL(`../../../../skills/${WORKFLOW_AUTHORING_SKILL}/SKILL.md`, import.meta.url),
+			),
+			'utf8',
 		)
-		expect(text).toContain('single agent')
-		expect(text).toContain('No workflow was started')
+		expect(file.endsWith(`${WORKFLOW_AUTHORING_GUIDANCE}\n`)).toBe(true)
 	})
 
-	it('lets a script that fans out, loops or chains through', () => {
-		expect(singleAgentRefusal(`${meta}return await parallel([() => agent("a")])`)).toBeUndefined()
-		expect(
-			singleAgentRefusal(`${meta}return await Promise.all(args.xs.map((x) => agent(x)))`),
-		).toBeUndefined()
-		expect(
-			singleAgentRefusal(`${meta}const a = []\nfor (const x of args.xs) a.push(await agent(x))`),
-		).toBeUndefined()
-		expect(
-			singleAgentRefusal(`${meta}const a = await agent("one")\nreturn await agent("two " + a)`),
-		).toBeUndefined()
-	})
-
-	it('lets a helper through, however it is called', () => {
-		expect(
-			singleAgentRefusal(
-				`${meta}const run = (p) => agent("scan " + p, { label: p })\nconst r = await Promise.all([run("a"), run("b")])\nreturn r`,
-			),
-		).toBeUndefined()
-		expect(
-			singleAgentRefusal(
-				`${meta}async function run(p) { return agent("x" + p) }\nconst x = await run("a")\nconst y = await run("b")\nreturn [x, y]`,
-			),
-		).toBeUndefined()
-		expect(
-			singleAgentRefusal(`${meta}return await Promise.allSettled([agent("a"), agent("b")])`),
-		).toBeUndefined()
-	})
-
-	it('does not count agent( inside a prompt or a comment', () => {
-		expect(
-			singleAgentRefusal(
-				`${meta}// agent(x)\nconst a = await agent("call agent( twice")\nreturn await agent("b")`,
-			),
-		).toBeUndefined()
-		expect(
-			singleAgentRefusal(
-				`${meta}// agent(x)\nreturn await agent("mentions agent( and parallel( in text")`,
-			),
-		).toContain('single agent')
-	})
-
-	it('leaves a script with no agent call to the runtime', () => {
-		expect(singleAgentRefusal(`${meta}return 1`)).toBeUndefined()
+	it('covers every authoring point', () => {
+		for (const needle of [
+			'Hybrid: scout inline first',
+			'Understand',
+			'Migrate',
+			'Several in sequence',
+			'Pipeline by default',
+			'Compare items to each other',
+			'Smell test',
+			'opts.schema',
+			'dedupe, sort and',
+			'Adversarial verify',
+			'refuted',
+			'majority decides',
+			'Perspective-diverse verify',
+			'Judge panel',
+			'graft the best ideas',
+			'Loop until dry',
+			'K rounds in a row',
+			'not only',
+			'Multi-modal sweep',
+			'Completeness critic',
+			'next round of work',
+			'No silent caps',
+			'Model and effort per agent',
+			'effort: "low"',
+			'1000',
+			'4096',
+			'resumeFromRunId',
+			'Plain JavaScript, not TypeScript',
+			'Deterministic',
+			'Scale to what was asked',
+		])
+			expect(WORKFLOW_AUTHORING_GUIDANCE.replace(/\n\s+/g, ' ')).toContain(
+				needle.replace(/\n/g, ' '),
+			)
 	})
 })

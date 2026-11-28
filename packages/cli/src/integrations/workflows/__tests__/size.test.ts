@@ -9,6 +9,7 @@ import {
 	largeRunReason,
 	parseTokenTarget,
 	sessionWorkflowSizeAdvice,
+	sizeGuidelineLabel,
 	workflowSizeAdvice,
 	workflowTokenCeiling,
 } from '../size.js'
@@ -149,6 +150,11 @@ describe('isLargeRun', () => {
 	})
 	it('is suppressed by hypermode', () => {
 		expect(isLargeRun({ ...base, scheduledAgents: 99, hypermode: true })).toBe(false)
+	})
+	it('keeps the default cap at 25 when no guideline was configured, and moves it for an explicit medium', () => {
+		const eleven = { ...base, scheduledAgents: 11, startedAgents: 11 }
+		expect(isLargeRun(eleven)).toBe(false)
+		expect(isLargeRun({ ...eleven, guideline: 'medium' })).toBe(true)
 	})
 	it('uses a configured guideline as the agent cap', () => {
 		expect(
@@ -296,5 +302,14 @@ describe('largeRunNotice', () => {
 	})
 	it('has its own words for a token cause', () => {
 		expect(largeRunNotice('big-sweep', { by: 'tokens' })).toContain('a lot of tokens')
+	})
+})
+
+describe('sizeGuidelineLabel', () => {
+	it('names a configured guideline, and nothing for none or unrestricted', () => {
+		expect(sizeGuidelineLabel('medium')).toBe('medium size')
+		expect(sizeGuidelineLabel('large')).toBe('large size')
+		expect(sizeGuidelineLabel('unrestricted')).toBeUndefined()
+		expect(sizeGuidelineLabel(undefined)).toBeUndefined()
 	})
 })

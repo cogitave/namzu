@@ -40,7 +40,7 @@ function usageNumber(usage: string, key: string): number | undefined {
 function workflowLine(text: string): string | undefined {
 	const head = WORKFLOW_HEAD.exec(text)
 	if (!head) return undefined
-	const word = head[2] === 'completed' ? 'finished' : head[2] === 'failed' ? 'failed' : 'stopped'
+	const word = head[2] === 'was stopped' ? 'stopped' : head[2]
 	const usage = USAGE.exec(text)?.[1] ?? ''
 	const duration = /duration: ([^,<]+)/.exec(usage)?.[1]?.trim()
 	const agents = usageNumber(usage, 'agents')

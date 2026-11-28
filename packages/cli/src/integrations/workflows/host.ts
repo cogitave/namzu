@@ -28,7 +28,7 @@ import {
 
 import type { SubagentRuntime } from '../subagents/runtime.js'
 import { completionNotice, interruptedNotice, launchedText } from './notice.js'
-import { WORKFLOW_TOOL_DESCRIPTION, WORKFLOW_TOOL_NAME, singleAgentRefusal } from './offering.js'
+import { WORKFLOW_TOOL_NAME, workflowToolDescription } from './offering.js'
 import { storeInterruptedNotice } from './orphans.js'
 import { type WorkflowRunEnd, WorkflowRunRegistry } from './registry.js'
 import {
@@ -109,7 +109,10 @@ export interface WorkflowHostOptions {
 
 export interface WorkflowHost {
 	readonly registry: WorkflowRunRegistry
+	/** The tool with the full guidance inlined in its description: for a session with no `skill` tool. */
 	readonly tool: ToolDefinition
+	/** The same tool pointing at the `workflow-authoring` skill instead of inlining it. */
+	readonly toolWithSkillPointer: ToolDefinition
 }
 
 interface WorkflowToolInput {
@@ -214,9 +217,11 @@ export function createWorkflowHost(options: WorkflowHostOptions): WorkflowHost {
 				})
 			},
 		})
+	const describe = (skillAvailable: boolean): string =>
+		[workflowToolDescription({ skillAvailable }), options.sizeAdvice].filter(Boolean).join('\n\n')
 	const tool = defineTool({
 		name: WORKFLOW_TOOL_NAME,
-		description: [WORKFLOW_TOOL_DESCRIPTION, options.sizeAdvice].filter(Boolean).join('\n\n'),
+		description: describe(false),
 		inputSchema: mcpJsonSchemaToZod({
 			type: 'object',
 			properties: {
@@ -319,10 +324,6 @@ export function createWorkflowHost(options: WorkflowHostOptions): WorkflowHost {
 			}
 			const control = controlCharacterProblem(script)
 			if (control !== undefined) return { success: false, output: '', error: control }
-			if (given.resumeFromRunId === undefined) {
-				const single = singleAgentRefusal(script)
-				if (single !== undefined) return { success: false, output: '', error: single }
-			}
 			let meta: WorkflowMeta
 			try {
 				meta = parseWorkflowMeta(script)
@@ -559,5 +560,5 @@ export function createWorkflowHost(options: WorkflowHostOptions): WorkflowHost {
 			}
 		},
 	})
-	return { registry, tool }
+	return { registry, tool, toolWithSkillPointer: { ...tool, description: describe(true) } }
 }
