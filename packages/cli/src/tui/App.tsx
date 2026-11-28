@@ -939,7 +939,7 @@ import {
 	paceDecision,
 	voidReply,
 } from './stream-flow.js'
-import { scriptText, terminalDisplayText } from './terminal-display.js'
+import { scriptText, terminalDisplayText, withoutTerminalEscapes } from './terminal-display.js'
 import { terminalFocus, useTerminalFocused } from './terminal-focus.js'
 import { terminalSupportsHyperlinks } from './terminal-hyperlinks.js'
 import {
@@ -4736,6 +4736,7 @@ function AppBody({
 			new Date(),
 			undefined,
 			showTurnDurationRef.current,
+			wait.pausedMs,
 		)
 		if (line) pushMessage('system', line, false, CLOSING_GLYPH, undefined, tokenColor('text.muted'))
 	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage])
@@ -11455,10 +11456,12 @@ function AppBody({
 					const { fraction: _fraction, ...withoutFraction } = current
 					const updated: RunningTool = {
 						...withoutFraction,
-						progress: event.message,
+						progress: withoutTerminalEscapes(event.message),
 						...(current.command !== undefined
 							? {
-									tail: [...(current.tail ?? []), event.message].slice(-SHELL_LIVE_LINES),
+									tail: [...(current.tail ?? []), withoutTerminalEscapes(event.message)].slice(
+										-SHELL_LIVE_LINES,
+									),
 								}
 							: {}),
 						...(event.fraction !== undefined ? { fraction: event.fraction } : {}),
@@ -11985,6 +11988,7 @@ function AppBody({
 										new Date(),
 										undefined,
 										showTurnDurationRef.current,
+										pausedMs,
 									)
 								: undefined
 						// The workflows this turn ran are over: each says how it ended once.

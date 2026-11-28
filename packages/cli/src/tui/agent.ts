@@ -248,6 +248,7 @@ import { browserWindowApprover, screenApprover } from './computer-use-screen-app
 
 import { realpath, stat } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import {
 	type BrowserControl,
 	type BrowserSessionOptions,
@@ -10338,7 +10339,8 @@ export function toAgentEvent(
 				turnId: event.turnId,
 				toolUseId: event.toolUseId,
 				toolName: event.toolName,
-				message: event.message,
+				// A tool that coloured its output for a terminal that is not this one.
+				message: stripVTControlCharacters(event.message),
 				...(event.fraction !== undefined ? { fraction: event.fraction } : {}),
 				...(event.outputLines !== undefined ? { outputLines: event.outputLines } : {}),
 			}

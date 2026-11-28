@@ -7,6 +7,7 @@ import {
 	judgeLiveness,
 } from '../../runtime/jobs/liveness.js'
 import { defineTool } from '../defineTool.js'
+import { stripTerminalEscapes } from '../host-output.js'
 
 /**
  * Read, list and stop the work `bash run_in_background` started.
@@ -63,7 +64,10 @@ export const JobTool = defineTool({
 		const label =
 			input.action === 'list'
 				? 'List background jobs'
-				: `${input.action === 'kill' ? 'Stop background job' : 'Read background output'} · ${input.id ?? '(missing id)'}`
+				: // No id in the row: it is the model's handle on the job, not something the person reads.
+					input.action === 'kill'
+					? 'Stop background job'
+					: 'Read background output'
 		return { kind: 'generic', presentation: 'activity', label }
 	},
 
@@ -163,7 +167,7 @@ export const JobTool = defineTool({
 			const outputFile = jobs.get(input.id)?.outputFile
 			return {
 				success: true,
-				output: `${notice}${read.chunk || '(no new output)'}\n\n[job ${input.id} is ${status}; next_offset ${read.nextOffset}${outputFile === undefined ? '' : `; the whole output is in ${outputFile}`}]`,
+				output: `${notice}${stripTerminalEscapes(read.chunk) || '(no new output)'}\n\n[job ${input.id} is ${status}; next_offset ${read.nextOffset}${outputFile === undefined ? '' : `; the whole output is in ${outputFile}`}]`,
 				data: {
 					jobId: input.id,
 					status: read.status,

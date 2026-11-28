@@ -25,3 +25,20 @@ describe('a background job result as the person reads it', () => {
 		)
 	})
 })
+
+describe('the sentences that name a job by its id', () => {
+	it('say the job, not its id, in what the person reads', () => {
+		expect(withoutJobFooter('job', 'Job bqvbc0018 is killed.')).toBe('The job was stopped.')
+		expect(withoutJobFooter('job', 'Job bqvbc0018 is exited.')).toBe('The job is exited.')
+		expect(
+			withoutJobFooter(
+				'wait_for_job',
+				'Job bbbv9ma33 has been running for 45s without finishing. It has not been stopped — call wait_for_job or job read with from_offset 73 to see only what is new.',
+			),
+		).toBe('The job has been running for 45s without finishing. It has not been stopped.')
+	})
+
+	it('leave other tools alone', () => {
+		expect(withoutJobFooter('bash', 'Job x is killed.')).toBe('Job x is killed.')
+	})
+})

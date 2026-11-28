@@ -349,3 +349,46 @@ describe('parseInline nesting', () => {
 		])
 	})
 })
+
+describe('a collapsible section the model wrote as HTML', () => {
+	const source = [
+		'Before.',
+		'',
+		'<details>',
+		'<summary><strong>More evidence</strong></summary>',
+		'',
+		'The body.',
+		'',
+		'| a | b |',
+		'|---|---|',
+		'| 1 | 2 |',
+		'',
+		'</details>',
+		'',
+		'After.',
+	].join('\n')
+
+	it('draws the summary as a bold line and the body as it is, with no tag left', () => {
+		const blocks = parseMarkdown(source)
+		expect(blocks.map((b) => b.type)).toEqual([
+			'paragraph',
+			'paragraph',
+			'paragraph',
+			'table',
+			'paragraph',
+		])
+		expect(blocks[1]).toEqual({ type: 'paragraph', text: '**More evidence**' })
+		expect(JSON.stringify(blocks)).not.toMatch(/details|summary|strong/)
+	})
+
+	it('takes tags written with attributes, in capitals, or one per line', () => {
+		const blocks = parseMarkdown('<DETAILS open>\n<summary>\nTitle\n</summary>\nBody\n</DETAILS>')
+		expect(JSON.stringify(blocks)).not.toMatch(/<\/?(?:details|summary)/i)
+		expect(blocks.map((b) => (b.type === 'paragraph' ? b.text : ''))).toEqual(['Title', 'Body'])
+	})
+
+	it('leaves the tags in a code block alone', () => {
+		const [block] = parseMarkdown('```html\n<details>\n</details>\n```')
+		expect(block).toMatchObject({ type: 'code', lines: ['<details>', '</details>'] })
+	})
+})
