@@ -919,6 +919,10 @@ Level one          (underlined)
 ────────────────────────────────────────
 ```
 
+## Colour codes in command output
+
+The live tail under a running shell command shows the lines it printed with terminal colour and cursor codes removed: a program that colours its output through a pipe would otherwise show each code as `\u{001b}[32m` text. Finished output rows strip the same way. The raw codes stay in the structured fields a host reads.
+
 ## HTML a reply carries
 
 A collapsible section written as HTML (`<details>`, `<summary>`) cannot fold in a

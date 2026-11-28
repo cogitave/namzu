@@ -59,6 +59,10 @@ When the host exits, every job still tracked is signalled with SIGKILL. A record
 
 A job's id is `b` followed by eight characters of `0-9a-z`, drawn from `crypto.randomBytes` (for example `b1k3x9q2z`). It is the model's handle: `bash` returns it, `job` and `wait_for_job` take it, and the person never sees it: the tool rows read `Wait for background job`, `Read background output` and `Stop background job` without it, and the sentences of a job result that name it (`Job <id> is killed.`) read `The job was stopped.` on the screen while the model still gets the id. It is random rather than counted, so an id from an earlier session or a resumed conversation can never name a different, newer job; the registry also never hands out an id it already holds. Ids are opaque: nothing may parse them or rely on their shape. `job` and `wait_for_job` refuse only input that cannot be an id (empty, over 128 characters, or containing whitespace or control characters) with a plain error; any other id, whatever its shape, goes to the registry, and an unknown one answers `No background job <id>.` The SDK exports `createBackgroundJobId()` for a host that supplies its own registry and `isBackgroundJobId(id)`, a helper that answers whether an id looks like one the SDK minted; the tools do not use it as a gate.
 
+# Output the model reads
+
+The registry keeps a job's output as the process wrote it, escape sequences included, and its output file is raw. `job` read and `wait_for_job` remove terminal escape sequences (colour, cursor movement) from the text they return, so a test runner that forces colour through a pipe does not spend the model's tokens on `ESC[32m`.
+
 # Watching and managing shells in the TUI
 
 While a shell job runs, a line below the composer footer shows `N shells` (and `N monitors` beside it while a monitor runs) and points to `/tasks`. The line stays visible after the model's reply and updates when a job starts or ends, including during a turn. It does not take the Down key from the delegated-agent panel.

@@ -19,8 +19,6 @@ export interface HostOutputDecoder {
 }
 
 export interface HostOutputDecoderOptions {
-	/** Keep terminal escape sequences (colour, cursor movement) in the text. Default: they are removed. */
-	readonly keepEscapes?: boolean | undefined
 	readonly platform?: NodeJS.Platform
 	/** Windows only: the OEM code page. Default: probed once with `chcp`. */
 	readonly codePage?: number | undefined
@@ -97,15 +95,29 @@ function incompleteUtf8Tail(bytes: Buffer): Buffer {
 const UNFINISHED_ESCAPE = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*\u001b?)?$/u
 const UNFINISHED_ESCAPE_LIMIT = 256
 
+/** Text without terminal escape sequences (colour, cursor movement). */
+export function stripTerminalEscapes(text: string): string {
+	if (!text.includes('\u001b') && !text.includes('\u009b')) return text
+	// A lone escape byte left over has no sequence to belong to.
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape byte is what this removes
+	return stripVTControlCharacters(text).replace(/\u001b/gu, '')
+}
+
+/** A stream of text with terminal escape sequences removed as it arrives. */
+export interface EscapeStripper {
+	write(text: string): string
+	end(): string
+}
+
 /**
- * Command output as text, without terminal escape sequences. A command run
- * through a pipe still colours its output when it believes a terminal is
- * behind it (a tool with a forced colour flag); the colour codes mean nothing
- * to the model reading the result and show as `\u{001b}[32m` in a transcript.
- * A sequence a chunk ends in the middle of is held until the next chunk
- * completes it, so a split code never leaks.
+ * Removes terminal escape sequences from text that arrives in pieces. A
+ * command run through a pipe still colours its output when it believes a
+ * terminal is behind it (a tool with a forced colour flag); the codes mean
+ * nothing to the model reading the result and show as `\u{001b}[32m` where a
+ * screen draws them as text. A sequence a piece ends in the middle of is held
+ * until the next piece completes it, so a split code never leaks.
  */
-function withoutEscapes(inner: HostOutputDecoder): HostOutputDecoder {
+export function createEscapeStripper(): EscapeStripper {
 	let held = ''
 	const clean = (text: string, final: boolean): string => {
 		let joined = held + text
@@ -118,22 +130,15 @@ function withoutEscapes(inner: HostOutputDecoder): HostOutputDecoder {
 				joined = joined.slice(0, open.index)
 			}
 		}
-		// A lone escape byte left over has no sequence to belong to.
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape byte is what this removes
-		return stripVTControlCharacters(joined).replace(/\u001b/gu, '')
+		return stripTerminalEscapes(joined)
 	}
 	return {
-		write: (chunk) => clean(inner.write(chunk), false),
-		end: () => clean(inner.end(), true),
+		write: (text) => clean(text, false),
+		end: () => clean('', true),
 	}
 }
 
 export function createHostOutputDecoder(options: HostOutputDecoderOptions = {}): HostOutputDecoder {
-	const decoder = createRawHostOutputDecoder(options)
-	return options.keepEscapes ? decoder : withoutEscapes(decoder)
-}
-
-function createRawHostOutputDecoder(options: HostOutputDecoderOptions): HostOutputDecoder {
 	const platform = options.platform ?? process.platform
 	if (platform !== 'win32') return new StringDecoder('utf8')
 	const legacy = legacyDecoder(
