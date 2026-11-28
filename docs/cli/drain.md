@@ -66,10 +66,10 @@ outcomes instead of repeating an action without a recorded completion.
 ## What a pass reads from your settings
 
 A pass takes every setting that shapes a session, through the same function the other entry points use
-(`oneTurnSessionOptions`), except the ones listed in `DRAIN_EXCLUSIONS` with a reason (today only `handBack`: a
-pass has nowhere to record a hand-back). That means a pass runs the hooks you saved (`disableAllHooks`, or
+(`oneTurnSessionOptions`), except the ones listed in `DRAIN_EXCLUSIONS` with a reason (`handBack`: a pass has nowhere to record a hand-back; `learningObservations`: an unattended pass
+records nothing about you). That means a pass runs the hooks you saved (`disableAllHooks`, or
 `hooksManagedOnly`, stops them), and honours `workflow`, `effort`, `outputStyle`, `closingSummary`, `attribution`,
-`additionalDirectories`, `permissionSettings`, `learningObservations`, `disableMcpSkills` and
+`additionalDirectories`, `permissionSettings`, `disableMcpSkills` and
 `disableSkillShellExecution` as the terminal does. With `computerUse.enabled` true it mounts the computer tool with
 nobody to ask ([Computer use settings](computer-use-settings.md#a-run-with-nobody-to-ask)). A guard test fails when
 a key the resolver produces is neither taken nor listed.

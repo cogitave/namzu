@@ -197,6 +197,8 @@ export type SessionOptionExclusions = Readonly<Partial<Record<keyof ConfigSessio
  * resolver produces reaches a drain pass: its hooks run, its output style applies.
  */
 export const DRAIN_EXCLUSIONS: SessionOptionExclusions = {
+	learningObservations:
+		'the observations feed defaults to on in the resolver; an unattended one-turn run has no person to learn from and would start writing under the project state directory, which is a default this change must not move',
 	handBack:
 		'a drain pass has no place to record that the model handed the task back, so the note would be lost; the turn it resumes was decided by a person already',
 }
@@ -206,6 +208,8 @@ export const DRAIN_EXCLUSIONS: SessionOptionExclusions = {
  * budget decide these, so a saved setting cannot silently change what the person scheduled.
  */
 export const SCHEDULED_EXCLUSIONS: SessionOptionExclusions = {
+	learningObservations:
+		'the observations feed defaults to on in the resolver; an unattended one-turn run has no person to learn from and would start writing under the project state directory, which is a default this change must not move',
 	limits:
 		"the job's own budget (iterations, tokens, wall clock) replaces the saved limits: the person budgeted this job",
 	sandbox:

@@ -4232,12 +4232,12 @@ export async function createAgentSession(
 	// Told to the model: the switch exists and the person owns it. Only where a tool can really
 	// appear for the model, so not for a Pal or a side-model session, and not where the package is absent
 	// or the driver cannot carry an image.
-	const computerUseOffered =
+	// Read at each turn: a long-lived host (bare ACP) can have the switch turned on after it started.
+	const computerUseOffered = (): boolean =>
 		options.enableComputerUse === true &&
 		computerUsePackage?.state === 'present' &&
 		computerUseProviderRefusal === undefined &&
-		// A one-turn run cannot have the switch turned on mid-run, so with it off the prompt
-		// carries no offer line: the default configuration adds nothing.
+		// With the switch off the prompt carries no offer line: the default configuration adds nothing.
 		!(options.computerUseUnattended === true && options.computerUseSwitch?.() === false)
 	// The switch is on and the desktop did not start: the model is told why, since the tool is
 	// then absent for a reason other than the switch being off.
@@ -6544,7 +6544,7 @@ export async function createAgentSession(
 				boundary: boundaryFor(false),
 				...(wsl ? { wsl } : {}),
 				skills: { save: hasSaveSkillTool },
-				...(computerUseOffered ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
+				...(computerUseOffered() ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
 				options.planApproval && !options.ephemeral
@@ -7983,7 +7983,7 @@ export async function createAgentSession(
 								...(wsl ? { wsl } : {}),
 								...(options.desktop ? { host: 'desktop' as const } : {}),
 								skills: { save: hasSaveSkillTool },
-								...(computerUseOffered
+								...(computerUseOffered()
 									? { computerUseOffer: true, ...computerUseFailureFact() }
 									: {}),
 							},

@@ -1241,7 +1241,9 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		const sessionKey = String(request.sessionId ?? '')
 		if (
 			consent &&
-			mode !== 'auto' &&
+			// `auto` answers for a person who is there; with nobody to ask it cannot
+			// answer for them, so the first look is refused in every mode.
+			(mode !== 'auto' || !prompt) &&
 			!consent.sessions.has(sessionKey) &&
 			request.toolCalls.some(
 				(tc) =>

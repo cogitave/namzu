@@ -262,3 +262,24 @@ describe('a one-turn run through the options the exec host produces', () => {
 		})
 	})
 })
+
+describe('a long-lived host that starts with the switch off', () => {
+	it('tells the model about the switch on the turn after the person turns it on', async () => {
+		let on = false
+		const session = await make({
+			enableComputerUse: true,
+			computerUseUnattended: true,
+			computerUseSwitch: () => on,
+		})
+		const turn = async () => {
+			queryPrompt = ''
+			for await (const _ of session.send([{ role: 'user', content: 'hello' } as never])) {
+				// drain into the mocked query boundary
+			}
+			return queryPrompt
+		}
+		expect(await turn()).not.toContain('is a switch the person controls')
+		on = true
+		expect(await turn()).toContain('is a switch the person controls')
+	})
+})

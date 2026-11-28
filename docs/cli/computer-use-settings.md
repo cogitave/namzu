@@ -97,7 +97,9 @@ person is refused at once, in plain words, and never waits:
 - *Browser windows* stay look-only, as under `browserWindows: look`: a browser-window question cannot be answered.
 - The *Share your screen* and per-app questions are the same question and are refused the same way.
 
-With the default mode `auto` (and `bypass`) the mode itself approves a computer call, as it does any tool, and only the questions above are put to a person. If you are away from the keyboard, clicks and typing on your real screen then run unreviewed: keep the setting off for runs you do not watch, or use a stricter mode or a rule. With the setting off, the prompt carries no computer-use line at all.
+- *The first look at the screen* (the once-per-session consent that what is on it goes to the model provider) is refused in every mode, `auto` and `bypass` included, when nobody can be asked: the mode answers for a person who is there, not for one who is not. Since a click or keystroke needs that first look, a run with nobody to ask never drives your screen unreviewed. A rule that allows the call by name is the way to decide it ahead of time; a scheduled job also needs its own `rules` to name `computer_use`, because no preset grants it.
+
+With the setting off, the prompt carries no computer-use line at all.
 
 Anything the setting leaves off the table stays off the table: `deniedApps` is read in every entry point.
 
