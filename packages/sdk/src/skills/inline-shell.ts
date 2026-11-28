@@ -678,7 +678,9 @@ export async function expandInlineShell(
 		}
 	}
 
-	const replacements: string[] = []
+	// A string is the text for that spot; a number is the place of a hand-off, whose note
+	// is final once the count is known. Never a marker inside the text, which could collide.
+	const replacements: (string | number)[] = []
 	const handedOff: string[] = []
 	let total = 0
 	for (const marker of markers) {
@@ -697,8 +699,7 @@ export async function expandInlineShell(
 		}
 		if (outcome.kind === 'handoff') {
 			handedOff.push(marker.command)
-			// The note is final once the count is known; this holds the place.
-			replacements.push(`\u0000${handedOff.length}\u0000`)
+			replacements.push(handedOff.length - 1)
 			continue
 		}
 		if (outcome.kind === 'hook') {
@@ -744,9 +745,15 @@ export async function expandInlineShell(
 		replacements.push(shaped)
 	}
 	let n = 0
-	const body = replaceMarkers(source, markers, () => replacements[n++] as string)
-	if (handedOff.length === 0) return body
-	return withHandOff(body, handedOff)
+	if (handedOff.length === 0) {
+		return replaceMarkers(source, markers, () => replacements[n++] as string)
+	}
+	const { header, spot } = handOffNotes(handedOff)
+	const body = replaceMarkers(source, markers, () => {
+		const r = replacements[n++] as string | number
+		return typeof r === 'number' ? spot(r) : r
+	})
+	return header === '' ? body : `${header}\n\n${body}`
 }
 
 /** A command as it is written in a hand-off note: in backticks, or fenced when it holds a backtick or a newline. */
@@ -757,29 +764,34 @@ function fenced(command: string): string {
 }
 
 /**
- * Put the hand-off notes in the text. One command: its note stands where the command
- * was. Several: a short list of them goes first, and each spot names its number.
+ * The hand-off notes for the commands a model is asked to run itself. One command: its
+ * note stands where the command was. Several: a short numbered list goes first (the
+ * header), and each spot names its number.
  */
-function withHandOff(body: string, commands: readonly string[]): string {
+function handOffNotes(commands: readonly string[]): {
+	header: string
+	spot: (index: number) => string
+} {
 	const plain = (command: string) => !/[`\n]/.test(command)
 	if (commands.length === 1) {
 		const command = commands[0] as string
 		const lead = '[run this first, exactly as written, with the bash tool and use its output:'
 		const note = plain(command) ? `${lead} \`${command}\`]` : `${lead}]\n${fenced(command)}`
-		return body.replace('\u00001\u0000', () => note)
+		return { header: '', spot: () => note }
 	}
-	const header = `[Run these ${commands.length} commands first, exactly as written, with the bash tool, and use their output where each is named below. Run them one per call.]`
+	const head = `[Run these ${commands.length} commands first, exactly as written, with the bash tool, and use their output where each is named below. Run them one per call.]`
 	const list = commands.map((command, i) =>
 		plain(command) ? `${i + 1}. \`${command}\`` : `${i + 1}.\n${fenced(command)}`,
 	)
-	let out = body
-	commands.forEach((command, i) => {
-		const spot = plain(command)
-			? `[output of command ${i + 1}, \`${command}\`]`
-			: `[output of command ${i + 1}]`
-		out = out.replace(`\u0000${i + 1}\u0000`, () => spot)
-	})
-	return `${[header, ...list].join('\n')}\n\n${out}`
+	return {
+		header: [head, ...list].join('\n'),
+		spot: (i) => {
+			const command = commands[i] as string
+			return plain(command)
+				? `[output of command ${i + 1}, \`${command}\`]`
+				: `[output of command ${i + 1}]`
+		},
+	}
 }
 
 function replaceMarkers(

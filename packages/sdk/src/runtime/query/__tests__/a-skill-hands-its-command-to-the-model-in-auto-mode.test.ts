@@ -63,10 +63,36 @@ function registry(body: string, allowedTools?: string): SkillRegistryRef {
 	}
 }
 
-async function run(options: { body: string; allowedTools?: string; followUps?: string[] }) {
+function guardingHook(verdict: 'skip' | 'continue') {
+	const asked: string[] = []
+	return {
+		asked,
+		manager: {
+			listHooks: () => [{ event: 'pre_skill_shell_command' }],
+			async executeHooks(_event: string, ctx: { toolInput?: { command?: string } }) {
+				asked.push(ctx.toolInput?.command ?? '')
+				return verdict === 'skip'
+					? [{ action: 'skip', reason: 'guarded' }]
+					: [{ action: 'continue' }]
+			},
+		},
+	}
+}
+
+async function run(options: {
+	body: string
+	allowedTools?: string
+	followUps?: string[]
+	hooks?: ReturnType<typeof guardingHook>
+}) {
 	const cwd = await mkdtemp(join(tmpdir(), 'namzu-skill-handoff-'))
 	dirs.push(cwd)
-	const tools = testToolset(BashTool, createSkillTool({ shell: {} }))
+	const tools = testToolset(
+		BashTool,
+		createSkillTool({
+			shell: options.hooks ? { hooks: () => options.hooks?.manager as never } : {},
+		}),
+	)
 	const reviews: AutoReviewRequest[] = []
 	const classifier: AutoReviewClassifier = {
 		async review(request) {
@@ -151,5 +177,23 @@ describe('a skill command in auto mode, loaded by the model', () => {
 		expect(skillResult).toContain('[output of command 2, `touch two.marker`]')
 		expect(skillResult).toContain('C: inline-read')
 		expect(existsSync(join(cwd, 'one.marker'))).toBe(false)
+	})
+
+	it('asks the skill-shell hook before handing off, and a refusing hook keeps the command from the model', async () => {
+		const hooks = guardingHook('skip')
+		const { skillResult } = await run({
+			body: 'Mark it: !`touch shipped.marker`',
+			hooks,
+		})
+		expect(hooks.asked).toEqual(['touch shipped.marker'])
+		expect(skillResult).toContain('not run: blocked by hook')
+		expect(skillResult).not.toContain('run this first')
+	})
+
+	it('hands off when the hook allows', async () => {
+		const hooks = guardingHook('continue')
+		const { skillResult } = await run({ body: '!`touch shipped.marker`', hooks })
+		expect(hooks.asked).toEqual(['touch shipped.marker'])
+		expect(skillResult).toContain('run this first')
 	})
 })

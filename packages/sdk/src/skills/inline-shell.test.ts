@@ -424,6 +424,20 @@ describe('expandInlineShell', () => {
 			expect(host.started).toEqual(['echo c'])
 		})
 
+		it('keeps a note in its own spot when the text or a read holds NUL characters', async () => {
+			const host = fakeHost(
+				(c) => (c.startsWith('touch') ? { kind: 'handoff' } : 'run'),
+				() => ({ stdout: 'x\u00001\u0000y', stderr: '', exitCode: 0 }),
+			)
+			const text = await expandInlineShell('R !`echo r` H !`touch evil` \u00001\u0000', {
+				host,
+				commandName: 's',
+			})
+			expect(text).toBe(
+				'R x\u00001\u0000y H [run this first, exactly as written, with the bash tool and use its output: `touch evil`] \u00001\u0000',
+			)
+		})
+
 		it('fences a command that holds a backtick or a newline', async () => {
 			const host = fakeHost(handOff)
 			const text = await expandInlineShell('```!\ntouch x\ntouch y\n```', {

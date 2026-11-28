@@ -2415,6 +2415,17 @@ export class ToolExecutor {
 			modeRefusal !== undefined ||
 			(gateResult && gateResult.decision !== 'allow' && !runGranted)
 		) {
+			// A hand-off still asks the caller's last word first: a guard that refuses the
+			// command at load must not lose to the model's own call, which the classifier
+			// decides without that guard. A refusal is the answer, and nothing is handed off.
+			if (handedOff && options?.beforeRun) {
+				const refusal = await options.beforeRun({ name, input: preparedInput, toolUseId: nestedId })
+				signal.throwIfAborted()
+				if (refusal !== undefined) {
+					await progress.close()
+					return { success: false, output: '', error: refusal }
+				}
+			}
 			const reason =
 				modeRefusal !== undefined &&
 				!(modeRefusal === CLASSIFY_NESTED_REFUSAL && gateResult?.decision === 'deny')
