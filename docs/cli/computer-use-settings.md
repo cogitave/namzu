@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Computer use settings
-description: The computerUse config table: the switch that offers the computer tools (off by default, opened only from your own or the managed file, followed live in an open conversation), what the model is told about it, the list of apps they never act in and where it is enforced, and why Namzu has no unhide-apps setting.
+description: The computerUse config table: the switch that offers the computer tools (off by default, opened only from your own or the managed file, followed live in an open conversation, honoured in every entry point), what a run with nobody to ask does, what the start line says, what the model is told about it, the list of apps they never act in and where it is enforced, and why Namzu has no unhide-apps setting.
 resource: packages/cli/src/config/load.ts
 tags: [cli, computer-use, settings, permissions]
 status: draft
@@ -59,10 +59,45 @@ continue in Namzu's own browser, where you sign in once; or you click while Namz
 
 ## What `enabled` does
 
-Off, `computer_use` is not offered: not in the terminal app, and not in a Desktop conversation that uses
-this computer. On, the tool is offered, and every request to use an app still goes
+Off, `computer_use` is not offered: not in the terminal app, not in a Desktop conversation that uses
+this computer and not in a one-command run. On, the tool is offered, and every request to use an app still goes
 through the usual questions (the one-time *Share your screen* box in the terminal, the per-app card
 in Desktop). A Pal's own computer is a separate thing and is not switched by this key.
+
+### Every entry point reads it
+
+One function (`capabilityOptionsFromConfig`, in `packages/cli/src/config/session-options.ts`) turns the
+saved settings and what an entry point cannot do into the session's capability options, so the setting is not
+ignored because a run happens to be in the background. Each entry point states only what it cannot do
+(`HostDescriptor`: whether a question can be put to a person, whether a person sits at its screen, whether it runs a
+Pal, whether it is one turn):
+
+| Entry point | Computer use when `enabled` is true |
+| --- | --- |
+| `namzu`, `namzu resume` (terminal app) | Offered. Questions are asked on the screen. |
+| `namzu acp --desktop` (Desktop) | Offered. Questions are asked on cards. |
+| `namzu exec`, `namzu -p`, `exec --json` | Offered, with nobody to ask (see below). Not with `--bare`, the minimal run. |
+| `namzu drain`, a scheduled run | Offered, with nobody to ask. A scheduled run also keeps its own tool policy: a tool the job withholds or its rules refuse stays refused. |
+| `namzu acp` for another client | Offered, with nobody to ask: it has no card to answer on. |
+| A Pal conversation or dispatch | Never the person's computer: a Pal keeps its own. |
+
+With the setting off, the default, nothing is mounted anywhere: no tool and no tokens.
+
+### A run with nobody to ask
+
+A run that nobody can answer differs from a conversation only in named checks, and it never approves by
+itself. The permission mode and the rules decide each call as for any tool (`auto`, the default for these runs,
+approves routine calls and refuses what would have been a question). Anything that would put a question to a
+person is refused at once, in plain words, and never waits:
+
+- *A screen question* (an app needs the real keyboard and mouse while you are using them) is refused with
+  "This needs a person to allow it, and nobody can be asked in this run ... Tell the user to run this in the
+  terminal app", and nothing is sent. The ordinary still-moment gate before the question (the screen is taken
+  only when you have been still a moment) is unchanged, and no further wait follows the refusal.
+- *Browser windows* stay look-only, as under `browserWindows: look`: a browser-window question cannot be answered.
+- The *Share your screen* and per-app questions are the same question and are refused the same way.
+
+Anything the setting leaves off the table stays off the table: `deniedApps` is read in every entry point.
 
 ### Turning it on in an open conversation
 
@@ -84,9 +119,21 @@ In a surface that offers the tool, the environment block carries one fixed line:
 the person controls, the tool is absent when it is off, the person turns it on with
 `/config computerUse.enabled on` (or Settings, Tools), and the model never turns it on itself but says so
 in one line when it needs it. The line is the same whether the switch is on or off, so a flip never
-rewrites the cached prompt prefix. It is left out of `exec`, `drain`, Pal conversations, sub-agents, when
+rewrites the cached prompt prefix. It is left out of Pal conversations, sub-agents, `--bare` runs, when
 `@namzu/computer-use` is not installed and when the model's driver cannot carry an image. The agent
 settings tools stay read-only for this key.
+
+### The start line
+
+The line printed at start (`sandbox yes · files no · computer-use off · browser no · telemetry no`) names computer use
+by its real state instead of a bare "no":
+
+| Says | Means |
+| --- | --- |
+| `computer-use off` | The setting is off (the default). |
+| `computer-use on` | The setting is on and the desktop host started. |
+| `computer-use unavailable (<reason>)` | The setting is on and the host did not start (or the package is not installed, or the model's driver cannot carry an image). |
+| `computer-use not in this run (<why>)` | This entry point does not offer it at all (a side-model session, a Pal). |
 
 ### The default
 

@@ -39,8 +39,13 @@ import {
 } from '@namzu/sdk'
 import { pauseWait } from '../../commands/provider-wait.js'
 import type { CommandContext } from '../../commands/types.js'
-import { hookSwitch } from '../../config/hook-layers.js'
 import { readPermissionLayers } from '../../config/load.js'
+import {
+	HOSTS,
+	SCHEDULED_EXCLUSIONS,
+	capabilityOptionsFromConfig,
+	oneTurnSessionOptions,
+} from '../../config/session-options.js'
 import { resolveTrustedProjectContext } from '../../config/trusted-project-context.js'
 import { sanitizeLine, summaryOf } from '../../integrations/notifications/desktop/sanitize.js'
 import type { Preferences, ProviderId } from '../../integrations/providers/index.js'
@@ -594,19 +599,13 @@ export async function runFire(
 		rules: policy.rules,
 		permissionMode: policy.mode,
 		withheldTools: withheld,
-		...(config.mcpServers ? { mcpServers: config.mcpServers } : {}),
-		...(config.plugins ? { plugins: config.plugins } : {}),
-		...(config.skills ? { skills: config.skills } : {}),
-		...(config.hooks ? { hooks: config.hooks } : {}),
-		...(hookSwitch(config) ? { hooksSwitch: hookSwitch(config) } : {}),
+		// Every key the saved configuration sets (the person's hooks included), less the ones
+		// `SCHEDULED_EXCLUSIONS` names with a reason: the job's own grant and budget decide those.
+		...oneTurnSessionOptions(config, { cwd: folder.canonical }, SCHEDULED_EXCLUSIONS),
+		// Computer use when the person turned it on. Nobody is here: whatever needs a person is
+		// refused at once, and the job's own tool policy (`withheldTools`, rules, mode) still applies.
+		...capabilityOptionsFromConfig(config, HOSTS.scheduled),
 		...(policy.network && config.web ? { web: config.web } : {}),
-		...(config.smallModel ? { smallModel: config.smallModel } : {}),
-		...(config.imageGeneration ? { imageGeneration: config.imageGeneration } : {}),
-		...(config.compaction ? { compaction: config.compaction } : {}),
-		...(config.memory ? { memory: config.memory } : {}),
-		// An unattended run has nobody to ask: with the setting on, the model can hand
-		// the task back and the run is recorded as needing a person.
-		...(config.handBack?.enabled === true ? { handBack: true } : {}),
 		sandbox:
 			job.permissions.execution === 'sandbox'
 				? { ...(config.sandbox ?? {}), enabled: true }

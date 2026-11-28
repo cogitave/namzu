@@ -42,6 +42,12 @@ import {
 	releaseSession,
 } from '@namzu/sdk'
 
+import {
+	DRAIN_EXCLUSIONS,
+	HOSTS,
+	capabilityOptionsFromConfig,
+	oneTurnSessionOptions,
+} from '../config/session-options.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
 import { EXIT_FAIL, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
@@ -528,22 +534,12 @@ export const drainCommand: CommandDef = {
 			stateRoot: home,
 			rules: permissions.rules,
 			permissionMode: 'auto',
-			...(ctx.config.limits ? { limits: ctx.config.limits } : {}),
-			...(ctx.config.compaction ? { compaction: ctx.config.compaction } : {}),
-			...(ctx.config.memory ? { memory: ctx.config.memory } : {}),
-			...(ctx.config.web ? { web: ctx.config.web } : {}),
-			...(ctx.config.imageGeneration ? { imageGeneration: ctx.config.imageGeneration } : {}),
-			...(ctx.config.smallModel ? { smallModel: ctx.config.smallModel } : {}),
-			...(ctx.config.mcpServers ? { mcpServers: ctx.config.mcpServers } : {}),
-			...(ctx.config.plugins ? { plugins: ctx.config.plugins } : {}),
-			...(ctx.config.skills ? { skills: ctx.config.skills } : {}),
-			...(ctx.config.sandbox ? { sandbox: ctx.config.sandbox } : {}),
-			...(ctx.config.decision ? { decision: ctx.config.decision } : {}),
-			// `!== undefined`, not truthiness: an empty list is the operator
-			// turning the default screen OFF, and a falsy check would drop it.
-			...(ctx.config.toolResultScreens !== undefined
-				? { toolResultScreens: ctx.config.toolResultScreens }
-				: {}),
+			// Every key the saved configuration sets, through the one function the other hosts read
+			// them with, less the ones `DRAIN_EXCLUSIONS` names with a reason. The person's saved
+			// hooks run here, as in any other entry point; `disableAllHooks` turns them off.
+			...oneTurnSessionOptions(ctx.config, { cwd }, DRAIN_EXCLUSIONS),
+			// Computer use when they turned it on; nobody is here, so anything that needs a person is refused.
+			...capabilityOptionsFromConfig(ctx.config, HOSTS.drain),
 		})
 		if (!session.hasProvider) {
 			await session.close()

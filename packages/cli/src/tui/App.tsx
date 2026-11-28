@@ -126,7 +126,7 @@ import type { PlanApprovalAnswer, PlanApprovalFn, PlanApprovalRequest } from '..
 
 import { resolveComposerTriggers, withWorkflowKeywordSwitch } from '../config/composer-triggers.js'
 import type { DecisionConfig, SkillOverride } from '../config/schema.js'
-import { hypermodeRefusal } from '../config/session-options.js'
+import { HOSTS, capabilityOptionsFromConfig, hypermodeRefusal } from '../config/session-options.js'
 import { setUserConfigValue } from '../config/user-config.js'
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
 import {
@@ -7283,17 +7283,39 @@ function AppBody({
 							// Offered here; whether it is on is the user's own setting
 							// (`computerUse.enabled`, off until they turn it on), read at the top
 							// of every turn so a change applies from the next message.
-							enableComputerUse: true,
-							computerUseSwitch:
-								activeCtx.readComputerUseEnabled ?? (() => activeCtx.computerUse?.enabled === true),
-							...(activeCtx.computerUse?.deniedApps?.length
-								? { deniedComputerApps: activeCtx.computerUse.deniedApps }
-								: {}),
-							...(activeCtx.readBrowserWindows
-								? { readBrowserWindows: activeCtx.readBrowserWindows }
-								: activeCtx.computerUse?.browserWindows
-									? { browserWindows: activeCtx.computerUse.browserWindows }
-									: {}),
+							// The same function every other entry point reads these with, over the three
+							// readers the launch gave: each turn sees the settings files as they are now.
+							...capabilityOptionsFromConfig(
+								{
+									...(activeCtx.computerUse ? { computerUse: activeCtx.computerUse } : {}),
+									...(activeCtx.imageGeneration
+										? { imageGeneration: activeCtx.imageGeneration }
+										: {}),
+								},
+								HOSTS.terminal,
+								() => ({
+									computerUse: {
+										...activeCtx.computerUse,
+										enabled: (
+											activeCtx.readComputerUseEnabled ??
+											(() => activeCtx.computerUse?.enabled === true)
+										)(),
+										...(activeCtx.readBrowserWindows
+											? { browserWindows: activeCtx.readBrowserWindows() }
+											: {}),
+									},
+									...(activeCtx.readImageGenerationEnabled
+										? {
+												imageGeneration: {
+													...activeCtx.imageGeneration,
+													enabled: activeCtx.readImageGenerationEnabled(),
+												},
+											}
+										: activeCtx.imageGeneration
+											? { imageGeneration: activeCtx.imageGeneration }
+											: {}),
+								}),
+							),
 							// The terminal is watched live: the quiet-stretch nudge, unless the
 							// config turned it off.
 							...(() => {
@@ -7308,9 +7330,6 @@ function AppBody({
 								? {}
 								: { codeAnalysis: activeCtx.codeAnalysis ?? {} }),
 							...(activeCtx.imageGeneration ? { imageGeneration: activeCtx.imageGeneration } : {}),
-							...(activeCtx.readImageGenerationEnabled
-								? { readImageGenerationEnabled: activeCtx.readImageGenerationEnabled }
-								: {}),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
 							...(activeCtx.replaceSystem ? { replaceSystem: activeCtx.replaceSystem } : {}),

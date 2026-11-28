@@ -27,8 +27,23 @@ export function screenQuestionApp(question: {
 	return match?.[1]
 }
 
-export function screenApprover(currentAsk: () => QuestionFn | undefined): ForegroundApprover {
+/**
+ * What the model reads when a run that nobody can answer needs the person's yes to use the screen.
+ * Plain on purpose: it says why, that nothing was sent, and where the yes can be given.
+ */
+export const SCREEN_NEEDS_PERSON =
+	'This needs a person to allow it, and nobody can be asked in this run, so the screen was not used and nothing was sent. Do not try again in this run. Tell the user to run this in the terminal app (`namzu`), where they can answer, or to leave the keyboard and mouse alone while it runs.'
+
+export function screenApprover(
+	currentAsk: () => QuestionFn | undefined,
+	/**
+	 * True for a host that has nobody to ask for the whole run (exec, a scheduled run, drain): the
+	 * answer is then a refusal at once, never a wait for a still moment.
+	 */
+	unattended: () => boolean = () => false,
+): ForegroundApprover {
 	return async (subject, signal) => {
+		if (unattended()) return { kind: 'refused', reason: SCREEN_NEEDS_PERSON }
 		const ask = currentAsk()
 		if (!ask) return 'unavailable'
 		const name = subject.app.trim().length > 0 ? subject.app : NO_APP

@@ -101,7 +101,7 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	promptHistory: 'excluded: read by the terminal app for its prompt box, not by the session',
 	sandbox: 'sandbox',
 	web: 'web',
-	// Whether the tools are offered is each host's own decision, read with `computerUseEnabled`.
+	// Whether the tools are offered is `capabilityOptionsFromConfig`, from the host's descriptor.
 	computerUse: 'deniedComputerApps',
 	browser: 'excluded: the browser needs a host to own it (Desktop builds it in the ACP host)',
 	codeAnalysis: 'codeAnalysis',
@@ -186,6 +186,149 @@ export function sessionOptionsFromConfig(
 		...(config.toolResultScreens !== undefined
 			? { toolResultScreens: config.toolResultScreens }
 			: {}),
+	}
+}
+
+/** The session options a one-turn unattended host leaves out, each with the reason. */
+export type SessionOptionExclusions = Readonly<Partial<Record<keyof ConfigSessionOptions, string>>>
+
+/**
+ * What `namzu drain` does not take from the saved settings, and why. Every other key the
+ * resolver produces reaches a drain pass: its hooks run, its output style applies.
+ */
+export const DRAIN_EXCLUSIONS: SessionOptionExclusions = {
+	handBack:
+		'a drain pass has no place to record that the model handed the task back, so the note would be lost; the turn it resumes was decided by a person already',
+}
+
+/**
+ * What a scheduled run does not take from the saved settings, and why. The job's own grant and
+ * budget decide these, so a saved setting cannot silently change what the person scheduled.
+ */
+export const SCHEDULED_EXCLUSIONS: SessionOptionExclusions = {
+	limits:
+		"the job's own budget (iterations, tokens, wall clock) replaces the saved limits: the person budgeted this job",
+	sandbox:
+		"the job's execution grant decides: a sandbox when it says so, none otherwise, whatever the saved setting is",
+	web: "the job's network policy decides whether the web tools exist",
+	additionalDirectories:
+		'the job lists the folders it was granted; saved extra folders would widen that grant',
+}
+
+/**
+ * The capability defaults the entry points deliberately do not share, so nobody reads the
+ * difference as an oversight. A default is not a setting: changing one changes what a person who
+ * never touched Settings gets, which is a decision of its own.
+ */
+export const CAPABILITY_DEFAULTS_NOT_UNIFIED: Readonly<Record<string, string>> = {
+	codeAnalysis:
+		'the code index is on by default in the terminal app and off unless configured in exec, ACP, drain and scheduled runs (a one-turn run would pay for an index it never asks about); a configured value reaches every host through `sessionOptionsFromConfig`',
+}
+
+/**
+ * `sessionOptionsFromConfig` for a one-turn unattended host (drain, a scheduled run): every key
+ * the saved configuration sets, except the ones the host lists with a reason. A key can no longer
+ * be dropped by leaving it out of a hand-written spread.
+ */
+export function oneTurnSessionOptions(
+	config: NamzuCliConfig,
+	extras: SessionOptionsExtras,
+	exclusions: SessionOptionExclusions,
+): ConfigSessionOptions {
+	const all = sessionOptionsFromConfig(config, extras)
+	return Object.fromEntries(
+		Object.entries(all).filter(([key]) => !Object.hasOwn(exclusions, key)),
+	) as ConfigSessionOptions
+}
+
+/**
+ * What an entry point cannot do. Each host fills in only this; what the person's
+ * settings turn on is then the same everywhere (`capabilityOptionsFromConfig`),
+ * and a run with nobody to ask differs only in the named checks below.
+ */
+export interface HostDescriptor {
+	/** A question can be put to a person during a turn (a question card or a prompt). */
+	readonly canAsk: boolean
+	/** A person sits at this host's own screen or window and sees what the agent does on it. */
+	readonly hasScreenOwner: boolean
+	/** The host runs a Pal, which has its own computer and never the person's. */
+	readonly isPal: boolean
+	/** One turn, then the session closes: a setting changed meanwhile cannot apply. */
+	readonly oneTurn: boolean
+}
+
+/** Every entry point that builds a session, as the descriptor it passes. */
+export const HOSTS = {
+	/** `namzu`, `namzu resume`: a person at the terminal. */
+	terminal: { canAsk: true, hasScreenOwner: true, isPal: false, oneTurn: false },
+	/** `namzu acp --desktop`: the desktop app draws the cards. */
+	acpDesktop: { canAsk: true, hasScreenOwner: true, isPal: false, oneTurn: false },
+	/** `namzu acp` for any other client: no card to ask on. */
+	acpBare: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: false },
+	/** A Pal conversation over ACP: its own computer behind the same tool name. */
+	pal: { canAsk: false, hasScreenOwner: false, isPal: true, oneTurn: false },
+	/** `namzu exec`, `namzu -p`. */
+	exec: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	/** `namzu exec --json`. */
+	execJson: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	/** `namzu drain`: a durable background resume. */
+	drain: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	/** A scheduled run. */
+	scheduled: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+} as const satisfies Record<string, HostDescriptor>
+
+/** The part of the configuration the capability options read. */
+export type CapabilityConfig = Pick<NamzuCliConfig, 'computerUse' | 'imageGeneration'>
+
+/** The capability options a host gets from its descriptor and the person's settings. */
+export type HostCapabilityOptions = Pick<
+	AgentSessionOptions,
+	| 'enableComputerUse'
+	| 'computerUseSwitch'
+	| 'computerUseUnattended'
+	| 'deniedComputerApps'
+	| 'browserWindows'
+	| 'readBrowserWindows'
+	| 'readImageGenerationEnabled'
+>
+
+/**
+ * The capabilities the person's settings turn on, for any host: one start-up path, where a host
+ * states only what it cannot do.
+ *
+ * - Computer use is mounted for every host but a Pal's. It is on only while `computerUse.enabled`
+ *   says so (read at the top of every turn from `readConfig`, so a change applies on the next
+ *   message), and off by default. A host with nobody to ask (`canAsk` or `hasScreenOwner` false)
+ *   is `computerUseUnattended`: whatever needs a person is refused at once, in plain words.
+ * - Browser windows: a host that cannot ask stays `look`; one that can reads the saved value live.
+ * - Image generation: a host that lives past one turn reads its switch live.
+ *
+ * `readConfig` is how a long-lived host re-reads its files; absent, the loaded configuration stands.
+ */
+export function capabilityOptionsFromConfig(
+	config: CapabilityConfig,
+	host: HostDescriptor,
+	readConfig?: () => CapabilityConfig,
+): HostCapabilityOptions {
+	// A Pal drives its own computer, never this one: nothing of the person's settings reaches it.
+	if (host.isPal) return {}
+	const read = readConfig ?? (() => config)
+	return {
+		enableComputerUse: true,
+		computerUseSwitch: () => computerUseEnabled(read()),
+		...(host.canAsk && host.hasScreenOwner ? {} : { computerUseUnattended: true }),
+		...(config.computerUse?.deniedApps?.length
+			? { deniedComputerApps: config.computerUse.deniedApps }
+			: {}),
+		browserWindows: host.canAsk ? (config.computerUse?.browserWindows ?? 'ask') : 'look',
+		...(host.canAsk && !host.oneTurn
+			? { readBrowserWindows: () => read().computerUse?.browserWindows ?? 'ask' }
+			: {}),
+		...(host.oneTurn
+			? {}
+			: {
+					readImageGenerationEnabled: () => read().imageGeneration?.enabled !== false,
+				}),
 	}
 }
 

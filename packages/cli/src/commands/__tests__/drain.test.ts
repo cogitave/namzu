@@ -376,6 +376,39 @@ describe('the drain is actually reached', () => {
 	})
 })
 
+describe('the drain takes the saved settings as every other entry point does', () => {
+	it('runs the saved hooks, honours the output style and mounts computer use when it is on', async () => {
+		const { ctx } = contextCapturing()
+		const config = {
+			...ctx.config,
+			hooks: { turn_end: [] },
+			outputStyle: 'plain sentences',
+			closingSummary: false as const,
+			computerUse: { enabled: true, deniedApps: ['Banking'] },
+		}
+		expect(await drainCommand.handler({ ctx: { ...ctx, config }, rawArgs: SCOPE_ARGS })).toBe(0)
+		const options = spies.createAgentSession.mock.calls[0]?.[2] as Record<string, unknown>
+		expect(options).toMatchObject({
+			hooks: config.hooks,
+			outputStyle: 'plain sentences',
+			closingSummary: false,
+			enableComputerUse: true,
+			computerUseUnattended: true,
+			deniedComputerApps: ['Banking'],
+		})
+		expect((options.computerUseSwitch as () => boolean)()).toBe(true)
+	})
+
+	it('keeps the old behaviour through disableAllHooks, and leaves computer use off by default', async () => {
+		const { ctx } = contextCapturing()
+		const config = { ...ctx.config, hooks: { turn_end: [] }, disableHooks: true as const }
+		await drainCommand.handler({ ctx: { ...ctx, config }, rawArgs: SCOPE_ARGS })
+		const options = spies.createAgentSession.mock.calls[0]?.[2] as Record<string, unknown>
+		expect(options.hooksSwitch).toBe('disabled')
+		expect((options.computerUseSwitch as () => boolean)()).toBe(false)
+	})
+})
+
 describe('the resume is actually reached, carrying the lease', () => {
 	it('continues the active turn under the lease it claimed, in the same session log', async () => {
 		const { ctx } = contextCapturing()
