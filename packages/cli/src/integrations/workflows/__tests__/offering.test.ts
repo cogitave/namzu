@@ -197,6 +197,22 @@ describe('singleAgentRefusal', () => {
 		).toBeUndefined()
 	})
 
+	it('lets a helper through, however it is called', () => {
+		expect(
+			singleAgentRefusal(
+				`${meta}const run = (p) => agent("scan " + p, { label: p })\nconst r = await Promise.all([run("a"), run("b")])\nreturn r`,
+			),
+		).toBeUndefined()
+		expect(
+			singleAgentRefusal(
+				`${meta}async function run(p) { return agent("x" + p) }\nconst x = await run("a")\nconst y = await run("b")\nreturn [x, y]`,
+			),
+		).toBeUndefined()
+		expect(
+			singleAgentRefusal(`${meta}return await Promise.allSettled([agent("a"), agent("b")])`),
+		).toBeUndefined()
+	})
+
 	it('does not count agent( inside a prompt or a comment', () => {
 		expect(
 			singleAgentRefusal(

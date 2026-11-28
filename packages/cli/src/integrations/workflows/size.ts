@@ -102,6 +102,8 @@ export interface LargeRunInput {
 	readonly hypermode: boolean
 	/** The session's size guideline: the configured one, else the default. */
 	readonly guideline?: WorkflowSizeGuideline
+	/** The configured token threshold (`workflow.sizeWarningTokens`); the environment variable wins. */
+	readonly sizeWarningTokens?: number
 	readonly env?: Readonly<Record<string, string | undefined>>
 }
 
@@ -122,7 +124,8 @@ export function largeRunReason(input: LargeRunInput): LargeRunReason | undefined
 	const env = input.env ?? {}
 	const guided = input.guideline === undefined ? undefined : guidelineAgents(input.guideline)
 	const agentCap = positive(env.NAMZU_WORKFLOW_SIZE_WARNING_AGENTS) ?? guided ?? WARNING_AGENTS
-	const tokenCap = positive(env.NAMZU_WORKFLOW_SIZE_WARNING_TOKENS) ?? WARNING_TOKENS
+	const tokenCap =
+		positive(env.NAMZU_WORKFLOW_SIZE_WARNING_TOKENS) ?? input.sizeWarningTokens ?? WARNING_TOKENS
 	const average =
 		input.startedAgents > 0 ? input.totalTokens / input.startedAgents : AVERAGE_AGENT_TOKENS
 	const projected = Math.max(input.totalTokens, Math.round(average * input.scheduledAgents))

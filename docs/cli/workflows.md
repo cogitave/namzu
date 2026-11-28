@@ -575,7 +575,7 @@ rewrites the tool definitions); it is advice, never a limit, and the paragraph i
 when the session starts. A
 running workflow that schedules more agents than the session's guideline (the
 count above for the configured `sizeGuideline`, 10 when none is set; 25 for
-`unrestricted`), spends more than 1.5 million tokens, or is on course to (the
+`unrestricted`), spends more than 1.5 million tokens (`workflow.sizeWarningTokens` changes the figure; `NAMZU_WORKFLOW_SIZE_WARNING_TOKENS` wins when both are set), or is on course to (the
 average of the agents that started, or 70 000 each before any has, times the
 agents scheduled) gets `Large workflow` on its rail row, and the conversation
 gets one quiet line, once per run, saying why and how to stop it:

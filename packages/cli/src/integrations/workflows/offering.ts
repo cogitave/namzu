@@ -110,12 +110,14 @@ function codeOnly(script: string): string {
 }
 
 const FANS_OUT =
-	/(?<![\w$.])(?:parallel|pipeline)\s*\(|\b(?:for|while|do)\b|\.(?:map|forEach|flatMap|reduce)\s*\(|\bArray\.from\b/
+	/(?<![\w$.])(?:parallel|pipeline)\s*\(|\bPromise\s*\.\s*(?:all|allSettled|race|any)\b|\bfunction\b|=>|\b(?:for|while|do)\b|\.(?:map|forEach|flatMap|reduce)\s*\(|\bArray\.from\b/
 
 /**
  * Why a script is not worth a workflow, or `undefined` when it may run: it
  * has exactly one `agent(` call site and nothing that repeats or fans out
- * (`parallel`, `pipeline`, a loop, `.map`, `.forEach`, `Array.from`), so it
+ * (`parallel`, `pipeline`, `Promise.all`, a loop, `.map`, `.forEach`,
+ * `Array.from`, or any function or arrow, since a helper that wraps `agent(`
+ * may be called many times), so it
  * can only ever run a single agent. A workflow of one is a subagent with a
  * review box and a large bill. A script with no `agent(` at all is left to
  * the runtime.

@@ -429,6 +429,7 @@ export interface LargeRunSettings {
 	readonly hypermode: boolean
 	/** The session's size guideline: the configured one, else the default. */
 	readonly guideline?: WorkflowSizeGuideline
+	readonly sizeWarningTokens?: number
 	readonly env?: Readonly<Record<string, string | undefined>>
 }
 
@@ -477,6 +478,9 @@ export function runRailWorkflow(
 					totalTokens: facts.tokens ?? 0,
 					hypermode: large.hypermode,
 					...(large.guideline !== undefined ? { guideline: large.guideline } : {}),
+					...(large.sizeWarningTokens !== undefined
+						? { sizeWarningTokens: large.sizeWarningTokens }
+						: {}),
 					...(large.env !== undefined ? { env: large.env } : {}),
 				})
 			: undefined
