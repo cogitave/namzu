@@ -669,9 +669,14 @@ export class ForegroundLadder {
 				if (phase === 'gate' && !signal?.aborted) {
 					if (this.denied.has(key)) return { block: BLOCKS.declined(who.app) }
 					// A run repeated with a fresh helper does not put the question again.
-					const answer = this.unanswered.has(key)
+					const given = this.unanswered.has(key)
 						? 'unavailable'
 						: ((await this.options.approve?.(who, signal)) ?? 'unavailable')
+					// Nobody can answer in this run: say so at once, with the approver's own words.
+					if (typeof given === 'object') {
+						return { block: { code: 'declined', detail: given.reason } }
+					}
+					const answer = given
 					if (answer === 'unavailable') this.unanswered.add(key)
 					if (answer === 'deny') {
 						this.denied.add(key)
