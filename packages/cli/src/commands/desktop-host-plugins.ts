@@ -257,6 +257,7 @@ function assertViewable(surface: InstallPlan['surface']): void {
 	for (const m of surface.mcpRemote) runnable.push(m.name, m.origin, ...m.sendsEnv, ...m.headers)
 	for (const m of surface.modules) runnable.push(m.path, ...(m.declares ?? []), m.refused ?? '')
 	for (const r of surface.allowedTools) runnable.push(r.name, ...r.tools)
+	for (const s of surface.scripts) runnable.push(s.path)
 	const lists = [
 		surface.hooks,
 		surface.fileHooks,

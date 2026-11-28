@@ -377,6 +377,14 @@ describe('namzu/plugins/plan and install', () => {
 		expect(() =>
 			surfaceView({ ...plan.surface, scripts } as unknown as Parameters<typeof surfaceView>[0]),
 		).toThrow('more than can be shown in full')
+		// A script path past the run limit is refused, never cut by the renderer.
+		const longScript = [{ path: `${'d/'.repeat(1100)}s.sh`, bytes: 1, exec: true }]
+		expect(() =>
+			surfaceView({
+				...plan.surface,
+				scripts: longScript,
+			} as unknown as Parameters<typeof surfaceView>[0]),
+		).toThrow('more than can be shown in full')
 		// A manifest tools module keeps its flag in the Desktop projection.
 		const modules = [{ path: 'lib/x.js', tool: true }]
 		expect(
