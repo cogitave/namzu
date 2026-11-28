@@ -5816,6 +5816,9 @@ export async function createAgentSession(
 	// What a hook's stdin says about the session: the newest turn's live mode,
 	// and the transcript of a durable session.
 	let readHookMode: (() => PermissionMode) | undefined
+	// The mode last set through `setPermissionMode`: what an idle session is in, since no
+	// turn's control exists then to carry it.
+	let idleMode: PermissionMode | undefined
 	let pluginRuntime: Awaited<ReturnType<typeof createCliPluginRuntime>>
 	try {
 		pluginRuntime = await createCliPluginRuntime(
@@ -7150,7 +7153,10 @@ export async function createAgentSession(
 							additionalDirectories: [...directories],
 						}
 					: undefined,
-			mode: () => readHookMode?.() ?? options.permissionMode,
+			mode: () =>
+				liveModeControls.size === 0 && idleMode !== undefined
+					? idleMode
+					: (readHookMode?.() ?? options.permissionMode),
 			warn: (line) => pluginRuntime?.hookActivity.notify(line),
 		}),
 		pluginCommandDirs: pluginFiles.commands,
@@ -7698,6 +7704,7 @@ export async function createAgentSession(
 				}
 			: {}),
 		setPermissionMode: async (mode, reason) => {
+			idleMode = mode
 			await Promise.all(
 				[...liveModeControls].map((control) =>
 					control.record(mode, reason ?? permissionChangeReason(mode, 'now')),
