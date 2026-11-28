@@ -38,6 +38,7 @@ const closeOld = vi.fn(async () => {})
 const closeCandidate = vi.fn(async () => {})
 const screens: Screen[] = []
 let home: string
+let listingDown = false
 let candidateLevels: AgentSession['reasoningEffortLevels']
 let sendOld: AgentSession['send']
 let activate: (model: string) => Promise<AgentSession>
@@ -56,6 +57,8 @@ function makeSession(model: string): AgentSession {
 		modelSummary: model,
 		// The model listing carries no effort metadata. Only session construction
 		// reveals this menu, which deliberately differs from the old session.
+		providerId: 'codex',
+		speedTiersFor: () => ['fast', 'ultrafast'],
 		reasoningEffortLevels: model === OLD ? ['low', 'high'] : candidateLevels,
 		close: model === OLD ? closeOld : closeCandidate,
 		send: async function* (messages, options) {
@@ -92,10 +95,13 @@ vi.mock('../agent.js', async (importOriginal) => {
 	return {
 		...actual,
 		probeAgentSession: async () => ({ preferences: original, detected, needsRepickReason: null }),
-		describeProviderModels: async () => ({
-			kind: 'ok',
-			models: [OLD, NEXT].map((id) => ({ id, name: id })),
-		}),
+		describeProviderModels: async () =>
+			listingDown
+				? { kind: 'timeout' }
+				: {
+						kind: 'ok',
+						models: [OLD, NEXT].map((id) => ({ id, name: id })),
+					},
 		createAgentSession: async (
 			prefs: Preferences,
 			_detected: readonly DetectedProvider[],
@@ -111,6 +117,7 @@ const { App } = await import('../App.js')
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), 'namzu-model-effort-'))
 	writePreferences(original, home)
+	listingDown = false
 	constructed.length = 0
 	sent.length = 0
 	closeOld.mockClear()
@@ -389,3 +396,47 @@ it.each([
 		})
 	},
 )
+
+it('turns ultrafast on with the first /ultrafast typed after the model and reasoning pickers', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	await press(screen, '1')
+	await shows(screen, 'Reasoning: provider default.')
+	await submit(screen, '/ultrafast')
+	await shows(screen, 'Ultrafast on')
+	await submit(screen, '/ultrafast')
+	await shows(screen, 'Ultrafast off')
+})
+
+it('hands a command typed over the post-model reasoning picker to the composer instead of dropping it', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	// No pick first: the person types the next command while the picker is still up.
+	await submit(screen, '/ultrafast')
+	await shows(screen, 'Ultrafast on')
+	expect(screen.viewport().join('\n')).not.toContain('Select Reasoning Level')
+	expect(screen.viewport().join('\n')).not.toContain('Reasoning: provider default.')
+})
+
+it('keeps a command typed one key at a time over the post-model reasoning picker', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	for (const ch of '/ultrafast') await press(screen, ch)
+	await press(screen, '\r')
+	await shows(screen, 'Ultrafast on')
+	expect(screen.viewport().join('\n')).not.toContain('Reasoning: provider default.')
+})
+
+it('accepts a catalogue model name by typing it when the live list cannot be read, and says so', async () => {
+	const screen = await open()
+	listingDown = true
+	await submit(screen, '/model gpt-5.6-luna')
+	await shows(screen, 'could not be checked, so gpt-5.6-luna was taken')
+	await until(screen, () => constructed.length === 2, 'Replacement construction did not start')
+	expect(constructed[1]?.prefs.providers[0]?.model).toBe(NEXT)
+	await submit(screen, '/model gpt-9.9')
+	await shows(screen, 'was not changed')
+})
