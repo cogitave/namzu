@@ -551,6 +551,22 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		'(( a[$(touch M)] ))',
 		'echo $(( a[$(touch M)] ))',
 		'(( i++ ))',
+		"command -- let 'a[$(touch M)]=1'",
+		"command -p let 'a[$(touch M)]=1'",
+		"builtin -- declare -i x='a[$(touch M)]'",
+		'command -x let i=1',
+		"declare 'a[$(touch M)]=1'",
+		"declare -a 'a[$(touch M)]=1'",
+		"typeset 'a[$(touch M)]=1'",
+		"printf -v 'a[$(touch M)]' x",
+		"read 'a[$(touch M)]' <<< x",
+		"read -r -p 'go: ' 'a[$(touch M)]' <<< x",
+		"[ -v 'a[$(touch M)]' ]",
+		"test -v 'a[$(touch M)]'",
+		"declare -i x; x='a[$(touch M)]'",
+		"x='a[$(touch M)]'; declare -i x",
+		"declare -i x=1; x+='a[$(touch M)]'",
+		"declare -n x='a[$(touch M)]'; x=1",
 	])('reads %j as opaque', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(true)
 	})
@@ -567,6 +583,15 @@ describe('arithmetic evaluated by a builtin runs a command hidden in a word', ()
 		'declare -a arr',
 		'echo $(( 1 + 2 ))',
 		'(( 1 + 2 ))',
+		'command -v let',
+		'command -p ls',
+		'command -- echo hi',
+		'declare -A m',
+		'declare -i x; x=5',
+		"read -r -p '[y/n] ' ans",
+		'printf -v out %s hi',
+		'[ -v NAME ]',
+		"x='a[1]'",
 	])('reads %j as plain', (line) => {
 		expect(lexShellCommandLine(line).opaque).toBe(false)
 	})
