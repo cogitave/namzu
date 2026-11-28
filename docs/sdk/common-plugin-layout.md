@@ -172,7 +172,7 @@ asking you` for a module that registers one of them. A module that fails to load
 (its `register()` throws, it does not finish in time) answers those events as a
 hook that failed does: a `PreToolUse` call is refused with the reason, a
 skill's shell command is skipped, and a permission request is left to the person;
-it no longer waves the call through. The host also answers a call on `$` only if
+it no longer waves the call through. A module the scan refuses answers all three events that way, because the scan may not have seen which events it hooks. The host also answers a call on `$` only if
 the module's own scan declared it, whatever the worker sends. A Namzu plugin's own `hooks` modules
 (`plugin.json` with a `.js` path, exporting a `hooks` array) are unchanged and
 still run in the process.

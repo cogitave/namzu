@@ -103,6 +103,21 @@ describe('a hooks module through the plugin runtime', () => {
 		await runtime?.close()
 	})
 
+	it('says so when the module a plugin names cannot be located, so its guards are known to be absent', async () => {
+		const dir = make('twomods', {
+			[MANIFEST]: { name: 'twomods', description: 'Names two modules.' },
+			'hooks/hooks.json': { modules: ['./a.js', './b.js'] },
+			'hooks/a.js': PLAIN,
+			'hooks/b.js': PLAIN,
+		})
+		const runtime = await createCliPluginRuntime({ launchDirs: [dir] }, cwd)
+		const lines = runtime?.takePluginHookWarnings() ?? []
+		expect(
+			lines.some((line) => line.includes('twomods') && line.includes('none of its hooks run')),
+		).toBe(true)
+		await runtime?.close()
+	})
+
 	it('does not start a module while hooks are switched off', async () => {
 		const dir = make('quiet', {
 			[MANIFEST]: { name: 'quiet' },

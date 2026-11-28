@@ -328,10 +328,9 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 	}
 
 	if (scan.refusals.length > 0 || scan.program === undefined) {
-		const seen = new Set<ShellHookEvent>()
-		for (const hook of scan.hooks) {
-			for (const event of hook.runs) if (guards.has(event)) seen.add(event)
-		}
+		// A refusal can come from a name the scan does not follow, so which events the module hooks is
+		// unknown, and unknown reads as guarding: every guarding event is answered as a failed guard.
+		const seen = guards
 		return unloaded(`hooks module ${label} not loaded: ${refusalLine(scan)}`, seen)
 	}
 	const program = scan.program
