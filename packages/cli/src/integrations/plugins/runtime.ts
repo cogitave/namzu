@@ -9,9 +9,11 @@ import {
 	attachShellHooks,
 	createShellHook,
 	discoverAllPluginDirs,
+	hookModuleRecovery,
 	loadPluginManifestWithFindings,
 	locateHookModule,
 	startHookModule,
+	withHookModuleRecovery,
 } from '@namzu/sdk'
 
 import type { HooksSwitch } from '../../config/hook-layers.js'
@@ -301,9 +303,24 @@ export async function createCliPluginRuntime(
 				scope: plugin.scope,
 				rootDir: plugin.rootDir,
 			})
-			if (dataDirOverlapsPlugin(dataDir, plugin.rootDir)) return undefined
 			const located = locateHookModule(plugin.rootDir)
+			// A module that is named but cannot start guards nothing, so the person is told rather than left to assume it does.
+			if (located.kind === 'refused') {
+				warningLines.push(
+					withHookModuleRecovery(
+						`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: ${located.message}`,
+						plugin.manifest.name,
+					),
+				)
+				return undefined
+			}
 			if (located.kind !== 'found') return undefined
+			if (dataDirOverlapsPlugin(dataDir, plugin.rootDir)) {
+				warningLines.push(
+					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: its data folder ${dataDir} would overlap the plugin's own folder. ${hookModuleRecovery(plugin.manifest.name)}`,
+				)
+				return undefined
+			}
 			const handle = await startHookModule({
 				plugin: { name: plugin.manifest.name, root: plugin.rootDir, dataDir },
 				entry: located.entry,

@@ -124,7 +124,7 @@ servers** with command, arguments and the names of their environment variables;
 `${NAME}` in the address or a header would send (a server that needs a variable
 that is not set here is still listed); **modules**, both the JavaScript a
 manifest lists as hooks, which runs inside the session, and the hooks module a
-common-layout plugin names in its hooks file, which runs in an isolated worker;
+common-layout plugin names in its hooks file, which runs in a worker with your permissions;
 **scripts**, meaning every file
 with an execute bit, a program extension (`.js .mjs .cjs .sh .ps1 .bat .cmd .py
 .rb .pl`) or a place under `bin/` or `hooks/`; and the **tools a skill or command

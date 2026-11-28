@@ -507,7 +507,7 @@ describe('namzu plugin install: the preview is the consent surface', () => {
 		})
 		const result = await plugin('install', [dir, '--dry-run'])
 		expect(result.out).toMatch(
-			/module\s+hooks\/mod\.js\s+\(runs in an isolated worker; .*PreToolUse/,
+			/module\s+hooks\/mod\.js\s+\(runs in a worker with your permissions; .*PreToolUse/,
 		)
 		const [row] = (await plugin('install', [dir, '--dry-run', '--json'])).json().surface.modules
 		expect(row).toMatchObject({ path: 'hooks/mod.js', isolated: true })
