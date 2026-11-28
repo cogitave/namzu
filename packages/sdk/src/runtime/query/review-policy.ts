@@ -577,7 +577,7 @@ export const ACCEPT_EDITS_SHELL_COMMANDS: ReadonlySet<string> = new Set([
  * the first time in a session and nobody can be asked.
  */
 export const SCREEN_CONSENT_UNATTENDED_REFUSAL =
-	"Refused: this call would send what is on the user's screen to the model provider, which a person agrees to once per session, and nobody can be asked in this session. Nothing in this batch ran. Tell the user computer use needs their consent in an interactive session."
+	"Refused: this call would send what is on the user's screen to the model provider, which a person agrees to once per session, and nobody can be asked in this session. Nothing in this batch ran. Do not try again in this run, and do not reach the screen another way. Tell the user computer use needs their consent in an interactive session, or a rule that allows this call by name."
 
 /** What the model is told when the operator declines to share the screen. */
 export const SCREEN_CONSENT_DECLINED_FEEDBACK =
@@ -1268,7 +1268,9 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		const sessionKey = String(request.sessionId ?? '')
 		if (
 			consent &&
-			mode !== 'auto' &&
+			// `auto` answers for a person who is there; with nobody to ask it cannot
+			// answer for them, so the first look is refused in every mode.
+			(mode !== 'auto' || !prompt) &&
 			!consent.sessions.has(sessionKey) &&
 			request.toolCalls.some(
 				(tc) =>

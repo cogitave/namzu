@@ -105,6 +105,11 @@ export interface ExecFlags {
 	noSessionPersistence: boolean
 	/** `--hand-back`: offer the model the way to hand a task back to a person. */
 	handBack: boolean
+	/**
+	 * `--browser`: mount the browser tools for this run. Off otherwise: the saved browser setting
+	 * is not read as a reason to start a browser in a script.
+	 */
+	browser: boolean
 	skills: string[]
 	/** `--max-iterations <n>`: main-loop iterations; 0 is unlimited. */
 	maxIterations: number | null
@@ -214,6 +219,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		forkSession: false,
 		noSessionPersistence: false,
 		handBack: false,
+		browser: false,
 		skills: [],
 		maxIterations: null,
 		tokenBudget: null,
@@ -439,6 +445,10 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		}
 		if (a === '--hand-back') {
 			out.handBack = true
+			continue
+		}
+		if (a === '--browser') {
+			out.browser = true
 			continue
 		}
 		if (a === '--no-session-persistence') {

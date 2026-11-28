@@ -156,10 +156,82 @@ it('reads the switch again between two turns of one session', async () => {
 	expect(computerUseSwitch()).toBe(false)
 })
 
-it('leaves a bare ACP client without it', async () => {
+it('offers a bare ACP client the same tool, with the setting deciding and nobody to ask', async () => {
 	const on = { computerUse: { enabled: true } }
-	expect('enableComputerUse' in (await optionsSeen(undefined, on))).toBe(false)
-	expect('enableComputerUse' in (await optionsSeen({ computerUse: false }, on))).toBe(false)
+	const bare = await optionsSeen(undefined, on)
+	expect(bare.enableComputerUse).toBe(true)
+	expect((bare.computerUseSwitch as () => boolean)()).toBe(true)
+	// No card to answer on: whatever needs a person is refused, and windows stay look-only.
+	expect(bare.computerUseUnattended).toBe(true)
+	expect(bare.browserWindows).toBe('look')
+	expect(bare.readBrowserWindows).toBeUndefined()
+	const off = await optionsSeen({ computerUse: false }, {})
+	expect((off.computerUseSwitch as () => boolean)()).toBe(false)
+	// The desktop has a person at the window: its questions are asked.
+	const desktop = await optionsSeen({ computerUse: true }, on)
+	expect('computerUseUnattended' in desktop).toBe(false)
+})
+
+it('sees a browser-windows and image-generation change on the next turn', async () => {
+	let config: Record<string, unknown> = {
+		computerUse: { enabled: true, browserWindows: 'ask' },
+		imageGeneration: { enabled: true },
+	}
+	let seen: Record<string, unknown> = {}
+	const deps = {
+		probe: async () => ({
+			preferences: { version: 3, providers: [{ id: 'mock' }], subagents: { active: [] } },
+			detected: [],
+		}),
+		decideTrust: ({ cwd }: { cwd: string }) => ({ allowed: true, cwd }),
+		resolveProjectContext: () => ({
+			config,
+			formatter: { name: 'text', print() {}, info() {}, error() {} },
+		}),
+		resolveSession: async (sessionId: string) => ({ sessionId }),
+		createSession: async (_p: unknown, _d: unknown, options: Record<string, unknown>) => {
+			seen = options
+			return {
+				hasProvider: true,
+				errorHint: null,
+				mcpFailed: [],
+				send: async function* () {
+					yield { kind: 'done', stopReason: 'end_turn' }
+				},
+				close: async () => {},
+				presenter: {
+					presentCall: () => ({ kind: 'generic', label: 'Fixture' }),
+					presentResult: () => ({ kind: 'generic', label: 'Fixture' }),
+				},
+				jobs: () => [],
+			}
+		},
+	} as unknown as AcpRuntimeDependencies
+	const runtime = createCliAcpRuntime(
+		{ config: {}, formatter: { name: 'text', print() {}, info() {}, error() {} } },
+		deps,
+		{ computerUse: true },
+	)
+	await runtime.gateway.prompt({
+		sessionId: 'session-cu-windows',
+		cwd,
+		prompt: 'hello',
+		history: [],
+		signal: new AbortController().signal,
+		onEvent() {},
+		ask: async () => ({ kind: 'approve' }),
+		filesystem: undefined,
+	})
+	const windows = seen.readBrowserWindows as () => string
+	const images = seen.readImageGenerationEnabled as () => boolean
+	expect(windows()).toBe('ask')
+	expect(images()).toBe(true)
+	config = {
+		computerUse: { enabled: true, browserWindows: 'look' },
+		imageGeneration: { enabled: false },
+	}
+	expect(windows()).toBe('look')
+	expect(images()).toBe(false)
 })
 
 it('mounts the browser tools for the desktop with the config the terminal reads', async () => {

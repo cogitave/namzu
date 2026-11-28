@@ -70,7 +70,13 @@ import {
 	generateSessionId,
 	jsonLinesSink,
 } from '@namzu/sdk'
-import { sessionOptionsFromConfig, turnOptionsFromConfig } from '../config/session-options.js'
+import {
+	HOSTS,
+	capabilityOptionsFromConfig,
+	sessionOptionsFromConfig,
+	turnOptionsFromConfig,
+} from '../config/session-options.js'
+import { headlessBrowser } from './exec-browser.js'
 
 /** EX_TEMPFAIL: the conversation already has an active turn; try again later. */
 const EXIT_TURN_IN_PROGRESS = 75
@@ -451,6 +457,12 @@ export async function execJson(
 	// where the session store lives — a turn told to work in another checkout
 	// has to glob, read and edit files there.
 	const gate = buildGate(flags, cwd)
+	// `--browser`: the browser tools for this run, behind the same site rules the terminal uses.
+	const browserRun =
+		flags.browser && !ctx.bare
+			? headlessBrowser(ctx.config, permissions.rules, cli?.root)
+			: undefined
+	for (const message of browserRun?.diagnostics ?? []) write({ kind: 'error', message })
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
@@ -467,7 +479,8 @@ export async function execJson(
 					conversationSessions: cli,
 				}
 			: { sessionId: generateSessionId(), ephemeral: true }),
-		rules: permissions.rules,
+		rules: browserRun ? browserRun.rules : permissions.rules,
+		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
 		...(run.onlyTools ? { onlyTools: run.onlyTools } : {}),
@@ -486,6 +499,10 @@ export async function execJson(
 			handBackFlag: flags.handBack,
 			mcpServers: mcpServers.servers,
 		}),
+		// What the person's settings turn on that a host decides: computer use when they turned
+		// it on (anything that needs a person is refused at once, nobody is here to answer),
+		// browser windows, the image-generation switch. `--bare` is the minimal run: none of it.
+		...(ctx.bare ? {} : capabilityOptionsFromConfig(ctx.config, HOSTS.execJson)),
 		folderTrusted: true,
 		...(ctx.config.model === 'auto' && ctx.config.routing ? { routing: ctx.config.routing } : {}),
 	})

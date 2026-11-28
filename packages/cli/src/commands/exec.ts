@@ -24,6 +24,8 @@
 import { relative, resolve } from 'node:path'
 import { withModelLaunchEnvironment } from '../config/model-environment.js'
 import {
+	HOSTS,
+	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	sessionOptionsFromConfig,
 	turnOptionsFromConfig,
@@ -81,6 +83,7 @@ import { handedBackLines } from '../tui/outcome-line.js'
 import { hostCommandNames } from '../tui/slashCommands.js'
 import { describeTurnInterruption, retryAfterMs } from '../tui/turn-interruption.js'
 import { expandHeadlessCommand } from '../user-commands/store.js'
+import { headlessBrowser } from './exec-browser.js'
 import {
 	type ExecFlags,
 	applyLaunchFlags,
@@ -479,6 +482,12 @@ async function execPrint(
 	const release = async (): Promise<void> => {
 		if (sessions) closeSessions(sessions)
 	}
+	// `--browser`: the browser tools for this run, behind the same site rules the terminal uses.
+	const browserRun =
+		flags.browser && !ctx.bare
+			? headlessBrowser(ctx.config, permissions.rules, sessions?.root)
+			: undefined
+	for (const message of browserRun?.diagnostics ?? []) ctx.formatter.error({ message })
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
@@ -495,7 +504,8 @@ async function execPrint(
 				}
 			: { sessionId, ephemeral: true }),
 		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
-		rules: permissions.rules,
+		rules: browserRun ? browserRun.rules : permissions.rules,
+		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(refusedTools.length > 0 ? { withheldTools: refusedTools } : {}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
@@ -519,6 +529,10 @@ async function execPrint(
 			handBackFlag: flags.handBack,
 			mcpServers: mcpServers.servers,
 		}),
+		// What the person's settings turn on that a host decides: computer use when they turned
+		// it on (anything that needs a person is refused at once, nobody is here to answer),
+		// browser windows, the image-generation switch. `--bare` is the minimal run: none of it.
+		...(ctx.bare ? {} : capabilityOptionsFromConfig(ctx.config, HOSTS.exec)),
 		folderTrusted: true,
 		// Nobody is known to watch an exec run: the nudge only with `progressNudge.mode: on`.
 		...(() => {
@@ -1064,6 +1078,10 @@ export const execCommand: CommandDef = {
 		'  --hand-back           Let the model hand the task back to a person when it cannot be',
 		'                        done as specified (config: handBack.enabled). The command then',
 		'                        exits 3, and the result carries a handedBack key with --output-format json',
+		'  --browser             Offer the browser tools in this run (off otherwise: the saved browser',
+		'                        setting is for the terminal app and Desktop). Nobody is at the window:',
+		'                        it runs headless where it can, a sign-in page is not put to anyone, and a',
+		'                        site the rules would ask about is refused',
 		'  --no-session-persistence',
 		'                        Keep no record of this run; a resumed conversation is',
 		'                        worked on in memory and the original is not written to.',

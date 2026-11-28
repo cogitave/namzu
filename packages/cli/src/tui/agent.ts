@@ -3166,10 +3166,11 @@ export interface AgentSessionOptions {
 	/** See `NamzuCliConfig.attribution`: text commits and pull request descriptions end with. */
 	readonly attribution?: string
 	/**
-	 * Mount host desktop control for a surface that owns an interactive
-	 * permission callback. False by default: `exec`, `exec --json` and `drain`
-	 * have no human prompt to guard pointer/keyboard input and must not inherit
-	 * this capability merely because the package is installed.
+	 * Mount host desktop control for a surface that offers it. False by default: a host that is
+	 * not one of the entry points (a Pal, a side-model session) must not inherit this capability
+	 * merely because the package is installed. A run with nobody to ask passes
+	 * `computerUseUnattended` with it: the tool is there when the person turned it on, and anything
+	 * that needs a person is refused at once.
 	 */
 	readonly enableComputerUse?: boolean
 	/**
@@ -3179,6 +3180,12 @@ export interface AgentSessionOptions {
 	 * turning it off takes it out. Absent means on, as a surface with no switch of its own.
 	 */
 	readonly computerUseSwitch?: () => boolean
+	/**
+	 * The host has nobody to ask for the whole run (`exec`, a scheduled run, `drain`). Anything the
+	 * screen tool would put to a person (a foreground screen question) is then refused at once, in
+	 * plain words, and never waits or answers itself. Only read when `enableComputerUse` is true.
+	 */
+	readonly computerUseUnattended?: boolean
 	/**
 	 * Applications the computer tool never acts in (`computerUse.deniedApps`), enforced by the
 	 * tool before any call reaches the host. Only read when `enableComputerUse` is true.
@@ -4223,12 +4230,15 @@ export async function createAgentSession(
 			? computerUseUnavailableReason(provider)
 			: undefined
 	// Told to the model: the switch exists and the person owns it. Only where a tool can really
-	// appear for the model, so not for `exec`, `drain` or a Pal, and not where the package is absent
+	// appear for the model, so not for a Pal or a side-model session, and not where the package is absent
 	// or the driver cannot carry an image.
-	const computerUseOffered =
+	// Read at each turn: a long-lived host (bare ACP) can have the switch turned on after it started.
+	const computerUseOffered = (): boolean =>
 		options.enableComputerUse === true &&
 		computerUsePackage?.state === 'present' &&
-		computerUseProviderRefusal === undefined
+		computerUseProviderRefusal === undefined &&
+		// With the switch off the prompt carries no offer line: the default configuration adds nothing.
+		!(options.computerUseUnattended === true && options.computerUseSwitch?.() === false)
 	// The switch is on and the desktop did not start: the model is told why, since the tool is
 	// then absent for a reason other than the switch being off.
 	const computerUseFailureFact = (): { computerUseFailure?: string } =>
@@ -4260,7 +4270,12 @@ export async function createAgentSession(
 		const changeListeners = new Set<() => void>()
 		const startHost = async (): Promise<void> => {
 			const candidate = new SubprocessComputerUseHost({
-				foreground: { approve: screenApprover(() => elicitationHost.ask) },
+				foreground: {
+					approve: screenApprover(
+						() => elicitationHost.ask,
+						() => options.computerUseUnattended === true,
+					),
+				},
 				windows: { onNotice: (notice) => computerUseNotices.push(notice) },
 			})
 			try {
@@ -4533,6 +4548,20 @@ export async function createAgentSession(
 	logCapabilities(capabilities, {
 		sandboxReady: sandbox.provider !== undefined,
 		computerUseReady: computerUseHost !== undefined,
+		computerUse: computerUseStartState({
+			offered: options.enableComputerUse === true,
+			packagePresent: computerUsePackage?.state === 'present',
+			switchOn: computerUseLive
+				? computerUseLive.wanted()
+				: (options.computerUseSwitch?.() ?? true),
+			hostStarted: computerUseHost !== undefined,
+			...(computerUseProviderRefusal !== undefined
+				? { providerRefusal: computerUseProviderRefusal }
+				: {}),
+			...((computerUseError ?? computerUseLive?.failure)
+				? { failure: describeError((computerUseError ?? computerUseLive?.failure) as Error) }
+				: {}),
+		}),
 		...(computerUseError ? { computerUseError } : {}),
 		browserReady: browserControl !== undefined && browserUnavailable === undefined,
 		...(browserControl ? { browser: browserControl.status() } : {}),
@@ -6518,7 +6547,7 @@ export async function createAgentSession(
 				boundary: boundaryFor(false),
 				...(wsl ? { wsl } : {}),
 				skills: { save: hasSaveSkillTool },
-				...(computerUseOffered ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
+				...(computerUseOffered() ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
 				options.planApproval && !options.ephemeral
@@ -7961,7 +7990,7 @@ export async function createAgentSession(
 								...(wsl ? { wsl } : {}),
 								...(options.desktop ? { host: 'desktop' as const } : {}),
 								skills: { save: hasSaveSkillTool },
-								...(computerUseOffered
+								...(computerUseOffered()
 									? { computerUseOffer: true, ...computerUseFailureFact() }
 									: {}),
 							},
@@ -10970,6 +10999,29 @@ function exceptionAttributes(err: unknown): LogAttributes {
 }
 
 /**
+ * What the start line says about computer use. One word per real state:
+ * `off` (the person's setting is off), `on` (the desktop host started),
+ * `unavailable (<reason>)` (it is wanted and could not start) and
+ * `not in this run (<why>)` (this host does not offer it at all).
+ */
+export function computerUseStartState(input: {
+	readonly offered: boolean
+	readonly packagePresent: boolean
+	readonly switchOn: boolean
+	readonly hostStarted: boolean
+	readonly providerRefusal?: string
+	readonly failure?: string
+}): string {
+	if (!input.offered) return 'not in this run (this host does not offer it)'
+	if (!input.switchOn) return 'off'
+	if (input.hostStarted) return 'on'
+	if (!input.packagePresent) return 'unavailable (the computer-use package is not installed)'
+	if (input.providerRefusal !== undefined) return `unavailable (${input.providerRefusal})`
+	if (input.failure !== undefined) return `unavailable (${input.failure})`
+	return 'unavailable (the desktop host did not start)'
+}
+
+/**
  * `namzu.capability.detected` per package at `debug`, one aggregate summary
  * at `info` (the design's §6.3 `capability sandbox yes · files yes · …`
  * line), and `namzu.capability.broken` at `error` for any package that
@@ -10987,6 +11039,8 @@ function logCapabilities(
 	runtime: {
 		readonly sandboxReady: boolean
 		readonly computerUseReady: boolean
+		/** What the start line says about computer use: off, on, unavailable or not in this run. */
+		readonly computerUse: string
 		readonly computerUseError?: Error
 		/** The browser tools are mounted and the engine can run. */
 		readonly browserReady?: boolean
@@ -11005,7 +11059,11 @@ function logCapabilities(
 						: p.specifier === '@namzu/browser'
 							? runtime.browserReady === true
 							: p.state === 'present'
-			return `${p.specifier.split('/').pop()} ${present ? 'yes' : 'no'}`
+			const name = p.specifier.split('/').pop()
+			// Computer use has four honest answers; "no" said the same for a setting that is off,
+			// a host that never offers it and a desktop that did not start.
+			if (p.specifier === '@namzu/computer-use') return `${name} ${runtime.computerUse}`
+			return `${name} ${present ? 'yes' : 'no'}`
 		})
 		.join(' · ')
 	log.info(summary, {

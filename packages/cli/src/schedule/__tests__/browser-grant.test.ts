@@ -257,6 +257,7 @@ describe('the tools a run is not sent', () => {
 	it('are those denied by name before anything could allow them, and the strict-only ones', () => {
 		expect(withheldTools(granted, policy(granted))).toEqual([
 			'bash',
+			'computer_use',
 			'edit',
 			'generate_image',
 			'job',
@@ -288,5 +289,29 @@ describe('the tools a run is not sent', () => {
 			rules: { save_memory: 'allow' },
 		})
 		expect(withheldTools(memory, policy(memory))).not.toContain('save_memory')
+	})
+})
+
+describe('computer use in a scheduled job', () => {
+	it('is withheld from every preset and from an unmatched allow, so nothing drives the real screen unasked', () => {
+		for (const set of [
+			expandPermissions({ preset: 'read-only' }),
+			expandPermissions({ preset: 'edit-in-folder' }),
+			expandPermissions({ preset: 'edit-in-folder', unmatched: 'allow' }),
+		]) {
+			const compiled = policy(set)
+			expect(withheldTools(set, compiled)).toContain('computer_use')
+			expect(decide(compiled.rules, 'computer_use', { type: 'screenshot' })).toBe('deny')
+		}
+	})
+
+	it('runs only when the job’s own rules name it', () => {
+		const set = expandPermissions({
+			preset: 'edit-in-folder',
+			rules: { computer_use: 'allow' },
+		})
+		const compiled = policy(set)
+		expect(withheldTools(set, compiled)).not.toContain('computer_use')
+		expect(decide(compiled.rules, 'computer_use', { type: 'screenshot' })).not.toBe('deny')
 	})
 })

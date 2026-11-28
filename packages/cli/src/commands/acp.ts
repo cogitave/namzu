@@ -36,9 +36,10 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+	HOSTS,
 	advertisedPromptModes,
 	bypassOptedIn,
-	computerUseEnabled,
+	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	sessionOptionsFromConfig,
 	turnOptionsFromConfig,
@@ -1160,30 +1161,19 @@ export function createCliAcpRuntime(
 					runtimeOptions.computerUse === true && !palEnvironment && browserConfig?.enabled !== false
 						? compileBrowserSites(browserConfig?.sites)
 						: undefined
-				// The computer tools are offered here, and are on only while the user's own
-				// settings say so: read again at the top of every turn, so a change in
-				// Settings applies from the next message.
-				const computerOn = runtimeOptions.computerUse === true && !palEnvironment
+				// What the person's settings turn on, from one function for every host: the desktop app
+				// answers questions and shows the screen; any other client has no card to ask on, so
+				// anything that needs a person is refused there. A Pal has its own computer. Re-read at
+				// the top of every turn, so a change in Settings applies from the next message.
+				const host = palEnvironment
+					? HOSTS.pal
+					: runtimeOptions.computerUse === true
+						? HOSTS.acpDesktop
+						: HOSTS.acpBare
+				const liveConfig = () =>
+					(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd).config
 				candidate = await deps.createSession(prefs, probe.detected, {
 					...(palEnvironment ? { palEnvironment } : {}),
-					// The host PC, for the desktop only. A Pal conversation has its own
-					// computer behind the same tool name, so it never gets both.
-					...(computerOn
-						? {
-								enableComputerUse: true,
-								computerUseSwitch: () =>
-									computerUseEnabled(
-										(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd)
-											.config,
-									),
-								...(runtimeOptions.observeComputer
-									? {
-											onComputerObservation: (seen: ComputerUseObservation) =>
-												runtimeOptions.observeComputer?.(sessionId, seen),
-										}
-									: {}),
-							}
-						: {}),
 					// The desktop shows what a turn writes in its Browser and Files panes; the model is told so.
 					...(runtimeOptions.announce && !palEnvironment ? { desktop: true } : {}),
 					// The agent may ask the person a question, and the app draws it as a card. Only the
@@ -1264,6 +1254,15 @@ export function createCliAcpRuntime(
 					// Every key the configuration sets for a session, through the one function
 					// `exec` reads them with: this host cannot miss one the terminal honours.
 					...sessionOptionsFromConfig(projectCtx.config, { cwd }),
+					// Computer use, browser windows and image generation, from the host's descriptor and
+					// read live, so a change in Settings applies on the next turn.
+					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),
+					...(host === HOSTS.acpDesktop && runtimeOptions.observeComputer
+						? {
+								onComputerObservation: (seen: ComputerUseObservation) =>
+									runtimeOptions.observeComputer?.(sessionId, seen),
+							}
+						: {}),
 					// The desktop application is watched live; a Pal and any other client are not.
 					...(() => {
 						const nudge = palEnvironment

@@ -724,6 +724,20 @@ or changes its level, `<site>=none` takes one off, `--no-browser` removes the
 grant. Like any edit, it is confirmed again, and a job saved without a
 terminal (`--yes`) is held until you confirm it.
 
+## What a run reads from your settings
+
+A run takes every setting that shapes a session (`oneTurnSessionOptions`, with `computerUse` and the other
+capability keys from `capabilityOptionsFromConfig`), except the four the job decides itself and
+`SCHEDULED_EXCLUSIONS` names (and `learningObservations`, which an unattended run does not record): `limits` (the job's own budget), `sandbox` (the job's execution grant), `web` (the
+job's network policy) and `additionalDirectories` (the folders the job was granted). So a run honours `workflow`,
+`effort`, `outputStyle`, `closingSummary`, `attribution`, `decision`, `codeAnalysis`, `permissionSettings`,
+`toolResultScreens`, `disableMcpSkills` and `disableSkillShellExecution`, which it used to drop.
+With `computerUse.enabled` true it mounts the computer tool with nobody to ask
+([Computer use settings](computer-use-settings.md#a-run-with-nobody-to-ask)); the job's own tool policy
+(withheld tools and its rules) still applies on top. No preset, and no `unmatched: allow`, grants the tool: it is denied
+by name and its schema is not sent unless the job's own `rules` name `computer_use`. With nobody to ask, the first look at
+the screen is refused in every mode.
+
 ## One run
 
 The scheduler starts each run as its own process, `namzu schedule __fire`, in

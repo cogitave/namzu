@@ -127,7 +127,7 @@ describe('the aggregate runtime capability row', () => {
 		)
 		expect(opened.sandbox.unconfined).toBeTypeOf('boolean')
 		expect(summary?.body).toBe(
-			'sandbox yes · files no · computer-use no · browser no · telemetry no',
+			'sandbox yes · files no · computer-use not in this run (this host does not offer it) · browser no · telemetry no',
 		)
 	})
 
@@ -142,7 +142,7 @@ describe('the aggregate runtime capability row', () => {
 				record.eventName === 'namzu.capability.detected' && record.severityText === 'info',
 		)
 		expect(summary?.body).toBe(
-			'sandbox no · files no · computer-use no · browser no · telemetry no',
+			'sandbox no · files no · computer-use not in this run (this host does not offer it) · browser no · telemetry no',
 		)
 	})
 
@@ -157,7 +157,7 @@ describe('the aggregate runtime capability row', () => {
 				record.eventName === 'namzu.capability.detected' && record.severityText === 'info',
 		)
 		expect(summary?.body).toBe(
-			'sandbox no · files no · computer-use no · browser no · telemetry no',
+			'sandbox no · files no · computer-use not in this run (this host does not offer it) · browser no · telemetry no',
 		)
 	})
 })
