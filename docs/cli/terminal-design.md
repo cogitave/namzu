@@ -734,9 +734,8 @@ live state belongs to the rail.
   when one did. A turn that delegated nothing closes with its time alone,
   `✻ Worked for 46s · done 3:45 PM`, when it finished normally and took three seconds or more
   (time spent waiting for a permission or a question to be answered is left
-  out of the time worked, and a wait of ten seconds or more is named on the
-  line so the clock on the wall agrees with it: `✻ Worked for 6m 42s · waited
-  4m 0s for you · done 4:23 PM`);
+  out of the time worked, and the line does not name the wait: `✻ Worked for
+  6m 42s · done 4:23 PM`);
   a quicker answer, or a turn that was stopped or cancelled (which already says
   how it ended), adds no line. Durations never pad the smaller unit: `1m 5s`,
   `1h 2m 3s`.
@@ -921,15 +920,12 @@ Level one          (underlined)
 
 ## Colour codes in command output
 
-The live tail under a running shell command shows the lines it printed with terminal colour and cursor codes removed: a program that colours its output through a pipe would otherwise show each code as `\u{001b}[32m` text. Finished output rows strip the same way. The raw codes stay in the structured fields a host reads.
+A program that colours its output through a pipe prints SGR codes (`ESC[32m`) anyway. The model reads them as they were printed; the screen draws the colour. The live tail under a running shell command, the rows of a finished command and the `/tasks` detail view keep the foreground and background colour, bold, dim, italic, inverse and strikethrough a command set, wrap a coloured line with each row keeping the colour of its words, and carry a colour opened on one line to the lines after it. Underline is dropped, so output does not look like a link. Cursor and screen controls (clear line, cursor movement), titles and links are removed, a code cut off at the end of a line is dropped, and any other control character is shown as `\u{…}` text, never obeyed. Copying, searching and the plain screens read the text without the colour.
 
 ## HTML a reply carries
 
-A collapsible section written as HTML (`<details>`, `<summary>`) cannot fold in a
-terminal. The wrapper tags on a line of their own draw nothing, a one-line
-`<summary>Title</summary>` is drawn as a bold line, and the body shows as it is
-under it; no tag is left on the screen. Inside a code block the tags stay as
-written.
+HTML in a reply is shown as written. A `<details>` or `<summary>` tag is ordinary text: a terminal cannot fold a section, and the tags are neither hidden nor drawn as bold. Inside a code block they stay as written, as everywhere.
+
 
 ## Tables
 

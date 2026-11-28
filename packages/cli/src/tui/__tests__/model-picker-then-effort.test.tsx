@@ -430,13 +430,11 @@ it('keeps a command typed one key at a time over the post-model reasoning picker
 	expect(screen.viewport().join('\n')).not.toContain('Reasoning: provider default.')
 })
 
-it('accepts a catalogue model name by typing it when the live list cannot be read, and says so', async () => {
+it('refuses a typed model name when the live list cannot be read, and changes nothing', async () => {
 	const screen = await open()
 	listingDown = true
 	await submit(screen, '/model gpt-5.6-luna')
-	await shows(screen, 'could not be checked, so gpt-5.6-luna was taken')
-	await until(screen, () => constructed.length === 2, 'Replacement construction did not start')
-	expect(constructed[1]?.prefs.providers[0]?.model).toBe(NEXT)
-	await submit(screen, '/model gpt-9.9')
-	await shows(screen, 'was not changed')
+	await shows(screen, 'Couldn’t check "gpt-5.6-luna"')
+	await shows(screen, 'the model was not changed')
+	expect(constructed).toHaveLength(1)
 })

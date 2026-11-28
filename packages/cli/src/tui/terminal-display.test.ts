@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-	expandTabs,
-	scriptText,
-	terminalDisplayText,
-	withoutTerminalEscapes,
-} from './terminal-display.js'
+import { expandTabs, scriptText, terminalDisplayText } from './terminal-display.js'
 
 const cp = (value: number): string => String.fromCodePoint(value)
 
@@ -91,13 +86,5 @@ describe('scriptText', () => {
 
 	it('cuts after the controls are spelled out, so a cut never splits an escape literal in a way that hides it', () => {
 		expect(scriptText(`${cp(0x1b)}${cp(0x1b)}`, { maxCells: 9 })).toBe('\\u{001b}…')
-	})
-})
-
-describe('withoutTerminalEscapes', () => {
-	it('removes colour codes so the live tail never shows them as text', () => {
-		const line = '\u001b[32m✓\u001b[39m host.test.ts \u001b[2m(56 tests)\u001b[22m'
-		expect(withoutTerminalEscapes(line)).toBe('✓ host.test.ts (56 tests)')
-		expect(withoutTerminalEscapes('plain')).toBe('plain')
 	})
 })

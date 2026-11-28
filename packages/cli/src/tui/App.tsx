@@ -910,6 +910,7 @@ import {
 	workflowClosingRow,
 } from './restored-rows.js'
 import { moveSelection } from './selection-window.js'
+import { colourLine, plainOf } from './sgr-colour.js'
 import {
 	describeShellEscape,
 	describeShellEscapeForModel,
@@ -945,7 +946,7 @@ import {
 	paceDecision,
 	voidReply,
 } from './stream-flow.js'
-import { scriptText, terminalDisplayText, withoutTerminalEscapes } from './terminal-display.js'
+import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { terminalFocus, useTerminalFocused } from './terminal-focus.js'
 import { terminalSupportsHyperlinks } from './terminal-hyperlinks.js'
 import {
@@ -4742,7 +4743,6 @@ function AppBody({
 			new Date(),
 			undefined,
 			showTurnDurationRef.current,
-			wait.pausedMs,
 		)
 		if (line) pushMessage('system', line, false, CLOSING_GLYPH, undefined, tokenColor('text.muted'))
 	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage])
@@ -11462,10 +11462,11 @@ function AppBody({
 					const { fraction: _fraction, ...withoutFraction } = current
 					const updated: RunningTool = {
 						...withoutFraction,
-						progress: withoutTerminalEscapes(event.message),
+						// The one-line status is plain; the tail keeps the colour the command printed.
+						progress: plainOf(colourLine(event.message)),
 						...(current.command !== undefined
 							? {
-									tail: [...(current.tail ?? []), withoutTerminalEscapes(event.message)].slice(
+									tail: [...(current.tail ?? []), colourLine(event.message)].slice(
 										-SHELL_LIVE_LINES,
 									),
 								}
@@ -11999,7 +12000,6 @@ function AppBody({
 										new Date(),
 										undefined,
 										showTurnDurationRef.current,
-										pausedMs,
 									)
 								: undefined
 						// The workflows this turn ran are over: each says how it ended once.
@@ -13438,7 +13438,6 @@ function AppBody({
 				return
 			}
 			const { selection } = resolved
-			if (resolved.note) pushMessage('system', resolved.note)
 			const target = `${selection.id}/${selection.model}`
 			if (selection.id === currentProvider && !autoActiveRef.current) {
 				if (refusalFallbackActiveRef.current) {
@@ -13646,7 +13645,6 @@ function AppBody({
 					return
 				}
 				pending.selection = resolved.selection
-				if (resolved.note) pushMessage('system', resolved.note)
 				if (
 					!options.hooksAsked &&
 					!(await askModelSwitchHooks(session, resolved.selection, source, query, pending.signal))

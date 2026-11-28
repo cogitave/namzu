@@ -61,9 +61,9 @@ A job's id is `b` followed by eight characters of `0-9a-z`, drawn from `crypto.r
 
 # Output the model reads
 
-The registry keeps a job's output as the process wrote it, escape sequences included, and its output file is raw. `job` read and `wait_for_job` remove terminal escape sequences (colour, cursor movement) from the text they return, so a test runner that forces colour through a pipe does not spend the model's tokens on `ESC[32m`.
+The registry keeps a job's output as the process wrote it, escape sequences included, and its output file is raw. `job` read and `wait_for_job` return that output to the model as it is, escape sequences included; the model reads what the command printed. The screen is what removes them (see below).
 
-The `/tasks` detail view drops the same colour and cursor codes from the output it shows, so a coloured test run reads as plain text; any other control character in the output, and an escape in the command itself, is shown as `\u{…}` text rather than obeyed.
+The `/tasks` detail view draws the output with the colour it was printed in and drops cursor and screen codes, so a coloured test run reads as it would in a terminal; any other control character in the output, and an escape in the command itself, is shown as `\u{…}` text rather than obeyed. The one-line result a `job` read or `wait_for_job` row shows in the transcript is plain text.
 
 # Watching and managing shells in the TUI
 

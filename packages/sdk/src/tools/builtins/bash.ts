@@ -24,11 +24,7 @@ import {
 } from '../command-shell.js'
 import { defineTool } from '../defineTool.js'
 import { scrubInheritedEnv, withheldEnvNoticeText } from '../env-scrub.js'
-import {
-	createEscapeStripper,
-	createHostOutputDecoder,
-	stripTerminalEscapes,
-} from '../host-output.js'
+import { createHostOutputDecoder } from '../host-output.js'
 import { looksBinary, windowText } from '../text-window.js'
 import {
 	bashWorkingDirectoryForExecution,
@@ -229,17 +225,13 @@ function shellProgress(
 ) {
 	if (!report) return undefined
 	const partial = { stdout: '', stderr: '' }
-	// The live line is read by a person and a model, not painted by a terminal:
-	// colour codes would show as text, so they are removed as the output arrives.
-	const strippers = { stdout: createEscapeStripper(), stderr: createEscapeStripper() }
 	let lastMessage = ''
 	// Lines of output so far, both streams: every line feed seen. Counted here, on
 	// every chunk, because the reports below are coalesced and a viewer counting
 	// the messages it received would undercount a fast command.
 	let outputLines = 0
 	let lastLines = 0
-	return ({ stream, data: raw }: { stream: 'stdout' | 'stderr'; data: string }): void => {
-		const data = strippers[stream].write(raw)
+	return ({ stream, data }: { stream: 'stdout' | 'stderr'; data: string }): void => {
 		let line = partial[stream]
 		let latest = ''
 		let start = 0
@@ -815,8 +807,8 @@ const BashToolBase = defineTool({
 			].filter(Boolean)
 
 			const output = [
-				result.stdout ? `STDOUT:\n${stripTerminalEscapes(result.stdout)}` : '',
-				result.stderr ? `STDERR:\n${stripTerminalEscapes(result.stderr)}` : '',
+				result.stdout ? `STDOUT:\n${result.stdout}` : '',
+				result.stderr ? `STDERR:\n${result.stderr}` : '',
 				clipped.length > 0
 					? `[${clipped.join(' and ')} was truncated by the sandbox output cap. The omitted output is unavailable in this result. Use a saved artifact or a read-only observation; do not repeat a state-changing action to recover its output.]`
 					: '',
@@ -1125,12 +1117,7 @@ function commandFacts(input: {
  * same shape either way — the failure path used to tell it nothing at all.
  */
 function formatShellOutput(stdout: string | undefined, stderr: string | undefined): string {
-	// What the model reads carries no terminal escapes; the facts field keeps
-	// them for a host that draws colour.
-	return [
-		stdout ? `STDOUT:\n${stripTerminalEscapes(stdout)}` : '',
-		stderr ? `STDERR:\n${stripTerminalEscapes(stderr)}` : '',
-	]
+	return [stdout ? `STDOUT:\n${stdout}` : '', stderr ? `STDERR:\n${stderr}` : '']
 		.filter(Boolean)
 		.join('\n\n')
 }

@@ -4,7 +4,7 @@ import type { ToolContext } from '../../../types/tool/index.js'
 import { JobTool } from '../job.js'
 import { WaitForJobTool } from '../wait-for-job.js'
 
-/** Background output as the model reads it carries no terminal colour codes. */
+/** Background output as the model reads it is the job's raw output. */
 
 const COLOURED = '\u001b[32mok\u001b[39m'
 
@@ -38,15 +38,13 @@ function context(): ToolContext {
 }
 
 describe('background job output read by the model', () => {
-	it('job read has no escape codes', async () => {
+	it('job read returns the raw output', async () => {
 		const result = await JobTool.execute({ action: 'read', id: 'b00000001' }, context())
-		expect(result.output).toContain('ok')
-		expect(result.output).not.toContain('\u001b')
+		expect(result.output).toContain(COLOURED)
 	})
 
-	it('wait_for_job has no escape codes', async () => {
+	it('wait_for_job returns the raw output', async () => {
 		const result = await WaitForJobTool.execute({ id: 'b00000001' } as never, context())
-		expect(result.output).toContain('ok')
-		expect(result.output).not.toContain('\u001b')
+		expect(result.output).toContain(COLOURED)
 	})
 })

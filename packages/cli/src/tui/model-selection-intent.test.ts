@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { PROVIDER_REGISTRY } from '../integrations/providers/index.js'
 import {
 	autoModelLabel,
@@ -28,7 +28,7 @@ it('recognizes only standalone selection commands and requests', () => {
 	}
 })
 
-it('resolves only authenticated exact IDs or unique complete version suffixes', async () => {
+it('resolves only authenticated exact IDs, family aliases or unique complete version suffixes', async () => {
 	const options = {
 		currentProvider: 'anthropic' as const,
 		detected: [
@@ -51,7 +51,12 @@ it('resolves only authenticated exact IDs or unique complete version suffixes', 
 	expect(await resolveModelSelectionIntent('CLAUDE-OPUS-5', options)).toMatchObject({
 		kind: 'resolved',
 	})
-	expect(await resolveModelSelectionIntent('opus', options)).toMatchObject({ kind: 'rejected' })
+	// A family alias is the newest model of the family; a family the provider does not list is not guessed.
+	expect(await resolveModelSelectionIntent('opus', options)).toMatchObject({
+		kind: 'resolved',
+		selection: { id: 'anthropic', model: 'claude-opus-5' },
+	})
+	expect(await resolveModelSelectionIntent('sonnet', options)).toMatchObject({ kind: 'rejected' })
 	expect(
 		await resolveModelSelectionIntent('opus-5', {
 			...options,
@@ -174,55 +179,39 @@ it('labels the status line Auto, then the tier and model the last turn went to',
 	)
 })
 
-it('takes a catalogue name when the live list cannot be read, and refuses an unknown one', async () => {
+const codexEntry = {
+	entry: PROVIDER_REGISTRY.codex,
+	apiKey: 'fixture',
+	source: { kind: 'codex-file' as const, path: '/fixture/auth.json' },
+	codex: { accountId: 'fixture', origin: 'codex-file' as const },
+	alternatives: [],
+}
+const anthropicEntry = {
+	entry: PROVIDER_REGISTRY.anthropic,
+	apiKey: 'fixture',
+	source: { kind: 'env' as const, envName: 'KEY' },
+	alternatives: [],
+}
+
+it('refuses a name when the live list cannot be read, even one the built-in catalogue knows', async () => {
 	const options = {
 		currentProvider: 'codex' as const,
-		detected: [
-			{
-				entry: PROVIDER_REGISTRY.codex,
-				apiKey: 'fixture',
-				source: { kind: 'codex-file' as const, path: '/fixture/auth.json' },
-				codex: { accountId: 'fixture', origin: 'codex-file' as const },
-				alternatives: [],
-			},
-		],
+		detected: [codexEntry],
 		describeModels: async () => ({ kind: 'timeout' as const }),
 	}
-	// A complete catalogue name, spelled loosely.
-	for (const query of ['gpt-5.6-sol', 'GPT_5.6_sol']) {
-		expect(await resolveModelSelectionIntent(query, options)).toMatchObject({
-			kind: 'resolved',
-			selection: { id: 'codex', model: 'gpt-5.6-sol' },
-			note: expect.stringContaining('built-in model catalogue'),
+	for (const query of ['gpt-5.6-sol', 'gpt-9.9']) {
+		const result = await resolveModelSelectionIntent(query, options)
+		expect(result).toMatchObject({
+			kind: 'rejected',
+			reason: expect.stringContaining('Couldn’t check'),
 		})
 	}
-	// `gpt-5.6` starts three catalogue names, so it is ambiguous and refused.
-	expect(await resolveModelSelectionIntent('gpt-5.6', options)).toMatchObject({
-		kind: 'rejected',
-	})
-	// A name nobody knows is refused, not guessed.
-	expect(await resolveModelSelectionIntent('gpt-9.9', options)).toMatchObject({
-		kind: 'rejected',
-	})
 })
 
-it('takes a name that starts one live model at a dash, even when an unrelated provider cannot be listed', async () => {
-	const codex = {
-		entry: PROVIDER_REGISTRY.codex,
-		apiKey: 'fixture',
-		source: { kind: 'codex-file' as const, path: '/fixture/auth.json' },
-		codex: { accountId: 'fixture', origin: 'codex-file' as const },
-		alternatives: [],
-	}
-	const anthropic = {
-		entry: PROVIDER_REGISTRY.anthropic,
-		apiKey: 'fixture',
-		source: { kind: 'env' as const, envName: 'KEY' },
-		alternatives: [],
-	}
+describe('a model list that cannot be read for an unrelated provider', () => {
 	const options = {
 		currentProvider: 'codex' as const,
-		detected: [anthropic, codex],
+		detected: [anthropicEntry, codexEntry],
 		describeModels: async (id: string) =>
 			id === 'codex'
 				? {
@@ -234,27 +223,135 @@ it('takes a name that starts one live model at a dash, even when an unrelated pr
 					}
 				: { kind: 'timeout' as const },
 	}
-	expect(await resolveModelSelectionIntent('gpt-6.2', options)).toMatchObject({
-		kind: 'resolved',
-		selection: { id: 'codex', model: 'gpt-6.2-sol' },
-		note: expect.stringContaining('gpt-6.2-sol'),
+
+	it('does not turn a miss on the current provider into "couldn’t check", and names what it could not read', async () => {
+		expect(await resolveModelSelectionIntent('gpt-9.9', options)).toMatchObject({
+			kind: 'rejected',
+			reason: expect.stringContaining('could not read: anthropic'),
+		})
 	})
-	// An unknown name names the provider that could not be read, not a blanket failure.
-	expect(await resolveModelSelectionIntent('gpt-9.9', options)).toMatchObject({
-		kind: 'rejected',
-		reason: expect.stringContaining('could not read: anthropic'),
+
+	it('still takes an exact name from the provider in use', async () => {
+		expect(await resolveModelSelectionIntent('gpt-6.2-sol', options)).toMatchObject({
+			kind: 'resolved',
+			selection: { id: 'codex', model: 'gpt-6.2-sol' },
+		})
 	})
-	// Two models start with the name: refused.
-	expect(
-		await resolveModelSelectionIntent('gpt-6', {
-			...options,
-			describeModels: async () => ({
-				kind: 'ok' as const,
-				models: [
-					{ id: 'gpt-6-a', name: 'A' },
-					{ id: 'gpt-6-b', name: 'B' },
-				],
-			}),
+})
+
+describe('a name that is only the start of a model', () => {
+	const options = {
+		currentProvider: 'codex' as const,
+		detected: [codexEntry],
+		describeModels: async () => ({
+			kind: 'ok' as const,
+			models: [
+				{ id: 'gpt-6.2-sol', name: 'Sol' },
+				{ id: 'gpt-6.1-sol', name: 'Old' },
+			],
 		}),
-	).toMatchObject({ kind: 'rejected' })
+	}
+
+	it('is not taken: the model is left as it was and the one close model is suggested', async () => {
+		const result = await resolveModelSelectionIntent('gpt-6.2', options)
+		expect(result).toMatchObject({
+			kind: 'rejected',
+			reason: expect.stringContaining('Did you mean gpt-6.2-sol?'),
+		})
+		expect(result).not.toHaveProperty('selection')
+	})
+
+	it('suggests a name one edit away, and says so only once', async () => {
+		const result = await resolveModelSelectionIntent('gpt-6.2-sool', options)
+		expect(result).toMatchObject({ reason: expect.stringContaining('Did you mean gpt-6.2-sol?') })
+		expect((result as { reason: string }).reason.match(/Did you mean/g)).toHaveLength(1)
+	})
+
+	it('says nothing of a model when nothing is close', async () => {
+		const result = await resolveModelSelectionIntent('llama-9', options)
+		expect((result as { reason: string }).reason).not.toContain('Did you mean')
+		expect((result as { reason: string }).reason).toContain('Use /model')
+	})
+
+	it('suggests nothing when two models start with the name', async () => {
+		const result = await resolveModelSelectionIntent('gpt-6', options)
+		expect((result as { reason: string }).reason).not.toContain('Did you mean')
+	})
+})
+
+describe('model aliases', () => {
+	const listing = (ids: string[]) => ({
+		currentProvider: 'anthropic' as const,
+		detected: [anthropicEntry],
+		describeModels: async () => ({
+			kind: 'ok' as const,
+			models: ids.map((id) => ({ id, name: id })),
+		}),
+	})
+	const ids = [
+		'claude-opus-4-1-20250805',
+		'claude-opus-5',
+		'claude-sonnet-4-5-20250929',
+		'claude-sonnet-4-5',
+		'claude-sonnet-4-20250514',
+		'claude-3-5-haiku-20241022',
+		'claude-haiku-4-5',
+	]
+
+	it('sonnet, opus and haiku resolve to the newest model of the family on the provider in use', async () => {
+		for (const [alias, model] of [
+			['sonnet', 'claude-sonnet-4-5'],
+			['opus', 'claude-opus-5'],
+			['Haiku', 'claude-haiku-4-5'],
+		] as const) {
+			expect(await resolveModelSelectionIntent(alias, listing(ids))).toMatchObject({
+				kind: 'resolved',
+				selection: { id: 'anthropic', model },
+			})
+		}
+	})
+
+	it('does not resolve a family the provider does not list', async () => {
+		expect(await resolveModelSelectionIntent('sonnet', listing(['claude-opus-5']))).toMatchObject({
+			kind: 'rejected',
+		})
+	})
+
+	it('takes a family only from the provider in use', async () => {
+		const options = {
+			currentProvider: 'codex' as const,
+			detected: [anthropicEntry, codexEntry],
+			describeModels: async (id: string) =>
+				id === 'anthropic'
+					? { kind: 'ok' as const, models: [{ id: 'claude-opus-5', name: 'Opus' }] }
+					: { kind: 'ok' as const, models: [{ id: 'gpt-6.2-sol', name: 'Sol' }] },
+		}
+		expect(await resolveModelSelectionIntent('opus', options)).toMatchObject({ kind: 'rejected' })
+		expect(await resolveModelSelectionIntent('anthropic/opus', options)).toMatchObject({
+			kind: 'resolved',
+			selection: { id: 'anthropic', model: 'claude-opus-5' },
+		})
+	})
+
+	it('default is the provider’s own default model, when it is listed', async () => {
+		const fallback = PROVIDER_REGISTRY.anthropic.defaultModel
+		expect(
+			await resolveModelSelectionIntent('default', listing([fallback, 'claude-sonnet-4-5'])),
+		).toMatchObject({ kind: 'resolved', selection: { id: 'anthropic', model: fallback } })
+		expect(
+			await resolveModelSelectionIntent('default', listing(['claude-sonnet-4-5'])),
+		).toMatchObject({ kind: 'rejected' })
+	})
+
+	it('a family alias is refused when the list cannot be read', async () => {
+		const options = {
+			currentProvider: 'anthropic' as const,
+			detected: [anthropicEntry],
+			describeModels: async () => ({ kind: 'timeout' as const }),
+		}
+		expect(await resolveModelSelectionIntent('opus', options)).toMatchObject({
+			kind: 'rejected',
+			reason: expect.stringContaining('Couldn’t check'),
+		})
+	})
 })
