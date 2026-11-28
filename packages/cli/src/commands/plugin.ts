@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { hookModuleRecovery } from '@namzu/sdk'
 
 import { planSettingChange } from '../config/setting-cli.js'
+import { runsInsideSession } from '../integrations/peers/process-ancestry.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 import { isTrusted } from '../integrations/trust/store.js'
 
@@ -212,6 +213,7 @@ export const pluginCommand: CommandDef = {
 				loadingOn: ctx.config.plugins?.enabled === true,
 				blockedMarketplaces: ctx.config.plugins?.blockedMarketplaces ?? [],
 				interactive,
+				insideSession: () => runsInsideSession(),
 				ask: askYesNo,
 				now: () => new Date(),
 				enableLoading: () => {
