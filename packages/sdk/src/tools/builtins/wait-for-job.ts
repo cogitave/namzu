@@ -119,7 +119,9 @@ export const WaitForJobTool = defineTool({
 		return {
 			kind: 'generic',
 			presentation: 'activity',
-			label: `${input.output_contains === undefined ? 'Wait for background job' : 'Wait for job output'} · ${input.id ?? '(missing id)'}`,
+			// No id in the row: it is the model's handle on the job, not something the person reads.
+			label:
+				input.output_contains === undefined ? 'Wait for background job' : 'Wait for job output',
 		}
 	},
 

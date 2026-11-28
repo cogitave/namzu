@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
+import { stripVTControlCharacters } from 'node:util'
 
 import { OEM_UPPER_HALF } from './oem-code-pages.js'
 
@@ -18,6 +19,8 @@ export interface HostOutputDecoder {
 }
 
 export interface HostOutputDecoderOptions {
+	/** Keep terminal escape sequences (colour, cursor movement) in the text. Default: they are removed. */
+	readonly keepEscapes?: boolean | undefined
 	readonly platform?: NodeJS.Platform
 	/** Windows only: the OEM code page. Default: probed once with `chcp`. */
 	readonly codePage?: number | undefined
@@ -89,7 +92,48 @@ function incompleteUtf8Tail(bytes: Buffer): Buffer {
 	return Buffer.alloc(0)
 }
 
+/** An escape sequence a chunk ended in the middle of. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape byte is what this finds
+const UNFINISHED_ESCAPE = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*\u001b?)?$/u
+const UNFINISHED_ESCAPE_LIMIT = 256
+
+/**
+ * Command output as text, without terminal escape sequences. A command run
+ * through a pipe still colours its output when it believes a terminal is
+ * behind it (a tool with a forced colour flag); the colour codes mean nothing
+ * to the model reading the result and show as `\u{001b}[32m` in a transcript.
+ * A sequence a chunk ends in the middle of is held until the next chunk
+ * completes it, so a split code never leaks.
+ */
+function withoutEscapes(inner: HostOutputDecoder): HostOutputDecoder {
+	let held = ''
+	const clean = (text: string, final: boolean): string => {
+		let joined = held + text
+		held = ''
+		if (!joined.includes('\u001b') && !joined.includes('\u009b')) return joined
+		if (!final) {
+			const open = UNFINISHED_ESCAPE.exec(joined)
+			if (open && joined.length - open.index <= UNFINISHED_ESCAPE_LIMIT) {
+				held = joined.slice(open.index)
+				joined = joined.slice(0, open.index)
+			}
+		}
+		// A lone escape byte left over has no sequence to belong to.
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape byte is what this removes
+		return stripVTControlCharacters(joined).replace(/\u001b/gu, '')
+	}
+	return {
+		write: (chunk) => clean(inner.write(chunk), false),
+		end: () => clean(inner.end(), true),
+	}
+}
+
 export function createHostOutputDecoder(options: HostOutputDecoderOptions = {}): HostOutputDecoder {
+	const decoder = createRawHostOutputDecoder(options)
+	return options.keepEscapes ? decoder : withoutEscapes(decoder)
+}
+
+function createRawHostOutputDecoder(options: HostOutputDecoderOptions): HostOutputDecoder {
 	const platform = options.platform ?? process.platform
 	if (platform !== 'win32') return new StringDecoder('utf8')
 	const legacy = legacyDecoder(

@@ -1,0 +1,5 @@
+---
+"@namzu/sdk": minor
+---
+
+Command output no longer carries terminal escape sequences. A command that colours its output through a pipe (a test runner, a tool with a forced colour flag) used to put codes such as `ESC[32m` into the `bash` result, a background job's output file and the live progress line, where they cost the model tokens and showed as `\u{001b}[32m` in a transcript. They are removed as the output is decoded; `createHostOutputDecoder` and `decodeHostOutput` take `keepEscapes: true` for a caller that wants them back, and nothing else changes for a program that prints plain text. Two further changes to what the kernel records and labels: a check a signal cut short (a killed job) is `unsettled` and no longer `failed`, and a failed check stops standing once a later passing run of the same program covers every path it ran, so the turn outcome no longer reads `failing` beside a final state that passes. The `job` and `wait_for_job` tool rows read `Stop background job`, `Read background output` and `Wait for background job` without the job id; the id is still in the tool input and results.

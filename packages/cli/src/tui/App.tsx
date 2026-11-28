@@ -4736,6 +4736,7 @@ function AppBody({
 			new Date(),
 			undefined,
 			showTurnDurationRef.current,
+			wait.pausedMs,
 		)
 		if (line) pushMessage('system', line, false, CLOSING_GLYPH, undefined, tokenColor('text.muted'))
 	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage])
@@ -11985,6 +11986,7 @@ function AppBody({
 										new Date(),
 										undefined,
 										showTurnDurationRef.current,
+										pausedMs,
 									)
 								: undefined
 						// The workflows this turn ran are over: each says how it ended once.

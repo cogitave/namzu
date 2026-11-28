@@ -63,7 +63,10 @@ export const JobTool = defineTool({
 		const label =
 			input.action === 'list'
 				? 'List background jobs'
-				: `${input.action === 'kill' ? 'Stop background job' : 'Read background output'} · ${input.id ?? '(missing id)'}`
+				: // No id in the row: it is the model's handle on the job, not something the person reads.
+					input.action === 'kill'
+					? 'Stop background job'
+					: 'Read background output'
 		return { kind: 'generic', presentation: 'activity', label }
 	},
 
