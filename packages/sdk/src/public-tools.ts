@@ -44,6 +44,12 @@ export type { UntrustedEnvelope, WrapUntrustedOptions } from './tools/untrusted-
 
 // ─── Built-in tools ──────────────────────────────────────────────────────
 
+// The one atomic file write the file tools use, for a host that writes a file
+// of its own the same safe way (temporary beside it, flushed, renamed), with an
+// opt-in refusal of symbolic links below a folder it names.
+export { UnsafeWritePathError, atomicWriteFile } from './tools/builtins/atomic-write-file.js'
+export type { AtomicWriteOptions } from './tools/builtins/atomic-write-file.js'
+
 export { getBuiltinTools } from './tools/builtins/index.js'
 // A host compiling operator permissions has a tool name and needs an argument
 // to attach a pattern to. Without one it can only match against the serialised
@@ -84,6 +90,11 @@ export {
 } from './tools/builtins/bash.js'
 // Authorization and execution must agree after a session carries its shell cwd.
 export { effectiveBashWorkingDirectory } from './tools/builtins/bash-cwd.js'
+// The same reach questions the executor asks of a nested shell call, for a host that runs one without a turn.
+export {
+	type ShellLineEscalationContext,
+	shellLineEscalation,
+} from './runtime/query/shell-line-escalation.js'
 export {
 	CODE_ANALYSIS_TOOL_NAME,
 	CodeAnalysisTool,
@@ -135,6 +146,7 @@ export type {
 	SkillDirectoryRequest,
 	SkillDirectoryResolver,
 	SkillToolOptions,
+	SkillToolShellOptions,
 } from './tools/builtins/skill.js'
 // Both declare `category: 'network'`, which is what the authorization
 // presets branch on. NOT in the default builtin set: a turn with no web
@@ -167,10 +179,12 @@ export {
 export type { RunCodeToolOptions } from './tools/builtins/run-code.js'
 export { LsTool } from './tools/builtins/ls.js'
 export { SearchToolsTool } from './tools/builtins/search-tools.js'
+export { PresentFileTool } from './tools/builtins/present-file.js'
 export { VerifyOutputsTool } from './tools/builtins/verify-outputs.js'
 export {
 	ViewImageTool,
 	createViewImageTool,
+	inspectImageBytes,
 } from './tools/builtins/view-image.js'
 export { createPalReferenceImageTool } from './pals/reference-images.js'
 export {
@@ -183,6 +197,7 @@ export {
 	STANDARD_SCREENSHOT_LIMITS,
 	computerUseUnavailableReason,
 	createComputerUseTool,
+	screenshotLimitsForModel,
 	screenshotTargetSize,
 } from './tools/builtins/computer-use.js'
 // The browser contract: the two tools over a host a separate package
@@ -218,6 +233,7 @@ export {
 	buildTaskListTool,
 	buildTaskTools,
 	buildTaskUpdateTool,
+	plainTaskReceipt,
 } from './tools/task/index.js'
 export { buildAdvisoryTools } from './tools/advisory/index.js'
 export {
@@ -288,3 +304,11 @@ export {
 
 export { createPalMessagingTools } from './pals/communication/tools.js'
 export { createPalOperatorMessagingTools } from './pals/communication/operator.js'
+
+// Where the shell finds `node`: the runtime's own directory is appended to a
+// command's PATH only when the user's PATH has none.
+export {
+	nodeDirectoryToAppend,
+	withNodeOnPath,
+	type NodeOnPathOptions,
+} from './utils/node-on-path.js'

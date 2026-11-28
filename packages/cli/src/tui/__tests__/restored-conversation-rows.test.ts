@@ -396,7 +396,7 @@ describe('a resumed conversation draws its tool calls like the live run', () => 
 		const rows = projectConversation(messages, ids())
 		expect(rows.map((row) => [row.glyph ?? row.role, row.content])).toEqual([
 			['user', 'go'],
-			['●', 'Nope tool({"a":1})'],
+			['●', 'Nope tool'],
 			['○', 'Bash(sleep 99)'],
 			['⎿', 'Interrupted'],
 		])
@@ -521,6 +521,14 @@ describe('a resumed conversation closes and interrupts its turns as the live run
 			`Worked for 46s · done ${doneClock(new Date(endedAt))}`,
 		])
 		expect(rows.at(-1)?.glyph).toBe('✻')
+	})
+
+	it('writes no closing line for a restored turn when the duration is switched off', () => {
+		const trail = trailFromRecords(turnRecords(base, {}, 46))
+		const rows = projectConversation(base, ids(), [], { trail, showTurnDuration: false })
+		expect(rows.map((row) => row.content)).toEqual(['slow one', 'Finished.'])
+		const on = projectConversation(base, ids(), [], { trail, showTurnDuration: true })
+		expect(on.at(-1)?.content).toMatch(/^Worked for 46s · done /)
 	})
 
 	it('adds no line to a turn that was over at once', () => {

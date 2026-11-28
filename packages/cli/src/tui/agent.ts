@@ -2,6 +2,11 @@ import { childScratchpadFact } from '../context/subagent-scratchpad-fact.js'
 import { debugRequested } from '../debug-requested.js'
 import { isDefaultAccountId } from '../integrations/accounts/binding.js'
 import { resolveIdleCompactionMinTokens } from '../integrations/compaction/idle-compaction.js'
+import {
+	createGenerateImageTool,
+	generatedImagesDirectory,
+} from '../integrations/images/generate-image.js'
+import { createImageAccess } from '../integrations/images/image-access.js'
 import { type LimitsKind, rememberLimitsSource } from '../integrations/limits/sources.js'
 import { changeDetectorFor } from '../integrations/outcome/change-detector.js'
 import { createCurrentCredentialReader } from '../integrations/providers/current-credential.js'
@@ -20,6 +25,7 @@ import {
 	compactionHistoryLines,
 	describeCompactionFailure,
 } from './compaction-rows.js'
+import { type ComputerUseLive, createComputerUseLive } from './computer-use-live.js'
 import { connectorCallSummary } from './connector-label.js'
 import { conversationInUseSentence, minutesUntilFree } from './conversation-in-use.js'
 import { type ProposedChange, diffBodyFromFacts, proposedFromInput } from './diff-rows.js'
@@ -40,6 +46,7 @@ import {
 	unknownToolNotice,
 } from './tidy-tool-output.js'
 import { clipText } from './truncation.js'
+import { withoutUntrustedFrames } from './untrusted-display.js'
 import {
 	type WebActivity,
 	countListedResults,
@@ -119,6 +126,7 @@ import {
 	type PluginSessionSource,
 	type PrepareStep,
 	type PrepareStepChain,
+	PresentFileTool,
 	type ProjectId,
 	type ProjectInstructionContext,
 	type PromoteMemory,
@@ -150,6 +158,7 @@ import {
 	type SkillRegistryRef,
 	type StopReason,
 	type StructuredOutputConfig,
+	TEAM_LEAD_NAME,
 	type TaskScheduler,
 	type TaskStore,
 	type TenantId,
@@ -204,6 +213,7 @@ import {
 	getBuiltinTools,
 	getCodeAnalysisTools,
 	getMonitorTools,
+	isClaimableTaskStore,
 	isNamzuError,
 	isReviewExempt,
 	isTurnInProgressError,
@@ -214,6 +224,7 @@ import {
 	readyWhen,
 	resolveContextWindow,
 	resumeSession,
+	screenshotLimitsForModel,
 	seedObservationLedger,
 	sessionStartHookContext,
 	stripModelWindowSuffix,
@@ -233,7 +244,7 @@ import {
 } from '@namzu/sdk'
 
 import { SubprocessComputerUseHost } from '@namzu/computer-use'
-import { screenApprover } from './computer-use-screen-approval.js'
+import { browserWindowApprover, screenApprover } from './computer-use-screen-approval.js'
 
 import { realpath, stat } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
@@ -264,6 +275,7 @@ import type {
 	RoutingConfig,
 	SandboxConfig,
 	SkillsConfig,
+	TeamsConfig,
 	TurnLimitsConfig,
 	WebConfig,
 	WorkflowCliConfig,
@@ -346,6 +358,7 @@ import {
 	mcpPersonActions,
 	readMentionedMcpResource,
 } from '../integrations/mcp/person-session.js'
+import { type PluginRemoteLive, createPluginRemoteHost } from '../integrations/mcp/plugin-remote.js'
 import {
 	type ConnectedMcpServer,
 	type FailedMcpServer,
@@ -493,6 +506,9 @@ import {
 	createSavedAgentHistory,
 	createSavedAgentsStep,
 } from '../integrations/subagents/saved-agents.js'
+import { createTeamsHost } from '../integrations/teams/host.js'
+import { teamNameFor } from '../integrations/teams/runner.js'
+import type { TeamViewSource } from '../integrations/teams/view.js'
 import { isTrusted } from '../integrations/trust/store.js'
 import { listWorkflowRuns } from '../integrations/workflows/history.js'
 import { type WorkflowHost, createWorkflowHost } from '../integrations/workflows/host.js'
@@ -502,6 +518,7 @@ import {
 	markOrphanNoticesDelivered,
 	recoverUnfinishedWorkflows,
 } from '../integrations/workflows/orphans.js'
+import { WorkflowOwners } from '../integrations/workflows/owners.js'
 import type { WorkflowRunEnd } from '../integrations/workflows/registry.js'
 import {
 	type ResumeReview,
@@ -542,7 +559,7 @@ import { formatMemoryDiagnostics } from '../memory/presentation.js'
 import { archiveUnscreenedRecords } from '../memory/screen-archive.js'
 import { consolidationScreen, screenMemoryPromotion } from '../memory/screen.js'
 import { memorySelectionOptions } from '../memory/select.js'
-import { composeMemoryPrompt, readMemory } from '../memory/store.js'
+import { type MemoryContent, composeMemoryPrompt, readMemory } from '../memory/store.js'
 import { DEFAULT_RETIRE_AFTER_DAYS, describeSweep } from '../memory/sweep.js'
 import {
 	type TypedNoteResult,
@@ -574,6 +591,7 @@ import { tableHoldsRule } from '../permissions/rule-screen.js'
 import { withSandboxShell } from '../permissions/sandbox-shell.js'
 import { type SessionAllow, createSessionAllows } from '../permissions/session-allow.js'
 import type { PermissionSettings } from '../permissions/settings.js'
+import { toolOnOffer } from '../permissions/tool-flags.js'
 import { EXIT_PLAN_MODE_TOOL_NAME, type PlanApprovalFn } from '../plan/approval.js'
 import { buildEnterPlanModeTool } from '../plan/enter-plan-mode-tool.js'
 import { buildExitPlanModeTool } from '../plan/exit-plan-mode-tool.js'
@@ -591,12 +609,42 @@ import { createSkillDirectoryResolver } from '../skills/directory.js'
 import { isInsideFolder, restoreSkillHooks } from '../skills/restore-skill-hooks.js'
 import { SAVE_SKILL_TOOL_NAME } from '../skills/save.js'
 import { type AttachedSkillHook, createSkillHooksHost } from '../skills/skill-hooks.js'
+import {
+	type SessionSkillShell,
+	createSessionSkillShell,
+	shellBlockFor,
+} from '../skills/skill-shell.js'
+import { recordSkillUse } from '../skills/usage.js'
 import { COMMAND_TOOL_NAME, type CommandToolHost, buildCommandTool } from './command-tool.js'
 import { projectTurnConversation } from './conversation-history.js'
 import { type ModelSwitchOutcome, buildSwitchModelTool } from './model-switch-tool.js'
 import { type ModelSwitchRequest, resolveModelSwitch } from './model-switch.js'
 import { type FoldOp, classifyCall } from './read-search-group.js'
-import { admitToolView, createCliToolPresenter } from './tool-presentation.js'
+import { admitToolView, createCliToolPresenter, hasOwnedView } from './tool-presentation.js'
+
+/**
+ * The kernel's own tools (the task tools, the hand-back tool, the tool search)
+ * at the given availability, each `disabled` when `--tools` leaves it out. The
+ * tool search stays unless the list is empty, because a listed tool may be one
+ * that is only found through it.
+ */
+function runtimeToolOverridesFor(
+	only: readonly string[] | undefined,
+	availability: 'active' | 'deferred',
+): Record<string, 'active' | 'deferred' | 'disabled'> {
+	const pick = (name: string): 'active' | 'deferred' | 'disabled' =>
+		toolOnOffer(only, name) ? availability : 'disabled'
+	return {
+		task_create: pick('task_create'),
+		task_update: pick('task_update'),
+		task_list: pick('task_list'),
+		...(only === undefined ? {} : { hand_back_task: pick('hand_back_task') }),
+		...(only !== undefined && only.length === 0 ? { search_tools: 'disabled' as const } : {}),
+	}
+}
+
+/** What `--bare` reads in place of the curated memory files: nothing. */
+const NO_CURATED_MEMORY: MemoryContent = { user: null, memory: null, project: null }
 
 export type AgentEvent =
 	| {
@@ -1175,8 +1223,9 @@ export interface SendOptions {
 	 * reminder kept in the conversation, to use the `workflow` tool for
 	 * substantive work: in full the first time, sparsely every few messages, and
 	 * once when it ends (`hypermodeReminders`); a resumed conversation reads
-	 * what was already said from its own history. It changes no effort, no tool list and no
-	 * permission; it creates no roster and starts no delegation by itself.
+	 * what was already said from its own history. It changes no effort and no
+	 * permission, and it loads the agent and workflow tools into the request instead of
+	 * leaving them to a search; it creates no roster and starts no delegation by itself.
 	 */
 	readonly hypermode?: boolean
 	/**
@@ -1227,7 +1276,7 @@ export interface SendOptions {
 	 * leaves the mode as it is.
 	 */
 	readonly onAutoModeLimit?: (event: {
-		readonly limit: 'consecutive' | 'total' | 'unavailable'
+		readonly limit: 'consecutive' | 'total' | 'unavailable' | 'asked'
 		readonly reason: string
 	}) => void
 	/**
@@ -1525,8 +1574,18 @@ export interface AgentSession {
 	readonly progressNotices?: () => readonly ProgressNotice[]
 	/** Loaded extensions; idle-session changes can explicitly be remembered across reconstruction. */
 	readonly plugins?: Pick<CliPluginRuntime, 'list' | 'setEnabled' | 'rememberState'>
+	/**
+	 * Runs the shell commands a skill or a custom command holds while its text loads, for a load
+	 * outside a model turn (a typed command, a headless prompt). See `skills/skill-shell.ts`.
+	 */
+	readonly skillShell?: SessionSkillShell
 	/** Command folders of the enabled plugins; the composer turns their files into slash commands. */
-	readonly pluginCommandDirs?: readonly { readonly plugin: string; readonly dir: string }[]
+	readonly pluginCommandDirs?: readonly {
+		readonly plugin: string
+		readonly dir: string
+		readonly only?: string
+		readonly root?: string
+	}[]
 	readonly webSearchSummary?: string
 	readonly hasProvider: boolean
 	/**
@@ -1676,7 +1735,7 @@ export interface AgentSession {
 			readonly name: string
 			readonly dirPath: string
 			readonly hooksSource: string
-		}) => void
+		}) => { readonly remove: () => void }
 		readonly subscribe: (listener: (line: string) => void) => () => void
 		/** Skills that carry hooks and attach them when used, by name. */
 		readonly carriers: () => readonly string[]
@@ -1835,6 +1894,22 @@ export interface AgentSession {
 		readonly pending?: readonly string[]
 	}
 	/**
+	 * The remote tool servers of installed plugins, by the name the roster uses: which are
+	 * connected and which failed. Kept apart from `mcpFailed`, so a plugin's server that does
+	 * not answer never refuses the conversation.
+	 */
+	readonly pluginRemoteStatus?: () => PluginRemoteLive
+	/** Start or close the plugin remote servers to match what is on and approved now. */
+	readonly syncPluginServers?: () => void
+	/**
+	 * The skills tool servers offer, for the `/` menu: each as `server:skill`
+	 * with its description. Empty until a server that was opted in answers.
+	 */
+	readonly mcpSkillMenu?: {
+		list(): readonly { readonly name: string; readonly description: string }[]
+		onChange(listener: () => void): () => void
+	}
+	/**
 	 * What the connected tool servers publish as resources, for the `@` picker
 	 * and for reading a mentioned one. Absent in a session with no tool servers.
 	 */
@@ -1914,7 +1989,20 @@ export interface AgentSession {
 	) => Promise<SubagentMessageReceipt>
 	/** Stop one running child from the agents rail; false when it is not ours or already ended. */
 	readonly stopSubagent?: (viewId: string) => boolean
+	/** Cut a working teammate's current turn short; it stays on the team and goes idle. False when it is not working. */
+	readonly interruptTeammate?: (viewId: string) => boolean
+	/**
+	 * The teammate behind a review request that is open now, so the screen names the member in the
+	 * question. Absent without delegation; `undefined` for the person's own conversation and for
+	 * any other agent.
+	 */
+	readonly teammateAsking?: (request: {
+		readonly sessionId?: unknown
+		readonly toolCalls?: readonly { readonly id: string }[]
+	}) => { readonly team: string; readonly name: string } | undefined
 	readonly subagents?: SubagentActivitySource
+	/** The team of this conversation (members, their states, the shared task list). Absent without teams. */
+	readonly team?: TeamViewSource
 	/** Workflow runs of this conversation: the `workflow` tool's background runs. */
 	readonly workflows?: SessionWorkflows
 	/**
@@ -2047,6 +2135,11 @@ export interface AgentSession {
 	 */
 	readonly describeComputerUseRef?: (ref: string) => string | undefined
 	/**
+	 * Takes a browser's click-and-type yes back for this conversation (the person revoked it in the
+	 * host). Returns whether it was held. Undefined when the session has no computer use.
+	 */
+	readonly revokeComputerBrowser?: (app: string) => boolean
+	/**
 	 * What a `computer_use` call is about, for the review screen: the application it
 	 * works on and why it should be asked about even where that application was
 	 * allowed. Undefined for any other call or when the session has no computer use.
@@ -2054,7 +2147,9 @@ export interface AgentSession {
 	readonly describeComputerUseCall?: (
 		name: string,
 		input: unknown,
-	) => Promise<{ app?: string; apps?: string[]; consequence?: string } | undefined>
+	) => Promise<
+		{ app?: string; apps?: string[]; consequence?: string; browserAsk?: string[] } | undefined
+	>
 	send(messages: readonly Message[], opts?: SendOptions): AsyncIterable<AgentEvent>
 	/**
 	 * Continue a turn some OTHER process started, from its session log.
@@ -2506,6 +2601,9 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'bash',
 	'job',
 	'wait_for_job',
+	// Reading a page is the first step of most web work; a search first would hide
+	// it behind a catalogue line cut short.
+	'web_fetch',
 	// The delegation tool.
 	AGENT_LAUNCH_TOOL,
 	'ask_user_question',
@@ -2523,8 +2621,47 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	COMMAND_TOOL_NAME,
 	// query mounts discovery when absent; an existing discovery tool must stay ready.
 	'search_tools',
+	// Present only where a person confirms a save (the terminal and the desktop app). A model that
+	// has just shown a draft must be able to call it at once: behind a search it stalled or told
+	// the person the tool did not exist.
+	SAVE_SKILL_TOOL_NAME,
 ] as const
 export { DEFERRED_TOOL_GUIDANCE }
+
+/**
+ * The tools a turn reaches for when it delegates: they ride the request, not a
+ * search, while hypermode is on or an agent or workflow run is still going.
+ */
+// `task_create` and `task_update` are left out on purpose: they keep a plan list,
+// they do not delegate, so a turn without delegated work never needs them loaded.
+export const DELEGATION_TOOLS_WHEN_BUSY = [
+	'wait_for_task',
+	'agent_task_list',
+	'send_message',
+	'stop_task',
+] as const
+
+/**
+ * The eager names for a session that can launch an agent or a workflow: the
+ * task tools join them at boot, so a turn that launches its first agent
+ * mid-turn can wait for it without a search, and the list never changes
+ * between turns (a change would break the cached prefix).
+ */
+export function eagerToolsWithDelegation(
+	eager: readonly string[],
+	delegationOffered: boolean,
+): readonly string[] {
+	return delegationOffered ? [...new Set([...eager, ...DELEGATION_TOOLS_WHEN_BUSY])] : eager
+}
+
+/** True when this turn is, or is about to be, working with delegated work. */
+export function delegationIsBusy(state: {
+	readonly hypermode: boolean
+	readonly liveAgents: number
+	readonly runningWorkflows: number
+}): boolean {
+	return state.hypermode || state.liveAgents > 0 || state.runningWorkflows > 0
+}
 
 /**
  * The names that ride every request of a session: {@link EAGER_TOOLS_WHEN_DEFERRED},
@@ -2562,7 +2699,7 @@ const anyDeferred = (toolsets: readonly Toolset[]): boolean =>
  * halves keep `ts`'s own `source` (via `filtered`), so `sourceOf` still
  * resolves the same way regardless of which half actually served a name.
  */
-function deferExceptToolset(ts: Toolset, eager: readonly string[]): readonly Toolset[] {
+export function deferExceptToolset(ts: Toolset, eager: readonly string[]): readonly Toolset[] {
 	const eagerNames = new Set(eager)
 	return [
 		filtered(ts, (tool) => eagerNames.has(tool.name)),
@@ -2570,8 +2707,17 @@ function deferExceptToolset(ts: Toolset, eager: readonly string[]): readonly Too
 	]
 }
 
-const NAMZU_BROWSER_DESKTOP_ROUTING =
-	'When the user means an already open desktop browser window (their own, not the Namzu-managed profile), use computer_use list_windows and screenshot {window_id} to inspect that window. The browser tools control a separate Namzu-managed browser profile; use them for browsing in that profile.'
+const NAMZU_BROWSER_DESKTOP_ROUTING_HEAD =
+	'When the user means a desktop browser window that is already open (their own, not the Namzu-managed profile), look at it with computer_use list_windows and screenshot {window_id}. The browser tool controls a separate Namzu-managed browser profile, where the person has not signed in yet.'
+
+/** What the model is told about a browser window the person already has open, by the setting. */
+export function browserWindowRouting(setting: 'look' | 'ask' | 'act'): string {
+	if (setting === 'look')
+		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Look at it only. Act on pages through the browser tool. If the task needs acting in their own window, say you can only look at it and offer three ways forward in plain words: they can change Browser windows in Settings so Namzu may click and type there; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots.`
+	if (setting === 'act')
+		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} The person allowed computer_use to click and type in their own browser windows, so you can work in the open window directly. Ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
+	return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Clicking and typing in their own window needs their yes: the first action aimed at it asks whether Namzu may click and type in that browser for this conversation, and only their answer allows it. If the answer is not now, or nobody can be asked, offer three ways forward in plain words: allow it for this conversation; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots. Even once allowed, ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
+}
 
 /**
  * The base toolsets every session (and, unwrapped, every sub-agent) starts
@@ -2630,7 +2776,7 @@ function foregroundOnlyBash(tool: ToolDefinition): ToolDefinition {
 }
 
 function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
-	return getBuiltinTools().flatMap((source) => {
+	return [...getBuiltinTools(), PresentFileTool].flatMap((source) => {
 		if (EXCLUDED_BUILTINS.has(source.name)) return []
 		const tool = ['bash', 'write', 'edit'].includes(source.name)
 			? { ...source, executionBarrier: true }
@@ -2815,6 +2961,11 @@ export interface AgentSessionOptions {
 	 */
 	readonly mcpServers?: McpServersConfig
 	/**
+	 * `true` ignores every server's `skills: true` (`disableMcpSkills`, set in
+	 * the user's or the managed file). Absent leaves each server's own choice.
+	 */
+	readonly disableMcpSkills?: boolean
+	/**
 	 * Whether opening the session waits for the tool servers. `'wait'` (the
 	 * default, what headless runs need) returns once each has answered or
 	 * failed. `'background'` returns at once; the tools of each server join
@@ -2828,6 +2979,12 @@ export interface AgentSessionOptions {
 	 * `skills.disabled`). Absent offers every tier.
 	 */
 	readonly skills?: SkillsConfig
+	/**
+	 * The same config as of now, asked again each turn. The `/skills` screen's
+	 * save changes it while the session runs; without it the session offers
+	 * what the config said when it started.
+	 */
+	readonly skillsNow?: () => SkillsConfig | undefined
 	/**
 	 * Judge the answer a turn is about to settle with, and hand it back with
 	 * feedback when it is not good enough.
@@ -2862,6 +3019,15 @@ export interface AgentSessionOptions {
 	 * the model is never offered a question it would ask into the void.
 	 */
 	readonly askUser?: boolean
+	/**
+	 * Where the teams switch is read from. With it, and with `askUser` (a person at the session), a named
+	 * `Agent` call starts a teammate while `teams.enabled` says so; without it a named call is a plain
+	 * sub-agent. The setting is read again at every call.
+	 */
+	readonly teams?: {
+		readonly config: () => TeamsConfig | undefined
+		readonly env?: () => NodeJS.ProcessEnv
+	}
 	/**
 	 * Mount `ask_user_question`, its prompt guidance and the answerer for a tool
 	 * server's request for input, and nothing else `askUser` turns on (agents
@@ -2908,6 +3074,11 @@ export interface AgentSessionOptions {
 	 */
 	readonly hooksSwitch?: HooksSwitch
 	/**
+	 * `disableSkillShellExecution`: the shell commands a skill or a custom command holds are not
+	 * run while its text loads; each is replaced by a line saying so.
+	 */
+	readonly skillShellDisabled?: boolean
+	/**
 	 * The folder was accepted for this run without being remembered (`--trust`
 	 * on a headless run): its own skills may attach hooks, as its config's hooks
 	 * attach. Absent, the trust the person recorded decides.
@@ -2933,6 +3104,23 @@ export interface AgentSessionOptions {
 	 * prompt, so the cached prefix stays byte-identical with or without them.
 	 */
 	readonly appendSystem?: string
+	/**
+	 * `--system-prompt`: replaces the default system prompt text (identity,
+	 * working rules, guidance and environment sections). Tools, the appended
+	 * instructions, project instructions and memory are not part of it.
+	 */
+	readonly replaceSystem?: string
+	/**
+	 * `--tools`: the only tools offered to the model, by name; an empty list
+	 * offers none. Absent offers every tool. A removal from the set, not a
+	 * permission rule.
+	 */
+	readonly onlyTools?: readonly string[]
+	/**
+	 * `--bare`: no project instruction files and no saved memory notes in the
+	 * prompt. The settings `--bare` also switches off arrive as settings.
+	 */
+	readonly bare?: boolean
 	/** See `NamzuCliConfig.workflow`: the caps a workflow run is held to. */
 	readonly workflow?: WorkflowCliConfig
 	/**
@@ -2978,10 +3166,25 @@ export interface AgentSessionOptions {
 	 */
 	readonly enableComputerUse?: boolean
 	/**
+	 * The live value of `computerUse.enabled`, read at the top of every turn. `enableComputerUse`
+	 * says this surface offers the tool at all; this says whether the person has it on right now,
+	 * so turning it on in an open conversation brings the tool in from the next message and
+	 * turning it off takes it out. Absent means on, as a surface with no switch of its own.
+	 */
+	readonly computerUseSwitch?: () => boolean
+	/**
 	 * Applications the computer tool never acts in (`computerUse.deniedApps`), enforced by the
 	 * tool before any call reaches the host. Only read when `enableComputerUse` is true.
 	 */
 	readonly deniedComputerApps?: readonly string[]
+	/**
+	 * What computer use does in a browser window (`computerUse.browserWindows`). Absent means `ask`:
+	 * look until the person allows clicking and typing for this conversation. A run with nobody to
+	 * ask (exec, scheduled) stays look-only.
+	 */
+	readonly browserWindows?: 'look' | 'ask' | 'act'
+	/** The live value of `browserWindows`, read at every computer use call. Wins over `browserWindows`. */
+	readonly readBrowserWindows?: () => 'look' | 'ask' | 'act'
 	/**
 	 * Told what the model saw after a `computer_use` call that returned a screenshot,
 	 * made small. The desktop shows it beside the call; it never changes what the
@@ -3017,6 +3220,14 @@ export interface AgentSessionOptions {
 	 * model's first call; the index files live under the Namzu home.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	/**
+	 * `generate_image` on the person's subscription plan (`NamzuCliConfig.imageGeneration`). On unless
+	 * `enabled` is `false`; the tool is also absent for the model whenever no subscription plan sign-in is
+	 * connected, the plan is Free, or the session is ephemeral. Whatever model leads gets it.
+	 */
+	readonly imageGeneration?: { readonly enabled?: boolean }
+	/** The live value of `imageGeneration.enabled`, read for every request; absent: `imageGeneration` stands. */
+	readonly readImageGenerationEnabled?: () => boolean
 	/**
 	 * Lowest ceiling, in milliseconds, on how long one `monitor` may watch. A
 	 * single-shot run (`exec`) passes 600000 because it waits for its monitors
@@ -3663,6 +3874,7 @@ export async function createAgentSession(
 		}
 	}
 	const projectInstructions = new ProjectInstructionTracker(cwd, {
+		...(options.bare ? { disabled: true } : {}),
 		onLoaded: (file) => {
 			void instructionsLoaded(hookManager(), String(scope.sessionId), {
 				filePath: file.filePath,
@@ -3876,6 +4088,7 @@ export async function createAgentSession(
 		store: memoryStore,
 		directory: memoryDirectory,
 		log: cliLogger(),
+		disabled: options.bare === true,
 	})
 	/**
 	 * The stored-memory index for this turn's prompt, or null. A store that
@@ -3886,6 +4099,7 @@ export async function createAgentSession(
 		prompt: string | null
 		notice?: string
 	}> => {
+		if (options.bare) return { prompt: null }
 		try {
 			return {
 				prompt: composeStoredMemoryPrompt(await memoryStore.readIndex()),
@@ -3975,6 +4189,7 @@ export async function createAgentSession(
 	let computerUseHost: SubprocessComputerUseHost | undefined
 	let computerUseTool: ReturnType<typeof createComputerUseTool> | undefined
 	let computerUseError: Error | undefined
+	let computerUseLive: ComputerUseLive | undefined
 	// Said once at the start: the helper is being downloaded the first time it is needed.
 	const computerUseNotices: string[] = []
 	// What this conversation has learned about which models read images, and
@@ -3983,6 +4198,9 @@ export async function createAgentSession(
 	// both change the model between turns, so this is read live, per turn.
 	const textOnlyModels = new TextOnlyModels()
 	let turnReadsImages = textOnlyModels.reads(provider, model)
+	// The model answering the turn in flight: its image tier sizes every screenshot, and Auto or
+	// `/model` can change it between turns.
+	let turnModel = model
 	// The model sees the desktop only as an image in a tool result. A driver
 	// that declares it cannot carry one would hand the model a line of text
 	// for every screenshot while each click reported success — the model
@@ -3997,6 +4215,19 @@ export async function createAgentSession(
 		options.enableComputerUse === true && computerUsePackage?.state === 'present'
 			? computerUseUnavailableReason(provider)
 			: undefined
+	// Told to the model: the switch exists and the person owns it. Only where a tool can really
+	// appear for the model, so not for `exec`, `drain` or a Pal, and not where the package is absent
+	// or the driver cannot carry an image.
+	const computerUseOffered =
+		options.enableComputerUse === true &&
+		computerUsePackage?.state === 'present' &&
+		computerUseProviderRefusal === undefined
+	// The switch is on and the desktop did not start: the model is told why, since the tool is
+	// then absent for a reason other than the switch being off.
+	const computerUseFailureFact = (): { computerUseFailure?: string } =>
+		computerUseLive?.wanted() === true && computerUseLive.failure !== undefined
+			? { computerUseFailure: describeError(computerUseLive.failure) }
+			: {}
 	if (computerUseProviderRefusal !== undefined) {
 		// Mounted so the roster still names it, but never offered to the model:
 		// every call is refused, and its schema is about 900 tokens on every
@@ -4013,67 +4244,105 @@ export async function createAgentSession(
 			),
 		)
 	} else if (options.enableComputerUse === true && computerUsePackage?.state === 'present') {
-		const candidate = new SubprocessComputerUseHost({
-			foreground: { approve: screenApprover(() => elicitationHost.ask) },
-			windows: { onNotice: (notice) => computerUseNotices.push(notice) },
-		})
-		try {
-			await candidate.initialize()
-			const advisor = createPickAdvisor(decisionPoints)
-			computerUseTool = createComputerUseTool(candidate, {
-				...(advisor ? { advisor } : {}),
-				...(options.deniedComputerApps?.length ? { deniedApps: options.deniedComputerApps } : {}),
-				...(options.onComputerObservation
-					? { onObservation: (seen) => options.onComputerObservation?.(seen) }
-					: {}),
+		// Mounted whether or not the switch is on now: the person turns it on in `/config` or
+		// Settings in the middle of a conversation, and the tool has to be there for the next
+		// message. The host is not started until the switch is first on (starting it can download
+		// the desktop helper), and the tool is built only then, because its description and schema
+		// follow what the started host can do.
+		let current: ReturnType<typeof createComputerUseTool> | undefined
+		const changeListeners = new Set<() => void>()
+		const startHost = async (): Promise<void> => {
+			const candidate = new SubprocessComputerUseHost({
+				foreground: { approve: screenApprover(() => elicitationHost.ask) },
+				windows: { onNotice: (notice) => computerUseNotices.push(notice) },
 			})
-			// A host that loaded but reports no control at all (no screenshot,
-			// mouse, keyboard, clipboard or window access) would answer every
-			// call with its limitation. Read live, so the tool appears once the
-			// host reports a control.
-			toolsets.push(
-				readyWhen(
-					toolset('computer-use', [computerUseTool]),
-					() => turnReadsImages && computerUseHasControl(candidate.capabilities),
-				),
-			)
-			computerUseHost = candidate
-		} catch (error) {
-			computerUseError = error instanceof Error ? error : new Error(String(error))
-			await candidate.dispose().catch(() => {})
-			// Mounted anyway, with every capability false and the reason on it.
-			// A tool that is absent is a tool the model reasons about from the
-			// wrong premise; a tool that says "this desktop did not answer, and
-			// why" is one call the model reads once and does not repeat.
-			// Suspended, not unmounted: the host did not answer, nothing in this
-			// session retries it, and the request should not carry a schema for a
-			// tool that can only refuse.
-			toolsets.push(
-				readyWhen(
-					toolset('computer-use', [
-						createComputerUseTool({
-							id: candidate.id,
-							capabilities: {
-								...candidate.capabilities,
-								screenshot: false,
-								mouse: false,
-								keyboard: false,
-								cursorPosition: false,
-								clipboard: false,
-								unavailableReason: describeError(computerUseError),
-							},
-							getDisplayGeometry: async () => {
-								throw computerUseError
-							},
-							execute: async () => {
-								throw computerUseError
-							},
-						}),
-					]),
-					() => false,
-				),
-			)
+			try {
+				await candidate.initialize()
+				const advisor = createPickAdvisor(decisionPoints)
+				computerUseTool = createComputerUseTool(candidate, {
+					screenshotLimits: () => screenshotLimitsForModel(turnModel),
+					...(advisor ? { advisor } : {}),
+					...(options.deniedComputerApps?.length ? { deniedApps: options.deniedComputerApps } : {}),
+					// Asked of the person only: no permission mode and no remembered yes answers it,
+					// and a run with nobody to ask (`elicitationHost.ask` unset) stays look-only.
+					// Without anyone to ask at the start (no question channel) there is nothing to
+					// grant it, so the tool is told `look` and says so honestly.
+					browserWindows: () =>
+						elicitationHost.ask === undefined
+							? 'look'
+							: (options.readBrowserWindows?.() ?? options.browserWindows ?? 'ask'),
+					askBrowserWindow: browserWindowApprover(() => elicitationHost.ask),
+					...(options.onComputerObservation
+						? { onObservation: (seen) => options.onComputerObservation?.(seen) }
+						: {}),
+				})
+				current = computerUseTool
+				computerUseHost = candidate
+				computerUseError = undefined
+			} catch (error) {
+				computerUseError = error instanceof Error ? error : new Error(String(error))
+				const failed = computerUseError
+				await candidate.dispose().catch(() => {})
+				// Mounted anyway, with every capability false and the reason on it.
+				// A tool that is absent is a tool the model reasons about from the
+				// wrong premise; a tool that says "this desktop did not answer, and
+				// why" is one call the model reads once and does not repeat.
+				// Suspended, not unmounted: the host did not answer, nothing in this
+				// session retries it while the switch stays on, and the request should
+				// not carry a schema for a tool that can only refuse.
+				current = createComputerUseTool({
+					id: candidate.id,
+					capabilities: {
+						...candidate.capabilities,
+						screenshot: false,
+						mouse: false,
+						keyboard: false,
+						cursorPosition: false,
+						clipboard: false,
+						unavailableReason: describeError(failed),
+					},
+					getDisplayGeometry: async () => {
+						throw failed
+					},
+					execute: async () => {
+						throw failed
+					},
+				})
+				throw failed
+			} finally {
+				for (const listener of changeListeners) listener()
+			}
 		}
+		computerUseLive = createComputerUseLive({
+			read: options.computerUseSwitch ?? (() => true),
+			start: startHost,
+		})
+		const live = computerUseLive
+		const liveToolset: Toolset = {
+			...toolset('computer-use', []),
+			tools: () => (current ? [current] : []),
+			onChange: (listener) => {
+				changeListeners.add(listener)
+				return () => {
+					changeListeners.delete(listener)
+				}
+			},
+		}
+		// Read live, per request: the switch is on, the host started, the model reads images, and
+		// the host reports a control (one that loaded but reports no screenshot, mouse, keyboard,
+		// clipboard or window access would answer every call with its limitation).
+		toolsets.push(
+			readyWhen(
+				liveToolset,
+				() =>
+					live.ready() &&
+					turnReadsImages &&
+					computerUseHost !== undefined &&
+					computerUseHasControl(computerUseHost.capabilities),
+			),
+		)
+		// A switch that is on when the session is built starts now, as it always did.
+		await live.refresh()
 	}
 	// The browser: mounted for a surface that asked for it, never launched
 	// here. The host detects the engine now and starts the browser on the
@@ -4084,15 +4353,19 @@ export async function createAgentSession(
 	let browserError: Error | undefined
 	if (options.browser && browserPackage?.state === 'present') {
 		try {
-			const { PlaywrightBrowserHost } = await import('@namzu/browser')
+			const { PlaywrightBrowserHost, createPaneProvider } = await import('@namzu/browser')
 			// Asking the person to sign in names `ask_user_question`, so it is only said while
 			// that tool is mounted (decided further down, once the delegation gateway is up).
-			const control = createBrowserControl(PlaywrightBrowserHost, {
-				...options.browser,
-				...(options.browser.askPersonToSignIn
-					? { askPersonToSignIn: () => questionToolMounted }
-					: {}),
-			})
+			const control = createBrowserControl(
+				PlaywrightBrowserHost,
+				{
+					...options.browser,
+					...(options.browser.askPersonToSignIn
+						? { askPersonToSignIn: () => questionToolMounted }
+						: {}),
+				},
+				(channel) => createPaneProvider(channel),
+			)
 			browserControl = control
 			// With no usable engine every browser call is refused, so the two
 			// schemas (about 940 tokens) are not sent. The host's capabilities
@@ -4139,7 +4412,7 @@ export async function createAgentSession(
 		}
 	>()
 	let workflowHost: WorkflowHost | undefined
-	const workflowOwners = new Map<string, SessionId>()
+	const workflowOwners = new WorkflowOwners()
 	/** What the review showed of each saved script, so the run can refuse a file that changed after approval. */
 	const reviewedScripts = new ReviewedScripts()
 	const workflowEndListeners = new Set<(end: WorkflowRunEnd) => void>()
@@ -4149,9 +4422,7 @@ export async function createAgentSession(
 		jobOwner,
 		activity: () => subagentRuntime?.activity,
 		workflows: (sessionId) =>
-			(workflowHost?.registry.list() ?? []).filter(
-				(run) => workflowOwners.get(run.runId) === sessionId,
-			),
+			workflowOwners.ownedBy(sessionId, workflowHost?.registry.list() ?? []),
 		// The id the agent tools accept, which a continued agent keeps from its first run.
 		agentId: (agent) =>
 			agent.taskId !== undefined
@@ -4204,6 +4475,7 @@ export async function createAgentSession(
 	// server is told "decline".
 	const mcpStart = {
 		cwd,
+		...(options.disableMcpSkills === true ? { disableSkills: true } : {}),
 		elicit: elicitThroughQuestions(
 			() => elicitationHost.ask,
 			() =>
@@ -4517,6 +4789,14 @@ export async function createAgentSession(
 	const pluginFiles = await readPluginFileSources({ config: options.plugins, cwd })
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
 	let subagentRuntime: SubagentRuntime | undefined
+	// Teammates: only a session with a person at it can start them.
+	const teamsHost =
+		options.teams && options.askUser
+			? createTeamsHost({
+					config: options.teams.config,
+					...(options.teams.env ? { env: options.teams.env } : {}),
+				})
+			: undefined
 	// Stays empty when the runtime below throws, which is the honest answer: the
 	// catch is non-fatal and the session then genuinely has no delegate to
 	// dispatch to. A roster reported from the request rather than the result
@@ -4579,6 +4859,7 @@ export async function createAgentSession(
 				onNotice: (line) => pluginRuntime?.hookActivity.notify(line),
 			},
 			...(options.ephemeral ? { ephemeral: true } : {}),
+			...(teamsHost ? { teams: teamsHost } : {}),
 			// An operator is watching: agents run in the background by default and
 			// the turn ends without waiting for them.
 			...(options.askUser ? { backgroundByDefault: true } : {}),
@@ -4614,6 +4895,13 @@ export async function createAgentSession(
 			...(options.ephemeral ? {} : { paths }),
 			workStatus: (sessionId, runId) =>
 				readWorkStatus(outstandingFacts(sessionId), Date.now(), runId),
+			stopWorkflowRun: (sessionId, runId, reason) => {
+				const run = workflowOwners
+					.ownedBy(sessionId, workflowHost?.registry.list() ?? [])
+					.find((view) => view.runId === runId)
+				if (!run || !workflowHost) return 'unknown'
+				return workflowHost.registry.stop(runId, { by: 'parent', reason }) ? 'stopped' : 'ended'
+			},
 			...(conversationIndex
 				? {
 						savedAgents: (sessionId: SessionId) =>
@@ -4662,7 +4950,10 @@ export async function createAgentSession(
 			projectInstructionContext: (childCwd) =>
 				childCwd === cwd
 					? projectInstructions.createTurnContext()
-					: new ProjectInstructionTracker(childCwd).createTurnContext(),
+					: new ProjectInstructionTracker(
+							childCwd,
+							options.bare ? { disabled: true } : {},
+						).createTurnContext(),
 			// Same argument as the instructions, one step further: a sub-agent that
 			// does not know what day it is dates a changelog entry from a training
 			// cut-off, and the parent reports the delegation as successful.
@@ -4863,7 +5154,7 @@ export async function createAgentSession(
 			agentToolsets.push(toolset('agents:task-list', [sub.agentTaskListTool]))
 		if (sub.sendMessageTool)
 			agentToolsets.push(toolset('agents:send-message', [sub.sendMessageTool]))
-		if (sub.cancelAgentTool) agentToolsets.push(toolset('agents:cancel', [sub.cancelAgentTool]))
+		if (sub.stopTaskTool) agentToolsets.push(toolset('agents:stop', [sub.stopTaskTool]))
 		if (options.askUser && sub.narrationTool)
 			agentToolsets.push(toolset('agents:narration', [sub.narrationTool]))
 		// Fail here, inside this try block, before anything lands in the
@@ -4932,7 +5223,6 @@ export async function createAgentSession(
 					turnId: runTurnId,
 					release: () => {
 						released ??= (async () => {
-							workflowOwners.delete(runId)
 							liveModeControls.delete(control)
 							delegationScopes.delete(runTurnId)
 							delegationLimits.delete(runTurnId)
@@ -5196,6 +5486,44 @@ export async function createAgentSession(
 	if (codeAnalysis) {
 		toolsets.push(deferred(toolset('code-analysis', getCodeAnalysisTools(codeAnalysis))))
 	}
+	// `generate_image`: the person's subscription plan makes the pictures, whatever model leads the
+	// conversation. Mounted always (except where no tool is offered), offered per request while the
+	// sign-in is connected, the plan is not Free and the setting is on, so connecting a sign-in or
+	// switching the setting mid-conversation applies at once. An API key alone never enables it.
+	// The folder this session's generated images are saved in; the file tools of this session read it.
+	let generatedImagesFolder: (sessionId: SessionId) => string | undefined = () => undefined
+	if (!options.ephemeral) {
+		const imageAccess = createImageAccess({
+			detected: () => detected,
+			primaryId: primary.id,
+			prepare: async (signal) => {
+				await prepareProviderCredential(signal)
+				return currentToken !== undefined && currentCodexAccount !== undefined
+					? { accessToken: currentToken, accountId: currentCodexAccount }
+					: undefined
+			},
+		})
+		const imageEnabled = (): boolean =>
+			options.readImageGenerationEnabled
+				? options.readImageGenerationEnabled()
+				: options.imageGeneration?.enabled !== false
+		generatedImagesFolder = (sessionId) =>
+			imageEnabled() && imageAccess.available()
+				? generatedImagesDirectory(paths.home, String(sessionId))
+				: undefined
+		toolsets.push(
+			readyWhen(
+				toolset('image-generation', [
+					createGenerateImageTool({
+						access: imageAccess.read,
+						home: paths.home,
+						readsImages: () => turnReadsImages,
+					}),
+				]),
+				() => imageEnabled() && imageAccess.available(),
+			),
+		)
+	}
 	// The `monitor` tool: each stdout line of a long-running command becomes an
 	// event the model reads while it works, and wakes an idle host. Mounted where
 	// the session has a job registry (events are the registry's) and background
@@ -5266,11 +5594,15 @@ export async function createAgentSession(
 	// captured on this line. The count at connect time is unchanged; what
 	// changes is that asking again later gets a later answer.
 	const taskStoreFor = (sessionScope: SessionScope): TaskStore =>
-		new DiskTaskStore({
-			paths,
-			session: { sessionId: sessionScope.sessionId },
-			tenantId: sessionScope.tenantId,
-		})
+		// With teams on, the lead works from the team's list, which every teammate shares; the team's
+		// name follows from the session, so the list is the same one before and after the first teammate.
+		teamsHost?.enabled().enabled === true
+			? teamsHost.taskStoreFor(teamNameFor(String(sessionScope.sessionId)))
+			: new DiskTaskStore({
+					paths,
+					session: { sessionId: sessionScope.sessionId },
+					tenantId: sessionScope.tenantId,
+				})
 	let selectedTaskStore: { scope: SessionScope; store: TaskStore } | undefined
 	let taskSelectionGeneration = 0
 	const resetTaskStore = () => {
@@ -5419,17 +5751,53 @@ export async function createAgentSession(
 	// capability.
 	const skillCatalog = await createSessionSkillCatalog({
 		cwd,
-		...(options.skills ? { config: options.skills } : {}),
+		...(options.skillsNow || options.skills ? { config: options.skillsNow ?? options.skills } : {}),
 		log: cliLogger(),
 	})
 	// One `skill` tool for file and plugin skills alike, told which directory
 	// the model can open for each: the real one on the host, the mounted one
 	// inside the sandbox, none when the sandbox does not mount it.
-	const skillTool = createSkillTool({
+	const loadSkill = createSkillTool({
 		resolveModelDirectory: createSkillDirectoryResolver({
 			sandboxMounts: () => (sandboxWorkspace === 'working-directory' ? directories : []),
 		}),
+		// The commands a skill holds run while it loads, as nested calls of the shell tool: the
+		// same gate, sandbox and tool as the model's own call.
+		shell: {
+			disabled: () => options.skillShellDisabled === true,
+			sourceOf: (name) => {
+				const file = skillCatalog.fileSkills.find((skill) => skill.name === name)
+				// A plugin's skill carries its own trust. A name that is neither a file skill nor a
+				// plugin's is one this session cannot place, and nothing unplaced runs commands.
+				if (file === undefined && pluginRuntime?.skills.has(name) !== true) {
+					return { source: 'remote', block: shellBlockFor('remote', false) }
+				}
+				const origin = file === undefined ? 'plugin' : file.source
+				const block = shellBlockFor(origin, options.folderTrusted === true || isTrusted(cwd))
+				return { source: origin, ...(block ? { block } : {}) }
+			},
+			hooks: () => pluginRuntime?.manager,
+			sessionId: () => String(scope.sessionId),
+			warn: (line) => pluginRuntime?.hookActivity.notify(line),
+		},
 	})
+	// The same tool, counting each first-page load by name for the plugin screen's usage
+	// figures. A conversation that is not kept leaves no trace, and a failed write is dropped.
+	const skillTool: typeof loadSkill = {
+		...loadSkill,
+		async execute(input, context) {
+			const result = await loadSkill.execute(input, context)
+			if (
+				result.success &&
+				!options.ephemeral &&
+				typeof input.name === 'string' &&
+				input.cursor === undefined
+			) {
+				recordSkillUse(input.name, result.output.length)
+			}
+			return result
+		},
+	}
 	const hasSaveSkillTool = (options.extraTools ?? []).some(
 		(tool) => tool.name === SAVE_SKILL_TOOL_NAME,
 	)
@@ -5494,6 +5862,22 @@ export async function createAgentSession(
 				: [],
 	})
 	if (pluginRuntime) toolsets.push(...pluginRuntime.manager.toolsets)
+	// Remote tool servers of installed plugins: in the roster from the start, connected only
+	// while their plugin is on and the person approved them (`mcp-approvals.json`, `plugins`).
+	const pluginRemote =
+		pluginRuntime && pluginRuntime.remoteServers().length > 0
+			? createPluginRemoteHost({
+					home: resolveNamzuHome(),
+					servers: pluginRuntime.remoteServers(),
+					isOn: (installId) => pluginRuntime.isInstalledOn(installId),
+					start: mcpStart,
+				})
+			: undefined
+	if (pluginRemote && pluginRuntime) {
+		toolsets.push(...pluginRemote.toolsets)
+		pluginRemote.sync()
+		pluginRuntime.onEnabledChange(() => pluginRemote.sync())
+	}
 	// Everything is composed by now but the deferred task tools, which no
 	// caller withholds.
 	const withheldTools = new Set(options.withheldTools ?? [])
@@ -5535,11 +5919,26 @@ export async function createAgentSession(
 	// active for the rest of the session, including after `namzu resume`,
 	// instead of being lost on the very next send.
 	const eagerToolNames = eagerToolsFor({ planApproval: options.planApproval && !options.ephemeral })
-	const sessionToolsets: readonly Toolset[] = toolsets.flatMap((ts) => {
-		const wrapped =
-			withheldTools.size > 0 ? filtered(ts, (tool) => !withheldTools.has(tool.name)) : ts
-		return toolLoadingDeferred ? deferExceptToolset(wrapped, eagerToolNames) : [wrapped]
-	})
+	const sessionToolsetsWith = (eager: readonly string[]): readonly Toolset[] =>
+		toolsets.flatMap((ts) => {
+			const wrapped =
+				withheldTools.size > 0 || options.onlyTools !== undefined
+					? filtered(
+							ts,
+							(tool) => !withheldTools.has(tool.name) && toolOnOffer(options.onlyTools, tool.name),
+						)
+					: ts
+			return toolLoadingDeferred ? deferExceptToolset(wrapped, eager) : [wrapped]
+		})
+	const delegationOffered =
+		(workflowHost !== undefined && options.workflow?.enabled !== false) ||
+		toolsets.some((ts) => ts.tools().some((tool) => tool.name === 'agent'))
+	const sessionToolsets: readonly Toolset[] = sessionToolsetsWith(
+		eagerToolsWithDelegation(eagerToolNames, delegationOffered),
+	)
+	// The same toolsets with the agent and workflow tools loaded, for a turn that
+	// is running or about to run delegated work. Built only when first needed.
+	let busySessionToolsets: readonly Toolset[] | undefined
 	// The memory section is written only for a session that holds the tool
 	// it teaches: a run that withholds `save_memory` would be told to use it.
 	// The answer is fixed at boot, so the prompt prefix stays byte-stable.
@@ -5567,7 +5966,9 @@ export async function createAgentSession(
 		...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
 		messages: () => [],
 	})
-	const browserDesktopRouting =
+	// Read per turn: computer use can be switched on after the session starts, and the host is
+	// only there from then.
+	const browserDesktopRouting = (): string | undefined =>
 		browserControl &&
 		browserUnavailable === undefined &&
 		computerUseHost?.capabilities.windowCapture === true &&
@@ -5576,9 +5977,13 @@ export async function createAgentSession(
 		typeof computerUseHost.executeWindow === 'function' &&
 		typeof computerUseHost.listWindows === 'function' &&
 		typeof computerUseHost.focusWindow === 'function' &&
-		manager.get('browser') &&
-		manager.get('computer_use')
-			? NAMZU_BROWSER_DESKTOP_ROUTING
+		liveManager().get('browser') &&
+		liveManager().get('computer_use')
+			? browserWindowRouting(
+					elicitationHost.ask === undefined
+						? 'look'
+						: (options.readBrowserWindows?.() ?? options.browserWindows ?? 'ask'),
+				)
 			: undefined
 	// How to go about a web task, said only where the browser tools are
 	// mounted and can run.
@@ -5655,6 +6060,7 @@ export async function createAgentSession(
 			contextWindowTokens: resolveContextWindow(options.compaction?.contextWindowTokens, turnModel)
 				.tokens,
 			...(sessionPlugins ? { pluginSkills: sessionPlugins.skills } : {}),
+			...(mcp.skills ? { mcpSkills: mcp.skills } : {}),
 			skillHooks,
 		})
 	// The latest system prompt a turn assembled, kept for `/context`.
@@ -5832,6 +6238,7 @@ export async function createAgentSession(
 						.then(() => sessionPlugins.close())
 				: undefined,
 			mcp.close(),
+			pluginRemote?.close(),
 			computerUseHost?.dispose(),
 			browserControl?.dispose(),
 			codeAnalysis?.dispose(),
@@ -5930,6 +6337,33 @@ export async function createAgentSession(
 		const failedOn = routeHistory.take(sessionId)
 		if (!routing) return undefined
 		try {
+			// A turn that carries the person's own picture must not be routed to a
+			// model that cannot read it: the kernel would refuse it. Ask each tier's
+			// driver first; a tier whose provider cannot be built counts as unknown.
+			const latestUser = [...messages].reverse().find((m) => m.role === 'user')
+			const hasImage =
+				latestUser?.role === 'user' &&
+				(latestUser.attachments ?? []).some((a) => (a.type ?? 'image') === 'image')
+			const textOnlyTiers = new Set<string>()
+			if (hasImage) {
+				for (const target of [routing.tiers?.fast, routing.tiers?.big]) {
+					if (!target) continue
+					try {
+						const providerId = target.provider as ProviderId
+						if (!findDetected(detected, providerId)) continue
+						await ensureRegistered(providerId)
+						const credential = await currentCredentialFor(providerId, signal)
+						const candidate = constructProvider(providerId, credential, target.model, {
+							sessionId,
+						})
+						if (!textOnlyModels.reads(candidate, target.model)) {
+							textOnlyTiers.add(`${target.provider}/${target.model}`)
+						}
+					} catch {
+						// Unknown counts as reading images; the kernel is the backstop.
+					}
+				}
+			}
 			const routed = await routeModel(
 				{
 					task: lastPromptText(messages),
@@ -5941,6 +6375,7 @@ export async function createAgentSession(
 						// tier out.
 						usesComputerUse: options.enableComputerUse === true && conversationDrovePc(messages),
 						usesPal: false,
+						...(hasImage ? { hasImage: true } : {}),
 						...(failedOn ? { previousTurnFailedOnTier: failedOn } : {}),
 					},
 					signal,
@@ -5954,6 +6389,7 @@ export async function createAgentSession(
 							found.entry.constructible && canSelectModel(found.entry, found.apiKey, target.model)
 						)
 					},
+					readsImages: (target) => !textOnlyTiers.has(`${target.provider}/${target.model}`),
 					logger: cliLogger(),
 				},
 			)
@@ -6055,7 +6491,7 @@ export async function createAgentSession(
 			// A turn parked on a question and resumed here belongs to a conversation
 			// whose skills had hooks: they are back before the parked call goes on.
 			await putSkillHooksBack(entry.sessionId, true)
-			const curatedMemory = readMemory(undefined, cwd)
+			const curatedMemory = options.bare ? NO_CURATED_MEMORY : readMemory(undefined, cwd)
 			for (const notice of formatMemoryDiagnostics(curatedMemory)) cliLogger().warn(notice)
 			const storedMemory = await storedMemoryPrompt()
 			if (storedMemory.notice) cliLogger().warn(storedMemory.notice)
@@ -6066,6 +6502,8 @@ export async function createAgentSession(
 				...scratchpadFact(paths, entry.sessionId),
 				boundary: boundaryFor(false),
 				...(wsl ? { wsl } : {}),
+				skills: { save: hasSaveSkillTool },
+				...(computerUseOffered ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
 				options.planApproval && !options.ephemeral
@@ -6074,11 +6512,13 @@ export async function createAgentSession(
 			const systemPrompt = composeSessionSystemPrompt(
 				sessionPromptInput(
 					{
-						browserDesktopRouting,
+						browserDesktopRouting: browserDesktopRouting(),
 						browserWebTask,
 						palBlock: palPromptBlock(),
 						environment: environmentPrompt,
 						withheldTools: options.withheldTools,
+						onlyTools: options.onlyTools,
+						systemOverride: options.replaceSystem,
 						memoryGuidance,
 						shellEscapeGuidance,
 						questionGuidance,
@@ -6190,16 +6630,13 @@ export async function createAgentSession(
 					...(turnSkills.registry ? { skillRegistry: turnSkills.registry } : {}),
 					...(turnSkills.manifest ? { skills: turnSkills.manifest } : {}),
 					taskStore: turnTaskStore,
+					...(isClaimableTaskStore(turnTaskStore) ? { taskMember: TEAM_LEAD_NAME } : {}),
 					...(webCapability ? { web: webCapability } : {}),
 					// The same availability the original turn registered under.
 					// A resumed turn re-registers the task tools; leaving them at
 					// the kernel's `deferred` default would hand the model a plan
 					// it started with active tools and can no longer update.
-					runtimeToolOverrides: {
-						task_create: 'active',
-						task_update: 'active',
-						task_list: 'active',
-					},
+					runtimeToolOverrides: runtimeToolOverridesFor(options.onlyTools, 'active'),
 					...(subagentRuntime
 						? {
 								taskScheduler: await subagentRuntime.gatewayForTurn(entry.turnId),
@@ -6685,6 +7122,25 @@ export async function createAgentSession(
 					},
 				}
 			: {}),
+		skillShell: createSessionSkillShell({
+			cwd: () => cwd,
+			roots: () => [cwd, ...directories],
+			disabled: () => options.skillShellDisabled === true,
+			trusted: () => options.folderTrusted === true || isTrusted(cwd),
+			gate: () => new AuthorizationGate(gateFor(sessionRules), cliLogger()),
+			hooks: () => pluginRuntime?.manager,
+			sessionId: () => String(scope.sessionId),
+			sandbox: () =>
+				sandbox.provider
+					? {
+							provider: sandbox.provider,
+							workspace: sandboxWorkspace,
+							additionalDirectories: [...directories],
+						}
+					: undefined,
+			mode: () => readHookMode?.() ?? options.permissionMode,
+			warn: (line) => pluginRuntime?.hookActivity.notify(line),
+		}),
 		pluginCommandDirs: pluginFiles.commands,
 		agentIds: allowedAgentIds,
 		currentTaskStore,
@@ -6879,6 +7335,7 @@ export async function createAgentSession(
 		...(subagentRuntime
 			? {
 					subagents: subagentRuntime.activity,
+					...(subagentRuntime.team ? { team: subagentRuntime.team } : {}),
 					onSubagentReport: (
 						listener: (report: {
 							readonly parentSessionId: string
@@ -6895,6 +7352,9 @@ export async function createAgentSession(
 					onSubagentCompletion: (listener: (completion: SubagentCompletion) => void) =>
 						subagentRuntime?.onBackgroundCompletion(listener) ?? (() => {}),
 					stopSubagent: (viewId: string) => subagentRuntime?.stopChild(viewId) ?? false,
+					interruptTeammate: (viewId: string) =>
+						subagentRuntime?.interruptTeammate(viewId) ?? false,
+					teammateAsking: (request) => subagentRuntime?.teammateAsking(request),
 					messageSubagent: (viewId: string, message: string, opts?: SendOptions) =>
 						operations.promise(opts?.signal, async (signal) => {
 							const runtime = subagentRuntime
@@ -7063,6 +7523,12 @@ export async function createAgentSession(
 			return mcp.failed
 		},
 		mcpStatus: () => mcp.current(),
+		...(pluginRemote
+			? {
+					pluginRemoteStatus: () => pluginRemote.status(),
+					syncPluginServers: () => pluginRemote.sync(),
+				}
+			: {}),
 		mcpActions: (review) =>
 			mcpPersonActions({
 				connection: mcp,
@@ -7070,6 +7536,18 @@ export async function createAgentSession(
 				gate: () => new AuthorizationGate(gateFor(sessionRules), cliLogger()),
 				...review,
 			}),
+		...(mcp.skills
+			? {
+					mcpSkillMenu: {
+						list: () =>
+							mcp.skills?.list().map((item) => ({
+								name: item.name,
+								description: item.skill.metadata.description,
+							})) ?? [],
+						onChange: (listener: () => void) => mcp.skills?.onChange(listener) ?? (() => {}),
+					},
+				}
+			: {}),
 		mcpResources: {
 			// Background picker discovery has nobody to review it. Explicit asks
 			// therefore wait for /mcp resources, which supplies the review screen.
@@ -7217,16 +7695,22 @@ export async function createAgentSession(
 		promptExemptTools: () =>
 			promptExemptToolNames(liveManager()).filter((name) => !goalToolNames.has(name)),
 		describeComputerUseRef: (ref) => computerUseTool?.describeUiRef(ref),
+		revokeComputerBrowser: (app) => computerUseTool?.revokeBrowserGrant(app) ?? false,
 		describeComputerUseCall: async (name, input) => {
 			if (name !== COMPUTER_USE_TOOL_NAME || !computerUseTool) return undefined
 			const apps = await computerUseTool.appsOf(input)
 			const app = apps[0]
 			const consequence = computerUseTool.consequence(input)
+			// Browsers this call acts in that the engine will put its own question about: a host that
+			// draws an application card asks once, in the browser's words, instead of twice.
+			// Only a call that acts is asked about: looking is free (the tool decides).
+			const browserAsk = computerUseTool.browserAsk(input, apps)
 			return app || consequence
 				? {
 						...(app ? { app } : {}),
 						...(apps.length > 1 ? { apps } : {}),
 						...(consequence ? { consequence } : {}),
+						...(browserAsk.length > 0 ? { browserAsk } : {}),
 					}
 				: undefined
 		},
@@ -7256,8 +7740,35 @@ export async function createAgentSession(
 					// inherit an addition made below (an extra toolset). No
 					// fork — an extra toolset for this send only, alongside the
 					// session's own (plan.md v3 §8).
+					// Computer use follows its setting between messages: read it before anything
+					// below builds a request, and let the session's tool list adopt a tool that
+					// has just been started.
+					await computerUseLive?.refresh()
+					liveManager()
 					let runToolsets: readonly Toolset[] = sessionToolsets
 					let runManager: ToolManager = manager
+					// A turn that works with delegated work holds its task tools already loaded,
+					// so it never spends a search to read a status or wait for a result.
+					const delegationBusy = delegationIsBusy({
+						hypermode: opts?.hypermode === true,
+						liveAgents: subagentRuntime?.liveChildSessionIds().size ?? 0,
+						// Owners are read against every run (ownedBy forgets a run the
+						// registry no longer holds), then narrowed to the ones still running.
+						runningWorkflows: workflowOwners
+							.ownedBy(scope.sessionId, workflowHost?.registry.list() ?? [])
+							.filter((run) => run.status === 'running').length,
+					})
+					if (delegationBusy && toolLoadingDeferred) {
+						busySessionToolsets ??= sessionToolsetsWith(
+							eagerToolsWithDelegation(eagerToolNames, true),
+						)
+						runToolsets = busySessionToolsets
+						runManager = new ToolManager({
+							toolsets: runToolsets,
+							...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
+							messages: () => [],
+						})
+					}
 					lastSendInteractive = opts?.onPermission !== undefined
 					const turnScope = { ...scope }
 					// The plan file, when this session has a plan mode: the one write
@@ -7373,11 +7884,12 @@ export async function createAgentSession(
 						const turnSkills = await turnSkillsFor(autoRoute?.model ?? model)
 						const turnProvider = autoRoute?.provider ?? providerForSession(turnScope.sessionId)
 						turnReadsImages = textOnlyModels.reads(turnProvider, autoRoute?.model ?? model)
+						turnModel = autoRoute?.model ?? model
 						// `toolLoadingDeferred` is already baked into
 						// `sessionToolsets` (see its construction above) — availability
 						// is derived from the turn's own revealed-tool history now, not
 						// forked per send, so there is nothing to redo here.
-						const curatedMemory = readMemory(undefined, cwd)
+						const curatedMemory = options.bare ? NO_CURATED_MEMORY : readMemory(undefined, cwd)
 						for (const notice of formatMemoryDiagnostics(curatedMemory)) {
 							yield { kind: 'context' as const, text: notice, shed: false }
 						}
@@ -7413,6 +7925,10 @@ export async function createAgentSession(
 								boundary: boundaryFor(opts?.onPermission !== undefined, undefined),
 								...(wsl ? { wsl } : {}),
 								...(options.desktop ? { host: 'desktop' as const } : {}),
+								skills: { save: hasSaveSkillTool },
+								...(computerUseOffered
+									? { computerUseOffer: true, ...computerUseFailureFact() }
+									: {}),
 							},
 							{ stable: true },
 						)
@@ -7468,14 +7984,17 @@ export async function createAgentSession(
 						const workflowOffer =
 							workflowHost !== undefined &&
 							opts?.workflowReview !== undefined &&
-							options.workflow?.enabled !== false
+							options.workflow?.enabled !== false &&
+							toolOnOffer(options.onlyTools, 'workflow')
 						if (workflowOffer && workflowHost) {
 							const workflowToolset = toolset('workflow', [workflowHost.tool])
 							// Its schema is the largest of any tool and most turns never run a
 							// workflow: a deferring session lists it and loads it on request.
 							runToolsets = [
 								...runToolsets,
-								toolLoadingDeferred ? deferred(workflowToolset) : workflowToolset,
+								toolLoadingDeferred && !delegationBusy
+									? deferred(workflowToolset)
+									: workflowToolset,
 							]
 							if (runManager !== manager) runManager.dispose()
 							runManager = new ToolManager({
@@ -7487,11 +8006,13 @@ export async function createAgentSession(
 						const systemPrompt = composeSessionSystemPrompt(
 							sessionPromptInput(
 								{
-									browserDesktopRouting,
+									browserDesktopRouting: browserDesktopRouting(),
 									browserWebTask,
 									palBlock: palPromptBlock(),
 									environment: environmentPrompt,
 									withheldTools: options.withheldTools,
+									onlyTools: options.onlyTools,
+									systemOverride: options.replaceSystem,
 									memoryGuidance,
 									shellEscapeGuidance,
 									questionGuidance,
@@ -7615,6 +8136,7 @@ export async function createAgentSession(
 							)
 						const reminderSource = createCliReminderSource({
 							mode: () => modeControl.current(),
+							memoryTools: memoryGuidance !== undefined,
 							...(quietStretch ? { quietStretch } : {}),
 							...{
 								environment: () => ({
@@ -7804,7 +8326,11 @@ export async function createAgentSession(
 								...(goalConfirmation ? { goalConfirmation } : {}),
 								...(options.handBack === true ? { handBack: true } : {}),
 								workingDirectory: cwd,
-								...(directories.length > 0 ? { additionalDirectories: [...directories] } : {}),
+								...(() => {
+									const generated = generatedImagesFolder(turnScope.sessionId)
+									const roots = generated ? [...directories, generated] : [...directories]
+									return roots.length > 0 ? { additionalDirectories: roots } : {}
+								})(),
 								escalation,
 								limits: turnLimits,
 								sandboxWorkspace,
@@ -7842,6 +8368,7 @@ export async function createAgentSession(
 									...(opts?.liveModel ? [createLiveModelStep(opts.liveModel)] : []),
 								],
 								taskStore: turnTaskStore,
+								...(isClaimableTaskStore(turnTaskStore) ? { taskMember: TEAM_LEAD_NAME } : {}),
 								reminders: reminderSource,
 								// The mode reminders already tell the model about a mode
 								// change, once, after the history; the kernel's own notice
@@ -7875,11 +8402,10 @@ export async function createAgentSession(
 								...(turnWebSearch ? { webSearch: turnWebSearch } : {}),
 								// Tasks join this turn's registry inside query, after the fork.
 								// Keep the existing eager path unless deferral was requested.
-								runtimeToolOverrides: {
-									task_create: toolLoadingDeferred ? 'deferred' : 'active',
-									task_update: toolLoadingDeferred ? 'deferred' : 'active',
-									task_list: toolLoadingDeferred ? 'deferred' : 'active',
-								},
+								runtimeToolOverrides: runtimeToolOverridesFor(
+									options.onlyTools,
+									toolLoadingDeferred ? 'deferred' : 'active',
+								),
 								onSessionEvent: (event) => {
 									// A model that refused an image: remember it, so the next turn
 									// does not make the refused request again.
@@ -8726,7 +9252,7 @@ function mintScope(projectId: ProjectId, sessionId?: SessionId): SessionScope {
 // Pre-execution safety gate: the dangerous-command floor reads what a shell
 // line RUNS. What cannot be undone (`rm -rf /`, the home folder or a top-level
 // directory, mkfs, a raw write to a device, a fork bomb, a world-writable root)
-// is refused in every mode, --yolo included. What is a person's call (sudo,
+// is refused in every mode, --dangerously-skip-permissions included. What is a person's call (sudo,
 // su -, ssh user@host, eval, a download piped into a shell) is a question in
 // the modes that ask, and runs in bypass and auto like any other ask. Read-only
 // tools that reach nothing outside are auto-allowed (a network tool is asked
@@ -8918,6 +9444,8 @@ interface TurnParams {
 	/** Whether a batch the rules allow still goes to `resumeHandler` (plan mode). */
 	readonly reviewAllowedCalls?: () => boolean
 	readonly taskStore: TaskStore
+	/** The name the lead's task tools claim under when `taskStore` is the list a team shares. */
+	readonly taskMember?: string
 	/** Hidden reminders for each model request; see `AgentSessionOptions.reminders`. */
 	readonly reminders?: ReminderSource
 	/** Whether the kernel also tells the model about a mode change; see `QueryParams`. */
@@ -9002,6 +9530,7 @@ async function* runTurn({
 	onApprovalPolicy,
 	reviewAllowedCalls,
 	taskStore,
+	taskMember,
 	reminders,
 	announceApprovalPolicyChange,
 	systemPrompt,
@@ -9078,6 +9607,7 @@ async function* runTurn({
 			// turn. An admitted send owns the exact turn-scoped authority above.
 			...(!opts?.goalRound ? { deniedTools: SESSION_GOAL_TOOL_NAMES } : {}),
 			taskStore,
+			...(taskMember !== undefined ? { taskMember } : {}),
 			...(taskGateway ? { taskScheduler: taskGateway } : {}),
 			// `gateFor`, not the bare default: the default's `rules` is a hardcoded
 			// empty array, so passing it here discarded the operator's rules on the
@@ -9336,7 +9866,7 @@ export interface ReviewExtras {
 	 * on it, or (`unavailable`) gave no verdict often enough that the turn ended.
 	 */
 	readonly onClassifierLimit?: (event: {
-		readonly limit: 'consecutive' | 'total' | 'unavailable'
+		readonly limit: 'consecutive' | 'total' | 'unavailable' | 'asked'
 		readonly reason: string
 	}) => void
 	/** The conversation was too long for the classifier to read. */
@@ -9371,6 +9901,8 @@ function reviewOptionsOf(mode: PermissionMode, extras: ReviewExtras) {
 								onClassifierLimit: extras.onClassifierLimit,
 								onClassifierUnavailable: ({ reason }: { readonly reason: string }) =>
 									extras.onClassifierLimit?.({ limit: 'unavailable', reason }),
+								onClassifierFellBack: ({ reason }: { readonly reason: string }) =>
+									extras.onClassifierLimit?.({ limit: 'asked', reason }),
 							}
 						: {}),
 					...(extras.onClassifierTranscriptTooLong
@@ -9642,6 +10174,7 @@ export function toAgentEvent(
 							hosted: true,
 							...(event.tool.query ? { target: event.tool.query } : {}),
 							...(event.tool.results !== undefined ? { results: event.tool.results } : {}),
+							...(event.tool.searches !== undefined ? { searches: event.tool.searches } : {}),
 						}
 			return event.tool.status === 'running'
 				? {
@@ -9807,9 +10340,11 @@ export function toAgentEvent(
 		case 'tool_completed': {
 			// A connector's answer reaches the model inside a frame that marks where it
 			// came from; the person reads what the server said, without the frame.
-			const shown = event.toolName.startsWith('mcp__')
-				? (untrustedEnvelopeBody(event.result) ?? event.result)
-				: withoutJobFooter(event.toolName, event.result)
+			const shown = withoutUntrustedFrames(
+				event.toolName.startsWith('mcp__')
+					? (untrustedEnvelopeBody(event.result) ?? event.result)
+					: withoutJobFooter(event.toolName, event.result),
+			)
 			const presented =
 				admitToolView(event.presentation) ??
 				presenter.presentResult(
@@ -9850,8 +10385,22 @@ export function toAgentEvent(
 				view.kind === 'terminal' && view.output.trim().length > 0
 					? resultToLines(view.output)[0]
 					: undefined
+			// A tool the application owns says how it came out in one line of its own;
+			// the model's body (JSON, a list of descriptions) is not drawn under it.
+			const ownedLine =
+				!event.isError &&
+				hasOwnedView(event.toolName) &&
+				view.kind === 'generic' &&
+				!view.visibility
+					? view.label
+					: ''
 			const summary =
-				unknownTool ?? (first !== undefined ? resultSummaryLine(first) : firstLine(shown))
+				unknownTool ??
+				(ownedLine.length > 0
+					? ownedLine
+					: first !== undefined
+						? resultSummaryLine(first)
+						: firstLine(shown))
 			// A plain failure line replaces the summary row, so the first output
 			// line is no longer said above and stays in the body.
 			const short =
@@ -9868,12 +10417,14 @@ export function toAgentEvent(
 			// the receipt's own first line.
 			const headline = event.isError ? undefined : factsHeadline(event.facts)
 			const withoutRepeatedSummary =
-				plainFailure === undefined &&
-				first !== undefined &&
-				detail?.[0] === first &&
-				summarySaysAll(first, summary)
-					? detail.slice(1)
-					: detail
+				ownedLine.length > 0
+					? undefined
+					: plainFailure === undefined &&
+							first !== undefined &&
+							detail?.[0] === first &&
+							summarySaysAll(first, summary)
+						? detail.slice(1)
+						: detail
 			return {
 				kind: 'tool-end',
 				output: withoutJobFooter(event.toolName, event.result),

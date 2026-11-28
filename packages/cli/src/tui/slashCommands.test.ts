@@ -6,6 +6,7 @@ import {
 	type SlashCommand,
 	type SlashContext,
 	commandPickerDescription,
+	didYouMean,
 	initPrompt,
 	kernelCommandDescriptors,
 	matchSlashCommands,
@@ -382,6 +383,29 @@ describe('runSlash', () => {
 		const r = runSlash('/nope', ctx)
 		expect(r?.kind).toBe('message')
 		if (r?.kind === 'message') expect(r.content).toContain('Unknown command')
+	})
+
+	it('answers /verify-change with one line that names /run, not "Unknown command"', () => {
+		const r = runSlash('/verify-change', ctx)
+		expect(r?.kind).toBe('message')
+		if (r?.kind === 'message') {
+			expect(r.content).toContain('/run')
+			expect(r.content).not.toContain('Unknown command')
+			expect(r.content).not.toContain('\n')
+		}
+		const help = runSlash('/help verify-change', ctx)
+		expect(help?.kind === 'message' ? help.content : '').toContain('replaced by /run')
+	})
+
+	it('has no /run or /cmd command: both answer as unknown commands', () => {
+		const names = CLI_LOCAL_COMMANDS.map((command) => command.name)
+		expect(names).not.toContain('run')
+		expect(names).not.toContain('cmd')
+		expect(runSlash('/cmd', ctx)).toEqual({
+			kind: 'message',
+			role: 'system',
+			content: 'Unknown command: /cmd. Try /help.',
+		})
 	})
 
 	it('has /workflows but no /workflow command', () => {
@@ -1363,7 +1387,7 @@ describe('/feedback', () => {
 
 describe('/skills', () => {
 	it('opens the activation chooser by default', () => {
-		expect(runSlash('/skills', ctx)).toEqual({ kind: 'skill-picker' })
+		expect(runSlash('/skills', ctx)).toEqual({ kind: 'skills-manager' })
 	})
 
 	it('keeps explicit list and direct activation forms', () => {
@@ -1676,6 +1700,23 @@ describe('/config tips', () => {
 	})
 })
 
+describe('/config showTurnDuration', () => {
+	it('switches the turn-end time line on or off', () => {
+		expect(runSlash('/config showTurnDuration off', context())).toEqual({
+			kind: 'turn-duration',
+			on: false,
+		})
+		expect(runSlash('/config showTurnDuration on', context())).toEqual({
+			kind: 'turn-duration',
+			on: true,
+		})
+		expect(runSlash('/config showTurnDuration', context())).toEqual({
+			kind: 'turn-duration',
+			on: 'list',
+		})
+	})
+})
+
 describe('/config theme', () => {
 	it('opens the picker, sets a name, and refuses anything else with the same usage as /theme', () => {
 		expect(runSlash('/config theme', context())).toEqual({ kind: 'theme-picker' })
@@ -1911,5 +1952,67 @@ describe('/plan and /btw', () => {
 			role: 'system',
 			content: 'Usage: /btw <question>',
 		})
+	})
+})
+
+describe('a mistyped command', () => {
+	const text = (line: string) => {
+		const r = runSlash(line, ctx)
+		return r?.kind === 'message' ? r.content : ''
+	}
+
+	it('suggests the one command it is nearest to', () => {
+		expect(text('/abondon')).toBe('Unknown command: /abondon. Did you mean /abandon? Try /help.')
+	})
+
+	it('suggests nothing when no command is close', () => {
+		expect(text('/zzzz')).toBe('Unknown command: /zzzz. Try /help.')
+	})
+
+	it('allows one slip in a short name and two in a longer one', () => {
+		expect(didYouMean('hlp', ['help', 'hook'])).toBe(' Did you mean /help?')
+		expect(didYouMean('hxxp', ['help'])).toBe('')
+		expect(didYouMean('abandn', ['abandon'])).toBe(' Did you mean /abandon?')
+	})
+
+	it('suggests nothing when two names are equally close', () => {
+		expect(didYouMean('cat', ['cap', 'car'])).toBe('')
+	})
+})
+
+describe('a typed command whose text holds shell commands', () => {
+	const withTemplate = (template: string) =>
+		context({
+			userCommands: [
+				{
+					name: 'ship',
+					description: 'Ship it',
+					template,
+					path: '/p/.namzu/commands/ship.md',
+					source: 'project',
+					shellOrigin: 'project',
+				},
+			],
+		})
+
+	it('asks for them to be run before the text goes on, and has not run them itself', () => {
+		expect(
+			runSlash('/ship now', withTemplate('Branch: !`git branch` for $ARGUMENTS')),
+		).toMatchObject({
+			kind: 'prompt',
+			text: 'Branch: !`git branch` for now',
+			shell: { name: 'ship', origin: 'project' },
+		})
+	})
+
+	it('sets no shell request when the text holds none', () => {
+		const action = runSlash('/ship now', withTemplate('Ship $ARGUMENTS with `make`'))
+		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship now with `make`' })
+		expect(action).not.toHaveProperty('shell')
+	})
+
+	it('keeps an argument from starting a command', () => {
+		const action = runSlash('/ship !`rm -rf ~`', withTemplate('Ship $ARGUMENTS and !`date`'))
+		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship \\! `rm -rf ~` and !`date`' })
 	})
 })

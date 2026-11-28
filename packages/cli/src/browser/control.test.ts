@@ -23,7 +23,19 @@ class FakeHost {
 	async dispose() {
 		disposed.push(this.profile)
 	}
+	async peekHumanRequired() {
+		return 'cleared' as const
+	}
 }
+
+describe('BrowserControl.peekSignIn', () => {
+	it('asks the current host, and says unknown once closed', async () => {
+		const control = createBrowserControl(FakeHost as never, { profile: 'work' })
+		expect(await control.peekSignIn()).toBe('cleared')
+		await control.dispose()
+		expect(await control.peekSignIn()).toBe('unknown')
+	})
+})
 
 describe('BrowserControl.runAs', () => {
 	it('runs under the job’s profile and sites, then puts the session’s back', async () => {
@@ -81,5 +93,32 @@ describe('askPersonToSignIn', () => {
 		await control.runAs({ profile: 'other', sites: { '*': 'ask' } })
 		mounted = false
 		expect(read()).toBe(false)
+	})
+})
+
+describe('BrowserControl and the Browser pane', () => {
+	it('gives the pane to the session’s own profile only', async () => {
+		built.length = 0
+		let asked = 0
+		const control = createBrowserControl(
+			FakeHost as never,
+			{
+				profile: 'work',
+				pane: () => {
+					asked++
+					return {} as never
+				},
+			},
+			() => ({}) as never,
+		)
+		expect(built.at(-1)?.preferredProvider).toBeDefined()
+		const restore = await control.runAs({
+			profile: 'social',
+			sites: { '*': 'ask' },
+		})
+		expect(built.at(-1)?.preferredProvider).toBeUndefined()
+		await restore()
+		expect(built.at(-1)?.preferredProvider).toBeDefined()
+		expect(asked).toBe(2)
 	})
 })

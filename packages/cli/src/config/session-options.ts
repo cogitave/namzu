@@ -34,12 +34,14 @@ export type ConfigSessionOptions = Pick<
 	| 'learningObservations'
 	| 'permissionSettings'
 	| 'mcpServers'
+	| 'disableMcpSkills'
 	| 'plugins'
 	| 'skills'
 	| 'web'
 	| 'smallModel'
 	| 'hooks'
 	| 'hooksSwitch'
+	| 'skillShellDisabled'
 	| 'compaction'
 	| 'memory'
 	| 'limits'
@@ -53,8 +55,10 @@ export type ConfigSessionOptions = Pick<
 	| 'decision'
 	| 'toolResultScreens'
 	| 'codeAnalysis'
+	| 'imageGeneration'
 	| 'additionalDirectories'
 	| 'deniedComputerApps'
+	| 'browserWindows'
 >
 
 /**
@@ -101,6 +105,7 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	computerUse: 'deniedComputerApps',
 	browser: 'excluded: the browser needs a host to own it (Desktop builds it in the ACP host)',
 	codeAnalysis: 'codeAnalysis',
+	imageGeneration: 'imageGeneration',
 	decision: 'decision',
 	model: 'excluded: picks the model, which the host decides with `routing` and its provider flags',
 	routing: 'excluded: only a host that routes (Auto) passes it, and each decides when',
@@ -108,6 +113,8 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	hooks: 'hooks',
 	disableHooks: 'hooksSwitch',
 	hooksManagedOnly: 'hooksSwitch',
+	disableMcpSkills: 'disableMcpSkills',
+	disableSkillShellExecution: 'skillShellDisabled',
 	additionalDirectories: 'additionalDirectories',
 	toolResultScreens: 'toolResultScreens',
 	compaction: 'compaction',
@@ -116,6 +123,8 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	tui: 'excluded: terminal display settings',
 	updates: 'excluded: the self-updater, not a session',
 	network: 'excluded: read by the terminal app that runs the Namzu network, not by a session',
+	teams:
+		'excluded: read at each named Agent call through the teams gate (`integrations/teams/enabled.ts`), not carried in the session options',
 	modelCatalogueRefresh: 'excluded: read by the catalogue refresher at start, not by a session',
 	shareDesktopSignIn: 'excluded: read where a stored sign-in is looked up, not by a session',
 	hypermode: 'excluded: a per-turn send option, see `turnOptionsFromConfig`',
@@ -144,12 +153,14 @@ export function sessionOptionsFromConfig(
 		learningObservations: config.learningObservations !== false,
 		...(config.permissionSettings ? { permissionSettings: config.permissionSettings } : {}),
 		...(mcpServers ? { mcpServers } : {}),
+		...(config.disableMcpSkills === true ? { disableMcpSkills: true } : {}),
 		...(config.plugins ? { plugins: config.plugins } : {}),
 		...(config.skills ? { skills: config.skills } : {}),
 		...(config.web ? { web: config.web } : {}),
 		...(config.smallModel ? { smallModel: config.smallModel } : {}),
 		...(config.hooks ? { hooks: config.hooks } : {}),
 		...(hooksSwitch ? { hooksSwitch } : {}),
+		...(config.disableSkillShellExecution === true ? { skillShellDisabled: true } : {}),
 		...(config.compaction ? { compaction: config.compaction } : {}),
 		...(config.memory ? { memory: config.memory } : {}),
 		...(Object.keys(limits).length > 0 ? { limits } : {}),
@@ -162,9 +173,13 @@ export function sessionOptionsFromConfig(
 		...(config.sandbox ? { sandbox: config.sandbox } : {}),
 		...(config.decision ? { decision: config.decision } : {}),
 		...(config.codeAnalysis ? { codeAnalysis: config.codeAnalysis } : {}),
+		...(config.imageGeneration ? { imageGeneration: config.imageGeneration } : {}),
 		...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
 		...(config.computerUse?.deniedApps?.length
 			? { deniedComputerApps: config.computerUse.deniedApps }
+			: {}),
+		...(config.computerUse?.browserWindows
+			? { browserWindows: config.computerUse.browserWindows }
 			: {}),
 		// `!== undefined`, not truthiness: an empty list is the operator turning
 		// the default screen OFF, and a falsy check would drop it.

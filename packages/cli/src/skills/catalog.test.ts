@@ -28,6 +28,26 @@ afterEach(() => {
 	removeTempDir(system)
 })
 
+/** The built-ins that ship, in the order the manifest lists them. */
+const ALL_BUILTINS = [
+	'batch',
+	'browser-automation',
+	'commit',
+	'debug',
+	'document',
+	'fewer-permission-prompts',
+	'pdf',
+	'pr',
+	'review-changes',
+	'run',
+	'run-skill-generator',
+	'schedule-task',
+	'security-review',
+	'simplify',
+	'skill-creator',
+	'update-config',
+]
+
 function skillAt(skillsDir: string, name: string, description: string, extra = ''): void {
 	mkdirSync(join(skillsDir, name), { recursive: true })
 	writeFileSync(
@@ -92,6 +112,23 @@ describe('the session skill catalog', () => {
 		const next = await cat.forTurn({ toolNames: [], contextWindowTokens: 200_000 })
 		expect(next.manifest?.[0]?.body).toBeUndefined()
 		expect(renderSkillsSection(next.manifest)).not.toContain('## Loaded Skills')
+	})
+
+	it('offers a skill that needs Agent and the web tools only when all three exist', async () => {
+		skillAt(
+			project(),
+			'research',
+			'researches the web',
+			'metadata:\n  namzu-requires-tools: "Agent, web_search, web_fetch"\n',
+		)
+		const cat = await catalog()
+		const names = async (toolNames: string[]) =>
+			(await cat.forTurn({ toolNames, contextWindowTokens: 200_000 })).manifest?.map(
+				(s) => s.metadata.name,
+			)
+		expect(await names(['Agent', 'web_fetch'])).toBeUndefined()
+		expect(await names(['web_search', 'web_fetch'])).toBeUndefined()
+		expect(await names(['Agent', 'web_search', 'web_fetch'])).toEqual(['research'])
 	})
 
 	it('hides a skill whose required tools the session lacks, from the manifest and the tool', async () => {
@@ -163,46 +200,42 @@ describe('the session skill catalog', () => {
 		expect((small.manifest ?? []).length).toBeLessThan(described.length)
 	})
 
-	it('offers the shipped built-ins, the two review skills included, in full on a 32k window', async () => {
+	it('offers the shipped built-ins, the run skills included, in full on a 48k window', async () => {
 		const real = await createSessionSkillCatalog({
 			cwd,
 			home,
 			systemDir: systemSkillsDir(),
 		})
 		// Every entry pays for the skill's own path, and a checkout sits under a longer one than an
-		// install, so this reads the shipped set on a window a little over 32k;
-		// builtin-skills.test.ts holds the 32k fit with an install-length path.
+		// install, so this reads the shipped set on a window a little over 40k;
+		// builtin-skills.test.ts holds the 40k fit with an install-length path.
 		const withTools = await real.forTurn({
 			toolNames: ['browser', 'schedule'],
-			contextWindowTokens: 40_000,
+			contextWindowTokens: 48_000,
 		})
-		expect(withTools.manifest?.map((s) => s.metadata.name)).toEqual([
-			'browser-automation',
-			'document',
-			'review-changes',
-			'schedule-task',
-			'skill-creator',
-			'verify-change',
-		])
+		expect(withTools.manifest?.map((s) => s.metadata.name)).toEqual(ALL_BUILTINS)
 		expect(withTools.overflow).toEqual([])
 		expect(withTools.overflowNote).toBeNull()
 
 		// Without the browser and schedule tools those two are hidden; the rest stay.
 		const bare = await real.forTurn({
 			toolNames: [],
-			contextWindowTokens: 40_000,
+			contextWindowTokens: 48_000,
 		})
-		expect(bare.manifest?.map((s) => s.metadata.name)).toEqual([
-			'document',
-			'review-changes',
-			'skill-creator',
-			'verify-change',
-		])
+		expect(bare.manifest?.map((s) => s.metadata.name)).toEqual(
+			ALL_BUILTINS.filter((name) => name !== 'browser-automation' && name !== 'schedule-task'),
+		)
 		const loaded = await callSkillTool(bare.registry!, {
-			name: 'verify-change',
+			name: 'run',
 		})
 		expect(loaded.success).toBe(true)
-		expect(loaded.output).toContain('Proving a change works')
+		expect(loaded.output).toContain('Running the app')
+
+		// A model that asks for the retired built-in by name is told what replaced it.
+		const retired = await callSkillTool(bare.registry!, { name: 'verify-change' })
+		expect(retired.success).toBe(true)
+		expect(retired.output).toContain('replaced by /run')
+		expect(bare.registry!.names()).not.toContain('verify-change')
 	})
 
 	it('describes the highest-precedence tiers first when the budget runs out', async () => {
@@ -239,6 +272,45 @@ describe('the session skill catalog', () => {
 		const refused = await callSkillTool(turn.registry!, { name: 'deploy' })
 		expect(refused.success).toBe(false)
 		expect(refused.error).toMatch(/operator-invocable/)
+	})
+
+	it('lists a name-only skill without its description, and still loads it by name', async () => {
+		skillAt(project(), 'terse', 'a long description nobody needs every turn')
+		skillAt(project(), 'plain', 'a plain description')
+		const turn = await (
+			await catalog({ builtin: false, overrides: { terse: 'name-only' } })
+		).forTurn({ toolNames: [], contextWindowTokens: 200_000 })
+
+		const section = renderSkillsSection(turn.manifest) ?? ''
+		expect(section).toContain('<name>terse</name>')
+		expect(section).not.toContain('a long description nobody needs')
+		expect(section).toContain('a plain description')
+		expect((await callSkillTool(turn.registry!, { name: 'terse' })).success).toBe(true)
+	})
+
+	it('keeps a user-only skill out of the listing and refuses the model by name', async () => {
+		skillAt(project(), 'mine', 'only I run this')
+		skillAt(project(), 'shared', 'anyone runs this')
+		const turn = await (
+			await catalog({ builtin: false, overrides: { mine: 'user-only' } })
+		).forTurn({ toolNames: [], contextWindowTokens: 200_000 })
+
+		const section = renderSkillsSection(turn.manifest) ?? ''
+		expect(section).not.toContain('only I run this')
+		expect(section).toContain('<name>shared</name>')
+		const refused = await callSkillTool(turn.registry!, { name: 'mine' })
+		expect(refused.success).toBe(false)
+		expect(refused.error).toMatch(/operator-invocable/)
+	})
+
+	it('treats an off override as the disabled list does, and an on override lifts the list', async () => {
+		skillAt(project(), 'quiet', 'quiet')
+		skillAt(project(), 'back', 'back')
+		skillAt(project(), 'kept', 'kept')
+		const turn = await (
+			await catalog({ builtin: false, disabled: ['back'], overrides: { quiet: 'off', back: 'on' } })
+		).forTurn({ toolNames: [], contextWindowTokens: 200_000 })
+		expect(turn.manifest?.map((s) => s.metadata.name).sort()).toEqual(['back', 'kept'])
 	})
 
 	it('leaves out a file the kernel loader refuses, without taking the others', async () => {

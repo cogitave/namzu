@@ -193,6 +193,15 @@ export interface LivePeersOptions {
 /** The longest display name a record carries: it is drawn in a narrow sidebar and in a message header. */
 const TITLE_MAX = 40
 
+/** Whether two recorded folders are the same real folder; one that cannot be resolved counts as different. */
+function sameFolder(a: string, b: string): boolean {
+	try {
+		return realpathSync.native(a) === realpathSync.native(b)
+	} catch {
+		return false
+	}
+}
+
 /** The session's display name: its conversation's name as one safe line, else the folder's. */
 export function displayTitle(name: string | undefined, cwd: string): string {
 	const line = name === undefined ? '' : sanitizeLine(name, TITLE_MAX)
@@ -219,7 +228,7 @@ export async function openLivePeers(options: LivePeersOptions) {
 	const runtime = resolvePeerRuntime(options.home, options.env ?? process.env)
 	const sessionId = generateSessionId()
 	const ref = derivePeerRef(sessionId)
-	const cwd = realpathSync(options.cwd)
+	const cwd = realpathSync.native(options.cwd)
 	const address =
 		process.platform === 'win32'
 			? pipePeerAddress(
@@ -483,14 +492,10 @@ export async function openLivePeers(options: LivePeersOptions) {
 		const person = sender?.kind === 'person'
 		// The person's own message names the conversation it meant, so it is checked by what it
 		// is addressed to, not by the folder: a terminal in another folder can be the right one.
-		if (
-			!sender ||
-			(sender.kind !== 'tui' && sender.kind !== 'cli' && !person) ||
-			(!person && sender.cwd !== cwd)
-		)
+		if (!sender || (sender.kind !== 'tui' && sender.kind !== 'cli' && !person))
 			return {
 				status: 'refused',
-				reason: 'Only live terminals in the same project may send here.',
+				reason: 'Only live Namzu terminals of this user on this computer may send here.',
 			}
 		if (person) {
 			// A person's message comes from outside every Namzu session. A command a model ran through its
@@ -517,7 +522,7 @@ export async function openLivePeers(options: LivePeersOptions) {
 		// The person has no permission mode to match. An agent's mail that does not match, or that reaches a
 		// terminal in bypass, is not argued out of the person's hands and not dropped either: it is held for
 		// the person to allow once or deny, and the sender is told which.
-		const decision = decideMail({
+		let decision = decideMail({
 			scope: 'local',
 			text: request.text,
 			hops: 0,
@@ -534,6 +539,15 @@ export async function openLivePeers(options: LivePeersOptions) {
 		if (decision.action === 'refuse') {
 			auditMail('mail_refused', request.from, request.text, decision.reason)
 			return { status: 'refused', reason: decision.reason }
+		}
+		// The list shows every session on this computer and any of them may be messaged, but an agent in
+		// another project is not argued into this one's context: its mail waits for the person here.
+		const otherFolder = !sameFolder(sender.cwd, cwd)
+		const folderReason = 'it comes from a session in another folder'
+		if (decision.action === 'accept' && otherFolder) {
+			decision = { action: 'hold', reason: folderReason }
+		} else if (decision.action === 'hold' && otherFolder) {
+			decision = { action: 'hold', reason: `${decision.reason}; ${folderReason}` }
 		}
 		if (decision.action === 'hold') {
 			const duplicate = accepted.get(`${request.from.sessionId}:${request.id}`)
@@ -629,16 +643,30 @@ export async function openLivePeers(options: LivePeersOptions) {
 				.catch(() => {})
 		}
 	}
+	/** When each live terminal of this machine started, by ref. */
+	const startTimes = (): ReadonlyMap<string, number> =>
+		new Map(
+			readPeerRecords(runtime.sessionsDir)
+				.filter((peer) => peer.kind === 'tui')
+				.map((peer) => [peer.ref, peer.startedAt] as const),
+		)
 	const list = async (): Promise<readonly Record<string, unknown>[]> => {
 		// The Namzu network, when it runs, lists every machine's sessions the same way a person sees them.
 		const net = options.network?.()
 		const roster = net ? await net.list(ref).catch(() => undefined) : undefined
-		if (roster) return roster
+		if (roster) {
+			// The network does not carry start times; this machine's own records do.
+			const started = startTimes()
+			return roster.map((row) =>
+				typeof row.ref === 'string' && started.has(row.ref)
+					? { ...row, started_at: started.get(row.ref) }
+					: row,
+			)
+		}
 		// A failed ping is an unavailable observation, not permission to delete
 		// another running process's endpoint (or a replaced registry record).
-		const records = readPeerRecords(runtime.sessionsDir).filter(
-			(peer) => peer.cwd === cwd && peer.kind === 'tui',
-		)
+		// Every live terminal of this user on this computer, whatever its folder.
+		const records = readPeerRecords(runtime.sessionsDir).filter((peer) => peer.kind === 'tui')
 		const live = await Promise.all(
 			records.map(async (peer) => ((await isPeerRecordLive(peer)) ? peer : undefined)),
 		)
@@ -651,6 +679,7 @@ export async function openLivePeers(options: LivePeersOptions) {
 				cwd: peer.cwd,
 				permission_mode: permissionModeWord(peer.permissionMode),
 				state: peer.state,
+				started_at: peer.startedAt,
 				accepts_messages: peer.acceptsMessages,
 				self: peer.sessionId === sessionId,
 				...(peer.role ? { role: peer.role } : {}),
@@ -667,14 +696,13 @@ export async function openLivePeers(options: LivePeersOptions) {
 		if (!enabled) return { status: 'refused', reason: 'Peer messaging is off.' }
 		const candidates = readPeerRecords(runtime.sessionsDir).filter(
 			(peer) =>
-				peer.cwd === cwd &&
 				peer.kind === 'tui' &&
 				(peer.sessionId === target ||
 					peer.ref === target ||
 					peer.title === target ||
 					peer.address === target),
 		)
-		// A name that is not a terminal in this project may be a session on another machine of this person's
+		// A name that is not a terminal on this computer may be a session on another machine of this person's
 		// network (`machine/name` always is).
 		const net = options.network?.()
 		if (net && (candidates.length === 0 || target.includes('/'))) {
@@ -697,8 +725,8 @@ export async function openLivePeers(options: LivePeersOptions) {
 			return {
 				status: 'refused',
 				reason: candidates.length
-					? 'Target is ambiguous; use its exact live session id.'
-					: 'No matching terminal in this project. Use list_sessions.',
+					? `Target is ambiguous; use its exact live session id or ref. It matches: ${candidates.map((peer) => `${peer.ref} (${peer.cwd})`).join(', ')}.`
+					: 'No matching terminal on this computer. Use list_sessions.',
 			}
 		const peer = candidates[0]
 		if (!peer) return { status: 'refused', reason: 'No matching terminal.' }
@@ -802,6 +830,7 @@ export async function openLivePeers(options: LivePeersOptions) {
 		ref,
 		publish,
 		list,
+		startTimes,
 		send,
 		/** Give a session or machine (here or on another machine) a role, or clear it with `null`. */
 		async setRole(
@@ -902,7 +931,7 @@ export function buildPeerTools(current: () => LivePeers | null) {
 		defineTool({
 			name: 'list_sessions',
 			description:
-				'List live terminals for peer messaging: the ones in this project and, when your Namzu network is on, the sessions on your other machines (machine, name, folder, state, permission mode, role). These are independent processes, not child tasks or archived conversations. Tokens are never returned.',
+				'List live terminals for peer messaging: the ones on this computer, in any folder, and, when your Namzu network is on, the sessions on your other machines (machine, name, folder, state, permission mode, role). These are independent processes, not child tasks or archived conversations. Tokens are never returned.',
 			inputSchema: mcpJsonSchemaToZod({
 				type: 'object',
 				properties: {},

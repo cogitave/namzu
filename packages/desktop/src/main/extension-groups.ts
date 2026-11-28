@@ -36,6 +36,31 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/mcp/remove-user-server',
 	],
 	skillsList: ['namzu/skills/list'],
+	skillsCatalog: ['namzu/skills/catalog', 'namzu/skills/files', 'namzu/skills/read_file'],
+	/** The Customize page adds, makes and removes skills: stage a file, install it, create, remove. */
+	skillsManage: [
+		'namzu/skills/stage',
+		'namzu/skills/install',
+		'namzu/skills/create',
+		'namzu/skills/remove',
+	],
+	/** The Customize page adds marketplaces and installs, updates and removes plugins; `namzu/ops/cancel` stops a long step. */
+	pluginsManage: [
+		'namzu/marketplaces/preview',
+		'namzu/marketplaces/add',
+		'namzu/marketplaces/list',
+		'namzu/marketplaces/remove',
+		'namzu/marketplaces/update',
+		'namzu/marketplaces/available',
+		'namzu/plugins/plan',
+		'namzu/plugins/stage',
+		'namzu/plugins/install',
+		'namzu/plugins/enable',
+		'namzu/plugins/update_check',
+		'namzu/plugins/update',
+		'namzu/plugins/uninstall',
+		'namzu/ops/cancel',
+	],
 	browserStatus: ['namzu/browser/status'],
 	hooksView: ['namzu/hooks/list'],
 	standingInstructions: ['namzu/instructions/get', 'namzu/instructions/set'],
@@ -55,6 +80,7 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	liveInput: ['namzu/conversations/input/status', 'namzu/conversations/input'],
 	livePermissionMode: ['namzu/session/set-permission-mode'],
 	questionAnswer: ['namzu/session/answer-question'],
+	browserRevoke: ['namzu/session/revoke-browser'],
 	pals: [
 		'namzu/pals/list',
 		'namzu/pals/get',
@@ -95,6 +121,8 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/pals/computer/return_control',
 		'namzu/pals/computer/input',
 	],
+	/** The engine takes the Browser pane's events: the agent's browser can run in a tab of the pane. */
+	agentBrowserPane: ['namzu/browser/pane/event', 'namzu/browser/pane/state'],
 } as const satisfies Record<string, readonly string[]>
 
 export type OptionalExtensionGroup = keyof typeof OPTIONAL_EXTENSION_GROUPS

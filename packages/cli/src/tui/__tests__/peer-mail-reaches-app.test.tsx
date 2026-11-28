@@ -3,7 +3,7 @@
 import { InMemoryTaskStore, type Message, generateSessionId } from '@namzu/sdk'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { NetworkRuntime } from '../../integrations/network/runtime.js'
+import type { NetworkRuntime, NetworkRuntimeOptions } from '../../integrations/network/runtime.js'
 import type { NetworkSummary } from '../../integrations/network/types.js'
 import type { LivePeersOptions, PeerMail } from '../../integrations/peers/runtime.js'
 import type { Preferences } from '../../integrations/providers/index.js'
@@ -33,6 +33,8 @@ let roleText: string | undefined
 /** What each request of the fixture turn carried as request-only host context. */
 const hostContexts: string[][] = []
 /** What the network fixture says; `undefined` leaves the network off, as in every terminal that is not a person's. */
+/** What the terminal asked the network runtime to do for it (its callbacks), as the real runtime would call them. */
+let networkOptions: NetworkRuntimeOptions | undefined
 let networkOn: { summary: NetworkSummary; roster: unknown } | undefined
 let peerOpened = deferred<void>()
 let turnStarted = deferred<void>()
@@ -77,6 +79,7 @@ vi.mock('../../integrations/peers/runtime.js', async (importOriginal) => {
 				},
 				roleContext: () => roleText,
 				held: () => [],
+				startTimes: () => new Map<string, number>(),
 				setRole: async (target: string, role: string | null) => {
 					roleCalls.push([target, role])
 					return { status: 'applied' as const }
@@ -94,7 +97,8 @@ vi.mock('../../integrations/peers/runtime.js', async (importOriginal) => {
 })
 
 vi.mock('../../integrations/network/runtime.js', () => ({
-	createNetworkRuntime: (): Partial<NetworkRuntime> => {
+	createNetworkRuntime: (options: NetworkRuntimeOptions): Partial<NetworkRuntime> => {
+		networkOptions = options
 		const on = networkOn
 		const record =
 			(name: string, result: unknown) =>
@@ -269,6 +273,7 @@ beforeEach(() => {
 	roleText = undefined
 	hostContexts.length = 0
 	networkOn = undefined
+	networkOptions = undefined
 	peerOpened = deferred<void>()
 	turnStarted = deferred<void>()
 	turnFinished = deferred<void>()
@@ -504,7 +509,7 @@ it('says why the network is off, and still lists this project’s terminals', as
 					.some((line) => line.includes('runs only in a terminal with a person at it')),
 			'the reason the network is off was not shown',
 		)
-		expect(screen.scrollback().join('\n')).toContain('Peer messaging on')
+		expect(screen.scrollback().join('\n')).toContain('No Namzu sessions are running.')
 	} finally {
 		await screen.unmount()
 	}
@@ -524,8 +529,8 @@ it('draws the roster of every machine, and offers Allow and Deny for a request t
 			'the roster was not drawn',
 		)
 		const text = screen.scrollback().join('\n')
-		expect(text).toContain('studio-air · this machine · online')
-		expect(text).toContain('calm-heron (this terminal)')
+		expect(text).toContain('[online]  ·  studio-air  ·  this machine')
+		expect(text).toContain('calm-heron  ·  this terminal')
 		expect(text).toContain('desk-linux')
 		expect(text).toContain('swift-finch')
 		expect(text).toContain('Join requests (1)')
@@ -548,6 +553,99 @@ it('draws the roster of every machine, and offers Allow and Deny for a request t
 			'the Allow was not applied',
 		)
 		expect(networkCalls).toContainEqual(['allow', 'r1'])
+	} finally {
+		await screen.unmount()
+	}
+})
+
+it('shows a machine asking to join as one footer mark and one passing line, and writes no transcript row', async () => {
+	networkOn = { summary: networkSummary, roster: networkRoster }
+	const screen = await renderToScreen(<App ctx={interactiveCtx} />, { cols: 120, rows: 40 })
+	try {
+		await peerOpened.promise
+		await waitUntil(screen, () => peerOptions?.ready() === true, 'App did not open its peer host')
+		const options = networkOptions
+		if (!options?.notice || !options.onJoinRequests)
+			throw new Error('the terminal wired no join mark')
+		// What the runtime does for one machine that asks, however often: a count, and one line the first time.
+		options.onJoinRequests(1)
+		options.notice(
+			'network-join:m1',
+			'DESKTOP-5AAUTN6 wants to join your Namzu network. /peers to allow or deny.',
+		)
+		await waitUntil(
+			screen,
+			() => screen.viewport().join('\n').includes('1 join request · /peers'),
+			'the footer did not show the waiting request',
+		)
+		const footer = screen.viewport().join('\n')
+		expect(footer).toContain('DESKTOP-5AAUTN6 wants to join your Namzu network')
+		// The line is in the footer's notice slot; a transcript row would start with the notice dot.
+		const rows = screen.scrollback().filter((line) => line.includes('wants to join'))
+		expect(rows.filter((line) => line.trimStart().startsWith('●'))).toEqual([])
+		options.onJoinRequests(0)
+		await waitUntil(
+			screen,
+			() => !screen.viewport().join('\n').includes('join request'),
+			'the footer kept the mark after the request was answered',
+		)
+	} finally {
+		await screen.unmount()
+	}
+})
+
+it('writes nothing to the transcript when /peers opens a picker, and nothing when Esc closes it', async () => {
+	networkOn = { summary: networkSummary, roster: networkRoster }
+	const screen = await renderToScreen(<App ctx={interactiveCtx} />, { cols: 110, rows: 40 })
+	try {
+		await peerOpened.promise
+		await waitUntil(screen, () => peerOptions?.ready() === true, 'App did not open its peer host')
+		await typeAndPress(screen, '/peers', '\r')
+		await waitUntil(
+			screen,
+			() => screen.viewport().join('\n').includes('Allow desk-mini'),
+			'the picker was not offered',
+		)
+		// The roster is the picker's body.
+		expect(screen.viewport().join('\n')).toContain('Your Namzu network · on · 2 machines')
+		// A lone Esc is held back a moment by the input parser; the clock is the test's.
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+		screen.press('\u001b')
+		for (let i = 0; i < 50 && screen.viewport().join('\n').includes('Allow desk-mini'); i++) {
+			await vi.advanceTimersByTimeAsync(40)
+			await screen.waitForRender()
+		}
+		expect(screen.viewport().join('\n')).not.toContain('Allow desk-mini')
+		// Once it is closed, neither the roster nor the join request is left behind.
+		const left = screen.scrollback().join('\n')
+		expect(left).not.toContain('Your Namzu network · on')
+		expect(left).not.toContain('wants to join your Namzu network')
+		expect(networkCalls).not.toContainEqual(['allow', 'r1'])
+	} finally {
+		vi.useRealTimers()
+		await screen.unmount()
+	}
+})
+
+it('writes the roster once as the command result when nothing waits for the person', async () => {
+	networkOn = {
+		summary: { ...networkSummary, joinRequests: [], held: [] },
+		roster: networkRoster,
+	}
+	const screen = await renderToScreen(<App ctx={interactiveCtx} />, { cols: 110, rows: 40 })
+	try {
+		await peerOpened.promise
+		await waitUntil(screen, () => peerOptions?.ready() === true, 'App did not open its peer host')
+		await typeAndPress(screen, '/peers', '\r')
+		await waitUntil(
+			screen,
+			() =>
+				screen.scrollback().some((line) => line.includes('Your Namzu network · on · 2 machines')),
+			'the roster was not written',
+		)
+		const rows = screen.scrollback().filter((line) => line.includes('Your Namzu network · on'))
+		expect(rows).toHaveLength(1)
+		expect(screen.viewport().join('\n')).not.toContain('Waiting for you')
 	} finally {
 		await screen.unmount()
 	}

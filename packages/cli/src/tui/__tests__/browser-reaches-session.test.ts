@@ -26,6 +26,10 @@ const browser = vi.hoisted(() => ({
 }))
 
 vi.mock('@namzu/browser', () => ({
+	// The session asks the package for a pane provider; no pane is offered here, so it is never called.
+	createPaneProvider: () => {
+		throw new Error('no pane in this test')
+	},
 	PlaywrightBrowserHost: class {
 		readonly id = 'test-browser'
 		readonly profile: string
@@ -89,6 +93,7 @@ vi.mock('../../integrations/subagents/runtime.js', () => ({
 		gatewayForTurn: async () => ({}) as never,
 		completionInboxForTurn: async () => new (await import('@namzu/sdk')).CompletionInbox(),
 		releaseTurn: async () => {},
+		liveChildSessionIds: () => new Set<string>(),
 		agentTool: {
 			name: 'Agent',
 			description: 'stub',

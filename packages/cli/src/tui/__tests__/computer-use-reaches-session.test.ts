@@ -79,6 +79,10 @@ vi.mock('@namzu/computer-use', () => ({
 }))
 
 vi.mock('@namzu/browser', () => ({
+	// The session asks the package for a pane provider; no pane is offered here, so it is never called.
+	createPaneProvider: () => {
+		throw new Error('no pane in this test')
+	},
 	PlaywrightBrowserHost: class {
 		readonly id = 'test-browser'
 		readonly profile: string
@@ -159,6 +163,7 @@ vi.mock('../../integrations/subagents/runtime.js', () => ({
 		gatewayForTurn: async () => ({}) as never,
 		completionInboxForTurn: async () => new (await import('@namzu/sdk')).CompletionInbox(),
 		releaseTurn: async () => {},
+		liveChildSessionIds: () => new Set<string>(),
 		agentTool: {
 			name: 'Agent',
 			description: 'stub',
@@ -268,14 +273,20 @@ async function createSession(
 describe('computer use session reachability', () => {
 	it('routes an existing browser window to computer_use only when both tools are ready', async () => {
 		const both = await createSession(true, 'anthropic', true)
-		for await (const _ of both.send([
-			{ role: 'user', content: 'my open browser window' } as never,
-		])) {
+		for await (const _ of both.send(
+			[{ role: 'user', content: 'my open browser window' } as never],
+			{ onQuestion: async () => ({ kind: 'skipped' }) as never },
+		)) {
 			// drain into the mocked query boundary
 		}
 		expect(queryToolNames).toEqual(expect.arrayContaining(['browser', 'computer_use']))
-		expect(querySystemPrompt).toContain('already open desktop browser window')
+		expect(querySystemPrompt).toContain('desktop browser window that is already open')
 		expect(querySystemPrompt).toContain('separate Namzu-managed browser profile')
+		expect(querySystemPrompt).toContain('needs their yes')
+		expect(querySystemPrompt).toContain('allow it for this conversation')
+		expect(querySystemPrompt).toContain('continue in the Namzu browser profile')
+		expect(querySystemPrompt).toContain('they click while you guide them from screenshots')
+		expect(querySystemPrompt).not.toMatch(/reload/i)
 
 		querySystemPrompt = ''
 		desktop.failInitialize = true
@@ -285,7 +296,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		desktop.failInitialize = false
@@ -297,7 +308,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		desktop.failInitialize = false
@@ -308,7 +319,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		const browserOnly = await createSession(false, 'anthropic', true)
@@ -317,7 +328,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('already open desktop browser window')
+		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
 	})
 	it('mounts the initialized host into the registry used by a real send and owns its cleanup', async () => {
 		const session = await createSession(true)
@@ -350,6 +361,8 @@ describe('computer use session reachability', () => {
 				'update_memory',
 				'wait_for_task',
 				'web_fetch',
+				// Hands a finished file to the person; deferred behind the tool search.
+				'present_file',
 				// The built-in skills are loaded through it.
 				'skill',
 				// The Pal tools are mounted but not sent: this owner has no Pals
@@ -551,5 +564,94 @@ describe('decision tool reachability', () => {
 
 		const without = await createSession()
 		expect(without.toolNames()).not.toContain('decide')
+	})
+})
+
+describe('computer use follows its switch in an open conversation', () => {
+	async function createSwitched(read: () => boolean) {
+		const { createAgentSession } = await import('../agent.js')
+		const session = await createAgentSession(prefs, detected, {
+			toolLoading: 'eager',
+			cwd: workDir,
+			enableComputerUse: true,
+			computerUseSwitch: read,
+		})
+		open.push(session)
+		return session
+	}
+	async function sendOnce(session: Awaited<ReturnType<typeof createSwitched>>) {
+		for await (const _ of session.send([
+			{ role: 'user', content: 'look at the screen' } as never,
+		])) {
+			// drain into the mocked query boundary
+		}
+	}
+
+	it('keeps the host down while the switch is off, then brings the tool in and takes it out again', async () => {
+		let on = false
+		const session = await createSwitched(() => on)
+		expect(desktop.initialize).not.toHaveBeenCalled()
+
+		await sendOnce(session)
+		expect(queryToolNames).not.toContain('computer_use')
+		expect(desktop.initialize).not.toHaveBeenCalled()
+
+		on = true
+		await sendOnce(session)
+		expect(queryToolNames).toContain('computer_use')
+		expect(desktop.initialize).toHaveBeenCalledTimes(1)
+
+		on = false
+		await sendOnce(session)
+		expect(queryToolNames).not.toContain('computer_use')
+
+		// Back on: the host that already started is reused, not started again.
+		on = true
+		await sendOnce(session)
+		expect(queryToolNames).toContain('computer_use')
+		expect(desktop.initialize).toHaveBeenCalledTimes(1)
+	})
+
+	it('starts at build when the switch is already on, as before', async () => {
+		const session = await createSwitched(() => true)
+		expect(desktop.initialize).toHaveBeenCalledTimes(1)
+		await sendOnce(session)
+		expect(queryToolNames).toContain('computer_use')
+	})
+
+	it('leaves a host that did not start suspended and tries again only after off and on', async () => {
+		desktop.failInitialize = true
+		let on = true
+		const session = await createSwitched(() => on)
+		expect(desktop.initialize).toHaveBeenCalledTimes(1)
+		await sendOnce(session)
+		expect(queryToolNames).not.toContain('computer_use')
+		await sendOnce(session)
+		expect(desktop.initialize).toHaveBeenCalledTimes(1)
+
+		on = false
+		await sendOnce(session)
+		desktop.failInitialize = false
+		on = true
+		await sendOnce(session)
+		expect(desktop.initialize).toHaveBeenCalledTimes(2)
+		expect(queryToolNames).toContain('computer_use')
+	})
+
+	it('tells the model the switch exists whether it is on or off, and only where it can appear', async () => {
+		let on = false
+		const session = await createSwitched(() => on)
+		await sendOnce(session)
+		const off = querySystemPrompt
+		expect(off).toContain(
+			'Computer use (seeing the screen, the mouse and the keyboard) is a switch',
+		)
+		on = true
+		await sendOnce(session)
+		expect(querySystemPrompt).toBe(off)
+
+		const bare = await createSession(false)
+		await sendOnce(bare as never)
+		expect(querySystemPrompt).not.toContain('is a switch the person controls')
 	})
 })

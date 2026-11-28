@@ -68,7 +68,7 @@ export interface TuiConfig {
 	 */
 	readonly workspacesPrefix?: string
 	/**
-	 * @deprecated The name from before `namzu spaces` became `namzu workspaces`. It is still read
+	 * @deprecated The name from before `namzu workspaces` was renamed. It is still read
 	 * when `workspacesPrefix` is absent; move the value to `workspacesPrefix`. Removed in the next major.
 	 */
 	readonly spacesPrefix?: string
@@ -158,6 +158,13 @@ export interface TuiConfig {
 	 */
 	readonly spinnerTips?: boolean
 	/**
+	 * Close a reply with the `Worked for 24s · done 10:47 PM` line. Default
+	 * `true`; only an explicit `false` leaves the line out, for live and
+	 * restored replies alike. A reply that delegated work still says what its
+	 * agents came to, without the duration.
+	 */
+	readonly showTurnDuration?: boolean
+	/**
 	 * Colour the syntax of a fenced code block that names a language it knows
 	 * (keywords, strings, numbers, comments, names, and the added and removed
 	 * lines of a diff). Default `true`; only an explicit `false` draws every
@@ -185,6 +192,27 @@ export interface NetworkConfig {
 	 * join), `never` to be asked every time.
 	 */
 	readonly autoAdmit?: 'trusted-networks' | 'always' | 'never'
+	/**
+	 * Whether another Namzu of yours on this same computer joins without asking: it must prove it holds this
+	 * computer's secret (see `namzu peers same computer`). Default true; `false` asks for each one.
+	 */
+	readonly sameComputer?: boolean
+}
+
+/** See `NamzuCliConfig.teams`. */
+export interface TeamsConfig {
+	/**
+	 * Whether the `Agent` tool, given a name, starts a teammate: a long-lived helper with its own
+	 * conversation that can message the others and share a task list. Default false. The `NAMZU_TEAMS`
+	 * variable and the `--teams` flag turn it on for one run; neither turns it on in a headless run.
+	 */
+	readonly enabled?: boolean
+	/** Most teammates alive at once in one conversation. Default 5; at most 16. */
+	readonly maxTeammates?: number
+	/** Minutes a teammate with nothing to do waits before it ends. Default 30; at most 1440. */
+	readonly idleExitMinutes?: number
+	/** Seconds a teammate has to answer a shutdown request before it is stopped. Default 20; at most 600. */
+	readonly shutdownGraceSeconds?: number
 }
 
 /** Release channel the background updater follows. */
@@ -443,6 +471,12 @@ export interface ComputerUseConfig {
 	 * list; none can take another file's entry out.
 	 */
 	readonly deniedApps?: readonly string[]
+	/**
+	 * What computer use does in a browser window. `look` only looks (a page is the browser tool's),
+	 * `ask` (the default) asks the person the first time in a conversation and acts after their yes,
+	 * `act` clicks and types there like in any other application. A project file can only tighten it.
+	 */
+	readonly browserWindows?: 'look' | 'ask' | 'act'
 }
 
 /** See `NamzuCliConfig.browser`. */
@@ -474,6 +508,12 @@ export interface BrowserConfig {
 	 * on any address that looks like a sign-in (`/login`, `/signin`, `/sso`, …).
 	 */
 	readonly signInDetection?: 'address' | 'page'
+	/**
+	 * While a turn waits for you to sign in, look at the open browser window
+	 * every few seconds (read-only: no clicks, no typing, no cookies) and
+	 * continue by itself once the page no longer asks. Default `true`.
+	 */
+	readonly signInWatch?: boolean
 }
 
 /** See `NamzuCliConfig.progressNudge`. */
@@ -494,6 +534,12 @@ export interface ProgressNudgeConfig {
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
 	/** Mount the `code_analysis` tool in the interactive terminal. Default `true`. */
+	readonly enabled?: boolean
+}
+
+/** See `NamzuCliConfig.imageGeneration`. */
+export interface ImageGenerationConfig {
+	/** Offer the `generate_image` tool while a subscription plan sign-in is connected. Default `true`. */
 	readonly enabled?: boolean
 }
 
@@ -589,6 +635,13 @@ export interface PluginConfig {
 	 * folder on the command line is the consent.
 	 */
 	readonly launchDirs?: readonly string[]
+	/**
+	 * Marketplaces `namzu plugin marketplace add` and every download from one
+	 * refuse: `owner/repo`, `owner/*`, `host/path`, `host/*` or a bare host,
+	 * compared with the marketplace's normalised address. Read from the user's
+	 * own file and the managed file only; a project or local file cannot set it.
+	 */
+	readonly blockedMarketplaces?: readonly string[]
 }
 
 export interface NamzuCliConfig {
@@ -814,6 +867,17 @@ export interface NamzuCliConfig {
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
 	/**
+	 * Image generation and editing on the person's subscription plan: the
+	 * `generate_image` tool, offered to every model (not only the plan's own)
+	 * while the subscription sign-in is connected and the plan is not Free. An API key
+	 * alone does not enable it.
+	 *
+	 * On by default. `{ "enabled": false }` removes the tool. Merged across
+	 * files: `enabled: false` in any file holds, and a later file cannot switch
+	 * it back on. Not settable from the environment.
+	 */
+	readonly imageGeneration?: ImageGenerationConfig
+	/**
 	 * The one-sentence nudge after a long quiet stretch: when a run has worked
 	 * for `afterSeconds` and made `afterCalls` tool calls since the person last
 	 * saw text from the assistant, the model is asked, once, to say in one
@@ -889,6 +953,27 @@ export interface NamzuCliConfig {
 	 */
 	readonly disableHooks?: boolean
 	/**
+	 * `true` ignores every `skills: true` on an `mcpServers` entry: no tool
+	 * server's skills are asked for or offered. Only the user file and the
+	 * organisation-managed file can set it; in a project or local file it is
+	 * ignored, with a note at launch. Once one of those says `true`, no later
+	 * layer undoes it.
+	 */
+	readonly disableMcpSkills?: boolean
+	/**
+	 * `true` stops the shell commands a skill or a custom command holds
+	 * (`!`cmd`` and a fenced block opened with three backticks and a bang) from
+	 * running while its text loads: each is replaced by a line saying shell
+	 * commands are turned off, and the rest of the text loads. Applies to user,
+	 * project and plugin skills and commands alike. It only tightens, so any
+	 * layer may set it (the user file, a project's file, the managed file) and
+	 * once one says `true` no later layer, the managed one included, undoes it;
+	 * a managed `true` therefore cannot be lifted from below. Absent or `false`
+	 * leaves the commands to run under the ordinary permission rules. See
+	 * `docs/cli/skills.md`.
+	 */
+	readonly disableSkillShellExecution?: boolean
+	/**
 	 * `true`, in the organisation-managed file only, attaches only the hooks
 	 * that file declares: entries from the user, project and local files are not
 	 * attached. Any other file that sets it is ignored, with a note at launch.
@@ -948,6 +1033,11 @@ export interface NamzuCliConfig {
 	 * only: a repository cannot open a listener on your machine.
 	 */
 	readonly network?: NetworkConfig
+	/**
+	 * Teammates: named helpers with their own conversation that work beside the main one. Off by default.
+	 * Your own config files only: a repository cannot start helpers that spend your limit.
+	 */
+	readonly teams?: TeamsConfig
 	/**
 	 * How the terminal keeps Namzu itself up to date. Absent means the
 	 * defaults: check in the background, install quietly where Namzu may,
@@ -1100,6 +1190,11 @@ export interface ComposerTriggersConfig {
 	readonly builtin?: Readonly<Partial<Record<ComposerTriggerId, ComposerTriggerArming>>>
 }
 
+/** The states `skills.overrides` gives a skill; see {@link SkillsConfig.overrides}. */
+export const SKILL_OVERRIDE_STATES = ['on', 'name-only', 'user-only', 'off'] as const
+
+export type SkillOverride = (typeof SKILL_OVERRIDE_STATES)[number]
+
 /** See `NamzuCliConfig.skills`. */
 export interface SkillsConfig {
 	/**
@@ -1113,6 +1208,15 @@ export interface SkillsConfig {
 	 * tier they come from. They stay in listings, marked disabled.
 	 */
 	readonly disabled?: readonly string[]
+	/**
+	 * A per-skill state, by name. Absent means `on`. `name-only` lists the
+	 * skill to the model without its description; `user-only` keeps it out of
+	 * the model's listing and its `skill` tool and leaves `/<name>` to the
+	 * operator; `off` is the same as naming it in `disabled`. `on` is how a
+	 * layer lifts a name that a weaker layer's `disabled` list turned off. The
+	 * `/skills` screen writes this under the project's local settings file.
+	 */
+	readonly overrides?: Readonly<Record<string, SkillOverride>>
 	/**
 	 * After a turn that took several steps, the interactive terminal prints
 	 * one dim line proposing to save it as a skill (`/skills save`). Nothing
@@ -1308,7 +1412,7 @@ export interface SandboxConfig {
 	/**
 	 * Whether a sandboxed `bash` call may ask to run one command outside the
 	 * sandbox (`dangerously_disable_sandbox`). Default `true`: the request is
-	 * put to the user every time — `auto` and `--yolo` included; `plan` and
+	 * put to the user every time — `auto` and `--dangerously-skip-permissions` included; `plan` and
 	 * `strict` refuse it — and written to the session's audit trail. `false`
 	 * refuses every such request.
 	 */

@@ -573,6 +573,43 @@ export {
 	SKILL_FRONTMATTER_TOLERATED_KEYS,
 	SkillCollisionError,
 	SkillRegistry,
+	INLINE_SHELL_COMMAND_SHOWN_CHARS,
+	INLINE_SHELL_MAX_COMMANDS,
+	INLINE_SHELL_MAX_COMMAND_CHARS,
+	INLINE_SHELL_MAX_OUTPUT_CHARS,
+	INLINE_SHELL_REASON_CHARS,
+	InlineShellError,
+	SHELL_OFF_PLACEHOLDER,
+	SHELL_PRELOAD_PLACEHOLDER,
+	SHELL_REMOTE_PLACEHOLDER,
+	SHELL_UNTRUSTED_PLACEHOLDER,
+	escapeInlineShell,
+	expandInlineShell,
+	findInlineShell,
+	normalizeInlineShellText,
+	shapeShellOutput,
+	splitShellToolOutput,
+	substituteEscaped,
+	PRE_SKILL_SHELL_COMMAND_EVENT,
+	SKILL_SHELL_TOOL_NAME,
+	createPreToolUseShellHook,
+	createSkillShellHook,
+	createToolSkillShellHost,
+	skillShellOutcomeOf,
+	skillShellAllow,
+	skillShellHookVerdict,
+} from './skills/index.js'
+export type {
+	InlineShellBlock,
+	InlineShellHookVerdict,
+	InlineShellHost,
+	InlineShellKind,
+	InlineShellMarker,
+	InlineShellOptions,
+	InlineShellOutcome,
+	PreToolUseShellHookOptions,
+	SkillShellHookOptions,
+	ToolSkillShellHostOptions,
 } from './skills/index.js'
 // The one frontmatter reader. `loadSkill` is built on it, and a host reading
 // its own markdown — a command file, a prompt template — uses the same one
@@ -667,6 +704,8 @@ export {
 // closed), and the refusal of a task store bound to another session.
 export { selectTaskContext } from './store/task/context.js'
 export { TaskSessionMismatchError } from './store/task/disk.js'
+// The task list several sessions share (teams): lock files, claim result codes, both-way dependencies.
+export { FileTaskStore, TaskListError, isClaimableTaskStore } from './store/task/file.js'
 // Cross-process possession of a session: its `lease.json`. Listing what is
 // waiting (pending decisions, turns, children) is `SessionIndex`'s job, which
 // comes through `./store/session-index/index.js` at the end of this file.
@@ -807,6 +846,40 @@ export {
 	worktreeHookVerdict,
 	worktreeHookPrinted,
 	WORKTREE_HOOK_SHOWN_CHARS,
+	expandPluginPaths,
+	expandPluginRootText,
+	COMMON_MARKETPLACE_DIR,
+	COMMON_MARKETPLACE_FILE,
+	findCommonLayoutRoot,
+	isOfficialLookingMarketplaceName,
+	loadPluginManifestWithFindings,
+	readCommonLayout,
+	hookModuleConsentEntry,
+	hookModuleConsentLines,
+	locateHookModule,
+	scanHookModule,
+	startHookModule,
+	summarizeHookModule,
+} from './plugin/index.js'
+export type {
+	CommonLayoutOptions,
+	CommonLayoutRead,
+	CommonLayoutSource,
+	ExpandedPaths,
+	LayoutFinding,
+	LayoutFindingLevel,
+	HookModuleConsentEntry,
+	HookModuleHandle,
+	HookModuleLocation,
+	HookModuleScan,
+	HookModuleSummary,
+	LayoutSetupServer,
+	LoadedPluginManifest,
+	PluginPathValues,
+	ScanRefusal,
+	ScannedCall,
+	ScannedHook,
+	StartHookModuleOptions,
 } from './plugin/index.js'
 export type { DefinedPlugin, DefinePluginOptions } from './plugin/define.js'
 
@@ -1008,6 +1081,21 @@ export {
 	isResourceNotFoundError,
 	isUnsupportedProtocolVersionError,
 	MCP_TASKS_EXTENSION,
+	MCP_SKILLS_EXTENSION,
+	MCP_SKILL_FILE,
+	MCP_SKILL_LIMITS,
+	MCP_SKILL_STRIPPED_KEYS,
+	McpSkillLoadError,
+	McpSkillSource,
+	admitMcpSkillEntries,
+	isMethodNotFoundError,
+	loadMcpSkillBody,
+	mcpSkillMetadata,
+	mcpSkillServerNameProblem,
+	mcpSkillStrippedKeys,
+	nameMcpSkills,
+	summarizeMcpSkillRefusals,
+	validateMcpSkillEntry,
 	LocalExecutionContext,
 	mcpEraCacheKey,
 	MCPHttpStatusError,
@@ -1046,6 +1134,18 @@ export {
 	zodToMCPJsonSchema,
 } from './connector/index.js'
 export type {
+	McpListedSkill,
+	McpNamedSkill,
+	McpSkillAdmission,
+	McpSkillEntry,
+	McpSkillEntryVerdict,
+	McpSkillFile,
+	McpSkillLoadFailure,
+	McpSkillRefusal,
+	McpSkillSourceOptions,
+	McpSkillsClient,
+	McpSkillsRefresh,
+	McpSkillsRefreshStatus,
 	McpEnvelope,
 	McpEnvelopeInput,
 	McpEraProbe,
@@ -1418,6 +1518,7 @@ export {
 	assertPluginStatus,
 	PluginManifestSchema,
 	PluginMCPServerConfigSchema,
+	PluginRemoteMCPServerConfigSchema,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 } from './types/plugin/index.js'
 export { toMemoryCandidate } from './types/session/memory-promotion.js'
@@ -1712,6 +1813,7 @@ export {
 	isReviewMode,
 	modeReviewsAllowedCalls,
 	mustAskPerson,
+	nestedCallModeRefusal,
 } from './runtime/query/review-policy.js'
 // The model that decides, in the `classify` review mode, what a person would
 // otherwise be asked. See `runtime/query/auto-review/`.
@@ -1728,6 +1830,7 @@ export {
 	autoReviewStoppedFeedback,
 	autoReviewUnavailableFeedback,
 	createAutoReviewClassifier,
+	describeCheckFailure,
 	resolveAutoReviewRules,
 } from './runtime/query/auto-review/index.js'
 // What the model is told when a person declines a call without words of their own.
@@ -1889,6 +1992,9 @@ export type { SingleHandoffDeps } from './session/handoff/single.js'
 export type { InterventionChainLoader } from './session/intervention/prev-artifact.js'
 export type {
 	ActionInput,
+	BrowserWindowAnswer,
+	BrowserWindowQuestion,
+	BrowserWindowsSetting,
 	ComputerUseAdvice,
 	ComputerUseAdvisor,
 	ComputerUseAdvisorCandidate,
@@ -2114,6 +2220,30 @@ export {
 	udsPeerAddress,
 	writePeerRecord,
 } from './peers/index.js'
+// ─── teams (@experimental) ──────────────────────────────────────────────
+//
+// Named helpers beside the main conversation: the membership file with its lock, a mailbox each, and
+// the seam a teammate runner plugs into. See `teams/index.ts`.
+
+export {
+	MAIL_KINDS,
+	MAX_MAIL_ENTRIES,
+	MAX_MAIL_TEXT_BYTES,
+	MailEntrySchema,
+	MailKindSchema,
+	normalizeTeamName,
+	TEAM_COLORS,
+	TEAM_CONFIG_VERSION,
+	TEAM_CREATE_GRACE_MS,
+	TEAM_LEAD_NAME,
+	TeamBackendKindSchema,
+	TeamConfigSchema,
+	TeamMemberSchema,
+	TeamStore,
+	TeamStoreError,
+	teamNameProblem,
+	teammateNameProblem,
+} from './teams/index.js'
 // ─── your Namzu network (@experimental) ───────────────────────────────────
 //
 // Machines of one person find each other, share a roster of sessions and
@@ -2123,6 +2253,7 @@ export {
 export {
 	AUDIT_EVENTS,
 	BROWSE_WINDOW_MS,
+	COMPUTER_SECRET_FILE,
 	DEFAULT_LISTEN_PORT,
 	HOLD_EXPIRY_MS,
 	HoldQueue,
@@ -2146,10 +2277,12 @@ export {
 	createNetworkStore,
 	createSystemGatewayReader,
 	decideMail,
+	ensureComputerSecret,
 	evaluateMembership,
 	formatJoinCode,
 	generateMachineKey,
 	generateSessionName,
+	homeQualifies,
 	isPrivateNetworkAddress,
 	joinCode,
 	machineLabel,
@@ -2157,6 +2290,8 @@ export {
 	networkFingerprint,
 	parseHostPort,
 	privateInterfaces,
+	readComputerSecret,
+	resolveComputerSecret,
 	resolveSessionTarget,
 	sanitizeName,
 	sanitizeRole,

@@ -24,17 +24,31 @@ const releaseDiscoveries = () => {
 	for (const { id, result } of delayedDiscoveries.splice(0)) reply(id, result)
 }
 let listCalls = 0
-const methods = ['namzu/harnesses/list', 'namzu/harnesses/select', 'namzu/project/status', 'namzu/project/trust', ...(process.env.FIXTURE_NO_UNTRUST ? [] : ['namzu/project/untrust']), 'namzu/conversations/list', 'namzu/conversations/history', 'namzu/providers/status', 'namzu/providers/models', 'namzu/providers/select', ...(process.env.FIXTURE_AUTO ? ['namzu/providers/select_auto'] : []), 'namzu/jobs/list', 'namzu/jobs/read', 'namzu/jobs/stop', ...(process.env.FIXTURE_LIVE_INPUT ? ['namzu/conversations/input/status', 'namzu/conversations/input'] : []), ...(process.env.FIXTURE_LIVE_MODE ? ['namzu/session/set-permission-mode'] : []), ...(process.env.FIXTURE_QUESTION ? ['namzu/session/answer-question'] : []), 'namzu/conversations/rename', 'namzu/conversations/fork', 'namzu/conversations/markdown', 'namzu/project/git', ...(process.env.FIXTURE_PR ? ['namzu/project/pr'] : []), ...(process.env.FIXTURE_MCP ? ['namzu/mcp/servers', 'namzu/mcp/approve'] : []), ...(process.env.FIXTURE_HOOKS ? ['namzu/hooks/list'] : []), ...(process.env.FIXTURE_EXTENSIONS ? ['list', 'add', 'license', 'notice', 'acknowledge', 'enable', 'disable', 'unlock', 'remove', 'grant', 'revoke', 'query', 'settings/get', 'settings/set', 'audit', 'background/get', 'background/set', 'ui', 'action', 'runner'].map((name) => `namzu/extensions/${name}`) : []), ...(process.env.FIXTURE_SEARCH ? ['namzu/conversations/search'] : []), ...(process.env.FIXTURE_NO_CHANGES ? [] : ['namzu/project/changes', 'namzu/project/diff']), 'namzu/conversations/archived', 'namzu/conversations/unarchive', ...(process.env.FIXTURE_ARCHIVE ? ['namzu/conversations/archive'] : []), ...(process.env.FIXTURE_PROVIDER_SETUP ? ['connections', 'save_key', 'remove_key', 'test', 'refresh'].map((name) => `namzu/providers/${name}`) : []), ...(process.env.FIXTURE_TERMINALS ? ['status', 'create', 'list', 'attach', 'detach', 'write', 'resize', 'ack', 'kill', 'close'].map((name) => `namzu/terminal/${name}`) : [])]
+const methods = ['namzu/harnesses/list', 'namzu/harnesses/select', 'namzu/project/status', 'namzu/project/trust', ...(process.env.FIXTURE_NO_UNTRUST ? [] : ['namzu/project/untrust']), 'namzu/conversations/list', 'namzu/conversations/history', 'namzu/providers/status', 'namzu/providers/models', 'namzu/providers/select', ...(process.env.FIXTURE_AUTO ? ['namzu/providers/select_auto'] : []), 'namzu/jobs/list', 'namzu/jobs/read', 'namzu/jobs/stop', ...(process.env.FIXTURE_LIVE_INPUT ? ['namzu/conversations/input/status', 'namzu/conversations/input'] : []), ...(process.env.FIXTURE_LIVE_MODE ? ['namzu/session/set-permission-mode'] : []), ...(process.env.FIXTURE_QUESTION ? ['namzu/session/answer-question'] : []), ...(process.env.FIXTURE_REVOKE_BROWSER ? ['namzu/session/revoke-browser'] : []), ...(process.env.FIXTURE_AGENT_PANE ? ['namzu/browser/pane/event', 'namzu/browser/pane/state'] : []), 'namzu/conversations/rename', 'namzu/conversations/fork', 'namzu/conversations/markdown', 'namzu/project/git', ...(process.env.FIXTURE_PR ? ['namzu/project/pr'] : []), ...(process.env.FIXTURE_MCP ? ['namzu/mcp/servers', 'namzu/mcp/approve'] : []), ...(process.env.FIXTURE_HOOKS ? ['namzu/hooks/list'] : []), ...(process.env.FIXTURE_EXTENSIONS ? ['list', 'add', 'license', 'notice', 'acknowledge', 'enable', 'disable', 'unlock', 'remove', 'grant', 'revoke', 'query', 'settings/get', 'settings/set', 'audit', 'background/get', 'background/set', 'ui', 'action', 'runner'].map((name) => `namzu/extensions/${name}`) : []), ...(process.env.FIXTURE_SEARCH ? ['namzu/conversations/search'] : []), ...(process.env.FIXTURE_NO_CHANGES ? [] : ['namzu/project/changes', 'namzu/project/diff']), 'namzu/conversations/archived', 'namzu/conversations/unarchive', ...(process.env.FIXTURE_ARCHIVE ? ['namzu/conversations/archive'] : []), ...(process.env.FIXTURE_PROVIDER_SETUP ? ['connections', 'save_key', 'remove_key', 'test', 'refresh'].map((name) => `namzu/providers/${name}`) : []), ...(process.env.FIXTURE_TERMINALS ? ['status', 'create', 'list', 'attach', 'detach', 'write', 'resize', 'ack', 'kill', 'close'].map((name) => `namzu/terminal/${name}`) : [])]
 // Sessions whose conversation runs on Auto; a model picked by hand removes it.
 const autoSessions = new Set()
 // Questions the agent put to the person and has not heard an answer to: engine id -> the prompt that waits.
 const questions = new Map()
+// The agent's browser asking for a tab of the app's Browser pane: the answers it got, by request id.
+const paneAnswers = new Map()
+let paneTurn
 const lines = createInterface({ input: process.stdin })
 lines.on('close', () => process.exit(0))
 lines.on('line', (line) => {
 	const frame = JSON.parse(line)
 	const { id, method, params } = frame
 	if (method && process.env.FIXTURE_REQUEST_LOG) appendFileSync(process.env.FIXTURE_REQUEST_LOG, `${JSON.stringify({ method, params })}\n`)
+	if (!method && process.env.FIXTURE_AGENT_PANE && typeof id === 'string' && id.startsWith('pane_')) {
+		paneAnswers.set(id, frame.error ? { error: frame.error } : { result: frame.result })
+		if (paneAnswers.size === 4 && paneTurn) {
+			const text = JSON.stringify(Object.fromEntries([...paneAnswers].sort()))
+			send({ method: 'session/update', params: { sessionId: paneTurn.sessionId, update: { kind: 'agent_message_chunk', text } } })
+			send({ method: 'session/update', params: { sessionId: paneTurn.sessionId, update: { kind: 'turn_ended', stopReason: 'end_turn' } } })
+			reply(paneTurn.id, { stopReason: 'end_turn' })
+			paneTurn = undefined
+		}
+		return
+	}
 	if (!method) {
 		const prompt = pending.get(id)
 		if (!prompt) return
@@ -166,11 +180,21 @@ lines.on('line', (line) => {
 			reply(id, { stopReason: 'cancelled', reason: 'paused' }); return
 		}
 		if (params.prompt === 'Break connection') { process.exit(0); return }
+		if (process.env.FIXTURE_AGENT_PANE && params.prompt === 'Browse with fixture') {
+			// The agent's browser asks for its tab, calls the page, asks as a conversation it does not have,
+			// and closes the tab: the answers come back in the reply.
+			paneTurn = { id, sessionId: params.sessionId }
+			send({ id: 'pane_1', method: 'namzu/browser/pane/open', params: { sessionId: params.sessionId, rules: { deny: ['bad.example'] } } })
+			send({ id: 'pane_2', method: 'namzu/browser/pane/cdp', params: { sessionId: params.sessionId, tabId: 'tab-1', method: 'Page.enable' } })
+			send({ id: 'pane_3', method: 'namzu/browser/pane/open', params: { sessionId: 'not-a-conversation' } })
+			send({ id: 'pane_4', method: 'namzu/browser/pane/close', params: { sessionId: params.sessionId, tabId: 'tab-1' } })
+			return
+		}
 		if (process.env.FIXTURE_QUESTION) {
 			// The agent asks the person (a notification, not a permission request) and waits for the answer call.
 			const requestId = `question-${params.sessionId}-${id}`
 			questions.set(requestId, { id, sessionId: params.sessionId })
-			send({ method: 'namzu/session/question', params: { sessionId: params.sessionId, requestId, question: JSON.parse(process.env.FIXTURE_QUESTION) } })
+			send({ method: 'namzu/session/question', params: { sessionId: params.sessionId, requestId, question: JSON.parse(process.env.FIXTURE_QUESTION), ...(process.env.FIXTURE_SKILL_SAVE ? { skillSave: JSON.parse(process.env.FIXTURE_SKILL_SAVE) } : {}) } })
 			return
 		}
 		const requestId = `review-${params.sessionId}-${id}`
@@ -182,6 +206,8 @@ lines.on('line', (line) => {
 			return
 		}
 		send({ id: requestId, method: 'session/request_permission', params: { sessionId: params.sessionId, toolCalls: [{ id: requestId, name: 'fixture-tool', input: { prompt: params.prompt, ...(process.env.FIXTURE_ENFORCE_PROVIDER_BINDING ? { engine: harnesses.get(params.sessionId) ?? 'namzu', model: models.get(params.sessionId) } : {}), ...(params.attachments?.length ? { attachments: params.attachments } : {}) }, isDestructive: false, ...(process.env.FIXTURE_ALWAYS_ASK ? { alwaysAsk: true } : {}), ...(process.env.FIXTURE_PREVIEW ? { preview: JSON.parse(process.env.FIXTURE_PREVIEW) } : {}) }] } })
+	} else if (method === 'namzu/session/revoke-browser') {
+		reply(id, { revoked: true })
 	} else if (method === 'namzu/session/answer-question') {
 		const waiting = questions.get(params.requestId)
 		if (!waiting || waiting.sessionId !== params.sessionId) { send({ id, error: { code: -32603, message: 'This question is no longer open.' } }); return }

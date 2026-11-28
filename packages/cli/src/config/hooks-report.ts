@@ -36,7 +36,7 @@ import { resolveNamzuHome } from '../integrations/state/home.js'
 import { readAgentHooks } from '../integrations/subagents/agent-hooks.js'
 import { discoverAgentDefinitions } from '../integrations/subagents/definitions.js'
 import { isTrusted } from '../integrations/trust/store.js'
-import { discoverSkills } from '../skills/store.js'
+import { discoverSkills, isOffProblem } from '../skills/store.js'
 import { type HooksSwitch, assembleHooks, hookIdentity, hookSwitch } from './hook-layers.js'
 import {
 	type ConfigProvenance,
@@ -161,8 +161,11 @@ export interface SwitchSource {
 		| 'profile'
 		| 'env'
 		| 'managed'
+		| 'launch'
 	readonly path?: string
 	readonly variable?: string
+	/** For `launch`: the command-line flag that set it, such as `--bare`. */
+	readonly flag?: string
 	readonly profile?: string
 }
 
@@ -254,6 +257,8 @@ function switchSource(source: ConfigSource | undefined): SwitchSource | undefine
 			return { kind: 'env', variable: source.variable }
 		case 'profile':
 			return { kind: 'profile', path: shortHomePath(source.path), profile: source.name }
+		case 'launch':
+			return { kind: 'launch', flag: source.label }
 		default:
 			return { kind: source.kind, path: shortHomePath(source.path) }
 	}
@@ -617,8 +622,7 @@ export async function describeFolderHooks(
 			}
 			const untrusted = skill.source === 'project' && !trusted
 			const onlyDisabled =
-				skill.disabled === true &&
-				(skill.problem === undefined || skill.problem.startsWith('disabled by skills.disabled'))
+				skill.disabled === true && (skill.problem === undefined || isOffProblem(skill.problem))
 			if (skill.problem !== undefined && !onlyDisabled) {
 				problems.push({
 					severity: 'note',
@@ -641,7 +645,7 @@ export async function describeFolderHooks(
 				rowState = 'off'
 				why = {
 					code: 'skill-disabled',
-					text: `skill ${skill.name} is named in skills.disabled.`,
+					text: `skill ${skill.name} is turned off (skills.disabled or skills.overrides).`,
 				}
 			}
 			for (const [event, list] of Object.entries(read.hooks as HooksConfig)) {

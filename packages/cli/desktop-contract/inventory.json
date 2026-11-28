@@ -10,6 +10,9 @@
         "permission",
         "namzu/tasks"
       ],
+      "optionalCapabilities": [
+        "namzu/browser-pane"
+      ],
       "clientInfoName": "namzu-desktop"
     },
     "answerFieldsRead": [
@@ -98,6 +101,33 @@
     "skillsList": [
       "namzu/skills/list"
     ],
+    "skillsCatalog": [
+      "namzu/skills/catalog",
+      "namzu/skills/files",
+      "namzu/skills/read_file"
+    ],
+    "skillsManage": [
+      "namzu/skills/stage",
+      "namzu/skills/install",
+      "namzu/skills/create",
+      "namzu/skills/remove"
+    ],
+    "pluginsManage": [
+      "namzu/marketplaces/preview",
+      "namzu/marketplaces/add",
+      "namzu/marketplaces/list",
+      "namzu/marketplaces/remove",
+      "namzu/marketplaces/update",
+      "namzu/marketplaces/available",
+      "namzu/plugins/plan",
+      "namzu/plugins/stage",
+      "namzu/plugins/install",
+      "namzu/plugins/enable",
+      "namzu/plugins/update_check",
+      "namzu/plugins/update",
+      "namzu/plugins/uninstall",
+      "namzu/ops/cancel"
+    ],
     "browserStatus": [
       "namzu/browser/status"
     ],
@@ -149,6 +179,9 @@
     "questionAnswer": [
       "namzu/session/answer-question"
     ],
+    "browserRevoke": [
+      "namzu/session/revoke-browser"
+    ],
     "pals": [
       "namzu/pals/list",
       "namzu/pals/get",
@@ -169,6 +202,10 @@
       "namzu/pals/computer/take_over",
       "namzu/pals/computer/return_control",
       "namzu/pals/computer/input"
+    ],
+    "agentBrowserPane": [
+      "namzu/browser/pane/event",
+      "namzu/browser/pane/state"
     ],
     "limits": [
       "namzu/limits/refresh"
@@ -274,6 +311,18 @@
       {
         "name": "session/request_permission",
         "from": "sdk ACP_CLIENT_REQUESTS.REQUEST_PERMISSION"
+      },
+      {
+        "name": "namzu/browser/pane/open",
+        "from": "cli BROWSER_PANE_METHODS.open"
+      },
+      {
+        "name": "namzu/browser/pane/cdp",
+        "from": "cli BROWSER_PANE_METHODS.cdp"
+      },
+      {
+        "name": "namzu/browser/pane/close",
+        "from": "cli BROWSER_PANE_METHODS.close"
       }
     ]
   },
@@ -290,10 +339,12 @@
         "--provider",
         "--model",
         "--effort",
-        "--permission-mode",
+        "--permission-mode"
+      ],
+      "hiddenFlags": [
         "--message"
       ],
-      "about": "Passed to the terminal UI of a project view; --message is passed as one argument, `--message=<text>`.",
+      "about": "Passed to the terminal UI of a project view; the first message follows `--` as one argument. Builds already installed pass it as `--message=<text>`, a flag the CLI keeps accepting but hides from help.",
       "permissionModeValues": [
         "prompt",
         "accept-edits",
@@ -308,6 +359,9 @@
       "verbs": [
         "status",
         "setup",
+        "stop idle"
+      ],
+      "legacyVerbs": [
         "stop-idle"
       ],
       "flags": [
@@ -448,7 +502,7 @@
           "HookRow": "07e3c83658b87f3a",
           "HookModuleRow": "5645f12c6dbba5bf",
           "HookProblem": "252aa1e17ca6760e",
-          "SwitchSource": "be9ff61cac567b63",
+          "SwitchSource": "f75f3b27ca882295",
           "SwitchReport": "4d0d2af61833670b",
           "HooksSwitches": "94f8c3941e4336cd",
           "HooksReport": "2cc680c2e6497951"

@@ -14,6 +14,7 @@ import {
 } from '../config/setting-cli.js'
 import { userConfigPath } from '../config/user-config.js'
 import { EXIT_FAIL, EXIT_USAGE } from '../exit-codes.js'
+import { CONFIG_ACTIONS } from './actions/small.js'
 import type { CommandDef } from './types.js'
 
 /** A usage mistake exits 64 as in the other commands; a refused or failed change exits 1. */
@@ -25,7 +26,7 @@ const HELP = [
 	'  namzu config list [--section <name>] [--json]',
 	'  namzu config get <key> [--json]',
 	'  namzu config set <key> <value> [--yes]',
-	'  namzu config unset <key> [--yes]      (also: reset)',
+	'  namzu config unset <key> [--yes]',
 	'',
 	'Read and change the settings Desktop shows, in your user config file. Desktop and this',
 	'command use one description of each setting, so the same value is accepted or refused',
@@ -133,6 +134,7 @@ export const configCommand: CommandDef = {
 	description: 'List, read and change the settings Desktop shows, in your user config file',
 	passThrough: true,
 	help: HELP,
+	actions: CONFIG_ACTIONS,
 	handler: async ({ rawArgs }) => {
 		const flags = parseConfigArgs(rawArgs)
 		const usage = (message: string): number => {
@@ -175,9 +177,8 @@ export const configCommand: CommandDef = {
 					const [key, ...words] = rest as [string, ...string[]]
 					return await change(key, words.join(' '), flags.yes)
 				}
-				case 'unset':
-				case 'reset': {
-					if (rest.length !== 1) return usage(`namzu config ${action} takes one key`)
+				case 'unset': {
+					if (rest.length !== 1) return usage('namzu config unset takes one key')
 					return await change(rest[0] as string, undefined, flags.yes)
 				}
 				default:

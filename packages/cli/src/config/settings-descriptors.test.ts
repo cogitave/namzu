@@ -266,6 +266,14 @@ describe('the words of the apply sentence', () => {
 		)
 	})
 
+	it('reads the computer use switch every turn, and its denied apps once per conversation', () => {
+		expect(appliesWhenFor('computerUse.enabled')).toBe('next-turn')
+		expect(appliesTextFor({ path: 'computerUse.enabled', appliesWhen: 'next-turn' })).toBe(
+			'Applies from your next message.',
+		)
+		expect(appliesWhenFor('computerUse.deniedApps')).toBe('next-conversation')
+	})
+
 	it('keeps the old name of a renamed row as a search word', () => {
 		const find = (path: string) => SETTING_DESCRIPTORS.find((entry) => entry.path === path)
 		expect(find('smallModel')?.keywords).toContain('Small model')
@@ -308,6 +316,15 @@ describe('where each setting sits', () => {
 		for (const path of ['browser.enabled', 'codeAnalysis.enabled'])
 			expect(`${sectionOf(path)?.label} ${sectionOf(path)?.description}`).toMatch(/Desktop/)
 		expect(sectionOf('browser.enabled')?.description).not.toMatch(/only the terminal app/i)
+	})
+
+	it('puts the image generation switch in Tools, worded for the person, not the vendor tool', () => {
+		const row = sectionOf('imageGeneration.enabled')
+		expect(row?.section).toBe('tools')
+		expect(row?.label).toBe('Image generation')
+		expect(row?.description).toMatch(/^Create and edit images with your .+ plan/)
+		expect(row?.description).not.toMatch(/codex|gpt-image/i)
+		expect(row?.default).toBe(true)
 	})
 
 	it('keeps the terminal app rows apart from the command line rows', () => {

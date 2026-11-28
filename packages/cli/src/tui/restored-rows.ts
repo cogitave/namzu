@@ -16,6 +16,7 @@ import {
 	parseTurnOutcome,
 } from '@namzu/sdk'
 
+import { DEFAULT_SHOW_TURN_DURATION } from '../config/turn-duration-default.js'
 import {
 	DEFAULT_AGENT_WORKFLOW,
 	type SubagentActivity,
@@ -38,6 +39,7 @@ import {
 } from './agent-transcript-rows.js'
 import { type AgentEvent, toAgentEvent } from './agent.js'
 import { isRunning } from './background-agents.js'
+import { GENERATE_IMAGE_TOOL } from './generated-image-rows.js'
 import { type UsedMemory, memoryUsedRow, mergeUsedMemories } from './memory-used-row.js'
 import {
 	type CannotTellReason,
@@ -392,6 +394,11 @@ function notRunRows(label: string, asked: boolean): ToolRow[] {
 	]
 }
 
+/** Whether a saved tool result is an error; the live path holds an image's rows only when it is not. */
+function isFailedCall(message: Message | undefined): boolean {
+	return message?.role === 'tool' && message.isError === true
+}
+
 /** The rows one saved tool call leaves, as the live run drew them. */
 export function restoredToolRows(
 	turnId: string | undefined,
@@ -472,6 +479,8 @@ export interface RestoreOptions {
 	readonly telling?: OutcomeTelling
 	/** Called once the rows are built, with what they told of the outcomes. */
 	readonly onTold?: (telling: OutcomeTelling) => void
+	/** `tui.showTurnDuration`: false leaves the `Worked for` part of each turn's closing line out. */
+	readonly showTurnDuration?: boolean
 }
 
 /**
@@ -570,6 +579,15 @@ export function createRestoredTurnWriter(
 		}
 		return rows
 	}
+	// A generated image is turn output: live it is drawn after the turn's answer, so a restored
+	// turn holds its image rows until the turn is over and draws them just before its closing rows.
+	const heldOutput = new Map<string, TranscriptMessage[]>()
+	const releaseOutput = (turnId: string | undefined): readonly TranscriptMessage[] => {
+		if (!turnId) return []
+		const held = heldOutput.get(turnId)
+		heldOutput.delete(turnId)
+		return held ?? []
+	}
 	const closing = (turnId: string | undefined): readonly TranscriptMessage[] => {
 		if (!turnId) return []
 		const turn = trail.turns.get(turnId)
@@ -598,6 +616,7 @@ export function createRestoredTurnWriter(
 							stand,
 							new Date(turn.endedAt),
 							turn.agentTokens,
+							options.showTurnDuration ?? DEFAULT_SHOW_TURN_DURATION,
 						)
 					: undefined
 			if (line)
@@ -639,7 +658,16 @@ export function createRestoredTurnWriter(
 					options.presenter,
 					options.cwd,
 				)) {
-					rows.push({ id: nextId(), ...row })
+					const drawn: TranscriptMessage = { id: nextId(), ...row }
+					if (
+						turnId &&
+						call.function.name === GENERATE_IMAGE_TOOL &&
+						!isFailedCall(results.get(call.id))
+					) {
+						heldOutput.set(turnId, [...(heldOutput.get(turnId) ?? []), drawn])
+					} else {
+						rows.push(drawn)
+					}
 				}
 			}
 			return { rows, ...(launched && turnId ? { launchedIn: turnId } : {}) }
@@ -668,12 +696,12 @@ export function createRestoredTurnWriter(
 			const turnId = message.id ? trail.turnOfMessage.get(message.id) : undefined
 			noteAnswer(message, turnId)
 			if (!turnId || turnId === current) return []
-			const before = closing(current)
+			const before = [...releaseOutput(current), ...closing(current)]
 			current = turnId
 			return before
 		},
 		finish() {
-			const rows = closing(current)
+			const rows = [...releaseOutput(current), ...closing(current)]
 			current = undefined
 			return rows
 		},
@@ -759,6 +787,21 @@ export function agentCompletionRows(
 	]
 }
 
+/** The one row a teammate that went idle leaves in the lead's conversation, with its last answer behind Ctrl+O. */
+export function teammateIdleRows(agent: SubagentActivity, text: string): readonly ToolRow[] {
+	const said = agentMessageRow(agent)
+	return [
+		{
+			role: 'tool',
+			content: text,
+			glyph: '●',
+			glyphColor: tokenColor('text.muted'),
+			contentColor: tokenColor('text.primary'),
+			...(said ? { detail: said.detail, meta: said.hint, activity: 'agent-result' as const } : {}),
+		},
+	]
+}
+
 /**
  * The waited-on agents of a settled batch that one block stands for: two or
  * more that completed and handed their result back inline, once nothing in the
@@ -807,12 +850,16 @@ export function holdsForBatch(
 export function settledBatchRows(
 	members: readonly SubagentActivity[],
 	enabled = true,
+	/** True for a teammate: its launch does not say where to follow it, the team's rail already does. */
+	isTeammate?: (member: SubagentActivity) => boolean,
 ): readonly ToolRow[] {
 	const blocked = blockedAgents(members, enabled)
 	const rows: ToolRow[] = []
 	if (blocked.length !== members.length) {
 		rows.push(agentLaunchRow(members))
-		const follow = launchFollowNote(members)
+		const follow = members.some((member) => isTeammate?.(member))
+			? undefined
+			: launchFollowNote(members)
 		if (follow) rows.push({ role: 'tool', content: follow, glyph: '⎿' })
 	}
 	if (blocked.length > 0) {

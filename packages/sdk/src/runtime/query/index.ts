@@ -835,6 +835,12 @@ export interface QueryParams {
 
 	taskStore?: TaskStore
 
+	/** The member name the task tools claim under when `taskStore` is a list a team shares. */
+	taskMember?: string
+
+	/** The team a teammate belongs to; with `taskMember` it names the teammate on the task hooks. */
+	taskTeam?: string
+
 	runtimeToolOverrides?: RuntimeToolOverrides
 
 	runtimeContext?: AgentRuntimeContext
@@ -1173,7 +1179,9 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 		resilientProvider,
 		serving,
 		providerContextWindow,
+		providerAutoCompactLimit,
 		modelContextWindows,
+		modelAutoCompactLimits,
 		approvalPolicy,
 		eventTranslator,
 		executeUserInterruptHooks,
@@ -1299,6 +1307,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			const taskTools = buildTaskTools(params.taskStore, {
 				sessionId: ctx.sessionId,
 				turnId: ctx.turnId,
+				...(params.taskMember !== undefined ? { member: params.taskMember } : {}),
 				// A resumed turn began when its `turn_started` was recorded, maybe
 				// in another process: tasks it closed before the pause are still
 				// "closed in this turn".
@@ -1444,6 +1453,36 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 				'namzu.capability.detail': message,
 				[GENAI.SYSTEM]: params.provider.id,
 				'namzu.runtime.registered_tool_count': registeredToolCount,
+			})
+		}
+
+		// The person's own picture, on a model known to read text only, is refused
+		// before anything is sent: leaving it out would answer a question about a
+		// picture the model never saw, with nothing on screen to say so. Images a
+		// tool returned are another matter (they are left out quietly beside the
+		// text the tool gave), and so is a driver that declares no vision at all.
+		// Only when that message is the last one: a run continuing after it (a
+		// resume past an approval pause) answers with the picture already left
+		// out, and refusing there would block a turn the person did not start.
+		if (
+			textOnlyModel &&
+			latestUser !== undefined &&
+			latestUser === params.messages[params.messages.length - 1] &&
+			carries(latestUser, 'image')
+		) {
+			const alternative = params.provider.imageModelFor?.(turnConfig.model)
+			throw new NamzuError({
+				code: 'capability_unavailable',
+				message: `Model '${turnConfig.model}' does not accept image input. ${
+					alternative
+						? `Select '${alternative}' or remove the images.`
+						: 'Select a model that reads images or remove the images.'
+				}`,
+				details: {
+					providerId: params.provider.id,
+					capability: 'vision',
+					model: turnConfig.model,
+				},
 			})
 		}
 
@@ -1655,6 +1694,9 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 		const toolExecutor = ToolingBootstrap.init(
 			{
 				skillGrants,
+				// A host names its approval policy for the mode it implements, so the name is
+				// the live mode; a name that is not a mode says nothing about nested calls.
+				reviewMode: () => approvalPolicy.current.name,
 				tools: toolManager,
 				...(params.structuredOutput?.toolResultRetention === 'durable' && structuredOutputTool
 					? { durableStructuredOutputTool: structuredOutputTool }
@@ -1681,6 +1723,9 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 				allowedTools: effectiveAllowedTools,
 				invocationState: params.invocationState,
 				pluginManager: params.pluginManager,
+				...(params.taskTeam !== undefined && params.taskMember !== undefined
+					? { teammate: { name: params.taskMember, team: params.taskTeam } }
+					: {}),
 				...(params.backgroundJobs ? { backgroundJobs: params.backgroundJobs } : {}),
 				...(params.backgroundJobOwner ? { backgroundJobOwner: params.backgroundJobOwner } : {}),
 				...(awaitedJobs ? { onJobAwaited: (id: string) => awaitedJobs.expect(id) } : {}),
@@ -2063,6 +2108,23 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 				? { compactionSummaryRoute: params.compactionSummaryRoute }
 				: {}),
 			...(providerContextWindow !== undefined ? { providerContextWindow } : {}),
+			...(providerAutoCompactLimit !== undefined ? { providerAutoCompactLimit } : {}),
+			resolveModelAutoCompactLimit: async (model) => {
+				if (!modelAutoCompactLimits.has(model)) {
+					modelAutoCompactLimits.set(
+						model,
+						await resolveProviderContextWindow(
+							resilientProvider,
+							model,
+							ctx.abortController.signal,
+							turnConfig.timeoutMs,
+							log,
+							'resolveAutoCompactLimit',
+						),
+					)
+				}
+				return modelAutoCompactLimits.get(model)
+			},
 			resolveModelContextWindow: async (model) => {
 				if (!modelContextWindows.has(model)) {
 					modelContextWindows.set(

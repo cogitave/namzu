@@ -85,6 +85,7 @@ import {
 	loadConversation,
 	openSessions,
 	resolveConversation,
+	setTitle,
 } from '../integrations/sessions/store.js'
 import { cliLogger, contextLogging, installCliLogging } from '../logging.js'
 import { warnBroadAllowRules } from '../permissions/broad-allow.js'
@@ -295,7 +296,11 @@ export async function execJson(
 	}
 	const cwd = trust.cwd
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
-	const mcpServers = launchMcpServers(ctx.config.mcpServers, flags.mcpConfigs)
+	const mcpServers = launchMcpServers(
+		ctx.config.mcpServers,
+		flags.mcpConfigs,
+		flags.strictMcpConfig,
+	)
 	if ('error' in mcpServers) return fail(mcpServers.error)
 	// See exec.ts: nobody can be asked here, so say once that project servers are waiting.
 	try {
@@ -335,6 +340,16 @@ export async function execJson(
 			cli = await openSessions(cwd)
 			conversationId = await resolveConversation(cli, sessionKey)
 			prior = await loadConversation(cli, conversationId)
+			// `--name`: the host conversation is listed under this name.
+			if (flags.name !== null) {
+				try {
+					await setTitle(cli, conversationId, flags.name)
+				} catch (error) {
+					cliLogger().warn('could not name the conversation', {
+						'exception.message': error instanceof Error ? error.message : String(error),
+					})
+				}
+			}
 		}
 	} catch (err) {
 		if (sessionKey) {
@@ -453,6 +468,9 @@ export async function execJson(
 			: { sessionId: generateSessionId(), ephemeral: true }),
 		rules: permissions.rules,
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
+		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
+		...(run.onlyTools ? { onlyTools: run.onlyTools } : {}),
+		...(ctx.bare ? { bare: true } : {}),
 		// The operator's --gate commands, as a standing condition on the
 		// answer. Spread rather than passed as undefined so a turn without
 		// gates is byte-identical to the one that shipped before them.
@@ -552,9 +570,31 @@ export async function execJson(
 	// turn's extra system context (the same channel the TUI's /skill uses).
 	const extraSystem = await loadSkillsContext(cwd, flags.skills, ctx.config.skills)
 
+	// The shell commands a skill or a command holds run now, while its text loads, under the
+	// session's permission rules. Nobody can be asked here, so a command no rule allows fails the
+	// load in band, and nothing is sent.
+	let loadedPrompt = finalPrompt
+	if (expansion.kind === 'expanded' && expansion.shell && session.skillShell) {
+		try {
+			loadedPrompt = await session.skillShell.expand({
+				text: finalPrompt,
+				name: expansion.shell.name,
+				origin: expansion.shell.origin,
+				invokedBy: 'other',
+				...(expansion.shell.allowedTools ? { allowedTools: expansion.shell.allowedTools } : {}),
+				...(expansion.shell.directory ? { directory: expansion.shell.directory } : {}),
+				mode: modeResult.mode,
+			})
+		} catch (error) {
+			await session.close()
+			return fail(
+				`/${expansion.shell.name} did not load: ${error instanceof Error ? error.message : String(error)}`,
+			)
+		}
+	}
 	const userMessage: Message = {
 		role: 'user',
-		content: finalPrompt,
+		content: loadedPrompt,
 		timestamp: Date.now(),
 	} as Message
 	const messages: Message[] = [...prior, userMessage]
@@ -726,11 +766,40 @@ export async function execJson(
 				...(ctx.config.skills ? { skills: ctx.config.skills } : {}),
 			})
 			if (nextExpansion.kind === 'refused') throw new Error(nextExpansion.reason)
+			// A streamed command holds shell markers like the first one: they run now, under the
+			// same rules, and a command that fails ends the stream in band.
+			let nextContent = nextExpansion.kind === 'expanded' ? nextExpansion.prompt : next.value
+			if (nextExpansion.kind === 'expanded' && nextExpansion.shell && session.skillShell) {
+				// The skill's own hooks guard its own commands, so they attach first, as for the first line.
+				useSkillHooksByName(
+					session.skillHooks,
+					{ cwd, ...(ctx.config.skills ? { skills: ctx.config.skills } : {}) },
+					[nextExpansion.name],
+					(line) => cliLogger().warn(line),
+				)
+				try {
+					nextContent = await session.skillShell.expand({
+						text: nextExpansion.prompt,
+						name: nextExpansion.shell.name,
+						origin: nextExpansion.shell.origin,
+						invokedBy: 'other',
+						...(nextExpansion.shell.allowedTools
+							? { allowedTools: nextExpansion.shell.allowedTools }
+							: {}),
+						...(nextExpansion.shell.directory ? { directory: nextExpansion.shell.directory } : {}),
+						mode: modeResult.mode,
+					})
+				} catch (error) {
+					throw new Error(
+						`/${nextExpansion.shell.name} did not load: ${error instanceof Error ? error.message : String(error)}`,
+					)
+				}
+			}
 			inputMessages = [
 				...history,
 				{
 					role: 'user',
-					content: nextExpansion.kind === 'expanded' ? nextExpansion.prompt : next.value,
+					content: nextContent,
 					timestamp: Date.now(),
 				},
 			]

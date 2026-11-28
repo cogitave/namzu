@@ -48,6 +48,8 @@ export interface ToolingBootstrapConfig {
 	allowedTools?: readonly string[]
 	invocationState?: InvocationState
 	pluginManager?: PluginLifecycleManager
+	/** Set for a teammate's turn: the task hooks name it. */
+	teammate?: { readonly name: string; readonly team: string }
 	toolTimeoutMs?: number
 	/** Host-owned and shared; the executor binds it to this turn. */
 	backgroundJobs?: BackgroundJobRegistry
@@ -92,6 +94,8 @@ export interface ToolingBootstrapConfig {
 	toolPause?: (toolUseId: string) => RequestToolPause
 	/** The turn's skill pre-approvals; see the executor's own field. */
 	skillGrants?: SkillGrantSet
+	/** See `ExecutorConfig.reviewMode`. */
+	reviewMode?: () => string | undefined
 }
 
 export class ToolingBootstrap {
@@ -126,6 +130,7 @@ export class ToolingBootstrap {
 				invocationState: config.invocationState,
 				captureSessionEvidence: config.captureSessionEvidence,
 				pluginManager: config.pluginManager,
+				...(config.teammate ? { teammate: config.teammate } : {}),
 				...(config.backgroundJobs ? { backgroundJobs: config.backgroundJobs } : {}),
 				...(config.backgroundJobOwner ? { backgroundJobOwner: config.backgroundJobOwner } : {}),
 				...(config.onJobAwaited ? { onJobAwaited: config.onJobAwaited } : {}),
@@ -178,6 +183,7 @@ export class ToolingBootstrap {
 					: {}),
 				...(config.toolPause !== undefined ? { toolPause: config.toolPause } : {}),
 				...(config.skillGrants !== undefined ? { skillGrants: config.skillGrants } : {}),
+				...(config.reviewMode !== undefined ? { reviewMode: config.reviewMode } : {}),
 			},
 			activityStore,
 			emitEvent,
