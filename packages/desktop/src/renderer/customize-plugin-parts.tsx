@@ -4,6 +4,7 @@ import type {
 	MarketplaceListView,
 	MarketplacePluginView,
 	MarketplacePreviewView,
+	MarketplaceReviewView,
 	MarketplaceRowView,
 	PluginPlanView,
 	PluginUpdateView,
@@ -40,6 +41,7 @@ import {
 	removeMarketplaceTitle,
 	removePluginBody,
 	removePluginTitle,
+	reviewLines,
 	shortDigest,
 } from './customize-plugins-model.js'
 import { CheckIcon, InfoIcon, LoaderCircleIcon, PlusIcon, PuzzleIcon, UploadIcon } from './icons.js'
@@ -638,7 +640,12 @@ export function UploadPluginPage({
 
 type MarketApi = Pick<
 	DesktopApi,
-	'previewMarketplace' | 'addMarketplace' | 'choosePluginFolder' | 'cancelOp' | 'onEvent'
+	| 'previewMarketplace'
+	| 'reviewMarketplace'
+	| 'addMarketplace'
+	| 'choosePluginFolder'
+	| 'cancelOp'
+	| 'onEvent'
 >
 
 export function AddMarketplaceForm({
@@ -657,6 +664,8 @@ export function AddMarketplaceForm({
 	const uid = useId()
 	const [source, setSource] = useState('')
 	const [preview, setPreview] = useState<MarketplacePreviewView | null>()
+	// What the marketplace turned out to be, read from it before anything is kept.
+	const [review, setReview] = useState<MarketplaceReviewView>()
 	const [error, setError] = useState<string>()
 	const [pending, setPendingState] = useState(false)
 	const [opId, setOpId] = useState<string>()
@@ -677,6 +686,7 @@ export function AddMarketplaceForm({
 	useEffect(() => {
 		const text = source.trim()
 		const mine = ++latest.current
+		setReview(undefined)
 		if (!text || !api.previewMarketplace) {
 			setPreview(undefined)
 			return
@@ -693,20 +703,59 @@ export function AddMarketplaceForm({
 	}, [api, source, projectId])
 	const line = previewLine(preview)
 	const ready = Boolean(source.trim()) && line?.tone === 'ok'
-	const submit = async () => {
-		if (!ready || pending || !api.addMarketplace) return
+	// First the marketplace is read and shown (owner, how many plugins, the commit); only a second
+	// press adds it, at the commit that was shown.
+	const run = async <T,>(
+		task: (id: string) => Promise<T>,
+		then: (answer: T) => void,
+		what: string,
+	) => {
 		const id = newOpId('market')
 		setOpId(id)
 		setPending(true)
 		setError(undefined)
 		try {
-			const answer = await api.addMarketplace(
-				{ source: source.trim(), scope: 'user', accepted: 'marketplace-v1', opId: id },
-				projectId,
+			const answer = await task(id)
+			if (live.current) then(answer)
+		} catch (failure) {
+			if (live.current) setError(plainErrorText(failure, what))
+		} finally {
+			if (live.current) {
+				setPending(false)
+				setOpId(undefined)
+			}
+		}
+	}
+	const submit = async () => {
+		if (!ready || pending) return
+		if (review === undefined) {
+			if (!api.reviewMarketplace) return setError('Update Namzu to add marketplaces from here.')
+			await run(
+				(id) => api.reviewMarketplace?.(source.trim(), id, projectId) ?? Promise.resolve(null),
+				(read) => {
+					if (read) setReview(read)
+					else setError('Update Namzu to add marketplaces from here.')
+				},
+				'read the marketplace',
 			)
-			if (!live.current) return
-			if (!answer) setError('Update Namzu to add marketplaces from here.')
-			else {
+			return
+		}
+		if (!api.addMarketplace || review.existing === 'other') return
+		await run(
+			(id) =>
+				api.addMarketplace?.(
+					{
+						source: source.trim(),
+						scope: 'user',
+						accepted: 'marketplace-v1',
+						...(review.commit !== undefined ? { commit: review.commit } : {}),
+						...(review.digest !== undefined ? { digest: review.digest } : {}),
+						opId: id,
+					},
+					projectId,
+				) ?? Promise.resolve(null),
+			(answer) => {
+				if (!answer) return setError('Update Namzu to add marketplaces from here.')
 				notify(
 					answer.outcome === 'already-added'
 						? `Marketplace "${answer.name}" is already added.`
@@ -715,15 +764,9 @@ export function AddMarketplaceForm({
 				)
 				changed()
 				onAdded(answer.name)
-			}
-		} catch (failure) {
-			if (live.current) setError(plainErrorText(failure, 'add the marketplace'))
-		} finally {
-			if (live.current) {
-				setPending(false)
-				setOpId(undefined)
-			}
-		}
+			},
+			'add the marketplace',
+		)
 	}
 	const cancel = () => {
 		if (pending && opId) void api.cancelOp?.(opId, projectId)
@@ -785,6 +828,20 @@ export function AddMarketplaceForm({
 					</span>
 				)}
 			</div>
+			{review && (
+				<div className="customize-field">
+					{reviewLines(review).map((text) => (
+						<span key={text} className="customize-hint">
+							{text}
+						</span>
+					))}
+					{review.existing === 'other' && (
+						<span className="customize-error" role="alert">
+							A marketplace with this name is already added from another place. Remove it first.
+						</span>
+					)}
+				</div>
+			)}
 			{pending && (
 				<output className="customize-muted">
 					{phase ? PHASE_WORDS[phase] : PHASE_WORDS.checking}
@@ -802,8 +859,12 @@ export function AddMarketplaceForm({
 				{!ready && !pending && (
 					<span className="customize-hint customize-dialog-hint">{MARKETPLACE_READY_HINT}</span>
 				)}
-				<Button type="submit" className="customize-primary" disabled={!ready || pending}>
-					{pending ? 'Adding…' : 'Add'}
+				<Button
+					type="submit"
+					className="customize-primary"
+					disabled={!ready || pending || review?.existing === 'other'}
+				>
+					{review === undefined ? (pending ? 'Reading…' : 'Review') : pending ? 'Adding…' : 'Add'}
 				</Button>
 			</div>
 		</form>

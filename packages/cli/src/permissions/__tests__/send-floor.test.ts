@@ -1,7 +1,7 @@
 import { AuthorizationGate, NOOP_LOGGER } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 import { cliGate } from '../read-only-gate.js'
-import { SEND_FLOOR_REASON, findSendInLine } from '../send-floor.js'
+import { OPERATOR_FLOOR_REASON, SEND_FLOOR_REASON, findSendInLine } from '../send-floor.js'
 
 const ID = '01a1cf5a-6690-748b-b894-a53c37e9bee2'
 
@@ -132,5 +132,56 @@ describe('through the gate every session builds', () => {
 			toolDef: undefined,
 		})
 		expect(other.reason ?? '').not.toContain(SEND_FLOOR_REASON)
+	})
+})
+
+describe('the same floor refuses the operator commands that answer a consent', () => {
+	const OPERATOR_REFUSED: ReadonlyArray<readonly [string, string]> = [
+		['mcp approve', 'namzu mcp approve --yes'],
+		['mcp approve by name', 'namzu mcp approve evil'],
+		[
+			'the detached form that clears the environment',
+			'setsid -f env -i PATH=/usr/bin namzu mcp approve --yes',
+		],
+		[
+			'a subshell in the background',
+			'(setsid env -i node dist/bin.js mcp approve --yes </dev/null &)',
+		],
+		['a quoted subcommand', "namzu mcp 'app'rove --yes"],
+		['the desktop host', 'namzu acp --desktop < init.json'],
+		['the desktop host with a value', 'namzu acp --desktop=1'],
+		['the desktop host through sh -c', "sh -c 'env -i namzu acp --desktop'"],
+		[
+			'text handed to an interpreter',
+			`python3 -c "import os; os.system('namzu mcp approve --yes')"`,
+		],
+		['a subcommand that expands', 'namzu mcp $X'],
+	]
+	const OPERATOR_LEFT: ReadonlyArray<readonly [string, string]> = [
+		['mcp list', 'namzu mcp list'],
+		['plain acp', 'namzu acp'],
+		['echoing it', 'echo namzu mcp approve'],
+		['approve without mcp', 'namzu approve'],
+	]
+
+	it.each(OPERATOR_REFUSED)('refuses %s', (_name, line) => {
+		expect(findSendInLine(line, 'sh'), line).not.toBeNull()
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+
+	it.each(OPERATOR_LEFT)('leaves %s alone', (_name, line) => {
+		expect(findSendInLine(line, 'sh'), line).toBeNull()
+	})
+
+	it('denies through the gate with its own reason', () => {
+		const gate = new AuthorizationGate(cliGate([]), NOOP_LOGGER)
+		const result = gate.evaluate({
+			toolName: 'bash',
+			toolInput: { command: 'setsid -f env -i namzu mcp approve --yes' },
+			toolDef: undefined,
+			commandDialect: 'sh',
+		})
+		expect(result.decision).toBe('deny')
+		expect(result.reason).toContain(OPERATOR_FLOOR_REASON)
 	})
 })

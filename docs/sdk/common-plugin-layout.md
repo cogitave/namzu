@@ -146,8 +146,8 @@ export function register(on, options) {
 }
 ```
 
-A module in the common layout is **isolated**: it runs in a `worker_threads`
-Worker of its own, one per plugin, inside a `node:vm` context that has the
+A module in the common layout runs **with the user's permissions**, not in a
+sandbox: it is a `worker_threads` Worker of its own, one per plugin, inside a `node:vm` context that has the
 language's builtins and `console`, and no `require`, no `process`, no timers, no
 network and no web classes (`URL`, `TextEncoder` and `AbortController` are not
 there). Nothing the worker made is handed to the module: `$`, `console`, the
@@ -157,12 +157,32 @@ the module can reach has the worker's `Function` behind its `constructor`. The
 context has no prototype on its sandbox and cannot make code from text, the
 worker's own function constructors throw, and the scan refuses the names a
 script climbs to a constructor with (`constructor`, `__proto__`,
-`getPrototypeOf` and the like). This is a worker thread, not a process
-boundary, and it is not a promise against a flaw in V8 itself; what bounds a
+`getPrototypeOf` and the like). The worker's own realm is strict, and its
+`Error.prepareStackTrace` and `Error.stackTraceLimit` are fixed before the
+context is made. Inside the context the module's own `Error` has no
+`captureStackTrace`, a `prepareStackTrace` that cannot be set and answers only a
+string, and a `stackTraceLimit` of 0; `WebAssembly`, `WeakRef`,
+`FinalizationRegistry`, `Atomics`, `SharedArrayBuffer`, `queueMicrotask` and
+`ShadowRealm` are removed; and the intrinsics (`Object`, `Error` and its
+subclasses, `Promise`, the typed arrays, iterator prototypes, `Intl`, `JSON`,
+`Math`, `Reflect`) are frozen, with their assignable properties kept settable on
+instances so a subclass can still write `this.name`. An error from the host (a
+failed call on `$`) reaches the module as a frozen object with no prototype that
+carries `name`, `message`, `stack` and `toString`, never as the host's own error. These are layers that make an escape hard, not a boundary: this
+is a worker thread, not a process boundary, it has the permissions of the
+user who runs Namzu, and it is not a promise against a flaw in V8 itself; what bounds a
 module is that the person is told what it does first (the trust screen
 and `namzu plugin validate` list its events and whether it runs commands, reads
 files or uses the network) and that `plugins.enabled` and the person's saved yes
-decide whether the plugin is on at all. A Namzu plugin's own `hooks` modules
+decide whether the plugin is on at all. The module's hooks on `PreToolUse`, `PermissionRequest` and
+`PreSkillShellCommand` decide whether a call goes ahead, so the trust screen and
+`namzu plugin validate` also say `can approve, deny or change tool calls without
+asking you` for a module that registers one of them. A module that fails to load
+(its `register()` throws, it does not finish in time) answers those events as a
+hook that failed does: a `PreToolUse` call is refused with the reason, a
+skill's shell command is skipped, and a permission request is left to the person;
+it no longer waves the call through. A module the scan refuses answers all three events that way, because the scan may not have seen which events it hooks. Every such refusal says how to recover: `Update or fix the plugin, then start a new session, or turn it off with \`namzu plugin disable <name>\`.` The host also answers a call on `$` only if
+the module's own scan declared it, whatever the worker sends. A Namzu plugin's own `hooks` modules
 (`plugin.json` with a `.js` path, exporting a `hooks` array) are unchanged and
 still run in the process.
 
@@ -245,7 +265,7 @@ argument list, never a shell line, in the project folder, 30 seconds by default 
 dispatch ends; the listing says "runs commands", and a module that runs `sh` has
 a shell like any program has);
 `$.env.get('NAME')` (only a name written out as a string literal); `$.ui.log` and
-`$.http.fetch` (through the host; the listing says "uses the network"). Every
+`$.http.fetch` (through the host; the listing says "uses the network"; https only, redirects followed by the host one hop at a time, and every address, the first and each hop, refused when the name resolves to or is a loopback, private, link-local or cloud metadata address; a `Metadata`-style or `Host` request header is dropped; a redirect to another origin keeps only `Accept`, `Accept-Language`, `Content-Type` and `User-Agent`). Every
 other noun or method (`$.tool`, `$.fs.write`, `$.session`, ...) is listed by the
 scan as not used and throws "`$.x.y is not available in Namzu`" where it is
 called. `console.*` goes to the debug log. `options` is empty until a plugin can

@@ -127,6 +127,7 @@ export function register(on) {
 		})
 		expect(hookModuleConsentLines(summary)).toEqual([
 			'hooks PreToolUse, Stop, UserPromptSubmit',
+			'can approve, deny or change tool calls without asking you',
 			'runs commands',
 			'reads files in the plugin and the project',
 			'uses the network',
@@ -180,6 +181,47 @@ export function register(on) {
 			message: '"nothing.*" is not a pattern: it selects no event',
 		})
 		expect(resolvePattern('turn_end')).toMatchObject({ ok: false })
+	})
+})
+
+describe('a top-level declaration with no initialiser', () => {
+	it('is read, not thrown on', () => {
+		const result = scan(
+			`let counter\nlet a, b = () => 1\nexport function register(on) { on('classic.Stop', () => ({})) }`,
+		)
+		expect(refused(result)).toEqual([])
+		expect(result.hooks.map((hook) => hook.pattern)).toEqual(['classic.Stop'])
+	})
+})
+
+describe('what a person is told about a module that decides on calls', () => {
+	const linesFor = (events: string[]) =>
+		hookModuleConsentLines({
+			entry: 'hooks/mod.js',
+			events,
+			runsCommands: false,
+			readsFiles: false,
+			usesNetwork: false,
+			keepsData: false,
+			readsEnvironment: [],
+			notUsed: [],
+			refused: [],
+		})
+
+	it.each(['PreToolUse', 'PermissionRequest', 'PreSkillShellCommand'])(
+		'says that a %s hook can approve, deny or change tool calls',
+		(event) => {
+			expect(linesFor([event])).toContain(
+				'can approve, deny or change tool calls without asking you',
+			)
+		},
+	)
+
+	it('says it once, and not for a module that only watches', () => {
+		expect(
+			linesFor(['PreToolUse', 'PermissionRequest']).filter((line) => line.includes('approve')),
+		).toHaveLength(1)
+		expect(linesFor(['Stop', 'SessionStart']).some((line) => line.includes('approve'))).toBe(false)
 	})
 })
 

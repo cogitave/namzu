@@ -61,6 +61,8 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/plugins/uninstall',
 		'namzu/ops/cancel',
 	],
+	/** Read a marketplace and show its owner, plugin count and commit before it is added; a host without it cannot add from the app. */
+	marketplaceReview: ['namzu/marketplaces/review'],
 	browserStatus: ['namzu/browser/status'],
 	hooksView: ['namzu/hooks/list'],
 	standingInstructions: ['namzu/instructions/get', 'namzu/instructions/set'],

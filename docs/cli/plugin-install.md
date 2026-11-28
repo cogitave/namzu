@@ -75,6 +75,8 @@ removed with it.
 
 ## Install
 
+A yes of your own is a person's: `plugin install` and `plugin update` with `--yes` or `--accept-surface`, and `plugin marketplace add` with `--yes`, exit 64 with "cannot be given from inside a session. Run it in your own terminal." when a session started the process (the session marker on it or on a process above it), the same rule as `namzu mcp approve`. A preview with `--dry-run` still works. Nothing the process says about itself clears the marker (a tmux global entry, `TMUX` and `PATH` are all writable by a session), so a person's tmux or screen server first started from a session keeps it for later panes; start that server again from a fresh terminal. A guard, not a sandbox (`packages/cli/src/commands/plugin-install.ts`, `packages/cli/src/integrations/peers/process-ancestry.ts`).
+
 `install` takes one argument. It is read as a path when it has a path
 separator, starts with `.` or `~`, or ends `.zip` or `.plugin`; otherwise as
 `<name>@<marketplace>`, or as a bare name that exactly one added marketplace
@@ -87,8 +89,9 @@ plugin installed from a file or a folder gets the marketplace id `local-uploads`
    a folder is not copied and is reported; `.git`, `__MACOSX` and `.DS_Store`
    are left out; at most 20 000 files and 256 MiB are copied. An archive goes
    through the shared zip checks first (5 000 entries, 256 MiB unpacked, a
-   ratio of 100, no path that climbs out, no two names that differ only by case,
-   no link or device, at most 200 MiB), and one wrapping folder is stepped into.
+   ratio of 100, no path that climbs out, no two names that differ only by case or
+   accent spelling, no name that is unsafe on Windows (`CON`, `NUL`, `COM1`, a part
+   ending in a dot or a space, a colon), no link or device, at most 200 MiB), and one wrapping folder is stepped into.
    A folder that holds the Namzu home is refused.
 2. The copy is read in its own layout. A plugin-level refusal (a bad name, a
    version with characters a folder name cannot hold, an entry whose catalog name
@@ -120,16 +123,18 @@ that a skill, command or agent file carries** in its front matter; **local
 servers** with command, arguments and the names of their environment variables;
 **remote servers** with the origin they reach and the environment variables a
 `${NAME}` in the address or a header would send (a server that needs a variable
-that is not set here is still listed); **modules**, both the JavaScript a
-manifest lists as hooks, which runs inside the session, and the hooks module a
-common-layout plugin names in its hooks file, which runs in an isolated worker;
+that is not set here is still listed); **modules**, the JavaScript a
+manifest lists as hooks or as `tools`, which runs inside the session when the plugin is turned on (a
+file named under `tools` is shown as a module that runs inside the session, and its script line says it
+is also imported as one), and the hooks module a
+common-layout plugin names in its hooks file, which runs in a worker with your permissions;
 **scripts**, meaning every file
 with an execute bit, a program extension (`.js .mjs .cjs .sh .ps1 .bat .cmd .py
 .rb .pl`) or a place under `bin/` or `hooks/`; and the **tools a skill or command
 pre-approves**. What Namzu has no place for, and what it left out of a hooks
 file or a skill, is listed too, so nobody assumes it runs. A name or command
-from the plugin is shown without its control characters. The first twelve
-scripts are shown; `--json` has all of them.
+from the plugin is shown without its control characters. Every script and module is listed, one line
+each, however many there are.
 
 For a module a manifest lists as hooks, the preview names the file and says
 that what it declares is not read before it runs. For the hooks module of a
@@ -210,7 +215,7 @@ repository, or null), `layout`, `findings`, `surface`, `surfaceSha256`, `invento
 | 66 | not found, or an install record that cannot be read (nothing is changed and the file is kept) |
 | 69 | unavailable: `git` is missing, the host could not be reached, a download timed out, or an entry that Namzu does not install (`npm`, `command`) |
 | 75 | a yes is needed and none can be asked |
-| 77 | the folder is not trusted, or `plugins.blockedMarketplaces` refuses the marketplace |
+| 77 | the folder is not trusted, or `plugins.blockedMarketplaces` refuses the marketplace, or `plugins.allowedMarketplaces` does not name it, or a download would reach an address inside this computer's own network |
 
 ## Update, uninstall, prune
 
@@ -219,9 +224,13 @@ catalog, downloading it again when it is a remote one, or the folder it was
 uploaded from), builds the new preview and marks
 what changed (`1 new hook`, `1 script changed`, `1 local server removed`). Every scope of
 the id moves together. If what runs did not change and only a version that the
-catalog names did, or the version in `plugin.json` did and nothing that runs
-differs (the same surface and only manifests or files that cannot run changed),
-it applies after printing the summary. Otherwise it shows the
+catalog names did, or the version, description or author in the plugin's own manifest did and nothing that runs
+differs (the same surface and only files that cannot run changed),
+it applies after printing the summary. Any other change to a manifest asks again, with the line
+`the plugin manifest changed`: its `tools`, hooks, servers, skill folders and `instructions` decide what
+the plugin loads and tells the model, and a `plugin.json` in a subfolder is a file like any other that
+counts when it differs. An install made before Namzu recorded the manifest digest asks once on its next
+update. Otherwise it shows the
 preview and asks as `install` does. The old folder stays, marked
 `.orphaned_at`, so a conversation that has it open keeps its files; `prune` takes
 it a day later. A version that kept its number but changed is refused up front, before any

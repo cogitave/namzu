@@ -856,6 +856,8 @@ export {
 	readCommonLayout,
 	hookModuleConsentEntry,
 	hookModuleConsentLines,
+	hookModuleRecovery,
+	withHookModuleRecovery,
 	locateHookModule,
 	scanHookModule,
 	startHookModule,
@@ -1792,6 +1794,7 @@ export {
 	ASK_RULE_UNATTENDED_REFUSAL,
 	CLASSIFIER_SAFE_TOOLS,
 	CLASSIFIER_TRANSCRIPT_TOO_LONG_FEEDBACK,
+	CLASSIFY_NESTED_REFUSAL,
 	OUTSIDE_ROOTS_UNATTENDED_REFUSAL,
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
@@ -1802,6 +1805,7 @@ export {
 	SCREEN_CONSENT_UNATTENDED_REFUSAL,
 	STRICT_MODE_REFUSAL,
 	UNFINISHED_CHECK_UNATTENDED_REFUSAL,
+	allowedCallTooWide,
 	batchNeedsReview,
 	createReviewHandler,
 	createReviewPolicy,
@@ -1868,6 +1872,8 @@ export {
 	GuardedFetchProvider,
 	WebFetchRefusedError,
 	isPrivateAddress,
+	privateAddressProblem,
+	proxyConfigured,
 } from './connector/web/index.js'
 
 // Where an attachment's bytes live when the message does not carry them.

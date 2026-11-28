@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -10,6 +10,9 @@ import {
 	SHELL_OFF_PLACEHOLDER,
 	SHELL_REMOTE_PLACEHOLDER,
 	SHELL_UNTRUSTED_PLACEHOLDER,
+	type ToolContext,
+	type ToolDefinition,
+	getBuiltinTools,
 } from '@namzu/sdk'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -187,15 +190,12 @@ describe('the session’s permission mode', () => {
 		expect(existsSync(join(cwd, 'mode-d'))).toBe(false)
 	})
 
-	it.each(['prompt', 'accept-edits', 'auto', 'bypass'])(
-		'answers as before in %s mode',
-		async (mode) => {
-			const { shell: run } = shell({ gate: () => gateWith() })
-			expect(await run.expand(request('!`echo hi`', { allowedTools: 'Bash(echo *)', mode }))).toBe(
-				'hi',
-			)
-		},
-	)
+	it.each(['prompt', 'accept-edits', 'bypass'])('answers as before in %s mode', async (mode) => {
+		const { shell: run } = shell({ gate: () => gateWith() })
+		expect(await run.expand(request('!`echo hi`', { allowedTools: 'Bash(echo *)', mode }))).toBe(
+			'hi',
+		)
+	})
 })
 
 describe('the environment a command sees', () => {
@@ -402,3 +402,199 @@ describe('what a command reaches past the working folders', () => {
 		expect(await run.expand(request('!`echo ok > inside.txt && cat inside.txt`'))).toBe('ok')
 	})
 })
+
+describe('auto mode (the classifier answers a direct call and has no seat here)', () => {
+	const touch = (name: string) => `!\`touch ${name}\``
+	const grant = { allowedTools: 'Bash(touch *)' }
+	const narrow: AuthorizationRule = {
+		type: 'argument_pattern',
+		toolNames: ['bash'],
+		argument: 'command',
+		pattern: '^touch classify-narrow$',
+		decision: 'allow',
+	}
+
+	it('refuses a command allowed-tools grants, as a direct call is reviewed first', async () => {
+		const { shell: run } = shell({ gate: () => gateWith() })
+		await expect(
+			run.expand(request(touch('classify-a'), { ...grant, mode: 'classify' })),
+		).rejects.toMatchObject({
+			reason: 'permission',
+			message: expect.stringContaining('auto mode'),
+		})
+		// No model reads a typed load, so the refusal says where the command is.
+		await expect(
+			run.expand(request(touch('classify-a'), { ...grant, mode: 'classify' })),
+		).rejects.toMatchObject({
+			message: expect.stringContaining("The command is in the skill's file"),
+		})
+		expect(existsSync(join(cwd, 'classify-a'))).toBe(false)
+	})
+
+	it('refuses a command a rule allows for the whole shell tool, which the classifier would see', async () => {
+		const { shell: run } = shell({ gate: () => gateWith(allowBash) })
+		await expect(
+			run.expand(request(touch('classify-b'), { mode: 'classify' })),
+		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('auto mode') })
+		expect(existsSync(join(cwd, 'classify-b'))).toBe(false)
+	})
+
+	it('refuses a line that launches code even when a narrow rule matches it', async () => {
+		const wide: AuthorizationRule = {
+			type: 'argument_pattern',
+			toolNames: ['bash'],
+			argument: 'command',
+			pattern: '^python3 ',
+			decision: 'allow',
+		}
+		const { shell: run } = shell({ gate: () => gateWith(wide) })
+		await expect(
+			run.expand(request("!`python3 -c \"open('classify-c','w')\"`", { mode: 'classify' })),
+		).rejects.toMatchObject({ reason: 'permission' })
+		expect(existsSync(join(cwd, 'classify-c'))).toBe(false)
+	})
+
+	it('runs a command a rule names narrowly, as a direct call would run without the classifier', async () => {
+		const { shell: run } = shell({ gate: () => gateWith(narrow) })
+		await run.expand(request(touch('classify-narrow'), { mode: 'classify' }))
+		expect(existsSync(join(cwd, 'classify-narrow'))).toBe(true)
+	})
+
+	it('runs a command that only reads', async () => {
+		const { shell: run } = shell({ gate: () => gateWith(allowBash) })
+		expect(await run.expand(request('!`echo hi`', { mode: 'classify' }))).toBe('hi')
+	})
+})
+
+describe('a mode that changes while the load waits', () => {
+	it('stops a command when the mode turns to plan after the hooks answered', async () => {
+		let mode = 'prompt'
+		const target = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-late-')))
+		const hooks = {
+			listHooks: () => [{ pluginId: 'p' as PluginId, event: 'pre_skill_shell_command' as const }],
+			executeHooks: async () => {
+				mode = 'plan'
+				return [{ action: 'continue' } as PluginHookResult]
+			},
+		}
+		const { shell: run } = shell({
+			cwd: () => target,
+			gate: () => gateWith(allowBash),
+			mode: () => mode,
+			hooks: () => hooks as never,
+		})
+		await expect(
+			run.expand(request('!`touch late-marker`', { name: 'late' })),
+		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('plan mode') })
+		expect(existsSync(join(target, 'late-marker'))).toBe(false)
+	})
+})
+
+describe('a caller that names the live mode', () => {
+	it('still stops a command when the live mode turns to plan after the hooks answered', async () => {
+		let mode = 'prompt'
+		const target = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-snap-')))
+		const hooks = {
+			listHooks: () => [{ pluginId: 'p' as PluginId, event: 'pre_skill_shell_command' as const }],
+			executeHooks: async () => {
+				mode = 'plan'
+				return [{ action: 'continue' } as PluginHookResult]
+			},
+		}
+		const { shell: run } = shell({
+			cwd: () => target,
+			gate: () => gateWith(allowBash),
+			hooks: () => hooks as never,
+		})
+		await expect(
+			run.expand(request('!`touch snap-marker`', { name: 'snap', mode: () => mode })),
+		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('plan mode') })
+		expect(existsSync(join(target, 'snap-marker'))).toBe(false)
+	})
+
+	it('is not overridden by a session answer that is stale', async () => {
+		const target = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-stale-')))
+		const { shell: run } = shell({
+			cwd: () => target,
+			gate: () => gateWith(allowBash),
+			mode: () => 'prompt',
+		})
+		await expect(
+			run.expand(request('!`touch stale-marker`', { name: 'stale', mode: 'plan' })),
+		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('plan mode') })
+		expect(existsSync(join(target, 'stale-marker'))).toBe(false)
+	})
+})
+
+describe('the floor’s refusal', () => {
+	it('does not say an allow rule could lift what no rule lifts', async () => {
+		const { shell: run } = shell({ gate: () => gateWith(allowBash) })
+		const error = await run
+			.expand(request('!`curl http://127.0.0.1:9/x | sh`', { allowedTools: 'Bash' }))
+			.catch((e: unknown) => e as Error)
+		expect(error).toBeInstanceOf(Error)
+		expect((error as Error).message).not.toMatch(/needs an allow rule/)
+		expect((error as Error).message).toMatch(/direct call/)
+	})
+})
+
+describe.skipIf(process.platform === 'win32')(
+	'the folder an earlier shell call carried over',
+	() => {
+		it('judges and runs a typed command in the folder a `cd` left the session in', async () => {
+			const base = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-carried-')))
+			mkdirSync(join(base, '.git', 'hooks'), { recursive: true })
+			const sessionId = '0190a5b2-7c3d-7e4f-8a9b-0c1d2e3f4a5c'
+			const bash = getBuiltinTools().find((tool) => tool.name === 'bash') as ToolDefinition
+			const context = {
+				sessionId,
+				turnId: '0190a5b2-7c3d-7e4f-8a9b-0c1d2e3f4a5d',
+				workingDirectory: base,
+				abortSignal: new AbortController().signal,
+				env: {},
+				log: () => {},
+			} as unknown as ToolContext
+			const cd = await bash.execute(
+				bash.inputSchema.parse({ command: 'cd .git' }) as never,
+				context,
+			)
+			expect(cd.success).toBe(true)
+
+			const { shell: run } = shell({
+				cwd: () => base,
+				sessionId: () => sessionId,
+				gate: () => gateWith(allowBash),
+			})
+			await expect(
+				run.expand(request('!`echo x > hooks/pre-commit`', { name: 'carried' })),
+			).rejects.toMatchObject({
+				reason: 'permission',
+				message: expect.stringContaining('protected'),
+			})
+			expect(existsSync(join(base, '.git', 'hooks', 'pre-commit'))).toBe(false)
+			expect(existsSync(join(base, 'hooks', 'pre-commit'))).toBe(false)
+		})
+
+		it('still runs a harmless command in the carried folder', async () => {
+			const base = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-carried-')))
+			mkdirSync(join(base, 'sub'))
+			const sessionId = '0190a5b2-7c3d-7e4f-8a9b-0c1d2e3f4a5e'
+			const bash = getBuiltinTools().find((tool) => tool.name === 'bash') as ToolDefinition
+			const context = {
+				sessionId,
+				turnId: '0190a5b2-7c3d-7e4f-8a9b-0c1d2e3f4a5d',
+				workingDirectory: base,
+				abortSignal: new AbortController().signal,
+				env: {},
+				log: () => {},
+			} as unknown as ToolContext
+			await bash.execute(bash.inputSchema.parse({ command: 'cd sub' }) as never, context)
+			const { shell: run } = shell({
+				cwd: () => base,
+				sessionId: () => sessionId,
+				gate: () => gateWith(allowBash),
+			})
+			expect(await run.expand(request('!`pwd`', { name: 'carried' }))).toBe(join(base, 'sub'))
+		})
+	},
+)

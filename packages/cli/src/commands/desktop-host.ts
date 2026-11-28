@@ -945,6 +945,7 @@ export function createDesktopHostExtensions(
 		...(notify ? { notify } : {}),
 		// A settings file that cannot be read stops the step: a block list nobody could read is not "empty".
 		blockedMarketplaces: () => loadConfig({ cwd }).plugins?.blockedMarketplaces ?? [],
+		allowedMarketplaces: () => loadConfig({ cwd }).plugins?.allowedMarketplaces,
 		loadingOn: () => {
 			try {
 				return loadConfig({ cwd }).plugins?.enabled === true

@@ -2916,4 +2916,14 @@ export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
 		reason:
 			'A list of marketplace addresses an organisation or a person forbids, written in the user or managed file by hand; a project file cannot set it, and there is no single value for Settings to show.',
 	},
+	{
+		key: 'plugins.allowedMarketplaces',
+		reason:
+			'The only marketplace sources an organisation admits, written in the managed file by hand; no other file can set it, and there is no single value for Settings to show.',
+	},
+	{
+		key: 'plugins.disableLaunchSources',
+		reason:
+			'An organisation switch that refuses --plugin-dir and --mcp-config, written in the managed file by hand; no other file can set it.',
+	},
 ]

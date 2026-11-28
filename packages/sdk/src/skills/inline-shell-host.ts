@@ -213,6 +213,12 @@ export interface ToolSkillShellHostOptions {
 	readonly context: ToolContext
 	readonly allow?: ToolDispatchOptions['allow']
 	readonly toolName?: string
+	/**
+	 * The text is going to a model that can run a command in its own call. A command
+	 * the turn's auto mode would send to its reviewer then comes back as a hand-off
+	 * and the load goes on, where otherwise it fails.
+	 */
+	readonly handOff?: boolean
 }
 
 /**
@@ -240,6 +246,7 @@ export function createToolSkillShellHost(options: ToolSkillShellHostOptions): In
 					{ command },
 					{
 						...(options.allow ? { allow: options.allow } : {}),
+						...(options.handOff ? { handOff: true } : {}),
 						beforeRun: async () => {
 							const verdict = await beforeRun()
 							if (verdict.kind === 'run') return undefined
@@ -255,9 +262,18 @@ export function createToolSkillShellHost(options: ToolSkillShellHostOptions): In
 				throw error
 			}
 			if (hook !== undefined) return { kind: 'hook', verdict: hook }
+			if (!result.success && handedOff(result)) return { kind: 'handoff' }
 			return outcomeOf(result)
 		},
 	}
+}
+
+function handedOff(result: { readonly data?: unknown }): boolean {
+	return (
+		result.data !== null &&
+		typeof result.data === 'object' &&
+		(result.data as Record<string, unknown>).handedOff === true
+	)
 }
 
 /** A shell tool result as the host's outcome of one command. */

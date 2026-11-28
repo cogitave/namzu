@@ -35,6 +35,7 @@ import {
 	assertEnableable,
 	assertPluginHookEvent,
 	hookModuleConsentLines,
+	hookModuleRecovery,
 	isHookEntriesPath,
 	locateHookModule,
 	parseAgentMarkdown,
@@ -521,7 +522,9 @@ const NOT_USED_BY_CODE: Readonly<Record<string, string>> = {
 	'hooks-module-not-loaded': 'The module is not loaded; the plugin still loads.',
 }
 const DROPPED = 'That entry is dropped; the plugin loads without it.'
-const MODULE_NOT_RUN = 'The module does not run; the plugin loads without it.'
+/** A refused module guards nothing it can be asked about, so a tool call is refused while it stays refused. */
+const moduleNotRun = (plugin: string | undefined): string =>
+	`The module does not run, and a tool call is refused while it stays refused. ${hookModuleRecovery(plugin ?? '<name>')}`
 
 /** The part a finding belongs to, by the field and file it names. */
 function partOf(finding: LayoutFinding, c: Collector): string {
@@ -574,7 +577,7 @@ function checkCommonLayout(read: CommonLayoutRead, c: Collector): void {
 				? REFUSED
 				: finding.level === 'refused'
 					? finding.code === 'hooks-module-scan-refused'
-						? MODULE_NOT_RUN
+						? moduleNotRun(manifest?.name)
 						: DROPPED
 					: (NOT_USED_BY_CODE[finding.code] ?? NOT_USED),
 		})

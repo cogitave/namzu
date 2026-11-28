@@ -1,6 +1,9 @@
 import { resolve } from 'node:path'
 
+import { hookModuleRecovery } from '@namzu/sdk'
+
 import { planSettingChange } from '../config/setting-cli.js'
+import { runsInsideSession } from '../integrations/peers/process-ancestry.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 import { isTrusted } from '../integrations/trust/store.js'
 
@@ -147,7 +150,9 @@ export function renderPluginReport(report: PluginValidationReport): string {
 	if (report.hooksModule !== undefined) {
 		const module = report.hooksModule
 		if (module.status === 'refused') {
-			lines.push(`hooks module ${oneLine(module.entry)} is not run:`)
+			lines.push(
+				`hooks module ${oneLine(module.entry)} is refused, so it is not run, and a tool call is refused while it stays refused. ${oneLine(hookModuleRecovery(report.plugin.name ?? '<name>'))}`,
+			)
 			for (const line of module.summary.refused) lines.push(`  ${oneLine(line)}`)
 		} else if (module.status === 'empty') {
 			lines.push(
@@ -155,7 +160,7 @@ export function renderPluginReport(report: PluginValidationReport): string {
 			)
 		} else {
 			lines.push(
-				`hooks module ${oneLine(module.entry)} runs in an isolated worker when the plugin is on:`,
+				`hooks module ${oneLine(module.entry)} runs in a worker with your permissions when the plugin is on:`,
 			)
 			for (const line of module.lines) lines.push(`  ${oneLine(line)}`)
 		}
@@ -207,7 +212,11 @@ export const pluginCommand: CommandDef = {
 				isTrusted: (dir: string) => isTrusted(dir),
 				loadingOn: ctx.config.plugins?.enabled === true,
 				blockedMarketplaces: ctx.config.plugins?.blockedMarketplaces ?? [],
+				...(ctx.config.plugins?.allowedMarketplaces !== undefined
+					? { allowedMarketplaces: ctx.config.plugins.allowedMarketplaces }
+					: {}),
 				interactive,
+				insideSession: () => runsInsideSession(),
 				ask: askYesNo,
 				now: () => new Date(),
 				enableLoading: () => {

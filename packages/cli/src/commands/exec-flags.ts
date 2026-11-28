@@ -825,12 +825,19 @@ export function applyLaunchFlags(
 	return applyAccountFlag(applied, flags, registry)
 }
 
-/** The tool servers this run starts: the config's, plus each `--mcp-config` file's. */
+/**
+ * The tool servers this run starts: the config's, plus each `--mcp-config` file's.
+ * `refuseLaunchSources` is the managed `plugins.disableLaunchSources` switch: a launch that adds
+ * a server file is refused. `--strict-mcp-config` alone only removes servers and stays allowed.
+ */
 export function launchMcpServers(
 	configured: McpServersConfig | undefined,
 	files: readonly string[],
 	strict = false,
+	refuseLaunchSources = false,
 ): { readonly servers: McpServersConfig | undefined } | { readonly error: string } {
+	if (refuseLaunchSources && files.length > 0)
+		return { error: '--mcp-config is turned off by your organization settings.' }
 	// Strict with no file names no servers at all.
 	if (strict && files.length === 0) return { servers: {} }
 	try {

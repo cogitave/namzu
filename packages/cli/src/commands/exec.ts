@@ -276,6 +276,7 @@ async function execPrint(
 		ctx.config.mcpServers,
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
+		ctx.config.plugins?.disableLaunchSources === true,
 	)
 	if ('error' in mcpServers) {
 		ctx.formatter.error({ message: mcpServers.error })

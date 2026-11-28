@@ -260,8 +260,14 @@
 		{
 			"file": "packages/cli/src/commands/mcp.ts",
 			"symbol": "process.stderr.write",
+			"count": 2,
+			"reason": "a retired `mcp add` flag spelling prints the one line naming the new form, the same bare line a retired command prints; and a bare `mcp approve` at a terminal prints the servers it would approve on stderr before it asks, so stdout keeps only the formatter's answer."
+		},
+		{
+			"file": "packages/cli/src/commands/acp.ts",
+			"symbol": "process.stderr.write",
 			"count": 1,
-			"reason": "a retired `mcp add` flag spelling prints the one line naming the new form, the same bare line a retired command prints."
+			"reason": "`acp --desktop` refused in a session-started process says why on stderr before any transport opens; stdout is the protocol channel, so no formatter or logger writes there."
 		},
 		{
 			"file": "packages/cli/src/network/install.ts",
