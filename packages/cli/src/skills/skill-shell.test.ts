@@ -484,6 +484,30 @@ describe('a mode that changes while the load waits', () => {
 	})
 })
 
+describe('a caller that names a mode as a snapshot', () => {
+	it('still stops a command when the live mode turns to plan after the hooks answered', async () => {
+		let mode = 'prompt'
+		const target = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-skill-snap-')))
+		const hooks = {
+			listHooks: () => [{ pluginId: 'p' as PluginId, event: 'pre_skill_shell_command' as const }],
+			executeHooks: async () => {
+				mode = 'plan'
+				return [{ action: 'continue' } as PluginHookResult]
+			},
+		}
+		const { shell: run } = shell({
+			cwd: () => target,
+			gate: () => gateWith(allowBash),
+			mode: () => mode,
+			hooks: () => hooks as never,
+		})
+		await expect(
+			run.expand(request('!`touch snap-marker`', { name: 'snap', mode: 'prompt' })),
+		).rejects.toMatchObject({ reason: 'permission', message: expect.stringContaining('plan mode') })
+		expect(existsSync(join(target, 'snap-marker'))).toBe(false)
+	})
+})
+
 describe('the floor’s refusal', () => {
 	it('does not say an allow rule could lift what no rule lifts', async () => {
 		const { shell: run } = shell({ gate: () => gateWith(allowBash) })

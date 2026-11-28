@@ -87,9 +87,11 @@ export interface SkillShellRequest {
 	/** The skill's folder, for `${NAMZU_SKILL_DIR}` in an `allowed-tools` pattern. */
 	readonly directory?: string
 	/**
-	 * The permission mode the load happens under, as the caller knows it (the
-	 * terminal's live mode, the `--permission-mode` of a headless run). Absent:
-	 * the session's own (`SessionSkillShellDeps.mode`).
+	 * The permission mode the load happens under, as the caller knew it when it
+	 * asked. It is a snapshot: where the session can say its mode now
+	 * (`SessionSkillShellDeps.mode`) that answer is the one used, at the start
+	 * and again right before the command runs; this value stands only for a
+	 * session that cannot.
 	 */
 	readonly mode?: string
 	readonly signal?: AbortSignal
@@ -183,7 +185,7 @@ export function createSessionSkillShell(deps: SessionSkillShellDeps): SessionSki
 					sandboxed: sandboxPlan !== undefined,
 				})
 				const modeOf = (matched: { ruleAllowed: boolean; wide: boolean }) =>
-					nestedCallModeRefusal(request.mode ?? deps.mode?.(), {
+					nestedCallModeRefusal(deps.mode?.() ?? request.mode, {
 						readOnly: bash.isReadOnly?.(input as never) === true,
 						allowedByRule: matched.ruleAllowed,
 						ruleTooWide: matched.wide,
