@@ -1210,8 +1210,12 @@ export const execCommand: CommandDef = {
 		// this wait. Asked of the folder the turn works in, not the one this
 		// process happens to sit in — `--cwd` is what moves it.
 		const workingDirectory = resolveWorkingDirectory(flags.cwd)
+		// A transient run keeps no session, and opening the holding state opens
+		// the project's durable store: it never takes a holding. That is the one
+		// run a removal asked for elsewhere may still delete the folder around.
+		const transient = flags.noSessionPersistence || (flags.json && flags.session === null)
 		const heldCheckout =
-			'error' in workingDirectory
+			transient || 'error' in workingDirectory
 				? undefined
 				: await holdSessionCheckout(workingDirectory.cwd, `session:${process.pid}`).catch(
 						() => undefined,

@@ -89,7 +89,7 @@ in. `namzu worktree resume there` opens a checkout in a new terminal; that
 session records the checkout it works in under the Namzu state folder, and the
 child's cleanup, or any other removal, reads it before deleting anything. A
 run started with `namzu exec` inside a managed checkout records the same
-holding for the length of that run. The refusal names the checkout and the
+holding for the length of that run, except a transient run (`--no-session-persistence`, or `--json` without `--session`), which keeps no session and never opens the durable store a holding needs. The refusal names the checkout and the
 folder the other session works in, and leaves its uncommitted files untouched:
 the checkout stays, and can be removed once that session has ended. A
 delegated child stops holding its checkout when it ends, including a checkout
