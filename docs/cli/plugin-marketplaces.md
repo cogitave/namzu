@@ -344,18 +344,22 @@ plugins:
 `{ hostPattern }` is a regular expression over the host of a remote source (`github.com` for a GitHub
 repository, the normalised host of a git or https address), and `{ pathPattern }` one over the path of a
 folder or file source. A host pattern never matches a folder, and a path pattern never matches a remote
-source. Host matching ignores letter case; path matching does not.
+source. Host matching ignores letter case; path matching follows the file system (see below).
 
 - **In the allow list** the pattern must match the **whole** host or path (it is anchored at both
   ends), so `git\.corp\.example` does not admit `git.corp.example.evil.net`.
 - **In the block list** it matches **anywhere** in the host or path, so an unanchored pattern blocks
   more, not less. Write `^` and `$` when you mean the whole.
 
-A pattern is refused when the settings load, and Namzu does not start with it, if it does not compile,
-is longer than 200 characters, or repeats a group that is itself repeated (`(a+)+`), which can take
-very long to match. A host or path longer than 4,096 characters is not matched against a pattern: the
-block list refuses it and the allow list does not admit it. A pattern that reaches the check
-regardless of this (a settings bug) blocks everything it is asked about and admits nothing.
+A pattern is refused when the settings load, and Namzu does not start with it, if it does not compile
+or is longer than 200 characters. Namzu does not try to judge from the text whether a pattern can
+backtrack for very long (`(a|a)+$`, `a*a*a*b`); it limits the match instead. Each match is cut off after
+50 milliseconds, and a host or path longer than 1,024 characters is not matched at all. In either case
+the pattern counts as unusable for that source: the block list refuses it and the allow list does not
+admit it. A pattern that reaches the check regardless of this (a settings bug) does the same.
+
+On macOS and Windows, where paths are compared without regard to letter case, `pathPattern` is too:
+`^/Users/Shared/Approved/` matches `/users/shared/approved/x`. On Linux it keeps its case.
 
 Both new forms apply on every route the string forms do: adding, refreshing, installing from and
 updating a marketplace, every catalog entry's own address, a folder or file install, and an installed
@@ -404,7 +408,7 @@ list of the surfaces to lock:
 | `skills` | skills and custom commands from `~/.namzu`, `~/.agents` and the project's `.namzu/skills`, `.namzu/commands`, `.agents/skills` and `skills/` |
 | `agents` | agent files from `~/.namzu/agents` and the project's `.namzu/agents` |
 | `hooks` | hook entries from the user, project and local files, a profile and a launch layer (`--settings`), and the hooks of a skill or agent file of the person's or the project's |
-| `servers` | `mcpServers` from the user, project and local files, the project's `.mcp.json`, a profile and a launch layer (`--mcp-config`, `--settings`) |
+| `servers` | `mcpServers` from the user, project and local files, the project's `.mcp.json`, a profile and a launch layer (`--settings`); `--mcp-config` is refused (exit 64) while it is locked |
 
 What stays: the managed file's own entries and servers, what plugins ship (their skills, commands,
 agents, hook entries and servers, judged by the marketplace lists above) and the built-in skills. A

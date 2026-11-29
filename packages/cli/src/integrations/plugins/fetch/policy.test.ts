@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
 	MAX_PATTERN_LENGTH,
@@ -249,17 +249,57 @@ describe('pattern entries', () => {
 		const broken = [{ hostPattern: '(' }]
 		expect(isBlockedSource(github('acme/x'), broken)).toBe(true)
 		expect(sourceRefusal(github('acme/x'), { allowed: broken })).toBe('not-allowed')
-		const nested = [{ hostPattern: '(a+)+$' }]
-		expect(isBlockedSource(github('acme/x'), nested)).toBe(true)
-		expect(sourceRefusal(github('acme/x'), { allowed: nested })).toBe('not-allowed')
 		const long = [{ hostPattern: 'a'.repeat(MAX_PATTERN_LENGTH + 1) }]
 		expect(isBlockedSource(github('acme/x'), long)).toBe(true)
+	})
+
+	it('accepts the usual subdomain pattern at load', () => {
+		for (const pattern of [
+			'^([a-z0-9-]+\\.)*corp\\.example$',
+			'^(\\w+\\.)+corp\\.example$',
+			'^(?:[^.]+\\.)*corp\\.example$',
+		])
+			expect(policyEntryProblem({ hostPattern: pattern }), pattern).toBeUndefined()
+	})
+
+	it('a pattern that backtracks without end is cut off and counts as unusable: it blocks, and admits nothing', () => {
+		const label = 'a'.repeat(60)
+		const victim = git(`https://${label}b.example.com/x/y`)
+		for (const pattern of ['(a|a)+$', '(a|aa)+$', '(?:a|a)*$', 'a*a*a*a*a*a*a*a*c', '(.|.)*x'])
+			expect(policyEntryProblem({ hostPattern: pattern }), pattern).toBeUndefined()
+		// The label is 60 characters: each of these would take longer than the life of the process.
+		const blockPattern = [{ hostPattern: '(a|a)+$' }]
+		expect(isBlockedSource(victim, blockPattern)).toBe(true)
+		expect(sourceRefusal(victim, { allowed: [{ hostPattern: '(a|a)+c' }] })).toBe('not-allowed')
 	})
 
 	it('does not run a pattern against a very long host or path: the block list refuses, the allow list does not admit', () => {
 		const longPath = folder(`/${'a'.repeat(5000)}`)
 		expect(isBlockedSource(longPath, [{ pathPattern: '^$' }])).toBe(true)
 		expect(sourceRefusal(longPath, { allowed: [{ pathPattern: '.*' }] })).toBe('not-allowed')
+	})
+})
+
+describe('path patterns on a file system that folds case', () => {
+	const real = process.platform
+	const setPlatform = (value: string) =>
+		Object.defineProperty(process, 'platform', { value, configurable: true })
+	afterEach(() => setPlatform(real))
+
+	for (const platform of ['darwin', 'win32'])
+		it(`${platform}: a pattern written in capitals matches a path in any case, in both lists`, () => {
+			setPlatform(platform)
+			const block = [{ pathPattern: '^/Users/Shared/Evil/' }]
+			expect(isBlockedSource(folder('/users/shared/evil/mk'), block)).toBe(true)
+			const allowed = [{ pathPattern: '/Users/Shared/Approved/.*' }]
+			expect(sourceRefusal(folder('/Users/Shared/Approved/mk'), { allowed })).toBeUndefined()
+		})
+
+	it('linux: a path pattern keeps its letter case', () => {
+		setPlatform('linux')
+		expect(isBlockedSource(folder('/users/shared/evil/mk'), [{ pathPattern: '^/Users/' }])).toBe(
+			false,
+		)
 	})
 })
 
@@ -297,7 +337,6 @@ describe('policyEntryProblem', () => {
 			{ hostPattern: '' },
 			{ hostPattern: '(' },
 			{ hostPattern: '[a-' },
-			{ hostPattern: '(a+)+$' },
 			{ hostPattern: 'a'.repeat(MAX_PATTERN_LENGTH + 1) },
 			{ pathPattern: 5 },
 			{ pathPattern: '(' },

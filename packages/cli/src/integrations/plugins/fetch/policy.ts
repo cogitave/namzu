@@ -27,14 +27,17 @@
  *    without anchors blocks more, not less;
  *  - `{ pathPattern }`: the same over the path of a folder or file source.
  *
- * A pattern that does not compile, is longer than {@link MAX_PATTERN_LENGTH} or nests quantifiers
- * is refused when the settings load, and one that reaches here regardless blocks everything it
- * is asked about and admits nothing: a policy that cannot be read is not a policy that allows.
+ * A pattern that does not compile or is longer than {@link MAX_PATTERN_LENGTH} is refused when the
+ * settings load, and one that reaches here regardless blocks everything it is asked about and
+ * admits nothing: a policy that cannot be read is not a policy that allows. A match runs under a
+ * time limit ({@link MATCH_TIMEOUT_MS}); a pattern that backtracks past it counts as unusable for
+ * that source, with the same answer, so no pattern can hold the process.
  */
 
 import { realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { domainToASCII } from 'node:url'
+import { Script, createContext } from 'node:vm'
 
 import { isCommitId, normalizeAddress, refProblem } from './source.js'
 
@@ -47,8 +50,10 @@ export type PolicyEntry =
 
 /** The longest pattern a settings file may carry. */
 export const MAX_PATTERN_LENGTH = 200
+/** The longest a single pattern match may run before it is treated as unusable. */
+const MATCH_TIMEOUT_MS = 50
 /** The longest host or path a pattern is run against; a longer one is judged by the list's direction, not matched. */
-const MAX_SUBJECT_LENGTH = 4096
+const MAX_SUBJECT_LENGTH = 1024
 
 export interface SourcePolicy {
 	/** Entries that refuse a source. */
@@ -72,6 +77,10 @@ interface Target {
 	readonly path?: string
 }
 
+function foldsCase(): boolean {
+	return process.platform === 'win32' || process.platform === 'darwin'
+}
+
 /** A path as policy compares it: absolute, forward slashes, no trailing slash, lower case where the file system is. */
 function comparablePath(path: string): string {
 	let real = resolve(path)
@@ -82,7 +91,7 @@ function comparablePath(path: string): string {
 		// Not on disk (a removed folder, a test): compared as written.
 	}
 	let text = real.replace(/\\/g, '/').replace(/\/+$/, '')
-	if (process.platform === 'win32' || process.platform === 'darwin') text = text.toLowerCase()
+	if (foldsCase()) text = text.toLowerCase()
 	return text === '' ? '/' : text
 }
 
@@ -120,16 +129,11 @@ function hostOf(key: string): string {
 
 type Direction = 'block' | 'allow'
 
-/** A group that holds a repeat and is itself repeated: the shape that backtracks without end. */
-const NESTED_QUANTIFIER = /\([^)]*[+*}][^)]*\)[+*{]/
-
 /** Why a regular expression entry is not accepted, or `undefined`. */
 function patternProblem(pattern: unknown): string | undefined {
 	if (typeof pattern !== 'string' || pattern === '') return 'must be a non-empty regular expression'
 	if (pattern.length > MAX_PATTERN_LENGTH)
 		return `may be at most ${MAX_PATTERN_LENGTH} characters long`
-	if (NESTED_QUANTIFIER.test(pattern))
-		return 'repeats a group that is itself repeated, which can take very long to match; write it without the nesting'
 	try {
 		new RegExp(pattern)
 	} catch (error) {
@@ -139,6 +143,8 @@ function patternProblem(pattern: unknown): string | undefined {
 }
 
 const compiled = new Map<string, RegExp | null>()
+const matchContext = createContext({ re: null as RegExp | null, subject: '' })
+const matchScript = new Script('re.test(subject)')
 
 function compile(pattern: string, mode: Direction, flags: string): RegExp | null {
 	const id = `${mode}\u0000${flags}\u0000${pattern}`
@@ -157,6 +163,20 @@ function compile(pattern: string, mode: Direction, flags: string): RegExp | null
 	return regex
 }
 
+/** Run one match under the time limit; `undefined` when it did not finish. */
+function boundedTest(regex: RegExp, subject: string): boolean | undefined {
+	matchContext.re = regex
+	matchContext.subject = subject
+	try {
+		return matchScript.runInContext(matchContext, { timeout: MATCH_TIMEOUT_MS }) === true
+	} catch {
+		return undefined
+	} finally {
+		matchContext.re = null
+		matchContext.subject = ''
+	}
+}
+
 /** Whether a pattern entry holds for `subjects`: a pattern that cannot be used blocks all and admits none. */
 function patternMatches(
 	pattern: string,
@@ -166,9 +186,11 @@ function patternMatches(
 ): boolean {
 	const regex = compile(pattern, mode, flags)
 	if (regex === null) return mode === 'block'
-	return subjects.some((subject) =>
-		subject.length > MAX_SUBJECT_LENGTH ? mode === 'block' : regex.test(subject),
-	)
+	return subjects.some((subject) => {
+		if (subject.length > MAX_SUBJECT_LENGTH) return mode === 'block'
+		const answer = boundedTest(regex, subject)
+		return answer === undefined ? mode === 'block' : answer
+	})
 }
 
 /** Whether the ref an entry names holds for the refs a source asks for. */
@@ -193,7 +215,8 @@ function entryMatches(raw: PolicyEntry, target: Target, mode: Direction): boolea
 				mode === 'allow' || target.rawPath === undefined
 					? [target.path]
 					: [target.path, target.rawPath]
-			return patternMatches(raw.pathPattern, subjects, mode, '')
+			// A file system that folds case compares paths folded, so its patterns do too.
+			return patternMatches(raw.pathPattern, subjects, mode, foldsCase() ? 'i' : '')
 		}
 		if ('address' in raw) {
 			return stringMatches(raw.address, target) && refHolds(raw.ref, target, mode)

@@ -187,14 +187,13 @@ describe('ref and pattern entries in the marketplace lists', () => {
 		])
 	})
 
-	it('refuses, at load, an entry that is malformed, a pattern that does not compile, is too long or nests repeats', () => {
+	it('refuses, at load, an entry that is malformed, a pattern that does not compile, or is too long', () => {
 		const bad: unknown[] = [
 			{},
 			{ address: 'acme/x', hostPattern: 'x' },
 			{ address: 'acme/x', ref: '-x' },
 			{ address: '*', ref: 'main' },
 			{ hostPattern: '(' },
-			{ hostPattern: '(a+)+$' },
 			{ hostPattern: 'a'.repeat(201) },
 			{ pathPattern: '[' },
 			{ hostPattern: 'x', extra: true },

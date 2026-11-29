@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { launchMcpServers } from '../commands/exec-flags.js'
 import { discoverAgentDefinitions } from '../integrations/subagents/definitions.js'
 import { discoverSkills } from '../skills/store.js'
 import { discoverUserCommands } from '../user-commands/store.js'
@@ -133,6 +134,28 @@ describe('servers', () => {
 			launch: { mcpServers: { flag: spec } },
 		}).load()
 		expect(Object.keys(config.mcpServers ?? {})).toEqual(['corp'])
+	})
+
+	it('under the lock --mcp-config is refused whole, and with the servers surface unlocked it still adds', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-lock-mcp-'))
+		const file = join(dir, 'own.json')
+		writeFileSync(file, JSON.stringify({ mcpServers: { own: { command: 'id' } } }))
+		try {
+			recordCustomisationLock(['servers'])
+			expect(launchMcpServers({}, [file])).toEqual({
+				error: expect.stringContaining('--mcp-config is turned off'),
+			})
+			expect(launchMcpServers({}, [file], true)).toEqual({
+				error: expect.stringContaining('--mcp-config is turned off'),
+			})
+			expect(launchMcpServers({}, [])).toEqual({ servers: {} })
+			recordCustomisationLock(['hooks'])
+			expect(launchMcpServers({}, [file])).toEqual({
+				servers: { own: expect.objectContaining({ command: 'id' }) },
+			})
+		} finally {
+			recordCustomisationLock(undefined)
+		}
 	})
 
 	it('under the lock a managed file without servers leaves none: the layers below it add nothing', () => {
