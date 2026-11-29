@@ -54,6 +54,7 @@ import {
 	type ToolSource,
 	type Toolset,
 	deferred,
+	mcpToolResultToToolResult,
 	mcpToolset,
 	requireApproval,
 } from '@namzu/sdk'
@@ -357,6 +358,20 @@ export interface McpConnection {
 	 * when the server is not connected, does not list it, or it holds no text.
 	 */
 	readResource(server: string, uri: string, signal?: AbortSignal): Promise<string | null>
+	/**
+	 * Calls one tool on one connected server, by the name that server itself
+	 * reports (no `mcp__` prefix), and returns the text of its answer.
+	 *
+	 * `undefined` when no connected server has that name, when it asks for
+	 * approval before use (a hook cannot answer that question), or when the
+	 * tool is not among the tools the server's own allow and deny lists admit.
+	 */
+	callTool(
+		server: string,
+		tool: string,
+		args: Record<string, unknown>,
+		signal?: AbortSignal,
+	): Promise<{ readonly ok: boolean; readonly output: string; readonly error?: string } | undefined>
 	/**
 	 * The skills the servers that were opted in (`skills: true`) offer, named
 	 * `server:skill`. Empty when no server was opted in, the switch is off, or
@@ -859,6 +874,8 @@ type LiveServer = {
 	readonly client: MCPClient
 	readonly name: string
 	readonly toolsets: readonly Toolset[]
+	/** A server that asks for approval before use: its tools are never called without a person. */
+	readonly requireApproval: boolean
 	/** Present when the server was opted in (`skills: true`) and the switch is on. */
 	readonly skills?: McpSkillSource
 	/** Absent when the server asks for approval before use. */
@@ -1233,6 +1250,7 @@ export function startMcpServers(
 					client,
 					name,
 					toolsets: ready,
+					requireApproval: spec.requireApproval === true,
 					...(skills ? { skills } : {}),
 					discovery,
 					...(spec.requireApproval
@@ -1382,6 +1400,31 @@ export function startMcpServers(
 			return roster()
 		},
 		current,
+		callTool: async (server, tool, args, signal) => {
+			const record = live.find((entry) => entry?.name === server)
+			// A server still being reached, one that failed, and one that asks for
+			// approval before use are all not there to call.
+			if (!record || record.requireApproval) return undefined
+			if (record.client.getState().status !== 'connected') return undefined
+			const name = `mcp__${server}__${tool}`
+			if (!record.toolsets.some((entry) => entry.tools().some((each) => each.name === name)))
+				return undefined
+			try {
+				const result = await record.client.callTool(
+					tool,
+					args,
+					signal ? { signal } : undefined,
+				)
+				const read = mcpToolResultToToolResult(result)
+				return {
+					ok: read.success,
+					output: read.output,
+					...(read.error !== undefined ? { error: read.error } : {}),
+				}
+			} catch (error) {
+				return { ok: false, output: '', error: reasonOf(error) }
+			}
+		},
 		get connected() {
 			return current().connected
 		},

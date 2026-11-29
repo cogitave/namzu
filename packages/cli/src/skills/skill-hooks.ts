@@ -49,7 +49,7 @@ export function skillHookEnv(skillRoot: string): Record<string, string> {
 
 /** `${NAMZU_SKILL_ROOT}` in a command and its arguments, replaced by the skill's folder. */
 function withSkillRoot(entry: ShellHookHandler, skillRoot: string): ShellHookHandler {
-	if (entry.type === 'http' || entry.type === 'prompt') return entry
+	if (entry.type === 'http' || entry.type === 'prompt' || entry.type === 'mcp_tool') return entry
 	const put = (text: string): string => text.split('${NAMZU_SKILL_ROOT}').join(skillRoot)
 	return {
 		...entry,
@@ -128,6 +128,7 @@ const MAX_NOTICE_CHARS = 600
 function describeRuns(entry: ShellHookHandler): string {
 	if (entry.type === 'http') return `POST ${entry.url}`
 	if (entry.type === 'prompt') return `ask: ${entry.prompt.replace(/\s+/g, ' ').slice(0, 60)}`
+	if (entry.type === 'mcp_tool') return `mcp: ${entry.server}/${entry.tool}`
 	return [entry.command, ...(entry.args ?? [])].join(' ')
 }
 

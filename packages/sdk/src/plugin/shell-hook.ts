@@ -350,8 +350,22 @@ export interface PromptHookEntry extends ShellHookEntryBase {
 	readonly prompt: string
 }
 
+/** One call to a tool on a connected tool server, at one event. */
+export interface McpToolHookEntry extends ShellHookEntryBase {
+	readonly type: 'mcp_tool'
+	/** The server to call, by the name its config gives it (`mcp__<name>__<tool>`). */
+	readonly server: string
+	/** The tool to call, by the name the server itself reports (no `mcp__` prefix). */
+	readonly tool: string
+	/**
+	 * The arguments the tool is called with, as one JSON object. Absent, the
+	 * tool is called with none.
+	 */
+	readonly arguments?: Readonly<Record<string, unknown>>
+}
+
 /** Any hook entry a config may carry. */
-export type ShellHookHandler = ShellHookEntry | HttpHookEntry | PromptHookEntry
+export type ShellHookHandler = ShellHookEntry | HttpHookEntry | PromptHookEntry | McpToolHookEntry
 
 /** Event → entries, the shape a host's config file carries. */
 export type ShellHooksConfig = {
@@ -2008,10 +2022,11 @@ export function shellHookVerdict(
 	}
 }
 
-/** A short name for a hook in logs: its command, its url, or the start of its prompt. */
+/** A short name for a hook in logs: its command, its url, the tool it calls, or the start of its prompt. */
 export function describeShellHook(entry: ShellHookHandler): string {
 	if (entry.type === 'http') return entry.url
 	if (entry.type === 'prompt') return `prompt: ${entry.prompt.slice(0, 80)}`
+	if (entry.type === 'mcp_tool') return `mcp: ${entry.server}/${entry.tool}`
 	return entry.command
 }
 
@@ -2033,9 +2048,40 @@ export type ShellHookJudge = (request: {
 	readonly signal: AbortSignal
 }) => Promise<string | undefined>
 
+/**
+ * What one `mcp_tool` call came back with. `ok` false is a call the server
+ * refused or that failed; `output` is the text of a successful one, read
+ * exactly as a command hook's stdout is (its JSON answer included).
+ */
+export interface ShellHookMcpToolAnswer {
+	readonly ok: boolean
+	readonly output: string
+	readonly error?: string
+}
+
+/**
+ * Calls one tool on one connected tool server and returns its answer, or
+ * `undefined` when no connected server has that tool. The host supplies it:
+ * the kernel does not own the servers a session is connected to. It should
+ * honour `signal`.
+ */
+export type ShellHookMcpToolCaller = (request: {
+	readonly server: string
+	readonly tool: string
+	readonly arguments: Readonly<Record<string, unknown>>
+	readonly sessionId: string
+	readonly turnId?: string
+	readonly signal: AbortSignal
+}) => Promise<ShellHookMcpToolAnswer | undefined>
+
 export interface ShellHookOptions {
 	/** Answers `prompt` hooks. Without it a `prompt` hook is logged and lets the action go ahead. */
 	readonly judge?: ShellHookJudge
+	/**
+	 * Calls the tool an `mcp_tool` hook names. Without it such a hook is
+	 * reported as a failure, which `onFailure: block` counts as a refusal.
+	 */
+	readonly mcpToolCall?: ShellHookMcpToolCaller
 	/** Where the command runs and what `cwd` says on stdin. */
 	readonly cwd: string
 	readonly log?: Logger
@@ -2202,10 +2248,78 @@ function readJudgement(reply: string): { ok: boolean; reason: string } | undefin
 }
 
 /**
+ * An `mcp_tool` hook: the host calls the named tool on the named server, and
+ * its answer is read exactly as a command hook's stdout is. A call that
+ * cannot be made — no caller, no such server or tool, a refused or failed
+ * call, the deadline — is the hook's own failure, which `onFailure: block`
+ * counts as a refusal.
+ */
+async function runMcpToolHook(
+	entry: McpToolHookEntry,
+	input: ShellHookInput,
+	call: ShellHookMcpToolCaller | undefined,
+	signal: AbortSignal | undefined,
+	log: Logger,
+): Promise<ShellHookOutcome> {
+	const where = describeShellHook(entry)
+	if (call === undefined) {
+		return {
+			exitCode: null,
+			timedOut: false,
+			stdout: '',
+			stderr: '',
+			spawnError: `no connected tool server is reachable, so ${where} was not called`,
+		}
+	}
+	const deadline = AbortSignal.timeout(hookTimeout(entry))
+	const combined = signal ? AbortSignal.any([signal, deadline]) : deadline
+	let answer: ShellHookMcpToolAnswer | undefined
+	try {
+		answer = await call({
+			server: entry.server,
+			tool: entry.tool,
+			arguments: entry.arguments ?? {},
+			sessionId: input.sessionId,
+			...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+			signal: combined,
+		})
+	} catch (error) {
+		log.warn('mcp tool hook failed', {
+			'namzu.hook.event': input.event,
+			'namzu.hook.command': where,
+			'namzu.hook.error': error instanceof Error ? error.message : String(error),
+		})
+		return {
+			exitCode: 1,
+			timedOut: deadline.aborted,
+			stdout: '',
+			stderr: error instanceof Error ? error.message : String(error),
+		}
+	}
+	if (answer === undefined) {
+		return {
+			exitCode: 1,
+			timedOut: deadline.aborted,
+			stdout: '',
+			stderr: `no connected server named ${entry.server} offers a tool named ${entry.tool}`,
+		}
+	}
+	if (!answer.ok) {
+		return {
+			exitCode: 1,
+			timedOut: deadline.aborted,
+			stdout: '',
+			stderr: answer.error ?? 'the tool call failed',
+		}
+	}
+	return { exitCode: 0, timedOut: false, stdout: answer.output, stderr: '' }
+}
+
+/**
  * One run of a `worktree_create` or `worktree_remove` hook, to its answer. It
  * is always awaited (an `async` flag cannot make a hook that does the work run
- * out of sight), and a `prompt` hook cannot do it at all, which is said as a
- * failure rather than skipped.
+ * out of sight), and a `prompt` or `mcp_tool` hook cannot do it at all, which
+ * is said as a failure rather than skipped.
  */
 async function runWorktreeHook(
 	event: 'worktree_create' | 'worktree_remove',
@@ -2215,10 +2329,10 @@ async function runWorktreeHook(
 	reportTimeout: (timedOut: boolean) => void,
 ): Promise<PluginHookResult> {
 	const label = describeShellHook(entry)
-	if (entry.type === 'prompt') {
+	if (entry.type === 'prompt' || entry.type === 'mcp_tool') {
 		return {
 			action: 'error',
-			message: `The ${event} hook \`${label}\` is a prompt, and a prompt cannot make or remove a worktree. Use a command or an http hook.`,
+			message: `The ${event} hook \`${label}\` is a ${entry.type} hook, and it cannot make or remove a worktree. Use a command or an http hook.`,
 		}
 	}
 	if (entry.type === 'http') {
@@ -2479,6 +2593,17 @@ export function createShellHook(
 			}
 			if (entry.type === 'prompt') {
 				return judgePromptHook(event, entry, hookInput, options.judge, context.signal, log)
+			}
+			if (entry.type === 'mcp_tool') {
+				const outcome = await runMcpToolHook(
+					entry,
+					hookInput,
+					options.mcpToolCall,
+					context.signal,
+					log,
+				)
+				reportTimeout(outcome.timedOut)
+				return shellHookVerdict(event, entry, outcome, log, verdictCall)
 			}
 			if (entry.async === true) {
 				// Started and left running: it decides nothing, so nothing waits
