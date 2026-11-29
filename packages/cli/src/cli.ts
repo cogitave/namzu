@@ -474,7 +474,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						'maxOutputTokens',
 						'account',
 					] as const
-				).filter((key) => command.opts()[key] !== undefined)
+				).filter(
+					// `exec` and `-p` run in the worktree `--worktree` makes, so for them it is not a refusal.
+					(key) =>
+						command.opts()[key] !== undefined && !(key === 'worktree' && action.name() === 'exec'),
+				)
 				if (launchOnly.length > 0 && !['namzu', 'resume'].includes(action.name())) {
 					const flags = launchOnly.map(
 						(key) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
@@ -482,12 +486,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					// `drain` takes the model and mode flags after it, not the per-run ones.
 					const perRun = launchOnly.some((key) => PER_RUN_FLAG_KEYS.has(key))
 					const onlyWorktree =
-						launchOnly.length === 1 &&
-						launchOnly[0] === 'worktree' &&
-						(action.name() === 'exec' || action.name() === 'drain')
+						launchOnly.length === 1 && launchOnly[0] === 'worktree' && action.name() === 'drain'
 					command.error(
 						onlyWorktree
-							? '--worktree starts an interactive terminal session in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
+							? '--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
 							: action.name() === 'exec' || (action.name() === 'drain' && !perRun)
 								? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
 								: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
@@ -535,6 +537,33 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 							code: 'commander.invalidArgument',
 						},
 					)
+				}
+			}
+			// `-p` and `exec` with `--worktree [name]`: the worktree is made or reused as the
+			// interactive launch does, and the run happens in it. It is kept; where it stayed is
+			// said on stderr in `runCli`'s `finally`, so stdout stays the reply.
+			if (
+				action.name() === 'exec' &&
+				command.opts().worktree !== undefined &&
+				!asksForHelp(helpArgv)
+			) {
+				const requested = command.opts<{ worktree?: string | boolean }>().worktree
+				const { prepareLaunchWorktree } = await import('./integrations/worktrees/launch.js')
+				try {
+					printWorktree = await prepareLaunchWorktree(
+						process.cwd(),
+						typeof requested === 'string' ? requested : undefined,
+						(line) => process.stderr.write(`namzu: ${line}\n`),
+					)
+				} catch (cause) {
+					command.error(cause instanceof Error ? cause.message : String(cause), {
+						exitCode: EX_USAGE,
+						code: 'commander.invalidArgument',
+					})
+				}
+				if (printWorktree !== undefined) {
+					printCwdBefore = process.cwd()
+					process.chdir(printWorktree.path)
 				}
 			}
 			if (opensSessions(action.name()) && !asksForHelp(helpArgv)) {
@@ -624,6 +653,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	}
 
 	/** The settings layers `--bare` and `--settings` add; read once the command line is parsed. */
+	/** The worktree `-p`/`exec --worktree` ran in, and the folder to go back to. */
+	let printWorktree: import('./integrations/worktrees/launch.js').LaunchWorktree | undefined
+	let printCwdBefore: string | undefined
 	let launchLayers: readonly LaunchSettingsLayer[] = []
 	const selectedConfigOpts = (
 		cwd?: string,
@@ -1409,16 +1441,6 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				code: 'commander.unknownCommand',
 			})
 		}
-		// `-p` runs `exec`, which never starts in a worktree of its own: refuse the flag
-		// rather than run the prompt in the real checkout the caller meant to keep clear.
-		if (
-			printed?.some((arg) => arg === '-w' || arg === '--worktree' || arg.startsWith('--worktree='))
-		) {
-			program.error(
-				'--worktree starts an interactive terminal session in a worktree; it does not apply to -p. Run namzu worktree create <name>, then run -p from that folder.',
-				{ exitCode: EX_USAGE, code: 'commander.invalidArgument' },
-			)
-		}
 		// `namzu help <word>` where the word names no command is an unknown command,
 		// not a first message: the root takes a prompt, so the check is made here.
 		if (helpOf !== undefined && !isCommandName(program, helpOf)) {
@@ -1464,6 +1486,12 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		process.stderr.write(reportCrash(err))
 		return EXIT_INTERNAL_ERROR
 	} finally {
+		if (printCwdBefore !== undefined) process.chdir(printCwdBefore)
+		if (printWorktree !== undefined) {
+			process.stderr.write(
+				`namzu: worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"\n`,
+			)
+		}
 		if (setAsideHome !== undefined) process.env.NAMZU_HOME = setAsideHome.value
 		catalogueRefresh?.cancel()
 		await (await otlpExport)?.shutdown()
@@ -1506,14 +1534,21 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 	for (let i = 0; i < head.length; i++) {
 		const arg = head[i] as string
 		if (PRINT_ROOT_FLAGS.has(arg)) root.push(arg)
-		else if (PRINT_ROOT_VALUE_FLAGS.has(arg)) {
+		else if (arg === '-w' || arg === '--worktree') {
+			// An optional value, taken as the name when it does not look like a flag (the way
+			// the root reads it); write `--worktree=<name>` to keep the prompt unambiguous.
+			root.push(arg)
+			const next = head[i + 1]
+			if (next !== undefined && !next.startsWith('-')) root.push(head[++i] as string)
+		} else if (PRINT_ROOT_VALUE_FLAGS.has(arg)) {
 			root.push(arg)
 			if (i + 1 < head.length) root.push(head[++i] as string)
 		} else if (
 			arg.startsWith('--format=') ||
 			arg.startsWith('--log-format=') ||
 			arg.startsWith('--settings=') ||
-			arg.startsWith('--debug-file=')
+			arg.startsWith('--debug-file=') ||
+			arg.startsWith('--worktree=')
 		)
 			root.push(arg)
 		else rest.push(arg)

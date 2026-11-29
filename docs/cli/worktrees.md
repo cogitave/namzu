@@ -63,8 +63,9 @@ namzu -w
 same command comes back to the same checkout) and starts the interactive session in it, as
 `namzu worktree resume` does. With no name, one is made up (`work-<8 hex>`). The worktree is made the
 way `namzu worktree create` makes it: the same hooks, branch prefix, base ref, sparse folders and
-linked folders, and it is never removed afterwards; Namzu prints where it stayed when you leave. It
-needs a terminal (a pipe makes nothing) and is a launch flag, so subcommands such as `exec` refuse it.
+linked folders, and it is never removed afterwards; Namzu prints where it stayed when you leave. The
+interactive session needs a terminal (a pipe makes nothing); `-p` and `exec` run their one turn in the
+same worktree and name it on stderr, and other subcommands refuse the flag.
 
 ## Continue a conversation in a separate checkout
 
