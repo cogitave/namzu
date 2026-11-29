@@ -57,6 +57,14 @@ const RUNS: ReadonlyArray<readonly [earlier: string, later: string]> = [
 	['declare -i x', `: \${x:=${SUBSCRIPT}}`],
 	['declare -i x', `v=${SUBSCRIPT}; x=$v`],
 	['declare -i x y', `y=${SUBSCRIPT}`],
+	// A plain name stored into an integer is read as a variable and evaluated.
+	[`declare -i x; y=${SUBSCRIPT}`, 'x=y'],
+	[`declare -i x; y=${SUBSCRIPT}`, 'x+=y'],
+	[`declare -i x; y=${SUBSCRIPT}`, 'x=y+1'],
+	[`declare -i x; y=${SUBSCRIPT}`, 'declare x=y'],
+	[`declare -i x; read y <<< ${SUBSCRIPT}`, 'x=y'],
+	['declare -i x; y=$(:>M)', 'x=y'],
+	[`declare -i x; y=${SUBSCRIPT}`, 'for x in y; do :; done'],
 	['declare -n r=x; declare -i x', `r=${SUBSCRIPT}`],
 	// The set of names cannot be known.
 	['v=y; declare -i "$v"', `y=${SUBSCRIPT}`],
@@ -100,6 +108,8 @@ describe('the integer attribute is kept for the session', () => {
 		['declare -i x', 'for i in a b; do echo $i; done'],
 		['declare -i x', `y=${SUBSCRIPT}`],
 		['declare -i x', 'y=$(date)'],
+		['declare -i x', 'z=y'],
+		['declare -i x', 'x=12'],
 		['declare -ia x', 'mapfile arr < /dev/null'],
 		['echo hi', `x=${SUBSCRIPT}`],
 		['declare -a x', `x=${SUBSCRIPT}`],
@@ -110,8 +120,12 @@ describe('the integer attribute is kept for the session', () => {
 
 	it('treats a later plain value as plain even when the names are unknown', () => {
 		expect(opaqueAfter(['declare -i "$v"'], 'x=5')).toBe(false)
-		expect(opaqueAfter(['declare -i "$v"'], 'x=hello')).toBe(false)
+		expect(opaqueAfter(['declare -i "$v"'], 'x=007')).toBe(false)
 		expect(opaqueAfter(['declare -i "$v"'], 'echo hi')).toBe(false)
+	})
+
+	it('reads a later stored name as opaque when the names are unknown', () => {
+		expect(opaqueAfter(['declare -i "$v"'], 'x=hello')).toBe(true)
 	})
 
 	it('makes a later stored expansion opaque when the names are unknown', () => {

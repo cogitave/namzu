@@ -528,6 +528,13 @@ function plainName(text: string): string | undefined {
 	return match === null ? undefined : (match[1] as string)
 }
 
+/**
+ * Text with a letter or underscore in it. Stored into an integer name, a bare
+ * word like that is read as a variable and its value evaluated again, so
+ * `x=y` runs what an earlier call stored in `y`.
+ */
+const NAMES_A_VARIABLE = /[A-Za-z_]/
+
 /** `NAME=`, `NAME+=` or `NAME[sub]=` at the start of a word. */
 const ASSIGNMENT_NAME = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/
 
@@ -1020,7 +1027,12 @@ class Parser {
 				token = this.takePlainWord()
 				if (token.kind === 'word') {
 					this.context.compoundWords.push(token.word)
-					if (token.word.value.includes('[') || token.word.expands) listHoldsBracket = true
+					if (
+						token.word.value.includes('[') ||
+						token.word.expands ||
+						NAMES_A_VARIABLE.test(token.word.value)
+					)
+						listHoldsBracket = true
 					continue
 				}
 				if (token.kind === 'newline' || (token.kind === 'op' && token.op === ';')) break
@@ -1657,6 +1669,10 @@ class Parser {
 		const value = word.value.slice(equals + 1)
 		if (value.includes('[') || (word.expands && /[$`]/.test(value))) {
 			this.context.bracketAssigned()
+			const named = ASSIGNMENT_NAME.exec(word.value)
+			this.context.storedInto(named === null ? undefined : named[1])
+		} else if (NAMES_A_VARIABLE.test(value)) {
+			// A name holds whatever an earlier call stored in it.
 			const named = ASSIGNMENT_NAME.exec(word.value)
 			this.context.storedInto(named === null ? undefined : named[1])
 		}

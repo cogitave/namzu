@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 - **Update** [Command lines](sdk/command-lines.md): a name given `-i` or `-n` in one tool call is remembered for the session, so a later call that stores a value holding a subscript or an expansion into it is read as opaque and asks; when the names cannot be known (`declare -i "$v"`, `eval`, `source`) any later stored subscript or expansion is opaque until the session restarts. `.changeset/sdk-integer-attribute-state.md`.
+- **Update** [Command lines](sdk/command-lines.md): the gate reads a line with its session (`ToolCallContext.sessionId`), and a bare name stored into an integer name (`x=y`) is opaque. `.changeset/sdk-integer-attribute-state.md`.
 
 ## 2026-11-28
 - **Update** [Computer use settings](cli/computer-use-settings.md#a-run-with-nobody-to-ask), [Scheduled tasks](cli/scheduled-tasks.md#what-a-run-reads-from-your-settings), [namzu drain](cli/drain.md#what-a-pass-reads-from-your-settings): with nobody to ask the first look at the screen is refused in every mode (auto and bypass included); no scheduled preset or `unmatched: allow` grants `computer_use`, only the job's own rules; drain and scheduled runs do not record learning observations; the offer line is read each turn.
