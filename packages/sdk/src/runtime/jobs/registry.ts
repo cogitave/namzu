@@ -1008,6 +1008,7 @@ export class BackgroundJobRegistry {
 			'notice',
 			expiryNotice(monitor.timeoutMs, monitor.stream.stats().eventsDelivered, {
 				...(monitor.stderrWrote ? { stderrJobId: entry.record.id } : {}),
+				...(entry.record.outputFile !== undefined ? { outputFile: entry.record.outputFile } : {}),
 			}),
 		)
 		// Nothing follows a terminal notice. A command that ignores SIGTERM keeps

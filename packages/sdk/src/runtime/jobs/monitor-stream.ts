@@ -76,14 +76,14 @@ export function tooMuchOutputNotice(count: number, overMs: number): string {
 export function expiryNotice(
 	ms: number,
 	delivered: number,
-	options: { readonly stderrJobId?: string } = {},
+	options: { readonly stderrJobId?: string; readonly outputFile?: string } = {},
 ): string {
 	if (delivered > 0) {
 		return `[Monitor expired after ${formatMonitorDuration(ms)} with ${delivered} events delivered. Start it again if you still need the watch.]`
 	}
 	const stderr =
 		options.stderrJobId !== undefined
-			? ` Its command wrote to stderr, which is not delivered as events and may mean it failed: read it with job {"action":"read","id":"${options.stderrJobId}"}.`
+			? ` Its command wrote to stderr, which is not delivered as events and may mean it failed: read it with job {"action":"read","id":"${options.stderrJobId}"}${options.outputFile !== undefined ? ` or see ${options.outputFile}` : ''}.`
 			: ''
 	return `[Monitor expired after ${formatMonitorDuration(ms)} with no events delivered.${stderr} Start it again if you still need the watch — and widen the filter if silence was unexpected.]`
 }
