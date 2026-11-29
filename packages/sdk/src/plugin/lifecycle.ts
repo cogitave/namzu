@@ -604,6 +604,24 @@ export class PluginLifecycleManager {
 		}
 	}
 
+	private compactionContext: string | undefined
+
+	/**
+	 * Keep what the `session_start` hooks said after a compaction pass (source
+	 * `compact`), for the host to put in front of the model on its next turn.
+	 * A later pass replaces it.
+	 */
+	noteCompactionContext(text: string): void {
+		this.compactionContext = text
+	}
+
+	/** The text {@link noteCompactionContext} kept, handed over once. */
+	takeCompactionContext(): string | undefined {
+		const text = this.compactionContext
+		this.compactionContext = undefined
+		return text
+	}
+
 	private notifyHooksChanged(): void {
 		for (const listener of [...this.hooksChangedListeners]) {
 			try {

@@ -96,7 +96,7 @@ describe('the payload of an automatic pass', () => {
 			e === 'pre_compact' ? [{ action: 'skip', reason: 'no' }] : [],
 		)
 		await runCompactionCheck(ctx, { force: true })
-		expect(contexts.map((c) => c.event)).toEqual(['pre_compact', 'post_compact'])
+		expect(contexts.map((c) => c.event)).toEqual(['pre_compact', 'post_compact', 'session_start'])
 		expect(contexts[0]?.context.compaction).toMatchObject({ reason: 'overflow', trigger: 'auto' })
 	})
 })
@@ -124,7 +124,7 @@ describe('what a pre_compact hook prints, on an automatic pass', () => {
 		const { ctx, provider, contexts } = turn(printing, true)
 		await runCompactionCheck(ctx)
 		expect(provider.requests).toHaveLength(0)
-		expect(contexts.map((c) => c.event)).toEqual(['pre_compact', 'post_compact'])
+		expect(contexts.map((c) => c.event)).toEqual(['pre_compact', 'post_compact', 'session_start'])
 		expect(contexts[1]?.context.compaction?.summary).toBeUndefined()
 	})
 })

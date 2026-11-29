@@ -1,4 +1,8 @@
-import { boundCompactionSummary, compactionHookInstructions } from '../plugin/hook-context.js'
+import {
+	boundCompactionSummary,
+	compactionHookInstructions,
+	sessionStartHookContext,
+} from '../plugin/hook-context.js'
 import { applyLifecycleHookResults } from '../runtime/query/plugin-hooks.js'
 import type { SessionId, TurnId } from '../types/ids/index.js'
 import type {
@@ -20,6 +24,8 @@ export interface CompactionHookHost {
 		context: Omit<PluginHookContext, 'pluginId' | 'event'>,
 		emitSessionEvent?: (event: SessionEvent) => Promise<void>,
 	): Promise<PluginHookResult[]>
+	/** Keeps what the `session_start` hooks said after the pass; a manager that has no place for it omits this. */
+	noteCompactionContext?(text: string): void
 }
 
 /**
@@ -101,4 +107,40 @@ export function postCompactSummary(summary: string | undefined): { summary?: str
 /** The text of a message, for a hook: only a string body counts. */
 export function messageText(content: unknown): string | undefined {
 	return typeof content === 'string' ? content : undefined
+}
+
+/**
+ * Run the `session_start` hooks with source `compact` after a pass and a
+ * `post_compact` run, so a hook can say again what the model must not lose.
+ * Its answer is bounded text kept on the host (`noteCompactionContext`) for the
+ * next turn; nothing else in the answer is read, and a hook that fails does not
+ * undo a pass that is already made.
+ */
+export async function startAfterCompaction(
+	host: CompactionHookHost,
+	base: {
+		readonly sessionId: SessionId
+		readonly turnId?: TurnId
+		readonly iteration?: number
+		readonly signal?: AbortSignal
+		readonly emitEvent?: (event: SessionEvent) => Promise<void>
+	},
+): Promise<void> {
+	try {
+		const results = await host.executeHooks(
+			'session_start',
+			{
+				sessionId: base.sessionId,
+				source: 'compact',
+				...(base.turnId !== undefined ? { turnId: base.turnId } : {}),
+				...(base.iteration !== undefined ? { iteration: base.iteration } : {}),
+				...(base.signal ? { signal: base.signal } : {}),
+			},
+			base.emitEvent,
+		)
+		const text = sessionStartHookContext(results)
+		if (text !== undefined) host.noteCompactionContext?.(text)
+	} catch (error) {
+		if (base.signal?.aborted) throw error
+	}
 }
