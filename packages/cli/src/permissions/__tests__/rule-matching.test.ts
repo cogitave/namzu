@@ -116,6 +116,21 @@ describe('Agent(name) reads the sub-agent type', () => {
 		const gate = gateOf({ ask: ['Agent(plan)'] })
 		expect(agentCall(gate, { description: 'd', prompt: 'p', subagent_type: 'plan' })).toBe('review')
 	})
+
+	it('a deny or ask still fires when a one-agent roster leaves the type out', () => {
+		const one: ToolDefinition = buildAgentTool({
+			gateway: {} as never,
+			workingDirectory: '/tmp/x',
+			allowedAgentIds: ['reviewer'],
+		})
+		const call = (gate: AuthorizationGate, input: Record<string, unknown>) =>
+			gate.evaluate({ toolName: 'Agent', toolInput: input, toolDef: one, commandDialect: 'sh' })
+				.decision
+		const bare = { description: 'd', prompt: 'p' }
+		expect(call(gateOf({ deny: ['Agent(reviewer)'] }), bare)).toBe('deny')
+		expect(call(gateOf({ ask: ['Agent(reviewer)'] }), bare)).toBe('review')
+		expect(call(gateOf({ allow: ['Agent(reviewer)'] }), bare)).not.toBe('allow')
+	})
 })
 
 describe('WebFetch(domain:...) compares the host', () => {

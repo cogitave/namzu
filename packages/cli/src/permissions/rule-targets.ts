@@ -33,7 +33,10 @@ export function agentTypeRule(pattern: string, effect: PermissionEffect): Author
 	const decide = (call: { toolName: string; toolInput: unknown }): Verdict | null => {
 		if (call.toolName !== AGENT_TOOL_NAME) return null
 		const type = fieldOf(call.toolInput, 'subagent_type')
-		if (type === undefined) return null
+		// The tool runs its only registered sub-agent when the type is left out,
+		// and a rule cannot see the roster. A restriction therefore applies to
+		// the unnamed call; an allow never does.
+		if (type === undefined) return decision === 'allow' ? null : decision
 		return matchesPattern(type.toLowerCase(), pattern.toLowerCase()) ? decision : null
 	}
 	return {
