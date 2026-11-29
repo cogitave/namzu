@@ -16,6 +16,7 @@ import { createFormatter } from '../output/index.js'
 import { askYesNo } from '../schedule/commands/confirm-prompt.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { PLUGIN_ACTIONS } from './actions/small.js'
+import { PLUGIN_INIT_HELP, runPluginInit } from './plugin-init.js'
 import {
 	MARKETPLACE_VERBS,
 	PLUGIN_INSTALL_HELP,
@@ -47,6 +48,7 @@ export const PLUGIN_VALIDATE_EXIT = {
 
 const HELP = [
 	'Usage: namzu plugin validate [--json] [--] [path]',
+	'       namzu plugin init <name>   (write a new plugin folder; see below)',
 	'       namzu plugin list | details <id> | enable <id> | disable <id>   (installed plugins)',
 	'       namzu plugin install | uninstall | update | prune | marketplace   (see below)',
 	'',
@@ -73,6 +75,8 @@ const HELP = [
 	'  66  the folder could not be read',
 	'  64  the command line is wrong',
 	'',
+	PLUGIN_INIT_HELP,
+	'',
 	PLUGIN_RECORD_HELP,
 	'',
 	PLUGIN_INSTALL_HELP,
@@ -93,7 +97,7 @@ function parseArgs(rawArgs: readonly string[]): ParsedArgs {
 			error:
 				sub === undefined
 					? 'plugin needs a subcommand: validate, list, details, enable or disable. Run `namzu plugin --help`.'
-					: `unknown plugin subcommand: ${sub}. The ones there are: validate, ${PLUGIN_RECORD_VERBS.join(', ')}, ${PLUGIN_INSTALL_VERBS.join(', ')}, marketplace (${MARKETPLACE_VERBS.join(', ')}).`,
+					: `unknown plugin subcommand: ${sub}. The ones there are: validate, init, ${PLUGIN_RECORD_VERBS.join(', ')}, ${PLUGIN_INSTALL_VERBS.join(', ')}, marketplace (${MARKETPLACE_VERBS.join(', ')}).`,
 		}
 	}
 	let json = false
@@ -199,6 +203,13 @@ export const pluginCommand: CommandDef = {
 	actions: PLUGIN_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const verb = rawArgs[0]
+		if (verb === 'init') {
+			return runPluginInit(rawArgs.slice(1), {
+				cwd: () => process.cwd(),
+				out: (text) => process.stdout.write(text),
+				err: (text) => process.stderr.write(text),
+			})
+		}
 		const isMarketplace = verb === 'marketplace'
 		const isRecord = (PLUGIN_RECORD_VERBS as readonly string[]).includes(verb ?? '')
 		const isInstall = (PLUGIN_INSTALL_VERBS as readonly string[]).includes(verb ?? '')
