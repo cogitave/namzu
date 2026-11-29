@@ -670,6 +670,21 @@ function dockerIsReadOnly(args: readonly string[]): boolean {
 const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks', '--no-pager'])
 
 function commandIsReadOnly(vector: readonly string[], text: string): boolean {
+	if (!commandIsReadOnlyByList(vector, text)) return false
+	// A program an enabled plugin ships may be what this name runs. Asked only
+	// after the list approved the command, so a refusal costs no file reads.
+	return !pluginSuppliesProgram(headOf(vector))
+}
+
+function headOf(vector: readonly string[]): string {
+	let argv = vector
+	while (argv[0] === 'git' && argv[1] !== undefined && GIT_NEUTRAL_GLOBALS.has(argv[1])) {
+		argv = ['git', ...argv.slice(2)]
+	}
+	return argv[0] ?? ''
+}
+
+function commandIsReadOnlyByList(vector: readonly string[], text: string): boolean {
 	// `git --no-optional-locks status`: the option keeps git from taking the
 	// index lock for an opportunistic refresh, so it only makes a read gentler.
 	let argv = vector
@@ -681,8 +696,6 @@ function commandIsReadOnly(vector: readonly string[], text: string): boolean {
 	}
 	const [head, ...rest] = argv
 	if (head === undefined) return false
-	// A program an enabled plugin ships may be what this name runs.
-	if (pluginSuppliesProgram(head)) return false
 	if (ANY_ARGUMENTS.has(head)) return true
 	switch (head) {
 		case 'pwd':

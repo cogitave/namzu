@@ -106,4 +106,21 @@ describe.skipIf(!posix)('a plugin program named like a read-only command', () =>
 		dirs = []
 		expect(isReadOnlyCommandLine('tree x', 'bash')).toBe(true)
 	})
+
+	it('reads no plugin folder for a command the list already refuses', async () => {
+		const { isReadOnlyCommandLine } = await import('../../../authorization/readonly-commands.js')
+		const { registerPluginBinSource } = await import('../../../plugin/bin-path.js')
+		let asked = 0
+		const source = {
+			enabledBinDirs: () => {
+				asked++
+				return [] as readonly string[]
+			},
+		}
+		registerPluginBinSource(source)
+		expect(isReadOnlyCommandLine('rm -rf x', 'bash')).toBe(false)
+		expect(asked).toBe(0)
+		expect(isReadOnlyCommandLine('ls x', 'bash')).toBe(true)
+		expect(asked).toBeGreaterThan(0)
+	})
 })
