@@ -288,6 +288,14 @@ interface ResolvedCommandContext extends CommandContext {
 	readonly logging: ResolvedLogging
 }
 
+/**
+ * A `--worktree` launch notice: which worktree was made or reused and how to
+ * come back to it. It goes to stderr so `-p` keeps stdout for the reply.
+ */
+function worktreeNotice(line: string): void {
+	process.stderr.write(`namzu: ${line}\n`)
+}
+
 export async function runCli(opts: RunCliOptions): Promise<number> {
 	let exitCode = 0
 	// The command line after `namzu help ...` is rewritten; what asks for help is read from it.
@@ -553,7 +561,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					printWorktree = await prepareLaunchWorktree(
 						process.cwd(),
 						typeof requested === 'string' ? requested : undefined,
-						(line) => process.stderr.write(`namzu: ${line}\n`),
+						worktreeNotice,
 					)
 				} catch (cause) {
 					command.error(cause instanceof Error ? cause.message : String(cause), {
@@ -887,7 +895,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			target = await prepareLaunchWorktree(
 				process.cwd(),
 				typeof requested === 'string' ? requested : undefined,
-				(line) => process.stderr.write(`namzu: ${line}\n`),
+				worktreeNotice,
 			)
 		} catch (cause) {
 			getBootstrapContext().formatter.error({
@@ -906,8 +914,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		} finally {
 			process.chdir(previous)
 		}
-		process.stderr.write(
-			`namzu: worktree ${target.label} (${target.branch}) is kept at ${target.path}. Come back with: namzu --worktree ${target.label}\n`,
+		worktreeNotice(
+			`worktree ${target.label} (${target.branch}) is kept at ${target.path}. Come back with: namzu --worktree ${target.label}`,
 		)
 	}
 	const launchInteractiveTuiHere = async (
@@ -1488,8 +1496,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	} finally {
 		if (printCwdBefore !== undefined) process.chdir(printCwdBefore)
 		if (printWorktree !== undefined) {
-			process.stderr.write(
-				`namzu: worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"\n`,
+			worktreeNotice(
+				`worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"`,
 			)
 		}
 		if (setAsideHome !== undefined) process.env.NAMZU_HOME = setAsideHome.value
