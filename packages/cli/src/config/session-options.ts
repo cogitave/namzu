@@ -115,6 +115,8 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	hooksManagedOnly: 'hooksSwitch',
 	disableMcpSkills: 'disableMcpSkills',
 	disableSkillShellExecution: 'skillShellDisabled',
+	apiKeyHelper:
+		'excluded: read where sessions find their credentials (`probeAgentSession`), from the user and managed files only',
 	additionalDirectories: 'additionalDirectories',
 	toolResultScreens: 'toolResultScreens',
 	compaction: 'compaction',
