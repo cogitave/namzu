@@ -169,6 +169,17 @@ describe('entries bound to a ref', () => {
 		)
 	})
 
+	it('a host form admits a pinned source in both spellings, as no ref is looked at', () => {
+		for (const address of ['*', 'github.com', '*.com']) {
+			for (const entry of [address, { address }]) {
+				expect(sourceRefusal(pinned('acme/x', 'v1'), { allowed: [entry] })).toBeUndefined()
+				expect(
+					sourceRefusal(pinned('acme/x', undefined, SHA), { allowed: [entry] }),
+				).toBeUndefined()
+			}
+		}
+	})
+
 	it('an allow entry with a ref admits only that ref; one without admits only a source with no ref', () => {
 		const allowed = [{ address: 'acme/x', ref: 'v1' }]
 		expect(sourceRefusal(pinned('acme/x', 'v1'), { allowed })).toBeUndefined()

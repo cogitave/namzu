@@ -330,7 +330,7 @@ bare host or a path) and a branch, tag or commit id.
   source at that ref. An entry with no ref (`owner/repo`, `owner/*`, `host/path`, as a string or as
   `{ address }`) admits only a source with no ref: a source pinned to a branch, tag or commit id is not
   admitted by it. To admit a pinned source, list each ref with its own `{ address, ref }` entry.
-  Entries that name no repository (`*`, a bare host, `*.host`, a path, a pattern) look at no ref.
+  Entries that name no repository (`*`, a bare host, `*.host`, a path, a pattern), in either spelling, look at no ref.
 
 The ref is a branch, tag or commit id Namzu would pass to Git; anything else is refused when the
 settings load.

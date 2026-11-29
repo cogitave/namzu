@@ -246,7 +246,10 @@ function entryMatches(raw: PolicyEntry, target: Target, mode: Direction): boolea
 			return patternMatches(raw.pathPattern, subjects, mode, foldsCase() ? 'i' : '')
 		}
 		if ('address' in raw) {
-			return stringMatches(raw.address, target) && refHolds(raw.ref, target, mode)
+			if (!stringMatches(raw.address, target)) return false
+			// A host form (`github.com`, `*.host`, `*`) looks at no ref, as its string spelling does.
+			const looksAtRef = mode === 'block' || raw.ref !== undefined || isRepositoryEntry(raw.address)
+			return looksAtRef ? refHolds(raw.ref, target, mode) : true
 		}
 		return false
 	}
