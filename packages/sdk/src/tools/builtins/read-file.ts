@@ -43,7 +43,7 @@ const inputSchema = z.object({
 		.min(0)
 		.optional()
 		.describe(
-			'Line number to start reading from, counted from 1 (offset 100 is line 100, as grep reports it). Defaults to 1, the beginning of the file; 0 is read as 1.',
+			'Line number to start from, counted from 1 (offset 100 is line 100, as grep reports it). Defaults to 1; 0 is read as 1.',
 		),
 	limit: z.coerce.number().optional().describe('Maximum number of lines to read'),
 	pages: z
