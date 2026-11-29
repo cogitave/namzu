@@ -353,7 +353,7 @@ export interface PromptHookEntry extends ShellHookEntryBase {
 /** One call to a tool on a connected tool server, at one event. */
 export interface McpToolHookEntry extends ShellHookEntryBase {
 	readonly type: 'mcp_tool'
-	/** The server to call, by the name its config gives it (`mcp__<name>__<tool>`). */
+	/** The server to call, by its name in the tool-server config. */
 	readonly server: string
 	/** The tool to call, by the name the server itself reports (no `mcp__` prefix). */
 	readonly tool: string
