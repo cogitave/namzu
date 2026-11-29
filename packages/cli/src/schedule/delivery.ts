@@ -221,7 +221,7 @@ export function runNote(job: ScheduleJob, result: ScheduleRunResult): RunNote | 
 		runId: result.runId,
 		...(result.sessionId ? { runSessionId: result.sessionId } : {}),
 		status: result.status,
-		at: result.endedAt ?? result.startedAt,
+		at: sanitizeLine(result.endedAt ?? result.startedAt, 40),
 		...(summary ? { summary } : {}),
 		...(reason ? { reason } : {}),
 	}

@@ -443,6 +443,7 @@ export type ScheduleHistoryRecord =
 				| 'removed'
 				| 'delivery-waived'
 				| 'delivery-refused'
+				| 'delivery-held'
 				| 'completed'
 				| 'expired'
 				| 'tampered'

@@ -330,4 +330,5 @@ export function deleteJob(paths: SchedulePaths, id: string): void {
 	rmSync(paths.stateOf(id), { force: true })
 	rmSync(paths.claimsOf(id), { recursive: true, force: true })
 	rmSync(scriptStatePath(paths, id), { force: true })
+	rmSync(join(paths.root, 'session-deliveries', id), { recursive: true, force: true })
 }

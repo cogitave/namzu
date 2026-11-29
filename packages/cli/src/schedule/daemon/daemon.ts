@@ -882,23 +882,44 @@ export class ScheduleDaemon {
 							)
 						: { kind: 'quiet' as const }
 			if (outcome.kind === 'retry') continue
-			if (outcome.kind === 'rejected' && item.delivery?.kind === 'session') {
-				// A session that is gone, moved or full will not come back by waiting:
-				// say so once in the history and release the result, so the job runs
-				// again. Its output stays in the run record.
-				this.#o.log.warn('scheduled result could not reach its session', {
-					'namzu.schedule.job_id': job.id,
-					'namzu.schedule.run_id': item.result.runId,
-					'exception.message': outcome.reason,
-				})
+			if (outcome.kind === 'delivered' && 'held' in outcome && outcome.held)
 				appendHistory(this.#o.paths, job.id, {
 					v: 1,
 					kind: 'job',
 					at: new Date(this.#now()).toISOString(),
-					action: 'delivery-refused',
+					action: 'delivery-held',
 					by: 'scheduler',
-					detail: `${item.result.runId}: ${outcome.reason}`,
+					detail: `${item.result.runId}: the session holds the message until its next turn accepts it; it may expire`,
 				})
+			if (outcome.kind === 'rejected' && item.delivery?.kind === 'session') {
+				// A session that is gone, moved or full will not come back by waiting:
+				// say so once in the history. A run that only reports and carries no script
+				// checkpoint is released so the job runs again, its output kept in the run record.
+				const key = pendingResultKey(item)
+				const latest = readState(this.#o.paths, job.id)
+				if (latest.lastDeliveryIssue?.key !== key) {
+					this.#o.log.warn('scheduled result could not reach its session', {
+						'namzu.schedule.job_id': job.id,
+						'namzu.schedule.run_id': item.result.runId,
+						'exception.message': outcome.reason,
+					})
+					appendHistory(this.#o.paths, job.id, {
+						v: 1,
+						kind: 'job',
+						at: new Date(this.#now()).toISOString(),
+						action: 'delivery-refused',
+						by: 'scheduler',
+						detail: `${item.result.runId}: ${outcome.reason}`,
+					})
+					writeState(this.#o.paths, {
+						...latest,
+						lastDeliveryIssue: { key, reason: outcome.reason },
+					})
+				}
+				// A script run that carries a checkpoint stays pending: advancing it here
+				// would lose the change this run was meant to report. The operator releases
+				// it by detaching the session from the job.
+				if (item.result.scriptReport?.nextState !== undefined) continue
 			} else if (outcome.kind === 'rejected') {
 				const latest = readState(this.#o.paths, job.id)
 				const key = pendingResultKey(item)
