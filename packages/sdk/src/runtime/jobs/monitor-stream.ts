@@ -68,10 +68,24 @@ export function tooMuchOutputNotice(count: number, overMs: number): string {
 	return `[Monitor stopped — too much output (${count} events suppressed over ${formatMonitorDuration(overMs)}). Restart it with a more selective command.]`
 }
 
-export function expiryNotice(ms: number, delivered: number): string {
-	return delivered > 0
-		? `[Monitor expired after ${formatMonitorDuration(ms)} with ${delivered} events delivered. Start it again if you still need the watch.]`
-		: `[Monitor expired after ${formatMonitorDuration(ms)} with no events delivered. Start it again if you still need the watch — and widen the filter if silence was unexpected.]`
+/**
+ * `stderrJobId` is set when the command wrote to stderr (which is never an
+ * event) and no event was delivered: silence with diagnostics usually means
+ * the command failed, so the notice says where to read them.
+ */
+export function expiryNotice(
+	ms: number,
+	delivered: number,
+	options: { readonly stderrJobId?: string } = {},
+): string {
+	if (delivered > 0) {
+		return `[Monitor expired after ${formatMonitorDuration(ms)} with ${delivered} events delivered. Start it again if you still need the watch.]`
+	}
+	const stderr =
+		options.stderrJobId !== undefined
+			? ` Its command wrote to stderr, which is not delivered as events and may mean it failed: read it with job {"action":"read","id":"${options.stderrJobId}"}.`
+			: ''
+	return `[Monitor expired after ${formatMonitorDuration(ms)} with no events delivered.${stderr} Start it again if you still need the watch — and widen the filter if silence was unexpected.]`
 }
 
 export interface MonitorStreamStats {

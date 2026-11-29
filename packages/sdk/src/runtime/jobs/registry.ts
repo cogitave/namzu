@@ -370,6 +370,8 @@ interface MonitorState {
 	readonly description: string
 	readonly timeoutMs: number
 	seq: number
+	/** The command wrote to stderr, which is never an event. */
+	stderrWrote?: boolean
 	expiryTimer?: ReturnType<typeof setTimeout>
 	/** A terminal notice went out: nothing more is delivered, from the source or from anywhere. */
 	sealed?: boolean
@@ -953,6 +955,7 @@ export class BackgroundJobRegistry {
 			// where a watcher's diagnostics belong: a model told about every
 			// warning line would stop reading the events that matter.
 			if (stream === 'stdout') entry.monitor?.stream.push(text)
+			else if (entry.monitor) entry.monitor.stderrWrote = true
 			const retainedStart = entry.produced - Buffer.byteLength(entry.buffer)
 			while (
 				entry.outputChunks.length > MAX_CHANNEL_CHUNKS ||
@@ -1003,7 +1006,9 @@ export class BackgroundJobRegistry {
 		this.announceMonitorEvent(
 			entry,
 			'notice',
-			expiryNotice(monitor.timeoutMs, monitor.stream.stats().eventsDelivered),
+			expiryNotice(monitor.timeoutMs, monitor.stream.stats().eventsDelivered, {
+				...(monitor.stderrWrote ? { stderrJobId: entry.record.id } : {}),
+			}),
 		)
 		// Nothing follows a terminal notice. A command that ignores SIGTERM keeps
 		// printing until the SIGKILL, and those lines would reach the model after
