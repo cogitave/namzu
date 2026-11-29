@@ -348,6 +348,20 @@ export function updateRequest(
 		prompt: runKind === 'script' ? '' : (changes.prompt ?? current.prompt),
 		when: changes.when ?? '',
 		...(spec ? { spec } : {}),
+		// A watch the model did not touch keeps the server it was confirmed
+		// against, exactly; the model never names or changes a watched server.
+		...(spec?.kind === 'watch' && current.watch
+			? {
+					watch: {
+						server: spec.server,
+						uri: spec.uri,
+						minIntervalMs: spec.minIntervalMs,
+						maxEventsPerHour: spec.maxEventsPerHour,
+						serverDigest: current.watch.serverDigest,
+						serverSummary: current.watch.serverSummary,
+					},
+				}
+			: {}),
 		...(privateWorkspace
 			? { workspace: 'none' as const }
 			: {

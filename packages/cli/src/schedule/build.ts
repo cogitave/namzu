@@ -28,6 +28,7 @@ import {
 	installedCommandShellForDialect,
 	parseScheduleExpiry,
 	parseScheduleSpec,
+	parseWatchSpec,
 	upcomingFireTimes,
 	validateTimeZone,
 } from '@namzu/sdk'
@@ -78,6 +79,20 @@ export interface JobRequest {
 	/** Unused (kept empty) for a pure `script` job; the agent's instruction otherwise. */
 	readonly prompt: string
 	readonly when: string
+	/**
+	 * Wake on an update of one resource of one tool server instead of a time.
+	 * Agent jobs only; `when` and `spec` are then ignored. `serverDigest` and
+	 * `serverSummary` are what the server was when the request was made, taken
+	 * from the configuration by the caller, never from a proposal.
+	 */
+	readonly watch?: {
+		readonly server: string
+		readonly uri: string
+		readonly minIntervalMs?: number
+		readonly maxEventsPerHour?: number
+		readonly serverDigest: string
+		readonly serverSummary: string
+	}
 	/** A spec already parsed (an edit that keeps its schedule); `when` is then ignored. */
 	readonly spec?: ScheduleSpec
 	/** Required for project jobs. Omitted when `workspace` is `'none'`. */
@@ -358,9 +373,26 @@ export function buildJob(
 		return checked.canonical
 	})
 	const tz = validateTimeZone(request.tz ?? hostTimeZone())
+	if (request.watch && runKind !== 'agent') {
+		throw new JobRequestError('a watch only applies to an agent job')
+	}
 	let spec: ScheduleSpec
 	try {
-		spec = request.spec ?? parseScheduleSpec(request.when, { now: context.now, tz })
+		spec = request.watch
+			? parseWatchSpec({
+					server: request.watch.server,
+					uri: request.watch.uri,
+					...(request.watch.minIntervalMs !== undefined
+						? { minIntervalMs: request.watch.minIntervalMs }
+						: {}),
+					...(request.watch.maxEventsPerHour !== undefined
+						? { maxEventsPerHour: request.watch.maxEventsPerHour }
+						: {}),
+				})
+			: (request.spec ?? parseScheduleSpec(request.when, { now: context.now, tz }))
+		if (spec.kind === 'watch' && !request.watch) {
+			throw new JobRequestError('a watch needs its server pinned; pass the watch, not a schedule')
+		}
 	} catch (error) {
 		throw new JobRequestError(error instanceof Error ? error.message : String(error))
 	}
@@ -423,6 +455,14 @@ export function buildJob(
 			delivery: request.delivery,
 			deliveryWaiverRunIds: request.deliveryWaiverRunIds,
 			...(expiresAt ? { expiresAt } : {}),
+			...(request.watch
+				? {
+						watch: {
+							serverDigest: request.watch.serverDigest,
+							serverSummary: request.watch.serverSummary,
+						},
+					}
+				: {}),
 		}),
 		kind: 'schedule-job',
 		id,
@@ -469,6 +509,14 @@ export function buildJob(
 		folder,
 		trust: null,
 		schedule: spec,
+		...(request.watch
+			? {
+					watch: {
+						serverDigest: request.watch.serverDigest,
+						serverSummary: request.watch.serverSummary,
+					},
+				}
+			: {}),
 		permissions: {
 			...permissions,
 			...(extra.length > 0 ? { additionalDirectories: extra } : {}),
@@ -582,6 +630,7 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 					}
 				: rebuilt.folder,
 		schedule: rebuilt.schedule,
+		watch: rebuilt.watch,
 		expiresAt: rebuilt.expiresAt,
 		permissions: rebuilt.permissions,
 		budget: rebuilt.budget,
@@ -599,6 +648,9 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 /** At most how many times a day the schedule fires (the busiest of the next seven days). */
 export function runsPerDay(spec: ScheduleSpec, now: Date): number {
 	if (spec.kind === 'at') return 1
+	// At most one run per gap, and no more updates than the hour's limit let through.
+	if (spec.kind === 'watch')
+		return Math.min(Math.floor((24 * 60 * 60_000) / spec.minIntervalMs), spec.maxEventsPerHour * 24)
 	if (spec.kind === 'every') return Math.ceil((24 * 60 * 60_000) / spec.everyMs)
 	let most = 0
 	for (let d = 0; d < 7; d++) {
@@ -645,7 +697,14 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 				]
 			: []),
 		`When        ${describeSchedule(job.schedule, { tz })}`,
-		`Next        ${next.length > 0 ? next.join(' · ') : 'never'}`,
+		`Next        ${job.schedule.kind === 'watch' ? 'when the resource next changes' : next.length > 0 ? next.join(' · ') : 'never'}`,
+		...(job.schedule.kind === 'watch' && job.watch
+			? [
+					`Watch       tool server "${job.schedule.server}" (${job.watch.serverSummary}), resource ${job.schedule.uri}`,
+					`            pinned to that server definition (${job.watch.serverDigest.slice(0, 12)}); a different one holds the watch until you confirm again`,
+					'            the scheduler reads the resource on each change and shows the run its content as quoted data, never as your instruction (up to 4,000 characters); the first read sets the baseline, so only later changes run',
+				]
+			: []),
 		...(job.expiresAt
 			? [
 					`Expires     ${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: tz }).format(new Date(job.expiresAt))} (${job.expiresAt}); no run at or after it, then the job ends`,

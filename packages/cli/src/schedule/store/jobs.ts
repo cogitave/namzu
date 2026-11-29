@@ -87,6 +87,7 @@ export function jobSecurityDigest(job: ScheduleJob): string {
 				...(job.gate !== undefined ? { gate: job.gate } : {}),
 				...(job.delivery !== undefined ? { delivery: job.delivery } : {}),
 				...(job.expiresAt !== undefined ? { expiresAt: job.expiresAt } : {}),
+				...(job.watch !== undefined ? { watch: job.watch } : {}),
 				...(job.deliveryWaiverRunIds?.length
 					? { deliveryWaiverRunIds: job.deliveryWaiverRunIds }
 					: {}),
@@ -329,6 +330,7 @@ export function deleteJob(paths: SchedulePaths, id: string): void {
 	rmSync(markerDir(paths, id), { recursive: true, force: true })
 	rmSync(paths.stateOf(id), { force: true })
 	rmSync(paths.claimsOf(id), { recursive: true, force: true })
+	rmSync(paths.watchEventsOf(id), { recursive: true, force: true })
 	rmSync(scriptStatePath(paths, id), { force: true })
 	rmSync(join(paths.root, 'session-deliveries', id), { recursive: true, force: true })
 }

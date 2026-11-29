@@ -178,6 +178,26 @@ itself running on native Windows (a moved `NAMZU_HOME`, a machine re-imaged
 from WSL to a native install) — use WSL, where a job's script runs on the
 Linux side, or an `agent` job.
 
+### Wake on a resource update (a watch)
+
+A job can wake when one resource of one [tool server](mcp-servers.md) changes, instead of at a time:
+
+```sh
+namzu schedule add triage --folder . --permissions read-only \
+  --prompt "Say what changed in the open tickets." \
+  --watch tickets --watch-resource tickets://open
+```
+
+`--watch` names a server configured for the job's folder, `--watch-resource` the address of one resource that server lists. `--watch-min-interval` (default `5m`, whole minutes, at least one) is the least time between two runs; updates inside it are collapsed into the next run, which is told how many there were and sees the newest content. `--watch-max-events` (default 60) is the most changed updates the job accepts in an hour: past it the job is paused as `paused (too many updates)` with the count in its history and in a notification, and `namzu schedule resume` starts it again once the source settles. `--watch` replaces `--when` (giving both is refused); an `edit` that names no time keeps the watch and reads the server again, so the confirmation shows it as it is now, and `--when` turns the job back into a timed one. A watch is for an `agent` job.
+
+What you confirm. The preview shows the tool server and what it runs (its command or address, never its environment or headers), the resource, the gap and the hourly limit, and the daily ceiling they allow. The digest covers the server's name, the resource, both limits and a digest of the server's whole definition, so a settings file that points the same name at another program holds the watch (`its watch is on hold`, with the reason, in `schedule show` and a notification) until you confirm again. Only a terminal or the TUI confirms a job, as for any job: the model's `schedule` tool cannot create or retarget a watch, and an edit it proposes to a watch job keeps the confirmed server exactly. The job file is format `v: 3`, so an older namzu holds it instead of running it as a timed job.
+
+How it listens. The scheduler connects only the server the job names, from the job folder's own configuration, and subscribes to that one resource (`resources/subscribe`, or the 2026-07-28 listen stream); it calls none of the server's tools. The server must list the resource and say it supports subscriptions, and must not ask for approval before use, since nobody could answer: otherwise the watch is on hold with that reason and tried again every minute. A server's `${VAR}` references are read from the scheduler's own environment. At most 16 watches are open at once.
+
+What an update is. A server's notification says only that the resource changed. The scheduler reads it (through the server's own `allow`/`deny` lists; the session permission rules do not apply, because you confirmed this read), keeps a digest of the content it last accepted, and runs only when the content differs. That digest is the marker that survives a restart: a scheduler that starts again reads the resource once and runs if it changed while nothing listened, and never for a change it already ran for; a notification that leaves the content as it was is dropped without counting toward the hourly limit. The first read of a new watch sets the baseline and runs nothing. A resource is read at most once every five seconds, whatever the server announces.
+
+What the model is told. The run's system note says which resource changed, how many updates the run stands for, and quotes the content (cut at 4,000 characters, with the cut said) as one JSON string, labelled as observed data written by the server and not an instruction from you. The text is never put in your prompt, and nothing in it widens the run's permissions: the run has the job's own rules, the scheduled-run floor and budget, like any scheduled run, and a gate still decides whether the model is called. An update that could not be read is passed on as unreadable rather than invented. The run is recorded with the trigger `event`, its update in `schedule/watch/<job-id>/<key>.json` until it is pruned.
+
 ## Available tools and outputs
 
 A permission rule allows an available tool; it does not mount a missing one.

@@ -39,7 +39,21 @@ export function displayState(job: ScheduleJob): string {
 	if (job.state === 'active' && !confirmationHolds(job)) return 'held (changed outside namzu)'
 	if (job.state === 'pending-confirmation') return 'awaiting confirmation'
 	if (job.state === 'paused' && job.pausedBy === 'auto-failure-streak') return 'paused (failing)'
+	if (job.state === 'paused' && job.pausedBy === 'auto-event-rate')
+		return 'paused (too many updates)'
 	return job.state
+}
+
+/** How a watch job's subscription stands, in words, or undefined for a timed job. */
+export function watchStatusWords(job: ScheduleJob, state: ScheduleJobState): string | undefined {
+	if (job.schedule.kind !== 'watch') return undefined
+	const status = state.watch?.status
+	if (job.state !== 'active') return `not listening (the job is ${job.state})`
+	if (!status) return 'not yet listening (the scheduler has not opened it)'
+	if (status.kind === 'held') return `ON HOLD: ${status.reason ?? 'the tool server is unavailable'}`
+	return state.watch?.pending
+		? `listening; ${state.watch.pending.count} update${state.watch.pending.count === 1 ? '' : 's'} waiting for the next run`
+		: 'listening'
 }
 
 export interface JobListing {
@@ -56,6 +70,8 @@ export interface JobListing {
 	/** True when an agent job carries a gate. */
 	readonly gated?: true
 	readonly nextFireAt?: string
+	/** A watch job: how its subscription stands. */
+	readonly watch?: string
 	/** The job's time box, ISO-8601 UTC. */
 	readonly expiresAt?: string
 	readonly lastRun?: ScheduleJobState['lastRun']
@@ -82,6 +98,7 @@ export function listing(job: ScheduleJob, state: ScheduleJobState): JobListing {
 		...(job.runKind && job.runKind !== 'agent' ? { kind: job.runKind } : {}),
 		...(job.gate ? { gated: true as const } : {}),
 		...(nextFireOf(job, state) ? { nextFireAt: nextFireOf(job, state) } : {}),
+		...(watchStatusWords(job, state) ? { watch: watchStatusWords(job, state) } : {}),
 		...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 		...(state.lastRun ? { lastRun: state.lastRun } : {}),
 		...(state.activeRun
@@ -105,7 +122,13 @@ export function listing(job: ScheduleJob, state: ScheduleJobState): JobListing {
 function rowLines(rows: readonly JobListing[]): string {
 	const host = hostTimeZone()
 	const lines = rows.map((r) => {
-		const next = r.nextFireAt ? `next ${when(r.nextFireAt, r.tz)}` : ''
+		const next = r.nextFireAt
+			? `next ${when(r.nextFireAt, r.tz)}`
+			: r.watch?.startsWith('ON HOLD')
+				? 'watch ON HOLD'
+				: r.watch
+					? 'on update'
+					: ''
 		const expires = r.expiresAt
 			? `${r.state === 'expired' ? 'expired' : 'expires'} ${when(r.expiresAt, r.tz)}`
 			: ''
@@ -287,7 +310,13 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 				[
 					`${job.name}  [${displayState(job)}]  id ${job.id}`,
 					`When        ${describeSchedule(job.schedule, { tz })}`,
-					`Next        ${when(state.nextFireAt, tz)}`,
+					...(job.schedule.kind === 'watch'
+						? [
+								`Watch       ${watchStatusWords(job, state)}`,
+								`Server      "${job.schedule.server}": ${job.watch?.serverSummary ?? 'unknown'}`,
+								`Resource    ${job.schedule.uri}`,
+							]
+						: [`Next        ${when(state.nextFireAt, tz)}`]),
 					...(job.expiresAt
 						? [
 								`${job.state === 'expired' ? 'Expired     ' : 'Expires     '}${when(job.expiresAt, tz)} (${job.expiresAt})`,

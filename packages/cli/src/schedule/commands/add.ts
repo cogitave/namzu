@@ -48,6 +48,8 @@ import { createJob, findJob, updateJob } from '../store/jobs.js'
 import { readState } from '../store/state.js'
 import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
+import { folderMcpServers } from '../watch/connector.js'
+import { describeServer, serverSpecDigest } from '../watch/server.js'
 import {
 	type ParsedArgs,
 	flag,
@@ -104,6 +106,10 @@ export const ADD_FLAGS = [
 	'no-gate!',
 	'delivery',
 	'deliver-to',
+	'watch',
+	'watch-resource',
+	'watch-min-interval',
+	'watch-max-events',
 ] as const
 
 const RUN_KINDS: readonly ScheduleRunKind[] = ['agent', 'script', 'script+agent']
@@ -363,6 +369,70 @@ async function sessionFromFlag(
 	)
 }
 
+/**
+ * `--watch <server> --watch-resource <uri>`: wake on a change of one resource
+ * of one tool server instead of a time. The server is looked up in the job
+ * folder's own configuration now, and what it is is pinned, so the person
+ * confirms the server and not only its name. An edit that does not name a
+ * time keeps the watch (read again, so the confirmation shows the server as
+ * it is today); `--when` turns the job back into a timed one.
+ */
+function watchFrom(
+	args: ParsedArgs,
+	base: ScheduleJob | undefined,
+	runKind: ScheduleRunKind,
+): JobRequest['watch'] {
+	const names = ['watch', 'watch-resource', 'watch-min-interval', 'watch-max-events'] as const
+	const given = names.filter((name) => has(args, name))
+	const kept = base?.schedule.kind === 'watch' && !has(args, 'when') ? base.schedule : undefined
+	if (given.length === 0 && !kept) return undefined
+	if (has(args, 'when')) throw new JobRequestError('a job wakes on --when or on --watch, not both')
+	if (runKind !== 'agent') throw new JobRequestError('--watch only applies to an agent job')
+	const server = flag(args, 'watch') ?? kept?.server
+	const uri = flag(args, 'watch-resource') ?? kept?.uri
+	if (!server) throw new JobRequestError('--watch-resource needs --watch <tool server>')
+	if (!uri) throw new JobRequestError('--watch needs --watch-resource <address of the resource>')
+	const folder = resolve(flag(args, 'folder') ?? base?.folder.path ?? process.cwd())
+	let servers: ReturnType<typeof folderMcpServers>
+	try {
+		servers = folderMcpServers(folder)
+	} catch (error) {
+		throw new JobRequestError(
+			`the tool servers of ${folder} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+		)
+	}
+	const definition = servers?.[server]
+	if (!definition) {
+		const known = Object.keys(servers ?? {})
+		throw new JobRequestError(
+			`there is no tool server "${server}" in the configuration of ${folder}${known.length > 0 ? ` (it has: ${known.join(', ')})` : ''}`,
+		)
+	}
+	if (definition.requireApproval) {
+		throw new JobRequestError(
+			`the tool server "${server}" asks for approval before use, and nobody can answer for a watch`,
+		)
+	}
+	const gap = parseMs('--watch-min-interval', flag(args, 'watch-min-interval'))
+	const most = parseCount('--watch-max-events', flag(args, 'watch-max-events'))
+	return {
+		server,
+		uri,
+		...(gap !== undefined
+			? { minIntervalMs: gap }
+			: kept
+				? { minIntervalMs: kept.minIntervalMs }
+				: {}),
+		...(most !== undefined
+			? { maxEventsPerHour: most }
+			: kept
+				? { maxEventsPerHour: kept.maxEventsPerHour }
+				: {}),
+		serverDigest: serverSpecDigest(definition),
+		serverSummary: describeServer(definition),
+	}
+}
+
 function requestFrom(
 	args: ParsedArgs,
 	name: string,
@@ -529,6 +599,7 @@ function requestFrom(
 		)
 	}
 	const gate = gateInput(args, runKind, base)
+	const watch = watchFrom(args, base, runKind)
 	return {
 		name,
 		prompt,
@@ -545,6 +616,7 @@ function requestFrom(
 				}
 			: {}),
 		when: flag(args, 'when') ?? '',
+		...(watch ? { watch } : {}),
 		...(!flag(args, 'when') && !flag(args, 'tz') && base ? { spec: base.schedule } : {}),
 		...(workspace === 'none'
 			? { workspace }

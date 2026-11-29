@@ -82,6 +82,7 @@ import {
 	type ScheduleRunTrigger,
 	runResultVersion,
 } from '../types.js'
+import { readWatchEvent, watchEventNote } from '../watch/event.js'
 import { type BrowserPreflight, browserPreflight } from './browser-preflight.js'
 import { CallTally } from './calls.js'
 import { writeRunResult } from './result.js'
@@ -117,7 +118,7 @@ export function parseFireArgs(argv: readonly string[]): FireArgs | { error: stri
 	if (!jobId || !runId || !key || !Number.isSafeInteger(revision)) {
 		return { error: '__fire needs --job, --run, --key and --revision' }
 	}
-	if (!['scheduled', 'late', 'catch-up', 'manual'].includes(trigger)) {
+	if (!['scheduled', 'late', 'catch-up', 'manual', 'event'].includes(trigger)) {
 		return { error: `__fire: unknown trigger ${trigger}` }
 	}
 	const scheduledFor = get('scheduled-for')
@@ -440,6 +441,25 @@ export async function runFire(
 	}
 	if (!model) return blocked('an agent job has no model; edit the job and confirm it again')
 
+	// ── a watch's run: the update it was started for, read from the file the
+	// daemon wrote, never from anything the run is handed on its command line. ──
+	let watchEvent: string | undefined
+	if (job.schedule.kind === 'watch') {
+		if (runKind !== 'agent' || !job.watch) return blocked('a watch only applies to an agent job')
+		if (args.trigger === 'event') {
+			const spec = job.schedule
+			const record = readWatchEvent(paths, job.id, args.key)
+			if (!record || record.server !== spec.server || record.uri !== spec.uri) {
+				return blocked('the update this run was started for is missing or is for another resource')
+			}
+			const findings = scanSchedulePrompt(record.payload ?? '')
+			if (findings.length > 0) warnings.push(...findings.map((f) => `watched content: ${f}`))
+			watchEvent = watchEventNote(record)
+		}
+	} else if (args.trigger === 'event') {
+		return blocked('an update run needs a job that watches a resource')
+	}
+
 	// ── an agent job's gate: a command the operator wrote decides whether the
 	// model is called at all. Skipped is not failed: no model call, no failure
 	// streak, no failure notice; only a gate that cannot start is counted. ──
@@ -733,6 +753,7 @@ export async function runFire(
 					tz: job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone(),
 					...(wakeGateContext !== undefined ? { wakeGateContext } : {}),
 					...(gateOutput !== undefined ? { gateOutput } : {}),
+					...(watchEvent !== undefined ? { watchEvent } : {}),
 				}),
 				...(model.effort ? { effort: model.effort as never } : {}),
 				// The user's `hypermode` key reaches a scheduled run: a run that

@@ -87,12 +87,20 @@ import {
 	type ScheduleRunTrigger,
 	runResultVersion,
 } from '../types.js'
+import { pruneWatchEvents } from '../watch/event.js'
+import { type WatchConnector, type WatchEventInput, WatchHub } from '../watch/hub.js'
 import { type EndpointServer, startEndpoint } from './endpoint.js'
 import { EXIT_STOP_REQUESTED } from './exit.js'
 import { pruneDaemonLogs } from './log.js'
 import { type NoticeKind, failureSignature, noticeText, scriptSummaryOf } from './notify.js'
 import { archiveOldRuns } from './retention.js'
 import { abandonParkedTurn, sessionFacts, sessionLeaseLive, turnOutcome } from './sessions.js'
+import {
+	acceptWatchUpdate,
+	promoteWatchRun,
+	recordWatchStatus,
+	watchPromotionDue,
+} from './watch.js'
 
 export { EXIT_STOP_REQUESTED }
 
@@ -152,6 +160,15 @@ export interface DaemonOptions {
 	readonly notificationBackend?: string
 	/** Watch `jobs/` for changes; off in tests that drive ticks by hand. */
 	readonly watchJobs?: boolean
+	/**
+	 * How a watch job listens to its tool server. Absent: watch jobs are not
+	 * listened for (a host that cannot reach tool servers leaves them idle).
+	 */
+	readonly watchConnector?: WatchConnector
+	/** How long after a lost or refused watch it is tried again; default one minute. */
+	readonly watchRetryMs?: number
+	/** The least time between two reads of one watched resource; default five seconds. */
+	readonly watchReadGapMs?: number
 }
 
 interface Tracked {
@@ -213,9 +230,22 @@ export class ScheduleDaemon {
 	#finalizing: Promise<void>[] = []
 	/** Keep exit finalization behind a tick that still holds an older state snapshot. */
 	#stateTail: Promise<void> = Promise.resolve()
+	readonly #hub: WatchHub | undefined
 
 	constructor(options: DaemonOptions) {
 		this.#o = options
+		this.#hub = options.watchConnector
+			? new WatchHub({
+					connector: options.watchConnector,
+					now: () => this.#now(),
+					...(options.watchRetryMs !== undefined ? { retryMs: options.watchRetryMs } : {}),
+					...(options.watchReadGapMs !== undefined ? { readGapMs: options.watchReadGapMs } : {}),
+					onDeferred: () => this.wake(),
+					onEvent: (input) => this.#watchEvent(input),
+					onStatus: (jobId, revision, status) => void this.#watchStatus(jobId, revision, status),
+					log: (message, error) => this.#o.log.warn(message, { 'exception.message': error }),
+				})
+			: undefined
 		this.#now = options.now ?? Date.now
 		this.#mono = options.monotonic ?? (() => performance.now())
 		this.#leaseStore = new DiskSessionLeaseStore(options.paths.daemon)
@@ -264,6 +294,7 @@ export class ScheduleDaemon {
 
 	/** Give the home up (a caller driving {@link tick} itself). */
 	async releaseOwnership(): Promise<void> {
+		await this.#hub?.closeAll()
 		if (this.#lease) await this.#leaseStore.release(this.#lease)
 		this.#lease = null
 	}
@@ -356,6 +387,7 @@ export class ScheduleDaemon {
 				await this.#sleep(this.#nextSleep())
 			}
 		} finally {
+			await this.#hub?.closeAll()
 			this.#watcher?.close()
 			await this.#endpoint?.close()
 			this.#endpoint = undefined
@@ -436,10 +468,14 @@ export class ScheduleDaemon {
 		let soonest = this.#now() + tick
 		for (const job of listJobs(this.#o.paths).jobs) {
 			try {
-				const next = readState(this.#o.paths, job.id).nextFireAt
-				if (next) soonest = Math.min(soonest, Date.parse(next) + 50)
+				const state = readState(this.#o.paths, job.id)
+				if (state.nextFireAt) soonest = Math.min(soonest, Date.parse(state.nextFireAt) + 50)
+				const due = watchPromotionDue(job, state)
+				if (due !== undefined) soonest = Math.min(soonest, due + 50)
 			} catch {}
 		}
+		const read = this.#hub?.nextReadDue()
+		if (read !== undefined) soonest = Math.min(soonest, read + 50)
 		return Math.max(50, Math.min(tick, soonest - this.#now()))
 	}
 
@@ -605,6 +641,9 @@ export class ScheduleDaemon {
 				'exception.message': error.message,
 			})
 		}
+		// Listening goes on in the background; a draining daemon listens to nothing,
+		// and the one that takes over reads what changed since.
+		this.#hub?.sync(this.#draining ? [] : jobs)
 		for (const job of jobs) {
 			try {
 				await this.#tickJob(job, now)
@@ -625,6 +664,12 @@ export class ScheduleDaemon {
 			for (const job of jobs) {
 				try {
 					compactHistory(this.#o.paths, job.id, now)
+					pruneWatchEvents(
+						this.#o.paths,
+						job.id,
+						job.catchUp.windowMs + CLAIM_RETENTION_EXTRA_MS,
+						now,
+					)
 					pruneClaims(this.#o.paths, job.id, job.catchUp.windowMs + CLAIM_RETENTION_EXTRA_MS, now)
 				} catch {}
 			}
@@ -657,6 +702,7 @@ export class ScheduleDaemon {
 			kind === 'held' ||
 			kind === 'needs-confirmation' ||
 			kind === 'auto-paused' ||
+			kind === 'watch-held' ||
 			kind === 'awaiting-approval' ||
 			kind === 'approval-expired'
 		if (
@@ -792,6 +838,15 @@ export class ScheduleDaemon {
 					...(decision.missed ? { missed: decision.missed.count } : {}),
 				})
 			}
+		}
+		if (job.schedule.kind === 'watch') {
+			next = promoteWatchRun(
+				paths,
+				job,
+				next,
+				now,
+				this.#manual.some((m) => m.jobId === job.id),
+			)
 		}
 		writeState(paths, next)
 		if (decision.jobTransition && decision.jobTransition !== job.state) {
@@ -1591,8 +1646,39 @@ export class ScheduleDaemon {
 		}
 	}
 
+	/** An update of a watched resource was read: decide whether it is news (see `watch.ts`). */
+	#watchEvent(input: WatchEventInput): Promise<void> {
+		return this.#serializeState(async () => {
+			if (!this.#lease || this.#stopping || this.#draining) return
+			const now = this.#now()
+			const outcome = acceptWatchUpdate(this.#o.paths, input, now)
+			if (outcome.kind === 'accepted') this.wake()
+			if (outcome.kind === 'paused') {
+				const job = readJob(this.#o.paths, input.jobId)
+				if (job) {
+					await this.#notice('auto-paused', job, { at: new Date(now), reason: outcome.reason })
+				}
+			}
+		})
+	}
+
+	#watchStatus(
+		jobId: string,
+		revision: number,
+		status: Parameters<typeof recordWatchStatus>[3],
+	): Promise<void> {
+		return this.#serializeState(async () => {
+			const now = this.#now()
+			const reason = recordWatchStatus(this.#o.paths, jobId, revision, status, now)
+			if (!reason) return
+			const job = readJob(this.#o.paths, jobId)
+			if (job) await this.#notice('watch-held', job, { at: new Date(now), reason })
+		})
+	}
+
 	/** For tests: wait until notifications and archiving started by finalisation are done. */
 	async settled(): Promise<void> {
+		await this.#hub?.settled()
 		await this.#stateTail
 		await Promise.allSettled(this.#finalizing.splice(0))
 	}
