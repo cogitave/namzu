@@ -94,6 +94,20 @@ describe('runCli', () => {
 		expect(stderr).toContain('--worktree apply to the interactive TUI, not this subcommand')
 	})
 
+	it('does not tell exec to take --worktree after it, and refuses it with -p', async () => {
+		expect(await invoke(['-w', 'x', 'exec', 'hi'])).toBe(64)
+		expect(flat(stderr)).toContain('does not apply to this command')
+		expect(flat(stderr)).not.toContain('pass them after it')
+		for (const argv of [
+			['-p', '--trust', '-w', 'zz', 'hi'],
+			['--trust', '-w', 'zz', '-p', 'hi'],
+		]) {
+			stderr = ''
+			expect(await invoke(argv)).toBe(64)
+			expect(flat(stderr)).toContain('does not apply to -p')
+		}
+	})
+
 	it('points the launch flags at their place after exec', async () => {
 		expect(await invoke(['--provider', 'zen', 'exec', 'hello'])).toBe(64)
 		expect(stderr).toContain('namzu exec --provider <value> "<prompt>"')

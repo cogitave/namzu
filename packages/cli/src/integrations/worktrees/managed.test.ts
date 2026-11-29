@@ -342,6 +342,22 @@ describe('CLI managed Git worktrees', () => {
 		expect(notices).toEqual([])
 	})
 
+	it('keeps a linked folder out of git status so the new worktree starts clean', async () => {
+		const { repo, stateRoot } = fixture()
+		writeFileSync(join(repo, '.gitignore'), 'node_modules/\n')
+		git(repo, 'add', '.gitignore')
+		git(repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'ignore')
+		mkdirSync(join(repo, 'node_modules', 'dep'), { recursive: true })
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { symlinkDirectories: ['node_modules'] },
+		})
+		const created = await manager.create('clean-link')
+		expect(lstatSync(join(created.path, 'node_modules')).isSymbolicLink()).toBe(true)
+		expect(git(created.path, 'status', '--porcelain')).toBe('')
+		expect(created.dirty).toBe(false)
+	})
+
 	it('refuses to link a folder that is absolute, leaves the project, or really lives outside it', async () => {
 		const { repo, stateRoot } = fixture()
 		const outside = join(repo, '..', 'outside')

@@ -481,10 +481,16 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					)
 					// `drain` takes the model and mode flags after it, not the per-run ones.
 					const perRun = launchOnly.some((key) => PER_RUN_FLAG_KEYS.has(key))
+					const onlyWorktree =
+						launchOnly.length === 1 &&
+						launchOnly[0] === 'worktree' &&
+						(action.name() === 'exec' || action.name() === 'drain')
 					command.error(
-						action.name() === 'exec' || (action.name() === 'drain' && !perRun)
-							? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
-							: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
+						onlyWorktree
+							? '--worktree starts an interactive terminal session in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
+							: action.name() === 'exec' || (action.name() === 'drain' && !perRun)
+								? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
+								: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
 						{ exitCode: EX_USAGE, code: 'commander.invalidArgument' },
 					)
 				}
@@ -815,6 +821,30 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		const requested = program.opts<{ worktree?: string | boolean }>().worktree
 		if (requested === undefined || !process.stdout.isTTY) {
 			await launchInteractiveTuiHere(initialConversationId, pickConversation)
+			return
+		}
+		// Refused before anything is made: a conversation is looked up by folder, so one chosen
+		// from here could never be found from the worktree, and a session needs a terminal to read.
+		const chosen = program.opts<{ continue?: unknown; resume?: unknown; fromPr?: unknown }>()
+		if (
+			initialConversationId !== undefined ||
+			pickConversation ||
+			chosen.continue !== undefined ||
+			chosen.resume !== undefined ||
+			chosen.fromPr !== undefined
+		) {
+			getBootstrapContext().formatter.error({
+				message:
+					'--worktree cannot be combined with --continue, --resume, --from-pr or resume: a conversation belongs to the folder it ran in. Open it from there, or run namzu --worktree <name> for a new session.',
+			})
+			setExitCode(EX_USAGE)
+			return
+		}
+		if (!process.stdin.isTTY) {
+			getBootstrapContext().formatter.error({
+				message: '--worktree needs an interactive terminal on input too. Nothing was created.',
+			})
+			setExitCode(EX_USAGE)
 			return
 		}
 		const { prepareLaunchWorktree, LaunchWorktreeError } = await import(
@@ -1378,6 +1408,16 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				exitCode: EX_USAGE,
 				code: 'commander.unknownCommand',
 			})
+		}
+		// `-p` runs `exec`, which never starts in a worktree of its own: refuse the flag
+		// rather than run the prompt in the real checkout the caller meant to keep clear.
+		if (
+			printed?.some((arg) => arg === '-w' || arg === '--worktree' || arg.startsWith('--worktree='))
+		) {
+			program.error(
+				'--worktree starts an interactive terminal session in a worktree; it does not apply to -p. Run namzu worktree create <name>, then run -p from that folder.',
+				{ exitCode: EX_USAGE, code: 'commander.invalidArgument' },
+			)
 		}
 		// `namzu help <word>` where the word names no command is an unknown command,
 		// not a first message: the root takes a prompt, so the check is made here.

@@ -81,7 +81,7 @@ This **removes tools**, it is not a permission rule: a tool that is not listed i
 
 ### `--worktree`
 
-`-w` or `--worktree [name]` starts the session in the managed worktree called `name`, making it if it does not exist and reusing it if it does; with no name one is made up. Branch, base ref, sparse and linked folders follow the [worktree settings](worktrees.md#settings-for-worktrees), and the worktree is kept when you leave. Before the command only (not after `exec`), and in a terminal only.
+`-w` or `--worktree [name]` starts the session in the managed worktree called `name`, making it if it does not exist and reusing it if it does; with no name one is made up. Branch, base ref, sparse and linked folders follow the [worktree settings](worktrees.md#settings-for-worktrees), and the worktree is kept when you leave. Before the command only (not after `exec`), and in a terminal only. With `-p` or `exec` it is refused (exit 64) instead of ignored, and it cannot be combined with `-c`, `-r`, `--from-pr` or `resume`, because a conversation is stored by the folder it ran in; nothing is created when it is refused.
 
 ### `--bare`
 

@@ -40,6 +40,16 @@ function repo(): string {
 }
 
 describe('the worktree behind --worktree', () => {
+	it('reuses the worktree when two launches with one name race', async () => {
+		const path = repo()
+		const [a, b] = await Promise.all([
+			prepareLaunchWorktree(path, 'same', () => undefined),
+			prepareLaunchWorktree(path, 'same', () => undefined),
+		])
+		expect(a.path).toBe(b.path)
+		expect([a.created, b.created].filter(Boolean)).toHaveLength(1)
+	})
+
 	it('makes the named worktree, then reuses it by name instead of failing', async () => {
 		const path = repo()
 		const lines: string[] = []

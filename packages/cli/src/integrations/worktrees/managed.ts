@@ -3,7 +3,16 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import { lstat, mkdir, readdir, realpath, rmdir, symlink } from 'node:fs/promises'
+import {
+	appendFile,
+	lstat,
+	mkdir,
+	readFile,
+	readdir,
+	realpath,
+	rmdir,
+	symlink,
+} from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -479,12 +488,29 @@ export class ManagedWorktrees {
 					if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause
 				}
 				await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+				// A trailing-slash ignore pattern does not match a link, so keep the link out of
+				// `git status` and out of `git add -A` for this worktree.
+				await this.excludeFromStatus(worktreePath, folder)
 			} catch (cause) {
 				notice(
 					`${folder} could not be linked into ${worktreePath}: ${cause instanceof Error ? cause.message : String(cause)}`,
 				)
 			}
 		}
+	}
+
+	private async excludeFromStatus(worktreePath: string, folder: string): Promise<void> {
+		const file = (
+			await git(worktreePath, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')
+		).trim()
+		await mkdir(dirname(file), { recursive: true })
+		const line = `/${folder.replace(/\\/g, '/').replace(/\/+$/, '')}`
+		let current = ''
+		try {
+			current = await readFile(file, 'utf8')
+		} catch {}
+		if (current.split('\n').includes(line)) return
+		await appendFile(file, `${current === '' || current.endsWith('\n') ? '' : '\n'}${line}\n`)
 	}
 
 	/**

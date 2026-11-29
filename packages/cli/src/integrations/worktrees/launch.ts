@@ -56,8 +56,21 @@ export async function prepareLaunchWorktree(
 			const existing = await manager.inspect(name)
 			if (existing) return { ...existing, created: false }
 		}
-		const made = await manager.create(name)
-		return { label: made.label, path: made.path, branch: made.branch, created: true }
+		try {
+			const made = await manager.create(name)
+			return { label: made.label, path: made.path, branch: made.branch, created: true }
+		} catch (cause) {
+			// Another launch with the same name won the race: use what it made.
+			if (name !== undefined && /already exists|already being created/.test(String(cause))) {
+				// The other launch may still be making it: look again for a while.
+				for (let attempt = 0; attempt < 300; attempt++) {
+					const existing = await manager.inspect(name)
+					if (existing) return { ...existing, created: false }
+					await new Promise((resolve) => setTimeout(resolve, 100))
+				}
+			}
+			throw cause
+		}
 	} finally {
 		await hookRuntime.close().catch(() => undefined)
 	}
