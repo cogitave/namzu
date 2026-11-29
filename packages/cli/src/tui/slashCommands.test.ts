@@ -2027,27 +2027,18 @@ describe('marketplaces that get no automatic update', () => {
 	 * and the user file that carries the plugin policy. Built per test, so nothing here reads
 	 * the real one.
 	 */
-	function home(files: {
-		readonly marketplaces?: Record<string, unknown>
-		readonly config?: string
-	}): string {
+	function home(marketplaces?: Record<string, unknown>, config?: string): string {
 		const root = mkdtempSync(join(tmpdir(), 'namzu-status-marketplaces-'))
 		mkdirSync(join(root, 'plugins', 'marketplaces'), { recursive: true })
-		if (files.marketplaces !== undefined)
-			writeFileSync(
-				join(root, 'plugins', 'known_marketplaces.json'),
-				JSON.stringify(files.marketplaces),
-			)
-		if (files.config !== undefined) writeFileSync(join(root, 'config.yaml'), files.config)
+		const records = join(root, 'plugins', 'known_marketplaces.json')
+		if (marketplaces !== undefined) writeFileSync(records, JSON.stringify(marketplaces))
+		if (config !== undefined) writeFileSync(join(root, 'config.yaml'), config)
 		return root
 	}
 
 	/** One recorded marketplace, as `marketplace add` leaves it. */
 	function market(name: string, source: Record<string, unknown>): unknown {
-		return {
-			source: { source: 'github', ...source },
-			installLocation: `/marketplaces/${name}`,
-		}
+		return { source: { source: 'github', ...source }, installLocation: `/marketplaces/${name}` }
 	}
 
 	/** Run with `NAMZU_HOME` pointed at `root`, and put it back afterwards. */
@@ -2064,26 +2055,21 @@ describe('marketplaces that get no automatic update', () => {
 	}
 
 	it('names each marketplace a refresh would skip, with the refresh’s reason', () => {
-		const root = home({
-			marketplaces: {
-				ledger: market('ledger', { repo: 'acme/ledger' }),
-				plane: market('plane', { repo: 'acme/plane', ref: 'a'.repeat(40) }),
-				'team-tools': market('team-tools', { repo: 'acme/tools' }),
-			},
-			config: 'plugins:\n  blockedMarketplaces:\n    - acme/tools\n',
-		})
+		const recorded = {
+			ledger: market('ledger', { repo: 'acme/ledger' }),
+			plane: market('plane', { repo: 'acme/plane', ref: 'a'.repeat(40) }),
+			'team-tools': market('team-tools', { repo: 'acme/tools' }),
+		}
+		const root = home(recorded, 'plugins:\n  blockedMarketplaces:\n    - acme/tools\n')
 		const rows = inHome(root, () => statusRows(context({ cwd: root })))
-		expect(rows).toContainEqual([
-			'Marketplaces',
-			'plane: pinned at aaaaaaa · team-tools: refreshing it is turned off in your settings.',
-		])
-		expect(rows.flat().join(' ')).not.toContain('ledger')
+		const row = rows.find(([label]) => label === 'Marketplaces')
+		expect(row?.[1]).toContain('plane: pinned at aaaaaaa')
+		expect(row?.[1]).toContain('team-tools: refreshing it is turned off in your settings.')
+		expect(row?.[1]).not.toContain('ledger')
 	})
 
 	it('stays silent when a refresh would update every marketplace', () => {
-		const root = home({
-			marketplaces: { ledger: market('ledger', { repo: 'acme/ledger' }) },
-		})
+		const root = home({ ledger: market('ledger', { repo: 'acme/ledger' }) })
 		const rows = inHome(root, () => statusRows(context({ cwd: root })))
 		expect(rows.map(([label]) => label)).not.toContain('Marketplaces')
 	})

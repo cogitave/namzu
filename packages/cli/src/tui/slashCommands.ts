@@ -1,5 +1,10 @@
 import { dirname } from 'node:path'
-import { type HookConfigProblem, hookConfigProblems, loadConfig, readPermissionLayers } from '../config/load.js'
+import {
+	type HookConfigProblem,
+	hookConfigProblems,
+	loadConfig,
+	readPermissionLayers,
+} from '../config/load.js'
 import { bothFilesNotes, presentFolderFiles } from '../config/project-files.js'
 import { findSetting, unknownSettingMessage } from '../config/setting-cli.js'
 import { installationRows } from '../installation.js'
@@ -2989,28 +2994,26 @@ export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false)
 }
 
 /**
- * The marketplaces Namzu would never refresh by itself, and the sentence a refresh would
- * print for each: a source the settings refuse, or one pinned to a commit.
- *
- * Empty when every marketplace is one a refresh would update, and also when the records or
- * the settings cannot be read — the commands that read those already say when a file will
- * not parse, and a second report from here would be the same defect twice.
+ * The marketplaces Namzu would never refresh by itself, each said in the words a refresh prints
+ * for it: a source the settings refuse, or one pinned to a commit. `undefined` when every
+ * marketplace is one a refresh updates, and when the records or the settings cannot be read —
+ * the commands that read those already say when a file will not parse.
  */
-function marketplacesWithoutUpdate(
-	cwd: string,
-): readonly { readonly name: string; readonly reason: string }[] {
+function marketplacesWithoutUpdate(cwd: string): string | undefined {
 	try {
 		const known = readKnownMarketplaces(namzuHomePath())
-		if (known.state === 'unreadable') return []
+		if (known.state === 'unreadable') return undefined
 		const policy = sourcePolicyOf(loadConfig({ cwd }).plugins)
-		const rows: { name: string; reason: string }[] = []
-		for (const market of known.marketplaces.values()) {
+		const parts: string[] = []
+		for (const name of [...known.marketplaces.keys()].sort()) {
+			const market = known.marketplaces.get(name)
+			if (market === undefined) continue
 			const skip = marketplaceRefreshSkip(market, policy)
-			if (skip !== undefined) rows.push({ name: market.name, reason: skip.message })
+			if (skip !== undefined) parts.push(`${name}: ${skip.message}`)
 		}
-		return rows.sort((a, b) => a.name.localeCompare(b.name))
+		return parts.length > 0 ? parts.join(' · ') : undefined
 	} catch {
-		return []
+		return undefined
 	}
 }
 
@@ -3032,11 +3035,7 @@ export function statusRows(ctx: SlashContext): [string, string][] {
 		['Instructions', ctx.instructionFiles.map((file) => homePath(file)).join(', ') || 'None'],
 	]
 	const skipped = marketplacesWithoutUpdate(ctx.cwd)
-	if (skipped.length > 0)
-		rows.push([
-			'Marketplaces',
-			skipped.map(({ name, reason }) => `${name}: ${reason}`).join(' · '),
-		])
+	if (skipped !== undefined) rows.push(['Marketplaces', skipped])
 	const folderFiles = [
 		...presentFolderFiles(ctx.cwd, 'project'),
 		...presentFolderFiles(ctx.cwd, 'local'),
