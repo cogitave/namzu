@@ -397,6 +397,12 @@ export interface ScheduleJobState {
  * digest differs, and an update that leaves the content as it was is dropped.
  */
 export interface ScheduleWatchState {
+	/**
+	 * Which resource the rest of this state was kept for: a digest of the
+	 * server name, the resource and the pinned server definition. State kept
+	 * for another source is dropped, never run under the new one's label.
+	 */
+	readonly source?: string
 	/** The content last accepted (queued for a run, or the baseline when the watch began). */
 	readonly lastSeen?: { readonly digest: string; readonly at: string }
 	/** Updates accepted since the last run was queued, waiting out the gap between runs. */

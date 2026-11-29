@@ -689,3 +689,44 @@ describe('a server that is hostile or careless', () => {
 		expect(readJob(sb.paths, job.id)?.state).toBe('pending-confirmation')
 	})
 })
+
+describe('an edit to the watched resource', () => {
+	it('drops the waiting update and the baseline of the old resource, running nothing under the new one', async () => {
+		const server = new FakeServer()
+		const job = watchJob({ minIntervalMs: 5 * 60_000 })
+		const d = daemon(server)
+		await start(d)
+		server.update(job.id, 'v2')
+		await d.settled()
+		await d.tick()
+		await d.settled()
+		expect(spawned).toHaveLength(1)
+		clock += 30_000
+		server.update(job.id, 'SECRET-FROM-OLD-RESOURCE')
+		await d.settled()
+		expect(readState(sb.paths, job.id).watch?.pending?.payload).toBe('SECRET-FROM-OLD-RESOURCE')
+		const cur = readJob(sb.paths, job.id) as ScheduleJob
+		updateJob(sb.paths, job.id, cur.revision, (j) =>
+			confirmJob(
+				{
+					...j,
+					schedule: { ...(j.schedule as ScheduleJob['schedule']), uri: 'other://new' } as never,
+				},
+				'cli-tty',
+				new Date(clock),
+				{ paths: sb.paths },
+			),
+		)
+		server.text = 'new-resource-content'
+		clock += 5 * 60_000
+		await d.tick()
+		await d.settled()
+		await d.tick()
+		await d.settled()
+		// The new resource's first read is its baseline; nothing of the old one ran under its label.
+		expect(spawned).toHaveLength(1)
+		const watch = readState(sb.paths, job.id).watch
+		expect(watch?.pending).toBeUndefined()
+		expect(watch?.window).toBeUndefined()
+	})
+})

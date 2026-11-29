@@ -44,7 +44,7 @@ import {
 	readJob,
 	updateJob,
 } from '../store/jobs.js'
-import { readState, writeState } from '../store/state.js'
+import { readState, withoutUndefined, writeState } from '../store/state.js'
 import type {
 	ActiveRun,
 	ScheduleHistoryRecord,
@@ -90,6 +90,16 @@ export function pauseJob(
 				? { ...j, state: 'active', pausedAt: undefined, pausedBy: undefined }
 				: { ...j, state: 'paused', pausedAt: now.toISOString(), pausedBy: 'operator' },
 		)
+		if (resume) {
+			// Updates that waited while it was paused describe a moment long past.
+			const kept = readState(paths, job.id)
+			if (kept.watch?.pending) {
+				writeState(
+					paths,
+					withoutUndefined({ ...kept, watch: { ...kept.watch, pending: undefined } }),
+				)
+			}
+		}
 		appendHistory(paths, job.id, {
 			v: 1,
 			kind: 'job',

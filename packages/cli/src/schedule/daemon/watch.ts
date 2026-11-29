@@ -7,6 +7,7 @@
  * Every function here runs inside the daemon's serialized state section.
  */
 
+import { createHash } from 'node:crypto'
 import type { ScheduleWatchSpec } from '@namzu/sdk'
 import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
 import type { SchedulePaths } from '../paths.js'
@@ -30,6 +31,28 @@ function watchSpec(job: ScheduleJob): ScheduleWatchSpec | undefined {
 	return job.schedule.kind === 'watch' ? job.schedule : undefined
 }
 
+/** Which resource a job's watch state belongs to: server name, resource and pinned definition. */
+export function watchSourceKey(job: ScheduleJob): string | undefined {
+	const spec = watchSpec(job)
+	if (!spec) return undefined
+	return createHash('sha256')
+		.update(`${spec.server}\0${spec.uri}\0${job.watch?.serverDigest ?? ''}`)
+		.digest('hex')
+		.slice(0, 16)
+}
+
+/**
+ * The watch state that may be used for this job: what was kept for another
+ * source (the job was edited to another resource or server) is dropped, apart
+ * from the live status, and the rest is stamped with the current source.
+ */
+function currentWatchState(job: ScheduleJob, state: ScheduleJobState): ScheduleWatchState {
+	const source = watchSourceKey(job)
+	const kept = state.watch ?? {}
+	if (kept.source === source) return kept
+	return { ...(kept.status ? { status: kept.status } : {}), ...(source ? { source } : {}) }
+}
+
 /**
  * Decide what one read of the resource means. The marker is the digest of
  * the content last accepted: a read that matches it is not news (a restart,
@@ -47,7 +70,7 @@ export function acceptWatchUpdate(
 	if (!job || !spec || job.revision !== input.revision) return { kind: 'ignored' }
 	if (job.state !== 'active' || !confirmationHolds(job)) return { kind: 'ignored' }
 	const state = readState(paths, job.id)
-	const watch: ScheduleWatchState = state.watch ?? {}
+	const watch: ScheduleWatchState = currentWatchState(job, state)
 	const at = new Date(now).toISOString()
 	const digest = input.text === null ? undefined : contentDigest(input.text)
 
@@ -120,13 +143,19 @@ export function acceptWatchUpdate(
 export function promoteWatchRun(
 	paths: SchedulePaths,
 	job: ScheduleJob,
-	state: ScheduleJobState,
+	stored: ScheduleJobState,
 	now: number,
 	busy: boolean,
 ): ScheduleJobState {
 	const spec = watchSpec(job)
+	if (!spec) return stored
+	// Kept for another resource: never run under this one's label.
+	const state =
+		stored.watch && stored.watch.source !== watchSourceKey(job)
+			? { ...stored, watch: currentWatchState(job, stored) }
+			: stored
 	const pending = state.watch?.pending
-	if (!spec || !pending || busy || state.queued || state.activeRun) return state
+	if (!pending || busy || state.queued || state.activeRun) return state
 	if (job.state !== 'active' || !confirmationHolds(job)) return state
 	if (job.expiresAt && now >= Date.parse(job.expiresAt)) return state
 	const last = state.watch?.lastRunAt ? Date.parse(state.watch.lastRunAt) : Number.NaN
