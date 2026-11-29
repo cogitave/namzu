@@ -897,6 +897,7 @@ import {
 	setRecapSetting,
 } from './recap-setting.js'
 import { recapRows, recapTurns } from './recap-turns.js'
+import { requireSessionOptions } from './require-session-options.js'
 import {
 	type RestoreOptions,
 	agentCompletionRows,
@@ -7232,6 +7233,7 @@ function AppBody({
 				: undefined
 			// The code index is the terminal's own default (on unless switched off), so the
 			// resolver's value for it is replaced below, never merged.
+			requireSessionOptions(activeCtx)
 			const { codeAnalysis: _resolverCodeAnalysis, ...resolvedOptions } =
 				activeCtx.sessionOptions ?? {}
 			const s = await createAgentSession(sessionPrefs, detectedNow, {

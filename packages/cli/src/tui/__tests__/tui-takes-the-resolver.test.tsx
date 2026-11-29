@@ -15,6 +15,8 @@ import { render } from 'ink-testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import type { NamzuCliConfig } from '../../config/schema.js'
+import { sessionOptionsFromConfig } from '../../config/session-options.js'
 import type { Preferences } from '../../integrations/providers/index.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession } from '../agent.js'
@@ -201,8 +203,56 @@ describe('the TUI takes the resolver output', () => {
 		const cli = readFileSync(join(here, '..', '..', 'cli.ts'), 'utf8')
 		expect(cli).toMatch(/sessionOptions = sessionOptionsFromConfig\(/)
 		expect(app).toMatch(/activeCtx\.sessionOptions/)
-		expect(app).not.toMatch(
-			/\.\.\.\(activeCtx\.(hooks|plugins|memory|compaction|workflow|sandbox|decision|web|smallModel|outputStyle|attribution|mcpServers) \?/,
+		// Every key the resolver can produce, read from the resolver itself so a key added to it is
+		// covered without editing this test. The names the terminal's context spells differently are
+		// mapped; the keys the terminal layers on top of the resolver on purpose are left out.
+		const full = {
+			permissionSettings: {},
+			mcpServers: {},
+			disableMcpSkills: true,
+			plugins: {},
+			skills: {},
+			web: {},
+			smallModel: 'm',
+			hooks: {},
+			disableSkillShellExecution: true,
+			compaction: {},
+			memory: {},
+			limits: { maxTurns: 1 },
+			workflow: {},
+			handBack: { enabled: true },
+			effort: 'high',
+			closingSummary: false,
+			outputStyle: 's',
+			attribution: 'a',
+			sandbox: {},
+			decision: {},
+			codeAnalysis: {},
+			imageGeneration: {},
+			additionalDirectories: ['d'],
+			computerUse: { deniedApps: ['x'], browserWindows: {} },
+			toolResultScreens: [],
+			learningObservations: true,
+		} as unknown as NamzuCliConfig
+		const resolverKeys = Object.keys(sessionOptionsFromConfig(full, { cwd: '/w' }))
+		expect(resolverKeys.length).toBeGreaterThan(20)
+		const contextName: Record<string, string> = {
+			savedEffort: 'effort',
+			deniedComputerApps: 'computerUse',
+			browserWindows: 'computerUse',
+		}
+		// Layers of the terminal's own: skills (live state), the code index default, and the image
+		// generation and computer use settings, which the capability resolver reads for this host.
+		const layered = new Set(['skills', 'codeAnalysis', 'imageGeneration', 'computerUse'])
+		const names = [...new Set(resolverKeys.map((k) => contextName[k] ?? k))].filter(
+			(k) => !layered.has(k),
 		)
+		const copy = new RegExp(`(\\.\\.\\.\\(|:\\s*)activeCtx\\.(${names.join('|')})\\b`)
+		// Two reads are not session options: the Pal conversation's own `limits` (it has no resolver
+		// call) and the permission mode default, which reads the saved permission settings.
+		const appWithoutPal = app
+			.replace(/\.\.\.\(activeCtx\.limits \? \{ limits: activeCtx\.limits \} : \{\}\)/, '')
+			.replace(/settings: activeCtx\.permissionSettings,/, '')
+		expect(appWithoutPal).not.toMatch(copy)
 	})
 })
