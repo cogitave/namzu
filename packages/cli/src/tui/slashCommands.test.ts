@@ -2073,4 +2073,18 @@ describe('marketplaces that get no automatic update', () => {
 		const rows = inHome(root, () => statusRows(context({ cwd: root })))
 		expect(rows.map(([label]) => label)).not.toContain('Marketplaces')
 	})
+
+	it('stays silent for a local marketplace the settings refuse, which a refresh re-reads anyway', () => {
+		const root = home(
+			{
+				vendored: {
+					source: { source: 'directory', path: '/opt/vendored' },
+					installLocation: '/marketplaces/vendored',
+				},
+			},
+			'plugins:\n  blockedMarketplaces:\n    - /opt/vendored\n',
+		)
+		const rows = inHome(root, () => statusRows(context({ cwd: root })))
+		expect(rows.map(([label]) => label)).not.toContain('Marketplaces')
+	})
 })
