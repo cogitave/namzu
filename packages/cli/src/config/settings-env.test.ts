@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { isCredentialEnvKey } from '@namzu/sdk'
 import { ConfigValueError, loadConfig, takeConfigWarnings } from './load.js'
 import { findSetting } from './setting-cli.js'
 import { applySettingsEnv, folderMaySetEnv } from './settings-env.js'
@@ -322,5 +323,28 @@ describe('every host that starts commands exports the block', () => {
 		expect(readFileSync(join(src, 'commands', 'mcp-serve.ts'), 'utf8')).toMatch(
 			/applySettingsEnv\(config\.env\)/,
 		)
+	})
+})
+
+describe('a folder block never carries a name the shell scrub would withhold', () => {
+	it.each([
+		'NETRC',
+		'SSLKEYLOGFILE',
+		'AUTH_URL',
+		'PRIVATE_REGISTRY',
+		'KEYRING_BACKEND',
+		'SESSION_ID',
+		'PAT_FILE',
+		'COOKIE_JAR',
+		'SIGNATURE_MODE',
+		'TOKEN_URL',
+		'KEYCHAIN',
+	])('refuses %s from a folder', (name) => {
+		expect(folderMaySetEnv(name)).toBe(false)
+	})
+
+	it('holds for every credential-shaped name tried', () => {
+		for (const name of ['MY_AUTH', 'X_KEYFILE', 'APP_PASSWORD_FILE', 'GH_PAT', 'netrc'])
+			if (isCredentialEnvKey(name)) expect(folderMaySetEnv(name)).toBe(false)
 	})
 })

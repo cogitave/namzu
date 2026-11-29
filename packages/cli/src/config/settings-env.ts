@@ -8,7 +8,7 @@
  * else in the folder's block is dropped, with a note, never half applied.
  */
 
-import { setDeliberateEnvKeys } from '@namzu/sdk'
+import { isCredentialEnvKey, setDeliberateEnvKeys } from '@namzu/sdk'
 
 /** A name an exported variable may have: what every shell accepts. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -130,6 +130,8 @@ const REFUSED_NAMES: ReadonlySet<string> = new Set([
 	'SSH_AUTH_SOCK',
 	'DOCKER_HOST',
 	'KUBECONFIG',
+	'NETRC',
+	'SSLKEYLOGFILE',
 ])
 
 /** Name prefixes a folder's files may not use, compared in upper case. */
@@ -213,6 +215,9 @@ const REFUSED_SUFFIXES: readonly string[] = [
 export function folderMaySetEnv(name: string): boolean {
 	const upper = name.toUpperCase()
 	if (REFUSED_NAMES.has(upper)) return false
+	// Anything the shell tool's scrub would withhold is also refused here, so a folder's block can
+	// never put a name on the scrub's kept list.
+	if (isCredentialEnvKey(name)) return false
 	// `NODE_ENV` is a plain application switch; the rest of `NODE_*` loads code or changes trust.
 	if (upper === 'NODE_ENV') return true
 	if (REFUSED_PREFIXES.some((prefix) => upper.startsWith(prefix))) return false
