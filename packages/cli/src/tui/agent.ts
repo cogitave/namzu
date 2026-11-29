@@ -2785,7 +2785,7 @@ function foregroundOnlyBash(tool: ToolDefinition): ToolDefinition {
 function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
 	return [...getBuiltinTools(), PresentFileTool].flatMap((source) => {
 		if (EXCLUDED_BUILTINS.has(source.name)) return []
-		const tool = ['bash', 'write', 'edit'].includes(source.name)
+		const tool = ['bash', 'write', 'edit', 'notebook_edit'].includes(source.name)
 			? { ...source, executionBarrier: true }
 			: source
 		if (backgroundJobs) return [tool]

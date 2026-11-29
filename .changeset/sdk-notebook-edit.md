@@ -8,3 +8,5 @@ New built-in tool `notebook_edit` changes one cell of a Jupyter notebook (`noteb
 Also changed: reading a notebook with `read` now counts as reading it, so `edit`, `write` and `notebook_edit` see it as read and notice when it changed afterwards; a notebook saved with a byte-order mark is now read and accepted by the notebook check instead of being reported as invalid JSON.
 
 A hook matcher written as a regular expression such as `(Edit|Write)` or `.*Edit.*` also fires for `notebook_edit` now, since the tool is written `NotebookEdit`; anchor it (`^(Edit|Write)$`) to keep the old reach.
+
+`notebook_edit` is checkpointed like `edit` and `write` (a rewind restores the notebook), a hook `if` such as `Edit(private/**)` narrows it by its `notebook_path`, and hooks see that path in `NAMZU_TOOL_PATH`; its input has `notebook_path` only, not `file_path`. A notebook that cannot be written back exactly (an indent over ten characters, an integer beyond 2^53) is refused and left untouched, and after a compaction the notebook text a read showed is dropped once the cell is edited. Number spellings such as `1.0` may be written as `1`.

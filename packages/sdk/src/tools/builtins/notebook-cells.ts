@@ -50,9 +50,8 @@ function sourceLines(text: string): string[] {
 	return text.split(/(?<=\n)/u)
 }
 
-function indentOf(body: string): string | number {
-	const found = /^\{\r?\n([ \t]+)"/u.exec(body)
-	return found?.[1] ?? 1
+function indentOf(body: string): string {
+	return /^\{\r?\n([ \t]+)"/u.exec(body)?.[1] ?? ' '
 }
 
 /** A fresh cell id: eight lower-case hex digits, never one already in the notebook. */
@@ -87,6 +86,17 @@ export function applyNotebookEdit(body: string, edit: NotebookCellEdit): Noteboo
 		return {
 			ok: false,
 			error: `The notebook is not valid JSON (${error instanceof Error ? error.message : String(error)}). It was not changed.`,
+		}
+	}
+	// A rewrite goes through JSON.parse and JSON.stringify. Two things it cannot
+	// give back as they were: an indent over ten characters (cut to ten, so every
+	// line changes) and an integer beyond 2^53 (rounded, so a value changes).
+	// Refuse and leave the file alone rather than damage cells the call did not name.
+	if ((indentOf(text) ?? '').length > 10 || /[:[,]\s*-?\d{16,}(?![\d.eE])/u.test(text)) {
+		return {
+			ok: false,
+			error:
+				'The notebook was not changed: it uses an indent wider than ten characters or holds an integer too large to rewrite exactly, so saving it would alter parts the edit does not name. Use `edit` for this file.',
 		}
 	}
 	if (!isRecord(parsed)) {

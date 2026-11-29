@@ -7,6 +7,7 @@ import type { Sandbox } from '../../../types/sandbox/index.js'
 import type { ToolContext } from '../../../types/tool/index.js'
 import { createFileReadTracker } from '../../file-read-tracker.js'
 import { getBuiltinTools } from '../index.js'
+import { applyNotebookEdit } from '../notebook-cells.js'
 import { NotebookEditTool } from '../notebook-edit.js'
 import { notebookRefusal } from '../notebook-guard.js'
 import { ReadFileTool } from '../read-file.js'
@@ -382,5 +383,27 @@ describe('reading a notebook counts as reading it', () => {
 		expect(context.fileReadTracker?.hasRead(path)).toBe(false)
 		await read(path, context)
 		expect(context.fileReadTracker?.hasRead(path)).toBe(true)
+	})
+})
+
+describe('a notebook that cannot be rewritten exactly', () => {
+	const edit = { cellId: 'intro', newSource: 'x', editMode: 'replace' } as const
+	it('is refused when its indent is wider than JSON.stringify keeps', () => {
+		const body = JSON.stringify(nb(), null, 10).replace(/^( +)/gmu, '$1  ')
+		const outcome = applyNotebookEdit(body, edit)
+		expect(outcome.ok).toBe(false)
+	})
+	it('is refused when it holds an integer beyond 2^53', () => {
+		const body = JSON.stringify(nb(), null, 1).replace(
+			'"python3"',
+			'"python3", "n": 12345678901234567890',
+		)
+		expect(applyNotebookEdit(body, edit).ok).toBe(false)
+	})
+	it('keeps a three-space indent', () => {
+		const body = JSON.stringify(nb(), null, 3)
+		const outcome = applyNotebookEdit(body, edit)
+		expect(outcome.ok).toBe(true)
+		if (outcome.ok) expect(outcome.content.split('\n')[1]?.startsWith('   "')).toBe(true)
 	})
 })
