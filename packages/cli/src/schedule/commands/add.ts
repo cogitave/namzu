@@ -425,7 +425,9 @@ function requestFrom(
 	const workspace = workspaceFlag === 'project' ? undefined : (workspaceFlag ?? base?.workspace)
 	const deliveryFlag = flag(args, 'delivery')
 	if (deliveryFlag !== undefined && deliveryFlag !== 'none')
-		throw new JobRequestError('--delivery is none (only when editing a source-bound job)')
+		throw new JobRequestError(
+			'--delivery is none (only when editing a job with a source conversation or a session)',
+		)
 	if (deliveryFlag === 'none' && !base)
 		throw new JobRequestError('--delivery none needs an existing job')
 	if (deliveryFlag === 'none' && session)
@@ -791,7 +793,7 @@ function deliveryWaiverLines(paths: SchedulePaths, job: ScheduleJob): string[] {
 	)
 	if (pending.length === 0) return []
 	return [
-		`Pending result${pending.length === 1 ? '' : 's'} (${pending.length}) will stay in schedule history but will not appear in the old source conversation. Its script state will advance when the scheduler settles it.`,
+		`Pending result${pending.length === 1 ? '' : 's'} (${pending.length}) will stay in schedule history but will not appear in the old source conversation or session. Its script state will advance when the scheduler settles it.`,
 		...pending.slice(0, 3).map((item) => {
 			const result = item.result
 			const finding =

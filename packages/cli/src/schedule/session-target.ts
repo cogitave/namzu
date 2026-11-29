@@ -262,8 +262,14 @@ export async function deliverRunToSession(
 	} catch (error) {
 		return { kind: 'rejected', reason: error instanceof Error ? error.message : String(error) }
 	}
-	if (!STATUS_OK.has(receipt.status))
+	if (!STATUS_OK.has(receipt.status)) {
+		// A definite refusal (the terminal said no, or nothing was ever sent) leaves no unknown
+		// outcome, so the claim goes and a later attempt may try again. A receipt that never
+		// arrived after a send (it carries the message id) stays claimed: it may have landed.
+		if (receipt.status === 'refused' || (receipt.status === 'unreachable' && !receipt.id))
+			rmSync(claim, { force: true })
 		return { kind: 'rejected', reason: `${receipt.status}: ${sanitizeLine(receipt.reason, 200)}` }
+	}
 	publishExclusive(done, {
 		v: 1,
 		kind: DONE_KIND,

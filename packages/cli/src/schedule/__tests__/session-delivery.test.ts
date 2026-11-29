@@ -126,6 +126,34 @@ describe('delivery to a chosen session', () => {
 		expect(peers.take(0)).toHaveLength(0)
 	})
 
+	it('frees the claim after a definite refusal, so a later attempt can deliver', async () => {
+		const { peers, job } = await bound()
+		const result = resultFor(job.id)
+		const refusing = {
+			send: async () => ({ status: 'refused' as const, reason: 'not now' }),
+		}
+		expect(await deliverRunToSession(sb.paths, job, result, options(), refusing)).toMatchObject({
+			kind: 'rejected',
+		})
+		expect(await deliverRunToSession(sb.paths, job, result, options())).toEqual({
+			kind: 'delivered',
+		})
+		expect(peers.take(0)).toHaveLength(1)
+	})
+
+	it('keeps the claim when a receipt never arrived after the send', async () => {
+		const { job } = await bound()
+		const result = resultFor(job.id)
+		const silent = {
+			send: async () => ({ status: 'unreachable' as const, reason: 'no receipt', id: 'm1' }),
+		}
+		await deliverRunToSession(sb.paths, job, result, options(), silent)
+		expect(await deliverRunToSession(sb.paths, job, result, options())).toMatchObject({
+			kind: 'rejected',
+			reason: expect.stringContaining('unknown'),
+		})
+	})
+
 	it('refuses a session that has been closed, sending nothing and claiming nothing', async () => {
 		const { peers, job } = await bound()
 		await peers.close()
