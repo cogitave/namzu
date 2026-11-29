@@ -21,6 +21,13 @@ describe('what session_start said after a compaction', () => {
 		expect(manager.takeCompactionContext('child')).toBe('child text')
 	})
 
+	it('keeps a bounded number of sessions, so untaken child sessions do not pile up', () => {
+		const manager = make()
+		for (let i = 0; i < 100; i++) manager.noteCompactionContext(`child-${i}`, 'x')
+		expect(manager.takeCompactionContext('child-0')).toBeUndefined()
+		expect(manager.takeCompactionContext('child-99')).toBe('x')
+	})
+
 	it('is replaced by the next pass of the same session and dropped when its conversation ends', () => {
 		const manager = make()
 		manager.noteCompactionContext('a', 'first')
