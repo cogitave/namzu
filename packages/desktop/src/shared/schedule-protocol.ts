@@ -176,13 +176,19 @@ const text = (value: unknown, max: number): string | undefined => {
 /** Text that keeps its line breaks (a prompt, a script), bounded and without other control characters. */
 const block = (value: unknown, max: number): string | undefined => {
 	if (typeof value !== 'string') return undefined
-	const clean = [...value]
-		.filter((ch) => {
-			const code = ch.codePointAt(0) ?? 0
-			return code === 0x0a || code === 0x09 || (code > 0x1f && code !== 0x7f)
-		})
-		.join('')
-	return clean.length > max ? clean.slice(0, max) : clean
+	const clean = [...value].filter((ch) => {
+		const code = ch.codePointAt(0) ?? 0
+		if (code === 0x0a || code === 0x09) return true
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return false
+		if (code >= 0xd800 && code <= 0xdfff) return false
+		return !(
+			(code >= 0x200b && code <= 0x200f) ||
+			(code >= 0x2028 && code <= 0x202e) ||
+			(code >= 0x2060 && code <= 0x206f) ||
+			code === 0xfeff
+		)
+	})
+	return clean.length > max ? clean.slice(0, max).join('') : clean.join('')
 }
 
 const count = (value: unknown, max = 1_000_000_000): number | undefined =>

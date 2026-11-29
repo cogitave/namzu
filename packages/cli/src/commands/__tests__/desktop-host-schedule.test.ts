@@ -326,3 +326,56 @@ describe('read only', () => {
 			expect(code).not.toContain(word)
 	})
 })
+
+describe('damaged and oversized files', () => {
+	it('lists a job whose state file is corrupt or newer, with a fixed problem and no path', async () => {
+		const a = confirmedJob(sb, { name: 'alpha' }, new Date(NOW))
+		const b = confirmedJob(sb, { name: 'beta' }, new Date(NOW))
+		mkdirSync(join(sb.paths.root, 'state'), { recursive: true })
+		writeFileSync(sb.paths.stateOf(a.id), '{"truncat')
+		writeFileSync(sb.paths.stateOf(b.id), '{"v":99,"kind":"schedule-state"}')
+		const listed = (await methods()['namzu/schedule/jobs']({})) as {
+			jobs: { id: string }[]
+			problems: { message: string }[]
+		}
+		expect(listed.jobs).toHaveLength(2)
+		expect(listed.problems).toHaveLength(2)
+		expect(JSON.stringify(listed)).not.toContain(sb.home)
+		await expect(methods()['namzu/schedule/job']({ id: a.id })).rejects.toThrow(
+			'This job cannot be read.',
+		)
+	})
+
+	it('reads only the tail of a history file over the cap', async () => {
+		const job = confirmedJob(sb, {}, new Date(NOW))
+		const file = sb.paths.historyOf(job.id)
+		mkdirSync(join(sb.paths.root, 'history'), { recursive: true })
+		const filler = `${JSON.stringify({ ...record(1), summary: 'x'.repeat(3_000) })}\n`
+		writeFileSync(file, filler.repeat(500))
+		appendHistory(sb.paths, job.id, record(99))
+		const answer = (await methods()['namzu/schedule/history']({ id: job.id, limit: 1 })) as {
+			entries: { runId: string }[]
+		}
+		expect(answer.entries[0]?.runId).toBe('r99')
+	})
+
+	it('does not list a job whose own id is not a UUID', async () => {
+		const job = confirmedJob(sb, {}, new Date(NOW))
+		const raw = JSON.parse(readFileSync(sb.paths.job(job.id), 'utf8'))
+		writeFileSync(join(sb.paths.jobs, 'evil.json'), JSON.stringify({ ...raw, id: '../../etc/x' }))
+		const listed = (await methods()['namzu/schedule/jobs']({})) as {
+			jobs: { id: string }[]
+			problems: unknown[]
+		}
+		expect(listed.jobs.map((j) => j.id)).toEqual([job.id])
+		expect(listed.problems).toHaveLength(1)
+	})
+
+	it('strips bidi and zero-width characters from prompt text', async () => {
+		const job = confirmedJob(sb, { prompt: 'a\u202Eb\u2066c\u200Bd' }, new Date(NOW))
+		const answer = (await methods()['namzu/schedule/job']({ id: job.id })) as {
+			job: { prompt: string }
+		}
+		expect(answer.job.prompt).not.toMatch(/[\u202e\u2066\u200b]/)
+	})
+})

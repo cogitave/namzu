@@ -10,15 +10,15 @@
  * derives from the Namzu home.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { describeSchedule, hostTimeZone } from '@namzu/sdk'
 import { sanitizeLine } from '../integrations/notifications/desktop/sanitize.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 import { type SchedulePaths, schedulePaths } from '../schedule/paths.js'
 import { readManifest } from '../schedule/service/manifest.js'
-import { foldHistory, readHistory } from '../schedule/store/history.js'
+import { foldHistory, readHistoryTail } from '../schedule/store/history.js'
 import { confirmationHolds, listJobs, readJob } from '../schedule/store/jobs.js'
-import { nextFireOf, readState } from '../schedule/store/state.js'
+import { emptyState, nextFireOf, readState } from '../schedule/store/state.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../schedule/types.js'
 
 /** Job ids are UUIDs (version 7 today); the pattern is the whole of what a request may name. */
@@ -35,6 +35,10 @@ export const SCHEDULE_HEARTBEAT_FRESH_MS = 90_000
 const PROMPT_MAX = 8_000
 const SCRIPT_MAX = 8_000
 const LINE_MAX = 300
+/** The history read stops here: the newest part of a file is what a screen shows. */
+const HISTORY_READ_BYTES = 1024 * 1024
+const PROBLEM_UNREADABLE = 'This job file cannot be read.'
+const STATE_UNREADABLE = 'This job state cannot be read.'
 
 export type ScheduleStateCode =
 	| 'pending-confirmation'
@@ -246,9 +250,22 @@ function summaryOf(job: ScheduleJob, state: ScheduleJobState, now: Date): Schedu
 }
 
 function clipped(text: string, max: number): { text: string; truncated: boolean } {
-	return text.length > max
-		? { text: text.slice(0, max), truncated: true }
-		: { text, truncated: false }
+	const chars = [...text].filter((ch) => {
+		const code = ch.codePointAt(0) ?? 0
+		if (code === 0x0a || code === 0x09) return true
+		return !(
+			code <= 0x1f ||
+			(code >= 0x7f && code <= 0x9f) ||
+			(code >= 0xd800 && code <= 0xdfff) ||
+			(code >= 0x200b && code <= 0x200f) ||
+			(code >= 0x2028 && code <= 0x202e) ||
+			(code >= 0x2060 && code <= 0x206f) ||
+			code === 0xfeff
+		)
+	})
+	return chars.length > max
+		? { text: chars.slice(0, max).join(''), truncated: true }
+		: { text: chars.join(''), truncated: false }
 }
 
 function detailOf(job: ScheduleJob, state: ScheduleJobState, now: Date): ScheduleJobDetailAnswer {
@@ -388,16 +405,31 @@ export function createDesktopScheduleMethods(deps: ScheduleHostDeps) {
 				const at = paths()
 				const { jobs, errors } = listJobs(at)
 				const clock = new Date(now())
+				const problems: ScheduleProblemAnswer[] = errors.map((error) => ({
+					...(error.id && SCHEDULE_JOB_ID.test(error.id) ? { id: error.id } : {}),
+					...(error.name ? { name: line(error.name, 64) } : {}),
+					message: PROBLEM_UNREADABLE,
+				}))
+				const shown: ScheduleJobSummaryAnswer[] = []
+				for (const job of jobs.slice(0, SCHEDULE_JOBS_MAX)) {
+					// The id comes from file content: it must be a UUID and the file's own name.
+					if (!SCHEDULE_JOB_ID.test(job.id) || !existsSync(at.job(job.id))) {
+						problems.push({ message: PROBLEM_UNREADABLE })
+						continue
+					}
+					let state: ScheduleJobState
+					try {
+						state = readState(at, job.id)
+					} catch {
+						problems.push({ id: job.id, name: line(job.name, 64), message: STATE_UNREADABLE })
+						state = emptyState(job.id)
+					}
+					shown.push(summaryOf(job, state, clock))
+				}
 				return {
 					v: 1,
-					jobs: jobs
-						.slice(0, SCHEDULE_JOBS_MAX)
-						.map((job) => summaryOf(job, readState(at, job.id), clock)),
-					problems: errors.slice(0, SCHEDULE_PROBLEMS_MAX).map((error) => ({
-						...(error.id && SCHEDULE_JOB_ID.test(error.id) ? { id: error.id } : {}),
-						...(error.name ? { name: line(error.name, 64) } : {}),
-						message: line(error.message, 300),
-					})),
+					jobs: shown,
+					problems: problems.slice(0, SCHEDULE_PROBLEMS_MAX),
 					...(jobs.length > SCHEDULE_JOBS_MAX ? { truncated: true as const } : {}),
 				}
 			},
@@ -414,7 +446,13 @@ export function createDesktopScheduleMethods(deps: ScheduleHostDeps) {
 					throw new Error('This job cannot be read.')
 				}
 				if (!job || job.id !== id) throw new Error('No such job.')
-				return { v: 1, job: detailOf(job, readState(at, id), new Date(now())) }
+				let state: ScheduleJobState
+				try {
+					state = readState(at, id)
+				} catch {
+					throw new Error('This job cannot be read.')
+				}
+				return { v: 1, job: detailOf(job, state, new Date(now())) }
 			},
 			/** A job's recent runs and changes, newest first. */
 			'namzu/schedule/history': async (
@@ -432,7 +470,7 @@ export function createDesktopScheduleMethods(deps: ScheduleHostDeps) {
 				)
 					throw new Error('Invalid limit.')
 				const at = paths()
-				const folded = foldHistory(readHistory(at, id))
+				const folded = foldHistory(readHistoryTail(at, id, HISTORY_READ_BYTES))
 				const take = limit ?? SCHEDULE_HISTORY_DEFAULT
 				return {
 					v: 1,

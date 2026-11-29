@@ -71,6 +71,13 @@ describe('reading a job', () => {
 		expect(read?.job.prompt).toBe('a\nbc')
 		expect(read?.job.permissions).toMatchObject({ unmatched: 'deny', execution: 'sandbox' })
 	})
+	it('drops bidi, zero-width and C1 characters from the prompt', () => {
+		const read = readScheduleJob({
+			v: 1,
+			job: { ...job, prompt: 'a\u202Eb\u2066c\u200Bd\u0085e\uFEFFf' },
+		})
+		expect(read?.job.prompt).toBe('abcdef')
+	})
 	it('refuses a detail missing what a screen needs', () => {
 		for (const key of ['createdAt', 'permissions', 'budget', 'notify', 'prompt', 'id'])
 			expect(readScheduleJob({ v: 1, job: { ...job, [key]: undefined } })).toBeUndefined()
