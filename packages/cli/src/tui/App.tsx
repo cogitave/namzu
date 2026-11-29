@@ -7290,7 +7290,10 @@ function AppBody({
 								...peerTools,
 								...(scheduleRef.current?.tools() ?? []),
 								...(saveSkillToolRef.current ? [saveSkillToolRef.current] : []),
-								...(pushNotificationToolRef.current ? [pushNotificationToolRef.current] : []),
+								...(pushNotificationToolRef.current &&
+								agentNotificationEnabled(ctx.tui?.notifications)
+									? [pushNotificationToolRef.current]
+									: []),
 							],
 							...(activeCtx.structuredOutput
 								? { structuredOutput: activeCtx.structuredOutput }

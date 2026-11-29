@@ -4096,6 +4096,10 @@ export function mergeTuiConfig(
 	const rest = Object.fromEntries(
 		Object.entries(layer).filter(([key]) => !PROJECT_DROPPED_TUI_KEYS.includes(key)),
 	) as TuiConfig
+	// `agent-message` lets the model write to the operator's terminal: only the operator opts in.
+	if (Array.isArray(rest.notifications)) {
+		rest.notifications = rest.notifications.filter((e) => e !== 'agent-message')
+	}
 	return { ...below, ...rest }
 }
 
