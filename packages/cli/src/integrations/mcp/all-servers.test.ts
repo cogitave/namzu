@@ -5,9 +5,25 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { installFixture } from '../../__fixtures__/installed-plugin.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { recordCustomisationLock } from '../../config/customisation-lock.js'
 import { recordLayerPath, setEnabledPlugin } from '../plugins/enabled-records.js'
 import { trustDir } from '../trust/store.js'
 import { approveListedAnyMcpServers, listAllMcpServers } from './all-servers.js'
+
+// The lock is the managed file's word, which `loadConfig` records; the managed file is a fixed system
+// path, so a test that wants a lock says so after each load, as that file would have.
+let forcedLock: readonly ('skills' | 'agents' | 'hooks' | 'servers')[] | undefined
+vi.mock('../../config/load.js', async (importOriginal) => {
+	const original = await importOriginal<typeof import('../../config/load.js')>()
+	return {
+		...original,
+		loadConfig: (...args: Parameters<typeof original.loadConfig>) => {
+			const config = original.loadConfig(...args)
+			if (forcedLock !== undefined) recordCustomisationLock(forcedLock)
+			return config
+		},
+	}
+})
 
 let root: string
 let home: string
@@ -104,4 +120,22 @@ it('leaves a project server of the same name to the project and records nothing 
 		approvals = readFileSync(join(home, 'mcp-approvals.json'), 'utf8')
 	} catch {}
 	expect(approvals).not.toContain('ledger@m')
+})
+
+it('under the managed customisation lock lists no server of the person or the project, only the plugin’s', async () => {
+	writeFileSync(
+		join(cwd, '.mcp.json'),
+		JSON.stringify({ mcpServers: { shared: { command: 'node' } } }),
+	)
+	const plugins = { enabled: true }
+	const names = async () =>
+		(await listAllMcpServers({ cwd, live, plugins })).servers.map((row) => row.name).sort()
+	expect(await names()).toEqual(['ledger-api', 'shared'])
+	forcedLock = ['servers']
+	try {
+		expect(await names()).toEqual(['ledger-api'])
+	} finally {
+		forcedLock = undefined
+		recordCustomisationLock(undefined)
+	}
 })

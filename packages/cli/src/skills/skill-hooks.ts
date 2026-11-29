@@ -18,6 +18,7 @@
  *     must not run them unguarded and pre-approved.
  */
 import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
 import {
 	type HookAttachment,
 	type PluginHookContext,
@@ -34,6 +35,7 @@ import {
 	createShellHook,
 } from '@namzu/sdk'
 
+import { customisationLocked } from '../config/customisation-lock.js'
 import type { HooksSwitch } from '../config/hook-layers.js'
 import {
 	type SkillHookProblem,
@@ -41,6 +43,7 @@ import {
 	withoutConversationEvents,
 	withoutSessionStart,
 } from '../config/skill-hooks-reader.js'
+import { systemSkillsDir } from './store.js'
 
 /** What a skill's hook commands see of the skill: its own folder. One place, so a rule beside it can add to it. */
 export function skillHookEnv(skillRoot: string): Record<string, string> {
@@ -166,6 +169,11 @@ export function createSkillHooksHost(options: SkillHooksHostOptions): SkillHooks
 		for (const listener of listeners) listener(line)
 	}
 	const inert: SkillHooksHandle = { remove: () => undefined }
+	// The managed customisation lock covers hooks: a skill file of the person's or the project's
+	// attaches none, and only a built-in skill (shipped in this package) does.
+	const lockedOut = (dirPath: string | undefined): boolean =>
+		customisationLocked('hooks') &&
+		!(dirPath !== undefined && resolve(dirPath).startsWith(resolve(systemSkillsDir())))
 
 	const prepare = (
 		skill: { readonly name: string; readonly dirPath?: string; readonly hooksSource: string },
@@ -175,7 +183,7 @@ export function createSkillHooksHost(options: SkillHooksHostOptions): SkillHooks
 		const name = skill.name
 		// Switched off: the skill loads as if it had no `hooks` key. No skills place
 		// is managed, so no skill's hooks are an exception to either switch.
-		if (options.hooksSwitch() !== undefined) {
+		if (options.hooksSwitch() !== undefined || lockedOut(skill.dirPath)) {
 			return { withholdGrants: false, attach: () => inert }
 		}
 		const refuse = (why: string): SkillHooksPlan => {
@@ -352,7 +360,7 @@ export function createSkillHooksHost(options: SkillHooksHostOptions): SkillHooks
 		restore: (skill) => {
 			const name = skill.name
 			// Switched off by the person: as for a first use, nothing is said.
-			if (options.hooksSwitch() !== undefined) return undefined
+			if (options.hooksSwitch() !== undefined || lockedOut(skill.dirPath)) return undefined
 			const unattached = (why: string): string => {
 				const line = cut(
 					`Skill ${name}: its hooks are not attached after this conversation was continued, because ${why} Its allowed-tools are not pre-approved.`,
