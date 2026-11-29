@@ -2844,13 +2844,16 @@ const CONFIG_READERS: ConfigReaders = {
 		else if (Array.isArray(raw.notifications)) {
 			const invalidIndex = raw.notifications.findIndex(
 				(event) =>
-					event !== 'turn-settled' && event !== 'approval-required' && event !== 'idle-prompt',
+					event !== 'turn-settled' &&
+					event !== 'approval-required' &&
+					event !== 'idle-prompt' &&
+					event !== 'agent-message',
 			)
 			if (invalidIndex >= 0) {
 				return invalidConfigValue(
 					context,
 					['notifications', invalidIndex],
-					'must be one of "turn-settled", "approval-required" or "idle-prompt"',
+					'must be one of "turn-settled", "approval-required", "idle-prompt" or "agent-message"',
 				)
 			}
 			notifications = raw.notifications as readonly TerminalNotificationEvent[]

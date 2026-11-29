@@ -2695,6 +2695,11 @@ const DECLARED: readonly SettingDescriptor[] = [
 				'Waiting for you',
 				'After a minute of quiet, a notice that Namzu is still waiting for your message.',
 			],
+			[
+				'agent-message',
+				'Sent by Namzu',
+				'Lets Namzu send its own one-line notice when a long task is done and you are away.',
+			],
 		),
 		{
 			group: 'terminal-notifications',

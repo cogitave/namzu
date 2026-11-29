@@ -359,6 +359,18 @@ describe('terminal notification config', () => {
 		},
 	)
 
+	it('accepts the model-sent notice by name', () => {
+		const cwd = makeTempDir('namzu-cwd-')
+		writeFileSync(
+			join(cwd, 'namzu.config.json'),
+			JSON.stringify({ tui: { notifications: ['agent-message'] } }),
+		)
+
+		expect(loadConfig({ home: tmpdir(), cwd, env: {} }).tui).toEqual({
+			notifications: ['agent-message'],
+		})
+	})
+
 	it.each([true, false])('accepts tui.recap: %s', (recap) => {
 		const cwd = makeTempDir('namzu-cwd-')
 		writeFileSync(join(cwd, 'namzu.config.json'), JSON.stringify({ tui: { recap } }))
