@@ -205,6 +205,10 @@ id the notebook does not have, a missing `cell_type` on insert, a missing id on 
 edit tool for permissions: `accept-edits` approves it, a path rule written under `edit` covers it through
 `notebook_path`, and a call that would be refused is refused before a person is asked.
 
+Two more refusals protect what the rewrite cannot give back. A notebook is saved through a parse and a serialise, so one indented with more than ten characters (the serialiser cuts it to ten, which would change every line) or holding an integer beyond 2^53 (it would be rounded) is refused and left untouched; use `edit` for it. Number spellings such as `1.0` may be written as `1`.
+
+In the CLI the tool is checkpointed like `edit` and `write`: the notebook as it was is kept before the call, so `/restore` and a turn undo bring it back ([File checkpoints](../cli/file-checkpoints.md)). After a compaction, the notebook text a `read` showed is dropped from the restored context once a `notebook_edit` of that notebook succeeds, as it is after an `edit`, because that text is behind the file now. A hook `if` such as `Edit(private/**)` narrows it by its `notebook_path`.
+
 ## grep
 
 The `grep` description says to use `glob` for file names and the `glob` description says to use `grep` for contents. The `bash` description sends reading and searching to `read`, `grep` and `glob`, because a file read through the shell earns no read credit and the next edit of it is refused once, and says to run a test, lint or build command on its own: its output is already trimmed with the head and tail kept, and a pipe (`| tail`, `| grep`) hides the exit status, so the [turn outcome](turn-outcome.md) cannot credit the run. The three descriptions together may grow by at most 250 estimated tokens (characters divided by 4) over their size before this guidance; `tool-guidance.test.ts` pins that sum against the recorded baseline, so the figure is checkable there.
