@@ -216,6 +216,21 @@ it('flips hypermode with Tab without closing or writing, and Enter commits it wi
 	expect(screen(harness)).not.toContain('effort high · hypermode')
 })
 
+it('Tab then Enter on the hypermode row turns it off, as the row shows', async () => {
+	const harness = await start({ cwd: '/w', version: '0.0.0-test' })
+	await run(harness, '/hypermode on')
+	await vi.waitFor(() => expect(screen(harness)).toContain('Hypermode on (this conversation)'))
+	await openPicker(harness)
+	for (let i = 0; i < 4; i += 1) harness.stdin.write(RIGHT)
+	harness.stdin.write('\t')
+	await vi.waitFor(() =>
+		expect(screen(harness)).toContain('Off · workflows on every substantial task'),
+	)
+	harness.stdin.write('\r')
+	await vi.waitFor(() => expect(screen(harness)).toContain('Hypermode off'))
+	expect(nth(screen(harness), 'Hypermode on (this conversation)')).toBe(1)
+})
+
 it('a level pick alone leaves hypermode on and writes one row under the command', async () => {
 	const harness = await start({ cwd: '/w', version: '0.0.0-test' })
 	await run(harness, '/hypermode on')

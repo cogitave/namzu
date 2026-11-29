@@ -6758,11 +6758,11 @@ function AppBody({
 			// The skills screen has its own keys and never reaches here.
 			if (picker.kind === 'skills-manager' || picker.kind === 'plugin-screen') return
 			if (picker.kind === 'reasoning-effort' && value === HYPERMODE_VALUE) {
-				// Choosing the row means on, and choosing it again keeps it on: off comes
-				// from Tab then Enter, or from /hypermode off.
+				// Choosing the row means on, and choosing it again keeps it on. When Tab
+				// flipped the row first, Enter applies what the row now shows.
 				applyEffortChoice({
 					command: '/effort',
-					hypermode: true,
+					hypermode: picker.hypermodePending ?? true,
 					...(picker.selectedSession ? { selectedSession: picker.selectedSession } : {}),
 				})
 				return
