@@ -108,6 +108,8 @@ export function keyFromHelperOutput(output: string): string {
 export interface ApiKeyHelperOptions {
 	readonly command: ApiKeyHelperCommand
 	readonly env?: NodeJS.ProcessEnv
+	/** The environment for each run, read when it starts; replaces `env` for the command. */
+	readonly resolveEnv?: () => NodeJS.ProcessEnv
 	/** How long a key is kept. Absent: `NAMZU_API_KEY_HELPER_TTL_MS`, else five minutes. */
 	readonly ttlMs?: number
 	readonly timeoutMs?: number
@@ -146,7 +148,12 @@ export function createApiKeyHelper(options: ApiKeyHelperOptions): ApiKeyHelper {
 		const controller = new AbortController()
 		const timer = setTimeout(() => controller.abort(), timeoutMs)
 		try {
-			return keyFromHelperOutput(await run(options.command, { env, signal: controller.signal }))
+			return keyFromHelperOutput(
+				await run(options.command, {
+					env: options.resolveEnv?.() ?? env,
+					signal: controller.signal,
+				}),
+			)
 		} catch (error) {
 			if (error instanceof ApiKeyHelperError) throw error
 			throw new ApiKeyHelperError(
@@ -175,7 +182,8 @@ export function createApiKeyHelper(options: ApiKeyHelperOptions): ApiKeyHelper {
 				(error: unknown) => {
 					const reason = error instanceof ApiKeyHelperError ? error.message : 'failed'
 					if (!force && kept && started === epoch) {
-						kept = { value: kept.value, at: now() }
+						// A run older than the stored key must not make that key look fresher.
+						if (seq > storedRun) kept = { value: kept.value, at: now() }
 						options.onStale?.(
 							`The API key helper ${reason}; the key from its last run stays in use.`,
 						)

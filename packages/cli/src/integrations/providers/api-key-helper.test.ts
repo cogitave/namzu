@@ -82,6 +82,55 @@ describe('createApiKeyHelper cache', () => {
 		expect(await helper.get()).toBe('new-key')
 	})
 
+	it("does not let a failed older run make a newer run's key look fresher", async () => {
+		let clock = 0
+		const resolvers: Array<(value: string) => void> = []
+		const rejecters: Array<(error: Error) => void> = []
+		let runs = 0
+		const helper = createApiKeyHelper({
+			command: 'x',
+			ttlMs: 100,
+			now: () => clock,
+			run: () => {
+				runs += 1
+				return new Promise<string>((resolve, reject) => {
+					resolvers.push(resolve)
+					rejecters.push(reject)
+				})
+			},
+		})
+		const older = helper.get()
+		const newer = helper.get({ force: true })
+		resolvers[1]?.('new')
+		await newer
+		clock = 90
+		rejecters[0]?.(new ApiKeyHelperError('x'))
+		await older.catch(() => {})
+		clock = 150
+		const again = helper.get()
+		expect(runs).toBe(3)
+		resolvers[2]?.('newer')
+		expect(await again).toBe('newer')
+	})
+
+	it('runs with the environment of the moment when resolveEnv is given', async () => {
+		let current: NodeJS.ProcessEnv = { FOO: 'one' }
+		const seen: Array<string | undefined> = []
+		const helper = createApiKeyHelper({
+			command: 'x',
+			ttlMs: 0,
+			resolveEnv: () => current,
+			run: async (_c, { env }) => {
+				seen.push(env.FOO)
+				return 'k'
+			},
+		})
+		await helper.get()
+		current = { FOO: 'two' }
+		await helper.get()
+		expect(seen).toEqual(['one', 'two'])
+	})
+
 	it('answers from memory until the TTL passes, then runs the command again', async () => {
 		let clock = 1_000
 		const { run, runs } = queued('key-1\n', 'key-2\n')

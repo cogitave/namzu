@@ -128,6 +128,21 @@ describe('configuredApiKeyHelpers', () => {
 		expect(readFileSync(marker, 'utf8').trim().split('\n')).toHaveLength(1)
 	})
 
+	it('runs the shared helper with the environment of the latest caller', async () => {
+		const marker = join(mkdtempSync(join(tmpdir(), 'namzu-keyhelper-env-')), 'seen')
+		const { env } = withFiles(
+			{ apiKeyHelper: { [ONE]: `echo "$FOO" >> ${marker}; echo sk-abcdefghijklmnop` } },
+			undefined,
+		)
+		const base = { ...env, PATH: process.env.PATH }
+		const first = configuredApiKeyHelpers({ ...base, FOO: 'one' } as NodeJS.ProcessEnv)[ONE]
+		await first?.get()
+		const second = configuredApiKeyHelpers({ ...base, FOO: 'two' } as NodeJS.ProcessEnv)[ONE]
+		expect(second).toBe(first)
+		await second?.get({ force: true })
+		expect(readFileSync(marker, 'utf8').trim().split('\n')).toEqual(['one', 'two'])
+	})
+
 	it('forgets a noted failure once the helper is no longer configured', () => {
 		noteApiKeyHelperFailure(ONE, 'The API key helper failed.')
 		const { env } = withFiles({}, undefined)

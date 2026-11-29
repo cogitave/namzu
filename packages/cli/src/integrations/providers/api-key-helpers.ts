@@ -37,11 +37,14 @@ export function configuredApiKeyHelpers(
 			env.NAMZU_API_KEY_HELPER_TTL_MS,
 		])
 		live.add(cacheKey)
+		latestEnv.set(cacheKey, env)
 		let helper = kept.get(cacheKey)
 		if (!helper) {
 			const inner = createApiKeyHelper({
 				command,
 				env,
+				// The shared helper runs with the environment of the latest caller, not the first.
+				resolveEnv: () => latestEnv.get(cacheKey) ?? env,
 				onStale: (message) => cliLogger().warn(message),
 			})
 			helper = {
@@ -58,7 +61,12 @@ export function configuredApiKeyHelpers(
 	}
 	// A helper whose command was removed or changed no longer holds a key, and a failure noted for
 	// a provider that has none must not colour an unrelated refusal later.
-	for (const cacheKey of [...kept.keys()]) if (!live.has(cacheKey)) kept.delete(cacheKey)
+	for (const cacheKey of [...kept.keys()]) {
+		if (!live.has(cacheKey)) {
+			kept.delete(cacheKey)
+			latestEnv.delete(cacheKey)
+		}
+	}
 	for (const provider of failures.keys()) if (!(provider in helpers)) failures.delete(provider)
 	return helpers
 }
@@ -68,6 +76,7 @@ export function configuredApiKeyHelpers(
  * helpers anew, and without this each provider listing or re-probe would run the command again
  * instead of answering from the kept key within its TTL.
  */
+const latestEnv = new Map<string, NodeJS.ProcessEnv>()
 const kept = new Map<string, ApiKeyHelper>()
 
 /** For tests: forget every shared helper and noted failure. */
