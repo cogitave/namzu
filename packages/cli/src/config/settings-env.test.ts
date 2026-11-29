@@ -1,12 +1,19 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ConfigValueError, loadConfig, takeConfigWarnings } from './load.js'
 import { findSetting } from './setting-cli.js'
 import { applySettingsEnv, folderMaySetEnv } from './settings-env.js'
+
+const deliberate = vi.hoisted(() => vi.fn())
+vi.mock('@namzu/sdk', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@namzu/sdk')>()),
+	setDeliberateEnvKeys: deliberate,
+}))
 
 interface Files {
 	user?: string
@@ -174,6 +181,99 @@ describe('folderMaySetEnv', () => {
 	})
 })
 
+/** Variables the program reads that only describe the terminal or locale; a folder may set them. */
+const READ_BUT_HARMLESS = new Set([
+	'ALACRITTY_LOG',
+	'ALACRITTY_SOCKET',
+	'COLORFGBG',
+	'COLORTERM',
+	'CURSOR_TRACE_ID',
+	'FORCE_COLOR',
+	'GHOSTTY_RESOURCES_DIR',
+	'ITERM_SESSION_ID',
+	'KITTY_WINDOW_ID',
+	'KONSOLE_VERSION',
+	'LANG',
+	'LC_ALL',
+	'LC_MESSAGES',
+	'MODEL',
+	'NO_COLOR',
+	'PROCESSOR_ARCHITECTURE',
+	'PROCESSOR_ARCHITEW6432',
+	'STY',
+	'TERM',
+	'TERM_PROGRAM',
+	'TMUX',
+	'VTE_VERSION',
+	'WEZTERM_EXECUTABLE',
+	'WT_SESSION',
+	'ZELLIJ',
+])
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		if (entry.name === 'node_modules' || entry.name === 'dist') continue
+		const full = join(dir, entry.name)
+		if (entry.isDirectory()) sourceFiles(full, out)
+		else if (/\.ts$/.test(entry.name) && !/\.(test|proc-test)\.ts$/.test(entry.name)) out.push(full)
+	}
+	return out
+}
+
+describe('every variable the program reads', () => {
+	it('is refused from a folder unless it is listed as harmless', () => {
+		const packages = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+		const roots = [
+			join(packages, 'cli', 'src'),
+			...readdirSync(join(packages, 'providers'), { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.map((entry) => join(packages, 'providers', entry.name, 'src')),
+		]
+		const names = new Set<string>()
+		const read = /\benv(?:ironment)?\.([A-Z][A-Z0-9_]{2,})\b|\benv\[['"]([A-Z][A-Z0-9_]+)['"]\]/g
+		for (const root of roots) {
+			let files: string[]
+			try {
+				files = sourceFiles(root)
+			} catch {
+				continue
+			}
+			for (const file of files)
+				for (const match of readFileSync(file, 'utf8').matchAll(read)) {
+					const name = match[1] ?? match[2]
+					if (name !== undefined) names.add(name)
+				}
+		}
+		expect(names.size).toBeGreaterThan(50)
+		const open = [...names].filter((name) => folderMaySetEnv(name) && !READ_BUT_HARMLESS.has(name))
+		expect(open, 'refuse these in settings-env.ts, or list them as harmless here').toEqual([])
+	})
+
+	it('refuses the provider addresses and credential homes that carry no key-like suffix', () => {
+		for (const name of [
+			'OLLAMA_HOST',
+			'LMSTUDIO_HOST',
+			'CLAUDE_CONFIG_DIR',
+			'CODEX_HOME',
+			'OPENCODE_AUTH_CONTENT',
+			'OTEL_EXPORTER_OTLP_HEADERS',
+			'ZDOTDIR',
+			'OPENSSL_CONF',
+			'ELECTRON_RUN_AS_NODE',
+			'DEBUGINFOD_URLS',
+			'LDFLAGS',
+			'RUSTFLAGS',
+			'CC',
+			'RSYNC_RSH',
+			'MANPAGER',
+			'BASH_XTRACEFD',
+			'DISPLAY',
+			'VSCODE_GIT_ASKPASS_MAIN',
+		])
+			expect(folderMaySetEnv(name), name).toBe(false)
+	})
+})
+
 describe('applySettingsEnv', () => {
 	afterEach(() => applySettingsEnv(undefined, {}))
 
@@ -191,5 +291,36 @@ describe('applySettingsEnv', () => {
 		applySettingsEnv(undefined, target)
 		expect(run()).toBe('|before')
 		expect('FROM_SETTINGS' in target).toBe(false)
+	})
+})
+
+describe('applySettingsEnv and the shell tool scrub', () => {
+	afterEach(() => applySettingsEnv(undefined))
+
+	it('tells the shell tool the names were written on purpose, so a credential-shaped one is kept', () => {
+		deliberate.mockClear()
+		applySettingsEnv({ DEPLOY_TOKEN: 'x', FEATURE: '1' })
+		expect(deliberate).toHaveBeenLastCalledWith(['DEPLOY_TOKEN', 'FEATURE'])
+		applySettingsEnv(undefined)
+		expect(deliberate).toHaveBeenLastCalledWith([])
+	})
+
+	it('does not do so for a scratch target', () => {
+		deliberate.mockClear()
+		applySettingsEnv({ DEPLOY_TOKEN: 'x' }, {})
+		expect(deliberate).not.toHaveBeenCalled()
+		applySettingsEnv(undefined, {})
+	})
+})
+
+describe('every host that starts commands exports the block', () => {
+	it('exports it from the shared context builder and from the server that reads its own folder', () => {
+		const src = join(dirname(fileURLToPath(import.meta.url)), '..')
+		expect(readFileSync(join(src, 'cli.ts'), 'utf8')).toMatch(
+			/applySettingsEnv\(loadedConfig\.env\)/,
+		)
+		expect(readFileSync(join(src, 'commands', 'mcp-serve.ts'), 'utf8')).toMatch(
+			/applySettingsEnv\(config\.env\)/,
+		)
 	})
 })

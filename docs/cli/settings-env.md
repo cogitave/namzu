@@ -22,7 +22,11 @@ env:
 When the settings are read, each entry is exported to the process environment, so a command the
 model runs, a hook, and a tool server started over stdio all inherit it. A number or `true`/`false`
 is exported as its text. A name that is not a plain variable name (letters, digits, underscores, not
-starting with a digit) or a value with a NUL character is refused when the file loads.
+starting with a digit) or a value with a NUL character is refused when the file loads. A
+credential-shaped name (`*_TOKEN`, `*_KEY`) in your own or the managed file reaches the commands the
+model runs too: you wrote it on purpose, so the shell tool's removal of inherited credentials leaves
+it in. A credential-shaped variable that was merely in the environment you started Namzu from is
+still removed from those commands.
 
 ## Layers
 
@@ -46,7 +50,14 @@ they may not set a name that changes what runs or where a credential goes:
 - credentials and their addresses: names ending `_KEY`, `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`,
   `_BASE_URL`, `_API_URL`, `_ENDPOINT`, and the `AWS_*`, `AZURE_*`, `GOOGLE_*`, `OPENAI_*`,
   `ANTHROPIC_*` and other provider families;
+- provider addresses and credential homes with no key-like ending: `OLLAMA_*`, `LMSTUDIO_*`, `CLAUDE_*`,
+  `CODEX_*`, `OPENCODE_*`, `OTEL_*`, `KUBE*`, `OPENSSL_*`, `ELECTRON_*`, `VSCODE_*`, `ZDOTDIR`, `DISPLAY`,
+  compiler and linker names and flags (`CC`, `LDFLAGS`, `RUSTFLAGS`), and names ending `_ASKPASS`,
+  `_CONFIG_DIR`, `_CONFIG_HOME`;
 - everything Namzu itself reads: `NAMZU_*`.
+
+A test walks every variable the CLI and the provider drivers read and fails when one that is not
+refused here is not also listed as harmless (terminal and locale facts).
 
 Names compare ignoring case. A refused name is dropped (the others stand) and the start of the session
 says which file's entries were ignored and that your own file is where to set them. A project file is

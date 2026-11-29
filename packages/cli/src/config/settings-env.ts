@@ -8,6 +8,8 @@
  * else in the folder's block is dropped, with a note, never half applied.
  */
 
+import { setDeliberateEnvKeys } from '@namzu/sdk'
+
 /** A name an exported variable may have: what every shell accepts. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -38,6 +40,33 @@ const REFUSED_NAMES: ReadonlySet<string> = new Set([
 	'GIT_ASKPASS',
 	'SSH_ASKPASS',
 	'SUDO_ASKPASS',
+	'ZDOTDIR',
+	'MANPAGER',
+	'RSYNC_RSH',
+	'BASH_XTRACEFD',
+	'DISPLAY',
+	'WAYLAND_DISPLAY',
+	'DBUS_SESSION_BUS_ADDRESS',
+	'IS_SANDBOX',
+	'USER',
+	'USERNAME',
+	'USERDOMAIN',
+	'MAKEFLAGS',
+	'MFLAGS',
+	// Compilers and their flags: what they pass to the linker or load runs with the build.
+	'CC',
+	'CXX',
+	'CPP',
+	'LD',
+	'AR',
+	'AS',
+	'CFLAGS',
+	'CXXFLAGS',
+	'CPPFLAGS',
+	'LDFLAGS',
+	'LDLIBS',
+	'RUSTFLAGS',
+	'RUSTDOCFLAGS',
 	// Code injected into an interpreter or runtime.
 	'NODE_OPTIONS',
 	'NODE_PATH',
@@ -138,6 +167,24 @@ const REFUSED_PREFIXES: readonly string[] = [
 	'NIM_',
 	'HF_',
 	'HUGGING',
+	// Provider and engine homes and addresses that are not shaped like a URL or a key.
+	'OLLAMA_',
+	'LMSTUDIO_',
+	'CLAUDE_',
+	'CODEX_',
+	'OPENCODE_',
+	'OTEL_',
+	'KUBERNETES_',
+	'KUBE',
+	'WSL',
+	'OPENSSL_',
+	'ELECTRON_',
+	'DEBUGINFOD_',
+	'VSCODE_',
+	'PROGRAMDATA',
+	'PROGRAMFILES',
+	'PROGRAMW6432',
+	'CGO_',
 	// Everything Namzu itself reads: homes, permissions, networks, switches.
 	'NAMZU_',
 ]
@@ -153,6 +200,9 @@ const REFUSED_SUFFIXES: readonly string[] = [
 	'_PASSWORD',
 	'_PASSWD',
 	'_CREDENTIALS',
+	'_ASKPASS',
+	'_CONFIG_DIR',
+	'_CONFIG_HOME',
 	'_BASE_URL',
 	'_API_BASE',
 	'_API_URL',
@@ -226,5 +276,9 @@ export function applySettingsEnv(
 		target[name] = value
 		set.push(name)
 	}
+	// Written on purpose, so the shell tool's inherited-credential scrub leaves them in. A
+	// folder's block never carries a credential-shaped name (refused above), so this only
+	// ever lets through what the user's own or the managed file set.
+	if (target === process.env) setDeliberateEnvKeys(set)
 	return set
 }

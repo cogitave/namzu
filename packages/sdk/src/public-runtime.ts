@@ -257,6 +257,8 @@ export {
 // can assert its variables are ones the host-bash scrub will withhold —
 // the check that stops the two tables drifting apart.
 export { isCredentialEnvKey } from './constants/credential-env-keys.js'
+// Names the host wrote on purpose (the user's settings `env` block): the host-bash scrub keeps them.
+export { setDeliberateEnvKeys } from './tools/env-scrub.js'
 
 export {
 	createToolPresenter,

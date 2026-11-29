@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 - **Creation** [Settings env block](cli/settings-env.md): the `env` setting exports variables to every command, hook and tool server a session starts; a project file, its local file and a profile declared in either cannot set names that change what runs or where credentials go. `.changeset/cli-settings-env-block.md`.
+- **Update** [Settings env block](cli/settings-env.md): more provider hosts and credential homes are refused from a project file (a test walks every variable the CLI and providers read); a credential-shaped name in your own or the managed file now reaches the commands the model runs; the served folder of `mcp serve` exports its block. `.changeset/sdk-deliberate-env-keys.md`.
 
 ## 2026-11-28
 - **Update** [Computer use settings](cli/computer-use-settings.md#a-run-with-nobody-to-ask), [Scheduled tasks](cli/scheduled-tasks.md#what-a-run-reads-from-your-settings), [namzu drain](cli/drain.md#what-a-pass-reads-from-your-settings): with nobody to ask the first look at the screen is refused in every mode (auto and bypass included); no scheduled preset or `unmatched: allow` grants `computer_use`, only the job's own rules; drain and scheduled runs do not record learning observations; the offer line is read each turn.
