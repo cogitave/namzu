@@ -135,13 +135,16 @@ const CODEX_DEVICE: DetectedProvider = {
 	alternatives: [],
 }
 
+/** The session whose connect row is told apart by name: its model is named after the provider. */
+const NAMED_BY_PROVIDER = new Set(['b-session'])
+
 function sessionFixture(providerSummary = 'a-provider', close = vi.fn()): AgentSession {
 	return {
 		hasProvider: true,
 		sandbox: { unconfined: true, enforced: [], required: [] },
 		compact: async () => null,
 		providerSummary,
-		modelSummary: 'a-model',
+		modelSummary: NAMED_BY_PROVIDER.has(providerSummary) ? `${providerSummary}-model` : 'a-model',
 		toolNames: () => [],
 		presenter: genericPresenter,
 		errorHint: null,
@@ -495,7 +498,7 @@ describe('first-run signed-in subscriptions', () => {
 		])
 		expect(writePrefs).not.toHaveBeenCalled()
 		expect(harness.lastFrame()).not.toContain('Choose a provider')
-		expect(harness.lastFrame()).not.toContain('Connected to')
+		expect(harness.lastFrame()).not.toContain('Set model to')
 	})
 
 	it('asks only between Claude and Codex, then accepts the provider without a model detour', async () => {
@@ -533,7 +536,7 @@ describe('first-run signed-in subscriptions', () => {
 		expect(harness.lastFrame()).toContain('Choose a signed-in subscription')
 		expect(harness.lastFrame()).not.toContain('l create a Namzu sign-in')
 		candidate.resolve(sessionFixture('claude-device-session'))
-		await frameShows(harness.lastFrame, 'Connected to claude-device-session')
+		await frameShows(harness.lastFrame, 'Set model to a-model for this conversation')
 
 		expect(writePrefs).toHaveBeenCalledWith({
 			version: 3,
@@ -1013,7 +1016,11 @@ describe('publishing a picker selection', () => {
 		await submit(harness, 'keep this provider alive')
 		await vi.waitFor(() => expect(efforts).toHaveLength(1))
 		await submit(harness, '/effort high')
-		await frameShows(harness.lastFrame, 'It applies from your next message.')
+		await vi.waitFor(() =>
+			expect(harness.lastFrame()?.replace(/\s+/g, ' ')).toContain(
+				'It applies from your next message.',
+			),
+		)
 		await submit(harness, 'steer this in')
 		await tick(80)
 		// Still the one request it began with, at the level it began with.
@@ -1186,9 +1193,10 @@ describe('publishing a picker selection', () => {
 		await submit(harness, 'keep this provider alive')
 		await vi.waitFor(() => expect(efforts).toHaveLength(1))
 		await submit(harness, '/effort high')
-		await frameShows(
-			harness.lastFrame,
-			'Reasoning effort set to high. It applies from your next message.',
+		await vi.waitFor(() =>
+			expect(harness.lastFrame()?.replace(/\s+/g, ' ')).toContain(
+				'Set effort level to high (this conversation): Deeper reasoning for complex problems It applies from your next message.',
+			),
 		)
 
 		release.resolve()
@@ -1228,7 +1236,7 @@ describe('publishing a picker selection', () => {
 		harness.stdin.write('\x1b[5~')
 		harness.stdin.write('\x1b[B')
 		harness.stdin.write('\r')
-		await frameShows(harness.lastFrame, 'Reasoning: low (this conversation).')
+		await frameShows(harness.lastFrame, 'Set effort level to low (this conversation)')
 
 		await submit(harness, '/permissions')
 		await frameShows(harness.lastFrame, 'Ask before changes')
@@ -1703,13 +1711,13 @@ describe('publishing a picker selection', () => {
 		await tick(80)
 
 		await submit(harness, '/effort max')
-		await frameShows(harness.lastFrame, 'Reasoning: max (this conversation).')
+		await frameShows(harness.lastFrame, 'Set effort level to max (this conversation)')
 		await submit(harness, 'first turn')
 		await vi.waitFor(() => expect(efforts).toEqual(['max']))
 		await frameShows(harness.lastFrame, 'Type a message')
 
 		await submit(harness, '/effort default')
-		await frameShows(harness.lastFrame, 'Reasoning: provider default.')
+		await frameShows(harness.lastFrame, 'Effort level set to default (this conversation)')
 		await submit(harness, 'second turn')
 		await vi.waitFor(() => expect(efforts).toEqual(['max', undefined]))
 	})
@@ -1734,7 +1742,7 @@ describe('publishing a picker selection', () => {
 		await tick(80)
 
 		harness.stdin.write('\x1b[1;2A')
-		await frameShows(harness.lastFrame, 'Reasoning: xhigh (this conversation).')
+		await frameShows(harness.lastFrame, 'Set effort level to xhigh (this conversation)')
 		harness.stdin.write('\x1b[1;2A')
 		await frameShows(harness.lastFrame, 'already at the highest shortcut level (xhigh)')
 		await submit(harness, 'raised once')
@@ -1742,9 +1750,9 @@ describe('publishing a picker selection', () => {
 		await frameShows(harness.lastFrame, 'Type a message')
 
 		await submit(harness, '/effort default')
-		await frameShows(harness.lastFrame, 'Reasoning: provider default.')
+		await frameShows(harness.lastFrame, 'Effort level set to default (this conversation)')
 		harness.stdin.write('\x1b[1;2B')
-		await frameShows(harness.lastFrame, 'Reasoning: medium (this conversation).')
+		await frameShows(harness.lastFrame, 'Set effort level to medium (this conversation)')
 		await submit(harness, 'lowered once')
 		await vi.waitFor(() => expect(efforts).toEqual(['xhigh', 'medium']))
 	})
@@ -1811,7 +1819,7 @@ describe('publishing a picker selection', () => {
 		await frameShows(harness.lastFrame, 'Type a message')
 		await tick(80)
 		await submit(harness, '/effort max')
-		await frameShows(harness.lastFrame, 'Reasoning: max (this conversation).')
+		await frameShows(harness.lastFrame, 'Set effort level to max (this conversation)')
 
 		await submit(harness, 'unsupported premise')
 		await vi.waitFor(() => expect(aSends).toBe(1))
@@ -1831,7 +1839,7 @@ describe('publishing a picker selection', () => {
 		await frameShows(harness.lastFrame, 'Choose a model')
 		await tick(60)
 		harness.stdin.write('\r')
-		await frameShows(harness.lastFrame, 'Connected to b-session')
+		await frameShows(harness.lastFrame, 'Set model to b-session-model for this conversation')
 		await vi.waitFor(() => expect(bHistories).toHaveLength(1))
 
 		expect(bHistories[0]?.at(-1)).toMatchObject({
@@ -1923,15 +1931,15 @@ describe('publishing a picker selection', () => {
 		stdin.write('\r')
 		await vi.waitFor(() => expect(constructed).toEqual(['openai', 'deepseek']))
 		b.resolve(sessionFixture('b-session', closeB))
-		await frameShows(lastFrame, 'Connected to b-session')
-		expect(lastFrame()).toContain('Connected to b-session')
+		await frameShows(lastFrame, 'Set model to b-session-model for this conversation')
+		expect(lastFrame()).toContain('Set model to b-session-model for this conversation')
 
 		// A is no longer the owner. Its late object is disposed, not published over B.
 		a.resolve(sessionFixture('a-session', closeA))
 		await vi.waitFor(() => expect(closeA).toHaveBeenCalledTimes(1))
 		expect(closeB).not.toHaveBeenCalled()
-		expect(lastFrame()).toContain('Connected to b-session')
-		expect(lastFrame()).not.toContain('Connected to a-session')
+		expect(lastFrame()).toContain('Set model to b-session-model for this conversation')
+		expect(lastFrame()).not.toContain('Set model to a-model for this conversation')
 		expect(writePrefs.mock.calls.at(-1)?.[0]).toMatchObject({
 			providers: [{ id: 'deepseek' }],
 		})
@@ -1963,7 +1971,7 @@ describe('publishing a picker selection', () => {
 		await frameShows(harness.lastFrame, 'Type a message')
 		await tick(80)
 		await submit(harness, '/effort max')
-		await frameShows(harness.lastFrame, 'Reasoning: max (this conversation).')
+		await frameShows(harness.lastFrame, 'Set effort level to max (this conversation)')
 		await submit(harness, '/model')
 		await frameShows(harness.lastFrame, 'Choose a model')
 		harness.stdin.write('p')
@@ -2073,7 +2081,7 @@ describe('publishing a picker selection', () => {
 		candidate.resolve(sessionFixture('late-credential-session', closeCandidate))
 		await vi.waitFor(() => expect(closeCandidate).toHaveBeenCalledTimes(1))
 
-		expect(lastFrame()).not.toContain('Connected to late-credential-session')
+		expect(lastFrame()).not.toContain('Set model to a-model for this conversation')
 	})
 })
 
@@ -2086,7 +2094,9 @@ describe('cancelling the picker opened by /model', () => {
 		mountedScreens.push(screen)
 		await screenShows(screen, 'a-model')
 		expect(create).toHaveBeenCalledTimes(1)
-		expect(screen.scrollback().join('\n')).not.toContain('Connected to catalog-provider')
+		expect(screen.scrollback().join('\n')).not.toContain(
+			'Set model to a-model for this conversation',
+		)
 
 		screen.press('/model')
 		await screen.waitForRender()
@@ -2094,12 +2104,12 @@ describe('cancelling the picker opened by /model', () => {
 		await screenShows(screen, 'a-model (current)')
 		expect(screen.viewport().join('\n')).toContain('Choose a model')
 		screen.press('\r')
-		await screenMatchCount(screen, /Connected to catalog-provider/g, 1)
+		await screenMatchCount(screen, /Set model to a-model for this conversation/g, 1)
 		expect(create).toHaveBeenCalledTimes(2)
 
 		const painted = screen.scrollback().join('\n')
 		expect(painted.match(/Namzu v0\.0\.0-test · by Cogitave/g)).toHaveLength(1)
-		expect(painted.match(/Connected to catalog-provider/g)).toHaveLength(1)
+		expect(painted.match(/Set model to a-model for this conversation/g)).toHaveLength(1)
 	})
 
 	it('returns to the session that was already running', async () => {
@@ -2472,7 +2482,7 @@ describe('subscription selection from the ready TUI', () => {
 
 		harness.stdin.write('\r')
 		await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
-		await frameShows(harness.lastFrame, 'Connected to codex-provider')
+		await frameShows(harness.lastFrame, 'Set model to a-model for this conversation')
 
 		expect(writePrefs).toHaveBeenCalledWith({
 			version: 3,
@@ -2518,10 +2528,7 @@ describe('subscription selection from the ready TUI', () => {
 
 			await vi.waitFor(() => expect(completeWithPastedCode).toHaveBeenCalledWith('copied-code'))
 			await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1))
-			await frameShows(
-				harness.lastFrame,
-				`Connected to ${hasSavedPreferences ? 'openai' : 'anthropic'}-provider`,
-			)
+			await frameShows(harness.lastFrame, 'Set model to a-model for this conversation')
 			expect(harness.lastFrame()).not.toContain('copied-code')
 		},
 	)

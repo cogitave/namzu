@@ -79,7 +79,7 @@ spelling.
 | `/tui` | `/tui` says which screen Namzu is using; `/tui fullscreen` or `/tui default` saves `tui.fullscreen` in your user config and forgets any failed fullscreen starts, for the next start. |
 | `/theme` | Change the colors: `/theme [name]`. Opens a picker with a live preview, or applies `auto`, `dark`, `light`, `dark-daltonized`, `light-daltonized`, `dark-ansi` or `light-ansi` directly. See [Themes](themes.md). |
 | `/effort` | Choose reasoning effort for future replies: /effort [level\|default] [hypermode on\|off]. Hypermode is an option of the effort, for any level and this conversation only; see [Hypermode](#hypermode). |
-| `/hypermode` | Toggle hypermode for this conversation: /hypermode [on\|off]. An independent on/off, shown beside effort and never changing it: while on, the model is told to use the `workflow` tool for every substantial task. |
+| `/hypermode` | Turn hypermode on or off for this conversation: /hypermode [on\|off]; bare `/hypermode` turns it on and never off. An independent on/off, shown beside effort and never changing it: while on, the model is told to use the `workflow` tool for every substantial task. |
 | `/fast` | Toggle fast inference for this conversation. Faster replies at a higher price, on the models that offer it: Anthropic (Opus 5.5, Fable 5.2, Mythos 5.2, and Opus 5 in preview; twice the standard rate), OpenAI on an API key (a listed set of models, twice the standard rate, 2.5 times on gpt-5.5), and OpenAI through a Codex subscription (the models whose account lists a fast tier; more of your plan allowance, with the figure where it is published). Any other model, and any custom or compatible `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`, is refused with the reason, and turning it on says what it costs. Listed in the command menu only while the selected model offers it; typed on another model it answers with the reason, and `/help` always lists it. It turns fast mode on, off when it is on, and switches ultrafast to fast; it takes no argument. Off by default, never saved, shown as `fast` or `ultrafast` in the footer, and it never changes reasoning effort. A model change that cannot keep the tier turns it off and says so. See [Fast mode on OpenAI models](../sdk/fast-mode.md). |
 | `/ultrafast` | Toggle the fastest inference tier for this conversation. The tier above fast mode, on the Codex subscription models whose account lists it; it uses much more of your plan allowance. Listed in the command menu only while the selected model offers it; typed on another model it answers with the reason, and `/help` always lists it. It turns ultrafast on, off when it is on, and switches fast to ultrafast; it takes no argument. Never saved, no launch flag, shown as `ultrafast` in the footer. See [Fast mode on OpenAI models](../sdk/fast-mode.md). |
 | `/orchestrate` | Deprecated alias of `/hypermode`, from before the mode was renamed. It prints a line saying so, then does what `/hypermode` does. It will be removed in a later major version. |
@@ -299,14 +299,20 @@ different API and subscription menus.
 Hypermode is an option of the effort, not a setting row. `/effort hypermode on`
 and `/effort hypermode off` change only the mode and leave the level where it
 is; `/effort high hypermode on` sets both, at any level the model offers.
-`/hypermode [on|off]` does the same as the first form. It lasts for this
+`/hypermode [on|off]` does the same as the first form, and bare `/hypermode` means
+on (choosing it again keeps it on; `/hypermode off` ends it). It lasts for this
 conversation and is never saved by a command or the picker: the only way
 new conversations start in it is `hypermode: true` in the config file. It is
 never a `ReasoningEffort` value, so `/effort hypermode` alone reports the same
 refusal any other mode name gets, because it is not a level a provider
 publishes. When the `/effort` picker can open (an exact menu, even an
 explicitly empty one, is known), the mode also appears there as its own stop,
-visually apart from the levels.
+visually apart from the levels. In the picker, Enter on the hypermode row turns
+the mode on and keeps it on when it already was. Tab flips the state the picker
+will leave it in (the row and the hint under the slider redraw, nothing is
+written and the picker stays open), and Enter on a level commits that level
+together with the flipped state. Hypermode is turned off by Tab then Enter,
+by `/hypermode off`, or by `/effort <level> hypermode off`.
 
 Hypermode needs dynamic workflows (`workflow.enabled`, Settings > Agent >
 *Dynamic workflows*). While they are off, the command, the picker stop and Tab
@@ -326,12 +332,16 @@ See [Composer triggers](composer-triggers.md).
 
 Hypermode never changes the reasoning effort, turning it on or off, with the
 keyword or without. Choosing an effort
-level never turns hypermode off either. `/hypermode on`
-answers `Hypermode is on for this conversation: Namzu will use workflows for
-substantial tasks. Effort stays high.` and `/hypermode off` answers
-`Hypermode is off: workflows are offered only when you ask for one. Effort
-stays high.` (`Effort stays at the model default.` when none was chosen; the
-sentence is left out for a model that publishes no effort levels).
+level never turns hypermode off either. Every pick, typed or chosen in a
+picker, writes the command and one result row under it. `/hypermode on`
+answers `Hypermode on (this conversation): workflows on every substantial task.
+Effort stays high.` and `/hypermode off` answers `Hypermode off. Effort stays
+high.` (`Effort stays at the model default.` when none was chosen; the
+sentence is left out for a model that publishes no effort levels). A level
+answers `Set effort level to high (this conversation): <what it does>`, with
+` · Hypermode on` or ` · Hypermode off` on the same row when the pick changed
+both. While a reply is being written each line adds `It applies from your next
+message.` The footer names the mode (`hypermode`) after the effort.
 Choosing an effort level, in `/effort` or the picker, never touches the mode.
 
 What the model is told. The `workflow` tool is in the tool list on every turn of
