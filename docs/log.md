@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-11-30
+- **Update** [Desktop host methods](cli/desktop.md#scheduled-jobs-read-only), [Kernel facts](sdk/kernel-facts.md#the-desktop-contract): the desktop host answers four read-only methods about scheduled jobs (`namzu/schedule/jobs`, `/job`, `/history`, `/service`, the optional group `scheduleView`), built on the scheduler's own store readers; ids are lowercase UUIDs, no path comes from the app, a Pal is refused, and nothing is written or started. The app's main process and window expose them as `scheduleJobs`, `scheduleJob`, `scheduleHistory` and `scheduleService`; there is still no Scheduled screen, and the "Only on this computer" note no longer says Desktop has no scheduled-task feature. `.changeset/cli-desktop-schedule-reads.md`, `.changeset/desktop-schedule-bridge.md`.
+
 ## 2026-11-29
 - **Update** [File tool limits](sdk/file-tool-limits.md): the `read` tool's `offset` is now a line number counted from 1 (as `grep` reports lines and as `readRange` counts), where it was counted from 0; a missing `offset` and `0` both mean line 1, and the continuation hints (`offset: 2001`) name the next unseen line. `.changeset/sdk-read-offset-one-based.md`.
 - **Update** [Adding a directory](cli/add-dir.md#headless-runs), [Print mode](cli/print-mode.md), [namzu exec --json](cli/exec-json.md): `exec`, `exec --json` and `-p` take `--add-dir <path>` (repeatable; must exist and be a directory, else exit 64; stored by real path; permissions, sandbox and managed settings still decide what a tool may do there); the final `--output-format json` result carries `sessionId`, `subtype`, `numTurns` and `durationMs`, and the `done` line carries `iterations` and `durationMs`. `.changeset/cli-exec-result-add-dir.md`.

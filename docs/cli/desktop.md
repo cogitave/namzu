@@ -2623,9 +2623,10 @@ off, then the graceful shutdown.
   shares and which `NAMZU_HOME` sets for both; there is no artifacts store. Moving it from Desktop alone
   would split the app from the command line's conversations, trust list and schedules. The place is shown
   and can be opened and copied under About, Data folders.
-- *Only on this computer* (`SET-243`): Desktop has no scheduled-task feature and starts no scheduler. The
-  scheduler is the command line's (`schedule service install` makes an operating system service that runs without
-  any window), so a switch here would describe nothing the app does. No row, no read-only line.
+- *Only on this computer* (`SET-243`): Desktop starts no scheduler. The scheduler is the command line's
+  (`schedule service install` makes an operating system service that runs without any window), so a switch
+  here would describe nothing the app does. No row, no read-only line. The app can only read scheduled jobs
+  (see [Scheduled jobs, read only](#scheduled-jobs-read-only)); there is no Scheduled screen on the rail yet.
 
 **Data folders** (About, `SET-170`). Open and Copy path were already there; what was wrong were the notes.
 The Namzu home note now names `trust.json` (the engine's trust list) and scheduled tasks, and the app data
@@ -5362,6 +5363,31 @@ address can be removed here and edited in the file. The host methods are the opt
 `namzu/mcp/user-servers` (the user file's servers, never variables or headers; the list carries the program, how many arguments it has, and only the origin of an address, because an argument or an address path can hold a key; `{ name }` returns that one entry whole, read when its Edit form opens),
 `namzu/mcp/save-user-server` (`mode` add or edit, `name`, then `command` and `args` or `url`, optional `headers` for an address, and `dryRun`; a header is a name and a value written as an environment reference, `${EXAMPLE_TOKEN}` or `Bearer ${EXAMPLE_TOKEN}`, at most 20, a literal value is refused so no secret is stored, and a header never goes with a command or over `http` to another computer; on an edit, omitted `headers` keep the ones in the file, `headers: {}` clears them, and switching to a command removes them) and
 `namzu/mcp/remove-user-server`; each refuses a Pal. A host without them shows the list with no buttons.
+
+### Scheduled jobs, read only
+
+The app can read the jobs the command line's scheduler keeps, for a Scheduled screen that does not exist yet
+(no row on the rail, no page). Four host methods in the optional group `scheduleView` do it, and a host that
+lists fewer than all four turns the whole group off (the app's bridge answers `null`):
+
+| Method | Takes | Answers |
+|---|---|---|
+| `namzu/schedule/jobs` | nothing | every job: id, name, state (`pending-confirmation`, `active`, `held` when its file changed outside Namzu, `paused` with who paused it, `completed`, `expired`), the schedule in words and its time zone, the folder, kind (`script`, `script+agent`), whether it has a gate, the next run, the last run and a run that is going or waiting for a person; a file that cannot be read is listed as a problem, not dropped (500 jobs and 20 problems at most) |
+| `namzu/schedule/job` | `{ id }` | one job with its prompt (8,000 characters at most), script and gate, permissions in counts and the sites a browser may reach, budget, model, who is told, the pause-after-failures limit, when it was confirmed and its counters. The confirmation digest, the folder trust record and the project config pin are not sent |
+| `namzu/schedule/history` | `{ id, limit? }` | the job's runs and changes, newest first, a run folded to its last record (`limit` is a whole number from 1 to 200, 50 by default; `more` counts what was left out) |
+| `namzu/schedule/service` | nothing | `running` (the daemon wrote its heartbeat within 90 seconds), `installed` (a service was installed and no heartbeat is fresh) or `not-installed`, with the platform and name |
+
+The reads are `commands/desktop-host-schedule.ts` over the scheduler's own store readers (`listJobs`,
+`readJob`, `readState`, `readHistory`, `readManifest`). They write nothing, take no lease, do not call the
+daemon, run no supervisor command and start no scheduler. A request names a job by id and nothing else: the id
+has to be a lowercase UUID, an unknown key is refused, and no path ever comes from the app, so the files read
+are the ones the scheduler derives from the Namzu home. A Pal's host refuses all four ("Pals do not read the host
+schedule."). Text that a run or a model wrote (a summary, a reason, a hand-off) has its control characters
+removed before it is sent and again before the app keeps it. The app side is `main/operator.ts`
+(`scheduleJobs`, `scheduleJob`, `scheduleHistory`, `scheduleService`: they check the id and limit before
+anything is sent and refuse an answer about another job than the one asked for), the typed readers are in
+`shared/schedule-protocol.ts` (mirrored from the engine's types and pinned by digest in the desktop contract),
+and the window reaches them as `scheduleJobs`, `scheduleJob`, `scheduleHistory` and `scheduleService`.
 
 ### Hooks in Settings and the trust dialog
 
