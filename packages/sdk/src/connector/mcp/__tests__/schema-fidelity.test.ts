@@ -327,7 +327,10 @@ describe('root unions', () => {
 
 	it('resolves refs inside a branch', () => {
 		const rendered = render({
-			anyOf: [{ $ref: '#/$defs/ByQuery' }, { type: 'object', properties: { n: { type: 'integer' } } }],
+			anyOf: [
+				{ $ref: '#/$defs/ByQuery' },
+				{ type: 'object', properties: { n: { type: 'integer' } } },
+			],
 			$defs: { ByQuery: { type: 'object', properties: { query: { type: 'string' } } } },
 		})
 
