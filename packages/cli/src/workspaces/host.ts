@@ -1048,6 +1048,8 @@ export class WorkspacesHost {
 			if (entry.limited !== (record.limited === true)) changed = true
 			entry.limited = record.limited === true
 			entry.limitedUntil = record.limited === true ? record.limitedUntil : undefined
+			// Kept for the agents screen; a change of it alone redraws nothing and writes nothing.
+			entry.agents = record.agents ?? []
 			if (record.conversationId && entry.conversationId !== record.conversationId) {
 				entry.conversationId = record.conversationId
 				this.persist()
