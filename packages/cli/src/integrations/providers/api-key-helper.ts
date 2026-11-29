@@ -139,6 +139,8 @@ export function createApiKeyHelper(options: ApiKeyHelperOptions): ApiKeyHelper {
 	let kept: { value: string; at: number } | undefined
 	let inflight: Promise<string> | undefined
 	let epoch = 0
+	let runs = 0
+	let storedRun = 0
 
 	const execute = async (): Promise<string> => {
 		const controller = new AbortController()
@@ -160,9 +162,14 @@ export function createApiKeyHelper(options: ApiKeyHelperOptions): ApiKeyHelper {
 			if (!force && kept && now() - kept.at < ttlMs) return kept.value
 			if (inflight && !force) return inflight
 			const started = epoch
+			const seq = ++runs
 			const attempt = execute().then(
 				(value) => {
-					if (started === epoch) kept = { value, at: now() }
+					// A slow older run must not replace the key a newer (forced) run stored.
+					if (started === epoch && seq > storedRun) {
+						storedRun = seq
+						kept = { value, at: now() }
+					}
 					return value
 				},
 				(error: unknown) => {

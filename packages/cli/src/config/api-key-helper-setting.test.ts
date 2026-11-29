@@ -1,9 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { configuredApiKeyHelpers } from '../integrations/providers/api-key-helpers.js'
+import {
+	apiKeyHelperFailure,
+	configuredApiKeyHelpers,
+	noteApiKeyHelperFailure,
+	resetApiKeyHelperState,
+} from '../integrations/providers/api-key-helpers.js'
 import { ConfigValueError, loadConfig, projectLayerHolds } from './load.js'
 
 function setup(user?: unknown, project?: unknown, managed?: unknown, local?: unknown) {
@@ -105,5 +110,38 @@ describe('configuredApiKeyHelpers', () => {
 		} finally {
 			process.chdir(before)
 		}
+	})
+
+	afterEach(() => resetApiKeyHelperState())
+
+	it('shares one helper, and so one kept key, across calls', async () => {
+		const marker = join(mkdtempSync(join(tmpdir(), 'namzu-keyhelper-run-')), 'runs')
+		const { env } = withFiles(
+			{ apiKeyHelper: { [ONE]: `echo x >> ${marker}; echo sk-abcdefghijklmnop` } },
+			undefined,
+		)
+		const first = configuredApiKeyHelpers(env as NodeJS.ProcessEnv)[ONE]
+		const second = configuredApiKeyHelpers(env as NodeJS.ProcessEnv)[ONE]
+		expect(second).toBe(first)
+		await first?.get()
+		await second?.get()
+		expect(readFileSync(marker, 'utf8').trim().split('\n')).toHaveLength(1)
+	})
+
+	it('forgets a noted failure once the helper is no longer configured', () => {
+		noteApiKeyHelperFailure(ONE, 'The API key helper failed.')
+		const { env } = withFiles({}, undefined)
+		configuredApiKeyHelpers(env as NodeJS.ProcessEnv)
+		expect(apiKeyHelperFailure(ONE)).toBeUndefined()
+	})
+
+	it('forgets a noted failure when the helper then succeeds', async () => {
+		const { env } = withFiles(
+			{ apiKeyHelper: { [ONE]: ['printf', 'sk-abcdefghijklmnop'] } },
+			undefined,
+		)
+		noteApiKeyHelperFailure(ONE, 'The API key helper failed.')
+		await configuredApiKeyHelpers(env as NodeJS.ProcessEnv)[ONE]?.get()
+		expect(apiKeyHelperFailure(ONE)).toBeUndefined()
 	})
 })

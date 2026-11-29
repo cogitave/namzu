@@ -63,6 +63,25 @@ describe('keyFromHelperOutput', () => {
 })
 
 describe('createApiKeyHelper cache', () => {
+	it('keeps the key of the newer forced run when a slower older run ends last', async () => {
+		let clock = 1_000
+		const resolvers: Array<(value: string) => void> = []
+		const helper = createApiKeyHelper({
+			command: 'x',
+			ttlMs: 100,
+			now: () => clock,
+			run: () => new Promise<string>((resolve) => resolvers.push(resolve)),
+		})
+		const older = helper.get()
+		const newer = helper.get({ force: true })
+		resolvers[1]?.('new-key')
+		expect(await newer).toBe('new-key')
+		resolvers[0]?.('old-key')
+		expect(await older).toBe('old-key')
+		clock += 50
+		expect(await helper.get()).toBe('new-key')
+	})
+
 	it('answers from memory until the TTL passes, then runs the command again', async () => {
 		let clock = 1_000
 		const { run, runs } = queued('key-1\n', 'key-2\n')
