@@ -2676,9 +2676,9 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'tui.terminalProgressBar',
 		'terminal',
 		'Terminal progress bar',
-		"Show the terminal's own progress indicator while a reply runs, in terminals that have one.",
+		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default in Windows Terminal, ConEmu, iTerm2 and Ghostty).",
 		on,
-		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: false },
+		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: true },
 	),
 	d('tui.spinnerTips', 'terminal', 'Tips while working', 'Show a tip next to the spinner.', on, {
 		group: 'terminal-look',

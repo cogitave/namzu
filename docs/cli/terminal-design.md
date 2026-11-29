@@ -1827,7 +1827,7 @@ Two opt-in display settings, both in your own config files (a project file canno
 ```yaml
 tui:
   maxProseWidth: 80        # whole number, at least 40; absent means the whole window
-  terminalProgressBar: true # default false
+  terminalProgressBar: false # default on in Windows Terminal, ConEmu, iTerm2, Ghostty; true forces it on elsewhere
 ```
 
 - `tui.maxProseWidth` wraps paragraphs, headings, list items and quotes to at most that many columns on a wide terminal. Tables, code blocks and rules keep the full width. The normal transcript and the fullscreen view wrap alike. A value under 40 or one that is not a whole number is refused when the config is read.

@@ -126,7 +126,7 @@ export function blockRows(
 		case 'quote': {
 			const inner =
 				block.blocks.length > 0
-					? blocksRows(block.blocks, textWidth - QUOTE_BAR_WIDTH, color, true, spent)
+					? blocksRows(block.blocks, width - QUOTE_BAR_WIDTH, color, true, spent)
 					: [row([])]
 			// The bar and its space go before every row, so a wrapped row carries it too.
 			// A copy that joins a wrapped row to the one above starts after them.

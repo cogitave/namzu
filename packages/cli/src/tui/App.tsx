@@ -9944,9 +9944,13 @@ function AppBody({
 		lastTerminalTitleRef.current = terminalTitle
 		stdout.write(setTerminalTitleSequence(terminalTitle))
 	}, [terminalTitle, titledStream, stdout])
-	// The terminal's own progress indicator (`tui.terminalProgressBar`, off by default):
+	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default in terminals that draw it):
 	// indeterminate while a turn runs, cleared when it settles and on exit.
-	const progressBarOn = terminalProgressEnabled(ctx.tui?.terminalProgressBar, process.stdout.isTTY)
+	const progressBarOn = terminalProgressEnabled(
+		ctx.tui?.terminalProgressBar,
+		process.stdout.isTTY,
+		process.env,
+	)
 	// Written through Ink's own writer, which reaches the terminal even when the
 	// frame is drawn on a proxy stream (full screen).
 	useEffect(() => {

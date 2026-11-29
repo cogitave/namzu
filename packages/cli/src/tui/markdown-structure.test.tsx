@@ -221,4 +221,23 @@ describe('tui.maxProseWidth', () => {
 			setMaxProseWidth(undefined)
 		}
 	})
+
+	it('keeps code inside a quote at the full width, in both screens', () => {
+		setMaxProseWidth(50)
+		try {
+			const quoted = `> \`\`\`\n> ${'x'.repeat(100)}\n> \`\`\``
+			expect(draw(quoted, 120).some((r) => r.includes('x'.repeat(100)))).toBe(true)
+			const rows = markdownRows(quoted, 120, 'white')
+			expect(
+				rows.some((r) =>
+					r.spans
+						.map((x) => x.text)
+						.join('')
+						.includes('x'.repeat(100)),
+				),
+			).toBe(true)
+		} finally {
+			setMaxProseWidth(undefined)
+		}
+	})
 })

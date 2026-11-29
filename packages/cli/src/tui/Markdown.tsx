@@ -331,7 +331,7 @@ const BlockView = memo(function BlockView({
 							blocks={block.blocks}
 							color={color}
 							hyperlinks={hyperlinks}
-							width={prose - QUOTE_BAR_WIDTH}
+							width={width - QUOTE_BAR_WIDTH}
 							italic
 							flow={{ above: codeAbove, block: codeBlock, spent: codeSpent }}
 						/>
