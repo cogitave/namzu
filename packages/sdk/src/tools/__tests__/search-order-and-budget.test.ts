@@ -112,6 +112,16 @@ describe('the search timeout knob', () => {
 		vi.resetModules()
 		expect((await import('../builtins/search-support.js')).SEARCH_BUDGET_MS).toBe(12_000)
 	})
+	it('a value past the timer limit falls back instead of overflowing', async () => {
+		vi.stubEnv('NAMZU_SEARCH_TIMEOUT_SECONDS', '3000000')
+		vi.resetModules()
+		const support = await import('../builtins/search-support.js')
+		expect(support.SEARCH_BUDGET_MS).toBe(12_000)
+		expect(support.SEARCH_TOOL_TIMEOUT_MS).toBe(15_000)
+		vi.stubEnv('NAMZU_SEARCH_TIMEOUT_SECONDS', '600')
+		vi.resetModules()
+		expect((await import('../builtins/search-support.js')).SEARCH_BUDGET_MS).toBe(600_000)
+	})
 	it('a spent budget ends a search on the fake clock', async () => {
 		vi.useFakeTimers()
 		try {

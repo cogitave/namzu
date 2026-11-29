@@ -5,10 +5,15 @@ import { readPositiveIntEnv } from '../../utils/env.js'
 
 /**
  * How long grep and glob search before they return what they have. The tool
- * deadline (15 s) cancels a call outright and discards its output; a search
- * that ends itself a little earlier can still hand back its matches.
+ * deadline (budget + 3 s) cancels a call outright and discards its output; a
+ * search that ends itself a little earlier can still hand back its matches.
+ * A value above 600 s falls back to the default: a timer past 2^31 ms
+ * overflows and fires at once.
  */
-export const SEARCH_BUDGET_MS = readPositiveIntEnv('NAMZU_SEARCH_TIMEOUT_SECONDS', 12) * 1000
+const MAX_SEARCH_SECONDS = 600
+const configuredSeconds = readPositiveIntEnv('NAMZU_SEARCH_TIMEOUT_SECONDS', 12)
+export const SEARCH_BUDGET_MS =
+	(configuredSeconds > MAX_SEARCH_SECONDS ? 12 : configuredSeconds) * 1000
 
 /**
  * The deadline glob and grep declare to the executor: always a few seconds

@@ -7,7 +7,6 @@ import { defineTool } from '../defineTool.js'
 import { resolveWithin, resolveWithinAny, resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { relativePosix, resolveWithinPosix } from '../posix-path.js'
 import {
-	MAX_FILES_SEARCHED,
 	SEARCH_BUDGET_MS,
 	SEARCH_TOOL_TIMEOUT_MS,
 	hostDisplayPath,
@@ -21,6 +20,12 @@ import {
 } from './search-support.js'
 
 const MAX_GLOB_RESULTS = 500
+
+/**
+ * Matches a host search collects before it sorts them newest first. Every one is
+ * stat'ed, so this bounds that pass; past it the notice says "at least".
+ */
+const MAX_GLOB_COLLECTED = 10_000
 
 const inputSchema = z.object({
 	pattern: z
@@ -122,7 +127,7 @@ export const GlobTool = defineTool({
 			signal: budget.signal,
 			// On the host every match is collected (up to the file bound), so the cap keeps
 			// the newest files; a sandbox reports no times, so it stops at the cap.
-			maxEntries: sandbox ? MAX_GLOB_RESULTS + 1 : MAX_FILES_SEARCHED + 1,
+			maxEntries: sandbox ? MAX_GLOB_RESULTS + 1 : MAX_GLOB_COLLECTED + 1,
 			includeHidden: input.include_hidden ?? true,
 			respectIgnore: input.include_ignored !== true,
 			onSummary: (value) => {
@@ -142,7 +147,7 @@ export const GlobTool = defineTool({
 					? resolveWithinPosix(root, entry.path)
 					: resolveWithin(root, entry.path)
 				if (isReadDenied(context, absolute, sandbox?.rootDir)) continue
-				if (found.length === (sandbox ? MAX_GLOB_RESULTS : MAX_FILES_SEARCHED)) {
+				if (found.length === (sandbox ? MAX_GLOB_RESULTS : MAX_GLOB_COLLECTED)) {
 					capped = true
 					break
 				}
