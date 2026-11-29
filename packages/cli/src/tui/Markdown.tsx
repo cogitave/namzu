@@ -49,6 +49,7 @@ import {
 	wrapSpans,
 } from './markdown-wrap.js'
 import type { MdBlock } from './markdownParser.js'
+import { proseWidth } from './prose-width.js'
 import { terminalDisplayText } from './terminal-display.js'
 import { terminalWebHyperlink } from './terminal-hyperlinks.js'
 import { useThemeEpoch } from './theme-store.js'
@@ -276,6 +277,8 @@ const BlockView = memo(function BlockView({
 }) {
 	// A memoised block would otherwise keep the colours it was drawn with.
 	useThemeEpoch()
+	// Prose keeps to `tui.maxProseWidth`; tables, code and rules keep the full width.
+	const prose = proseWidth(width)
 	// One blank line between blocks, except: nothing before the first block,
 	// and consecutive list items stay tight (no gap between bullets).
 	const gap = blockGap(block, prev)
@@ -295,7 +298,7 @@ const BlockView = memo(function BlockView({
 					<Text bold underline={style.underline} italic={italic} color={headingColor}>
 						<WrappedInline
 							source={block.text}
-							width={width}
+							width={prose}
 							color={headingColor}
 							hyperlinks={hyperlinks}
 						/>
@@ -328,7 +331,7 @@ const BlockView = memo(function BlockView({
 							blocks={block.blocks}
 							color={color}
 							hyperlinks={hyperlinks}
-							width={width - QUOTE_BAR_WIDTH}
+							width={prose - QUOTE_BAR_WIDTH}
 							italic
 							flow={{ above: codeAbove, block: codeBlock, spent: codeSpent }}
 						/>
@@ -348,7 +351,7 @@ const BlockView = memo(function BlockView({
 						<Text color={color} italic={italic} wrap="wrap">
 							<WrappedInline
 								source={block.text}
-								width={width - marker.length - 1}
+								width={prose - marker.length - 1}
 								color={color}
 								hyperlinks={hyperlinks}
 							/>
@@ -387,7 +390,7 @@ const BlockView = memo(function BlockView({
 					<Text color={color} italic={italic} wrap="wrap">
 						<WrappedInline
 							source={block.text}
-							width={width}
+							width={prose}
 							color={color}
 							hyperlinks={hyperlinks}
 						/>

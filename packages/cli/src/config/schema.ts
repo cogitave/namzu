@@ -172,6 +172,17 @@ export interface TuiConfig {
 	 * own config files only.
 	 */
 	readonly syntaxHighlight?: boolean
+	/**
+	 * The most cells a line of prose (paragraphs, headings, lists, quotes) is
+	 * wrapped to, at least 40. Tables and code keep the full width. Absent means
+	 * no cap. Your own config files only.
+	 */
+	readonly maxProseWidth?: number
+	/**
+	 * Ask the terminal to show its own progress indicator (OSC 9;4) while a reply
+	 * runs. Default `false`; only `true` turns it on. Your own config files only.
+	 */
+	readonly terminalProgressBar?: boolean
 }
 
 /** See `NamzuCliConfig.network`. */

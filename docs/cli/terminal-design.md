@@ -1820,6 +1820,19 @@ The terminal app speaks in the person's terms. `--json`, `namzu exec`, scheduled
 - **Launch flags**: `--provider` with a name Namzu does not know says so above the picker; `--model` with a name the provider does not list warns once the session starts; `/model` with a name it cannot find reads "No model called ... is available to you, so the model was not changed." and leaves only that line in the transcript.
 - **One glossary** (`person-terms.ts`) names the concepts: "reply" where the kernel says turn, "conversation" for session, "summarising the conversation" for compaction, "on this computer" for host. Sizes are `1.2 MB`, spans `20s`, counts are pluralised.
 
+## Prose width and the terminal progress bar
+
+Two opt-in display settings, both in your own config files (a project file cannot set them):
+
+```yaml
+tui:
+  maxProseWidth: 80        # whole number, at least 40; absent means the whole window
+  terminalProgressBar: true # default false
+```
+
+- `tui.maxProseWidth` wraps paragraphs, headings, list items and quotes to at most that many columns on a wide terminal. Tables, code blocks and rules keep the full width. The normal transcript and the fullscreen view wrap alike. A value under 40 or one that is not a whole number is refused when the config is read.
+- `tui.terminalProgressBar` asks the terminal for its own progress indicator (OSC 9;4, as Windows Terminal, ConEmu and iTerm2 draw it): indeterminate while a reply runs, cleared when it settles and on exit. Both are also rows in `/config` (Maximum prose width, Terminal progress bar).
+
 ## The terminal title
 
 The terminal's own title (the tab or window name) says what the conversation is. It is set with

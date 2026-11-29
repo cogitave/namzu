@@ -23,6 +23,7 @@ import { layoutTable } from '../markdown-table.js'
 import type { TableSpan } from '../markdown-table.js'
 import { type DisplaySpan, inlineDisplaySpans, wrapSpans } from '../markdown-wrap.js'
 import { type MdBlock, parseMarkdown } from '../markdownParser.js'
+import { proseWidth } from '../prose-width.js'
 import { terminalDisplayText } from '../terminal-display.js'
 import { shownTheme } from '../theme-store.js'
 import { theme } from '../theme.js'
@@ -102,6 +103,8 @@ export function blockRows(
 	// The text of a quote is italic: the outer `<Text italic>` of the normal
 	// transcript reaches every span of a paragraph, a bullet and a heading.
 	const prose = (s: StyledSpan): StyledSpan => (italic ? { ...s, italic: true } : s)
+	// Text keeps to `tui.maxProseWidth`; tables, code and rules keep the full width.
+	const textWidth = proseWidth(width)
 	switch (block.type) {
 		case 'heading': {
 			// As `Markdown.tsx`: bold on every span, underlined for level 1, and the
@@ -113,7 +116,7 @@ export function blockRows(
 					: style.color === 'muted'
 						? theme.text.muted
 						: color
-			const { lines, joins } = wrappedRows(block.text, width, headingColor, (s) =>
+			const { lines, joins } = wrappedRows(block.text, textWidth, headingColor, (s) =>
 				prose({ ...s, bold: true, ...(style.underline ? { underline: true } : {}) }),
 			)
 			return lines.map((line, i) => row(line, joins[i] ?? null))
@@ -123,7 +126,7 @@ export function blockRows(
 		case 'quote': {
 			const inner =
 				block.blocks.length > 0
-					? blocksRows(block.blocks, width - QUOTE_BAR_WIDTH, color, true, spent)
+					? blocksRows(block.blocks, textWidth - QUOTE_BAR_WIDTH, color, true, spent)
 					: [row([])]
 			// The bar and its space go before every row, so a wrapped row carries it too.
 			// A copy that joins a wrapped row to the one above starts after them.
@@ -138,7 +141,7 @@ export function blockRows(
 		case 'bullet': {
 			const marker = block.ordered ? `${block.marker}.` : block.marker
 			const lead = marker.length + 1
-			const { lines, joins } = wrappedRows(block.text, width - lead, color, prose)
+			const { lines, joins } = wrappedRows(block.text, textWidth - lead, color, prose)
 			return lines.map((line, i) =>
 				row(
 					[
@@ -169,7 +172,7 @@ export function blockRows(
 			)
 		}
 		default: {
-			const { lines, joins } = wrappedRows(block.text, width, color, prose)
+			const { lines, joins } = wrappedRows(block.text, textWidth, color, prose)
 			return lines.map((line, i) => row(line, joins[i] ?? null))
 		}
 	}
