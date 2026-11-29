@@ -752,4 +752,16 @@ describe('the commands a template runs stay exactly the template commands', () =
 		expect(() => substituteEscaped(template, { $ARGUMENTS: '`' }, bash)).toThrow(InlineShellError)
 		expect(() => substituteEscaped(template, { $ARGUMENTS: '```' }, bash)).toThrow(InlineShellError)
 	})
+
+	it('refuses a fence-shaped value that hides one of two commands, and compares the list', () => {
+		// A tilde fence on its own line swallows the second command: the list is shorter and,
+		// were a command made up elsewhere, the count could still match.
+		const template = '!`echo a`\n$ARGUMENTS\n!`echo b`'
+		expect(() => substituteEscaped(template, { $ARGUMENTS: '~~~' }, bash)).toThrow(InlineShellError)
+		expect(() => substituteEscaped(template, { $ARGUMENTS: 'x\n~~~\ny' }, bash)).toThrow(
+			InlineShellError,
+		)
+		const ok = substituteEscaped(template, { $ARGUMENTS: 'plain' }, bash)
+		expect(findInlineShell(ok).map((m) => m.command)).toEqual(['echo a', 'echo b'])
+	})
 })

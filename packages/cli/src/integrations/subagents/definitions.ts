@@ -16,8 +16,8 @@ import {
 	discoverAgentDefinitions as discoverFromRoots,
 	expandInlineShell,
 	expandPluginRootText,
+	fillArguments,
 	findInlineShell,
-	substituteEscaped,
 } from '@namzu/sdk'
 
 import type { HooksSwitch } from '../../config/hook-layers.js'
@@ -201,19 +201,20 @@ export async function discoverAgentDefinitions(opts: {
 /**
  * A preloaded skill's text. A skill that holds shell commands has them run only
  * when the caller gave an expander for it; otherwise each command is replaced by a
- * line saying it was not run. There are no arguments at a preload, so `$ARGUMENTS` is empty.
+ * line saying it was not run. There are no arguments at a preload, so `$ARGUMENTS` is empty and a numbered one stays as written.
  */
 async function preloadedBody(
 	skill: SkillInfo,
 	shell: SessionSkillShell | undefined,
 ): Promise<string> {
 	const { body, allowedTools } = loadSkillFile(skill)
-	if (findInlineShell(body).length === 0) return body
+	if (findInlineShell(body).length === 0) return fillArguments(body, '')
 	const directory = dirname(skill.path)
-	const text = substituteEscaped(body, {
-		$ARGUMENTS: '',
-		'${NAMZU_SKILL_DIR}': directory,
-		'${CLAUDE_SKILL_DIR}': directory,
+	const text = fillArguments(body, '', {
+		variables: {
+			'${NAMZU_SKILL_DIR}': directory,
+			'${CLAUDE_SKILL_DIR}': directory,
+		},
 	})
 	if (shell === undefined) {
 		return expandInlineShell(text, {

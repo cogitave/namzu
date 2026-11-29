@@ -129,8 +129,10 @@ catalog passes it through untouched.
 [arguments]` ([Slash commands](slash-commands.md)). `user-invocable: false`
 (or `invocation: model`) gives it no command; `argument-hint` is the dim line
 the composer shows after the name. `$ARGUMENTS` in the body takes the text
-after the name; arguments given to a skill whose body has no `$ARGUMENTS` are
-refused with the file named, so they are never silently dropped. The prompt
+after the name, and `$0`, `$1` and `$ARGUMENTS[0]` take its words (see
+[Arguments](#arguments)). Arguments given to a skill whose body has no such
+placeholder are appended as a last line, `ARGUMENTS: <text>`, so they are never
+silently dropped. The prompt
 begins with the skill's folder, so files it names relative to itself resolve.
 `namzu exec "/<name> ..."` runs a skill you wrote (user or project folders);
 the skills that ship with Namzu stay ordinary prompt text there.
@@ -419,13 +421,29 @@ An ordinary backtick span or fence is never read for commands, so a skill can sh
 
 Only when the text is **loaded**: a command you type (`/name`), a headless prompt (`namzu exec "/name"`), and the model's own `skill` tool. They never run when a skill is only listed (`/skills list`, the manifest, the audit, mentions). A skill preloaded into an agent through the agent file's `skills` key is a load too, but none of its commands run today: each is replaced by `[shell commands in a skill preloaded into an agent are not run ...]`.
 
-Arguments come first. `$ARGUMENTS` (and the skill's folder as `${NAMZU_SKILL_DIR}` or `${CLAUDE_SKILL_DIR}`, and the folder named in the first line a skill command carries, `Base directory for this skill`) are put into the text, **escaped**, and only then is the text read for commands. These are the only substitutions there are: there are no positional or named forms. Where a value lands decides how it is escaped:
+Arguments come first. `$ARGUMENTS` (and the skill's folder as `${NAMZU_SKILL_DIR}` or `${CLAUDE_SKILL_DIR}`, and the folder named in the first line a skill command carries, `Base directory for this skill`) are put into the text, **escaped**, and only then is the text read for commands. The placeholders are the ones in [Arguments](#arguments). Where a value lands decides how it is escaped:
 
 - **Outside a command**, a value that would start a command (`` !`rm -rf ~` ``, an opening fence) is broken so it cannot. A skill folder named like a command is plain text there, and loading the skill runs nothing.
-- **Inside a command**, a value is quoted for the shell, one word at a time, so it is read as arguments and never as shell syntax. `` !`git log $ARGUMENTS` `` with `-n 5` runs `git log '-n' '5'`, still two arguments, while `;`, `|`, `&`, `$(`, backticks, redirections, newlines and `#` in a value are ordinary characters. Quotes you type group words (`"two words"` is one argument). Inside quotes the command's author wrote (`"$ARGUMENTS"`, `'$ARGUMENTS'`) the value is escaped for that quote and stays one piece. The text `namzu exec "/name"` takes from standard input is part of the arguments and is quoted the same way.
+- **Inside a command**, a value is quoted for the shell, one word at a time, so it is read as arguments and never as shell syntax. `` !`git log $ARGUMENTS` `` with `-n 5` runs `git log '-n' '5'`, still two arguments, while `;`, `|`, `&`, `$(`, backticks, redirections, newlines and `#` in a value are ordinary characters. Quotes you type group words (`"two words"` is one argument). A numbered word (`$0`, `$1`, `$ARGUMENTS[1]`) is one argument even when it holds spaces (`"two words"` typed as one word stays one). Inside quotes the command's author wrote (`"$ARGUMENTS"`, `'$ARGUMENTS'`) the value is escaped for that quote and stays one piece. The text `namzu exec "/name"` takes from standard input is part of the arguments and is quoted the same way.
 - A value cannot go into a command at all, and the load is refused, when it contains a backtick, or when it would land inside a comment, right after a backslash or a bare `$` the template wrote (a `$` before a quote would read as an ANSI-C string, before `(` as a substitution), inside a here-document, a `${...}` or arithmetic expansion, or a backtick or `$'...'` string. Where the shell is the Windows command interpreter, only words made of letters, digits and `. \ / : = + , @ -` go in.
 
-A load whose commands, once the values are in, are not exactly the template's commands in the same order (a value that added one, or hid one) is refused. A prompt that merely quotes a command in its arguments runs nothing. A template that holds no command is filled in exactly as before. A template that holds commands and is given arguments it has no `$ARGUMENTS` for is refused, as any command is.
+A load whose commands, once the values are in, are not exactly the template's commands in the same order (a value that added one, or hid one) is refused. A prompt that merely quotes a command in its arguments runs nothing. A template that holds no command is filled in exactly as before. A template that holds commands and is given arguments it has no placeholder for gets them as the `ARGUMENTS:` line, which is plain text: it is escaped like any value outside a command, so it can neither start a command nor hide one.
+
+### Arguments
+
+What follows the name of a skill or a command file (`/review src/a.ts "two words"`), or the `args` the model gives the `skill` tool, reaches the text like this:
+
+| Written in the body | Becomes |
+|---|---|
+| `$ARGUMENTS` | the whole text, trimmed (empty when none) |
+| `$0`, `$1`, ... or `$ARGUMENTS[0]`, `$ARGUMENTS[1]`, ... | one word each, counted from zero |
+| `\$ARGUMENTS`, `\$1` | the placeholder text itself, without the backslash |
+
+Words are read as a shell line is: spaces separate them, quotes group (`"two words"`, `'two words'`), a backslash keeps the next character. A quote that never closes, or a text over 10,000 characters, is split on spaces instead. A numbered placeholder with no word is left as written (`$3` with two words stays `$3`), and so is `$1` right before a letter, digit or underscore (`$1st`). A typed value is never read for placeholders again.
+
+When the body has no placeholder that took a word and the text is not empty, it is appended: a blank line, then `ARGUMENTS: <the whole text>`. A command typed with no text is the static prompt it was written as. Before this, a command or skill with no `$ARGUMENTS` refused arguments; that refusal is gone.
+
+The model's `skill` tool fills placeholders the same way (with or without a shell host). When the body takes nothing, the arguments lead the load as the `Arguments:` line the tool always put there, so the later pages of a long skill do not bury them. A skill preloaded into an agent has no arguments: `$ARGUMENTS` is empty and a numbered placeholder stays as written. Named arguments (`arguments:` in the front matter) are not read.
 
 ### Permission
 

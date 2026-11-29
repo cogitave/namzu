@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { parseAllowedTools } from '../../authorization/skill-grant.js'
 import { forkedSkillReportNote } from '../../compaction/loaded-skills.js'
+import { fillArguments, takesSkillArguments } from '../../skills/arguments.js'
 import {
 	type SkillShellHookOptions,
 	createSkillShellHook,
@@ -14,7 +15,6 @@ import {
 	InlineShellError,
 	expandInlineShell,
 	findInlineShell,
-	substituteEscaped,
 } from '../../skills/inline-shell.js'
 import type { PluginSkillShellInvoker } from '../../types/plugin/index.js'
 import type { Sandbox } from '../../types/sandbox/index.js'
@@ -395,10 +395,19 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 		readonly reuse: boolean
 	}): Promise<string> => {
 		const shell = options.shell
-		if (shell === undefined || findInlineShell(input.body).length === 0) return input.body
 		const key = `${input.name}\u0000${input.body}`
 		const kept = input.reuse ? expanded.get(key) : undefined
 		if (kept !== undefined) return kept
+		if (shell === undefined || findInlineShell(input.body).length === 0) {
+			// No command to run: the arguments go into the text as they are. The page a
+			// continuation asks for is cut from the text the first page was cut from.
+			const filled = fillArguments(input.body, input.args, { append: false })
+			if (filled !== input.body && input.args !== undefined && input.args.trim() !== '') {
+				if (expanded.size >= 8) expanded.delete(expanded.keys().next().value as string)
+				expanded.set(key, filled)
+			}
+			return filled
+		}
 		const where = shell.sourceOf?.(input.name)
 		// A host that answers where skills come from, and has no answer for this one, has not
 		// placed it: its commands do not run.
@@ -408,12 +417,14 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 				: shell.sourceOf !== undefined && where === undefined
 					? 'remote'
 					: where?.block
-		const values: Record<string, string> = { $ARGUMENTS: input.args?.trim() ?? '' }
+		const variables: Record<string, string> = {}
 		if (input.directory !== undefined) {
-			values['${CLAUDE_SKILL_DIR}'] = input.directory
-			values['${NAMZU_SKILL_DIR}'] = input.directory
+			variables['${CLAUDE_SKILL_DIR}'] = input.directory
+			variables['${NAMZU_SKILL_DIR}'] = input.directory
 		}
-		const text = substituteEscaped(input.body, values)
+		// Arguments no placeholder takes reach the model in the `Arguments:` line of the load,
+		// not appended here.
+		const text = fillArguments(input.body, input.args, { variables, append: false })
 		const hook = createSkillShellHook({
 			manager: shell.hooks?.(),
 			sessionId: shell.sessionId?.() ?? String(input.context.sessionId),
@@ -611,8 +622,12 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 				}
 			}
 
+			// Arguments that a placeholder in the body takes are in the text already; the rest
+			// are put first, so a long skill's later pages do not hide them.
 			const argsLine =
-				input.args !== undefined && input.args.trim() !== ''
+				input.args !== undefined &&
+				input.args.trim() !== '' &&
+				!takesSkillArguments(skill.body ?? '', input.args)
 					? `Arguments: ${input.args.trim()}\n\n`
 					: ''
 
