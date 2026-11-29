@@ -189,14 +189,13 @@ The `grep` description says to use `glob` for file names and the `glob` descript
 | Mode | Returns |
 | --- | --- |
 | `files_with_matches` | `Found N files`, then the paths, newest modification time first, ties by path |
-| `content` | `path:line:text` (`path-line-text` for context lines, `--` between groups) |
-| `count` | `path:N` per file, then the total across files |
+| `content` | `path:line:text` (`path-line-text` for context lines, `--` between groups), files in path order |
+| `count` | `path:N` per file in path order, then the total across files |
 
 `head_limit` (default 250, `0` for none) bounds the entries, which are paths, output lines or count rows
 depending on the mode. `offset` skips entries first, to page. A page that cut results off reports
 `limit: N` and `offset: N` and ends with `[More results are available: pass offset: N to continue ...]`;
-it is a successful result, not an error. In `content` mode the search stops when the page is full,
-rather than reading another file to prove there is more. A matching or context line over 500 characters is
+it is a successful result, not an error. In `content` mode the files are ordered by path, so the search reads up to `offset + max(head_limit * 4, 1000)` matching files before it sorts and pages (a single file stops adding lines once it alone could fill the page). A matching or context line over 500 characters is
 printed as `[Omitted long matching line]` or `[Omitted long context line]`. `max_results` is deprecated and
 means `head_limit` when that is absent.
 
@@ -215,7 +214,9 @@ host binary does not exist: files over 5 MB, binaries and symlinks are skipped, 
 (see [Bounded file discovery](file-discovery.md#ignore-files-and-the-entry-bound)). A sandbox reports no
 modification times, so its file list is in path order. Host file-list results are sorted newest first before offset/limit are applied; ties use path order. File reads use the same bounded IO as `read` with a 5 MiB ceiling even if a file grows after discovery. A read that cannot complete within that ceiling marks the search incomplete rather than claiming an exhaustive no-match result.
 
-`glob` retains its independent 500-path cap and reports it as a note on a successful result. It preserves bounded traversal order, not modification-time order; it does not promise that a capped preview is the globally newest 500 files.
+`glob` keeps its independent 500-path cap and reports it as a note on a successful result. On the host it collects every match (up to 50,000 files), sorts newest modification first (ties by path) and then caps, so the 500 shown are the newest; the note says how many matched (`data.total` carries the count). A sandbox reports no modification times, so its `glob` keeps the walk's order and stops at 500.
+
+The search time budget is 12 seconds and the tool deadline 3 seconds past it. `NAMZU_SEARCH_TIMEOUT_SECONDS` (a positive whole number of seconds, read once when the SDK loads) sets the budget for `glob` and `grep`; a bad value falls back to 12.
 
 ## The combined result budget
 

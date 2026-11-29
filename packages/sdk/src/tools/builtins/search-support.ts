@@ -1,13 +1,22 @@
 import { isAbsolute, join as joinPath, posix, relative, sep } from 'node:path'
 
 import { subscribeToAbort } from '../../utils/abort.js'
+import { readPositiveIntEnv } from '../../utils/env.js'
 
 /**
  * How long grep and glob search before they return what they have. The tool
  * deadline (15 s) cancels a call outright and discards its output; a search
  * that ends itself a little earlier can still hand back its matches.
  */
-export const SEARCH_BUDGET_MS = 12_000
+export const SEARCH_BUDGET_MS = readPositiveIntEnv('NAMZU_SEARCH_TIMEOUT_SECONDS', 12) * 1000
+
+/**
+ * The deadline glob and grep declare to the executor: always a few seconds
+ * past the budget, so a search that ends itself can still return its matches.
+ * `NAMZU_SEARCH_TIMEOUT_SECONDS` sets the budget (default 12); both are read
+ * once, when the module loads.
+ */
+export const SEARCH_TOOL_TIMEOUT_MS = SEARCH_BUDGET_MS + 3_000
 
 /** Matching files a search reads at most; past it the search ends with what it has. */
 export const MAX_FILES_SEARCHED = 50_000

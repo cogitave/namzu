@@ -100,11 +100,13 @@ describe('grep bounds file discovery before reading', () => {
 		} as ToolContext)
 		expect(excluded.output).toContain('No matches')
 	})
-	it('stops incremental enumeration at the match cap and identifies the incomplete search', async () => {
+	it('stops incremental enumeration at the collection bound and identifies the incomplete search', async () => {
 		let closed = false
 		const sandbox = sandboxWith(async function* () {
 			try {
-				yield { path: `${ROOT}/first.ts`, size: 7 }
+				// Content rows are ordered by path, so the walk reads a generous
+				// multiple of the page before it stops.
+				for (let i = 0; i < 1000; i++) yield { path: `${ROOT}/a${i}.ts`, size: 7 }
 				throw new Error('The match cap should close this iterator before another file')
 			} finally {
 				closed = true
@@ -113,9 +115,10 @@ describe('grep bounds file discovery before reading', () => {
 		const ctx = context(sandbox)
 		const result = await GrepTool.execute(args({ include: '*.ts', max_results: 1 }), ctx)
 		expect(result.success).toBe(true)
-		expect(result.output).toContain('first.ts:1:needle')
+		expect(result.output).toContain('a0.ts:1:needle')
+		expect(result.output).not.toContain('a1.ts:1:needle')
 		expect(result.output).toMatch(/more results are available/i)
-		expect(result.data).toMatchObject({ totalMatches: 1, truncated: true })
+		expect(result.data).toMatchObject({ totalMatches: 1000, truncated: true })
 		expect(closed).toBe(true)
 		expect(sandbox.listFiles).not.toHaveBeenCalled()
 		expect(sandbox.walkFiles).toHaveBeenCalledWith(

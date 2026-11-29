@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { walkFilesLocally } from '../../sandbox/file-walk.js'
@@ -6,7 +7,9 @@ import { defineTool } from '../defineTool.js'
 import { resolveWithin, resolveWithinAny, resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { relativePosix, resolveWithinPosix } from '../posix-path.js'
 import {
+	MAX_FILES_SEARCHED,
 	SEARCH_BUDGET_MS,
+	SEARCH_TOOL_TIMEOUT_MS,
 	hostDisplayPath,
 	ignoredHint,
 	isEntryLimit,
@@ -68,7 +71,7 @@ function relativePattern(pattern: string, root: string, sandboxed: boolean): str
 export const GlobTool = defineTool({
 	name: 'glob',
 	description:
-		'Finds regular files by glob pattern in a bounded search. "*" searches one directory; use "**" explicitly for recursive discovery. Skips files that .gitignore and .ignore rules exclude unless include_ignored is set, and files the read rules of the session deny. Returns at most 500 paths and says when a result is limited or a search stopped early. Does not follow symlinks. To search inside files, use grep.',
+		'Finds regular files by glob pattern in a bounded search. "*" searches one directory; use "**" explicitly for recursive discovery. Skips files that .gitignore and .ignore rules exclude unless include_ignored is set, and files the read rules of the session deny. Returns at most 500 paths, newest modification first (a sandbox that reports no modification times keeps its own order), and says how many matched when a result is limited or a search stopped early. Does not follow symlinks. To search inside files, use grep.',
 	inputSchema,
 	category: 'filesystem',
 	// Declared so a path outside the turn's roots can be reviewed before the
@@ -78,7 +81,7 @@ export const GlobTool = defineTool({
 	readOnly: true,
 	destructive: false,
 	concurrencySafe: true,
-	timeoutMs: 15_000,
+	timeoutMs: SEARCH_TOOL_TIMEOUT_MS,
 
 	presentCall(input) {
 		if (typeof input.pattern !== 'string') return undefined
@@ -117,7 +120,9 @@ export const GlobTool = defineTool({
 		const options: SandboxWalkFilesOptions = {
 			pattern,
 			signal: budget.signal,
-			maxEntries: MAX_GLOB_RESULTS + 1,
+			// On the host every match is collected (up to the file bound), so the cap keeps
+			// the newest files; a sandbox reports no times, so it stops at the cap.
+			maxEntries: sandbox ? MAX_GLOB_RESULTS + 1 : MAX_FILES_SEARCHED + 1,
 			includeHidden: input.include_hidden ?? true,
 			respectIgnore: input.include_ignored !== true,
 			onSummary: (value) => {
@@ -125,7 +130,7 @@ export const GlobTool = defineTool({
 			},
 		}
 		const entries = walkSandbox ? walkSandbox(root, options) : walkFilesLocally(root, options)
-		const files: string[] = []
+		const found: { shown: string; host?: string }[] = []
 		let capped = false
 		let timedOut = false
 		let legacyEntryLimit = false
@@ -137,20 +142,23 @@ export const GlobTool = defineTool({
 					? resolveWithinPosix(root, entry.path)
 					: resolveWithin(root, entry.path)
 				if (isReadDenied(context, absolute, sandbox?.rootDir)) continue
-				if (files.length === MAX_GLOB_RESULTS) {
+				if (found.length === (sandbox ? MAX_GLOB_RESULTS : MAX_FILES_SEARCHED)) {
 					capped = true
 					break
 				}
 				// Readers resolve relative input against the original working path,
 				// which may be a symlink. Project back through the selected alias
 				// before relativizing so added directories remain reachable.
-				files.push(
+				found.push(
 					sandbox
-						? relativePosix(sandbox.rootDir, absolute)
-						: hostDisplayPath(
-								context.workingDirectory,
-								join(lexicalRoot, relative(root, absolute)),
-							),
+						? { shown: relativePosix(sandbox.rootDir, absolute) }
+						: {
+								shown: hostDisplayPath(
+									context.workingDirectory,
+									join(lexicalRoot, relative(root, absolute)),
+								),
+								host: absolute,
+							},
 				)
 			}
 		} catch (error) {
@@ -161,6 +169,17 @@ export const GlobTool = defineTool({
 		} finally {
 			budget.close()
 		}
+		const totalFound = found.length
+		let files: string[]
+		if (sandbox) {
+			files = found.map((entry) => entry.shown)
+		} else {
+			// A timed-out search is already over; sorting what it found must not
+			// be cancelled by the same spent budget, only by the caller.
+			files = (await sortNewestFirst(found, context.abortSignal)).map((entry) => entry.shown)
+		}
+		const overCap = files.length > MAX_GLOB_RESULTS
+		if (overCap) files = files.slice(0, MAX_GLOB_RESULTS)
 		const endState = summary as SandboxWalkSummary | undefined
 		const entryLimit = endState?.stopped === 'entry-limit' || legacyEntryLimit
 		const incomplete = timedOut || entryLimit
@@ -172,9 +191,14 @@ export const GlobTool = defineTool({
 			}
 		}
 		const notices = [
-			...(capped
+			...(sandbox && capped
 				? [
 						`(Showing the first ${plural(MAX_GLOB_RESULTS, 'matching file')}; more match. Narrow the pattern or path to see the rest.)`,
+					]
+				: []),
+			...(!sandbox && overCap
+				? [
+						`(Showing the ${plural(MAX_GLOB_RESULTS, 'newest matching file')} of ${capped || incomplete ? 'at least ' : ''}${totalFound.toLocaleString('en-US')} that matched. Narrow the pattern or path to see the rest.)`,
 					]
 				: []),
 			...(incomplete ? [stoppedNotice(timedOut ? 'time' : 'entries', endState?.visited)] : []),
@@ -188,8 +212,9 @@ export const GlobTool = defineTool({
 			output: [...files.map(quoteControlPath), ...notices].join('\n') || empty,
 			data: {
 				count: files.length,
+				total: totalFound,
 				files,
-				truncated: capped || incomplete,
+				truncated: capped || overCap || incomplete,
 				...(sandbox ? { sandboxed: true } : {}),
 			},
 			facts: {
@@ -197,11 +222,45 @@ export const GlobTool = defineTool({
 				pattern: input.pattern,
 				...(input.path !== undefined ? { path: input.path } : {}),
 				count: files.length,
-				truncated: capped || incomplete,
-				...(capped ? { limited: true } : {}),
+				truncated: capped || overCap || incomplete,
+				...(capped || overCap ? { limited: true } : {}),
 				...(incomplete ? { incomplete: true } : {}),
 			},
 			...(failure ? { error: failure } : {}),
 		}
 	},
 })
+
+/**
+ * Newest modification first; ties by path. A file that cannot be stat'ed sorts
+ * as oldest. Stats run in small batches so a cancelled call stops promptly.
+ */
+async function sortNewestFirst<T extends { shown: string; host?: string }>(
+	files: readonly T[],
+	signal?: AbortSignal,
+): Promise<T[]> {
+	const stamped: { file: T; mtime: number }[] = []
+	for (let i = 0; i < files.length; i += 256) {
+		signal?.throwIfAborted()
+		const batch = files.slice(i, i + 256)
+		stamped.push(
+			...(await Promise.all(
+				batch.map(async (file) => {
+					if (file.host === undefined) return { file, mtime: 0 }
+					try {
+						return { file, mtime: (await stat(file.host)).mtimeMs }
+					} catch {
+						return { file, mtime: 0 }
+					}
+				}),
+			)),
+		)
+	}
+	return stamped
+		.sort(
+			(a, b) =>
+				b.mtime - a.mtime ||
+				(a.file.shown < b.file.shown ? -1 : a.file.shown > b.file.shown ? 1 : 0),
+		)
+		.map((entry) => entry.file)
+}
