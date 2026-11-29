@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-11-30
+- **Update** [Background jobs](cli/background-jobs.md#learning-that-it-ended): a job-exit notice quotes the job's command bounded to 300 characters — its first and last stretch, with the number of characters left out between them — so a several-thousand-character pipeline or heredoc does not ride into every later session that learns the job ended; the whole line stays in the job's record, which the `job` tool lists. `.changeset/sdk-bounded-job-notice-command.md`.
+
 ## 2026-11-29
 - **Update** [Command lines](sdk/command-lines.md): a name given `-i` or `-n` in one tool call is remembered for the session, so a later call that stores a value holding a subscript or an expansion into it is read as opaque and asks; when the names cannot be known (`declare -i "$v"`, `eval`, `source`) any later stored subscript or expansion is opaque until the session restarts. `.changeset/sdk-integer-attribute-state.md`.
 - **Update** [Command lines](sdk/command-lines.md): the gate reads a line with its session (`ToolCallContext.sessionId`), and a bare name stored into an integer name (`x=y`) is opaque. `.changeset/sdk-integer-attribute-state.md`.

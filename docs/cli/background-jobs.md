@@ -143,6 +143,8 @@ A job whose exit a tool result has already handed the model is not announced aga
 
 A notice carries the job's output when the whole of it is at most 2048 bytes and the retention cap dropped none of it; it rides in an untrusted frame, since the command wrote it. A larger output is read with the `job` tool, as before.
 
+The command the notice quotes is bounded too: a command longer than 300 characters is cut to its first and last stretch with the number of characters left out between them, so a long pipeline or heredoc is not pasted into every later session that learns the job ended. The whole line stays in the job's record, which the `job` tool lists.
+
 An unattended session can cap how many times in a row a finished job wakes the model on its own. Set `NAMZU_MAX_CONSECUTIVE_WAKES` to a positive integer: after that many automatic wakes no further exit wakes the model, the exits stay pending and ride with the next message, and only a message a person types resets the count. Unset, or anything that is not a positive integer, never limits (the default). The SDK exports the same counter as `WakeBudget` for a host that wakes its own sessions.
 
 # Waiting at the end of a turn

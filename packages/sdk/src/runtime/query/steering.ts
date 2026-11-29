@@ -106,6 +106,28 @@ export class SteeringBinding implements SteeringChannel {
 export const JOB_NOTICE_INLINE_OUTPUT_MAX_BYTES = 2048
 
 /**
+ * The most of a job's command line an exit notice quotes. The notice is
+ * carried into every later session that learns the job ended, so an unbounded
+ * command would be pasted into each of them; the whole line stays in the job's
+ * own record, which the job tool lists.
+ */
+export const JOB_NOTICE_COMMAND_MAX_CHARS = 300
+
+/**
+ * A job's command as its exit notice quotes it: the whole of it when it fits
+ * {@link JOB_NOTICE_COMMAND_MAX_CHARS}, otherwise its first and last stretch
+ * with the number of characters left out between them — the same head-and-tail
+ * summary a value is cut with elsewhere in the kernel. The full line is not
+ * lost, only the notice does not carry it.
+ */
+export function boundJobNoticeCommand(
+	command: string,
+	max: number = JOB_NOTICE_COMMAND_MAX_CHARS,
+): string {
+	return cutMiddle(command, max, inlineCutMarker)
+}
+
+/**
  * One job's exit as the text the model reads. The output is inlined only when
  * the whole of it fits {@link JOB_NOTICE_INLINE_OUTPUT_MAX_BYTES} and none was
  * dropped by the retention cap; it is untrusted process output, so it rides in
@@ -125,7 +147,7 @@ export function formatJobExitNotice(
 			? 'was stopped'
 			: `exited with code ${job.exitCode ?? 'unknown'}${job.signal ? ` (${job.signal})` : ''}`
 	const endedAt = job.exitedAt === undefined ? '' : ` at ${new Date(job.exitedAt).toISOString()}`
-	const head = `Background job ${job.id} (${job.command}) ${outcome}${endedAt}.`
+	const head = `Background job ${job.id} (${boundJobNoticeCommand(job.command)}) ${outcome}${endedAt}.`
 	if (
 		output === undefined ||
 		output.chunk.length === 0 ||
@@ -314,9 +336,22 @@ export function capMonitorContent(
 	return text.length <= max ? text : cutMiddle(text, max)
 }
 
-function cutMiddle(text: string, max: number): string {
+/** The cut a multi-line block gets: the marker stands on a line of its own. */
+function multilineCutMarker(omitted: number): string {
+	return `\n...[${omitted} characters omitted]...\n`
+}
+
+/** The cut a value inside a line gets: no newline, so the line stays one line. */
+function inlineCutMarker(omitted: number): string {
+	return `…[${omitted} characters omitted]…`
+}
+
+function cutMiddle(
+	text: string,
+	max: number,
+	marker: (omitted: number) => string = multilineCutMarker,
+): string {
 	if (text.length <= max) return text
-	const marker = (omitted: number) => `\n...[${omitted} characters omitted]...\n`
 	// Reserve room for the marker itself so the result never exceeds `max`.
 	const room = Math.max(0, max - marker(text.length).length)
 	const head = Math.ceil(room / 2)
