@@ -74,7 +74,7 @@ export const ENVIRONMENT_BINDINGS: Readonly<Record<string, EnvBinding>> = {
 	'compaction.autoCompact': {
 		variable: 'NAMZU_DISABLE_AUTO_COMPACT',
 		// Only the disabling spelling decides anything: `0` does not turn it back on.
-		read: (raw) => (raw === '1' || raw === 'true' ? false : undefined),
+		read: (raw) => (readSwitch(raw) === true ? false : undefined),
 	},
 	'compaction.autoCompactPercent': {
 		variable: 'NAMZU_AUTOCOMPACT_PCT',

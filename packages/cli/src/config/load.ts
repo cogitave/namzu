@@ -37,6 +37,7 @@ import {
 	resolveAutoCompactWindowSetting,
 	shellHookEnvProblems,
 } from '@namzu/sdk'
+import { readSwitch } from '../integrations/auto-update/policy.js'
 import { parseAutoCompactPercent } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
 import { parsePrefix } from '../workspaces/prefix.js'
@@ -3248,8 +3249,15 @@ function readEnv(env: NodeJS.ProcessEnv): {
 	// Two more compaction variables, each deciding only its own member.
 	const compactionFromEnv: { autoCompact?: boolean; autoCompactPercent?: number } = {}
 	const disableAutoCompact = env.NAMZU_DISABLE_AUTO_COMPACT
-	if (disableAutoCompact === '1' || disableAutoCompact === 'true') {
-		compactionFromEnv.autoCompact = false
+	if (disableAutoCompact !== undefined) {
+		const disabled = readSwitch(disableAutoCompact)
+		if (disabled === true) {
+			compactionFromEnv.autoCompact = false
+		} else if (disabled === undefined && disableAutoCompact.trim() !== '') {
+			configWarnings.add(
+				`NAMZU_DISABLE_AUTO_COMPACT="${disableAutoCompact.slice(0, 32).replace(/[^\w.% -]+/g, '?')}" isn't a switch (use 1, true, yes or on), so Namzu ignores it.`,
+			)
+		}
 	}
 	const autoCompactPercentWritten = env.NAMZU_AUTOCOMPACT_PCT
 	if (autoCompactPercentWritten !== undefined) {

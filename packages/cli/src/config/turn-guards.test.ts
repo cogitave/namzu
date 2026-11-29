@@ -289,3 +289,15 @@ it('ignores the disable variable unless it says yes, and a percent that is no pe
 	expect(config.compaction).toBeUndefined()
 	expect(takeConfigWarnings().join('\n')).toContain('NAMZU_AUTOCOMPACT_PCT')
 })
+
+it('reads the disable variable as a switch in any case, and warns on a word that is no switch', () => {
+	takeConfigWarnings()
+	for (const written of ['TRUE', 'Yes', 'on']) {
+		const config = loadConfig({ ...fixture({}), env: { NAMZU_DISABLE_AUTO_COMPACT: written } })
+		expect(config.compaction?.autoCompact).toBe(false)
+	}
+	expect(takeConfigWarnings()).toEqual([])
+	const ignored = loadConfig({ ...fixture({}), env: { NAMZU_DISABLE_AUTO_COMPACT: 'maybe' } })
+	expect(ignored.compaction).toBeUndefined()
+	expect(takeConfigWarnings().join('\n')).toContain('NAMZU_DISABLE_AUTO_COMPACT')
+})
