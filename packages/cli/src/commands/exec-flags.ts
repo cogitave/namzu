@@ -17,8 +17,8 @@
  * the only signal its caller is listening for.
  */
 
-import { statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { DEFAULT_GATE_MAX_RETRIES, createCommandGate } from '@namzu/sdk'
 import type { AccountRegistry, ReasoningEffort, ReviewAnswer } from '@namzu/sdk'
@@ -192,6 +192,11 @@ export interface ExecFlags {
 	 */
 	mcpConfigs: string[]
 	/**
+	 * `--add-dir <path>`, repeatable: another folder the file tools may reach
+	 * for this run, as given. `resolveAddDirs` checks and canonicalizes them.
+	 */
+	addDirs: string[]
+	/**
 	 * `--flags` this parser does not know.
 	 *
 	 * Collected rather than folded into `rest`, because `rest` becomes the
@@ -241,6 +246,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		outputFormat: null,
 		outputSchema: null,
 		mcpConfigs: [],
+		addDirs: [],
 		unknown: [],
 		rest: [],
 	}
@@ -477,6 +483,19 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		if (
 			take(
 				a,
+				'add-dir',
+				(v) => {
+					const dir = v.trim()
+					if (!dir) throw new Error('--add-dir takes a folder, got an empty value')
+					out.addDirs.push(dir)
+				},
+				idx,
+			)
+		)
+			continue
+		if (
+			take(
+				a,
 				'mcp-config',
 				(v) => {
 					const file = v.trim()
@@ -628,6 +647,48 @@ export function resolveWorkingDirectory(raw: string | null): { cwd: string } | {
 		return { error: `--cwd does not exist: ${cwd}` }
 	}
 	return { cwd }
+}
+
+/**
+ * The folders `--add-dir` names, checked and made canonical, or the reason one
+ * cannot be used.
+ *
+ * Paths on the command line are relative to the directory the command was
+ * started in, like `--cwd`. Each must exist and be a folder; it is stored by
+ * its real path, because the file tools resolve a root through its links at
+ * every call and a stored spelling would follow a link retargeted later. A
+ * folder that is the working directory or inside it is left out (the tools
+ * already reach it, and a root inside the tree the agent writes to could be
+ * swapped for a link), as `/add dir` does. The run's own `permissions` and
+ * sandbox settings still decide what the tools may do in each folder: this
+ * only names the roots, it grants no permission.
+ */
+export function resolveAddDirs(
+	raw: readonly string[],
+	cwd: string,
+): { dirs: string[] } | { error: string } {
+	const dirs: string[] = []
+	let realCwd: string
+	try {
+		realCwd = realpathSync(cwd)
+	} catch {
+		realCwd = resolve(cwd)
+	}
+	for (const entry of raw) {
+		const absolute = resolve(process.cwd(), entry)
+		let real: string
+		try {
+			if (!statSync(absolute).isDirectory())
+				return { error: `--add-dir is not a directory: ${absolute}` }
+			real = realpathSync(absolute)
+		} catch {
+			return { error: `--add-dir does not exist: ${absolute}` }
+		}
+		const rel = relative(realCwd, real)
+		if (rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) continue
+		if (!dirs.includes(real)) dirs.push(real)
+	}
+	return { dirs }
 }
 
 /**
