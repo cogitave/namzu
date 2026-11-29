@@ -10,7 +10,7 @@ import type { ToolDefinition } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
 import { foldRuleLists, parseRuleString } from '../rule-strings.js'
-import { compilePermissions, currentToolName } from '../rules.js'
+import { compilePermissions, currentToolName, mergePermissionTables } from '../rules.js'
 import { toolKey } from '../tool-flags.js'
 
 const agentTool: ToolDefinition = buildAgentTool({
@@ -195,5 +195,65 @@ describe('WebFetch(domain:...) compares the host', () => {
 describe('web_fetch declares its URL argument', () => {
 	it('so a rule on it tests the URL whole', () => {
 		expect(WebFetchTool.urlArgument).toBe('url')
+	})
+})
+
+describe('a fetch allow that is not a plain host allows nothing', () => {
+	it.each([
+		['domain:example.com:8443', 'https://evil.com/?r=https://example.com:8443/x'],
+		['domain:*example.com', 'https://evil.com/?r=http://example.com/x'],
+		['domain:ex*.com', 'https://evil.com/?r=http://example.com/x'],
+	])('%s does not admit %s', (spec, url) => {
+		const gate = gateOf({ allow: [`WebFetch(${spec})`] })
+		expect(fetchCall(gate, url)).not.toBe('allow')
+	})
+
+	it('reports it, and a deny written that way still refuses', () => {
+		const compiled = compilePermissions({ web_fetch: { '*://example.com:8443/*': 'allow' } })
+		expect(compiled.diagnostics.some((d) => d.pattern === '*://example.com:8443/*')).toBe(true)
+		const gate = gateOf({ deny: ['WebFetch(domain:example.com:8443)'] })
+		expect(fetchCall(gate, 'https://example.com:8443/x')).toBe('deny')
+	})
+
+	it('a wildcard inside a label stays inside the label', () => {
+		const gate = gateOf({ allow: ['WebFetch(domain:ex*.com)'] })
+		expect(fetchCall(gate, 'https://example.com/')).toBe('allow')
+		expect(fetchCall(gate, 'https://ex.evil.com/')).not.toBe('allow')
+	})
+})
+
+describe('two spellings of one tool in a table', () => {
+	const decide = (table: Record<string, 'allow' | 'deny'>) =>
+		agentCall(
+			new AuthorizationGate(
+				{
+					enabled: true,
+					rules: [...compilePermissions(table).rules],
+					allowReadOnlyTools: false,
+					denyDangerousPatterns: false,
+					logDecisions: false,
+				},
+				NOOP_LOGGER,
+			),
+			{ description: 'd', prompt: 'p', subagent_type: 'plan' },
+		)
+
+	it('the deny stands in either key order', () => {
+		expect(decide({ agent: 'allow', Agent: 'deny' })).toBe('deny')
+		expect(decide({ Agent: 'deny', agent: 'allow' })).toBe('deny')
+	})
+
+	it('a merged table keeps one entry with the stricter effect', () => {
+		const merged = mergePermissionTables([{ agent: 'allow' }, { Agent: 'deny' }])
+		expect(merged).toEqual({ Agent: 'deny' })
+		expect(decide(merged as Record<string, 'deny'>)).toBe('deny')
+	})
+})
+
+describe('Agent(name) allow compares the type exactly', () => {
+	it('does not admit a type that differs only by case; a deny still does', () => {
+		const call = { description: 'd', prompt: 'p', subagent_type: 'Reviewer' }
+		expect(agentCall(gateOf({ allow: ['Agent(reviewer)'] }), call)).not.toBe('allow')
+		expect(agentCall(gateOf({ deny: ['Agent(reviewer)'] }), call)).toBe('deny')
 	})
 })

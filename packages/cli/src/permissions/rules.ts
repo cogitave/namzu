@@ -392,11 +392,7 @@ export function compilePermissions(
 	const ruleRoot = permissionRuleRoots.get(config)
 	const pathContext = ruleRoot === undefined ? context : { ...context, ruleRoot }
 
-	for (const [written, permission] of Object.entries(config)) {
-		// Mode settings share the table with the rules; they are not tools.
-		if (isPermissionSettingKey(written)) continue
-		// A rule written under a name the tool no longer has applies to its successor.
-		const tool = currentToolName(written)
+	for (const [tool, permission] of entriesByTool(config)) {
 		if (tool === 'sources') {
 			if (typeof permission !== 'object' || permission === null || Array.isArray(permission)) {
 				diagnostics.push({ tool, message: 'expected a table of source id globs and effects' })
@@ -491,6 +487,19 @@ export function compilePermissions(
 			}
 			if (tool === 'web_fetch' && pattern.replaceAll('*', '') !== '') {
 				const host = fetchHostOf(pattern)
+				// An allow that cannot be read as a host (a port, say) must not be
+				// read against the whole URL: its leading `*` would swallow another
+				// host named in the query string. It decides nothing, so the call
+				// asks. A deny or ask read that way only over-matches.
+				if (host === undefined && effect === 'allow' && pattern.startsWith('*')) {
+					diagnostics.push({
+						tool,
+						pattern,
+						message:
+							'a fetch allow must name a host (domain:host or domain:*.host, no port); this one allows nothing',
+					})
+					continue
+				}
 				rules.push(
 					host !== undefined
 						? fetchHostRule(host, effect)
@@ -604,6 +613,23 @@ function mergeToolPermission(
 }
 
 /**
+ * The table's entries with every spelling of one tool folded into one entry,
+ * the stricter effect standing, so the order the keys were written in cannot
+ * let an allow under one spelling outlive a deny under another. A rule written
+ * under a name the tool no longer has lands on its successor. Mode settings
+ * share the table with the rules and are not tools: they are left out.
+ */
+function entriesByTool(config: PermissionsConfig): [string, ToolPermission][] {
+	const grouped = new Map<string, ToolPermission>()
+	for (const [written, permission] of Object.entries(config)) {
+		if (isPermissionSettingKey(written)) continue
+		const tool = currentToolName(written)
+		grouped.set(tool, mergeToolPermission(grouped.get(tool), permission))
+	}
+	return [...grouped]
+}
+
+/**
  * Several `[permissions]` tables as one, for showing and for code that wants a
  * single table. The rule lists JOIN: every tool and every pattern any layer
  * names is kept, and where two layers name the same one the stricter effect
@@ -619,7 +645,8 @@ export function mergePermissionTables(
 	const out: Record<string, ToolPermission> = {}
 	for (const table of tables) {
 		if (!table) continue
-		for (const [tool, permission] of Object.entries(table)) {
+		for (const [written, permission] of Object.entries(table)) {
+			const tool = isPermissionSettingKey(written) ? written : currentToolName(written)
 			out[tool] = mergeToolPermission(out[tool], permission)
 		}
 	}

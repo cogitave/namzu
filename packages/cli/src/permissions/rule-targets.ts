@@ -27,7 +27,7 @@ function fieldOf(input: unknown, name: string): string | undefined {
 	return typeof value === 'string' ? value : undefined
 }
 
-/** `Agent(name)`: the call's `subagent_type`, compared without regard to case. */
+/** `Agent(name)`: the call's `subagent_type`; an allow compares it exactly, a deny or ask without regard to case. */
 export function agentTypeRule(pattern: string, effect: PermissionEffect): AuthorizationRule {
 	const decision = verdictOf(effect)
 	const decide = (call: { toolName: string; toolInput: unknown }): Verdict | null => {
@@ -37,7 +37,13 @@ export function agentTypeRule(pattern: string, effect: PermissionEffect): Author
 		// and a rule cannot see the roster. A restriction therefore applies to
 		// the unnamed call; an allow never does.
 		if (type === undefined) return decision === 'allow' ? null : decision
-		return matchesPattern(type.toLowerCase(), pattern.toLowerCase()) ? decision : null
+		// The tool looks a type up exactly as written, so an allow compares it
+		// exactly; a restriction also catches a differently cased spelling.
+		const same =
+			decision === 'allow'
+				? matchesPattern(type, pattern)
+				: matchesPattern(type.toLowerCase(), pattern.toLowerCase())
+		return same ? decision : null
 	}
 	return {
 		type: 'predicate',
@@ -46,7 +52,7 @@ export function agentTypeRule(pattern: string, effect: PermissionEffect): Author
 	}
 }
 
-const HOST_PATTERN = /^(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/i
+const HOST_PATTERN = /^(?:\*\.)?[a-z0-9_*-]+(?:\.[a-z0-9_*-]+)*$/i
 
 /**
  * The host a fetch pattern names when it is the shape `domain:host` is folded
