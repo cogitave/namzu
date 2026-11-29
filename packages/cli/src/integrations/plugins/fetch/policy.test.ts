@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { isBlockedSource, matchesPolicyList, sourceKey, sourceRefusal } from './policy.js'
+import {
+	MAX_PATTERN_LENGTH,
+	isBlockedSource,
+	matchesPolicyList,
+	policyEntryProblem,
+	sourceKey,
+	sourceRefusal,
+} from './policy.js'
 
 const github = (repo: string) => ({ source: 'github', repo })
 const git = (url: string) => ({ source: 'git', url })
@@ -110,5 +117,195 @@ describe('allow list', () => {
 		expect(sourceRefusal(folder('/opt/approved/m'), { allowed: ['/opt/approved'] })).toBeUndefined()
 		expect(sourceRefusal(folder('/opt/other'), { allowed: ['/opt/approved'] })).toBe('not-allowed')
 		expect(sourceRefusal(github('acme/x'), { allowed: ['*'], blocked: ['acme/x'] })).toBe('blocked')
+	})
+})
+
+const SHA = 'a'.repeat(40)
+const OTHER_SHA = 'b'.repeat(40)
+const pinned = (repo: string, ref?: string, sha?: string) => ({
+	source: 'github',
+	repo,
+	...(ref !== undefined ? { ref } : {}),
+	...(sha !== undefined ? { sha } : {}),
+})
+
+describe('entries bound to a ref', () => {
+	it('a block entry with a ref covers that ref, and an entry with none covers every ref', () => {
+		const entry = [{ address: 'acme/x', ref: 'v1' }]
+		expect(isBlockedSource(pinned('acme/x', 'v1'), entry)).toBe(true)
+		expect(isBlockedSource(pinned('acme/x', 'v2'), entry)).toBe(false)
+		expect(isBlockedSource(pinned('acme/y', 'v1'), entry)).toBe(false)
+		expect(isBlockedSource(pinned('acme/x', 'v2'), [{ address: 'acme/x' }])).toBe(true)
+		expect(isBlockedSource(pinned('acme/x', 'v2'), ['acme/x'])).toBe(true)
+	})
+
+	it('a source with no ref reads the default branch and is not covered by a ref entry', () => {
+		expect(isBlockedSource(pinned('acme/x'), [{ address: 'acme/x', ref: 'main' }])).toBe(false)
+	})
+
+	it('a branch or tag entry also covers a source pinned to a commit id, a commit entry only that commit', () => {
+		expect(isBlockedSource(pinned('acme/x', SHA), [{ address: 'acme/x', ref: 'main' }])).toBe(true)
+		expect(
+			isBlockedSource(pinned('acme/x', undefined, SHA), [{ address: 'acme/x', ref: 'v1' }]),
+		).toBe(true)
+		expect(isBlockedSource(pinned('acme/x', SHA), [{ address: 'acme/x', ref: SHA }])).toBe(true)
+		expect(isBlockedSource(pinned('acme/x', OTHER_SHA), [{ address: 'acme/x', ref: SHA }])).toBe(
+			false,
+		)
+		// A commit entry says nothing about a branch.
+		expect(isBlockedSource(pinned('acme/x', 'main'), [{ address: 'acme/x', ref: SHA }])).toBe(false)
+	})
+
+	it('works for a git address and for an owner wildcard', () => {
+		const entry = [{ address: 'example.com/a/b', ref: 'main' }]
+		expect(
+			isBlockedSource({ source: 'git', url: 'https://example.com/a/b.git', ref: 'main' }, entry),
+		).toBe(true)
+		expect(
+			isBlockedSource({ source: 'git', url: 'https://example.com/a/b.git', ref: 'dev' }, entry),
+		).toBe(false)
+		expect(isBlockedSource(pinned('acme/z', 'main'), [{ address: 'acme/*', ref: 'main' }])).toBe(
+			true,
+		)
+	})
+
+	it('an allow entry with a ref pins installs to it; one without admits every ref', () => {
+		const allowed = [{ address: 'acme/x', ref: 'v1' }]
+		expect(sourceRefusal(pinned('acme/x', 'v1'), { allowed })).toBeUndefined()
+		expect(sourceRefusal(pinned('acme/x', 'v2'), { allowed })).toBe('not-allowed')
+		expect(sourceRefusal(pinned('acme/x'), { allowed })).toBe('not-allowed')
+		expect(sourceRefusal(pinned('acme/x', SHA), { allowed })).toBe('not-allowed')
+		expect(sourceRefusal(pinned('acme/x', 'v2'), { allowed: ['acme/x'] })).toBeUndefined()
+		expect(
+			sourceRefusal(pinned('acme/x', 'v2'), { allowed: [{ address: 'acme/x' }] }),
+		).toBeUndefined()
+		// The block list still wins over an allow entry.
+		expect(
+			sourceRefusal(pinned('acme/x', 'v1'), {
+				allowed,
+				blocked: [{ address: 'acme/x', ref: 'v1' }],
+			}),
+		).toBe('blocked')
+	})
+
+	it('a catalog entry that pins a commit through `sha` is a pinned source', () => {
+		expect(isBlockedSource(pinned('acme/x', 'main', SHA), [{ address: 'acme/x', ref: 'v1' }])).toBe(
+			true,
+		)
+		expect(
+			isBlockedSource(pinned('acme/x', 'main', SHA), [{ address: 'acme/x', ref: 'main' }]),
+		).toBe(true)
+	})
+})
+
+describe('pattern entries', () => {
+	const host = (pattern: string) => [{ hostPattern: pattern }]
+
+	it('a host pattern in the block list matches anywhere in the host, so an unanchored one blocks more', () => {
+		expect(isBlockedSource(git('https://git.corp.example/a.git'), host('corp\\.example'))).toBe(
+			true,
+		)
+		expect(isBlockedSource(git('https://git.corp.example/a.git'), host('^corp\\.example$'))).toBe(
+			false,
+		)
+		expect(isBlockedSource(git('https://other.example/a.git'), host('corp\\.example'))).toBe(false)
+		expect(isBlockedSource(github('acme/x'), host('^github\\.com$'))).toBe(true)
+		expect(
+			isBlockedSource(git('https://GIT.Corp.Example/a.git'), host('^git\\.corp\\.example$')),
+		).toBe(true)
+	})
+
+	it('a host pattern in the allow list must match the whole host', () => {
+		const allowed = host('git\\.corp\\.example')
+		expect(sourceRefusal(git('https://git.corp.example/a.git'), { allowed })).toBeUndefined()
+		expect(sourceRefusal(git('https://git.corp.example.evil.net/a.git'), { allowed })).toBe(
+			'not-allowed',
+		)
+		expect(sourceRefusal(git('https://xgit.corp.example/a.git'), { allowed })).toBe('not-allowed')
+		const either = host('github\\.com|gitlab\\.com')
+		expect(sourceRefusal(github('acme/x'), { allowed: either })).toBeUndefined()
+		expect(sourceRefusal(git('https://gitlab.com.evil.net/x.git'), { allowed: either })).toBe(
+			'not-allowed',
+		)
+	})
+
+	it('a host pattern names no folder, and a path pattern names no remote source', () => {
+		expect(isBlockedSource(folder('/work/market'), host('.*'))).toBe(false)
+		expect(sourceRefusal(folder('/work/market'), { allowed: host('.*') })).toBe('not-allowed')
+		expect(isBlockedSource(github('acme/x'), [{ pathPattern: '.*' }])).toBe(false)
+	})
+
+	it('a path pattern matches a folder or file source: anywhere in the block list, whole in the allow list', () => {
+		expect(isBlockedSource(folder('/work/market'), [{ pathPattern: '^/work/' }])).toBe(true)
+		expect(isBlockedSource(folder('/work/market'), [{ pathPattern: 'mark' }])).toBe(true)
+		expect(isBlockedSource(folder('/home/x'), [{ pathPattern: '^/work/' }])).toBe(false)
+		const allowed = [{ pathPattern: '/work/.*' }]
+		expect(sourceRefusal(folder('/work/market'), { allowed })).toBeUndefined()
+		expect(sourceRefusal(folder('/elsewhere/work/market'), { allowed })).toBe('not-allowed')
+		expect(sourceRefusal({ source: 'file', path: '/work/m.json' }, { allowed })).toBeUndefined()
+	})
+
+	it('a pattern that cannot be used blocks everything it is asked about and admits nothing', () => {
+		const broken = [{ hostPattern: '(' }]
+		expect(isBlockedSource(github('acme/x'), broken)).toBe(true)
+		expect(sourceRefusal(github('acme/x'), { allowed: broken })).toBe('not-allowed')
+		const nested = [{ hostPattern: '(a+)+$' }]
+		expect(isBlockedSource(github('acme/x'), nested)).toBe(true)
+		expect(sourceRefusal(github('acme/x'), { allowed: nested })).toBe('not-allowed')
+		const long = [{ hostPattern: 'a'.repeat(MAX_PATTERN_LENGTH + 1) }]
+		expect(isBlockedSource(github('acme/x'), long)).toBe(true)
+	})
+
+	it('does not run a pattern against a very long host or path: the block list refuses, the allow list does not admit', () => {
+		const longPath = folder(`/${'a'.repeat(5000)}`)
+		expect(isBlockedSource(longPath, [{ pathPattern: '^$' }])).toBe(true)
+		expect(sourceRefusal(longPath, { allowed: [{ pathPattern: '.*' }] })).toBe('not-allowed')
+	})
+})
+
+describe('policyEntryProblem', () => {
+	it('accepts every form', () => {
+		for (const entry of [
+			'acme/x',
+			'*',
+			{ address: 'acme/x' },
+			{ address: 'acme/x', ref: 'v1.2' },
+			{ address: 'acme/*', ref: 'main' },
+			{ address: 'example.com/a/b', ref: SHA },
+			{ hostPattern: '^git\\.corp\\.example$' },
+			{ pathPattern: '^/work/' },
+		])
+			expect(policyEntryProblem(entry), JSON.stringify(entry)).toBeUndefined()
+	})
+
+	it('refuses a malformed entry, with a sentence', () => {
+		const bad: unknown[] = [
+			'',
+			7,
+			null,
+			[],
+			{},
+			{ address: '' },
+			{ address: 'acme/x', hostPattern: 'x' },
+			{ address: 'acme/x', extra: 1 },
+			{ hostPattern: 'x', ref: 'main' },
+			{ address: 'acme/x', ref: '-x' },
+			{ address: 'acme/x', ref: 5 },
+			{ address: '*', ref: 'main' },
+			{ address: 'example.com', ref: 'main' },
+			{ address: '/work/market', ref: 'main' },
+			{ hostPattern: '' },
+			{ hostPattern: '(' },
+			{ hostPattern: '[a-' },
+			{ hostPattern: '(a+)+$' },
+			{ hostPattern: 'a'.repeat(MAX_PATTERN_LENGTH + 1) },
+			{ pathPattern: 5 },
+			{ pathPattern: '(' },
+		]
+		for (const entry of bad) {
+			const problem = policyEntryProblem(entry)
+			expect(problem, JSON.stringify(entry)).toEqual(expect.any(String))
+		}
+		expect(policyEntryProblem({ hostPattern: 'a'.repeat(MAX_PATTERN_LENGTH) })).toBeUndefined()
 	})
 })

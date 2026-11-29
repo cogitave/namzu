@@ -76,6 +76,62 @@ describe('a plugin installed before its marketplace was refused is not loaded', 
 		}
 	})
 
+	it('does not load it when the block list names the ref it was added at, or its host by a pattern', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		putKnownMarketplace(home, 'm', {
+			source: { source: 'github', repo: 'acme/tools', ref: 'v1' },
+			installLocation: join(home, 'plugins', 'marketplaces', 'm'),
+			lastUpdated: '2026-11-01T00:00:00.000Z',
+		})
+		on('user', 'ledger@m')
+		const refused: PluginConfig['blockedMarketplaces'][] = [
+			[{ address: 'acme/tools', ref: 'v1' }],
+			[{ address: 'acme/tools', ref: 'main' }].map((entry) => ({ ...entry, ref: 'v1' })),
+			[{ hostPattern: '^github\\.com$' }],
+		]
+		for (const blocked of refused) {
+			const runtime = await start({ enabled: true, blockedMarketplaces: blocked })
+			expect(names(runtime), JSON.stringify(blocked)).toEqual([])
+			await runtime.close()
+			runtimes.pop()
+		}
+		// Another ref or another host is not the one named.
+		expect(
+			names(
+				await start({
+					enabled: true,
+					blockedMarketplaces: [
+						{ address: 'acme/tools', ref: 'v2' },
+						{ hostPattern: '^gitlab\\.com$' },
+					],
+				}),
+			),
+		).toEqual(['ledger'])
+	})
+
+	it('loads it only when an allow entry covers the ref it was added at and the whole host', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		putKnownMarketplace(home, 'm', {
+			source: { source: 'github', repo: 'acme/tools', ref: 'v1' },
+			installLocation: join(home, 'plugins', 'marketplaces', 'm'),
+			lastUpdated: '2026-11-01T00:00:00.000Z',
+		})
+		on('user', 'ledger@m')
+		const cases: [PluginConfig['allowedMarketplaces'], string[]][] = [
+			[[{ address: 'acme/tools', ref: 'v1' }], ['ledger']],
+			[[{ address: 'acme/tools', ref: 'v2' }], []],
+			[[{ address: 'acme/tools' }], ['ledger']],
+			[[{ hostPattern: 'github\\.com' }], ['ledger']],
+			[[{ hostPattern: 'hub' }], []],
+		]
+		for (const [allowed, expected] of cases) {
+			const runtime = await start({ enabled: true, allowedMarketplaces: allowed })
+			expect(names(runtime), JSON.stringify(allowed)).toEqual(expected)
+			await runtime.close()
+			runtimes.pop()
+		}
+	})
+
 	it('does not load it when an allow list is set and does not name the marketplace', async () => {
 		installFixture(home, { id: 'ledger@m' })
 		addMarket()

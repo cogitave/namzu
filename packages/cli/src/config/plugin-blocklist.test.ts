@@ -141,3 +141,75 @@ describe('plugins.disableLaunchSources and a --settings layer', () => {
 		expect(() => loadWithLayer({ quiet: true }, true)).not.toThrow()
 	})
 })
+
+describe('ref and pattern entries in the marketplace lists', () => {
+	it('reads each form from the user file and the managed file, as written', () => {
+		const entries = [
+			'acme/old',
+			{ address: ' acme/tools ', ref: 'v1' },
+			{ address: 'acme/*' },
+			{ hostPattern: '^git\\.corp\\.example$' },
+			{ pathPattern: '^/work/' },
+		]
+		const expected = [
+			'acme/old',
+			{ address: 'acme/tools', ref: 'v1' },
+			{ address: 'acme/*' },
+			{ hostPattern: '^git\\.corp\\.example$' },
+			{ pathPattern: '^/work/' },
+		]
+		expect(load({ managed: { plugins: { blockedMarketplaces: entries } } }).plugins).toEqual({
+			blockedMarketplaces: expected,
+		})
+		expect(load({ managed: { plugins: { allowedMarketplaces: entries } } }).plugins).toEqual({
+			allowedMarketplaces: expected,
+		})
+		expect(
+			load({
+				user: 'plugins:\n  blockedMarketplaces:\n    - address: acme/tools\n      ref: main\n    - hostPattern: evil\\.example\n',
+			}).plugins?.blockedMarketplaces,
+		).toEqual([{ address: 'acme/tools', ref: 'main' }, { hostPattern: 'evil\\.example' }])
+	})
+
+	it('joins object entries across layers once each, and drops them from a project file like the strings', () => {
+		const config = load({
+			user: 'plugins:\n  blockedMarketplaces:\n    - address: acme/tools\n      ref: main\n',
+			project: { plugins: { blockedMarketplaces: [{ hostPattern: '.*' }] } },
+			managed: {
+				plugins: {
+					blockedMarketplaces: [{ address: 'acme/tools', ref: 'main' }, { pathPattern: '^/x' }],
+				},
+			},
+		})
+		expect(config.plugins?.blockedMarketplaces).toEqual([
+			{ address: 'acme/tools', ref: 'main' },
+			{ pathPattern: '^/x' },
+		])
+	})
+
+	it('refuses, at load, an entry that is malformed, a pattern that does not compile, is too long or nests repeats', () => {
+		const bad: unknown[] = [
+			{},
+			{ address: 'acme/x', hostPattern: 'x' },
+			{ address: 'acme/x', ref: '-x' },
+			{ address: '*', ref: 'main' },
+			{ hostPattern: '(' },
+			{ hostPattern: '(a+)+$' },
+			{ hostPattern: 'a'.repeat(201) },
+			{ pathPattern: '[' },
+			{ hostPattern: 'x', extra: true },
+			42,
+		]
+		for (const entry of bad) {
+			for (const key of ['blockedMarketplaces', 'allowedMarketplaces']) {
+				expect(
+					() => load({ managed: { plugins: { [key]: [entry] } } }),
+					`${key} ${JSON.stringify(entry)}`,
+				).toThrow(ConfigValueError)
+			}
+		}
+		expect(() =>
+			load({ user: 'plugins:\n  blockedMarketplaces:\n    - hostPattern: "("\n' }),
+		).toThrow(/hostPattern/)
+	})
+})
