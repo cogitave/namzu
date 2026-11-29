@@ -114,6 +114,11 @@ const PS_HIDDEN_CALLS: ReadonlyArray<readonly [RegExp, string]> = [
 		/(?:^|[;|{}(&\s])(?:start-process|saps|invoke-command|icm|invoke-item|ii)\b/i,
 		'a program started through a cmdlet',
 	],
+	[
+		/(?:^|[;|{}(&\s])(?:set-alias|new-alias|sal|nal)\b/i,
+		'an alias that renames a command (no deny rule can follow the new name)',
+	],
+	[/\[[\w.]*process\]\s*::\s*start/i, 'a process started through .NET'],
 	[/\[scriptblock\]\s*::\s*create/i, 'a script block built from text'],
 	[
 		/\b(?:cmd(?:\.exe)?\s+\/[ck]|(?:powershell|pwsh)(?:\.exe)?\s+(?:\S+\s+)*-(?:c|command|e|ec|encodedcommand)\b|wsl(?:\.exe)?\b)/i,
@@ -124,54 +129,189 @@ const PS_HIDDEN_CALLS: ReadonlyArray<readonly [RegExp, string]> = [
 const PS_WORD_OPERATORS =
 	/^(?:=|\+=|-=|\*=|\/=|%=|\+\+|--|-(?:eq|ne|lt|gt|le|ge|like|notlike|match|notmatch|and|or|xor|is|isnot|as|in|notin|contains|notcontains|join|split|replace|f|band|bor|shl|shr|ceq|cne|ieq|ine)\b|[+*\/%.|\[<>])/i
 
-const PS_RECURSIVE_REMOVE =
-	/^(?:remove-item|ri|rm|del|erase|rd|rmdir)\b(?=[^|;]*\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\b)/i
+const PS_REMOVE_WORD = '(?:remove-item|ri|rm|del|erase|rd|rmdir)'
+const PS_RECURSIVE_REMOVE = new RegExp(
+	`^${PS_REMOVE_WORD}\\b(?=[^|;]*(?:\\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\\b|\\s/s\\b))`,
+	'i',
+)
 const PS_BROAD_TARGET =
-	/(?:^|\s)(['"]?)(?:[a-z]:[\\/]?|[\\/]|~[\\/]?|\*|\$home|\$env:(?:userprofile|homedrive|homepath|systemdrive|systemroot|windir|programfiles|appdata|localappdata)|\$pshome)[\\/]?\*?\1(?=\s|$)/i
+	/(?:^|\s)(['"]?)(?:[a-z]:[\\/]?(?:windows|users|program ?files(?: \(x86\))?|programdata)?|[\\/]|~[\\/]?|\*|\$home|\$\{home\}|\$env:(?:userprofile|homedrive|homepath|systemdrive|systemroot|windir|programfiles|appdata|localappdata)|\$\{env:(?:userprofile|homedrive|homepath|systemdrive|systemroot|windir|programfiles|appdata|localappdata)\}|\$pshome)[\\/]?\*?\1(?=\s|$)/i
+/** A recursive delete whose target is an expression: nothing can say what it deletes. */
+const PS_COMPUTED_REMOVE_TARGET = new RegExp(
+	`(?:^|[;|{}]|\\r?\\n)\\s*&?\\s*(?:[\\w.]+\\\\)?${PS_REMOVE_WORD}\\b[^\\r\\n;|]*(?:\\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\\b|\\s/s\\b)[^\\r\\n;|]*[($]\\s*[(\\w]`,
+	'i',
+)
 
-function psStatements(body: string): string[] {
-	return body
-		.split(/\r?\n|&&|\|\||[;|{}()]/)
-		.map((part) => part.trim())
-		.filter((part) => part !== '' && !part.startsWith('#'))
+interface PsView {
+	/** Comments blanked, strings intact: what a statement is matched as. */
+	readonly plain: string
+	/** Same length as `plain`, with the inside of string literals blanked too: where to look for structure. */
+	readonly masked: string
 }
 
-/** `& "npm.cmd" publish` -> `npm publish`: the form a deny pattern is written in. */
+/**
+ * Two same-length views of the body: comments are blanked in both; string
+ * literals are blanked only in the masked one, so a word inside quoted text
+ * or a comment is never read as a command, while a command name that is
+ * itself quoted (`& "npm" publish`) stays intact in the plain one. A
+ * double-quoted string that holds a `$(` subexpression is left readable in
+ * both: code runs there.
+ */
+function psView(body: string): PsView {
+	const plain: string[] = []
+	const masked: string[] = []
+	const n = body.length
+	const blank = (c: string) => (c === '\n' || c === '\r' ? c : ' ')
+	let i = 0
+	while (i < n) {
+		const c = body[i] as string
+		const next = body[i + 1]
+		const prev = i === 0 ? '\n' : (body[i - 1] as string)
+		if (c === '<' && next === '#') {
+			const end = body.indexOf('#>', i + 2)
+			const stop = end === -1 ? n : end + 2
+			for (; i < stop; i++) {
+				plain.push(blank(body[i] as string))
+				masked.push(blank(body[i] as string))
+			}
+			continue
+		}
+		if (c === '#' && /[\s;{}()|]/.test(prev)) {
+			for (; i < n && body[i] !== '\n' && body[i] !== '\r'; i++) {
+				plain.push(' ')
+				masked.push(' ')
+			}
+			continue
+		}
+		if (c === '@' && (next === "'" || next === '"') && /^[ \t]*\r?\n/.test(body.slice(i + 2))) {
+			const closer = new RegExp(`\\r?\\n${next}@`)
+			const m = closer.exec(body.slice(i + 2))
+			const stop = m ? i + 2 + m.index + m[0].length : n
+			const text = body.slice(i, stop)
+			const live = next === '"' && text.includes('$(')
+			for (const ch of text) {
+				plain.push(ch)
+				masked.push(live ? ch : blank(ch) === ch ? ch : ' ')
+			}
+			i = stop
+			continue
+		}
+		if (c === "'" || c === '"') {
+			let j = i + 1
+			while (j < n) {
+				const d = body[j] as string
+				if (c === '"' && d === '`') {
+					j += 2
+					continue
+				}
+				if (d === c) {
+					if (body[j + 1] === c) {
+						j += 2
+						continue
+					}
+					break
+				}
+				j++
+			}
+			const stop = Math.min(j + 1, n)
+			const text = body.slice(i, stop)
+			const live = c === '"' && text.includes('$(')
+			plain.push(...text)
+			masked.push(c)
+			for (const ch of text.slice(1, -1)) masked.push(live || ch === '\n' || ch === '\r' ? ch : 'x')
+			if (text.length > 1) masked.push(text[text.length - 1] as string)
+			i = stop
+			continue
+		}
+		plain.push(c)
+		masked.push(c)
+		i++
+	}
+	return { plain: plain.join(''), masked: masked.join('') }
+}
+
+function psStatements(view: PsView): string[] {
+	const out: string[] = []
+	// `foreach ($f in <expr>)` is a loop header, not a call through `$f`.
+	const masked = view.masked
+		// `${env:NAME}` is a variable name, its braces are not a block.
+		.replace(/\$\{[^}\r\n]*\}/g, (m) => '$'.padEnd(m.length, '_'))
+		.replace(/\b(?:foreach|for)\s*\(\s*\$[\w:]+\s+in\s+/gi, (m) => ';'.padEnd(m.length))
+	let start = 0
+	const cut = (end: number) => {
+		const text = view.plain.slice(start, end).trim()
+		if (text !== '') out.push(text)
+	}
+	const splitter = /\r?\n|&&|\|\||[;|{}()]/g
+	for (let m = splitter.exec(masked); m !== null; m = splitter.exec(masked)) {
+		cut(m.index)
+		start = m.index + m[0].length
+	}
+	cut(masked.length)
+	return out
+}
+
+/**
+ * `& "C:\Program Files\Git\cmd\git.EXE" push` -> `git push`: the form a deny
+ * pattern is written in. Windows commands are case-insensitive and found by
+ * name or by path, so the command word loses its call operator, quotes,
+ * directory, `.exe`/`.cmd`/`.bat`/`.com`/`.ps1` suffix and case.
+ */
 function psNormalise(statement: string): string {
-	return statement
-		.replace(/^[&.]\s+/, '')
-		.replace(/^(['"])([^'"]*)\1(?=\s|$)/, '$2')
-		.replace(/^(\S+?)\.(?:exe|cmd|bat|com|ps1)(?=\s|$)/i, '$1')
-		.replace(/\s+/g, ' ')
+	let rest = statement
+		.replace(/^&\s*/, '')
+		.replace(/^\.\s+/, '')
+		// An unquoted path with spaces is not one PowerShell word, but a policy
+		// written for `git push` should still read it as `git push`.
+		.replace(/^[a-z]:[\\/].*?[\\/]([^\\/\s]+?\.(?:exe|cmd|bat|com))(?=\s|$)/i, '$1')
+	let word: string
+	const quoted = /^(['"])([^'"]*)\1/.exec(rest)
+	if (quoted) {
+		word = quoted[2] as string
+		rest = rest.slice(quoted[0].length)
+	} else {
+		const m = /^\S+/.exec(rest)
+		word = m ? m[0] : ''
+		rest = rest.slice(word.length)
+	}
+	word = word.replace(/`/g, '')
+	const base = word.split(/[\\/]/).pop() ?? ''
+	if (base !== '') word = base
+	word = word.replace(/\.(?:exe|cmd|bat|com|ps1)$/i, '').toLowerCase()
+	return `${word}${rest}`.replace(/\s+/g, ' ').trim()
 }
+
+const PS_ASSIGNMENT = /^\$(?:\{[^}]*\}|[\w:.]+)(?:\[[^\]]*\])?\s*(?:[+\-*/%]?=)\s*/
 
 function verifyPowerShellScript(body: string, policy: ScriptCheckPolicy): ScriptCheckResult {
 	const refuse = (what: string, text: string): ScriptCheckResult => ({
 		ok: false,
 		reason: `the PowerShell script contains ${what} (${shown(text)}) that cannot be verified ahead of time; a script whose commands cannot be verified is refused rather than run unattended`,
 	})
+	const view = psView(body)
 	for (const [pattern, what] of PS_HIDDEN_CALLS) {
-		const hit = pattern.exec(body)
-		if (hit) return refuse(what, body.slice(hit.index, hit.index + 80).trim())
+		const hit = pattern.exec(view.masked)
+		if (hit) return refuse(what, view.plain.slice(hit.index, hit.index + 80).trim())
+	}
+	const computed = PS_COMPUTED_REMOVE_TARGET.exec(view.masked)
+	if (computed) {
+		return {
+			ok: false,
+			reason: `the line ${shown(view.plain.slice(computed.index, computed.index + 80).trim())} is denied (floor): a recursive delete whose target is computed cannot be checked`,
+		}
 	}
 	const floorGate = denyOnlyGate(policy.floorRules, 'strict')
-	const whole = floorGate.evaluate({
-		toolName: 'bash',
-		toolInput: { command: body },
-		toolDef: undefined,
-		commandDialect: 'sh',
-	})
-	if (whole.decision === 'deny') return { ok: false, reason: whole.reason }
 	const denyGate = policy.denyRules.length > 0 ? denyOnlyGate(policy.denyRules, false) : undefined
-	for (const statement of psStatements(body)) {
+	for (const statement of psStatements(view)) {
 		const words = statement.split(/\s+/)
 		const first = words[0] ?? ''
 		if (first.includes('`')) return refuse('a command name written with escapes', statement)
+		const assignment = PS_ASSIGNMENT.exec(statement)
 		if (
 			first.startsWith('$') &&
 			words.length > 1 &&
-			!PS_WORD_OPERATORS.test(words[1] ?? '') &&
-			!/^\$[\w:{}.]+(?:\[[^\]]*\])?[+\-*/%]?=/.test(statement)
+			!assignment &&
+			!PS_WORD_OPERATORS.test(words[1] ?? '')
 		) {
 			return refuse('a command called through a variable', statement)
 		}
@@ -181,14 +321,18 @@ function verifyPowerShellScript(body: string, policy: ScriptCheckPolicy): Script
 				reason: `the line ${shown(statement)} is denied (floor): a download piped to Invoke-Expression runs unreviewed code`,
 			}
 		}
-		const normal = psNormalise(statement)
+		// `$x = Cmdlet args`: the right-hand side is the command; a bare
+		// `$expr` statement runs nothing by name.
+		const command = assignment ? statement.slice(assignment[0].length) : statement
+		if (command === '' || (command.startsWith('$') && !assignment)) continue
+		const normal = psNormalise(command)
 		if (PS_RECURSIVE_REMOVE.test(normal) && PS_BROAD_TARGET.test(` ${normal}`)) {
 			return {
 				ok: false,
 				reason: `the line ${shown(statement)} is denied (floor): a recursive delete of a drive root, home or wildcard`,
 			}
 		}
-		for (const text of new Set([statement, normal])) {
+		for (const text of new Set([command, normal, normal.replace(/`/g, ''), normal.toLowerCase()])) {
 			for (const [gate, label] of [
 				[floorGate, 'floor'],
 				[denyGate, 'deny'],

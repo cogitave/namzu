@@ -191,15 +191,23 @@ bash stops with a message that says so, and never runs under PowerShell.
   passed to PowerShell as one encoded argument (so quoting in it is never
   parsed as a command line) with `-NoProfile -NonInteractive`, and is at most
   8,000 characters. The shell checker reads POSIX shells and cannot read
-  PowerShell, so a PowerShell script is checked as text, failing closed: each
-  statement is matched against the scheduled-run floor and the `deny` rules as
-  written and again with the call operator, quotes and an
-  `.exe`/`.cmd`/`.bat`/`.com`/`.ps1` suffix removed (so `& "npm" publish` and
-  `git.exe push` meet a rule for `npm publish*` and `git push*`). A script that
-  hides which program runs is refused: a call through a variable or
-  expression, `Invoke-Expression`/`iex`, `Start-Process`, `Invoke-Command`, a
-  nested `cmd`/`powershell`/`wsl` command string, or a backtick in the command
-  name. A recursive `Remove-Item` of a drive root, home or wildcard is refused.
+  PowerShell, so a PowerShell script is checked as text, failing closed. Comments
+  and quoted text are set aside first, so a word in a string or a comment is
+  never read as a command, and a plain `$x = Get-ChildItem`, a `foreach`
+  header and `$x.Count` are ordinary statements. Each statement is matched
+  against the scheduled-run floor and the `deny` rules as written and again
+  normalised: call operator (with or without a space), quotes, backtick
+  escapes, directory, `.exe`/`.cmd`/`.bat`/`.com`/`.ps1` suffix and case
+  removed (so `& "npm" publish`, `Git.EXE push` and
+  `& "C:\Program Files\Git\cmd\git.exe" push` meet a rule for `npm publish*`
+  and `git push*`). A script that hides which program runs is refused: a call
+  through a variable or expression, `Invoke-Expression`/`iex`,
+  `Start-Process`, `Invoke-Command`, `Set-Alias`/`New-Alias`, a process started
+  through .NET, a nested `cmd`/`powershell`/`wsl` command string, or a backtick
+  in the command name. A recursive `Remove-Item`/`rd`/`del` (`-Recurse`, `-r`
+  or `/s`, before or after the path) of a drive root, `C:\Windows`,
+  `C:\Users`, home, a `${env:...}` folder or a wildcard is refused, and so is
+  a recursive delete whose target is a computed expression.
   It is still a tripwire, not a verification; the confirmation says so, and
   your reading of the exact text is the real check.
 - With no `--shell`, the job records `bash`, or `powershell` on native Windows

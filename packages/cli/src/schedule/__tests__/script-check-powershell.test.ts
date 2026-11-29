@@ -34,6 +34,25 @@ describe('PowerShell script check fails closed', () => {
 		'Remove-Item -Recurse $env:USERPROFILE',
 		'$p publish',
 		'n`pm publish',
+		'Git.EXE push',
+		'GIT PUSH',
+		'C:\\Program Files\\Git\\cmd\\git.exe push',
+		'& "C:\\Program Files\\Git\\cmd\\git.exe" push',
+		'.\\git.exe push',
+		'&"git" push',
+		'git pus`h',
+		'Set-Alias p git; p push',
+		'sal p git; p push',
+		'[System.Diagnostics.Process]::Start("git","push")',
+		'Microsoft.PowerShell.Management\\Remove-Item -Recurse C:\\',
+		'Remove-Item -Recurse -Force ${env:USERPROFILE}',
+		'Remove-Item -Recurse -Force (Resolve-Path ~)',
+		'Remove-Item C:\\Windows -r',
+		'rd /s /q C:\\',
+		'del /s /q C:\\*',
+		'$x = git push',
+		'$r = 1\nforeach ($f in 1..3) { git push }',
+		'Write-Output "$(iex foo)"',
 	])('refuses %s', (line) => {
 		expect(ps(line)).toBe(false)
 	})
@@ -45,6 +64,17 @@ describe('PowerShell script check fails closed', () => {
 		'$files.Count',
 		'npm test',
 		'& .\\run.ps1',
+		'$files = Get-ChildItem .; $files | Where-Object { $_.Length -gt 1 }',
+		'$r = Invoke-RestMethod https://api.example/y\n$r.items.Count',
+		'$x = 1 + 2',
+		'foreach ($f in Get-ChildItem) { Write-Output $f.Name }',
+		'Write-Output "wsl is nice"',
+		'Write-Host "see cmd /c docs"',
+		'Write-Output "done" # iex',
+		'<# iex later #>\nWrite-Output ok',
+		'Write-Output "a; b"',
+		'$n = (Get-ChildItem).Count',
+		"@'\nsal and iex\n'@ | Out-File x.txt",
 	])('accepts %s', (line) => {
 		expect(verifyScheduledScript(line, 'powershell', policy)).toEqual({ ok: true })
 	})
