@@ -7,6 +7,7 @@ import {
 	type ToolResultBlock,
 	type ToolResultContent,
 	type UserMessage,
+	plainTerminalText,
 	toolResultToText,
 } from '@namzu/sdk'
 import { AGUIRequestError } from './errors.js'
@@ -306,7 +307,7 @@ export function fromNamzuMessages(
 					id,
 					role: 'tool',
 					toolCallId: message.toolCallId,
-					content: toolResultToText(message.content),
+					content: plainTerminalText(toolResultToText(message.content)),
 					...(message.isError === true ? { metadata: { namzu: { isError: true } } } : {}),
 				})
 				break

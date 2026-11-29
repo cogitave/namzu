@@ -97,6 +97,15 @@ describe('toNamzuMessages', () => {
 		])
 	})
 
+	it('shows a stored command result as plain text', () => {
+		const shown = fromNamzuMessages([
+			{ role: 'tool', toolCallId: 'call:1', content: '\u001b[31mfail\u001b[0m\n 50%\r100%' },
+		])
+		expect(shown).toEqual([
+			expect.objectContaining({ role: 'tool', toolCallId: 'call:1', content: 'fail\n100%' }),
+		])
+	})
+
 	it('preserves tool error verdicts and absent assistant text', () => {
 		expect(
 			toNamzuMessages([
