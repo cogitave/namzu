@@ -7230,6 +7230,10 @@ function AppBody({
 						...(sessionsRef.current ? { home: sessionsRef.current.root } : {}),
 					}
 				: undefined
+			// The code index is the terminal's own default (on unless switched off), so the
+			// resolver's value for it is replaced below, never merged.
+			const { codeAnalysis: _resolverCodeAnalysis, ...resolvedOptions } =
+				activeCtx.sessionOptions ?? {}
 			const s = await createAgentSession(sessionPrefs, detectedNow, {
 				scope,
 				cwd: activeCtx.cwd,
@@ -7254,6 +7258,10 @@ function AppBody({
 					: {
 							// A person is here to confirm: the model may propose scheduled jobs
 							// and session loops (never in exec, a scheduled run or a sub-agent).
+							// Everything the saved settings decide comes from the one resolver every
+							// other host reads (`sessionOptionsFromConfig`, run at launch); what
+							// follows is only what the terminal adds or decides on its own.
+							...resolvedOptions,
 							extraTools: [
 								...peerTools,
 								...(scheduleRef.current?.tools() ?? []),
@@ -7262,11 +7270,7 @@ function AppBody({
 							...(activeCtx.structuredOutput
 								? { structuredOutput: activeCtx.structuredOutput }
 								: {}),
-							...(activeCtx.additionalDirectories
-								? { additionalDirectories: activeCtx.additionalDirectories }
-								: {}),
 							...(sessionsRef.current ? { stateRoot: sessionsRef.current.root } : {}),
-							learningObservations: activeCtx.learningObservations !== false,
 							// Learn by itself in the background of this conversation, unless the
 							// config key turned it off.
 							backgroundLearning: {
@@ -7326,10 +7330,11 @@ function AppBody({
 							// profile is the one `/browser profile` chose, else the config's.
 							...(browserOptions ? { browser: browserOptions } : {}),
 							// The code index tool: on unless the config switched it off.
+							// The terminal's own default: on unless the config switched it off
+							// (`CAPABILITY_DEFAULTS_NOT_UNIFIED`), laid over the resolver's value.
 							...(activeCtx.codeAnalysis?.enabled === false
 								? {}
 								: { codeAnalysis: activeCtx.codeAnalysis ?? {} }),
-							...(activeCtx.imageGeneration ? { imageGeneration: activeCtx.imageGeneration } : {}),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
 							...(activeCtx.replaceSystem ? { replaceSystem: activeCtx.replaceSystem } : {}),
@@ -7347,42 +7352,17 @@ function AppBody({
 										conversationSessions: sessionsRef.current,
 									}
 								: {}),
-							...(activeCtx.handBack?.enabled === true ? { handBack: true } : {}),
-							...(activeCtx.savedEffort ? { savedEffort: activeCtx.savedEffort } : {}),
-							...(activeCtx.closingSummary === false ? { closingSummary: false } : {}),
 							// Read and change the safe settings, each change asked on a prompt. On unless
 							// the config turned it off.
 							...(activeCtx.agentSettings === false
 								? {}
 								: { settingsTools: { cwd: activeCtx.cwd } }),
-							...(activeCtx.outputStyle ? { outputStyle: activeCtx.outputStyle } : {}),
-							...(activeCtx.attribution ? { attribution: activeCtx.attribution } : {}),
-							...(activeCtx.mcpServers ? { mcpServers: activeCtx.mcpServers } : {}),
 							// The composer is ready at once; each server's tools join as it connects.
 							toolServers: 'background',
-							...(activeCtx.plugins ? { plugins: activeCtx.plugins } : {}),
+							// Skill overrides change in an open conversation, so the live value wins.
 							...(activeCtx.skills ? { skills: activeCtx.skills } : {}),
 							skillsNow: () => ctxRef.current.skills,
-							...(activeCtx.web ? { web: activeCtx.web } : {}),
-							...(activeCtx.smallModel ? { smallModel: activeCtx.smallModel } : {}),
-							...(activeCtx.hooks ? { hooks: activeCtx.hooks } : {}),
-							...(activeCtx.hooksSwitch ? { hooksSwitch: activeCtx.hooksSwitch } : {}),
-							...(activeCtx.skillShellDisabled === true ? { skillShellDisabled: true } : {}),
-							...(activeCtx.compaction ? { compaction: activeCtx.compaction } : {}),
-							...(activeCtx.memory ? { memory: activeCtx.memory } : {}),
-							...(activeCtx.workflow ? { workflow: activeCtx.workflow } : {}),
-							...(activeCtx.limits ? { limits: activeCtx.limits } : {}),
-							...(activeCtx.sandbox ? { sandbox: activeCtx.sandbox } : {}),
-							...(activeCtx.decision ? { decision: activeCtx.decision } : {}),
 							...(activeCtx.routing && autoOn ? { routing: activeCtx.routing } : {}),
-							// The operator's screens, on the same terms as every other
-							// config field the App forwards. `!== undefined` rather than a
-							// length test: `[]` is the off switch, and dropping it here
-							// would leave the kernel's default in force in the interactive
-							// session — always on, for the one operator who said otherwise.
-							...(activeCtx.toolResultScreens !== undefined
-								? { toolResultScreens: activeCtx.toolResultScreens }
-								: {}),
 							// Somebody is at this terminal, so the model may ask them one
 							// question when a decision is genuinely theirs.
 							askUser: true,

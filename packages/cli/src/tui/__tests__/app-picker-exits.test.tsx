@@ -380,6 +380,14 @@ describe('trusted runtime config reaches hydration', () => {
 						allowedScopes: ['project'],
 						hookTimeoutMs: 321,
 					},
+					// What the launch's resolver decided from the same saved settings.
+					sessionOptions: {
+						plugins: {
+							enabled: true,
+							allowedScopes: ['project'],
+							hookTimeoutMs: 321,
+						},
+					},
 				}}
 			/>,
 		)
@@ -1344,7 +1352,11 @@ describe('publishing a picker selection', () => {
 	it('forwards the automatic memory recall opt-out into the interactive session', async () => {
 		const create = vi.fn(async () => sessionFixture())
 		createSession = create
-		const harness = render(<App ctx={{ ...ctx, memory: { recall: false } }} />)
+		const harness = render(
+			<App
+				ctx={{ ...ctx, memory: { recall: false }, sessionOptions: { memory: { recall: false } } }}
+			/>,
+		)
 		mounted.push(harness)
 		await frameShows(harness.lastFrame, 'Type a message')
 		await vi.waitFor(() =>
