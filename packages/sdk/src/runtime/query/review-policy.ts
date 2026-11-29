@@ -163,7 +163,7 @@ export {
 }
 
 /** The tools `accept-edits` approves without asking. Everything else prompts. */
-export const ACCEPT_EDITS_TOOLS: ReadonlySet<string> = new Set(['edit', 'write'])
+export const ACCEPT_EDITS_TOOLS: ReadonlySet<string> = new Set(['edit', 'write', 'notebook_edit'])
 
 /**
  * `write` declares every call destructive (its input cannot say whether the

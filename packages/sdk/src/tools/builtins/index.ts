@@ -1,6 +1,7 @@
 export { ReadFileTool } from './read-file.js'
 export { WriteFileTool } from './write-file.js'
 export { EditTool } from './edit.js'
+export { NotebookEditTool } from './notebook-edit.js'
 export { BashTool } from './bash.js'
 export { GlobTool } from './glob.js'
 export {
@@ -50,6 +51,7 @@ import { EditTool } from './edit.js'
 import { GlobTool } from './glob.js'
 import { GrepTool } from './grep.js'
 import { JobTool } from './job.js'
+import { NotebookEditTool } from './notebook-edit.js'
 import { ReadFileTool } from './read-file.js'
 import { VerifyOutputsTool } from './verify-outputs.js'
 import { WaitForJobTool } from './wait-for-job.js'
@@ -83,6 +85,7 @@ export function getBuiltinTools(): ToolDefinition[] {
 		GlobTool,
 		GrepTool,
 		JobTool,
+		NotebookEditTool,
 		ReadFileTool,
 		VerifyOutputsTool,
 		WaitForJobTool,

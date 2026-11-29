@@ -376,6 +376,7 @@ const WRITTEN_TOOL_NAMES: Readonly<Record<string, string>> = Object.freeze({
 	write: 'Write',
 	edit: 'Edit',
 	multiedit: 'MultiEdit',
+	notebookedit: 'NotebookEdit',
 	bash: 'Bash',
 	grep: 'Grep',
 	glob: 'Glob',

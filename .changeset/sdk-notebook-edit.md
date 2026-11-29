@@ -1,0 +1,10 @@
+---
+"@namzu/sdk": minor
+"@namzu/cli": minor
+---
+
+New built-in tool `notebook_edit` changes one cell of a Jupyter notebook (`notebook_path`, `cell_id`, `new_source`, `cell_type`, `edit_mode` of replace, insert or delete) and keeps the rest of the notebook as it was. It is in `getBuiltinTools()`, so every session that uses the default tool set now offers it, and it is exported as `NotebookEditTool`. It counts as an edit tool: `accept-edits` approves it, a permission rule written under `edit` (for example `edit: { "private/**": "deny" }`) covers its `notebook_path`, and a hook matcher can name it `NotebookEdit`.
+
+Also changed: reading a notebook with `read` now counts as reading it, so `edit`, `write` and `notebook_edit` see it as read and notice when it changed afterwards; a notebook saved with a byte-order mark is now read and accepted by the notebook check instead of being reported as invalid JSON.
+
+A hook matcher written as a regular expression such as `(Edit|Write)` or `.*Edit.*` also fires for `notebook_edit` now, since the tool is written `NotebookEdit`; anchor it (`^(Edit|Write)$`) to keep the old reach.

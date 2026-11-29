@@ -81,6 +81,7 @@ export {
 export { ReadFileTool } from './tools/builtins/read-file.js'
 export { WriteFileTool } from './tools/builtins/write-file.js'
 export { EditTool, dryRunEdit } from './tools/builtins/edit.js'
+export { NotebookEditTool } from './tools/builtins/notebook-edit.js'
 export {
 	BashTool,
 	type ExecHostShellProgress,
