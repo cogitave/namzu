@@ -348,6 +348,20 @@ describe('AGUIEventMapper', () => {
 		)
 	})
 
+	it('sends the result of a tool that is not a command as it is', () => {
+		const events = mapAll([
+			native('tool_executing', { toolUseId: TOOL, toolName: 'read_file', input: {} }),
+			native('tool_completed', {
+				toolUseId: TOOL,
+				toolName: 'read_file',
+				result: 'a,b\rc,d\n\u001b]0;x\ny',
+				isError: false,
+			}),
+			turnCompleted(),
+		])
+		expect(ofType(events, EventType.TOOL_CALL_RESULT)[0]?.content).toBe('a,b\rc,d\n\u001b]0;x\ny')
+	})
+
 	it('maps executor-only calls using an announced synthetic parent', async () => {
 		const events = mapAll([
 			native('tool_executing', { toolUseId: TOOL, toolName: 'lookup', input: {} }),

@@ -61,4 +61,13 @@ describe('plainTerminalText', () => {
 	it('drops other control characters and C1 sequences', () => {
 		expect(plainTerminalText('a\u0000b\u0007c\u009b31md')).toBe('abcd')
 	})
+
+	it('lets an ESC restart a sequence and leaves a control character after a lone ESC', () => {
+		expect(plainTerminalText(`${E}${E}[31mred`)).toBe('red')
+		expect(plainTerminalText(`a${E}\nb`)).toBe('a\nb')
+	})
+
+	it('never leaves half of a surrogate pair after a lone ESC', () => {
+		expect(plainTerminalText(`${E}\u{1F600}x`)).toBe('\u{1F600}x')
+	})
 })

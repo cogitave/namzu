@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { type BaseEvent, EventType, type Interrupt, type TokenUsage } from '@ag-ui/core'
 import { type SessionEvent, type ToolHandoff, plainTerminalText } from '@namzu/sdk'
+import { isCommandTool } from './command-tools.js'
 
 /**
  * Public AG-UI identity, and optionally the namzu session and turn whose events
@@ -265,8 +266,9 @@ export class AGUIEventMapper {
 					messageId: randomUUID(),
 					toolCallId: event.toolUseId,
 					role: 'tool',
-					// A command's output arrives as it was printed; a client shows text.
-					content: plainTerminalText(event.result),
+					// A command's output arrives as it was printed; a client shows text. Any
+					// other tool's result is text already and is sent as it is.
+					content: isCommandTool(event.toolName) ? plainTerminalText(event.result) : event.result,
 					metadata: { namzu: { isError: event.isError } },
 				})
 				break

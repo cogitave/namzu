@@ -93,9 +93,13 @@ export function plainTerminalText(text: string): string {
 				i += 1
 			} else {
 				// An escape, any intermediate bytes (0x20-0x2f), then one final byte.
+				// Only a byte in 0x30-0x7e is a final byte: an ESC restarts a sequence,
+				// a control character stays what it is, and a character outside ASCII
+				// (taken whole, never as half a surrogate pair) is text after a lone ESC.
 				let j = i + 1
 				while (j < text.length && text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++
-				i = Math.min(text.length, j + 1)
+				const final = text.charCodeAt(j)
+				i = final >= 0x30 && final <= 0x7e ? j + 1 : j
 			}
 			continue
 		}

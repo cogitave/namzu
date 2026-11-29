@@ -27,6 +27,14 @@ describe('withPlainProgress', () => {
 		expect(update).toMatchObject({ progress: { message: '100%' } })
 	})
 
+	it('drops progress that is only codes, so the last real line stays', () => {
+		for (const codes of [`${E}[2K`, `${E}[?25l`, `${E}[2K\r`]) {
+			const update = withPlainProgress(call(codes, 0.5))
+			expect(update).not.toHaveProperty('progress')
+			expect(update).toMatchObject({ kind: 'tool_call', toolCallId: 't1' })
+		}
+	})
+
 	it('returns plain progress and other updates untouched', () => {
 		const plain = call('already plain')
 		expect(withPlainProgress(plain)).toBe(plain)

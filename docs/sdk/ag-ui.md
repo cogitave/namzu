@@ -202,7 +202,7 @@ own fold (`foldSessionMessages`, or `namzu history`'s own read of the log) —
 never a live turn's in-memory messages — so every guardrail rewrite, review
 override or structured-output replacement shows as the turn settled it, not
 as the model first wrote it. Tool-result blocks are flattened to text with a
-placeholder for anything that is not, terminal escape codes in a command's output are dropped (a redrawn progress line shows its last frame), reasoning and attachments are not
+placeholder for anything that is not, terminal escape codes in a command tool's output are dropped (a redrawn progress line shows its last frame), reasoning and attachments are not
 display history, and system messages are omitted.
 
 Each converted message carries the source namzu message's own `id`
@@ -597,7 +597,7 @@ the `ToolInputError` from `tool_input_completed`: `reason` is `truncated` or
 `length`, `precedingLength`, `outputTokens` and `reasoningTokens` as the
 runtime recorded them. Arguments only the adapter found unparsable, and those from
 an `@namzu/sdk` that records no reason, carry `inputTruncated` alone.
-Backend tool failures carry `metadata.namzu.isError` on their result. A result's `content` is plain text: the kernel keeps a command's output as it was printed, and the adapter drops its terminal escape codes (colour, cursor and link codes) and applies carriage returns the way a terminal does, so a progress bar reads as its last frame. `tool_progress` is not forwarded. A run
+Backend tool failures carry `metadata.namzu.isError` on their result. A result's `content` is plain text: the kernel keeps a command's output as it was printed, and for the command tools (`bash`, `job`, `wait_for_job`, `run_code`) the adapter drops its terminal escape codes (colour, cursor and link codes) and applies carriage returns the way a terminal does, so a progress bar reads as its last frame. `tool_progress` is not forwarded. A run
 that continues a turn does not announce again the calls an earlier run
 announced; their results arrive against the original ids.
 
