@@ -23,6 +23,7 @@ import { resolve } from 'node:path'
 import { DEFAULT_GATE_MAX_RETRIES, createCommandGate } from '@namzu/sdk'
 import type { AccountRegistry, ReasoningEffort, ReviewAnswer } from '@namzu/sdk'
 
+import { customisationLocked } from '../config/customisation-lock.js'
 import { positiveTokenCount } from '../config/model-environment.js'
 import type { SkillsConfig } from '../config/schema.js'
 import {
@@ -838,6 +839,11 @@ export function launchMcpServers(
 ): { readonly servers: McpServersConfig | undefined } | { readonly error: string } {
 	if (refuseLaunchSources && files.length > 0)
 		return { error: '--mcp-config is turned off by your organization settings.' }
+	if (customisationLocked('servers') && files.length > 0)
+		return {
+			error:
+				'--mcp-config is turned off: your organization limits tool servers to its own and plugins.',
+		}
 	// Strict with no file names no servers at all.
 	if (strict && files.length === 0) return { servers: {} }
 	try {

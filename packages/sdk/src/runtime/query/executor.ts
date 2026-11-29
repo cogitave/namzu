@@ -2756,6 +2756,9 @@ export class ToolExecutor {
 				: {}),
 			abortSignal: this.config.abortSignal,
 			env: this.config.env,
+			...(this.config.pluginManager && !this.config.sandbox
+				? { pluginBinDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+				: {}),
 			log: (level, message) => this.log[level](message),
 			permissionContext: {
 				mode: this.batchMode ?? this.resolvePermissionMode(),
@@ -2834,6 +2837,9 @@ export class ToolExecutor {
 									: {}),
 								workingDirectory: this.config.workingDirectory,
 								env: this.config.env,
+								...(this.config.pluginManager && !this.config.sandbox
+									? { pathDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+									: {}),
 								...(this.config.sandbox?.spawnDetached
 									? {
 											spawn: (job: {

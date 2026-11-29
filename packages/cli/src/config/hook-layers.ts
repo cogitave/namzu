@@ -58,9 +58,14 @@ export function hookIdentity(event: string, entry: HookEntry): string {
 
 export function assembleHooks(
 	layers: readonly HookLayer[],
-	switches: { readonly disableHooks: boolean; readonly managedOnly: boolean },
+	switches: {
+		readonly disableHooks: boolean
+		readonly managedOnly: boolean
+		/** The customisation lock covers hooks: like `managedOnly` for files, but plugins' entries stay. */
+		readonly pluginOnly?: boolean
+	},
 ): AssembledHooks {
-	const limited = switches.disableHooks || switches.managedOnly
+	const limited = switches.disableHooks || switches.managedOnly || switches.pluginOnly === true
 	const seen = new Set<string>()
 	const out: Record<string, HookEntry[]> = {}
 	const counts = new Map<string, number>()

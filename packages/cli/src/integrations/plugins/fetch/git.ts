@@ -46,6 +46,7 @@ import {
 	EXIT_UNTRUSTED,
 	EXIT_USAGE,
 } from '../../../exit-codes.js'
+import type { PolicyEntry } from './policy.js'
 import { gitUrlProblem, isCommitId, repoPathProblem } from './source.js'
 
 /** A fetch that did not work, with the exit status it maps to and a sentence for a person. */
@@ -124,7 +125,7 @@ export interface FetchOptions {
 	 * The marketplace block list. A download checks every address it is sent to against it. Git is
 	 * never allowed to follow an HTTP redirect, since its own hops cannot be checked.
 	 */
-	readonly blockedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
 	readonly timeoutMs?: number
 	/** The person asked to stop: Git is killed, a download is dropped, nothing is kept. */
 	readonly signal?: AbortSignal
