@@ -229,6 +229,29 @@ describe('pattern entries', () => {
 		)
 	})
 
+	it('a host pattern also judges the host a download contacts, not only the repository it folds into', () => {
+		const raw = git('https://raw.githubusercontent.com/o/r/main/m.json')
+		const content = '^raw\\.githubusercontent\\.com$'
+		expect(isBlockedSource(raw, host(content))).toBe(true)
+		expect(isBlockedSource(raw, host('^github\\.com$'))).toBe(true)
+		expect(sourceRefusal(raw, { allowed: host('github\\.com') })).toBe('not-allowed')
+		expect(sourceRefusal(raw, { allowed: host('raw\\.githubusercontent\\.com') })).toBeUndefined()
+		const scp = git('git@git.corp.example:team/r.git')
+		expect(isBlockedSource(scp, host('^git\\.corp\\.example$'))).toBe(true)
+		expect(isBlockedSource(git('https://other.example/a.git'), host(content))).toBe(false)
+	})
+
+	it('an allow entry with no ref admits every ref; a ref on the entry pins it', () => {
+		const at = (ref: string) => ({ source: 'github', repo: 'corp/plugins', ref })
+		expect(sourceRefusal(at('any-branch'), { allowed: ['corp/plugins'] })).toBeUndefined()
+		expect(
+			sourceRefusal(at('any-branch'), { allowed: [{ address: 'corp/plugins' }] }),
+		).toBeUndefined()
+		expect(
+			sourceRefusal(at('any-branch'), { allowed: [{ address: 'corp/plugins', ref: 'v1' }] }),
+		).toBe('not-allowed')
+	})
+
 	it('a host pattern names no folder, and a path pattern names no remote source', () => {
 		expect(isBlockedSource(folder('/work/market'), host('.*'))).toBe(false)
 		expect(sourceRefusal(folder('/work/market'), { allowed: host('.*') })).toBe('not-allowed')

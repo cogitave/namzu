@@ -69,6 +69,8 @@ export type Refusal = 'blocked' | 'not-allowed'
 interface Target {
 	/** `host/path` of a remote source. */
 	readonly key?: string
+	/** The host a download of a url or git source contacts, before address normalising folds content hosts into the repository's. */
+	readonly literalHost?: string
 	/** The branch, tag or commit ids a remote source asks for: its `ref` and its pinned `sha`. */
 	readonly refs?: readonly string[]
 	/** A local path as written, before it was resolved (a block pattern is tested against both). */
@@ -108,10 +110,27 @@ function targetOf(source: SourceLike): Target {
 			refs: refsOf(source),
 		}
 	if (source.source === 'git' || source.source === 'url')
-		return { key: normalizeAddress(String(source.url)), refs: refsOf(source) }
+		return {
+			key: normalizeAddress(String(source.url)),
+			refs: refsOf(source),
+			literalHost: literalHostOf(String(source.url)),
+		}
 	if (typeof source.path === 'string' && source.path !== '')
 		return { path: comparablePath(source.path), rawPath: source.path }
 	return {}
+}
+
+/** The host name a url or an scp-style git address names, lower case, or `undefined`. */
+function literalHostOf(address: string): string | undefined {
+	const text = address.trim()
+	try {
+		const host = new URL(text).hostname.toLowerCase().replace(/\.$/, '')
+		if (host !== '') return host
+	} catch {
+		// Not a URL: the scp form `user@host:path` is tried next.
+	}
+	const scp = /^(?:[^@/\s]+@)?([^:/\s]+):/.exec(text)
+	return scp?.[1]?.toLowerCase()
 }
 
 /** `host/path` of a remote source, as an entry is compared with it, or `undefined` for a local one. */
@@ -206,7 +225,13 @@ function entryMatches(raw: PolicyEntry, target: Target, mode: Direction): boolea
 	if (typeof raw === 'object' && raw !== null) {
 		if ('hostPattern' in raw) {
 			if (target.key === undefined) return false
-			return patternMatches(raw.hostPattern, [hostOf(target.key)], mode, 'i')
+			// A block pattern also covers the content host a download contacts (raw.githubusercontent.com);
+			// an allow pattern must hold for the host actually contacted, as it is written.
+			const normalised = hostOf(target.key)
+			const literal = target.literalHost
+			const subjects =
+				literal === undefined ? [normalised] : mode === 'allow' ? [literal] : [normalised, literal]
+			return patternMatches(raw.hostPattern, subjects, mode, 'i')
 		}
 		if ('pathPattern' in raw) {
 			if (target.path === undefined) return false

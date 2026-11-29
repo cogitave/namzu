@@ -327,7 +327,9 @@ bare host or a path) and a branch, tag or commit id.
   covered by an entry that names a ref: to refuse the repository, write the entry without `ref`.
   An entry with no `ref` covers every ref, as the string form does.
 - **In the allow list** it admits only that ref: a source with another ref, or with none, is not
-  admitted. An entry with no `ref` admits every ref, as the string form does.
+  admitted. An entry with no `ref` admits every ref, as the string form does, so it
+  pins nothing: to hold installs to a branch or tag, list it with `ref`. (This differs from a policy
+  that admits only a source with no ref; Namzu keeps the string form's meaning.)
 
 The ref is a branch, tag or commit id Namzu would pass to Git; anything else is refused when the
 settings load.
@@ -342,9 +344,14 @@ plugins:
 ### Pattern entries
 
 `{ hostPattern }` is a regular expression over the host of a remote source (`github.com` for a GitHub
-repository, the normalised host of a git or https address), and `{ pathPattern }` one over the path of a
+repository, the host a git or https address contacts), and `{ pathPattern }` one over the path of a
 folder or file source. A host pattern never matches a folder, and a path pattern never matches a remote
 source. Host matching ignores letter case; path matching follows the file system (see below).
+
+A block pattern is tried against both the host a download contacts and the repository host Namzu
+folds it into, so `^raw\.githubusercontent\.com$` blocks a raw catalogue link and `^github\.com$`
+blocks it too. An allow pattern is tried against the host actually contacted, so an address on
+`raw.githubusercontent.com` needs a pattern that admits that host.
 
 - **In the allow list** the pattern must match the **whole** host or path (it is anchored at both
   ends), so `git\.corp\.example` does not admit `git.corp.example.evil.net`.
@@ -359,7 +366,12 @@ the pattern counts as unusable for that source: the block list refuses it and th
 admit it. A pattern that reaches the check regardless of this (a settings bug) does the same.
 
 On macOS and Windows, where paths are compared without regard to letter case, `pathPattern` is too:
-`^/Users/Shared/Approved/` matches `/users/shared/approved/x`. On Linux it keeps its case.
+`^/Users/Shared/Approved/` matches `/users/shared/approved/x` in a block list. On Linux it keeps its case.
+
+In an allow list the whole path must match, so write `^/Users/Shared/Approved/.*` (a pattern that
+ends at the folder, such as `^/work/`, admits nothing). A path is tested as Namzu resolves it
+(absolute, with `/` separators and links followed), never as typed, so a Windows pattern is written
+over `c:/approved/.*`, not `C:\\Approved\\`.
 
 Both new forms apply on every route the string forms do: adding, refreshing, installing from and
 updating a marketplace, every catalog entry's own address, a folder or file install, and an installed
@@ -414,7 +426,9 @@ What stays: the managed file's own entries and servers, what plugins ship (their
 agents, hook entries and servers, judged by the marketplace lists above) and the built-in skills. A
 name that is not one of the four surfaces is refused when the settings load: it would lock nothing.
 A list that names some surfaces leaves the others as they were. The setting is dropped from the user,
-project and local files, so none of them can unset it. It composes with the marketplace lists: they
+project and local files, so none of them can unset it. `--plugin-dir` is not part of the lock: a launch folder is judged by no list, so a person can still
+carry their own skills, agents, hooks and servers in with it. Set `plugins.disableLaunchSources: true`
+as well to close that. It composes with the marketplace lists: they
 decide which plugins may exist, this decides that nothing else customises the session.
 
 `namzu skills list`, `namzu mcp list`, `namzu hooks` and `/status` say which surfaces are locked, so a
