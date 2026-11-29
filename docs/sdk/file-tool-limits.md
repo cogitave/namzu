@@ -214,9 +214,9 @@ host binary does not exist: files over 5 MB, binaries and symlinks are skipped, 
 (see [Bounded file discovery](file-discovery.md#ignore-files-and-the-entry-bound)). A sandbox reports no
 modification times, so its file list is in path order. Host file-list results are sorted newest first before offset/limit are applied; ties use path order. File reads use the same bounded IO as `read` with a 5 MiB ceiling even if a file grows after discovery. A read that cannot complete within that ceiling marks the search incomplete rather than claiming an exhaustive no-match result.
 
-`glob` keeps its independent 500-path cap and reports it as a note on a successful result. On the host it collects every match (up to 50,000 files), sorts newest modification first (ties by path) and then caps, so the 500 shown are the newest; the note says how many matched (`data.total` carries the count). A sandbox reports no modification times, so its `glob` keeps the walk's order and stops at 500.
+`glob` keeps its independent 500-path cap and reports it as a note on a successful result. On the host it collects every match (up to 10,000 matches), sorts newest modification first (ties by path) and then caps, so the 500 shown are the newest; the note says how many matched (`data.total` carries the count). A sandbox reports no modification times, so its `glob` keeps the walk's order and stops at 500.
 
-The search time budget is 12 seconds and the tool deadline 3 seconds past it. `NAMZU_SEARCH_TIMEOUT_SECONDS` (a positive whole number of seconds, read once when the SDK loads) sets the budget for `glob` and `grep`; a bad value falls back to 12.
+The search time budget is 12 seconds and the tool deadline 3 seconds past it. `NAMZU_SEARCH_TIMEOUT_SECONDS` (a positive whole number of seconds, read once when the SDK loads) sets the budget for `glob` and `grep`; a bad value, or one above 600, falls back to 12.
 
 ## The combined result budget
 

@@ -28,7 +28,7 @@ fails before enumeration. Expansion cannot introduce a path outside the root.
 Matching and directory pruning share one parsed, per-path-component grammar,
 including hidden-name behavior in grouped wildcard alternatives.
 
-The tool reports at most 500 paths, newest modification first on the host (a sandbox reports no times and keeps the walk's order). On the host it collects up to 50,000 matches, sorts, then caps, and the notice says how many matched; in a sandbox it asks the enumerator for one additional
+The tool reports at most 500 paths, newest modification first on the host (a sandbox reports no times and keeps the walk's order). On the host it collects up to 10,000 matches, sorts, then caps, and the notice says how many matched; in a sandbox it asks the enumerator for one additional
 match so the result can distinguish a complete list from a truncated one.
 `data.truncated` and an output notice identify limited or incomplete results.
 A limit is a normal result, not a failure: the 500-path cap, the examined-entry
