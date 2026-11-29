@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { zodToJsonSchema } from '../../../registry/tool/json-schema.js'
+import { findPortableSchemaViolations } from '../../../registry/tool/portable.js'
+import { renderToolSchema } from '../../../registry/tool/schema.js'
 
 import type { MCPJsonSchema } from '../../../types/connector/index.js'
 import { mcpJsonSchemaToZod } from '../adapter.js'
@@ -234,6 +236,104 @@ describe('allOf', () => {
 			$defs: { Base: { type: 'object', properties: { id: { type: 'string' } } } },
 		})
 		expect(rendered.properties.id.type).toBe('string')
+	})
+})
+
+describe('root unions', () => {
+	it('shows the model every branch of a root anyOf', () => {
+		const rendered = render({
+			anyOf: [
+				{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+				{ type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+			],
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members).toHaveLength(2)
+		expect(members[0].properties.query.type).toBe('string')
+		expect(members[1].properties.url.type).toBe('string')
+	})
+
+	it('shows every branch of a root oneOf too', () => {
+		const rendered = render({
+			oneOf: [
+				{ type: 'object', properties: { text: { type: 'string' } } },
+				{ type: 'object', properties: { n: { type: 'integer' } } },
+			],
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members).toHaveLength(2)
+		expect(members[0].properties.text.type).toBe('string')
+		expect(members[1].properties.n.type).toBe('integer')
+	})
+
+	it('reads a branch written without an explicit object type', () => {
+		// The common spelling in the wild: the branch carries `properties`
+		// and `required` and no `type`, which the property-level converter
+		// reads as "anything".
+		const rendered = render({
+			anyOf: [
+				{ properties: { a: { type: 'string' } }, required: ['a'] },
+				{ type: 'object', properties: { b: { type: 'string' } } },
+			],
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members[0].properties.a.type).toBe('string')
+		expect(members[0].required).toEqual(['a'])
+		expect(members[1].properties.b.type).toBe('string')
+	})
+
+	it('accepts a call matching either branch and refuses one matching neither', () => {
+		// The real damage: the whole union was dropped, so the tool was
+		// registered as taking no arguments and every declared field was
+		// rejected by the server a round trip later.
+		const zod = mcpJsonSchemaToZod(
+			asSchema({
+				anyOf: [
+					{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+					{ type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+				],
+			}),
+		)
+
+		expect(zod.safeParse({ query: 'x' }).success).toBe(true)
+		expect(zod.safeParse({ url: 'https://example.test' }).success).toBe(true)
+		expect(zod.safeParse({}).success).toBe(false)
+	})
+
+	it('reaches the provider wire as a union, not an empty object', () => {
+		// The rendering boundary reads draft-07 and hands the result to
+		// wires namzu has not measured, so the union has to survive that
+		// pass and clear the portability check rather than being refused.
+		const wire = renderToolSchema(
+			mcpJsonSchemaToZod(
+				asSchema({
+					anyOf: [
+						{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+						{ type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+					],
+				}),
+			),
+		)
+
+		const members = wire.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members).toHaveLength(2)
+		expect(members[0].properties.query.type).toBe('string')
+		expect(members[1].properties.url.type).toBe('string')
+		expect(findPortableSchemaViolations(wire)).toEqual([])
+	})
+
+	it('resolves refs inside a branch', () => {
+		const rendered = render({
+			anyOf: [{ $ref: '#/$defs/ByQuery' }, { type: 'object', properties: { n: { type: 'integer' } } }],
+			$defs: { ByQuery: { type: 'object', properties: { query: { type: 'string' } } } },
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members[0].properties.query.type).toBe('string')
+		expect(members[1].properties.n.type).toBe('integer')
 	})
 })
 

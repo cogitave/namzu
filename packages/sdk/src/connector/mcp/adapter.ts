@@ -84,7 +84,24 @@ function objectToZod(rawSchema: Record<string, unknown>, depth: number): z.ZodTy
 	const schema = Array.isArray(allOf) && allOf.length > 0 ? mergeAllOf(allOf, rawSchema) : rawSchema
 
 	const properties = schema.properties as Record<string, unknown> | undefined
-	if (!properties || Object.keys(properties).length === 0) {
+	const hasProperties = properties !== undefined && Object.keys(properties).length > 0
+
+	// A root union says "one of these argument shapes", and it used to
+	// vanish here for the same reason a root `allOf` did: `properties` is
+	// undefined on `{ anyOf: [...] }`, so the schema fell to the empty-object
+	// branch below and the tool was bridged to the model as taking no
+	// arguments at all. A server that spelled out two alternative payloads
+	// had every field of both dropped from the description, and its calls
+	// came back rejected for fields the model was never shown. Only taken
+	// when the root declares no properties of its own: `properties` beside a
+	// union is an intersection of the two, which the object reading below
+	// already covers.
+	const composite = (schema.anyOf ?? schema.oneOf) as unknown[] | undefined
+	if (!hasProperties && Array.isArray(composite) && composite.length > 0) {
+		return rootUnionToZod(composite, depth)
+	}
+
+	if (!hasProperties) {
 		return closeOrOpen(z.object({}), schema, depth)
 	}
 	if (depth >= MAX_CONVERSION_DEPTH) return z.record(z.string(), z.unknown())
@@ -98,6 +115,47 @@ function objectToZod(rawSchema: Record<string, unknown>, depth: number): z.ZodTy
 	}
 
 	return closeOrOpen(z.object(shape), schema, depth)
+}
+
+/**
+ * Convert a root `anyOf`/`oneOf` into a union of the argument shapes it
+ * declares.
+ *
+ * The wire reads `anyOf` in both dialects namzu emits — `registry/tool/
+ * portable.ts` recommends it as the replacement for the `type: [...]` list
+ * some wires refuse — so the union survives the round trip and the members
+ * and their properties reach the model, instead of the empty object a root
+ * union used to collapse to.
+ *
+ * A single-member union is returned unwrapped, matching the property-level
+ * conversion in `baseTypeToZod`: an `anyOf` of one would only cost prompt
+ * bytes.
+ */
+function rootUnionToZod(members: readonly unknown[], depth: number): z.ZodType {
+	if (depth >= MAX_CONVERSION_DEPTH) return z.record(z.string(), z.unknown())
+	const converted = members.map((member) => unionMemberToZod(member, depth + 1))
+	return converted.length === 1
+		? (converted[0] as z.ZodType)
+		: z.union(converted as [z.ZodType, z.ZodType, ...z.ZodType[]])
+}
+
+/**
+ * Convert one member of a root union.
+ *
+ * The branches of a tool's root union are argument OBJECTS, and a server
+ * commonly writes each one without repeating `type: 'object'` — the
+ * `properties` and `required` keys alone carry the shape. Routing those
+ * through `jsonSchemaPropertyToZod` would read the missing type as
+ * "anything", so an object-shaped member is converted as an object; every
+ * other member (a bare `{ type: 'string' }`, say) takes the ordinary
+ * property path.
+ */
+function unionMemberToZod(member: unknown, depth: number): z.ZodType {
+	if (typeof member !== 'object' || member === null) return z.unknown()
+	const schema = member as Record<string, unknown>
+	const objectShaped =
+		schema.type === 'object' || schema.properties !== undefined || Array.isArray(schema.allOf)
+	return objectShaped ? objectToZod(schema, depth) : jsonSchemaPropertyToZod(schema, depth)
 }
 
 /**
