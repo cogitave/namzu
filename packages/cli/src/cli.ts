@@ -8,6 +8,7 @@
  */
 
 import { resolve } from 'node:path'
+import { applyPromptSettings, promptSettingsFromOptions } from './context/prompt-settings.js'
 import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
@@ -1021,6 +1022,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				return
 			}
 			const buildTuiContext = (resolvedCtx: ResolvedCommandContext, cwd: string) => {
+				// The clock and zone the screen draws are read before the first row is drawn, not when a session starts.
+				applyPromptSettings(promptSettingsFromOptions(resolvedCtx.config))
 				const launchMcp = runtime().launchMcpServers(
 					resolvedCtx.config.mcpServers,
 					launchOpts.mcpConfig ?? [],
@@ -1145,6 +1148,15 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.effort ? { savedEffort: resolvedCtx.config.effort } : {}),
 					...(resolvedCtx.config.closingSummary === false ? { closingSummary: false } : {}),
 					...(resolvedCtx.config.agentSettings === false ? { agentSettings: false } : {}),
+					...(resolvedCtx.config.instructionExcludes?.length
+						? { instructionExcludes: resolvedCtx.config.instructionExcludes }
+						: {}),
+					...(resolvedCtx.config.includeGitInstructions === false
+						? { includeGitInstructions: false }
+						: {}),
+					...(resolvedCtx.config.language ? { language: resolvedCtx.config.language } : {}),
+					...(resolvedCtx.config.timeZone ? { timeZone: resolvedCtx.config.timeZone } : {}),
+					...(resolvedCtx.config.timeFormat ? { timeFormat: resolvedCtx.config.timeFormat } : {}),
 					...(resolvedCtx.config.outputStyle
 						? { outputStyle: resolvedCtx.config.outputStyle }
 						: {}),
