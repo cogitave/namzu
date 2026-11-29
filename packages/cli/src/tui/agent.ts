@@ -298,7 +298,7 @@ import {
 import { composeFilePlacementGuidance } from '../context/file-placement.js'
 import { AGENT_LAUNCH_TOOL, FOREGROUND_BASH_DESCRIPTION } from '../context/identity.js'
 import { ProjectInstructionTracker } from '../context/project-tracker.js'
-import { applyPromptSettings, promptSettingsFromOptions } from '../context/prompt-settings.js'
+import { applyPromptSettingsFromOptions } from '../context/prompt-settings.js'
 import {
 	type ResolvedSandbox,
 	type SandboxSummary,
@@ -3899,7 +3899,7 @@ export async function createAgentSession(
 		}
 	}
 	// What the model is told about git, the language and the time is read from here on, in every place that composes it.
-	applyPromptSettings(promptSettingsFromOptions(options))
+	applyPromptSettingsFromOptions(options)
 	const projectInstructions = new ProjectInstructionTracker(cwd, {
 		...(options.bare ? { disabled: true } : {}),
 		...(options.instructionExcludes?.length ? { excludes: options.instructionExcludes } : {}),

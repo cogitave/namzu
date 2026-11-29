@@ -59,3 +59,16 @@ export function promptSettingsFromOptions(options: {
 		...(options.timeFormat ? { timeFormat: options.timeFormat } : {}),
 	}
 }
+
+/**
+ * Apply what a session option carries, but only when it carries something. A
+ * session started for another purpose (a pal dispatch, a learning pass) names
+ * no keys, and must not return the process to the defaults under a screen that
+ * already reads them.
+ */
+export function applyPromptSettingsFromOptions(
+	options: Parameters<typeof promptSettingsFromOptions>[0],
+): void {
+	const next = promptSettingsFromOptions(options)
+	if (Object.keys(next).length > 0) applyPromptSettings(next)
+}

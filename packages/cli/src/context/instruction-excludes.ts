@@ -16,7 +16,7 @@ import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 
-import { globToRegExp } from './instruction-glob.js'
+import { escapeGlobLiteral, globToRegExp } from './instruction-glob.js'
 
 export type InstructionExclude = (path: string) => boolean
 
@@ -34,6 +34,17 @@ function realOrSelf(path: string): string {
 	}
 }
 
+/** Escape the longest of `prefixes` that `path` starts with; the rest stays a glob. */
+function escapePrefix(path: string, prefixes: readonly string[]): string {
+	const hit = [...prefixes]
+		.sort((a, b) => b.length - a.length)
+		.find(
+			(prefix) => path === prefix || path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
+		)
+	if (!hit) return path
+	return escapeGlobLiteral(hit) + path.slice(hit.length)
+}
+
 /** The test for a list of patterns; `undefined` when the list excludes nothing. */
 export function compileInstructionExcludes(
 	patterns: readonly string[] | undefined,
@@ -46,16 +57,29 @@ export function compileInstructionExcludes(
 	for (const raw of patterns) {
 		let pattern = slashed(raw.trim())
 		if (pattern.length === 0) continue
-		if (pattern === '~' || pattern.startsWith('~/'))
+		// The pattern's own glob characters are the person's; the folders put in front of it are literal.
+		const globby = GLOB_CHARACTERS.test(pattern)
+		const literalPrefixes: string[] = []
+		if (pattern === '~' || pattern.startsWith('~/')) {
 			pattern = slashed(join(homedir(), pattern.slice(1)))
+			literalPrefixes.push(slashed(homedir()))
+		}
 		const rooted = isAbsolute(pattern) || /^[A-Za-z]:\//.test(pattern)
 		if (!rooted && !pattern.startsWith('**')) pattern = slashed(resolve(projectRoot, pattern))
+		// The project's own folders may carry glob characters in their names; a pattern that starts inside them still names them.
+		let dir = slashed(resolve(projectRoot))
+		for (;;) {
+			literalPrefixes.push(dir)
+			const up = slashed(resolve(dir, '..'))
+			if (up === dir) break
+			dir = up
+		}
 		try {
-			expressions.push(globToRegExp(fold(pattern)))
+			expressions.push(globToRegExp(fold(escapePrefix(pattern, literalPrefixes))))
 			// An absolute pattern through a link names the link's target as well.
-			if (rooted && !GLOB_CHARACTERS.test(pattern)) {
+			if (rooted && !globby) {
 				const real = slashed(realOrSelf(pattern))
-				if (real !== pattern) expressions.push(globToRegExp(fold(real)))
+				if (real !== pattern) expressions.push(globToRegExp(fold(escapeGlobLiteral(real))))
 			}
 		} catch {
 			// A pattern that is not a valid expression excludes nothing.

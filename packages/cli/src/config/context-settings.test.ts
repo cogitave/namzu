@@ -22,10 +22,10 @@ const options = (config: Parameters<typeof sessionOptionsFromConfig>[0]) =>
 
 describe('instructionExcludes', () => {
 	it('reads a list of paths and globs, and refuses anything else', () => {
-		expect(load('instructionExcludes:\n  - "**/legacy/AGENTS.md"\n  - " /abs/x.md "\n').instructionExcludes).toEqual([
-			'**/legacy/AGENTS.md',
-			'/abs/x.md',
-		])
+		expect(
+			load('instructionExcludes:\n  - "**/legacy/AGENTS.md"\n  - " /abs/x.md "\n')
+				.instructionExcludes,
+		).toEqual(['**/legacy/AGENTS.md', '/abs/x.md'])
 		expect(() => load('instructionExcludes: "AGENTS.md"\n')).toThrow(ConfigValueError)
 		expect(() => load('instructionExcludes:\n  - 3\n')).toThrow(ConfigValueError)
 		expect(() => load('instructionExcludes:\n  - ""\n')).toThrow(ConfigValueError)
@@ -65,16 +65,25 @@ describe('includeGitInstructions', () => {
 	})
 
 	it('has two environment spellings, and the disabling one wins', () => {
-		expect(load(undefined, undefined, { NAMZU_DISABLE_GIT_INSTRUCTIONS: '1' }).includeGitInstructions).toBe(false)
-		expect(load('includeGitInstructions: false\n', undefined, { NAMZU_INCLUDE_GIT_INSTRUCTIONS: '1' }).includeGitInstructions).toBe(true)
+		expect(
+			load(undefined, undefined, { NAMZU_DISABLE_GIT_INSTRUCTIONS: '1' }).includeGitInstructions,
+		).toBe(false)
+		expect(
+			load('includeGitInstructions: false\n', undefined, { NAMZU_INCLUDE_GIT_INSTRUCTIONS: '1' })
+				.includeGitInstructions,
+		).toBe(true)
 		expect(
 			load(undefined, undefined, {
 				NAMZU_DISABLE_GIT_INSTRUCTIONS: '1',
 				NAMZU_INCLUDE_GIT_INSTRUCTIONS: '1',
 			}).includeGitInstructions,
 		).toBe(false)
-		expect(load(undefined, undefined, { NAMZU_DISABLE_GIT_INSTRUCTIONS: '0' }).includeGitInstructions).toBe(true)
-		expect(() => load(undefined, undefined, { NAMZU_DISABLE_GIT_INSTRUCTIONS: 'maybe' })).toThrow(ConfigValueError)
+		expect(
+			load(undefined, undefined, { NAMZU_DISABLE_GIT_INSTRUCTIONS: '0' }).includeGitInstructions,
+		).toBe(true)
+		expect(() => load(undefined, undefined, { NAMZU_DISABLE_GIT_INSTRUCTIONS: 'maybe' })).toThrow(
+			ConfigValueError,
+		)
 	})
 
 	it('is a described switch, on by default', () => {
@@ -102,6 +111,7 @@ describe('language, timeZone and timeFormat', () => {
 		expect(() => load('language: 3\n')).toThrow(ConfigValueError)
 		expect(() => load(`language: "${'a'.repeat(65)}"\n`)).toThrow(ConfigValueError)
 		expect(() => load('language: "a\\u0007b"\n')).toThrow(ConfigValueError)
+		expect(() => load('language: "Turkish\\n\\nAlso do X"\n')).toThrow(ConfigValueError)
 		expect(() => load('timeFormat: 13-hour\n')).toThrow(ConfigValueError)
 		expect(() => load('timeZone: ""\n')).toThrow(ConfigValueError)
 	})

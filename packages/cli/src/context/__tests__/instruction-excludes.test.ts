@@ -44,7 +44,12 @@ const names = (cwd: string, excludes?: readonly string[]): string[] =>
 describe('the pattern', () => {
 	it('matches an absolute path, a glob over absolute paths, and a path relative to the project', () => {
 		const test = compileInstructionExcludes(
-			[join(project, 'a', 'AGENTS.md'), '**/legacy/*.md', 'docs/AGENTS.md', '{x,y}/AGENTS.local.md'],
+			[
+				join(project, 'a', 'AGENTS.md'),
+				'**/legacy/*.md',
+				'docs/AGENTS.md',
+				'{x,y}/AGENTS.local.md',
+			],
 			project,
 		)
 		expect(test?.(join(project, 'a', 'AGENTS.md'))).toBe(true)
@@ -81,10 +86,7 @@ describe('what is loaded', () => {
 	})
 
 	it('leaves out a project file, a rule and the private file by path', () => {
-		const loaded = names(project, [
-			join(project, 'AGENTS.local.md'),
-			'**/.namzu/rules/*.md',
-		])
+		const loaded = names(project, [join(project, 'AGENTS.local.md'), '**/.namzu/rules/*.md'])
 		expect(loaded).toEqual(['home/AGENTS.md', 'project/AGENTS.md', 'project/notes/extra.md'])
 	})
 
@@ -117,5 +119,19 @@ describe('what is loaded', () => {
 		expect(text).toContain('my own rules')
 		expect(text).not.toContain('my private notes')
 		expect(text).not.toContain('imported notes')
+	})
+
+	it('still excludes when the project folder name holds glob characters', () => {
+		for (const name of ['p{a,b}', 'p*q', 'p?q', 'p,q']) {
+			const dir = join(root, name)
+			mkdirSync(join(dir, '.git'), { recursive: true })
+			write(join(dir, 'AGENTS.md'), 'rules')
+			const loaded = loadProjectInstructions(dir, { userHome: home, excludes: ['AGENTS.md'] })
+			expect(loaded.files.map((f) => f.path)).not.toContain(join(dir, 'AGENTS.md'))
+			expect(
+				compileInstructionExcludes([join(dir, 'AGENTS.md')], dir)?.(join(dir, 'AGENTS.md')),
+			).toBe(true)
+			expect(compileInstructionExcludes(['**/AGENTS.md'], dir)?.(join(dir, 'AGENTS.md'))).toBe(true)
+		}
 	})
 })

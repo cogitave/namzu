@@ -441,7 +441,7 @@ export function composeEnvironmentPrompt(
 	}
 	if (facts.language) {
 		lines.push(
-			`Write your replies to the person in ${facts.language}, and explanations, comments and questions to them. Code, commands, file names and quoted tool output stay as they are.`,
+			`Write your replies, explanations and questions to the person in ${facts.language}. Code, commands, file names and quoted tool output stay as they are.`,
 		)
 	}
 	if (facts.osVersion) lines.push(`Host OS version: ${facts.osVersion}.`)

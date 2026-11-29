@@ -1377,7 +1377,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ kind: 'list', itemLabel: 'path or pattern', placeholder: '**/legacy/AGENTS.md' },
 		{
 			group: 'folders',
-			keywords: ['exclude', 'claude md excludes', 'ignore instructions', 'skip AGENTS.md'],
+			keywords: ['exclude', 'ignore instructions', 'skip AGENTS.md'],
 			default: [],
 		},
 	),

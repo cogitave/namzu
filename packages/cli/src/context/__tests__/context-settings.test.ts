@@ -18,7 +18,12 @@ import {
 	readEnvironmentFacts,
 } from '../environment.js'
 import { displayZone, messageTimeNote, namedZone } from '../message-time.js'
-import { applyPromptSettings, promptSettingsFromOptions } from '../prompt-settings.js'
+import {
+	applyPromptSettings,
+	applyPromptSettingsFromOptions,
+	promptSettings,
+	promptSettingsFromOptions,
+} from '../prompt-settings.js'
 
 let root: string
 
@@ -71,6 +76,20 @@ describe('includeGitInstructions', () => {
 		expect(reminder).not.toMatch(/feature-x|on branch|git repository/iu)
 	})
 
+	it('is not reset by a session that carries no prompt settings', () => {
+		applyPromptSettingsFromOptions({
+			language: 'Turkish',
+			timeZone: 'Europe/Istanbul',
+			timeFormat: '24-hour',
+		})
+		applyPromptSettingsFromOptions({})
+		expect(promptSettings()).toEqual({
+			language: 'Turkish',
+			timeZone: 'Europe/Istanbul',
+			timeFormat: '24-hour',
+		})
+	})
+
 	it('is carried by the session option only when it is false', () => {
 		expect(promptSettingsFromOptions({ includeGitInstructions: false })).toEqual({
 			includeGitInstructions: false,
@@ -86,7 +105,9 @@ describe('language', () => {
 
 		applyPromptSettings({ language: 'Turkish' })
 		const told = composeEnvironmentPrompt(await readEnvironmentFacts(root), { stable: true })
-		expect(told).toContain('Write your replies to the person in Turkish')
+		expect(told).toContain(
+			'Write your replies, explanations and questions to the person in Turkish',
+		)
 		// Code and commands are not translated.
 		expect(told).toContain('Code, commands, file names and quoted tool output stay as they are.')
 	})
@@ -94,10 +115,15 @@ describe('language', () => {
 
 describe('timeZone', () => {
 	it('reads the offset of a named zone at the moment, daylight saving included', () => {
-		expect(namedZone(LATE, 'Europe/Istanbul')).toEqual({ offsetMinutes: 180, name: 'Europe/Istanbul' })
+		expect(namedZone(LATE, 'Europe/Istanbul')).toEqual({
+			offsetMinutes: 180,
+			name: 'Europe/Istanbul',
+		})
 		expect(namedZone(LATE, 'America/New_York')?.offsetMinutes).toBe(-300)
 		// New York in July is on summer time.
-		expect(namedZone(new Date(Date.UTC(2026, 6, 1, 12)), 'America/New_York')?.offsetMinutes).toBe(-240)
+		expect(namedZone(new Date(Date.UTC(2026, 6, 1, 12)), 'America/New_York')?.offsetMinutes).toBe(
+			-240,
+		)
 		expect(namedZone(LATE, 'Not/AZone')).toBeUndefined()
 	})
 

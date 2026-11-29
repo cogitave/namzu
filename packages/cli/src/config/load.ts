@@ -1618,6 +1618,8 @@ const CONFIG_READERS: ConfigReaders = {
 		const text = proseSetting(v, context)
 		if (text.length > 64)
 			return invalidConfigValue(context, [], 'is a language name, 64 characters at most')
+		if (/[\r\n\u2028\u2029]/u.test(text))
+			return invalidConfigValue(context, [], 'is a language name on one line')
 		return text
 	},
 	timeZone: (v, context) => {
