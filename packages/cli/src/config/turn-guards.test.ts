@@ -235,3 +235,57 @@ it('hands the turn a change detector only when the caller has one for the direct
 	expect('outcome' in turnConfigFields(guards)).toBe(false)
 	expect('outcome' in turnConfigFields(guards, { detectChanges: undefined })).toBe(false)
 })
+
+it('reads the automatic-compaction switch and percent from the file', () => {
+	const options = fixture({})
+	writeFileSync(
+		join(options.cwd, 'namzu.config.json'),
+		JSON.stringify({ compaction: { autoCompact: false, autoCompactPercent: 60 } }),
+	)
+	expect(loadConfig(options).compaction).toEqual({ autoCompact: false, autoCompactPercent: 60 })
+})
+
+it.each([
+	[{ autoCompact: 'no' }, 'must be true or false'],
+	[{ autoCompactPercent: 0 }, 'from 1 to 100'],
+	[{ autoCompactPercent: 150 }, 'from 1 to 100'],
+	[{ autoCompactPercent: '70' }, 'from 1 to 100'],
+])('refuses a bad automatic-compaction setting %j', (compaction, wording) => {
+	const options = fixture({})
+	writeFileSync(join(options.cwd, 'namzu.config.json'), JSON.stringify({ compaction }))
+	expect(() => loadConfig(options)).toThrow(wording)
+})
+
+it('lets the environment turn automatic compaction off and set the percent, beside the file', () => {
+	takeConfigWarnings()
+	const options = fixture({})
+	writeFileSync(
+		join(options.cwd, 'namzu.config.json'),
+		JSON.stringify({ compaction: { strategy: 'structured', autoCompactPercent: 60 } }),
+	)
+	const config = loadConfig({
+		...options,
+		env: {
+			NAMZU_DISABLE_AUTO_COMPACT: '1',
+			NAMZU_AUTOCOMPACT_PCT: '80',
+			NAMZU_AUTO_COMPACT_WINDOW: '300k',
+		},
+	})
+	expect(config.compaction).toEqual({
+		strategy: 'structured',
+		autoCompact: false,
+		autoCompactPercent: 80,
+		autoCompactWindowTokens: 300_000,
+	})
+	expect(takeConfigWarnings()).toEqual([])
+})
+
+it('ignores the disable variable unless it says yes, and a percent that is no percent, with a warning', () => {
+	takeConfigWarnings()
+	const config = loadConfig({
+		...fixture({}),
+		env: { NAMZU_DISABLE_AUTO_COMPACT: '0', NAMZU_AUTOCOMPACT_PCT: '250' },
+	})
+	expect(config.compaction).toBeUndefined()
+	expect(takeConfigWarnings().join('\n')).toContain('NAMZU_AUTOCOMPACT_PCT')
+})

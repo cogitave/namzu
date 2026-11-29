@@ -385,6 +385,20 @@ export interface WorkflowCliConfig {
 export interface CompactionCliConfig {
 	/** Automatic-summary window, bounded by the real model context without redefining it. */
 	readonly autoCompactWindowTokens?: number
+	/**
+	 * `false` stops the compaction the context size starts. `/compact` still
+	 * works, and a prompt the provider refuses as too large is still relieved
+	 * once, so a conversation that outgrows the window is not lost mid-turn.
+	 * Default `true`. The environment variable `NAMZU_DISABLE_AUTO_COMPACT`
+	 * (`1` or `true`) turns it off.
+	 */
+	readonly autoCompact?: boolean
+	/**
+	 * Summarise when the context reaches this percent of the window (1 to 100).
+	 * Absent, the trigger is derived from the window less room for the reply.
+	 * The environment variable `NAMZU_AUTOCOMPACT_PCT` sets it.
+	 */
+	readonly autoCompactPercent?: number
 	/** Bounded historical evidence recall in recorded conversations. Default true; false disables it. */
 	readonly recallEvidence?: boolean
 	/** Resolve follow-up search references with a metered model call when recall is enabled. Default true. */

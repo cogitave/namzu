@@ -1800,6 +1800,16 @@ describe('/config recap and /recap', () => {
 	})
 })
 
+describe('/autocompact', () => {
+	it('hands its words to the screen, which owns the change', () => {
+		expect(runSlash('/autocompact off', context())).toEqual({
+			kind: 'autocompact',
+			args: ['off'],
+		})
+		expect(runSlash('/autocompact', context())).toEqual({ kind: 'autocompact', args: [] })
+	})
+})
+
 describe('/compact with instructions', () => {
 	it('carries the free text after the command', () => {
 		expect(runSlash('/compact keep the failing test names', context())).toEqual({

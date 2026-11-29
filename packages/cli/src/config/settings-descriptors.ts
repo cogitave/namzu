@@ -1738,6 +1738,30 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'long-conversations', keywords: ['soft target headroom', 'advanced'], default: 0.05 },
 	),
 	d(
+		'compaction.autoCompact',
+		'agent',
+		'Shorten automatically',
+		'Shorten the conversation when the context fills. Off, only /compact shortens it, and a prompt the provider refuses as too large is shortened once and retried.',
+		on,
+		{
+			group: 'long-conversations',
+			keywords: ['auto compact', 'autocompact', 'NAMZU_DISABLE_AUTO_COMPACT'],
+			default: true,
+		},
+	),
+	d(
+		'compaction.autoCompactPercent',
+		'agent',
+		'Shorten at this share of the window',
+		'Shorten the conversation when it reaches this percent of the model window. Absent, Namzu leaves room for the reply.',
+		num(1, 100, '%'),
+		{
+			group: 'long-conversations',
+			keywords: ['auto compact percent', 'NAMZU_AUTOCOMPACT_PCT'],
+			defaultText: 'room for the reply',
+		},
+	),
+	d(
 		'compaction.autoCompactWindowTokens',
 		'agent',
 		'Shorten at this size',

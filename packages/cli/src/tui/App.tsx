@@ -836,6 +836,7 @@ import { workingLabel } from './working-label.js'
 
 import type { BrowserControl } from '../browser/control.js'
 import { renderCheckpoints, renderRestore, renderRestoreNote } from '../checkpoints/store.js'
+import { runAutoCompactCommand } from '../integrations/compaction/auto-compact-switch.js'
 import { IDLE_COMPACTION_NOTICE } from '../integrations/compaction/idle-compaction.js'
 import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
@@ -16733,6 +16734,22 @@ function AppBody({
 							setShowTurnDuration(slash.on, {
 								cwd: ctx.cwd,
 								...(profile ? { profile } : {}),
+							}),
+						)
+						return
+					}
+					case 'autocompact': {
+						const saved = ctxRef.current.compaction
+						pushMessage(
+							'system',
+							runAutoCompactCommand(slash.args, {
+								autoCompact: saved?.autoCompact !== false,
+								...(saved?.autoCompactWindowTokens !== undefined
+									? { windowTokens: saved.autoCompactWindowTokens }
+									: {}),
+								...(saved?.autoCompactPercent !== undefined
+									? { percent: saved.autoCompactPercent }
+									: {}),
 							}),
 						)
 						return
