@@ -1410,11 +1410,7 @@ export function startMcpServers(
 			if (!record.toolsets.some((entry) => entry.tools().some((each) => each.name === name)))
 				return undefined
 			try {
-				const result = await record.client.callTool(
-					tool,
-					args,
-					signal ? { signal } : undefined,
-				)
+				const result = await record.client.callTool(tool, args, signal ? { signal } : undefined)
 				const read = mcpToolResultToToolResult(result)
 				return {
 					ok: read.success,

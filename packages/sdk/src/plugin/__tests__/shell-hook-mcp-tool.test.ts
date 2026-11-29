@@ -29,7 +29,10 @@ async function run(
 	entry: Parameters<typeof createShellHook>[1],
 	mcpToolCall?: ShellHookMcpToolCaller,
 ): Promise<{ action: string; reason?: string }> {
-	const hook = createShellHook('pre_tool_use', entry, { cwd: CWD, ...(mcpToolCall ? { mcpToolCall } : {}) })
+	const hook = createShellHook('pre_tool_use', entry, {
+		cwd: CWD,
+		...(mcpToolCall ? { mcpToolCall } : {}),
+	})
 	return (await hook.handler(context())) as { action: string; reason?: string }
 }
 
