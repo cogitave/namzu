@@ -1012,6 +1012,26 @@ export interface NamzuCliConfig {
 	 */
 	readonly additionalDirectories?: readonly string[]
 	/**
+	 * Instruction files to leave out, as absolute paths or globs (`**`, `*`, `?`, `{a,b}`) matched
+	 * against the file's absolute path with forward slashes; a leading `~/` is your home folder and a
+	 * path with no glob characters is also taken relative to the project. Lists from several files are
+	 * combined. Applies to the project's own files (`AGENTS.md`, `AGENTS.local.md`, rules and what they
+	 * include); the file in your Namzu home is never left out by it.
+	 */
+	readonly instructionExcludes?: readonly string[]
+	/**
+	 * Tell the model the repository facts (branch, worktree, `git status` and recent commits).
+	 * Default `true`; `false` leaves them out and the model reads them with a tool when it needs them.
+	 * `NAMZU_INCLUDE_GIT_INSTRUCTIONS` and `NAMZU_DISABLE_GIT_INSTRUCTIONS` override it.
+	 */
+	readonly includeGitInstructions?: boolean
+	/** The language replies are written in, by name, for example `Turkish`. Absent: follow the person's own. */
+	readonly language?: string
+	/** IANA zone for the times Namzu shows and tells the model, for example `Europe/Istanbul`. Absent: this computer's zone. An unknown name falls back to it. */
+	readonly timeZone?: string
+	/** `auto` (default: this computer's habit), `12-hour` or `24-hour`. */
+	readonly timeFormat?: 'auto' | '12-hour' | '24-hour'
+	/**
 	 * Screens to run against every tool result, by name.
 	 *
 	 * Absent runs the kernel's default: a result FRAMED as untrusted — a

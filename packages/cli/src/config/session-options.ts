@@ -51,6 +51,11 @@ export type ConfigSessionOptions = Pick<
 	| 'closingSummary'
 	| 'outputStyle'
 	| 'attribution'
+	| 'instructionExcludes'
+	| 'includeGitInstructions'
+	| 'language'
+	| 'timeZone'
+	| 'timeFormat'
 	| 'sandbox'
 	| 'decision'
 	| 'toolResultScreens'
@@ -92,6 +97,11 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 		'excluded: the terminal app and the desktop host mount the settings tools (`agentSettingsOn`); other hosts have no card to ask on',
 	outputStyle: 'outputStyle',
 	attribution: 'attribution',
+	instructionExcludes: 'instructionExcludes',
+	includeGitInstructions: 'includeGitInstructions',
+	language: 'language',
+	timeZone: 'timeZone',
+	timeFormat: 'timeFormat',
 	promptSuggestions:
 		'excluded: read by the terminal app after a reply, not by the session; no other host draws a suggestion',
 	archiveInactive:
@@ -170,6 +180,13 @@ export function sessionOptionsFromConfig(
 		...(config.closingSummary === false ? { closingSummary: false } : {}),
 		...(config.outputStyle ? { outputStyle: config.outputStyle } : {}),
 		...(config.attribution ? { attribution: config.attribution } : {}),
+		...(config.instructionExcludes?.length
+			? { instructionExcludes: config.instructionExcludes }
+			: {}),
+		...(config.includeGitInstructions === false ? { includeGitInstructions: false } : {}),
+		...(config.language ? { language: config.language } : {}),
+		...(config.timeZone ? { timeZone: config.timeZone } : {}),
+		...(config.timeFormat ? { timeFormat: config.timeFormat } : {}),
 		...(config.sandbox ? { sandbox: config.sandbox } : {}),
 		...(config.decision ? { decision: config.decision } : {}),
 		...(config.codeAnalysis ? { codeAnalysis: config.codeAnalysis } : {}),

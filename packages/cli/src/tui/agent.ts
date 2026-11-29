@@ -298,6 +298,7 @@ import {
 import { composeFilePlacementGuidance } from '../context/file-placement.js'
 import { AGENT_LAUNCH_TOOL, FOREGROUND_BASH_DESCRIPTION } from '../context/identity.js'
 import { ProjectInstructionTracker } from '../context/project-tracker.js'
+import { applyPromptSettings, promptSettingsFromOptions } from '../context/prompt-settings.js'
 import {
 	type ResolvedSandbox,
 	type SandboxSummary,
@@ -3163,6 +3164,16 @@ export interface AgentSessionOptions {
 	readonly closingSummary?: boolean
 	/** See `NamzuCliConfig.outputStyle`: a reply-style note after the working rules. */
 	readonly outputStyle?: string
+	/** See `NamzuCliConfig.instructionExcludes`: project instruction files to leave out. */
+	readonly instructionExcludes?: readonly string[]
+	/** See `NamzuCliConfig.includeGitInstructions`: only `false` is ever set. */
+	readonly includeGitInstructions?: boolean
+	/** See `NamzuCliConfig.language`. */
+	readonly language?: string
+	/** See `NamzuCliConfig.timeZone`. */
+	readonly timeZone?: string
+	/** See `NamzuCliConfig.timeFormat`. */
+	readonly timeFormat?: 'auto' | '12-hour' | '24-hour'
 	/** See `NamzuCliConfig.attribution`: text commits and pull request descriptions end with. */
 	readonly attribution?: string
 	/**
@@ -3887,8 +3898,11 @@ export async function createAgentSession(
 			return undefined
 		}
 	}
+	// What the model is told about git, the language and the time is read from here on, in every place that composes it.
+	applyPromptSettings(promptSettingsFromOptions(options))
 	const projectInstructions = new ProjectInstructionTracker(cwd, {
 		...(options.bare ? { disabled: true } : {}),
+		...(options.instructionExcludes?.length ? { excludes: options.instructionExcludes } : {}),
 		onLoaded: (file) => {
 			void instructionsLoaded(hookManager(), String(scope.sessionId), {
 				filePath: file.filePath,
@@ -4986,10 +5000,12 @@ export async function createAgentSession(
 			projectInstructionContext: (childCwd) =>
 				childCwd === cwd
 					? projectInstructions.createTurnContext()
-					: new ProjectInstructionTracker(
-							childCwd,
-							options.bare ? { disabled: true } : {},
-						).createTurnContext(),
+					: new ProjectInstructionTracker(childCwd, {
+							...(options.bare ? { disabled: true } : {}),
+							...(options.instructionExcludes?.length
+								? { excludes: options.instructionExcludes }
+								: {}),
+						}).createTurnContext(),
 			// Same argument as the instructions, one step further: a sub-agent that
 			// does not know what day it is dates a changelog entry from a training
 			// cut-off, and the parent reports the delegation as successful.
@@ -7979,7 +7995,8 @@ export async function createAgentSession(
 							: undefined
 						const [environmentFacts, turnSnapshot] = await Promise.all([
 							readEnvironmentFacts(cwd),
-							readTurnSnapshot(cwd),
+							// `includeGitInstructions` off: the status and recent commits are not recorded.
+							options.includeGitInstructions === false ? null : readTurnSnapshot(cwd),
 						])
 						const environmentPrompt = composeEnvironmentPrompt(
 							{
