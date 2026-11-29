@@ -5,6 +5,7 @@ import {
 	createScreenState,
 	filterModel,
 	focusKeys,
+	newSessionWorkspace,
 	screenKey,
 	screenPress,
 	screenWheel,
@@ -168,5 +169,30 @@ describe('the pointer', () => {
 		expect(state.scroll).toBe(10)
 		screenWheel(state, layout, -99)
 		expect(state.scroll).toBe(0)
+	})
+})
+
+describe('where a new session goes while a filter is on', () => {
+	it('is the first workspace the filter leaves, not one it hides', () => {
+		const full = sampleModel()
+		const state = createScreenState()
+		state.workspace = 'w-site'
+		state.boxText = 'scout-api'
+		state.focus = 'box'
+		const visible = filterModel(full, state.boxText)
+		expect(visible.workspaces.map((g) => g.id)).not.toContain('w-site')
+		expect(newSessionWorkspace(state, visible)).toBe('w-api')
+		expect(screenKey(state, visible, { kind: 'enter' })).toEqual({
+			kind: 'create',
+			workspace: 'w-api',
+			text: 'scout-api',
+		})
+	})
+
+	it('keeps the focused workspace while it is on screen, and the last one when nothing is', () => {
+		const state = createScreenState()
+		state.workspace = 'w-site'
+		expect(newSessionWorkspace(state, sampleModel())).toBe('w-site')
+		expect(newSessionWorkspace(state, filterModel(sampleModel(), 'zzzz'))).toBe('w-site')
 	})
 })

@@ -251,6 +251,29 @@ function nodeDetail(node: AgentNode, narrow: boolean): Span[] {
 	return out
 }
 
+/** `text` cut at its start to `max` columns, so the last parts of a path stay. */
+function clipStart(text: string, max: number): string {
+	if (max <= 0) return ''
+	if (width(text) <= max) return text
+	let out = ''
+	for (const ch of [...text].reverse()) {
+		if (width(`${ch}${out}`) > max - 1) break
+		out = `${ch}${out}`
+	}
+	return `…${out}`
+}
+
+/** The folder and the branch after a workspace's name: the branch stays, the folder gives way at its start. */
+function headerRest(path: string, git: string | undefined, room: number): string {
+	const lead = '  '
+	const tail = git ? `${SEP}${git}` : ''
+	const pathRoom = room - width(lead) - width(tail)
+	if (pathRoom >= 4) return `${lead}${clipStart(path, pathRoom)}${tail}`
+	// No room for a useful folder: the branch alone, or what fits of the folder.
+	if (git && width(lead) + width(git) <= room) return `${lead}${git}`
+	return clip(`${lead}${path}`, room)
+}
+
 function workspaceRow(
 	group: WorkspaceGroup,
 	columns: number,
@@ -275,10 +298,7 @@ function workspaceRow(
 	const right = width(counts) + MARGIN
 	const room = Math.max(0, columns - MARGIN - right - 1)
 	const name = clip(group.name, room)
-	const rest = clip(
-		`  ${[group.path, ...(git ? [git] : [])].join(SEP)}`,
-		Math.max(0, room - width(name)),
-	)
+	const rest = headerRest(group.path, git, Math.max(0, room - width(name)))
 	const spans: Span[] = [
 		collapsed ? span('▸ ', 'muted') : span(' '.repeat(MARGIN), 'text'),
 		span(name, 'text', true),
@@ -300,16 +320,17 @@ function treeRows(
 	now: number,
 	focusKey: string | undefined,
 	frame: number,
-): Line[] {
+): (() => Line)[] {
 	const narrow = columns < NARROW
-	const rows: Line[] = []
+	const rows: (() => Line)[] = []
 	const walk = (nodes: readonly AgentNode[], trail: readonly boolean[]) => {
 		nodes.forEach((node, index) => {
 			const last = index === nodes.length - 1
 			const guide = trail.map((more) => (more ? '│  ' : '   ')).join('')
 			const branch = last ? '└─ ' : '├─ '
 			const key = `n:${session.key}:${node.id}`
-			rows.push(
+			// Drawn only when the row is on screen: a long list costs what is visible.
+			rows.push(() =>
 				listRow({
 					columns,
 					lead: [
@@ -545,12 +566,13 @@ export function layoutAgentsScreen(input: ScreenInput): ScreenLayout {
 	}
 
 	// The list, row by row, remembering which row has focus and what each row is.
-	const list: Line[] = []
+	// Rows are kept as makers and only the ones in the window are drawn.
+	const list: (() => Line)[] = []
 	const keys: (string | undefined)[] = []
 	let focusAt = -1
-	const push = (line: Line, key?: string) => {
-		if (line.focus) focusAt = list.length
-		list.push(line)
+	const push = (line: Line | (() => Line), key?: string) => {
+		if (key !== undefined && key === input.focus) focusAt = list.length
+		list.push(typeof line === 'function' ? line : () => line)
 		keys.push(key)
 	}
 	if (model.workspaces.length === 0) {
@@ -571,11 +593,14 @@ export function layoutAgentsScreen(input: ScreenInput): ScreenLayout {
 	model.workspaces.forEach((group, index) => {
 		if (index > 0) push({ spans: [] })
 		const folded = input.collapsed?.has(group.id) === true
-		push(workspaceRow(group, columns, input.focus === `w:${group.id}`, folded), `w:${group.id}`)
+		push(
+			() => workspaceRow(group, columns, input.focus === `w:${group.id}`, folded),
+			`w:${group.id}`,
+		)
 		if (folded) return
 		for (const session of group.sessions) {
 			push(
-				sessionRow(session, columns, now, input.focus === `s:${session.key}`, frame),
+				() => sessionRow(session, columns, now, input.focus === `s:${session.key}`, frame),
 				`s:${session.key}`,
 			)
 			if (session.folded) continue
@@ -599,7 +624,7 @@ export function layoutAgentsScreen(input: ScreenInput): ScreenLayout {
 		start = Math.min(Math.max(0, list.length - room), Math.max(0, input.scroll))
 	else if (list.length > room && focusAt >= 0)
 		start = Math.min(list.length - room, Math.max(0, focusAt - room + 1))
-	const shown = list.slice(start, start + room)
+	const shown = list.slice(start, start + room).map((make) => make())
 	const shownKeys = keys.slice(start, start + room)
 	while (shown.length < room) {
 		shown.push({ spans: [] })

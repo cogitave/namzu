@@ -362,7 +362,7 @@ describe('a sub-agent waiting for approval', () => {
 
 	it('names a call by the first of its file, command or address, cut short and made one line', () => {
 		expect(
-			askOf('s', { name: 'bash', input: { command: `ls\n${'x'.repeat(200)}` } }).target,
+			askOf('s', { name: 'edit', input: { file_path: `src/${'x'.repeat(200)}` } }).target,
 		).toHaveLength(60)
 		expect(askOf('s', { name: 'webfetch', input: { url: 'https://a.test' } }).target).toBe(
 			'https://a.test',
@@ -442,5 +442,68 @@ describe('agents launched under one workflow name', () => {
 				completedAt: NOW - FEED_LINGER_MS - 1,
 			})
 		expect(buildAgentFeed({ ...none, agents: [done('a'), done('b')] }, NOW)).toEqual([])
+	})
+})
+
+describe('secrets never reach a row or the record', () => {
+	const SECRET = 'sk-live-ABCDEF1234567890'
+
+	it('shows the program of a command, never its text', () => {
+		const ask = askOf('s', {
+			name: 'Bash',
+			input: { command: `curl -H "Authorization: Bearer ${SECRET}" https://x` },
+		})
+		expect(ask.target).toBe('curl')
+		expect(JSON.stringify(ask)).not.toContain(SECRET)
+		expect(askOf('s', { name: 'Bash', input: { command: `API_KEY=${SECRET} make` } }).target).toBe(
+			undefined,
+		)
+		expect(askOf('s', { name: 'Bash', input: { command: '/usr/bin/ls -la' } }).target).toBe('ls')
+	})
+
+	it('keeps an address without its credentials or query, and a file as it is', () => {
+		expect(
+			askOf('s', { name: 'webfetch', input: { url: `https://u:p@a.test/x?token=${SECRET}#f` } })
+				.target,
+		).toBe('https://a.test/x')
+		expect(askOf('s', { name: 'edit', input: { file_path: 'db/schema.sql' } }).target).toBe(
+			'db/schema.sql',
+		)
+		expect(askOf('s', { name: 'grep', input: { pattern: SECRET } }).target).toBeUndefined()
+	})
+
+	it('takes secret-shaped text out of the session line', () => {
+		const lines = [
+			`Done.\nexport API_KEY=${SECRET}...`,
+			`Authorization: Bearer ${SECRET}`,
+			`used ${SECRET} to log in`,
+			'password: hunter2',
+			'clone https://user:pw@host.test/repo',
+		]
+		for (const reply of lines) {
+			const line = sessionDetailLine({ reply }) as string
+			expect(line).not.toMatch(/sk-live|hunter2|user:pw|ABCDEF/u)
+		}
+		expect(sessionDetailLine({ question: `Use ${SECRET}?` })).not.toContain(SECRET)
+		expect(sessionDetailLine({ reply: 'All 12 tests pass.' })).toBe('All 12 tests pass.')
+	})
+
+	it('takes it out of a row detail too', () => {
+		const out = buildAgentFeed(
+			{
+				agents: [
+					agent({
+						viewId: 'a',
+						status: 'working',
+						latestActivity: `calling with token=${SECRET}`,
+					}),
+				],
+				runs: [],
+				members: [],
+				jobs: [],
+			},
+			NOW,
+		)
+		expect(JSON.stringify(out)).not.toContain(SECRET)
 	})
 })

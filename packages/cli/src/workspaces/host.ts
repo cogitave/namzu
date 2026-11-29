@@ -10,6 +10,7 @@ import {
 	type ScreenState,
 	createScreenState,
 	filterModel,
+	newSessionWorkspace,
 	screenKey,
 	screenPress,
 	screenWheel,
@@ -1729,8 +1730,9 @@ export class WorkspacesHost {
 		const { full, visible } = this.agentsModels()
 		const ui = this.agentsUi
 		const selected = this.roster.selected
+		const where = newSessionWorkspace(ui, visible)
 		const target =
-			this.roster.workspaces.find((w) => w.id === ui.workspace) ??
+			this.roster.workspaces.find((w) => w.id === where) ??
 			(selected ? this.roster.workspaceOf(selected) : this.roster.workspaces[0])
 		const home = this.options.homeDirectory ?? homedir()
 		const cwd = target?.cwd

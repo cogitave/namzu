@@ -47,35 +47,74 @@ export interface PendingAsk {
 	readonly target?: string
 }
 
-const TARGET_KEYS = ['file_path', 'path', 'command', 'url', 'pattern', 'query'] as const
+const TARGET_KEYS = ['file_path', 'path'] as const
 
-/** What a call is about, in a few words: the tool and its file, command or address. Never the whole input. */
+const SECRET_PATTERNS: readonly RegExp[] = [
+	/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/giu,
+	/\b[\w.-]*(?:key|token|secret|passw(?:or)?d|passwd|auth|credential|cookie)[\w.-]*\s*[=:]\s*\S+/giu,
+	/\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[a-z]|glpat|AKIA|AIza)[-_A-Za-z0-9]{8,}/gu,
+	/\b[A-Fa-f0-9]{32,}\b/gu,
+	/\b[A-Za-z0-9+/_-]{40,}={0,2}/gu,
+	/\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@/giu,
+]
+
+/** Takes out what looks like a secret: key=value pairs, Bearer strings, well-known key shapes, long tokens. */
+export function redactSecrets(text: string): string {
+	let out = text
+	for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '…')
+	return out
+}
+
+/** A command reduced to its program name; anything that is not a plain name (an assignment, a path with secrets) is dropped. */
+function programOf(command: string): string {
+	const first = command.trim().split(/\s+/u)[0] ?? ''
+	const base = first.split('/').at(-1) ?? ''
+	return /^[A-Za-z][\w.+-]{0,31}$/u.test(base) ? base : ''
+}
+
+/** An address without its credentials, query or fragment. */
+function addressOf(url: string): string {
+	try {
+		const u = new URL(url)
+		return `${u.protocol}//${u.host}${u.pathname === '/' ? '' : u.pathname}`
+	} catch {
+		return ''
+	}
+}
+
+/**
+ * What a call is about, in a few words: the tool and its file, the program a command runs, or an
+ * address without query. Never the command's own text and never the whole input.
+ */
 export function askOf(sessionId: string, call: { name: string; input: unknown }): PendingAsk {
 	const input =
 		call.input !== null && typeof call.input === 'object'
 			? (call.input as Record<string, unknown>)
 			: {}
 	const key = TARGET_KEYS.find((k) => typeof input[k] === 'string' && input[k] !== '')
-	const target = key ? sanitizeLine(String(input[key]), 60) : ''
+	let target = key ? sanitizeLine(String(input[key]), 60) : ''
+	if (!target && typeof input.command === 'string') target = programOf(input.command)
+	if (!target && typeof input.url === 'string') target = sanitizeLine(addressOf(input.url), 60)
 	return { sessionId, tool: sanitizeLine(call.name, 32), ...(target ? { target } : {}) }
 }
 
 /**
  * The one line a session row shows about itself: the question it waits on, else the last line of
- * its latest reply. Made safe and cut to 160 characters; the prompt is never an input.
+ * its latest reply. Made safe, stripped of secret-shaped text and cut to 160 characters; the
+ * prompt is never an input.
  */
 export function sessionDetailLine(input: {
 	readonly question?: string
 	readonly reply?: string
 }): string | undefined {
-	const asked = input.question ? sanitizeLine(input.question, DETAIL_MAX) : ''
+	const asked = input.question ? sanitizeLine(redactSecrets(input.question), DETAIL_MAX) : ''
 	if (asked !== '') return asked
 	const last = (input.reply ?? '')
 		.split(/\r?\n/u)
 		.map((line) => line.replace(/^[#>*\-\s`|]+/u, '').trim())
 		.filter((line) => line !== '')
 		.at(-1)
-	const text = last ? sanitizeLine(last, DETAIL_MAX) : ''
+	const text = last ? sanitizeLine(redactSecrets(last), DETAIL_MAX) : ''
 	return text === '' ? undefined : text
 }
 
@@ -87,7 +126,7 @@ const name = (text: string): string => sanitizeLine(text, NAME_MAX) || '?'
 
 function detail(...parts: readonly (string | undefined)[]): string | undefined {
 	const text = parts
-		.map((p) => (p ? sanitizeLine(p, DETAIL_MAX) : ''))
+		.map((p) => (p ? sanitizeLine(redactSecrets(p), DETAIL_MAX) : ''))
 		.filter((p) => p !== '')
 		.join(' · ')
 	return text === '' ? undefined : sanitizeLine(text, DETAIL_MAX)

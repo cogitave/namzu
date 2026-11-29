@@ -136,6 +136,17 @@ function foldSession(state: ScreenState, session: SessionRow): void {
 	state.folds.set(session.key, !session.folded)
 }
 
+/** Where a new session goes: the last focused workspace while it is on screen, else the first one the filter leaves. */
+export function newSessionWorkspace(
+	state: Pick<ScreenState, 'workspace'>,
+	model: AgentsModel,
+): string | undefined {
+	const shown =
+		state.workspace !== undefined && model.workspaces.some((g) => g.id === state.workspace)
+	// A filter that hides every workspace leaves the last one, so a typed line still starts a session.
+	return shown ? state.workspace : (model.workspaces[0]?.id ?? state.workspace)
+}
+
 /** A key typed or pressed on the screen. `model` is what the list shows now (after the filter). */
 export function screenKey(state: ScreenState, model: AgentsModel, key: NavKey): ScreenAction {
 	const armedEsc = state.escArmed
@@ -171,7 +182,7 @@ export function screenKey(state: ScreenState, model: AgentsModel, key: NavKey): 
 			if (state.focus === 'box' || state.focus === undefined) {
 				const text = state.boxText.trim()
 				if (text === '') return NONE
-				const workspace = state.workspace ?? model.workspaces[0]?.id
+				const workspace = newSessionWorkspace(state, model)
 				return workspace === undefined ? NONE : { kind: 'create', workspace, text }
 			}
 			if (target?.kind === 'workspace') {

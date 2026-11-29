@@ -83,6 +83,18 @@ describe('the detail line of a record', () => {
 	})
 })
 
+describe('the detail line for a reader', () => {
+	it('drops a line that is too long or not a string and keeps the session', () => {
+		for (const detail of ['x'.repeat(161), 7, { a: 1 }]) {
+			const parsed = PeerRecordReaderSchema.safeParse({ ...validRecord(), detail })
+			expect(parsed.success).toBe(true)
+			expect(parsed.success && parsed.data.detail).toBeUndefined()
+		}
+		const ok = PeerRecordReaderSchema.safeParse({ ...validRecord(), detail: 'fine' })
+		expect(ok.success && ok.data.detail).toBe('fine')
+	})
+})
+
 describe('derivePeerRef', () => {
 	it('is the first 6 hex characters of sha256(sessionId)', () => {
 		const expected = createHash('sha256').update('sess-1', 'utf8').digest('hex').slice(0, 6)
