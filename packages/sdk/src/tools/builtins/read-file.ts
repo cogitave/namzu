@@ -42,7 +42,9 @@ const inputSchema = z.object({
 		.int()
 		.min(0)
 		.optional()
-		.describe('Starting line number (0-indexed). Defaults to 0 (beginning of file).'),
+		.describe(
+			'Line number to start reading from, counted from 1 (offset 100 is line 100, as grep reports it). Defaults to 1, the beginning of the file; 0 is read as 1.',
+		),
 	limit: z.coerce.number().optional().describe('Maximum number of lines to read'),
 	pages: z
 		.string()
@@ -61,7 +63,7 @@ const inputSchema = z.object({
 export const ReadFileTool = defineTool({
 	name: 'read',
 	description:
-		'Reads a file and returns its contents with line numbers: a right-aligned number, an arrow (→) and the line as it is in the file. The number and arrow are not file text; the tabs and spaces after the arrow are. Also reads images (PNG, JPEG, WebP), which come back as pictures; PDFs, whose pages come back as images (pass pages, for example "1-5", at most 20 pages per request; a PDF of more than 10 pages needs it); and Jupyter notebooks (.ipynb), which come back as cells with their outputs. Supports readRange ([start,end], 1-indexed inclusive) or offset/limit for large files. Without a window it returns the first 2000 lines and says so — pass offset/limit to continue. A file over 256 KiB is refused unless a window is named, and a result over about 25,000 tokens is cut to a first page that names the next call; pass allow_large only when you need all of it.',
+		'Reads a file and returns its contents with line numbers: a right-aligned number, an arrow (→) and the line as it is in the file. The number and arrow are not file text; the tabs and spaces after the arrow are. Also reads images (PNG, JPEG, WebP), which come back as pictures; PDFs, whose pages come back as images (pass pages, for example "1-5", at most 20 pages per request; a PDF of more than 10 pages needs it); and Jupyter notebooks (.ipynb), which come back as cells with their outputs. Supports readRange ([start,end], 1-indexed inclusive) or offset (a line number from 1)/limit for large files. Without a window it returns the first 2000 lines and says so — pass offset/limit to continue. A file over 256 KiB is refused unless a window is named, and a result over about 25,000 tokens is cut to a first page that names the next call; pass allow_large only when you need all of it.',
 	inputSchema,
 	category: 'filesystem',
 	// Declared so a path outside the turn's roots can be reviewed before the
@@ -422,7 +424,7 @@ function windowKey(input: ReadWindowInput): string {
 	const range = input.readRange
 	const lines = range
 		? `r${range[0]}-${range[1]}`
-		: `o${input.offset ?? 0}l${input.limit === undefined ? 'all' : input.limit}`
+		: `o${Math.max(1, input.offset ?? 1)}l${input.limit === undefined ? 'all' : input.limit}`
 	return input.allow_large === true ? `${lines}+large` : lines
 }
 
