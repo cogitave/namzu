@@ -411,7 +411,7 @@ async function runEval(ctx: CommandContext, options: EvalOptions): Promise<numbe
 	})
 	ctx.formatter.print({ run: summary, text: formatRunSummary(summary) })
 
-	if (options.out) {
+	if (options.out !== undefined) {
 		await writeArtifact(options.out, reports, summary)
 		ctx.formatter.info(`Wrote ${options.out}`)
 	}
@@ -497,7 +497,7 @@ export const evalCommand: CommandDef = {
 
 		// Kept as text by the parser and read here: a parser that returned
 		// nothing for a bad value would leave the option looking unset.
-		const raw = program.opts<{ repeat?: string; seed?: string }>()
+		const raw = program.opts<{ repeat?: string; seed?: string; out?: string }>()
 		const repeat = raw.repeat === undefined ? undefined : wholeNumber(raw.repeat)
 		const seed = raw.seed === undefined ? undefined : wholeNumber(raw.seed)
 		if (raw.repeat !== undefined && (repeat === undefined || repeat < 1 || repeat > 100)) {
@@ -506,6 +506,17 @@ export const evalCommand: CommandDef = {
 		}
 		if (raw.seed !== undefined && (seed === undefined || seed > 4294967295)) {
 			ctx.formatter.error({ message: '--seed takes a whole number from 0 to 4294967295.' })
+			return EVAL_EXIT.usage
+		}
+		// An empty `--out` is refused here rather than downstream: resolving an
+		// empty string lands on the working directory itself, so the run either
+		// writes nothing (the flag reads as unset) or dies in `writeFile` with a
+		// bare filesystem error that names neither the flag nor the mistake.
+		if (raw.out !== undefined && raw.out.trim().length === 0) {
+			ctx.formatter.error({
+				message:
+					'--out takes a file path, and the one given is empty. Give it a file name, or leave the flag off to print the report without writing it.',
+			})
 			return EVAL_EXIT.usage
 		}
 		const { repeat: _repeat, seed: _seed, ...rest } = program.opts<EvalOptions>()
