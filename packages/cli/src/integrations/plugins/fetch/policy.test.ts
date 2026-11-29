@@ -169,16 +169,20 @@ describe('entries bound to a ref', () => {
 		)
 	})
 
-	it('an allow entry with a ref pins installs to it; one without admits every ref', () => {
+	it('an allow entry with a ref admits only that ref; one without admits only a source with no ref', () => {
 		const allowed = [{ address: 'acme/x', ref: 'v1' }]
 		expect(sourceRefusal(pinned('acme/x', 'v1'), { allowed })).toBeUndefined()
 		expect(sourceRefusal(pinned('acme/x', 'v2'), { allowed })).toBe('not-allowed')
 		expect(sourceRefusal(pinned('acme/x'), { allowed })).toBe('not-allowed')
 		expect(sourceRefusal(pinned('acme/x', SHA), { allowed })).toBe('not-allowed')
-		expect(sourceRefusal(pinned('acme/x', 'v2'), { allowed: ['acme/x'] })).toBeUndefined()
-		expect(
-			sourceRefusal(pinned('acme/x', 'v2'), { allowed: [{ address: 'acme/x' }] }),
-		).toBeUndefined()
+		expect(sourceRefusal(pinned('acme/x'), { allowed: ['acme/x'] })).toBeUndefined()
+		expect(sourceRefusal(pinned('acme/x'), { allowed: [{ address: 'acme/x' }] })).toBeUndefined()
+		for (const entry of ['acme/x', { address: 'acme/x' }, 'acme/*', { address: 'acme/*' }]) {
+			expect(sourceRefusal(pinned('acme/x', 'v2'), { allowed: [entry] })).toBe('not-allowed')
+			expect(sourceRefusal(pinned('acme/x', undefined, SHA), { allowed: [entry] })).toBe(
+				'not-allowed',
+			)
+		}
 		// The block list still wins over an allow entry.
 		expect(
 			sourceRefusal(pinned('acme/x', 'v1'), {
@@ -241,12 +245,21 @@ describe('pattern entries', () => {
 		expect(isBlockedSource(git('https://other.example/a.git'), host(content))).toBe(false)
 	})
 
-	it('an allow entry with no ref admits every ref; a ref on the entry pins it', () => {
+	it('an allow entry with no ref admits only an unpinned source; a ref on the entry admits only that ref', () => {
 		const at = (ref: string) => ({ source: 'github', repo: 'corp/plugins', ref })
-		expect(sourceRefusal(at('any-branch'), { allowed: ['corp/plugins'] })).toBeUndefined()
+		expect(sourceRefusal(at('any-branch'), { allowed: ['corp/plugins'] })).toBe('not-allowed')
+		expect(sourceRefusal(at('any-branch'), { allowed: [{ address: 'corp/plugins' }] })).toBe(
+			'not-allowed',
+		)
+		expect(sourceRefusal(github('corp/plugins'), { allowed: ['corp/plugins'] })).toBeUndefined()
 		expect(
-			sourceRefusal(at('any-branch'), { allowed: [{ address: 'corp/plugins' }] }),
+			sourceRefusal(at('v1'), { allowed: [{ address: 'corp/plugins', ref: 'v1' }] }),
 		).toBeUndefined()
+		// Entries that name no repository look at no ref.
+		expect(sourceRefusal(at('v1'), { allowed: ['*'] })).toBeUndefined()
+		expect(sourceRefusal(at('v1'), { allowed: ['github.com'] })).toBeUndefined()
+		expect(sourceRefusal(at('v1'), { allowed: ['*.github.com'] })).toBe('not-allowed')
+		expect(sourceRefusal(at('v1'), { allowed: [{ hostPattern: 'github\\.com' }] })).toBeUndefined()
 		expect(
 			sourceRefusal(at('any-branch'), { allowed: [{ address: 'corp/plugins', ref: 'v1' }] }),
 		).toBe('not-allowed')

@@ -109,7 +109,7 @@ describe('a plugin installed before its marketplace was refused is not loaded', 
 		).toEqual(['ledger'])
 	})
 
-	it('loads it only when an allow entry covers the ref it was added at and the whole host', async () => {
+	it('loads it only when an allow entry names the ref it was added at, or the whole host', async () => {
 		installFixture(home, { id: 'ledger@m' })
 		putKnownMarketplace(home, 'm', {
 			source: { source: 'github', repo: 'acme/tools', ref: 'v1' },
@@ -120,7 +120,9 @@ describe('a plugin installed before its marketplace was refused is not loaded', 
 		const cases: [PluginConfig['allowedMarketplaces'], string[]][] = [
 			[[{ address: 'acme/tools', ref: 'v1' }], ['ledger']],
 			[[{ address: 'acme/tools', ref: 'v2' }], []],
-			[[{ address: 'acme/tools' }], ['ledger']],
+			[[{ address: 'acme/tools' }], []],
+			[['acme/tools'], []],
+			[['acme/*'], []],
 			[[{ hostPattern: 'github\\.com' }], ['ledger']],
 			[[{ hostPattern: 'hub' }], []],
 		]

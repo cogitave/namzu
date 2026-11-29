@@ -326,10 +326,11 @@ bare host or a path) and a branch, tag or commit id.
   A catalog entry's `sha` counts as a pin. A source with no ref reads the default branch and is not
   covered by an entry that names a ref: to refuse the repository, write the entry without `ref`.
   An entry with no `ref` covers every ref, as the string form does.
-- **In the allow list** it admits only that ref: a source with another ref, or with none, is not
-  admitted. An entry with no `ref` admits every ref, as the string form does, so it
-  pins nothing: to hold installs to a branch or tag, list it with `ref`. (This differs from a policy
-  that admits only a source with no ref; Namzu keeps the string form's meaning.)
+- **In the allow list** the ref is compared strictly, both ways. An entry with a ref admits only a
+  source at that ref. An entry with no ref (`owner/repo`, `owner/*`, `host/path`, as a string or as
+  `{ address }`) admits only a source with no ref: a source pinned to a branch, tag or commit id is not
+  admitted by it. To admit a pinned source, list each ref with its own `{ address, ref }` entry.
+  Entries that name no repository (`*`, a bare host, `*.host`, a path, a pattern) look at no ref.
 
 The ref is a branch, tag or commit id Namzu would pass to Git; anything else is refused when the
 settings load.

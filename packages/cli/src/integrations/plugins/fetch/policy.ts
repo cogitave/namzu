@@ -21,7 +21,8 @@
  *    or commit id. In the block list it covers that ref, and a source pinned to a commit id too
  *    (a commit cannot be shown to lie outside a branch or tag without asking the host); a source
  *    with no ref reads the default branch and is not covered. In the allow list it admits only
- *    that ref. An entry with no `ref` covers every ref, as a string entry does;
+ *    that ref, and an entry with no `ref`, like the string form of a repository, admits only a source
+ *    with no ref. A host, `*.host`, `*`, path and pattern entry looks at no ref;
  *  - `{ hostPattern }`: a regular expression over the source's host. In the allow list it must
  *    match the whole host; in the block list it matches anywhere in it, so a pattern written
  *    without anchors blocks more, not less;
@@ -214,9 +215,10 @@ function patternMatches(
 
 /** Whether the ref an entry names holds for the refs a source asks for. */
 function refHolds(entryRef: string | undefined, target: Target, mode: Direction): boolean {
-	if (entryRef === undefined) return true
 	const refs = target.refs ?? []
-	if (mode === 'allow') return refs.includes(entryRef)
+	// An allow entry is strict both ways: no ref admits only a source with no ref, a ref admits only that ref.
+	if (mode === 'allow') return entryRef === undefined ? refs.length === 0 : refs.includes(entryRef)
+	if (entryRef === undefined) return true
 	// A pinned commit may sit on the branch or tag, so a branch or tag entry reaches it.
 	return refs.some((ref) => ref === entryRef || (isCommitId(ref) && !isCommitId(entryRef)))
 }
@@ -249,7 +251,15 @@ function entryMatches(raw: PolicyEntry, target: Target, mode: Direction): boolea
 		return false
 	}
 	if (typeof raw !== 'string') return false
-	return stringMatches(raw, target)
+	if (!stringMatches(raw, target)) return false
+	// A repository address in the allow list pins no ref, so it admits only a source with none.
+	return mode === 'allow' && isRepositoryEntry(raw) ? refHolds(undefined, target, mode) : true
+}
+
+/** Whether a string entry names a repository (`owner/repo`, `owner/*`, `host/path`), the shape an `{ address }` entry takes. */
+function isRepositoryEntry(raw: string): boolean {
+	const written = raw.trim()
+	return !(written.startsWith('*') || isPathEntry(written) || !written.includes('/'))
 }
 
 function stringMatches(raw: string, target: Target): boolean {
