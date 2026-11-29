@@ -58,22 +58,24 @@ describe('web_search domain filters', () => {
 		expect(urlsOf(result)).toEqual(['https://notexample.com/c', 'https://other.org/d'])
 	})
 
-	it('both lists apply together', async () => {
-		const { result } = await run(
+	it('refuses both lists in one call, before any search', async () => {
+		const { result, seen } = await run(
 			{ query: 'q', allowed_domains: ['example.com'], blocked_domains: ['docs.example.com'] },
 			urls,
 		)
-		expect(urlsOf(result)).toEqual(['https://www.example.com/a'])
+		expect(result.success).toBe(false)
+		expect(result.error).toBe(
+			'Error: Cannot specify both allowed_domains and blocked_domains in the same request',
+		)
+		expect(seen).toHaveLength(0)
 	})
 
-	it('rejects a domain named in both lists', async () => {
-		const { result, seen } = await run(
-			{ query: 'q', allowed_domains: ['example.com'], blocked_domains: ['www.Example.com'] },
+	it('accepts one list with the other empty', async () => {
+		const { result } = await run(
+			{ query: 'q', allowed_domains: ['example.com'], blocked_domains: [] },
 			urls,
 		)
-		expect(result.success).toBe(false)
-		expect(result.error).toContain('example.com')
-		expect(seen).toHaveLength(0)
+		expect(result.success).toBe(true)
 	})
 
 	it('over-fetches when filtering and still returns limit results', async () => {

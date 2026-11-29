@@ -1,7 +1,7 @@
 # Documentation update log
 
 ## 2026-11-29
-- **Update** [Web tools](sdk/web-tools.md#what-web_search-takes): `web_search` takes `allowed_domains` and `blocked_domains`, filters hits by URL host (subdomains included), over-fetches to meet `limit`, and refuses a domain in both lists; `WebSearchRequest` gains `allowedDomains` and `blockedDomains`. `.changeset/sdk-web-search-domains.md`.
+- **Update** [Web tools](sdk/web-tools.md#what-web_search-takes): `web_search` takes `allowed_domains` and `blocked_domains`, filters hits by URL host (subdomains included), over-fetches to meet `limit`, and refuses a call that sets both lists; `WebSearchRequest` gains `allowedDomains` and `blockedDomains`. `.changeset/sdk-web-search-domains.md`.
 
 ## 2026-11-28
 - **Update** [Computer use settings](cli/computer-use-settings.md#a-run-with-nobody-to-ask), [Scheduled tasks](cli/scheduled-tasks.md#what-a-run-reads-from-your-settings), [namzu drain](cli/drain.md#what-a-pass-reads-from-your-settings): with nobody to ask the first look at the screen is refused in every mode (auto and bypass included); no scheduled preset or `unmatched: allow` grants `computer_use`, only the job's own rules; drain and scheduled runs do not record learning observations; the offer line is read each turn.

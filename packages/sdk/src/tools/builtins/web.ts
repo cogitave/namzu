@@ -61,13 +61,13 @@ const searchInput = z.object({
 		.array(z.string())
 		.optional()
 		.describe(
-			'Only include search results from these domains (a domain also covers its subdomains), for example ["docs.example.com"].',
+			'Only include search results from these domains (a domain also covers its subdomains), for example ["docs.example.com"]. Cannot be combined with blocked_domains.',
 		),
 	blocked_domains: z
 		.array(z.string())
 		.optional()
 		.describe(
-			'Never include search results from these domains (a domain also covers its subdomains).',
+			'Never include search results from these domains (a domain also covers its subdomains). Cannot be combined with allowed_domains.',
 		),
 })
 
@@ -404,7 +404,7 @@ function redirectNotice(
 export const WebSearchTool = defineTool({
 	name: WEB_SEARCH_TOOL_NAME,
 	description:
-		"Searches the web and returns titles, URLs and the provider's own snippets. `allowed_domains` keeps only results from those domains and `blocked_domains` drops results from those domains (a domain also covers its subdomains); a domain cannot be in both. A snippet is the provider's summary, not the page: fetch a result with web_fetch before relying on its contents, and do not state something as fact on a snippet alone.",
+		"Searches the web and returns titles, URLs and the provider's own snippets. `allowed_domains` keeps only results from those domains and `blocked_domains` drops results from those domains (a domain also covers its subdomains); set only one of the two in a call. A snippet is the provider's summary, not the page: fetch a result with web_fetch before relying on its contents, and do not state something as fact on a snippet alone.",
 	inputSchema: searchInput,
 	category: 'network',
 	permissions: ['network_access'],
@@ -426,6 +426,13 @@ export const WebSearchTool = defineTool({
 			}
 		}
 
+		if (input.allowed_domains?.length && input.blocked_domains?.length) {
+			return {
+				success: false,
+				output: '',
+				error: 'Error: Cannot specify both allowed_domains and blocked_domains in the same request',
+			}
+		}
 		const allowed = (input.allowed_domains ?? []).map(normalizeDomain)
 		const blocked = (input.blocked_domains ?? []).map(normalizeDomain)
 		if (allowed.includes(undefined) || blocked.includes(undefined)) {
@@ -437,14 +444,6 @@ export const WebSearchTool = defineTool({
 		}
 		const allow = allowed as string[]
 		const block = blocked as string[]
-		const both = allow.find((d) => block.includes(d))
-		if (both !== undefined) {
-			return {
-				success: false,
-				output: '',
-				error: `The domain "${both}" is in both allowed_domains and blocked_domains. Put it in one list.`,
-			}
-		}
 		const filtering = allow.length > 0 || block.length > 0
 
 		const raw = await context.web.search.search({

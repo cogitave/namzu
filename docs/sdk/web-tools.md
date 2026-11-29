@@ -74,7 +74,7 @@ and a name that does resolve here to a private address, still are.
 | `allowed_domains` | Optional. Only results from these domains. A domain also covers its subdomains; `www.`, a scheme, a path and case are ignored. |
 | `blocked_domains` | Optional. Never results from these domains, same matching. |
 
-A domain named in both lists is refused before any search. The tool filters the
+A call that sets both lists (each non-empty) is refused before any search with `Error: Cannot specify both allowed_domains and blocked_domains in the same request`; each works alone. The tool filters the
 hits by their URL host itself, so any backend works; it asks for up to three
 times `limit` (at most 50) when a filter is set so `limit` is still met, and it
 passes `allowedDomains` and `blockedDomains` on the `WebSearchRequest` for a
