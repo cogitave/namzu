@@ -399,10 +399,15 @@ export function createSkillTool(options: SkillToolOptions = {}) {
 		const kept = input.reuse ? expanded.get(key) : undefined
 		if (kept !== undefined) return kept
 		if (shell === undefined || findInlineShell(input.body).length === 0) {
-			// No command to run: the arguments go into the text as they are. The page a
-			// continuation asks for is cut from the text the first page was cut from.
-			const filled = fillArguments(input.body, input.args, { append: false })
-			if (filled !== input.body && input.args !== undefined && input.args.trim() !== '') {
+			// No command to run: the arguments go into the text as plain text, with nothing to
+			// escape for. A call that carries no arguments at all leaves the body as written.
+			// The first load's text is kept for the pages a continuation asks for, whatever
+			// arguments that continuation repeats, so every page is cut from the same text.
+			const filled =
+				input.args === undefined
+					? input.body
+					: fillArguments(input.body, input.args, { append: false, escape: false })
+			if (!input.reuse) {
 				if (expanded.size >= 8) expanded.delete(expanded.keys().next().value as string)
 				expanded.set(key, filled)
 			}

@@ -191,6 +191,12 @@ export interface FillArgumentsOptions {
 	readonly append?: boolean
 	/** The shell that reads the commands in the body; the default is the host's. */
 	readonly dialect?: ShellDialect
+	/**
+	 * Escape values for the shell commands in the body. The default is `true`. A host
+	 * that will not run any command passes `false`: the values go in as plain text, and
+	 * a value that could not be put inside a command refuses nothing.
+	 */
+	readonly escape?: boolean
 }
 
 /** Whether the body has a placeholder that takes arguments (so they need not be appended). */
@@ -211,7 +217,7 @@ export function fillArguments(
 	const variables = options.variables ?? {}
 	const trimmed = (args ?? '').trim()
 	const words = splitSkillArguments(trimmed)
-	const hasShell = findInlineShell(body).length > 0
+	const hasShell = options.escape !== false && findInlineShell(body).length > 0
 	const base = hasShell ? normalizeInlineShellText(body) : body
 	const first = planFor(base, trimmed, words, variables)
 	const append = options.append !== false && !first.takes && trimmed !== ''
