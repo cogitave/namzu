@@ -1490,6 +1490,17 @@ class Parser {
 				// later word, the line asks.
 				if (command.words.slice(at + 1).some(subscriptWithExpansion))
 					this.context.opaque('arithmetic')
+				// A command name held in a variable may be `declare`: flags that
+				// give the integer or name-reference attribute then name a name the
+				// lexer cannot read.
+				if (
+					command.words
+						.slice(at + 1)
+						.some((arg) => !arg.expands && /^-[A-Za-z]*[in]/.test(arg.value))
+				) {
+					this.context.declaredUnknown = true
+					this.context.declaredArithmetic()
+				}
 				return
 			}
 			if ((word.value === 'builtin' || word.value === 'command') && command.words[at + 1]) {

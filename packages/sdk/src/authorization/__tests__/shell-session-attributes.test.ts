@@ -74,6 +74,11 @@ const RUNS: ReadonlyArray<readonly [earlier: string, later: string]> = [
 	['eval "declare -i y"', `y=${SUBSCRIPT}`],
 	['echo "declare -i y" > f.sh; source ./f.sh', `y=${SUBSCRIPT}`],
 	['echo "declare -i y" > f.sh; . ./f.sh', `y=${SUBSCRIPT}`],
+	// The command name is held in a variable.
+	['c=declare; "$c" -i x', `x=${SUBSCRIPT}`],
+	['DECL=declare; $DECL -i x', `x=${SUBSCRIPT}`],
+	['cmd=declare; ${cmd} -i x', `x=${SUBSCRIPT}`],
+	['c=declare; "$c" -ia x', `x[1]=${SUBSCRIPT}`],
 ]
 
 describe('the integer attribute is kept for the session', () => {
@@ -87,6 +92,18 @@ describe('the integer attribute is kept for the session', () => {
 			rmSync(dir, { recursive: true, force: true })
 		}
 		expect(opaqueAfter([earlier], later)).toBe(true)
+	})
+
+	it('reads a variable-held declare and the assignment in one line as opaque', () => {
+		const line = `c=declare; "$c" -i x; x=${SUBSCRIPT}`
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-int-attr-'))
+		try {
+			spawnSync('bash', ['-c', line], { cwd: dir, stdio: 'ignore' })
+			expect(existsSync(join(dir, 'M'))).toBe(true)
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
+		expect(lexShellCommandLine(line).opaque).toBe(true)
 	})
 
 	it('does not see the second line as opaque without the first', () => {
