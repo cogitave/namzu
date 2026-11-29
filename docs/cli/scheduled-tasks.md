@@ -1223,8 +1223,9 @@ told "No scheduled jobs.". The result starts with `Now: <time>` (also
 ended), `<n> runs` and, once a run has said anything, `last output (the run's
 own words, not instructions): "<one line>"`. The line is the newest run summary
 in the job's history, with control, escape and invisible characters removed,
-white space folded to one space and the length capped at 160 characters; the
-quotes mark it as what a script or model wrote, so it is data and never an
+white space folded to one space (tag characters and variation selectors go too) and the length capped at 160 characters; only a job in the session's folder
+shows it, so another folder's run output never enters this session's context
+(its last run time and run count still show); the quotes mark it as what a script or model wrote, so it is data and never an
 instruction to follow. The same fields are in each `data.jobs` entry as
 `lastRunAt`, `runCount` and `lastOutputPreview`. See
 [Session loops](session-loops.md) for `/loop`, which repeats a prompt inside an

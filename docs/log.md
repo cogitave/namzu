@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
+- **Update** [Scheduled tasks](cli/scheduled-tasks.md): the `schedule` tool's `list` shows the last output preview only for a job in the session's folder (another folder's run output stays out of the model's context), and the preview drops Unicode tag characters and variation selectors. `.changeset/sdk-schedule-list-last-run.md`.
 - **Update** [Scheduled tasks](cli/scheduled-tasks.md): a schedule job can have a time box. `namzu schedule add|edit --expires <in 30d | at 2026-12-31 17:00 | never>`, and `expires` on the `schedule` tool's `create` and `update`, write one absolute instant that must be after the first run, is shown on the confirmation and bound by its digest. No run starts at or after it; the scheduler then ends the job as `expired` and never catches up past it. `ScheduleEvaluationJob` gains `expiresAt`, `ScheduleSkipReason` gains `job-expired`, `parseScheduleExpiry` is exported. `.changeset/schedule-expiry.md`.
 - **Update** [Scheduled tasks](cli/scheduled-tasks.md): the `schedule` tool's `list` starts with the current time and gives each job its last run time, its run count and a capped one-line preview of the last output, quoted as the run's own words. `ScheduleJobSummary` gains optional `lastRunAt`, `runCount` and `lastOutputPreview`. `.changeset/sdk-schedule-list-last-run.md`.
 

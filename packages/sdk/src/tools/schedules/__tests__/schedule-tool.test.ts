@@ -3,7 +3,7 @@ import { isReviewExempt } from '../../../runtime/query/review-policy.js'
 import type { ToolContext, ToolDefinition } from '../../../types/tool/index.js'
 import { buildSessionLoopTools } from '../loop-tool.js'
 import { revealHiddenCharacters, scanSchedulePrompt } from '../prompt-scan.js'
-import { buildScheduleTools } from '../schedule-tool.js'
+import { buildScheduleTools, quotedPreview } from '../schedule-tool.js'
 import type {
 	ScheduleConfirmRequest,
 	ScheduleJobPreview,
@@ -1235,5 +1235,12 @@ describe('the description shows one realistic call', () => {
 		expect(sample).toBeDefined()
 		const parsed = JSON.parse(sample ?? '{}')
 		expect(t.inputSchema.safeParse(parsed).success).toBe(true)
+	})
+})
+
+describe('quotedPreview', () => {
+	it('drops tag characters and variation selectors', () => {
+		const text = `a${String.fromCodePoint(0xe0041)}b${String.fromCodePoint(0xfe0f)}c${String.fromCodePoint(0xe0100)}d`
+		expect(quotedPreview(text)).toBe('"abcd"')
 	})
 })

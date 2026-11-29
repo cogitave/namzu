@@ -130,7 +130,8 @@ function summary(job: ScheduleJob, here: boolean, home: string): ScheduleJobSumm
 	const tz = job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
 	const paths = schedulePaths(home)
 	const state = readState(paths, job.id)
-	const preview = lastOutputOf(paths, job.id)
+	// A run's words belong to its folder: another folder's output stays out of this session's context.
+	const preview = here ? lastOutputOf(paths, job.id) : undefined
 	return {
 		name: job.name,
 		folder:

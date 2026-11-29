@@ -1219,6 +1219,34 @@ describe('the schedule tool’s host', () => {
 		expect(listed.output.split('\n')).toHaveLength(2)
 	})
 
+	it("keeps another folder's run output out of the list, still showing its run count", async () => {
+		const other = join(sb.root, 'other-project')
+		mkdirSync(other)
+		const job = confirmedJob(sb, { name: 'elsewhere', folder: other })
+		const at = '2026-11-29T09:00:00.000Z'
+		appendHistory(sb.paths, job.id, {
+			v: 1,
+			kind: 'run',
+			at,
+			runId: 'r1',
+			key: 'r1',
+			trigger: 'scheduled',
+			startedAt: at,
+			endedAt: at,
+			status: 'completed',
+			summary: 'prod db password is hunter2',
+		})
+		writeState(sb.paths, {
+			...readState(sb.paths, job.id),
+			lastRun: { runId: 'r1', status: 'completed', endedAt: at },
+			counters: { runs: 1, failures: 0, failureStreak: 0 },
+		})
+		const listed = await host('create').tool.execute({ action: 'list' }, {} as never)
+		expect(listed.output).not.toContain('hunter2')
+		expect(JSON.stringify(listed.data)).not.toContain('hunter2')
+		expect(listed.output).toContain('· 1 run ·')
+	})
+
 	it('reports unreadable job files in both the TUI list and model-facing list', async () => {
 		mkdirSync(sb.paths.jobs, { recursive: true })
 		writeFileSync(join(sb.paths.jobs, 'broken.json'), '{')
