@@ -79,7 +79,8 @@ printf '%s | %s%% | %s\n' "$model" "${used:-0}" "$(basename "$(echo "$input" | j
   changes is one run.
 - Every `refreshInterval` seconds when set, through the same 300 ms delay.
 - A new run stops the one still going, and a stopped run's output is never
-  shown. A run that outlives ten minutes is stopped.
+  shown. A run that outlives ten minutes is stopped, and one that prints past
+  the output cap is stopped there and then.
 
 ## How the output is shown
 
@@ -91,9 +92,14 @@ colours also resets the dimming. With a status line configured the quiet
 `shift+tab to cycle` reminder is not drawn; the mode, pills and model on the
 footer line stay.
 
+A command that prints past 64 KiB is stopped where it stands and the line is
+drawn from what it had already written, so a script that never stops printing
+neither holds the row for the ten minutes nor keeps a process alive for them.
+It is the one case where a line is drawn from a command Namzu stopped itself.
+
 An exit code other than `0`, empty output, a command that cannot start, a
-timeout or a stopped run all draw nothing: a stale line is worse than none.
-stderr is discarded.
+timeout or a run another stopped all draw nothing: a stale line is worse than
+none. stderr is discarded.
 
 Only the interactive terminal runs it; `exec`, `drain`, ACP and scheduled
 runs do not.
