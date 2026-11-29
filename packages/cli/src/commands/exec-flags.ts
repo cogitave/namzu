@@ -251,7 +251,8 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		rest: [],
 	}
 	const take = (a: string, name: string, set: (v: string) => void, i: { v: number }): boolean => {
-		if (a === `--${name}` && i.v + 1 < rawArgs.length) {
+		if (a === `--${name}`) {
+			if (i.v + 1 >= rawArgs.length) throw new Error(`--${name} takes a value`)
 			set(rawArgs[++i.v])
 			return true
 		}
