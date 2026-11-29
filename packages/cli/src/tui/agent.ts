@@ -4505,6 +4505,7 @@ export async function createAgentSession(
 		cwd,
 		...(options.disableMcpSkills === true ? { disableSkills: true } : {}),
 		roots: () => [cwd, ...directories],
+		...(options.askUser || options.questions ? {} : { unattended: true }),
 		elicit: elicitThroughQuestions(
 			() => elicitationHost.ask,
 			() =>

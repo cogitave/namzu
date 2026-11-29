@@ -749,6 +749,12 @@ export const MCP_TOOL_TIMEOUT_ENV = 'NAMZU_MCP_TOOL_TIMEOUT'
  * `NAMZU_MCP_TOOL_TIMEOUT` brings it down.
  */
 export const DEFAULT_MCP_TOOL_TIMEOUT_MS = 100_000_000
+/**
+ * The default for a run with nobody at it (exec, a scheduled run, a
+ * sub-agent): one hour. No person can press Stop there, so a server that
+ * accepts a call and never answers must not hold the run for a day.
+ */
+export const DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS = 3_600_000
 
 /** A positive whole number of milliseconds within a timer's range, else `undefined`. */
 function envMillis(raw: string | undefined): number | undefined {
@@ -760,15 +766,20 @@ function envMillis(raw: string | undefined): number | undefined {
 
 /**
  * The deadline for one tool call on this server: its own `requestTimeoutMs`
- * when set, else `NAMZU_MCP_TOOL_TIMEOUT`, else {@link DEFAULT_MCP_TOOL_TIMEOUT_MS}.
- * A bad environment value is ignored. `requestTimeout` is the already validated
+ * when set, else `NAMZU_MCP_TOOL_TIMEOUT`, else {@link DEFAULT_MCP_TOOL_TIMEOUT_MS}
+ * (or {@link DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS} when `unattended`). A bad environment value is ignored. `requestTimeout` is the already validated
  * per-server value.
  */
 export function toolCallTimeoutFor(
 	requestTimeout: number | undefined,
 	env: NodeJS.ProcessEnv = process.env,
+	unattended = false,
 ): number {
-	return requestTimeout ?? envMillis(env[MCP_TOOL_TIMEOUT_ENV]) ?? DEFAULT_MCP_TOOL_TIMEOUT_MS
+	return (
+		requestTimeout ??
+		envMillis(env[MCP_TOOL_TIMEOUT_ENV]) ??
+		(unattended ? DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS : DEFAULT_MCP_TOOL_TIMEOUT_MS)
+	)
 }
 
 /** A configured per-request deadline, or a named refusal; unset preserves the SDK default. */
@@ -885,6 +896,8 @@ export const REMOTE_CONNECT_BATCH = 20
 
 export interface McpStartOptions {
 	readonly cwd: string
+	/** `true` for a run with nobody to press Stop: the default tool deadline is one hour, not about 28. */
+	readonly unattended?: boolean
 	/** At most this many child-process servers connect at once. Default {@link LOCAL_CONNECT_BATCH}. */
 	readonly localBatch?: number
 	/** At most this many remote servers connect at once. Default {@link REMOTE_CONNECT_BATCH}. */
@@ -1146,7 +1159,11 @@ export function startMcpServers(
 				transport: connectedTransport,
 				...(eraProbeTimeoutMs !== undefined ? { eraProbeTimeoutMs } : {}),
 				...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),
-				toolCallTimeoutMs: toolCallTimeoutFor(requestTimeoutMs),
+				toolCallTimeoutMs: toolCallTimeoutFor(
+					requestTimeoutMs,
+					process.env,
+					options.unattended === true,
+				),
 				...(options.roots
 					? { roots: () => rootsOf(options.roots as () => readonly string[]) }
 					: {}),

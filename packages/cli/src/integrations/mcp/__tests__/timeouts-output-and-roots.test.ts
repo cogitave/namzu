@@ -25,6 +25,7 @@ import { MCP_OUTPUT_CHARS, boundedMcpText, mcpOutputChars } from '../output.js'
 import {
 	CONNECT_TIMEOUT_MS,
 	DEFAULT_MCP_TOOL_TIMEOUT_MS,
+	DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS,
 	connectDeadlineFor,
 	connectMcpServers,
 	toolCallTimeoutFor,
@@ -42,6 +43,22 @@ describe('how long a tool call may run', () => {
 		expect(toolCallTimeoutFor(undefined, {})).toBe(DEFAULT_MCP_TOOL_TIMEOUT_MS)
 		expect(DEFAULT_MCP_TOOL_TIMEOUT_MS).toBeGreaterThan(120_000)
 		expect(DEFAULT_MCP_TOOL_TIMEOUT_MS).toBeLessThanOrEqual(2_147_483_647)
+	})
+
+	it('gives a run with nobody at it one hour, and still honours the knobs', () => {
+		expect(toolCallTimeoutFor(undefined, {}, true)).toBe(DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS)
+		expect(DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS).toBe(3_600_000)
+		expect(toolCallTimeoutFor(undefined, { NAMZU_MCP_TOOL_TIMEOUT: '600000' }, true)).toBe(600_000)
+		expect(toolCallTimeoutFor(45_000, {}, true)).toBe(45_000)
+	})
+
+	it('reaches the client as one hour when the host is unattended', async () => {
+		const mcp = await connectMcpServers(
+			{ a: { ...spec } },
+			{ cwd: process.cwd(), unattended: true },
+		)
+		await mcp.close()
+		expect(built.map((c) => c.toolCallTimeoutMs)).toEqual([DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS])
 	})
 
 	it('follows NAMZU_MCP_TOOL_TIMEOUT, and a bad value is ignored', () => {
