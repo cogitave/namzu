@@ -1,0 +1,5 @@
+---
+'@namzu/sdk': patch
+---
+
+The shell permission check now remembers, for the whole session, which variables an earlier `bash` call gave the integer attribute (`declare -i`, `typeset -i`, `local -i`, also `-n`, in any flag cluster). Bash evaluates every value stored into such a variable as arithmetic, so `x='a[$(cmd)]'` in a later call runs `cmd`. Such a later line (`x=…`, `x+=…`, `read x`, `printf -v x`, `mapfile x`, `for x in …`, `export x=…`, `${x:=…}`) is now read as opaque and asks instead of being allowed by a pattern rule or a read-only reading. When the names cannot be known (`declare -i "$v"`, an `eval` that may declare, any `source` or `.`) the session is marked, and until it restarts any later stored value that holds a subscript or an expansion asks. Lines with plain values, such as `x=5` or `x+=1`, are unaffected. Nothing to change in your own code; a call that now asks can be approved as before. Hosts that read lines themselves can pass the session's names through the new `attributes` option of `lexShellCommandLine`; `ShellLexResult` gains `integerNames` and `integerNamesUnknown`.
