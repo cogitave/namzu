@@ -6160,7 +6160,7 @@ export async function createAgentSession(
 		sessionStarted = false
 		sessionHookContext = undefined
 		compactionHookContext = undefined
-		sessionPlugins.manager.takeCompactionContext()
+		sessionPlugins.manager.dropCompactionContext(String(change.from))
 		nextSessionSource = change.starting
 		const ended = sessionPlugins.manager
 			.executeHooks('session_end', { sessionId: change.from, endReason: change.reason })
@@ -8135,7 +8135,9 @@ export async function createAgentSession(
 						}
 						// What the `session_start` hooks said after a compaction (source
 						// `compact`) replaces the last such text and joins this turn.
-						const compactedContext = sessionPlugins?.manager.takeCompactionContext()
+						const compactedContext = sessionPlugins?.manager.takeCompactionContext(
+							String(scope.sessionId),
+						)
 						if (compactedContext !== undefined) compactionHookContext = compactedContext
 						if (sessionHookContext !== undefined || compactionHookContext !== undefined) {
 							const hookContext = frameOperatorHookContext(

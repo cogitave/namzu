@@ -604,22 +604,29 @@ export class PluginLifecycleManager {
 		}
 	}
 
-	private compactionContext: string | undefined
+	private readonly compactionContext = new Map<string, string>()
 
 	/**
 	 * Keep what the `session_start` hooks said after a compaction pass (source
-	 * `compact`), for the host to put in front of the model on its next turn.
-	 * A later pass replaces it.
+	 * `compact`) of one session, for the host to put in front of the model on
+	 * that session's next turn. Keyed by session, so a sub-agent that shares
+	 * this manager and compacts does not hand its text to its parent. A later
+	 * pass of the same session replaces it.
 	 */
-	noteCompactionContext(text: string): void {
-		this.compactionContext = text
+	noteCompactionContext(sessionId: string, text: string): void {
+		this.compactionContext.set(sessionId, text)
 	}
 
-	/** The text {@link noteCompactionContext} kept, handed over once. */
-	takeCompactionContext(): string | undefined {
-		const text = this.compactionContext
-		this.compactionContext = undefined
+	/** The text {@link noteCompactionContext} kept for a session, handed over once. */
+	takeCompactionContext(sessionId: string): string | undefined {
+		const text = this.compactionContext.get(sessionId)
+		this.compactionContext.delete(sessionId)
 		return text
+	}
+
+	/** Drop what a session kept, for a conversation that ended before its next turn. */
+	dropCompactionContext(sessionId: string): void {
+		this.compactionContext.delete(sessionId)
 	}
 
 	private notifyHooksChanged(): void {

@@ -163,7 +163,7 @@ describe('session_start after a pass', () => {
 			config: config(),
 			provider: provider(),
 			hooks: {
-				manager: { ...manager, noteCompactionContext: (text) => kept.push(text) },
+				manager: { ...manager, noteCompactionContext: (_id, text) => kept.push(text) },
 				sessionId: SESSION,
 			},
 		})
@@ -182,7 +182,7 @@ describe('session_start after a pass', () => {
 			config: config(),
 			provider: provider(),
 			hooks: {
-				manager: { ...manager, noteCompactionContext: (text) => kept.push(text) },
+				manager: { ...manager, noteCompactionContext: (_id, text) => kept.push(text) },
 				sessionId: SESSION,
 			},
 		})

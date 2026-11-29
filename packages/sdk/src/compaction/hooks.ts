@@ -25,7 +25,7 @@ export interface CompactionHookHost {
 		emitSessionEvent?: (event: SessionEvent) => Promise<void>,
 	): Promise<PluginHookResult[]>
 	/** Keeps what the `session_start` hooks said after the pass; a manager that has no place for it omits this. */
-	noteCompactionContext?(text: string): void
+	noteCompactionContext?(sessionId: SessionId, text: string): void
 }
 
 /**
@@ -139,7 +139,7 @@ export async function startAfterCompaction(
 			base.emitEvent,
 		)
 		const text = sessionStartHookContext(results)
-		if (text !== undefined) host.noteCompactionContext?.(text)
+		if (text !== undefined) host.noteCompactionContext?.(base.sessionId, text)
 	} catch (error) {
 		if (base.signal?.aborted) throw error
 	}
