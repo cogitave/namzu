@@ -124,4 +124,9 @@ describe('fillArguments with commands', () => {
 	it('keeps a placeholder with no word as written inside a command', () => {
 		expect(fillArguments('!`echo $2`', 'a', bash)).toBe('!`echo $2`\n\nARGUMENTS: a')
 	})
+
+	it('leaves a subscript with an index too long to be a word as written, never the whole text plus brackets', () => {
+		const long = `$ARGUMENTS[${'9'.repeat(30)}]`
+		expect(fillArguments(long, 'a')).toBe(`${long}\n\nARGUMENTS: a`)
+	})
 })

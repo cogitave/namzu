@@ -439,7 +439,7 @@ What follows the name of a skill or a command file (`/review src/a.ts "two words
 | `$0`, `$1`, ... or `$ARGUMENTS[0]`, `$ARGUMENTS[1]`, ... | one word each, counted from zero |
 | `\$ARGUMENTS`, `\$1` | the placeholder text itself, without the backslash |
 
-Words are read as a shell line is: spaces separate them, quotes group (`"two words"`, `'two words'`), a backslash keeps the next character. A quote that never closes, or a text over 10,000 characters, is split on spaces instead. A numbered placeholder with no word is left as written (`$3` with two words stays `$3`), and so is `$1` right before a letter, digit or underscore (`$1st`). A typed value is never read for placeholders again.
+Words are read as a shell line is: spaces separate them, quotes group (`"two words"`, `'two words'`), a backslash keeps the next character. A quote that never closes, or a text over 10,000 characters, is split on spaces instead. A numbered placeholder with no word is left as written (`$3` with two words stays `$3`), and so is `$1` right before a letter, digit or underscore (`$1st`). A typed value is never read for placeholders again. Named placeholders declared in frontmatter (`$name`) are not supported: such a `$name` stays as written and the text is appended as above.
 
 When the body has no placeholder that took a word and the text is not empty, it is appended: a blank line, then `ARGUMENTS: <the whole text>`. A command typed with no text is the static prompt it was written as. Before this, a command or skill with no `$ARGUMENTS` refused arguments; that refusal is gone.
 

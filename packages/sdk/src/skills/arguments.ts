@@ -110,7 +110,9 @@ function readerFor(
 		}
 		if (c !== '$') return undefined
 		if (text.startsWith(ALL, at)) {
-			const subscript = /^\[(\d+)\]/.exec(text.slice(at + ALL.length, at + ALL.length + 24))
+			const subscriptAt = /\[(\d+)\]/y
+			subscriptAt.lastIndex = at + ALL.length
+			const subscript = subscriptAt.exec(text)
 			// A subscript is never the whole text followed by brackets: a word that does not
 			// exist leaves `$ARGUMENTS[7]` as written.
 			if (subscript) {
