@@ -1036,6 +1036,10 @@ export type AgentEvent =
 			/** Settled kernel result, including an intentionally empty guarded result. */
 			readonly text?: string
 			readonly stopReason?: StopReason
+			/** Model calls the turn made, from the kernel's settlement of it. */
+			readonly iterations?: number
+			/** Wall-clock milliseconds the turn took, from the kernel's settlement of it. */
+			readonly durationMs?: number
 			readonly budget?: SessionTokenBudgetSummary
 			/** What the turn changed and what checked it, from the kernel's own record of its calls. */
 			readonly outcome?: TurnOutcome
@@ -10702,6 +10706,12 @@ export function toAgentEvent(
 				text: event.result,
 				...(event.budget ? { budget: event.budget } : {}),
 				...(event.stopReason ? { stopReason: event.stopReason } : {}),
+				...(typeof event.settlement?.iterations === 'number'
+					? { iterations: event.settlement.iterations }
+					: {}),
+				...(typeof event.settlement?.durationMs === 'number'
+					? { durationMs: event.settlement.durationMs }
+					: {}),
 				...(event.settlement?.outcome ? { outcome: event.settlement.outcome } : {}),
 				...(event.settlement?.claimMismatch
 					? { claimMismatch: event.settlement.claimMismatch }

@@ -3,6 +3,7 @@ import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 
 import { SANDBOX_KILL_GRACE_MS } from '../../constants/sandbox/index.js'
+import { appendDirsToPath } from '../../plugin/bin-path.js'
 import { isSignalablePid, killTree } from '../../process/kill-tree.js'
 import { describeSpawnFailure, spawnHostShell } from '../../tools/command-shell.js'
 import { scrubInheritedEnv } from '../../tools/env-scrub.js'
@@ -222,6 +223,8 @@ export interface StartJobParams {
 	readonly description?: string
 	readonly workingDirectory: string
 	readonly env?: Readonly<Record<string, string>>
+	/** Folders added to the END of the host shell's PATH (a plugin's `bin/`). Ignored when `spawn` is given. */
+	readonly pathDirs?: readonly string[]
 	/**
 	 * Start the process yourself — a sandbox does, so the job runs inside
 	 * its boundary. Absent, the registry runs it on the
@@ -732,7 +735,10 @@ export class BackgroundJobRegistry {
 			: {
 					child: spawnHostShell(params.command, {
 						cwd: params.workingDirectory,
-						env: withNodeOnPath({ ...inherited.env, ...params.env }),
+						env: appendDirsToPath(
+							withNodeOnPath({ ...inherited.env, ...params.env }),
+							params.pathDirs ?? [],
+						),
 						// `detached` makes the child the leader of its own process group
 						// off Windows, which is what `killTree` needs to reach the command
 						// and everything it forks rather than only the wrapping shell. See
@@ -1403,6 +1409,8 @@ export function bindOwner(
 	defaults: {
 		readonly workingDirectory?: string
 		readonly env?: Record<string, string>
+		/** Read per job start; see `StartJobParams.pathDirs`. */
+		readonly pathDirs?: () => readonly string[]
 		/** See `StartJobParams.spawn`; given the resolved command, directory and env. */
 		readonly spawn?: (params: {
 			readonly command: string
@@ -1469,6 +1477,7 @@ export function bindOwner(
 			...(!monitor && params.description !== undefined ? { description: params.description } : {}),
 			...(jobsFolder !== undefined ? { outputDirectory: jobsFolder } : {}),
 			...(defaults.env ? { env: defaults.env } : {}),
+			...(!spawnHost && defaults.pathDirs ? { pathDirs: defaults.pathDirs() } : {}),
 			...(spawnHost
 				? {
 						spawn: () =>

@@ -131,6 +131,10 @@ export function hashExecutableFiles(root: string): PluginFiles {
 			const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
 			const full = join(dir, entry.name)
 			if (entry.isDirectory()) walk(full, rel)
+			// A link in bin/ is not hashed, but its name is on the shell's PATH while the
+			// plugin is on, so it is listed: a person reads every program it adds.
+			else if (entry.isSymbolicLink() && rel.startsWith('bin/') && !rel.slice(4).includes('/'))
+				scripts.push({ path: rel, bytes: 0, exec: true })
 			else if (entry.isFile()) {
 				const stat = lstatSync(full)
 				// Every regular file is hashed: a hook module, a file a server or hook

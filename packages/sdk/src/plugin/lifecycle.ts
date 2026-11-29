@@ -45,6 +45,7 @@ import { toErrorMessage } from '../utils/error.js'
 import { generatePluginId } from '../utils/id.js'
 import { SCOPE_ATTRIBUTE } from '../utils/log/types.js'
 import type { Logger } from '../utils/logger.js'
+import { registerPluginBinSource, resolvePluginBinDirectory } from './bin-path.js'
 import type { LayoutFinding } from './common-layout/types.js'
 import { type DefinedPlugin, definePlugin } from './define.js'
 import { assertEnableable, loadPluginManifestWithFindings } from './loader.js'
@@ -403,6 +404,7 @@ export class PluginLifecycleManager {
 	private readonly skillRegistry: SkillRegistry | undefined
 
 	constructor(config: PluginLifecycleManagerConfig) {
+		registerPluginBinSource(this)
 		this.pluginRegistry = config.pluginRegistry
 		this.skillRegistry = config.skillRegistry
 		this.scopeRoots = Object.freeze({ ...config.scopeRoots })
@@ -1294,6 +1296,36 @@ export class PluginLifecycleManager {
 			for (const release of contributions.configReleases) release()
 		}
 	}
+
+	/**
+	 * The `bin/` folders of the plugins that are enabled right now, for the end
+	 * of a shell command's PATH. Read each call, so turning a plugin off takes
+	 * its programs off the next command. A folder that is not safe (see
+	 * {@link resolvePluginBinDirectory}) is left out and said once per plugin.
+	 */
+	enabledBinDirs(): readonly string[] {
+		const dirs: string[] = []
+		for (const pluginId of this.pluginContributions.keys()) {
+			const admission = this.pluginAdmissions.get(pluginId)
+			if (!admission || admission.inCode) continue
+			const found = resolvePluginBinDirectory(admission.rootDir)
+			if (found === undefined) continue
+			if (found.dir === undefined) {
+				if (!this.binRefusalsSaid.has(pluginId)) {
+					this.binRefusalsSaid.add(pluginId)
+					this.log.warn('Plugin bin/ left off PATH', {
+						'namzu.plugin.name': admission.manifest.name,
+						'exception.message': found.refused,
+					})
+				}
+				continue
+			}
+			dirs.push(found.dir)
+		}
+		return dirs
+	}
+
+	private readonly binRefusalsSaid = new Set<PluginId>()
 
 	disable(pluginId: PluginId): Promise<void> {
 		return this.serializeLifecycle(pluginId, () => this.disableOwned(pluginId))

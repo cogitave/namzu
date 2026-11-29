@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 
+import { forgetAllShellSessions } from '../../authorization/shell-session-state.js'
 import { tempFilePath } from '../../utils/temp.js'
 import { type CommandShell, hostCommandShell } from '../command-shell.js'
 import { pathOutsideRoots, toolRoots } from '../paths.js'
@@ -152,6 +153,7 @@ function sameFolder(a: string, b: string): boolean {
 /** For tests: forget every session. */
 export function forgetCarriedDirectories(): void {
 	carried.clear()
+	forgetAllShellSessions()
 }
 
 // Enumerable symbol crosses the executor's context copies, never the model's

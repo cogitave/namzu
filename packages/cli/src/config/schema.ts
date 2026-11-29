@@ -14,12 +14,14 @@ import type {
 	ShellHooksConfig,
 } from '@namzu/sdk'
 import type { McpServersConfig } from '../integrations/mcp/servers.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import type { FormatName } from '../output/index.js'
 import type { BrowserSitesConfig } from '../permissions/browser-sites.js'
 import type { PermissionChecksConfig } from '../permissions/checks.js'
 import type { PermissionsConfig } from '../permissions/rules.js'
 import type { PermissionSettings } from '../permissions/settings.js'
 import type { ThemeSetting } from '../tui/theme-palettes.js'
+import type { CustomisationLockSetting } from './customisation-lock.js'
 import type { ToolResultScreenConfig } from './tool-result-screens.js'
 
 /**
@@ -646,14 +648,16 @@ export interface PluginConfig {
 	 * refuse. An entry is `*` (every source, local ones too), `owner/repo`,
 	 * `owner/*`, `host/path`, `host/*`, a bare host (that host and its
 	 * subdomains), `*.host` (its subdomains only) or an absolute folder or file
-	 * path (that path and what is under it). Entries are compared with the
+	 * path (that path and what is under it), `{ address, ref }` (a repository entry bound to a
+	 * branch, tag or commit id), `{ hostPattern }` or `{ pathPattern }` (a regular expression over
+	 * the host, or over a folder or file source's path). Entries are compared with the
 	 * source's normalised address, so `www.`, an scp or ssh spelling and GitHub's
 	 * content hosts name the same repository. Checked again on every redirect
 	 * hop of a download, and a plugin already installed from a marketplace that
 	 * is blocked now is not loaded. Read from the user's own file and the
 	 * managed file only; a project or local file cannot set it.
 	 */
-	readonly blockedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
 	/**
 	 * The only marketplace sources that may be added or installed from, in the
 	 * entry forms of `blockedMarketplaces`. When it is set, a source it does not
@@ -661,13 +665,20 @@ export interface PluginConfig {
 	 * marketplace it no longer admits is not loaded. Managed file only: a user,
 	 * project or local file cannot set it.
 	 */
-	readonly allowedMarketplaces?: readonly string[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 	/**
 	 * Refuse the launch flags that add plugins or tool servers for one run
 	 * (`--plugin-dir` and `--mcp-config`), so none can be added around the
 	 * marketplace lists. Managed file only.
 	 */
 	readonly disableLaunchSources?: boolean
+	/**
+	 * Limit what the session customises itself from to plugin, managed and built-in sources:
+	 * `true` locks skills (and custom commands), agents, hooks and tool servers; a list such as
+	 * `[skills, hooks]` locks those surfaces (`skills`, `agents`, `hooks`, `servers`). The user's
+	 * own and the project's folders and files are ignored for a locked surface. Managed file only.
+	 */
+	readonly lockCustomization?: CustomisationLockSetting
 }
 
 export interface NamzuCliConfig {

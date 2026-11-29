@@ -26,6 +26,8 @@ export interface SessionOptionsExtras {
 	readonly handBackFlag?: boolean
 	/** Tool servers after the host resolved its flags; absent: the config's own. */
 	readonly mcpServers?: AgentSessionOptions['mcpServers']
+	/** `--add-dir` folders, already absolute and checked; added to the configured list. */
+	readonly additionalDirectories?: readonly string[]
 }
 
 /** The session options a configuration decides. Hosts spread this and add their own. */
@@ -156,9 +158,12 @@ export function sessionOptionsFromConfig(
 	const limits = { ...config.limits, ...extras.limitsFromFlags }
 	const mcpServers = extras.mcpServers ?? config.mcpServers
 	const hooksSwitch = hookSwitch(config)
-	const additionalDirectories = (config.additionalDirectories ?? []).map((dir) =>
-		resolve(extras.cwd, dir),
-	)
+	const additionalDirectories = [
+		...new Set([
+			...(config.additionalDirectories ?? []).map((dir) => resolve(extras.cwd, dir)),
+			...(extras.additionalDirectories ?? []),
+		]),
+	]
 	return {
 		learningObservations: config.learningObservations !== false,
 		...(config.permissionSettings ? { permissionSettings: config.permissionSettings } : {}),

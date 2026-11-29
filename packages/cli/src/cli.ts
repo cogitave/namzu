@@ -1475,8 +1475,21 @@ export function hoistExecLaunchFlags(
 		} else if (arg.startsWith('--settings=') || arg.startsWith('--debug-file=')) moved.push(arg)
 		else kept.push(arg)
 	}
-	if (moved.length === 0) return undefined
-	return [...args.slice(0, at), ...moved, 'exec', ...kept, ...(end === -1 ? [] : args.slice(end))]
+	// `namzu --add-dir <p> exec …`: the root flag names a folder for the run the
+	// command is about to make, and `exec` reads its own folders from its own
+	// words, so the root one is carried across rather than dropped.
+	const before: string[] = []
+	const carried: string[] = []
+	for (let i = 0; i < at; i++) {
+		const arg = args[i] as string
+		if (arg === '--add-dir') {
+			carried.push(arg)
+			if (i + 1 < at) carried.push(args[++i] as string)
+		} else if (arg.startsWith('--add-dir=')) carried.push(arg)
+		else before.push(arg)
+	}
+	if (moved.length === 0 && carried.length === 0) return undefined
+	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
 }
 
 function isCommandName(program: Command, name: string): boolean {
