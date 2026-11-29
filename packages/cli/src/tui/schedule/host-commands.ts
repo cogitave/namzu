@@ -256,7 +256,7 @@ async function confirmInTui(
 	const scriptSection =
 		runKind !== 'agent' && job.script
 			? [
-					`${runKind === 'script' ? 'Script' : 'Wake-gate script'} (exactly as it will run, ${job.script.shell}; shell commands checked against the scheduled-run floor and deny rules)`,
+					`${runKind === 'script' ? 'Script' : 'Wake-gate script'} (exactly as it will run, ${job.script.shell}${job.script.shell === 'powershell' ? '' : '; shell commands checked against the scheduled-run floor and deny rules'})`,
 					...job.script.body.split('\n').map((line) => `  │ ${line}`),
 					...(job.script.report === 'json-v1'
 						? [

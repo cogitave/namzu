@@ -191,10 +191,17 @@ bash stops with a message that says so, and never runs under PowerShell.
   passed to PowerShell as one encoded argument (so quoting in it is never
   parsed as a command line) with `-NoProfile -NonInteractive`, and is at most
   8,000 characters. The shell checker reads POSIX shells and cannot read
-  PowerShell, so a PowerShell script is matched only as text: its whole text
-  and each line against the scheduled-run floor and the `deny` rules. That is a
-  tripwire, not a verification; the confirmation says so, and your reading of
-  the exact text is the real check.
+  PowerShell, so a PowerShell script is checked as text, failing closed: each
+  statement is matched against the scheduled-run floor and the `deny` rules as
+  written and again with the call operator, quotes and an
+  `.exe`/`.cmd`/`.bat`/`.com`/`.ps1` suffix removed (so `& "npm" publish` and
+  `git.exe push` meet a rule for `npm publish*` and `git push*`). A script that
+  hides which program runs is refused: a call through a variable or
+  expression, `Invoke-Expression`/`iex`, `Start-Process`, `Invoke-Command`, a
+  nested `cmd`/`powershell`/`wsl` command string, or a backtick in the command
+  name. A recursive `Remove-Item` of a drive root, home or wildcard is refused.
+  It is still a tripwire, not a verification; the confirmation says so, and
+  your reading of the exact text is the real check.
 - With no `--shell`, the job records `bash`, or `powershell` on native Windows
   when Git Bash is not found.
 

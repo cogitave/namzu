@@ -751,14 +751,16 @@ async function confirmOnTerminal(
 			.join('\n')
 	if (job.runKind && job.runKind !== 'agent' && job.script) {
 		const scriptRules =
-			job.runKind === 'script'
-				? job.script.shell === 'powershell'
+			job.script.shell === 'powershell'
+				? job.runKind === 'script'
 					? POWERSHELL_REVIEW_NOTE
-					: 'shell commands are checked against the scheduled-run floor and deny rules; interpreter code (for example, Python) is not parsed and must be reviewed by you'
-				: 'the scheduled-run floor and every deny rule apply to the gate, and the permission set governs the agent phase'
+					: `${POWERSHELL_REVIEW_NOTE}; the permission set governs the agent phase`
+				: job.runKind === 'script'
+					? 'shell commands are checked against the scheduled-run floor and deny rules; interpreter code (for example, Python) is not parsed and must be reviewed by you'
+					: 'the scheduled-run floor and every deny rule apply to the gate, and the permission set governs the agent phase'
 		ctx.formatter.info(
 			visibleScheduleMessage(
-				`${job.runKind === 'script' ? 'Script' : 'Wake-gate script'} (${job.script.shell}, shell checks passed)\n${indented(job.script.body)}\nThe stored source runs as entered; ${scriptRules}`,
+				`${job.runKind === 'script' ? 'Script' : 'Wake-gate script'} (${job.script.shell}${job.script.shell === 'powershell' ? '' : ', shell checks passed'})\n${indented(job.script.body)}\nThe stored source runs as entered; ${scriptRules}`,
 			),
 		)
 	}

@@ -86,16 +86,74 @@ function denyOnlyGate(
 
 /**
  * A PowerShell script. The shell lexer reads POSIX shells and cannot read
- * PowerShell, so the line-by-line account a bash script gets does not exist
- * here: the operator's confirmation of the exact text (bound by the digest,
- * with the shell) is the allowance, as it is for interpreter code inside a
- * bash script. What can still be checked is checked: the whole text and each
- * of its lines against the scheduled-run floor and the deny rules, read in the
- * loosest dialect, so a literal `rm -rf /`, `curl ... | sh` or a denied
- * program name inside the text still refuses. This is a tripwire, not a
- * verification, and the confirmation screen says so.
+ * PowerShell, so the exact line-by-line account a bash script gets does not
+ * exist here; the operator's confirmation of the exact text (bound by the
+ * digest, with the shell) is the allowance, as it is for interpreter code
+ * inside a bash script. What is checked fails closed, the way the bash check
+ * does for a program it cannot see:
+ *
+ * - a construct that hides which program runs (a call through a variable or
+ *   an expression, `Invoke-Expression`, `Start-Process`, `Invoke-Command`, a
+ *   nested shell's command string, a backtick or variable as the command
+ *   word) is refused, because no deny rule can be trusted to have matched it;
+ * - each statement is matched against the scheduled-run floor and the deny
+ *   rules in its literal form and again normalised (call operator, quotes
+ *   and an `.exe`/`.cmd`/`.bat`/`.com`/`.ps1` suffix removed), so
+ *   `& "npm" publish` and `git.exe push` read as `npm publish` and `git push`;
+ * - PowerShell's own destructive and download-and-run forms are refused by
+ *   pattern.
+ *
+ * It is still a tripwire, not a parse of every PowerShell construct, and the
+ * confirmation screen says so.
  */
+const PS_HIDDEN_CALLS: ReadonlyArray<readonly [RegExp, string]> = [
+	[/(?:^|[;|{}(]|\r?\n)\s*[&.]\s*[$(@]/, 'a command called through a variable or an expression'],
+	[/(?:^|[;|{}(]|\r?\n)\s*&\s*(['"])[^'"\r\n]*\1\s*\+/, 'a command name built by joining strings'],
+	[/(?:^|[;|{}(&\s])(?:invoke-expression|iex)\b/i, 'Invoke-Expression'],
+	[
+		/(?:^|[;|{}(&\s])(?:start-process|saps|invoke-command|icm|invoke-item|ii)\b/i,
+		'a program started through a cmdlet',
+	],
+	[/\[scriptblock\]\s*::\s*create/i, 'a script block built from text'],
+	[
+		/\b(?:cmd(?:\.exe)?\s+\/[ck]|(?:powershell|pwsh)(?:\.exe)?\s+(?:\S+\s+)*-(?:c|command|e|ec|encodedcommand)\b|wsl(?:\.exe)?\b)/i,
+		'a nested shell command string',
+	],
+]
+
+const PS_WORD_OPERATORS =
+	/^(?:=|\+=|-=|\*=|\/=|%=|\+\+|--|-(?:eq|ne|lt|gt|le|ge|like|notlike|match|notmatch|and|or|xor|is|isnot|as|in|notin|contains|notcontains|join|split|replace|f|band|bor|shl|shr|ceq|cne|ieq|ine)\b|[+*\/%.|\[<>])/i
+
+const PS_RECURSIVE_REMOVE =
+	/^(?:remove-item|ri|rm|del|erase|rd|rmdir)\b(?=[^|;]*\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\b)/i
+const PS_BROAD_TARGET =
+	/(?:^|\s)(['"]?)(?:[a-z]:[\\/]?|[\\/]|~[\\/]?|\*|\$home|\$env:(?:userprofile|homedrive|homepath|systemdrive|systemroot|windir|programfiles|appdata|localappdata)|\$pshome)[\\/]?\*?\1(?=\s|$)/i
+
+function psStatements(body: string): string[] {
+	return body
+		.split(/\r?\n|&&|\|\||[;|{}()]/)
+		.map((part) => part.trim())
+		.filter((part) => part !== '' && !part.startsWith('#'))
+}
+
+/** `& "npm.cmd" publish` -> `npm publish`: the form a deny pattern is written in. */
+function psNormalise(statement: string): string {
+	return statement
+		.replace(/^[&.]\s+/, '')
+		.replace(/^(['"])([^'"]*)\1(?=\s|$)/, '$2')
+		.replace(/^(\S+?)\.(?:exe|cmd|bat|com|ps1)(?=\s|$)/i, '$1')
+		.replace(/\s+/g, ' ')
+}
+
 function verifyPowerShellScript(body: string, policy: ScriptCheckPolicy): ScriptCheckResult {
+	const refuse = (what: string, text: string): ScriptCheckResult => ({
+		ok: false,
+		reason: `the PowerShell script contains ${what} (${shown(text)}) that cannot be verified ahead of time; a script whose commands cannot be verified is refused rather than run unattended`,
+	})
+	for (const [pattern, what] of PS_HIDDEN_CALLS) {
+		const hit = pattern.exec(body)
+		if (hit) return refuse(what, body.slice(hit.index, hit.index + 80).trim())
+	}
 	const floorGate = denyOnlyGate(policy.floorRules, 'strict')
 	const whole = floorGate.evaluate({
 		toolName: 'bash',
@@ -104,27 +162,49 @@ function verifyPowerShellScript(body: string, policy: ScriptCheckPolicy): Script
 		commandDialect: 'sh',
 	})
 	if (whole.decision === 'deny') return { ok: false, reason: whole.reason }
-	const lines = body
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter((line) => line !== '' && !line.startsWith('#'))
 	const denyGate = policy.denyRules.length > 0 ? denyOnlyGate(policy.denyRules, false) : undefined
-	for (const line of lines) {
-		for (const [gate, label] of [
-			[floorGate, 'floor'],
-			[denyGate, 'deny'],
-		] as const) {
-			if (gate === undefined) continue
-			const result = gate.evaluate({
-				toolName: 'bash',
-				toolInput: { command: line },
-				toolDef: undefined,
-				commandDialect: 'sh',
-			})
-			if (result.decision === 'deny') {
-				return {
-					ok: false,
-					reason: `the line ${shown(line)} is denied (${label}): ${result.reason}`,
+	for (const statement of psStatements(body)) {
+		const words = statement.split(/\s+/)
+		const first = words[0] ?? ''
+		if (first.includes('`')) return refuse('a command name written with escapes', statement)
+		if (
+			first.startsWith('$') &&
+			words.length > 1 &&
+			!PS_WORD_OPERATORS.test(words[1] ?? '') &&
+			!/^\$[\w:{}.]+(?:\[[^\]]*\])?[+\-*/%]?=/.test(statement)
+		) {
+			return refuse('a command called through a variable', statement)
+		}
+		if (/\|\s*(?:iex|invoke-expression)\b/i.test(statement)) {
+			return {
+				ok: false,
+				reason: `the line ${shown(statement)} is denied (floor): a download piped to Invoke-Expression runs unreviewed code`,
+			}
+		}
+		const normal = psNormalise(statement)
+		if (PS_RECURSIVE_REMOVE.test(normal) && PS_BROAD_TARGET.test(` ${normal}`)) {
+			return {
+				ok: false,
+				reason: `the line ${shown(statement)} is denied (floor): a recursive delete of a drive root, home or wildcard`,
+			}
+		}
+		for (const text of new Set([statement, normal])) {
+			for (const [gate, label] of [
+				[floorGate, 'floor'],
+				[denyGate, 'deny'],
+			] as const) {
+				if (gate === undefined) continue
+				const result = gate.evaluate({
+					toolName: 'bash',
+					toolInput: { command: text },
+					toolDef: undefined,
+					commandDialect: 'sh',
+				})
+				if (result.decision === 'deny') {
+					return {
+						ok: false,
+						reason: `the line ${shown(statement)} is denied (${label}): ${result.reason}`,
+					}
 				}
 			}
 		}
