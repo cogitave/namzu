@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
+import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
 import { loadConfig, pendingProjectMcpServers } from '../config/load.js'
 import { userConfigPath } from '../config/user-config.js'
 import { EXIT_BAD_CONFIG, EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
@@ -356,7 +357,11 @@ async function listAllServers(ctx: CommandContext): Promise<number> {
 				...row,
 				source: source(row),
 			})),
-			text: ['Tool servers:', ...lines].join('\n'),
+			text: [
+				'Tool servers:',
+				...(customisationLocked('servers') ? [customisationLockNote(['servers']) ?? ''] : []),
+				...lines,
+			].join('\n'),
 		})
 		return EXIT_OK
 	} catch (error) {

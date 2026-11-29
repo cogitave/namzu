@@ -25,6 +25,7 @@ import {
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 import { recordLayerPath } from '../integrations/plugins/enabled-records.js'
 import type { FetchOptions } from '../integrations/plugins/fetch/git.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import { installedPluginsPath, knownMarketplacesPath } from '../integrations/plugins/records.js'
 import { type PluginInstallDeps, runMarketplace, runPluginInstall } from './plugin-install.js'
 
@@ -74,8 +75,8 @@ const fetchOptions = (): FetchOptions => ({
 interface Options {
 	interactive?: boolean
 	answers?: boolean[]
-	blocked?: string[]
-	allowed?: string[]
+	blocked?: PolicyEntry[]
+	allowed?: PolicyEntry[]
 	loadingOn?: boolean
 }
 interface Result {
@@ -150,7 +151,7 @@ function teamRepo(name = 'team'): { repo: TestRepo; head: string } {
 			{ name: 'ledger', source: './plugins/ledger' },
 			{ name: 'notes', source: './plugins/notes', version: '2.0.0' },
 			{ name: 'npm-one', source: { source: 'npm', package: 'x' } },
-			{ name: 'remote-one', source: { source: 'github', repo: 'acme/remote-one' } },
+			{ name: 'remote-one', source: { source: 'github', repo: 'acme/remote-one', ref: 'v1' } },
 		]),
 	)
 	const head = repo.commit({})
@@ -275,6 +276,34 @@ describe('namzu plugin marketplace add, from a repository', () => {
 		expect(
 			(await market(['add', join(root, 'other-market'), '--yes'], { blocked: ['*'] })).code,
 		).toBe(77)
+	})
+
+	it('refuses an add that a ref entry or a host pattern in the block list names, before any download', async () => {
+		const refused = 'Adding this marketplace is turned off in your settings.\n'
+		const cases: [string[], PolicyEntry[]][] = [
+			[['acme/team-tools', '--ref', 'v1'], [{ address: 'acme/team-tools', ref: 'v1' }]],
+			[['acme/team-tools', '--ref', 'v1'], [{ address: 'acme/*', ref: 'v1' }]],
+			[['acme/team-tools'], [{ hostPattern: '^github\\.com$' }]],
+			[['acme/team-tools'], [{ hostPattern: 'hub' }]],
+		]
+		for (const [args, blocked] of cases) {
+			const result = await market(['add', ...args, '--yes'], { blocked })
+			expect(result.code, JSON.stringify(blocked)).toBe(77)
+			expect(result.err).toBe(refused)
+		}
+		expect(rewrites).toEqual([])
+	})
+
+	it('adds what a ref entry in the block list does not name, and a host pattern that matches another host', async () => {
+		const { repo } = teamRepo()
+		addresses.set(GITHUB, repo.url)
+		const added = await market(['add', 'acme/team-tools', '--yes'], {
+			blocked: [
+				{ address: 'acme/team-tools', ref: 'v1' },
+				{ hostPattern: '^git\\.corp\\.example$' },
+			],
+		})
+		expect(added.code, added.err).toBe(0)
 	})
 
 	it('says plainly: not a marketplace, repository not found, a bad flag, and refuses the same name from another source', async () => {
@@ -543,6 +572,34 @@ describe('plugins.allowedMarketplaces', () => {
 		expect(added.code, added.err).toBe(0)
 	})
 
+	it('admits a ref only as far as the entry names it, and a host or path only as far as its pattern covers the whole', async () => {
+		const pinnedTo = (ref: string) => ({ allowed: [{ address: 'acme/team-tools', ref }] })
+		const wrong = await market(['add', 'acme/team-tools', '--ref', 'v2', '--yes'], pinnedTo('v1'))
+		expect(wrong.code).toBe(77)
+		expect(wrong.err).toBe(notAllowed)
+		// No ref asks for the default branch, which an entry bound to a ref does not admit.
+		expect((await market(['add', 'acme/team-tools', '--yes'], pinnedTo('v1'))).code).toBe(77)
+		expect(
+			(await market(['add', 'acme/team-tools', '--yes'], { allowed: [{ hostPattern: 'github' }] }))
+				.code,
+		).toBe(77)
+		const dir = join(root, 'folder-market')
+		write(dir, catalog([], 'folder-market'))
+		expect(
+			(await market(['add', dir, '--yes'], { allowed: [{ pathPattern: 'folder-market' }] })).code,
+		).toBe(77)
+		expect(
+			(await market(['add', dir, '--yes'], { allowed: [{ pathPattern: '.*/folder-market' }] }))
+				.code,
+		).toBe(0)
+		const { repo } = teamRepo()
+		addresses.set(GITHUB, repo.url)
+		const ok = await market(['add', 'acme/team-tools', '--yes'], {
+			allowed: [{ hostPattern: 'github\\.(com|org)' }],
+		})
+		expect(ok.code, ok.err).toBe(0)
+	})
+
 	it('treats a folder on this computer as a source: refused unless a path entry names it', async () => {
 		const dir = join(root, 'folder-market')
 		write(dir, catalog([], 'folder-market'))
@@ -796,6 +853,26 @@ describe('namzu plugin install, from entries that are downloaded', () => {
 		})
 		expect(viaMarket.code).toBe(77)
 		expect(rewrites.length).toBe(before)
+	})
+
+	it('refuses an entry whose ref a block entry names, and one a host pattern names; another ref goes on to the download', async () => {
+		await addTeam()
+		const before = rewrites.length
+		for (const blocked of [
+			[{ address: 'acme/remote-one', ref: 'v1' }],
+			[{ address: 'acme/*', ref: 'v1' }],
+			[{ hostPattern: 'github' }],
+		]) {
+			const refused = await plugin('install', ['remote-one@team-tools', '--yes'], { blocked })
+			expect(refused.code, JSON.stringify(blocked)).toBe(77)
+			expect(refused.err).toContain('turned off in your settings')
+		}
+		expect(rewrites.length).toBe(before)
+		// A ref the entry does not ask for is not blocked: it reaches the (absent) repository.
+		const other = await plugin('install', ['remote-one@team-tools', '--yes'], {
+			blocked: [{ address: 'acme/remote-one', ref: 'v2' }],
+		})
+		expect(other.code).toBe(66)
 	})
 
 	it('names the plain reasons: entry repository not found, and a source Namzu never runs', async () => {

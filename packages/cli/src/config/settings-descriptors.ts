@@ -2926,4 +2926,9 @@ export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
 		reason:
 			'An organisation switch that refuses --plugin-dir and --mcp-config, written in the managed file by hand; no other file can set it.',
 	},
+	{
+		key: 'plugins.lockCustomization',
+		reason:
+			'An organisation switch (true, or a list of skills, agents, hooks and servers) that limits those surfaces to plugin, managed and built-in sources, written in the managed file by hand; no other file can set it.',
+	},
 ]
