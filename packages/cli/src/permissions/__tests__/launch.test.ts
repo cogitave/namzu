@@ -53,7 +53,7 @@ describe('the flags and the mode they start in', () => {
 	it('names the words it accepts when the flag is not one', () => {
 		expect(planLaunchMode({ permissionModeFlag: 'yolo', environment: USER })).toEqual({
 			error:
-				'--permission-mode must be one of: prompt, accept-edits, plan, bypass, auto, strict (got "yolo")',
+				'--permission-mode must be one of: prompt, accept-edits, plan, bypass, auto, strict, default, acceptEdits, bypassPermissions, dontAsk (got "yolo")',
 		})
 	})
 })

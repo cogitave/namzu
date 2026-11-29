@@ -66,7 +66,7 @@ import type { PullRequestFilter } from './integrations/github/pull-request.js'
 import type { ZenCatalogueRefresh } from './integrations/providers/zen-catalogue.js'
 import type { ResolvedLogging } from './logging.js'
 import { type FormatName, createFormatter, isFormatName } from './output/index.js'
-import { PERMISSION_MODE_NAMES } from './permissions/mode-names.js'
+import { PERMISSION_MODE_WORDS } from './permissions/mode-names.js'
 import { CLI_VERSION } from './version.js'
 
 /** The root options that only `exec` takes after the command name. */
@@ -154,8 +154,8 @@ function addLaunchOptions(command: Command): Command {
 		.addOption(
 			new Option(
 				'--permission-mode <mode>',
-				'Permission mode for this launch only; wins over --dangerously-skip-permissions. auto lets a second model check each call; bypass runs without asking. /permissions changes it from inside.',
-			).choices(PERMISSION_MODE_NAMES),
+				'Permission mode for this launch only; wins over --dangerously-skip-permissions. auto lets a second model check each call; bypass runs without asking. The spellings default, acceptEdits, dontAsk and bypassPermissions also work. /permissions changes it from inside.',
+			).choices(PERMISSION_MODE_WORDS),
 		)
 		.option(
 			'--append-system-prompt <text|@file>',
@@ -816,7 +816,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				doneGate?: boolean
 				effort?: (typeof REASONING_EFFORT_LEVELS)[number]
 				fast?: boolean
-				permissionMode?: (typeof PERMISSION_MODE_NAMES)[number]
+				permissionMode?: string
 				message?: string
 				appendSystemPrompt?: string
 				systemPrompt?: string

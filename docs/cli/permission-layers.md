@@ -60,6 +60,7 @@ permissions:
 - Names are the tools' own, with capitalised words accepted: `Bash` is `bash`, `WebFetch` is `web_fetch`. Tool-server names such as `mcp__files__delete` are used as written.
 - `WebFetch(domain:host)` matches addresses on exactly that host.
 - A file tool's specifier is a path; see [File rules are paths](#file-rules-are-paths).
+- A `deny` under `read` also refuses `edit` and `write` on the same path, creating a new file there included, so `read: { ".env": "deny" }` cannot be walked around by overwriting the file. Only a deny widens this way: an `allow` or `ask` under `read` says nothing about writing, and a deny under `edit` still lets the file be read.
 - When two entries disagree about the same tool or pattern, the stricter one stands (deny, then ask, then allow). Adding a whole-tool list entry keeps an existing per-pattern table: `allow: ["Read"]` does not erase `read: { ".env": "deny" }`, regardless of key order.
 - An entry that is not a rule stops the file loading, and the message names the list and the position.
 

@@ -155,8 +155,15 @@ export function pathRule(
 	effect: PermissionEffect,
 	context: PathRuleContext = {},
 ): AuthorizationRule {
-	const names = [...(PATH_RULE_TOOLS[tool] ?? [tool])]
 	const decision = effect === 'ask' ? 'review' : effect
+	// A refusal to read a file is also a refusal to change it: an edit that
+	// needs the old text, or a write over it, would otherwise get around a
+	// `read` deny. Only the deny widens; an allow or an ask on `read` says
+	// nothing about writing.
+	const names = [
+		...(PATH_RULE_TOOLS[tool] ?? [tool]),
+		...(tool === 'read' && decision === 'deny' ? (PATH_RULE_TOOLS.edit ?? []) : []),
+	]
 	// Capture once: a later process.chdir must not retarget an existing policy.
 	const base = {
 		cwd: resolve(context.cwd ?? process.cwd()),
