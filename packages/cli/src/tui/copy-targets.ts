@@ -1,3 +1,4 @@
+import type { Message } from '@namzu/sdk'
 import { type FenceOpener, closesFence, openingFence, stripFenceIndent } from './markdown-fence.js'
 
 /** A source-preserving target offered by `/copy`. */
@@ -177,4 +178,30 @@ function quoteHasProse(lines: readonly SourceLine[]): boolean {
 		if (visible.trim().length > 0) return true
 	}
 	return false
+}
+
+/**
+ * The text of each reply in a conversation, newest first: for each stretch
+ * after a person's message, the last assistant text in it.
+ */
+export function assistantAnswersNewestFirst(messages: readonly Message[]): string[] {
+	const answers: string[] = []
+	let current: string | undefined
+	for (let i = messages.length - 1; i >= 0; i -= 1) {
+		const message = messages[i]
+		if (message?.role === 'user') {
+			if (current !== undefined) answers.push(current)
+			current = undefined
+			continue
+		}
+		if (
+			current === undefined &&
+			message?.role === 'assistant' &&
+			typeof message.content === 'string' &&
+			message.content.trim().length > 0
+		)
+			current = message.content
+	}
+	if (current !== undefined) answers.push(current)
+	return answers
 }

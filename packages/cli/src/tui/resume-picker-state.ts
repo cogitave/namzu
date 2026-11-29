@@ -35,6 +35,7 @@ export function filterConversations(
 	if (words.length === 0) return conversations
 	return conversations.filter((conversation) => {
 		const haystack = [
+			conversation.id,
 			conversation.title,
 			conversation.firstPrompt,
 			conversation.preview,
