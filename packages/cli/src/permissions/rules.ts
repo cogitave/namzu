@@ -21,7 +21,9 @@ import {
 	builtinCommandArguments,
 	permissionPatternToRegExpSource,
 } from '@namzu/sdk'
+import { agentTypeRule, fetchHostOf, fetchHostRule } from './rule-targets.js'
 import { isPermissionSettingKey } from './settings.js'
+import { AGENT_TOOL_NAME, canonicalToolName } from './tool-names.js'
 
 import { cliLogger } from '../logging.js'
 import { type PermissionChecksConfig, verifyPermissionChecks } from './checks.js'
@@ -85,7 +87,10 @@ const FORMER_TOOL_NAMES: Readonly<Record<string, string>> = { cancel_agent: 'sto
 
 /** The name a permission rule is matched under: the current one for a former name. */
 export function currentToolName(name: string): string {
-	return Object.hasOwn(FORMER_TOOL_NAMES, name) ? (FORMER_TOOL_NAMES[name] as string) : name
+	const registered = canonicalToolName(name)
+	return Object.hasOwn(FORMER_TOOL_NAMES, registered)
+		? (FORMER_TOOL_NAMES[registered] as string)
+		: registered
 }
 
 /** Exact tool rules written for the CLI's former MCP naming scheme. */
@@ -294,12 +299,20 @@ function commandRule(
 	tool: string,
 	argument: string,
 	pattern: string,
-	decision: 'allow' | 'deny',
+	decision: 'allow' | 'deny' | 'review',
 ): AuthorizationRule {
 	// All wildcards means "every call to this tool", and that has to keep
 	// meaning it. As a pattern it would stop being true the moment the tool is
 	// called without that argument, so it is emitted as the rule that says it.
 	if (pattern.replaceAll('*', '') === '') {
+		if (decision === 'review') {
+			return {
+				type: 'custom_pattern',
+				pattern: `^${escapeRegExp(tool)}$`,
+				target: 'name',
+				decision: 'review',
+			}
+		}
 		return decision === 'allow'
 			? { type: 'allow_by_name', toolNames: [tool] }
 			: { type: 'deny_by_name', toolNames: [tool] }
@@ -467,6 +480,22 @@ export function compilePermissions(
 						else descendantReviews.push(boundary)
 					}
 				}
+				continue
+			}
+			// A rule about a sub-agent reads the sub-agent type, and a rule about a
+			// fetch reads the URL (the host, for `domain:`). Neither reads the
+			// serialised input, where the prompt a model writes would also count.
+			if (tool === AGENT_TOOL_NAME && pattern.replaceAll('*', '') !== '') {
+				rules.push(agentTypeRule(pattern, effect))
+				continue
+			}
+			if (tool === 'web_fetch' && pattern.replaceAll('*', '') !== '') {
+				const host = fetchHostOf(pattern)
+				rules.push(
+					host !== undefined
+						? fetchHostRule(host, effect)
+						: commandRule(tool, 'url', pattern, effect === 'ask' ? 'review' : effect),
+				)
 				continue
 			}
 			if (effect === 'ask') {

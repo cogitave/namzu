@@ -41,9 +41,9 @@ export function splitToolList(value: string): { items: string[]; unbalanced: boo
 	return { items, unbalanced: depth !== 0 }
 }
 
-/** Built-in tool names are lower case; a server's tools (`mcp__a__b`) are exact. */
+/** The registered name a flag's entry stands for; a server's tools (`mcp__a__b`) are exact. */
 export function toolKey(name: string): string {
-	return name.includes('__') ? name : currentToolName(name.toLowerCase())
+	return currentToolName(name)
 }
 
 const toolName = toolKey
