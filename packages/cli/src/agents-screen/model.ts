@@ -124,7 +124,7 @@ export interface ModelOptions {
 }
 
 /** An agent or teammate that is still part of the work. */
-function isLiveAgent(node: Pick<PeerAgentNode, 'kind' | 'state'>): boolean {
+function isLiveAgent(node: Pick<AgentNode, 'kind' | 'state'>): boolean {
 	if (node.kind !== 'agent' && node.kind !== 'teammate') return false
 	return node.state === 'working' || node.state === 'needs-you' || node.state === 'idle'
 }
@@ -139,14 +139,14 @@ function buildNodes(flat: readonly PeerAgentNode[]): AgentNode[] {
 		list.push(node)
 		byParent.set(parent, list)
 	}
-	const visiting = new Set<string>()
+	// Every node is built once. A record names its own parents; a cycle (or a node that is its own
+	// parent) in a bad one is cut where it is first reached, and its members hang under the session.
+	const built = new Set<string>()
 	const build = (node: PeerAgentNode): AgentNode => {
-		// A record names its own parents; a cycle in a bad one ends here instead of looping.
-		visiting.add(node.id)
+		built.add(node.id)
 		const children = (byParent.get(node.id) ?? [])
-			.filter((child) => !visiting.has(child.id))
+			.filter((child) => !built.has(child.id))
 			.map(build)
-		visiting.delete(node.id)
 		let shown = node.state
 		for (const child of children) shown = worseState(shown, child.shown)
 		return {
@@ -161,7 +161,20 @@ function buildNodes(flat: readonly PeerAgentNode[]): AgentNode[] {
 			children,
 		}
 	}
-	return (byParent.get(undefined) ?? []).map(build)
+	const out: AgentNode[] = []
+	for (const node of byParent.get(undefined) ?? []) if (!built.has(node.id)) out.push(build(node))
+	for (const node of flat) if (!built.has(node.id)) out.push(build(node))
+	return out
+}
+
+/** Agents and teammates still part of the work, counted over the rows that were built. */
+function countLive(nodes: readonly AgentNode[]): number {
+	let n = 0
+	for (const node of nodes) {
+		if (isLiveAgent(node)) n += 1
+		n += countLive(node.children)
+	}
+	return n
 }
 
 function newestFirst<T extends { readonly since: number }>(list: T[]): T[] {
@@ -175,8 +188,8 @@ export function buildAgentsModel(
 ): AgentsModel {
 	const rows = new Map<string, SessionRow[]>()
 	for (const input of sessions) {
-		const flat = input.nodes ?? []
-		const nodes = buildNodes(flat)
+		// A session that has ended has no agents: what its record last said is not shown.
+		const nodes = input.state === 'stopped' ? [] : buildNodes(input.nodes ?? [])
 		let shown = input.state
 		for (const node of nodes) shown = worseState(shown, node.shown)
 		const defaultFolded = !(shown === 'needs-you' || shown === 'working')
@@ -189,7 +202,7 @@ export function buildAgentsModel(
 			detail: input.detail === undefined ? undefined : sanitizeLine(input.detail, 160),
 			since: input.since,
 			nodes,
-			agents: flat.filter(isLiveAgent).length,
+			agents: countLive(nodes),
 			folded: nodes.length > 0 && (chosen ?? defaultFolded),
 		}
 		const list = rows.get(input.workspaceId) ?? []

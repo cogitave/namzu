@@ -63,7 +63,57 @@ describe('the join', () => {
 			},
 		])
 		const nodes = model.workspaces[0]?.sessions[0]?.nodes ?? []
-		expect(nodes.map((n) => n.id)).toEqual(['orphan'])
+		// The cycle is cut at its first member, which then hangs under the session with the other under it.
+		expect(nodes.map((n) => n.id)).toEqual(['orphan', 'x'])
+		expect(nodes[1]?.children.map((n) => n.id)).toEqual(['y'])
+	})
+
+	it('keeps every node of a cycle or a self-parent in the tree and in the count', () => {
+		const model = buildAgentsModel(ws, [
+			{
+				key: 's',
+				workspaceId: 'w',
+				name: 'one',
+				state: 'working',
+				since: NOW,
+				nodes: [
+					node({ id: 'a', parent: 'b' }),
+					node({ id: 'b', parent: 'a' }),
+					node({ id: 'd', parent: 'd' }),
+					node({ id: 'ok' }),
+				],
+			},
+		])
+		const session = model.workspaces[0]?.sessions[0]
+		const ids: string[] = []
+		const walk = (list: readonly { id: string; children: readonly never[] }[]) => {
+			for (const n of list) {
+				ids.push(n.id)
+				walk(n.children as never)
+			}
+		}
+		walk((session?.nodes ?? []) as never)
+		expect(ids.sort()).toEqual(['a', 'b', 'd', 'ok'])
+		expect(session?.agents).toBe(4)
+		expect(model.agents).toBe(4)
+	})
+
+	it('reads a session that has ended as stopped, whatever its last list said', () => {
+		const model = buildAgentsModel(ws, [
+			{
+				key: 's',
+				workspaceId: 'w',
+				name: 'gone',
+				state: 'stopped',
+				since: NOW,
+				nodes: [node({ id: 'a', state: 'working' })],
+			},
+		])
+		const session = model.workspaces[0]?.sessions[0]
+		expect(session?.shown).toBe('stopped')
+		expect(session?.agents).toBe(0)
+		expect(session?.nodes).toEqual([])
+		expect(model.counts.working).toBe(0)
 	})
 
 	it('puts sessions in list order and workspaces by their most urgent session', () => {

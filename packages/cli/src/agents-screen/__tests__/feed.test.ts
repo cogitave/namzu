@@ -256,12 +256,15 @@ describe('createAgentFeed', () => {
 		since: 1,
 	})
 
-	it('publishes the first change at once, then at most once a second, with the latest list', () => {
+	it('publishes the first change off the caller, then at most once a second, with the latest list', () => {
 		vi.useFakeTimers()
 		vi.setSystemTime(NOW)
 		const publish = vi.fn()
 		const feed = createAgentFeed({ publish })
 		feed.set([row('a')])
+		// Not inside the call: the write is a disk sync and the caller is a render effect.
+		expect(publish).not.toHaveBeenCalled()
+		vi.advanceTimersByTime(0)
 		expect(publish).toHaveBeenCalledTimes(1)
 		feed.set([row('a'), row('b')])
 		feed.set([row('a'), row('b'), row('c')])
@@ -280,6 +283,7 @@ describe('createAgentFeed', () => {
 		const feed = createAgentFeed({ publish })
 		feed.set([row('a')])
 		feed.set([row('a')])
+		vi.advanceTimersByTime(0)
 		expect(publish).toHaveBeenCalledTimes(1)
 		feed.set([row('b')])
 		feed.stop()
@@ -297,7 +301,15 @@ describe('createAgentFeed', () => {
 		feed.set([row('a')])
 		vi.advanceTimersByTime(1000)
 		feed.set([])
+		vi.advanceTimersByTime(0)
 		expect(publish).toHaveBeenCalledTimes(2)
 		expect(feed.nodes()).toEqual([])
+	})
+
+	it('gives a start time that is not a number the value zero, never NaN', () => {
+		const rows = buildAgentFeed({ ...none, jobs: [job({ startedAt: Number.NaN })] }, NOW)
+		expect(rows).toHaveLength(1)
+		expect(rows[0]?.since).toBe(0)
+		expect(PeerRecordSchema.shape.agents.safeParse(rows).success).toBe(true)
 	})
 })

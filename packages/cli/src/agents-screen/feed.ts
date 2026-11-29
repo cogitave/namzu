@@ -90,7 +90,7 @@ function agentNode(agent: SubagentActivity, parent: string | undefined): Node {
 		state,
 		name: name(agent.description),
 		...(agentDetail(agent) ? { detail: agentDetail(agent) as string } : {}),
-		since: Math.max(0, Math.floor(agent.completedAt ?? agent.startedAt)),
+		since: epoch(agent.completedAt ?? agent.startedAt),
 	}
 }
 
@@ -129,7 +129,7 @@ export function buildAgentFeed(source: FeedSources, now: number): PeerAgentNode[
 			state,
 			name: name(run.name),
 			...(words ? { detail: words } : {}),
-			since: Math.max(0, Math.floor(run.startedAt)),
+			since: epoch(run.startedAt),
 		})
 		for (const agent of source.agents) {
 			if (agent.workflowRunId !== run.runId || agent.replayed === true) continue
@@ -172,7 +172,7 @@ export function buildAgentFeed(source: FeedSources, now: number): PeerAgentNode[
 			state,
 			name: name(`@${member.name}`),
 			...(words ? { detail: words } : {}),
-			since: Math.max(0, Math.floor(member.since > 0 ? member.since : (row?.startedAt ?? now))),
+			since: epoch(member.since > 0 ? member.since : row?.startedAt, now),
 		})
 	}
 
@@ -203,10 +203,17 @@ export function buildAgentFeed(source: FeedSources, now: number): PeerAgentNode[
 									'failed',
 									job.exitCode === undefined ? job.error : `exit ${job.exitCode}`,
 								) as string),
-			since: Math.max(0, Math.floor(job.startedAt)),
+			since: epoch(job.startedAt),
 		})
 	}
 	return bound(out)
+}
+
+/** A start time the record can carry: a whole number of ms, never negative, never NaN. */
+function epoch(value: number | undefined, fallback = 0): number {
+	return typeof value === 'number' && Number.isFinite(value)
+		? Math.max(0, Math.floor(value))
+		: fallback
 }
 
 /** Over the cap, the oldest ended rows go first, then the oldest rows of all. */
@@ -261,11 +268,9 @@ export function createAgentFeed(options: AgentFeedOptions): AgentFeed {
 			key = nextKey
 			if (timer) return
 			const wait = last + gap - now()
-			if (wait <= 0) fire()
-			else {
-				timer = setTimeout(fire, wait)
-				timer.unref?.()
-			}
+			// Never inline: the write is an fsync and this is called from a render effect.
+			timer = setTimeout(fire, Math.max(0, wait))
+			timer.unref?.()
 		},
 		stop() {
 			stopped = true

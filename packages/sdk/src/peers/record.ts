@@ -114,7 +114,15 @@ export const PeerRecordSchema = z
  * a newer build (extra optional fields) stays visible to an older reader.
  * Writers keep using the strict `PeerRecordSchema`.
  */
-export const PeerRecordReaderSchema = PeerRecordSchema.strip()
+export const PeerRecordReaderSchema = PeerRecordSchema.extend({
+	// A list that does not fit its schema drops only the list, never the whole session.
+	agents: z
+		.preprocess((value) => {
+			const parsed = z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).safeParse(value)
+			return parsed.success ? parsed.data : undefined
+		}, z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).optional())
+		.optional(),
+}).strip()
 
 export type PeerRecord = z.infer<typeof PeerRecordSchema>
 

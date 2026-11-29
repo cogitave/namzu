@@ -1027,11 +1027,19 @@ export class WorkspacesHost {
 		let changed = false
 		const known: { entry: Entry; record: (typeof records)[number] }[] = []
 		for (const entry of this.roster.entries) {
-			if (!entry.child || entry.child.status === 'exited') continue
+			if (!entry.child) continue
+			if (entry.child.status === 'exited') {
+				entry.agents = []
+				continue
+			}
 			const record = entry.child.local
 				? recordForPid(records, entry.child.pid)
 				: recordForSlot(records, entry.slot, entry.child.pid)
-			if (!record) continue
+			if (!record) {
+				// No record, no agents: the last list of a session that is gone is not kept.
+				entry.agents = []
+				continue
+			}
 			known.push({ entry, record })
 			if (entry.reported !== record.state) changed = true
 			entry.reported = record.state
