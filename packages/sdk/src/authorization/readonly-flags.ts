@@ -192,4 +192,107 @@ export const FLAG_TABLES: Readonly<Record<string, FlagTable>> = {
 			'-P -I --gitfile --infofile --charset --timefmt --sort -H --hintro --houtro -T --scheme --authority',
 		number: '-L --filelimit',
 	}),
+	// `gh`: the forms that only read from GitHub. A form not named here, `gh api`,
+	// `gh pr checkout`, `gh <extension>` or an alias included, is not read-only.
+	// No form takes `--web`, `-q/--jq`, `-t/--template`, `--output`, `--hostname`
+	// or a body flag.
+	'gh pr view': table({
+		none: '--comments',
+		string: '--json --repo -R',
+	}),
+	'gh pr list': table({
+		none: '--draft',
+		string: '--state -s --author --assignee --label --base --head --search --json --app --repo -R',
+		number: '--limit -L',
+	}),
+	'gh pr diff': table({
+		none: '--name-only --patch',
+		string: '--color --repo -R',
+	}),
+	'gh pr checks': table({
+		none: '--watch --required --fail-fast',
+		string: '--json --repo -R',
+		number: '--interval',
+	}),
+	'gh issue view': table({
+		none: '--comments',
+		string: '--json --repo -R',
+	}),
+	'gh issue list': table({
+		string: '--state -s --assignee --author --label --milestone --search --json --app --repo -R',
+		number: '--limit -L',
+	}),
+	'gh repo view': table({
+		string: '--json',
+	}),
+	'gh run list': table({
+		string:
+			'--branch -b --status -s --workflow -w --json --repo -R --event -e --user -u --created --commit -c',
+		number: '--limit -L',
+	}),
+	'gh run view': table({
+		none: '--log --log-failed --exit-status --verbose -v',
+		string: '--json --repo -R --job -j',
+		number: '--attempt -a',
+	}),
+	'gh auth status': table({
+		none: '--active -a',
+		string: '--json',
+	}),
+	'gh pr status': table({
+		none: '--conflict-status -c',
+		string: '--json --repo -R',
+	}),
+	'gh issue status': table({
+		string: '--json --repo -R',
+	}),
+	'gh release list': table({
+		none: '--exclude-drafts --exclude-pre-releases',
+		string: '--json --order -O --repo -R',
+		number: '--limit -L',
+	}),
+	'gh release view': table({
+		string: '--json --repo -R',
+	}),
+	'gh workflow list': table({
+		none: '--all -a',
+		string: '--json --repo -R',
+		number: '--limit -L',
+	}),
+	'gh workflow view': table({
+		none: '--yaml -y',
+		string: '--ref -r --repo -R',
+	}),
+	'gh label list': table({
+		string: '--json --order --search -S --sort --repo -R',
+		number: '--limit -L',
+	}),
+	'gh search repos': table({
+		none: '--archived',
+		string:
+			'--created --followers --forks --good-first-issues --help-wanted-issues --include-forks --json --language --license --match --number-topics --order --owner --size --sort --stars --topic --updated --visibility',
+		number: '--limit -L',
+	}),
+	'gh search issues': table({
+		none: '--include-prs --locked --no-assignee --no-label --no-milestone --no-project',
+		string:
+			'--app --assignee --author --closed --commenter --comments --created --interactions --involves --json --label --language --match --mentions --milestone --order --owner --project --reactions --repo -R --sort --state --team-mentions --updated --visibility',
+		number: '--limit -L',
+	}),
+	'gh search prs': table({
+		none: '--draft --locked --merged --no-assignee --no-label --no-milestone --no-project',
+		string:
+			'--app --assignee --author --base -B --checks --closed --commenter --comments --created --head -H --interactions --involves --json --label --language --match --mentions --merged-at --milestone --order --owner --project --reactions --repo -R --review --review-requested --reviewed-by --sort --state --team-mentions --updated --visibility',
+		number: '--limit -L',
+	}),
+	'gh search commits': table({
+		none: '--merge',
+		string:
+			'--author --author-date --author-email --author-name --committer --committer-date --committer-email --committer-name --hash --json --order --owner --parent --repo -R --sort --tree --visibility',
+		number: '--limit -L',
+	}),
+	'gh search code': table({
+		string: '--extension --filename --json --language --match --owner --repo -R --size',
+		number: '--limit -L',
+	}),
 }
