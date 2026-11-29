@@ -14,7 +14,7 @@ import {
 	type ScheduleJobPreview,
 	describeSchedule,
 	hostTimeZone,
-	installedCommandShellForDialect,
+	installedScriptShell,
 	upcomingFireTimes,
 } from '@namzu/sdk'
 import { readPermissionLayers } from '../../config/load.js'
@@ -40,7 +40,10 @@ import {
 } from '../../schedule/policy.js'
 import { parkedRunWords, resumeCommand } from '../../schedule/resume-command.js'
 import { verifyScheduledScript } from '../../schedule/script-check.js'
-import { scriptShellUnavailableReason } from '../../schedule/script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	scriptShellUnavailableReason,
+} from '../../schedule/script-shell.js'
 import {
 	type ScheduleHome,
 	locateJob,
@@ -227,7 +230,7 @@ async function confirmInTui(
 			say(`The ${runKind} job has no script recorded.`)
 			return 'cancel'
 		}
-		const selectedShell = installedCommandShellForDialect(job.script.shell)
+		const selectedShell = installedScriptShell(job.script.shell)
 		if (!selectedShell) {
 			say(scriptShellUnavailableReason(job.script.shell))
 			return 'cancel'
@@ -237,7 +240,7 @@ async function confirmInTui(
 			namzuHome: paths.home,
 			folder: job.folder,
 		})
-		const checked = verifyScheduledScript(job.script.body, selectedShell.dialect, scriptPolicy)
+		const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 		if (!checked.ok) {
 			say(
 				`The ${runKind === 'script' ? 'script' : 'wake-gate script'} was refused: ${checked.reason}`,
@@ -260,7 +263,9 @@ async function confirmInTui(
 								'Script report: JSON v1 (quiet/changed; optional scheduler state); stdout must be one JSON object line.',
 							]
 						: []),
-					'Code passed to another interpreter is not parsed by the shell checker; review it here.',
+					job.script.shell === 'powershell'
+						? POWERSHELL_REVIEW_NOTE
+						: 'Code passed to another interpreter is not parsed by the shell checker; review it here.',
 				]
 			: []
 	const now = new Date()

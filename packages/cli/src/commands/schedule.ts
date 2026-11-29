@@ -21,7 +21,7 @@ export const SCHEDULE_HELP = [
 	'Jobs',
 	'  add <name> --when <spec> --permissions <preset|file.json>',
 	'      [--kind agent|script|script+agent] --prompt <text>|--prompt-file <file>',
-	'      [--script <text>|--script-file <file> --shell bash|sh [--script-timeout 2m]]',
+	'      [--script <text>|--script-file <file> --shell bash|sh|powershell [--script-timeout 2m]]',
 	'      [--gate <command>|--gate-file <file> [--gate-shell bash|sh] [--gate-timeout 30s]]',
 	'      [--folder <dir>] [--unmatched park|deny|allow] [--execution host|sandbox]',
 	'      [--tz <zone>] [--expires <in 7d|at 2026-12-31 17:00>] [--model <provider>/<model>] [--token-budget <n>]',

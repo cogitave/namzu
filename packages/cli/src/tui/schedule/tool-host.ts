@@ -23,7 +23,7 @@ import {
 	type ScheduleUpdateRequest,
 	describeSchedule,
 	hostTimeZone,
-	installedCommandShellForDialect,
+	installedScriptShell,
 	upcomingFireTimes,
 	validateTimeZone,
 } from '@namzu/sdk'
@@ -61,7 +61,10 @@ import {
 	compileScriptCheckPolicy,
 } from '../../schedule/policy.js'
 import { verifyScheduledScript } from '../../schedule/script-check.js'
-import { scriptShellUnavailableReason } from '../../schedule/script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	scriptShellUnavailableReason,
+} from '../../schedule/script-shell.js'
 import { readManifest } from '../../schedule/service/manifest.js'
 import { resolveSessionTarget } from '../../schedule/session-target.js'
 import { appendHistory, foldHistory, readHistory } from '../../schedule/store/history.js'
@@ -205,9 +208,11 @@ function confirmationBody(
 								'Script report: JSON v1 (quiet/changed; optional scheduler state); stdout must be one JSON object line.',
 							]
 						: []),
-					p.runKind === 'script'
-						? 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker and must be reviewed here'
-						: 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker, and the permission set governs the agent phase',
+					p.script.shell === 'powershell'
+						? `Runs exactly as shown; ${POWERSHELL_REVIEW_NOTE}`
+						: p.runKind === 'script'
+							? 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker and must be reviewed here'
+							: 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker, and the permission set governs the agent phase',
 				]
 			: []
 	const gateSection = p.gate
@@ -494,14 +499,14 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 		// floor or a `deny` rule refuses never reaches this confirmation
 		// screen at all.
 		if (job.runKind && job.runKind !== 'agent' && job.script) {
-			const selectedShell = installedCommandShellForDialect(job.script.shell)
+			const selectedShell = installedScriptShell(job.script.shell)
 			if (!selectedShell) throw new Error(scriptShellUnavailableReason(job.script.shell))
 			const scriptPolicy = compileScriptCheckPolicy(job.permissions, {
 				layers,
 				namzuHome: ui.home(),
 				folder: job.folder,
 			})
-			const checked = verifyScheduledScript(job.script.body, selectedShell.dialect, scriptPolicy)
+			const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 			if (!checked.ok) {
 				throw new Error(
 					`The ${job.runKind === 'script' ? 'script' : 'wake-gate script'} was refused: ${checked.reason}`,

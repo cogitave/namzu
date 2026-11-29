@@ -10,7 +10,7 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { installedCommandShellForDialect } from '@namzu/sdk'
+import { hostDefaultScriptShellName, installedScriptShell } from '@namzu/sdk'
 import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
 import { EXIT_OK, EXIT_USAGE } from '../../exit-codes.js'
@@ -41,7 +41,13 @@ import {
 	isPresetName,
 } from '../policy.js'
 import { verifyScheduledScript } from '../script-check.js'
-import { scriptShellUnavailableReason } from '../script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	SCRIPT_SHELLS,
+	type ScriptShellName,
+	isScriptShellName,
+	scriptShellUnavailableReason,
+} from '../script-shell.js'
 import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
@@ -529,15 +535,17 @@ function requestFrom(
 		)
 	}
 	const shellFlag = flag(args, 'shell')
-	if (shellFlag !== undefined && shellFlag !== 'bash' && shellFlag !== 'sh') {
-		throw new JobRequestError('--shell is bash or sh')
+	if (shellFlag !== undefined && !isScriptShellName(shellFlag)) {
+		throw new JobRequestError(`--shell is ${SCRIPT_SHELLS.join(', ')}`)
 	}
 	const scriptGiven = has(args, 'script') || has(args, 'script-file')
 	const scriptBody = scriptGiven ? scriptBodyOf(args) : base?.script?.body
-	const shell = shellFlag ?? base?.script?.shell
-	if (runKind !== 'agent' && shell === undefined) {
-		throw new JobRequestError('--shell bash|sh is required for a script or script+agent job')
-	}
+	// Not given: bash, or PowerShell on Windows without Git Bash. The choice is
+	// recorded in the job, shown at confirmation and bound by its digest.
+	const shell =
+		shellFlag ??
+		base?.script?.shell ??
+		(runKind !== 'agent' ? hostDefaultScriptShellName() : undefined)
 	const scriptTimeoutMs =
 		parseMs('--script-timeout', flag(args, 'script-timeout')) ?? base?.script?.timeoutMs
 	const scriptReportFlag = flag(args, 'script-report')
@@ -609,7 +617,7 @@ function requestFrom(
 					runKind,
 					script: {
 						body: scriptBody ?? '',
-						shell: shell as 'bash' | 'sh',
+						shell: shell as ScriptShellName,
 						...(scriptTimeoutMs !== undefined ? { timeoutMs: scriptTimeoutMs } : {}),
 						...(scriptReport ? { report: scriptReport } : {}),
 					},
@@ -717,14 +725,14 @@ async function confirmOnTerminal(
 	// digest (the exact text cannot change unnoticed) and freshly against
 	// current config-file denies (see `runFire`).
 	if (job.runKind && job.runKind !== 'agent' && job.script) {
-		const selectedShell = installedCommandShellForDialect(job.script.shell)
+		const selectedShell = installedScriptShell(job.script.shell)
 		if (!selectedShell) throw new JobRequestError(scriptShellUnavailableReason(job.script.shell))
 		const scriptPolicy = compileScriptCheckPolicy(job.permissions, {
 			layers,
 			namzuHome: paths.home,
 			folder: job.folder,
 		})
-		const checked = verifyScheduledScript(job.script.body, selectedShell.dialect, scriptPolicy)
+		const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 		if (!checked.ok) {
 			throw new JobRequestError(
 				`the ${job.runKind === 'script' ? 'script' : 'wake-gate script'} was refused: ${checked.reason}`,
@@ -744,7 +752,9 @@ async function confirmOnTerminal(
 	if (job.runKind && job.runKind !== 'agent' && job.script) {
 		const scriptRules =
 			job.runKind === 'script'
-				? 'shell commands are checked against the scheduled-run floor and deny rules; interpreter code (for example, Python) is not parsed and must be reviewed by you'
+				? job.script.shell === 'powershell'
+					? POWERSHELL_REVIEW_NOTE
+					: 'shell commands are checked against the scheduled-run floor and deny rules; interpreter code (for example, Python) is not parsed and must be reviewed by you'
 				: 'the scheduled-run floor and every deny rule apply to the gate, and the permission set governs the agent phase'
 		ctx.formatter.info(
 			visibleScheduleMessage(

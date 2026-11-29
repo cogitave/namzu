@@ -43,10 +43,11 @@ namzu schedule list
 - **`agent`** — the model runs the prompt. Everything below, unless it says
   otherwise, is about this kind.
 - **`script`** — a fixed shell script runs, no model call, zero tokens: give
-  it `--script <text>` or `--script-file <file>` and `--shell bash|sh` (no
-  default; the operator picks the interpreter). The requested `bash` or
-  `sh` executable must be installed when the job is created, confirmed and
-  run. `--prompt` is refused. The
+  it `--script <text>` or `--script-file <file>` and `--shell bash|sh|powershell`
+  (default `bash`, or `powershell` on native Windows without Git Bash; the
+  choice is recorded in the job). The requested interpreter must be
+  installed when the job is created, confirmed and run, and is never
+  replaced by another (see "Script shells on native Windows"). `--prompt` is refused. The
   motivating case is a job that woke an agent every couple of
   minutes only to read one number and decide there was nothing to report —
   real token cost for no judgement at all. A pure `script` job has no
@@ -168,15 +169,34 @@ private workspace, source conversation binding, or JSON report use format
 `v: 3`. A plain `agent` job stays format `v: 1` and reads exactly as it always
 has on any namzu version.
 
-Creating a `script`/`script+agent` job is refused outright on native
-(non-WSL) Windows: its only shell there is a loose `cmd.exe` approximation
-the floor cannot fully verify (the "sh" dialect label it reports is shared
-with POSIX sh, so a dialect match alone does not mean the floor read what
-would actually run). The refusal also applies at run time, independent of
-creation, for a job confirmed on WSL or Linux whose daemon later finds
-itself running on native Windows (a moved `NAMZU_HOME`, a machine re-imaged
-from WSL to a native install) — use WSL, where a job's script runs on the
-Linux side, or an `agent` job.
+#### Script shells on native Windows
+
+A script job records its shell, `bash`, `sh` or `powershell`. The shell is
+shown on the confirmation and is part of the digest, so changing it asks for
+confirmation again. The check at creation and confirmation and the run itself
+use that shell and no other: a job recorded with `bash` on a machine with no
+bash stops with a message that says so, and never runs under PowerShell.
+
+- **POSIX and WSL**: `bash` and `sh` resolve as before. `powershell` is
+  refused there, since the job is recorded for Windows.
+- **`bash` / `sh` on native Windows**: Git Bash, found in the standard Git for
+  Windows install or on the `git` path (never a `bash` on `PATH`, which can be
+  WSL's launcher). `NAMZU_BASH_SHELL`, the variable the `bash` tool already
+  uses, may name the full path of a `bash.exe` or `sh.exe`; a value that is any
+  other program (`cmd`, say) is refused with a message that names it, and a
+  path that no longer exists stops the job rather than falling back to Git's
+  copy. The script is read by the same checker as on POSIX.
+- **`powershell`**: `pwsh` if installed, else Windows PowerShell, by absolute
+  path from the system, never a program in the job's folder. The script is
+  passed to PowerShell as one encoded argument (so quoting in it is never
+  parsed as a command line) with `-NoProfile -NonInteractive`, and is at most
+  8,000 characters. The shell checker reads POSIX shells and cannot read
+  PowerShell, so a PowerShell script is matched only as text: its whole text
+  and each line against the scheduled-run floor and the `deny` rules. That is a
+  tripwire, not a verification; the confirmation says so, and your reading of
+  the exact text is the real check.
+- With no `--shell`, the job records `bash`, or `powershell` on native Windows
+  when Git Bash is not found.
 
 ### Wake on a resource update (a watch)
 
@@ -225,7 +245,7 @@ there is no default permission set.
 | `--prompt <text>` / `--prompt-file <file>` | What a model run is asked to do. Required for `agent` and `script+agent`; refused for a pure `script` job |
 | `--kind agent\|script\|script+agent` | What the run does (above). Default `agent` |
 | `--script <text>` / `--script-file <file>` | The script (or, for `script+agent`, the wake-gate). Required unless `--kind agent` |
-| `--shell bash\|sh` | Which installed shell executes the script. Required with a script; no default |
+| `--shell bash\|sh\|powershell` | Which installed shell executes the script, recorded in the job. Default `bash`, or `powershell` on native Windows without Git Bash |
 | `--script-timeout 2m` | The script's own wall clock, separate from `--timeout` (default 2 minutes) |
 | `--script-report json-v1` | Pure scripts only: interpret one bounded JSON stdout line as a quiet or changed report, with optional scheduler-owned state |
 | `--gate <command>` / `--gate-file <file>` | Agent jobs only: a command that runs first and decides whether the model is called at all ([A gate](#a-gate-run-only-when-there-is-something-to-do)). Edit-only: `--no-gate` removes it |
@@ -340,7 +360,7 @@ folder, beside its home, is the one place inside the Namzu folder a job may run.
 
 ## What a run may do
 
-Native Windows CMD commands are refused by the scheduled-run floor until a matching parser can verify their protected effects. Confirmed script jobs remain POSIX-only (`bash` or `sh`); they require an explicitly installed interpreter and never substitute CMD or PowerShell. Interactive ordinary Windows model calls instead use the SDK's exact-call review for the opaque CMD dialect.
+Native Windows CMD commands are refused by the scheduled-run floor until a matching parser can verify their protected effects. Confirmed script jobs run in the shell they recorded (`bash` or `sh` as Git Bash on native Windows, or `powershell`); they require that interpreter to be installed and never substitute another, CMD included. Interactive ordinary Windows model calls instead use the SDK's exact-call review for the opaque CMD dialect.
 
 
 Presets are expanded when the job is created and stored as rules, so a later

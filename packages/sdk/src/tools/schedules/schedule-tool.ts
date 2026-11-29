@@ -52,7 +52,11 @@ const inputSchema = z.object({
 	script: z
 		.object({
 			body: z.string().min(1).describe('The exact script text, run verbatim once confirmed'),
-			shell: z.enum(['bash', 'sh']).describe('Which shell reads it; no default'),
+			shell: z
+				.enum(['bash', 'sh', 'powershell'])
+				.describe(
+					'Which shell runs it; no default. powershell is for Windows hosts without Git Bash; bash and sh are Git Bash on Windows',
+				),
 			timeoutMs: z.number().int().positive().optional().describe('The script’s own wall clock'),
 			report: z
 				.literal('json-v1')

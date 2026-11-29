@@ -19,6 +19,7 @@
 
 import { dirname, join } from 'node:path'
 import {
+	POWERSHELL_MAX_SCRIPT_CHARS,
 	SCHEDULE_CATCH_UP_WINDOW_MS,
 	type ScheduleSpec,
 	countOccurrences,
@@ -26,6 +27,7 @@ import {
 	generateScheduleJobId,
 	hostTimeZone,
 	installedCommandShellForDialect,
+	installedScriptShell,
 	parseScheduleExpiry,
 	parseScheduleSpec,
 	parseWatchSpec,
@@ -52,7 +54,12 @@ import {
 	allowsCommands,
 	expandPermissions,
 } from './policy.js'
-import { scriptShellUnavailableReason } from './script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	type ScriptShellName,
+	isScriptShellName,
+	scriptShellUnavailableReason,
+} from './script-shell.js'
 import { computeProjectDigest } from './store/digest.js'
 import { JOB_NAME, jobSecurityDigest } from './store/jobs.js'
 import type { ConfirmationSurface, ScheduleBudget, ScheduleJob, ScheduleRunKind } from './types.js'
@@ -128,7 +135,7 @@ export interface JobRequest {
 	/** Required when `runKind` is `'script'` or `'script+agent'` (the wake-gate). */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: ScriptShellName
 		readonly timeoutMs?: number
 		readonly report?: 'json-v1'
 	}
@@ -288,22 +295,24 @@ export function buildJob(
 			)
 		}
 	}
-	// Native (non-WSL) Windows resolves the `bash` tool's shell to `cmd.exe`,
-	// read only as a loose `sh`-dialect approximation — an acceptable bar for
-	// a human watching a live turn, not for a whole script body confirmed
-	// once and never reviewed again. WSL is unaffected: a WSL process reports
-	// `platform: 'linux'`, since `__fire` there runs inside the distro.
-	if (runKind !== 'agent' && process.platform === 'win32') {
-		throw new JobRequestError(
-			`a ${runKind} job is not supported on native Windows yet: its script would run through cmd.exe, read only as a loose approximation the floor cannot fully verify. Use WSL, where a job’s script runs on the Linux side, or an agent job.`,
-		)
-	}
-	if (
-		runKind !== 'agent' &&
-		request.script &&
-		!installedCommandShellForDialect(request.script.shell)
-	) {
-		throw new JobRequestError(scriptShellUnavailableReason(request.script.shell))
+	// The job records the interpreter it was confirmed for (bash or sh, which is
+	// Git Bash on native Windows, or powershell). A host that lacks it refuses
+	// the job; nothing here substitutes another shell.
+	if (runKind !== 'agent' && request.script) {
+		if (!isScriptShellName(request.script.shell)) {
+			throw new JobRequestError('the script shell is bash, sh or powershell')
+		}
+		if (!installedScriptShell(request.script.shell)) {
+			throw new JobRequestError(scriptShellUnavailableReason(request.script.shell))
+		}
+		if (
+			request.script.shell === 'powershell' &&
+			request.script.body.length > POWERSHELL_MAX_SCRIPT_CHARS
+		) {
+			throw new JobRequestError(
+				`a powershell script is at most ${POWERSHELL_MAX_SCRIPT_CHARS} characters (it is passed to PowerShell as one argument); keep the job's script short and call a script file it names`,
+			)
+		}
 	}
 	const permissions = (() => {
 		try {
@@ -767,7 +776,9 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 			: []),
 		...(job.runKind === 'script'
 			? [
-					'Script check  shell commands meet the floor and deny rules; review interpreter code yourself',
+					job.script?.shell === 'powershell'
+						? `Script check  ${POWERSHELL_REVIEW_NOTE}`
+						: 'Script check  shell commands meet the floor and deny rules; review interpreter code yourself',
 					'Permissions   allow, ask and unmatched rules below do not constrain this script',
 				]
 			: ['Permissions']),

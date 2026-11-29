@@ -45,6 +45,7 @@ import {
 } from '@namzu/sdk'
 import { sanitizeLine } from '../integrations/notifications/desktop/sanitize.js'
 import type { ScriptCheckPolicy } from './policy.js'
+import type { ScriptShellName } from './script-shell.js'
 
 export interface ScriptCheckResult {
 	readonly ok: boolean
@@ -84,6 +85,54 @@ function denyOnlyGate(
 }
 
 /**
+ * A PowerShell script. The shell lexer reads POSIX shells and cannot read
+ * PowerShell, so the line-by-line account a bash script gets does not exist
+ * here: the operator's confirmation of the exact text (bound by the digest,
+ * with the shell) is the allowance, as it is for interpreter code inside a
+ * bash script. What can still be checked is checked: the whole text and each
+ * of its lines against the scheduled-run floor and the deny rules, read in the
+ * loosest dialect, so a literal `rm -rf /`, `curl ... | sh` or a denied
+ * program name inside the text still refuses. This is a tripwire, not a
+ * verification, and the confirmation screen says so.
+ */
+function verifyPowerShellScript(body: string, policy: ScriptCheckPolicy): ScriptCheckResult {
+	const floorGate = denyOnlyGate(policy.floorRules, 'strict')
+	const whole = floorGate.evaluate({
+		toolName: 'bash',
+		toolInput: { command: body },
+		toolDef: undefined,
+		commandDialect: 'sh',
+	})
+	if (whole.decision === 'deny') return { ok: false, reason: whole.reason }
+	const lines = body
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line !== '' && !line.startsWith('#'))
+	const denyGate = policy.denyRules.length > 0 ? denyOnlyGate(policy.denyRules, false) : undefined
+	for (const line of lines) {
+		for (const [gate, label] of [
+			[floorGate, 'floor'],
+			[denyGate, 'deny'],
+		] as const) {
+			if (gate === undefined) continue
+			const result = gate.evaluate({
+				toolName: 'bash',
+				toolInput: { command: line },
+				toolDef: undefined,
+				commandDialect: 'sh',
+			})
+			if (result.decision === 'deny') {
+				return {
+					ok: false,
+					reason: `the line ${shown(line)} is denied (${label}): ${result.reason}`,
+				}
+			}
+		}
+	}
+	return { ok: true }
+}
+
+/**
  * Verify one script body against the policy a script gets
  * (`compileScriptCheckPolicy`): the lexer can fully account for it, the
  * whole text clears the scheduled-run floor and the kernel's dangerous-
@@ -92,9 +141,10 @@ function denyOnlyGate(
  */
 export function verifyScheduledScript(
 	body: string,
-	shell: 'bash' | 'sh',
+	shell: ScriptShellName,
 	policy: ScriptCheckPolicy,
 ): ScriptCheckResult {
+	if (shell === 'powershell') return verifyPowerShellScript(body, policy)
 	const reading = lexShellCommandLine(body, { dialect: shell })
 	if (reading.opaque) {
 		return {

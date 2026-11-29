@@ -31,7 +31,7 @@ export interface ScheduleJobDraft {
 	/** Required when `runKind` is `'script'` or `'script+agent'` (the wake-gate). */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: 'bash' | 'sh' | 'powershell'
 		readonly timeoutMs?: number
 		/** Pure scripts only: one JSON v1 report line on stdout per run. */
 		readonly report?: 'json-v1'
@@ -140,7 +140,7 @@ export interface ScheduleJobPreview {
 	/** Present for `runKind: 'script'`/`'script+agent'`: the exact confirmed text. */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: 'bash' | 'sh' | 'powershell'
 		readonly timeoutMs: number
 		readonly report?: 'json-v1'
 	}

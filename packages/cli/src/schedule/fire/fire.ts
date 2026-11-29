@@ -27,12 +27,13 @@ import { hostname } from 'node:os'
 import {
 	type CommandShell,
 	type HandBack,
+	POWERSHELL_MAX_SCRIPT_CHARS,
 	TurnCancelled,
 	asSessionId,
 	describeSchedule,
 	handBackReason,
 	hostTimeZone,
-	installedCommandShellForDialect,
+	installedScriptShell,
 	releaseHeldSessionLeases,
 	revealHiddenCharacters,
 	scanSchedulePrompt,
@@ -71,6 +72,8 @@ import type { SchedulePaths } from '../paths.js'
 import { compileJobPolicy, compileScriptCheckPolicy, withheldTools } from '../policy.js'
 import { verifyScheduledScript } from '../script-check.js'
 import { scriptShellUnavailableReason } from '../script-shell.js'
+
+const POWERSHELL_TOO_LONG = `the powershell script is longer than ${POWERSHELL_MAX_SCRIPT_CHARS} characters, which one PowerShell process cannot be given; edit the job and confirm it again`
 import { computeProjectDigest, projectDigestChanges } from '../store/digest.js'
 import { confirmationHolds, readJob } from '../store/jobs.js'
 import { readScriptState } from '../store/script-state.js'
@@ -386,23 +389,11 @@ export async function runFire(
 	// folder is the confirmed one and its project config has not drifted —
 	// exactly what an agent run checks before it opens a session. A script
 	// job stops here instead of going any further.
-	// `build.ts` already refuses to CREATE a script/script+agent job on
-	// native (non-WSL) Windows, but a job confirmed on WSL or Linux can still
-	// be fired by a daemon that later finds itself running on native Windows
-	// (a moved NAMZU_HOME, a machine re-imaged from WSL to a native install).
-	// The `sh` dialect label `verifyScheduledScript` checked the job's script
-	// against is shared by POSIX sh AND cmd.exe, so a dialect match alone
-	// does not mean the floor actually read what would run; refuse here too,
-	// the same way the dialect-mismatch check below refuses a changed shell.
-	if (runKind !== 'agent' && process.platform === 'win32') {
-		return blocked(
-			`a ${runKind} job cannot run on native Windows: its script would run through cmd.exe, read only as a loose approximation the floor cannot fully verify. Use WSL, where a job’s script runs on the Linux side, or an agent job.`,
-		)
-	}
+	// A job confirmed on one machine can be fired where its interpreter is
+	// missing (a moved NAMZU_HOME, a different host): that is refused below,
+	// never run under another shell.
 	const selectedScriptShell =
-		runKind !== 'agent' && job.script
-			? installedCommandShellForDialect(job.script.shell)
-			: undefined
+		runKind !== 'agent' && job.script ? installedScriptShell(job.script.shell) : undefined
 	if (runKind !== 'agent' && job.script && !selectedScriptShell)
 		return blocked(scriptShellUnavailableReason(job.script.shell))
 	if (runKind !== 'agent' && job.script && selectedScriptShell) {
@@ -417,11 +408,7 @@ export async function runFire(
 			namzuHome: paths.home,
 			folder: job.folder,
 		})
-		const checked = verifyScheduledScript(
-			job.script.body,
-			selectedScriptShell.dialect,
-			scriptPolicy,
-		)
+		const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 		if (!checked.ok) {
 			return blocked(
 				`the ${runKind === 'script' ? 'script' : 'wake-gate script'} is no longer allowed: ${checked.reason}; run namzu schedule confirm ${job.name} once it is fixed`,
@@ -506,6 +493,7 @@ export async function runFire(
 			resolvedShell: selectedScriptShell,
 		})
 		if (gate.shellUnavailable) return blocked(scriptShellUnavailableReason(gate.shellUnavailable))
+		if (gate.tooLong) return blocked(POWERSHELL_TOO_LONG)
 		if (gate.dialectMismatch) {
 			return blocked(
 				`the wake-gate script was confirmed for ${gate.dialectMismatch.expected}, but this host now runs commands as ${gate.dialectMismatch.actual}; run namzu schedule confirm ${job.name} to verify it in the shell that will actually run it`,
@@ -910,6 +898,7 @@ async function runScriptJob(
 		resolvedShell: selectedShell,
 	})
 	if (result.shellUnavailable) return blocked(scriptShellUnavailableReason(result.shellUnavailable))
+	if (result.tooLong) return blocked(POWERSHELL_TOO_LONG)
 	if (result.dialectMismatch) {
 		return blocked(
 			`the script was confirmed for ${result.dialectMismatch.expected}, but this host now runs commands as ${result.dialectMismatch.actual}; run namzu schedule confirm ${job.name} to verify it in the shell that will actually run it`,

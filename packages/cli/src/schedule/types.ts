@@ -8,6 +8,7 @@
 
 import type { ScheduleBrowserGrant, ScheduleJobLifecycle, ScheduleSpec } from '@namzu/sdk'
 import type { PermissionsConfig } from '../permissions/rules.js'
+import type { ScriptShellName } from './script-shell.js'
 
 /** The format before `runKind`/`script`/`check-failed` existed. Always readable. */
 export const SCHEDULE_FORMAT_VERSION_LEGACY = 1
@@ -138,8 +139,8 @@ export interface ScheduleJob {
 	readonly script?: {
 		/** The confirmed script text, verbatim. */
 		readonly body: string
-		/** No default: chosen when the script was proposed. */
-		readonly shell: 'bash' | 'sh'
+		/** Recorded when the script was proposed, and bound by the confirmation digest. */
+		readonly shell: ScriptShellName
 		/** Separate from `budget.timeoutMs`. */
 		readonly timeoutMs: number
 		/** Pure scripts only; stdout follows the structured report protocol. */
