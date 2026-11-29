@@ -1,4 +1,5 @@
 import { dirname } from 'node:path'
+import { customisationLockNote, customisationLockSummary } from '../config/customisation-lock.js'
 import { type HookConfigProblem, hookConfigProblems, readPermissionLayers } from '../config/load.js'
 import { bothFilesNotes, presentFolderFiles } from '../config/project-files.js'
 import { findSetting, unknownSettingMessage } from '../config/setting-cli.js'
@@ -3014,6 +3015,8 @@ export function statusRows(ctx: SlashContext): [string, string][] {
 			'Settings files',
 			`${folderFiles.map((file) => file.name).join(', ')}${bothFilesNotes(ctx.cwd).length > 0 ? ' · two of one kind are read; keep one (/status details)' : ''}`,
 		])
+	const lockSummary = customisationLockSummary()
+	if (lockSummary !== undefined) rows.push(['Locked', lockSummary])
 	if (ctx.sandbox?.workspace)
 		rows.push([
 			'Files',
@@ -3074,6 +3077,8 @@ export function renderStatus(ctx: SlashContext, details = false): string {
 	} else if (sandbox?.workspace === 'working-directory' || sandbox?.workspace === 'host') {
 		lines.push('Files: real project files; edits persist.')
 	}
+	const lockNote = customisationLockNote()
+	if (lockNote !== undefined) lines.push(lockNote)
 	if (details) {
 		for (const dir of ctx.directories?.() ?? []) lines.push(`Additional directory: ${dir}`)
 		for (const note of bothFilesNotes(ctx.cwd)) lines.push(`Settings files: ${note}`)

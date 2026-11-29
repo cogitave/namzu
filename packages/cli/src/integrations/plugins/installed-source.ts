@@ -29,7 +29,7 @@ import {
 	recordLayerPath,
 	resolveEnabled,
 } from './enabled-records.js'
-import { type Refusal, type SourcePolicy, sourceRefusal } from './fetch/policy.js'
+import { type PolicyEntry, type Refusal, type SourcePolicy, sourceRefusal } from './fetch/policy.js'
 import { readInstallManifest, verifyInstalledCopy } from './install-manifest.js'
 import { LOCAL_UPLOADS_MARKETPLACE } from './marketplace.js'
 import {
@@ -88,8 +88,8 @@ export interface PlanInstalledOptions {
 export function sourcePolicyOf(
 	config:
 		| {
-				readonly blockedMarketplaces?: readonly string[] | undefined
-				readonly allowedMarketplaces?: readonly string[] | undefined
+				readonly blockedMarketplaces?: readonly PolicyEntry[] | undefined
+				readonly allowedMarketplaces?: readonly PolicyEntry[] | undefined
 		  }
 		| undefined,
 ): SourcePolicy {

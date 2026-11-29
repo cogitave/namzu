@@ -36,6 +36,7 @@ import {
 	createShellHook,
 } from '@namzu/sdk'
 
+import { customisationLocked } from '../../config/customisation-lock.js'
 import { isGuardHookEvent } from '../../config/hook-common-shape.js'
 import { type HooksSwitch, hookIdentity } from '../../config/hook-layers.js'
 import type { HooksConfig } from '../../config/schema.js'
@@ -288,6 +289,8 @@ export function createAgentHooksHost(options: AgentHooksHostOptions): AgentHooks
 			const none = (): void => undefined
 			// Switched off: the agent runs as if its file had no `hooks` key.
 			if (options.hooksSwitch() !== undefined) return none
+			// The managed customisation lock covers hooks: a person's or project's agent file attaches none.
+			if (customisationLocked('hooks') && agent.source !== 'plugin') return none
 			const read = readAgentHooks(agent.hooksSource, agent.name)
 			if (read.guardLost) {
 				throw new Error(refusalLine(agent.name, agent.path, lines(read.problems, 'problem')))

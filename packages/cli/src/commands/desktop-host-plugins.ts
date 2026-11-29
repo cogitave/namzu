@@ -29,7 +29,11 @@ import {
 } from '../integrations/plugins/enabled-records.js'
 import { FetchError, type FetchOptions } from '../integrations/plugins/fetch/git.js'
 import { fetchMarketplace } from '../integrations/plugins/fetch/index.js'
-import { type SourcePolicy, sourceRefusal } from '../integrations/plugins/fetch/policy.js'
+import {
+	type PolicyEntry,
+	type SourcePolicy,
+	sourceRefusal,
+} from '../integrations/plugins/fetch/policy.js'
 import { type MarketplaceSource, describeSource } from '../integrations/plugins/fetch/source.js'
 import { readInstallManifest, surfaceDigest } from '../integrations/plugins/install-manifest.js'
 import {
@@ -141,9 +145,9 @@ export interface PluginActionDeps {
 	/** Writes `plugins.enabled: true`; returns the sentence to show. */
 	readonly enableLoading: () => string
 	/** `plugins.blockedMarketplaces` of the configuration now (user and managed files). */
-	readonly blockedMarketplaces?: () => readonly string[]
+	readonly blockedMarketplaces?: () => readonly PolicyEntry[]
 	/** `plugins.allowedMarketplaces` of the configuration now (managed file): when set, the only marketplaces admitted. */
-	readonly allowedMarketplaces?: () => readonly string[] | undefined
+	readonly allowedMarketplaces?: () => readonly PolicyEntry[] | undefined
 	/** How downloads are made. Tests replace parts of it; the app never sets it. */
 	readonly fetch?: FetchOptions
 }
@@ -481,7 +485,7 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 		readCatalog(known.installLocation, known.source.source === 'file' ? 'file' : 'directory')
 
 	/** The catalog entry an id names, as a source the planner reads. */
-	const blocked = (): readonly string[] => deps.blockedMarketplaces?.() ?? []
+	const blocked = (): readonly PolicyEntry[] => deps.blockedMarketplaces?.() ?? []
 	const policy = (): SourcePolicy => ({ blocked: blocked(), allowed: deps.allowedMarketplaces?.() })
 	/** What a download is given: the test options, the block list for redirect hops, and the step's signal so a cancel kills Git. */
 	const fetchOf = (context?: OpContext): FetchOptions => ({
@@ -1064,7 +1068,7 @@ export function createDesktopPluginActions(deps: PluginActionDeps) {
 							now: new Date(now()),
 							blockedMarketplaces: blocked(),
 							...(deps.allowedMarketplaces?.() !== undefined
-								? { allowedMarketplaces: deps.allowedMarketplaces() as readonly string[] }
+								? { allowedMarketplaces: deps.allowedMarketplaces() as readonly PolicyEntry[] }
 								: {}),
 							fetch: fetchOf(context),
 						})
