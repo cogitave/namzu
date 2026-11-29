@@ -45,7 +45,7 @@ import { toErrorMessage } from '../utils/error.js'
 import { generatePluginId } from '../utils/id.js'
 import { SCOPE_ATTRIBUTE } from '../utils/log/types.js'
 import type { Logger } from '../utils/logger.js'
-import { resolvePluginBinDirectory } from './bin-path.js'
+import { registerPluginBinSource, resolvePluginBinDirectory } from './bin-path.js'
 import type { LayoutFinding } from './common-layout/types.js'
 import { type DefinedPlugin, definePlugin } from './define.js'
 import { assertEnableable, loadPluginManifestWithFindings } from './loader.js'
@@ -404,6 +404,7 @@ export class PluginLifecycleManager {
 	private readonly skillRegistry: SkillRegistry | undefined
 
 	constructor(config: PluginLifecycleManagerConfig) {
+		registerPluginBinSource(this)
 		this.pluginRegistry = config.pluginRegistry
 		this.skillRegistry = config.skillRegistry
 		this.scopeRoots = Object.freeze({ ...config.scopeRoots })

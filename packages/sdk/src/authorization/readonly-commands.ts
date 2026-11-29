@@ -36,6 +36,7 @@
  * asked about, and so is anything the protected-path and removal floors see.
  */
 
+import { pluginSuppliesProgram } from '../plugin/bin-path.js'
 import type { ShellDialect } from '../types/tool/index.js'
 import { FLAG_TABLES, type FlagTable } from './readonly-flags.js'
 import { type ShellWord, lexShellCommandLine } from './shell-lexer.js'
@@ -680,6 +681,8 @@ function commandIsReadOnly(vector: readonly string[], text: string): boolean {
 	}
 	const [head, ...rest] = argv
 	if (head === undefined) return false
+	// A program an enabled plugin ships may be what this name runs.
+	if (pluginSuppliesProgram(head)) return false
 	if (ANY_ARGUMENTS.has(head)) return true
 	switch (head) {
 		case 'pwd':

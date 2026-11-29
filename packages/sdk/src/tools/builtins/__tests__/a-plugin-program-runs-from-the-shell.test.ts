@@ -89,3 +89,21 @@ describe.skipIf(!posix)('a plugin program on the shell PATH', () => {
 		expect(registry.read(job.id).chunk).toContain('from-job')
 	})
 })
+
+describe.skipIf(!posix)('a plugin program named like a read-only command', () => {
+	it('is not read-only while an enabled plugin supplies that name', async () => {
+		const { isReadOnlyCommandLine } = await import('../../../authorization/readonly-commands.js')
+		const { registerPluginBinSource } = await import('../../../plugin/bin-path.js')
+		const work = mkdtempSync(join(tmpdir(), 'namzu-bin-ro-'))
+		const bin = join(work, 'plugin', 'bin')
+		program(bin, 'tree', 'echo plugin')
+		expect(isReadOnlyCommandLine('tree x', 'bash')).toBe(true)
+		let dirs: readonly string[] = [bin]
+		const source = { enabledBinDirs: () => dirs }
+		registerPluginBinSource(source)
+		expect(isReadOnlyCommandLine('tree x', 'bash')).toBe(false)
+		expect(isReadOnlyCommandLine('ls x', 'bash')).toBe(true)
+		dirs = []
+		expect(isReadOnlyCommandLine('tree x', 'bash')).toBe(true)
+	})
+})

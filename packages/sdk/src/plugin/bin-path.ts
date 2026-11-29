@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, join, relative } from 'node:path'
 import { readEnvironmentEntry, setEnvironmentEntry } from '../utils/process-environment.js'
 
@@ -90,4 +90,60 @@ export function appendDirsToPath(
 	if (added.length === 0) return env
 	setEnvironmentEntry(env, name, [value, ...added].filter(Boolean).join(sep), platform)
 	return env
+}
+
+type BinSource = { enabledBinDirs(): readonly string[] }
+const binSources = new Set<WeakRef<BinSource>>()
+
+/**
+ * Record where the enabled plugins' bin folders come from, so a check that has
+ * no turn context (the read-only command list) can ask whether a plugin
+ * supplies a program. Held weakly: a manager that is dropped drops out.
+ */
+export function registerPluginBinSource(source: BinSource): void {
+	binSources.add(new WeakRef(source))
+}
+
+/**
+ * Whether an enabled plugin's bin folder holds a program called `name`. The
+ * folders sit at the end of PATH, so on a machine that lacks a command the
+ * read-only list names (`rg`, `tree`, `jq`) the plugin's file is what runs;
+ * such a name must not be treated as read-only.
+ */
+export function pluginSuppliesProgram(
+	name: string,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (binSources.size === 0) return false
+	for (const ref of [...binSources]) {
+		const source = ref.deref()
+		if (source === undefined) {
+			binSources.delete(ref)
+			continue
+		}
+		let dirs: readonly string[]
+		try {
+			dirs = source.enabledBinDirs()
+		} catch {
+			// A source that cannot say is not trusted to say "none".
+			return true
+		}
+		for (const dir of dirs) {
+			try {
+				if (platform === 'win32') {
+					const want = name.toLowerCase()
+					for (const file of readdirSync(dir)) {
+						const lower = file.toLowerCase()
+						const dot = lower.lastIndexOf('.')
+						if (lower === want || (dot > 0 && lower.slice(0, dot) === want)) return true
+					}
+				} else if (existsSync(join(dir, name))) {
+					return true
+				}
+			} catch {
+				return true
+			}
+		}
+	}
+	return false
 }
