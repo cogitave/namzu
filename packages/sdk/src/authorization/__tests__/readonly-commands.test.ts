@@ -255,6 +255,7 @@ describe('git is held to its table', () => {
 		['a switch given a value', 'git diff --stat=10'],
 		['a variable argument', 'git diff $BRANCH'],
 		['git next to cd', 'cd sub && git status'],
+		['gh next to cd', 'cd sub && gh pr status'],
 		['config set', 'git config user.name x'],
 		['config --get with a write flag', 'git config --get --add a b'],
 	])('refuses: %s', (_why, line) => {

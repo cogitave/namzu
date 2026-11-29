@@ -861,7 +861,7 @@ export function isReadOnlyCommandLine(line: string, dialect: ShellDialect = 'bas
 
 		const argv = words.map((word) => word.value)
 		if (!commandIsReadOnly(argv, command.text)) return false
-		if (head.value === 'git') runsGit = true
+		if (head.value === 'git' || head.value === 'gh') runsGit = true
 		if (head.value === 'cd') changesDirectory = true
 	}
 	if (runsGit && changesDirectory) return false
