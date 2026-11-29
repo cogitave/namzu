@@ -54,6 +54,7 @@ These options change what one launch starts with. All are session-only: nothing 
 | `--system-prompt <text\|@file>` | replaces Namzu's own system prompt text |
 | `--tools <list>` | offers the model only these tools |
 | `-n`, `--name <name>` | names the conversation |
+| `-w`, `--worktree [name]` | starts in a managed Git worktree, see below |
 | `--bare` | minimal start, see below |
 | `--teams` | lets the `Agent` tool start named teammates for this launch, see [Teammates](teams.md) |
 | `--debug-file <path>` | writes every log record to a file |
@@ -77,6 +78,10 @@ This **removes tools**, it is not a permission rule: a tool that is not listed i
 ### `--name`
 
 `-n "billing fix"` or `--name "billing fix"` names the conversation as `/rename` does, so the resume picker, `namzu --resume "billing fix"` and the terminal title carry it. The conversation is created at once rather than at the first message. With `-c`, `-r` or `namzu resume <id>` it renames the conversation you open. In `namzu exec` and `-p` it names the conversation the run is kept in.
+
+### `--worktree`
+
+`-w` or `--worktree [name]` starts the session in the managed worktree called `name`, making it if it does not exist and reusing it if it does; with no name one is made up. Branch, base ref, sparse and linked folders follow the [worktree settings](worktrees.md#settings-for-worktrees), and the worktree is kept when you leave. Before the command only (not after `exec`), and in a terminal only.
 
 ### `--bare`
 

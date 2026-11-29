@@ -22,7 +22,7 @@ namzu worktree resume review
 
 `create [name]` starts a branch named `<prefix>/<name>` (the prefix is `namzu` unless
 you set it, see [Settings for worktrees](#settings-for-worktrees)) at the **committed HEAD of
-the checkout where you run it**. A name uses lowercase letters, digits and
+the checkout where you run it** (or the remote's default branch with `worktrees.baseRef: default`). A name uses lowercase letters, digits and
 hyphens. When omitted, Namzu generates one. If the source checkout has
 uncommitted files, they stay there; the new checkout starts from committed
 files, and the command says that explicitly.
@@ -34,7 +34,7 @@ offered as a target.
 
 ## Settings for worktrees
 
-Four rows in Settings (Projects, under *Worktrees* and *Conversations*), and the same keys in
+Six rows in Settings (Projects, under *Worktrees* and *Conversations*), and the same keys in
 `~/.namzu/config.yaml` or through `namzu config set`, shape new worktrees. They are read from your own
 file and the managed file only: a project file cannot set `worktrees`, so a repository cannot choose
 where Namzu writes checkouts or what their branches are called (a project file that tries is ignored,
@@ -45,10 +45,26 @@ with a notice). A change reaches the next worktree made; none that exists is mov
 | `worktrees.branchPrefix` | The start of a new worktree's branch, as `<prefix>/<name>`. Default `namzu`. One to 40 letters, digits, dots, underscores or hyphens, not starting with a dot or hyphen, not ending in a dot or `.lock`, no `..`, and not `main`, `master` or `HEAD`; a refused prefix says which rule it broke. A worktree made under an earlier prefix keeps its branch and is still found, because Git, not the prefix, vouches for the branch. |
 | `worktrees.location` | An absolute folder where new worktrees are made, one folder per project inside it. Absent means the project's own folder under the Namzu state directory (today's place). The folder must exist and be writable: it is checked when saved and again when a worktree is made, and a folder that has gone is refused by name, never replaced silently by the default. Worktrees already made stay where they are, and `namzu worktree list` shows only those under the folder in force. |
 | `worktrees.sparseFolders` | Folders of the project, written from its top (`src/app`), that a new worktree holds. Namzu runs `git sparse-checkout set --cone` in the new checkout: the files at the top of the project and those folders stay, everything else leaves the folder though it stays in the branch. A folder that is absolute, leaves the project (`..`) or holds a wildcard is refused. If Git cannot narrow the checkout (an old Git, for instance), the worktree is still made and kept in full, and a notice says so. A worktree a `worktree_create` hook made is not narrowed. |
+| `worktrees.baseRef` | What a new worktree branches from. `head` (default) is the committed HEAD of the checkout you run it in, so unpushed commits are there. `default` is the remote's default branch: Namzu fetches `origin` first (30 seconds at most, never prompting), and if that fails it uses the copy fetched last time and says so; with no `origin` or no such branch it starts from HEAD and says so. |
+| `worktrees.symlinkDirectories` | Folders of the **main** checkout, written from its top (`node_modules`), that a new worktree links to instead of holding its own copy. None by default. A folder that is missing is skipped; one the worktree already holds from Git is left alone. A folder that is absolute, leaves the project (`..`), is Git's own (`.git`), or whose real place is outside the project (a link pointing elsewhere) is refused with a notice, and the worktree is still made. A worktree a `worktree_create` hook made is not linked. |
 | `attribution` | Not a worktree setting but listed here with the Git rows of Settings: text the agent ends commit messages and pull request descriptions with. Empty by default. See [Reply style and commit text](turn-notes.md#reply-style-and-commit-text). |
 | `cleanupPeriodDays` | Days a conversation may sit unchanged before it is removed from this computer (default 30, minimum 1). See [Keeping conversations](session-storage.md#keeping-conversations-cleanupperioddays). |
 | `promptHistory` | `false` stops the terminal app writing `history.jsonl`. See [Prompt history](session-storage.md#prompt-history-historyjsonl). |
 | `archiveInactive` | `never` (default), `1d`, `7d` or `30d`. See [Archiving idle conversations](session-storage.md#archiving-idle-conversations). |
+
+## Start a session in a worktree
+
+```sh
+namzu --worktree review
+namzu -w
+```
+
+`-w, --worktree [name]` makes the managed worktree `name` (or finds it, if it already exists, so the
+same command comes back to the same checkout) and starts the interactive session in it, as
+`namzu worktree resume` does. With no name, one is made up (`work-<8 hex>`). The worktree is made the
+way `namzu worktree create` makes it: the same hooks, branch prefix, base ref, sparse folders and
+linked folders, and it is never removed afterwards; Namzu prints where it stayed when you leave. It
+needs a terminal (a pipe makes nothing) and is a launch flag, so subcommands such as `exec` refuse it.
 
 ## Continue a conversation in a separate checkout
 

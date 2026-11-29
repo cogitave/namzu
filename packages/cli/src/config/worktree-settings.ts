@@ -81,9 +81,30 @@ export function sparseFolderPath(value: string): string {
 		.replace(/\/+$/, '')
 }
 
+/** What a new worktree starts from: this checkout's committed HEAD, or the remote's default branch. */
+export const WORKTREE_BASE_REFS = ['head', 'default'] as const
+export type WorktreeBaseRef = (typeof WORKTREE_BASE_REFS)[number]
+
+/**
+ * The problem with one folder to link into a new worktree (a path inside the project), or
+ * `undefined`. Same rules as a sparse folder, and the Git folder is never linked.
+ */
+export function symlinkDirectoryProblem(value: string): string | undefined {
+	const problem = sparseFolderProblem(value)
+	if (problem) return problem
+	const path = sparseFolderPath(value)
+	if (path.length === 0 || path === '.')
+		return 'Name a folder inside the project, not the project itself.'
+	if (path.split('/').some((part) => part === '.git' || part === '.'))
+		return `${value.trim()} is Git's own folder or holds a "." part. Name an ordinary folder such as node_modules.`
+	return undefined
+}
+
 /** The worktree settings in force. Unset ones are left out. */
 export interface WorktreeSettings {
 	readonly branchPrefix?: string
 	readonly location?: string
 	readonly sparseFolders?: readonly string[]
+	readonly baseRef?: WorktreeBaseRef
+	readonly symlinkDirectories?: readonly string[]
 }

@@ -151,8 +151,10 @@ import {
 	isToolResultScreenName,
 } from './tool-result-screens.js'
 import {
+	WORKTREE_BASE_REFS,
 	branchPrefixProblem,
 	sparseFolderProblem,
+	symlinkDirectoryProblem,
 	worktreeLocationShapeProblem,
 } from './worktree-settings.js'
 
@@ -2122,12 +2124,35 @@ const CONFIG_READERS: ConfigReaders = {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		const raw = v as Record<string, unknown>
 		for (const key of Object.keys(raw))
-			if (key !== 'branchPrefix' && key !== 'location' && key !== 'sparseFolders')
+			if (
+				key !== 'branchPrefix' &&
+				key !== 'location' &&
+				key !== 'sparseFolders' &&
+				key !== 'baseRef' &&
+				key !== 'symlinkDirectories'
+			)
 				return invalidConfigValue(
 					context,
 					[key],
-					'is not a worktrees setting (branchPrefix, location, sparseFolders)',
+					'is not a worktrees setting (branchPrefix, location, sparseFolders, baseRef, symlinkDirectories)',
 				)
+		if (
+			raw.baseRef !== undefined &&
+			!(WORKTREE_BASE_REFS as readonly unknown[]).includes(raw.baseRef)
+		)
+			return invalidConfigValue(
+				context,
+				['baseRef'],
+				`must be one of ${WORKTREE_BASE_REFS.join(', ')}`,
+			)
+		if (raw.symlinkDirectories !== undefined) {
+			if (!Array.isArray(raw.symlinkDirectories))
+				return invalidConfigValue(context, ['symlinkDirectories'], 'must be a list of folders')
+			for (const [index, entry] of raw.symlinkDirectories.entries()) {
+				const problem = typeof entry === 'string' ? symlinkDirectoryProblem(entry) : 'Write text.'
+				if (problem) return invalidConfigValue(context, ['symlinkDirectories', index], problem)
+			}
+		}
 		if (raw.branchPrefix !== undefined) {
 			const problem =
 				typeof raw.branchPrefix === 'string' ? branchPrefixProblem(raw.branchPrefix) : 'Write text.'

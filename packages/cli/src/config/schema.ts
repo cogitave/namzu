@@ -344,6 +344,19 @@ export interface WorktreesCliConfig {
 	readonly location?: string
 	/** Folders of the project a new worktree holds; the rest is left out of its files. */
 	readonly sparseFolders?: readonly string[]
+	/**
+	 * What a new worktree starts from: `head` (default) is the committed HEAD of the checkout you run
+	 * it in, so unpushed commits are present; `default` is the remote's default branch (`origin`),
+	 * fetched first, for a clean start. When the remote cannot be reached the last fetched copy is
+	 * used, and with none, HEAD, with a notice.
+	 */
+	readonly baseRef?: 'head' | 'default'
+	/**
+	 * Folders of the main checkout, written from its top (`node_modules`), that a new worktree links
+	 * to instead of copying or reinstalling. None by default. A folder that is absolute, leaves the
+	 * project, or whose real place is outside it is refused.
+	 */
+	readonly symlinkDirectories?: readonly string[]
 }
 
 /** How long a conversation sits idle before it is archived. */

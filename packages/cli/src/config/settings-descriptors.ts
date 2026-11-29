@@ -1108,6 +1108,41 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'worktrees.baseRef',
+		'projects',
+		'Worktree starting point',
+		'What a new worktree branches from.',
+		pick(
+			[
+				'head',
+				'This checkout',
+				'The committed HEAD of the checkout you run it in, so unpushed commits are there.',
+			],
+			[
+				'default',
+				'Remote default branch',
+				"The remote's default branch, fetched first, for a clean start. Falls back to the last fetched copy, then to this checkout.",
+			],
+		),
+		{
+			group: 'worktrees',
+			keywords: ['base ref', 'branch from', 'origin main', 'fresh worktree', 'worktree start'],
+			default: 'head',
+		},
+	),
+	d(
+		'worktrees.symlinkDirectories',
+		'projects',
+		'Linked folders',
+		'Folders of the main checkout, such as node_modules, that a new worktree links to instead of copying.',
+		{ kind: 'list', itemLabel: 'folder', placeholder: 'node_modules' },
+		{
+			group: 'worktrees',
+			keywords: ['symlink', 'node_modules', 'share folders', 'link directories', 'worktree link'],
+			default: [],
+		},
+	),
+	d(
 		'statusMarks',
 		'appearance',
 		'Label conversations by status',

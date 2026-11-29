@@ -387,6 +387,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			'Resume a conversation by id or exact title; with no value, or a value that matches no title, open the picker (the value pre-filters it).',
 		)
 		.option(
+			'-w, --worktree [name]',
+			'Start in a managed Git worktree: the one called <name> if it exists, otherwise a new one (a name is made up when none is given). It is kept afterwards.',
+		)
+		.option(
 			'--from-pr [value]',
 			'Open the picker with only the conversations linked to a pull request; a number or address narrows it to that one.',
 		)
@@ -457,6 +461,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						'continue',
 						'resume',
 						'fromPr',
+						'worktree',
 						'appendSystemPrompt',
 						'systemPrompt',
 						'tools',
@@ -798,7 +803,52 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 
 	/** The text of `namzu "<text>"`: the first message of the interactive launch. */
 	let launchPrompt: string | undefined
+	/**
+	 * `--worktree [name]`: make or reuse the managed worktree, start the session with it as the
+	 * working folder (as `namzu worktree resume` does) and say where it stayed. Only a terminal
+	 * launch makes one; a pipe prints the marker and creates nothing.
+	 */
 	const launchInteractiveTui = async (
+		initialConversationId?: string,
+		pickConversation = false,
+	): Promise<void> => {
+		const requested = program.opts<{ worktree?: string | boolean }>().worktree
+		if (requested === undefined || !process.stdout.isTTY) {
+			await launchInteractiveTuiHere(initialConversationId, pickConversation)
+			return
+		}
+		const { prepareLaunchWorktree, LaunchWorktreeError } = await import(
+			'./integrations/worktrees/launch.js'
+		)
+		let target: Awaited<ReturnType<typeof prepareLaunchWorktree>>
+		try {
+			target = await prepareLaunchWorktree(
+				process.cwd(),
+				typeof requested === 'string' ? requested : undefined,
+				(line) => process.stderr.write(`namzu: ${line}\n`),
+			)
+		} catch (cause) {
+			getBootstrapContext().formatter.error({
+				message:
+					cause instanceof LaunchWorktreeError || cause instanceof Error
+						? cause.message
+						: String(cause),
+			})
+			setExitCode(EX_USAGE)
+			return
+		}
+		const previous = process.cwd()
+		try {
+			process.chdir(target.path)
+			await launchInteractiveTuiHere(initialConversationId, pickConversation)
+		} finally {
+			process.chdir(previous)
+		}
+		process.stderr.write(
+			`namzu: worktree ${target.label} (${target.branch}) is kept at ${target.path}. Come back with: namzu --worktree ${target.label}\n`,
+		)
+	}
+	const launchInteractiveTuiHere = async (
 		initialConversationId?: string,
 		/** `namzu resume` with no id: open the picker of this folder's conversations. */
 		pickConversation = false,

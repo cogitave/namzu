@@ -89,6 +89,11 @@ describe('runCli', () => {
 		expect(flat(stderr)).toContain('already names one')
 	})
 
+	it('refuses --worktree on a subcommand instead of ignoring it', async () => {
+		expect(await invoke(['-w', 'one', 'providers', 'list', '--json'])).toBe(64)
+		expect(stderr).toContain('--worktree apply to the interactive TUI, not this subcommand')
+	})
+
 	it('points the launch flags at their place after exec', async () => {
 		expect(await invoke(['--provider', 'zen', 'exec', 'hello'])).toBe(64)
 		expect(stderr).toContain('namzu exec --provider <value> "<prompt>"')
