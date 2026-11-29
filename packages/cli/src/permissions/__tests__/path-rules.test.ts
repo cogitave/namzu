@@ -181,6 +181,31 @@ describe('a deny on read also refuses changing the file', () => {
 		expect(decide(both, 'edit', 'src/a.ts').decision).toBe('allow')
 	})
 
+	it('wins over an edit or write allow whatever order the keys are written in', () => {
+		const first: PermissionsConfig = { edit: { '.env': 'allow' }, read: { '.env': 'deny' } }
+		expect(decide(first, 'edit', '.env').decision).toBe('deny')
+		expect(decide(first, 'write', '.env').decision).toBe('deny')
+		const writeFirst: PermissionsConfig = { write: { '.env': 'allow' }, read: { '.env': 'deny' } }
+		expect(decide(writeFirst, 'write', '.env').decision).toBe('deny')
+		const broad: PermissionsConfig = {
+			edit: { 'src/**': 'allow' },
+			read: { 'src/secret/**': 'deny' },
+		}
+		expect(decide(broad, 'write', 'src/secret/x').decision).toBe('deny')
+		expect(decide(broad, 'edit', 'src/a.ts').decision).toBe('allow')
+	})
+
+	it('a whole-tool or all-wildcard read deny also refuses edit and write', () => {
+		for (const config of [
+			{ read: { '**': 'deny' } },
+			{ read: { '*': 'deny' } },
+			{ read: 'deny' },
+		] as PermissionsConfig[]) {
+			expect(decide(config, 'edit', '.env').decision).toBe('deny')
+			expect(decide(config, 'write', '.env').decision).toBe('deny')
+		}
+	})
+
 	it('leaves other paths alone', () => {
 		expect(decide(table, 'write', 'src/a.ts').decision).toBe('review')
 		expect(decide(table, 'edit', '.env.example').decision).toBe('review')

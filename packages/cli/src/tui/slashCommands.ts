@@ -2073,7 +2073,9 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 					),
 				}
 			}
-			const chosen = permissionModeFromName(mode)
+			const chosen =
+				permissionModeFromName(args.length === 1 ? args[0] : undefined) ??
+				permissionModeFromName(mode)
 			if (chosen !== undefined) return { kind: 'permission-mode', mode: chosen }
 			return {
 				kind: 'message',

@@ -154,13 +154,14 @@ export function pathRule(
 	pattern: string,
 	effect: PermissionEffect,
 	context: PathRuleContext = {},
+	only?: readonly string[],
 ): AuthorizationRule {
 	const decision = effect === 'ask' ? 'review' : effect
 	// A refusal to read a file is also a refusal to change it: an edit that
 	// needs the old text, or a write over it, would otherwise get around a
 	// `read` deny. Only the deny widens; an allow or an ask on `read` says
 	// nothing about writing.
-	const names = [
+	const names = only ?? [
 		...(PATH_RULE_TOOLS[tool] ?? [tool]),
 		...(tool === 'read' && decision === 'deny' ? (PATH_RULE_TOOLS.edit ?? []) : []),
 	]
@@ -271,4 +272,13 @@ export function descendantPathBoundary(
 			return exposes ? decision : null
 		},
 	}
+}
+
+/**
+ * The tools a `read` deny also covers: the ones that change a file. Their
+ * refusal is compiled apart from the `read` rule so a deny outranks any allow
+ * on edit or write however the settings table orders its keys.
+ */
+export function readDenyWriteTools(): readonly string[] {
+	return PATH_RULE_TOOLS.edit ?? []
 }
