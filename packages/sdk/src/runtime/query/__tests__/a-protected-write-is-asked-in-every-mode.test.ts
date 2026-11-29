@@ -322,6 +322,20 @@ describe('a shell line that writes a protected path', () => {
 
 		expect(prompt).not.toHaveBeenCalled()
 	})
+
+	it('does not ask about a protected file that is only the source of a copy', async () => {
+		// `cp` leaves the source as it is: the copy reads it, the destination is
+		// what is written.
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject' }))
+		await runCall({
+			tool: 'bash',
+			args: { command: 'cp .envrc copy.txt' },
+			mode: 'auto',
+			prompt,
+		})
+
+		expect(prompt).not.toHaveBeenCalled()
+	})
 })
 
 describe('a shell line that removes something catastrophic', () => {

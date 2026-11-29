@@ -176,20 +176,30 @@ function derived(from: ShellWord, value: string): ShellWord {
 	return { ...from, text: value, value }
 }
 
+/** An operand of `cp` or `mv`, and whether it is the destination. */
+interface CopyOperand {
+	readonly word: ShellWord
+	readonly destination: boolean
+}
+
 /**
- * Operands of `cp` and `mv`. GNU lets a flag follow an operand, and the
- * destination can be a flag's value: `--target-directory=D`, `--target-directory D`,
- * `-tD`, `-t D`, also inside a cluster (`-at D`, `-rtD`). Reading the operands
- * alone would miss the attached and the trailing forms.
+ * Operands of `cp` and `mv`, each marked with whether it is the destination.
+ * GNU lets a flag follow an operand, and the destination can be a flag's value:
+ * `--target-directory=D`, `--target-directory D`, `-tD`, `-t D`, also inside a
+ * cluster (`-at D`, `-rtD`). Reading the operands alone would miss the attached
+ * and the trailing forms. A target directory makes every other operand a
+ * source; without one the last operand is the destination. The callers differ
+ * on what a source costs: `mv` removes it, `cp` only reads it.
  */
-function copyOperands(args: Args): ShellWord[] {
-	const out: ShellWord[] = []
+function copyOperands(args: Args): CopyOperand[] {
+	const out: CopyOperand[] = []
+	let target: ShellWord | undefined
 	let afterDashes = false
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i] as ShellWord
 		const text = arg.value
 		if (afterDashes || text === '-' || !text.startsWith('-')) {
-			out.push(arg)
+			out.push({ word: arg, destination: false })
 			continue
 		}
 		if (text === '--') {
@@ -200,9 +210,9 @@ function copyOperands(args: Args): ShellWord[] {
 			const eq = text.indexOf('=')
 			const name = eq >= 0 ? text.slice(0, eq) : text
 			if (name === '--target-directory') {
-				if (eq >= 0) out.push(derived(arg, text.slice(eq + 1)))
+				if (eq >= 0) target = derived(arg, text.slice(eq + 1))
 				else if (args[i + 1] !== undefined) {
-					out.push(args[i + 1] as ShellWord)
+					target = args[i + 1] as ShellWord
 					i += 1
 				}
 			} else if (name === '--suffix' && eq < 0) i += 1
@@ -213,15 +223,21 @@ function copyOperands(args: Args): ShellWord[] {
 			if (letter !== 't' && letter !== 'S') continue
 			const rest = text.slice(j + 1)
 			if (letter === 't') {
-				if (rest !== '') out.push(derived(arg, rest))
+				if (rest !== '') target = derived(arg, rest)
 				else if (args[i + 1] !== undefined) {
-					out.push(args[i + 1] as ShellWord)
+					target = args[i + 1] as ShellWord
 					i += 1
 				}
 			} else if (rest === '') i += 1
 			break
 		}
 	}
+	if (target !== undefined) {
+		out.push({ word: target, destination: true })
+		return out
+	}
+	const last = out[out.length - 1]
+	if (last !== undefined) out[out.length - 1] = { word: last.word, destination: true }
 	return out
 }
 
@@ -804,8 +820,6 @@ const EXTRACTORS: Readonly<Record<string, (args: Args) => ShellWord[]>> = {
 	touch: touchOperands,
 	rm: operands,
 	rmdir: operands,
-	mv: copyOperands,
-	cp: copyOperands,
 	cat: operands,
 	head: operands,
 	tail: operands,
@@ -998,7 +1012,7 @@ function touchOperands(args: Args): ShellWord[] {
 }
 
 /** Commands that create or change what their operands name. `sed` is added per call when it edits in place. */
-const WRITERS = new Set(['mkdir', 'touch', 'rm', 'rmdir', 'mv', 'cp', 'tee'])
+const WRITERS = new Set(['mkdir', 'touch', 'rm', 'rmdir', 'tee'])
 
 const CD_PROGRAMS = new Set(['cd', 'pushd', 'popd', 'chdir'])
 
@@ -1059,6 +1073,20 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 					access,
 					via: program,
 					unresolved: expandsAtRuntime(arg),
+					...(directory !== undefined ? { directory } : {}),
+				})
+			}
+		}
+		if (program === 'mv' || program === 'cp') {
+			// `mv` removes its sources, so each is a write; `cp` leaves its sources
+			// alone, so only the destination is.
+			for (const operand of copyOperands(args)) {
+				if (operand.word.value === '' || isHarmlessTarget(operand.word.value)) continue
+				uses.push({
+					path: operand.word.value,
+					access: program === 'mv' || operand.destination ? 'write' : 'read',
+					via: program,
+					unresolved: expandsAtRuntime(operand.word),
 					...(directory !== undefined ? { directory } : {}),
 				})
 			}

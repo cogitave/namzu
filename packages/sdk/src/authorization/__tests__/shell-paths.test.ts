@@ -41,10 +41,27 @@ describe('the paths a shell line names', () => {
 	it('treats the writing commands as writes', () => {
 		expect(uses('touch a b')).toEqual(['write:touch:a', 'write:touch:b'])
 		expect(uses('mkdir -p ~/x/y')).toEqual(['write:mkdir:~/x/y'])
-		expect(uses('cp -r a.txt ~/.bashrc')).toEqual(['write:cp:a.txt', 'write:cp:~/.bashrc'])
 		expect(uses('mv a b')).toEqual(['write:mv:a', 'write:mv:b'])
 		expect(uses('rm -rf build')).toEqual(['write:rm:build'])
 		expect(uses('tee out.log /dev/null')).toEqual(['write:tee:out.log'])
+	})
+
+	it('reads what cp copies and writes only where it puts it', () => {
+		// `cp` leaves its sources as they are, so a deny rule that covers only
+		// the file it reads must not refuse the copy; `mv` removes its sources,
+		// so both of its operands stay writes.
+		expect(uses('cp -r a.txt ~/.bashrc')).toEqual(['read:cp:a.txt', 'write:cp:~/.bashrc'])
+		expect(uses('cp notes.txt backup.txt')).toEqual(['read:cp:notes.txt', 'write:cp:backup.txt'])
+		expect(uses('cp a.txt b.txt -t out')).toEqual([
+			'read:cp:a.txt',
+			'read:cp:b.txt',
+			'write:cp:out',
+		])
+		expect(uses('cp --target-directory=out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
+		expect(uses('cp -rt out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
+		expect(uses('mv a.txt --target-directory=out')).toEqual(['write:mv:a.txt', 'write:mv:out'])
+		// A source it cannot read is still a source.
+		expect(uses('cp "$SRC" out.txt')).toEqual(['read:cp:$SRC?', 'write:cp:out.txt'])
 	})
 
 	it('reads sed as a write only when it edits in place', () => {
