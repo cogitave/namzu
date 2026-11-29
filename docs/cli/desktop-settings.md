@@ -174,7 +174,7 @@ Both acts on the person's home only: a project's own files cannot set either, an
 
 ## What is never shown
 
-`mcpServers`, `hooks`, `decision`, `statusLine`, `profiles` and `telemetry.otlp.headers` hold commands or
+`mcpServers`, `hooks`, `env`, `decision`, `statusLine`, `profiles` and `telemetry.otlp.headers` hold commands or
 secrets. Their control is file only: `namzu config` and the generic Desktop row say **Set in your config file**
 or **Not set** and never read the value out or write it. The one exception is the Tool servers row, which adds,
 changes and removes a server's command or address through its own methods and never reads or shows a server's

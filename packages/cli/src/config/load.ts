@@ -144,6 +144,7 @@ import {
 	type SkillOverride,
 	type WebConfig,
 } from './schema.js'
+import { envEntryProblem, mergeEnvLayer } from './settings-env.js'
 import {
 	TOOL_RESULT_SCREEN_NAMES,
 	TOOL_RESULT_SCREEN_OPTION_KEYS,
@@ -1173,6 +1174,17 @@ const CONFIG_READERS: ConfigReaders = {
 				: {}),
 			...(raw.sameComputer !== undefined ? { sameComputer: raw.sameComputer as boolean } : {}),
 		}
+	},
+	env: (v, context) => {
+		if (!isConfigMapping(v))
+			return invalidConfigValue(context, [], 'must be a mapping of variable names to text')
+		const out: Record<string, string> = Object.create(null) as Record<string, string>
+		for (const [name, value] of Object.entries(v)) {
+			const problem = envEntryProblem(name, value)
+			if (problem !== undefined) return invalidConfigValue(context, [name], problem)
+			out[name] = String(value)
+		}
+		return out
 	},
 	teams: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
@@ -3109,6 +3121,8 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Opens a listener on this machine and tells the network it is there: a file decision. The hard stop
 	// `NAMZU_NETWORK=off` is read by the network policy itself, not carried as a config field.
 	network: undefined,
+	// Changes what every command runs with: a file decision, never a variable that sets variables.
+	env: undefined,
 	// Starts helpers that spend the person's limit: a file decision. `NAMZU_TEAMS=1` and `--teams` turn it on
 	// for one run and are read by the teams resolver (`integrations/teams/enabled.ts`), not carried as a config field.
 	teams: undefined,
@@ -3684,6 +3698,20 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 						: {}),
 				}
 				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'env' && layer.config.env !== undefined) {
+				// Per name, the later layer winning. A folder's files may not set the names that change
+				// what runs or where a credential goes; those are dropped, the rest stand.
+				const source = layer.sourceFor(key)
+				const merged = mergeEnvLayer(out.env, layer.config.env, isProjectSource(source))
+				if (merged.refused.length > 0) {
+					configWarnings.add(
+						`env in ${describeSource(source)}: ${merged.refused.join(', ')} ${merged.refused.length === 1 ? 'is' : 'are'} ignored. A project file cannot set variables that change what runs or where credentials go; set ${merged.refused.length === 1 ? 'it' : 'them'} in your own config file.`,
+					)
+				}
+				out.env = merged.env
+				provenance[key] = source
 				continue
 			}
 			if (key === 'teams' && layer.config.teams !== undefined) {

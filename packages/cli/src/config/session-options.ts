@@ -75,6 +75,7 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	permissionSettings: 'permissionSettings',
 	permissionChecks: 'excluded: read by the permission compiler the host calls, not by the session',
 	profiles: 'excluded: resolved into the loaded config before any host reads it',
+	env: 'excluded: exported to the process environment when the settings are read, not a session option',
 	mcpServers: 'mcpServers',
 	plugins: 'plugins',
 	limits: 'limits',
