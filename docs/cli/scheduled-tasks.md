@@ -154,6 +154,14 @@ waiver, commits any pending script state, and resumes later occurrences.
 Only the run IDs shown during confirmation are waived; a result that appears
 later remains pending until it reaches its source or is reviewed separately.
 
+### Results in a chosen session
+
+`--deliver-to <session>` (and `deliverTo` on the `schedule` tool's `create`) names one live terminal; each run's result is handed to it. The session is looked up when the job is made, so the name must match exactly one open terminal, and that terminal must be in the job's own folder: a session in another folder is refused, and so is a job with no project folder. The confirmation shows `Results     handed to the live session "<name>" (<ref>)`, and the binding is part of the confirmation digest, so naming a different session needs a new confirmation. A model that names a session on the `schedule` tool has that listed as a choice it made. A job has one delivery: naming a session replaces the source conversation binding, and `--delivery none` removes either.
+
+The result travels the way `namzu peers send` does (see [Messages between live terminals](peer-messaging.md)): a command-line sender's message in the session's inbox, which the session takes at its next provider-valid request boundary. A turn in progress is never interrupted and the text is never an operator instruction or an approval. The run's name, status and one-line summary and reason are bounded, stripped of control characters and quoted, with a line saying they are the run's output and not an instruction. A session in a different permission mode, or in `bypass`, holds the message for its person instead, exactly as for any message; that counts as handed over.
+
+Each run is sent at most once. The scheduler records a claim before the send and a receipt after it, so a retry, a restart or a second scheduler never sends the same run twice. If an attempt died between the two, the next one says the outcome is unknown and does not resend. There is no retry for a session that is gone, has moved to another folder, is not accepting messages or does not answer: the scheduler records `delivery-refused` with the reason in the job's history (`schedule show`), releases the result and lets the job run again. The run's own output stays in its run record. Unlike a source conversation, a session is not waited for.
+
 An old namzu refuses a job file a newer one wrote for `script`/`script+agent`
 (format `v: 2`) rather than misread it as a malformed `agent` job. Jobs with a
 private workspace, source conversation binding, or JSON report use format
@@ -206,7 +214,8 @@ there is no default permission set.
 | `--permissions <preset \| file.json>` | `read-only`, `edit-in-folder`, or a JSON file (below). Required |
 | `--folder <dir>` | Project folder where the run works. Default: this directory unless `--workspace none` is set |
 | `--workspace none\|project` | Pure scripts may choose a private, no-project working directory with `none`; `project` on edit returns to a project folder |
-| `--delivery none` | On edit, detach a source conversation and explicitly waive pending source delivery after confirmation |
+| `--delivery none` | On edit, detach the result delivery (a source conversation or a session) and explicitly waive pending source delivery after confirmation |
+| `--deliver-to <session>` | Hand each run's result to one live session, by the name, ref or id `namzu peers list` shows. It must be in the job's folder; see [Results in a chosen session](#results-in-a-chosen-session) |
 | `--unmatched park\|deny\|allow` | A call no rule covers: wait for you, refuse, or run. `park` is refused for a pure `script` job |
 | `--execution host\|sandbox` | Where commands run. Default `host`; `sandbox` is refused for `script`/`script+agent` |
 | `--expires <time>` | A time box: `in 30d`, `at 2026-12-31 17:00` (read in `--tz`) or an ISO instant. Written once as an absolute instant, shown on the confirmation as `Expires`, and refused unless it is after the job's first run. No run starts at or after it; the first scheduler tick at or after it ends the job as `expired`, whether it was active, paused or waiting for confirmation. On `edit`, leaving it out keeps the instant, a new value replaces it (and is confirmed again) and `--expires never` removes it |
