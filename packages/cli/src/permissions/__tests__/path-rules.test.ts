@@ -82,6 +82,26 @@ describe('file rules read as paths', () => {
 		expect(decide(table, 'edit', 'src/a.ts').decision).toBe('deny')
 	})
 
+	it('keep a read deny over a narrower edit or write allow, and over a read allow for the same path', () => {
+		const allowlistStyle: PermissionsConfig = {
+			read: { '**': 'deny', 'src/**': 'allow' },
+			edit: { 'src/**': 'allow' },
+			write: { 'src/**': 'allow' },
+		}
+		expect(decide(allowlistStyle, 'read', 'src/a.ts').decision).toBe('allow')
+		expect(decide(allowlistStyle, 'edit', 'src/a.ts').decision).toBe('deny')
+		expect(decide(allowlistStyle, 'write', 'src/a.ts').decision).toBe('deny')
+		const carveOut: PermissionsConfig = {
+			read: { 'src/**': 'deny', 'src/gen/**': 'allow' },
+			edit: { 'src/gen/**': 'allow' },
+		}
+		expect(decide(carveOut, 'read', 'src/gen/a.ts').decision).toBe('allow')
+		expect(decide(carveOut, 'edit', 'src/gen/a.ts').decision).toBe('deny')
+		expect(decide({ read: 'deny', edit: { 'src/**': 'allow' } }, 'edit', 'src/a.ts').decision).toBe(
+			'deny',
+		)
+	})
+
 	it('treat an omitted search path as the working directory', () => {
 		const { rules } = compilePermissions({ read: { '.env': 'deny' } }, undefined, { cwd: CWD })
 		const gate = new AuthorizationGate(
