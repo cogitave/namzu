@@ -334,6 +334,14 @@ describe('schedule tool', () => {
 			expect(host.update).toHaveBeenCalledWith(PREVIEW)
 		})
 
+		it('passes a new or removed expiry to the host as a change to confirm', async () => {
+			const host = updatingHost(true)
+			await tool(host).execute({ action: 'update', job: 'nightly', expires: 'in 30d' }, context)
+			expect(host.previewUpdate).toHaveBeenLastCalledWith('nightly', { expires: 'in 30d' })
+			await tool(host).execute({ action: 'update', job: 'nightly', expires: 'never' }, context)
+			expect(host.previewUpdate).toHaveBeenLastCalledWith('nightly', { expires: 'never' })
+		})
+
 		it('treats the completed-run notice switch as a change requiring confirmation', async () => {
 			const host = updatingHost(true)
 			const result = await tool(host).execute(
@@ -444,6 +452,35 @@ describe('schedule tool', () => {
 			'here · active · daily · /s (this folder)',
 			'there · active · daily · /t',
 		])
+	})
+
+	it('hands the host a draft with its expiry words, and lists an expiry', async () => {
+		const { host } = fakeHost('create', {
+			list: vi.fn(async () => [
+				{
+					name: 'j',
+					folder: '/s',
+					state: 'active',
+					schedule: 'daily',
+					expiresAt: '2026-12-31T17:00:00.000Z',
+				},
+			]),
+		})
+		await tool(host).execute(
+			{
+				action: 'create',
+				name: 'nightly',
+				kind: 'agent',
+				prompt: 'go',
+				when: 'every 1h',
+				expires: 'in 7d',
+				permissions: { preset: 'read-only', unmatched: 'deny' },
+			},
+			context,
+		)
+		expect(host.preview).toHaveBeenCalledWith(expect.objectContaining({ expires: 'in 7d' }))
+		const listed = await tool(host).execute({ action: 'list' }, context)
+		expect(listed.output).toContain('· expires 2026-12-31T17:00:00.000Z ·')
 	})
 
 	describe('list: last run', () => {

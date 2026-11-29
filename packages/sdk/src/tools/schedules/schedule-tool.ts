@@ -101,6 +101,12 @@ const inputSchema = z.object({
 		.describe(
 			"create: IANA time zone; leave unset for the operator's own zone unless the user named another",
 		),
+	expires: z
+		.string()
+		.optional()
+		.describe(
+			'create/update: end the job at this time ("in 7d", "at 2026-12-31 17:00"), after its first run; it never runs again after it and shows as expired. update: "never" removes it. Leave unset unless the user asked for a time limit.',
+		),
 	notifyOnFinish: z
 		.boolean()
 		.optional()
@@ -348,6 +354,7 @@ async function create(
 		...(input.folder !== undefined ? { folder: input.folder } : {}),
 		...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
 		...(input.tz !== undefined ? { tz: input.tz } : {}),
+		...(input.expires !== undefined ? { expires: input.expires } : {}),
 		...(input.notifyOnFinish !== undefined ? { notifyOnFinish: input.notifyOnFinish } : {}),
 		permissions,
 		...(input.budget ? { budget: input.budget } : {}),
@@ -409,7 +416,7 @@ async function list(host: ScheduleToolHost, input: Input): Promise<ToolResult> {
 	const now = new Date().toISOString()
 	const lines = jobs.map(
 		(j) =>
-			`${j.name} · ${j.state} · ${j.schedule}${j.nextFireAt ? ` · next ${j.nextFireAt}` : ''}${j.lastStatus ? ` · last ${j.lastStatus}` : ''}${j.lastRunAt ? ` · last run ${j.lastRunAt}` : ''}${j.runCount !== undefined ? ` · ${j.runCount} ${j.runCount === 1 ? 'run' : 'runs'}` : ''} · ${j.folder}${j.inSessionFolder ? ' (this folder)' : ''}${previewTail(j.lastOutputPreview)}`,
+			`${j.name} · ${j.state} · ${j.schedule}${j.nextFireAt ? ` · next ${j.nextFireAt}` : ''}${j.expiresAt ? ` · expires ${j.expiresAt}` : ''}${j.lastStatus ? ` · last ${j.lastStatus}` : ''}${j.lastRunAt ? ` · last run ${j.lastRunAt}` : ''}${j.runCount !== undefined ? ` · ${j.runCount} ${j.runCount === 1 ? 'run' : 'runs'}` : ''} · ${j.folder}${j.inSessionFolder ? ' (this folder)' : ''}${previewTail(j.lastOutputPreview)}`,
 	)
 	return {
 		success: true,
@@ -474,6 +481,7 @@ const CHANGEABLE = [
 	'workspace',
 	'tz',
 	'notifyOnFinish',
+	'expires',
 	'permissions',
 	'budget',
 	'kind',
@@ -540,6 +548,7 @@ async function update(
 		...(input.folder !== undefined ? { folder: input.folder } : {}),
 		...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
 		...(input.tz !== undefined ? { tz: input.tz } : {}),
+		...(input.expires !== undefined ? { expires: input.expires } : {}),
 		...(input.notifyOnFinish !== undefined ? { notifyOnFinish: input.notifyOnFinish } : {}),
 		...(permissions ? { permissions } : {}),
 		...(input.budget ? { budget: input.budget } : {}),

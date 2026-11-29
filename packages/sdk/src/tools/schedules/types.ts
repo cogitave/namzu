@@ -44,6 +44,12 @@ export interface ScheduleJobDraft {
 	readonly workspace?: 'none'
 	/** IANA zone for a cron expression or a local time. Absent: the host's. */
 	readonly tz?: string
+	/**
+	 * A time box, as words (`in 7d`, `at 2026-12-31 17:00`): the job never runs
+	 * at or after it and ends as expired. Must be after the first run. The host
+	 * turns it into one absolute instant at creation and shows it.
+	 */
+	readonly expires?: string
 	/** Enable routine completion notices. Absent: the host's usual setting. */
 	readonly notifyOnFinish?: boolean
 	readonly permissions: {
@@ -137,6 +143,8 @@ export interface ScheduleJobPreview {
 	}
 	/** The schedule in words, with its zone. */
 	readonly schedule: string
+	/** When the job ends, ISO-8601 UTC; absent for a job with no time box. */
+	readonly expiresAt?: string
 	/** Whether a completed run sends a Namzu desktop notice; absent for older hosts. */
 	readonly notifyOnFinish?: boolean
 	/** The next fire times, ISO-8601 UTC. */
@@ -174,6 +182,8 @@ export interface ScheduleJobSummary {
 	readonly state: string
 	readonly schedule: string
 	readonly nextFireAt?: string
+	/** The job's time box, ISO-8601 UTC; absent when it has none. */
+	readonly expiresAt?: string
 	readonly lastStatus?: string
 	/** When the latest run ended, ISO-8601 UTC. Absent before the first run. */
 	readonly lastRunAt?: string
@@ -208,6 +218,11 @@ export interface ScheduleJobChanges {
 	/** Switch a pure script to a private scheduler workspace; omit `folder` when set. */
 	readonly workspace?: 'none'
 	readonly tz?: string
+	/**
+	 * A new time box in words, or `'never'` to remove the one the job has.
+	 * Absent: keeps the job's current one.
+	 */
+	readonly expires?: string
 	/** Whether routine Namzu desktop completion notices are enabled. */
 	readonly notifyOnFinish?: boolean
 	readonly permissions?: ScheduleJobDraft['permissions']

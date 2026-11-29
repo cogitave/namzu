@@ -209,6 +209,7 @@ there is no default permission set.
 | `--delivery none` | On edit, detach a source conversation and explicitly waive pending source delivery after confirmation |
 | `--unmatched park\|deny\|allow` | A call no rule covers: wait for you, refuse, or run. `park` is refused for a pure `script` job |
 | `--execution host\|sandbox` | Where commands run. Default `host`; `sandbox` is refused for `script`/`script+agent` |
+| `--expires <time>` | A time box: `in 30d`, `at 2026-12-31 17:00` (read in `--tz`) or an ISO instant. Written once as an absolute instant, shown on the confirmation as `Expires`, and refused unless it is after the job's first run. No run starts at or after it; the first scheduler tick at or after it ends the job as `expired`, whether it was active, paused or waiting for confirmation. On `edit`, leaving it out keeps the instant, a new value replaces it (and is confirmed again) and `--expires never` removes it |
 | `--tz <zone>` | IANA zone for cron and local times. Default: this machine's, written into the job |
 | `--model <provider>/<model>`, `--effort <level>` | Agent phase only, pinned at creation. The model defaults to your configured primary; a pure `script` job needs no model and rejects either flag |
 | `--token-budget <n>`, `--max-iterations <n>`, `--timeout 30m` | Per agent phase. The token budget defaults to `0` (unlimited); a positive value opts into a cumulative limit. The timeout defaults to 30 minutes and iterations to 50, or your configured `limits`. An explicit token `0` overrides a configured positive value. An iteration is one model call with its tool calls; below 10 iterations or a positive token budget below 50 000 the confirmation warns that a model run may stop unfinished, since every model call resends the whole prompt. They govern the agent phase of `script+agent`; pure `script` rejects these flags and uses `--script-timeout` for its wall clock. Older script jobs may still store agent budget fields, but they have no effect on execution. |
@@ -1038,6 +1039,17 @@ again at its next time.
   A catch-up says so in its notification ("catch-up run for Tue 03:00, 6 earlier
   runs missed").
 - A one-shot (`at`, `in`) missed by more than 7 days expires.
+- A job with `--expires` never catches up past it: if the scheduler comes back
+  after the expiry, what was due before it is one `job-expired` skip, nothing
+  runs, and the job is `expired` with a history entry `expired by daemon`
+  naming the instant. A run already started is left to finish. `list` and
+  `show` say `expires <time>` (`expired <time>` afterwards) and the next run is
+  empty once the next time falls at or after the expiry. The instant is bound
+  by the confirmation digest, so changing it in the job file holds the job
+  until it is confirmed again, and an older namzu, which does not know the
+  field, holds it too. The model's `schedule` tool takes `expires` on `create`
+  and `update` (`never` removes it); the confirmation says it was the model's
+  choice.
 - Occurrences while a job is **paused** are skipped, not caught up.
 - The machine is never woken to run a job.
 - A backward clock change re-runs nothing; a forward one is treated as missed

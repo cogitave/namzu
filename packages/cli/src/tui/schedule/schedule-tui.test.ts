@@ -1095,6 +1095,27 @@ describe('the schedule tool’s host', () => {
 		})
 	})
 
+	it('shows a model-proposed expiry as one absolute instant, flagged as the model’s choice', async () => {
+		let fullText = ''
+		const { tool } = host(
+			'create',
+			() => sb.project,
+			async (review) => {
+				fullText = review.fullText
+				expect(review.preview.expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+				return 'create'
+			},
+		)
+		expect((await tool.execute({ ...input, expires: 'in 30d' }, {} as never)).success).toBe(true)
+		const [job] = listJobs(sb.paths).jobs
+		expect(job?.expiresAt).toBeDefined()
+		expect(fullText).toContain(job?.expiresAt)
+		expect(fullText).toMatch(/Chosen by the model, not the default: a time limit/)
+		const refused = await tool.execute({ ...input, name: 'early', expires: 'in 1m' }, {} as never)
+		expect(refused.success).toBe(false)
+		expect(refused.error).toMatch(/not after the first run/)
+	})
+
 	it('passes the whole host-computed proposal to the bounded review instead of printing it', async () => {
 		let fullText = ''
 		const { tool, said, questions } = host(

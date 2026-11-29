@@ -138,6 +138,7 @@ function summary(job: ScheduleJob, here: boolean, home: string): ScheduleJobSumm
 		state: job.state,
 		schedule: describeSchedule(job.schedule, { tz }),
 		...(nextFireOf(job, state) ? { nextFireAt: nextFireOf(job, state) } : {}),
+		...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 		...(state.lastRun
 			? {
 					lastStatus: callsCount(state.lastRun)
@@ -350,6 +351,13 @@ export function updateRequest(
 					folder: changes.folder !== undefined ? resolve(cwd, changes.folder) : current.folder.path,
 				}),
 		...(tz ? { tz } : {}),
+		// The job's own time box carries through; `never` removes it; words
+		// become a new absolute instant when the job is rebuilt.
+		...(changes.expires !== undefined && changes.expires.trim().toLowerCase() !== 'never'
+			? { expires: changes.expires }
+			: changes.expires === undefined && current.expiresAt
+				? { expiresAt: current.expiresAt }
+				: {}),
 		...(runKind ? { runKind } : {}),
 		...(script ? { script } : {}),
 		...(runKind === 'script+agent' && current.wakeGate ? { wakeGate: current.wakeGate } : {}),
@@ -425,6 +433,8 @@ export function chosenByTheModel(
 		out.push(
 			`${Math.round(draft.budget.timeoutMs / 1000)} s per run (the default is ${Math.round(timeout / 60_000)} min)`,
 		)
+	if (draft.expires !== undefined && job.expiresAt)
+		out.push(`a time limit: the job ends ${job.expiresAt} and does not run after it`)
 	if (draft.permissions.browser?.headed) out.push('a visible browser window during each run')
 	if (draft.notifyOnFinish === false)
 		out.push('Namzu’s generic successful-run notification is off; the default is on')
@@ -517,6 +527,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 			schedule: describeSchedule(job.schedule, {
 				tz: job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone(),
 			}),
+			...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 			nextFireTimes: upcomingFireTimes(job.schedule, now, 3).map((t) => t.toISOString()),
 			rules: policy.lines,
 			unmatched: job.permissions.unmatched,
@@ -597,6 +608,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 					...(draft.runKind ? { runKind: draft.runKind } : {}),
 					...(draft.script ? { script: draft.script } : {}),
 					...(draft.tz ? { tz: draft.tz } : {}),
+					...(draft.expires ? { expires: draft.expires } : {}),
 					permissions: {
 						...(draft.permissions.preset ? { preset: draft.permissions.preset } : {}),
 						...(draft.permissions.rules ? { rules: draft.permissions.rules } : {}),

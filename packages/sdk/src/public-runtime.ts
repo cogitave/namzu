@@ -952,6 +952,7 @@ export {
 	nextFireTime,
 	parseCronExpression,
 	parseDuration,
+	parseScheduleExpiry,
 	parseScheduleSpec,
 	previousFireTime,
 	SCHEDULE_CATCH_UP_WINDOW_MS,

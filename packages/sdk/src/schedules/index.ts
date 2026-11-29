@@ -12,7 +12,7 @@ export {
 	nextFireTime,
 	previousFireTime,
 } from './next-fire.js'
-export { parseDuration, parseScheduleSpec, upcomingFireTimes } from './spec.js'
+export { parseDuration, parseScheduleExpiry, parseScheduleSpec, upcomingFireTimes } from './spec.js'
 export type { ParseScheduleOptions } from './spec.js'
 export { hostTimeZone, validateTimeZone } from './tz.js'
 export type * from './types.js'
