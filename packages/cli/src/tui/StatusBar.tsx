@@ -103,6 +103,8 @@ export interface StatusBarProps {
 	readonly agentCount?: number
 	/** Workflow runs that are running now, offered after the agents as `1 workflow`; a run is never counted as an agent. */
 	readonly workflowCount?: number
+	/** The empty composer's `←` opens the agents screen: with nothing running the line reads `← for agents`. */
+	readonly offerAgentsScreen?: boolean
 	/** Whether `↓` from the empty composer reaches the shells or the agents rail; adds `↓ to manage`. */
 	readonly canManage?: boolean
 	/** The shell pill holds the keyboard: it is drawn inverted and `enter to view tasks` replaces `↓ to manage`. */
@@ -235,6 +237,7 @@ export function StatusBar({
 	hyperlinks = false,
 	agentCount = 0,
 	workflowCount = 0,
+	offerAgentsScreen = false,
 	canManage = false,
 	shellsSelected = false,
 	tasksOpen,
@@ -282,6 +285,7 @@ export function StatusBar({
 		!hasPr &&
 		agentCount === 0 &&
 		workflowCount === 0 &&
+		!offerAgentsScreen &&
 		!canManage &&
 		!shellsSelected
 	const layout = fitStatusLine({
@@ -319,7 +323,7 @@ export function StatusBar({
 		joins: joinRequestPill(joinRequests),
 		shells: shellPill(shellCount),
 		monitors: monitorPill(monitorCount),
-		agents: runningText(agentCount, workflowCount),
+		agents: runningText(agentCount, workflowCount) ?? (offerAgentsScreen ? '← for agents' : null),
 		tasks: tasksOpen === undefined ? null : tasksOpen ? HIDE_TASKS_HINT : SHOW_TASKS_HINT,
 		manage:
 			shellsSelected && shellCount + monitorCount > 0

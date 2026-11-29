@@ -12,7 +12,10 @@
 import type { BackgroundJob, PeerAgentNode } from '@namzu/sdk'
 import { PEER_AGENTS_MAX } from '@namzu/sdk'
 import { sanitizeLine } from '../integrations/notifications/desktop/sanitize.js'
-import type { SubagentActivity } from '../integrations/subagents/activity.js'
+import {
+	DEFAULT_AGENT_WORKFLOW,
+	type SubagentActivity,
+} from '../integrations/subagents/activity.js'
 import type { TeamMemberView } from '../integrations/teams/view.js'
 import type { WorkflowRunView } from '../integrations/workflows/view.js'
 import { jobLabel } from '../tui/job-exit-row.js'
@@ -32,6 +35,48 @@ export interface FeedSources {
 	readonly runs: readonly WorkflowRunView[]
 	readonly members: readonly TeamMemberView[]
 	readonly jobs: readonly BackgroundJob[]
+	/** The calls waiting on the person right now, by the session that asked (a sub-agent's own session). */
+	readonly asks?: readonly PendingAsk[]
+}
+
+/** One call a person has not answered yet, as far as a row needs it. */
+export interface PendingAsk {
+	/** The session the call was asked in; a sub-agent's is its own, never the conversation's. */
+	readonly sessionId: string
+	readonly tool: string
+	readonly target?: string
+}
+
+const TARGET_KEYS = ['file_path', 'path', 'command', 'url', 'pattern', 'query'] as const
+
+/** What a call is about, in a few words: the tool and its file, command or address. Never the whole input. */
+export function askOf(sessionId: string, call: { name: string; input: unknown }): PendingAsk {
+	const input =
+		call.input !== null && typeof call.input === 'object'
+			? (call.input as Record<string, unknown>)
+			: {}
+	const key = TARGET_KEYS.find((k) => typeof input[k] === 'string' && input[k] !== '')
+	const target = key ? sanitizeLine(String(input[key]), 60) : ''
+	return { sessionId, tool: sanitizeLine(call.name, 32), ...(target ? { target } : {}) }
+}
+
+/**
+ * The one line a session row shows about itself: the question it waits on, else the last line of
+ * its latest reply. Made safe and cut to 160 characters; the prompt is never an input.
+ */
+export function sessionDetailLine(input: {
+	readonly question?: string
+	readonly reply?: string
+}): string | undefined {
+	const asked = input.question ? sanitizeLine(input.question, DETAIL_MAX) : ''
+	if (asked !== '') return asked
+	const last = (input.reply ?? '')
+		.split(/\r?\n/u)
+		.map((line) => line.replace(/^[#>*\-\s`|]+/u, '').trim())
+		.filter((line) => line !== '')
+		.at(-1)
+	const text = last ? sanitizeLine(last, DETAIL_MAX) : ''
+	return text === '' ? undefined : text
 }
 
 type Node = PeerAgentNode
@@ -81,15 +126,28 @@ function agentDetail(agent: SubagentActivity): string | undefined {
 	}
 }
 
-function agentNode(agent: SubagentActivity, parent: string | undefined): Node {
-	const state = AGENT_STATE[agent.status]
+function agentNode(
+	agent: SubagentActivity,
+	parent: string | undefined,
+	asks: readonly PendingAsk[],
+): Node {
+	const base = AGENT_STATE[agent.status]
+	// A running sub-agent whose own session has a call waiting on the person needs approval.
+	const ask =
+		base === 'working' && agent.sessionId !== undefined
+			? asks.find((a) => a.sessionId === agent.sessionId)
+			: undefined
+	const state: State = ask ? 'needs-you' : base
+	const words = ask
+		? detail('needs approval', [ask.tool, ask.target].filter(Boolean).join(' '))
+		: agentDetail(agent)
 	return {
 		id: id(`a:${agent.viewId}`),
 		...(parent ? { parent } : {}),
 		kind: 'agent',
 		state,
 		name: name(agent.description),
-		...(agentDetail(agent) ? { detail: agentDetail(agent) as string } : {}),
+		...(words ? { detail: words } : {}),
 		since: epoch(agent.completedAt ?? agent.startedAt),
 	}
 }
@@ -117,6 +175,7 @@ function recent(state: State, endedAt: number | undefined, now: number): boolean
 export function buildAgentFeed(source: FeedSources, now: number): PeerAgentNode[] {
 	const out: Node[] = []
 	const teammateViews = new Set(source.members.map((m) => m.viewId))
+	const asks = source.asks ?? []
 
 	for (const run of source.runs) {
 		const state = RUN_STATE[run.status]
@@ -133,16 +192,47 @@ export function buildAgentFeed(source: FeedSources, now: number): PeerAgentNode[
 		})
 		for (const agent of source.agents) {
 			if (agent.workflowRunId !== run.runId || agent.replayed === true) continue
-			const node = agentNode(agent, runId)
+			const node = agentNode(agent, runId, asks)
 			if (recent(node.state, agent.completedAt, now)) out.push(node)
 		}
 	}
 
+	// Agents the model launched under one workflow name (not a `workflow` tool run) hang under a row of that name.
+	const labelled = new Map<string, SubagentActivity[]>()
 	for (const agent of source.agents) {
 		if (agent.workflowRunId !== undefined || agent.workflowId.startsWith('wf:')) continue
 		if (agent.replayed === true || teammateViews.has(agent.viewId)) continue
-		const node = agentNode(agent, undefined)
-		if (recent(node.state, agent.completedAt, now)) out.push(node)
+		if (agent.workflow === DEFAULT_AGENT_WORKFLOW) {
+			const node = agentNode(agent, undefined, asks)
+			if (recent(node.state, agent.completedAt, now)) out.push(node)
+			continue
+		}
+		const members = labelled.get(agent.workflowGroupId)
+		if (members) members.push(agent)
+		else labelled.set(agent.workflowGroupId, [agent])
+	}
+	for (const [groupId, members] of labelled) {
+		const nodes = members.map((agent) => agentNode(agent, undefined, asks))
+		const state: State = nodes.some((n) => !ENDED.has(n.state))
+			? 'working'
+			: nodes.some((n) => n.state === 'failed')
+				? 'failed'
+				: nodes.every((n) => n.state === 'stopped')
+					? 'stopped'
+					: 'finished'
+		const endedAt = Math.max(...members.map((a) => a.completedAt ?? a.startedAt))
+		if (!recent(state, endedAt, now)) continue
+		const rowId = id(`g:${groupId}`)
+		const done = members.filter((a) => a.status === 'completed').length
+		out.push({
+			id: rowId,
+			kind: 'workflow',
+			state,
+			name: name(members[0]?.workflow ?? DEFAULT_AGENT_WORKFLOW),
+			detail: `${done}/${members.length} done`,
+			since: epoch(Math.min(...members.map((a) => a.startedAt))),
+		})
+		for (const node of nodes) out.push({ ...node, parent: rowId })
 	}
 
 	for (const member of source.members) {
@@ -233,6 +323,10 @@ function bound(nodes: Node[]): Node[] {
 export interface AgentFeed {
 	/** The latest list, as the record carries it. */
 	nodes(): readonly PeerAgentNode[]
+	/** The latest session line, as the record carries it. */
+	detail(): string | undefined
+	/** Takes the session's own line; asks for a publish when it changed. */
+	setDetail(next: string | undefined): void
 	/** Takes a new list; asks for a publish unless it says what the last one said. */
 	set(next: readonly PeerAgentNode[]): void
 	stop(): void
@@ -250,6 +344,7 @@ export function createAgentFeed(options: AgentFeedOptions): AgentFeed {
 	const gap = options.minGapMs ?? FEED_MIN_GAP_MS
 	let current: readonly PeerAgentNode[] = []
 	let key = '[]'
+	let line: string | undefined
 	let last = Number.NEGATIVE_INFINITY
 	let timer: ReturnType<typeof setTimeout> | undefined
 	let stopped = false
@@ -261,21 +356,30 @@ export function createAgentFeed(options: AgentFeedOptions): AgentFeed {
 	}
 	return {
 		nodes: () => current,
+		detail: () => line,
+		setDetail(next) {
+			if (stopped || next === line) return
+			line = next
+			schedule()
+		},
 		set(next) {
 			const nextKey = JSON.stringify(next)
 			if (stopped || nextKey === key) return
 			current = next
 			key = nextKey
-			if (timer) return
-			const wait = last + gap - now()
-			// Never inline: the write is an fsync and this is called from a render effect.
-			timer = setTimeout(fire, Math.max(0, wait))
-			timer.unref?.()
+			schedule()
 		},
 		stop() {
 			stopped = true
 			if (timer) clearTimeout(timer)
 			timer = undefined
 		},
+	}
+	function schedule(): void {
+		if (timer) return
+		const wait = last + gap - now()
+		// Never inline: the write is an fsync and this is called from a render effect.
+		timer = setTimeout(fire, Math.max(0, wait))
+		timer.unref?.()
 	}
 }

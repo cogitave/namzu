@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SubagentActivity } from '../../integrations/subagents/activity.js'
 import type { TeamMemberView } from '../../integrations/teams/view.js'
 import type { WorkflowRunView } from '../../integrations/workflows/view.js'
-import { FEED_LINGER_MS, buildAgentFeed, createAgentFeed } from '../feed.js'
+import {
+	FEED_LINGER_MS,
+	askOf,
+	buildAgentFeed,
+	createAgentFeed,
+	sessionDetailLine,
+} from '../feed.js'
 
 const NOW = 1_800_000_000_000
 
@@ -311,5 +317,130 @@ describe('createAgentFeed', () => {
 		expect(rows).toHaveLength(1)
 		expect(rows[0]?.since).toBe(0)
 		expect(PeerRecordSchema.shape.agents.safeParse(rows).success).toBe(true)
+	})
+})
+
+describe('a sub-agent waiting for approval', () => {
+	it('reads needs approval with the tool and its target, from a call asked in its own session', () => {
+		const rows = buildAgentFeed(
+			{
+				...none,
+				agents: [
+					agent({ viewId: 'one', sessionId: 'child-1' }),
+					agent({ viewId: 'two', sessionId: 'child-2' }),
+					agent({ viewId: 'three' }),
+				],
+				asks: [
+					askOf('child-1', {
+						name: 'edit',
+						input: { file_path: 'db/schema.sql', content: 'SECRET' },
+					}),
+				],
+			},
+			NOW,
+		)
+		const byName = Object.fromEntries(rows.map((r) => [r.name, r]))
+		expect(byName.one?.state).toBe('needs-you')
+		expect(byName.one?.detail).toBe('needs approval · edit db/schema.sql')
+		expect(byName.two?.state).toBe('working')
+		expect(byName.three?.state).toBe('working')
+		expect(JSON.stringify(rows)).not.toContain('SECRET')
+		expect(PeerRecordSchema.shape.agents.safeParse(rows).success).toBe(true)
+	})
+
+	it('does not turn a finished agent back into one that waits', () => {
+		const rows = buildAgentFeed(
+			{
+				...none,
+				agents: [agent({ viewId: 'done', sessionId: 'c', status: 'completed', completedAt: NOW })],
+				asks: [askOf('c', { name: 'bash', input: { command: 'ls' } })],
+			},
+			NOW,
+		)
+		expect(rows[0]?.state).toBe('finished')
+	})
+
+	it('names a call by the first of its file, command or address, cut short and made one line', () => {
+		expect(
+			askOf('s', { name: 'bash', input: { command: `ls\n${'x'.repeat(200)}` } }).target,
+		).toHaveLength(60)
+		expect(askOf('s', { name: 'webfetch', input: { url: 'https://a.test' } }).target).toBe(
+			'https://a.test',
+		)
+		expect(askOf('s', { name: 'todo', input: 7 }).target).toBeUndefined()
+	})
+})
+
+describe('the line a session row shows about itself', () => {
+	it('is the question when one is open, else the last line of the latest reply, else nothing', () => {
+		expect(sessionDetailLine({ question: 'Run migration 0042?', reply: 'done' })).toBe(
+			'Run migration 0042?',
+		)
+		expect(sessionDetailLine({ reply: '# Done\n\nAll 12 tests pass.\n' })).toBe(
+			'All 12 tests pass.',
+		)
+		expect(sessionDetailLine({ reply: '   \n\n' })).toBeUndefined()
+		expect(sessionDetailLine({})).toBeUndefined()
+	})
+
+	it('is one safe line of at most 160 characters', () => {
+		const line = sessionDetailLine({ reply: `ok\u0007${'y'.repeat(500)}` }) as string
+		expect([...line].length).toBeLessThanOrEqual(160)
+		expect(line).not.toContain('\u0007')
+		expect(PeerRecordSchema.shape.detail.safeParse(line).success).toBe(true)
+	})
+
+	it('is carried by the feed, and a change asks for a write', () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(NOW)
+		const publish = vi.fn()
+		const feed = createAgentFeed({ publish })
+		feed.setDetail('first')
+		vi.advanceTimersByTime(0)
+		expect(publish).toHaveBeenCalledTimes(1)
+		expect(feed.detail()).toBe('first')
+		feed.setDetail('first')
+		vi.advanceTimersByTime(5000)
+		expect(publish).toHaveBeenCalledTimes(1)
+		feed.setDetail(undefined)
+		vi.advanceTimersByTime(1000)
+		expect(publish).toHaveBeenCalledTimes(2)
+		expect(feed.detail()).toBeUndefined()
+	})
+})
+
+describe('agents launched under one workflow name', () => {
+	it('hang under a workflow row of that name, which says how many are done and ends with its members', () => {
+		const labelled = (viewId: string, over: Partial<SubagentActivity> = {}) =>
+			agent({ viewId, workflow: 'audit', workflowGroupId: 'g-audit', ...over })
+		const rows = buildAgentFeed(
+			{
+				...none,
+				agents: [
+					labelled('a'),
+					labelled('b', { status: 'completed', completedAt: NOW }),
+					agent({ viewId: 'plain' }),
+				],
+			},
+			NOW,
+		)
+		const flow = rows.find((r) => r.kind === 'workflow')
+		expect(flow).toMatchObject({ name: 'audit', state: 'working', detail: '1/2 done' })
+		const under = rows.filter((r) => r.parent === flow?.id).map((r) => r.name)
+		expect(under).toEqual(['a', 'b'])
+		expect(rows.find((r) => r.name === 'plain')?.parent).toBeUndefined()
+		expect(PeerRecordSchema.shape.agents.safeParse(rows).success).toBe(true)
+	})
+
+	it('leaves the list once every member ended and the linger passed', () => {
+		const done = (viewId: string) =>
+			agent({
+				viewId,
+				workflow: 'audit',
+				workflowGroupId: 'g-audit',
+				status: 'completed',
+				completedAt: NOW - FEED_LINGER_MS - 1,
+			})
+		expect(buildAgentFeed({ ...none, agents: [done('a'), done('b')] }, NOW)).toEqual([])
 	})
 })

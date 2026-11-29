@@ -175,6 +175,9 @@ export async function launchTui(
 				prefixSetting: ctx.tui?.workspacesPrefix ?? ctx.tui?.spacesPrefix,
 				...(ctx.tui?.mouse !== undefined ? { mouseSetting: ctx.tui.mouse } : {}),
 				...(ctx.tui?.copyOnSelect !== undefined ? { copyOnSelect: ctx.tui.copyOnSelect } : {}),
+				...(ctx.tui?.workspacesScreen !== undefined
+					? { workspacesScreen: ctx.tui.workspacesScreen }
+					: {}),
 				requestExit: () =>
 					terminationExit.current ? terminationExit.current() : instance.unmount(),
 				repaint: () => repaint.current?.(),

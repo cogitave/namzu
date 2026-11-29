@@ -100,6 +100,8 @@ export const PeerRecordSchema = z
 		trail: z.array(PeerExchangeSchema).max(PEER_TRAIL_MAX).optional(),
 		/** The session's own agents, workflows, teammates and background tasks, for a host that draws them as a tree; written only inside a workspaces host, at most once a second. */
 		agents: z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).optional(),
+		/** One line of what the session is on: the question it waits on, else the last line of its latest reply; at most 160 characters, never the prompt. Written only inside a workspaces host. */
+		detail: z.string().max(160).optional(),
 		/** A role another machine (or the person) set for this session; descriptive only, never a permission. */
 		role: z.string().min(1).max(500).optional(),
 		/** The name of the machine that set the role. */

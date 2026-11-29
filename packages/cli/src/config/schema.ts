@@ -70,6 +70,13 @@ export interface TuiConfig {
 	 */
 	readonly workspacesPrefix?: string
 	/**
+	 * Which screen the left arrow on an empty message box and `namzu agents` open: `agents`
+	 * (workspaces with their sessions and each session's agents as a list; the default) or
+	 * `sidebar` (the earlier screen: a sidebar beside tiled panes). `sidebar` is on its way
+	 * out and is removed in the next major.
+	 */
+	readonly workspacesScreen?: 'agents' | 'sidebar'
+	/**
 	 * @deprecated The name from before `namzu workspaces` was renamed. It is still read
 	 * when `workspacesPrefix` is absent; move the value to `workspacesPrefix`. Removed in the next major.
 	 */

@@ -206,4 +206,56 @@ describe('InputRouter', () => {
 			{ type: 'nav', key: { kind: 'char', char: '\x03' }, from: 'text' },
 		])
 	})
+
+	describe('with the agents screen up', () => {
+		const screen = () => {
+			const r = router()
+			r.setScreenKeys(true)
+			return r
+		}
+
+		it('takes the keyboard off the session: it rests on the screen, and every byte is a key', () => {
+			const r = screen()
+			expect(r.current).toBe('navigate')
+			expect(r.feed('ab')).toEqual([
+				{ type: 'nav', key: { kind: 'char', char: 'a' }, from: 'navigate' },
+				{ type: 'nav', key: { kind: 'char', char: 'b' }, from: 'navigate' },
+			])
+		})
+
+		it('delivers escape and enter as keys instead of handing the keyboard to a session', () => {
+			const r = screen()
+			expect(r.feed('\x1b\r')).toEqual([
+				{ type: 'nav', key: { kind: 'escape' }, from: 'navigate' },
+				{ type: 'nav', key: { kind: 'enter' }, from: 'navigate' },
+			])
+			expect(r.current).toBe('navigate')
+		})
+
+		it('runs the key after the prefix and returns to the screen, never to a session', () => {
+			const r = screen()
+			expect(r.feed('\x02p')).toEqual([
+				{ type: 'mode', mode: 'prefix' },
+				{ type: 'mode', mode: 'navigate' },
+				{ type: 'nav', key: { kind: 'char', char: 'p' }, from: 'prefix' },
+			])
+			expect(r.current).toBe('navigate')
+			// The prefix twice writes nothing to a session.
+			expect(r.feed('\x02\x02')).toEqual([
+				{ type: 'mode', mode: 'prefix' },
+				{ type: 'mode', mode: 'navigate' },
+			])
+			// An escape after the prefix cancels it.
+			r.feed('\x02')
+			r.feed('\x1b')
+			expect(r.current).toBe('navigate')
+		})
+
+		it('gives the old behaviour back once the screen is off', () => {
+			const r = screen()
+			r.setScreenKeys(false)
+			r.focus()
+			expect(r.feed('x')).toEqual([{ type: 'write', data: 'x' }])
+		})
+	})
 })

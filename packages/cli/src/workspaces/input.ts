@@ -69,6 +69,8 @@ export class InputRouter {
 	private pasting = false
 	private carry = ''
 	private capturing = false
+	/** The agents screen has the keyboard: Esc and Enter reach the host as keys, and the keyboard never goes to a session. */
+	private screenKeys = false
 
 	constructor(private readonly prefix: Prefix) {}
 
@@ -84,6 +86,12 @@ export class InputRouter {
 	/** Puts the keyboard on the sidebar: arrows move through the sessions. */
 	enterNavigate(): void {
 		this.mode = 'navigate'
+	}
+
+	/** On while the agents screen is up: every key is the host's, the prefix's command included. */
+	setScreenKeys(on: boolean): void {
+		this.screenKeys = on
+		if (on && this.mode === 'terminal') this.mode = 'navigate'
 	}
 
 	/**
@@ -170,24 +178,26 @@ export class InputRouter {
 				enter('prefix')
 				continue
 			}
+			// The agents screen is the host's own: nothing is sent to a session, so the keyboard rests on it.
+			const home: InputMode = this.screenKeys ? 'navigate' : 'terminal'
 			if (key.text === this.prefix.byte) {
 				const literal = this.mode === 'prefix'
-				enter('terminal')
-				if (literal) actions.push({ type: 'write', data: this.prefix.byte })
+				enter(home)
+				if (literal && !this.screenKeys) actions.push({ type: 'write', data: this.prefix.byte })
 				continue
 			}
-			if (key.nav.kind === 'escape') {
-				enter('terminal')
+			if (key.nav.kind === 'escape' && !(this.screenKeys && this.mode === 'navigate')) {
+				enter(home)
 				continue
 			}
 			if (this.mode === 'prefix') {
 				const started = key.nav.kind === 'char' ? MODE_KEYS[key.nav.char] : undefined
-				enter(started ?? 'terminal')
+				enter(started ?? home)
 				actions.push({ type: 'nav', key: key.nav, from: 'prefix' })
 				continue
 			}
-			if (key.nav.kind === 'enter') {
-				enter('terminal')
+			if (key.nav.kind === 'enter' && !(this.screenKeys && this.mode === 'navigate')) {
+				enter(home)
 				continue
 			}
 			actions.push({

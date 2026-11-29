@@ -3,6 +3,18 @@ import { existsSync, statSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import stringWidth from 'string-width'
+import { buildAgentsModel } from '../agents-screen/model.js'
+import { type Role, type ScreenLayout, layoutAgentsScreen } from '../agents-screen/render.js'
+import {
+	type ScreenAction,
+	type ScreenState,
+	createScreenState,
+	filterModel,
+	screenKey,
+	screenPress,
+	screenWheel,
+} from '../agents-screen/screen.js'
+import { agentsInput } from '../agents-screen/sessions.js'
 import {
 	type ClipboardCopier,
 	type CopyHost,
@@ -176,6 +188,8 @@ export interface SessionRequest {
 	readonly accountLabel?: string
 	/** The conversation to open again, for a session restored from a previous run. */
 	readonly resume?: string
+	/** What a session started from the agents screen's box opens with, sent as its first message. */
+	readonly prompt?: string
 }
 
 /** An account a new session can start on. */
@@ -247,6 +261,15 @@ export interface WorkspacesHostOptions {
 	readonly clipboard?: Omit<CopyHost, 'env'>
 	/** The process's signals, for handing the terminal back when one ends it. */
 	readonly signals?: SignalHooks
+	/**
+	 * Which screen the left arrow and the command open: the agents list when absent or true, the earlier
+	 * sidebar beside tiled panes when false (`tui.workspacesScreen: "sidebar"`).
+	 */
+	readonly agentsScreen?: boolean
+	/** The version the agents screen's header names. */
+	readonly version?: string
+	/** The model a new session starts on, as the agents screen's header says it; absent leaves it out. */
+	readonly modelLabel?: string
 	readonly newSlot?: () => string
 	readonly isDirectory?: (path: string) => boolean
 	readonly homeDirectory?: string
@@ -414,8 +437,21 @@ export class WorkspacesHost {
 	private closed = false
 	/** True while the real terminal belongs to the local session and nothing of the host is drawn. */
 	private hidden = false
-	/** `split` is the workspaces screen; `full` draws the selected child alone on the whole terminal. */
-	private view: 'split' | 'full' = 'split'
+	/**
+	 * `agents` is the agents list; `split` is the sidebar beside tiled panes; `full` draws the
+	 * selected child alone on the whole terminal.
+	 */
+	private view: 'split' | 'full' | 'agents' = 'split'
+	/** The screen a session shown full screen returns to when it hands the keyboard back. */
+	private fullFrom: 'split' | 'agents' = 'split'
+	/** Where Esc goes from the agents list: the session it was opened from, or the panes. */
+	private agentsFrom: Entry | 'panes' | undefined
+	private readonly agentsUi: ScreenState = createScreenState()
+	/** What the list drew last, for finding what a press lands on. */
+	private agentsDrawn:
+		| { layout: ScreenLayout; visible: ReturnType<typeof buildAgentsModel> }
+		| undefined
+	private cancelTick: (() => void) | undefined
 	private localEntry: Entry | undefined
 	private quitting = false
 	/** Answers the running conversation's wish to end while other sessions are mid-turn. */
@@ -438,6 +474,16 @@ export class WorkspacesHost {
 	readonly done: Promise<number> = new Promise((resolve) => {
 		this.finish = resolve
 	})
+
+	/** Changes the screen; the agents list takes every key for itself, so the router is told. */
+	private setView(view: 'split' | 'full' | 'agents'): void {
+		this.view = view
+		this.router.setScreenKeys(view === 'agents')
+	}
+
+	private get agentsHome(): boolean {
+		return this.options.agentsScreen !== false
+	}
 
 	private readonly onData = (chunk: string | Buffer): void =>
 		this.handleInput(typeof chunk === 'string' ? chunk : chunk.toString('utf8'))
@@ -548,8 +594,13 @@ export class WorkspacesHost {
 		process.once('exit', this.onProcessExit)
 		this.armSignals()
 		if (local) this.seedLocal(local)
-		else this.open(this.options.restored ? this.restore(this.options.restored) : this.fresh())
+		else {
+			const first = this.options.restored ? this.restore(this.options.restored) : this.fresh()
+			if (this.agentsHome) this.startAgents(first)
+			else this.open(first)
+		}
 		this.armPoll()
+		this.armTick()
 		this.armReconcile()
 		this.stopWatching = this.options.peers?.watch?.(() => this.readStatus())
 		this.requestRender()
@@ -606,16 +657,43 @@ export class WorkspacesHost {
 			this.pasteOn = false
 			this.writer.invalidate()
 		}
-		this.view = 'split'
+		this.setView('split')
 		this.dismiss()
 		this.roster.select(entry)
 		this.fit()
 		const size = this.paneSize(entry)
 		this.options.local?.session.attach(size.cols, size.rows)
 		if (this.options.local) this.watchClipboard(this.options.local.session.screen)
-		this.startShown()
-		this.router.enterNavigate()
+		if (this.agentsHome) this.enterAgents(entry)
+		else {
+			this.startShown()
+			this.router.enterNavigate()
+		}
 		this.persist()
+		this.requestRender()
+	}
+
+	/** The first screen of `namzu agents`: the list, or the first session itself when the command carries options. */
+	private startAgents(first: Entry): void {
+		this.show(first)
+		this.enterAgents(undefined)
+		if (this.options.freshFirst) this.openFull()
+	}
+
+	/** Puts the agents list up. `from` is where Esc goes back to. */
+	private enterAgents(from: Entry | 'panes' | undefined): void {
+		this.setView('agents')
+		this.agentsFrom = from
+		const selected = this.roster.selected
+		this.agentsUi.focus = selected ? `s:${selected.slot}` : undefined
+		this.agentsUi.workspace = selected?.workspaceId
+		this.agentsUi.boxText = ''
+		this.agentsUi.help = false
+		this.agentsUi.scroll = undefined
+		this.agentsUi.escArmed = false
+		this.agentsUi.quitArmed = false
+		this.router.enterNavigate()
+		this.writer.invalidate()
 		this.requestRender()
 	}
 
@@ -626,7 +704,7 @@ export class WorkspacesHost {
 		if (this.hidden || !local || !entry) return
 		this.roster.select(entry)
 		this.hidden = true
-		this.view = 'split'
+		this.setView('split')
 		this.dismiss()
 		this.router.focus()
 		this.pending?.()
@@ -674,16 +752,27 @@ export class WorkspacesHost {
 		this.requestRender()
 	}
 
+	/** A session shown full screen hands the keyboard back: to the list it was opened from, or to the panes. */
+	private leaveFull(entry: Entry): void {
+		this.setView(this.fullFrom)
+		this.fit()
+		if (this.fullFrom === 'agents') {
+			this.agentsFrom = entry
+			this.agentsUi.focus = `s:${entry.slot}`
+			this.agentsUi.workspace = entry.workspaceId
+			this.agentsUi.scroll = undefined
+		}
+		this.router.enterNavigate()
+		this.writer.invalidate()
+		this.requestRender()
+	}
+
 	/** What a hosted session asked of the host through its terminal. */
 	private childSignal(entry: Entry, signal: SignalName): void {
 		if (this.closed || this.hidden || signal !== 'zoom-out') return
 		if (this.view === 'full') {
 			if (this.roster.selected !== entry) return
-			this.view = 'split'
-			this.fit()
-			this.router.enterNavigate()
-			this.writer.invalidate()
-			this.requestRender()
+			this.leaveFull(entry)
 			return
 		}
 		if (this.roster.selected === entry && this.router.current === 'terminal') {
@@ -922,9 +1011,11 @@ export class WorkspacesHost {
 			...(entry.pickedAccount ? { account: entry.pickedAccount } : {}),
 			...(entry.account ? { accountLabel: entry.account } : {}),
 			...(entry.resume ? { resume: entry.resume } : {}),
+			...(entry.prompt ? { prompt: entry.prompt } : {}),
 		})
 		entry.first = false
 		entry.resume = undefined
+		entry.prompt = undefined
 		const child = new ChildSession(
 			entry.label,
 			spec,
@@ -951,7 +1042,7 @@ export class WorkspacesHost {
 	/** Shows a session without starting it. */
 	private show(entry: Entry): void {
 		// The running conversation is not drawn full screen by the host: it gets the terminal itself.
-		if (this.view === 'full' && entry.child?.local) this.view = 'split'
+		if (this.view === 'full' && entry.child?.local) this.setView('split')
 		this.roster.select(entry)
 		if (this.gitStarted) this.git.refresh(this.roster.workspaceOf(entry).cwd, GIT_STALE_MS)
 		this.fit()
@@ -975,10 +1066,7 @@ export class WorkspacesHost {
 			this.roster.selected === entry &&
 			entry.child?.status === 'exited'
 		) {
-			this.view = 'split'
-			this.fit()
-			this.router.enterNavigate()
-			this.writer.invalidate()
+			this.leaveFull(entry)
 		}
 		if (this.quitting && this.everyChild().every((c) => c.status === 'exited')) this.close()
 		else this.requestRender()
@@ -1030,6 +1118,7 @@ export class WorkspacesHost {
 			if (!entry.child) continue
 			if (entry.child.status === 'exited') {
 				entry.agents = []
+				entry.detail = undefined
 				continue
 			}
 			const record = entry.child.local
@@ -1038,6 +1127,7 @@ export class WorkspacesHost {
 			if (!record) {
 				// No record, no agents: the last list of a session that is gone is not kept.
 				entry.agents = []
+				entry.detail = undefined
 				continue
 			}
 			known.push({ entry, record })
@@ -1058,6 +1148,7 @@ export class WorkspacesHost {
 			entry.limitedUntil = record.limited === true ? record.limitedUntil : undefined
 			// Kept for the agents screen; a change of it alone redraws nothing and writes nothing.
 			entry.agents = record.agents ?? []
+			entry.detail = record.detail
 			if (record.conversationId && entry.conversationId !== record.conversationId) {
 				entry.conversationId = record.conversationId
 				this.persist()
@@ -1143,7 +1234,8 @@ export class WorkspacesHost {
 		for (const action of this.router.feed(chunk)) {
 			if (action.type === 'write') this.writeToSelected(action.data)
 			else if (action.type === 'mode') {
-				if (action.mode === 'terminal' && !this.captured()) this.startShown()
+				if (action.mode === 'terminal' && !this.captured() && this.view !== 'agents')
+					this.startShown()
 				this.requestRender()
 			} else if (action.type === 'mouse') this.mouse(action.mouse)
 			else this.key(action.from, action.key)
@@ -1177,14 +1269,22 @@ export class WorkspacesHost {
 		else if (this.prompt) this.promptKey(key)
 		else if (this.confirm) this.confirmKey(key)
 		else if (from === 'prefix') this.command(key)
-		else if (from === 'resize') this.resizeKey(key)
-		else if (from === 'navigate') this.navigateKey(key)
+		else if (from === 'resize') {
+			if (this.view === 'agents') this.router.enterNavigate()
+			else this.resizeKey(key)
+		} else if (from === 'navigate') this.navigateKey(key)
 		this.router.capture(this.captured())
 		this.requestRender()
 	}
 
 	/** The key after the prefix: whatever the key map binds it to. */
 	private command(key: NavKey): void {
+		if (this.view === 'agents') {
+			// The list has two commands of its own; the rest act on panes that are not on screen.
+			if (key.kind === 'char' && key.char === 'p') this.openPanes()
+			else if (key.kind === 'char' && key.char === 'q') this.askQuit()
+			return
+		}
 		const binding = bindingFor(key)
 		if (binding) this.run(binding.action, key)
 	}
@@ -1195,6 +1295,9 @@ export class WorkspacesHost {
 		switch (action) {
 			case 'help':
 				this.help = { scroll: 0 }
+				return
+			case 'agents':
+				if (this.agentsHome) this.enterAgents('panes')
 				return
 			case 'menu':
 				this.openMenu()
@@ -1560,6 +1663,10 @@ export class WorkspacesHost {
 	}
 
 	private navigateKey(key: NavKey): void {
+		if (this.view === 'agents') {
+			this.agentsKey(key)
+			return
+		}
 		const c = key.kind === 'char' ? key.char : ''
 		if (key.kind === 'up' || c === 'k') this.stepSession(-1)
 		else if (key.kind === 'down' || c === 'j') this.stepSession(1)
@@ -1594,10 +1701,237 @@ export class WorkspacesHost {
 		}
 		this.ensureStarted(entry)
 		if (!entry.child) return
-		this.view = 'full'
+		if (this.view !== 'full') this.fullFrom = this.view === 'agents' ? 'agents' : 'split'
+		this.setView('full')
 		this.router.focus()
 		this.fit()
 		this.writer.invalidate()
+	}
+
+	// --- the agents list ---------------------------------------------------------
+
+	/** What the list shows now: the model of every session, and the part of it the box's text lets through. */
+	private agentsModels() {
+		const home = this.options.homeDirectory ?? homedir()
+		const { workspaces, sessions } = agentsInput(
+			this.roster,
+			(id) => {
+				const workspace = this.roster.workspaces.find((w) => w.id === id)
+				return workspace ? this.git.get(workspace.cwd) : undefined
+			},
+			home,
+		)
+		const full = buildAgentsModel(workspaces, sessions, { folds: this.agentsUi.folds })
+		return { full, visible: filterModel(full, this.agentsUi.boxText) }
+	}
+
+	private agentsInputFor(columns: number, rows: number) {
+		const { full, visible } = this.agentsModels()
+		const ui = this.agentsUi
+		const selected = this.roster.selected
+		const target =
+			this.roster.workspaces.find((w) => w.id === ui.workspace) ??
+			(selected ? this.roster.workspaceOf(selected) : this.roster.workspaces[0])
+		const home = this.options.homeDirectory ?? homedir()
+		const cwd = target?.cwd
+		const folder =
+			cwd !== undefined && (cwd === home || cwd.startsWith(`${home}/`))
+				? `~${cwd.slice(home.length)}`
+				: cwd
+		const now = (this.options.now ?? Date.now)()
+		// The first focus lands on the session the list was opened from, else the first row.
+		if (ui.focus === undefined || (ui.focus !== 'box' && !this.agentsKnows(visible, ui.focus)))
+			ui.focus = this.firstFocus(visible)
+		const input = {
+			model: visible,
+			summary: full,
+			width: columns,
+			height: rows,
+			version: this.options.version ?? '',
+			now,
+			newSessions: {
+				workspace: target?.name ?? 'this folder',
+				...(this.options.modelLabel ? { model: this.options.modelLabel } : {}),
+				...(folder ? { folder } : {}),
+			},
+			...(ui.focus !== undefined ? { focus: ui.focus } : {}),
+			...(typeof this.agentsFrom === 'object' && this.agentsFrom.child?.local
+				? { banner: true }
+				: {}),
+			boxText: ui.boxText,
+			basicKeys: true,
+			collapsed: ui.collapsed,
+			...(ui.scroll !== undefined ? { scroll: ui.scroll } : {}),
+			...(ui.help ? { help: true } : {}),
+			...(ui.quitArmed
+				? { notice: 'Press ctrl+c again to exit all sessions' }
+				: ui.escArmed
+					? { notice: 'Press esc again to clear what you typed' }
+					: {}),
+			// Three frames of the spinner, a second apart; none when motion is off.
+			frame: motionAllowed() ? Math.floor(now / 1000) : 0,
+		}
+		return { input, visible }
+	}
+
+	private agentsKnows(model: ReturnType<typeof buildAgentsModel>, key: string): boolean {
+		for (const g of model.workspaces) {
+			if (key === `w:${g.id}`) return true
+			for (const row of g.sessions) {
+				if (key === `s:${row.key}` || key.startsWith(`n:${row.key}:`)) return true
+			}
+		}
+		return false
+	}
+
+	private firstFocus(model: ReturnType<typeof buildAgentsModel>): string {
+		const selected = this.roster.selected
+		if (selected && this.agentsKnows(model, `s:${selected.slot}`)) return `s:${selected.slot}`
+		const first = model.workspaces[0]
+		return first ? `w:${first.id}` : 'box'
+	}
+
+	private agentsKey(key: NavKey): void {
+		const { visible } = this.agentsModels()
+		this.agentsAct(screenKey(this.agentsUi, visible, key))
+	}
+
+	private agentsAct(action: ScreenAction): void {
+		switch (action.kind) {
+			case 'open': {
+				const entry = this.roster.entries.find((e) => e.slot === action.session)
+				if (!entry) return
+				this.show(entry)
+				this.openFull()
+				return
+			}
+			case 'create':
+				this.createFromBox(action.workspace, action.text)
+				return
+			case 'back': {
+				const from = this.agentsFrom
+				if (from === 'panes') {
+					this.openPanes()
+					return
+				}
+				if (from && this.roster.entries.includes(from)) {
+					this.show(from)
+					this.openFull()
+				}
+				return
+			}
+			case 'panes':
+				this.openPanes()
+				return
+			case 'quit':
+				this.askQuit()
+				return
+			default:
+				return
+		}
+	}
+
+	/** The tiled panes, the list's second mode; `ctrl+b a` comes back. */
+	private openPanes(): void {
+		const entry = this.roster.selected
+		this.setView('split')
+		this.fit()
+		if (entry) this.show(entry)
+		this.startShown()
+		this.router.enterNavigate()
+		this.writer.invalidate()
+		this.requestRender()
+	}
+
+	/** Starts a session in a workspace with what was typed as its first message; it runs in the list. */
+	private createFromBox(workspaceId: string, text: string): void {
+		const workspace =
+			this.roster.workspaces.find((w) => w.id === workspaceId) ?? this.roster.workspaces[0]
+		if (!workspace) return
+		const created = this.newTabIn(workspace)
+		if (workspace.lastAccount) created.pickedAccount = workspace.lastAccount
+		created.prompt = text
+		this.ensureStarted(created)
+		this.agentsUi.boxText = ''
+		this.agentsUi.focus = `s:${created.slot}`
+		this.agentsUi.workspace = workspace.id
+		this.agentsUi.scroll = undefined
+	}
+
+	private agentsMouse(event: MouseEvent): void {
+		const drawn = this.agentsDrawn
+		if (!drawn) return
+		if (event.kind === 'wheel-up' || event.kind === 'wheel-down') {
+			screenWheel(this.agentsUi, drawn.layout, (event.kind === 'wheel-up' ? -1 : 1) * WHEEL_ROWS)
+			this.requestRender()
+		} else if (event.kind === 'press') {
+			screenPress(this.agentsUi, drawn.visible, drawn.layout.hits, event.y)
+			this.requestRender()
+		}
+	}
+
+	/** While the list is up it is redrawn each second: spinners turn and ages count. */
+	private armTick(): void {
+		if (this.closed || !this.agentsHome) return
+		this.cancelTick = this.schedule(() => {
+			if (this.view === 'agents' && !this.hidden) this.requestRender()
+			this.armTick()
+		}, POLL_MS)
+	}
+
+	private paintAgents(): void {
+		const { output } = this.options
+		const frame = new Frame(output.columns, output.rows)
+		const { input, visible } = this.agentsInputFor(output.columns, output.rows)
+		const layout = layoutAgentsScreen(input)
+		this.agentsDrawn = { layout, visible }
+		const { palette } = this
+		const color: Record<Role, number> = {
+			text: palette.text,
+			muted: palette.dim,
+			warning: palette.warn,
+			success: palette.ahead,
+			error: palette.danger,
+			suggestion: palette.accent,
+			accent: palette.accent,
+		}
+		layout.lines.forEach((line, y) => {
+			const row: Rect = { x: 0, y, width: output.columns, height: 1 }
+			if (line.focus && !palette.mono) frame.fillRect(row, { bg: palette.cursorRow })
+			let x = 0
+			for (const part of line.spans) {
+				if (x >= output.columns) break
+				const style: CellStyle = {
+					fg: color[part.role],
+					...(line.focus && !palette.mono ? { bg: palette.cursorRow } : {}),
+					...(part.bold ? { attrs: ATTR_BOLD } : {}),
+				}
+				x += frame.writeText({ ...row, x, width: output.columns - x }, 0, part.text, style)
+			}
+		})
+		this.drawOverlay(frame)
+		const boxRow = layout.hits.indexOf('box')
+		const typing = this.agentsUi.focus === 'box' && !this.captured() && boxRow >= 0
+		frame.setCursor(
+			typing
+				? {
+						x: Math.min(output.columns - 1, 2 + stringWidth(this.agentsUi.boxText)),
+						y: boxRow,
+						visible: true,
+					}
+				: { x: 0, y: 0, visible: false },
+		)
+		let out = ''
+		if (this.pasteOn) {
+			this.pasteOn = false
+			out += '\x1b[?2004l'
+		}
+		out += this.writer.render(frame)
+		if (out !== '') output.write(out)
+		if (!this.gitStarted) {
+			this.gitStarted = true
+			this.armGit(true)
+		}
 	}
 
 	// --- panes and tabs --------------------------------------------------------
@@ -1913,6 +2247,10 @@ export class WorkspacesHost {
 		}
 		if (this.captured()) {
 			this.overlayMouse(event)
+			return
+		}
+		if (this.view === 'agents') {
+			this.agentsMouse(event)
 			return
 		}
 		const layout = this.layout()
@@ -2703,6 +3041,10 @@ export class WorkspacesHost {
 
 	private async paint(): Promise<void> {
 		if (this.closed || this.hidden) return
+		if (this.view === 'agents') {
+			this.paintAgents()
+			return
+		}
 		const entry = this.roster.selected
 		const placement = this.placement()
 		const panes = placement?.panes ?? []
@@ -3001,6 +3343,7 @@ export class WorkspacesHost {
 		this.cancelNote?.()
 		this.cancelExchange?.()
 		this.cancelPoll?.()
+		this.cancelTick?.()
 		this.cancelReconcile?.()
 		this.cancelGit?.()
 		this.stopWatching?.()

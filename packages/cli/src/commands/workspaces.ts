@@ -4,6 +4,7 @@ import { type HostPtyModule, buildPtyEnv, loadHostPty } from '../terminal/pty.js
 import { backgroundFromColorFgBg } from '../tui/theme-detect.js'
 import { type ThemeSetting, resolveTheme } from '../tui/theme-palettes.js'
 import { applyPalette } from '../tui/theme.js'
+import { CLI_VERSION } from '../version.js'
 import { WorkspacesHost } from '../workspaces/host.js'
 import type { ConversationQuery, HostAccount, SessionRequest } from '../workspaces/host.js'
 import { type MouseMode, resolveMouseMode } from '../workspaces/mouse.js'
@@ -20,9 +21,39 @@ import {
 } from '../workspaces/store.js'
 import type { CommandDef } from './types.js'
 
+export const AGENTS_HELP = `Usage: namzu agents [options]
+
+The agents screen: every workspace (project folder) with its sessions, and under each
+session the agents, teammates, workflows and background shell tasks it is running. A row
+shows what it is doing, whether it needs you, and how long ago it changed. "namzu
+workspaces" opens the same screen. The options after "agents" go to the first session,
+so "namzu agents --model <name>" starts it on that model.
+
+Keys:
+  up / down         move over workspaces, sessions and agents
+  enter             open the session full screen (on a workspace: fold it)
+  right             open the session
+  left              on an agent, go to its parent; in a session's empty message box,
+                    come back to this screen
+  ctrl+e            fold or unfold the agents under a session
+  type              filter the rows live; enter starts a new session in the focused
+                    workspace with what you typed as its first message
+  esc               return to the session you came from (twice to clear typed text)
+  ?                 the shortcuts grid
+  ctrl+c, twice     exit and end every session
+  ctrl+b p          the tiled panes; ctrl+b a comes back (see "namzu workspaces --help")
+
+Sessions run in this terminal, so they end when you exit.
+Set tui.workspacesScreen to "sidebar" to keep the earlier sidebar screen for now; it is on
+its way out.
+`
+
 export const WORKSPACES_HELP = `Usage: namzu workspaces [options]
 
-(preview) Run Namzu sessions side by side. The sidebar lists your workspaces (project
+(preview) "namzu workspaces" opens the agents screen (see "namzu agents --help"); ctrl+b p
+there shows the tiled panes described below, and ctrl+b a comes back. With
+tui.workspacesScreen set to "sidebar" it opens the panes directly. Run Namzu sessions side
+by side. The sidebar lists your workspaces (project
 folders) on top, each with one dot for the most urgent thing in it, and the sessions
 of the selected workspace below. Beside it the workspace shows a tab bar and, under it, the
 tab's panes: each pane is a full Namzu in its own terminal, so one that stops does not
@@ -141,7 +172,12 @@ export function sessionSpec(
 		? [deps.entry, '--resume', request.resume, ...(byId ? ['--account', byId.id] : [])]
 		: request.first
 			? [...args]
-			: [deps.entry, ...(byId ? ['--account', byId.id] : [])]
+			: [
+					deps.entry,
+					...(byId ? ['--account', byId.id] : []),
+					// What was typed in the agents screen's box is the new session's first message; `--` keeps a message that starts with a dash from being read as an option.
+					...(request.prompt ? ['--', request.prompt] : []),
+				]
 	return {
 		file: process.execPath,
 		args: argv,
@@ -199,6 +235,8 @@ export async function runWorkspaces(
 		readonly copyOnSelect?: boolean
 		/** The `tui.theme` setting; the chrome is drawn in the colours of that theme. */
 		readonly theme?: ThemeSetting
+		/** The `tui.workspacesScreen` setting: `sidebar` keeps the earlier screen. */
+		readonly screen?: 'agents' | 'sidebar'
 	} = {},
 ): Promise<number> {
 	if (!deps.stdin.isTTY || !deps.stdout.isTTY) {
@@ -246,6 +284,8 @@ export async function runWorkspaces(
 		mouse: resolveMouseMode(deps.env, pointer.mouse),
 		...(pointer.copyOnSelect !== undefined ? { copyOnSelect: pointer.copyOnSelect } : {}),
 		...(peers ? { peers } : {}),
+		agentsScreen: pointer.screen !== 'sidebar',
+		version: CLI_VERSION,
 	})
 	const stop = (): void => host.quit()
 	process.on('SIGTERM', stop)
@@ -259,22 +299,35 @@ export async function runWorkspaces(
 	}
 }
 
+const runFromConfig: CommandDef['handler'] = async ({ ctx, rawArgs }) =>
+	runWorkspaces(
+		rawArgs,
+		ctx.config.tui?.workspacesPrefix ?? ctx.config.tui?.spacesPrefix,
+		realDeps(),
+		{
+			...(ctx.config.tui?.theme !== undefined ? { theme: ctx.config.tui.theme } : {}),
+			...(ctx.config.tui?.mouse !== undefined ? { mouse: ctx.config.tui.mouse } : {}),
+			...(ctx.config.tui?.copyOnSelect !== undefined
+				? { copyOnSelect: ctx.config.tui.copyOnSelect }
+				: {}),
+			...(ctx.config.tui?.workspacesScreen !== undefined
+				? { screen: ctx.config.tui.workspacesScreen }
+				: {}),
+		},
+	)
+
 export const workspacesCommand: CommandDef = {
 	name: 'workspaces',
 	description: 'Run Namzu sessions side by side in one terminal (preview)',
 	passThrough: true,
 	help: WORKSPACES_HELP,
-	handler: async ({ ctx, rawArgs }) =>
-		runWorkspaces(
-			rawArgs,
-			ctx.config.tui?.workspacesPrefix ?? ctx.config.tui?.spacesPrefix,
-			realDeps(),
-			{
-				...(ctx.config.tui?.theme !== undefined ? { theme: ctx.config.tui.theme } : {}),
-				...(ctx.config.tui?.mouse !== undefined ? { mouse: ctx.config.tui.mouse } : {}),
-				...(ctx.config.tui?.copyOnSelect !== undefined
-					? { copyOnSelect: ctx.config.tui.copyOnSelect }
-					: {}),
-			},
-		),
+	handler: runFromConfig,
+}
+
+export const agentsCommand: CommandDef = {
+	name: 'agents',
+	description: 'Open the agents screen: workspaces, their sessions and each session’s agents',
+	passThrough: true,
+	help: AGENTS_HELP,
+	handler: runFromConfig,
 }

@@ -2815,6 +2815,21 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'tui.workspacesScreen',
+		'terminal',
+		'Agents screen',
+		'Which screen the left arrow on an empty message box and `namzu agents` open: the agents list (workspaces, their sessions and each session’s agents), or the earlier sidebar beside tiled panes. The sidebar is on its way out and goes in the next major release.',
+		pick(
+			['agents', 'Agents list', 'Workspaces with their sessions and agents in one list.'],
+			['sidebar', 'Sidebar (on its way out)', 'The earlier screen: a sidebar beside tiled panes.'],
+		),
+		{
+			group: 'terminal-look',
+			keywords: ['workspaces', 'agents screen', 'sidebar', 'left arrow'],
+			default: 'agents',
+		},
+	),
+	d(
 		'tui.workspacesPrefix',
 		'terminal',
 		'Workspace shortcut key',

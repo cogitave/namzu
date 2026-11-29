@@ -2912,6 +2912,7 @@ const CONFIG_READERS: ConfigReaders = {
 			showTurnDuration?: unknown
 			syntaxHighlight?: unknown
 			workspacesPrefix?: unknown
+			workspacesScreen?: unknown
 			spacesPrefix?: unknown
 			mouse?: unknown
 			copyOnSelect?: unknown
@@ -2987,6 +2988,13 @@ const CONFIG_READERS: ConfigReaders = {
 		if (raw.editorMode !== undefined && raw.editorMode !== 'normal' && raw.editorMode !== 'vim') {
 			return invalidConfigValue(context, ['editorMode'], 'must be "normal" or "vim"')
 		}
+		if (
+			raw.workspacesScreen !== undefined &&
+			raw.workspacesScreen !== 'agents' &&
+			raw.workspacesScreen !== 'sidebar'
+		) {
+			return invalidConfigValue(context, ['workspacesScreen'], 'must be "agents" or "sidebar"')
+		}
 		if (raw.wheelAccel !== undefined && typeof raw.wheelAccel !== 'boolean') {
 			return invalidConfigValue(context, ['wheelAccel'], 'must be true or false')
 		}
@@ -3042,6 +3050,9 @@ const CONFIG_READERS: ConfigReaders = {
 				? { leftArrowOpensAgents: raw.leftArrowOpensAgents }
 				: {}),
 			...(raw.editorMode !== undefined ? { editorMode: raw.editorMode as 'normal' | 'vim' } : {}),
+			...(raw.workspacesScreen !== undefined
+				? { workspacesScreen: raw.workspacesScreen as 'agents' | 'sidebar' }
+				: {}),
 			...(raw.recap !== undefined ? { recap: raw.recap } : {}),
 			...(raw.spinnerTips !== undefined ? { spinnerTips: raw.spinnerTips } : {}),
 			...(raw.showTurnDuration !== undefined ? { showTurnDuration: raw.showTurnDuration } : {}),
@@ -4240,7 +4251,7 @@ export function mergeCodeAnalysisConfig(
 }
 
 /**
- * `tui` from one more layer: later keys win. `theme`, `reducedMotion`, `showExpandedTodos`, `agentCalls`, `fullscreen`, `syntaxHighlight`, `wheelRows`, `wheelAccel`, `leftArrowOpensAgents` and `editorMode` are the
+ * `tui` from one more layer: later keys win. `theme`, `reducedMotion`, `showExpandedTodos`, `agentCalls`, `fullscreen`, `syntaxHighlight`, `wheelRows`, `wheelAccel`, `leftArrowOpensAgents`, `workspacesScreen` and `editorMode` are the
  * operator's own taste, so a project layer's values for them are dropped.
  */
 export function mergeTuiConfig(
@@ -4266,6 +4277,7 @@ export const PROJECT_DROPPED_TUI_KEYS: readonly string[] = [
 	'wheelRows',
 	'wheelAccel',
 	'leftArrowOpensAgents',
+	'workspacesScreen',
 	'editorMode',
 ]
 

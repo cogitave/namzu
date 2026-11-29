@@ -3632,6 +3632,8 @@ function AppBody({
 	const learningQuestions = learningQuestionsRef.current
 	/** The questions waiting on the person, one on screen at a time. */
 	const permissionAsksRef = useRef<AskQueue<PendingPermission> | null>(null)
+	/** Moves when the set of open questions does; a workspaces host's agent list reads who is waiting on a yes. */
+	const [asksVersion, setAsksVersion] = useState(0)
 	if (permissionAsksRef.current === null) {
 		permissionAsksRef.current = new AskQueue<PendingPermission>(
 			(pending) => {
@@ -3659,6 +3661,7 @@ function AppBody({
 			},
 			() => {
 				setPermissionCount(permissionAsksRef.current?.count())
+				setAsksVersion((version) => version + 1)
 				// The background learning cycle holds still while any question is open.
 				learningQuestions.set((permissionAsksRef.current?.open ?? 0) > 0)
 			},
@@ -4158,8 +4161,13 @@ function AppBody({
 	const conversationGenRef = useRef<number>(0)
 	const peersRef = useRef<LivePeers | null>(null)
 	/** What this session lists of its own agents for a workspaces host; only built inside one. */
+	/** The workspaces host was put up around this terminal by its `←`; the agents list is then written to the record. */
+	const hostOpenedRef = useRef(false)
+	const [hostOpened, setHostOpened] = useState(false)
 	const agentFeedRef = useRef<{
 		nodes(): readonly PeerAgentNode[]
+		detail(): string | undefined
+		setDetail(next: string | undefined): void
 		set(next: readonly PeerAgentNode[]): void
 		stop(): void
 	} | null>(null)
@@ -17767,9 +17775,13 @@ function AppBody({
 						account: () => hostFacts().account,
 						limited: () => hostFacts().limited,
 						limitedUntil: () => hostFacts().limitedUntil,
-						agents: () => agentFeedRef.current?.nodes() ?? [],
 					}
 				: {}),
+			// The agents list and the session's own line are written inside a host, and in a plain
+			// terminal from the moment its `←` has put a host up around it.
+			agents: () => agentFeedRef.current?.nodes() ?? [],
+			detail: () => agentFeedRef.current?.detail(),
+			feedsHost: () => hostOpenedRef.current,
 		})
 			.then((peers) => {
 				peersStartingRef.current = false
@@ -17793,9 +17805,9 @@ function AppBody({
 	// session never reaches it.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `railNow` re-runs this when an ended row leaves the list.
 	useEffect(() => {
-		if (!hostSlot(process.env)) return
+		if (!hostSlot(process.env) && !hostOpened) return
 		let cancelled = false
-		void import('../agents-screen/feed.js').then(({ buildAgentFeed, createAgentFeed }) => {
+		void import('../agents-screen/feed.js').then(({ askOf, buildAgentFeed, createAgentFeed }) => {
 			if (cancelled) return
 			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
 			agentFeedRef.current.set(
@@ -17805,6 +17817,10 @@ function AppBody({
 						runs: workflowRuns,
 						members: teamSnap.members,
 						jobs: backgroundJobs,
+						asks: (permissionAsksRef.current?.values() ?? []).flatMap((pending) => {
+							const asked = reviewSource(pending.source, scopeRef.current?.sessionId)
+							return asked && pending.toolCalls[0] ? [askOf(asked, pending.toolCalls[0])] : []
+						}),
 					},
 					Date.now(),
 				),
@@ -17813,7 +17829,30 @@ function AppBody({
 		return () => {
 			cancelled = true
 		}
-	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow])
+	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow, asksVersion, hostOpened])
+	// The session's own line for its row: the question it waits on, else the last line of its latest reply.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `messages` and the question are what move; the line is read from them.
+	useEffect(() => {
+		if (!hostSlot(process.env) && !hostOpened) return
+		let cancelled = false
+		void import('../agents-screen/feed.js').then(({ createAgentFeed, sessionDetailLine }) => {
+			if (cancelled) return
+			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
+			const reply = [...messages].reverse().find((m) => m.role === 'assistant' && !m.pending)
+			const asked =
+				questionDialog?.question.question ??
+				(choicePicker?.kind === 'user-question' ? choicePicker.title : undefined)
+			agentFeedRef.current.setDetail(
+				sessionDetailLine({
+					...(asked ? { question: asked } : {}),
+					...(reply ? { reply: reply.content } : {}),
+				}),
+			)
+		})
+		return () => {
+			cancelled = true
+		}
+	}, [messages, questionDialog, choicePicker, hostOpened])
 	useEffect(() => () => agentFeedRef.current?.stop(), [])
 
 	// A rename or a generated title reaches the session's record, so the sidebar and the
@@ -19863,6 +19902,12 @@ function AppBody({
 		!onOpenWorkspaces &&
 		replyRunningNow &&
 		ctx.tui?.leftArrowOpensAgents !== false
+	// With a screen to open, the empty composer's `←` opens the agents screen (unless the earlier sidebar is chosen).
+	const leftOpensAgentsScreen =
+		footerKeysLive &&
+		onOpenWorkspaces !== undefined &&
+		ctx.tui?.leftArrowOpensAgents !== false &&
+		ctx.tui?.workspacesScreen !== 'sidebar'
 	const runningAgentCount = liveSubagents.filter(
 		(agent) => railActionFor(agent, teamRail?.members.get(agent.viewId)) === 'stop',
 	).length
@@ -20541,9 +20586,15 @@ function AppBody({
 										}}
 										replyRunning={replyRunningNow}
 										leftArrowOpensAgents={ctx.tui?.leftArrowOpensAgents !== false}
+										screenName={ctx.tui?.workspacesScreen === 'sidebar' ? 'workspaces' : 'agents'}
 										onOpenWorkspaces={
 											onOpenWorkspaces
-												? () =>
+												? () => {
+														// From now on the record carries the agents list for the host to draw.
+														if (!hostOpenedRef.current) {
+															hostOpenedRef.current = true
+															setHostOpened(true)
+														}
 														void onOpenWorkspaces().then((opened) => {
 															if (!opened) {
 																notices.add({
@@ -20554,6 +20605,7 @@ function AppBody({
 																})
 															}
 														})
+													}
 												: undefined
 										}
 										onScrollTranscript={() =>
@@ -20653,8 +20705,9 @@ function AppBody({
 							hyperlinks={hyperlinks}
 							// `←` is offered only where it does something: no workspaces screen to open, and a reply
 							// running (its second press moves into the rows). `↓` always does.
-							agentCount={leftOffersAgents ? runningAgentCount : 0}
-							workflowCount={leftOffersAgents ? runningWorkflowCount : 0}
+							agentCount={leftOffersAgents || leftOpensAgentsScreen ? runningAgentCount : 0}
+							workflowCount={leftOffersAgents || leftOpensAgentsScreen ? runningWorkflowCount : 0}
+							offerAgentsScreen={leftOpensAgentsScreen}
 							canManage={
 								footerKeysLive && railFocus === null && (runningShellCount > 0 || railHasRows)
 							}

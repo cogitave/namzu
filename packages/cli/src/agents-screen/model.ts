@@ -271,10 +271,11 @@ export type FocusTarget =
 	  }
 
 /** Every row the cursor can stand on, top to bottom; a folded session hides its nodes. */
-export function focusOrder(model: AgentsModel): FocusTarget[] {
+export function focusOrder(model: AgentsModel, collapsed?: ReadonlySet<string>): FocusTarget[] {
 	const out: FocusTarget[] = []
 	for (const workspace of model.workspaces) {
 		out.push({ kind: 'workspace', workspace })
+		if (collapsed?.has(workspace.id)) continue
 		for (const session of workspace.sessions) {
 			out.push({ kind: 'session', workspace, session })
 			if (session.folded) continue
