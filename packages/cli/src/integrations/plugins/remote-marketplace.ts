@@ -338,6 +338,33 @@ export interface RefreshOptions {
 }
 
 /**
+ * Why a refresh would never fetch a marketplace: the settings refuse its source, or it is
+ * pinned to one commit. The message is the sentence `plugin marketplace update` prints, so
+ * `/status` and the command say the same thing. `undefined` means a refresh would update it.
+ * A local folder or file has no source to fetch, so it is never skipped here.
+ */
+export function marketplaceRefreshSkip(
+	market: KnownMarketplace,
+	policy: SourcePolicy,
+): { readonly outcome: 'pinned' | 'failed'; readonly message: string } | undefined {
+	const refusal = sourceRefusal(market.source, policy)
+	if (refusal !== undefined)
+		return {
+			outcome: 'failed',
+			message:
+				refusal === 'blocked'
+					? 'refreshing it is turned off in your settings.'
+					: 'refreshing it is not allowed: your settings do not name it among the marketplaces that may be used.',
+		}
+	const kind = market.source.source
+	if (kind !== 'github' && kind !== 'git') return undefined
+	const ref = typeof market.source.ref === 'string' ? market.source.ref : undefined
+	if (ref !== undefined && isCommitId(ref))
+		return { outcome: 'pinned', message: `pinned at ${ref.slice(0, 7)}` }
+	return undefined
+}
+
+/**
  * Reads a remote marketplace again from where it came from: fetched aside, compared, then put in
  * place of the old copy. A source pinned to one commit is not fetched, a blocked one is not
  * touched, and a copy outside Namzu's marketplaces folder is not replaced. A fetch the person
@@ -359,22 +386,11 @@ export async function refreshRemoteMarketplace(
 		newer: [],
 		...partial,
 	})
-	const kind = market.source.source
-	const refusal = sourceRefusal(market.source, {
+	const skip = marketplaceRefreshSkip(market, {
 		blocked: options.blockedMarketplaces,
 		allowed: options.allowedMarketplaces,
 	})
-	if (refusal !== undefined)
-		return row({
-			outcome: 'failed',
-			message:
-				refusal === 'blocked'
-					? 'refreshing it is turned off in your settings.'
-					: 'refreshing it is not allowed: your settings do not name it among the marketplaces that may be used.',
-		})
-	const ref = typeof market.source.ref === 'string' ? market.source.ref : undefined
-	if ((kind === 'github' || kind === 'git') && ref !== undefined && isCommitId(ref))
-		return row({ outcome: 'pinned', message: `pinned at ${ref.slice(0, 7)}` })
+	if (skip !== undefined) return row(skip)
 	if (!isInside(marketplacesFolder(home), market.installLocation))
 		return row({
 			outcome: 'failed',

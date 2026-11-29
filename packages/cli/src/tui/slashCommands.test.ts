@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { CostInfo } from '@namzu/sdk'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -2014,5 +2018,73 @@ describe('a typed command whose text holds shell commands', () => {
 	it('keeps an argument from starting a command', () => {
 		const action = runSlash('/ship !`rm -rf ~`', withTemplate('Ship $ARGUMENTS and !`date`'))
 		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship \\! `rm -rf ~` and !`date`' })
+	})
+})
+
+describe('marketplaces that get no automatic update', () => {
+	/**
+	 * A `NAMZU_HOME` the command reads on its own: the marketplace records under `plugins/`
+	 * and the user file that carries the plugin policy. Built per test, so nothing here reads
+	 * the real one.
+	 */
+	function home(files: {
+		readonly marketplaces?: Record<string, unknown>
+		readonly config?: string
+	}): string {
+		const root = mkdtempSync(join(tmpdir(), 'namzu-status-marketplaces-'))
+		mkdirSync(join(root, 'plugins', 'marketplaces'), { recursive: true })
+		if (files.marketplaces !== undefined)
+			writeFileSync(
+				join(root, 'plugins', 'known_marketplaces.json'),
+				JSON.stringify(files.marketplaces),
+			)
+		if (files.config !== undefined) writeFileSync(join(root, 'config.yaml'), files.config)
+		return root
+	}
+
+	/** One recorded marketplace, as `marketplace add` leaves it. */
+	function market(name: string, source: Record<string, unknown>): unknown {
+		return {
+			source: { source: 'github', ...source },
+			installLocation: `/marketplaces/${name}`,
+		}
+	}
+
+	/** Run with `NAMZU_HOME` pointed at `root`, and put it back afterwards. */
+	function inHome<T>(root: string, run: () => T): T {
+		const before = process.env.NAMZU_HOME
+		process.env.NAMZU_HOME = root
+		try {
+			return run()
+		} finally {
+			if (before === undefined) delete process.env.NAMZU_HOME
+			else process.env.NAMZU_HOME = before
+			rmSync(root, { recursive: true, force: true })
+		}
+	}
+
+	it('names each marketplace a refresh would skip, with the refresh’s reason', () => {
+		const root = home({
+			marketplaces: {
+				ledger: market('ledger', { repo: 'acme/ledger' }),
+				plane: market('plane', { repo: 'acme/plane', ref: 'a'.repeat(40) }),
+				'team-tools': market('team-tools', { repo: 'acme/tools' }),
+			},
+			config: 'plugins:\n  blockedMarketplaces:\n    - acme/tools\n',
+		})
+		const rows = inHome(root, () => statusRows(context({ cwd: root })))
+		expect(rows).toContainEqual([
+			'Marketplaces',
+			'plane: pinned at aaaaaaa · team-tools: refreshing it is turned off in your settings.',
+		])
+		expect(rows.flat().join(' ')).not.toContain('ledger')
+	})
+
+	it('stays silent when a refresh would update every marketplace', () => {
+		const root = home({
+			marketplaces: { ledger: market('ledger', { repo: 'acme/ledger' }) },
+		})
+		const rows = inHome(root, () => statusRows(context({ cwd: root })))
+		expect(rows.map(([label]) => label)).not.toContain('Marketplaces')
 	})
 })

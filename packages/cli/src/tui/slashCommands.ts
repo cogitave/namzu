@@ -1,15 +1,19 @@
 import { dirname } from 'node:path'
-import { type HookConfigProblem, hookConfigProblems, readPermissionLayers } from '../config/load.js'
+import { type HookConfigProblem, hookConfigProblems, loadConfig, readPermissionLayers } from '../config/load.js'
 import { bothFilesNotes, presentFolderFiles } from '../config/project-files.js'
 import { findSetting, unknownSettingMessage } from '../config/setting-cli.js'
 import { installationRows } from '../installation.js'
 import type { PluginHookProblem } from '../integrations/plugins/hook-entries.js'
+import { sourcePolicyOf } from '../integrations/plugins/installed-source.js'
+import { readKnownMarketplaces } from '../integrations/plugins/records.js'
+import { marketplaceRefreshSkip } from '../integrations/plugins/remote-marketplace.js'
 import type { PluginHookEntryView } from '../integrations/plugins/runtime.js'
 import {
 	type ApiKeyLogoutTarget,
 	apiKeyLogoutTarget,
 } from '../integrations/providers/connections.js'
 import { DEFAULT_SPEND_DAYS, MAX_SPEND_DAYS } from '../integrations/spend/day.js'
+import { namzuHomePath } from '../integrations/state/home.js'
 import type { AttachedAgentHook } from '../integrations/subagents/agent-hooks.js'
 import { isTrusted } from '../integrations/trust/store.js'
 import { LOCAL_SETTINGS_FILE } from '../permissions/local-settings.js'
@@ -2984,6 +2988,32 @@ export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false)
 	return lines.join('\n')
 }
 
+/**
+ * The marketplaces Namzu would never refresh by itself, and the sentence a refresh would
+ * print for each: a source the settings refuse, or one pinned to a commit.
+ *
+ * Empty when every marketplace is one a refresh would update, and also when the records or
+ * the settings cannot be read — the commands that read those already say when a file will
+ * not parse, and a second report from here would be the same defect twice.
+ */
+function marketplacesWithoutUpdate(
+	cwd: string,
+): readonly { readonly name: string; readonly reason: string }[] {
+	try {
+		const known = readKnownMarketplaces(namzuHomePath())
+		if (known.state === 'unreadable') return []
+		const policy = sourcePolicyOf(loadConfig({ cwd }).plugins)
+		const rows: { name: string; reason: string }[] = []
+		for (const market of known.marketplaces.values()) {
+			const skip = marketplaceRefreshSkip(market, policy)
+			if (skip !== undefined) rows.push({ name: market.name, reason: skip.message })
+		}
+		return rows.sort((a, b) => a.name.localeCompare(b.name))
+	} catch {
+		return []
+	}
+}
+
 export function statusRows(ctx: SlashContext): [string, string][] {
 	const current = ctx.permissions.currentMode()
 	const permissions = current.mode
@@ -3001,6 +3031,12 @@ export function statusRows(ctx: SlashContext): [string, string][] {
 			: []),
 		['Instructions', ctx.instructionFiles.map((file) => homePath(file)).join(', ') || 'None'],
 	]
+	const skipped = marketplacesWithoutUpdate(ctx.cwd)
+	if (skipped.length > 0)
+		rows.push([
+			'Marketplaces',
+			skipped.map(({ name, reason }) => `${name}: ${reason}`).join(' · '),
+		])
 	const folderFiles = [
 		...presentFolderFiles(ctx.cwd, 'project'),
 		...presentFolderFiles(ctx.cwd, 'local'),

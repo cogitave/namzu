@@ -134,6 +134,12 @@ folder is not under `plugins/marketplaces/` is never replaced.
 `up-to-date`, `pinned`, `re-read`, `failed`), `message`, `from`, `to`,
 `newPlugins`, `changedPlugins` and `newer`.
 
+Some marketplaces are never fetched by an update at all, and the reason only
+showed when one was attempted. `/status` now names each of them — a source the
+block list or the allow list refuses, or one pinned at a commit — with the
+sentence `marketplace update` would print for it, and shows no such row when
+every marketplace is one a refresh would update.
+
 ## Where a plugin comes from
 
 A catalog entry's `source` is one of these. Each download goes through the same
