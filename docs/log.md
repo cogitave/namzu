@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-11-30
+- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines): a read-only line may spell its path with the start directory, `$PWD` or `${PWD}`, alone or as the leading part of a longer word, and is decided like the same path typed out (`$PWDfoo` and `${PWD:-.}` still ask). `.changeset/sdk-readonly-pwd-path.md`.
+
 ## 2026-11-29
 - **Update** [Command lines](sdk/command-lines.md): a name given `-i` or `-n` in one tool call is remembered for the session, so a later call that stores a value holding a subscript or an expansion into it is read as opaque and asks; when the names cannot be known (`declare -i "$v"`, `eval`, `source`) any later stored subscript or expansion is opaque until the session restarts. `.changeset/sdk-integer-attribute-state.md`.
 - **Update** [Command lines](sdk/command-lines.md): the gate reads a line with its session (`ToolCallContext.sessionId`), and a bare name stored into an integer name (`x=y`) is opaque. `.changeset/sdk-integer-attribute-state.md`.
