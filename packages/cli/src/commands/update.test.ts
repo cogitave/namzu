@@ -771,7 +771,20 @@ describe('namzu update with a chosen version', () => {
 		])
 	})
 
+	it('--check with a newer target names the command that installs that target', async () => {
+		const r = registry({ latest: '14.3.0', '14.5.0': '14.5.0' })
+		const h = harness({ latestRelease: r.latestRelease })
+		expect(await h.invoke(['14.5.0', '--check'])).toBe(0)
+		expect(h.requests).toEqual([])
+		expect(h.printed).toEqual([
+			expect.objectContaining({
+				text: expect.stringContaining('Run `namzu update 14.5.0` to install it'),
+			}),
+		])
+	})
+
 	it.each([
+		['build metadata', ['14.1.0+build']],
 		['a range', ['^14.0.0']],
 		['a URL', ['https://example.invalid/cli.tgz']],
 		['a path', ['./cli.tgz']],

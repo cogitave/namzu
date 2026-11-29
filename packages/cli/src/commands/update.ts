@@ -289,7 +289,7 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 					current: deps.currentVersion,
 					latest,
 					upToDate: false,
-					text: `Namzu ${latest} is available (current: ${deps.currentVersion}). Run \`namzu update\` to install it.${
+					text: `Namzu ${latest} is available (current: ${deps.currentVersion}). Run \`namzu update${flags.target !== undefined ? ` ${flags.target}` : ''}\` to install it.${
 						last?.outcome === 'failed' && last.detail
 							? `\nThe last automatic update did not finish: ${last.detail}${
 									last.log ? `\nWhat the installer printed is in ${last.log}` : ''

@@ -115,7 +115,8 @@ export function parseUpdateTarget(value: string):
 	| null {
 	const word = value.trim()
 	if (word === 'latest' || word === 'stable') return { kind: 'channel', channel: word }
-	if (parseVersion(word) === null) return null
+	// The registry lists no build-suffixed versions, so such a target can never be met.
+	if (word.includes('+') || parseVersion(word) === null) return null
 	return { kind: 'version', version: word.replace(/^v/, '') }
 }
 

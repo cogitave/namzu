@@ -112,7 +112,15 @@ describe('naming a version to fetch', () => {
 	it('reads a channel or one exact version and nothing else', () => {
 		expect(parseUpdateTarget('stable')).toEqual({ kind: 'channel', channel: 'stable' })
 		expect(parseUpdateTarget('v14.1.0')).toEqual({ kind: 'version', version: '14.1.0' })
-		for (const bad of ['^14.0.0', '14', 'next', '../x', 'https://a.invalid/x.tgz', '14.1.0/../..'])
+		for (const bad of [
+			'^14.0.0',
+			'14',
+			'next',
+			'../x',
+			'https://a.invalid/x.tgz',
+			'14.1.0/../..',
+			'14.1.0+build',
+		])
 			expect(parseUpdateTarget(bad)).toBeNull()
 	})
 
