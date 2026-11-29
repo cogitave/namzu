@@ -29,6 +29,7 @@ import {
 } from '@namzu/sdk'
 import { readPermissionLayers } from '../../config/load.js'
 import type { NamzuCliConfig } from '../../config/schema.js'
+import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
 import { discoverProviders } from '../../integrations/providers/discover.js'
 import {
 	DEFAULT_MAX_ITERATIONS,
@@ -51,7 +52,7 @@ import {
 } from '../../schedule/changes.js'
 import { callsCount } from '../../schedule/fire/calls.js'
 import { gateRefusal } from '../../schedule/gate.js'
-import { schedulePaths } from '../../schedule/paths.js'
+import { type SchedulePaths, schedulePaths } from '../../schedule/paths.js'
 import {
 	type CompiledJobPolicy,
 	type PermissionInput,
@@ -62,7 +63,7 @@ import {
 import { verifyScheduledScript } from '../../schedule/script-check.js'
 import { scriptShellUnavailableReason } from '../../schedule/script-shell.js'
 import { readManifest } from '../../schedule/service/manifest.js'
-import { appendHistory, readHistory } from '../../schedule/store/history.js'
+import { appendHistory, foldHistory, readHistory } from '../../schedule/store/history.js'
 import {
 	ScheduleConflictError,
 	createJob,
@@ -127,7 +128,9 @@ function jobPermissionLayers(job: ScheduleJob, home: string) {
 /** A job as the tool reports it; `here` when it runs in the session's folder, which alone shows its prompt. */
 function summary(job: ScheduleJob, here: boolean, home: string): ScheduleJobSummary {
 	const tz = job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
-	const state = readState(schedulePaths(home), job.id)
+	const paths = schedulePaths(home)
+	const state = readState(paths, job.id)
+	const preview = lastOutputOf(paths, job.id)
 	return {
 		name: job.name,
 		folder:
@@ -142,8 +145,24 @@ function summary(job: ScheduleJob, here: boolean, home: string): ScheduleJobSumm
 						: state.lastRun.status,
 				}
 			: {}),
+		...(state.lastRun ? { lastRunAt: state.lastRun.endedAt } : {}),
+		runCount: state.counters.runs,
+		...(preview ? { lastOutputPreview: preview } : {}),
 		...(here ? { prompt: job.prompt, inSessionFolder: true } : {}),
 	}
+}
+
+/** The most of a run's last words the list carries. */
+const LAST_OUTPUT_MAX = 160
+
+/** What the newest run that said anything said, as one safe line. */
+function lastOutputOf(paths: SchedulePaths, jobId: string): string | undefined {
+	for (const record of foldHistory(readHistory(paths, jobId))) {
+		if (record.kind !== 'run' || !record.summary) continue
+		const line = sanitizeLine(record.summary, LAST_OUTPUT_MAX)
+		if (line) return line
+	}
+	return undefined
 }
 
 async function credentialText(provider: string): Promise<string> {

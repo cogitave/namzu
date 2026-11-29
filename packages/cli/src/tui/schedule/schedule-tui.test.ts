@@ -1155,6 +1155,49 @@ describe('the schedule tool’s host', () => {
 		expect(viaLink.output).toMatch(/^here · .*\(this folder\)$/m)
 	})
 
+	it('carries the last run, the run count and a one-line preview of what it said', async () => {
+		const job = confirmedJob(sb, { name: 'here', folder: sb.project })
+		const { tool } = host('create')
+		const listedBefore = await tool.execute({ action: 'list' }, {} as never)
+		expect(listedBefore.output).toContain('· 0 runs ·')
+		expect(listedBefore.output).not.toContain('last output')
+		const at = '2026-11-29T09:00:00.000Z'
+		const say = (runId: string, summary: string | undefined, startedAt: string) =>
+			appendHistory(sb.paths, job.id, {
+				v: 1,
+				kind: 'run',
+				at: startedAt,
+				runId,
+				key: runId,
+				trigger: 'scheduled',
+				startedAt,
+				endedAt: startedAt,
+				status: 'completed',
+				...(summary ? { summary } : {}),
+			})
+		say('r1', 'first run said this', '2026-11-28T09:00:00.000Z')
+		say('r2', `\u001b[31mred\u001b[0m\nsecond line ${'y'.repeat(400)}`, at)
+		say('r3', undefined, '2026-11-29T10:00:00.000Z')
+		writeState(sb.paths, {
+			...readState(sb.paths, job.id),
+			lastRun: { runId: 'r3', status: 'completed', endedAt: '2026-11-29T10:00:01.000Z' },
+			counters: { runs: 3, failures: 0, failureStreak: 0 },
+		})
+		const listed = await tool.execute({ action: 'list' }, {} as never)
+		const entry = (
+			listed.data as {
+				jobs: { lastRunAt?: string; runCount?: number; lastOutputPreview?: string }[]
+			}
+		).jobs[0]
+		expect(entry?.lastRunAt).toBe('2026-11-29T10:00:01.000Z')
+		expect(entry?.runCount).toBe(3)
+		// The newest run that said anything, one line, capped.
+		expect(entry?.lastOutputPreview?.startsWith('[31mred[0m second line yyy')).toBe(true)
+		expect([...(entry?.lastOutputPreview ?? '')]).toHaveLength(160)
+		expect(listed.output).toContain('· 3 runs ·')
+		expect(listed.output.split('\n')).toHaveLength(2)
+	})
+
 	it('reports unreadable job files in both the TUI list and model-facing list', async () => {
 		mkdirSync(sb.paths.jobs, { recursive: true })
 		writeFileSync(join(sb.paths.jobs, 'broken.json'), '{')

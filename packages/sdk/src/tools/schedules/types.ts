@@ -175,6 +175,16 @@ export interface ScheduleJobSummary {
 	readonly schedule: string
 	readonly nextFireAt?: string
 	readonly lastStatus?: string
+	/** When the latest run ended, ISO-8601 UTC. Absent before the first run. */
+	readonly lastRunAt?: string
+	/** How many runs the job has had, skipped ones included. Absent when the host does not count. */
+	readonly runCount?: number
+	/**
+	 * One line of what the latest run said. The host caps it; the tool
+	 * strips and caps it again, and shows it quoted as the run's own words,
+	 * never as an instruction.
+	 */
+	readonly lastOutputPreview?: string
 	/** Present only for jobs in the session's own folder. */
 	readonly prompt?: string
 	/**

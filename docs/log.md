@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-11-30
+- **Update** [Scheduled tasks](cli/scheduled-tasks.md): the `schedule` tool's `list` starts with the current time and gives each job its last run time, its run count and a capped one-line preview of the last output, quoted as the run's own words. `ScheduleJobSummary` gains optional `lastRunAt`, `runCount` and `lastOutputPreview`. `.changeset/sdk-schedule-list-last-run.md`.
+
 ## 2026-11-29
 - **Update** [Command lines](sdk/command-lines.md): a name given `-i` or `-n` in one tool call is remembered for the session, so a later call that stores a value holding a subscript or an expansion into it is read as opaque and asks; when the names cannot be known (`declare -i "$v"`, `eval`, `source`) any later stored subscript or expansion is opaque until the session restarts. `.changeset/sdk-integer-attribute-state.md`.
 - **Update** [Command lines](sdk/command-lines.md): the gate reads a line with its session (`ToolCallContext.sessionId`), and a bare name stored into an integer name (`x=y`) is opaque. `.changeset/sdk-integer-attribute-state.md`.
