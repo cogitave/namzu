@@ -20,6 +20,7 @@ import {
 	substituteEscaped,
 } from '@namzu/sdk'
 
+import { customisationLocked } from '../../config/customisation-lock.js'
 import type { HooksSwitch } from '../../config/hook-layers.js'
 import type { SkillsConfig } from '../../config/schema.js'
 import { PERMISSION_MODE_NAMES } from '../../permissions/mode-names.js'
@@ -113,11 +114,14 @@ export async function discoverAgentDefinitions(opts: {
 			}
 		}),
 	)
+	// Under the managed customisation lock the person's and the project's agent files are not used.
 	const own = await discoverFromRoots(
-		[
-			{ dir: userAgentsDir(opts.home), source: 'user' },
-			{ dir: projectAgentsDir(opts.cwd), source: 'project' },
-		],
+		customisationLocked('agents')
+			? []
+			: [
+					{ dir: userAgentsDir(opts.home), source: 'user' },
+					{ dir: projectAgentsDir(opts.cwd), source: 'project' },
+				],
 		{ permissionModes: AGENT_FILE_PERMISSION_MODES },
 	)
 	const byName = new Map<string, AgentFileDefinition>()
