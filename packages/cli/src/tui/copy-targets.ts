@@ -189,7 +189,8 @@ export function assistantAnswersNewestFirst(messages: readonly Message[]): strin
 	let current: string | undefined
 	for (let i = messages.length - 1; i >= 0; i -= 1) {
 		const message = messages[i]
-		if (message?.role === 'user') {
+		// A message the system injected mid-reply does not end it.
+		if (message?.role === 'user' && !message.source) {
 			if (current !== undefined) answers.push(current)
 			current = undefined
 			continue

@@ -1663,7 +1663,9 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		help: { usage: ['/resume', '/resume <session id or search words>'] },
 		description: 'Continue a paused reply, or resume a past conversation.',
 		action: (_ctx, args) => {
-			const query = args.join(' ').trim()
+			const joined = args.join(' ').trim()
+			// One pair of surrounding quotes is not part of the search.
+			const query = /^(["']).*\1$/.test(joined) ? joined.slice(1, -1).trim() : joined
 			return query.length > 0 ? { kind: 'resume', query } : { kind: 'resume' }
 		},
 	},

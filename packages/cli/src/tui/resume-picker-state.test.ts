@@ -38,6 +38,16 @@ describe('filtering the resume list', () => {
 			'Release notes',
 		])
 	})
+	it('does not match a short word inside the session id', () => {
+		const ids = [
+			row({ id: 'ses_0190fade-0000-7000-8000-000000000001' as never, title: 'Release notes' }),
+			row({ id: 'ses_0190beef-0000-7000-8000-000000000002' as never, title: 'Fix login' }),
+		]
+		expect(filterConversations(ids, 'ses')).toEqual([])
+		expect(filterConversations(ids, 'fade')).toEqual([])
+		expect(filterConversations(ids, '42')).toEqual([])
+		expect(filterConversations(ids, 'ses_0190beef').map((r) => r.title)).toEqual(['Fix login'])
+	})
 	it('needs every word to match', () => {
 		expect(filterConversations(list, 'build ship')).toEqual([])
 	})

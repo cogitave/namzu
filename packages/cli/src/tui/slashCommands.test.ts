@@ -2037,6 +2037,7 @@ describe('/resume, /copy and /cost arguments', () => {
 	it('/resume passes the words through and stays bare without them', () => {
 		expect(runSlash('/resume', context())).toEqual({ kind: 'resume' })
 		expect(runSlash('/resume abc-123', context())).toEqual({ kind: 'resume', query: 'abc-123' })
+		expect(runSlash('/resume "a b"', context())).toEqual({ kind: 'resume', query: 'a b' })
 		expect(runSlash('/resume fix the login', context())).toEqual({
 			kind: 'resume',
 			query: 'fix the login',

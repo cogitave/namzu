@@ -75,6 +75,20 @@ describe('the answers /copy N counts back through', () => {
 		]
 		expect(assistantAnswersNewestFirst(history)).toEqual(['second answer', 'first answer'])
 	})
+	it('does not split a reply at a message the system injected', () => {
+		const injected = {
+			role: 'user',
+			content: 'also Y',
+			source: { type: 'runtime-context' },
+		} as never
+		const history = [
+			say('user', 'do it'),
+			say('assistant', 'Working on X'),
+			injected,
+			say('assistant', 'final'),
+		]
+		expect(assistantAnswersNewestFirst(history)).toEqual(['final'])
+	})
 	it('has nothing for a conversation with no answers', () => {
 		expect(assistantAnswersNewestFirst([say('user', 'hi')])).toEqual([])
 		expect(assistantAnswersNewestFirst([])).toEqual([])

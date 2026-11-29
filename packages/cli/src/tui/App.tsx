@@ -5695,7 +5695,7 @@ function AppBody({
 			}
 			const was = fastModeRef.current
 			const label = tier === 'ultrafast' ? 'Ultrafast' : 'Fast mode'
-			if (on === false && was !== tier) {
+			if (on === false && was === undefined) {
 				pushMessage('system', `${label} is already off.`)
 				return
 			}
@@ -5703,7 +5703,8 @@ function AppBody({
 				pushMessage('system', `${label} is already on.`)
 				return
 			}
-			const wanted = requestedFastTier(was, tier)
+			// `off` ends whichever tier is running, not only the one named.
+			const wanted = on === false ? undefined : requestedFastTier(was, tier)
 			if (wanted === undefined) {
 				setFastMode(undefined)
 				if (was !== undefined) pushMessage('system', fastOffMessage(was))
@@ -8962,6 +8963,17 @@ function AppBody({
 				// A full session id names one conversation: open it, no list.
 				const exact = needle.length > 0 ? everyone.find((c) => c.id === needle) : undefined
 				if (exact && !pr && openConversationRef.current) {
+					// Keep the picker up for the read, as a pick from the list does, so
+					// the composer takes nothing for a switch that is not settled.
+					setResumePr(null)
+					setResumeList(everyone)
+					setResumeOthers(null)
+					setResumeQuery(needle)
+					setResumeScope('folder')
+					setResumeRenaming(null)
+					setResumeNotice(undefined)
+					setSelectedResume(Math.max(0, everyone.indexOf(exact)))
+					setPhase('resume')
 					await openConversationRef.current(exact)
 					return
 				}
