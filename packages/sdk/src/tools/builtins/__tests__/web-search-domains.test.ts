@@ -91,4 +91,29 @@ describe('web_search domain filters', () => {
 		expect(seen[0]?.allowedDomains).toBeUndefined()
 		expect(urlsOf(result)).toHaveLength(2)
 	})
+
+	it('blocks a Unicode domain by its punycode host', async () => {
+		const { result } = await run({ query: 'q', blocked_domains: ['bücher.de'] }, [
+			'https://xn--bcher-kva.de/b',
+			'https://example.com/c',
+		])
+		expect(urlsOf(result)).toEqual(['https://example.com/c'])
+	})
+
+	it('allows a Unicode domain by its punycode host', async () => {
+		const { result } = await run({ query: 'q', allowed_domains: ['bücher.de'] }, [
+			'https://xn--bcher-kva.de/b',
+			'https://example.com/c',
+		])
+		expect(urlsOf(result)).toEqual(['https://xn--bcher-kva.de/b'])
+	})
+
+	it('drops a hit that has no host under a blocked-only filter', async () => {
+		const { result } = await run({ query: 'q', blocked_domains: ['example.com'] }, [
+			'mailto:a@example.com',
+			'file:///x',
+			'https://other.org/y',
+		])
+		expect(urlsOf(result)).toEqual(['https://other.org/y'])
+	})
 })

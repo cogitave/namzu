@@ -81,15 +81,25 @@ function normalizeDomain(raw: string): string | undefined {
 		.replace(/^\*\./, '')
 		.replace(/^www\./, '')
 		.replace(/\.$/, '')
+	if (d === '') return undefined
+	// The URL parser gives the same (punycode) form hostOf sees, so a Unicode
+	// domain matches the host of a result.
+	try {
+		d = new URL(`http://${d}`).hostname.replace(/\.$/, '')
+	} catch {
+		return undefined
+	}
 	return d === '' ? undefined : d
 }
 
 function hostOf(url: string): string | undefined {
 	try {
-		return new URL(url).hostname
+		const host = new URL(url).hostname
 			.toLowerCase()
 			.replace(/^www\./, '')
 			.replace(/\.$/, '')
+		// mailto:, file: and data: addresses have no host and cannot be shown to match a list.
+		return host === '' ? undefined : host
 	} catch {
 		return undefined
 	}
