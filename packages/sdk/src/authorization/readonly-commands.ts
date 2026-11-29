@@ -25,8 +25,15 @@
  * No `-i`, `-e`, `-f`, no substitution, no `w`, `r`, `e`, `y` or `d`, no
  * regular-expression address: every one of those is refused.
  *
+ * - `gh` is read-only only as one of the named forms (`gh pr view`, `gh issue
+ *   list`, `gh run view`, `gh search code`, ...) with the flags its table
+ *   names. `gh api`, `--web`, `-q/--jq`, `--template`, `--hostname`, a leading
+ *   `--repo`, `GH_HOST=` and `GH_REPO=` assignments, an extension or an alias
+ *   are in no table, so they are refused; a repository argument naming a
+ *   host, a URL or `user@host` is refused.
+ *
  * Not ported, and so never read-only here: `ps`, `lsof`, `ss`, `date`,
- * `man`, `xargs`, `fd`, `gh`, `docker logs|inspect`, `printf`, `[[`, `test`
+ * `man`, `xargs`, `fd`, `docker logs|inspect`, `printf`, `[[`, `test`
  * and the shell builtins other than `cd`. The check of the working
  * directory for a planted bare repository needs the directory, which the tool
  * predicate does not get; the trusted-project gate is what stands in for it.
@@ -419,6 +426,34 @@ function flagsAreVetted(
 	return true
 }
 
+// -- `gh` hardening --------------------------------------------------------
+
+/**
+ * Whether an argument of a vetted `gh` form names somewhere other than a
+ * repository of the current host. `gh` sends the stored token to whatever
+ * host a repository argument names, so `--repo github.example.net/o/r`, a URL,
+ * `user@host` and a `~` path are refused; `--repo owner/name` (one slash) and a
+ * number, branch or workflow file are the ordinary reads. This applies to the
+ * flag values and the operands alike.
+ */
+function ghValueIsDangerous(args: readonly string[]): boolean {
+	for (const arg of args) {
+		if (arg === '') continue
+		if (arg.includes('~')) return true
+		let value = arg
+		if (arg.startsWith('-')) {
+			const equals = arg.indexOf('=')
+			if (equals === -1) continue
+			value = arg.slice(equals + 1)
+			if (value === '') continue
+		}
+		if (value.includes('://') || value.includes('@') || value.includes('\\')) return true
+		if (looksLikeNetworkPath(value)) return true
+		if ((value.match(/\//g) ?? []).length >= 2) return true
+	}
+	return false
+}
+
 // -- `git` hardening -------------------------------------------------------
 
 const SIGNATURE = /%[-+ ]?G|%\(\*?signature/
@@ -757,6 +792,7 @@ function commandIsReadOnlyByList(vector: readonly string[], text: string): boole
 	}
 	if (!flagsAreVetted(argv, words, flagTable, head)) return false
 	if ((GREP_FAMILY.has(head) || head === 'rg') && /[\n\r]/.test(text)) return false
+	if (head === 'gh' && ghValueIsDangerous(rest2)) return false
 	const check = GIT_CHECKS[key]
 	if (check?.(rest2)) return false
 	return true
@@ -841,7 +877,7 @@ export function isReadOnlyCommandLine(line: string, dialect: ShellDialect = 'bas
 
 		const argv = words.map((word) => word.value)
 		if (!commandIsReadOnly(argv, command.text)) return false
-		if (head.value === 'git') runsGit = true
+		if (head.value === 'git' || head.value === 'gh') runsGit = true
 		if (head.value === 'cd') changesDirectory = true
 	}
 	if (runsGit && changesDirectory) return false
