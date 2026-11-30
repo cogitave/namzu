@@ -429,11 +429,16 @@ function typedWords(value: string): string[] {
  * end the command where it is read), and neither can one where no quoting
  * holds (a here-document, `${...}`): the load is refused.
  */
-function quoteForCommand(value: string, prefix: string, dialect: ShellDialect): string {
+function quoteForCommand(
+	value: string,
+	prefix: string,
+	dialect: ShellDialect,
+	whole = false,
+): string {
 	if (dialect === 'cmd') {
 		// No quoting here is known to hold in the Windows command interpreter, so only words
 		// made of characters it reads literally go in.
-		const words = typedWords(value)
+		const words = whole ? [value] : typedWords(value)
 		if (words.every((word) => /^[\w.\\/:=+,@-]+$/.test(word))) return words.join(' ')
 		throw new InlineShellError(
 			'A value given to this skill or command has characters that cannot be put safely inside a command for the Windows command interpreter, so it was not loaded.',
@@ -451,10 +456,25 @@ function quoteForCommand(value: string, prefix: string, dialect: ShellDialect): 
 	}
 	if (context === 'single') return value.replaceAll("'", "'\\''")
 	if (context === 'double') return value.replace(/[\\"$]/g, '\\$&')
-	return typedWords(value).map(shellQuoteWord).join(' ')
+	// A value that is already one word (a positional argument) stays one argument, even
+	// when it holds spaces; the whole text a person typed is read back into its words.
+	return whole ? shellQuoteWord(value) : typedWords(value).map(shellQuoteWord).join(' ')
 }
 
+/**
+ * What a {@link PlaceholderReader} found at a position of the template: a token whose
+ * value goes in (`whole` when the value is one word), or text that stands for itself
+ * and replaces `length` characters of the template.
+ */
+export type PlaceholderRead =
+	| { readonly kind: 'value'; readonly token: string; readonly whole?: boolean }
+	| { readonly kind: 'literal'; readonly text: string; readonly length: number }
+
+/** Reads the placeholder that starts at `at`, or answers `undefined` when none does. */
+export type PlaceholderReader = (text: string, at: number) => PlaceholderRead | undefined
+
 interface Occurrence {
+	readonly whole: boolean
 	readonly token: string
 	/** Where the value goes in the neutral text. */
 	readonly at: number
@@ -477,29 +497,43 @@ interface Occurrence {
 export function substituteEscaped(
 	template: string,
 	values: Readonly<Record<string, string>>,
-	options: { readonly dialect?: ShellDialect } = {},
+	options: { readonly dialect?: ShellDialect; readonly reader?: PlaceholderReader } = {},
 ): string {
 	const normalized = normalizeInlineShellText(template)
 	const tokens = Object.keys(values).filter((token) => token.length > 0)
-	if (tokens.length === 0) return normalized
+	if (tokens.length === 0 && options.reader === undefined) return normalized
 	// Longest first, so `$ARGUMENTS_X` is never read as `$ARGUMENTS` plus a tail.
 	tokens.sort((a, b) => b.length - a.length)
+	const read: PlaceholderReader =
+		options.reader ??
+		((text, at) => {
+			const token = tokens.find((candidate) => text.startsWith(candidate, at))
+			return token === undefined ? undefined : { kind: 'value', token }
+		})
 	// The template with a word where each value goes: the commands the author wrote.
 	let neutral = ''
 	const pieces: Array<string | Occurrence> = []
 	let text = ''
 	let i = 0
 	while (i < normalized.length) {
-		const token = tokens.find((candidate) => normalized.startsWith(candidate, i))
-		if (token === undefined) {
+		const found = read(normalized, i)
+		if (found === undefined) {
 			text += normalized[i]
 			neutral += normalized[i]
 			i += 1
 			continue
 		}
+		if (found.kind === 'literal') {
+			text += found.text
+			neutral += found.text
+			i += found.length
+			continue
+		}
+		const token = found.token
 		if (text !== '') pieces.push(text)
 		text = ''
 		pieces.push({
+			whole: found.whole === true,
 			token,
 			at: neutral.length,
 			before: normalized[i - 1] ?? '',
@@ -532,6 +566,7 @@ export function substituteEscaped(
 						value,
 						neutral.slice(from, piece.at),
 						options.dialect ?? hostCommandShell().dialect,
+						piece.whole,
 					)
 		landed.push({ at: piece.at, outAt: out.length, length: put.length })
 		out += put

@@ -891,7 +891,12 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 	}
 	const user = findUserCommand(ctx.userCommands, name)
 	if (user) {
-		const acceptsArguments = user.template.includes(ARGUMENTS_TOKEN)
+		// Any command takes text after its name; the usage line shows a slot for it when the
+		// template names where it goes or the author wrote a hint.
+		const acceptsArguments =
+			user.argumentHint !== undefined ||
+			user.template.includes(ARGUMENTS_TOKEN) ||
+			/\$\d/.test(user.template)
 		return {
 			kind: 'message',
 			role: 'system',
