@@ -213,6 +213,7 @@ import {
 	getBuiltinTools,
 	getCodeAnalysisTools,
 	getMonitorTools,
+	getNotebookTools,
 	isClaimableTaskStore,
 	isNamzuError,
 	isReviewExempt,
@@ -2788,7 +2789,7 @@ function foregroundOnlyBash(tool: ToolDefinition): ToolDefinition {
 }
 
 function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
-	return [...getBuiltinTools(), PresentFileTool].flatMap((source) => {
+	return [...getBuiltinTools(), ...getNotebookTools(), PresentFileTool].flatMap((source) => {
 		if (EXCLUDED_BUILTINS.has(source.name)) return []
 		const tool = ['bash', 'write', 'edit', 'notebook_edit'].includes(source.name)
 			? { ...source, executionBarrier: true }

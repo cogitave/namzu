@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-11-30
+- **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
+
 ## 2026-11-29
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit), [Hooks](sdk/hooks.md), [File checkpoints](cli/file-checkpoints.md): new `notebook_edit` tool (`notebook_path`, `cell_id`, `new_source`, `cell_type`, `edit_mode` replace, insert or delete) that changes one cell and keeps the rest of the notebook; it needs the notebook read in the conversation, is an edit tool for `accept-edits` and for path rules under `edit`, and is written `NotebookEdit` in hook matchers. Reading a notebook now counts as a read on the ledger, and a notebook saved with a byte-order mark is read and checked. The tool is checkpointed (`/restore` and a turn undo bring a notebook back), a hook `if` path filter and `NAMZU_TOOL_PATH` read its `notebook_path`, a successful call drops the notebook body a read showed from the restored context after a compaction, and a notebook with an indent over ten characters or an integer beyond 2^53 is refused untouched. `.changeset/sdk-notebook-edit.md`.
 - **Update** [namzu workspaces](cli/workspaces.md#what-a-session-lists-about-its-agents): the agents list is cleared when its session exits or its record is gone; a record reader skips a link, another user's file or a file over 256 KiB, and a bad `agents` list drops only the list; the first record write of a burst runs from a timer. `.changeset/agents-screen-feed.md`.

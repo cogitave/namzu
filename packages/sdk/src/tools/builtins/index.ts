@@ -68,6 +68,19 @@ import { WriteFileTool } from './write-file.js'
 // `Append` tool is gone.
 // Hosts that genuinely want LS/search can still register them explicitly.
 
+/**
+ * The notebook tool, for a host that loads it on demand.
+ *
+ * Not in `getBuiltinTools()`: its schema is about two kilobytes on every
+ * request and most turns never touch a notebook. A host mounts it deferred, so
+ * the model finds it through `search_tools` from the first line of its
+ * description (which names Jupyter notebooks and .ipynb cells), and mounts it
+ * plainly when it loads every tool up front.
+ */
+export function getNotebookTools(): ToolDefinition[] {
+	return [NotebookEditTool]
+}
+
 export function getBuiltinTools(): ToolDefinition[] {
 	// `job` ships alongside `bash` rather than being opt-in, because the two
 	// are one capability. `bash run_in_background` returns an id, and an id
@@ -85,7 +98,6 @@ export function getBuiltinTools(): ToolDefinition[] {
 		GlobTool,
 		GrepTool,
 		JobTool,
-		NotebookEditTool,
 		ReadFileTool,
 		VerifyOutputsTool,
 		WaitForJobTool,

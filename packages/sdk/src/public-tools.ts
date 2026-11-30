@@ -50,7 +50,7 @@ export type { UntrustedEnvelope, WrapUntrustedOptions } from './tools/untrusted-
 export { UnsafeWritePathError, atomicWriteFile } from './tools/builtins/atomic-write-file.js'
 export type { AtomicWriteOptions } from './tools/builtins/atomic-write-file.js'
 
-export { getBuiltinTools } from './tools/builtins/index.js'
+export { getBuiltinTools, getNotebookTools } from './tools/builtins/index.js'
 // A host compiling operator permissions has a tool name and needs an argument
 // to attach a pattern to. Without one it can only match against the serialised
 // input, which is how an `allow` for `git status*` came to approve

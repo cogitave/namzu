@@ -6,7 +6,7 @@ import { ACCEPT_EDITS_TOOLS } from '../../../runtime/query/review-policy.js'
 import type { Sandbox } from '../../../types/sandbox/index.js'
 import type { ToolContext } from '../../../types/tool/index.js'
 import { createFileReadTracker } from '../../file-read-tracker.js'
-import { getBuiltinTools } from '../index.js'
+import { getNotebookTools } from '../index.js'
 import { applyNotebookEdit } from '../notebook-cells.js'
 import { NotebookEditTool } from '../notebook-edit.js'
 import { notebookRefusal } from '../notebook-guard.js'
@@ -76,7 +76,7 @@ const parse = (path: string) => JSON.parse(readFileSync(path, 'utf-8'))
 
 describe('notebook_edit', () => {
 	it('is one of the built-in tools, in the edit family', () => {
-		const tool = getBuiltinTools().find((t) => t.name === 'notebook_edit')
+		const tool = getNotebookTools().find((t) => t.name === 'notebook_edit')
 		expect(tool?.pathArgument).toBe('notebook_path')
 		expect(ACCEPT_EDITS_TOOLS.has('notebook_edit')).toBe(true)
 	})

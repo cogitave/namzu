@@ -183,6 +183,8 @@ the name typed. Other files are not checked. A body that begins with a byte-orde
 
 ### notebook_edit
 
+It is not in `getBuiltinTools()`; a host that wants it takes `getNotebookTools()`. The CLI mounts it on demand: with the default (deferred) tool loading its schema is not sent on every request, and the model finds it through `search_tools` from the first line of its description, which names Jupyter notebooks and `.ipynb` cells. With `toolLoading: 'eager'` it is sent like every other tool.
+
 `notebook_edit` changes one cell of a notebook, so the model never edits escaped JSON. It takes `notebook_path`
 (relative to the working folder, or absolute inside it), `cell_id`, `new_source`, `cell_type` (`code` or `markdown`)
 and `edit_mode` (`replace`, the default, `insert` or `delete`). `cell_id` is the id shown in the `<cell id="...">`

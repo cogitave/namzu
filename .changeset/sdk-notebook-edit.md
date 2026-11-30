@@ -3,7 +3,7 @@
 "@namzu/cli": minor
 ---
 
-New built-in tool `notebook_edit` changes one cell of a Jupyter notebook (`notebook_path`, `cell_id`, `new_source`, `cell_type`, `edit_mode` of replace, insert or delete) and keeps the rest of the notebook as it was. It is in `getBuiltinTools()`, so every session that uses the default tool set now offers it, and it is exported as `NotebookEditTool`. It counts as an edit tool: `accept-edits` approves it, a permission rule written under `edit` (for example `edit: { "private/**": "deny" }`) covers its `notebook_path`, and a hook matcher can name it `NotebookEdit`.
+New built-in tool `notebook_edit` changes one cell of a Jupyter notebook (`notebook_path`, `cell_id`, `new_source`, `cell_type`, `edit_mode` of replace, insert or delete) and keeps the rest of the notebook as it was. It is not in `getBuiltinTools()` (its schema would ride every request): `getNotebookTools()` returns it, and it is exported as `NotebookEditTool`. The CLI offers it in every session and loads it on demand through `search_tools`, or with the rest when `toolLoading` is `eager`; a host that builds its own tool set from `getBuiltinTools()` adds `getNotebookTools()` to offer it. It counts as an edit tool: `accept-edits` approves it, a permission rule written under `edit` (for example `edit: { "private/**": "deny" }`) covers its `notebook_path`, and a hook matcher can name it `NotebookEdit`.
 
 Also changed: reading a notebook with `read` now counts as reading it, so `edit`, `write` and `notebook_edit` see it as read and notice when it changed afterwards; a notebook saved with a byte-order mark is now read and accepted by the notebook check instead of being reported as invalid JSON.
 
