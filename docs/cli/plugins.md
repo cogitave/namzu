@@ -258,6 +258,15 @@ and `data` under `plugins/` are Namzu's own state and are never scanned for
 hand-placed plugins. Everything about the records, the settings keys, who may
 turn a plugin on and the four commands is on [Installed plugins](plugin-records.md).
 
+## Start a plugin
+
+`namzu plugin init <name> [--description <text>] [--dir <folder>]` writes a new
+folder `<name>` (in `--dir`, default the current folder) holding a `plugin.json`,
+one example skill under `skills/hello` and a README. The name is lowercase
+letters, digits and dashes. A folder of that name that already exists is
+refused (exit `1`) and left untouched; a bad name or option exits `64`. The
+result passes `namzu plugin validate` with no problems.
+
 ## Check a plugin before you share it
 
 `namzu plugin validate [path] [--json]` checks a plugin folder and every part it
