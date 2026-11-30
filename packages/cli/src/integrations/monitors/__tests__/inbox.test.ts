@@ -218,6 +218,17 @@ describe('the inbox and a background command that ended', () => {
 		])
 	})
 
+	it('stays correct after far more events than it remembers ids for', () => {
+		const inbox = createMonitorInbox()
+		const heard: string[] = []
+		inbox.onEvent?.((e) => heard.push(e.id))
+		for (let seq = 1; seq <= 5000; seq += 1) inbox.addEvent(event(seq))
+		expect(heard).toHaveLength(5000)
+		expect(inbox.take().ids).toHaveLength(5000)
+		inbox.addEvent(event(5000))
+		expect(inbox.size).toBe(0)
+	})
+
 	it('tells a screen about each event once, even one the kernel already delivered', () => {
 		const inbox = createMonitorInbox()
 		const seen: string[] = []

@@ -756,8 +756,17 @@ export function createRuntimeContextMessage(
 	return createUserMessage(content, undefined, {
 		type: 'runtime-context',
 		kind,
+		// The ids are a diagnostic: more than the cap are cut, never refused, so a
+		// large batch of ends still stores.
 		...(origins?.some((origin) => origin.jobIds.length > 0)
-			? { origins: origins.filter((origin) => origin.jobIds.length > 0) }
+			? {
+					origins: origins
+						.filter((origin) => origin.jobIds.length > 0)
+						.map((origin) => ({
+							kind: origin.kind,
+							jobIds: origin.jobIds.slice(0, MAX_RUNTIME_CONTEXT_ORIGIN_JOBS),
+						})),
+				}
 			: {}),
 	})
 }

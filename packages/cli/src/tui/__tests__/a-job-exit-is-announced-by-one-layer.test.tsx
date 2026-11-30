@@ -180,6 +180,8 @@ it('does not re-announce a job exit that landed while a turn was open', async ()
 	expect(lastMessages[2]?.text).toContain('Background jobs that ended')
 	expect(lastMessages[2]?.text).toContain('b00000002')
 	expect(lastMessages[2]?.text).not.toContain('b00000001')
+	// The wake says what the kernel's own notice says: the command and how it ended.
+	expect(lastMessages[2]?.text).toContain('Background job b00000002 (pnpm test) exited with code 0')
 	expect(lastMessages[2]?.source).toEqual({
 		type: 'runtime-context',
 		kind: 'job-exit',

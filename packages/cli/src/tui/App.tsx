@@ -49,6 +49,7 @@ import {
 	createAssistantMessage,
 	createRuntimeContextMessage,
 	createUserMessage,
+	formatJobExitNotice,
 	generateSessionId,
 	generateTurnId,
 	isCompactionMessage,
@@ -2426,13 +2427,27 @@ function AppBody({
 				}
 				return
 			}
-			const text = describeJobExit({
-				jobId: job.id,
-				command: job.command,
-				status: job.status === 'killed' ? 'killed' : 'exited',
-				...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
-				...(job.signal ? { signal: job.signal } : {}),
-			})
+			// A job that ended on its own is told with the same facts the kernel's
+			// own notice carries (how long it ran, where its output is, its output
+			// when short), so the model does not read the job again to learn them.
+			let ranOutput: ReturnType<NonNullable<typeof session.readJob>> | undefined
+			if (job.status !== 'killed') {
+				try {
+					ranOutput = session.readJob?.(job.id)
+				} catch {
+					// The record is gone; the notice still stands without its output.
+				}
+			}
+			const text =
+				job.status === 'killed'
+					? describeJobExit({
+							jobId: job.id,
+							command: job.command,
+							status: job.status === 'killed' ? 'killed' : 'exited',
+							...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
+							...(job.signal ? { signal: job.signal } : {}),
+						})
+					: formatJobExitNotice(job, ranOutput)
 			// SDK delivery can run before this listener on a host with different
 			// subscription order. The tombstone keeps that acknowledged exit out of
 			// the next turn even when its UI event arrives later.

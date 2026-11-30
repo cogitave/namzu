@@ -76,6 +76,17 @@ export function mergeOrigins(origins: readonly RuntimeContextOrigin[]): RuntimeC
 	return [...byKind].map(([kind, jobs]) => ({ kind, jobIds: [...jobs] }))
 }
 
+/** Ids remembered for "already announced" and "already delivered"; the oldest go first. */
+const MAX_REMEMBERED_IDS = 4096
+
+function remember(set: Set<string>, id: string): void {
+	set.add(id)
+	if (set.size > MAX_REMEMBERED_IDS) {
+		const oldest = set.values().next().value
+		if (oldest !== undefined) set.delete(oldest)
+	}
+}
+
 export interface MonitorInbox {
 	/** A batch of output, or a notice the monitor wrote. Ignored when already delivered. */
 	addEvent(event: SessionMonitorEvent): void
@@ -147,7 +158,7 @@ export function createMonitorInbox(): MonitorInbox {
 	return {
 		addEvent(event) {
 			if (!announced.has(event.id)) {
-				announced.add(event.id)
+				remember(announced, event.id)
 				for (const listener of [...eventListeners]) {
 					try {
 						listener(event)
@@ -192,7 +203,7 @@ export function createMonitorInbox(): MonitorInbox {
 		acknowledge(ids) {
 			let any = false
 			for (const id of ids) {
-				delivered.add(id)
+				remember(delivered, id)
 				any = pending.delete(id) || any
 			}
 			if (any) changed()
@@ -201,7 +212,7 @@ export function createMonitorInbox(): MonitorInbox {
 		take() {
 			const taken = render()
 			for (const id of taken.ids) {
-				delivered.add(id)
+				remember(delivered, id)
 				pending.delete(id)
 			}
 			return taken
