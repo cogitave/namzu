@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-29
+- **Update** [Monitor tool](sdk/monitor-tool.md): a monitor that expires with no events delivered after its command wrote to stderr now says so and names the `job read` call that shows it. `.changeset/monitor-expiry-stderr-notice.md`.
 - **Creation** [The notification tool](sdk/push-notification.md), [Terminal design](cli/terminal-design.md), [Desktop settings](cli/desktop-settings.md): `push_notification` lets the model send one cleaned line (200 characters, one a minute) as a terminal notification when a long task is done and the person is away. The interactive terminal offers it; it is off until `tui.notifications` lists the new `agent-message` event, and it is not sent when a key was pressed in the last minute. `.changeset/push-notification-tool.md`.
 - **Update** [Terminal design](cli/terminal-design.md#prose-width-and-the-terminal-progress-bar): new opt-in `tui.maxProseWidth` (prose wraps to at most that many columns; tables and code keep the full width) and `tui.terminalProgressBar` (OSC 9;4 progress while a reply runs). `.changeset/cli-tui-display-settings.md`.
 - **Update** [Provider credentials](cli/credentials.md#a-key-from-a-command): new `apiKeyHelper` setting, a command per provider that prints its API key; kept five minutes (`NAMZU_API_KEY_HELPER_TTL_MS`), run again on a 401, never shown or logged, and honoured only from your own file and the managed one. `.changeset/cli-api-key-helper.md`.
