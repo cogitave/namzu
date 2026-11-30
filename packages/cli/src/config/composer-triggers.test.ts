@@ -142,7 +142,8 @@ describe('a repository turns triggers down, never up', () => {
 		const settings = resolved(
 			{
 				user: 'composerTriggers:\n  enabled: false\n  builtin:\n    max-effort: off\n',
-				project },
+				project,
+			},
 			'loud',
 		)
 		expect(settings.enabled).toBe(false)
