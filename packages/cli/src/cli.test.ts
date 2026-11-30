@@ -187,7 +187,7 @@ describe('runCli', () => {
 		stderr = ''
 		expect(await invoke(['--permission-mode', 'yolo'])).toBe(64)
 		expect(flat(stderr)).toContain(
-			'Choose one of prompt, accept-edits, plan, bypass, auto, strict.',
+			'Choose one of prompt, accept-edits, plan, bypass, auto, strict, default, acceptEdits, bypassPermissions, dontAsk.',
 		)
 	})
 
