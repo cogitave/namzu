@@ -246,6 +246,12 @@
 			"reason": "installTuiLogSink's fatal handler. Ink owns the screen while the TUI runs, so this sink buffers rather than writes; on a crash it flushes the buffer and then writes the error itself, after Ink's render loop has stopped. This file IS the TUI's sink implementation — the one place permitted to touch the stream directly on the way out of a process that is already ending."
 		},
 		{
+			"file": "packages/cli/src/tui/App.tsx",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "clears the terminal's own progress indicator (OSC 9;4, opt-in tui.terminalProgressBar) when the process exits or the setting turns off while it is shown. Ink's writer may already be gone at exit, so the clear goes to the stream directly. A terminal control sequence, not a log record."
+		},
+		{
 			"file": "packages/cli/src/commands/update.ts",
 			"symbol": "process.stderr.write",
 			"count": 1,
