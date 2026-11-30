@@ -89,7 +89,7 @@ describe('the title feed', () => {
 
 	it('asks again on a later message while the conversation has no title, one request at a time', async () => {
 		const notify = vi.fn()
-		let reply: string | undefined
+		let reply: string | undefined = undefined
 		let release: (() => void) | undefined
 		const ask = vi.fn(
 			() =>
