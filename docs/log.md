@@ -5,6 +5,7 @@
 - **Update** [Terminal design](cli/terminal-design.md#prose-width-and-the-terminal-progress-bar): new opt-in `tui.maxProseWidth` (prose wraps to at most that many columns; tables and code keep the full width) and `tui.terminalProgressBar` (OSC 9;4 progress while a reply runs). `.changeset/cli-tui-display-settings.md`.
 - **Update** [Provider credentials](cli/credentials.md#a-key-from-a-command): new `apiKeyHelper` setting, a command per provider that prints its API key; kept five minutes (`NAMZU_API_KEY_HELPER_TTL_MS`), run again on a 401, never shown or logged, and honoured only from your own file and the managed one. `.changeset/cli-api-key-helper.md`.
 ## 2026-11-30
+- **Update** [Permission layers](cli/permission-layers.md), [Desktop](cli/desktop.md): say that process ancestry is read on Linux only, so on Windows and macOS the `acp --desktop` and `mcp approve` guards check the session marker alone, and that the lasting answer is contained tool processes. A plugin's agent file keeps only `permissionMode: plan`; `accept-edits` and the others are dropped. The managed lock's exception for the program's own skills no longer covers a sibling folder whose name only starts the same. `.changeset/cli-fork-small-items.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29

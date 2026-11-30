@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { PluginLifecycleManager, type SessionId } from '@namzu/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -484,5 +484,13 @@ describe('the managed customisation lock covers hooks', () => {
 		const other = host()
 		other.h.prepareHooks(skill(GUARD), { forked: false }).attach()
 		expect(other.mgr.listHooks()).toHaveLength(1)
+	})
+
+	it('treats a folder beside the program’s skills that only shares the start of its name as the person’s', () => {
+		recordCustomisationLock(['hooks'])
+		const sibling = { ...skill(GUARD), dirPath: join(`${resolve(systemSkillsDir())}-work`, 'guarded') }
+		const { mgr, h } = host()
+		h.prepareHooks(sibling, { forked: false }).attach()
+		expect(mgr.listHooks()).toEqual([])
 	})
 })
