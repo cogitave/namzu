@@ -119,6 +119,14 @@ describe('every configuration key reaches a session, or says why not', () => {
 		})
 	})
 
+	it('joins the configured folders and the --add-dir ones, configured first, without repeats', () => {
+		const options = sessionOptionsFromConfig(FULL, {
+			cwd: '/work',
+			additionalDirectories: ['/other', '/work/extra', 'rel'],
+		})
+		expect(options.additionalDirectories).toEqual(['/work/extra', '/other', '/work/rel'])
+	})
+
 	it('hands a turn the keys that are decided per turn', () => {
 		expect(turnOptionsFromConfig({ hypermode: true, refusalFallback: 'off' })).toEqual({
 			hypermode: true,

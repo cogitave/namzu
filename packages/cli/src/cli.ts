@@ -1141,6 +1141,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				setExitCode(EX_USAGE)
 				return
 			}
+			// Loaded here and not at the top: the resolver reaches the SDK, and the lazy command
+			// shell must print its help without it.
+			const { sessionOptionsFromConfig } = await import('./config/session-options.js')
 			const buildTuiContext = (resolvedCtx: ResolvedCommandContext, cwd: string) => {
 				// The clock and zone the screen draws are read before the first row is drawn, not when a session starts.
 				applyPromptSettings(promptSettingsFromOptions(resolvedCtx.config))
@@ -1179,10 +1182,18 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					],
 					...(browserSites ? { browserRules: browserSites.rules } : {}),
 				})
-				const additionalDirectories = [
-					...(resolvedCtx.config.additionalDirectories ?? []),
-					...(launchOpts.addDir ?? []),
-				].map((dir) => resolve(cwd, dir))
+				const sessionOptions = sessionOptionsFromConfig(resolvedCtx.config, {
+					cwd,
+					limitsFromFlags: {
+						...(launchOpts.maxOutputTokens !== undefined
+							? { maxResponseTokens: launchOpts.maxOutputTokens }
+							: {}),
+						...(launchOpts.doneGate === false ? { doneGate: false } : {}),
+					},
+					...(launchOpts.addDir?.length ? { additionalDirectories: launchOpts.addDir } : {}),
+					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
+				})
+				const additionalDirectories = sessionOptions.additionalDirectories
 				const fullPlanResult = permissionPlanFor(resolvedCtx.config)
 				const fullPlan = 'plan' in fullPlanResult ? fullPlanResult.plan : undefined
 				return {
@@ -1212,7 +1223,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						? { permissionSettings: resolvedCtx.config.permissionSettings }
 						: {}),
 					...(Object.keys(launchSettings).length > 0 ? { launchSettings } : {}),
-					...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
+					sessionOptions,
+					...(additionalDirectories ? { additionalDirectories } : {}),
 					rules: livePermissionRules.rules,
 					reloadPermissionRules: livePermissionRules.reload,
 					...(browserSites ? { browser: { ...browserConfig, sites: browserSites.sites } } : {}),

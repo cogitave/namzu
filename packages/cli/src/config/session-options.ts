@@ -161,10 +161,11 @@ export function sessionOptionsFromConfig(
 	const mcpServers = extras.mcpServers ?? config.mcpServers
 	const hooksSwitch = hookSwitch(config)
 	const additionalDirectories = [
-		...new Set([
-			...(config.additionalDirectories ?? []).map((dir) => resolve(extras.cwd, dir)),
-			...(extras.additionalDirectories ?? []),
-		]),
+		...new Set(
+			[...(config.additionalDirectories ?? []), ...(extras.additionalDirectories ?? [])].map(
+				(dir) => resolve(extras.cwd, dir),
+			),
+		),
 	]
 	return {
 		learningObservations: config.learningObservations !== false,

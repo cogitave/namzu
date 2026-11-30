@@ -9,6 +9,7 @@
 import { render } from 'ink-testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { withSessionOptions } from '../../__fixtures__/session-options-for.js'
 import type { Preferences } from '../../integrations/providers/index.js'
 import {
 	type WorkflowAgentView,
@@ -327,7 +328,7 @@ async function start(
 		<App
 			ctx={
 				opts.sizeGuideline !== undefined
-					? { ...ctx, workflow: { sizeGuideline: opts.sizeGuideline } }
+					? withSessionOptions({ ...ctx, workflow: { sizeGuideline: opts.sizeGuideline } })
 					: ctx
 			}
 		/>,

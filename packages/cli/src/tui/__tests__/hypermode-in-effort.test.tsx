@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { render } from 'ink-testing-library'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
+import { withSessionOptions } from '../../__fixtures__/session-options-for.js'
 import type { Preferences } from '../../integrations/providers/index.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession } from '../agent.js'
@@ -114,7 +115,7 @@ const screen = (harness: { lastFrame: () => string | undefined }) =>
 		.replace(/\s+/g, ' ')
 
 async function start(ctx: TuiContext) {
-	const harness = render(<App ctx={ctx} />)
+	const harness = render(<App ctx={withSessionOptions(ctx)} />)
 	mounted.push(harness)
 	await vi.waitFor(() => expect(screen(harness)).toContain('a-model'))
 	return harness
