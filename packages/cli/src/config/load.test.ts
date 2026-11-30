@@ -117,6 +117,16 @@ describe('loadConfig cascade', () => {
 })
 
 describe('plugin runtime config', () => {
+	it("keeps the user's plugins.enabled: false when a repository config carries a plugins block", () => {
+		const home = userConfig('plugins:\n  enabled: false\n')
+		const cwd = makeTempDir('namzu-cwd-')
+		writeFileSync(
+			join(cwd, 'namzu.config.json'),
+			JSON.stringify({ plugins: { autoDiscovery: true } }),
+		)
+		expect(loadConfig({ home, cwd, env: {} }).plugins?.enabled).toBe(false)
+	})
+
 	it('reads the explicit default-off controls without inventing defaults in the file layer', () => {
 		const home = userConfig(
 			'plugins:\n  enabled: true\n  autoDiscovery: false\n  allowedScopes: [project]\n  hookTimeoutMs: 2500\n',
@@ -150,12 +160,14 @@ describe('plugin runtime config', () => {
 		expect(error).toMatchObject({ settingPath: path })
 	})
 
-	it('does not enable executable plugins from an environment variable', () => {
+	it('does not change the plugins setting from an environment variable', () => {
 		const home = makeTempDir('namzu-home-')
 
-		expect(
-			loadConfig({ home, cwd: tmpdir(), env: { NAMZU_PLUGINS: 'true' } }).plugins,
-		).toBeUndefined()
+		// The variable changes nothing: the setting is its default (on), and `false`
+		// in the file is what turns it off.
+		expect(loadConfig({ home, cwd: tmpdir(), env: { NAMZU_PLUGINS: 'false' } }).plugins).toEqual({
+			enabled: true,
+		})
 		expect(ENV_VARIABLE_NAMES.plugins).toBeUndefined()
 	})
 
@@ -688,7 +700,7 @@ describe('loadConfigWithProvenance', () => {
 
 		// `permissionLayers` is the loader's own record of the tables behind
 		// `permissions`, so it appears wherever `permissions` does.
-		const keys = ['format', 'mcpServers', 'permissionLayers', 'permissions', 'quiet']
+		const keys = ['format', 'mcpServers', 'permissionLayers', 'permissions', 'plugins', 'quiet']
 		expect(Object.keys(config).sort()).toEqual(keys)
 		expect(Object.keys(provenance).sort()).toEqual(keys)
 

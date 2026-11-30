@@ -2554,7 +2554,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'code-plugins',
 			keywords: [],
-			default: false,
+			default: true,
 			confirm: 'Plugins run code on this computer.',
 			confirmWhen: 'on',
 		},
