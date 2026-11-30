@@ -163,6 +163,87 @@ describe('substituteEscaped where the shell reads a word again', () => {
 	})
 })
 
+describe('substituteEscaped where the shell reads a word again: evasions', () => {
+	const V = '$(touch /nonexistent-scratch/MARKER)'
+	const refused: [string, string][] = [
+		['a subscript after a space in an array initialiser', '!`a=( [$ARGUMENTS]=1 ); echo ok`'],
+		['a subscript with a space before the value', '!`a=(); a[ $ARGUMENTS ]=1`'],
+		['a multi-line array initialiser', '!`a=(\n[$ARGUMENTS]=1\n)`'],
+		['old arithmetic', '!`echo $[ 1 + $ARGUMENTS ]`'],
+		['read names', '!`read $ARGUMENTS <<< x`'],
+		['a redirection before eval', '!`2>/dev/null eval $ARGUMENTS`'],
+		['an input redirection before trap', '!`</dev/null trap "echo $ARGUMENTS" EXIT`'],
+		['a redirection that joins a descriptor before eval', '!`2>&1 eval $ARGUMENTS`'],
+		['command -p eval', '!`command -p eval $ARGUMENTS`'],
+		['time -p eval', '!`time -p eval $ARGUMENTS`'],
+		['an ANSI-C quoted trap', '!`$\'trap\' "echo $ARGUMENTS" EXIT`'],
+		['an ANSI-C quoted eval', "!`$'eval' $ARGUMENTS`"],
+		['a name joined with an expansion', '!`ev${u}al $ARGUMENTS`'],
+		['a name split by a line continuation', '!`ev\\\nal $ARGUMENTS`'],
+		['a line continuation before the first word', '!`\\\neval $ARGUMENTS`'],
+		['a double bracket after &&', '!`[[ -n 1 && $ARGUMENTS -eq 1 ]]`'],
+		['a double bracket after ||', '!`[[ -z 1 || $ARGUMENTS -eq 1 ]]`'],
+		['a double bracket after a closing paren', '!`[[ ( -n 1 ) && $ARGUMENTS -eq 1 ]]`'],
+		['arithmetic after a closing paren', '!`(( (1+2) * $ARGUMENTS ))`'],
+		['arithmetic after &&', '!`(( 1 && $ARGUMENTS ))`'],
+		['arithmetic after a semicolon', '!`(( i=0; $ARGUMENTS ))`'],
+		['a for loop header', '!`for ((i=0;i<$ARGUMENTS;i++)); do :; done`'],
+		['$SHELL -c', '!`$SHELL -c $ARGUMENTS`'],
+		['timeout with $SHELL -c', '!`timeout 5 $SHELL -c $ARGUMENTS`'],
+		['flock -c', '!`flock f -c $ARGUMENTS`'],
+		['a pipe into sh', '!`echo $ARGUMENTS | sh`'],
+		['a pipe into bash -s', "!`printf '%s\\n' $ARGUMENTS | bash -s`"],
+		['a process substitution read by bash', '!`bash <(echo $ARGUMENTS)`'],
+		['a here-string read by sh', '!`sh <<< $ARGUMENTS`'],
+		['rbash -c', '!`rbash -c $ARGUMENTS`'],
+		['a variable used later in arithmetic', '!`n=$ARGUMENTS; echo $((n+1))`'],
+		['a variable used later in [[ -eq', '!`n=$ARGUMENTS; [[ $n -eq 1 ]]`'],
+		['a variable used later in ((', '!`n=$ARGUMENTS; (( n > 1 ))`'],
+		['declare -i', '!`declare -i n; n=$ARGUMENTS; echo $n`'],
+		['declare -i with the value', '!`declare -i n=$ARGUMENTS`'],
+		['PS4', '!`PS4=$ARGUMENTS; set -x; true`'],
+		['export in the name position', '!`export $ARGUMENTS`'],
+	]
+	it.each(refused)('refuses %s', (_name, template) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: V }, { dialect: 'bash' })).toThrow(
+			InlineShellError,
+		)
+	})
+
+	const allowed: [string, string][] = [
+		['a [[ test with -n', '!`[[ -n $ARGUMENTS ]] && echo ok`'],
+		['a [[ test with ==', '!`[[ $ARGUMENTS == foo ]] && echo y`'],
+		['export with a value', '!`export FOO=$ARGUMENTS; echo $FOO`'],
+		['local with a value', '!`f() { local n=$ARGUMENTS; echo $n; }; f`'],
+		['grep -c with a shell-like word', '!`echo abc | grep -c bash $ARGUMENTS`'],
+		['curl -c with a shell-like word', '!`echo curl -c jar https://h/bash $ARGUMENTS`'],
+		['bash -c with a positional argument', '!`bash -c \'echo "$1"\' _ $ARGUMENTS`'],
+		['a bracket inside double quotes', '!`echo "list[$ARGUMENTS]"`'],
+		['printf with a word that starts with -v', "!`printf '%s\\n' -verbose $ARGUMENTS`"],
+		['a script called source', '!`./scripts/source $ARGUMENTS`'],
+		['a here-string into cat', '!`cat <<< $ARGUMENTS`'],
+		['a here-string into grep', '!`grep -q h <<< $ARGUMENTS`'],
+		['a path through an expansion', '!`$HOME/bin/tool $ARGUMENTS`'],
+		['a variable that is only echoed', '!`n=$ARGUMENTS; echo $n`'],
+		['a variable and a [[ test without arithmetic', '!`n=$ARGUMENTS; [[ -n $n ]] && echo y`'],
+		['bash on a script after a pipe', '!`echo $ARGUMENTS | bash run.sh`'],
+		['a for loop before the value', '!`for ((i=0;i<3;i++)); do echo $ARGUMENTS; done`'],
+		['a glob before the value', '!`ls [ab]* $ARGUMENTS`'],
+		['a descriptor redirection before a plain command', '!`2>&1 git log $ARGUMENTS`'],
+	]
+	it.each(allowed)('still substitutes %s', (_name, template) => {
+		expect(() =>
+			substituteEscaped(template, { $ARGUMENTS: 'main' }, { dialect: 'bash' }),
+		).not.toThrow()
+	})
+
+	it('quotes a here-string value as one ordinary word', () => {
+		expect(
+			substituteEscaped('!`cat <<< $ARGUMENTS`', { $ARGUMENTS: 'a b' }, { dialect: 'bash' }),
+		).toBe("!`cat <<< 'a' 'b'`")
+	})
+})
+
 describe('substituteEscaped', () => {
 	it('substitutes every token, escaping each value', () => {
 		expect(substituteEscaped('a $ARGUMENTS b $ARGUMENTS', { $ARGUMENTS: 'x' })).toBe('a x b x')

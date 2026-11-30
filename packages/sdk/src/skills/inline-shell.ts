@@ -344,7 +344,14 @@ function shellContextAt(prefix: string): ShellContext {
 			wordStart = true
 			continue
 		}
-		if (c === '<' && prefix[i + 1] === '<' && prefix[i + 2] !== '<') return 'unsafe'
+		// A here-string (`<<<`) takes an ordinary word, so the whole run is skipped before a
+		// here-document (`<<`) is looked for.
+		if (c === '<' && prefix.startsWith('<<<', i)) {
+			i += 2
+			wordStart = true
+			continue
+		}
+		if (c === '<' && prefix[i + 1] === '<') return 'unsafe'
 		if (c === '#' && wordStart) {
 			const end = prefix.indexOf('\n', i)
 			// A value inside a comment would meet a newline that ends the comment.
@@ -359,29 +366,40 @@ function shellContextAt(prefix: string): ShellContext {
 	return stack[stack.length - 1] === 'double' ? 'double' : 'none'
 }
 
-/** Commands whose arguments the shell reads again as shell text, a subscript or arithmetic. */
-const REREAD_COMMANDS = new Set([
+/** Builtins whose arguments the shell reads again as shell text, a subscript or arithmetic. */
+const REREAD_BUILTINS = new Set([
 	'trap',
 	'eval',
 	'let',
 	'source',
 	'.',
-	'[[',
-	'((',
 	'mapfile',
 	'readarray',
 	'unset',
-	'declare',
-	'typeset',
-	'local',
-	'readonly',
-	'export',
 	'getopts',
-	'ssh',
-	'su',
-	'watch',
 ])
-const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish'])
+/** Programs that hand a string to a shell of their own. */
+const REREAD_PROGRAMS = new Set(['ssh', 'su', 'watch', 'parallel'])
+/** Builtins that take names: a value in the name position is read as a name with a subscript. */
+const NAME_BUILTINS = new Set(['declare', 'typeset', 'local', 'readonly', 'export'])
+const SHELL_NAMES = new Set([
+	'sh',
+	'bash',
+	'zsh',
+	'dash',
+	'ksh',
+	'ash',
+	'fish',
+	'rbash',
+	'csh',
+	'tcsh',
+	'mksh',
+	'yash',
+	'pwsh',
+	'powershell',
+])
+/** Programs that run a `-c` string like a shell does. */
+const STRING_RUNNERS = new Set(['flock', 'script', 'runuser', 'sg'])
 const COMMAND_WRAPPERS = new Set([
 	'!',
 	'{',
@@ -398,12 +416,53 @@ const COMMAND_WRAPPERS = new Set([
 	'exec',
 	'env',
 	'sudo',
+	'doas',
 	'nohup',
 	'nice',
+	'ionice',
+	'timeout',
+	'xargs',
+	'setsid',
+	'stdbuf',
 ])
+/** Options of a wrapper that take the next word as their argument. */
+const OPTION_WITH_ARGUMENT = new Set([
+	'-n',
+	'-u',
+	'-g',
+	'-C',
+	'-I',
+	'-P',
+	'-d',
+	'-L',
+	'-s',
+	'-E',
+	'-t',
+	'-k',
+])
+const ASSIGNMENT_WORD = /^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/
+/** A redirection with its target in the same word, or a bare operator whose target is the next word. */
+const REDIRECTION_WORD = /^(\d*|&)(>>?|<<?<?|>&|<&|>\||<>|&>>?)/
+const REDIRECTION_OPERATOR = /^(\d*|&)(>>?|<<?<?|>&|<&|>\||<>|&>>?)$/
+/** A shell option that carries the command string. */
+const COMMAND_STRING_FLAG = /^(-[a-zA-Z]*[cC][a-zA-Z]*|--command)$/
+const ARITHMETIC_TEST = /(?:^|\s)-(?:eq|ne|lt|gt|le|ge|v|R)(?:\s|$)/
+/** A later use, in the same command, that evaluates a variable as arithmetic or prompt text. */
+const EVALUATES_LATER =
+	/\$\(\(|\$\[|\(\(|\blet\b|\bset\s+(?:-\w*x|-o\s+xtrace)|\b(?:declare|typeset|integer)\s+-\w*i|\[\[[^\n]*?\s-(?:eq|ne|lt|gt|le|ge)\s/
+/** Variables the shell expands as text, with command substitution, every time they are used. */
+const EXPANDED_VARIABLES = /^(?:PS[1-4]|PROMPT_COMMAND|BASH_ENV|ENV|SHELLOPTS|BASHOPTS)\+?=/
+/** A word that is not a literal: it holds an expansion, a substitution or a brace list. */
+const DYNAMIC_WORD = /[${\uE000]/
+
+interface StatementWords {
+	words: string[]
+	/** The value would join the last word, which is not finished (an open quote counts). */
+	mid: boolean
+}
 
 /** The words of the statement the end of `prefix` sits in, quotes removed. */
-function statementWordsAt(prefix: string): string[] {
+function statementWordsAt(prefix: string): StatementWords {
 	interface Frame {
 		words: string[]
 		cur: string
@@ -436,7 +495,7 @@ function statementWordsAt(prefix: string): string[] {
 		}
 		if (c === '`') {
 			const end = prefix.indexOf('`', i + 1)
-			f.cur += 'x'
+			f.cur += '\uE000'
 			f.has = true
 			if (end === -1) break
 			i = end
@@ -469,6 +528,11 @@ function statementWordsAt(prefix: string): string[] {
 			} else endWord(f)
 			continue
 		}
+		// `>&2`, `2>&1`, `&>f` and `<&3` are redirections, not a statement break.
+		if (c === '&' && (prefix[i - 1] === '>' || prefix[i - 1] === '<' || prefix[i + 1] === '>')) {
+			f.cur += c
+			continue
+		}
 		if (c === ';' || c === '|' || c === '&') {
 			endWord(f)
 			f.words = []
@@ -485,7 +549,7 @@ function statementWordsAt(prefix: string): string[] {
 			if (f.sub && stack.length > 1) {
 				stack.pop()
 				const parent = top()
-				parent.cur += 'x'
+				parent.cur += '\uE000'
 				parent.has = true
 			} else {
 				endWord(f)
@@ -497,50 +561,252 @@ function statementWordsAt(prefix: string): string[] {
 	}
 	const f = top()
 	const words = [...f.words]
-	if (f.has || f.cur !== '') words.push(f.cur)
-	return words
+	const mid = f.has || f.cur !== '' || single
+	if (mid) words.push(f.cur)
+	return { words, mid }
+}
+
+interface Regions {
+	/** A subscript (`a[`, `arr=([`, `$[`) is still open. */
+	subscript: boolean
+	/** Where an unclosed `[[` starts, or -1. */
+	doubleBracketAt: number
+	/** An arithmetic command (`((`, `for ((`) is still open. */
+	arithmetic: boolean
 }
 
 /**
- * Whether a value at the end of `prefix` would sit where the shell reads a word
- * again: a subscript that is still open (`a[`, `arr=([`, also inside quotes), a
- * command that evaluates its arguments (`trap`, `eval`, `let`, `source`, `.`,
- * `[[`, `((`, a shell run with `-c`, `printf -v`, `read -a`, `[ -v`), or one that
- * takes names (`declare`, `unset`, `export`). Quoting cannot make a value data
- * there, so the load is refused.
+ * Where the end of `prefix` sits in a bracketed region the shell reads as an
+ * expression: a subscript, a `[[ ... ]]` test, a `(( ... ))` command. A `[`
+ * inside quotes is text, except `$[`; every other `[` that follows a name, a
+ * parenthesis, or sits in an array initialiser opens a subscript, whatever
+ * space follows it.
  */
-function rereadsAt(prefix: string): boolean {
+function regionsAt(prefix: string): Regions {
+	let single = false
+	let double = false
 	let open = 0
+	let doubleBracketAt = -1
+	let arithmetic = false
+	let arithmeticDepth = 0
+	let wordStart = true
+	const parens: boolean[] = []
 	for (let i = 0; i < prefix.length; i++) {
 		const c = prefix[i] as string
+		const prev = prefix[i - 1] ?? ''
+		if (single) {
+			if (c === "'") single = false
+			continue
+		}
+		if (c === '\\') {
+			i += 1
+			wordStart = false
+			continue
+		}
+		if (double) {
+			if (c === '"') double = false
+			else if (c === '$' && prefix[i + 1] === '[') {
+				open += 1
+				i += 1
+			}
+			continue
+		}
+		if (c === "'") {
+			single = true
+			wordStart = false
+			continue
+		}
+		if (c === '"') {
+			double = true
+			wordStart = false
+			continue
+		}
+		if (arithmetic) {
+			if (c === '(') arithmeticDepth += 1
+			else if (c === ')') {
+				if (arithmeticDepth > 0) arithmeticDepth -= 1
+				else if (prefix[i + 1] === ')') {
+					arithmetic = false
+					i += 1
+				}
+			}
+			continue
+		}
+		if (c === '$' && prefix[i + 1] === '[') {
+			open += 1
+			i += 1
+			wordStart = false
+			continue
+		}
+		if (c === '(') {
+			if (prefix[i + 1] === '(' && prev !== '$') {
+				arithmetic = true
+				arithmeticDepth = 0
+				i += 1
+			} else parens.push(prev === '=')
+			wordStart = true
+			continue
+		}
+		if (c === ')') {
+			parens.pop()
+			wordStart = false
+			continue
+		}
 		if (c === '[') {
-			const prev = prefix[i - 1] ?? ''
-			const next = prefix[i + 1] ?? ''
-			if (/[\w)(]/.test(prev) && !/[\s\]]/.test(next)) open += 1
-		} else if (c === ']' && open > 0) open -= 1
+			if (open > 0) open += 1
+			else if (prefix[i + 1] === '[' && wordStart && /\s/.test(prefix[i + 2] ?? ' ')) {
+				if (doubleBracketAt === -1) doubleBracketAt = i
+				i += 1
+			} else if (/[\w)\]]/.test(prev) || (wordStart && parens[parens.length - 1] === true))
+				open += 1
+			wordStart = false
+			continue
+		}
+		if (c === ']') {
+			if (
+				doubleBracketAt !== -1 &&
+				prefix[i + 1] === ']' &&
+				wordStart &&
+				/[\s;|&)]/.test(prefix[i + 2] ?? ' ')
+			) {
+				doubleBracketAt = -1
+				i += 1
+			} else if (open > 0) open -= 1
+			wordStart = false
+			continue
+		}
+		wordStart = /[\s;|&(]/.test(c)
 	}
-	if (open > 0) return true
-	const words = statementWordsAt(prefix)
+	return { subscript: open > 0, doubleBracketAt, arithmetic }
+}
+
+/** Where the command word of `words` is, past assignments, redirections, wrappers and their options. */
+function commandIndex(words: readonly string[]): number {
 	let at = 0
-	while (
-		at < words.length &&
-		(COMMAND_WRAPPERS.has(words[at] as string) || /^[A-Za-z_]\w*\+?=/.test(words[at] as string))
-	)
+	while (at < words.length) {
+		const w = words[at] as string
+		if (REDIRECTION_OPERATOR.test(w)) {
+			at += 2
+			continue
+		}
+		if (REDIRECTION_WORD.test(w) || ASSIGNMENT_WORD.test(w)) {
+			at += 1
+			continue
+		}
+		if (!COMMAND_WRAPPERS.has(w)) break
 		at += 1
+		while (at < words.length && /^-/.test(words[at] as string)) {
+			const option = words[at] as string
+			at += 1
+			if (OPTION_WITH_ARGUMENT.has(option) && at < words.length) at += 1
+		}
+		if (w === 'timeout' && /^\d[\d.]*[smhd]?$/.test(words[at] ?? '')) at += 1
+	}
+	return at
+}
+
+/** The name of a command word: its path stripped. */
+function baseName(word: string): string {
+	return word.slice(word.lastIndexOf('/') + 1)
+}
+
+/**
+ * Whether the pipeline stage a value feeds, in the rest of its command, ends in a shell that
+ * reads its input as commands (`| sh`, `| bash -s`).
+ */
+function feedsShell(suffix: string): boolean {
+	const stage = suffix.split(/\n|;|&&|\|\||\)/)[0] ?? ''
+	const stages = stage.split(/\|&?/).slice(1)
+	for (const piece of stages) {
+		const { words } = statementWordsAt(piece)
+		const at = commandIndex(words)
+		const command = words[at]
+		if (command === undefined) continue
+		const isShell = SHELL_NAMES.has(baseName(command)) || DYNAMIC_WORD.test(baseName(command))
+		if (!isShell) continue
+		const args = words.slice(at + 1)
+		if (args.some((w) => COMMAND_STRING_FLAG.test(w))) continue
+		if (args.some((w) => /^-[a-zA-Z]*s/.test(w)) || args.every((w) => w.startsWith('-')))
+			return true
+	}
+	return false
+}
+
+/**
+ * Whether a value at the end of `prefix` (with `suffix` the rest of the same command)
+ * would sit where the shell reads a word again: a subscript that is still open
+ * (`a[`, `a[ `, `arr=( [`, `$[`), an arithmetic command or a `[[` test with an arithmetic
+ * operator, a command that evaluates its arguments (`trap`, `eval`, `let`, `source`, `.`,
+ * a shell run with `-c`, `printf -v`, `read` names, `[ -v`), one that takes names
+ * (`declare`, `unset`, `export` in the name position), a first word that is not a literal,
+ * a shell that reads the value from a pipe, or a variable that is evaluated later. Quoting
+ * cannot make a value data there, so the load is refused.
+ */
+function rereadsAt(rawPrefix: string, rawSuffix = ''): boolean {
+	// A backslash before a newline joins the lines, so `ev\<newline>al` is `eval`.
+	const prefix = rawPrefix.replace(/\\\n/g, '')
+	const suffix = rawSuffix.replace(/\\\n/g, '')
+	const regions = regionsAt(prefix)
+	if (regions.subscript || regions.arithmetic) return true
+	if (regions.doubleBracketAt !== -1) {
+		const close = suffix.search(/\s\]\]/)
+		const region =
+			prefix.slice(regions.doubleBracketAt) + (close === -1 ? suffix : suffix.slice(0, close))
+		if (ARITHMETIC_TEST.test(region)) return true
+	}
+	const { words, mid } = statementWordsAt(prefix)
+	const last = mid ? (words[words.length - 1] as string) : undefined
+	if (last !== undefined && EXPANDED_VARIABLES.test(last)) return true
+	if (
+		last !== undefined &&
+		ASSIGNMENT_WORD.test(last) &&
+		(EVALUATES_LATER.test(suffix) || /\b(?:declare|typeset|integer|local)\s+-\w*i/.test(prefix))
+	)
+		return true
+	if (feedsShell(suffix)) return true
+	for (let i = 0; i < words.length; i++) {
+		if (
+			/^env$/.test(baseName(words[i] as string)) &&
+			/^(-[a-zA-Z]*S|--split-string)/.test(words[i + 1] ?? '')
+		)
+			return true
+	}
+	const at = commandIndex(words)
 	const first = words[at]
 	if (first === undefined) return false
 	const rest = words.slice(at + 1)
-	const name = first.slice(first.lastIndexOf('/') + 1)
-	if (REREAD_COMMANDS.has(name)) return true
-	if (name === 'printf' && rest.some((w) => /^-[a-zA-Z]*v/.test(w))) return true
-	if (name === 'read' && rest.some((w) => /^-[a-zA-Z]*[aA]/.test(w))) return true
+	const name = baseName(first)
+	// A first word that is not a literal cannot be shown not to be `eval`, `trap` or a shell.
+	if (DYNAMIC_WORD.test(name)) return true
+	if (!first.includes('/') && REREAD_BUILTINS.has(name)) return true
+	if (REREAD_PROGRAMS.has(name)) return true
+	if (name === 'printf' && /^-v/.test(rest[0] ?? '')) return true
+	if (name === 'read') {
+		// Every operand of `read` is a name, which the shell reads with its subscript; the
+		// word after a redirection is a file.
+		const redirectTarget =
+			last !== undefined
+				? REDIRECTION_WORD.test(last)
+				: REDIRECTION_OPERATOR.test(words[words.length - 1] ?? '')
+		if (!redirectTarget && !last?.startsWith('-')) return true
+	}
 	if ((name === '[' || name === 'test') && rest.some((w) => w === '-v' || w === '-R')) return true
-	// A shell started with -c anywhere in the statement (`xargs sh -c`, `env bash -c`).
-	if (
-		words.some((w) => SHELL_NAMES.has(w.slice(w.lastIndexOf('/') + 1))) &&
-		words.some((w) => /^-[a-zA-Z]*c/.test(w))
-	)
-		return true
+	if (NAME_BUILTINS.has(name)) {
+		if (rest.some((w) => /^-[a-zA-Z]*[inI]/.test(w))) return true
+		// Where a value follows `=` it is a value; anywhere else it is a name.
+		if (last === undefined || !last.includes('=')) return true
+	}
+	// A shell, or a program that runs a string like one, handed the value as its command string.
+	if (SHELL_NAMES.has(name) || STRING_RUNNERS.has(name)) {
+		if (rest.some((w) => w === '<<<' || /^<\(/.test(w))) return true
+		const flag = rest.findIndex((w) => COMMAND_STRING_FLAG.test(w))
+		if (flag !== -1) {
+			// Operands after the string are positional arguments; a value that is or joins the
+			// string itself is a command.
+			const finished = rest.length - flag - 1 - (mid ? 1 : 0)
+			if (finished <= 0) return true
+		}
+	}
 	return false
 }
 
@@ -619,6 +885,7 @@ function quoteForCommand(
 	prefix: string,
 	dialect: ShellDialect,
 	whole = false,
+	suffix = '',
 ): string {
 	if (dialect === 'cmd') {
 		// No quoting here is known to hold in the Windows command interpreter, so only words
@@ -630,7 +897,7 @@ function quoteForCommand(
 			'injection',
 		)
 	}
-	if (rereadsAt(prefix)) {
+	if (rereadsAt(prefix, suffix)) {
 		throw new InlineShellError(
 			'A value given to this skill or command would land where the shell reads it again as a command, a subscript or arithmetic (trap, eval, a subscript, a shell run with -c and the like), where it cannot be made safe, so it was not loaded.',
 			'injection',
@@ -735,10 +1002,12 @@ export function substituteEscaped(
 	}
 	if (text !== '') pieces.push(text)
 	const markers = findInlineShell(neutral)
-	const commandAt = (at: number): number | undefined => {
+	const commandAt = (at: number): { from: number; end: number } | undefined => {
 		const marker = markers.find((m) => m.start <= at && at < m.end)
 		if (marker === undefined) return undefined
-		return marker.kind === 'inline' ? marker.start + 2 : neutral.indexOf('\n', marker.start) + 1
+		return marker.kind === 'inline'
+			? { from: marker.start + 2, end: marker.end - 1 }
+			: { from: neutral.indexOf('\n', marker.start) + 1, end: marker.end }
 	}
 	let out = ''
 	// Where each value landed: its place in the neutral text (one character wide) and in the output.
@@ -749,15 +1018,17 @@ export function substituteEscaped(
 			continue
 		}
 		const value = values[piece.token] as string
-		const from = commandAt(piece.at)
+		const span = commandAt(piece.at)
+		const from = span?.from
 		const put =
-			from === undefined
+			from === undefined || span === undefined
 				? escapeBetween(value, piece.before, piece.after)
 				: quoteForCommand(
 						value,
 						neutral.slice(from, piece.at),
 						options.dialect ?? hostCommandShell().dialect,
 						piece.whole,
+						neutral.slice(piece.at + 1, span.end),
 					)
 		landed.push({ at: piece.at, outAt: out.length, length: put.length })
 		out += put
