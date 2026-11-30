@@ -4922,7 +4922,8 @@ function AppBody({
 		enabled: spinnerTipsOn,
 		busy: state !== 'idle',
 		statusLineSet: ctx.statusLine !== undefined,
-		notificationsSet: ctx.tui?.notifications !== undefined,
+		// The tip is for someone who turned the notices off.
+		notificationsSet: ctx.tui?.notifications !== false,
 		lastTurnToolCalls: () => {
 			const calls = turnToolCallsRef.current
 			turnToolCallsRef.current = 0
@@ -6916,7 +6917,13 @@ function AppBody({
 				ctx.tui?.notificationMethod ?? 'osc9',
 				{ isTTY: stdout.isTTY, write: writeStdout },
 			)
-			if (result.kind === 'request-sent' || notificationFailureShownRef.current) return
+			// Unset is the default, not a request: a stream that cannot show a notice is no news.
+			if (
+				result.kind === 'request-sent' ||
+				notificationFailureShownRef.current ||
+				ctx.tui?.notifications === undefined
+			)
+				return
 
 			notificationFailureShownRef.current = true
 			pushMessage(
@@ -10042,7 +10049,7 @@ function AppBody({
 		lastTerminalTitleRef.current = terminalTitle
 		stdout.write(setTerminalTitleSequence(terminalTitle))
 	}, [terminalTitle, titledStream, stdout])
-	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default in terminals that draw it):
+	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default except under tmux, screen and dumb terminals):
 	// indeterminate while a turn runs, cleared when it settles and on exit.
 	const progressBarOn = terminalProgressEnabled(
 		ctx.tui?.terminalProgressBar,

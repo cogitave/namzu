@@ -13,13 +13,21 @@ describe('terminal progress bar', () => {
 		expect(terminalProgressSequence(false)).toBe(PROGRESS_CLEAR_SEQUENCE)
 		expect(PROGRESS_CLEAR_SEQUENCE).toBe('\u001b]9;4;0;\u0007')
 	})
-	it('is off unless asked for, and never on a stream that is not a terminal', () => {
-		expect(terminalProgressEnabled(undefined, true)).toBe(false)
+	it('is on in every interactive terminal unless set false', () => {
+		expect(terminalProgressEnabled(undefined, true)).toBe(true)
+		expect(terminalProgressEnabled(undefined, true, { TERM: 'xterm-256color' })).toBe(true)
 		expect(terminalProgressEnabled(undefined, true, { WT_SESSION: 'x' })).toBe(true)
-		expect(terminalProgressEnabled(undefined, true, { WT_SESSION: 'x', TMUX: '1' })).toBe(false)
 		expect(terminalProgressEnabled(false, true, { WT_SESSION: 'x' })).toBe(false)
-		expect(terminalProgressEnabled(undefined, false, { WT_SESSION: 'x' })).toBe(false)
 		expect(terminalProgressEnabled(false, true)).toBe(false)
+	})
+	it('stays off under tmux, screen and a dumb terminal unless set true', () => {
+		expect(terminalProgressEnabled(undefined, true, { WT_SESSION: 'x', TMUX: '1' })).toBe(false)
+		expect(terminalProgressEnabled(undefined, true, { STY: '1' })).toBe(false)
+		expect(terminalProgressEnabled(undefined, true, { TERM: 'dumb' })).toBe(false)
+		expect(terminalProgressEnabled(true, true, { TERM: 'dumb' })).toBe(true)
+	})
+	it('never writes to a stream that is not a terminal', () => {
+		expect(terminalProgressEnabled(undefined, false, { WT_SESSION: 'x' })).toBe(false)
 		expect(terminalProgressEnabled(true, false)).toBe(false)
 		expect(terminalProgressEnabled(true, true)).toBe(true)
 	})

@@ -2775,7 +2775,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'tui.terminalProgressBar',
 		'terminal',
 		'Terminal progress bar',
-		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default in Windows Terminal, ConEmu, iTerm2 and Ghostty).",
+		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default everywhere except under tmux or screen and in a dumb terminal).",
 		on,
 		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: true },
 	),
@@ -2800,7 +2800,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'tui.notifications',
 		'terminal',
 		'Terminal notifications',
-		'Tell you through the terminal when Namzu needs you. Choose the events; with none chosen this is off.',
+		'Tell you through the terminal when Namzu needs you. On by default for a finished reply, an approval and a prompt left waiting; choose the events, or none to turn it off. Sent by Namzu (the notice Namzu writes itself) is off until you choose it.',
 		eventChecks(
 			['turn-settled', 'approval-required'],
 			['turn-settled', 'Turn finished', 'When a reply is done or stops.'],
@@ -2819,7 +2819,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'terminal-notifications',
 			keywords: ['Notifications', 'bell', 'alert'],
-			default: false,
+			default: ['turn-settled', 'approval-required', 'idle-prompt'],
 		},
 	),
 	d(

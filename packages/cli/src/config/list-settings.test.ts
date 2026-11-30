@@ -99,7 +99,9 @@ describe('tui.notifications', () => {
 			'on: Turn finished, Waiting for you',
 		)
 		expect(refusal('tui.notifications', 'sometimes')).toMatch(/Choose from: turn-settled/)
-		expect(readSettingRow('tui.notifications', opts()).defaultText).toBe('off')
+		expect(readSettingRow('tui.notifications', opts()).defaultText).toBe(
+			'on: Turn finished, Approval needed, Waiting for you',
+		)
 	})
 	it('says what idle-prompt is', () => {
 		const idle = control().options.find((o) => o.value === 'idle-prompt')
