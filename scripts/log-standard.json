@@ -36,6 +36,12 @@
 			"reason": "`namzu computer` prints a refusal or failure sentence on stderr, as every command does: it is the command's diagnostic output for the person, not a log."
 		},
 		{
+			"file": "packages/cli/src/integrations/providers/credential-store.ts",
+			"symbol": "process.stderr.write",
+			"count": 1,
+			"reason": "The one line a person is told when Windows keeps the Administrators group on a credential file and namzu accepts it: the command's diagnostic output for the person (stderr, so stdout events stay clean), not a log."
+		},
+		{
 			"file": "packages/cli/src/integrations/plugins/runtime.ts",
 			"symbol": "process.stderr.write",
 			"count": 1,
