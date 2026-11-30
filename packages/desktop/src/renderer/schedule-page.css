@@ -95,12 +95,15 @@
 .schedule-service,
 .schedule-problem {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: 8px;
 	margin: 0 0 12px;
 	color: var(--muted-foreground);
 	font-size: var(--text-caption);
 	line-height: 16px;
+}
+.schedule-service code {
+	white-space: nowrap;
 }
 .schedule-service code,
 .schedule-banner code,
@@ -112,6 +115,7 @@
 }
 .schedule-dot {
 	flex: none;
+	margin-top: 5px;
 	width: 6px;
 	height: 6px;
 	border-radius: 50%;
@@ -671,4 +675,12 @@
 	.schedule-tools {
 		justify-content: flex-start;
 	}
+}
+/* The copy button sits in the text line without making it taller, so the dot stays on the first line. */
+.schedule-service > span:last-child {
+	line-height: 16px;
+}
+.schedule-service > span:last-child button {
+	vertical-align: middle;
+	margin-block: -6px;
 }

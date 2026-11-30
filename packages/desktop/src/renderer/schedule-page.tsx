@@ -158,7 +158,7 @@ export function SchedulePage({
 		showHowTo({
 			title: 'Open this run in the terminal',
 			body: 'This run’s conversation is kept with the task’s folder, which is not a project in this window.',
-			command: `${where}namzu resume ${sessionId}`,
+			command: `${where}namzu resume ${shellWord(sessionId)}`,
 		})
 	}
 

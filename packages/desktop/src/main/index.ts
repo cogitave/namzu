@@ -1477,6 +1477,7 @@ function register(): void {
 	])
 	const globalWrites = new Set([
 		'setSettings',
+		'scheduleAction',
 		'removeProject',
 		'renameProject',
 		'locateProject',

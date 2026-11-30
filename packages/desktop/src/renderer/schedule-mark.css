@@ -14,3 +14,18 @@
 	background: var(--warning);
 	box-shadow: 0 0 0 2px var(--sidebar);
 }
+/* In the open sidebar the entry reads as a row: the clock and its name, so it is not missed. */
+.rail-button[data-labelled] {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding-inline: 8px;
+}
+.sidebar-foot > .rail-button[data-labelled] {
+	width: auto;
+}
+.rail-button-label {
+	font-size: var(--text-caption);
+	line-height: 16px;
+	white-space: nowrap;
+}

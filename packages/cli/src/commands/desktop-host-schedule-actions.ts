@@ -79,15 +79,15 @@ export function createDesktopScheduleActions(deps: ActionDeps) {
 		methods: {
 			'namzu/schedule/pause': async (params?: Record<string, unknown>) => {
 				const { paths, job } = target(params)
-				return answer(pauseJob(paths, job.id, false))
+				return answer(pauseJob(paths, job, false))
 			},
 			'namzu/schedule/resume': async (params?: Record<string, unknown>) => {
 				const { paths, job } = target(params)
-				return answer(pauseJob(paths, job.id, true))
+				return answer(pauseJob(paths, job, true))
 			},
 			'namzu/schedule/run': async (params?: Record<string, unknown>) => {
 				const { paths, job } = target(params)
-				return answer(await queueRunNow(paths, job.id))
+				return answer(await queueRunNow(paths, job))
 			},
 			'namzu/schedule/delete': async (params?: Record<string, unknown>) => {
 				const { paths, job } = target(params)

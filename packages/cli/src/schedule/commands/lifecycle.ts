@@ -60,13 +60,17 @@ export type JobStepResult =
 	| { ok: false; message: string }
 
 /**
- * Pause or resume one job. The rules live here, once: a job is paused only while it is active (or
+ * Pause or resume one job, named or already loaded (a loaded job is never looked up again, so a name that looks like another job's id cannot redirect the step). The rules live here, once: a job is paused only while it is active (or
  * waiting for its first confirmation), and resumed only while it is paused and its confirmation still
  * holds. The terminal command and the Desktop app both call it.
  */
-export function pauseJob(paths: SchedulePaths, ref: string, resume = false): JobStepResult {
+export function pauseJob(
+	paths: SchedulePaths,
+	ref: string | ScheduleJob,
+	resume = false,
+): JobStepResult {
 	try {
-		const job = findJob(paths, ref)
+		const job = typeof ref === 'string' ? findJob(paths, ref) : ref
 		if (resume) {
 			if (job.state !== 'paused')
 				return { ok: false, message: `${job.name} is ${job.state}, not paused` }
@@ -265,9 +269,12 @@ async function abandonRemovedPark(
  * The job must be active and its confirmation must still hold, so an unconfirmed or changed job
  * cannot be started this way.
  */
-export async function queueRunNow(paths: SchedulePaths, ref: string): Promise<JobStepResult> {
+export async function queueRunNow(
+	paths: SchedulePaths,
+	ref: string | ScheduleJob,
+): Promise<JobStepResult> {
 	try {
-		const job = findJob(paths, ref)
+		const job = typeof ref === 'string' ? findJob(paths, ref) : ref
 		if (job.state !== 'active' || !confirmationHolds(job)) {
 			return {
 				ok: false,

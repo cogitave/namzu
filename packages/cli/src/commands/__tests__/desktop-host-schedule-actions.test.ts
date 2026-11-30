@@ -223,3 +223,16 @@ describe('the request', () => {
 		expect(endpoint.calls).toEqual([])
 	})
 })
+
+describe('a decoy name', () => {
+	it('does not redirect an action to a job named after the real job id', async () => {
+		const real = confirmedJob(sb, { name: 'victim' }, NOW)
+		const decoy = confirmedJob(sb, { name: real.id }, NOW)
+		const paused = await call('namzu/schedule/pause', { id: real.id })
+		expect(paused).toMatchObject({ ok: true, state: 'paused' })
+		expect(readJob(sb.paths, real.id)?.state).toBe('paused')
+		expect(readJob(sb.paths, decoy.id)?.state).toBe('active')
+		const resumed = await call('namzu/schedule/resume', { id: real.id })
+		expect(resumed).toMatchObject({ ok: true, state: 'active' })
+	})
+})

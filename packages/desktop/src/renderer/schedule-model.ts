@@ -305,14 +305,19 @@ export function controlsFor(job: ScheduleJobSummaryAnswer): Controls {
 	const busy = !!job.activeRun
 	const canRun = job.state === 'active'
 	return {
+		// Always drawn, so the action column lines up; the title says why it is off.
 		runNow: {
-			shown: !finished && job.state !== 'held' && job.state !== 'pending-confirmation',
+			shown: true,
 			disabled: !canRun || busy,
 			...(busy
 				? { why: 'A run is already going or waiting for you.' }
-				: !canRun
-					? { why: 'Resume the task to run it.' }
-					: {}),
+				: job.state === 'held' || job.state === 'pending-confirmation'
+					? { why: confirmWhy }
+					: finished
+						? { why: 'This task has finished.' }
+						: !canRun
+							? { why: 'Resume the task to run it.' }
+							: {}),
 		},
 		toggle:
 			job.state === 'active'

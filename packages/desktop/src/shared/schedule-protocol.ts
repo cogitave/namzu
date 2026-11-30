@@ -162,6 +162,12 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 		? (value as Record<string, unknown>)
 		: undefined
 
+/** A session id as the terminal writes it; anything else is dropped, never shown or put in a command. */
+const sessionIdText = (value: unknown): string | undefined => {
+	const id = text(value, 200)
+	return id && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id) ? id : undefined
+}
+
 /** One line of plain text: control characters out, whitespace flattened, bounded. */
 const text = (value: unknown, max: number): string | undefined => {
 	if (typeof value !== 'string') return undefined
@@ -219,7 +225,7 @@ function readLastRun(value: unknown): ScheduleLastRunAnswer | undefined {
 	const status = text(r.status, 40)
 	const endedAt = isoTime(r.endedAt)
 	if (!runId || !status || !endedAt) return undefined
-	const sessionId = text(r.sessionId, 200)
+	const sessionId = sessionIdText(r.sessionId)
 	const refused = count(r.refusedCalls)
 	const failed = count(r.failedCalls)
 	const reason = text(r.reason, 500)
@@ -250,7 +256,7 @@ function readSummary(value: unknown): ScheduleJobSummaryAnswer | undefined {
 		active?.status === 'running' || active?.status === 'awaiting-approval'
 			? active.status
 			: undefined
-	const activeSession = text(active?.sessionId, 200)
+	const activeSession = sessionIdText(active?.sessionId)
 	const handoff = text(active?.handoff, 300)
 	return {
 		id: r.id,
@@ -435,7 +441,7 @@ function readEntry(value: unknown): ScheduleHistoryEntryAnswer | undefined {
 		const startedAt = isoTime(e.startedAt)
 		if (!runId || !status || !trigger || !startedAt) return undefined
 		const endedAt = isoTime(e.endedAt)
-		const sessionId = text(e.sessionId, 200)
+		const sessionId = sessionIdText(e.sessionId)
 		const reason = text(e.reason, 500)
 		const summary = text(e.summary, 500)
 		const tokens = count(e.totalTokens)

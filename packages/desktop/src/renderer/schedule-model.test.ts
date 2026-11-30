@@ -182,7 +182,8 @@ describe('controls', () => {
 			expect(c.toggle.disabled).toBe(true)
 			expect(c.toggle.action).toBeUndefined()
 			expect(c.toggle.why).toContain('terminal')
-			expect(c.runNow.shown).toBe(false)
+			expect(c.runNow).toMatchObject({ shown: true, disabled: true })
+			expect(c.runNow.why).toContain('terminal')
 		}
 	})
 

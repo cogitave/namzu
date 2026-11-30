@@ -182,7 +182,7 @@ test("the list: five tasks as cards, the sidebar mark, and a clean layout at 144
 		// A held task can neither be switched on nor run from here.
 		const held = cardOf(world, "quarterly-invoice-sweep");
 		await expect(held.getByRole("switch")).toBeDisabled();
-		await expect(held.getByRole("button", { name: /^Run .* now$/ })).toHaveCount(0);
+		await expect(held.getByRole("button", { name: /^Run .* now$/ })).toBeDisabled();
 		// No scheduler runs in the fixture home: the service line says so and how to install it.
 		await expect(page.getByText("No schedule service.")).toBeVisible();
 		const wide = await clean(world, "list 1440");

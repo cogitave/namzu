@@ -161,6 +161,7 @@ function ScheduledRailButton({
 			tooltip={mark ? 'Scheduled (needs you)' : 'Scheduled'}
 			{...(side ? { side } : {})}
 			active={active}
+			showLabel={side === 'top'}
 			onClick={onClick}
 		>
 			<span className="scheduled-glyph">
@@ -312,6 +313,7 @@ function RailButton({
 	tooltip = label,
 	side = 'right',
 	active,
+	showLabel,
 	onClick,
 	children,
 }: {
@@ -328,6 +330,8 @@ function RailButton({
 	tooltip?: string
 	side?: 'right' | 'top'
 	active?: boolean
+	/** Draws the label beside the icon (the open sidebar's Scheduled row), not only as the name. */
+	showLabel?: boolean
 	onClick?: () => void
 	children: ReactNode
 }) {
@@ -343,11 +347,13 @@ function RailButton({
 						aria-label={label}
 						aria-current={active ? 'page' : undefined}
 						data-active={active || undefined}
+						data-labelled={showLabel || undefined}
 						onClick={onClick}
 					/>
 				}
 			>
 				{children}
+				{showLabel && <span className="rail-button-label">{label}</span>}
 			</TooltipTrigger>
 			<TooltipPopup side={side}>{tooltip}</TooltipPopup>
 		</Tooltip>
