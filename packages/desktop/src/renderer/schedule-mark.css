@@ -1,0 +1,16 @@
+/* The Scheduled button: the clock, and a dot when a run waits for the person or a task failed. */
+.scheduled-glyph {
+	position: relative;
+	display: inline-grid;
+	place-items: center;
+}
+.scheduled-attention {
+	position: absolute;
+	top: -3px;
+	right: -4px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--warning);
+	box-shadow: 0 0 0 2px var(--sidebar);
+}
