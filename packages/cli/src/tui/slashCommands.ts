@@ -170,7 +170,7 @@ export type SlashAction =
 	/** Open the current model's finite reasoning-effort chooser. */
 	| { kind: 'reasoning-effort-picker' }
 	/**
-	 * Toggle or explicitly select the session's hypermode.
+	 * Turn the session's hypermode on or off; bare means on.
 	 *
 	 * A session setting, not a `ReasoningEffort` value — see the module doc on
 	 * `/effort` below. Named separately from `raw`'s identical toggle shape so
@@ -178,7 +178,7 @@ export type SlashAction =
 	 * `via: 'orchestrate'` marks the deprecated alias, which App answers with a
 	 * deprecation line before doing exactly what `/hypermode` does.
 	 */
-	| { kind: 'hypermode'; enabled: boolean | 'toggle'; via?: 'orchestrate' }
+	| { kind: 'hypermode'; enabled: boolean; via?: 'orchestrate' }
 	/**
 	 * Turn fast inference on or off (or flip it) for this conversation, or ask for
 	 * the tier above it. `toggle` turns it on when it is off and off otherwise.
@@ -891,7 +891,12 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 	}
 	const user = findUserCommand(ctx.userCommands, name)
 	if (user) {
-		const acceptsArguments = user.template.includes(ARGUMENTS_TOKEN)
+		// Any command takes text after its name; the usage line shows a slot for it when the
+		// template names where it goes or the author wrote a hint.
+		const acceptsArguments =
+			user.argumentHint !== undefined ||
+			user.template.includes(ARGUMENTS_TOKEN) ||
+			/\$\d/.test(user.template)
 		return {
 			kind: 'message',
 			role: 'system',
@@ -2187,11 +2192,11 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		help: {
 			usage: ['/hypermode [on|off]'],
 			details: [
-				'An independent on/off switch for this conversation, not a reasoning-effort level: it never changes effort. On, the model is told to use the workflow tool for substantial tasks. Off, the tool is still listed, but the model may call it only after you opt in: the word hypermode in a message, the word workflow, or asking for one in your own words. With no argument, toggles the current state. Choosing an effort level never turns hypermode off.',
+				'An independent on/off switch for this conversation, not a reasoning-effort level: it never changes effort. On, the model is told to use the workflow tool for substantial tasks. Off, the tool is still listed, but the model may call it only after you opt in: the word hypermode in a message, the word workflow, or asking for one in your own words. With no argument, turns it on, and choosing it again keeps it on; /hypermode off turns it off. Choosing an effort level never turns hypermode off.',
 				'For one message only, start or end that message with the word hypermode: the model is told to use the workflow tool for that reply only, then it goes back to the standing state.',
 			],
 		},
-		description: 'Toggle hypermode for this conversation: /hypermode [on|off].',
+		description: 'Turn hypermode on or off for this conversation: /hypermode [on|off].',
 		action: (_ctx, args) => hypermodeAction(args),
 	},
 	{
@@ -2331,7 +2336,7 @@ function effortUsage(ctx: {
 function hypermodeAction(args: readonly string[], via?: 'orchestrate'): SlashAction {
 	const choice = args.join(' ').trim().toLowerCase()
 	const alias = via ? { via } : {}
-	if (choice.length === 0) return { kind: 'hypermode', enabled: 'toggle', ...alias }
+	if (choice.length === 0) return { kind: 'hypermode', enabled: true, ...alias }
 	if (choice === 'on') return { kind: 'hypermode', enabled: true, ...alias }
 	if (choice === 'off') return { kind: 'hypermode', enabled: false, ...alias }
 	return {

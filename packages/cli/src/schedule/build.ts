@@ -26,6 +26,7 @@ import {
 	generateScheduleJobId,
 	hostTimeZone,
 	installedCommandShellForDialect,
+	parseScheduleExpiry,
 	parseScheduleSpec,
 	upcomingFireTimes,
 	validateTimeZone,
@@ -86,6 +87,13 @@ export interface JobRequest {
 	readonly delivery?: ScheduleJob['delivery']
 	readonly deliveryWaiverRunIds?: readonly string[]
 	readonly tz?: string
+	/**
+	 * A time box in words (`in 7d`, `at 2026-12-31 17:00`), turned into one
+	 * absolute instant here. Wins over `expiresAt`.
+	 */
+	readonly expires?: string
+	/** A time box already resolved (an edit that keeps it); checked against the schedule again. */
+	readonly expiresAt?: string
 	readonly permissions: PermissionInput
 	readonly budget?: Partial<ScheduleBudget>
 	/** `provider` or `provider/model`; absent: the operator's configured primary. */
@@ -348,6 +356,23 @@ export function buildJob(
 	} catch (error) {
 		throw new JobRequestError(error instanceof Error ? error.message : String(error))
 	}
+	const expiresAt = (() => {
+		try {
+			if (request.expires !== undefined)
+				return parseScheduleExpiry(request.expires, spec, { now: context.now, tz })
+			if (request.expiresAt === undefined) return undefined
+			// Kept across an edit: it must still be ahead, and after the first run
+			// the schedule has now.
+			return parseScheduleExpiry(`at ${request.expiresAt}`, spec, { now: context.now, tz })
+		} catch (error) {
+			const text = error instanceof Error ? error.message : String(error)
+			throw new JobRequestError(
+				request.expires === undefined
+					? `${text} (the job's expiry; give a new one with expires, or never to remove it)`
+					: text,
+			)
+		}
+	})()
 	const limits = context.config.limits ?? {}
 	const budget: ScheduleBudget = {
 		maxIterations: positive(
@@ -389,6 +414,7 @@ export function buildJob(
 			...(request.gate ? { gate: request.gate as NonNullable<ScheduleJob['gate']> } : {}),
 			delivery: request.delivery,
 			deliveryWaiverRunIds: request.deliveryWaiverRunIds,
+			...(expiresAt ? { expiresAt } : {}),
 		}),
 		kind: 'schedule-job',
 		id,
@@ -449,6 +475,7 @@ export function buildJob(
 					},
 				}),
 		catchUp: { windowMs: SCHEDULE_CATCH_UP_WINDOW_MS },
+		...(expiresAt ? { expiresAt } : {}),
 		notify: {
 			finished: request.notifyOnFinish ?? true,
 			failed: true,
@@ -547,6 +574,7 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 					}
 				: rebuilt.folder,
 		schedule: rebuilt.schedule,
+		expiresAt: rebuilt.expiresAt,
 		permissions: rebuilt.permissions,
 		budget: rebuilt.budget,
 		// Keep an older pure script's real (unused) model field across edits,
@@ -610,6 +638,11 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 			: []),
 		`When        ${describeSchedule(job.schedule, { tz })}`,
 		`Next        ${next.length > 0 ? next.join(' · ') : 'never'}`,
+		...(job.expiresAt
+			? [
+					`Expires     ${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: tz }).format(new Date(job.expiresAt))} (${job.expiresAt}); no run at or after it, then the job ends`,
+				]
+			: []),
 		`Notify      ${job.notify.finished ? 'routine completion notices enabled (rate limited)' : 'no routine completed-run notice; failures still notify'}`,
 		...(job.delivery?.kind === 'source-conversation'
 			? ['Results     post back to the source conversation']
