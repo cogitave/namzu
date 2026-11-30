@@ -1315,6 +1315,9 @@ function statementRereads(
 			return true
 	}
 	const { at, wrapper } = commandIndex(words)
+	// The value itself is the program to run (`env $ARGUMENTS`, `sudo $ARGUMENTS`,
+	// `xargs $ARGUMENTS`, or a bare `$ARGUMENTS`): quoting it still lets it choose the program.
+	if (mid ? at === words.length - 1 : at >= words.length && wrapper !== -1) return true
 	const first = words[at]
 	if (first === undefined) return false
 	const rest = words.slice(at + 1)
@@ -1530,6 +1533,20 @@ function rereadsAt(prefix: string, suffix: string): boolean {
 	return (flow.data || flow.file) && rereadsLater(whole, suffix, flow)
 }
 
+/**
+ * Whether the command text defines a shell function (`name() { ... }`, `name ( )`,
+ * `function name { ... }`). A function can hand its argument to `trap`, `declare -i`,
+ * arithmetic or `eval` where this reader cannot follow it, so a value in any command that
+ * defines one is refused. Text that merely looks like a definition inside quotes is
+ * refused too: the quotes are not read, so a definition can never be hidden behind them.
+ */
+function definesFunction(whole: string): boolean {
+	return (
+		/(?:^|[;&|(){}\n]|\b(?:then|do|else)\b)\s*function\s+[^\s;&|(){}<>]/.test(whole) ||
+		/[^\s;&|(){}<>$=`]\s*\(\s*\)/.test(whole)
+	)
+}
+
 /** One word as the shell reads it literally. */
 function shellQuoteWord(word: string): string {
 	return `'${word.replaceAll("'", "'\\''")}'`
@@ -1633,6 +1650,12 @@ function quoteForCommand(
 			context === 'unsafe'
 				? 'A value given to this skill or command would land inside a here-document, a ${...} or arithmetic expansion, or right after a bare $ of a shell command, where it cannot be quoted, so it was not loaded.'
 				: 'A value given to this skill or command contains a backtick, which cannot be put inside a shell command, so it was not loaded.',
+			'injection',
+		)
+	}
+	if (definesFunction(`${command.prefix}x${command.suffix}`)) {
+		throw new InlineShellError(
+			'A value given to this skill or command would land in a shell command that defines a shell function, which could hand the value to the shell to read again as code, so it was not loaded. Move the value out of the command that defines the function, or write the template without a function.',
 			'injection',
 		)
 	}

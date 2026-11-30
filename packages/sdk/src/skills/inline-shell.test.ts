@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -214,7 +214,6 @@ describe('substituteEscaped where the shell reads a word again: evasions', () =>
 		['a [[ test with -n', '!`[[ -n $ARGUMENTS ]] && echo ok`'],
 		['a [[ test with ==', '!`[[ $ARGUMENTS == foo ]] && echo y`'],
 		['export with a value', '!`export FOO=$ARGUMENTS; echo $FOO`'],
-		['local with a value', '!`f() { local n=$ARGUMENTS; echo $n; }; f`'],
 		['grep -c with a shell-like word', '!`echo abc | grep -c bash $ARGUMENTS`'],
 		['curl -c with a shell-like word', '!`echo curl -c jar https://h/bash $ARGUMENTS`'],
 		['bash -c with a positional argument', '!`bash -c \'echo "$1"\' _ $ARGUMENTS`'],
@@ -1193,3 +1192,151 @@ describe('substituteEscaped where the shell reads a word again: lexing, wrappers
 		},
 	)
 })
+
+describe('substituteEscaped in a command that defines a shell function', () => {
+	const refused: [string, string][] = [
+		['a function handing its argument to trap', '!`f() { trap "$1" EXIT; }; f $ARGUMENTS`'],
+		[
+			'a function handing its argument to declare -i',
+			'!`f() { declare -i n="$1"; }; f $ARGUMENTS`',
+		],
+		['a function with arithmetic', '!`f() { echo $(( $1 )); }; f $ARGUMENTS`'],
+		['the function keyword', '!`function f { eval "$1"; }; f $ARGUMENTS`'],
+		['the function keyword with parentheses', '!`function f() { eval "$1"; }\nf $ARGUMENTS`'],
+		['a definition after the value', '!`echo $ARGUMENTS; f() { :; }`'],
+		['spaced parentheses', '!`f ( ) { trap "$1" EXIT; }; f $ARGUMENTS`'],
+		['a definition on a later line', '!`echo a\ng()\n{ eval "$1"; }\ng $ARGUMENTS`'],
+		['local inside a function', '!`f() { local n=$ARGUMENTS; echo $n; }; f`'],
+		['a definition behind a pipe', '!`true | f() { :; }; echo $ARGUMENTS`'],
+	]
+	it.each(refused)('refuses %s', (_name, template) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: 'EXIT' }, { dialect: 'bash' })).toThrow(
+			/defines a shell function/,
+		)
+	})
+
+	it('keeps a whole number and a template without a function', () => {
+		expect(() =>
+			substituteEscaped(
+				'!`f() { echo $(( $1 + 1 )); }; f $ARGUMENTS`',
+				{ $ARGUMENTS: '5' },
+				{ dialect: 'bash' },
+			),
+		).not.toThrow()
+		expect(() =>
+			substituteEscaped(
+				'!`echo function $ARGUMENTS; echo $(date)`',
+				{ $ARGUMENTS: 'a b' },
+				{ dialect: 'bash' },
+			),
+		).not.toThrow()
+	})
+})
+
+// Every form where a value could be read as code again, run in a real bash with a harmless
+// value: the load is refused, or the value reaches the command as inert text and the marker
+// file (what the value would create if it ran as code) never appears.
+describe.skipIf(process.platform === 'win32')(
+	'a value cannot be read again as code (real bash)',
+	() => {
+		const forms: [string, string][] = [
+			['a function', 'f() { eval "$1"; }; f $ARGUMENTS'],
+			['an alias', 'shopt -s expand_aliases; alias a="eval $ARGUMENTS"; a'],
+			['arithmetic command', '(( x = $ARGUMENTS ))'],
+			['arithmetic expansion', 'echo $(( $ARGUMENTS ))'],
+			['array subscript', 'a[$ARGUMENTS]=1'],
+			['declare -i', 'declare -i n=$ARGUMENTS; echo $n'],
+			['${v:-word}', 'echo ${v:-$ARGUMENTS}'],
+			['${v:=word}', 'echo ${v:=$ARGUMENTS}'],
+			['${v/pat/rep}', 'v=abc; echo ${v/b/$ARGUMENTS}'],
+			['${v:offset}', 'v=abcdef; echo ${v:$ARGUMENTS}'],
+			['here-doc unquoted', 'cat <<EOF\n$ARGUMENTS\nEOF'],
+			['here-doc quoted', "cat <<'EOF'\n$ARGUMENTS\nEOF"],
+			['here-string into cat', 'cat <<< $ARGUMENTS'],
+			['process substitution', 'cat <(echo $ARGUMENTS)'],
+			['process substitution into shell', 'bash < <(echo $ARGUMENTS)'],
+			['find -exec', 'find . -maxdepth 0 -exec echo $ARGUMENTS ;'],
+			['find -exec sh -c', 'find . -maxdepth 0 -exec sh -c $ARGUMENTS ;'],
+			['env -S', 'env -S $ARGUMENTS'],
+			['env', 'env $ARGUMENTS'],
+			['sudo', 'sudo -n $ARGUMENTS'],
+			['nohup', 'nohup $ARGUMENTS'],
+			['timeout', 'timeout 5 $ARGUMENTS'],
+			['timeout sh -c', 'timeout 5 sh -c $ARGUMENTS'],
+			['nice', 'nice -n 5 $ARGUMENTS'],
+			['ionice', 'ionice -c 3 $ARGUMENTS'],
+			['chroot', 'chroot / $ARGUMENTS'],
+			['xargs', 'echo x | xargs $ARGUMENTS'],
+			['xargs sh -c', 'echo x | xargs sh -c $ARGUMENTS'],
+			['parallel', 'parallel echo ::: $ARGUMENTS'],
+			['awk code', 'awk $ARGUMENTS'],
+			['awk -e', 'awk -e $ARGUMENTS'],
+			['perl -e', 'perl -e $ARGUMENTS'],
+			['python -c', 'python3 -c $ARGUMENTS'],
+			['node -e', 'node -e $ARGUMENTS'],
+			['eval', 'eval $ARGUMENTS'],
+			['trap', 'trap $ARGUMENTS EXIT'],
+			['bash -c', 'bash -c $ARGUMENTS'],
+			['sh -c in quotes', 'sh -c "$ARGUMENTS"'],
+			['source', 'source $ARGUMENTS'],
+			['printf -v', 'printf -v out %s $ARGUMENTS; echo $out'],
+			['read', 'read $ARGUMENTS < /dev/null'],
+			['test -v', '[ -v $ARGUMENTS ]'],
+			['[[ arithmetic', '[[ $ARGUMENTS -eq 1 ]]'],
+			['let', 'let $ARGUMENTS'],
+			['plain echo', 'echo $ARGUMENTS'],
+			['plain echo in quotes', 'echo "$ARGUMENTS"'],
+			['plain echo in single quotes', "echo '$ARGUMENTS'"],
+			['command substitution', 'echo $(echo $ARGUMENTS)'],
+			['stored then evaluated', 'v=$ARGUMENTS; eval "$v"'],
+			['export name', 'export $ARGUMENTS'],
+			['for loop', 'for i in $ARGUMENTS; do echo $i; done'],
+			['case', 'case $ARGUMENTS in *) echo hit;; esac'],
+		]
+		const dir = mkdtempSync(join(tmpdir(), 'inline-shell-table-'))
+		// Each value would, if read as code, create a marker file in the scratch folder.
+		const marker = (n: number) => join(dir, `m${n}`)
+		const values = (n: number): string[] => [
+			`touch ${marker(n)}`,
+			`$(touch ${marker(n)})`,
+			`x; touch ${marker(n)}`,
+			`a[\$(touch ${marker(n)})]`,
+			`EXIT; touch ${marker(n)}`,
+		]
+		let n = 0
+		for (const [name, form] of forms) {
+			const id = ++n
+			it(`${name}: refused, or the value stays inert`, () => {
+				for (const value of values(id)) {
+					let command: string | undefined
+					try {
+						const out = substituteEscaped(
+							`!\`${form}\``,
+							{ $ARGUMENTS: value },
+							{ dialect: 'bash' },
+						)
+						command = commands(out)[0]
+					} catch (error) {
+						expect(error).toBeInstanceOf(InlineShellError)
+						continue
+					}
+					try {
+						execFileSync('bash', ['-c', command as string], {
+							cwd: dir,
+							encoding: 'utf8',
+							stdio: 'pipe',
+							timeout: 20_000,
+							env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir },
+						})
+					} catch {
+						// A command that fails is fine; only a marker proves the value ran as code.
+					}
+					expect(existsSync(marker(id))).toBe(false)
+				}
+			})
+		}
+		it('cleans up', () => {
+			rmSync(dir, { recursive: true, force: true })
+		})
+	},
+)
