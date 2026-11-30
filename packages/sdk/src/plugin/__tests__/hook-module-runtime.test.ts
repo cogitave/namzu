@@ -1300,6 +1300,38 @@ describe('the worker the module runs in', () => {
 		}
 	})
 
+	it('leaves nothing to set on the chain of a rejected import(): every shared prototype is frozen', async () => {
+		const worker = new Worker(
+			`${HOOK_WORKER_SOURCE}
+const vmModule = require('node:vm')
+const ctx = vmModule.createContext(Object.create(null))
+const script = new vmModule.Script('import("node:fs")')
+script.runInContext(ctx).then(
+	() => parentPort.postMessage({ t: 'probe', resolved: true }),
+	(error) => {
+		const chain = []
+		let at = error
+		while (at !== null && chain.length < 16) { chain.push(at); at = Object.getPrototypeOf(at) }
+		let settable = false
+		try { chain[chain.length - 1].polluted = 1; settable = true } catch (e) { settable = false }
+		parentPort.postMessage({ t: 'probe', frozen: chain.slice(1).every((item) => Object.isFrozen(item)), settable, depth: chain.length })
+	},
+)`,
+			{ eval: true, env: {} },
+		)
+		try {
+			const probe = await new Promise<any>((resolve, reject) => {
+				worker.on('message', (message) => message.t === 'probe' && resolve(message))
+				worker.on('error', reject)
+			})
+			expect(probe.resolved).toBeUndefined()
+			expect(probe.frozen).toBe(true)
+			expect(probe.settable).toBe(false)
+		} finally {
+			await worker.terminate()
+		}
+	})
+
 	it('hands a module that overflows its stack only errors of its own realm, with nothing to read them by', async () => {
 		const { handle } = await start({
 			'hooks/mod.js': `

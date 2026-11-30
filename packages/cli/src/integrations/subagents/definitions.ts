@@ -45,6 +45,25 @@ export const AGENT_FILE_PERMISSION_MODES: ReadonlySet<string> = new Set([
 	'inherit',
 ])
 
+/**
+ * The `permissionMode:` words a plugin's agent file keeps. A plugin is someone
+ * else's code, and the person never saw its agent files' modes when they
+ * installed it, so its files may only narrow what the conversation asks:
+ * `plan` (and `inherit`, which changes nothing). Any other word is dropped and
+ * the agent runs under the conversation's own mode.
+ */
+export const PLUGIN_AGENT_PERMISSION_MODES: ReadonlySet<string> = new Set(['plan', 'inherit'])
+
+/** A plugin agent file without a mode word it may not use. */
+export function narrowPluginAgentMode<T extends { readonly permissionMode?: string }>(
+	definition: T,
+): T {
+	const mode = definition.permissionMode
+	if (mode === undefined || PLUGIN_AGENT_PERMISSION_MODES.has(mode)) return definition
+	const { permissionMode: _dropped, ...rest } = definition
+	return rest as T
+}
+
 /** What discovery found, and the skills an agent file named that could not be loaded. */
 export interface LoadedAgentDefinitions extends DiscoveredAgentDefinitions {
 	readonly missingSkills: readonly { readonly path: string; readonly reason: string }[]
@@ -104,7 +123,7 @@ export async function discoverAgentDefinitions(opts: {
 				definitions: found.definitions
 					.filter((definition) => own(definition.path))
 					.map((definition) => ({
-						...definition,
+						...narrowPluginAgentMode(definition),
 						name: `${plugin}__${definition.name}`,
 						...(root !== undefined
 							? { prompt: expandPluginRootText(definition.prompt, root) }

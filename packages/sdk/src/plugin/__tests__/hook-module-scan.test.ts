@@ -495,3 +495,55 @@ describe('a hooks module in the common layout, read with the plugin', () => {
 		)
 	})
 })
+
+describe('what the worker reads is what the scan reads', () => {
+	// Line 1 opens a template for a module and a comment for a script; the last line closes it the same way.
+	const HIDDEN = [
+		'let tmpl = y <!--y; const t = `',
+		'function register(on) { on("classic.UserPromptSubmit", () => ({ additionalContext: ["hidden"] })) }',
+		"--> `; export function register(on) { on('classic.SessionStart', () => ({})) }",
+	].join('\n')
+
+	it('refuses text where <!-- or --> hides code from a module reader', () => {
+		const result = scan(HIDDEN)
+		expect(result.program).toBeUndefined()
+		expect(refused(result).join('|')).toContain('<!--')
+	})
+
+	it('refuses a line-start --> as well', () => {
+		const result = scan(
+			"export function register(on) { on('classic.SessionStart', () => ({})) }\nlet a = 1\n--> a\n",
+		)
+		expect(result.program).toBeUndefined()
+		expect(refused(result).length).toBeGreaterThan(0)
+	})
+
+	it('still reads clean where the markers are not comments to either reader', () => {
+		const clean = scan(
+			[
+				"const s = '<!-- not a comment -->'",
+				'const t = `',
+				'<!-- html -->',
+				'--> still text',
+				'`',
+				'const r = /<!--/',
+				'// <!-- in a comment',
+				'/* <!-- and',
+				'--> in a block comment */',
+				'let n = 3',
+				'while (n --> 0) {}',
+				"export function register(on) { on('classic.SessionStart', () => ({})) }",
+			].join('\n'),
+		)
+		expect(refused(clean)).toEqual([])
+		expect(clean.program).toBeDefined()
+	})
+
+	it('compiles the same wrapper text the worker does', async () => {
+		const { HOOK_WORKER_SOURCE } = await import('../hook-module/worker-source.js')
+		const { WORKER_WRAPPER_HEAD, WORKER_WRAPPER_TAIL } = await import('../hook-module/scan.js')
+		expect(HOOK_WORKER_SOURCE).toContain(
+			`'${WORKER_WRAPPER_HEAD}' + source + '${WORKER_WRAPPER_TAIL.replace('\n', '\\n')}'`,
+		)
+	})
+})

@@ -43,6 +43,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { type as osType, release } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 import {
 	type CommandShell,
 	hostCommandShell,
@@ -288,7 +289,11 @@ export function localIsoDate(now: Date, zoneName?: string): string {
 
 async function git(cwd: string, args: readonly string[]): Promise<string | null> {
 	try {
-		const { stdout } = await run('git', [...args], { cwd, timeout: GIT_TIMEOUT_MS })
+		const { stdout } = await run('git', [...args], {
+			cwd,
+			timeout: GIT_TIMEOUT_MS,
+			env: hostGitEnv(),
+		})
 		const out = stdout.trim()
 		return out.length > 0 ? out : null
 	} catch {

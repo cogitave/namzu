@@ -39,6 +39,7 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 
 import { type PrepareStep, turnContextEntries, wrapUntrusted } from '@namzu/sdk'
 
@@ -73,6 +74,7 @@ async function git(cwd: string, args: readonly string[]): Promise<string[] | nul
 			cwd,
 			timeout: GIT_TIMEOUT_MS,
 			maxBuffer: GIT_MAX_BUFFER,
+			env: hostGitEnv(),
 		})
 		return stdout
 			.split('\n')

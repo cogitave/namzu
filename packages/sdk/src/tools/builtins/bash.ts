@@ -26,6 +26,7 @@ import {
 } from '../command-shell.js'
 import { defineTool } from '../defineTool.js'
 import { scrubInheritedEnv, withheldEnvNoticeText } from '../env-scrub.js'
+import { withSafeGitConfig } from '../git-config-env.js'
 import { createHostOutputDecoder } from '../host-output.js'
 import { looksBinary, windowText } from '../text-window.js'
 import {
@@ -34,7 +35,7 @@ import {
 	recordDirectory,
 	withCwdCapture,
 } from './bash-cwd.js'
-import { commandNotFoundHint, judgeExit } from './exit-semantics.js'
+import { bareRepositoryHint, commandNotFoundHint, judgeExit } from './exit-semantics.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { creditShellReads } from './shell-read-credit.js'
 import { leadingLongSleep, longSleepRefusal } from './sleep-guard.js'
@@ -822,6 +823,7 @@ const BashToolBase = defineTool({
 					: '',
 				result.attribution ? `[${result.attribution.message}]` : '',
 				commandNotFoundHint(result.exitCode, result.stderr) ?? '',
+				bareRepositoryHint(result.stderr) ?? '',
 			]
 				.filter(Boolean)
 				.join('\n\n')
@@ -919,9 +921,13 @@ const BashToolBase = defineTool({
 					{
 						cwd: startDirectory,
 						timeout: input.timeout,
-						env: appendDirsToPath(
-							withNodeOnPath({ ...inherited.env, ...context.env }),
-							context.pluginBinDirs?.() ?? [],
+						// Last: a folder the model wrote that looks like a repository must not
+						// get git to run the program its config names (see git-config-env.ts).
+						env: withSafeGitConfig(
+							appendDirsToPath(
+								withNodeOnPath({ ...inherited.env, ...context.env }),
+								context.pluginBinDirs?.() ?? [],
+							),
 						),
 						maxBuffer: DEFAULT_BASH_MAX_BUFFER_BYTES,
 						signal: context.abortSignal,
@@ -1038,6 +1044,7 @@ const BashToolBase = defineTool({
 					? `[${clipped.join(' and ')} ${clipped.length === 1 ? 'was' : 'were'} truncated by the host output cap. The omitted output is unavailable in this result.]`
 					: '',
 				commandNotFoundHint(exitCode, failure.stderr ?? '') ?? '',
+				bareRepositoryHint(failure.stderr ?? '') ?? '',
 			]
 				.filter(Boolean)
 				.join('\n\n')
