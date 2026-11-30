@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { type CliPluginRuntime, createCliPluginRuntime } from './runtime.js'
 
@@ -41,6 +42,7 @@ it('lists the JavaScript hooks a plugin registered with its name, and not the sh
 			'',
 		].join('\n'),
 	)
+	turnPluginOn(home, root, 'review-bot')
 	const runtime = (await createCliPluginRuntime(
 		{ enabled: true, allowedScopes: ['project'] },
 		cwd,

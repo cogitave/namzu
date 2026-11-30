@@ -185,13 +185,13 @@ export async function readPluginFileSources(options: {
 		agents.push(...a.dirs)
 		problems.push(...c.problems, ...a.problems)
 	}
-	const fromFolder = async (dir: string, authority: string): Promise<void> => {
+	const fromFolder = async (dir: string, authority: string, missing = true): Promise<void> => {
 		try {
 			const rootDir = await resolveWithinReal(authority, dir)
 			const manifest = await loadPluginManifest(rootDir, { skillsSupported: true })
 			// A disabled plugin still holds its name, as it does in the runtime.
 			names.add(manifest.name)
-			if (!settings.read({ rootDir, name: manifest.name })) return
+			if (!settings.read({ rootDir, name: manifest.name }, missing)) return
 			take(manifest, rootDir)
 		} catch (error) {
 			// The runtime reports a broken plugin when it starts. Here it only
@@ -201,7 +201,7 @@ export async function readPluginFileSources(options: {
 			)
 		}
 	}
-	for (const { dir, authority } of found) await fromFolder(dir, authority)
+	for (const { dir, authority } of found) await fromFolder(dir, authority, authority !== cwd)
 	// Installed plugins: the same ones the runtime admits, and a name a
 	// hand-placed or `--plugin-dir` plugin already holds is not theirs.
 	if (config?.enabled === true) {

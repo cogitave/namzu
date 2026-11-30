@@ -517,6 +517,14 @@ function resolveConfigWithProvenance(
 		locked.includes('hooks'),
 	)
 	assertAutoModelHasDefault(merged.config, merged.provenance)
+	// Plugins are on unless a layer says `enabled: false`. A plugin a project
+	// carries still starts off until the person turns it on (see
+	// `PluginSettingsStore.read`), so this default runs nothing by itself.
+	if (merged.config.plugins?.enabled === undefined) {
+		const provenance = merged.provenance as Record<string, unknown>
+		merged.config = { ...merged.config, plugins: { ...merged.config.plugins, enabled: true } }
+		if (provenance.plugins === undefined) provenance.plugins = { kind: 'default' }
+	}
 	return merged
 }
 

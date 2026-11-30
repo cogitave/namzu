@@ -275,10 +275,10 @@ describe('the switches', () => {
 		}
 	})
 
-	it('says plugins are off when plugins.enabled is not on', async () => {
+	it('says plugins are off when plugins.enabled is false', async () => {
 		put(
 			join(home, '.namzu', 'config.yaml'),
-			'hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: only.sh\n',
+			'plugins:\n  enabled: false\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: only.sh\n',
 		)
 		try {
 			const report = await describeFolderHooks({ ...base(), trusted: true })

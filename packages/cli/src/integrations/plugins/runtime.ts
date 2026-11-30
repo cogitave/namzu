@@ -532,10 +532,12 @@ export async function createCliPluginRuntime(
 				}
 				installed.push(plugin)
 				noteLayoutFindings(plugin)
-				const enabled = settings.read({
-					rootDir: plugin.rootDir,
-					name: plugin.manifest.name,
-				})
+				// A project plugin the person never turned on stays off: the folder
+				// came with the repository, and enabling it would run its code.
+				const enabled = settings.read(
+					{ rootDir: plugin.rootDir, name: plugin.manifest.name },
+					scope !== 'project',
+				)
 				if (enabled) await manager.enable(plugin.id)
 			}
 		}
