@@ -1778,7 +1778,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'helpers-workflows',
 			keywords: ['Let the model hand a task back', 'hand back', 'handback'],
-			default: false,
+			default: true,
 		},
 	),
 	d(
@@ -1933,7 +1933,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'long-conversations',
 			keywords: ['Shorten while idle', 'idle compaction'],
-			default: false,
+			default: true,
 			requires: {
 				path: 'compaction.promptCacheTtl',
 				is: '1h',
@@ -2035,7 +2035,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'memory',
 			keywords: ['identifier grounding', 'ids', 'ticket numbers', 'Check ids against memory'],
-			default: false,
+			default: true,
 		},
 	),
 	d(

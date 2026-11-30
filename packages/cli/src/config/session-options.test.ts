@@ -181,6 +181,7 @@ describe('flag precedence', () => {
 	it('builds nothing but the learning default for an empty configuration', () => {
 		expect(sessionOptionsFromConfig({}, { cwd: '/w' })).toEqual({
 			learningObservations: true,
+			handBack: true,
 		})
 	})
 })
