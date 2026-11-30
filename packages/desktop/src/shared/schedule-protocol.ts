@@ -504,3 +504,45 @@ export function readScheduleService(value: unknown): ScheduleServiceAnswer | und
 		...(heartbeatAt ? { heartbeatAt } : {}),
 	}
 }
+
+/**
+ * The four actions the Scheduled screen can ask for. They go to the engine's own lifecycle functions
+ * (the ones the terminal commands call), and the engine's answer is one fixed shape: whether the step
+ * was done and one plain line to show. The request is `{ id }` and nothing else.
+ */
+export const SCHEDULE_ACTION_METHODS = {
+	pause: 'namzu/schedule/pause',
+	resume: 'namzu/schedule/resume',
+	run: 'namzu/schedule/run',
+	delete: 'namzu/schedule/delete',
+} as const
+
+export type ScheduleActionName = keyof typeof SCHEDULE_ACTION_METHODS
+
+export const SCHEDULE_ACTION_NAMES: readonly ScheduleActionName[] = [
+	'pause',
+	'resume',
+	'run',
+	'delete',
+]
+
+export function isScheduleActionName(value: unknown): value is ScheduleActionName {
+	return typeof value === 'string' && (SCHEDULE_ACTION_NAMES as readonly string[]).includes(value)
+}
+
+export interface ScheduleActionAnswer {
+	v: 1
+	ok: boolean
+	message: string
+	state?: string
+}
+
+/** An action's answer; undefined when it is not one. */
+export function readScheduleAction(value: unknown): ScheduleActionAnswer | undefined {
+	const r = record(value)
+	if (!r || r.v !== 1 || typeof r.ok !== 'boolean') return undefined
+	const message = text(r.message, 500)
+	if (!message) return undefined
+	const state = text(r.state, 40)
+	return { v: 1, ok: r.ok, message, ...(state ? { state } : {}) }
+}
