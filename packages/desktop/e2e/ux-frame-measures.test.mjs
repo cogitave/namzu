@@ -174,16 +174,18 @@ for (const tabs of ["shown", "hidden"]) {
 			for (const [name, r] of [["New conversation", m.newConversation], ["a project", m.project], ["a conversation", m.conversation]]) {
 				const high = name === "a conversation" ? 28 : 32;
 				assert.equal(r.h, high, `${tag}: ${name} row is ${high} high`);
-				assert.equal(r.x, 8, `${tag}: ${name} row starts at x 8`);
+				// A conversation sits under its project, inset on a guide line, so its box and label start further in.
+				const nested = name === "a conversation";
+				assert.equal(r.x, nested ? 29 : 8, `${tag}: ${name} row starts at x ${nested ? 29 : 8}`);
 				assert.equal(r.right, 277, `${tag}: ${name} row ends at x 277`);
-				assert.equal(r.label, 44, `${tag}: ${name} label starts at x 44`);
+				assert.equal(r.label, nested ? 65 : 44, `${tag}: ${name} label starts at x ${nested ? 65 : 44}`);
 				assert.equal(r.radius, "10px", `${tag}: ${name} row's corners are 10`);
 			}
 			assert.equal(m.newConversation.y - m.chrome.bottom, 8, `${tag}: the first row starts 8 under the header band`);
 			assert.equal(m.pal.y - m.newConversation.y, 34, `${tag}: two neighbouring rows' tops are 34 apart (navigation)`);
 			assert.equal(m.conversation.y - m.project.y, 33, `${tag}: a conversation's top is 33 under its project's top (32 high and 1 apart)`);
 			assert.equal(m.pal.label, 44, `${tag}: a Pal row's label starts at x 44`);
-			assert.equal(m.mark.x, 18, `${tag}: the state mark's slot starts at x 18`);
+			assert.equal(m.mark.x, 39, `${tag}: the state mark's slot starts at x 39, 10 in from its inset row`);
 			assert.equal(m.mark.w, 16, `${tag}: and is 16 wide`);
 			assert.equal(m.project.icon.x, 18, `${tag}: a project's folder is in the same slot`);
 			assert.equal(m.conversationBackground, "rgba(241, 243, 247, 0.16)", `${tag}: the selected row is 16 percent of the text colour (dark)`);
@@ -222,34 +224,15 @@ for (const tabs of ["shown", "hidden"]) {
 			// F. The foot: 45 high, 28 buttons.
 			checkSidebar(m, tag);
 
-			// B. Settings: the main pane gets the same line at the same y; the sidebar rows follow the same rhythm.
+			// B. Settings is a dialog over the frame, not a page with a sidebar of its own: it opens, lists its sections, and leaves the frame's numbers as they were.
 			await w.page.locator(".sidebar-foot").getByRole("button", { name: "Settings", exact: true }).click();
 			await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toBeVisible({ timeout: T });
+			await w.page.keyboard.press("Escape");
+			await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0, { timeout: T });
 			await settled(w);
-			const settings = await w.page.evaluate(MEASURE);
-			assert.equal(settings.settingsHeader.h, 36, "Settings: the sidebar header is 36 high");
-			assert.equal(settings.settingsHeader.bottom, m.chrome.bottom, "Settings: the header ends where the conversation's does");
-			assert.equal(settings.settingsHeaderShadow, "none", "Settings: its sidebar header draws no line");
-			assert.equal(settings.paneLine.height, "36px", "Settings: the main pane has the 36 band");
-			assert.match(settings.paneLine.shadow, /0px -1px 0px 0px inset$/, "Settings: with the 1px line inside it");
-			assert.equal(settings.workspace.y + 36, m.topbar.bottom, "Settings: the line is at the same y as a conversation's");
-			assert.ok(settings.settingsRows.length > 0, "Settings lists its sections");
-			const settingsTop = await w.page.evaluate(() => ({
-				page: document.querySelector(".settings-page").getBoundingClientRect().top,
-				heading: document.querySelector(".settings-page-header").getBoundingClientRect().top,
-			}));
-			assert.equal(settingsTop.page, settings.workspace.y + 36, "Settings: the page starts under the 36 band");
-			assert.ok(settingsTop.heading - settingsTop.page >= 20, "Settings: its first heading has room under the line");
-			for (const [index, row] of settings.settingsRows.entries()) {
-				assert.equal(row.h, 32, "Settings: a section row is 32 high");
-				assert.equal(row.x, 8, "Settings: a row starts at x 8");
-				assert.equal(row.right, 277, "Settings: and ends at x 277");
-				assert.equal(row.label, 44, "Settings: its label starts at x 44");
-				assert.equal(row.radius, "10px", "Settings: its corners are 10");
-				if (index > 0) assert.equal(row.y - settings.settingsRows[index - 1].y, 34, "Settings: rows are 34 apart");
-			}
-			assert.equal(settings.settingsRows[0].y - settings.settingsHeader.bottom, 8, "Settings: the first row is 8 under the band");
-			checkSidebar(settings, "Settings", { header: false });
+			const after = await w.page.evaluate(MEASURE);
+			assert.equal(after.chrome.bottom, m.chrome.bottom, "Settings closed: the header band ends where it did");
+			assert.equal(after.topbar.bottom, m.topbar.bottom, "Settings closed: and so does the main header");
 			failed = false;
 		} finally {
 			await dispose(w, { failed });

@@ -704,6 +704,13 @@
 /* The display face: pixel letters, shape Square, one static weight. Its vertical metrics are the
    sans face's (same ascent, descent and a 532 against 530 x-height), so a line that mixes the two
    keeps its baseline and its height. */
+@font-face {
+	font-family: "Geist Pixel";
+	font-style: normal;
+	font-weight: 400;
+	font-display: block;
+	src: url("/fonts/GeistPixel-Square.woff2") format("woff2");
+}
 /* The brand face: Geist Serif Regular, one static weight, for the word Namzu and nothing else. */
 @font-face {
 	font-family: "Geist Serif";
@@ -711,13 +718,6 @@
 	font-weight: 400;
 	font-display: block;
 	src: url("/fonts/GeistSerif-Regular.woff2") format("woff2");
-}
-@font-face {
-	font-family: "Geist Pixel";
-	font-style: normal;
-	font-weight: 400;
-	font-display: block;
-	src: url("/fonts/GeistPixel-Square.woff2") format("woff2");
 }
 :root[data-interface-font="system"] {
 	--font-sans: var(--font-sans-system);

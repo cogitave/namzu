@@ -198,7 +198,7 @@ test("an update shows in the foot and, collapsed, in the rail, with the same nam
 	}
 });
 
-test("Home is the sidebar's New conversation row; on a page with its own sidebar the foot carries Home", { timeout: 280000 }, async () => {
+test("Home is the sidebar's New conversation row, and Settings is a dialog over the frame", { timeout: 280000 }, async () => {
 	const w = await createWorld({ tabs: "hidden" });
 	let failed = true;
 	try {
@@ -206,14 +206,13 @@ test("Home is the sidebar's New conversation row; on a page with its own sidebar
 		await openProject(w);
 		await size(w, 1280, 820);
 		await open(w);
-		await w.page.getByRole("button", { name: "Settings", exact: true }).click();
+		await w.page.locator(".sidebar-foot").getByRole("button", { name: "Settings", exact: true }).click();
 		const sections = w.page.getByRole("navigation", { name: "Settings sections" });
 		await expect(sections).toBeVisible({ timeout: T });
 		await expect(w.page.locator(".navigation-rail")).toHaveCount(0);
-		const foot = w.page.locator(".sidebar-foot");
-		await expect(foot.getByRole("button", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
-		await foot.getByRole("button", { name: "Home", exact: true }).click();
+		await w.page.keyboard.press("Escape");
 		await expect(sections).toHaveCount(0, { timeout: T });
+		await w.page.locator(".sidebar-new-conversation").click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		failed = false;
 	} finally {

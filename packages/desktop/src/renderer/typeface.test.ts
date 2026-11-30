@@ -34,8 +34,8 @@ describe('the @font-face rules', () => {
 			{ family: 'Geist', style: 'normal', weight: '100 900', display: 'block' },
 			{ family: 'Geist', style: 'italic', weight: '100 900', display: 'block' },
 			{ family: 'Geist Mono', style: 'normal', weight: '100 900', display: 'block' },
-			{ family: 'Geist Serif', style: 'normal', weight: '400', display: 'block' },
 			{ family: 'Geist Pixel', style: 'normal', weight: '400', display: 'block' },
+			{ family: 'Geist Serif', style: 'normal', weight: '400', display: 'block' },
 		])
 	})
 
