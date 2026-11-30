@@ -25,6 +25,7 @@ import {
 	costCommand,
 	createLazyPalCommand,
 	createLazyWorktreeCommand,
+	debugCommand,
 	doctorCommand,
 	drainCommand,
 	evalCommand,
@@ -68,6 +69,7 @@ import type { ZenCatalogueRefresh } from './integrations/providers/zen-catalogue
 import type { ResolvedLogging } from './logging.js'
 import { type FormatName, createFormatter, isFormatName } from './output/index.js'
 import { PERMISSION_MODE_NAMES } from './permissions/mode-names.js'
+import { beginStartupRecord, startupSince, startupTime } from './startup-record.js'
 import { CLI_VERSION } from './version.js'
 
 /** The root options that only `exec` takes after the command name. */
@@ -406,7 +408,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// Required by Commander 14 so subcommands (doctor) can opt into
 		// passThroughOptions for unparsed argument forwarding.
 		.hook('preAction', async (command, action) => {
-			rt ??= await import('./cli-runtime.js')
+			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
 			// `namzu resume <flags>`: the launch options given after the subcommand
 			// are folded into the root's, which is where the launch reads them. A
 			// flag given on both sides is not an error: the one after `resume`
@@ -794,6 +796,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		peersCommand,
 		sendCommand,
 		watchCommand,
+		debugCommand,
 		doctorCommand,
 		execCommand,
 		learnCommand,
@@ -826,6 +829,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 							def === worktreeCommand ||
 							def === mcpCommand ||
 							def === archiveCommand ||
+							def === debugCommand ||
 							def === costCommand
 						? getRecoveryContext
 						: def === palCommand ||
@@ -925,6 +929,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		pickConversation = false,
 	): Promise<void> => {
 		if (process.stdout.isTTY) {
+			beginStartupRecord('tui', CLI_VERSION)
 			const launchOpts = program.opts<{
 				dangerouslySkipPermissions?: boolean
 				allowDangerouslySkipPermissions?: boolean
@@ -1337,7 +1342,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			bindTrustedProjectContext(tuiCtx, (cwd) =>
 				buildTuiContext(resolveTrustedProjectContext(commandCtx, cwd), cwd),
 			)
-			const { launchTui } = await import('./tui/index.js')
+			const { launchTui } = await startupTime(
+				'cli_setup.tui_import',
+				() => import('./tui/index.js'),
+			)
+			startupSince('cli_setup', 'main')
 			const resumeCommand = launchOpts.outputSchema
 				? ([
 						...(opts.resumeCommand ?? ['namzu']),

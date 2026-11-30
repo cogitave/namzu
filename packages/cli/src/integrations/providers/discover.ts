@@ -15,6 +15,7 @@
 
 import { EnvCredentialProvider } from '@namzu/sdk'
 
+import { startupNow, startupSpan, startupTimeSync } from '../../startup-record.js'
 import { hasApiCredential } from './access.js'
 import type { ApiKeyHelper } from './api-key-helper.js'
 import {
@@ -207,8 +208,9 @@ export async function discoverProviders(
 		opts.windowsHome !== undefined
 			? opts.windowsHome
 			: opts.home === undefined
-				? wslWindowsHome(env)
+				? startupTimeSync('discovery.windows_home', () => wslWindowsHome(env))
 				: null
+	const credentialReadsAt = startupNow()
 	const geminiCredentials = readGeminiFileCredentialCandidates(opts.home, env, windowsHome)
 
 	// Read both credential sources once, up front, so the loop body stays
@@ -276,6 +278,7 @@ export async function discoverProviders(
 			? candidate
 			: current
 	}, null)
+	startupSpan('discovery.credential_reads', credentialReadsAt)
 
 	// Local servers are asked at the same moment, so a machine with none costs one deadline
 	// rather than one per server. Each answer is only read for a provider with no other source.
