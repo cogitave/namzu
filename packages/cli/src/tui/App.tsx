@@ -7508,7 +7508,6 @@ function AppBody({
 							// The browser tools, when the config did not switch them off. The
 							// profile is the one `/browser profile` chose, else the config's.
 							...(browserOptions ? { browser: browserOptions } : {}),
-							// The code index tool: on unless the config switched it off.
 							// The code index (on unless switched off) and opening pages, as the host table says
 							// for the terminal; laid over the resolver's value, never merged with it.
 							...toolOptionsFromConfig(activeCtx, HOSTS.terminal),
