@@ -1174,6 +1174,8 @@ export function createCliAcpRuntime(
 				const liveConfig = () =>
 					(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd).config
 				candidate = await deps.createSession(prefs, probe.detected, {
+					// What a background command did between prompts rides with the next prompt, as a monitor's events do.
+					jobExitsInInbox: true,
 					...(palEnvironment ? { palEnvironment } : {}),
 					// The desktop shows what a turn writes in its Browser and Files panes; the model is told so.
 					...(runtimeOptions.announce && !palEnvironment ? { desktop: true } : {}),
