@@ -14,6 +14,7 @@ import type { Logger } from '../utils/logger.js'
 import { describeDangerousFinding } from './dangerous-commands.js'
 import { dangerousFindingFor, evaluateRule } from './rules.js'
 import type { ShellDialect } from './shell-lexer.js'
+import { withShellSession } from './shell-session-state.js'
 
 export interface ToolCallContext {
 	readonly toolName: string
@@ -32,6 +33,12 @@ export interface ToolCallContext {
 	 * omitted, it is read the same as a host-defined tool.
 	 */
 	readonly toolSource?: ToolSourceRef
+	/**
+	 * The shell session the call runs in. The gate reads a command line with
+	 * the integer names earlier lines of that session declared (see
+	 * `shell-session-state.ts`), in every rule, predicates included.
+	 */
+	readonly sessionId?: string
 }
 
 /**
@@ -250,6 +257,10 @@ export class AuthorizationGate {
 	}
 
 	evaluate(ctx: ToolCallContext): GateEvaluationResult {
+		return withShellSession(ctx.sessionId, () => this.evaluateIn(ctx))
+	}
+
+	private evaluateIn(ctx: ToolCallContext): GateEvaluationResult {
 		if (!this.enabled) {
 			return {
 				decision: 'review',

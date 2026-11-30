@@ -33,6 +33,7 @@ Without `-p` the prompt is the first message of the interactive session, sent on
 | `--input-format text\|stream-json` | how piped input is read |
 | `--max-budget-usd <n>` | stop when the priced spend reaches n dollars |
 | `--mcp-config <file>` | add tool servers for this run |
+| `--add-dir <path>` | another folder the file tools may reach for this run, repeatable ([Adding a directory](add-dir.md#headless-runs)) |
 | `-c`, `--continue`; `-r`, `--resume <id>` | carry on an earlier conversation |
 | `--model`, `--provider`, `--effort`, `--fallback-model` | what answers |
 | `--permission-mode`, `--allowed-tools`, `--disallowed-tools` | what may run |
@@ -41,7 +42,7 @@ Without `-p` the prompt is the first message of the interactive session, sent on
 | `--browser` | offer the browser tools for this run only (off otherwise; nobody is at the window, see [The browser](browser.md#in-a-one-command-run)) |
 | `--bare`, `--settings`, `--debug-file` | minimal run, one more settings layer, a debug log file (read by the root, so they work before or after the prompt) |
 
-Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--add-dir`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. `namzu exec` is unchanged and is what scheduled jobs, workflow files and Desktop call.
+Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. `namzu exec` is unchanged and is what scheduled jobs, workflow files and Desktop call.
 
 ## Print-only options without `-p`
 

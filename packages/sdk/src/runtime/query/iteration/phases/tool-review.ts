@@ -657,6 +657,7 @@ export async function* runToolReview(
 				toolDef: ctx.tools.get(tc.name),
 				...dialectFor(tc.name),
 				...sourceFor(tc.name),
+				sessionId: ctx.recorder.sessionId,
 			}),
 		}))
 		for (const gr of gateResults) {
@@ -1065,6 +1066,7 @@ export async function* runToolReview(
 					toolDef: ctx.tools.get(tc.name),
 					...dialectFor(tc.name),
 					...sourceFor(tc.name),
+					sessionId: ctx.recorder.sessionId,
 				}).decision,
 		})
 		try {
@@ -1188,6 +1190,7 @@ export async function* runToolReview(
 						toolDef: ctx.tools.get(summary.name),
 						...dialectFor(summary.name),
 						...sourceFor(summary.name),
+						sessionId: ctx.recorder.sessionId,
 					})
 					if (gateResult.decision === 'allow') continue
 					const reason =

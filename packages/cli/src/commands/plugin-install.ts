@@ -21,7 +21,11 @@ import {
 } from '../integrations/plugins/enabled-records.js'
 import { FetchError, type FetchOptions } from '../integrations/plugins/fetch/git.js'
 import { fetchMarketplace } from '../integrations/plugins/fetch/index.js'
-import { type SourcePolicy, sourceRefusal } from '../integrations/plugins/fetch/policy.js'
+import {
+	type PolicyEntry,
+	type SourcePolicy,
+	sourceRefusal,
+} from '../integrations/plugins/fetch/policy.js'
 import {
 	type MarketplaceSource,
 	describeSource,
@@ -146,9 +150,9 @@ export interface PluginInstallDeps extends PluginRecordsDeps {
 	/** Test hook: called at each step of an install or update. */
 	readonly faults?: (step: InstallStep) => void
 	/** `plugins.blockedMarketplaces` from the user and managed files. */
-	readonly blockedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
 	/** `plugins.allowedMarketplaces` from the managed file: when set, the only marketplaces admitted. */
-	readonly allowedMarketplaces?: readonly string[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 	/** How downloads are made. Tests replace parts of it; a command never sets it. */
 	readonly fetch?: FetchOptions
 }

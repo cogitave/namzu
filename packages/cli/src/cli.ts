@@ -8,6 +8,7 @@
  */
 
 import { resolve } from 'node:path'
+import { applyPromptSettings, promptSettingsFromOptions } from './context/prompt-settings.js'
 import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
@@ -1141,6 +1142,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				return
 			}
 			const buildTuiContext = (resolvedCtx: ResolvedCommandContext, cwd: string) => {
+				// The clock and zone the screen draws are read before the first row is drawn, not when a session starts.
+				applyPromptSettings(promptSettingsFromOptions(resolvedCtx.config))
 				const launchMcp = runtime().launchMcpServers(
 					resolvedCtx.config.mcpServers,
 					launchOpts.mcpConfig ?? [],
@@ -1265,6 +1268,15 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.effort ? { savedEffort: resolvedCtx.config.effort } : {}),
 					...(resolvedCtx.config.closingSummary === false ? { closingSummary: false } : {}),
 					...(resolvedCtx.config.agentSettings === false ? { agentSettings: false } : {}),
+					...(resolvedCtx.config.instructionExcludes?.length
+						? { instructionExcludes: resolvedCtx.config.instructionExcludes }
+						: {}),
+					...(resolvedCtx.config.includeGitInstructions === false
+						? { includeGitInstructions: false }
+						: {}),
+					...(resolvedCtx.config.language ? { language: resolvedCtx.config.language } : {}),
+					...(resolvedCtx.config.timeZone ? { timeZone: resolvedCtx.config.timeZone } : {}),
+					...(resolvedCtx.config.timeFormat ? { timeFormat: resolvedCtx.config.timeFormat } : {}),
 					...(resolvedCtx.config.outputStyle
 						? { outputStyle: resolvedCtx.config.outputStyle }
 						: {}),
@@ -1596,8 +1608,21 @@ export function hoistExecLaunchFlags(
 		} else if (arg.startsWith('--settings=') || arg.startsWith('--debug-file=')) moved.push(arg)
 		else kept.push(arg)
 	}
-	if (moved.length === 0) return undefined
-	return [...args.slice(0, at), ...moved, 'exec', ...kept, ...(end === -1 ? [] : args.slice(end))]
+	// `namzu --add-dir <p> exec …`: the root flag names a folder for the run the
+	// command is about to make, and `exec` reads its own folders from its own
+	// words, so the root one is carried across rather than dropped.
+	const before: string[] = []
+	const carried: string[] = []
+	for (let i = 0; i < at; i++) {
+		const arg = args[i] as string
+		if (arg === '--add-dir') {
+			carried.push(arg)
+			if (i + 1 < at) carried.push(args[++i] as string)
+		} else if (arg.startsWith('--add-dir=')) carried.push(arg)
+		else before.push(arg)
+	}
+	if (moved.length === 0 && carried.length === 0) return undefined
+	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
 }
 
 function isCommandName(program: Command, name: string): boolean {

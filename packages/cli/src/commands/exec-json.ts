@@ -114,6 +114,7 @@ import {
 	buildGate,
 	launchMcpServers,
 	loadSkillsContext,
+	resolveAddDirs,
 	resolveWorkingDirectory,
 	unknownOptionMessage,
 } from './exec-flags.js'
@@ -301,6 +302,8 @@ export async function execJson(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
+	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	if ('error' in addDirs) return fail(addDirs.error)
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
 	const mcpServers = launchMcpServers(
 		ctx.config.mcpServers,
@@ -498,6 +501,7 @@ export async function execJson(
 			limitsFromFlags,
 			handBackFlag: flags.handBack,
 			mcpServers: mcpServers.servers,
+			additionalDirectories: addDirs.dirs,
 		}),
 		// What the person's settings turn on that a host decides: computer use when they turned
 		// it on (anything that needs a person is refused at once, nobody is here to answer),

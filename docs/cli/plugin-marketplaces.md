@@ -277,6 +277,9 @@ refuse (exit 77). An entry is one of:
 | `example.com` | that host and every subdomain of it |
 | `*.example.com` | every subdomain of that host, not the host itself |
 | `/work/market`, `file:/work/market` | that folder or file and what is under it (`/` names every local source) |
+| `{ address: "owner/repo", ref: "v1" }` | that repository at that branch, tag or commit id (see [Entries bound to a ref](#entries-bound-to-a-ref)) |
+| `{ hostPattern: "^git\\.corp\\.example$" }` | every source whose host the regular expression matches (see [Pattern entries](#pattern-entries)) |
+| `{ pathPattern: "^/work/" }` | every folder or file source whose path the regular expression matches |
 
 An entry is compared with the source's normalised address (lowercase, no scheme,
 sign-in details, port or `.git`, no trailing dot on the host, no `www.` on
@@ -312,6 +315,69 @@ plugins:
     - example.com
 ```
 
+### Entries bound to a ref
+
+An `{ address, ref }` entry names a repository (`owner/repo`, `owner/*` or `host/path`, never `*`, a
+bare host or a path) and a branch, tag or commit id.
+
+- **In the block list** it covers a source asked for at exactly that ref. It also covers a source
+  pinned to a commit id when the entry names a branch or tag, because a commit cannot be shown to lie
+  outside a branch without asking the host; an entry that names a commit id covers only that commit.
+  A catalog entry's `sha` counts as a pin. A source with no ref reads the default branch and is not
+  covered by an entry that names a ref: to refuse the repository, write the entry without `ref`.
+  An entry with no `ref` covers every ref, as the string form does.
+- **In the allow list** the ref is compared strictly, both ways. An entry with a ref admits only a
+  source at that ref. An entry with no ref (`owner/repo`, `owner/*`, `host/path`, as a string or as
+  `{ address }`) admits only a source with no ref: a source pinned to a branch, tag or commit id is not
+  admitted by it. To admit a pinned source, list each ref with its own `{ address, ref }` entry.
+  Entries that name no repository (`*`, a bare host, `*.host`, a path, a pattern), in either spelling, look at no ref.
+
+The ref is a branch, tag or commit id Namzu would pass to Git; anything else is refused when the
+settings load.
+
+```yaml
+plugins:
+  blockedMarketplaces:
+    - address: acme/tools
+      ref: main
+```
+
+### Pattern entries
+
+`{ hostPattern }` is a regular expression over the host of a remote source (`github.com` for a GitHub
+repository, the host a git or https address contacts), and `{ pathPattern }` one over the path of a
+folder or file source. A host pattern never matches a folder, and a path pattern never matches a remote
+source. Host matching ignores letter case; path matching follows the file system (see below).
+
+A block pattern is tried against both the host a download contacts and the repository host Namzu
+folds it into, so `^raw\.githubusercontent\.com$` blocks a raw catalogue link and `^github\.com$`
+blocks it too. An allow pattern is tried against the host actually contacted, so an address on
+`raw.githubusercontent.com` needs a pattern that admits that host.
+
+- **In the allow list** the pattern must match the **whole** host or path (it is anchored at both
+  ends), so `git\.corp\.example` does not admit `git.corp.example.evil.net`.
+- **In the block list** it matches **anywhere** in the host or path, so an unanchored pattern blocks
+  more, not less. Write `^` and `$` when you mean the whole.
+
+A pattern is refused when the settings load, and Namzu does not start with it, if it does not compile
+or is longer than 200 characters. Namzu does not try to judge from the text whether a pattern can
+backtrack for very long (`(a|a)+$`, `a*a*a*b`); it limits the match instead. Each match is cut off after
+50 milliseconds, and a host or path longer than 1,024 characters is not matched at all. In either case
+the pattern counts as unusable for that source: the block list refuses it and the allow list does not
+admit it. A pattern that reaches the check regardless of this (a settings bug) does the same.
+
+On macOS and Windows, where paths are compared without regard to letter case, `pathPattern` is too:
+`^/Users/Shared/Approved/` matches `/users/shared/approved/x` in a block list. On Linux it keeps its case.
+
+In an allow list the whole path must match, so write `^/Users/Shared/Approved/.*` (a pattern that
+ends at the folder, such as `^/work/`, admits nothing). A path is tested as Namzu resolves it
+(absolute, with `/` separators and links followed), never as typed, so a Windows pattern is written
+over `c:/approved/.*`, not `C:\\Approved\\`.
+
+Both new forms apply on every route the string forms do: adding, refreshing, installing from and
+updating a marketplace, every catalog entry's own address, a folder or file install, and an installed
+plugin at load. They are read from the user and managed files only, as the lists are.
+
 ## The allow list
 
 `plugins.allowedMarketplaces` is the managed file's list of the only marketplace
@@ -342,6 +408,35 @@ the path its install manifest records. With no list set nothing changes.
 
 ```json
 { "plugins": { "allowedMarketplaces": ["acme/*", "git.corp.example"], "disableLaunchSources": true } }
+```
+
+## The customisation lock
+
+`plugins.lockCustomization`, managed-only like the two above, limits what a session customises itself
+from to **plugin, managed and built-in sources**. It is `true` (every surface below), `false`, or a
+list of the surfaces to lock:
+
+| Surface | What a locked session stops using |
+|---|---|
+| `skills` | skills and custom commands from `~/.namzu`, `~/.agents` and the project's `.namzu/skills`, `.namzu/commands`, `.agents/skills` and `skills/` |
+| `agents` | agent files from `~/.namzu/agents` and the project's `.namzu/agents` |
+| `hooks` | hook entries from the user, project and local files, a profile and a launch layer (`--settings`), and the hooks of a skill or agent file of the person's or the project's |
+| `servers` | `mcpServers` from the user, project and local files, the project's `.mcp.json`, a profile and a launch layer (`--settings`); `--mcp-config` is refused (exit 64) while it is locked |
+
+What stays: the managed file's own entries and servers, what plugins ship (their skills, commands,
+agents, hook entries and servers, judged by the marketplace lists above) and the built-in skills. A
+name that is not one of the four surfaces is refused when the settings load: it would lock nothing.
+A list that names some surfaces leaves the others as they were. The setting is dropped from the user,
+project and local files, so none of them can unset it. `--plugin-dir` is not part of the lock: a launch folder is judged by no list, so a person can still
+carry their own skills, agents, hooks and servers in with it. Set `plugins.disableLaunchSources: true`
+as well to close that. It composes with the marketplace lists: they
+decide which plugins may exist, this decides that nothing else customises the session.
+
+`namzu skills list`, `namzu mcp list`, `namzu hooks` and `/status` say which surfaces are locked, so a
+missing skill or server is not a mystery.
+
+```json
+{ "plugins": { "allowedMarketplaces": ["acme/*"], "lockCustomization": ["skills", "hooks", "servers"] } }
 ```
 
 ## Tests
