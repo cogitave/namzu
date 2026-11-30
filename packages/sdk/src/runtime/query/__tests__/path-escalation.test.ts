@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import {
 	declaredWriteEscalation,
@@ -12,7 +12,13 @@ import {
 } from '../path-escalation.js'
 
 const base = mkdtempSync(join(tmpdir(), 'namzu-path-escalation-'))
-afterAll(() => rmSync(base, { recursive: true, force: true }))
+// The Namzu home is the one `HOME` names, so a managed worktree is judged against it.
+vi.stubEnv('HOME', base)
+vi.stubEnv('NAMZU_HOME', '')
+afterAll(() => {
+	vi.unstubAllEnvs()
+	rmSync(base, { recursive: true, force: true })
+})
 
 // A managed worktree lies under `.namzu` by construction.
 const worktree = join(base, '.namzu', 'projects', 'p', 'worktrees', 'w')
@@ -261,5 +267,96 @@ describe('a root whose own path is protected', () => {
 		expect(
 			protectedRoots([project, join(project, '.git'), worktree, join(base, 'home', '.ssh')]),
 		).toEqual([join(project, '.git'), join(base, 'home', '.ssh')])
+	})
+
+	it('keeps the excuse for a folder inside a managed worktree, used as the working directory or an added root', async () => {
+		const sub = join(worktree, 'pkg')
+		mkdirSync(sub, { recursive: true })
+		expect(await declaredWriteEscalation([sub], 'a.ts')).toBeUndefined()
+		expect(await declaredWriteEscalation([project, sub], join(sub, 'a.ts'))).toBeUndefined()
+		const found = await shellEscalations('touch a.ts', 'bash', {
+			roots: [sub],
+			cwd: sub,
+			reviewOutside: true,
+		})
+		expect(found.protectedPaths).toEqual([])
+		expect(protectedRoots([sub])).toEqual([])
+		// What is protected inside the worktree stays protected, even as a root.
+		expect(await declaredWriteEscalation([join(worktree, '.git')], 'x')).toBeDefined()
+		expect(await declaredWriteEscalation([join(worktree, '.namzu')], 'x')).toBeDefined()
+	})
+
+	it('does not excuse a .namzu folder that is not the Namzu home', async () => {
+		const planted = join(base, 'repoB', '.namzu', 'projects', 's', 'worktrees', 'n')
+		mkdirSync(join(planted, 'pkg'), { recursive: true })
+		expect(await declaredWriteEscalation([planted], 'x')).toBeDefined()
+		expect(await declaredWriteEscalation([join(planted, 'pkg')], 'x')).toBeDefined()
+	})
+})
+
+describe('a download, copy or unpack that writes a protected file', () => {
+	const project = join(base, 'dl-project')
+	const home = join(base, '.namzu')
+	mkdirSync(join(project, '.git', 'hooks'), { recursive: true })
+	mkdirSync(home, { recursive: true })
+	const asks = async (line: string, roots: readonly string[], cwd?: string) => {
+		const found = await shellEscalations(line, 'bash', {
+			roots,
+			...(cwd !== undefined ? { cwd } : {}),
+			reviewOutside: false,
+		})
+		return found.protectedPaths.length > 0
+	}
+	const inRepo: readonly string[] = [
+		'curl -o .git/hooks/pre-commit http://x',
+		'curl -o.git/hooks/pre-commit http://x',
+		'curl --output=.git/hooks/pre-commit http://x',
+		'curl --output-dir .git/hooks -O http://x/pre-commit',
+		'wget -O .git/hooks/pre-commit http://x',
+		'wget -P .git/hooks http://x',
+		'dd if=/tmp/h of=.git/hooks/pre-commit',
+		'install /tmp/h .git/hooks/pre-commit',
+		'install -t .git/hooks /tmp/h',
+		'tar -C .git/hooks -xf a.tar',
+		'tar xf a.tar -C .git/hooks',
+		'tar -cf .git/hooks/pre-commit src',
+		'unzip a.zip -d .git/hooks',
+		'rsync -a f .git/hooks/',
+		'git clone /tmp/x .git/hooks/y',
+		'git -C .git clone /tmp/x y',
+	]
+	for (const line of inRepo) {
+		it(`asks for \`${line}\``, async () => {
+			expect(await asks(line, [project], project)).toBe(true)
+		})
+	}
+
+	it('asks when the Namzu home is the working directory and the target is relative', async () => {
+		for (const line of [
+			`curl -o ${join(home, 'settings.json')} http://x`,
+			'dd if=/tmp/h of=settings.json',
+			'install /etc/hostname settings.json',
+			'tar -xf a.tar',
+			'unzip a.zip',
+			'wget http://x',
+			'rsync -a f ./',
+			'git clone /tmp/x y',
+		])
+			expect(await asks(line, [project, home], home)).toBe(true)
+	})
+
+	it('leaves ordinary downloads and unpacks into the project alone', async () => {
+		for (const line of [
+			'curl -o out.json http://x',
+			'curl http://x',
+			'wget -O out.txt http://x',
+			'dd if=a of=b',
+			'tar -C src -xf a.tar',
+			'tar -tf a.tar',
+			'unzip -l a.zip',
+			'rsync -a src/ dist/',
+			'git clone /tmp/x vendor/y',
+		])
+			expect(await asks(line, [project], project)).toBe(false)
 	})
 })

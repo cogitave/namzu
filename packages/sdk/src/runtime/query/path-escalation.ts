@@ -19,7 +19,7 @@
  */
 
 import { homedir } from 'node:os'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { isProtectedPath } from '../../authorization/protected-paths.js'
 import { dangerousRemoval } from '../../authorization/removal.js'
@@ -61,26 +61,32 @@ export interface PathEscalationContext {
 }
 
 /**
- * Whether `base` is a managed worktree root, `<home>/projects/<slug>/worktrees/<name>`
- * under the Namzu home. Only that shape is excused when a root's own path is
- * protected: the checkout of delegated work lies under `.namzu` by construction.
- * The folders above the Namzu home must be unprotected, and the home is either
- * the default `.namzu` or the one `NAMZU_HOME` names.
+ * Whether `base` is a managed worktree root, or a folder inside one:
+ * `<home>/projects/<slug>/worktrees/<name>[/...]` where `<home>` is the Namzu
+ * home itself (compared as resolved paths, never by its name). Only that shape
+ * is excused when a root's own path is protected: the checkout of delegated
+ * work lies under the home by construction. The folders above the home must be
+ * unprotected, and what lies below the worktree must hold no protected name, so
+ * a root that is the worktree's own `.git` or `.namzu` stays protected.
  */
 function isManagedWorktreeRoot(base: string): boolean {
-	const parts = base.split(/[\\/]+/)
-	if (parts.length < 6) return false
-	const [projects, slug, worktrees, name] = parts.slice(-4)
-	if (projects !== 'projects' || worktrees !== 'worktrees' || !slug || !name) return false
-	const home = parts.slice(0, -4)
-	const homeName = home[home.length - 1] as string
-	if (isProtectedPath(home.slice(0, -1).join('/'))) return false
-	if (homeName === '.namzu') return true
+	let home: string
 	try {
-		return resolve(home.join(sep) || sep) === resolveNamzuHome()
+		home = resolveNamzuHome()
 	} catch {
 		return false
 	}
+	const parts = base.split(/[\\/]+/)
+	for (let i = 1; i + 3 < parts.length; i += 1) {
+		if (parts[i] !== 'projects' || parts[i + 2] !== 'worktrees') continue
+		if (!parts[i + 1] || !parts[i + 3]) continue
+		if (resolve(parts.slice(0, i).join(sep) || sep) !== home) continue
+		if (isProtectedPath(dirname(home))) continue
+		const below = parts.slice(i + 4).join('/')
+		if (below !== '' && isProtectedPath(`x/${below}`)) continue
+		return true
+	}
+	return false
 }
 
 /**

@@ -997,6 +997,123 @@ function touchOperands(args: Args): ShellWord[] {
 	return out
 }
 
+/** The value of a flag that may be attached (`-oX`, `--output=X`) or separate (`-o X`). */
+function flagValues(args: Args, short: string, long: readonly string[]): ShellWord[] {
+	const out: ShellWord[] = []
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i] as ShellWord
+		const text = arg.value
+		if (text === '--') break
+		if (text.startsWith('--')) {
+			const eq = text.indexOf('=')
+			const name = eq >= 0 ? text.slice(0, eq) : text
+			if (!long.includes(name)) continue
+			if (eq >= 0) out.push(derived(arg, text.slice(eq + 1)))
+			else if (args[i + 1] !== undefined) out.push(args[i + 1] as ShellWord)
+			continue
+		}
+		if (text.startsWith('-') && text.length > 1 && short !== '') {
+			const at = text.indexOf(short, 1)
+			if (at < 0) continue
+			const rest = text.slice(at + 1)
+			if (rest !== '') out.push(derived(arg, rest))
+			else if (args[i + 1] !== undefined) out.push(args[i + 1] as ShellWord)
+		}
+	}
+	return out
+}
+
+/** Whether any short flag cluster holds one of `letters` (`-xf`, `-x`). */
+function hasShort(args: Args, letters: string): boolean {
+	return args.some(
+		(a) =>
+			!a.value.startsWith('--') &&
+			a.value.startsWith('-') &&
+			[...letters].some((l) => a.value.slice(1).includes(l)),
+	)
+}
+
+/**
+ * The places a program writes through an output flag or a destination operand,
+ * for the programs that download, copy or unpack. None of them is in the
+ * reading table, and each can plant a file at a path the line names. One that
+ * downloads or unpacks into the current directory when it is given no
+ * destination reports `.`.
+ */
+function outputTargets(program: string, args: Args): ShellWord[] {
+	const dot = word('.')
+	switch (program) {
+		case 'curl': {
+			const out = flagValues(args, 'o', ['--output'])
+			out.push(...flagValues(args, 'D', ['--dump-header']))
+			out.push(...flagValues(args, 'c', ['--cookie-jar']))
+			out.push(...flagValues(args, '', ['--output-dir', '--trace', '--trace-ascii', '--stderr']))
+			if (hasShort(args, 'O') || args.some((a) => a.value === '--remote-name')) out.push(dot)
+			return out
+		}
+		case 'wget': {
+			const document = flagValues(args, 'O', ['--output-document'])
+			const out = [...document]
+			out.push(...flagValues(args, 'P', ['--directory-prefix']))
+			out.push(...flagValues(args, 'o', ['--output-file']))
+			out.push(...flagValues(args, 'a', ['--append-output']))
+			if (document.length === 0) out.push(dot)
+			return out
+		}
+		case 'dd':
+			return args.filter((a) => a.value.startsWith('of=')).map((a) => derived(a, a.value.slice(3)))
+		case 'install':
+			return [...copyOperands(args), ...(hasShort(args, 'd') ? operands(args) : [])]
+		case 'rsync':
+			return operands(args)
+		case 'tar': {
+			const out = [...flagValues(args, 'C', ['--directory'])]
+			const first = args[0]?.value ?? ''
+			const old = !first.startsWith('-') && /^[A-Za-z]+$/.test(first) ? first : ''
+			const has = (letter: string): boolean => old.includes(letter) || hasShort(args, letter)
+			const extracts = has('x') || args.some((a) => a.value === '--extract' || a.value === '--get')
+			const creates = has('c') || args.some((a) => a.value === '--create')
+			if (extracts && out.length === 0) out.push(dot)
+			if (creates || has('r') || has('u')) {
+				out.push(...flagValues(args, 'f', ['--file']))
+				const named = args[1]
+				if (old.includes('f') && named !== undefined) out.push(named)
+			}
+			return out
+		}
+		case 'unzip': {
+			if (hasShort(args, 'lptvZ')) return []
+			const out = flagValues(args, 'd', [])
+			return out.length > 0 ? out : [dot]
+		}
+		case 'git': {
+			const valued = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
+			let index = 0
+			let base = ''
+			while (index < args.length && (args[index] as ShellWord).value.startsWith('-')) {
+				const flag = (args[index] as ShellWord).value
+				index += 1
+				if (valued.has(flag) && index < args.length) {
+					if (flag === '-C') base = (args[index] as ShellWord).value
+					index += 1
+				}
+			}
+			const sub = args[index]?.value
+			if (sub !== 'clone' && sub !== 'init') return []
+			const rest = operands(args.slice(index + 1))
+			const target = sub === 'clone' ? rest[1] : rest[0]
+			const value = target?.value ?? '.'
+			const placed =
+				base === '' || value.startsWith('/') || value.startsWith('~')
+					? value
+					: `${base.replace(/\/+$/, '')}/${value}`
+			return [target === undefined ? word(placed) : derived(target, placed)]
+		}
+		default:
+			return []
+	}
+}
+
 /** Commands that create or change what their operands name. `sed` is added per call when it edits in place. */
 const WRITERS = new Set(['mkdir', 'touch', 'rm', 'rmdir', 'mv', 'cp', 'tee'])
 
@@ -1062,6 +1179,16 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 					...(directory !== undefined ? { directory } : {}),
 				})
 			}
+		}
+		for (const arg of outputTargets(program, args)) {
+			if (arg.value === '' || arg.value === '-' || isHarmlessTarget(arg.value)) continue
+			uses.push({
+				path: arg.value,
+				access: 'write',
+				via: program,
+				unresolved: expandsAtRuntime(arg),
+				...(directory !== undefined ? { directory } : {}),
+			})
 		}
 		if (program === 'touch') {
 			for (const arg of touchReferences(args)) {
