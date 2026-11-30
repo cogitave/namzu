@@ -2995,6 +2995,11 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 		key: 'permissionSettings',
 		reason: 'Worked out by the loader from `permissions`; set the keys inside `permissions`.',
 	},
+	{
+		key: 'apiKeyHelper',
+		reason:
+			'A command per provider that the engine runs to get a key; it is written in the config file by hand, so no settings row offers to run a command typed into a form.',
+	},
 ]
 
 /** Sub-keys left out on purpose. */

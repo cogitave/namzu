@@ -112,6 +112,7 @@ export const ENVIRONMENT_BINDINGS: Readonly<Record<string, EnvBinding>> = {
 const PROJECT_DROPPED = [
 	'agentSettings',
 	'decision',
+	'apiKeyHelper',
 	'model',
 	'routing',
 	'smallModel',
@@ -124,6 +125,7 @@ const PROJECT_DROPPED = [
 const LOCAL_DROPPED = [
 	'agentSettings',
 	'decision',
+	'apiKeyHelper',
 	'model',
 	'routing',
 	'memory.select',

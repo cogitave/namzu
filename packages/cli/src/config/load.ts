@@ -39,6 +39,7 @@ import {
 } from '@namzu/sdk'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
 import { type PolicyEntry, policyEntryProblem } from '../integrations/plugins/fetch/policy.js'
+import { ALL_PROVIDER_IDS } from '../integrations/providers/registry.js'
 import { parsePrefix } from '../workspaces/prefix.js'
 
 import { parse as yamlParse } from 'yaml'
@@ -767,6 +768,8 @@ const PROJECT_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
+	'apiKeyHelper',
+	'profiles.*.apiKeyHelper',
 	'model',
 	'routing',
 	'smallModel',
@@ -798,6 +801,8 @@ const LOCAL_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
+	'apiKeyHelper',
+	'profiles.*.apiKeyHelper',
 	'model',
 	'routing',
 	'memory.select',
@@ -1131,6 +1136,34 @@ const CONFIG_READERS: ConfigReaders = {
 	disableMcpSkills: (v, context) => {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
+	},
+	apiKeyHelper: (v, context) => {
+		if (!isConfigMapping(v)) {
+			return invalidConfigValue(context, [], 'must be a mapping from a provider id to a command')
+		}
+		const out: Record<string, string | readonly string[]> = {}
+		for (const [provider, command] of Object.entries(v as Record<string, unknown>)) {
+			if (!(ALL_PROVIDER_IDS as readonly string[]).includes(provider)) {
+				return invalidConfigValue(context, [provider], 'is not a provider id')
+			}
+			if (typeof command === 'string' && command.trim() !== '') {
+				out[provider] = command
+			} else if (
+				Array.isArray(command) &&
+				command.length > 0 &&
+				command.every((part) => typeof part === 'string') &&
+				(command[0] as string).trim() !== ''
+			) {
+				out[provider] = command as string[]
+			} else {
+				return invalidConfigValue(
+					context,
+					[provider],
+					'must be a command (a string) or a program and its arguments (a list of strings)',
+				)
+			}
+		}
+		return out
 	},
 	disableSkillShellExecution: (v, context) => {
 		if (typeof v === 'boolean') return v
@@ -3178,6 +3211,9 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Turning the commands inside skills off loosens nothing, but it is a standing decision about
 	// what a skill may do, written in a file where a project's runs are reviewed.
 	disableSkillShellExecution: undefined,
+	// Runs a command and takes its output as a credential: a file decision, never a variable a
+	// shell profile could carry invisibly.
+	apiKeyHelper: undefined,
 	additionalDirectories: undefined,
 	// What a repository's own instruction files may be left out of the prompt is a file decision.
 	instructionExcludes: undefined,
@@ -4315,6 +4351,7 @@ export function projectLayerHolds(path: string, value: unknown): boolean {
 			// A project may only switch the commands off, never on.
 			return value === true
 		case 'worktrees':
+		case 'apiKeyHelper':
 		case 'cleanupPeriodDays':
 		case 'promptHistory':
 			return false

@@ -42,6 +42,8 @@ export function describeAccess(source: DetectionSource): string {
 		case 'stored-gemini-key':
 		case 'stored-api-key':
 			return 'Saved API key'
+		case 'helper':
+			return 'API key from your helper command'
 		case 'stored':
 			return source.shared === 'desktop'
 				? 'Signed in with Namzu Desktop on Windows'
