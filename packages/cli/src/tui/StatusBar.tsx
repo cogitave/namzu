@@ -166,6 +166,8 @@ export function modeGlyph(mode: PermissionMode): {
 }
 
 const QUIET_MODE_HINT = 'shift+tab to cycle'
+/** The offer made while no agent runs; unlike the running count it is a reminder, so it gives way before the model does. */
+const AGENTS_OFFER = '← for agents'
 const QUIET_SANDBOX_HINT = 'sandbox commands run unasked · shift+tab to cycle'
 const CYCLE_SUFFIX = ' (shift+tab to cycle)'
 const INTERRUPT_HINT = 'esc to interrupt'
@@ -285,7 +287,6 @@ export function StatusBar({
 		!hasPr &&
 		agentCount === 0 &&
 		workflowCount === 0 &&
-		!offerAgentsScreen &&
 		!canManage &&
 		!shellsSelected
 	const layout = fitStatusLine({
@@ -323,7 +324,7 @@ export function StatusBar({
 		joins: joinRequestPill(joinRequests),
 		shells: shellPill(shellCount),
 		monitors: monitorPill(monitorCount),
-		agents: runningText(agentCount, workflowCount) ?? (offerAgentsScreen ? '← for agents' : null),
+		agents: runningText(agentCount, workflowCount) ?? (offerAgentsScreen ? AGENTS_OFFER : null),
 		tasks: tasksOpen === undefined ? null : tasksOpen ? HIDE_TASKS_HINT : SHOW_TASKS_HINT,
 		manage:
 			shellsSelected && shellCount + monitorCount > 0
@@ -677,6 +678,8 @@ export function fitStatusLine(input: {
 	const left = (): string => parts().join(' · ')
 	const over = (): boolean => left().length > leftBudget
 
+	// A reminder of where `←` leads is not worth the model's column: it goes first.
+	if (over() && agents === AGENTS_OFFER) agents = null
 	if (over() && rightText === null && modelLabel !== null) {
 		// The model is recoverable from `/status`; nothing on the left is.
 		modelLabel = null
