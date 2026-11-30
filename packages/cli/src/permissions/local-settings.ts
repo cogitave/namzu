@@ -51,6 +51,7 @@ import {
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { hostGitEnv } from '@namzu/sdk'
 
 import { slugForCwd } from '@namzu/sdk'
 
@@ -539,7 +540,7 @@ type Tracked = 'tracked' | 'untracked' | 'unknown'
 function gitTracks(cwd: string, name: string): Tracked {
 	const result = spawnSync('git', ['ls-files', '--error-unmatch', '--', name], {
 		cwd,
-		env: { ...process.env, LC_ALL: 'C' },
+		env: hostGitEnv({ ...process.env, LC_ALL: 'C' }),
 		encoding: 'utf8',
 		stdio: ['ignore', 'ignore', 'pipe'],
 		timeout: GIT_TIMEOUT_MS,

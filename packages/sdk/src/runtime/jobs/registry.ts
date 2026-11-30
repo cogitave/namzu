@@ -7,6 +7,7 @@ import { appendDirsToPath } from '../../plugin/bin-path.js'
 import { isSignalablePid, killTree } from '../../process/kill-tree.js'
 import { describeSpawnFailure, spawnHostShell } from '../../tools/command-shell.js'
 import { scrubInheritedEnv } from '../../tools/env-scrub.js'
+import { withSafeGitConfig } from '../../tools/git-config-env.js'
 import { createHostOutputDecoder } from '../../tools/host-output.js'
 import type {
 	BackgroundJobOutputWaitOptions,
@@ -735,9 +736,13 @@ export class BackgroundJobRegistry {
 			: {
 					child: spawnHostShell(params.command, {
 						cwd: params.workingDirectory,
-						env: appendDirsToPath(
-							withNodeOnPath({ ...inherited.env, ...params.env }),
-							params.pathDirs ?? [],
+						// A background job and a monitor are git-capable shells like `bash`: the
+						// same settings, so a planted folder cannot get git to run its program.
+						env: withSafeGitConfig(
+							appendDirsToPath(
+								withNodeOnPath({ ...inherited.env, ...params.env }),
+								params.pathDirs ?? [],
+							),
 						),
 						// `detached` makes the child the leader of its own process group
 						// off Windows, which is what `killTree` needs to reach the command

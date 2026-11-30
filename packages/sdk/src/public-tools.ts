@@ -78,6 +78,17 @@ export {
 	spawnHostShell,
 	withoutBashStartup,
 } from './tools/command-shell.js'
+// The settings every git a session starts carries, so a host that runs git itself uses the same ones.
+export {
+	type GitConfigEntry,
+	SAFE_GIT_CONFIG,
+	hostGitConfig,
+	hostGitEnv,
+	isGitProgram,
+	withGitConfig,
+	withHostGitConfig,
+	withSafeGitConfig,
+} from './tools/git-config-env.js'
 export { ReadFileTool } from './tools/builtins/read-file.js'
 export { WriteFileTool } from './tools/builtins/write-file.js'
 export { EditTool, dryRunEdit } from './tools/builtins/edit.js'

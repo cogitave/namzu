@@ -15,6 +15,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 import {
 	GitWorktreeDriver,
 	HookedWorkspaceDriver,
@@ -110,7 +111,7 @@ function checkedLabel(value: string): string {
 }
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
-	const { stdout } = await runFile('git', ['-C', cwd, ...args])
+	const { stdout } = await runFile('git', ['-C', cwd, ...args], { env: hostGitEnv() })
 	return stdout
 }
 
@@ -390,7 +391,7 @@ export class ManagedWorktrees {
 			await runFile(
 				'git',
 				['-C', this.sourceRoot, 'fetch', '--quiet', 'origin', `+refs/heads/${branch}:${tracking}`],
-				{ timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+				{ timeout: 30_000, env: hostGitEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0' }) },
 			)
 		} catch {
 			notice(`Could not fetch origin/${branch}; using the copy fetched last time.`)
@@ -418,7 +419,7 @@ export class ManagedWorktrees {
 			const listing = await runFile(
 				'git',
 				['-C', this.sourceRoot, 'ls-remote', '--symref', 'origin', 'HEAD'],
-				{ timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+				{ timeout: 30_000, env: hostGitEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0' }) },
 			)
 			const match = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listing.stdout)
 			if (match?.[1]) return match[1]
