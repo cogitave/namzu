@@ -1334,6 +1334,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.updates ? { updates: resolvedCtx.config.updates } : {}),
 				}
 			}
+			// On WSL the paired Windows home is looked up while the rest of the start loads, so
+			// discovery finds it answered (or answers from the last start's cache). Nothing waits.
+			void import('./integrations/providers/windows-home.js')
+				.then((mod) => mod.primeWindowsHome())
+				.catch(() => undefined)
 			const tuiCtx = buildTuiContext(commandCtx, process.cwd())
 			bindTrustedProjectContext(tuiCtx, (cwd) =>
 				buildTuiContext(resolveTrustedProjectContext(commandCtx, cwd), cwd),

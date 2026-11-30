@@ -34,11 +34,11 @@ import {
 	readClaudeFileCredentialCandidates,
 	readCodexFileCredentialCandidates,
 	readOpenCodeApiCredentialCandidates,
-	wslWindowsHome,
 } from './harness-credentials.js'
 import { KEYCHAIN_SERVICE, readAgentKeychainCredential } from './keychain.js'
 import type { CredentialOrigin } from './oauth.js'
 import { PROVIDER_REGISTRY, type ProviderId, type ProviderRegistryEntry } from './registry.js'
+import { windowsHomeForDiscovery } from './windows-home.js'
 
 export type DetectionSource =
 	| { readonly kind: 'env'; readonly envName: string }
@@ -207,7 +207,7 @@ export async function discoverProviders(
 		opts.windowsHome !== undefined
 			? opts.windowsHome
 			: opts.home === undefined
-				? wslWindowsHome(env)
+				? await windowsHomeForDiscovery(env)
 				: null
 	const geminiCredentials = readGeminiFileCredentialCandidates(opts.home, env, windowsHome)
 
