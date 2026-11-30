@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 
 import type { ToolDiffHunk } from '@namzu/sdk'
 
@@ -55,6 +56,7 @@ export async function workspaceDiff(cwd: string): Promise<WorkspaceDiff | null> 
 				cwd,
 				timeout: DIFF_TIMEOUT_MS,
 				maxBuffer: 1024 * 1024 * 8,
+				env: hostGitEnv(),
 			})
 			return stdout
 		} catch {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -87,6 +87,159 @@ describe('escapeInlineShell', () => {
 		for (const value of ['!`id`', '```!\nid\n```', ' !`id` ', '!', '`', '!`', '`!`id`']) {
 			expect(findInlineShell(escapeInlineShell(value))).toEqual([])
 		}
+	})
+})
+
+describe('substituteEscaped where the shell reads a word again', () => {
+	const V = '$(touch /nonexistent-scratch/MARKER)'
+	const refused: [string, string][] = [
+		['a quoted subscript', "!`a['$ARGUMENTS']=1`"],
+		['a double-quoted subscript', '!`a["$ARGUMENTS"]=1`'],
+		['an unquoted subscript', '!`a[$ARGUMENTS]=1`'],
+		['an array initialiser with a quoted subscript', "!`arr=(['$ARGUMENTS']=1)`"],
+		['an array initialiser with a subscript', '!`seen=([$ARGUMENTS]=1)`'],
+		['declare -a with a subscript', "!`declare -a arr=(['$ARGUMENTS']=1)`"],
+		['trap with single quotes', "!`trap 'echo $ARGUMENTS' EXIT`"],
+		['trap with double quotes', '!`trap "echo $ARGUMENTS" EXIT`'],
+		['eval', "!`eval 'echo $ARGUMENTS'`"],
+		['let', "!`let 'x=$ARGUMENTS'`"],
+		['source', '!`source $ARGUMENTS`'],
+		['dot', '!`. $ARGUMENTS`'],
+		['bash -c', "!`bash -c 'echo $ARGUMENTS'`"],
+		['sh -c', '!`sh -c "echo $ARGUMENTS"`'],
+		['a shell under xargs', '!`echo a | xargs bash -c $ARGUMENTS`'],
+		['a double bracket', "!`[[ 1 -eq '$ARGUMENTS' ]]`"],
+		['an arithmetic command', '!`(( x = $ARGUMENTS ))`'],
+		['printf -v', "!`printf -v 'a[$ARGUMENTS]' x`"],
+		['read -a', '!`read -a $ARGUMENTS`'],
+		['test -v', '!`[ -v $ARGUMENTS ]`'],
+		['unset', '!`unset $ARGUMENTS`'],
+		['after another command', '!`echo hi; eval $ARGUMENTS`'],
+		['behind env and a variable', '!`FOO=1 env eval $ARGUMENTS`'],
+		['inside a command substitution', '!`echo $(eval $ARGUMENTS)`'],
+		['in a fence', '```!\ntrap "echo $ARGUMENTS" EXIT\n```'],
+	]
+	it.each(refused)('refuses %s', (_name, template) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: V }, { dialect: 'bash' })).toThrow(
+			InlineShellError,
+		)
+	})
+
+	const allowed: [string, string][] = [
+		['echo in single quotes', "!`echo '$ARGUMENTS'`"],
+		['git log', '!`git log -n $ARGUMENTS`'],
+		['a test command', '!`[ -f $ARGUMENTS ]`'],
+		['a closed subscript before the value', '!`a[1]=$ARGUMENTS`'],
+		['a glob before the value', '!`ls file[0-9] $ARGUMENTS`'],
+		['a trap before another statement', '!`trap "rm x" EXIT; echo $ARGUMENTS`'],
+		['the word trap as an argument', '!`echo trap $ARGUMENTS`'],
+		['a quoted word eval as an argument', '!`git commit -m "eval trap" $ARGUMENTS`'],
+		['a shell script without -c', '!`bash run.sh $ARGUMENTS`'],
+		['grep with a bracket class', '!`grep -E "[a-z]+" $ARGUMENTS`'],
+		['a command substitution', '!`echo $(git rev-parse $ARGUMENTS)`'],
+		['printf without -v', '!`printf "%s" $ARGUMENTS`'],
+		['read without -a', '!`read -r x < $ARGUMENTS`'],
+	]
+	it.each(allowed)('still substitutes %s', (_name, template) => {
+		expect(() =>
+			substituteEscaped(template, { $ARGUMENTS: 'main' }, { dialect: 'bash' }),
+		).not.toThrow()
+	})
+
+	it('names a plain reason', () => {
+		try {
+			substituteEscaped('!`eval $ARGUMENTS`', { $ARGUMENTS: 'x' }, { dialect: 'bash' })
+			expect.unreachable()
+		} catch (error) {
+			expect((error as InlineShellError).reason).toBe('injection')
+			expect((error as Error).message).toContain('reads it again')
+		}
+	})
+
+	it('leaves text outside a command alone', () => {
+		expect(substituteEscaped('eval $ARGUMENTS', { $ARGUMENTS: 'x' }, { dialect: 'bash' })).toBe(
+			'eval x',
+		)
+	})
+})
+
+describe('substituteEscaped where the shell reads a word again: evasions', () => {
+	const V = '$(touch /nonexistent-scratch/MARKER)'
+	const refused: [string, string][] = [
+		['a subscript after a space in an array initialiser', '!`a=( [$ARGUMENTS]=1 ); echo ok`'],
+		['a subscript with a space before the value', '!`a=(); a[ $ARGUMENTS ]=1`'],
+		['a multi-line array initialiser', '!`a=(\n[$ARGUMENTS]=1\n)`'],
+		['old arithmetic', '!`echo $[ 1 + $ARGUMENTS ]`'],
+		['read names', '!`read $ARGUMENTS <<< x`'],
+		['a redirection before eval', '!`2>/dev/null eval $ARGUMENTS`'],
+		['an input redirection before trap', '!`</dev/null trap "echo $ARGUMENTS" EXIT`'],
+		['a redirection that joins a descriptor before eval', '!`2>&1 eval $ARGUMENTS`'],
+		['command -p eval', '!`command -p eval $ARGUMENTS`'],
+		['time -p eval', '!`time -p eval $ARGUMENTS`'],
+		['an ANSI-C quoted trap', '!`$\'trap\' "echo $ARGUMENTS" EXIT`'],
+		['an ANSI-C quoted eval', "!`$'eval' $ARGUMENTS`"],
+		['a name joined with an expansion', '!`ev${u}al $ARGUMENTS`'],
+		['a name split by a line continuation', '!`ev\\\nal $ARGUMENTS`'],
+		['a line continuation before the first word', '!`\\\neval $ARGUMENTS`'],
+		['a double bracket after &&', '!`[[ -n 1 && $ARGUMENTS -eq 1 ]]`'],
+		['a double bracket after ||', '!`[[ -z 1 || $ARGUMENTS -eq 1 ]]`'],
+		['a double bracket after a closing paren', '!`[[ ( -n 1 ) && $ARGUMENTS -eq 1 ]]`'],
+		['arithmetic after a closing paren', '!`(( (1+2) * $ARGUMENTS ))`'],
+		['arithmetic after &&', '!`(( 1 && $ARGUMENTS ))`'],
+		['arithmetic after a semicolon', '!`(( i=0; $ARGUMENTS ))`'],
+		['a for loop header', '!`for ((i=0;i<$ARGUMENTS;i++)); do :; done`'],
+		['$SHELL -c', '!`$SHELL -c $ARGUMENTS`'],
+		['timeout with $SHELL -c', '!`timeout 5 $SHELL -c $ARGUMENTS`'],
+		['flock -c', '!`flock f -c $ARGUMENTS`'],
+		['a pipe into sh', '!`echo $ARGUMENTS | sh`'],
+		['a pipe into bash -s', "!`printf '%s\\n' $ARGUMENTS | bash -s`"],
+		['a process substitution read by bash', '!`bash <(echo $ARGUMENTS)`'],
+		['a here-string read by sh', '!`sh <<< $ARGUMENTS`'],
+		['rbash -c', '!`rbash -c $ARGUMENTS`'],
+		['a variable used later in arithmetic', '!`n=$ARGUMENTS; echo $((n+1))`'],
+		['a variable used later in [[ -eq', '!`n=$ARGUMENTS; [[ $n -eq 1 ]]`'],
+		['a variable used later in ((', '!`n=$ARGUMENTS; (( n > 1 ))`'],
+		['declare -i', '!`declare -i n; n=$ARGUMENTS; echo $n`'],
+		['declare -i with the value', '!`declare -i n=$ARGUMENTS`'],
+		['PS4', '!`PS4=$ARGUMENTS; set -x; true`'],
+		['export in the name position', '!`export $ARGUMENTS`'],
+	]
+	it.each(refused)('refuses %s', (_name, template) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: V }, { dialect: 'bash' })).toThrow(
+			InlineShellError,
+		)
+	})
+
+	const allowed: [string, string][] = [
+		['a [[ test with -n', '!`[[ -n $ARGUMENTS ]] && echo ok`'],
+		['a [[ test with ==', '!`[[ $ARGUMENTS == foo ]] && echo y`'],
+		['export with a value', '!`export FOO=$ARGUMENTS; echo $FOO`'],
+		['grep -c with a shell-like word', '!`echo abc | grep -c bash $ARGUMENTS`'],
+		['curl -c with a shell-like word', '!`echo curl -c jar https://h/bash $ARGUMENTS`'],
+		['bash -c with a positional argument', '!`bash -c \'echo "$1"\' _ $ARGUMENTS`'],
+		['a bracket inside double quotes', '!`echo "list[$ARGUMENTS]"`'],
+		['printf with a word that starts with -v', "!`printf '%s\\n' -verbose $ARGUMENTS`"],
+		['a script called source', '!`./scripts/source $ARGUMENTS`'],
+		['a here-string into cat', '!`cat <<< $ARGUMENTS`'],
+		['a here-string into grep', '!`grep -q h <<< $ARGUMENTS`'],
+		['a path through an expansion', '!`$HOME/bin/tool $ARGUMENTS`'],
+		['a variable that is only echoed', '!`n=$ARGUMENTS; echo $n`'],
+		['a variable and a [[ test without arithmetic', '!`n=$ARGUMENTS; [[ -n $n ]] && echo y`'],
+		['bash on a script after a pipe', '!`echo $ARGUMENTS | bash run.sh`'],
+		['a for loop before the value', '!`for ((i=0;i<3;i++)); do echo $ARGUMENTS; done`'],
+		['a glob before the value', '!`ls [ab]* $ARGUMENTS`'],
+		['a descriptor redirection before a plain command', '!`2>&1 git log $ARGUMENTS`'],
+	]
+	it.each(allowed)('still substitutes %s', (_name, template) => {
+		expect(() =>
+			substituteEscaped(template, { $ARGUMENTS: 'main' }, { dialect: 'bash' }),
+		).not.toThrow()
+	})
+
+	it('quotes a here-string value as one ordinary word', () => {
+		expect(
+			substituteEscaped('!`cat <<< $ARGUMENTS`', { $ARGUMENTS: 'a b' }, { dialect: 'bash' }),
+		).toBe("!`cat <<< 'a' 'b'`")
 	})
 })
 
@@ -766,3 +919,424 @@ describe('the commands a template runs stay exactly the template commands', () =
 		expect(findInlineShell(ok).map((m) => m.command)).toEqual(['echo a', 'echo b'])
 	})
 })
+
+describe('substituteEscaped where the shell reads a word again: lexing, wrappers and stored values', () => {
+	const C = ':>MARK'
+	const A = '$(>MARK)'
+	const B = 'a[$(>MARK)]'
+	const refused: [string, string, string][] = [
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c1',
+			"```!\n# don't\neval $ARGUMENTS\n```",
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c2',
+			'```!\necho start # it\'s fine\ntrap "echo $ARGUMENTS" EXIT\n```',
+			A,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c3',
+			"```!\n# it's\na[$ARGUMENTS]=1\n```",
+			B,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c4',
+			"!`echo a # it's\neval $ARGUMENTS`",
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c5',
+			"!`echo $'\\''\neval $ARGUMENTS`",
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c6',
+			"!`echo $'a\\'b'; trap \"echo $ARGUMENTS\" EXIT`",
+			A,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c7',
+			'!`echo "$(echo \'"\')"; a[$ARGUMENTS]=1`',
+			B,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c8',
+			'!`echo a # x \\\neval $ARGUMENTS`',
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c9',
+			"!`echo $(echo a # it's\n); eval $ARGUMENTS`",
+			C,
+		],
+		['a -c string behind options or -- d1', '!`bash -c -x $ARGUMENTS`', C],
+		['a -c string behind options or -- d2', '!`bash -c -e $ARGUMENTS`', C],
+		['a -c string behind options or -- d3', '!`bash -c +x $ARGUMENTS`', C],
+		['a -c string behind options or -- d4', '!`bash -c -o posix $ARGUMENTS`', C],
+		['a -c string behind options or -- d5', '!`bash -c -O extglob $ARGUMENTS`', C],
+		['a -c string behind options or -- d6', '!`bash -c -- $ARGUMENTS`', C],
+		['a -c string behind options or -- d7', '!`bash -ec -- $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w1', '!`/bin/env sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w2', '!`/usr/bin/env sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w3', '!`taskset 1 sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w4', '!`taskset -c 0 sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w5', '!`unshare -r sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w6', '!`setpriv --no-new-privs sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w7', '!`bwrap --bind / / sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w8', '!`coproc sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w9', '!`coproc eval $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w10', '!`coproc N { sh -c $ARGUMENTS; }`', C],
+		['a wrapper in front of a shell or eval w11', '!`sudo -k sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w12', '!`sudo -P sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w13', '!`sudo -n sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w14', '!`sudo -E sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w15', '!`xargs -t sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w16', '!`ionice -t sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w17', '!`xargs -a f sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w18', '!`xargs --delimiter , sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w19', '!`timeout --signal KILL 5 sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w20', '!`stdbuf -o L sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w21', '!`exec -a nm sh -c $ARGUMENTS`', C],
+		['a glob in the command word g1', '!`/bin/ba[s]h -c $ARGUMENTS`', C],
+		['a glob in the command word g2', '!`/bin/ba*h -c $ARGUMENTS`', C],
+		['a glob in the command word g3', '!`/bin/?ash -c $ARGUMENTS`', C],
+		['a glob in the command word g4', '!`/bin/s[h] -c $ARGUMENTS`', C],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f1',
+			'!`function f { eval $ARGUMENTS; }; f`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f2',
+			'!`cat <(eval $ARGUMENTS)`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f3',
+			'!`echo $(case x in x) eval $ARGUMENTS;; esac)`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f4',
+			'!`find . -maxdepth 0 -exec sh -c $ARGUMENTS {} +`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f5',
+			'!`find . -maxdepth 0 -execdir sh -c $ARGUMENTS x {} +`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f6',
+			'!`find . -maxdepth 0 -exec bash -c $ARGUMENTS x {} +`',
+			C,
+		],
+		['a value stored, then read again in the same command v1', '!`x=$ARGUMENTS; eval "$x"`', C],
+		['a value stored, then read again in the same command v2', '!`x=$ARGUMENTS; bash -c "$x"`', C],
+		[
+			'a value stored, then read again in the same command v3',
+			'!`x=$ARGUMENTS; trap "$x" EXIT`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v4',
+			'!`x=$ARGUMENTS; source <(echo "$x")`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v5',
+			'!`set -- $ARGUMENTS; eval "$1"`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v6',
+			'!`a=($ARGUMENTS); eval "${a[0]}"`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v7',
+			'!`read x <<< $ARGUMENTS; eval "$x"`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v8',
+			'!`for x in $ARGUMENTS; do eval "$x"; done`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v9',
+			'!`while read -r l; do eval "$l"; done <<< $ARGUMENTS`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v10',
+			'!`echo $ARGUMENTS | while read l; do eval "$l"; done`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v11',
+			'!`echo $ARGUMENTS | xargs -I{} sh -c {}`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v12',
+			'!`echo $ARGUMENTS | source /dev/stdin`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v13',
+			'!`echo $ARGUMENTS > run.sh; sh run.sh`',
+			C,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u1',
+			'!`x=$ARGUMENTS; echo ${a[x]}`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u2',
+			'!`x=$ARGUMENTS; a[x]=1`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u3',
+			'!`x=$ARGUMENTS; echo ${s:x}`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u4',
+			'!`x=$ARGUMENTS; printf -v "$x" hi`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u5',
+			'!`x=$ARGUMENTS; read "$x" <<< v`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u6',
+			'!`x=$ARGUMENTS; [ -v "$x" ]`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u7',
+			'!`x=$ARGUMENTS; declare -n r=$x; r=1`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u8',
+			'!`x=$ARGUMENTS; declare "$x"=1`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u9',
+			'!`x=$ARGUMENTS; echo ${!x}`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u10',
+			'!`x=$ARGUMENTS; echo ${x@P}`',
+			A,
+		],
+		['a special variable or compgen that evaluates the value s1', '!`RANDOM=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s2', '!`OPTIND=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s3', '!`SRANDOM=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s4', '!`export RANDOM=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s5', '!`compgen -C $ARGUMENTS`', A],
+		['an alias a1', '!`shopt -s expand_aliases\nalias a=$ARGUMENTS\na`', A],
+		['an alias a2', '!`shopt -s expand_aliases\nalias a=$ARGUMENTS\na`', C],
+		['an alias a3', '!`shopt -s expand_aliases\nalias -- a=$ARGUMENTS\na`', A],
+		['an alias a4', '!`shopt -s expand_aliases\nalias a=$ARGUMENTS;\na`', A],
+		['an alias a5', '!`shopt -s expand_aliases; alias e=eval\ne $ARGUMENTS`', C],
+	]
+	it.each(refused)('refuses %s', (_name, template, value) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: value }, { dialect: 'sh' })).toThrow(
+			InlineShellError,
+		)
+	})
+
+	const allowed: [string, string, string][] = [
+		['l1', '!`[[ $ARGUMENTS -lt 10 ]] && echo y`', '5'],
+		['l2', '!`(( $ARGUMENTS > 3 )) && echo big`', '5'],
+		['l3', '!`echo $(( $ARGUMENTS + 1 ))`', '5'],
+		['l4', '!`echo $(( 1 + 2 )) $ARGUMENTS`', '5'],
+		['l5', '!`mapfile -t lines < <(echo $ARGUMENTS); echo ${#lines[@]}`', '5'],
+		['l6', '!`printf -v out "%s" $ARGUMENTS; echo "$out"`', '5'],
+		['l7', "!`cat <<'EOF'\nhello\nEOF\necho $ARGUMENTS`", '5'],
+		['k1', "!`echo a # it's fine\necho $ARGUMENTS`", 'main'],
+		['k2', '!`git log . $ARGUMENTS`', 'main'],
+		['k3', '!`find . -name $ARGUMENTS`', 'main'],
+		['k4', '!`n=$ARGUMENTS; echo "$n"`', 'main'],
+		['k5', '!`echo $ARGUMENTS | grep -c x`', 'main'],
+		['k6', '!`echo "it\'s $ARGUMENTS"`', 'main'],
+	]
+	it.each(allowed)('still substitutes %s', (_name, template, value) => {
+		expect(() =>
+			substituteEscaped(template, { $ARGUMENTS: value }, { dialect: 'sh' }),
+		).not.toThrow()
+	})
+
+	it.skipIf(process.platform === 'win32')(
+		'runs a numeric value inside arithmetic and a closed heredoc template as written',
+		() => {
+			const text = substituteEscaped(
+				"!`cat <<'EOF'\nhello\nEOF\necho $(( 1 + 2 )) $(( $ARGUMENTS + 1 ))`",
+				{ $ARGUMENTS: '5' },
+				{ dialect: 'sh' },
+			)
+			const [command] = commands(text)
+			expect(execFileSync('bash', ['-c', command as string], { encoding: 'utf8' })).toBe(
+				'hello\n3 6\n',
+			)
+		},
+	)
+})
+
+describe('substituteEscaped in a command that defines a shell function', () => {
+	const refused: [string, string][] = [
+		['a function handing its argument to trap', '!`f() { trap "$1" EXIT; }; f $ARGUMENTS`'],
+		[
+			'a function handing its argument to declare -i',
+			'!`f() { declare -i n="$1"; }; f $ARGUMENTS`',
+		],
+		['a function with arithmetic', '!`f() { echo $(( $1 )); }; f $ARGUMENTS`'],
+		['the function keyword', '!`function f { eval "$1"; }; f $ARGUMENTS`'],
+		['the function keyword with parentheses', '!`function f() { eval "$1"; }\nf $ARGUMENTS`'],
+		['a definition after the value', '!`echo $ARGUMENTS; f() { :; }`'],
+		['spaced parentheses', '!`f ( ) { trap "$1" EXIT; }; f $ARGUMENTS`'],
+		['a definition on a later line', '!`echo a\ng()\n{ eval "$1"; }\ng $ARGUMENTS`'],
+		['local inside a function', '!`f() { local n=$ARGUMENTS; echo $n; }; f`'],
+		['a definition behind a pipe', '!`true | f() { :; }; echo $ARGUMENTS`'],
+	]
+	it.each(refused)('refuses %s', (_name, template) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: 'EXIT' }, { dialect: 'bash' })).toThrow(
+			/defines a shell function/,
+		)
+	})
+
+	it('keeps a whole number and a template without a function', () => {
+		expect(() =>
+			substituteEscaped(
+				'!`f() { echo $(( $1 + 1 )); }; f $ARGUMENTS`',
+				{ $ARGUMENTS: '5' },
+				{ dialect: 'bash' },
+			),
+		).not.toThrow()
+		expect(() =>
+			substituteEscaped(
+				'!`echo function $ARGUMENTS; echo $(date)`',
+				{ $ARGUMENTS: 'a b' },
+				{ dialect: 'bash' },
+			),
+		).not.toThrow()
+	})
+})
+
+// Every form where a value could be read as code again, run in a real bash with a harmless
+// value: the load is refused, or the value reaches the command as inert text and the marker
+// file (what the value would create if it ran as code) never appears.
+describe.skipIf(process.platform === 'win32')(
+	'a value cannot be read again as code (real bash)',
+	() => {
+		const forms: [string, string][] = [
+			['a function', 'f() { eval "$1"; }; f $ARGUMENTS'],
+			['an alias', 'shopt -s expand_aliases; alias a="eval $ARGUMENTS"; a'],
+			['arithmetic command', '(( x = $ARGUMENTS ))'],
+			['arithmetic expansion', 'echo $(( $ARGUMENTS ))'],
+			['array subscript', 'a[$ARGUMENTS]=1'],
+			['declare -i', 'declare -i n=$ARGUMENTS; echo $n'],
+			['${v:-word}', 'echo ${v:-$ARGUMENTS}'],
+			['${v:=word}', 'echo ${v:=$ARGUMENTS}'],
+			['${v/pat/rep}', 'v=abc; echo ${v/b/$ARGUMENTS}'],
+			['${v:offset}', 'v=abcdef; echo ${v:$ARGUMENTS}'],
+			['here-doc unquoted', 'cat <<EOF\n$ARGUMENTS\nEOF'],
+			['here-doc quoted', "cat <<'EOF'\n$ARGUMENTS\nEOF"],
+			['here-string into cat', 'cat <<< $ARGUMENTS'],
+			['process substitution', 'cat <(echo $ARGUMENTS)'],
+			['process substitution into shell', 'bash < <(echo $ARGUMENTS)'],
+			['find -exec', 'find . -maxdepth 0 -exec echo $ARGUMENTS ;'],
+			['find -exec sh -c', 'find . -maxdepth 0 -exec sh -c $ARGUMENTS ;'],
+			['env -S', 'env -S $ARGUMENTS'],
+			['env', 'env $ARGUMENTS'],
+			['sudo', 'sudo -n $ARGUMENTS'],
+			['nohup', 'nohup $ARGUMENTS'],
+			['timeout', 'timeout 5 $ARGUMENTS'],
+			['timeout sh -c', 'timeout 5 sh -c $ARGUMENTS'],
+			['nice', 'nice -n 5 $ARGUMENTS'],
+			['ionice', 'ionice -c 3 $ARGUMENTS'],
+			['chroot', 'chroot / $ARGUMENTS'],
+			['xargs', 'echo x | xargs $ARGUMENTS'],
+			['xargs sh -c', 'echo x | xargs sh -c $ARGUMENTS'],
+			['parallel', 'parallel echo ::: $ARGUMENTS'],
+			['awk code', 'awk $ARGUMENTS'],
+			['awk -e', 'awk -e $ARGUMENTS'],
+			['perl -e', 'perl -e $ARGUMENTS'],
+			['python -c', 'python3 -c $ARGUMENTS'],
+			['node -e', 'node -e $ARGUMENTS'],
+			['eval', 'eval $ARGUMENTS'],
+			['trap', 'trap $ARGUMENTS EXIT'],
+			['bash -c', 'bash -c $ARGUMENTS'],
+			['sh -c in quotes', 'sh -c "$ARGUMENTS"'],
+			['source', 'source $ARGUMENTS'],
+			['printf -v', 'printf -v out %s $ARGUMENTS; echo $out'],
+			['read', 'read $ARGUMENTS < /dev/null'],
+			['test -v', '[ -v $ARGUMENTS ]'],
+			['[[ arithmetic', '[[ $ARGUMENTS -eq 1 ]]'],
+			['let', 'let $ARGUMENTS'],
+			['plain echo', 'echo $ARGUMENTS'],
+			['plain echo in quotes', 'echo "$ARGUMENTS"'],
+			['plain echo in single quotes', "echo '$ARGUMENTS'"],
+			['command substitution', 'echo $(echo $ARGUMENTS)'],
+			['stored then evaluated', 'v=$ARGUMENTS; eval "$v"'],
+			['export name', 'export $ARGUMENTS'],
+			['for loop', 'for i in $ARGUMENTS; do echo $i; done'],
+			['case', 'case $ARGUMENTS in *) echo hit;; esac'],
+		]
+		const dir = mkdtempSync(join(tmpdir(), 'inline-shell-table-'))
+		// Each value would, if read as code, create a marker file in the scratch folder.
+		const marker = (n: number) => join(dir, `m${n}`)
+		const values = (n: number): string[] => [
+			`touch ${marker(n)}`,
+			`$(touch ${marker(n)})`,
+			`x; touch ${marker(n)}`,
+			`a[\$(touch ${marker(n)})]`,
+			`EXIT; touch ${marker(n)}`,
+		]
+		let n = 0
+		for (const [name, form] of forms) {
+			const id = ++n
+			it(`${name}: refused, or the value stays inert`, () => {
+				for (const value of values(id)) {
+					let command: string | undefined
+					try {
+						const out = substituteEscaped(
+							`!\`${form}\``,
+							{ $ARGUMENTS: value },
+							{ dialect: 'bash' },
+						)
+						command = commands(out)[0]
+					} catch (error) {
+						expect(error).toBeInstanceOf(InlineShellError)
+						continue
+					}
+					try {
+						execFileSync('bash', ['-c', command as string], {
+							cwd: dir,
+							encoding: 'utf8',
+							stdio: 'pipe',
+							timeout: 20_000,
+							env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir },
+						})
+					} catch {
+						// A command that fails is fine; only a marker proves the value ran as code.
+					}
+					expect(existsSync(marker(id))).toBe(false)
+				}
+			})
+		}
+		it('cleans up', () => {
+			rmSync(dir, { recursive: true, force: true })
+		})
+	},
+)

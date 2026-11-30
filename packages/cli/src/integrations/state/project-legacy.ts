@@ -45,7 +45,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 
-import { slugForCwd } from '@namzu/sdk'
+import { hostGitEnv, slugForCwd } from '@namzu/sdk'
 
 import { isTrustedAtStateRoot } from '../trust/store.js'
 import { resolveNamzuHome } from './home.js'
@@ -157,7 +157,13 @@ function git(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Prom
 		execFile(
 			'git',
 			[...args],
-			{ cwd, env, timeout: 15_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
+			{
+				cwd,
+				env: hostGitEnv(env),
+				timeout: 15_000,
+				windowsHide: true,
+				maxBuffer: 64 * 1024 * 1024,
+			},
 			(error, stdout, stderr) => {
 				// A number is git's exit status; anything else (no git, a timeout) is 127.
 				const status = (error as { code?: unknown } | null)?.code

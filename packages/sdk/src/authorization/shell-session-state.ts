@@ -28,21 +28,42 @@ export interface ShellAttributes {
 /** Sessions remembered; the oldest is forgotten first. */
 const MAX_SESSIONS = 256
 const sessions = new Map<string, ShellAttributes>()
-const scope = new AsyncLocalStorage<string>()
+interface ShellScope {
+	readonly sessionId: string
+	/** The host folder the session's next command starts in, when known. */
+	readonly directory: string | undefined
+}
+const scope = new AsyncLocalStorage<ShellScope>()
 
 /**
  * Runs `fn` with `sessionId`'s attributes visible to every line read inside
  * it, however deep the async calls go. Without a session id it runs as is.
+ *
+ * `directory` is the host folder the session's next command starts in. A
+ * read-only decision about a `git` line needs it, because git decides what to
+ * trust from the folder it starts in, not from the line. A nested call for the
+ * same session that names none keeps the outer one's.
  */
-export function withShellSession<T>(sessionId: string | undefined, fn: () => T): T {
+export function withShellSession<T>(
+	sessionId: string | undefined,
+	fn: () => T,
+	directory?: string,
+): T {
 	if (sessionId === undefined) return fn()
-	return scope.run(sessionId, fn)
+	const outer = scope.getStore()
+	const kept = directory ?? (outer?.sessionId === sessionId ? outer.directory : undefined)
+	return scope.run({ sessionId, directory: kept }, fn)
 }
 
 /** The attributes of the session the caller runs in, or undefined when it has recorded none. */
 export function currentShellAttributes(): ShellAttributes | undefined {
-	const id = scope.getStore()
+	const id = scope.getStore()?.sessionId
 	return id === undefined ? undefined : sessions.get(id)
+}
+
+/** The host folder the running session's next command starts in, or undefined when not known. */
+export function currentShellDirectory(): string | undefined {
+	return scope.getStore()?.directory
 }
 
 /** Adds what a line declared to the session's attributes. */
