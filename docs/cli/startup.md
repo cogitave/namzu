@@ -273,6 +273,11 @@ drawn with the first frame, before provider discovery and before the session is 
 frame, so a slowdown in the session build passed the gate; the phase metrics measure it. On the same two-core
 machine the first frame is at about 0.4 seconds and the session is ready at about 0.9.
 
+This change does not make the start ready sooner. A repeat measurement against the build before it (three runs per
+cell, interleaved, polled every 100 ms) found the same ready time to within the polling step, with and without a key
+typed. What it adds is a footer that names the step that is running, keys that are kept, and the record that shows
+where the time goes; the time itself is still spent mostly in the session build (see the record below).
+
 The terminal takes typing from the first frame. Until the session is ready the footer says which step runs:
 `discovering providers…` only while discovery runs (it takes a few milliseconds on a clean machine, more where
 credential files are slow to read), then `starting…`. Keys typed meanwhile stay in the composer. An Enter pressed before the session is ready
