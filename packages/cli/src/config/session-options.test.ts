@@ -63,6 +63,11 @@ const FULL = {
 	closingSummary: false,
 	outputStyle: 'plain sentences',
 	attribution: 'Signed-off-by: A Person',
+	instructionExcludes: ['**/legacy/AGENTS.md'],
+	includeGitInstructions: false,
+	language: 'Turkish',
+	timeZone: 'Europe/Istanbul',
+	timeFormat: '24-hour',
 	sandbox: { enabled: true },
 	decision: { enabled: true },
 	codeAnalysis: { enabled: true },
@@ -105,6 +110,13 @@ describe('every configuration key reaches a session, or says why not', () => {
 		expect(options.hooksSwitch).toBe('disabled')
 		expect(options.handBack).toBe(true)
 		expect(options.additionalDirectories).toEqual(['/work/extra'])
+		expect(options).toMatchObject({
+			instructionExcludes: ['**/legacy/AGENTS.md'],
+			includeGitInstructions: false,
+			language: 'Turkish',
+			timeZone: 'Europe/Istanbul',
+			timeFormat: '24-hour',
+		})
 	})
 
 	it('hands a turn the keys that are decided per turn', () => {

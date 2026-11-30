@@ -41,6 +41,7 @@ import {
 } from '@namzu/sdk'
 import type { Message, StopReason, StructuredOutputConfig } from '@namzu/sdk'
 import type { AgentEvent } from '../tui/agent.js'
+import { execResultSubtype } from './exec-result-subtype.js'
 
 import { pendingProjectMcpServers, takeConfigWarnings } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
@@ -91,6 +92,7 @@ import {
 	launchMcpServers,
 	loadSkillsContext,
 	parseExecFlags,
+	resolveAddDirs,
 	resolveWorkingDirectory,
 	unknownOptionMessage,
 } from './exec-flags.js'
@@ -271,6 +273,11 @@ async function execPrint(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
+	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	if ('error' in addDirs) {
+		ctx.formatter.error({ message: addDirs.error })
+		return EXIT_USAGE
+	}
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
 	const mcpServers = launchMcpServers(
 		ctx.config.mcpServers,
@@ -528,6 +535,7 @@ async function execPrint(
 			limitsFromFlags,
 			handBackFlag: flags.handBack,
 			mcpServers: mcpServers.servers,
+			additionalDirectories: addDirs.dirs,
 		}),
 		// What the person's settings turn on that a host decides: computer use when they turned
 		// it on (anything that needs a person is refused at once, nobody is here to answer),
@@ -656,7 +664,12 @@ async function execPrint(
 		goalEnding?: Extract<AgentEvent, { kind: 'done' }>['goalEnding']
 		/** The model handed the task back to a person in the command's turns. */
 		handedBack?: Extract<AgentEvent, { kind: 'done' }>['handedBack']
+		/** Model calls made by the command's turns, summed. */
+		iterations?: number
+		/** The failure that ended the command came from the provider. */
+		providerFailure?: boolean
 	} = {}
+	const startedAt = Date.now()
 	// The budgets of the turns before the last one: a workflow the model started
 	// is reported on in a turn of its own, and the command spent both.
 	const earlierBudgets: NonNullable<typeof measured.budget>[] = []
@@ -668,6 +681,15 @@ async function execPrint(
 	const spend = () => commandSpend(earlierBudgets, measured.budget, session.workflows)
 	const jsonResult = (value: string) => ({
 		text: value,
+		sessionId: String(sessionId),
+		subtype: execResultSubtype({
+			stopReason,
+			failed: stop.failed !== null,
+			paused: stop.paused !== null,
+			providerFailure: measured.providerFailure === true,
+		}),
+		...(measured.iterations !== undefined ? { numTurns: measured.iterations } : {}),
+		durationMs: Date.now() - startedAt,
 		...(measured.usage
 			? {
 					usage: {
@@ -743,6 +765,7 @@ async function execPrint(
 				ctx.formatter.info(describeModelRefusal(event))
 			else if (event.kind === 'error' || event.kind === 'paused') {
 				if (event.budget) measured.budget = event.budget
+				measured.providerFailure = event.providerError !== undefined
 				stop.failed = describeTurnInterruption(event)
 				if (event.kind === 'error' && event.turnInProgress) {
 					stop.busy = true
@@ -759,6 +782,8 @@ async function execPrint(
 				// an explicit empty result must also replace earlier text.
 				if (event.text !== undefined) text = event.text
 				stopReason = event.stopReason
+				if (event.iterations !== undefined)
+					measured.iterations = (measured.iterations ?? 0) + event.iterations
 				if (event.budget) measured.budget = event.budget
 				if (event.goalEnding) measured.goalEnding = event.goalEnding
 				if (event.handedBack) measured.handedBack = event.handedBack
@@ -1067,6 +1092,8 @@ export const execCommand: CommandDef = {
 		'  --settings <f|json>   One more settings layer for this run, above your files',
 		'  --debug-file <path>   Write every log record, debug level included, to this file',
 		'  --cwd <path>          Directory the agent works in (default: this one)',
+		'  --add-dir <path>      Another folder the file tools may reach this run; repeatable.',
+		'                        It must exist and be a folder; permissions still apply in it',
 		'  --provider <id>       Provider to answer with',
 		'  --model <id>          Model to answer with',
 		'  --account <label>     Account to run under: a label from /auth, or provider:label',

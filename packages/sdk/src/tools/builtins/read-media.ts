@@ -414,7 +414,8 @@ export function readNotebook(bytes: Buffer, label: string): MediaRead {
 	}
 	let parsed: unknown
 	try {
-		parsed = JSON.parse(bytes.toString('utf-8'))
+		// A byte-order mark is part of how some editors save a notebook, not of its JSON.
+		parsed = JSON.parse(bytes.toString('utf-8').replace(/^\uFEFF/u, ''))
 	} catch (error) {
 		return {
 			ok: false,

@@ -50,7 +50,7 @@ it('carries the write and edit call ids through the checkpoint wrapper into the 
 		toolUseId,
 	})
 	const path = join(cwd, 'doc.md')
-	expect(CHECKPOINTED_TOOLS).toEqual(['edit', 'write'])
+	expect(CHECKPOINTED_TOOLS).toEqual(['edit', 'write', 'notebook_edit'])
 	const write = withCheckpoints(WriteFileTool, store)
 	const edit = withCheckpoints(EditTool, store)
 

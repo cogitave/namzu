@@ -41,6 +41,31 @@ export type PeerExchange = z.infer<typeof PeerExchangeSchema>
 /** The most recent exchanges a record keeps, newest last. A burst between two reads of a record is not lost for four or fewer. */
 export const PEER_TRAIL_MAX = 4
 
+/** The most agent rows a record carries; a session with more says nothing about the rest. */
+export const PEER_AGENTS_MAX = 40
+
+/**
+ * One row of a session's own agents: a workflow, an agent, a teammate or a background shell
+ * task, flat with the id of its parent (a workflow's agents name the workflow). A host that
+ * draws the tree needs a state, a name, one line of detail and a start time and nothing else:
+ * never a prompt, a transcript or a command's output.
+ */
+export const PeerAgentNodeSchema = z
+	.object({
+		id: z.string().min(1).max(64),
+		/** Absent for a row directly under the session. */
+		parent: z.string().min(1).max(64).optional(),
+		kind: z.enum(['workflow', 'agent', 'teammate', 'task']),
+		state: z.enum(['needs-you', 'working', 'finished', 'idle', 'failed', 'stopped']),
+		name: z.string().max(80),
+		detail: z.string().max(160).optional(),
+		/** When it started or last changed state (epoch ms); the host shows its age. */
+		since: z.number().int().nonnegative(),
+	})
+	.strict()
+
+export type PeerAgentNode = z.infer<typeof PeerAgentNodeSchema>
+
 export const PeerRecordSchema = z
 	.object({
 		v: z.literal(PEER_RECORD_VERSION),
@@ -73,6 +98,8 @@ export const PeerRecordSchema = z
 		limitedUntil: z.number().int().positive().optional(),
 		/** The latest exchanges with other terminals, newest last; absent for a terminal that has had none or does not report them. */
 		trail: z.array(PeerExchangeSchema).max(PEER_TRAIL_MAX).optional(),
+		/** The session's own agents, workflows, teammates and background tasks, for a host that draws them as a tree; written only inside a workspaces host, at most once a second. */
+		agents: z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).optional(),
 		/** A role another machine (or the person) set for this session; descriptive only, never a permission. */
 		role: z.string().min(1).max(500).optional(),
 		/** The name of the machine that set the role. */
@@ -87,7 +114,15 @@ export const PeerRecordSchema = z
  * a newer build (extra optional fields) stays visible to an older reader.
  * Writers keep using the strict `PeerRecordSchema`.
  */
-export const PeerRecordReaderSchema = PeerRecordSchema.strip()
+export const PeerRecordReaderSchema = PeerRecordSchema.extend({
+	// A list that does not fit its schema drops only the list, never the whole session.
+	agents: z
+		.preprocess((value) => {
+			const parsed = z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).safeParse(value)
+			return parsed.success ? parsed.data : undefined
+		}, z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).optional())
+		.optional(),
+}).strip()
 
 export type PeerRecord = z.infer<typeof PeerRecordSchema>
 

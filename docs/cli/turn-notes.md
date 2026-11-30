@@ -43,13 +43,13 @@ progressNudge:
 
 ## When a message was sent
 
-A person's message carries one line saying when it was sent, in local time with the zone: `[Sent at 22:41, UTC+03:00 Europe/Istanbul]`. The date is not in it; the environment note says it.
+A person's message carries one line saying when it was sent, in local time (or the zone you set with `timeZone`) with the zone: `[Sent at 22:41, UTC+03:00 Europe/Istanbul]`. The date is not in it; the environment note says it.
 
 From the second message on, the line is added only when the gap from the person's previous message is 5 minutes or more, and then it states the gap in plain words rather than leaving a model to subtract two clock readings: `[Sent 2 h 15 min after the previous message, at 00:56, UTC+03:00 Europe/Istanbul]`. A quicker follow-up carries no line.
 
 The line is written once, with the message, and stored beside it (`UserMessage.timeNote`, [Pasted text](../sdk/pasted-text.md) describes the other stored field). The model request puts it in front of the message; the message itself is what the person typed, so the transcript, a resumed conversation, an export and the Desktop bubble show no line, and a resume sends the same bytes. After a compaction that removed the person's earlier messages, the next message reads as a first one and says its time and zone again.
 
-The terminal and Desktop messages carry it. Sub-agents' prompts, goal rounds, peer messages and host notices do not, and neither does `namzu exec`: it sends one prompt in a script, where the model has no earlier message to be far from.
+The line uses 24-hour time unless `timeFormat` is `12-hour` (`[Sent at 10:41 PM, UTC+03:00 Europe/Istanbul]`). The terminal and Desktop messages carry it. Sub-agents' prompts, goal rounds, peer messages and host notices do not, and neither does `namzu exec`: it sends one prompt in a script, where the model has no earlier message to be far from.
 
 ## Tool results that name the next move
 
@@ -66,7 +66,17 @@ Two config keys add one note each to the working rules of conversations started 
 - `outputStyle` (Desktop Settings > Agent > *Output style*): how replies should read, in your own words. It becomes a `Reply style` note under the working rules that says it never overrides them or what you ask for in a message. Only your own text is offered; named styles with fixed wording are not, because their wording has not been tested on small models.
 - `attribution` (Desktop Settings > Projects > *Commit and pull request text*): text the agent ends commit messages and pull request descriptions with, when you ask it to write one. The model follows it; nothing enforces it, so a small model can forget it, and a commit made by hand or by a hook does not carry it. It stays empty by default, so a repository that forbids co-author trailers is never touched. Delegated agents do not read either note.
 
-There is no switch for the git section of the working rules as a whole: the same section holds the rules that stop the agent from pushing or rewriting history without being asked.
+There is no switch for the git section of the working rules as a whole: the same section holds the rules that stop the agent from pushing or rewriting history without being asked. `includeGitInstructions` (below) governs only the repository facts.
+
+## Language, time and repository facts
+
+Four keys shape what the model is told about where and when it is. They are read from your own file, the local project file and the managed file; the shared project file cannot set them, because it could put words in the model's rules or give it a wrong day. Each applies to conversations started after the change (Desktop Settings > Agent). They are saved in files only; `includeGitInstructions` is the one with environment variables.
+
+- `language` (*Language*): a language name of at most 64 characters, for example `Turkish`. The environment block gains one sentence: write replies, explanations, comments and questions to the person in that language, and leave code, commands, file names and tool output as they are. Absent adds nothing.
+- `includeGitInstructions` (default `true`, *Git status in context*): `false` leaves out the repository facts the model is told: the branch, the detached-HEAD and linked-worktree notes, and the `git status` and recent commits recorded once in the conversation. The model reads them with a tool when it needs them. The rules that keep it from pushing or rewriting history are not affected. `NAMZU_INCLUDE_GIT_INSTRUCTIONS=0` or `NAMZU_DISABLE_GIT_INSTRUCTIONS=1` overrides the key; when both are set the disabling one wins.
+- `timeZone` (*Time zone*): an IANA name such as `Europe/Istanbul`. It sets the date in the environment note, the zone and clock in the message time line, and the time a reply closes with (`done 1:30 AM`). A name the platform does not know is ignored and this computer's zone is used.
+- `timeFormat` (*Time format*): `auto` (default), `12-hour` or `24-hour`. It sets the clock a reply closes with and the message time line (which is 24-hour under `auto`, so the model never has to read a meridiem).
+
 
 ## Prompt suggestions
 

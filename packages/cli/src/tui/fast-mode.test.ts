@@ -138,41 +138,35 @@ describe('what turning it on says', () => {
 	it('keeps the Anthropic words as they were', async () => {
 		const verdict = await ok('anthropic', 'claude-opus-5-5', { now: BEFORE, otherHost: null })
 		expect(fastOnMessage(verdict)).toBe(fastOnMessage())
-		expect(fastOnMessage()).toBe(
-			'Fast mode on: faster replies, billed at twice the standard rate. /fast turns it off.',
-		)
+		expect(fastOnMessage()).toBe('Fast mode on · billed at twice the standard rate')
 	})
 
 	it('names the multiple on an API key', async () => {
 		expect(fastOnMessage(await ok('openai', 'gpt-5.6-sol', { otherHost: null }))).toBe(
-			'Fast mode on: faster replies, billed at twice the standard rate. /fast turns it off.',
+			'Fast mode on · billed at twice the standard rate',
 		)
 		expect(fastOnMessage(await ok('openai', 'gpt-5.5', { otherHost: null }))).toBe(
-			'Fast mode on: faster replies, billed at 2.5 times the standard rate. /fast turns it off.',
+			'Fast mode on · billed at 2.5 times the standard rate',
 		)
 	})
 
 	it('names the plan multiple only when a source states it', async () => {
 		expect(fastOnMessage(await ok('codex', 'gpt-6.2-sol', { advertised: ['fast'] }))).toBe(
-			'Fast mode on: faster replies, using your plan allowance 2x as fast. /fast turns it off.',
+			'Fast mode on · using your plan allowance 2x as fast',
 		)
 		expect(fastOnMessage(await ok('codex', 'gpt-5.6-sol', { advertised: ['fast'] }))).toBe(
-			'Fast mode on: faster replies, using more of your plan allowance. /fast turns it off.',
+			'Fast mode on · using more of your plan allowance',
 		)
 		expect(
 			fastOnMessage(
 				await ok('codex', 'gpt-6.2-sol', { advertised: ['ultrafast'], tier: 'ultrafast' }),
 			),
-		).toBe(
-			'Ultrafast on: the fastest replies, using your plan allowance 6x as fast. /ultrafast turns it off.',
-		)
+		).toBe('Ultrafast on · using your plan allowance 6x as fast')
 		expect(
 			fastOnMessage(
 				await ok('codex', 'gpt-5.6-sol', { advertised: ['ultrafast'], tier: 'ultrafast' }),
 			),
-		).toBe(
-			'Ultrafast on: the fastest replies, using much more of your plan allowance. /ultrafast turns it off.',
-		)
+		).toBe('Ultrafast on · using much more of your plan allowance')
 	})
 
 	it('says a launch refusal the way it did, and the rate in plain words', () => {
@@ -196,9 +190,9 @@ describe('the toggle', () => {
 	})
 
 	it('names the tier that ended', () => {
-		expect(fastOffMessage()).toBe('Fast mode off: standard speed and rate.')
-		expect(fastOffMessage('fast')).toBe('Fast mode off: standard speed and rate.')
-		expect(fastOffMessage('ultrafast')).toBe('Ultrafast off: standard speed and rate.')
+		expect(fastOffMessage()).toBe('Fast mode off')
+		expect(fastOffMessage('fast')).toBe('Fast mode off')
+		expect(fastOffMessage('ultrafast')).toBe('Ultrafast off')
 	})
 })
 
@@ -234,9 +228,7 @@ describe('applying a launch request to the opened session', () => {
 		for (const source of ['saved', 'flag'] as const) {
 			const outcome = await launchFastOutcome(session, source)
 			expect(outcome.tier).toBe('fast')
-			expect(outcome.message).toBe(
-				'Fast mode on: faster replies, billed at 2.5 times the standard rate. /fast turns it off.',
-			)
+			expect(outcome.message).toBe('Fast mode on · billed at 2.5 times the standard rate')
 		}
 	})
 

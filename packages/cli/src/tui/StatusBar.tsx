@@ -39,6 +39,8 @@ export interface StatusBarProps {
 	 * for the faster tier (`true` is the fast tier), never when off.
 	 */
 	readonly fast?: boolean | 'fast' | 'ultrafast'
+	/** Hypermode is on for this conversation: shown as `hypermode` after the effort. */
+	readonly hypermode?: boolean
 	/** Ambient durable goal status; interaction hints take precedence. */
 	readonly goal?: string | null
 	readonly state: 'idle' | 'thinking' | 'tool' | 'awaiting-permission'
@@ -217,6 +219,7 @@ export function StatusBar({
 	model,
 	effort,
 	fast = false,
+	hypermode = false,
 	goal,
 	state,
 	hint,
@@ -295,6 +298,7 @@ export function StatusBar({
 		provider,
 		effort: effort ?? null,
 		fast,
+		hypermode,
 		hint,
 		notice: notice?.text ?? null,
 		goal,
@@ -394,6 +398,13 @@ export function StatusBar({
 			</Text>,
 		)
 	}
+	if (layout.hypermode) {
+		parts.push(
+			<Text key="hypermode" color={theme.accent.hypermode}>
+				{layout.hypermode}
+			</Text>,
+		)
+	}
 	if (layout.fast) {
 		parts.push(
 			<Text key="fast" color={theme.text.secondary}>
@@ -451,6 +462,7 @@ export function StatusBar({
 		['shells', layout.shells],
 		['monitors', layout.monitors],
 		['effort', layout.effort],
+		['hypermode', layout.hypermode],
 		['fast', layout.fast],
 		['interrupt', layout.interrupt],
 		['agents', layout.agents],
@@ -554,6 +566,7 @@ export interface StatusLineLayout {
 	readonly monitors: string | null
 	readonly pr: { readonly prefix: string | null; readonly label: string } | null
 	readonly effort: string | null
+	readonly hypermode: string | null
 	readonly fast: string | null
 	readonly agents: string | null
 	readonly manage: string | null
@@ -592,6 +605,7 @@ export function fitStatusLine(input: {
 	readonly model: string | null
 	readonly effort?: string | null
 	readonly fast?: boolean | 'fast' | 'ultrafast'
+	readonly hypermode?: boolean
 	readonly hint?: string | undefined
 	/** The notice that is up; ahead of the goal, behind a hint. */
 	readonly notice?: string | null | undefined
@@ -646,7 +660,8 @@ export function fitStatusLine(input: {
 	let manage: string | null = input.manage ?? null
 	let tasks: string | null = input.tasks ?? null
 	let pr = input.pr ?? null
-	// Hypermode is not said here: the composer frame's upper right names it, once.
+	// The tag names the mode after the effort; the composer frame's upper right keeps its marker.
+	let hypermode: string | null = input.hypermode ? 'hypermode' : null
 	let effort: string | null = input.effort ? `effort ${input.effort}` : null
 	let fast: string | null =
 		input.fast === 'ultrafast'
@@ -664,6 +679,7 @@ export function fitStatusLine(input: {
 			shells,
 			monitors,
 			effort,
+			hypermode,
 			fast,
 			interrupt,
 			agents,
@@ -690,6 +706,7 @@ export function fitStatusLine(input: {
 	// other hints leave first, the effort, shells and pull request after.
 	if (over()) manage = null
 	if (over()) fast = null
+	if (over()) hypermode = null
 	if (over()) effort = null
 	if (over()) {
 		shells = null
@@ -724,6 +741,7 @@ export function fitStatusLine(input: {
 		monitors,
 		pr,
 		effort,
+		hypermode,
 		fast,
 		agents,
 		manage,

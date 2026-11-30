@@ -219,7 +219,7 @@ describe('namzu update', () => {
 	it('refuses unknown arguments before checking the registry', async () => {
 		const latestRelease = vi.fn(async () => release('14.3.0'))
 		const h = harness({ latestRelease })
-		expect(await h.invoke(['--force'])).toBe(64)
+		expect(await h.invoke(['--frobnicate'])).toBe(64)
 		expect(latestRelease).not.toHaveBeenCalled()
 	})
 })
@@ -682,5 +682,120 @@ describe('namzu update keeps a working Namzu', () => {
 				rmSync(l.base, { recursive: true, force: true })
 			}
 		})
+	})
+})
+
+describe('namzu update with a chosen version', () => {
+	/** A registry that knows a few published versions and answers a request for any other one with a 404. */
+	function registry(published: Record<string, string>) {
+		const asked: string[] = []
+		const latestRelease = async (target: string) => {
+			asked.push(target)
+			const version = published[target] ?? (/^\d/.test(target) ? target : undefined)
+			if (!version || (/^\d/.test(target) && !Object.values(published).includes(target))) {
+				throw new Error('npm registry returned HTTP 404')
+			}
+			return release(version)
+		}
+		return { asked, latestRelease }
+	}
+
+	it('installs the exact older version it was given and says it is a downgrade first', async () => {
+		const r = registry({ latest: '14.3.0', '14.1.0': '14.1.0' })
+		const h = harness({ latestRelease: r.latestRelease, installedVersion: () => '14.1.0' })
+		expect(await h.invoke(['14.1.0'])).toBe(0)
+		expect(r.asked).toEqual(['14.1.0'])
+		expect(h.info[0]).toContain('Going back from 14.2.1 to the older 14.1.0')
+		expect(h.requests).toHaveLength(1)
+		expect(h.requests[0]?.args.join(' ')).toContain(h.tarballs[0])
+		expect(h.printed).toEqual([
+			expect.objectContaining({ previous: '14.2.1', current: '14.1.0', updated: true }),
+		])
+	})
+
+	it('asks the registry for the named channel instead of the configured one', async () => {
+		const r = registry({ latest: '14.3.0', stable: '14.2.5' })
+		const h = harness({ latestRelease: r.latestRelease, installedVersion: () => '14.2.5' })
+		expect(await h.invoke(['stable'])).toBe(0)
+		expect(r.asked).toEqual(['stable'])
+		expect(h.info.join('\n')).not.toContain('Going back')
+	})
+
+	it('treats a version the registry never published as nothing to install', async () => {
+		const r = registry({ latest: '14.3.0' })
+		const h = harness({ latestRelease: r.latestRelease })
+		expect(await h.invoke(['9.9.9'])).toBe(69)
+		expect(h.errors).toEqual([{ message: expect.stringContaining('9.9.9 has not been published') }])
+		expect(h.requests).toEqual([])
+	})
+
+	it('does nothing for the running version unless --force, which reinstalls it', async () => {
+		const r = registry({ latest: '14.3.0', '14.2.1': '14.2.1' })
+		const plain = harness({ latestRelease: r.latestRelease })
+		expect(await plain.invoke(['14.2.1'])).toBe(0)
+		expect(plain.requests).toEqual([])
+		expect(plain.printed).toEqual([expect.objectContaining({ upToDate: true })])
+
+		const forced = harness({ latestRelease: r.latestRelease, installedVersion: () => '14.2.1' })
+		expect(await forced.invoke(['14.2.1', '--force'])).toBe(0)
+		expect(forced.requests).toHaveLength(1)
+		expect(forced.printed).toEqual([
+			expect.objectContaining({ text: expect.stringContaining('Reinstalled Namzu 14.2.1.') }),
+		])
+	})
+
+	it('--force alone reinstalls the version the configured channel points at', async () => {
+		const h = harness({
+			latestRelease: async () => release('14.2.1'),
+			installedVersion: () => '14.2.1',
+		})
+		expect(await h.invoke(['--force'])).toBe(0)
+		expect(h.requests).toHaveLength(1)
+	})
+
+	it('never moves backwards without a target', async () => {
+		const h = harness({ latestRelease: async () => release('14.1.0') })
+		expect(await h.invoke([])).toBe(0)
+		expect(h.requests).toEqual([])
+		expect(await h.invoke(['--force'])).toBe(0)
+		expect(h.requests).toEqual([])
+	})
+
+	it('--check with a target changes nothing and names the command', async () => {
+		const r = registry({ latest: '14.3.0', '14.1.0': '14.1.0' })
+		const h = harness({ latestRelease: r.latestRelease })
+		expect(await h.invoke(['14.1.0', '--check'])).toBe(0)
+		expect(h.requests).toEqual([])
+		expect(h.printed).toEqual([
+			expect.objectContaining({ text: expect.stringContaining('namzu update 14.1.0') }),
+		])
+	})
+
+	it('--check with a newer target names the command that installs that target', async () => {
+		const r = registry({ latest: '14.3.0', '14.5.0': '14.5.0' })
+		const h = harness({ latestRelease: r.latestRelease })
+		expect(await h.invoke(['14.5.0', '--check'])).toBe(0)
+		expect(h.requests).toEqual([])
+		expect(h.printed).toEqual([
+			expect.objectContaining({
+				text: expect.stringContaining('Run `namzu update 14.5.0` to install it'),
+			}),
+		])
+	})
+
+	it.each([
+		['build metadata', ['14.1.0+build']],
+		['a range', ['^14.0.0']],
+		['a URL', ['https://example.invalid/cli.tgz']],
+		['a path', ['./cli.tgz']],
+		['a second target', ['14.1.0', '14.0.0']],
+		['an unknown flag', ['--tag', 'next']],
+		['a dist-tag that is not a channel', ['next']],
+	])('refuses %s with a usage error and never asks the registry', async (_name, args) => {
+		const latestRelease = vi.fn(async () => release('14.3.0'))
+		const h = harness({ latestRelease })
+		expect(await h.invoke(args)).toBe(64)
+		expect(latestRelease).not.toHaveBeenCalled()
+		expect(h.requests).toEqual([])
 	})
 })

@@ -534,6 +534,11 @@ export function appliesWhenFor(path: string): AppliesWhen {
 		'agentSettings',
 		'outputStyle',
 		'attribution',
+		'instructionExcludes',
+		'includeGitInstructions',
+		'language',
+		'timeZone',
+		'timeFormat',
 		'effort',
 		'respectGitignore',
 		'refusalFallback',
@@ -1108,6 +1113,41 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'worktrees.baseRef',
+		'projects',
+		'Worktree starting point',
+		'What a new worktree branches from.',
+		pick(
+			[
+				'head',
+				'This checkout',
+				'The committed HEAD of the checkout you run it in, so unpushed commits are there.',
+			],
+			[
+				'default',
+				'Remote default branch',
+				"The remote's default branch, fetched first, for a clean start. Falls back to the last fetched copy, then to this checkout.",
+			],
+		),
+		{
+			group: 'worktrees',
+			keywords: ['base ref', 'branch from', 'origin main', 'fresh worktree', 'worktree start'],
+			default: 'head',
+		},
+	),
+	d(
+		'worktrees.symlinkDirectories',
+		'projects',
+		'Linked folders',
+		'Folders of the main checkout, such as node_modules, that a new worktree links to instead of copying.',
+		{ kind: 'list', itemLabel: 'folder', placeholder: 'node_modules' },
+		{
+			group: 'worktrees',
+			keywords: ['symlink', 'node_modules', 'share folders', 'link directories', 'worktree link'],
+			default: [],
+		},
+	),
+	d(
 		'statusMarks',
 		'appearance',
 		'Label conversations by status',
@@ -1339,6 +1379,65 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'while-working',
 			keywords: ['style', 'tone', 'reply style', 'verbosity', 'concise', 'formatting'],
+		},
+	),
+	d(
+		'language',
+		'agent',
+		'Language',
+		'The language Namzu answers you in, for example Turkish. Leave it empty to follow the language you write in.',
+		{ kind: 'text', placeholder: 'For example: Turkish' },
+		{
+			group: 'while-working',
+			keywords: ['response language', 'reply language', 'locale'],
+		},
+	),
+	d(
+		'includeGitInstructions',
+		'agent',
+		'Git status in context',
+		'Tell Namzu which branch you are on and what changed in the repository. Turn it off and it looks when it needs to.',
+		on,
+		{
+			group: 'while-working',
+			keywords: ['git instructions', 'branch', 'git status', 'repository facts'],
+			default: true,
+		},
+	),
+	d(
+		'instructionExcludes',
+		'projects',
+		'Skip instruction files',
+		'Instruction files Namzu leaves out, as full paths or patterns such as **/team/AGENTS.md. Your own file in the Namzu home is never skipped.',
+		{ kind: 'list', itemLabel: 'path or pattern', placeholder: '**/legacy/AGENTS.md' },
+		{
+			group: 'folders',
+			keywords: ['exclude', 'ignore instructions', 'skip AGENTS.md'],
+			default: [],
+		},
+	),
+	d(
+		'timeZone',
+		'agent',
+		'Time zone',
+		'The time zone for times Namzu shows and tells the model, for example Europe/Istanbul. Leave it empty to use this computer.',
+		{ kind: 'text', placeholder: 'Europe/Istanbul' },
+		{ group: 'while-working', keywords: ['timezone', 'iana', 'utc'] },
+	),
+	d(
+		'timeFormat',
+		'agent',
+		'Time format',
+		'How times are written.',
+		pick(
+			['auto', 'Automatic', "Follow this computer's habit."],
+			['12-hour', '12-hour clock', 'Times such as 3:45 PM.'],
+			['24-hour', '24-hour clock', 'Times such as 15:45.'],
+		),
+		{
+			group: 'while-working',
+			keywords: ['clock', '12 hour', '24 hour', 'am pm'],
+			defaultText: 'automatic',
 		},
 	),
 	d(
@@ -2912,6 +3011,11 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 		key: 'permissionSettings',
 		reason: 'Worked out by the loader from `permissions`; set the keys inside `permissions`.',
 	},
+	{
+		key: 'apiKeyHelper',
+		reason:
+			'A command per provider that the engine runs to get a key; it is written in the config file by hand, so no settings row offers to run a command typed into a form.',
+	},
 ]
 
 /** Sub-keys left out on purpose. */
@@ -2941,5 +3045,10 @@ export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
 		key: 'plugins.disableLaunchSources',
 		reason:
 			'An organisation switch that refuses --plugin-dir and --mcp-config, written in the managed file by hand; no other file can set it.',
+	},
+	{
+		key: 'plugins.lockCustomization',
+		reason:
+			'An organisation switch (true, or a list of skills, agents, hooks and servers) that limits those surfaces to plugin, managed and built-in sources, written in the managed file by hand; no other file can set it.',
 	},
 ]
