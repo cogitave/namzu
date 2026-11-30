@@ -182,7 +182,7 @@ export function sessionOptionsFromConfig(
 		...(config.memory ? { memory: config.memory } : {}),
 		...(Object.keys(limits).length > 0 ? { limits } : {}),
 		...(config.workflow ? { workflow: config.workflow } : {}),
-		...(extras.handBackFlag || config.handBack?.enabled === true ? { handBack: true } : {}),
+		...(extras.handBackFlag || config.handBack?.enabled !== false ? { handBack: true } : {}),
 		...(config.effort ? { savedEffort: config.effort } : {}),
 		...(config.closingSummary === false ? { closingSummary: false } : {}),
 		...(config.outputStyle ? { outputStyle: config.outputStyle } : {}),

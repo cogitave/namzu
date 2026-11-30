@@ -7482,7 +7482,7 @@ function AppBody({
 										conversationSessions: sessionsRef.current,
 									}
 								: {}),
-							...(activeCtx.handBack?.enabled === true ? { handBack: true } : {}),
+							...(activeCtx.handBack?.enabled !== false ? { handBack: true } : {}),
 							...(activeCtx.savedEffort ? { savedEffort: activeCtx.savedEffort } : {}),
 							...(activeCtx.closingSummary === false ? { closingSummary: false } : {}),
 							// Read and change the safe settings, each change asked on a prompt. On unless

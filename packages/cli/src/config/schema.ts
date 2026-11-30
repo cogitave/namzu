@@ -351,8 +351,8 @@ export interface GoalCliConfig {
 export interface HandBackCliConfig {
 	/**
 	 * Offer the model a way to hand a task back to a person when it cannot be
-	 * done as specified (`hand_back_task`). Off by default: with it off the tool
-	 * is absent and the system prompt is unchanged.
+	 * done as specified (`hand_back_task`). On by default; `false` removes the tool
+	 * and leaves the system prompt unchanged.
 	 */
 	readonly enabled?: boolean
 }
@@ -461,8 +461,9 @@ export interface CompactionCliConfig {
 	/**
 	 * Compact a large conversation nobody is using just before its one-hour
 	 * prompt cache expires, so coming back does not re-write the whole context.
-	 * Default `false`. Acts only with `promptCacheTtl: '1h'` on a provider that
-	 * reports the cache lifetime; never on one that does not.
+	 * Default `true`. Acts only with `promptCacheTtl: '1h'` on a provider that
+	 * reports the cache lifetime; never on one that does not, so with the 5-minute default
+	 * cache it does nothing. `false` turns it off.
 	 */
 	readonly idleCompaction?: boolean
 	/**
@@ -599,7 +600,7 @@ export interface WebConfig {
 export interface MemoryCliConfig {
 	/** Recall bounded active project records before each model step. Default true. */
 	readonly recall?: boolean
-	/** Ground automatic recall in mixed letter/digit identifiers when present. Default false. */
+	/** Ground automatic recall in mixed letter/digit identifiers when present. Default true. */
 	readonly identifierGrounding?: boolean
 	/**
 	 * Let the small model choose which stored memories go with a message.
@@ -1285,7 +1286,7 @@ export interface ComposerTriggersConfig {
 	readonly languages?: readonly ComposerTriggerLanguage[]
 	/**
 	 * Per built-in trigger. Defaults: `hypermode: arm`, `workflow: arm`, `save-skill: arm`,
-	 * `schedule: suggest`, `max-effort: off`.
+	 * `schedule: suggest`, `max-effort: arm`.
 	 */
 	readonly builtin?: Readonly<Partial<Record<ComposerTriggerId, ComposerTriggerArming>>>
 }

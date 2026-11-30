@@ -134,7 +134,7 @@ In `namzu.config.json` (project) or `~/.namzu/config.yaml` (user):
 | `resolveEvidenceQueries` | Optional boolean, default `true` when `recallEvidence` is enabled. Resolve conversational references through a bounded, metered model call per operator input; set `false` for literal retrieval without preparation inference. |
 | `consolidate` | `true` selects one consolidated `learning` entry per turn instead of the default extracted-claim promoter. Both write to the project's structured memory store. Omitted or `false` uses promotion; it does not disable durable memory. |
 | `modelSummary` | Optional boolean, default `true`. Let the small model write the compaction summary; see [Who writes the summary](#who-writes-the-summary). `false` keeps the summary Namzu extracts itself, and the previous behaviour of `/compact` making no model call without text. |
-| `idleCompaction` | Optional boolean, default `false`. Compact a large conversation nobody is using just before its one-hour prompt cache expires; see [Compacting while idle](#compacting-while-idle). |
+| `idleCompaction` | Optional boolean, default `true` (inert without `promptCacheTtl: 1h`). Compact a large conversation nobody is using just before its one-hour prompt cache expires; see [Compacting while idle](#compacting-while-idle). |
 | `idleCompactionMinTokens` | Positive integer, default 200,000; a value under 100,000 is raised to 100,000. The smallest context worth compacting while idle. The environment variable `NAMZU_IDLE_COMPACT_MIN_TOKENS` overrides it. |
 | `clearStaleResultsAfterIdle` | Optional boolean, default `true`. When a turn starts after the provider's prompt cache has expired, shed old, large tool results before the first request; see [Shedding old results after the cache expired](#shedding-old-results-after-the-cache-expired). `false` resends them as they were. |
 | `promptCacheTtl` | `5m` (the default, the provider's own) or `1h`. How long the provider is asked to keep the prompt cache. Only a provider that can be asked takes it (the Anthropic driver, and the Bedrock driver for models of the 4.5 generation and later). A one-hour cache costs more for each write than a five-minute one, so the default is unchanged. `/context` shows the lifetime in use under the legend (only with a provider that can be asked), and `namzu doctor` has a `providers.cache-lifetime` row that reports it and, with the default, suggests `1h` for long sessions or frequent pauses of more than five minutes. |
@@ -159,9 +159,9 @@ boundaries. A short preview is an excerpt, not the complete output.
 
 # Compacting while idle
 
-A one-hour prompt cache is written once and read cheaply for an hour. Come back to a large conversation after it has lapsed and the whole context is written again at full price. With `compaction.idleCompaction: true` and `compaction.promptCacheTtl: 1h`, Namzu compacts the conversation shortly before the cache would lapse, so coming back re-reads a small context instead.
+A one-hour prompt cache is written once and read cheaply for an hour. Come back to a large conversation after it has lapsed and the whole context is written again at full price. With `compaction.promptCacheTtl: 1h` (and `compaction.idleCompaction`, which is on unless you set it to `false`), Namzu compacts the conversation shortly before the cache would lapse, so coming back re-reads a small context instead.
 
-It is off by default and acts only when every one of these holds at the moment the timer fires, which is once per finished reply, 90% of the way through the cache's life since its last use (54 minutes for a one-hour cache):
+It is on by default, does nothing with the default five-minute cache, and acts only when every one of these holds at the moment the timer fires, which is once per finished reply, 90% of the way through the cache's life since its last use (54 minutes for a one-hour cache):
 
 - the provider reported a one-hour lifetime for the reply that just finished (a five-minute cache, or a provider that reports no lifetime, never triggers it);
 - the timer is no more than a minute late, so a laptop that slept does not compact a cache that is already gone;

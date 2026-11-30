@@ -6795,7 +6795,7 @@ export async function createAgentSession(
 							: [
 									createMemoryRecallStep({
 										store: memoryStore,
-										identifierGrounding: options.memory?.identifierGrounding,
+										identifierGrounding: options.memory?.identifierGrounding !== false,
 										record: true,
 										excluded: memoryLifecycle.excluded,
 										caution: memoryCaution,
@@ -7081,12 +7081,12 @@ export async function createAgentSession(
 			return reasoningEffortDefault
 		},
 		...(reasoningSettled ? { reasoningSettled } : {}),
-		...(options.compaction?.idleCompaction === true
+		...(options.compaction?.idleCompaction !== false
 			? {
 					idleCompaction: {
 						minTokens: resolveIdleCompactionMinTokens(
 							process.env.NAMZU_IDLE_COMPACT_MIN_TOKENS,
-							options.compaction.idleCompactionMinTokens,
+							options.compaction?.idleCompactionMinTokens,
 						),
 					},
 				}
@@ -8521,7 +8521,7 @@ export async function createAgentSession(
 												createMemoryRecallStep({
 													store: memoryStore,
 													query: lastPromptText(messages),
-													identifierGrounding: options.memory?.identifierGrounding,
+													identifierGrounding: options.memory?.identifierGrounding !== false,
 													record: true,
 													excluded: memoryLifecycle.excluded,
 													caution: memoryCaution,

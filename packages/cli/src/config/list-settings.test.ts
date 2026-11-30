@@ -153,16 +153,19 @@ describe('composerTriggers.builtin', () => {
 	})
 	it('leaves an entry out when it is set to its default, and the key when none is left', () => {
 		expect(
-			levelsValue({ hypermode: 'suggest', schedule: 'suggest' }, COMPOSER_TRIGGER_DEFAULTS),
+			levelsValue(
+				{ hypermode: 'suggest', schedule: 'suggest', 'max-effort': 'arm' },
+				COMPOSER_TRIGGER_DEFAULTS,
+			),
 		).toEqual({
 			hypermode: 'suggest',
 		})
-		set('composerTriggers.builtin', 'hypermode=suggest, max-effort=arm')
+		set('composerTriggers.builtin', 'hypermode=suggest, max-effort=off')
 		const block = () => (saved().composerTriggers as Record<string, unknown>)?.builtin
-		expect(block()).toEqual({ hypermode: 'suggest', 'max-effort': 'arm' })
-		set('composerTriggers.builtin', '{"hypermode":"arm","max-effort":"arm"}')
-		expect(block()).toEqual({ 'max-effort': 'arm' })
-		set('composerTriggers.builtin', '{"max-effort":"off"}')
+		expect(block()).toEqual({ hypermode: 'suggest', 'max-effort': 'off' })
+		set('composerTriggers.builtin', '{"hypermode":"arm","max-effort":"off"}')
+		expect(block()).toEqual({ 'max-effort': 'off' })
+		set('composerTriggers.builtin', '{"max-effort":"arm"}')
 		expect(saved().composerTriggers).toBeUndefined()
 	})
 	it('refuses an unknown trigger or level', () => {
@@ -177,7 +180,7 @@ describe('composerTriggers.builtin', () => {
 	it('words the value with the defaults filled in', () => {
 		set('composerTriggers.builtin', 'schedule=arm')
 		expect(readSettingRow('composerTriggers.builtin', opts()).valueText).toBe(
-			'Hypermode Arm, Workflow Arm, Save as skill Arm, Schedule Arm, Maximum effort Off',
+			'Hypermode Arm, Workflow Arm, Save as skill Arm, Schedule Arm, Maximum effort Arm',
 		)
 	})
 })
