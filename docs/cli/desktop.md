@@ -2625,8 +2625,9 @@ off, then the graceful shutdown.
   and can be opened and copied under About, Data folders.
 - *Only on this computer* (`SET-243`): Desktop starts no scheduler. The scheduler is the command line's
   (`schedule service install` makes an operating system service that runs without any window), so a switch
-  here would describe nothing the app does. No row, no read-only line. The app can only read scheduled jobs
-  (see [Scheduled jobs, read only](#scheduled-jobs-read-only)); there is no Scheduled screen on the rail yet.
+  here would describe nothing the app does. No row, no read-only line. The app reads scheduled jobs and pauses,
+  resumes, runs and deletes them through the command line's own rules (see [Scheduled jobs, read only](#scheduled-jobs-read-only)
+  and [Scheduled jobs, four actions](#scheduled-jobs-four-actions)); its screen is [Scheduled tasks in Desktop](desktop-scheduled.md).
 
 **Data folders** (About, `SET-170`). Open and Copy path were already there; what was wrong were the notes.
 The Namzu home note now names `trust.json` (the engine's trust list) and scheduled tasks, and the app data
@@ -5366,8 +5367,8 @@ address can be removed here and edited in the file. The host methods are the opt
 
 ### Scheduled jobs, read only
 
-The app can read the jobs the command line's scheduler keeps, for a Scheduled screen that does not exist yet
-(no row on the rail, no page). Four host methods in the optional group `scheduleView` do it, and a host that
+The app can read the jobs the command line's scheduler keeps, for the [Scheduled screen](desktop-scheduled.md).
+Four host methods in the optional group `scheduleView` do it, and a host that
 lists fewer than all four turns the whole group off (the app's bridge answers `null`):
 
 | Method | Takes | Answers |
@@ -5388,6 +5389,30 @@ removed before it is sent and again before the app keeps it. The app side is `ma
 anything is sent and refuse an answer about another job than the one asked for), the typed readers are in
 `shared/schedule-protocol.ts` (mirrored from the engine's types and pinned by digest in the desktop contract),
 and the window reaches them as `scheduleJobs`, `scheduleJob`, `scheduleHistory` and `scheduleService`.
+
+### Scheduled jobs, four actions
+
+The Scheduled screen can pause, resume, run now and delete a job. Four more host methods, the optional group
+`scheduleActions`, do it; a host that lists fewer than all four turns the group off (the app's bridge answers
+`null` and the screen draws no action):
+
+| Method | Takes | What it does |
+|---|---|---|
+| `namzu/schedule/pause` | `{ id }` | `pauseJob`: an active job (or one still waiting for its first confirmation) becomes paused by the operator, and the history says so |
+| `namzu/schedule/resume` | `{ id }` | `pauseJob` with resume: only a paused job whose confirmation still holds becomes active again; one that changed since it was confirmed is refused with the line "confirm it with `namzu schedule confirm <name>`" |
+| `namzu/schedule/run` | `{ id }` | `queueRunNow`: asks a running scheduler to start the job. The job must be active and confirmed and have no run going or waiting; with no scheduler answering the answer says "run it from a terminal: `namzu schedule run <name>`" and nothing is started here |
+| `namzu/schedule/delete` | `{ id }` | `performRemove`, the part of `schedule remove` after its checks and question. A job with a run going, a run waiting for an answer or a result still being delivered is left to the terminal, where `--force` says what it throws away |
+
+They are `commands/desktop-host-schedule-actions.ts` over three functions in `schedule/commands/lifecycle.ts`
+(`pauseJob`, `queueRunNow`, `performRemove`) that the terminal commands call too, so the claim on a job, the
+confirmation digest and the permission floor mean what they mean in the terminal. Each method takes exactly
+`{ id }`: another key, a missing id or an id that is not a lowercase UUID is refused before any file is read, an
+id that names no job file is "No such job.", and a Pal's host refuses all four ("Pals do not change the host
+schedule."). The answer is one fixed shape, `{ v: 1, ok, message, state? }`: a refusal for a reason the person can
+act on is `ok: false` with one plain line, and only a request that was never valid throws. Nothing here starts a
+scheduler, confirms a job or edits one. The app side is `main/operator.ts` `scheduleAction(action, id)`, which
+checks the name against the four and the id against the UUID rule before anything is sent; the answer's shape
+is read back by `readScheduleAction` and pinned by digest in the desktop contract.
 
 ### Hooks in Settings and the trust dialog
 

@@ -162,6 +162,12 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 		? (value as Record<string, unknown>)
 		: undefined
 
+/** A session id as the terminal writes it; anything else is dropped, never shown or put in a command. */
+const sessionIdText = (value: unknown): string | undefined => {
+	const id = text(value, 200)
+	return id && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id) ? id : undefined
+}
+
 /** One line of plain text: control characters out, whitespace flattened, bounded. */
 const text = (value: unknown, max: number): string | undefined => {
 	if (typeof value !== 'string') return undefined
@@ -219,7 +225,7 @@ function readLastRun(value: unknown): ScheduleLastRunAnswer | undefined {
 	const status = text(r.status, 40)
 	const endedAt = isoTime(r.endedAt)
 	if (!runId || !status || !endedAt) return undefined
-	const sessionId = text(r.sessionId, 200)
+	const sessionId = sessionIdText(r.sessionId)
 	const refused = count(r.refusedCalls)
 	const failed = count(r.failedCalls)
 	const reason = text(r.reason, 500)
@@ -250,7 +256,7 @@ function readSummary(value: unknown): ScheduleJobSummaryAnswer | undefined {
 		active?.status === 'running' || active?.status === 'awaiting-approval'
 			? active.status
 			: undefined
-	const activeSession = text(active?.sessionId, 200)
+	const activeSession = sessionIdText(active?.sessionId)
 	const handoff = text(active?.handoff, 300)
 	return {
 		id: r.id,
@@ -435,7 +441,7 @@ function readEntry(value: unknown): ScheduleHistoryEntryAnswer | undefined {
 		const startedAt = isoTime(e.startedAt)
 		if (!runId || !status || !trigger || !startedAt) return undefined
 		const endedAt = isoTime(e.endedAt)
-		const sessionId = text(e.sessionId, 200)
+		const sessionId = sessionIdText(e.sessionId)
 		const reason = text(e.reason, 500)
 		const summary = text(e.summary, 500)
 		const tokens = count(e.totalTokens)
@@ -503,4 +509,46 @@ export function readScheduleService(value: unknown): ScheduleServiceAnswer | und
 		...(name ? { name } : {}),
 		...(heartbeatAt ? { heartbeatAt } : {}),
 	}
+}
+
+/**
+ * The four actions the Scheduled screen can ask for. They go to the engine's own lifecycle functions
+ * (the ones the terminal commands call), and the engine's answer is one fixed shape: whether the step
+ * was done and one plain line to show. The request is `{ id }` and nothing else.
+ */
+export const SCHEDULE_ACTION_METHODS = {
+	pause: 'namzu/schedule/pause',
+	resume: 'namzu/schedule/resume',
+	run: 'namzu/schedule/run',
+	delete: 'namzu/schedule/delete',
+} as const
+
+export type ScheduleActionName = keyof typeof SCHEDULE_ACTION_METHODS
+
+export const SCHEDULE_ACTION_NAMES: readonly ScheduleActionName[] = [
+	'pause',
+	'resume',
+	'run',
+	'delete',
+]
+
+export function isScheduleActionName(value: unknown): value is ScheduleActionName {
+	return typeof value === 'string' && (SCHEDULE_ACTION_NAMES as readonly string[]).includes(value)
+}
+
+export interface ScheduleActionAnswer {
+	v: 1
+	ok: boolean
+	message: string
+	state?: string
+}
+
+/** An action's answer; undefined when it is not one. */
+export function readScheduleAction(value: unknown): ScheduleActionAnswer | undefined {
+	const r = record(value)
+	if (!r || r.v !== 1 || typeof r.ok !== 'boolean') return undefined
+	const message = text(r.message, 500)
+	if (!message) return undefined
+	const state = text(r.state, 40)
+	return { v: 1, ok: r.ok, message, ...(state ? { state } : {}) }
 }
