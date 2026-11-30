@@ -19,9 +19,10 @@ export function configuredApiKeyHelpers(
 	} catch (error) {
 		// The message names the setting at fault, never a key. Without it a person sees only
 		// "No credential found" and cannot tell the helper was never read.
-		cliLogger().warn(
-			`The API key helper setting was not read: ${error instanceof Error ? error.message : 'the settings file did not load'}`,
-		)
+		cliLogger().warn('The API key helper setting was not read', {
+			'namzu.config.error':
+				error instanceof Error ? error.message : 'the settings file did not load',
+		})
 		failures.clear()
 		kept.clear()
 		return {}
