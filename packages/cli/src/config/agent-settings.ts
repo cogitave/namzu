@@ -125,7 +125,7 @@ export const AGENT_SETTINGS: readonly AgentSettingRow[] = [
 			{ value: 'system', label: 'System sound' },
 			{ value: 'none', label: 'None' },
 		],
-		default: 'none',
+		default: 'system',
 	},
 	{
 		owner: 'desktop',
@@ -133,7 +133,7 @@ export const AGENT_SETTINGS: readonly AgentSettingRow[] = [
 		key: 'keepAwakeWhileWorking',
 		label: 'Keep computer awake while Namzu works',
 		shape: 'switch',
-		default: false,
+		default: true,
 	},
 	{
 		owner: 'desktop',
@@ -141,7 +141,7 @@ export const AGENT_SETTINGS: readonly AgentSettingRow[] = [
 		key: 'keepAwakeOnBattery',
 		label: 'Keep awake on battery power',
 		shape: 'switch',
-		default: false,
+		default: true,
 	},
 ]
 

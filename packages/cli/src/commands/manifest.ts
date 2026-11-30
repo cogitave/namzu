@@ -80,6 +80,16 @@ export const sendCommand = lazyCommand(
 	async () => (await import('./send.js')).sendCommand,
 )
 
+export const debugCommand = lazyCommand(
+	{
+		name: 'debug',
+		description:
+			'Look at how Namzu itself behaves; `startup` shows what the last starts spent time on',
+		passThrough: true,
+	},
+	async () => (await import('./debug.js')).debugCommand,
+)
+
 export const doctorCommand = lazyCommand(
 	{
 		name: 'doctor',

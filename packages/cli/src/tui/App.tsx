@@ -129,7 +129,12 @@ import type { PlanApprovalAnswer, PlanApprovalFn, PlanApprovalRequest } from '..
 
 import { resolveComposerTriggers, withWorkflowKeywordSwitch } from '../config/composer-triggers.js'
 import type { DecisionConfig, SkillOverride } from '../config/schema.js'
-import { HOSTS, capabilityOptionsFromConfig, hypermodeRefusal } from '../config/session-options.js'
+import {
+	HOSTS,
+	capabilityOptionsFromConfig,
+	hypermodeRefusal,
+	toolOptionsFromConfig,
+} from '../config/session-options.js'
 import { setUserConfigValue } from '../config/user-config.js'
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
 import {
@@ -593,6 +598,7 @@ import {
 	startOpenRouter,
 } from './decision-setup-flow.js'
 import { isSessionPlanPath } from './display-path.js'
+import { closeStartupInput } from './early-input.js'
 import { type EditablePrompt, editablePrompts } from './edit-prompts.js'
 import { type EditorMode, describeEditorMode, saveEditorMode } from './editor-mode.js'
 import type { TuiExitSummary } from './exit-summary.js'
@@ -763,6 +769,12 @@ import {
 import { setSpinnerTips } from './spinner-tips-setting.js'
 import { sendWithRebuiltHistory } from './stale-history-retry.js'
 import {
+	type StartupStage,
+	createStartupInput,
+	startupHandOff,
+	startupHint,
+} from './startup-input.js'
+import {
 	CLOSING_GLYPH,
 	CONTINUATION_GLYPH,
 	SYSTEM_ROW_GLYPH,
@@ -845,6 +857,7 @@ import { renderCheckpoints, renderRestore, renderRestoreNote } from '../checkpoi
 import { IDLE_COMPACTION_NOTICE } from '../integrations/compaction/idle-compaction.js'
 import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
+import { startupMark, startupNow, startupReady, startupSpan } from '../startup-record.js'
 import { hostSlot } from '../workspaces/signal.js'
 import { UpdateNoticeRow, noticeHoldsFooter } from './UpdateNoticeRow.js'
 import { wroteBy, wroteLineText, wroteOf } from './agent-tokens.js'
@@ -1785,6 +1798,14 @@ type RunningTool = ActiveTool & {
 
 /** The round vocabulary, fixed to the composer trigger ids this screen knows. */
 type QueuedPrompt = RoundQueuedPrompt<TriggerId>
+
+/** What the composer handed over, kept as it was while the start finishes (`startup-input.ts`). */
+interface StartupSubmit {
+	readonly value: string
+	readonly attachments: readonly MessageAttachment[] | undefined
+	readonly mode: ComposerSubmitMode
+	readonly meta: SubmitMeta
+}
 type HumanQueuedPrompt = RoundHumanQueuedPrompt<TriggerId>
 type LiveInput = RoundLiveInput<TriggerId>
 type ActiveTurnInbox = RoundActiveTurnInbox<TriggerId>
@@ -1850,6 +1871,16 @@ const defaultExternalEditor: ExternalEditorAdapter = ({ seed, cwd, signal, press
  * The App, drawn inside the theme epoch: a theme change redraws this component,
  * and the epoch it hands down is what makes a memoised row repaint.
  */
+
+/** The terminal's own progress indicator, written straight to the terminal (see the effect in App). */
+function writeProgressSequence(sequence: string): void {
+	try {
+		process.stdout.write(sequence)
+	} catch {
+		// The terminal is already gone; there is no indicator to set or clear.
+	}
+}
+
 export function App(props: AppProps) {
 	const epoch = useThemeSubscription()
 	return (
@@ -2044,6 +2075,18 @@ function AppBody({
 	const [startupExplained, setStartupExplained] = useState(false)
 	const phaseRef = useRef(phase)
 	phaseRef.current = phase
+	// Which step the start is in, for the footer. Discovery is the first thing a start does, so it begins
+	// as `discovering`; it is `starting` from the moment discovery has answered.
+	const [startStage, setStartStage] = useState<StartupStage>('discovering')
+	// The start takes typing from the first frame: until the session is ready the composer is live,
+	// and an Enter pressed meanwhile waits (`startup-input.ts`). Closed for good once the start
+	// leaves probing for anything but the trust question, so a re-probe later in a conversation
+	// (a Pal's switch, say) keeps its composer as paused as it was.
+	const [startupOpen, setStartupOpen] = useState(true)
+	const startupOpenRef = useRef(true)
+	const startupInputRef = useRef(createStartupInput<StartupSubmit>())
+	const [startupWaiting, setStartupWaiting] = useState(false)
+	const startingUp = phase === 'probing' && startupOpen
 	const [session, setSession] = useState<AgentSession | null>(null)
 	// Once a usable session publishes the transcript, temporary lifecycle
 	// surfaces must never take ownership of it. Ink's <Static> remembers which
@@ -4922,7 +4965,8 @@ function AppBody({
 		enabled: spinnerTipsOn,
 		busy: state !== 'idle',
 		statusLineSet: ctx.statusLine !== undefined,
-		notificationsSet: ctx.tui?.notifications !== undefined,
+		// The tip is for someone who turned the notices off.
+		notificationsSet: ctx.tui?.notifications !== false,
 		lastTurnToolCalls: () => {
 			const calls = turnToolCallsRef.current
 			turnToolCallsRef.current = 0
@@ -6916,7 +6960,13 @@ function AppBody({
 				ctx.tui?.notificationMethod ?? 'osc9',
 				{ isTTY: stdout.isTTY, write: writeStdout },
 			)
-			if (result.kind === 'request-sent' || notificationFailureShownRef.current) return
+			// Unset is the default, not a request: a stream that cannot show a notice is no news.
+			if (
+				result.kind === 'request-sent' ||
+				notificationFailureShownRef.current ||
+				ctx.tui?.notifications === undefined
+			)
+				return
 
 			notificationFailureShownRef.current = true
 			pushMessage(
@@ -7245,7 +7295,9 @@ function AppBody({
 			const autoOn =
 				ctxRef.current.routing !== undefined &&
 				(options.auto ?? (persistSelection ? false : autoActiveRef.current))
+			const sessionIndexStartedAt = startupNow()
 			const scope = await ensureSessions()
+			startupSpan('session_index', sessionIndexStartedAt)
 			if (signal?.aborted) return
 			const activeCtx = ctxRef.current
 			const definition = await tuiPalDefinition(activeCtx.cwd, scope.sessionId, activeCtx.palId)
@@ -7323,6 +7375,7 @@ function AppBody({
 						...(sessionsRef.current ? { home: sessionsRef.current.root } : {}),
 					}
 				: undefined
+			const sessionBuildStartedAt = startupNow()
 			const s = await createAgentSession(sessionPrefs, detectedNow, {
 				scope,
 				cwd: activeCtx.cwd,
@@ -7423,9 +7476,7 @@ function AppBody({
 							// profile is the one `/browser profile` chose, else the config's.
 							...(browserOptions ? { browser: browserOptions } : {}),
 							// The code index tool: on unless the config switched it off.
-							...(activeCtx.codeAnalysis?.enabled === false
-								? {}
-								: { codeAnalysis: activeCtx.codeAnalysis ?? {} }),
+							...toolOptionsFromConfig(activeCtx, HOSTS.terminal),
 							...(activeCtx.imageGeneration ? { imageGeneration: activeCtx.imageGeneration } : {}),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
@@ -7444,7 +7495,7 @@ function AppBody({
 										conversationSessions: sessionsRef.current,
 									}
 								: {}),
-							...(activeCtx.handBack?.enabled === true ? { handBack: true } : {}),
+							...(activeCtx.handBack?.enabled !== false ? { handBack: true } : {}),
 							...(activeCtx.savedEffort ? { savedEffort: activeCtx.savedEffort } : {}),
 							...(activeCtx.closingSummary === false ? { closingSummary: false } : {}),
 							// Read and change the safe settings, each change asked on a prompt. On unless
@@ -7497,6 +7548,7 @@ function AppBody({
 							openUrl: true,
 						}),
 			})
+			startupSpan('session_build', sessionBuildStartedAt)
 			if (signal?.aborted) {
 				void s.close()
 				return
@@ -7986,6 +8038,8 @@ function AppBody({
 					ctxRef.current.palId ||
 					tuiPalOwner(ctxRef.current.cwd)
 				) {
+					// Opening the conversation comes before discovery: the start is not discovering yet.
+					setStartStage('starting')
 					try {
 						await ensureSessions()
 					} catch (error) {
@@ -8004,7 +8058,13 @@ function AppBody({
 						return
 					}
 				}
-				const probe = await probeAgentSession()
+				setStartStage('discovering')
+				let probe: Awaited<ReturnType<typeof probeAgentSession>>
+				try {
+					probe = await probeAgentSession()
+				} finally {
+					setStartStage('starting')
+				}
 				if (signal?.aborted) return
 				setDetected(probe.detected)
 				if (probe.keyMigrationNotice) pushMessage('system', probe.keyMigrationNotice)
@@ -10042,28 +10102,24 @@ function AppBody({
 		lastTerminalTitleRef.current = terminalTitle
 		stdout.write(setTerminalTitleSequence(terminalTitle))
 	}, [terminalTitle, titledStream, stdout])
-	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default in terminals that draw it):
+	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default except under tmux, screen and dumb terminals):
 	// indeterminate while a turn runs, cleared when it settles and on exit.
 	const progressBarOn = terminalProgressEnabled(
 		ctx.tui?.terminalProgressBar,
 		process.stdout.isTTY,
 		process.env,
 	)
-	// Written through Ink's own writer, which reaches the terminal even when the
-	// frame is drawn on a proxy stream (full screen).
+	// Written straight to the terminal, like the window title: Ink's own writer
+	// prints its text as a line above the frame, which would push the frame down
+	// a row on every change. The sequence moves no cursor, so it can go out
+	// between frames, also when the frame is drawn on a proxy stream (full screen).
 	useEffect(() => {
 		if (!progressBarOn) return
-		writeStdout(terminalProgressSequence(titleWorking))
-	}, [progressBarOn, titleWorking, writeStdout])
+		writeProgressSequence(terminalProgressSequence(titleWorking))
+	}, [progressBarOn, titleWorking])
 	useEffect(() => {
 		if (!progressBarOn) return
-		const clear = () => {
-			try {
-				process.stdout.write(terminalProgressSequence(false))
-			} catch {
-				// The terminal is already gone; there is no indicator to clear.
-			}
-		}
+		const clear = () => writeProgressSequence(terminalProgressSequence(false))
 		process.once('exit', clear)
 		return () => {
 			process.removeListener('exit', clear)
@@ -14568,6 +14624,48 @@ function AppBody({
 	} | null>(null)
 	/** A typed command whose shell commands have run, until its line is submitted again. */
 	const shellExpandedSlot = useRef(createShellExpansionSlot()).current
+	// The first frame is on screen (this is the first commit; the renderer paints it right after).
+	useEffect(() => {
+		startupMark('first_frame')
+	}, [])
+	// The start is ready for the person once there is a session to talk to or a screen asking them
+	// something; the start-up record closes there (`startup-record.ts`).
+	useEffect(() => {
+		if (phase === 'ready' || phase === 'picker') startupReady()
+	}, [phase])
+	// A message that waited for the start goes where the start ended: sent, as the first thing, when
+	// there is a session; back in the box, with a line saying why, when there is none.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs on the phase only; the rest is read through refs.
+	useEffect(() => {
+		if (startupHandOff(phase) === 'wait') return
+		startupOpenRef.current = false
+		setStartupOpen(false)
+		closeStartupInput()
+		const waiting = startupInputRef.current.take()
+		if (waiting === null) return
+		setStartupWaiting(false)
+		if (startupHandOff(phase) === 'send') {
+			handleSubmitRef.current?.(waiting.value, waiting.attachments, waiting.mode, waiting.meta)
+			return
+		}
+		composerDraftTokenRef.current += 1
+		setComposerDraft({
+			token: composerDraftTokenRef.current,
+			text: waiting.value,
+			...(waiting.attachments && waiting.attachments.length > 0
+				? { attachments: [...waiting.attachments] }
+				: {}),
+		})
+		notices.add({
+			key: 'start-message-returned',
+			text:
+				phase === 'picker'
+					? 'Your message is back in the box: choose a provider, then send it again.'
+					: 'Namzu could not start a session, so your message is back in the box.',
+			priority: 'immediate',
+			timeoutMs: 6000,
+		})
+	}, [phase])
 	const handleSubmitRef = useRef<
 		| ((
 				value: string,
@@ -14585,6 +14683,27 @@ function AppBody({
 			mode: ComposerSubmitMode,
 			meta: SubmitMeta,
 		) => {
+			// The start is not finished: what was typed waits for the session instead of being
+			// sent into nothing, and the footer says so (`startup-input.ts`).
+			if (phaseRef.current === 'probing' && startupOpenRef.current && meta.source === 'composer') {
+				if (startupInputRef.current.offer({ value, attachments, mode, meta })) {
+					setStartupWaiting(true)
+				} else {
+					composerDraftTokenRef.current += 1
+					setComposerDraft({
+						token: composerDraftTokenRef.current,
+						text: value,
+						...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
+					})
+					notices.add({
+						key: 'start-message-waiting',
+						text: 'One message is already waiting for the start to finish. Yours is back in the box.',
+						priority: 'immediate',
+						timeoutMs: 4000,
+					})
+				}
+				return
+			}
 			if (goalCommandInFlightRef.current) {
 				const text =
 					'A goal command is still being saved. Wait for it to finish before sending another command or prompt.'
@@ -18267,6 +18386,22 @@ function AppBody({
 				permission === null
 			)
 				return
+			// Esc while a message waits for the start: it stays unsent and goes back in the box.
+			if (key.escape && startupInputRef.current.has()) {
+				const waiting = startupInputRef.current.take()
+				setStartupWaiting(false)
+				if (waiting) {
+					composerDraftTokenRef.current += 1
+					setComposerDraft({
+						token: composerDraftTokenRef.current,
+						text: waiting.value,
+						...(waiting.attachments && waiting.attachments.length > 0
+							? { attachments: [...waiting.attachments] }
+							: {}),
+					})
+				}
+				return
+			}
 			// Startup has refused admission, so there is no draft or active turn to
 			// protect with the ready screen's two-press exit ladder.
 			if (phase === 'unhealthy') {
@@ -19891,7 +20026,7 @@ function AppBody({
 												: 'enter continue · or type a message · esc stop'
 										: goalStatus && phase === 'ready' && state === 'idle'
 											? undefined
-											: hintForPhase(phase, state, composerHasDraft)
+											: hintForPhase(phase, state, composerHasDraft, startStage, startupWaiting)
 	const permissionSource = reviewSource(permission, scopeRef.current?.sessionId)
 	const permissionOwner = permissionSource
 		? subagents.find((agent) => agent.sessionId === permissionSource)
@@ -20555,7 +20690,7 @@ function AppBody({
 									activation={hypermodeActivation}
 									animate={externalEditorRequest === null}
 									focus={
-										phase === 'ready' &&
+										(phase === 'ready' || startingUp) &&
 										state !== 'awaiting-permission' &&
 										!compacting &&
 										externalEditorRequest === null &&
@@ -20615,7 +20750,7 @@ function AppBody({
 											fullscreenSearching ||
 											scrollOpen ||
 											jobSurface !== null ||
-											phase !== 'ready' ||
+											(phase !== 'ready' && !startingUp) ||
 											state === 'awaiting-permission' ||
 											compacting ||
 											conversationMutation !== null ||
@@ -21011,8 +21146,10 @@ function hintForPhase(
 	state: 'idle' | 'thinking' | 'tool' | 'awaiting-permission',
 	/** Whether the active-turn composer contains text, a paste, or an attachment. */
 	hasDraft = false,
+	startStage: StartupStage = 'starting',
+	startupWaiting = false,
 ): string {
-	if (phase === 'probing') return 'discovering providers…'
+	if (phase === 'probing') return startupHint(startStage, startupWaiting)
 	if (phase === 'unhealthy') return 'esc or Ctrl+C exit'
 	if (state !== 'idle') return hasDraft ? 'enter queue · tab after reply · esc interrupt' : ''
 	// The composer already points to /help. Keeping the complete key list in

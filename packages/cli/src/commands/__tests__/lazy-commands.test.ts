@@ -131,6 +131,7 @@ describe('the command manifest', () => {
 				'computer',
 				'config',
 				'cost',
+				'debug',
 				'doctor',
 				'drain',
 				'eval',

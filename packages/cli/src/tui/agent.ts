@@ -25,6 +25,10 @@ import {
 	compactionHistoryLines,
 	describeCompactionFailure,
 } from './compaction-rows.js'
+import {
+	COMPUTER_USE_ENABLE_TOOL_NAME,
+	createComputerUseEnableTool,
+} from './computer-use-enable-offer.js'
 import { type ComputerUseLive, createComputerUseLive } from './computer-use-live.js'
 import { connectorCallSummary } from './connector-label.js'
 import { conversationInUseSentence, minutesUntilFree } from './conversation-in-use.js'
@@ -624,6 +628,7 @@ import {
 	shellBlockFor,
 } from '../skills/skill-shell.js'
 import { recordSkillUse } from '../skills/usage.js'
+import { startupNow, startupSpan, startupTime } from '../startup-record.js'
 import { COMMAND_TOOL_NAME, type CommandToolHost, buildCommandTool } from './command-tool.js'
 import { projectTurnConversation } from './conversation-history.js'
 import { type ModelSwitchOutcome, buildSwitchModelTool } from './model-switch-tool.js'
@@ -2487,7 +2492,20 @@ async function drainIterator(iterator: AsyncIterator<unknown>): Promise<void> {
  * Read preferences + run discovery once. Returned context drives the
  * App's lifecycle decision: ready / picker / unhealthy.
  */
-export async function probeAgentSession(
+export function probeAgentSession(
+	options: {
+		/**
+		 * The environment credentials are discovered in. Absent: this process's.
+		 * A scheduled run passes the service's own variables here rather than
+		 * merging them into `process.env`, where a shell tool would inherit them.
+		 */
+		readonly env?: NodeJS.ProcessEnv
+	} = {},
+): Promise<AgentSessionContext> {
+	return startupTime('discovery', () => probeAgentSessionSteps(options))
+}
+
+async function probeAgentSessionSteps(
 	options: {
 		/**
 		 * The environment credentials are discovered in. Absent: this process's.
@@ -2648,6 +2666,9 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	// has just shown a draft must be able to call it at once: behind a search it stalled or told
 	// the person the tool did not exist.
 	SAVE_SKILL_TOOL_NAME,
+	// Present only while computer use is off and a person can answer. The prompt tells the model to
+	// call it by name; behind a search the offer would never be made.
+	COMPUTER_USE_ENABLE_TOOL_NAME,
 ] as const
 export { DEFERRED_TOOL_GUIDANCE }
 
@@ -3342,7 +3363,10 @@ export async function createAgentSession(
 	// argument only when the session is bound to an account other than the
 	// usual sign-in: that provider then carries the account's credential.
 	let detected = detectedProviders
-	const { palAtWorkspace } = await import('../pals/store.js')
+	const { palAtWorkspace } = await startupTime(
+		'session_build.pal_store',
+		() => import('../pals/store.js'),
+	)
 	if (palAtWorkspace(options.cwd ?? process.cwd()))
 		throw new Error('This Pal requires its owned virtual computer. Open it with namzu pal chat.')
 	// "Don't ask again" answers given at a prompt this session, consulted as
@@ -3455,7 +3479,9 @@ export async function createAgentSession(
 		} else {
 			const home = resolve(options.stateRoot ?? resolveNamzuHome())
 			ensurePrivateStateDirectory(home, 'projects')
-			const project = await ensureProject({ home, cwd: cliProjectRoot(cwd) })
+			const project = await startupTime('session_build.project', () =>
+				ensureProject({ home, cwd: cliProjectRoot(cwd) }),
+			)
 			paths = new SessionPaths({ home, slug: project.slug })
 			projectId = project.projectId
 		}
@@ -3568,7 +3594,7 @@ export async function createAgentSession(
 		)
 	}
 	try {
-		await ensureRegistered(primary.id)
+		await startupTime('session_build.provider_driver', () => ensureRegistered(primary.id))
 	} catch (err) {
 		return refuse(
 			explainFailure(err, `Namzu could not load ${entry.label}.`),
@@ -3579,7 +3605,9 @@ export async function createAgentSession(
 
 	// Does the chain agree with itself about what it can do? Asked before the
 	// session exists, because the answer decides whether there should be one.
-	const resolvedCapabilities = await resolveChainCapabilities(prefs.providers)
+	const resolvedCapabilities = await startupTime('session_build.chain_capabilities', () =>
+		resolveChainCapabilities(prefs.providers),
+	)
 	const disagreements = chainCapabilityDisagreements(prefs.providers, resolvedCapabilities)
 	if (disagreements.length > 0 && prefs.allowCapabilityMismatch !== true) {
 		const refusal = describeCapabilityRefusal(disagreements)
@@ -4125,6 +4153,7 @@ export async function createAgentSession(
 	// nothing, and one interrupted halfway is finished by the next. A failure
 	// is a notice, never a refusal to start — the curated files and the store
 	// both still work without it.
+	const spanStart_memory = startupNow()
 	const memoryMigrationNotices = await migrateMemoryOnce({
 		store: memoryStore,
 		directory: memoryDirectory,
@@ -4132,6 +4161,7 @@ export async function createAgentSession(
 	})
 		.then((report) => describeMemoryMigration(report, memoryDirectory))
 		.catch((error: unknown) => [explainFailure(error, 'Stored memory migration did not run.')])
+	startupSpan('session_build.memory', spanStart_memory)
 	// The local settings file's earlier place (`namzu.config.local.json`) moves
 	// into `.namzu/settings.local.json`, once, in a trusted folder only: an
 	// untrusted one's files are not read, and an archive can carry one.
@@ -4241,7 +4271,7 @@ export async function createAgentSession(
 	// SDK's computer_use definition, so even an installed, healthy package was
 	// invisible to the model. Probe first to retain absent/broken diagnostics;
 	// only a successfully initialised adapter earns a schema in the registry.
-	const capabilities = await probeCapabilities()
+	const capabilities = await startupTime('session_build.capabilities', () => probeCapabilities())
 	// One set of decision points for the session: the places a decision model may be asked beside the
 	// host's own rule (`decision.points`), none of them until named.
 	const decisionPoints = createDecisionPoints({
@@ -4415,8 +4445,33 @@ export async function createAgentSession(
 					computerUseHasControl(computerUseHost.capabilities),
 			),
 		)
+		// The one-step offer: while the switch is off and somebody can answer, the model may ask the
+		// person to turn it on. Only the person's yes writes their own file; see the module.
+		if (options.computerUseUnattended !== true) {
+			let computerUseOfferDeclined = false
+			toolsets.push(
+				readyWhen(
+					toolset('computer-use-offer', [
+						createComputerUseEnableTool({
+							ask: () => elicitationHost.ask,
+							isOn: () => live.wanted(),
+							notify: (on) => live.notify(on),
+							load: { cwd },
+							onDeclined: () => {
+								computerUseOfferDeclined = true
+							},
+						}),
+					]),
+					() =>
+						!computerUseOfferDeclined &&
+						!live.wanted() &&
+						turnReadsImages &&
+						elicitationHost.ask !== undefined,
+				),
+			)
+		}
 		// A switch that is on when the session is built starts now, as it always did.
-		await live.refresh()
+		await startupTime('session_build.computer_use', () => live.refresh())
 	}
 	// The browser: mounted for a surface that asked for it, never launched
 	// here. The host detects the engine now and starts the browser on the
@@ -4427,7 +4482,10 @@ export async function createAgentSession(
 	let browserError: Error | undefined
 	if (options.browser && browserPackage?.state === 'present') {
 		try {
-			const { PlaywrightBrowserHost, createPaneProvider } = await import('@namzu/browser')
+			const { PlaywrightBrowserHost, createPaneProvider } = await startupTime(
+				'session_build.browser_import',
+				() => import('@namzu/browser'),
+			)
 			// Asking the person to sign in names `ask_user_question`, so it is only said while
 			// that tool is mounted (decided further down, once the delegation gateway is up).
 			const control = createBrowserControl(
@@ -4561,7 +4619,9 @@ export async function createAgentSession(
 	const mcp =
 		options.toolServers === 'background'
 			? startMcpServers(options.mcpServers, mcpStart)
-			: await connectMcpServers(options.mcpServers, mcpStart)
+			: await startupTime('session_build.mcp_servers', () =>
+					connectMcpServers(options.mcpServers, mcpStart),
+				)
 	toolsets.push(...mcp.toolsets)
 	// External connector discovery is reported separately from executable
 	// plugin discovery. Folding both counts together would make a failed server
@@ -4874,7 +4934,9 @@ export async function createAgentSession(
 	}
 	// What enabled plugins contribute as markdown files, read before the agent
 	// types are fixed and again by the composer for its slash commands.
-	const pluginFiles = await readPluginFileSources({ config: options.plugins, cwd })
+	const pluginFiles = await startupTime('session_build.plugin_files', () =>
+		readPluginFileSources({ config: options.plugins, cwd }),
+	)
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
 	let subagentRuntime: SubagentRuntime | undefined
 	// Teammates: only a session with a person at it can start them.
@@ -4905,6 +4967,7 @@ export async function createAgentSession(
 		// Agents the project or user defined in files. A file that cannot be
 		// loaded is named with its reason rather than silently absent: "namzu
 		// ignored my reviewer" and "namzu never saw it" call for opposite fixes.
+		const spanStart_agent_definitions = startupNow()
 		const discovered = await discoverAgentDefinitions({
 			cwd,
 			pluginAgentDirs: pluginFiles.agents,
@@ -4914,6 +4977,7 @@ export async function createAgentSession(
 				projectTrusted: options.folderTrusted === true || isTrusted(cwd),
 			},
 		})
+		startupSpan('session_build.agent_definitions', spanStart_agent_definitions)
 		agentHookCarriers = discovered.definitions
 			.filter((definition) => definition.hooksSource !== undefined)
 			.map((definition) => definition.name)
@@ -4933,6 +4997,7 @@ export async function createAgentSession(
 					: skipped.reason,
 			})
 		}
+		const spanStart_subagent_runtime = startupNow()
 		const sub = await createSubagentRuntime({
 			cwd,
 			// Plugins are initialized later; resolve the shared manager when a child starts.
@@ -5183,6 +5248,7 @@ export async function createAgentSession(
 			},
 			authorizationGate: gateFor(sessionRules),
 		})
+		startupSpan('session_build.subagent_runtime', spanStart_subagent_runtime)
 		subagentRuntime = sub
 		sideModel = createSideModel({
 			active: () => ({
@@ -5844,11 +5910,13 @@ export async function createAgentSession(
 	// returning an inert session. Sub-agents were built above from `builtin`/
 	// `memory` directly, so executable plugins remain a top-level-session
 	// capability.
+	const spanStart_skills = startupNow()
 	const skillCatalog = await createSessionSkillCatalog({
 		cwd,
 		...(options.skillsNow || options.skills ? { config: options.skillsNow ?? options.skills } : {}),
 		log: cliLogger(),
 	})
+	startupSpan('session_build.skills', spanStart_skills)
 	// One `skill` tool for file and plugin skills alike, told which directory
 	// the model can open for each: the real one on the host, the mounted one
 	// inside the sandbox, none when the sandbox does not mount it.
@@ -5904,6 +5972,7 @@ export async function createAgentSession(
 	let idleMode: PermissionMode | undefined
 	let pluginRuntime: Awaited<ReturnType<typeof createCliPluginRuntime>>
 	try {
+		const spanStart_plugins = startupNow()
 		pluginRuntime = await createCliPluginRuntime(
 			options.plugins,
 			cwd,
@@ -5939,6 +6008,7 @@ export async function createAgentSession(
 						skillCatalog.fileSkills.some((skill) => skill.hooksSource !== undefined)),
 			},
 		)
+		startupSpan('session_build.plugins', spanStart_plugins)
 	} catch (error) {
 		await Promise.allSettled([mcp.close(), computerUseHost?.dispose(), browserControl?.dispose()])
 		return refuse(
@@ -6357,11 +6427,13 @@ export async function createAgentSession(
 	// A provider that cannot name a model's effort levels is asked for its model
 	// listing. The terminal does not wait for that round trip to show a composer:
 	// it opens on what the provider knows and the levels follow.
+	const spanStart_reasoning = startupNow()
 	const reasoning = await resolveProviderReasoning(
 		reasoningMembers,
 		undefined,
 		options.deferEffortCatalogue ? { catalogue: 'skip' } : {},
 	)
+	startupSpan('session_build.reasoning', spanStart_reasoning)
 	let reasoningEffortLevels = reasoning.effortLevels
 	let reasoningEffortDefault = reasoning.effortDefault
 	const effortNotice = reasoning.catalogueSkipped ? undefined : reasoning.notice
@@ -6755,7 +6827,7 @@ export async function createAgentSession(
 							: [
 									createMemoryRecallStep({
 										store: memoryStore,
-										identifierGrounding: options.memory?.identifierGrounding,
+										identifierGrounding: options.memory?.identifierGrounding !== false,
 										record: true,
 										excluded: memoryLifecycle.excluded,
 										caution: memoryCaution,
@@ -7041,12 +7113,12 @@ export async function createAgentSession(
 			return reasoningEffortDefault
 		},
 		...(reasoningSettled ? { reasoningSettled } : {}),
-		...(options.compaction?.idleCompaction === true
+		...(options.compaction?.idleCompaction !== false
 			? {
 					idleCompaction: {
 						minTokens: resolveIdleCompactionMinTokens(
 							process.env.NAMZU_IDLE_COMPACT_MIN_TOKENS,
-							options.compaction.idleCompactionMinTokens,
+							options.compaction?.idleCompactionMinTokens,
 						),
 					},
 				}
@@ -8481,7 +8553,7 @@ export async function createAgentSession(
 												createMemoryRecallStep({
 													store: memoryStore,
 													query: lastPromptText(messages),
-													identifierGrounding: options.memory?.identifierGrounding,
+													identifierGrounding: options.memory?.identifierGrounding !== false,
 													record: true,
 													excluded: memoryLifecycle.excluded,
 													caution: memoryCaution,

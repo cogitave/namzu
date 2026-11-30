@@ -128,7 +128,7 @@ describe('agent settings', () => {
 		})
 
 		it('adds the Desktop rows only with the app, and reads their saved values', () => {
-			saved = { notifyPermission: 'badge', keepAwakeWhileWorking: true }
+			saved = { notifyPermission: 'badge', keepAwakeWhileWorking: false }
 			const report = readAgentSettings(withDesktop())
 			const byId = new Map(report.settings.map((row) => [row.setting, row]))
 			expect(byId.get('permission_request_notifications')).toMatchObject({
@@ -136,8 +136,12 @@ describe('agent settings', () => {
 				value: 'badge',
 				valueText: 'Badge only',
 			})
-			expect(byId.get('keep_awake_while_working')).toMatchObject({ value: true, valueText: 'on' })
-			expect(byId.get('notification_sound')).toMatchObject({ value: 'none', valueText: 'None' })
+			expect(byId.get('keep_awake_while_working')).toMatchObject({ value: false, valueText: 'off' })
+			expect(byId.get('keep_awake_on_battery')).toMatchObject({ value: true, valueText: 'on' })
+			expect(byId.get('notification_sound')).toMatchObject({
+				value: 'system',
+				valueText: 'System sound',
+			})
 		})
 
 		it('says a value is decided by the administrator, and by whom', () => {
@@ -312,11 +316,11 @@ describe('agent settings', () => {
 		it('hands a Desktop row to the app instead of writing a file', async () => {
 			const planned = planAgentChange(withDesktop(), {
 				setting: 'keep_awake_while_working',
-				value: true,
+				value: false,
 			})
 			if (!planned.ok) throw new Error(planned.reason)
 			await applyAgentChange(withDesktop(), planned.change)
-			expect(sent).toEqual([{ key: 'keepAwakeWhileWorking', value: true }])
+			expect(sent).toEqual([{ key: 'keepAwakeWhileWorking', value: false }])
 		})
 
 		it('writes nothing for a value already held', async () => {
@@ -354,9 +358,9 @@ describe('agent settings', () => {
 
 		it('draws no card for a value the setting already has', async () => {
 			const set = createAgentSettingsTools(withDesktop())[1]
-			const same = { setting: 'notification_sound', value: 'none' }
+			const same = { setting: 'notification_sound', value: 'system' }
 			expect(await set?.refuseBeforeReview?.(same, toolContext)).toEqual({
-				error: 'Notification sound is already None, so nothing was changed.',
+				error: 'Notification sound is already System sound, so nothing was changed.',
 			})
 			expect(set?.presentCall?.(same)).toEqual({
 				kind: 'generic',

@@ -104,10 +104,18 @@ import {
 	warnLegacyMcpPermissionNames,
 } from '../permissions/rules.js'
 import { useSkillHooksByName } from '../skills/use-hooks.js'
+import {
+	beginStartupRecord,
+	startupNow,
+	startupReady,
+	startupSpan,
+	startupTime,
+} from '../startup-record.js'
 import type { TerminationHandling } from '../termination.js'
 import type { AgentEvent } from '../tui/agent.js'
 import { hostCommandNames } from '../tui/slashCommands.js'
 import { expandHeadlessCommand } from '../user-commands/store.js'
+import { CLI_VERSION } from '../version.js'
 import {
 	type ExecFlags,
 	applyLaunchFlags,
@@ -405,7 +413,11 @@ export async function execJson(
 	// true }`: see `exec.ts`'s identical comment.
 	const logging = contextLogging(ctx)
 	installCliLogging(jsonLinesSink(process.stderr), logging.level)
-	const { probeAgentSession, createAgentSession } = await import('../tui/agent.js')
+	beginStartupRecord('exec', CLI_VERSION)
+	const { probeAgentSession, createAgentSession } = await startupTime(
+		'exec_setup.agent_import',
+		() => import('../tui/agent.js'),
+	)
 	const probe = await probeAgentSession()
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
@@ -466,6 +478,7 @@ export async function execJson(
 			? headlessBrowser(ctx.config, permissions.rules, cli?.root)
 			: undefined
 	for (const message of browserRun?.diagnostics ?? []) write({ kind: 'error', message })
+	const buildStartedAt = startupNow()
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
@@ -510,6 +523,8 @@ export async function execJson(
 		folderTrusted: true,
 		...(ctx.config.model === 'auto' && ctx.config.routing ? { routing: ctx.config.routing } : {}),
 	})
+	startupSpan('session_build', buildStartedAt)
+	startupReady()
 	if (!session.hasProvider) {
 		await session.close()
 		// The one branch here that is genuinely BOTH. `createAgentSession`
