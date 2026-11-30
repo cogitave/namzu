@@ -169,7 +169,7 @@ test("every control in the title band takes the click and empty space still drag
 		await everyState(w, "home");
 		// A conversation.
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await card.getByRole("button", { name: "Accept", exact: true }).click();
 		await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
@@ -209,7 +209,7 @@ test("the conversation tab strip and split panes take the click and empty strip 
 		await expect(w.page.locator(".conversation-tab").first()).toBeVisible({ timeout: T });
 		await everyState(w, "tabs on, home", true);
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await card.getByRole("button", { name: "Accept", exact: true }).click();
 		await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });

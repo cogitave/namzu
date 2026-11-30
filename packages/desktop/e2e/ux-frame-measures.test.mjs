@@ -85,10 +85,8 @@ const MEASURE = () => {
 		paneLine: { height: getComputedStyle(workspace, "::before").height, shadow: getComputedStyle(workspace, "::before").boxShadow },
 		settingsHeader: rect(q(".plugins-sidebar-header")),
 		settingsHeaderShadow: q(".plugins-sidebar-header") ? getComputedStyle(q(".plugins-sidebar-header")).boxShadow : null,
-		wordmark: rect(q(".namzu-wordmark")),
-		beta: rect(q(".beta-badge")),
-		dither: rect(q(".brand-dither")),
-		ditherViewBox: q(".brand-dither")?.getAttribute("viewBox") ?? null,
+		brand: rect(q(".sidebar-wordmark")),
+		gone: document.querySelectorAll(".beta-badge, .brand-dither, .sidebar-workspace-menu, .sidebar .namzu-wordmark").length,
 		newConversation: row(q(".sidebar-new-conversation"), q(".sidebar-new-conversation")),
 		pal: pal ? row(pal, pal.querySelector("span:not(.pal-character):not(.pal-avatar)")) : null,
 		project: heading ? { ...row(heading, heading.querySelector(".sidebar-project-name")), icon: rect(heading.querySelector(".sidebar-project-folder")) } : null,
@@ -157,17 +155,15 @@ for (const tabs of ["shown", "hidden"]) {
 				assert.equal(control.h, 28, `${tag}: a control in the band is 28 high`);
 				assert.equal(control.y - m.topbar.y, 4, `${tag}: and 4 from the top of the band`);
 			}
-			// The wordmark, the Beta chip and the dither band fit in the 36 without being cut.
-			for (const [name, r] of [["wordmark", m.wordmark], ["Beta chip", m.beta], ["dither band", m.dither]]) {
-				assert.ok(r.y >= m.chrome.y && r.bottom <= m.chrome.bottom, `${tag}: the ${name} is inside the header band`);
-			}
-			assert.equal(m.dither.h, 36, `${tag}: the dither band is the band's height`);
-			assert.equal(m.ditherViewBox.split(" ")[3], "36", `${tag}: its squares are drawn at the band's height, so they stay square`);
-			// C. The title (the bar's own; the strip has its tabs) starts after the left cluster: 12 in, four
-			// 28 controls 4 apart, 12 after.
-			const afterCluster = 12 + 4 * 28 + 3 * 4 + 12;
-			if (tabs === "hidden") assert.equal(m.titleX - m.workspace.x, afterCluster, `${tag}: the title starts 12 after the left cluster`);
-			else assert.equal(m.tab.x - m.workspace.x, afterCluster, `${tag}: the first tab starts 12 after the left cluster`);
+			// The word Namzu is its own band under the sidebar's header, and the pill, the dither band and the menu are gone.
+			assert.equal(m.brand.y, m.chrome.bottom, `${tag}: the word Namzu is the row under the header band`);
+			assert.equal(m.brand.h, 36, `${tag}: and is 36 high`);
+			assert.equal(m.gone, 0, `${tag}: no Beta pill, dither band, workspace menu or pixel wordmark in the sidebar`);
+			// C. The title (the bar's own; the strip has its tabs) starts one title inset (24) from the sidebar's edge:
+			// the left cluster is in the sidebar's band.
+			const titleStart = 24;
+			if (tabs === "hidden") assert.equal(m.titleX - m.workspace.x, titleStart, `${tag}: the title starts one title inset in`);
+			else assert.equal(m.tab.x - m.workspace.x, titleStart, `${tag}: the first tab starts one title inset in`);
 
 			// D. Rows: 32 high (a conversation row 28), 2 apart (conversations 1), the box from x 8 to x 277, every label at x 44, the slot at x 18.
 			const rowRight = m.sidebar.right - 1 - 10;
@@ -180,7 +176,7 @@ for (const tabs of ["shown", "hidden"]) {
 				assert.equal(r.label, 44, `${tag}: ${name} label starts at x 44`);
 				assert.equal(r.radius, "10px", `${tag}: ${name} row's corners are 10`);
 			}
-			assert.equal(m.newConversation.y - m.chrome.bottom, 8, `${tag}: the first row starts 8 under the header band`);
+			assert.equal(m.newConversation.y - m.brand.bottom, 8, `${tag}: the first row starts 8 under the word Namzu`);
 			assert.equal(m.pal.y - m.newConversation.y, 34, `${tag}: two neighbouring rows' tops are 34 apart (navigation)`);
 			assert.equal(m.conversation.y - m.project.y, 33, `${tag}: a conversation's top is 33 under its project's top (32 high and 1 apart)`);
 			assert.equal(m.pal.label, 44, `${tag}: a Pal row's label starts at x 44`);

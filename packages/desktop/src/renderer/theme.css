@@ -98,7 +98,11 @@
 	   The interface face is its fallback, and "Your device's" points it at the platform stack, so
 	   no pixel letter is drawn then. */
 	--font-display-app: "Geist Pixel", var(--font-sans-app);
+	/* The brand voice: the word Namzu at the top of the sidebar, in the serif cut of the same family.
+	   The document serif is its fallback, and "Your device's" points it there. */
+	--font-brand-app: "Geist Serif", var(--font-document);
 	--font-display: var(--font-display-app);
+	--font-brand: var(--font-brand-app);
 	--radius: 0.625rem;
 	--radius-control: 0.5rem;
 	--control-radius: var(--radius-control);
@@ -700,6 +704,14 @@
 /* The display face: pixel letters, shape Square, one static weight. Its vertical metrics are the
    sans face's (same ascent, descent and a 532 against 530 x-height), so a line that mixes the two
    keeps its baseline and its height. */
+/* The brand face: Geist Serif Regular, one static weight, for the word Namzu and nothing else. */
+@font-face {
+	font-family: "Geist Serif";
+	font-style: normal;
+	font-weight: 400;
+	font-display: block;
+	src: url("/fonts/GeistSerif-Regular.woff2") format("woff2");
+}
 @font-face {
 	font-family: "Geist Pixel";
 	font-style: normal;
@@ -711,4 +723,5 @@
 	--font-sans: var(--font-sans-system);
 	--font-mono: var(--font-mono-system);
 	--font-display: var(--font-sans-system);
+	--font-brand: var(--font-document);
 }

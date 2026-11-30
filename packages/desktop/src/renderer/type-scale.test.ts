@@ -280,3 +280,41 @@ describe('the display face', () => {
 		expect(system?.value).toBe('var(--font-sans-system)')
 	})
 })
+
+// The brand face (Geist Serif Regular) draws the one word Namzu at the top of the sidebar, at the title
+// size. It is named in a stylesheet only where this list allows, and never in a component.
+describe('the brand face', () => {
+	const BRAND_USE = /--font-brand|Geist Serif/
+	const uses = all.filter((d) => BRAND_USE.test(d.prop) || BRAND_USE.test(d.value))
+
+	it('is named only in theme.css and on the sidebar wordmark', () => {
+		const bad = uses
+			.filter(
+				(d) =>
+					!(
+						(d.file === 'theme.css' &&
+							/^:root$|^:root\[data-interface-font="system"\]$|^@font-face$/.test(d.selector)) ||
+						(d.file === 'style.css' && d.selector === '.sidebar-wordmark')
+					),
+			)
+			.map((d) => `${d.file}: ${d.selector} { ${d.prop}: ${d.value} }`)
+		expect(uses.some((d) => d.selector === '.sidebar-wordmark')).toBe(true)
+		expect(bad).toEqual([])
+	})
+
+	it('is never named in a component', () => {
+		const bad = files(dir, /\.tsx?$/)
+			.filter((file) => !file.endsWith('type-scale.test.ts') && !file.endsWith('typeface.test.ts'))
+			.filter((file) => BRAND_USE.test(readFileSync(file, 'utf8')))
+			.map((file) => file.slice(dir.length))
+		expect(bad).toEqual([])
+	})
+
+	it('is drawn at the title size, in the text colour', () => {
+		const rule = all.filter((d) => d.file === 'style.css' && d.selector === '.sidebar-wordmark')
+		const get = (prop: string) => rule.find((d) => d.prop === prop)?.value
+		expect(get('font-size')).toBe('var(--text-title)')
+		expect(get('font-weight')).toBe('400')
+		expect(get('color')).toBe('var(--foreground)')
+	})
+})

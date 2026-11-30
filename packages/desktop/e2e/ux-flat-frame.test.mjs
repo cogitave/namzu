@@ -67,8 +67,8 @@ test("open: two flat regions, one hairline, no rail, a foot, and the header ends
 				workspaceRect: rect("main.workspace"),
 				header: rect(".sidebar-chrome")?.bottom,
 				topbar: rect(".topbar")?.bottom,
-				wordmark: rect(".sidebar .namzu-wordmark"),
-				wordmarkFont: style(".sidebar .namzu-wordmark")?.fontSize,
+				wordmark: rect(".sidebar-wordmark"),
+				wordmarkFont: style(".sidebar-wordmark")?.fontSize,
 				headerHeight: rect(".sidebar-chrome")?.height,
 			};
 		});
@@ -82,11 +82,12 @@ test("open: two flat regions, one hairline, no rail, a foot, and the header ends
 		// The sidebar and the conversation sit side by side from the top of the frame to the bottom of the window.
 		assert.equal(Math.round(frame.sidebarRect.left), 0);
 		assert.equal(Math.round(frame.sidebarRect.right), Math.round(frame.workspaceRect.left));
-		// One seam: the header of the sidebar and the hairline under the top bar are the same line, and the wordmark still fits.
+		// One seam: the header of the sidebar and the hairline under the top bar are the same line, and the word Namzu sits under it.
 		assert.equal(Math.round(frame.header), Math.round(frame.topbar), "header and top bar end on one line");
 		assert.equal(frame.headerHeight, 36);
-		assert.equal(frame.wordmarkFont, "9.5px", "the wordmark is not shrunk to fit");
-		assert.ok(frame.wordmark.height < 30, `the wordmark fits the header with room: ${frame.wordmark.height}`);
+		assert.equal(frame.wordmarkFont, "20px", "the word Namzu is set at the title size");
+		assert.equal(Math.round(frame.wordmark.top), Math.round(frame.header), "and starts where the header band ends");
+		assert.equal(frame.wordmark.height, 36, "in a band of its own");
 
 		// The foot says what the rail said: the name, and the tooltip with the shortcut.
 		await foot.getByRole("button", { name: "Settings", exact: true }).hover();
