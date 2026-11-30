@@ -1,5 +1,0 @@
----
-'@namzu/cli': major
----
-
-Four settings now start on. `handBack.enabled` was off and is now on: the model is offered the `hand_back_task` tool and one short paragraph of guidance, and `namzu exec` can end with exit status 3 when the model hands a task back; set `handBack.enabled: false` to keep the old behaviour. `compaction.idleCompaction` was `false` and is now `true`: a large idle conversation is compacted just before a one-hour prompt cache expires, which only happens with `compaction.promptCacheTtl: 1h` on a provider that reports the cache life; set `compaction.idleCompaction: false` to keep the old behaviour. `memory.identifierGrounding` was `false` and is now `true`: automatic recall matches ids such as `quartz9` exactly; set it to `false` for the earlier broad matching. The composer trigger `max-effort` was `off` and is now `arm`: typing `ultrathink` (or a listed phrase) pins the highest effort for that one message; set `composerTriggers.builtin.max-effort: off` to keep the old behaviour.
