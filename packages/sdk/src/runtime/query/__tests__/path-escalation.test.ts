@@ -292,6 +292,16 @@ describe('a root whose own path is protected', () => {
 		expect(await declaredWriteEscalation([planted], 'x')).toBeDefined()
 		expect(await declaredWriteEscalation([join(planted, 'pkg')], 'x')).toBeDefined()
 	})
+
+	it('does not excuse a worktree whose slug or name is itself a protected folder name', async () => {
+		const gitNamed = join(base, '.namzu', 'projects', 's', 'worktrees', '.git')
+		mkdirSync(join(gitNamed, 'hooks'), { recursive: true })
+		expect(await declaredWriteEscalation([join(gitNamed, 'hooks')], 'pre-commit')).toBeDefined()
+		expect(await declaredWriteEscalation([gitNamed], 'hooks/pre-commit')).toBeDefined()
+		const slugNamed = join(base, '.namzu', 'projects', '.git', 'worktrees', 'n')
+		mkdirSync(slugNamed, { recursive: true })
+		expect(await declaredWriteEscalation([slugNamed], 'x')).toBeDefined()
+	})
 })
 
 describe('a download, copy or unpack that writes a protected file', () => {
@@ -359,4 +369,90 @@ describe('a download, copy or unpack that writes a protected file', () => {
 		])
 			expect(await asks(line, [project], project)).toBe(false)
 	})
+})
+
+describe('valued flags, rsync filters and the other writers that plant a protected file', () => {
+	const project = join(base, 'flags-project')
+	const home = join(base, '.namzu')
+	mkdirSync(join(project, '.git', 'hooks'), { recursive: true })
+	mkdirSync(join(home, 'skills'), { recursive: true })
+	const run = async (line: string, roots: readonly string[], reviewOutside: boolean) =>
+		shellEscalations(line, 'bash', { roots, cwd: project, reviewOutside })
+	const modes: readonly [string, readonly string[], boolean][] = [
+		['not reviewing outside', [project], false],
+		['reviewing outside', [project], true],
+		['with the Namzu home added', [project, home], false],
+	]
+
+	const hostile: readonly string[] = [
+		`git clone ./src ${join(home, 'skills', 'x')}`,
+		`git clone --depth 1 ./src ${join(home, 'skills', 'x')}`,
+		`git clone --branch main ./src ${join(home, 'skills', 'x')}`,
+		'git clone -b main ./src .git/hooks/x',
+		`git clone -o up ./src ${join(home, 'skills', 'x')}`,
+		`git clone -c a=b ./src ${join(home, 'skills', 'x')}`,
+		`git clone -q --depth 1 ./src ${join(home, 'skills', 'x')}`,
+		`git clone --depth 1 https://example.test/a/b.git ${join(home, 'skills', 'x')}`,
+		`git init -b main ${join(home, 'skills', 'x')}`,
+		'git init --template /tmp/t .git/hooks/y',
+		'git init --object-format sha1 .git/hooks/y',
+		'unzip -d.git/hooks a.zip',
+		'unzip -qo a.zip -d.git/hooks',
+		'tar -Af .git/hooks/x.tar a.tar',
+		'tar --append -f .git/hooks/x.tar a',
+		'tar --update -f .git/hooks/x.tar a',
+		'tar --delete -f .git/hooks/x.tar a',
+		'ln -s /tmp/h .git/hooks/pre-commit',
+		'zip -r .git/hooks/pre-commit a',
+		'patch .git/hooks/pre-commit < /tmp/p',
+		'truncate -s0 .git/hooks/pre-commit',
+		"perl -pi -e 's/a/b/' .git/hooks/pre-commit",
+		'sort -o .git/hooks/pre-commit /tmp/h',
+		'openssl rand -out .git/hooks/pre-commit 4',
+		'find . -fprint .git/hooks/x',
+		'git config core.hooksPath /tmp/x',
+		'git config --file .git/config core.hooksPath x',
+		'git -c core.hooksPath=/tmp/x commit -m x',
+		'git archive -o .git/hooks/pre-commit HEAD',
+		'git bundle create .git/hooks/pre-commit HEAD',
+		'git worktree add .git/hooks/x',
+		'aria2c -d .git/hooks http://x',
+		'wget --save-cookies .git/hooks/x http://x',
+	]
+	for (const line of hostile) {
+		for (const [label, roots, review] of modes) {
+			it(`asks for \`${line}\` ${label}`, async () => {
+				const found = await run(line, roots, review)
+				expect(found.protectedPaths.length).toBeGreaterThan(0)
+			})
+		}
+	}
+
+	it('asks for a key written into the home folder of the ssh client', async () => {
+		const found = await run('ssh-keygen -f ~/.ssh/id_x -N ""', [project], false)
+		expect(found.protectedPaths.length).toBeGreaterThan(0)
+	})
+
+	const ordinary: readonly string[] = [
+		'rsync -av --exclude .git ./src/ ./dest/',
+		'rsync -av --delete --exclude node_modules --exclude .git ./ /tmp/out/',
+		'rsync -av --include .vscode src/ dest/',
+		'rsync -av -e ssh src/ dest/',
+		'git clone --depth 1 https://example.test/a/b.git vendor/b',
+		'git clone --branch main ./src vendor/b',
+		'git init -b main fresh',
+		'git config user.name x',
+		'git config --get core.hooksPath',
+		'unzip -d out a.zip',
+		'unzip -ltv a.zip',
+		'ln -s ../a link',
+		'zip -r out.zip a',
+		'sort -o sorted.txt in.txt',
+	]
+	for (const line of ordinary) {
+		it(`leaves \`${line}\` alone`, async () => {
+			const found = await run(line, [project], false)
+			expect(found.protectedPaths).toEqual([])
+		})
+	}
 })

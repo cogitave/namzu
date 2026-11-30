@@ -80,6 +80,7 @@ function isManagedWorktreeRoot(base: string): boolean {
 	for (let i = 1; i + 3 < parts.length; i += 1) {
 		if (parts[i] !== 'projects' || parts[i + 2] !== 'worktrees') continue
 		if (!parts[i + 1] || !parts[i + 3]) continue
+		if (isProtectedPath(`x/${parts[i + 1]}`) || isProtectedPath(`x/${parts[i + 3]}`)) continue
 		if (resolve(parts.slice(0, i).join(sep) || sep) !== home) continue
 		if (isProtectedPath(dirname(home))) continue
 		const below = parts.slice(i + 4).join('/')
