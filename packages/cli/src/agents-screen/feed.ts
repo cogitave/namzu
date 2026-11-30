@@ -19,6 +19,9 @@ import {
 import type { TeamMemberView } from '../integrations/teams/view.js'
 import type { WorkflowRunView } from '../integrations/workflows/view.js'
 import { jobLabel } from '../tui/job-exit-row.js'
+import { redactSecrets } from './redact.js'
+
+export { redactSecrets }
 
 /** How long an ended agent, workflow or task stays in the list; the rail keeps them as long. */
 export const FEED_LINGER_MS = 30_000
@@ -48,22 +51,6 @@ export interface PendingAsk {
 }
 
 const TARGET_KEYS = ['file_path', 'path'] as const
-
-const SECRET_PATTERNS: readonly RegExp[] = [
-	/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/giu,
-	/\b[\w.-]*(?:key|token|secret|passw(?:or)?d|passwd|auth|credential|cookie)[\w.-]*\s*[=:]\s*\S+/giu,
-	/\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[a-z]|glpat|AKIA|AIza)[-_A-Za-z0-9]{8,}/gu,
-	/\b[A-Fa-f0-9]{32,}\b/gu,
-	/\b[A-Za-z0-9+/_-]{40,}={0,2}/gu,
-	/\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@/giu,
-]
-
-/** Takes out what looks like a secret: key=value pairs, Bearer strings, well-known key shapes, long tokens. */
-export function redactSecrets(text: string): string {
-	let out = text
-	for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, '…')
-	return out
-}
 
 /** A command reduced to its program name; anything that is not a plain name (an assignment, a path with secrets) is dropped. */
 function programOf(command: string): string {

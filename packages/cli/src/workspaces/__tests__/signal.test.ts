@@ -11,6 +11,15 @@ describe('the private message a hosted session sends', () => {
 		})
 	})
 
+	it('carries the agents screen requests of /tasks, /workflows and /team', () => {
+		for (const name of ['agents-tasks', 'agents-workflows', 'agents-team'] as const) {
+			expect(new SignalFilter().feed(`x${workspacesSignal(name)}y`)).toEqual({
+				text: 'xy',
+				signals: [name],
+			})
+		}
+	})
+
 	it('passes ordinary output, including other escape sequences, through untouched', () => {
 		const filter = new SignalFilter()
 		const text = '\x1b[31mred\x1b[0m \x1b]0;title\x07 \x1b]7777;other;x\x07 end'

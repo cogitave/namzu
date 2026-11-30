@@ -10,6 +10,7 @@ import {
 	type AgentNode,
 	type AgentsModel,
 	type FocusTarget,
+	type Grouping,
 	type SessionRow,
 	type WorkspaceGroup,
 	focusOrder,
@@ -35,6 +36,23 @@ export interface ScreenState {
 	quitArmed: boolean
 	/** The workspace of the row that last had focus: where a new session goes. */
 	workspace: string | undefined
+	/** By workspace, or by state (Needs input, Working, Completed); remembered by the host. */
+	grouping: Grouping
+	/** The reply panel, open on the row it names. */
+	reply: ReplyState | undefined
+	/** The session whose current turn the first ctrl+x asked about; a second one stops it. */
+	stopArmed: string | undefined
+	/** A line the host shows for a moment in place of the hint row (what was sent, what could not be). */
+	note: { readonly text: string; readonly at: number } | undefined
+}
+
+/** The reply panel of one row: what is typed, and how many numbered answers it offers. */
+export interface ReplyState {
+	/** The row it is open on (see `rowKey`). */
+	readonly key: string
+	text: string
+	/** Set by the host when it draws the panel: how many numbered answers the session is asking for. */
+	options: number
 }
 
 export function createScreenState(focus?: string): ScreenState {
@@ -48,6 +66,10 @@ export function createScreenState(focus?: string): ScreenState {
 		escArmed: false,
 		quitArmed: false,
 		workspace: undefined,
+		grouping: 'workspace',
+		reply: undefined,
+		stopArmed: undefined,
+		note: undefined,
 	}
 }
 
@@ -59,6 +81,21 @@ export type ScreenAction =
 	| { readonly kind: 'back' }
 	| { readonly kind: 'panes' }
 	| { readonly kind: 'quit' }
+	/** Send what was typed to a session, or to one of its agents when `node` names it. */
+	| {
+			readonly kind: 'reply'
+			readonly session: string
+			readonly node?: string
+			readonly text: string
+	  }
+	/** Answer the numbered question a session is asking, by its number (1 to 9). */
+	| { readonly kind: 'answer'; readonly session: string; readonly digit: number }
+	/** Stop an agent, workflow, teammate or background task (`node`), or a session's current turn (no `node`). */
+	| { readonly kind: 'stop'; readonly session: string; readonly node?: string }
+	/** Pin or unpin a session. */
+	| { readonly kind: 'pin'; readonly session: string }
+	/** Something the host remembers changed (the grouping). */
+	| { readonly kind: 'remember' }
 
 const NONE: ScreenAction = { kind: 'none' }
 
@@ -73,7 +110,8 @@ export function filterModel(model: AgentsModel, text: string): AgentsModel {
 		has(s.name) || has(s.detail) || nodeMatches(s.nodes)
 	const workspaces: WorkspaceGroup[] = []
 	for (const group of model.workspaces) {
-		const own = has(group.name) || has(group.path)
+		// Only a workspace is matched by its own name; a band or Pinned holds what its sessions say.
+		const own = (group.kind ?? 'workspace') === 'workspace' && (has(group.name) || has(group.path))
 		const sessions = own ? group.sessions : group.sessions.filter(sessionMatches)
 		if (!own && sessions.length === 0) continue
 		workspaces.push({
@@ -86,6 +124,7 @@ export function filterModel(model: AgentsModel, text: string): AgentsModel {
 	const count = (state: SessionRow['shown']) => all.filter((s) => s.shown === state).length
 	return {
 		workspaces,
+		workspaceCount: model.workspaceCount,
 		counts: {
 			needsYou: count('needs-you'),
 			working: count('working'),
@@ -136,15 +175,132 @@ function foldSession(state: ScreenState, session: SessionRow): void {
 	state.folds.set(session.key, !session.folded)
 }
 
+/** The workspace a row belongs to; a Pinned or band header belongs to none. */
+function workspaceOf(target: FocusTarget): string | undefined {
+	if (target.kind === 'workspace')
+		return (target.workspace.kind ?? 'workspace') === 'workspace' ? target.workspace.id : undefined
+	return target.session.workspaceId
+}
+
 /** Where a new session goes: the last focused workspace while it is on screen, else the first one the filter leaves. */
 export function newSessionWorkspace(
 	state: Pick<ScreenState, 'workspace'>,
 	model: AgentsModel,
 ): string | undefined {
-	const shown =
-		state.workspace !== undefined && model.workspaces.some((g) => g.id === state.workspace)
-	// A filter that hides every workspace leaves the last one, so a typed line still starts a session.
-	return shown ? state.workspace : (model.workspaces[0]?.id ?? state.workspace)
+	const known = (id: string): boolean =>
+		model.workspaces.some(
+			(g) =>
+				((g.kind ?? 'workspace') === 'workspace' && g.id === id) ||
+				g.sessions.some((s) => s.workspaceId === id),
+		)
+	if (state.workspace !== undefined && known(state.workspace)) return state.workspace
+	// A filter that hides every workspace leaves the first one that is left, so a typed line still starts a session.
+	const first = model.workspaces.find((g) => (g.kind ?? 'workspace') === 'workspace')
+	return first?.id ?? model.workspaces[0]?.sessions[0]?.workspaceId ?? state.workspace
+}
+
+/** The rows `ctrl+f` steps through: those whose own words hold the text typed in the box. */
+function matches(model: AgentsModel, collapsed: ReadonlySet<string>, text: string): string[] {
+	const needle = text.trim().toLowerCase()
+	if (needle === '') return []
+	const has = (value: string | undefined): boolean => value?.toLowerCase().includes(needle) === true
+	return focusOrder(model, collapsed)
+		.filter((t) => {
+			if (t.kind === 'workspace')
+				return (
+					(t.workspace.kind ?? 'workspace') === 'workspace' &&
+					(has(t.workspace.name) || has(t.workspace.path))
+				)
+			if (t.kind === 'session') return has(t.session.name) || has(t.session.detail)
+			return has(t.node.name) || has(t.node.detail)
+		})
+		.map(rowKey)
+}
+
+/** A line of the stop question the first ctrl+x on a session shows. */
+export function stopQuestion(name: string): string {
+	return `Stop what ${name} is doing now? ctrl+x again to stop it · esc to keep it`
+}
+
+/** Control bytes a person types into the panel's line are dropped; text and spaces go in. */
+function printable(c: string): boolean {
+	return c !== '' && c >= ' ' && c !== '\x7f'
+}
+
+/** The row's node, when the row is a tree row. */
+function nodeIdOf(row: Extract<FocusTarget, { kind: 'session' | 'node' }>): string | undefined {
+	return row.kind === 'node' ? row.node.id : undefined
+}
+
+/** What ctrl+x does on a row: a tree row is stopped at once, a session asks first. */
+function stopKey(
+	state: ScreenState,
+	row: Extract<FocusTarget, { kind: 'session' | 'node' }>,
+	armed: string | undefined,
+): ScreenAction {
+	if (row.kind === 'node') return { kind: 'stop', session: row.session.key, node: row.node.id }
+	const key = `s:${row.session.key}`
+	if (armed === key) return { kind: 'stop', session: row.session.key }
+	state.stopArmed = key
+	return NONE
+}
+
+/** A key pressed while the reply panel is open; the panel takes every key until it closes. */
+function replyKey(
+	state: ScreenState,
+	panel: ReplyState,
+	row: Extract<FocusTarget, { kind: 'session' | 'node' }>,
+	key: NavKey,
+	armed: { readonly armedQuit: boolean; readonly armedStop: string | undefined },
+): ScreenAction | undefined {
+	const session = row.session.key
+	switch (key.kind) {
+		case 'escape':
+			state.reply = undefined
+			return NONE
+		case 'enter': {
+			const text = panel.text.trim()
+			if (text === '') return NONE
+			state.reply = undefined
+			const node = nodeIdOf(row)
+			return { kind: 'reply', session, text, ...(node ? { node } : {}) }
+		}
+		case 'right':
+			// An empty line has nothing to move over: the arrow opens the session, as in the list.
+			if (panel.text === '') {
+				state.reply = undefined
+				return { kind: 'open', session }
+			}
+			return NONE
+		case 'backspace':
+			panel.text = [...panel.text].slice(0, -1).join('')
+			return NONE
+		case 'char': {
+			const c = key.char
+			if (c === '\x03') {
+				if (armed.armedQuit) return { kind: 'quit' }
+				state.quitArmed = true
+				return NONE
+			}
+			if (c === '\x18') return stopKey(state, row, armed.armedStop)
+			if (c === '\x15') {
+				panel.text = ''
+				return NONE
+			}
+			if (c === ' ' && panel.text === '') {
+				state.reply = undefined
+				return NONE
+			}
+			if (panel.text === '' && /^[1-9]$/.test(c) && Number(c) <= panel.options) {
+				state.reply = undefined
+				return { kind: 'answer', session, digit: Number(c) }
+			}
+			if (printable(c)) panel.text += c
+			return NONE
+		}
+		default:
+			return NONE
+	}
 }
 
 /** A key typed or pressed on the screen. `model` is what the list shows now (after the filter). */
@@ -156,10 +312,27 @@ export function screenKey(state: ScreenState, model: AgentsModel, key: NavKey): 
 	state.scroll = undefined
 	const order = focusKeys(model, state.collapsed)
 	const target = targetOf(model, state.collapsed, state.focus)
-	if (target) state.workspace = target.workspace.id
+	const armedStop = state.stopArmed
+	state.stopArmed = undefined
+	state.note = undefined
 	const touch = (): void => {
 		const at = targetOf(model, state.collapsed, state.focus)
-		if (at) state.workspace = at.workspace.id
+		const id = at ? workspaceOf(at) : undefined
+		if (id !== undefined) state.workspace = id
+	}
+	touch()
+
+	if (state.reply) {
+		const panel = state.reply
+		const row = targetOf(model, state.collapsed, panel.key)
+		// The row went away (its session ended, the filter dropped it): the panel goes with it.
+		if (!row || row.kind === 'workspace') {
+			state.reply = undefined
+		} else {
+			const action = replyKey(state, panel, row, key, { armedQuit, armedStop })
+			if (action) return action
+			return NONE
+		}
 	}
 
 	switch (key.kind) {
@@ -194,6 +367,8 @@ export function screenKey(state: ScreenState, model: AgentsModel, key: NavKey): 
 			return NONE
 		}
 		case 'escape':
+			// The first ctrl+x asked; esc keeps the turn running.
+			if (armedStop) return NONE
 			if (state.help) {
 				state.help = false
 				return NONE
@@ -244,6 +419,39 @@ export function screenKey(state: ScreenState, model: AgentsModel, key: NavKey): 
 				}
 				return NONE
 			}
+			if (c === '\x18') {
+				if (target?.kind === 'session' || target?.kind === 'node')
+					return stopKey(state, target, armedStop)
+				return NONE
+			}
+			if (c === '\x14') {
+				// ctrl+t: pin the focused session (a tree row pins the session it hangs under).
+				if (target?.kind === 'session' || target?.kind === 'node')
+					return { kind: 'pin', session: target.session.key }
+				return NONE
+			}
+			if (c === '\x13') {
+				state.grouping = state.grouping === 'workspace' ? 'state' : 'workspace'
+				return { kind: 'remember' }
+			}
+			if (c === '\x06') {
+				// ctrl+f: with text in the box, the next row that holds it; without, the box itself.
+				const found = matches(model, state.collapsed, state.boxText)
+				if (found.length === 0) {
+					state.focus = 'box'
+					return NONE
+				}
+				const at = state.focus === undefined ? -1 : found.indexOf(state.focus)
+				state.focus = found[(at + 1) % found.length]
+				touch()
+				return NONE
+			}
+			if (c === ' ' && (target?.kind === 'session' || target?.kind === 'node')) {
+				// A background task takes no reply; everything else opens the panel on its row.
+				if (target.kind === 'node' && target.node.kind === 'task') return NONE
+				state.reply = { key: rowKey(target), text: '', options: 0 }
+				return NONE
+			}
 			// Every other control byte means nothing here.
 			if (c === '' || c < ' ' || c === '\x7f') return NONE
 			if (c === '?' && state.boxText === '') {
@@ -273,7 +481,8 @@ export function screenPress(
 	state.scroll = undefined
 	state.focus = key
 	const at = targetOf(model, state.collapsed, key)
-	if (at) state.workspace = at.workspace.id
+	const id = at ? workspaceOf(at) : undefined
+	if (id !== undefined) state.workspace = id
 }
 
 /** The wheel: `delta` rows down (up when negative), clamped to what there is. */
