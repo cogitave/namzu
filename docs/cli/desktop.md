@@ -2477,7 +2477,7 @@ tabular set, so the places listed here really do draw every digit at one width.
 ## Typefaces
 
 The app draws with its own typefaces, so every platform shows the same letters at the same weights.
-Three variable files and one static file ship in `packages/desktop/public/fonts/` (built to
+Four variable files and one static file ship in `packages/desktop/public/fonts/` (built to
 `dist/renderer/fonts/`, inside the application's own files):
 
 | File | Face | Used for |
@@ -2486,7 +2486,7 @@ Three variable files and one static file ship in `packages/desktop/public/fonts/
 | `Geist-Italic-wght.woff2` | Geist italic, weight 100 to 900 | emphasis in replies |
 | `GeistMono-wght.woff2` | Geist Mono, weight 100 to 900 | code, tool output, diffs and the terminal |
 | `GeistPixel-Square.woff2` | Geist Pixel, shape Square, weight 400 | the display voice: the project's name in the home heading (see [The display face](#the-display-face)) |
-| `GeistSerif-Regular.woff2` | Geist Serif, weight 400 | the word Namzu at the top of the sidebar (see [The brand face](#the-brand-face)) |
+| `GeistSerifVF.woff2` | Geist Serif, weight 100 to 900 | the document serif: the word Namzu at the top of the sidebar, the title of Customize and the headings of a document page (see [The brand face](#the-brand-face)) |
 
 They are release v1.9.2 of the type project's own files, unmodified. `theme.css` loads them with
 `@font-face` and `font-display: block`, so text is held back for the few milliseconds a local file takes
@@ -2685,13 +2685,17 @@ of `THIRD-PARTY-NOTICES.txt`.
 
 ### The brand face
 
-The word **Namzu** at the top of the sidebar is set in **Geist Serif Regular** (`GeistSerif-Regular.woff2`, 46.9 KB,
-one static weight, from the same v1.9.2 release as the other faces). It is the only use. `--font-brand-app` is
-`"Geist Serif"` followed by `--font-document` (the machine's own serif); `--font-brand` is that token, and
-**Settings ▸ Appearance ▸ Interface font ▸ Your device's** points it at `--font-document`, so no Geist Serif letter
-is drawn then. `.sidebar-wordmark` in `style.css` is the one rule that names it, at the title size
-(`--text-title`, 20/28) in `--foreground`; `src/renderer/type-scale.test.ts` refuses it anywhere else and in
-any component, and `index.html` draws one hidden letter in it so the file loads before the first paint.
+The document serif is **Geist Serif** (`GeistSerifVF.woff2`, 49 KB, one variable file, weight 100 to 900, from the
+same v1.9.2 release as the other faces). It sets three things: the word **Namzu** at the top of the sidebar (400),
+the title of **Customize** (400) and the headings of a **document page** (h1 to h4, weight 500, the Files pane's
+rendered Markdown). Body text, tables and code stay in the interface face. The medium weight of the headings is why
+the variable file ships and not the Regular file. `--font-document-app` is `"Geist Serif"` followed by
+`--font-serif-system` (Georgia, Iowan Old Style, Palatino Linotype, Times New Roman, serif); `--font-document` and
+`--font-brand` are that token. **Settings ▸ Appearance ▸ Interface font ▸ Your device's** points both at
+`--font-serif-system`, so no Geist Serif letter is drawn then. `src/renderer/type-scale.test.ts` names the only
+places that may use it (`.sidebar-wordmark`, `.customize-title`, the document headings), allows only weights 400 and
+500, and refuses it in any component; `index.html` draws one hidden letter in it so the file loads before the first
+paint.
 
 ## Conversation panes and windows
 
@@ -3900,7 +3904,7 @@ them in the running app at 1280 by 820.
   when the sidebar is collapsed): a **Menu** button, the sidebar toggle, **Back** and **Forward**, each
   28 by 28, 4 apart and centred in the band. Back and Forward are at half strength while there is nowhere
   to go. The title, or the strip of tabs, starts 12 px after the cluster.
-- **The word Namzu** is plain text, not a control, in the sidebar's band: Geist Serif Regular at 20/28, in the
+- **The word Namzu** is plain text, not a control, in the sidebar's band: Geist Serif at 20/28, in the
   text colour (no green), letter-spacing -0.01em, its left edge on the rows' icon slot (x 18), with the
   search button at the band's right end. The pixel lettering, its dither band, the Beta pill, the chevron
   and the one-item workspace menu are gone from the sidebar. In the narrow overlay the word is in the same

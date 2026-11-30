@@ -23,7 +23,7 @@ function token(name: string): string {
 const faces = [...theme.matchAll(/@font-face\s*{([^}]*)}/g)].map((m) => m[1] as string)
 
 describe('the @font-face rules', () => {
-	it('declare the sans, its italic and the mono as variable weight ranges, and the brand and display faces as one static weight each', () => {
+	it('declare the sans, its italic, the mono and the serif as variable weight ranges, and the display face as one static weight', () => {
 		const summary = faces.map((body) => ({
 			family: /font-family:\s*"([^"]+)"/.exec(body)?.[1],
 			style: /font-style:\s*(\w+)/.exec(body)?.[1],
@@ -35,7 +35,7 @@ describe('the @font-face rules', () => {
 			{ family: 'Geist', style: 'italic', weight: '100 900', display: 'block' },
 			{ family: 'Geist Mono', style: 'normal', weight: '100 900', display: 'block' },
 			{ family: 'Geist Pixel', style: 'normal', weight: '400', display: 'block' },
-			{ family: 'Geist Serif', style: 'normal', weight: '400', display: 'block' },
+			{ family: 'Geist Serif', style: 'normal', weight: '100 900', display: 'block' },
 		])
 	})
 
@@ -78,8 +78,8 @@ describe('the @font-face rules', () => {
 		const script = readFileSync(join(desktop, 'scripts/retain-notices.mjs'), 'utf8')
 		expect(script).toContain('licenses/fonts-geist-OFL.txt')
 		const notices = readFileSync(join(desktop, 'THIRD-PARTY-NOTICES.txt'), 'utf8')
-		expect(notices).toContain('Geist, Geist Mono, Geist Pixel (Square) and Geist Serif (Regular)')
-		expect(notices).toContain('fonts/GeistSerif-Regular.woff2')
+		expect(notices).toContain('Geist, Geist Mono, Geist Pixel (Square) and Geist Serif (variable)')
+		expect(notices).toContain('fonts/GeistSerifVF.woff2')
 		expect(notices).toContain('Geist Pixel')
 		expect(notices).toContain('fonts/GeistPixel-Square.woff2')
 		expect(notices).toContain('Copyright 2026 The Geist Project Authors')
@@ -105,17 +105,22 @@ describe('the font stacks', () => {
 		expect(token('--font-display')).toBe('var(--font-display-app)')
 	})
 
-	it('give the brand face the document serif as its fallback', () => {
-		expect(token('--font-brand-app')).toBe('"Geist Serif", var(--font-document)')
+	it('give the serif voice the machine’s serif as its fallback, for the brand word and for documents alike', () => {
+		expect(token('--font-serif-system')).toBe(
+			'Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif',
+		)
+		expect(token('--font-document-app')).toBe('"Geist Serif", var(--font-serif-system)')
+		expect(token('--font-document')).toBe('var(--font-document-app)')
+		expect(token('--font-brand-app')).toBe('var(--font-document-app)')
 		expect(token('--font-brand')).toBe('var(--font-brand-app)')
 	})
 
 	it('switch to the platform stacks alone when the interface font is the system’s', () => {
 		const rule = /:root\[data-interface-font="system"\]\s*{([^}]*)}/.exec(theme)?.[1] ?? ''
 		// The display token goes with them: no pixel letter is drawn with the device's fonts, and the
-		// brand word is drawn in the document serif the machine has.
+		// brand word and the document headings are drawn in the serif the machine has.
 		expect(rule.replace(/\s+/g, ' ').trim()).toBe(
-			'--font-sans: var(--font-sans-system); --font-mono: var(--font-mono-system); --font-display: var(--font-sans-system); --font-brand: var(--font-document);',
+			'--font-sans: var(--font-sans-system); --font-mono: var(--font-mono-system); --font-display: var(--font-sans-system); --font-document: var(--font-serif-system); --font-brand: var(--font-serif-system);',
 		)
 		expect(rule).not.toMatch(/Geist/)
 	})

@@ -92,10 +92,14 @@ test("open: two flat regions, one hairline, no rail, a foot, and the header ends
 			await document.fonts.ready;
 			return {
 				check: document.fonts.check('20px "Geist Serif"'),
+				medium: document.fonts.check('500 20px "Geist Serif"'),
+				weights: [...document.fonts].filter((f) => f.family.replaceAll('"', "") === "Geist Serif").map((f) => f.weight),
 				loaded: [...document.fonts].filter((f) => f.family.replaceAll('"', "") === "Geist Serif").map((f) => f.status),
 			};
 		});
 		assert.equal(brandFace.check, true, "Geist Serif is available to the word Namzu");
+		assert.equal(brandFace.medium, true, "Geist Serif has the medium weight the document headings use");
+		assert.deepEqual(brandFace.weights, ["100 900"], "Geist Serif is one variable file");
 		assert.equal(brandFace.loaded.includes("loaded"), true, `a Geist Serif FontFace is loaded (saw ${JSON.stringify(brandFace.loaded)})`);
 
 		// The foot says what the rail said: the name, and the tooltip with the shortcut.
