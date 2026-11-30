@@ -219,3 +219,13 @@ export function commandNotFoundHint(
 	}
 	return undefined
 }
+
+/**
+ * What to tell the model when git refused to read the folder it ran in as a
+ * repository because the folder only looks like a bare one (every command a
+ * session starts carries `safe.bareRepository=explicit`).
+ */
+export function bareRepositoryHint(stderr: string): string | undefined {
+	if (!/safe\.bareRepository is 'explicit'/.test(stderr)) return undefined
+	return '[git did not treat this folder as a repository: it only looks like a bare one (HEAD, objects and refs outside a .git folder), and git here reads a bare repository only when it is named. For a real bare repository, name it: git --git-dir=. <command>. For a normal checkout, run git from inside the working tree.]'
+}

@@ -28,6 +28,7 @@ import {
 // every bug the original's comment was written to record.
 import { killTree } from '../../process/kill-tree.js'
 import { SESSION_CHILD_ENV } from '../../process/session-child.js'
+import { withSafeGitConfig } from '../../tools/git-config-env.js'
 import { resolveWithinAny, resolveWithinAnyReal } from '../../tools/paths.js'
 import type { SandboxId } from '../../types/ids/index.js'
 import type {
@@ -605,7 +606,8 @@ export function buildSafeEnv(
 	setEnvironmentEntry(env, SESSION_CHILD_ENV, '1')
 
 	// A shell inside the sandbox can run `node` when the user's PATH has none.
-	return withNodeOnPath(env)
+	// And git inside it ignores a folder that only looks like a repository.
+	return withSafeGitConfig(withNodeOnPath(env))
 }
 
 /**

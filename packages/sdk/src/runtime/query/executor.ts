@@ -1332,6 +1332,22 @@ export class ToolExecutor {
 		}
 	}
 
+	/**
+	 * The host folder this session's next shell command starts in, for the
+	 * read-only decision on a git line. Undefined inside a sandbox, whose files
+	 * are not this host's.
+	 */
+	private shellDirectory(): string | undefined {
+		if (this.sandboxed) return undefined
+		try {
+			return effectiveBashWorkingDirectory(this.config.sessionId, this.config.workingDirectory, {
+				sandboxed: false,
+			})
+		} catch {
+			return undefined
+		}
+	}
+
 	private resolvePermissionMode(): PermissionMode {
 		const configured = this.config.permissionMode
 		return typeof configured === 'function' ? configured() : configured
@@ -1340,21 +1356,35 @@ export class ToolExecutor {
 	// Every line a call reads, to decide on it or to run it, is read with what
 	// earlier lines of this session declared: see `shell-session-state.ts`.
 	evaluatePreparedAuthorization(toolName: string, input: unknown) {
-		return withShellSession(this.config.sessionId, () =>
-			this.evaluatePreparedAuthorizationIn(toolName, input),
+		return withShellSession(
+			this.config.sessionId,
+			() => this.evaluatePreparedAuthorizationIn(toolName, input),
+			this.shellDirectory(),
 		)
 	}
 
 	prepareBatchForReview(...args: Parameters<ToolExecutor['prepareBatchForReviewIn']>) {
-		return withShellSession(this.config.sessionId, () => this.prepareBatchForReviewIn(...args))
+		return withShellSession(
+			this.config.sessionId,
+			() => this.prepareBatchForReviewIn(...args),
+			this.shellDirectory(),
+		)
 	}
 
 	reprepareBatchForReview(...args: Parameters<ToolExecutor['reprepareBatchForReviewIn']>) {
-		return withShellSession(this.config.sessionId, () => this.reprepareBatchForReviewIn(...args))
+		return withShellSession(
+			this.config.sessionId,
+			() => this.reprepareBatchForReviewIn(...args),
+			this.shellDirectory(),
+		)
 	}
 
 	executeBatch(...args: Parameters<ToolExecutor['executeBatchIn']>) {
-		return withShellSession(this.config.sessionId, () => this.executeBatchIn(...args))
+		return withShellSession(
+			this.config.sessionId,
+			() => this.executeBatchIn(...args),
+			this.shellDirectory(),
+		)
 	}
 
 	/** Evaluate the turn's operator policy against one already-prepared value. */
