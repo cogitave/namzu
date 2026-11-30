@@ -1132,8 +1132,8 @@ describe('/hypermode', () => {
 		expect(result.content).not.toMatch(/the tool is offered|off, it is not|allowed to use/i)
 	})
 
-	it('toggles with no argument', () => {
-		expect(runSlash('/hypermode', context())).toEqual({ kind: 'hypermode', enabled: 'toggle' })
+	it('turns on with no argument, and never toggles', () => {
+		expect(runSlash('/hypermode', context())).toEqual({ kind: 'hypermode', enabled: true })
 	})
 
 	it('sets an explicit state', () => {
@@ -1152,7 +1152,7 @@ describe('/orchestrate, the deprecated alias of /hypermode', () => {
 	it('does what /hypermode does, marked as the alias so App can say it is deprecated', () => {
 		expect(runSlash('/orchestrate', context())).toEqual({
 			kind: 'hypermode',
-			enabled: 'toggle',
+			enabled: true,
 			via: 'orchestrate',
 		})
 		expect(runSlash('/orchestrate on', context())).toEqual({

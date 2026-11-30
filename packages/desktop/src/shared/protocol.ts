@@ -81,6 +81,12 @@ import type {
 import type { PalComputerSetupState } from './pal-computer-setup.js'
 import type { QuestionItem, QuestionResponse, SkillSaveCard } from './question-protocol.js'
 import type {
+	ScheduleHistoryAnswer,
+	ScheduleJobAnswer,
+	ScheduleJobsView,
+	ScheduleServiceAnswer,
+} from './schedule-protocol.js'
+import type {
 	DataFolderKind,
 	DesktopInfo,
 	DesktopSettings,
@@ -1514,6 +1520,14 @@ export interface DesktopApi {
 	 * null where the engine cannot say.
 	 */
 	hooksView?(projectId?: string): Promise<HooksView | null>
+	/** Scheduled jobs with state and last run; null where the engine cannot say. Read only. */
+	scheduleJobs?(): Promise<ScheduleJobsView | null>
+	/** One scheduled job by id. */
+	scheduleJob?(id: string): Promise<ScheduleJobAnswer | null>
+	/** A job's recent runs and changes, newest first; `limit` is 1 to 200. */
+	scheduleHistory?(id: string, limit?: number): Promise<ScheduleHistoryAnswer | null>
+	/** Whether a schedule service is installed and its daemon alive; read from files, starts nothing. */
+	scheduleService?(): Promise<ScheduleServiceAnswer | null>
 	/**
 	 * One call of the engine's `namzu/extensions/*` group, for the Extensions page. Only the methods in
 	 * `EXTENSION_BRIDGE_METHODS` go through; a refusal the person can read comes back as `{ error }`.

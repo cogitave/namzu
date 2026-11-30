@@ -752,4 +752,17 @@ describe('the commands a template runs stay exactly the template commands', () =
 		expect(() => substituteEscaped(template, { $ARGUMENTS: '`' }, bash)).toThrow(InlineShellError)
 		expect(() => substituteEscaped(template, { $ARGUMENTS: '```' }, bash)).toThrow(InlineShellError)
 	})
+
+	it('refuses a fence-shaped value that hides one of two commands', () => {
+		// A tilde fence on its own line swallows the second command. The list comparison is
+		// what also catches a count that stays equal; no value reaches that case through the
+		// escaping, so this pins the refusal, not the comparison alone.
+		const template = '!`echo a`\n$ARGUMENTS\n!`echo b`'
+		expect(() => substituteEscaped(template, { $ARGUMENTS: '~~~' }, bash)).toThrow(InlineShellError)
+		expect(() => substituteEscaped(template, { $ARGUMENTS: 'x\n~~~\ny' }, bash)).toThrow(
+			InlineShellError,
+		)
+		const ok = substituteEscaped(template, { $ARGUMENTS: 'plain' }, bash)
+		expect(findInlineShell(ok).map((m) => m.command)).toEqual(['echo a', 'echo b'])
+	})
 })

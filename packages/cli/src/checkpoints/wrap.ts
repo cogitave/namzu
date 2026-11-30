@@ -13,12 +13,13 @@ import type { ToolContext, ToolDefinition, ToolResult } from '@namzu/sdk'
 import type { FileCheckpointStore } from './store.js'
 
 /** Tools whose `path` names a file they will change. */
-export const CHECKPOINTED_TOOLS: readonly string[] = ['edit', 'write']
+export const CHECKPOINTED_TOOLS: readonly string[] = ['edit', 'write', 'notebook_edit']
 
 function pathOf(input: unknown): string | undefined {
 	if (input === null || typeof input !== 'object') return undefined
-	const path = (input as { path?: unknown }).path
-	return typeof path === 'string' && path.length > 0 ? path : undefined
+	const { path, notebook_path: notebookPath } = input as { path?: unknown; notebook_path?: unknown }
+	const named = typeof path === 'string' && path.length > 0 ? path : notebookPath
+	return typeof named === 'string' && named.length > 0 ? named : undefined
 }
 
 export function withCheckpoints(tool: ToolDefinition, store: FileCheckpointStore): ToolDefinition {

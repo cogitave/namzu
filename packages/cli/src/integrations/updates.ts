@@ -85,8 +85,11 @@ export function compareVersions(a: string, b: string): number {
 export interface LatestNamzuVersionOptions {
 	readonly fetch?: typeof fetch
 	readonly timeoutMs?: number
-	/** Which dist-tag to follow. Default `latest`. */
-	readonly channel?: 'latest' | 'stable'
+	/**
+	 * Which dist-tag to follow, or one exact published version (`1.2.3`). Default `latest`.
+	 * Anything else is refused before a request is made: it is never a range, a path or a URL.
+	 */
+	readonly channel?: string
 	/** Registry base URL; only tests pass anything but the public registry. */
 	readonly registry?: string
 }
@@ -102,6 +105,21 @@ export interface NamzuRelease {
 
 const PUBLIC_REGISTRY = 'https://registry.npmjs.org'
 
+/** Reads what `namzu update <target>` was given: a channel or one exact version, else null. */
+export function parseUpdateTarget(value: string):
+	| { readonly kind: 'channel'; readonly channel: 'latest' | 'stable' }
+	| {
+			readonly kind: 'version'
+			readonly version: string
+	  }
+	| null {
+	const word = value.trim()
+	if (word === 'latest' || word === 'stable') return { kind: 'channel', channel: word }
+	// The registry lists no build-suffixed versions, so such a target can never be met.
+	if (word.includes('+') || parseVersion(word) === null) return null
+	return { kind: 'version', version: word.replace(/^v/, '') }
+}
+
 /** The version a channel points at, and its tarball digest, or an error when that cannot be established. */
 export async function fetchNamzuRelease(
 	options: LatestNamzuVersionOptions = {},
@@ -114,9 +132,12 @@ export async function fetchNamzuRelease(
 	)
 	const timer = setTimeout(() => controller.abort(timeout), timeoutMs)
 	try {
+		const target = parseUpdateTarget(options.channel ?? 'latest')
+		if (!target) throw new Error(`"${options.channel}" is not a channel or a version number`)
+		const wanted = target.kind === 'channel' ? target.channel : target.version
 		const base = (options.registry ?? PUBLIC_REGISTRY).replace(/\/+$/, '')
 		const res = await withSignal(
-			(options.fetch ?? fetch)(`${base}/@namzu/cli/${options.channel ?? 'latest'}`, {
+			(options.fetch ?? fetch)(`${base}/@namzu/cli/${encodeURIComponent(wanted)}`, {
 				signal: controller.signal,
 				headers: { accept: 'application/json' },
 			}),
@@ -136,8 +157,12 @@ export async function fetchNamzuRelease(
 				? data.dist.integrity
 				: undefined
 		const tarball = typeof data.dist?.tarball === 'string' ? data.dist.tarball : undefined
+		const version = data.version.replace(/^v/, '')
+		if (target.kind === 'version' && version !== target.version) {
+			throw new Error(`npm registry answered ${version} for the requested ${target.version}`)
+		}
 		return {
-			version: data.version.replace(/^v/, ''),
+			version,
 			...(integrity ? { integrity } : {}),
 			...(tarball ? { tarball } : {}),
 		}
