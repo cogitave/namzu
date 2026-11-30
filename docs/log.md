@@ -5,6 +5,7 @@
 - **Update** [Terminal design](cli/terminal-design.md#prose-width-and-the-terminal-progress-bar): new opt-in `tui.maxProseWidth` (prose wraps to at most that many columns; tables and code keep the full width) and `tui.terminalProgressBar` (OSC 9;4 progress while a reply runs). `.changeset/cli-tui-display-settings.md`.
 - **Update** [Provider credentials](cli/credentials.md#a-key-from-a-command): new `apiKeyHelper` setting, a command per provider that prints its API key; kept five minutes (`NAMZU_API_KEY_HELPER_TTL_MS`), run again on a 401, never shown or logged, and honoured only from your own file and the managed one. `.changeset/cli-api-key-helper.md`.
 ## 2026-11-30
+- **Update** [Common plugin layout](sdk/common-plugin-layout.md#hooks-modules): a hooks module is refused when `<!--` or a line-start `-->` hides code from the scan (the runtime reads them as comments); the worker freezes the prototypes its own errors inherit from. `.changeset/sdk-hook-scan-html-comments.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29
