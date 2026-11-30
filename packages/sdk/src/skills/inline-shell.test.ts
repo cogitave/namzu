@@ -90,6 +90,79 @@ describe('escapeInlineShell', () => {
 	})
 })
 
+describe('substituteEscaped where the shell reads a word again', () => {
+	const V = '$(touch /nonexistent-scratch/MARKER)'
+	const refused: [string, string][] = [
+		['a quoted subscript', "!`a['$ARGUMENTS']=1`"],
+		['a double-quoted subscript', '!`a["$ARGUMENTS"]=1`'],
+		['an unquoted subscript', '!`a[$ARGUMENTS]=1`'],
+		['an array initialiser with a quoted subscript', "!`arr=(['$ARGUMENTS']=1)`"],
+		['an array initialiser with a subscript', '!`seen=([$ARGUMENTS]=1)`'],
+		['declare -a with a subscript', "!`declare -a arr=(['$ARGUMENTS']=1)`"],
+		['trap with single quotes', "!`trap 'echo $ARGUMENTS' EXIT`"],
+		['trap with double quotes', '!`trap "echo $ARGUMENTS" EXIT`'],
+		['eval', "!`eval 'echo $ARGUMENTS'`"],
+		['let', "!`let 'x=$ARGUMENTS'`"],
+		['source', '!`source $ARGUMENTS`'],
+		['dot', '!`. $ARGUMENTS`'],
+		['bash -c', "!`bash -c 'echo $ARGUMENTS'`"],
+		['sh -c', '!`sh -c "echo $ARGUMENTS"`'],
+		['a shell under xargs', '!`echo a | xargs bash -c $ARGUMENTS`'],
+		['a double bracket', "!`[[ 1 -eq '$ARGUMENTS' ]]`"],
+		['an arithmetic command', '!`(( x = $ARGUMENTS ))`'],
+		['printf -v', "!`printf -v 'a[$ARGUMENTS]' x`"],
+		['read -a', '!`read -a $ARGUMENTS`'],
+		['test -v', '!`[ -v $ARGUMENTS ]`'],
+		['unset', '!`unset $ARGUMENTS`'],
+		['after another command', '!`echo hi; eval $ARGUMENTS`'],
+		['behind env and a variable', '!`FOO=1 env eval $ARGUMENTS`'],
+		['inside a command substitution', '!`echo $(eval $ARGUMENTS)`'],
+		['in a fence', '```!\ntrap "echo $ARGUMENTS" EXIT\n```'],
+	]
+	it.each(refused)('refuses %s', (_name, template) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: V }, { dialect: 'bash' })).toThrow(
+			InlineShellError,
+		)
+	})
+
+	const allowed: [string, string][] = [
+		['echo in single quotes', "!`echo '$ARGUMENTS'`"],
+		['git log', '!`git log -n $ARGUMENTS`'],
+		['a test command', '!`[ -f $ARGUMENTS ]`'],
+		['a closed subscript before the value', '!`a[1]=$ARGUMENTS`'],
+		['a glob before the value', '!`ls file[0-9] $ARGUMENTS`'],
+		['a trap before another statement', '!`trap "rm x" EXIT; echo $ARGUMENTS`'],
+		['the word trap as an argument', '!`echo trap $ARGUMENTS`'],
+		['a quoted word eval as an argument', '!`git commit -m "eval trap" $ARGUMENTS`'],
+		['a shell script without -c', '!`bash run.sh $ARGUMENTS`'],
+		['grep with a bracket class', '!`grep -E "[a-z]+" $ARGUMENTS`'],
+		['a command substitution', '!`echo $(git rev-parse $ARGUMENTS)`'],
+		['printf without -v', '!`printf "%s" $ARGUMENTS`'],
+		['read without -a', '!`read -r x < $ARGUMENTS`'],
+	]
+	it.each(allowed)('still substitutes %s', (_name, template) => {
+		expect(() =>
+			substituteEscaped(template, { $ARGUMENTS: 'main' }, { dialect: 'bash' }),
+		).not.toThrow()
+	})
+
+	it('names a plain reason', () => {
+		try {
+			substituteEscaped('!`eval $ARGUMENTS`', { $ARGUMENTS: 'x' }, { dialect: 'bash' })
+			expect.unreachable()
+		} catch (error) {
+			expect((error as InlineShellError).reason).toBe('injection')
+			expect((error as Error).message).toContain('reads it again')
+		}
+	})
+
+	it('leaves text outside a command alone', () => {
+		expect(substituteEscaped('eval $ARGUMENTS', { $ARGUMENTS: 'x' }, { dialect: 'bash' })).toBe(
+			'eval x',
+		)
+	})
+})
+
 describe('substituteEscaped', () => {
 	it('substitutes every token, escaping each value', () => {
 		expect(substituteEscaped('a $ARGUMENTS b $ARGUMENTS', { $ARGUMENTS: 'x' })).toBe('a x b x')

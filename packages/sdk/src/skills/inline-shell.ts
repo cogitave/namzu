@@ -359,6 +359,191 @@ function shellContextAt(prefix: string): ShellContext {
 	return stack[stack.length - 1] === 'double' ? 'double' : 'none'
 }
 
+/** Commands whose arguments the shell reads again as shell text, a subscript or arithmetic. */
+const REREAD_COMMANDS = new Set([
+	'trap',
+	'eval',
+	'let',
+	'source',
+	'.',
+	'[[',
+	'((',
+	'mapfile',
+	'readarray',
+	'unset',
+	'declare',
+	'typeset',
+	'local',
+	'readonly',
+	'export',
+	'getopts',
+	'ssh',
+	'su',
+	'watch',
+])
+const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish'])
+const COMMAND_WRAPPERS = new Set([
+	'!',
+	'{',
+	'if',
+	'then',
+	'else',
+	'elif',
+	'while',
+	'until',
+	'do',
+	'time',
+	'command',
+	'builtin',
+	'exec',
+	'env',
+	'sudo',
+	'nohup',
+	'nice',
+])
+
+/** The words of the statement the end of `prefix` sits in, quotes removed. */
+function statementWordsAt(prefix: string): string[] {
+	interface Frame {
+		words: string[]
+		cur: string
+		has: boolean
+		double: boolean
+		sub: boolean
+	}
+	const fresh = (sub: boolean): Frame => ({ words: [], cur: '', has: false, double: false, sub })
+	const stack: Frame[] = [fresh(false)]
+	let single = false
+	const top = (): Frame => stack[stack.length - 1] as Frame
+	const endWord = (f: Frame): void => {
+		if (f.has || f.cur !== '') f.words.push(f.cur)
+		f.cur = ''
+		f.has = false
+	}
+	for (let i = 0; i < prefix.length; i++) {
+		const c = prefix[i] as string
+		const f = top()
+		if (single) {
+			if (c === "'") single = false
+			else f.cur += c
+			continue
+		}
+		if (c === '\\') {
+			f.cur += prefix[i + 1] ?? ''
+			f.has = true
+			i += 1
+			continue
+		}
+		if (c === '`') {
+			const end = prefix.indexOf('`', i + 1)
+			f.cur += 'x'
+			f.has = true
+			if (end === -1) break
+			i = end
+			continue
+		}
+		if (c === '$' && prefix[i + 1] === '(') {
+			stack.push(fresh(true))
+			i += 1
+			continue
+		}
+		if (f.double) {
+			if (c === '"') f.double = false
+			else f.cur += c
+			continue
+		}
+		if (c === "'") {
+			single = true
+			f.has = true
+			continue
+		}
+		if (c === '"') {
+			f.double = true
+			f.has = true
+			continue
+		}
+		if (/\s/.test(c)) {
+			if (c === '\n') {
+				endWord(f)
+				f.words = []
+			} else endWord(f)
+			continue
+		}
+		if (c === ';' || c === '|' || c === '&') {
+			endWord(f)
+			f.words = []
+			continue
+		}
+		if (c === '(') {
+			if (f.cur === '' && !f.has) {
+				f.words = prefix[i + 1] === '(' ? ['(('] : []
+				if (prefix[i + 1] === '(') i += 1
+			} else f.cur += c
+			continue
+		}
+		if (c === ')') {
+			if (f.sub && stack.length > 1) {
+				stack.pop()
+				const parent = top()
+				parent.cur += 'x'
+				parent.has = true
+			} else {
+				endWord(f)
+				f.words = []
+			}
+			continue
+		}
+		f.cur += c
+	}
+	const f = top()
+	const words = [...f.words]
+	if (f.has || f.cur !== '') words.push(f.cur)
+	return words
+}
+
+/**
+ * Whether a value at the end of `prefix` would sit where the shell reads a word
+ * again: a subscript that is still open (`a[`, `arr=([`, also inside quotes), a
+ * command that evaluates its arguments (`trap`, `eval`, `let`, `source`, `.`,
+ * `[[`, `((`, a shell run with `-c`, `printf -v`, `read -a`, `[ -v`), or one that
+ * takes names (`declare`, `unset`, `export`). Quoting cannot make a value data
+ * there, so the load is refused.
+ */
+function rereadsAt(prefix: string): boolean {
+	let open = 0
+	for (let i = 0; i < prefix.length; i++) {
+		const c = prefix[i] as string
+		if (c === '[') {
+			const prev = prefix[i - 1] ?? ''
+			const next = prefix[i + 1] ?? ''
+			if (/[\w)(]/.test(prev) && !/[\s\]]/.test(next)) open += 1
+		} else if (c === ']' && open > 0) open -= 1
+	}
+	if (open > 0) return true
+	const words = statementWordsAt(prefix)
+	let at = 0
+	while (
+		at < words.length &&
+		(COMMAND_WRAPPERS.has(words[at] as string) || /^[A-Za-z_]\w*\+?=/.test(words[at] as string))
+	)
+		at += 1
+	const first = words[at]
+	if (first === undefined) return false
+	const rest = words.slice(at + 1)
+	const name = first.slice(first.lastIndexOf('/') + 1)
+	if (REREAD_COMMANDS.has(name)) return true
+	if (name === 'printf' && rest.some((w) => /^-[a-zA-Z]*v/.test(w))) return true
+	if (name === 'read' && rest.some((w) => /^-[a-zA-Z]*[aA]/.test(w))) return true
+	if ((name === '[' || name === 'test') && rest.some((w) => w === '-v' || w === '-R')) return true
+	// A shell started with -c anywhere in the statement (`xargs sh -c`, `env bash -c`).
+	if (
+		words.some((w) => SHELL_NAMES.has(w.slice(w.lastIndexOf('/') + 1))) &&
+		words.some((w) => /^-[a-zA-Z]*c/.test(w))
+	)
+		return true
+	return false
+}
+
 /** One word as the shell reads it literally. */
 function shellQuoteWord(word: string): string {
 	return `'${word.replaceAll("'", "'\\''")}'`
@@ -442,6 +627,12 @@ function quoteForCommand(
 		if (words.every((word) => /^[\w.\\/:=+,@-]+$/.test(word))) return words.join(' ')
 		throw new InlineShellError(
 			'A value given to this skill or command has characters that cannot be put safely inside a command for the Windows command interpreter, so it was not loaded.',
+			'injection',
+		)
+	}
+	if (rereadsAt(prefix)) {
+		throw new InlineShellError(
+			'A value given to this skill or command would land where the shell reads it again as a command, a subscript or arithmetic (trap, eval, a subscript, a shell run with -c and the like), where it cannot be made safe, so it was not loaded.',
 			'injection',
 		)
 	}
