@@ -425,9 +425,11 @@ export interface PluginNotificationInfo {
  * with no earlier turn, `resume` for one that already had turns (a resumed
  * conversation, a `--continue`, a fork, or a session rebuilt under a running
  * one), `clear` for the empty conversation a host opens when the person
- * clears the old one (`/clear`, `/new`).
+ * clears the old one (`/clear`, `/new`), `fork` for the copy `/fork` opens, and
+ * `compact` for the `session_start` run that follows a compaction pass in the
+ * same conversation (what its hooks say reaches the model on its next turn).
  */
-export type PluginSessionSource = 'startup' | 'resume' | 'clear'
+export type PluginSessionSource = 'startup' | 'resume' | 'clear' | 'fork' | 'compact'
 
 /**
  * Why a conversation ended, on `session_end`: `exit` when the host is
@@ -724,6 +726,12 @@ export interface PluginHookNotes {
 	 * the person's, or replaces what they gave. Other events ignore it.
 	 */
 	readonly elicitation?: PluginElicitationAnswer
+	/**
+	 * On `permission_denied`: the call may be made again. The refusal's text
+	 * tells the model so; the retry goes through the same permission check.
+	 * Other events ignore it.
+	 */
+	readonly retryable?: boolean
 }
 
 export type PluginHookResult =

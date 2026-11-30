@@ -1991,7 +1991,7 @@ export interface AgentSession {
 	readonly changeConversation?: (change: {
 		readonly from: SessionId
 		readonly reason: Extract<PluginSessionEndReason, 'clear' | 'replaced'>
-		readonly starting?: Extract<PluginSessionSource, 'clear'>
+		readonly starting?: Extract<PluginSessionSource, 'clear' | 'fork'>
 	}) => Promise<void>
 	/** Children created in this process, available for the TUI's observational view. */
 	readonly onSubagentReport?: (
@@ -6280,6 +6280,8 @@ export async function createAgentSession(
 	 * resumed conversation gets it from the hooks run again and not twice.
 	 */
 	let sessionHookContext: string | undefined
+	/** The latest text `session_start` hooks gave after a compaction pass; dropped with the conversation. */
+	let compactionHookContext: string | undefined
 	/** What `post_model_switch` hooks said, for the first request after the switch. */
 	let modelSwitchHookContext: string | undefined
 	/** Counts conversations this session has moved through, so a late answer for an old one is dropped. */
@@ -6319,6 +6321,8 @@ export async function createAgentSession(
 		skillHooksNotAttached = []
 		sessionStarted = false
 		sessionHookContext = undefined
+		compactionHookContext = undefined
+		sessionPlugins.manager.dropCompactionContext(String(change.from))
 		nextSessionSource = change.starting
 		const ended = sessionPlugins.manager
 			.executeHooks('session_end', { sessionId: change.from, endReason: change.reason })
@@ -8304,8 +8308,18 @@ export async function createAgentSession(
 								render: () => notAttached,
 							})
 						}
-						if (sessionHookContext !== undefined) {
-							const hookContext = frameOperatorHookContext([sessionHookContext])
+						// What the `session_start` hooks said after a compaction (source
+						// `compact`) replaces the last such text and joins this turn.
+						const compactedContext = sessionPlugins?.manager.takeCompactionContext(
+							String(scope.sessionId),
+						)
+						if (compactedContext !== undefined) compactionHookContext = compactedContext
+						if (sessionHookContext !== undefined || compactionHookContext !== undefined) {
+							const hookContext = frameOperatorHookContext(
+								[sessionHookContext, compactionHookContext].filter(
+									(text): text is string => text !== undefined,
+								),
+							)
 							promptContributions.register({
 								id: 'namzu.hooks.session-start',
 								placement: 'context',

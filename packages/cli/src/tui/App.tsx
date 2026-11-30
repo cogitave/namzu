@@ -10638,7 +10638,11 @@ function AppBody({
 				// The fork owns the displayed history, except for host-only results
 				// delivered to the original conversation's sidecar inbox.
 				scope.sessionId = forked.id
-				void session?.changeConversation?.({ from: original as SessionId, reason: 'replaced' })
+				void session?.changeConversation?.({
+					from: original as SessionId,
+					reason: 'replaced',
+					starting: 'fork',
+				})
 				// The copy's own history: the original's messages name ids the copy's
 				// log never gave out, and the next send would be refused.
 				modelHistoryRef.current = forked.messages
