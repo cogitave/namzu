@@ -270,7 +270,8 @@ describe('manifest fields', () => {
 			'put on this computer',
 		)
 		expect(find(read, 'component-unsupported', 'network')?.message).toContain('example.com')
-		expect(find(read, 'component-unsupported', 'bin')?.level).toBe('notUsed')
+		// bin/ is used now: its programs go on the shell's PATH, so it is not reported.
+		expect(find(read, 'component-unsupported', 'bin')).toBeUndefined()
 		expect(find(read, 'user-config-unsupported')?.level).toBe('notUsed')
 	})
 

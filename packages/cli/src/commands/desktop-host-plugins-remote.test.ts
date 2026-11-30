@@ -33,6 +33,7 @@ import {
 } from '../__fixtures__/plugin-source.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 import { type FetchOptions, createGitRunner } from '../integrations/plugins/fetch/git.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import { knownMarketplacesPath } from '../integrations/plugins/records.js'
 import {
 	DOWNLOAD_BLOCKED,
@@ -51,7 +52,7 @@ let cwd: string
 let addresses: Map<string, string>
 let rewrites: string[]
 let notes: { method: string; params: Record<string, unknown> }[]
-let blocked: string[]
+let blocked: PolicyEntry[]
 let runner: FetchOptions['runner']
 let server: Server
 let base: string
@@ -179,6 +180,14 @@ describe('namzu/marketplaces/preview, for an address', () => {
 			blocked = list
 			expect(view('acme/tools').blocked, list.join()).toBe(MARKETPLACE_BLOCKED)
 		}
+		// A ref entry covers the ref asked for, and a host pattern the host.
+		blocked = [{ address: 'acme/tools', ref: 'main' }]
+		expect(view('acme/tools#main').blocked).toBe(MARKETPLACE_BLOCKED)
+		expect(view('acme/tools#dev').blocked).toBeUndefined()
+		expect(view('acme/tools').blocked).toBeUndefined()
+		blocked = [{ hostPattern: '^github\\.com$' }]
+		expect(view('acme/tools').blocked).toBe(MARKETPLACE_BLOCKED)
+		expect(view('https://example.test/m.json').blocked).toBeUndefined()
 		// A folder on this computer is its own consent and is never in the list.
 		blocked = ['*']
 		expect(view(root).blocked).toBeUndefined()

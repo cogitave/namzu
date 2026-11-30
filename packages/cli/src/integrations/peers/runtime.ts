@@ -8,6 +8,7 @@ import {
 	type Message,
 	PEER_PROTOCOL_VERSION,
 	PEER_TRAIL_MAX,
+	type PeerAgentNode,
 	PeerClient,
 	type PeerExchange,
 	type PeerFrom,
@@ -188,6 +189,11 @@ export interface LivePeersOptions {
 	readonly limited?: () => boolean
 	/** When the spent allowance is expected back (epoch ms), if known. */
 	readonly limitedUntil?: () => number | undefined
+	/**
+	 * The session's own agents, workflows, teammates and background tasks, for a host that draws
+	 * them as a tree. Written to the record only inside a workspaces host (with `hostSlot`).
+	 */
+	readonly agents?: () => readonly PeerAgentNode[]
 }
 
 /** The longest display name a record carries: it is drawn in a narrow sidebar and in a message header. */
@@ -317,6 +323,9 @@ export async function openLivePeers(options: LivePeersOptions) {
 		// Only a terminal inside a workspaces host writes it, like the other host-facing fields, so a
 		// plain terminal stays readable by builds that predate it.
 		...(options.hostSlot && trail.length > 0 ? { trail: [...trail] } : {}),
+		...(options.hostSlot && (options.agents?.().length ?? 0) > 0
+			? { agents: [...(options.agents?.() ?? [])] }
+			: {}),
 		...(role ? { role: role.role, roleBy: role.by, roleAt: role.at } : {}),
 	})
 	const from = (): PeerFrom => {
