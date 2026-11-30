@@ -2482,6 +2482,14 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'servers-hooks', keywords: ['Connected servers', 'mcp'] },
 	),
 	d(
+		'env',
+		'tools',
+		'Environment variables',
+		'Variables set for every command, hook and tool server a conversation starts, as name: value pairs. Edit them in the config file. A project file may not set names that change what runs or where credentials go (PATH, LD_*, GIT_*, NODE_OPTIONS, proxies, keys, NAMZU_*); only your own file can.',
+		fileOnly,
+		{ group: 'servers-hooks', keywords: ['env', 'environment', 'variables', 'export'] },
+	),
+	d(
 		'hooks',
 		'tools',
 		'Hooks',

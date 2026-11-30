@@ -1131,6 +1131,14 @@ export interface NamzuCliConfig {
 	 */
 	readonly network?: NetworkConfig
 	/**
+	 * Variables exported to the process every command, hook and tool server of a session inherits,
+	 * name to text. Your own file and the managed file may set any name; a project file, its local
+	 * file and a profile declared in either may not set names that change what runs or where a
+	 * credential goes (`PATH`, `LD_*`, `GIT_*`, `NODE_OPTIONS`, proxies, provider keys and
+	 * addresses, `NAMZU_*`): those are dropped with a note.
+	 */
+	readonly env?: Readonly<Record<string, string>>
+	/**
 	 * Teammates: named helpers with their own conversation that work beside the main one. Off by default.
 	 * Your own config files only: a repository cannot start helpers that spend your limit.
 	 */

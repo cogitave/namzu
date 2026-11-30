@@ -55,6 +55,7 @@ import { hookSwitch } from './config/hook-layers.js'
 import type { LaunchSettingsLayer, loadConfigWithProvenance } from './config/load.js'
 import { positiveTokenCount, readModelLaunchEnvironment } from './config/model-environment.js'
 import type { NamzuCliConfig } from './config/schema.js'
+import { applySettingsEnv } from './config/settings-env.js'
 import {
 	bindTrustedProjectContext,
 	refreshCachedContext,
@@ -602,6 +603,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			bare?: boolean
 		}>()
 		const { config: loadedConfig, provenance } = load()
+		// The settings `env` block reaches every command, hook and tool server the session starts.
+		applySettingsEnv(loadedConfig.env)
 		// `--plugin-dir` is a launch decision, so it joins the plugin settings here
 		// and never reaches a file. Folders are taken relative to where Namzu was
 		// started.

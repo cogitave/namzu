@@ -9,6 +9,7 @@ import type { Readable, Writable } from 'node:stream'
 import { getBuiltinTools } from '@namzu/sdk'
 
 import { loadConfig } from '../config/load.js'
+import { applySettingsEnv } from '../config/settings-env.js'
 import { EXIT_BAD_CONFIG, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { NamzuToolProvider, serveMcpTools } from '../integrations/mcp/serve.js'
 import { decideHeadlessTrust } from '../permissions/headless-trust.js'
@@ -110,6 +111,9 @@ export async function runMcpServe(opts: {
 		})
 		return EXIT_BAD_CONFIG
 	}
+	// The served folder may differ from where the process started, so its `env` block is
+	// exported here too, as the commands the server runs inherit it.
+	applySettingsEnv(config.env)
 	if (mode !== undefined) {
 		const refusal = launchRefusal(mode, { settings: config.permissionSettings })
 		if (refusal) {
