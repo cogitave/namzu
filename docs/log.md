@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
+- **Fix** [Plugin install](cli/plugin-install.md): a Git address whose repository fails Git's integrity check is always reported as an integrity failure (exit 65); the not-found wording matches only Git's and hosts' own missing-repository messages, no longer a bare `not found` or `404` that an object id or path can spell. `.changeset/cli-plugin-git-fsck-wins.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29
