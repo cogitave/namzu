@@ -574,7 +574,7 @@ export interface ProgressNudgeConfig {
 
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
-	/** Mount the `code_analysis` tool in the interactive terminal. Default `true`. */
+	/** Mount the `code_analysis` tool in the terminal, the desktop app and other ACP clients. Default `true`. */
 	readonly enabled?: boolean
 }
 
@@ -926,14 +926,15 @@ export interface NamzuCliConfig {
 	 */
 	readonly computerUse?: ComputerUseConfig
 	/**
-	 * The `code_analysis` tool in the interactive terminal: cited, paged
+	 * The `code_analysis` tool in the interactive terminal, the desktop app and any other ACP
+	 * client: cited, paged
 	 * lookups over an index of the project's JavaScript and TypeScript (a
 	 * string literal, the function around it, its source, its callers).
 	 *
 	 * On by default. `{ "enabled": false }` removes the tool from the session
 	 * and the index is never built. Merged across files: `enabled: false` in
 	 * any file holds, and a later file cannot switch it back on. Not settable
-	 * from the environment. `exec`, `drain` and `acp` never mount it.
+	 * from the environment. `exec`, `drain` and scheduled runs mount it only when this key is set.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
 	/**

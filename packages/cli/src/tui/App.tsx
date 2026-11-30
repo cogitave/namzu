@@ -129,7 +129,12 @@ import type { PlanApprovalAnswer, PlanApprovalFn, PlanApprovalRequest } from '..
 
 import { resolveComposerTriggers, withWorkflowKeywordSwitch } from '../config/composer-triggers.js'
 import type { DecisionConfig, SkillOverride } from '../config/schema.js'
-import { HOSTS, capabilityOptionsFromConfig, hypermodeRefusal } from '../config/session-options.js'
+import {
+	HOSTS,
+	capabilityOptionsFromConfig,
+	hypermodeRefusal,
+	toolOptionsFromConfig,
+} from '../config/session-options.js'
 import { setUserConfigValue } from '../config/user-config.js'
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
 import {
@@ -7461,9 +7466,7 @@ function AppBody({
 							// profile is the one `/browser profile` chose, else the config's.
 							...(browserOptions ? { browser: browserOptions } : {}),
 							// The code index tool: on unless the config switched it off.
-							...(activeCtx.codeAnalysis?.enabled === false
-								? {}
-								: { codeAnalysis: activeCtx.codeAnalysis ?? {} }),
+							...toolOptionsFromConfig(activeCtx, HOSTS.terminal),
 							...(activeCtx.imageGeneration ? { imageGeneration: activeCtx.imageGeneration } : {}),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),

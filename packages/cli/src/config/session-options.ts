@@ -250,7 +250,7 @@ export const SCHEDULED_EXCLUSIONS: SessionOptionExclusions = {
  */
 export const CAPABILITY_DEFAULTS_NOT_UNIFIED: Readonly<Record<string, string>> = {
 	codeAnalysis:
-		'the code index is on by default in the terminal app and off unless configured in exec, ACP, drain and scheduled runs (a one-turn run would pay for an index it never asks about); a configured value reaches every host through `sessionOptionsFromConfig`',
+		'the code index is on by default in the terminal app, the desktop app and any other ACP client (built on the first call, so a conversation that never asks pays nothing), and off unless configured in exec, drain and scheduled runs (a one-turn run would pay for an index it never asks about); a configured value reaches every host through `sessionOptionsFromConfig`',
 }
 
 /**
@@ -283,26 +283,90 @@ export interface HostDescriptor {
 	readonly isPal: boolean
 	/** One turn, then the session closes: a setting changed meanwhile cannot apply. */
 	readonly oneTurn: boolean
+	/**
+	 * The code index tool is offered with no setting at all. It is built on the first call, so a
+	 * conversation that never asks costs nothing; a one-turn run is left out because it would pay
+	 * for an index it never asked about.
+	 */
+	readonly codeIndexByDefault: boolean
+	/** The model may open a page in the person's own browser: the person is at this machine's screen. */
+	readonly opensPages: boolean
 }
 
 /** Every entry point that builds a session, as the descriptor it passes. */
 export const HOSTS = {
 	/** `namzu`, `namzu resume`: a person at the terminal. */
-	terminal: { canAsk: true, hasScreenOwner: true, isPal: false, oneTurn: false },
+	terminal: {
+		canAsk: true,
+		hasScreenOwner: true,
+		isPal: false,
+		oneTurn: false,
+		codeIndexByDefault: true,
+		opensPages: true,
+	},
 	/** `namzu acp --desktop`: the desktop app draws the cards. */
-	acpDesktop: { canAsk: true, hasScreenOwner: true, isPal: false, oneTurn: false },
+	acpDesktop: {
+		canAsk: true,
+		hasScreenOwner: true,
+		isPal: false,
+		oneTurn: false,
+		codeIndexByDefault: true,
+		opensPages: true,
+	},
 	/** `namzu acp` for any other client: no card to ask on. */
-	acpBare: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: false },
+	acpBare: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: false,
+		codeIndexByDefault: true,
+		opensPages: false,
+	},
 	/** A Pal conversation over ACP: its own computer behind the same tool name. */
-	pal: { canAsk: false, hasScreenOwner: false, isPal: true, oneTurn: false },
+	pal: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: true,
+		oneTurn: false,
+		codeIndexByDefault: false,
+		opensPages: false,
+	},
 	/** `namzu exec`, `namzu -p`. */
-	exec: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	exec: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		codeIndexByDefault: false,
+		opensPages: false,
+	},
 	/** `namzu exec --json`. */
-	execJson: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	execJson: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		codeIndexByDefault: false,
+		opensPages: false,
+	},
 	/** `namzu drain`: a durable background resume. */
-	drain: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	drain: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		codeIndexByDefault: false,
+		opensPages: false,
+	},
 	/** A scheduled run. */
-	scheduled: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	scheduled: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		codeIndexByDefault: false,
+		opensPages: false,
+	},
 } as const satisfies Record<string, HostDescriptor>
 
 /** The part of the configuration the capability options read. */
@@ -358,6 +422,128 @@ export function capabilityOptionsFromConfig(
 					readImageGenerationEnabled: () => read().imageGeneration?.enabled !== false,
 				}),
 	}
+}
+
+/**
+ * What each host offers that needs no card or answer from a person, from its descriptor and the
+ * person's settings: the code index (on unless the settings switch it off, where the host builds
+ * it by default; a configured value is honoured everywhere) and `open_url` (where the person is
+ * at the screen).
+ *
+ * What a host leaves out on purpose, and why (the per-host table is
+ * `HOST_TOOL_OFFERS`, read by its guard test):
+ * - `open_url` has no setting of its own, as in the terminal: it is gated (network, not read-only), so a
+ *   project file that makes it open a page is asked about in the default modes;
+ * - the schedule tool needs the schedule card in Desktop, which has its own change;
+ * - plan approval, the model switch and the command tool each need a card or a composer to
+ *   answer on, which the desktop app has not got (its "Plan only" mode already reads and plans);
+ * - goals are set by the person in the terminal, and only the terminal drives their rounds.
+ */
+export function toolOptionsFromConfig(
+	config: Pick<NamzuCliConfig, 'codeAnalysis'>,
+	host: HostDescriptor,
+): Pick<AgentSessionOptions, 'codeAnalysis' | 'openUrl'> {
+	if (host.isPal) return {}
+	const configured = config.codeAnalysis
+	return {
+		...(configured?.enabled === false || !host.codeIndexByDefault
+			? {}
+			: { codeAnalysis: configured ?? {} }),
+		...(host.opensPages ? { openUrl: true } : {}),
+	}
+}
+
+/**
+ * The tools each host offers beyond the ones every host has, as the guard test reads them. A host
+ * that does not offer one is listed with the reason, so a missing tool is never an oversight.
+ */
+export const HOST_TOOL_OFFERS: Readonly<
+	Record<keyof typeof HOSTS, Readonly<Record<string, true | string>>>
+> = {
+	terminal: {
+		code_analysis: true,
+		schedule: true,
+		skill: true,
+		goals: true,
+		model_switch: true,
+		command: true,
+		open_url: true,
+		plan_mode: true,
+	},
+	acpDesktop: {
+		code_analysis: true,
+		schedule:
+			'the other desktop app offers scheduling tools; Namzu Desktop has no schedule card to confirm on yet, so it is withheld until one lands',
+		skill: 'the save-skill card already exists; the tool is mounted by the ACP host itself',
+		goals:
+			'the other desktop app has a goal tool; Namzu sets a goal in the terminal, which also drives its rounds, and Desktop has neither',
+		model_switch:
+			'the other desktop app has a model-switch tool; Namzu Desktop has its own picker and no answer card for the model asking',
+		command: 'the command tool needs the terminal composer to run a command in',
+		open_url: true,
+		plan_mode:
+			'the other desktop app has a plan-approval tool (ExitPlanMode) with an approval card; Namzu Desktop has "Plan only" and no approval card yet',
+	},
+	acpBare: {
+		code_analysis: true,
+		schedule: 'no card to confirm on',
+		skill: 'no card to confirm on',
+		goals: 'no way to set or drive one',
+		model_switch: 'no way to answer',
+		command: 'no composer',
+		open_url: 'the person is not known to be at this machine',
+		plan_mode: 'no approval card',
+	},
+	pal: {
+		code_analysis: 'a Pal has its own computer, not this folder',
+		schedule: 'a Pal has its own computer',
+		skill: 'a Pal has its own computer',
+		goals: 'a Pal has its own computer',
+		model_switch: 'a Pal has its own computer',
+		command: 'a Pal has its own computer',
+		open_url: 'a Pal has its own computer',
+		plan_mode: 'a Pal has its own computer',
+	},
+	exec: {
+		code_analysis: 'a one-turn run would pay for an index it never asks about',
+		schedule: 'nobody to confirm',
+		skill: 'nobody to confirm',
+		goals: 'one turn',
+		model_switch: 'one turn',
+		command: 'no composer',
+		open_url: 'set by exec itself, from the terminal it runs in',
+		plan_mode: 'nobody to approve',
+	},
+	execJson: {
+		code_analysis: 'a one-turn run would pay for an index it never asks about',
+		schedule: 'nobody to confirm',
+		skill: 'nobody to confirm',
+		goals: 'one turn',
+		model_switch: 'one turn',
+		command: 'no composer',
+		open_url: 'machine-read output; no page opens',
+		plan_mode: 'nobody to approve',
+	},
+	drain: {
+		code_analysis: 'a one-turn run would pay for an index it never asks about',
+		schedule: 'a background resume must not create schedules',
+		skill: 'nobody to confirm',
+		goals: 'one turn',
+		model_switch: 'one turn',
+		command: 'no composer',
+		open_url: 'nobody is at the screen',
+		plan_mode: 'nobody to approve',
+	},
+	scheduled: {
+		code_analysis: 'a one-turn run would pay for an index it never asks about',
+		schedule: 'a scheduled run must not create schedules',
+		skill: 'nobody to confirm',
+		goals: 'one turn',
+		model_switch: 'one turn',
+		command: 'no composer',
+		open_url: 'nobody is at the screen',
+		plan_mode: 'nobody to approve',
+	},
 }
 
 /** Whether the computer tools are on: off unless the loaded configuration turned them on. */
