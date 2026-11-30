@@ -1425,8 +1425,8 @@ export function createCliAcpRuntime(
 			// `record.route` never holds `onEvent` itself anymore.
 			let liveInbox: LivePromptInbox | undefined
 			let liveTurn: { mode: PermissionMode } | undefined
-			// A conversation's first message is named once, beside its first turn.
-			if (history.length === 0 && prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
+			// A conversation with no name is asked for one beside each turn until it has one.
+			if (prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
 			const routedEvent = (event: SessionEvent): void => {
 				if (
 					event.type === 'turn_completed' ||
