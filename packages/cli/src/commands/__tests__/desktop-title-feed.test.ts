@@ -16,6 +16,27 @@ function side(reply: string | undefined): SideModel {
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
+describe('a reply with an empty title', () => {
+	it('says nothing and lets the next message ask again', async () => {
+		const notify = vi.fn()
+		const model = side('{"title": ""}')
+		const feed = createTitleFeed({
+			notify,
+			sideModel: () => model,
+			hasTitle: async () => false,
+			save: async () => undefined,
+			idle: () => true,
+		})
+		for (const turn of [1, 2]) {
+			feed.expect('s1', 'hello there, how are you')
+			feed.observe('s1', started)
+			await settle()
+			expect(model.ask).toHaveBeenCalledTimes(turn)
+		}
+		expect(notify).not.toHaveBeenCalled()
+	})
+})
+
 describe('the title feed', () => {
 	it('names a conversation once, beside its first turn, and says it', async () => {
 		const notify = vi.fn()

@@ -10047,13 +10047,20 @@ function AppBody({
 					// far. With no small model, or nothing to name yet, the editor opens instead.
 					const sideModel = idleStateRef.current.session?.sideModel
 					if (sideModel) {
-						const generated = await generateTitle({
-							sideModel,
-							sessionId: scope.sessionId,
-							turnId: generateTurnId(),
-							message: ownWordsOfConversation(await loadConversation(sessions, scope.sessionId)),
-							signal: AbortSignal.timeout(30_000),
-						})
+						pushMessage('system', 'Naming this conversation...')
+						let generated: string | undefined
+						try {
+							generated = await generateTitle({
+								sideModel,
+								sessionId: scope.sessionId,
+								turnId: generateTurnId(),
+								message: ownWordsOfConversation(await loadConversation(sessions, scope.sessionId)),
+								signal: AbortSignal.timeout(30_000),
+							})
+						} catch {
+							// Any failure falls through to the editor below.
+							generated = undefined
+						}
 						if (generated !== undefined) {
 							await setTitle(sessions, scope.sessionId, generated)
 							setConversationNames({ named: generated })

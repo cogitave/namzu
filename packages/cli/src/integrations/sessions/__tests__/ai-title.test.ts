@@ -190,4 +190,19 @@ describe('asking the small model', () => {
 
 		expect(title).toBeUndefined()
 	})
+
+	it('returns nothing for an empty title, as a greeting gets', async () => {
+		const { model, seen } = fakeSideModel('{"title": ""}')
+
+		const title = await generateTitle({
+			sideModel: model,
+			sessionId,
+			turnId,
+			message: 'hello there, how are you',
+			signal: new AbortController().signal,
+		})
+
+		expect(seen).toHaveLength(1)
+		expect(title).toBeUndefined()
+	})
 })
