@@ -243,10 +243,11 @@ import {
 	signedInSubscriptionProviders,
 	writePreferences,
 } from '../integrations/providers/index.js'
-import { generateTitle } from '../integrations/sessions/ai-title.js'
+import { createTitleAttempts, generateTitle } from '../integrations/sessions/ai-title.js'
 import {
 	displayConversationTitle,
 	displayTitleFor,
+	ownWordsOfConversation,
 	typedTextOf,
 } from '../integrations/sessions/display-title.js'
 import { journalOf } from '../integrations/sessions/journal-trail.js'
@@ -3798,7 +3799,7 @@ function AppBody({
 	conversationNamesRef.current = conversationNames
 	// A conversation is titled once per launch: the first message asks, and a
 	// failed ask frees the next message to try again.
-	const generatedTitleAttemptedRef = useRef(new Set<string>())
+	const generatedTitleAttemptsRef = useRef(createTitleAttempts())
 	// A title written by the model while a turn held the log; saved when the turn ends.
 	const pendingGeneratedTitleRef = useRef<
 		{ readonly sessionId: SessionId; readonly title: string } | undefined
@@ -9904,35 +9905,37 @@ function AppBody({
 	}, [])
 
 	/**
-	 * After a conversation's first message, ask the small model for a name.
+	 * Ask the small model for a name on a human message, for as long as the
+	 * conversation has none (the desktop host follows the same rule).
 	 *
-	 * A side job: it runs beside the turn, never delays or fails it, and a
-	 * conversation that already has a name or a title is left alone. The title
+	 * A side job: it runs beside the turn, never delays or fails it, one request
+	 * at a time, and a conversation that already has a name or a title is left alone. The title
 	 * shows at once in the terminal title and is saved for `/resume` when the log
 	 * is free.
 	 */
 	const startGeneratedTitle = useCallback(
 		(sideModel: SideModel | undefined, sessionId: SessionId, turnId: TurnId, message: string) => {
 			const sessions = sessionsRef.current
-			if (!sideModel || !sessions || generatedTitleAttemptedRef.current.has(sessionId)) return
-			generatedTitleAttemptedRef.current.add(sessionId)
-			const typed = typedTextOf(message)
-			const text = typed.text.trim() ? typed.text : (typed.firstFile ?? '')
+			if (!sideModel || !sessions || !generatedTitleAttemptsRef.current.begin(sessionId)) return
 			void (async () => {
 				try {
 					const existing = await titlesOf(sessions, sessionId)
-					if (existing.named !== undefined || existing.generated !== undefined) return
+					if (existing.named !== undefined || existing.generated !== undefined) {
+						generatedTitleAttemptsRef.current.settle(sessionId)
+						return
+					}
 					const title = await generateTitle({
 						sideModel,
 						sessionId,
 						turnId,
-						message: text,
+						message,
 						signal: AbortSignal.timeout(30_000),
 					})
 					if (title === undefined) {
-						generatedTitleAttemptedRef.current.delete(sessionId)
+						generatedTitleAttemptsRef.current.fail(sessionId)
 						return
 					}
+					generatedTitleAttemptsRef.current.settle(sessionId)
 					pendingGeneratedTitleRef.current = { sessionId, title }
 					if (scopeRef.current?.sessionId === sessionId) {
 						setConversationNames((names) =>
@@ -9945,7 +9948,7 @@ function AppBody({
 						await flushGeneratedTitle()
 					}
 				} catch {
-					generatedTitleAttemptedRef.current.delete(sessionId)
+					generatedTitleAttemptsRef.current.fail(sessionId)
 				}
 			})()
 		},
@@ -10040,6 +10043,25 @@ function AppBody({
 			}
 			try {
 				if (!clear && title === '') {
+					// No name given: the small model names the conversation from what was said so
+					// far. With no small model, or nothing to name yet, the editor opens instead.
+					const sideModel = idleStateRef.current.session?.sideModel
+					if (sideModel) {
+						const generated = await generateTitle({
+							sideModel,
+							sessionId: scope.sessionId,
+							turnId: generateTurnId(),
+							message: ownWordsOfConversation(await loadConversation(sessions, scope.sessionId)),
+							signal: AbortSignal.timeout(30_000),
+						})
+						if (generated !== undefined) {
+							await setTitle(sessions, scope.sessionId, generated)
+							setConversationNames({ named: generated })
+							pushMessage('system', `Named "${generated}".`)
+							return
+						}
+						pushMessage('system', "Couldn't generate a name from this conversation yet.")
+					}
 					const current = await titleOf(sessions, scope.sessionId)
 					textPromptTokenRef.current += 1
 					setTextPrompt({

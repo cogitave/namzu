@@ -1340,7 +1340,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		immediate: true,
 		help: { usage: ['/rename [name]', '/rename clear'] },
 		description:
-			'Rename this conversation; opens an editor when no name is supplied. /rename clear removes the saved name.',
+			'Rename this conversation; with no name the small model names it from what was said so far (an editor opens when it cannot). /rename clear removes the saved name.',
 		action: renameConversationAction,
 	},
 	{

@@ -66,6 +66,67 @@ describe('the title feed', () => {
 		expect(notify).not.toHaveBeenCalled()
 	})
 
+	it('asks again on a later message while the conversation has no title, one request at a time', async () => {
+		const notify = vi.fn()
+		let reply: string | undefined
+		let release: (() => void) | undefined
+		const ask = vi.fn(
+			() =>
+				new Promise<string | undefined>((resolve) => {
+					release = () => resolve(reply)
+				}),
+		)
+		const feed = createTitleFeed({
+			notify,
+			sideModel: () => ({ ask }) as unknown as SideModel,
+			hasTitle: async () => false,
+			save: async () => undefined,
+			idle: () => true,
+		})
+		feed.expect('s1', 'A message long enough to name')
+		feed.observe('s1', started)
+		await settle()
+		// A second message while the first request is still out does not start another.
+		feed.expect('s1', 'Another message long enough to name')
+		feed.observe('s1', started)
+		await settle()
+		expect(ask).toHaveBeenCalledTimes(1)
+		release?.()
+		await settle()
+		expect(notify).not.toHaveBeenCalled()
+		// The first request gave nothing: the next message asks again, and a title ends it.
+		reply = '{"title": "Coffee page"}'
+		feed.expect('s1', 'A third message long enough')
+		feed.observe('s1', started)
+		await settle()
+		expect(ask).toHaveBeenCalledTimes(2)
+		release?.()
+		await settle()
+		expect(notify).toHaveBeenCalledTimes(1)
+		feed.expect('s1', 'A fourth message long enough')
+		feed.observe('s1', started)
+		await settle()
+		expect(ask).toHaveBeenCalledTimes(2)
+	})
+
+	it('names from the typed words, not the attachment wrapper', async () => {
+		const model = side('{"title": "Notes review"}')
+		const feed = createTitleFeed({
+			notify: vi.fn(),
+			sideModel: () => model,
+			hasTitle: async () => false,
+			save: async () => undefined,
+			idle: () => true,
+		})
+		feed.expect('s1', 'Summarise the meeting notes\n\nAttached text file: "notes.txt"\nSECRET BODY')
+		feed.observe('s1', started)
+		await settle()
+		const body = (model.ask as ReturnType<typeof vi.fn>).mock.calls[0]?.[0].body as string
+		expect(body).toContain('Summarise the meeting notes')
+		expect(body).not.toContain('Attached text file')
+		expect(body).not.toContain('SECRET BODY')
+	})
+
 	it('leaves a conversation that already has a name alone, and one with no small model', async () => {
 		const notify = vi.fn()
 		const named = side('{"title": "x title"}')

@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
+- **Update** [The small model](cli/small-model.md#conversation-titles): titles are made from the person's own words in both hosts (Desktop no longer sends the attachment wrapper), Desktop asks again on later messages until a title exists through the same shared rule as the terminal, the title instruction gives a greeting an empty title and carries short examples, and `/rename` with no name asks the small model to name the conversation. `.changeset/cli-conversation-titles.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29
