@@ -2051,7 +2051,8 @@ does not yet run an autonomous background loop, Pal Team or external channel ada
 
 The app opens in its dark appearance. **Settings ▸ Appearance** offers light,
 system and dark, and the interface font; the local choices survive window reload. The
-two-row wordmark and phosphor-green accents match the operator CLI. Menu,
+phosphor-green accents match the operator CLI; the sidebar's own word Namzu is plain serif text
+(see [One band at the top](#one-band-at-the-top)). Menu,
 panel and message transitions respect the system reduced-motion preference.
 In the project and engine pickers the arrow keys only move the highlight; Enter,
 Space or a click chooses and closes. Dark-theme muted text, placeholders, control
@@ -2111,7 +2112,7 @@ focus when the rail and the foot swap keeps it. Opening or closing the sidebar m
 exactly the width that changes (288 px open, 48 px collapsed). In a window of 767 px or less the sidebar is an
 overlay beside the rail (its left edge is the rail's right edge, 48 px from the window's, and it is placed over the whole grid so it never starts a rail's width further in) that starts under the 36 px header band, so the band's menu, toggle, back, forward and title stay in view and reachable while it is open (the scrim leaves the band undimmed), and the foot is not drawn. The sidebar's header and the top bar's hairline end on
 one line: both are 36 px, with the strip of tabs and without it, and in Settings (see
-[The frame's numbers](#the-frames-numbers)). The wordmark keeps its size (two rows, 22 px high, inside the 36 with 7 above and below), and the menu button around it is 28 px high. Home
+[The frame's numbers](#the-frames-numbers)). The sidebar's band holds the word Namzu at its left and the search at its right (see [One band at the top](#one-band-at-the-top)). Home
 owns the chat and blank composer. Spaces, Scheduled and Plugins are not on the rail:
 a destination that cannot open is not drawn (no disabled button, no "coming soon"), and
 each returns when it exists. Plugins is still reached from the composer's + menu. When
@@ -2179,15 +2180,12 @@ shown as an error (no frame carries the banner, `e2e/sidebar-startup-stability.t
 made again when the start settles, where a real failure is shown. Rows carry a
 `data-sidebar-key` (`project:`, `conversation:`, `pal:` and `heading:` plus the id) so a test can follow
 them frame by frame (`e2e/sidebar-startup-stability.test.mjs`). There is no Scheduled destination on the rail yet.
-The sidebar brand (the wordmark with a small green "Beta" badge after it) opens its
-workspace menu. The labelled New conversation row is the primary
-creation action, rather than duplicating it across icon groups.
+The sidebar has no brand button, no "Beta" badge and no workspace menu: the labelled New conversation row is the
+primary creation action, rather than duplicating it across icon groups.
 The rail has the sidebar's own surface (`--chrome` is `--sidebar`), so the sidebar, the rail and the menu
 row are one fill, one step darker than the conversation page in the dark theme (`#121212` against `#181818`; in the light theme `#fbfbfb` against `#ffffff`), and a 1px line (`--sidebar-border`) on the right edge of the sidebar, or of the rail
 while the sidebar is collapsed, separates them from the conversation. No corner is rounded and nothing
-casts a shadow; the Plugins destination follows the same layout. A smaller sidebar wordmark
-sits over an ordered pixel accent that fades across the full sidebar header
-width. The accent stays inside that header and does not receive pointer input.
+casts a shadow; the Plugins destination follows the same layout. The sidebar header carries no pixel accent.
 The selected destination uses a filled icon and a neutral rounded background.
 Hover, press and selection transitions are brief and respect reduced motion.
 Navigation uses rounded stock outline icons and filled selected variants;
@@ -2486,7 +2484,7 @@ tabular set, so the places listed here really do draw every digit at one width.
 ## Typefaces
 
 The app draws with its own typefaces, so every platform shows the same letters at the same weights.
-Three variable files and one static file ship in `packages/desktop/public/fonts/` (built to
+Four variable files and one static file ship in `packages/desktop/public/fonts/` (built to
 `dist/renderer/fonts/`, inside the application's own files):
 
 | File | Face | Used for |
@@ -2495,6 +2493,7 @@ Three variable files and one static file ship in `packages/desktop/public/fonts/
 | `Geist-Italic-wght.woff2` | Geist italic, weight 100 to 900 | emphasis in replies |
 | `GeistMono-wght.woff2` | Geist Mono, weight 100 to 900 | code, tool output, diffs and the terminal |
 | `GeistPixel-Square.woff2` | Geist Pixel, shape Square, weight 400 | the display voice: the project's name in the home heading (see [The display face](#the-display-face)) |
+| `GeistSerifVF.woff2` | Geist Serif, weight 100 to 900 | the document serif: the word Namzu at the top of the sidebar, the title of Customize and the headings of a document page (see [The brand face](#the-brand-face)) |
 
 They are release v1.9.2 of the type project's own files, unmodified. `theme.css` loads them with
 `@font-face` and `font-display: block`, so text is held back for the few milliseconds a local file takes
@@ -2648,8 +2647,8 @@ Shortcuts are stored as `Ctrl+Alt+Space` text: modifiers in the order Ctrl, Alt,
 
 The family has a face made of pixels, in five shapes. The app ships one, **Square**, as the display
 voice for a few large words. It is never used for a sentence, for text a person or a model wrote, or at
-a size below the title size. The serif face is not used. The app's own pixel wordmark is its own
-artwork and is unchanged.
+a size below the title size. The serif cut of the family is a separate, single-purpose face (see
+[The brand face](#the-brand-face)). The harness picker's pixel wordmark is its own artwork and is unchanged.
 
 Where it is used: the **project's name inside the home heading** ("What should we work on in
 *harbor-api*?"). The rest of the sentence stays in Geist. The app's own name is not written as large
@@ -2686,11 +2685,25 @@ and from the release archive `geist-font-v1.9.2.zip`, and both gave 28 540 bytes
 "Copyright 2026 The Geist Pixel Project Authors", which differs from the release's licence file, so
 both lines are in `fonts/OFL.txt` and the notices.
 
-Licence: Geist, Geist Mono and Geist Pixel are under the SIL Open Font License 1.1 (Copyright 2026 The
+Licence: Geist, Geist Mono, Geist Pixel and Geist Serif are under the SIL Open Font License 1.1 (Copyright 2026 The
 Geist Project Authors; Geist Pixel's file also names The Geist Pixel Project Authors). The copyright
 notice and the licence text travel with the files in `fonts/OFL.txt`, in
 `licenses/fonts-geist-OFL.txt` (copied to `dist/licenses/` by `scripts/retain-notices.mjs`) and in item 15
 of `THIRD-PARTY-NOTICES.txt`.
+
+### The brand face
+
+The document serif is **Geist Serif** (`GeistSerifVF.woff2`, 49 KB, one variable file, weight 100 to 900, from the
+same v1.9.2 release as the other faces). It sets three things: the word **Namzu** at the top of the sidebar (400),
+the title of **Customize** (400) and the headings of a **document page** (h1 to h4, weight 500, the Files pane's
+rendered Markdown). Body text, tables and code stay in the interface face. The medium weight of the headings is why
+the variable file ships and not the Regular file. `--font-document-app` is `"Geist Serif"` followed by
+`--font-serif-system` (Georgia, Iowan Old Style, Palatino Linotype, Times New Roman, serif); `--font-document` and
+`--font-brand` are that token. **Settings ▸ Appearance ▸ Interface font ▸ Your device's** points both at
+`--font-serif-system`, so no Geist Serif letter is drawn then. `src/renderer/type-scale.test.ts` names the only
+places that may use it (`.sidebar-wordmark`, `.customize-title`, the document headings), allows only weights 400 and
+500, and refuses it in any component; `index.html` draws one hidden letter in it so the file loads before the first
+paint.
 
 ## Conversation panes and windows
 
@@ -3891,14 +3904,19 @@ A finished reply's activity line is one quiet sentence at 14 px, muted, with the
 ## One band at the top
 
 The window starts with the 36 px header band, on every platform: no strip sits above it. The sidebar's
-header (the wordmark on its dither band) is at the top left and the main header beside it, both from y 0
-to y 36. The numbers are `--frame-cluster-*` tokens in `theme.css`; `e2e/ux-one-band.test.mjs` measures
+header (the word Namzu at the left, the search at the right) is at the top left and the main header beside
+it, both from y 0 to y 36. The numbers are `--frame-cluster-*` tokens in `theme.css`; `e2e/ux-one-band.test.mjs` measures
 them in the running app at 1280 by 820.
 
 - **The left cluster** is at the main header's left, 12 px in from the sidebar's edge (from the rail's edge
   when the sidebar is collapsed): a **Menu** button, the sidebar toggle, **Back** and **Forward**, each
   28 by 28, 4 apart and centred in the band. Back and Forward are at half strength while there is nowhere
   to go. The title, or the strip of tabs, starts 12 px after the cluster.
+- **The word Namzu** is plain text, not a control, in the sidebar's band: Geist Serif at 20/28, in the
+  text colour (no green), letter-spacing -0.01em, its left edge on the rows' icon slot (x 18), with the
+  search button at the band's right end. The pixel lettering, its dither band, the Beta pill, the chevron
+  and the one-item workspace menu are gone from the sidebar. In the narrow overlay the word is in the same
+  band, in the place the brand was.
 - **The Menu button** opens one menu with **File**, **Edit**, **View** and **Window** as rows with a chevron;
   a row opens its commands to the side, its top on the row's top and 4 px from the menu. File holds
   New conversation, Start from scratch and Use an existing folder. Edit, View and Window are the items of
@@ -3909,7 +3927,7 @@ them in the running app at 1280 by 820.
   focus returns to the button (to the field that had it before, when a command ran, so Copy and Paste
   reach it). The accelerators work with the menu closed. The native menu bar stays hidden.
 - **macOS** keeps the system menu bar as the menu, so the cluster has no Menu button (three controls). The
-  traffic lights keep an 80 px inset at the sidebar header's left; with the sidebar collapsed the cluster
+  traffic lights keep an 80 px inset at the sidebar header's left (the word Namzu starts after it); with the sidebar collapsed the cluster
   starts after them and Home sits in the first row under the band the lights cover.
 - **A side panel** starts at the band's bottom edge and ends at the window's right edge, so the band runs
   the whole width of the main area over it and nothing of the panel sits under the window's own buttons.
@@ -4204,9 +4222,8 @@ by 820. The sidebar is 288 px wide including its 1 px edge line; x positions bel
 
 - **One header band, 36 px**, on the sidebar side and on the main side, with the strip of tabs or the
   conversation bar, in Settings and on every other page, and above the collapsed rail. Controls in the band
-  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The wordmark (22 px high), the
-  Beta chip and the dither band fit inside the 36 uncut; the dither squares are drawn at the band's own
-  height so they stay square.
+  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The word Namzu (20/28) fits the
+  sidebar's 36 band uncut, beside the search.
 - **The line under the header** is the main header's only: the sidebar's header draws none. The main
   header draws its 1 px line on every screen except the home screen (a new conversation with nothing in
   it, where there is nothing to separate); Settings, Plugins and Pals, which have no top bar of their own,
