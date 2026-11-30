@@ -38,6 +38,7 @@ import {
 	shellHookEnvProblems,
 } from '@namzu/sdk'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
+import { type PolicyEntry, policyEntryProblem } from '../integrations/plugins/fetch/policy.js'
 import { parsePrefix } from '../workspaces/prefix.js'
 
 import { parse as yamlParse } from 'yaml'
@@ -79,6 +80,13 @@ import {
 	COMPOSER_TRIGGER_LANGUAGES,
 	mergeComposerTriggers,
 } from './composer-triggers.js'
+import {
+	CUSTOMISATION_SURFACES,
+	type CustomisationLockSetting,
+	type CustomisationSurface,
+	lockedSurfacesOf,
+	recordCustomisationLock,
+} from './customisation-lock.js'
 import { configMetadataLiteral } from './debug.js'
 import {
 	hookEventForKey,
@@ -492,7 +500,19 @@ function resolveConfigWithProvenance(
 		// ordering is the whole of what a managed layer is.
 		constantLayer(managedCfg, { kind: 'managed', path: managedPath }),
 	]
-	const merged = withAssembledHooks(mergeConfigs(...layers), layers, managedCfg, managedPath)
+	// The managed file's word on customisation is recorded for every discovery that reads it.
+	const locked = lockedSurfacesOf(managedCfg.plugins?.lockCustomization)
+	recordCustomisationLock(managedCfg.plugins?.lockCustomization)
+	const effective = locked.includes('servers')
+		? layers.map((layer) => withoutOwnServers(layer, managedPath))
+		: layers
+	const merged = withAssembledHooks(
+		mergeConfigs(...effective),
+		layers,
+		managedCfg,
+		managedPath,
+		locked.includes('hooks'),
+	)
 	assertAutoModelHasDefault(merged.config, merged.provenance)
 	return merged
 }
@@ -734,8 +754,10 @@ function folderFileLabel(file: FolderConfigFile): string {
 const MANAGED_ONLY_PLUGIN_KEYS = [
 	'plugins.allowedMarketplaces',
 	'plugins.disableLaunchSources',
+	'plugins.lockCustomization',
 	'profiles.*.plugins.allowedMarketplaces',
 	'profiles.*.plugins.disableLaunchSources',
+	'profiles.*.plugins.lockCustomization',
 ] as const
 
 /** Keys a project file cannot carry; see the note where the project files are read. */
@@ -752,6 +774,11 @@ const PROJECT_DROPPED_KEYS = [
 	'outputStyle',
 	'attribution',
 	'promptSuggestions',
+	// Words for the model's rules and what it is told about the person's day: the person's own taste.
+	'language',
+	'timeZone',
+	'timeFormat',
+	'includeGitInstructions',
 	'memory.select',
 	'profiles.*.memory.select',
 	'memory.curation',
@@ -1595,6 +1622,36 @@ const CONFIG_READERS: ConfigReaders = {
 		}
 		return v as readonly string[]
 	},
+	instructionExcludes: (v, context) => {
+		if (!Array.isArray(v))
+			return invalidConfigValue(context, [], 'must be a list of paths or globs')
+		for (const [index, entry] of v.entries()) {
+			if (typeof entry !== 'string' || entry.trim().length === 0) {
+				return invalidConfigValue(context, [index], 'must be a path or a glob')
+			}
+		}
+		return v.map((entry) => (entry as string).trim()) as readonly string[]
+	},
+	includeGitInstructions: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be true or false')
+	},
+	language: (v, context) => {
+		const text = proseSetting(v, context)
+		if (text.length > 64)
+			return invalidConfigValue(context, [], 'is a language name, 64 characters at most')
+		if (/[\r\n\u2028\u2029]/u.test(text))
+			return invalidConfigValue(context, [], 'is a language name on one line')
+		return text
+	},
+	timeZone: (v, context) => {
+		if (typeof v === 'string' && v.trim().length > 0 && v.length <= 64) return v.trim()
+		return invalidConfigValue(context, [], 'must be a zone name such as "Europe/Istanbul"')
+	},
+	timeFormat: (v, context) => {
+		if (v === 'auto' || v === '12-hour' || v === '24-hour') return v
+		return invalidConfigValue(context, [], 'must be auto, 12-hour or 24-hour')
+	},
 	toolResultScreens: (v, context) => {
 		if (!Array.isArray(v)) {
 			return invalidConfigValue(context, [], 'must be a list of screen names')
@@ -2251,6 +2308,7 @@ const CONFIG_READERS: ConfigReaders = {
 			'blockedMarketplaces',
 			'allowedMarketplaces',
 			'disableLaunchSources',
+			'lockCustomization',
 		])
 		for (const key of Object.keys(v)) {
 			if (!known.has(key)) {
@@ -2265,33 +2323,61 @@ const CONFIG_READERS: ConfigReaders = {
 			blockedMarketplaces?: unknown
 			allowedMarketplaces?: unknown
 			disableLaunchSources?: unknown
+			lockCustomization?: unknown
 		}
 		const sourceList = (
 			key: 'blockedMarketplaces' | 'allowedMarketplaces',
 			emptyOk: boolean,
-		): readonly string[] | undefined => {
+		): readonly PolicyEntry[] | undefined => {
 			const value = raw[key]
 			if (value === undefined) return undefined
 			if (!Array.isArray(value)) return invalidConfigValue(context, [key], 'must be a list')
 			if (value.length > 500)
 				return invalidConfigValue(context, [key], 'may list at most 500 entries')
 			if (!emptyOk && value.length === 0) return undefined
-			const bad = value.findIndex(
-				(entry) => typeof entry !== 'string' || entry.trim() === '' || entry.length > 300,
+			for (const [index, entry] of value.entries()) {
+				const problem = policyEntryProblem(entry)
+				if (problem !== undefined) return invalidConfigValue(context, [key, index], problem)
+			}
+			return (value as PolicyEntry[]).map((entry) =>
+				typeof entry === 'string'
+					? entry.trim()
+					: 'address' in entry
+						? {
+								address: entry.address.trim(),
+								...(entry.ref !== undefined ? { ref: entry.ref } : {}),
+							}
+						: { ...entry },
 			)
-			if (bad >= 0)
-				return invalidConfigValue(
-					context,
-					[key, bad],
-					'must be a marketplace address such as owner/repo, host/*, *.host or *',
-				)
-			return (value as string[]).map((entry) => entry.trim())
 		}
 		const blockedMarketplaces = sourceList('blockedMarketplaces', false)
 		// An empty allow list is a policy (nothing is admitted), so it is kept.
 		const allowedMarketplaces = sourceList('allowedMarketplaces', true)
 		if (raw.disableLaunchSources !== undefined && typeof raw.disableLaunchSources !== 'boolean')
 			return invalidConfigValue(context, ['disableLaunchSources'], 'must be a boolean')
+		let lockCustomization: CustomisationLockSetting | undefined
+		if (raw.lockCustomization !== undefined) {
+			const lock = raw.lockCustomization
+			if (typeof lock === 'boolean') lockCustomization = lock
+			else if (Array.isArray(lock)) {
+				// A name this version does not know locks nothing, so a typo is refused, not ignored.
+				const bad = lock.findIndex(
+					(name) => !(CUSTOMISATION_SURFACES as readonly unknown[]).includes(name),
+				)
+				if (bad >= 0)
+					return invalidConfigValue(
+						context,
+						['lockCustomization', bad],
+						`must be one of ${CUSTOMISATION_SURFACES.join(', ')}`,
+					)
+				lockCustomization = [...new Set(lock as CustomisationSurface[])]
+			} else
+				return invalidConfigValue(
+					context,
+					['lockCustomization'],
+					`must be true, false or a list of ${CUSTOMISATION_SURFACES.join(', ')}`,
+				)
+		}
 		if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
 			return invalidConfigValue(context, ['enabled'], 'must be a boolean')
 		}
@@ -2340,6 +2426,7 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.disableLaunchSources !== undefined
 				? { disableLaunchSources: raw.disableLaunchSources }
 				: {}),
+			...(lockCustomization !== undefined ? { lockCustomization } : {}),
 		}
 	},
 	// Read field by field rather than shape-only, unlike the two above.
@@ -3067,6 +3154,13 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// what a skill may do, written in a file where a project's runs are reviewed.
 	disableSkillShellExecution: undefined,
 	additionalDirectories: undefined,
+	// What a repository's own instruction files may be left out of the prompt is a file decision.
+	instructionExcludes: undefined,
+	// Scalars that change what the model is told: includeGitInstructions has its own variables (below).
+	includeGitInstructions: undefined,
+	language: undefined,
+	timeZone: undefined,
+	timeFormat: undefined,
 	// Absent here for the reason `additionalDirectories` is: the environment
 	// carries scalars, and a screen is a list of names whose meaning belongs
 	// where a project's runs are reviewed.
@@ -3328,6 +3422,28 @@ function readEnv(env: NodeJS.ProcessEnv): {
 		}
 	}
 
+	{
+		// The two spellings of one switch: "disable" is the reading most shells use, and wins when both are set.
+		const disable = env.NAMZU_DISABLE_GIT_INSTRUCTIONS
+		const include = env.NAMZU_INCLUDE_GIT_INSTRUCTIONS
+		const flag = (name: string, value: string): boolean => {
+			if (value === '1' || value === 'true') return true
+			if (value === '0' || value === 'false') return false
+			throw new ConfigValueError(
+				{ kind: 'environment', variable: name },
+				'includeGitInstructions',
+				'must be one of "1", "true", "0", or "false"',
+			)
+		}
+		if (disable !== undefined && disable !== '') {
+			config.includeGitInstructions = !flag('NAMZU_DISABLE_GIT_INSTRUCTIONS', disable)
+			variables.includeGitInstructions = 'NAMZU_DISABLE_GIT_INSTRUCTIONS'
+		} else if (include !== undefined && include !== '') {
+			config.includeGitInstructions = flag('NAMZU_INCLUDE_GIT_INSTRUCTIONS', include)
+			variables.includeGitInstructions = 'NAMZU_INCLUDE_GIT_INSTRUCTIONS'
+		}
+	}
+
 	const refreshVar = ENV_VARIABLE_NAMES.modelCatalogueRefresh
 	if (refreshVar) {
 		const refresh = env[refreshVar]
@@ -3480,6 +3596,19 @@ function settingsAuthorityOf(source: ConfigSource): SettingsAuthority {
 	}
 }
 
+/** Entries without repeats, two spellings of the same object entry counting once. */
+function uniqueEntries(entries: readonly PolicyEntry[]): PolicyEntry[] {
+	const seen = new Set<string>()
+	const out: PolicyEntry[] = []
+	for (const entry of entries) {
+		const id = typeof entry === 'string' ? entry : JSON.stringify(Object.entries(entry).sort())
+		if (seen.has(id)) continue
+		seen.add(id)
+		out.push(entry)
+	}
+	return out
+}
+
 function describeSource(source: ConfigSource): string {
 	return 'path' in source ? shortHomePath(source.path) : source.kind
 }
@@ -3496,7 +3625,12 @@ export interface DeclaredHookLayer extends HookLayer {
 /** What one config resolution saw of the hook layers: every layer that declared hooks, and the two switches. */
 export interface DeclaredHooks {
 	readonly layers: readonly DeclaredHookLayer[]
-	readonly switches: { readonly disableHooks: boolean; readonly managedOnly: boolean }
+	readonly switches: {
+		readonly disableHooks: boolean
+		readonly managedOnly: boolean
+		/** `plugins.lockCustomization` covers hooks: only the managed file's entries attach from files. */
+		readonly pluginOnly?: boolean
+	}
 	/** Project or local files that set `disableHooks: true`, which is ignored there. Present only when there are some. */
 	readonly ignoredDisableHooks?: readonly ConfigSource[]
 }
@@ -3523,6 +3657,7 @@ function withAssembledHooks(
 	layers: readonly ConfigLayer[],
 	managedCfg: MutableConfig,
 	managedPath: string,
+	pluginOnly = false,
 ): { config: NamzuCliConfig; provenance: ConfigProvenance } {
 	const hookLayers: DeclaredHookLayer[] = []
 	let lastSource: ConfigSource | undefined
@@ -3546,6 +3681,8 @@ function withAssembledHooks(
 	const switches = {
 		disableHooks: merged.config.disableHooks === true,
 		managedOnly: managedCfg.hooksManagedOnly === true,
+		// Not a switch of its own kind: the entries plugins ship stay attached.
+		...(pluginOnly ? { pluginOnly: true } : {}),
 	}
 	const ignoredDisableHooks = layers
 		.filter(
@@ -3567,6 +3704,19 @@ function withAssembledHooks(
 				? { ...merged.provenance, hooks: lastSource }
 				: merged.provenance,
 	}
+}
+
+/**
+ * A layer without the tool servers it declares, unless it is the managed file's own (or a profile
+ * of it): under the customisation lock only managed and plugin servers are used.
+ */
+function withoutOwnServers(layer: ConfigLayer, managedPath: string): ConfigLayer {
+	if (layer.config.mcpServers === undefined) return layer
+	const source = layer.sourceFor('mcpServers')
+	if (source.kind === 'managed' || (source.kind === 'profile' && source.path === managedPath))
+		return layer
+	const { mcpServers: _dropped, ...rest } = layer.config
+	return { config: rest, sourceFor: layer.sourceFor }
 }
 
 function constantLayer(config: MutableConfig, source: ConfigSource): ConfigLayer {
@@ -3683,6 +3833,14 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 						? { overrides: { ...out.skills?.overrides, ...layer.config.skills.overrides } }
 						: {}),
 				}
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'instructionExcludes' && layer.config.instructionExcludes !== undefined) {
+				// Lists from every file are combined: a file can add a path and never removes another's.
+				out.instructionExcludes = [
+					...new Set([...(out.instructionExcludes ?? []), ...layer.config.instructionExcludes]),
+				]
 				provenance[key] = layer.sourceFor(key)
 				continue
 			}
@@ -3823,21 +3981,22 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			if (key === 'plugins' && layer.config.plugins) {
 				// A layer's `plugins` replaces the one below it, except the block list: it only grows,
 				// so a managed file that sets `plugins` keeps what the user's file blocked.
-				const blocked = [
-					...new Set([
-						...(out.plugins?.blockedMarketplaces ?? []),
-						...(layer.config.plugins.blockedMarketplaces ?? []),
-					]),
-				]
+				const blocked = uniqueEntries([
+					...(out.plugins?.blockedMarketplaces ?? []),
+					...(layer.config.plugins.blockedMarketplaces ?? []),
+				])
 				// Policy that only the managed file carries is kept from it whatever a later layer says.
 				const allowed = layer.config.plugins.allowedMarketplaces ?? out.plugins?.allowedMarketplaces
 				const noLaunchDirs =
 					layer.config.plugins.disableLaunchSources ?? out.plugins?.disableLaunchSources
+				const lockCustomization =
+					layer.config.plugins.lockCustomization ?? out.plugins?.lockCustomization
 				out.plugins = {
 					...layer.config.plugins,
 					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
 					...(allowed !== undefined ? { allowedMarketplaces: allowed } : {}),
 					...(noLaunchDirs !== undefined ? { disableLaunchSources: noLaunchDirs } : {}),
+					...(lockCustomization !== undefined ? { lockCustomization } : {}),
 				}
 				provenance[key] = layer.sourceFor(key)
 				continue

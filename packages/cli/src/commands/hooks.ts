@@ -1,3 +1,4 @@
+import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
 import { type HookRow, type HooksReport, describeFolderHooks } from '../config/hooks-report.js'
 import { EXIT_USAGE } from '../exit-codes.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
@@ -100,6 +101,8 @@ export function renderHooksReport(report: HooksReport): string {
 	lines.push(
 		`Switches: disableHooks ${where(switches.disableHooks)} · hooksManagedOnly ${where(switches.hooksManagedOnly)} · plugins ${where(switches.plugins)}`,
 	)
+	const lockNote = customisationLocked('hooks') ? customisationLockNote(['hooks']) : undefined
+	if (lockNote !== undefined) lines.push(lockNote)
 	if (!report.folder.trusted) {
 		lines.push(
 			report.counts.waitingForTrust > 0
