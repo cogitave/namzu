@@ -33,6 +33,7 @@ import { type FireDependencies, runFire } from '../fire/fire.js'
 import { isFinal, readRunResult } from '../fire/result.js'
 import type { SchedulePaths } from '../paths.js'
 import { resumeCommand } from '../resume-command.js'
+import { removeSessionMarkers } from '../session-target.js'
 import { claimOccurrence } from '../store/claims.js'
 import { appendHistory, foldHistory, readHistory } from '../store/history.js'
 import {
@@ -673,6 +674,7 @@ export async function pruneCommand(ctx: CommandContext, argv: readonly string[])
 	for (const d of doomed) {
 		rmSync(paths.runResult(d.subject.id, d.runId), { force: true })
 		rmSync(paths.runLog(d.subject.id, d.runId), { force: true })
+		removeSessionMarkers(paths, d.subject.id, d.runId)
 		if (d.sessionId && d.slug) {
 			const sp = new SessionPaths({ home: paths.home, slug: d.slug })
 			const locator = { sessionId: asSessionId(d.sessionId) }

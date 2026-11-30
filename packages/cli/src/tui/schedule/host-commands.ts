@@ -58,7 +58,7 @@ import {
 	updateJob,
 } from '../../schedule/store/jobs.js'
 import { nextFireOf, readState } from '../../schedule/store/state.js'
-import type { ScheduleJob } from '../../schedule/types.js'
+import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
 import type { ScheduleReviewAnswer, ScheduleReviewRequest } from '../ScheduleReviewOverlay.js'
 import type { QuestionFn } from '../agent.js'
@@ -69,7 +69,7 @@ export interface ScheduleCommandContext {
 	readonly cwd: string
 	readonly config: Pick<NamzuCliConfig, 'limits'>
 	readonly model?: { readonly provider: string; readonly model?: string }
-	readonly sourceConversation?: ScheduleJobPreview['delivery']
+	readonly sourceConversation?: SourceConversationDelivery
 	readonly say: (text: string) => void
 	readonly ask: QuestionFn
 	readonly extraRoots?: readonly string[]
@@ -145,6 +145,8 @@ async function listHome(ctx: ScheduleCommandContext, paths: SchedulePaths): Prom
 		)
 		if (job.delivery?.kind === 'source-conversation')
 			lines.push(`    Results return to source conversation ${job.delivery.sessionId}`)
+		if (job.delivery?.kind === 'session')
+			lines.push(`    Results go to the live session "${job.delivery.title}" (${job.delivery.ref})`)
 		if (state.activeRun?.status === 'awaiting-approval' && state.activeRun.sessionId) {
 			const command = resumeCommand(job, state.activeRun.sessionId)
 			const verb = state.activeRun.handoff ? 'when that is done, continue it' : 'answer it'

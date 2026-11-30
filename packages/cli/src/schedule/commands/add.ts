@@ -16,6 +16,7 @@ import { readPermissionLayers } from '../../config/load.js'
 import { EXIT_OK, EXIT_USAGE } from '../../exit-codes.js'
 import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
 import type { PermissionsConfig } from '../../permissions/rules.js'
+import { CLI_VERSION } from '../../version.js'
 import {
 	type JobRequest,
 	JobRequestError,
@@ -41,10 +42,11 @@ import {
 } from '../policy.js'
 import { verifyScheduledScript } from '../script-check.js'
 import { scriptShellUnavailableReason } from '../script-shell.js'
+import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
 import { readState } from '../store/state.js'
-import type { ScheduleJob, ScheduleRunKind } from '../types.js'
+import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
 import {
 	type ParsedArgs,
@@ -101,6 +103,7 @@ export const ADD_FLAGS = [
 	'gate-timeout',
 	'no-gate!',
 	'delivery',
+	'deliver-to',
 ] as const
 
 const RUN_KINDS: readonly ScheduleRunKind[] = ['agent', 'script', 'script+agent']
@@ -343,11 +346,29 @@ function promptOf(args: ParsedArgs): string {
 	throw new JobRequestError('--prompt (or --prompt-file) is required')
 }
 
+/** `--deliver-to <name>`: the live session in the job's folder that receives each run's result. */
+async function sessionFromFlag(
+	args: ParsedArgs,
+	paths: SchedulePaths,
+	base?: ScheduleJob,
+): Promise<SessionDelivery | undefined> {
+	const name = flag(args, 'deliver-to')
+	if (name === undefined) return undefined
+	if (flag(args, 'workspace') === 'none' || (!has(args, 'folder') && base?.workspace === 'none'))
+		throw new JobRequestError('a job with no project folder has no session to hand results to')
+	return resolveSessionTarget(
+		{ home: paths.home, version: CLI_VERSION },
+		name,
+		resolve(flag(args, 'folder') ?? base?.folder.path ?? process.cwd()),
+	)
+}
+
 function requestFrom(
 	args: ParsedArgs,
 	name: string,
 	base?: ScheduleJob,
 	waiverRunIds: readonly string[] = [],
+	session?: SessionDelivery,
 ): JobRequest {
 	const notifyFinished = flag(args, 'notify-finished')
 	if (notifyFinished !== undefined && notifyFinished !== 'true' && notifyFinished !== 'false') {
@@ -404,9 +425,13 @@ function requestFrom(
 	const workspace = workspaceFlag === 'project' ? undefined : (workspaceFlag ?? base?.workspace)
 	const deliveryFlag = flag(args, 'delivery')
 	if (deliveryFlag !== undefined && deliveryFlag !== 'none')
-		throw new JobRequestError('--delivery is none (only when editing a source-bound job)')
+		throw new JobRequestError(
+			'--delivery is none (only when editing a job with a source conversation or a session)',
+		)
 	if (deliveryFlag === 'none' && !base)
 		throw new JobRequestError('--delivery none needs an existing job')
+	if (deliveryFlag === 'none' && session)
+		throw new JobRequestError('--delivery none and --deliver-to cannot be combined')
 	if (workspace === 'none' && has(args, 'folder'))
 		throw new JobRequestError('--workspace none cannot be combined with --folder')
 	if (workspaceFlag === 'project' && base?.workspace === 'none' && !has(args, 'folder'))
@@ -524,7 +549,11 @@ function requestFrom(
 		...(workspace === 'none'
 			? { workspace }
 			: { folder: resolve(flag(args, 'folder') ?? base?.folder.path ?? process.cwd()) }),
-		...(base?.delivery && deliveryFlag !== 'none' ? { delivery: base.delivery } : {}),
+		...(session
+			? { delivery: session }
+			: base?.delivery && deliveryFlag !== 'none'
+				? { delivery: base.delivery }
+				: {}),
 		...(base?.deliveryWaiverRunIds?.length || waiverRunIds.length
 			? {
 					deliveryWaiverRunIds: [
@@ -703,7 +732,8 @@ export async function addCommand(ctx: CommandContext, argv: readonly string[]): 
 		if (has(args, 'delivery'))
 			throw new JobRequestError('--delivery none only applies to schedule edit')
 		const now = new Date()
-		const built = buildJob(requestFrom(args, name), {
+		const session = await sessionFromFlag(args, paths)
+		const built = buildJob(requestFrom(args, name, undefined, [], session), {
 			paths,
 			config: ctx.config,
 			now,
@@ -763,7 +793,7 @@ function deliveryWaiverLines(paths: SchedulePaths, job: ScheduleJob): string[] {
 	)
 	if (pending.length === 0) return []
 	return [
-		`Pending result${pending.length === 1 ? '' : 's'} (${pending.length}) will stay in schedule history but will not appear in the old source conversation. Its script state will advance when the scheduler settles it.`,
+		`Pending result${pending.length === 1 ? '' : 's'} (${pending.length}) will stay in schedule history but will not appear in the old source conversation or session. Its script state will advance when the scheduler settles it.`,
 		...pending.slice(0, 3).map((item) => {
 			const result = item.result
 			const finding =
@@ -798,7 +828,8 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		if (detaching && !current.delivery && waiverRunIds.length === 0)
 			throw new JobRequestError('this job has no source binding or pending source result to detach')
 		const now = new Date()
-		const rebuilt = buildJob(requestFrom(args, current.name, current, waiverRunIds), {
+		const session = await sessionFromFlag(args, paths, current)
+		const rebuilt = buildJob(requestFrom(args, current.name, current, waiverRunIds, session), {
 			paths,
 			config: ctx.config,
 			now,

@@ -81,6 +81,30 @@ export interface ScheduleJobGate {
 	readonly timeoutMs: number
 }
 
+/** The conversation that created the job; its results post back into it as status rows. */
+export interface SourceConversationDelivery {
+	readonly kind: 'source-conversation'
+	readonly sessionId: string
+	readonly projectSlug: string
+	readonly projectId: string
+	readonly tenantId: string
+}
+
+/**
+ * One live session the operator named when the job was confirmed. The ref is
+ * that terminal's own (it ends with the terminal); `folder` is the canonical
+ * folder both the job and the session were in, and a delivery to a session
+ * that has moved to another folder is refused.
+ */
+export interface SessionDelivery {
+	readonly kind: 'session'
+	readonly ref: string
+	readonly title: string
+	readonly folder: string
+}
+
+export type ScheduleJobDelivery = SourceConversationDelivery | SessionDelivery
+
 export interface ScheduleJob {
 	readonly v: 1 | 2 | 3
 	readonly kind: 'schedule-job'
@@ -122,14 +146,12 @@ export interface ScheduleJob {
 	readonly gate?: ScheduleJobGate
 	/** Pure scripts only. Absent keeps the existing project-folder behavior. */
 	readonly workspace?: 'none'
-	/** Optional delivery back to the conversation that created the job. */
-	readonly delivery?: {
-		readonly kind: 'source-conversation'
-		readonly sessionId: string
-		readonly projectSlug: string
-		readonly projectId: string
-		readonly tenantId: string
-	}
+	/**
+	 * Where a run's result goes: back to the conversation that created the
+	 * job, or to one live session the operator named. Bound by the
+	 * confirmation digest.
+	 */
+	readonly delivery?: ScheduleJobDelivery
 	/** Exact pending run IDs whose source delivery the operator approved waiving. */
 	readonly deliveryWaiverRunIds?: readonly string[]
 	readonly folder: { readonly path: string; readonly canonical: string }
@@ -420,6 +442,8 @@ export type ScheduleHistoryRecord =
 				| 'resumed'
 				| 'removed'
 				| 'delivery-waived'
+				| 'delivery-refused'
+				| 'delivery-held'
 				| 'completed'
 				| 'expired'
 				| 'tampered'

@@ -307,6 +307,11 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 					...(job.delivery?.kind === 'source-conversation'
 						? ['Results     post back to the source conversation']
 						: []),
+					...(job.delivery?.kind === 'session'
+						? [
+								`Results     handed to the live session "${job.delivery.title}" (${job.delivery.ref})`,
+							]
+						: []),
 					...(state.activeRun?.status === 'awaiting-approval' && state.activeRun.sessionId
 						? [
 								state.activeRun.handoff

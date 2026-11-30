@@ -185,10 +185,19 @@ function scriptSummary(result: ScheduleRunResult): string {
 	return ''
 }
 
-function deliveryFor(job: ScheduleJob, result: ScheduleRunResult): SourceDelivery | undefined {
-	const source = job.delivery
+/** What one finished run has to say, bounded and on one line each; `undefined` when it has nothing. */
+export interface RunNote {
+	readonly jobName: string
+	readonly runId: string
+	readonly runSessionId?: string
+	readonly status: Exclude<ScheduleRunStatus, 'running'>
+	readonly at: string
+	readonly summary?: string
+	readonly reason?: string
+}
+
+export function runNote(job: ScheduleJob, result: ScheduleRunResult): RunNote | undefined {
 	if (
-		!source ||
 		result.status === 'running' ||
 		(result.status === 'completed' && result.scriptReport?.state === 'quiet') ||
 		(result.status === 'completed' && result.gateResult?.wake === false)
@@ -207,19 +216,28 @@ function deliveryFor(job: ScheduleJob, result: ScheduleRunResult): SourceDeliver
 		result.status !== 'completed' ||
 		Boolean(summary || reason || result.refusedCalls || result.failedCalls)
 	if (!noteworthy) return undefined
-	const at = result.endedAt ?? result.startedAt
+	return {
+		jobName: sanitizeLine(job.name, 80),
+		runId: result.runId,
+		...(result.sessionId ? { runSessionId: result.sessionId } : {}),
+		status: result.status,
+		at: sanitizeLine(result.endedAt ?? result.startedAt, 40),
+		...(summary ? { summary } : {}),
+		...(reason ? { reason } : {}),
+	}
+}
+
+function deliveryFor(job: ScheduleJob, result: ScheduleRunResult): SourceDelivery | undefined {
+	const source = job.delivery
+	if (!source || source.kind !== 'source-conversation') return undefined
+	const note = runNote(job, result)
+	if (!note) return undefined
 	return {
 		v: 1,
 		kind: 'schedule-source-delivery',
 		source: { ...source },
 		jobId: job.id,
-		jobName: sanitizeLine(job.name, 80),
-		runId: result.runId,
-		...(result.sessionId ? { runSessionId: result.sessionId } : {}),
-		status: result.status,
-		at,
-		...(summary ? { summary } : {}),
-		...(reason ? { reason } : {}),
+		...note,
 	}
 }
 
@@ -331,7 +349,8 @@ export async function deliverRunToSource(
 	job: ScheduleJob,
 	result: ScheduleRunResult,
 ): Promise<SourceDeliveryOutcome> {
-	if (!job.delivery) return { kind: 'quiet' }
+	const source = job.delivery
+	if (!source || source.kind !== 'source-conversation') return { kind: 'quiet' }
 	if (result.jobId !== job.id || !id(job.id) || !id(result.runId))
 		return { kind: 'rejected', reason: 'the run does not match its source job' }
 	const delivery = deliveryFor(job, result)
@@ -347,7 +366,7 @@ export async function deliverRunToSource(
 		file = eventFile(paths, delivery)
 		const existing = readVersioned<SourceDelivery>(file, 'schedule-source-delivery', 1)
 		if (existing) {
-			return validDelivery(existing, job.delivery) && eventKey(existing) === eventKey(delivery)
+			return validDelivery(existing, source) && eventKey(existing) === eventKey(delivery)
 				? { kind: 'already-delivered' }
 				: { kind: 'rejected', reason: 'a different delivery already owns this run event' }
 		}
@@ -356,13 +375,13 @@ export async function deliverRunToSource(
 	}
 	let sessionPaths: SessionPaths
 	try {
-		sessionPaths = sourcePaths(paths, job.delivery)
-		const problem = await sourceProblem(paths, job.delivery)
+		sessionPaths = sourcePaths(paths, source)
+		const problem = await sourceProblem(paths, source)
 		if (problem) return { kind: 'rejected', reason: problem }
 	} catch (error) {
 		return { kind: 'rejected', reason: error instanceof Error ? error.message : String(error) }
 	}
-	const log = DiskSessionLog.at(sessionPaths, { sessionId: asSessionId(job.delivery.sessionId) })
+	const log = DiskSessionLog.at(sessionPaths, { sessionId: asSessionId(source.sessionId) })
 	let lease: SessionLease | null
 	try {
 		lease = await log.claim({
@@ -375,11 +394,11 @@ export async function deliverRunToSource(
 	}
 	if (!lease) return { kind: 'retry', reason: 'the source conversation is busy' }
 	try {
-		const problem = await sourceProblem(paths, job.delivery)
+		const problem = await sourceProblem(paths, source)
 		if (problem) return { kind: 'rejected', reason: problem }
 		const published = {
 			...delivery,
-			publishedOrder: nextPublicationOrder(paths, job.delivery),
+			publishedOrder: nextPublicationOrder(paths, source),
 		}
 		// A large log may take long to verify. Renew at the publication boundary;
 		// the inbox scan may also take time. If the fence changed, another
@@ -395,7 +414,7 @@ export async function deliverRunToSource(
 			const existing = readVersioned<SourceDelivery>(file, 'schedule-source-delivery', 1)
 			if (
 				!existing ||
-				!validDelivery(existing, job.delivery) ||
+				!validDelivery(existing, source) ||
 				eventKey(existing) !== eventKey(delivery)
 			)
 				return { kind: 'rejected', reason: 'a different delivery already owns this run event' }

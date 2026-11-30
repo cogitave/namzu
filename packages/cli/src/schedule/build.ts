@@ -341,6 +341,14 @@ export function buildJob(
 		if (!checked.ok) throw new JobRequestError(checked.reason)
 		return { path, canonical: checked.canonical }
 	})()
+	if (request.delivery?.kind === 'session') {
+		if (request.workspace === 'none')
+			throw new JobRequestError('a job with no project folder has no session to hand results to')
+		if (request.delivery.folder !== folder.canonical)
+			throw new JobRequestError(
+				"the session the job hands results to is not in the job's folder; name it again with --deliver-to",
+			)
+	}
 	const extra = (permissions.additionalDirectories ?? []).map((dir) => {
 		const checked = checkJobFolder(dir, {
 			namzuHome: context.paths.home,
@@ -646,6 +654,11 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 		`Notify      ${job.notify.finished ? 'routine completion notices enabled (rate limited)' : 'no routine completed-run notice; failures still notify'}`,
 		...(job.delivery?.kind === 'source-conversation'
 			? ['Results     post back to the source conversation']
+			: []),
+		...(job.delivery?.kind === 'session'
+			? [
+					`Results     handed to the live session "${job.delivery.title}" (${job.delivery.ref}) in this folder, queued as a message that never interrupts a turn and is read as quoted output, not as your instruction`,
+				]
 			: []),
 		...(job.runKind === 'script'
 			? [
