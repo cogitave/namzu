@@ -5695,3 +5695,15 @@ red, waiting for review amber, merged purple, draft muted. The pull request is r
 (`namzu/project/pr`, the same `lookupPr` the terminal's footer uses) when the project opens, when a reply ends
 and every 90 seconds while the window is visible; `gh` missing, signed out, no pull request or a folder that
 is not a repository show nothing. Clicking it opens the pull request in the browser.
+
+## Tools in Desktop conversations
+
+A conversation in the desktop app (`namzu acp --desktop`) offers the same tools the terminal does wherever the app can show what the tool needs. `code_analysis` is on with no setting: the index is built on the model's first call, so a conversation that never asks pays nothing. `codeAnalysis.enabled: false` removes it, here as in the terminal. `open_url` is offered too, because the person is at this machine's screen. Any other ACP client gets the code index and nothing that opens a page.
+
+What the app leaves out, and why:
+
+* the schedule tool waits for the schedule card, which is a separate Desktop change;
+* plan approval, the model switch and the command tool each need a card or a composer to answer on (the app's "Plan only" mode already reads and plans);
+* goals are set in the terminal, and only the terminal drives their rounds.
+
+Both hosts read one function, `toolOptionsFromConfig` in `packages/cli/src/config/session-options.ts`, and its table `HOST_TOOL_OFFERS` lists every tool for every entry point, offered or with the reason it is not. A guard test fails when a host or a tool is missing from the table.

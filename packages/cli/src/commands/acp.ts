@@ -42,6 +42,7 @@ import {
 	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	sessionOptionsFromConfig,
+	toolOptionsFromConfig,
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
 import {
@@ -1254,6 +1255,8 @@ export function createCliAcpRuntime(
 					// Every key the configuration sets for a session, through the one function
 					// `exec` reads them with: this host cannot miss one the terminal honours.
 					...sessionOptionsFromConfig(projectCtx.config, { cwd }),
+					// The code index (built on its first call) and opening a page for the person, by host.
+					...toolOptionsFromConfig(projectCtx.config, host),
 					// Computer use, browser windows and image generation, from the host's descriptor and
 					// read live, so a change in Settings applies on the next turn.
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),
