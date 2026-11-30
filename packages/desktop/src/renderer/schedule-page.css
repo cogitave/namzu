@@ -232,7 +232,7 @@
 }
 .schedule-card-when {
 	flex: 0 1 auto;
-	min-width: 16ch;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }

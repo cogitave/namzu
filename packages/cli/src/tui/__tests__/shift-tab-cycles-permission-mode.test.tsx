@@ -19,6 +19,7 @@ import { rmSync } from 'node:fs'
 import { render } from 'ink-testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { withSessionOptions } from '../../__fixtures__/session-options-for.js'
 import type { Preferences } from '../../integrations/providers/index.js'
 import {
 	acknowledgeBypass,
@@ -257,7 +258,7 @@ async function press(harness: ReturnType<typeof render>, count: number): Promise
 }
 
 async function mountReady(extra: Partial<TuiContext> = {}) {
-	const harness = render(<App ctx={{ ...ctx, ...extra }} />)
+	const harness = render(<App ctx={withSessionOptions({ ...ctx, ...extra })} />)
 	mounted.push(harness)
 	// The composer is on screen from the first frame; the session is ready when the model is named.
 	await vi.waitFor(() => expect(harness.lastFrame() ?? '').toContain('a-model'))

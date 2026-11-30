@@ -6,6 +6,7 @@ describe('public schedule surface', () => {
 		for (const name of [
 			'parseScheduleSpec',
 			'parseScheduleExpiry',
+			'parseWatchSpec',
 			'parseCronExpression',
 			'nextFireTime',
 			'previousFireTime',

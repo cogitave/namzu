@@ -7581,6 +7581,7 @@ export class Operator {
 			],
 			question: { questions: notice.questions },
 			...(notice.skillSave ? { skillSave: notice.skillSave } : {}),
+			...(notice.scheduleReview ? { scheduleReview: notice.scheduleReview } : {}),
 		}
 		this.emit({ kind: 'permission', request })
 	}

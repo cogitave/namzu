@@ -105,6 +105,8 @@ export interface StatusBarProps {
 	readonly agentCount?: number
 	/** Workflow runs that are running now, offered after the agents as `1 workflow`; a run is never counted as an agent. */
 	readonly workflowCount?: number
+	/** The empty composer's `←` opens the agents screen: with nothing running the line reads `← for agents`. */
+	readonly offerAgentsScreen?: boolean
 	/** Whether `↓` from the empty composer reaches the shells or the agents rail; adds `↓ to manage`. */
 	readonly canManage?: boolean
 	/** The shell pill holds the keyboard: it is drawn inverted and `enter to view tasks` replaces `↓ to manage`. */
@@ -166,6 +168,8 @@ export function modeGlyph(mode: PermissionMode): {
 }
 
 const QUIET_MODE_HINT = 'shift+tab to cycle'
+/** The offer made while no agent runs; unlike the running count it is a reminder, so it gives way before the model does. */
+const AGENTS_OFFER = '← for agents'
 const QUIET_SANDBOX_HINT = 'sandbox commands run unasked · shift+tab to cycle'
 const CYCLE_SUFFIX = ' (shift+tab to cycle)'
 const INTERRUPT_HINT = 'esc to interrupt'
@@ -238,6 +242,7 @@ export function StatusBar({
 	hyperlinks = false,
 	agentCount = 0,
 	workflowCount = 0,
+	offerAgentsScreen = false,
 	canManage = false,
 	shellsSelected = false,
 	tasksOpen,
@@ -323,7 +328,7 @@ export function StatusBar({
 		joins: joinRequestPill(joinRequests),
 		shells: shellPill(shellCount),
 		monitors: monitorPill(monitorCount),
-		agents: runningText(agentCount, workflowCount),
+		agents: runningText(agentCount, workflowCount) ?? (offerAgentsScreen ? AGENTS_OFFER : null),
 		tasks: tasksOpen === undefined ? null : tasksOpen ? HIDE_TASKS_HINT : SHOW_TASKS_HINT,
 		manage:
 			shellsSelected && shellCount + monitorCount > 0
@@ -689,6 +694,8 @@ export function fitStatusLine(input: {
 	const left = (): string => parts().join(' · ')
 	const over = (): boolean => left().length > leftBudget
 
+	// A reminder of where `←` leads is not worth the model's column: it goes first.
+	if (over() && agents === AGENTS_OFFER) agents = null
 	if (over() && rightText === null && modelLabel !== null) {
 		// The model is recoverable from `/status`; nothing on the left is.
 		modelLabel = null

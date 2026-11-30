@@ -39,6 +39,24 @@ describe('what a hosted session runs', () => {
 		])
 	})
 
+	it('opens a session started from the agents screen with what was typed as its first message, after a --', () => {
+		expect(sessionSpec(request({ prompt: 'fix the build' }), deps, accounts, []).args).toEqual([
+			'/dist/bin.js',
+			'--',
+			'fix the build',
+		])
+		expect(
+			sessionSpec(request({ prompt: '--model x', account: 'openai:free-a' }), deps, accounts, [])
+				.args,
+		).toEqual(['/dist/bin.js', '--account', 'openai:free-a', '--', '--model x'])
+		// A restored session reopens its conversation; a typed first message is never added to it.
+		expect(sessionSpec(request({ resume: 'c1', prompt: 'x' }), deps, accounts, []).args).toEqual([
+			'/dist/bin.js',
+			'--resume',
+			'c1',
+		])
+	})
+
 	it('names the account a new session was started on', () => {
 		const spec = sessionSpec(request({ account: 'openai:free-a' }), deps, accounts, [])
 		expect(spec.args).toEqual(['/dist/bin.js', '--account', 'openai:free-a'])

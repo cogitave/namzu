@@ -424,6 +424,7 @@ describe('explicit tool loading reaches the real session and query', () => {
 			},
 			listResources: async () => [],
 			readResource: async () => null,
+			watchResource: async () => ({ ok: false as const, reason: 'not used' }),
 			onSettled: () => () => {},
 			current: () => ({ connected: [], failed: [], pending: [] }),
 			close: async () => {},

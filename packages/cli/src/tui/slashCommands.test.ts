@@ -522,6 +522,30 @@ describe('runSlash', () => {
 	})
 })
 
+describe('/stop and /tell, which the agents screen types into a session', () => {
+	it('stop one row by its id', () => {
+		expect(runSlash('/stop a:view-1', ctx)).toEqual({ kind: 'stop-node', id: 'a:view-1' })
+		const usage = runSlash('/stop', ctx)
+		expect(usage?.kind === 'message' ? usage.content : '').toContain('Usage: /stop <id>')
+	})
+
+	it('tell an agent a whole line', () => {
+		expect(runSlash('/tell t:tess check the  retry test', ctx)).toEqual({
+			kind: 'tell-node',
+			id: 't:tess',
+			text: 'check the retry test',
+		})
+		const usage = runSlash('/tell t:tess', ctx)
+		expect(usage?.kind === 'message' ? usage.content : '').toContain('Usage: /tell')
+	})
+
+	it('stay out of the command list and out of what the model may run', () => {
+		const names = matchSlashCommands('/').map((c) => c.name)
+		expect(names).not.toContain('stop')
+		expect(names).not.toContain('tell')
+	})
+})
+
 describe('/cost days', () => {
 	it('asks for the spend view, 30 days by default', () => {
 		expect(runSlash('/cost days', context({ usage: null }))).toEqual({ kind: 'spend', days: 30 })

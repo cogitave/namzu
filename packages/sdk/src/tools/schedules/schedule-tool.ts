@@ -52,7 +52,11 @@ const inputSchema = z.object({
 	script: z
 		.object({
 			body: z.string().min(1).describe('The exact script text, run verbatim once confirmed'),
-			shell: z.enum(['bash', 'sh']).describe('Which shell reads it; no default'),
+			shell: z
+				.enum(['bash', 'sh', 'powershell'])
+				.describe(
+					'Which shell runs it; no default. powershell is for Windows hosts without Git Bash; bash and sh are Git Bash on Windows',
+				),
 			timeoutMs: z.number().int().positive().optional().describe('The script’s own wall clock'),
 			report: z
 				.literal('json-v1')
@@ -106,6 +110,12 @@ const inputSchema = z.object({
 		.optional()
 		.describe(
 			'create/update: end the job at this time ("in 7d", "at 2026-12-31 17:00"), after its first run; it never runs again after it and shows as expired. update: "never" removes it. Leave unset unless the user asked for a time limit.',
+		),
+	deliverTo: z
+		.string()
+		.optional()
+		.describe(
+			"create: name or ref of a live session in the job's folder that receives each run's result as a queued message (see list_sessions). Leave unset unless the user named a session.",
 		),
 	notifyOnFinish: z
 		.boolean()
@@ -355,6 +365,7 @@ async function create(
 		...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
 		...(input.tz !== undefined ? { tz: input.tz } : {}),
 		...(input.expires !== undefined ? { expires: input.expires } : {}),
+		...(input.deliverTo !== undefined ? { deliverTo: input.deliverTo } : {}),
 		...(input.notifyOnFinish !== undefined ? { notifyOnFinish: input.notifyOnFinish } : {}),
 		permissions,
 		...(input.budget ? { budget: input.budget } : {}),

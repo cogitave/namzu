@@ -33,6 +33,7 @@ import { type FireDependencies, runFire } from '../fire/fire.js'
 import { isFinal, readRunResult } from '../fire/result.js'
 import type { SchedulePaths } from '../paths.js'
 import { resumeCommand } from '../resume-command.js'
+import { removeSessionMarkers } from '../session-target.js'
 import { claimOccurrence } from '../store/claims.js'
 import { appendHistory, foldHistory, readHistory } from '../store/history.js'
 import {
@@ -43,7 +44,7 @@ import {
 	readJob,
 	updateJob,
 } from '../store/jobs.js'
-import { readState, writeState } from '../store/state.js'
+import { readState, withoutUndefined, writeState } from '../store/state.js'
 import type {
 	ActiveRun,
 	ScheduleHistoryRecord,
@@ -89,6 +90,16 @@ export function pauseJob(
 				? { ...j, state: 'active', pausedAt: undefined, pausedBy: undefined }
 				: { ...j, state: 'paused', pausedAt: now.toISOString(), pausedBy: 'operator' },
 		)
+		if (resume) {
+			// Updates that waited while it was paused describe a moment long past.
+			const kept = readState(paths, job.id)
+			if (kept.watch?.pending) {
+				writeState(
+					paths,
+					withoutUndefined({ ...kept, watch: { ...kept.watch, pending: undefined } }),
+				)
+			}
+		}
 		appendHistory(paths, job.id, {
 			v: 1,
 			kind: 'job',
@@ -673,6 +684,7 @@ export async function pruneCommand(ctx: CommandContext, argv: readonly string[])
 	for (const d of doomed) {
 		rmSync(paths.runResult(d.subject.id, d.runId), { force: true })
 		rmSync(paths.runLog(d.subject.id, d.runId), { force: true })
+		removeSessionMarkers(paths, d.subject.id, d.runId)
 		if (d.sessionId && d.slug) {
 			const sp = new SessionPaths({ home: paths.home, slug: d.slug })
 			const locator = { sessionId: asSessionId(d.sessionId) }

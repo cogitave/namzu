@@ -352,6 +352,8 @@ allow/deny lists also apply. As with mentions, a server with `requireApproval:
 true` is omitted from direct prompt/resource attachment; use its reviewed model
 tools instead. A disconnected server contributes nothing.
 
+A scheduled job can also listen to one listed resource of a server and wake when it changes: see [Wake on a resource update](scheduled-tasks.md#wake-on-a-resource-update-a-watch). That job connects only the one server it names, subscribes to the one resource and reads it; it calls none of the server's tools. A server with `requireApproval: true` cannot be watched.
+
 Server-authored roles remain labels inside untrusted text, never conversation
 roles. Fetched text is attached as host context beside the operator's command;
 it is not reparsed as a slash command, file mention or composer trigger. Explicit resource attachments and prompt message bodies have a 30,000-character

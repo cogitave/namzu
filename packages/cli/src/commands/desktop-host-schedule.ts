@@ -62,7 +62,7 @@ export interface ScheduleJobSummaryAnswer {
 	id: string
 	name: string
 	state: ScheduleStateCode
-	pausedBy?: 'operator' | 'auto-failure-streak' | 'tool'
+	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
 	schedule: string
 	tz: string
 	folder?: string
@@ -93,7 +93,12 @@ export interface ScheduleJobDetailAnswer extends ScheduleJobSummaryAnswer {
 	createdBy: 'cli' | 'tui' | 'tool'
 	prompt: string
 	promptTruncated?: true
-	script?: { shell: 'bash' | 'sh'; timeoutMs: number; body: string; truncated?: true }
+	script?: {
+		shell: 'bash' | 'sh' | 'powershell'
+		timeoutMs: number
+		body: string
+		truncated?: true
+	}
 	gate?: { command: string; shell: 'bash' | 'sh'; timeoutMs: number }
 	permissions: {
 		preset?: 'read-only' | 'edit-in-folder' | 'custom'

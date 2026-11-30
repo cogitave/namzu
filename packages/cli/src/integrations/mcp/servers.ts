@@ -368,6 +368,20 @@ export interface McpConnection {
 	 */
 	readResource(server: string, uri: string, signal?: AbortSignal): Promise<string | null>
 	/**
+	 * Hear when one resource that {@link listResources} lists changes. The
+	 * server says only that it changed, never what it now holds: read it with
+	 * {@link readResource}. Refused, with the reason, when the server is not
+	 * connected, asks for approval before use, does not list the resource or
+	 * does not advertise subscriptions; a refusal sends nothing to the server.
+	 * `onLost` is called once if the connection ends while the watch is held.
+	 */
+	watchResource(
+		server: string,
+		uri: string,
+		listener: { readonly onUpdate: () => void; readonly onLost?: (reason: string) => void },
+		signal?: AbortSignal,
+	): Promise<{ readonly ok: true; stop(): Promise<void> } | { readonly ok: false; reason: string }>
+	/**
 	 * The skills the servers that were opted in (`skills: true`) offer, named
 	 * `server:skill`. Empty when no server was opted in, the switch is off, or
 	 * none declares the extension.
@@ -1505,6 +1519,77 @@ export function startMcpServers(
 		readResource: async (server, uri, signal) => {
 			const found = closed ? undefined : live.find((entry) => entry?.name === server)
 			return found?.resources ? found.resources.read(uri, signal) : null
+		},
+		watchResource: async (server, uri, listener, signal) => {
+			const found = closed ? undefined : live.find((entry) => entry?.name === server)
+			if (!found)
+				return { ok: false as const, reason: `the tool server "${server}" is not connected` }
+			if (!found.resources) {
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" asks for approval before use, and nobody can answer for a watch`,
+				}
+			}
+			if (found.client.getState().status !== 'connected') {
+				return { ok: false as const, reason: `the tool server "${server}" is not connected` }
+			}
+			if (!(await found.resources.list(signal)).some((resource) => resource.uri === uri)) {
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" does not list the resource ${uri}`,
+				}
+			}
+			const client = found.client
+			let live_ = true
+			const offNotification = client.onNotification((method, params) => {
+				if (live_ && method === 'notifications/resources/updated' && params?.uri === uri) {
+					try {
+						listener.onUpdate()
+					} catch {
+						// A listener that throws must not take the connection down with it.
+					}
+				}
+			})
+			const offLifecycle = client.onLifecycle((event) => {
+				if (event.type !== 'mcp_client_disconnected' && event.type !== 'mcp_client_error') return
+				if (!live_) return
+				live_ = false
+				try {
+					listener.onLost?.(
+						event.type === 'mcp_client_error'
+							? event.error
+							: 'the connection to the tool server ended',
+					)
+				} catch {}
+			})
+			const stop = async (): Promise<void> => {
+				live_ = false
+				offNotification()
+				offLifecycle()
+				try {
+					if (client.getState().status === 'connected') await client.unsubscribeResource(uri)
+				} catch {
+					// Already gone: nothing was left to unsubscribe from.
+				}
+			}
+			let accepted: boolean
+			try {
+				accepted = await client.subscribeResource(uri, signal ? { signal } : undefined)
+			} catch (error) {
+				await stop()
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" refused the subscription: ${reasonOf(error)}`,
+				}
+			}
+			if (!accepted) {
+				await stop()
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" does not announce resource updates`,
+				}
+			}
+			return { ok: true as const, stop }
 		},
 		onSettled: (listener) => {
 			settledListeners.add(listener)

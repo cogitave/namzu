@@ -2530,6 +2530,14 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'servers-hooks', keywords: ['Connected servers', 'mcp'] },
 	),
 	d(
+		'env',
+		'tools',
+		'Environment variables',
+		'Variables set for every command, hook and tool server a conversation starts, as name: value pairs. Edit them in the config file. A project file may not set names that change what runs or where credentials go (PATH, LD_*, GIT_*, NODE_OPTIONS, proxies, keys, NAMZU_*); only your own file can.',
+		fileOnly,
+		{ group: 'servers-hooks', keywords: ['env', 'environment', 'variables', 'export'] },
+	),
+	d(
 		'hooks',
 		'tools',
 		'Hooks',
@@ -2916,6 +2924,21 @@ const DECLARED: readonly SettingDescriptor[] = [
 			group: 'terminal-message-box',
 			keywords: ['vim', 'vi', 'modal', 'editor', 'keybindings', 'keys'],
 			default: 'normal',
+		},
+	),
+	d(
+		'tui.workspacesScreen',
+		'terminal',
+		'Agents screen',
+		'Which screen the left arrow on an empty message box and `namzu agents` open: the agents list (workspaces, their sessions and each session’s agents), or the earlier sidebar beside tiled panes. The sidebar is on its way out and goes in the next major release.',
+		pick(
+			['agents', 'Agents list', 'Workspaces with their sessions and agents in one list.'],
+			['sidebar', 'Sidebar (on its way out)', 'The earlier screen: a sidebar beside tiled panes.'],
+		),
+		{
+			group: 'terminal-look',
+			keywords: ['workspaces', 'agents screen', 'sidebar', 'left arrow'],
+			default: 'agents',
 		},
 	),
 	d(

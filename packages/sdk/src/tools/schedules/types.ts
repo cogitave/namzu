@@ -31,7 +31,7 @@ export interface ScheduleJobDraft {
 	/** Required when `runKind` is `'script'` or `'script+agent'` (the wake-gate). */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: 'bash' | 'sh' | 'powershell'
 		readonly timeoutMs?: number
 		/** Pure scripts only: one JSON v1 report line on stdout per run. */
 		readonly report?: 'json-v1'
@@ -50,6 +50,12 @@ export interface ScheduleJobDraft {
 	 * turns it into one absolute instant at creation and shows it.
 	 */
 	readonly expires?: string
+	/**
+	 * The name or ref of a live session in the job's folder that should receive each run's result
+	 * instead of this conversation. The host resolves it when the job is made and shows it; a session
+	 * that is gone or in another folder is refused.
+	 */
+	readonly deliverTo?: string
 	/** Enable routine completion notices. Absent: the host's usual setting. */
 	readonly notifyOnFinish?: boolean
 	readonly permissions: {
@@ -111,13 +117,20 @@ export interface ScheduleJobPreview {
 	/** The private scheduler workspace is used instead of a project folder. */
 	readonly workspace?: 'none'
 	/** Host-bound source conversation that receives results; absent for older hosts. */
-	readonly delivery?: {
-		readonly kind: 'source-conversation'
-		readonly sessionId: string
-		readonly projectSlug: string
-		readonly projectId: string
-		readonly tenantId: string
-	}
+	readonly delivery?:
+		| {
+				readonly kind: 'source-conversation'
+				readonly sessionId: string
+				readonly projectSlug: string
+				readonly projectId: string
+				readonly tenantId: string
+		  }
+		| {
+				/** One live session in the job's folder that receives each run's result as a queued message. */
+				readonly kind: 'session'
+				readonly ref: string
+				readonly title: string
+		  }
 	/** True when `folder` is outside the session's working directory and added directories. */
 	readonly outsideSessionRoots: boolean
 	/** Empty for a pure `'script'` job, whose prompt is unused. */
@@ -127,7 +140,7 @@ export interface ScheduleJobPreview {
 	/** Present for `runKind: 'script'`/`'script+agent'`: the exact confirmed text. */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: 'bash' | 'sh' | 'powershell'
 		readonly timeoutMs: number
 		readonly report?: 'json-v1'
 	}

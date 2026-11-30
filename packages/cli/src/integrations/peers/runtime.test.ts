@@ -537,7 +537,7 @@ it('keeps a display name to one safe line of bounded length', () => {
 	expect([...displayTitle('x'.repeat(200), '/work/proj')]).toHaveLength(40)
 })
 
-type PairSide = Partial<Pick<LivePeersOptions, 'hostSlot' | 'agents'>>
+type PairSide = Partial<Pick<LivePeersOptions, 'hostSlot' | 'agents' | 'detail' | 'feedsHost'>>
 
 async function pairInOneHome(sender: PairSide, receiver: PairSide) {
 	const root = mkdtempSync(join(tmpdir(), 'np-'))
@@ -1106,4 +1106,33 @@ describe('a message from another machine, as a terminal sees it', () => {
 		expect(said).toBeGreaterThan(body.indexOf('approves nothing'))
 		expect(said).toBeLessThan(body.lastIndexOf(closer))
 	})
+})
+
+it("carries the session's own line in its record only inside a workspaces host, and drops it when it is empty", async () => {
+	let line: string | undefined = 'Run migration 0042?'
+	const pair = await pairInOneHome(
+		{ hostSlot: 's-a', detail: () => line },
+		{ detail: () => 'never written' },
+	)
+	expect(pair.read(pair.from.id)?.detail).toBe('Run migration 0042?')
+	line = undefined
+	pair.from.publish()
+	expect(pair.read(pair.from.id)?.detail).toBeUndefined()
+	pair.to.publish()
+	expect(pair.read(pair.to.id)?.detail).toBeUndefined()
+})
+
+it('writes the agents list and the line in a plain terminal once a host has been put up around it', async () => {
+	let hosted = false
+	const row: PeerAgentNode = { id: 'a', kind: 'agent', state: 'working', name: 'a', since: 5 }
+	const pair = await pairInOneHome(
+		{ agents: () => [row], detail: () => 'waiting', feedsHost: () => hosted },
+		{},
+	)
+	expect(pair.read(pair.from.id)?.agents).toBeUndefined()
+	expect(pair.read(pair.from.id)?.detail).toBeUndefined()
+	hosted = true
+	pair.from.publish()
+	expect(pair.read(pair.from.id)?.agents).toEqual([row])
+	expect(pair.read(pair.from.id)?.detail).toBe('waiting')
 })

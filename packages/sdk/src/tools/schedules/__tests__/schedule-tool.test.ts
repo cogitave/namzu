@@ -454,6 +454,23 @@ describe('schedule tool', () => {
 		])
 	})
 
+	it('hands the host the session the result should go to', async () => {
+		const { host } = fakeHost('create')
+		await tool(host).execute(
+			{
+				action: 'create',
+				name: 'nightly',
+				kind: 'agent',
+				prompt: 'go',
+				when: 'every 1h',
+				deliverTo: 'review-pane',
+				permissions: { preset: 'read-only', unmatched: 'deny' },
+			},
+			context,
+		)
+		expect(host.preview).toHaveBeenCalledWith(expect.objectContaining({ deliverTo: 'review-pane' }))
+	})
+
 	it('hands the host a draft with its expiry words, and lists an expiry', async () => {
 		const { host } = fakeHost('create', {
 			list: vi.fn(async () => [

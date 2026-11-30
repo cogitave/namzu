@@ -38,7 +38,7 @@ export interface ScheduleJobSummaryAnswer {
 	id: string
 	name: string
 	state: ScheduleStateCode
-	pausedBy?: 'operator' | 'auto-failure-streak' | 'tool'
+	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
 	schedule: string
 	tz: string
 	folder?: string
@@ -69,7 +69,12 @@ export interface ScheduleJobDetailAnswer extends ScheduleJobSummaryAnswer {
 	createdBy: 'cli' | 'tui' | 'tool'
 	prompt: string
 	promptTruncated?: true
-	script?: { shell: 'bash' | 'sh'; timeoutMs: number; body: string; truncated?: true }
+	script?: {
+		shell: 'bash' | 'sh' | 'powershell'
+		timeoutMs: number
+		body: string
+		truncated?: true
+	}
 	gate?: { command: string; shell: 'bash' | 'sh'; timeoutMs: number }
 	permissions: {
 		preset?: 'read-only' | 'edit-in-folder' | 'custom'
@@ -215,8 +220,10 @@ const STATE_CODES: readonly ScheduleStateCode[] = [
 	'completed',
 	'expired',
 ]
-const PAUSED_BY = ['operator', 'auto-failure-streak', 'tool'] as const
+const PAUSED_BY = ['operator', 'auto-failure-streak', 'auto-event-rate', 'tool'] as const
 const SHELLS = ['bash', 'sh'] as const
+/** A script job may also record PowerShell, on native Windows. */
+const SCRIPT_SHELLS = ['bash', 'sh', 'powershell'] as const
 
 function readLastRun(value: unknown): ScheduleLastRunAnswer | undefined {
 	const r = record(value)
@@ -355,7 +362,7 @@ export function readScheduleJob(value: unknown): ScheduleJobAnswer | undefined {
 		| undefined
 	const script = record(j.script)
 	const scriptBody = block(script?.body, 8_000)
-	const scriptShell = SHELLS.find((v) => v === script?.shell)
+	const scriptShell = SCRIPT_SHELLS.find((v) => v === script?.shell)
 	const gate = record(j.gate)
 	const gateCommand = block(gate?.command, 2_000)
 	const gateShell = SHELLS.find((v) => v === gate?.shell)

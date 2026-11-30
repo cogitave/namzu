@@ -90,8 +90,13 @@ export function SchedulePage({
 	api,
 	onCreateWithNamzu,
 	onOpenSession,
+	focusName,
+	onFocusHandled,
 }: {
 	api: Bridge
+	/** A task to open as soon as the list has it (the "created" card's link). */
+	focusName?: string
+	onFocusHandled?: () => void
 	/** Starts a conversation with the request already in the box, unsent. */
 	onCreateWithNamzu: () => void
 	/** Opens a run's conversation; false when it is not one this window can open. */
@@ -113,6 +118,13 @@ export function SchedulePage({
 
 	const jobs = schedule.jobs?.jobs ?? []
 	const open = jobs.find((job) => job.id === openId)
+	useEffect(() => {
+		if (!focusName || !schedule.loaded) return
+		const target = jobs.find((job) => job.name === focusName)
+		if (!target) return
+		setOpenId(target.id)
+		onFocusHandled?.()
+	}, [focusName, jobs, schedule.loaded, onFocusHandled])
 	// A job that was deleted (here or in a terminal) while its page was open: back to the list.
 	useEffect(() => {
 		if (openId && schedule.loaded && schedule.jobs && !open) setOpenId(undefined)
@@ -452,7 +464,11 @@ function Meta({
 
 function tileTone(job: ScheduleJobSummaryAnswer): string {
 	if (job.activeRun?.status === 'awaiting-approval') return 'warn'
-	if (job.state === 'held' || (job.state === 'paused' && job.pausedBy === 'auto-failure-streak'))
+	if (
+		job.state === 'held' ||
+		(job.state === 'paused' &&
+			(job.pausedBy === 'auto-failure-streak' || job.pausedBy === 'auto-event-rate'))
+	)
 		return 'bad'
 	if (job.state === 'active') return 'good'
 	return 'plain'
