@@ -44,7 +44,46 @@ export const PYTHON = {
 	url: 'https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.14.8%2B20261003-x86_64-pc-windows-msvc-install_only_stripped.tar.gz',
 	sha256: '10e5705e44938ee78de35c62b30fdfe2945b53438343d04c0f53548cdd8e91b6',
 }
-const RUNTIME_DEPENDENCIES = ['electron-updater', 'ignore', 'sherpa-onnx-node', 'ws', 'yaml']
+// What the main process imports as a value at run time. tsc emits bare imports and nothing bundles
+// main, so a package missing here is missing from the installed app. @namzu/sdk is type-only in main.
+export const RUNTIME_DEPENDENCIES = [
+	'@namzu/computer-use',
+	'electron-updater',
+	'ignore',
+	'sherpa-onnx-node',
+	'ws',
+	'yaml',
+]
+
+/** Files the staged app must carry for its sibling packages: the entry each package's `main` names. */
+export const STAGED_SIBLING_FILES = ['node_modules/@namzu/computer-use/dist/index.js']
+
+/**
+ * The version each runtime dependency is installed at. A `workspace:*` range means nothing to npm,
+ * which installs the staged app, so it becomes the sibling package's own version (read through
+ * `siblingVersion(name)`), the one published to the registry.
+ */
+export function runtimeDependencyVersions(desktop, siblingVersion) {
+	return Object.fromEntries(
+		RUNTIME_DEPENDENCIES.map((name) => {
+			const range = desktop.dependencies?.[name]
+			if (!range) throw new Error(`${name} is not a dependency of @namzu/desktop.`)
+			if (!range.startsWith('workspace:')) return [name, range]
+			const version = siblingVersion(name)
+			if (!version) throw new Error(`${name} is a workspace package with no version.`)
+			return [name, version]
+		}),
+	)
+}
+
+/** Throws when the staged app at <out> lacks a sibling package's entry file. */
+export function checkStagedSiblings(out) {
+	for (const file of STAGED_SIBLING_FILES)
+		if (!existsSync(join(out, file)))
+			throw new Error(
+				`The staged app has no ${file}; the main process imports it and would fail to start.`,
+			)
+}
 
 const run = (program, args, options = {}) =>
 	execFileSync(program, args, { stdio: 'inherit', ...options })
@@ -169,13 +208,10 @@ async function main() {
 	mkdirSync(out, { recursive: true })
 
 	// 1. The app project: package.json is generated, so its version is the package's own.
-	const dependencies = Object.fromEntries(
-		RUNTIME_DEPENDENCIES.map((name) => {
-			const version = desktop.dependencies[name]
-			if (!version) throw new Error(`${name} is not a dependency of @namzu/desktop.`)
-			return [name, version]
-		}),
-	)
+	const dependencies = runtimeDependencyVersions(desktop, (name) => {
+		const folder = join(repoRoot, 'packages', name.replace(/^@namzu\//, ''))
+		return JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).version
+	})
 	writeFileSync(
 		join(out, 'package.json'),
 		`${JSON.stringify(
@@ -217,6 +253,7 @@ async function main() {
 		],
 		{ cwd: out },
 	)
+	checkStagedSiblings(out)
 	const sherpaAddon = `sherpa-onnx-${target.platform === 'win32' ? 'win' : target.platform}-${target.arch}`
 	if (!existsSync(join(out, `node_modules/${sherpaAddon}/sherpa-onnx.node`)))
 		throw new Error(`The staged app has no ${sherpaAddon} addon; local listening would not work.`)
