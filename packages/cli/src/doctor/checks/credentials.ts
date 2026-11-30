@@ -85,6 +85,8 @@ export const credentialSourcesCheck: DoctorCheck = {
 					return `${d.entry.id} (saved Gemini API key · ${d.source.path})`
 				case 'stored-api-key':
 					return `${d.entry.id} (saved API key · ${d.source.path})`
+				case 'helper':
+					return `${d.entry.id} (API key helper command)`
 				case 'codex-file':
 					return `${d.entry.id} (Codex session · ${d.source.path})`
 				case 'stored':

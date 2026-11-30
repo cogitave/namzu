@@ -170,6 +170,8 @@ function credentialSource(source: {
 				text: `namzu’s saved API key (${source.path ?? ''})`,
 				borrowed: false,
 			}
+		case 'helper':
+			return { text: 'the API key helper command', borrowed: false }
 		case 'stored':
 			return {
 				text: `namzu’s credential store (${source.path ?? ''})`,
