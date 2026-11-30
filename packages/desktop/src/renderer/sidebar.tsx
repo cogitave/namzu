@@ -119,9 +119,12 @@ export function Sidebar({
 	startSettled,
 	unread,
 	foot,
+	scheduled,
 }: {
 	/** The controls the rail holds while the sidebar is collapsed: Settings and the update button. */
 	foot?: ReactNode
+	/** The Scheduled row, drawn right after the Projects section. */
+	scheduled?: ReactNode
 	/** False until the first list of projects has arrived; the empty hint waits for it. */
 	projectsLoaded?: boolean
 	activeProject?: ProjectView
@@ -514,6 +517,7 @@ export function Sidebar({
 							)}
 						</nav>
 					</SidebarSection>
+					{scheduled}
 					{archiveSectionVisible({
 						view: archiveView,
 						recents: recent.length,

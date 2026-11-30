@@ -1,4 +1,5 @@
 import type { TerminalNotificationEvent, TerminalNotificationMethod } from '../../config/schema.js'
+import { sanitizeLine } from './desktop/sanitize.js'
 
 /** A semantic TUI moment, before it is rendered for a terminal protocol. */
 export type TerminalNotification =
@@ -32,6 +33,13 @@ export function terminalNotificationEnabled(
 	return setting.includes(notification.kind)
 }
 
+/** Whether the setting lets the model raise a notification (`agent-message`, by name). */
+export function agentNotificationEnabled(
+	setting: boolean | readonly TerminalNotificationEvent[] | undefined,
+): boolean {
+	return Array.isArray(setting) && setting.includes('agent-message')
+}
+
 /**
  * Send one fixed, content-free notification request through Ink's stdout.
  *
@@ -48,8 +56,33 @@ export function writeTerminalNotification(
 		return { kind: 'unavailable', detail: 'stdout is not an interactive terminal' }
 	}
 
+	return emitTerminalNotification(notificationText(notification), method, output)
+}
+
+/**
+ * Send one line the model wrote (the `push_notification` tool) through the same
+ * protocols. The line is made safe first: an escape or bell inside it would end
+ * the request early and let the rest run as terminal input.
+ */
+export function writeAgentTerminalNotification(
+	message: string,
+	method: TerminalNotificationMethod,
+	output: TerminalNotificationOutput,
+): TerminalNotificationResult {
+	if (!output.isTTY) {
+		return { kind: 'unavailable', detail: 'stdout is not an interactive terminal' }
+	}
+	const text = sanitizeLine(message, 200)
+	if (text === '') return { kind: 'unavailable', detail: 'the message is empty' }
+	return emitTerminalNotification(text, method, output)
+}
+
+function emitTerminalNotification(
+	text: string,
+	method: TerminalNotificationMethod,
+	output: TerminalNotificationOutput,
+): TerminalNotificationResult {
 	try {
-		const text = notificationText(notification)
 		if (method === 'bel') output.write('\x07')
 		else if (method === 'kitty') {
 			// Kitty's notification protocol (OSC 99): title, body, then a request

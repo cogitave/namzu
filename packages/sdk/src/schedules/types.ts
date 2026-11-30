@@ -67,6 +67,7 @@ export type ScheduleSkipReason =
 	| 'beyond-catch-up-window'
 	| 'one-shot-expired'
 	| 'quota-hold'
+	| 'job-expired'
 
 /** Why occurrences were missed. Best effort; may grow in a minor release. */
 export type ScheduleMissedReason = 'daemon-not-running' | 'machine-asleep' | 'clock-jumped-forward'
@@ -89,6 +90,12 @@ export interface ScheduleEvaluationJob {
 	readonly updatedAt: string
 	/** Bumped on every definition change. */
 	readonly revision: number
+	/**
+	 * The job's time box, ISO-8601 UTC. An occurrence at or after this instant
+	 * never fires, and the first evaluation at or after it ends the job
+	 * (`jobTransition: 'expired'`), whatever state it was in.
+	 */
+	readonly expiresAt?: string
 }
 
 /** What the host remembers between evaluations of one job. */

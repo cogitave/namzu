@@ -16,6 +16,7 @@
 import { EnvCredentialProvider } from '@namzu/sdk'
 
 import { hasApiCredential } from './access.js'
+import type { ApiKeyHelper } from './api-key-helper.js'
 import {
 	apiKeysPath,
 	credentialsPath,
@@ -57,6 +58,8 @@ export type DetectionSource =
 	| { readonly kind: 'stored-gemini-key'; readonly path: string }
 	/** An API key a person pasted for this provider and Namzu saved privately. */
 	| { readonly kind: 'stored-api-key'; readonly path: string }
+	/** A command from the person's own config (`apiKeyHelper`) that prints the key. Never a path or the key. */
+	| { readonly kind: 'helper' }
 	/**
 	 * namzu's own credential store — a subscription the operator signed in to
 	 * from inside namzu. Carries the path because "where did this come from"
@@ -84,6 +87,8 @@ export interface DetectedProvider {
 	readonly apiKey?: string
 	/** Resolved base URL (overrides the registry default if set). */
 	readonly baseUrl?: string
+	/** Present when `apiKey` came from the person's `apiKeyHelper`: asked again for a fresh key. */
+	readonly keyHelper?: ApiKeyHelper
 	/**
 	 * OAuth refresh metadata, present only when `apiKey` is an OAuth access
 	 * token carrying a refresh token + expiry (namzu's own store, or the
@@ -133,6 +138,13 @@ export interface DiscoverOptions {
 	readonly skipStored?: boolean
 	/** Explicit paired Windows home for a WSL credential fixture. */
 	readonly windowsHome?: string | null
+	/**
+	 * The person's `apiKeyHelper` commands by provider id. Only a session that will use the key
+	 * passes them: listing and status screens leave them out, so they never run a command.
+	 */
+	readonly apiKeyHelpers?: Readonly<Partial<Record<string, ApiKeyHelper>>>
+	/** Told, with text that holds no secret, why a helper gave no key. */
+	readonly onApiKeyHelperError?: (providerId: string, message: string) => void
 }
 
 /**
@@ -282,6 +294,7 @@ export async function discoverProviders(
 		let oauth: DetectedProvider['oauth']
 		let codex: DetectedProvider['codex']
 		let gemini: DetectedProvider['gemini']
+		let keyHelper: ApiKeyHelper | undefined
 
 		if (id === 'anthropic') {
 			const borrowedCandidates = [
@@ -389,6 +402,27 @@ export async function discoverProviders(
 				sources.push({ kind: 'env', envName })
 			}
 		}
+		// The person's own helper outranks a sign-in found on the machine and a saved key, and
+		// yields to a key in the environment, which says what this shell wants.
+		const helper = opts.apiKeyHelpers?.[id]
+		if (helper && !sources.some((source) => source.kind === 'env')) {
+			try {
+				const key = await helper.get()
+				if (hasApiCredential(entry, key)) {
+					apiKey = key
+					oauth = undefined
+					codex = undefined
+					gemini = undefined
+					keyHelper = helper
+					sources.unshift({ kind: 'helper' })
+				}
+			} catch (error) {
+				opts.onApiKeyHelperError?.(
+					id,
+					error instanceof Error ? error.message : 'The API key helper failed.',
+				)
+			}
+		}
 		if (!opts.skipStored && id !== 'google' && entry.acceptsTypedCredential) {
 			const saved = Object.hasOwn(storedApiKeys, id) ? (storedApiKeys[id] ?? null) : null
 			if (saved && hasApiCredential(entry, saved)) {
@@ -442,6 +476,7 @@ export async function discoverProviders(
 				...(oauth ? { oauth } : {}),
 				...(codex ? { codex } : {}),
 				...(gemini ? { gemini } : {}),
+				...(keyHelper ? { keyHelper } : {}),
 				alternatives: sources.slice(1),
 			})
 		}

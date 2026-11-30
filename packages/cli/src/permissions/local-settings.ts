@@ -242,13 +242,20 @@ function writeAll(fd: number, data: Buffer): void {
  * or from another machine or container (where the id means nothing here), is
  * judged by its age alone.
  */
-function lockIsStale(path: string): { readonly stale: boolean; readonly mtimeMs?: number } {
+export function lockIsStale(path: string): {
+	readonly stale: boolean
+	readonly gone?: boolean
+	readonly mtimeMs?: number
+} {
 	let text: string
 	let mtimeMs: number
 	try {
 		mtimeMs = statSync(path).mtimeMs
 		text = readFileSync(path, 'utf8')
-	} catch {
+	} catch (cause) {
+		// Released between the failed create and this look: nothing to remove. Removing "the lock"
+		// now would take a fresh one another writer has just made.
+		if (errorCode(cause) === 'ENOENT') return { stale: false, gone: true }
 		return { stale: true }
 	}
 	let body: { pid?: unknown; host?: unknown } = {}
@@ -332,6 +339,7 @@ function takeLock(path: string, waitMs: number): Lock {
 			}
 		}
 		const judged = lockIsStale(path)
+		if (judged.gone) continue
 		if (judged.stale) {
 			// Removed only if it is still the lock that was judged, not a fresh one.
 			let cleared = true

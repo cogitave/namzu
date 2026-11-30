@@ -1113,6 +1113,41 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'worktrees.baseRef',
+		'projects',
+		'Worktree starting point',
+		'What a new worktree branches from.',
+		pick(
+			[
+				'head',
+				'This checkout',
+				'The committed HEAD of the checkout you run it in, so unpushed commits are there.',
+			],
+			[
+				'default',
+				'Remote default branch',
+				"The remote's default branch, fetched first, for a clean start. Falls back to the last fetched copy, then to this checkout.",
+			],
+		),
+		{
+			group: 'worktrees',
+			keywords: ['base ref', 'branch from', 'origin main', 'fresh worktree', 'worktree start'],
+			default: 'head',
+		},
+	),
+	d(
+		'worktrees.symlinkDirectories',
+		'projects',
+		'Linked folders',
+		'Folders of the main checkout, such as node_modules, that a new worktree links to instead of copying.',
+		{ kind: 'list', itemLabel: 'folder', placeholder: 'node_modules' },
+		{
+			group: 'worktrees',
+			keywords: ['symlink', 'node_modules', 'share folders', 'link directories', 'worktree link'],
+			default: [],
+		},
+	),
+	d(
 		'statusMarks',
 		'appearance',
 		'Label conversations by status',
@@ -2728,6 +2763,22 @@ const DECLARED: readonly SettingDescriptor[] = [
 			default: true,
 		},
 	),
+	d(
+		'tui.maxProseWidth',
+		'terminal',
+		'Maximum prose width',
+		'Wrap paragraphs, lists and quotes to at most this many columns; tables and code keep the full width. Empty means the whole window.',
+		num(40, undefined, 'columns'),
+		{ group: 'terminal-look', keywords: ['line length', 'text width', 'wrap'] },
+	),
+	d(
+		'tui.terminalProgressBar',
+		'terminal',
+		'Terminal progress bar',
+		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default in Windows Terminal, ConEmu, iTerm2 and Ghostty).",
+		on,
+		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: true },
+	),
 	d('tui.spinnerTips', 'terminal', 'Tips while working', 'Show a tip next to the spinner.', on, {
 		group: 'terminal-look',
 		keywords: ['spinner tips'],
@@ -2758,6 +2809,11 @@ const DECLARED: readonly SettingDescriptor[] = [
 				'idle-prompt',
 				'Waiting for you',
 				'After a minute of quiet, a notice that Namzu is still waiting for your message.',
+			],
+			[
+				'agent-message',
+				'Sent by Namzu',
+				'Lets Namzu send its own one-line notice when a long task is done and you are away.',
 			],
 		),
 		{
@@ -2959,6 +3015,11 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 	{
 		key: 'permissionSettings',
 		reason: 'Worked out by the loader from `permissions`; set the keys inside `permissions`.',
+	},
+	{
+		key: 'apiKeyHelper',
+		reason:
+			'A command per provider that the engine runs to get a key; it is written in the config file by hand, so no settings row offers to run a command typed into a form.',
 	},
 ]
 
