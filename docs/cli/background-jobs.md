@@ -77,7 +77,7 @@ An exit that arrives while no model turn is open appears in the transcript and i
 
 # Watching a command
 
-`bash` with `run_in_background` and `wait_for_job` answers "tell me when it finishes". To be told about each line a command prints while it runs, the model uses the `monitor` tool; see [Monitors in the CLI](monitor.md). A monitor is a job of the session, so `/tasks` lists it and the job tool can read or stop it, but the footer counts it apart from shells.
+`bash` with `run_in_background` answers "tell me when it finishes": the model is told when the job exits, so it ends its turn or keeps working and does not poll or wait. A step that waits for a person (a command printing a sign-in URL) is run this way with no `timeout` wrapper, and the model tells the person what to do. `wait_for_job` is only for a result needed inside the current step, never for a person. A leading long `sleep`, a chain of short sleeps or a short `timeout` wrapped round a sign-in or an until-loop is refused with a pointer to a background until-loop or a monitor. To be told about each line a command prints while it runs, the model uses the `monitor` tool; see [Monitors in the CLI](monitor.md). A monitor is a job of the session, so `/tasks` lists it and the job tool can read or stop it, but the footer counts it apart from shells.
 
 # Watching the session itself
 

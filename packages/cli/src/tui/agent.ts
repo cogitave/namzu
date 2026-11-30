@@ -3271,6 +3271,13 @@ export interface AgentSessionOptions {
 	 */
 	readonly monitorTool?: boolean
 	/**
+	 * List `monitor` in the first request instead of behind `search_tools`.
+	 * The terminal app passes true: a person is there to read what it reports,
+	 * and a model that never searches never watches. Other hosts leave it
+	 * deferred. Ignored where `monitorTool` is false.
+	 */
+	readonly monitorEager?: boolean
+	/**
 	 * Offer `get_settings` and `set_setting` (deferred): the model reads the safe settings and,
 	 * with the person's yes on a card, changes one. Present only for a host that can ask a person
 	 * (the terminal app, the desktop host); the host leaves it out when `agentSettings` is off.
@@ -5595,12 +5602,19 @@ export async function createAgentSession(
 	// front, so the monitor is mounted plainly and no `search_tools` appears
 	// for its sake. A host that runs one turn and closes (`monitorTool: false`)
 	// would kill the watch before it reported, so it does not offer the tool.
+	let monitorListed = false
 	if (jobRegistry && !backgroundTasksDisabled() && options.monitorTool !== false) {
 		const monitorToolset = toolset(
 			'monitor',
 			getMonitorTools({ webAccessHint: MONITOR_WEB_ACCESS_HINT }),
 		)
-		toolsets.push(options.toolLoading === 'eager' ? monitorToolset : deferred(monitorToolset))
+		toolsets.push(
+			options.toolLoading === 'eager' || options.monitorEager === true
+				? monitorToolset
+				: deferred(monitorToolset),
+		)
+		// The terminal app lists it in the first request (see `monitorEager`).
+		if (options.monitorEager === true) monitorListed = true
 	}
 	// The settings tools: deferred, so the listing gains two names and nothing else. Parent session
 	// only, and only where the host said it can put a change to a person.
@@ -5982,7 +5996,10 @@ export async function createAgentSession(
 	// rather than by forking a snapshot per send — a revealed tool now stays
 	// active for the rest of the session, including after `namzu resume`,
 	// instead of being lost on the very next send.
-	const eagerToolNames = eagerToolsFor({ planApproval: options.planApproval && !options.ephemeral })
+	const eagerToolNames = [
+		...eagerToolsFor({ planApproval: options.planApproval && !options.ephemeral }),
+		...(monitorListed ? ['monitor'] : []),
+	]
 	const sessionToolsetsWith = (eager: readonly string[]): readonly Toolset[] =>
 		toolsets.flatMap((ts) => {
 			const wrapped =
@@ -6567,6 +6584,7 @@ export async function createAgentSession(
 				boundary: boundaryFor(false),
 				...(wsl ? { wsl } : {}),
 				skills: { save: hasSaveSkillTool },
+				monitorOff: options.monitorTool === false,
 				...(computerUseOffered() ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
@@ -8011,6 +8029,7 @@ export async function createAgentSession(
 								...(wsl ? { wsl } : {}),
 								...(options.desktop ? { host: 'desktop' as const } : {}),
 								skills: { save: hasSaveSkillTool },
+								monitorOff: options.monitorTool === false,
 								...(computerUseOffered()
 									? { computerUseOffer: true, ...computerUseFailureFact() }
 									: {}),

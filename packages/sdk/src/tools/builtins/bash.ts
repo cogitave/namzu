@@ -37,7 +37,13 @@ import {
 import { commandNotFoundHint, judgeExit } from './exit-semantics.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { creditShellReads } from './shell-read-credit.js'
-import { leadingLongSleep, longSleepRefusal } from './sleep-guard.js'
+import {
+	cappedSignIn,
+	cappedSignInRefusal,
+	chainedSleeps,
+	leadingLongSleep,
+	longSleepRefusal,
+} from './sleep-guard.js'
 
 // Namzu owns its own bash timeout knob — `NAMZU_BASH_TIMEOUT_MS` — and
 // reads no consumer's env name. A consumer that wants one knob aliases
@@ -154,7 +160,7 @@ const inputSchema = z.object({
 				.transform((ms) => Math.min(ms, MAX_BASH_TIMEOUT_MS)),
 		)
 		.describe(
-			`Command timeout in milliseconds. Default: ${DEFAULT_BASH_TIMEOUT_MS}, maximum: ${MAX_BASH_TIMEOUT_MS}. For work that legitimately runs longer than the maximum, set run_in_background and await it with \`wait_for_job\`, rather than holding the turn open. A foreground command still running when the timeout elapses is moved to a background job (and reported as such) instead of being stopped, where the host has background jobs.`,
+			`Command timeout in milliseconds. Default: ${DEFAULT_BASH_TIMEOUT_MS}, maximum: ${MAX_BASH_TIMEOUT_MS}. For work that legitimately runs longer than the maximum, set run_in_background and end your turn; you are told when it exits. A foreground command still running when the timeout elapses is moved to a background job (and reported as such) instead of being stopped, where the host has background jobs.`,
 		),
 	description: z
 		.string()
@@ -167,7 +173,7 @@ const inputSchema = z.object({
 		.boolean()
 		.optional()
 		.describe(
-			'Start the command as a background job and return its id immediately. For a finite build, await completion with `wait_for_job`. For a persistent server, use `wait_for_job` with output_contains and optional output_stream to observe its literal readiness marker without waiting for exit; verify health separately. Use `job` action "read" for incremental output or after a wait times out. Background a command with this parameter, since `cmd &` is not a registered job: strict execution ownership can retire the allocation when the launcher exits with live descendants. An interactive application may belong to a dedicated computer only when that computer explicitly supports application lifetime; its launch result is not a registered job or proof the application has finished.',
+			'Start the command as a background job and return its id at once. You are told when it exits: end your turn or keep working, and do not poll or wait for it. A command that waits for a person (it prints a sign-in URL) goes here too, with no `timeout` wrapper: tell them the step and end your turn. For a persistent server, `wait_for_job` with output_contains observes its readiness marker; verify health separately. Use `job` action "read" for output. Background a command with this parameter, since `cmd &` is not a registered job: strict execution ownership can retire the allocation when the launcher exits with live descendants. An interactive application may belong to a dedicated computer only when that computer explicitly supports application lifetime; its launch result is not a registered job or proof the application has finished.',
 		),
 	dangerously_disable_sandbox: z
 		.boolean()
@@ -605,8 +611,10 @@ const BashToolBase = defineTool({
 		if (input.run_in_background || !context.backgroundJobs || backgroundTasksDisabled()) {
 			return undefined
 		}
-		const longSleep = leadingLongSleep(input.command)
-		return longSleep === null ? undefined : { error: longSleepRefusal(longSleep) }
+		const longSleep = leadingLongSleep(input.command) ?? chainedSleeps(input.command)
+		if (longSleep !== null) return { error: longSleepRefusal(longSleep) }
+		const capped = cappedSignIn(input.command)
+		return capped === null ? undefined : { error: cappedSignInRefusal(capped) }
 	},
 	permissions: ['shell_execute'],
 	// A line made only of vetted read-only commands (`ls`, `cat`, `git status`,
@@ -659,9 +667,13 @@ const BashToolBase = defineTool({
 		// Where a job registry exists to wait on, a long leading sleep only
 		// holds the turn; it is refused with the better ways to wait.
 		if (!input.run_in_background && context.backgroundJobs && !backgroundTasksDisabled()) {
-			const longSleep = leadingLongSleep(input.command)
+			const longSleep = leadingLongSleep(input.command) ?? chainedSleeps(input.command)
 			if (longSleep !== null) {
 				return { success: false, output: '', error: longSleepRefusal(longSleep) }
+			}
+			const capped = cappedSignIn(input.command)
+			if (capped !== null) {
+				return { success: false, output: '', error: cappedSignInRefusal(capped) }
 			}
 		}
 
@@ -747,7 +759,7 @@ const BashToolBase = defineTool({
 					output: `Started background job ${job.id}; state: running.${
 						job.outputFile === undefined
 							? ''
-							: ` Its output is saved to ${job.outputFile}; do not redirect it into a file of your own. Use wait_for_job to wait for it to finish and job to read it.`
+							: ` Its output is saved to ${job.outputFile}; do not redirect it into a file of your own. You will be notified when it exits: end your turn or keep working, do not poll or wait for it. Read it with job.`
 					}`,
 					data: {
 						jobId: job.id,
