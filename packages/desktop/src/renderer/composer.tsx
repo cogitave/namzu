@@ -69,6 +69,7 @@ import {
 } from './composer-plugins.js'
 import { ComposerProjectPicker } from './composer-project-picker.js'
 import { ComposerQuestion } from './composer-question.js'
+import { ComposerScheduleReview } from './composer-schedule-review.js'
 import {
 	type ComposerPermissionMode,
 	ComposerPermissions,
@@ -980,7 +981,16 @@ export function Composer({
 							disabled={approvalDisabled}
 							aria-label="Action approval controls"
 						>
-							{permissions[0].skillSave && onAnswerQuestion ? (
+							{permissions[0].scheduleReview && onAnswerQuestion ? (
+								<ComposerScheduleReview
+									key={permissions[0].id}
+									permission={permissions[0]}
+									count={permissions.length}
+									onAnswer={(permission, response) =>
+										approvalDisabled ? false : onAnswerQuestion(permission, response)
+									}
+								/>
+							) : permissions[0].skillSave && onAnswerQuestion ? (
 								<ComposerSkillSave
 									key={permissions[0].id}
 									permission={permissions[0]}

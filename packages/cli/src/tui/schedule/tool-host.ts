@@ -808,6 +808,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 							promptFindings: request.promptFindings,
 							fullText: renderUpdateConfirmation(request, entry.lines),
 							permissionsChange: request.permissionsChange,
+							changes: request.changes,
 						},
 						signal,
 					)) === 'save'

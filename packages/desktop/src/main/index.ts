@@ -150,7 +150,10 @@ import { RecordingQuitGuard } from './recording/quit-guard.js'
 import { readRecordingStart } from './recording/start-options.js'
 import { recoveryCardPage, recoveryCardUrl } from './recovery-card.js'
 import { selectRendererPage } from './renderer-page.js'
-import { DESKTOP_BROWSER_PANE_CAPABILITY } from './required-extensions.js'
+import {
+	DESKTOP_BROWSER_PANE_CAPABILITY,
+	DESKTOP_SCHEDULE_CARD_CAPABILITY,
+} from './required-extensions.js'
 import { restoreProjects } from './restore-projects.js'
 import type { RuntimeCommand } from './rpc-client.js'
 import { RunningReplyGuard } from './running-reply-guard.js'
@@ -565,14 +568,17 @@ const command: RuntimeCommand = {
 	extraEnv: { NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json') },
 	clientVersion: app.getVersion(),
 	// Told to each engine as it starts: it may ask for a tab of the Browser pane to work in.
-	capabilities: () =>
-		offersAgentPane({
+	capabilities: () => [
+		...(offersAgentPane({
 			setting: settingsStore.get().agentBrowser,
 			windows: browserPanes.size,
 			display: hasDisplay(process.platform, process.env),
 		})
 			? [DESKTOP_BROWSER_PANE_CAPABILITY]
-			: [],
+			: []),
+		// This app draws the card for a job the model proposes.
+		DESKTOP_SCHEDULE_CARD_CAPABILITY,
+	],
 	...(engineDelivery ? { launcher: engineDelivery.launcher() } : {}),
 }
 const palComputerSettings = palComputerSetupSettings(
