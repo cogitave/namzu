@@ -4,7 +4,12 @@ import { join } from 'node:path'
 
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { declaredWriteEscalation, expandBraces, shellEscalations } from '../path-escalation.js'
+import {
+	declaredWriteEscalation,
+	expandBraces,
+	protectedRoots,
+	shellEscalations,
+} from '../path-escalation.js'
 
 const base = mkdtempSync(join(tmpdir(), 'namzu-path-escalation-'))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
@@ -176,5 +181,85 @@ describe('a shell write into the session scratch folder', () => {
 			(await reach('NAMZU_SCRATCH=/etc; printf a > $NAMZU_SCRATCH/x')).outsidePaths,
 		).not.toEqual([])
 		expect((await reach('printf a > $NAMZU_SCRATCH/x', null)).outsidePaths).not.toEqual([])
+	})
+})
+
+describe('a root whose own path is protected', () => {
+	const project = join(base, 'project')
+	const kinds: readonly (readonly [string, string])[] = [
+		['the Namzu home', join(base, 'home', '.namzu')],
+		['a .git folder', join(project, '.git')],
+		['a project .namzu', join(project, '.namzu')],
+		['a .vscode folder', join(project, '.vscode')],
+		['an .ssh folder', join(base, 'home', '.ssh')],
+		['an .aws folder', join(base, 'home', '.aws')],
+	]
+	for (const [, dir] of kinds) mkdirSync(dir, { recursive: true })
+	mkdirSync(join(project, 'src'), { recursive: true })
+
+	for (const [label, dir] of kinds) {
+		const file = join(dir, 'file.txt')
+		it(`asks for a file tool write when ${label} is an added root`, async () => {
+			expect(await declaredWriteEscalation([project, dir], file)).toBe(file)
+		})
+		it(`asks for a file tool write when ${label} is the working directory`, async () => {
+			expect(await declaredWriteEscalation([dir], file)).toBe(file)
+			expect(await declaredWriteEscalation([dir], 'file.txt')).toBe(file)
+		})
+		it(`asks for a shell write when ${label} is an added root`, async () => {
+			const found = await shellEscalations(`touch ${file}`, 'bash', {
+				roots: [project, dir],
+				reviewOutside: true,
+			})
+			expect(found.protectedPaths).toEqual([file])
+		})
+		it(`asks for a shell write when ${label} is the working directory`, async () => {
+			const found = await shellEscalations('echo x > file.txt', 'bash', {
+				roots: [dir],
+				cwd: dir,
+				reviewOutside: true,
+			})
+			expect(found.protectedPaths).toEqual([file])
+		})
+	}
+
+	it('asks through a symlinked added root that leads into a protected folder', async () => {
+		const link = join(elsewhere, 'link-to-home')
+		symlinkSync(join(base, 'home', '.namzu'), link)
+		expect(await declaredWriteEscalation([project, link], join(link, 'config.yaml'))).toBeDefined()
+	})
+
+	it('leaves the parent of a .git folder as before: ordinary files pass, .git still asks', async () => {
+		expect(await declaredWriteEscalation([project], 'src/a.ts')).toBeUndefined()
+		expect(await declaredWriteEscalation([project], '.git/hooks/pre-commit')).toBeDefined()
+	})
+
+	it('leaves a home folder as an added root unchanged', async () => {
+		const home = join(base, 'home')
+		expect(await declaredWriteEscalation([project, home], join(home, 'notes.txt'))).toBeUndefined()
+		expect(await declaredWriteEscalation([project, home], join(home, '.ssh', 'id'))).toBeDefined()
+		expect(await declaredWriteEscalation([project, home], join(home, '.bashrc'))).toBeDefined()
+	})
+
+	it('keeps the managed worktree excuse, and its own .git and .namzu stay protected', async () => {
+		expect(await declaredWriteEscalation([worktree], join(worktree, 'src', 'a.ts'))).toBeUndefined()
+		expect(
+			await declaredWriteEscalation([worktree], join(worktree, '.git', 'hooks', 'x')),
+		).toBeDefined()
+		expect(
+			await declaredWriteEscalation([worktree], join(worktree, '.namzu', 'settings.json')),
+		).toBeDefined()
+	})
+
+	it('does not excuse a look-alike worktree whose home sits under a protected folder', async () => {
+		const fake = join(project, '.git', 'projects', 'p', 'worktrees', 'w')
+		mkdirSync(fake, { recursive: true })
+		expect(await declaredWriteEscalation([fake], join(fake, 'a.txt'))).toBeDefined()
+	})
+
+	it('names the protected roots among a list, and not a managed worktree', () => {
+		expect(
+			protectedRoots([project, join(project, '.git'), worktree, join(base, 'home', '.ssh')]),
+		).toEqual([join(project, '.git'), join(base, 'home', '.ssh')])
 	})
 })

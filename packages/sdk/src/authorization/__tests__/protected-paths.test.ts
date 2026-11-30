@@ -69,6 +69,12 @@ describe('isProtectedPath', () => {
 		'/repo/.namzu/skills/x/.namzu/agents/a.md',
 		'/repo/.namzu/agents/.NAMZU/y.md',
 		'/home/u/.config/git/config',
+		'/home/u/.config/gh/hosts.yml',
+		'/home/u/.config/glab-cli/config.yml',
+		'/home/u/.config/gcloud/credentials.db',
+		'/home/u/.ssh/authorized_keys',
+		'/home/u/.aws/credentials',
+		'/home/u/.kube/config',
 	])('protects %s', (path) => {
 		expect(isProtectedPath(path)).toBe(true)
 	})

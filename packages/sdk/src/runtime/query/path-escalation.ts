@@ -29,6 +29,7 @@ import {
 	topLevelEntriesOfMovers,
 	topLevelEntryChange,
 } from '../../authorization/top-level-entries.js'
+import { resolveNamzuHome } from '../../session/home.js'
 import { canonicalize, pathOutsideRoots } from '../../tools/paths.js'
 
 /** What the escalation records carry. */
@@ -60,24 +61,64 @@ export interface PathEscalationContext {
 }
 
 /**
+ * Whether `base` is a managed worktree root, `<home>/projects/<slug>/worktrees/<name>`
+ * under the Namzu home. Only that shape is excused when a root's own path is
+ * protected: the checkout of delegated work lies under `.namzu` by construction.
+ * The folders above the Namzu home must be unprotected, and the home is either
+ * the default `.namzu` or the one `NAMZU_HOME` names.
+ */
+function isManagedWorktreeRoot(base: string): boolean {
+	const parts = base.split(/[\\/]+/)
+	if (parts.length < 6) return false
+	const [projects, slug, worktrees, name] = parts.slice(-4)
+	if (projects !== 'projects' || worktrees !== 'worktrees' || !slug || !name) return false
+	const home = parts.slice(0, -4)
+	const homeName = home[home.length - 1] as string
+	if (isProtectedPath(home.slice(0, -1).join('/'))) return false
+	if (homeName === '.namzu') return true
+	try {
+		return resolve(home.join(sep) || sep) === resolveNamzuHome()
+	} catch {
+		return false
+	}
+}
+
+/**
  * The part of `absolute` that protected names are looked for in.
  *
  * Inside a root (the working directory or an added directory) that is the part
  * below the root, not the whole path: the root is where the turn was put, and
- * a root that itself sits under a protected name is not a reason to ask about
- * every file in it. The case that matters is the managed worktree a sub-agent
+ * a root whose path happens to carry a name like `/work/.vscode-tools` is not a
+ * reason to ask about every file in it. Two kinds of root are not stripped:
+ * a root that is itself protected (the Namzu home, a `.git` folder, a project
+ * `.namzu`) is exactly what the protection is for, so adding it must not
+ * switch the protection off for everything below it, and the same holds when it
+ * is the working directory. The one excuse is the managed worktree a sub-agent
  * runs in, `~/.namzu/projects/<slug>/worktrees/<name>`, which lies under
- * `.namzu` by construction. A path in no root is looked at whole.
+ * `.namzu` by construction; its own `.git` and `.namzu` stay protected. A path
+ * in no usable root is looked at whole.
  */
 function protectedScope(absolute: string, roots: readonly string[]): string {
 	let best: string | undefined
 	for (const root of roots) {
 		const base = resolve(root)
+		if (isProtectedPath(base) && !isManagedWorktreeRoot(base)) continue
 		const below = relative(base, absolute)
 		if (below === '' || below.startsWith('..') || isAbsolute(below)) continue
 		if (best === undefined || below.length < best.length) best = below
 	}
 	return best ?? absolute
+}
+
+/**
+ * The directories among `roots` whose own path is protected, other than a
+ * managed worktree. Writes inside them are asked about whole-path, so a session
+ * that adds one gets a notice once, rather than a surprise question per file.
+ */
+export function protectedRoots(roots: readonly string[]): string[] {
+	return roots
+		.map((root) => resolve(root))
+		.filter((base) => isProtectedPath(base) && !isManagedWorktreeRoot(base))
 }
 
 /** A write is protected when its spelling, or the place a link leads to, is. */

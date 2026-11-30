@@ -116,7 +116,7 @@ import {
 } from './file-evidence-context.js'
 import { seedObservationLedger } from './file-evidence-seed.js'
 import { DEFAULT_TOOL_RESULT_GUARDRAILS } from './guardrail-presets.js'
-import { declaredWriteEscalation, shellEscalations } from './path-escalation.js'
+import { declaredWriteEscalation, protectedRoots, shellEscalations } from './path-escalation.js'
 import type { ToolResultObservation } from './project-instructions.js'
 import { CLASSIFY_NESTED_REFUSAL, allowedCallTooWide } from './review-policy.js'
 import { savedPresentation } from './saved-presentation.js'
@@ -834,6 +834,9 @@ export function deniedToolOutput(toolName: string, reason: string): string {
 	return `Error: Tool "${toolName}" was not executed. ${reason}`
 }
 
+/** Added directories already warned about in this process. */
+const warnedProtectedDirectories = new Set<string>()
+
 export class ToolExecutor {
 	/** The recovery routes this turn actually has, so a pointer never names a missing tool. */
 	private recoveryRoutes(): RetainedOutputRoutes {
@@ -906,6 +909,20 @@ export class ToolExecutor {
 		this.emitEvent = emitEvent
 		this.log = log
 		this.probes = probes
+		this.warnProtectedAddedDirectories()
+	}
+
+	/** Tell the operator once per folder that an added directory is itself protected. */
+	private warnProtectedAddedDirectories(): void {
+		const added = this.config.additionalDirectories
+		if (added === undefined || added.length === 0) return
+		for (const directory of protectedRoots(added)) {
+			if (warnedProtectedDirectories.has(directory)) continue
+			warnedProtectedDirectories.add(directory)
+			this.log.warn('An added directory is a protected folder, so writes in it are asked about', {
+				'namzu.runtime.added_directory': directory,
+			})
+		}
 	}
 
 	setWorkingStateManager(manager: WorkingStateManager): void {
