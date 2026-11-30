@@ -1,0 +1,30 @@
+█▄ █ ▄▀█ █▀▄▀█ ▀█ █ █  Namzu v61.0.0 · by Cogitave
+█ ▀█ █▀█ █ ▀ █ █▄ █▄█  New sessions in api: deepseek-v4 · ~/dev/api
+                        1 needs you · 1 working · 1 finished · 1 failed                                                      3 workspaces · 5 agents
+
+  Your conversation is in the list · enter opens it · esc returns to it · ctrl+c twice exits all
+
+  api  ~/dev/api · main ↑2                                                                                                     2 sessions · 5 agents
+  ▾ ◆ migrate billing                 Needs you · Run migration 0042 on staging?                                                                  4m
+     ├─ ◆ workflow audit              workflow · survey 2/3 · review 0/2                                                                          3m
+     │  ├─ ✻ scout-api                agent · general-purpose · reading routes/billing.ts                                                         3m
+     │  ├─ ✓ scout-web                agent · done · 4 findings                                                                                   2m
+❯    │  └─ ◆ writer                   agent · needs approval · edit db/schema.sql                                                                 1m
+     ├─ ✻ @tester                     teammate · running the billing tests                                                                        2m
+     └─ ✻ npm run test:watch          task · watching · 3 reruns                                                                                 12m
+  ▸ ✻ fix flaky retry test            2 agents · reading logs                                                                                    40s
+
+  web  ~/dev/web · feat/nav ↑1 ↓3                                                                                                         2 sessions  
+    ✓ nav redesign                    Finished · PR #812 ready for review                                                                        18m
+    ∙ icon audit                      Idle · send it a prompt                                                                                     2h
+
+  site  ~/dev/site · main                                                                                                                  1 session
+    ✗ deploy preview                  Failed · build exited with 1                                                                                6m
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session in api
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to view · space to reply · ctrl+x to stop · ctrl+e to fold · ← to session · ? for shortcuts

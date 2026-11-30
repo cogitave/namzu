@@ -52,6 +52,12 @@ Use named exports.
 
 Such a rule is left out until the session reads, writes or edits a file matching one of the patterns (relative to the directory that holds the rule). `**` in a pattern matches any depth, `*` stays within one folder, `?` is one character and `{a,b}` offers alternatives. `paths: "**"`, or no front matter, means the rule always applies. The front matter itself is never sent.
 
+## Leaving files out
+
+`instructionExcludes` is a list of absolute paths or globs (`**`, `*`, `?`, `{a,b}`) of files to leave out. A pattern is matched against the file's absolute path written with forward slashes; `~/` is your home folder; a pattern that is not absolute and does not start with `**` is relative to the project root. A file is also left out when it is reached through a link to an excluded file. Lists in your user file, the project file and the local file are combined (Desktop Settings > Projects > *Skip instruction files*).
+
+It applies to the project's `AGENTS.md`, `AGENTS.local.md`, rule files and the files they include, for the session's main conversation and the live reading of nested folders. It never applies to your own file in the Namzu home: you can delete that one, and a repository's file must not be able to switch your own instructions off. A file left out is not reported as skipped, because leaving it out was the request.
+
 ## What is refused
 
 A file that is skipped is reported, not silently absent: a link that leaves the project, a file over 4 MiB, a path that cannot be read, a rules folder with more than 200 files. Each file is cut at 32,000 characters and the cut is stated where it falls. All instruction text together is limited to 256,000 characters and 256 directories; a directory that would go over is skipped and reported.

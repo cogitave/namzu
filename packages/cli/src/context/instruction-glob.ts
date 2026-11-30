@@ -5,13 +5,22 @@
 // part of a tree, such as a folder plus a file extension; anything fancier is
 // not a rule scope.
 
+/** Make a literal path safe to put in front of a glob: its glob characters name themselves. */
+export function escapeGlobLiteral(text: string): string {
+	return text.replace(/[*?{},]/g, '\\$&')
+}
+
 /** Turn one rule glob into an anchored expression over a project-relative path. */
 export function globToRegExp(glob: string): RegExp {
 	let out = ''
 	let braces = 0
 	for (let i = 0; i < glob.length; i += 1) {
 		const ch = glob.charAt(i)
-		if (ch === '*') {
+		if (ch === '\\' && '*?{},'.includes(glob.charAt(i + 1)) && i + 1 < glob.length) {
+			// A backslash before a glob character names that character itself.
+			i += 1
+			out += glob.charAt(i).replace(/[.+^$()|[\]\\*?{}]/g, '\\$&')
+		} else if (ch === '*') {
 			if (glob.charAt(i + 1) === '*') {
 				// `**/` matches zero or more whole directories.
 				if (glob.charAt(i + 2) === '/') {

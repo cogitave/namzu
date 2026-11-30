@@ -28,6 +28,8 @@ export interface SessionOptionsExtras {
 	readonly addDirectories?: readonly string[]
 	/** Tool servers after the host resolved its flags; absent: the config's own. */
 	readonly mcpServers?: AgentSessionOptions['mcpServers']
+	/** `--add-dir` folders, already absolute and checked; added to the configured list. */
+	readonly additionalDirectories?: readonly string[]
 }
 
 /** The session options a configuration decides. Hosts spread this and add their own. */
@@ -53,6 +55,11 @@ export type ConfigSessionOptions = Pick<
 	| 'closingSummary'
 	| 'outputStyle'
 	| 'attribution'
+	| 'instructionExcludes'
+	| 'includeGitInstructions'
+	| 'language'
+	| 'timeZone'
+	| 'timeFormat'
 	| 'sandbox'
 	| 'decision'
 	| 'toolResultScreens'
@@ -94,6 +101,11 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 		'excluded: the terminal app and the desktop host mount the settings tools (`agentSettingsOn`); other hosts have no card to ask on',
 	outputStyle: 'outputStyle',
 	attribution: 'attribution',
+	instructionExcludes: 'instructionExcludes',
+	includeGitInstructions: 'includeGitInstructions',
+	language: 'language',
+	timeZone: 'timeZone',
+	timeFormat: 'timeFormat',
 	promptSuggestions:
 		'excluded: read by the terminal app after a reply, not by the session; no other host draws a suggestion',
 	archiveInactive:
@@ -149,9 +161,12 @@ export function sessionOptionsFromConfig(
 	const mcpServers = extras.mcpServers ?? config.mcpServers
 	const hooksSwitch = hookSwitch(config)
 	const additionalDirectories = [
-		...(config.additionalDirectories ?? []),
-		...(extras.addDirectories ?? []),
-	].map((dir) => resolve(extras.cwd, dir))
+		...new Set(
+			[...(config.additionalDirectories ?? []), ...(extras.addDirectories ?? [])].map((dir) =>
+				resolve(extras.cwd, dir),
+			),
+		),
+	]
 	return {
 		learningObservations: config.learningObservations !== false,
 		...(config.permissionSettings ? { permissionSettings: config.permissionSettings } : {}),
@@ -173,6 +188,13 @@ export function sessionOptionsFromConfig(
 		...(config.closingSummary === false ? { closingSummary: false } : {}),
 		...(config.outputStyle ? { outputStyle: config.outputStyle } : {}),
 		...(config.attribution ? { attribution: config.attribution } : {}),
+		...(config.instructionExcludes?.length
+			? { instructionExcludes: config.instructionExcludes }
+			: {}),
+		...(config.includeGitInstructions === false ? { includeGitInstructions: false } : {}),
+		...(config.language ? { language: config.language } : {}),
+		...(config.timeZone ? { timeZone: config.timeZone } : {}),
+		...(config.timeFormat ? { timeFormat: config.timeFormat } : {}),
 		...(config.sandbox ? { sandbox: config.sandbox } : {}),
 		...(config.decision ? { decision: config.decision } : {}),
 		...(config.codeAnalysis ? { codeAnalysis: config.codeAnalysis } : {}),
