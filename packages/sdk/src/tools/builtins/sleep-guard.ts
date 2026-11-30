@@ -50,32 +50,109 @@ export function chainedSleeps(command: string): string | null {
 /** A `timeout` cap at or above this many seconds is left alone: a person can finish a sign-in in it. */
 const SIGN_IN_CAP_SECONDS = 600
 
-const SIGN_IN_WORD = /\b(?:login|log-in|signin|sign-in|authenticate|auth|until)\b/i
+/** A script or command named for a sign-in: `login`, `./login.sh`, `sign-in.mjs`. */
+const SIGN_IN_COMMAND = /^(?:login|log-in|signin|sign-in|authenticate)(?:\.\w+)?$/i
 
-/**
- * Describes a sign-in command held in the foreground under a `timeout` cap, or
- * `null`. Only a first sub-command of the form `timeout <seconds> <command>`
- * whose command words (a URL is not a command word) name a login counts. A
- * sign-in waits for a person, and a short cap ends it before they finish.
- */
-export function cappedSignIn(command: string): string | null {
-	const head = command
-		.split(/&&|\|\||;|\||\n/)
-		.map((part) => part.trim())
-		.find((part) => part !== '')
-	if (head === undefined) return null
-	const match = /^timeout\s+(?:-[-\w=]+\s+)*(\d+(?:\.\d*)?)[smh]?\s+(.+)$/.exec(head)
-	if (!match) return null
-	const unit = /^timeout\s+(?:-[-\w=]+\s+)*\d+(?:\.\d*)?([smh])?\s/.exec(head)?.[1] ?? 's'
-	const seconds = Number.parseFloat(match[1] ?? '') * (unit === 'h' ? 3600 : unit === 'm' ? 60 : 1)
-	if (!(seconds < SIGN_IN_CAP_SECONDS)) return null
-	const words = (match[2] ?? '').split(/\s+/).filter((word) => !word.includes('://'))
-	return SIGN_IN_WORD.test(words.join(' '))
-		? `timeout ${match[1]} around a command that waits`
-		: null
+/** A word that, as the first or second word of a command, makes it a sign-in: `gh auth`, `npm login`. */
+const SIGN_IN_WORDS = new Set(['login', 'log-in', 'signin', 'sign-in', 'authenticate', 'auth'])
+
+const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/
+
+function stripQuotes(word: string): string {
+	return word.replace(/^['"]+|['"]+$/g, '')
 }
 
-/** What the model is told when a sign-in command is capped by `timeout`. */
-export function cappedSignInRefusal(what: string): string {
-	return `Blocked: ${what}. A command that asks for a sign-in waits for a person, and a short cap ends it before they finish. Run it with run_in_background: true and no timeout wrapper, tell the person the step, then end your turn: you are told when it exits. To watch for a line it prints, use monitor.`
+/** Seconds a `timeout` duration word names, or `null` when it is not one. */
+function durationSeconds(word: string): number | null {
+	const m = /^(\d+(?:\.\d*)?)([smhd])?$/.exec(word)
+	if (!m) return null
+	const unit = m[2] ?? 's'
+	return (
+		Number.parseFloat(m[1] ?? '') *
+		(unit === 'd' ? 86400 : unit === 'h' ? 3600 : unit === 'm' ? 60 : 1)
+	)
+}
+
+/**
+ * One sub-command's leading `timeout` cap and the words it runs, after
+ * `VAR=value`, `env` and `nice`-style prefixes are dropped, or `null` when it
+ * is not a capped command. `timeout`, `gtimeout` and a path to either count.
+ */
+function cappedWords(part: string): { seconds: number; words: string[] } | null {
+	const tokens = part.split(/\s+/).filter((token) => token !== '')
+	let i = 0
+	const skipPrefixes = (): void => {
+		for (;;) {
+			const token = tokens[i]
+			if (token === undefined) return
+			if (ENV_ASSIGNMENT.test(token)) i++
+			else if (token === 'env' || token === 'command' || token === 'exec') {
+				i++
+				while (tokens[i] !== undefined && /^-/.test(tokens[i] ?? '')) i++
+			} else return
+		}
+	}
+	skipPrefixes()
+	const name = (tokens[i] ?? '').split('/').pop()
+	if (name !== 'timeout' && name !== 'gtimeout') return null
+	i++
+	while (tokens[i] !== undefined && /^-/.test(tokens[i] ?? '')) {
+		// `-k 5` and `-s TERM` take a value; the long forms use `=`.
+		i += /^-[ks]$/.test(tokens[i] ?? '') ? 2 : 1
+	}
+	const seconds = durationSeconds(tokens[i] ?? '')
+	if (seconds === null) return null
+	i++
+	const rest = tokens.slice(i)
+	i = 0
+	// A command run through a shell: read what the quoted string starts with.
+	const words = rest.map(stripQuotes)
+	return { seconds, words }
+}
+
+/** Whether the words a capped command runs name a sign-in or an until-loop. */
+function waitsForSomething(words: string[]): boolean {
+	let w = words
+	while (w[0] !== undefined && (ENV_ASSIGNMENT.test(w[0]) || w[0] === 'env')) w = w.slice(1)
+	const first = (w[0] ?? '').split('/').pop() ?? ''
+	if (first === 'until') return true
+	if (/^(?:ba|z|da)?sh$/.test(first)) {
+		const c = w.findIndex((word) => /^-\w*c$/.test(word))
+		if (c !== -1)
+			return (
+				(w[c + 1] ?? '') === 'until' ||
+				SIGN_IN_COMMAND.test((w[c + 1] ?? '').split('/').pop() ?? '')
+			)
+	}
+	if (SIGN_IN_COMMAND.test(first)) return true
+	const subs = w.slice(1, 4).filter((word) => !word.startsWith('-'))
+	return SIGN_IN_WORDS.has(subs[0] ?? '') && first !== 'timeout'
+}
+
+/**
+ * Describes a sign-in command or an until-loop held under a `timeout` cap, or
+ * `null`. Every sub-command is read; `VAR=value`, `env` and `gtimeout` do not
+ * hide it. Only command words count: a flag (`--auth`) or a path
+ * (`/auth/health`) does not. A sign-in waits for a person, and a short cap
+ * ends it before they finish.
+ */
+export function cappedSignIn(command: string): string | null {
+	for (const part of command.split(/&&|\|\||;|\||\n/)) {
+		const capped = cappedWords(part.trim())
+		if (!capped || !(capped.seconds < SIGN_IN_CAP_SECONDS)) continue
+		if (waitsForSomething(capped.words))
+			return `timeout ${capped.seconds} around a command that waits`
+	}
+	return null
+}
+
+/**
+ * What the model is told when a sign-in command is capped by `timeout`. A
+ * background launch is told to drop the wrapper; a foreground one to move to
+ * a background job.
+ */
+export function cappedSignInRefusal(what: string, background = false): string {
+	return background
+		? `Blocked: ${what}. The command waits for a person or a condition, and a short cap ends it before they finish, even in the background. Start it again with run_in_background: true and no timeout wrapper, tell the person the step, then end your turn: you are told when it exits. To watch for a line it prints, use monitor.`
+		: `Blocked: ${what}. A command that asks for a sign-in waits for a person, and a short cap ends it before they finish. Run it with run_in_background: true and no timeout wrapper, tell the person the step, then end your turn: you are told when it exits. To watch for a line it prints, use monitor.`
 }

@@ -6585,6 +6585,7 @@ export async function createAgentSession(
 				...(wsl ? { wsl } : {}),
 				skills: { save: hasSaveSkillTool },
 				monitorOff: options.monitorTool === false,
+				singleShot: options.monitorTimeoutCapMs !== undefined,
 				...(computerUseOffered() ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
@@ -8030,6 +8031,7 @@ export async function createAgentSession(
 								...(options.desktop ? { host: 'desktop' as const } : {}),
 								skills: { save: hasSaveSkillTool },
 								monitorOff: options.monitorTool === false,
+								singleShot: options.monitorTimeoutCapMs !== undefined,
 								...(computerUseOffered()
 									? { computerUseOffer: true, ...computerUseFailureFact() }
 									: {}),

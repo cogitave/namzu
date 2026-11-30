@@ -75,7 +75,7 @@ describe('waiting by chained sleeps or a timeout wrapper', () => {
 	it('names a short `timeout` wrapped round a sign-in or an until-loop', () => {
 		expect(cappedSignIn('timeout 20 ./login.sh')).toContain('timeout 20')
 		expect(cappedSignIn('timeout 2m sh -c "until test -f .session; do sleep 1; done"')).toContain(
-			'timeout 2',
+			'timeout 120',
 		)
 		expect(cappedSignIn('timeout 20 make test')).toBeNull()
 		expect(cappedSignIn('timeout 900 ./login.sh')).toBeNull()
@@ -101,5 +101,45 @@ describe('waiting by chained sleeps or a timeout wrapper', () => {
 		)
 		expect(capped.success).toBe(false)
 		expect(capped.error).toContain('end your turn')
+	})
+
+	it('reads every sub-command and looks through env, assignments and gtimeout', () => {
+		for (const line of [
+			'cd app && timeout 20 ./login.sh',
+			'NAMZU=1 timeout 20 ./login.sh',
+			'env timeout 20 ./login.sh',
+			'gtimeout 20 ./login.sh',
+			'timeout -k 5 20 gh auth login',
+			"timeout 30 bash -c 'until test -f .session; do sleep 1; done'",
+		]) {
+			expect(cappedSignIn(line), line).toContain('timeout')
+		}
+	})
+
+	it('leaves ordinary commands that only mention a login word in a flag, a path or a URL', () => {
+		for (const line of [
+			'timeout 30 npm test -- --auth',
+			'timeout 5 curl localhost:3000/auth/health',
+			'timeout 5 curl https://example.test/login',
+			'timeout 20 grep -rn until src',
+			'timeout 20 make test',
+		]) {
+			expect(cappedSignIn(line), line).toBeNull()
+		}
+	})
+
+	it('refuses a timeout wrapper on a background launch too, saying to drop it', async () => {
+		const result = await BashTool.execute(
+			{ command: 'timeout 20 ./login.sh', timeout: 1000, run_in_background: true },
+			turn(true),
+		)
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('no timeout wrapper')
+		expect(result.error).toContain('even in the background')
+		const review = await BashTool.refuseBeforeReview?.(
+			{ command: 'timeout 20 ./login.sh', timeout: 1000, run_in_background: true },
+			turn(true),
+		)
+		expect(review?.error).toContain('even in the background')
 	})
 })

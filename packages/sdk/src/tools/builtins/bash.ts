@@ -608,8 +608,10 @@ const BashToolBase = defineTool({
 	// ways to wait. The same answer is given here, before a person is asked to
 	// approve a command that would be blocked the moment they said yes.
 	refuseBeforeReview: async (input: BashInput, context) => {
-		if (input.run_in_background || !context.backgroundJobs || backgroundTasksDisabled()) {
-			return undefined
+		if (!context.backgroundJobs || backgroundTasksDisabled()) return undefined
+		if (input.run_in_background) {
+			const cappedBg = cappedSignIn(input.command)
+			return cappedBg === null ? undefined : { error: cappedSignInRefusal(cappedBg, true) }
 		}
 		const longSleep = leadingLongSleep(input.command) ?? chainedSleeps(input.command)
 		if (longSleep !== null) return { error: longSleepRefusal(longSleep) }
@@ -661,6 +663,13 @@ const BashToolBase = defineTool({
 					subject: 'bash',
 					note: `This command ${refused.replace(/^it /, '')}.`,
 				},
+			}
+		}
+
+		if (input.run_in_background && context.backgroundJobs && !backgroundTasksDisabled()) {
+			const cappedBg = cappedSignIn(input.command)
+			if (cappedBg !== null) {
+				return { success: false, output: '', error: cappedSignInRefusal(cappedBg, true) }
 			}
 		}
 

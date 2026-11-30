@@ -266,6 +266,8 @@ export interface EnvironmentFacts {
 	readonly skills?: { readonly save: boolean }
 	/** True for a run that is one turn and closes: no `monitor` tool is offered, so nothing can wake it later. */
 	readonly monitorOff?: boolean
+	/** True for a run that is one turn and waits for its monitors before it exits (`exec`): a background command's exit starts no new turn. */
+	readonly singleShot?: boolean
 	/** The switch is on but the desktop did not start: why, in one line. */
 	readonly computerUseFailure?: string
 }
@@ -414,7 +416,11 @@ export const COMPUTER_USE_OFFER_FACT =
 
 /** Said to a run that ends with its turn: no event can start another one. */
 export const MONITOR_OFF_FACT =
-	'Waiting: this run ends with its turn, so no monitor is offered and nothing can wake it later. Finish what you can inside the turn and say what is left.'
+	'Waiting: this run ends with its turn, so no monitor is offered and nothing can wake it later. Do not end your turn on a background command; wait for it inside the turn with `wait_for_job`, or finish what you can and say what is left.'
+
+/** Said to a one-turn run that still offers `monitor`: only a monitor event is waited for. */
+export const SINGLE_SHOT_WAIT_FACT =
+	"Waiting: this run ends with its turn. A background command's exit does not start another one, so wait for a result you need inside the turn with `wait_for_job`; a `monitor` you started is waited for before the run ends."
 
 /** What a session knows about creating skills, so a question about it is answered without a search. */
 export function skillFactLines(save: boolean): string[] {
@@ -477,6 +483,7 @@ export function composeEnvironmentPrompt(
 	if (facts.host === 'desktop') lines.push(DESKTOP_PREVIEW_FACT)
 	if (facts.skills) lines.push(...skillFactLines(facts.skills.save))
 	if (facts.monitorOff) lines.push(MONITOR_OFF_FACT)
+	else if (facts.singleShot) lines.push(SINGLE_SHOT_WAIT_FACT)
 	if (facts.computerUseOffer) lines.push(COMPUTER_USE_OFFER_FACT)
 	if (facts.computerUseOffer && facts.computerUseFailure)
 		lines.push(

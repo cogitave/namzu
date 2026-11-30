@@ -12,7 +12,7 @@ generated: { by: human:bahadirarda, at: 2026-09-02T00:00:00Z }
 
 # Starting one
 
-The model passes `run_in_background: true` to `bash` for work that legitimately outlasts a tool call: a dev server, a watcher, a long build. The call returns the job's id at once and the turn goes on. The `job` tool reads a job's output (`action: read`, with the previous call's `next_offset` to see only what is new), lists them, or stops one. A foreground command that runs past its `timeout` becomes such a job too instead of being killed (see [Timeouts and output](../sdk/bash-tool.md#timeouts-and-output)); `/tasks` and the `N shells` pill show it like any other, and Desktop lists it in [its Background tasks pane](desktop.md#the-background-tasks-pane). To find out whether a job has finished, use `wait_for_job` (below) rather than calling `job` with `action: read` in a loop — `job`'s own description says so.
+The model passes `run_in_background: true` to `bash` for work that legitimately outlasts a tool call: a dev server, a watcher, a long build. The call returns the job's id at once and the turn goes on. The `job` tool reads a job's output (`action: read`, with the previous call's `next_offset` to see only what is new), lists them, or stops one. A foreground command that runs past its `timeout` becomes such a job too instead of being killed (see [Timeouts and output](../sdk/bash-tool.md#timeouts-and-output)); `/tasks` and the `N shells` pill show it like any other, and Desktop lists it in [its Background tasks pane](desktop.md#the-background-tasks-pane). A job's exit is announced to the model, so it does not poll; `wait_for_job` (below) is for a result needed inside the current step, and `job` with `action: read` in a loop is never the way — `job`'s own description says so.
 
 # What a job is called
 
@@ -26,7 +26,7 @@ written to a file, `<scratch folder>/jobs/<job id>.log`, in the session's
 private (mode 0700, the file 0600) and the file stops at 256 MiB with a line
 saying so while the job runs on. The model is told the path in the result that
 starts the job ("Its output is saved to <path>; do not redirect it into a file of your
-own", and that `wait_for_job` is the way to wait) and in every `job read` and
+own", and that it is told when the job exits) and in every `job read` and
 `wait_for_job` result ("the whole output is in <path>"). Before this the
 output lived only in the registry's 1 MiB tail, so a model that ran a long
 build in the background redirected it into a log in the working directory,
