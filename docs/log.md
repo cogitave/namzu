@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
+- **Update** [Provider credentials](cli/credentials.md): on WSL the paired Windows home is one shared, asynchronous lookup (absolute `cmd.exe` path, answer cached under the Namzu home by distro and Linux user and re-checked in the background, failures remembered), so a start never freezes on interop; discovery waits at most 300 ms on a first-ever start. `.changeset/cli-windows-home-lookup.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29

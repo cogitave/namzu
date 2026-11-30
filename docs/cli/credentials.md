@@ -193,11 +193,21 @@ entry. Custom macOS Keychain entries are not currently discovered.
 Without a directory override, WSL may also reuse a session from its paired
 Windows home. That home is `%USERPROFILE%` as `cmd.exe` reports it. Both
 `cmd.exe` and the home are found under the drive mount root
-(`[automount] root` in `/etc/wsl.conf`, `/mnt/` by default). The home is asked
-for once per process, not once per sign-in family: each ask is a blocking round
-trip into Windows (about 35 ms), and discovery used to pay it four times at
-every start. Only an answer is kept; a probe that timed out or failed is asked
-again at the next discovery, so a long-lived engine recovers. Discovery records
+(`[automount] root` in `/etc/wsl.conf`, `/mnt/` by default), and `cmd.exe` is
+started by that absolute path, never through `PATH`. The lookup is one shared,
+asynchronous step for provider discovery, the shared Namzu Desktop sign-in and
+the network roster's secret; nothing waits on Windows with the event loop
+stopped. It starts as soon as the interactive start begins, in parallel with
+module loading. The answer is kept in `<Namzu home>/cache/windows-home.json`,
+keyed by the distro name and the Linux user: the next start has it before
+anything is asked, and a moment after start it is asked again in the background,
+so a profile that moved heals on the start after. With no cache yet, discovery
+waits at most 300 ms for the first answer and goes on without it; the answer
+still lands in memory and in the cache, so a later discovery in the same process
+and the next start see it. A probe that times out (one second) or fails is
+remembered for the process and for a minute on disk, so a broken interop is paid
+for once. `namzu doctor` waits for the lookup like discovery does.
+Discovery records
 the exact file it selected. Subsequent reads and a rotating Claude refresh use
 that same file, preserving its other fields.
 Namzu does not copy borrowed sessions into its own credential store.
@@ -223,7 +233,7 @@ meanwhile is taken as it stands and never overwritten.
 - **Where it comes from.** The provider list and `/model` say "Signed in with
   Namzu Desktop on Windows" for a shared sign-in. The Windows home is found the
   documented way (`cmd.exe /c echo %USERPROFILE%` under the drive mount root),
-  never guessed from a user name. A failed lookup is retried after a minute and
+  never guessed from a user name. A failed lookup is remembered for a minute and
   means no shared sign-in.
 - **Only the default home.** `NAMZU_HOME`, an explicit home, or a Windows
   `credentials.json` that is a link or not a regular file, or a `.namzu` folder that
