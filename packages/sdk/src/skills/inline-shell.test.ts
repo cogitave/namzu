@@ -920,3 +920,276 @@ describe('the commands a template runs stay exactly the template commands', () =
 		expect(findInlineShell(ok).map((m) => m.command)).toEqual(['echo a', 'echo b'])
 	})
 })
+
+describe('substituteEscaped where the shell reads a word again: lexing, wrappers and stored values', () => {
+	const C = ':>MARK'
+	const A = '$(>MARK)'
+	const B = 'a[$(>MARK)]'
+	const refused: [string, string, string][] = [
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c1',
+			"```!\n# don't\neval $ARGUMENTS\n```",
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c2',
+			'```!\necho start # it\'s fine\ntrap "echo $ARGUMENTS" EXIT\n```',
+			A,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c3',
+			"```!\n# it's\na[$ARGUMENTS]=1\n```",
+			B,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c4',
+			"!`echo a # it's\neval $ARGUMENTS`",
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c5',
+			"!`echo $'\\''\neval $ARGUMENTS`",
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c6',
+			"!`echo $'a\\'b'; trap \"echo $ARGUMENTS\" EXIT`",
+			A,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c7',
+			'!`echo "$(echo \'"\')"; a[$ARGUMENTS]=1`',
+			B,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c8',
+			'!`echo a # x \\\neval $ARGUMENTS`',
+			C,
+		],
+		[
+			'a comment, an ANSI-C string or a nested quote the lexer must not misread c9',
+			"!`echo $(echo a # it's\n); eval $ARGUMENTS`",
+			C,
+		],
+		['a -c string behind options or -- d1', '!`bash -c -x $ARGUMENTS`', C],
+		['a -c string behind options or -- d2', '!`bash -c -e $ARGUMENTS`', C],
+		['a -c string behind options or -- d3', '!`bash -c +x $ARGUMENTS`', C],
+		['a -c string behind options or -- d4', '!`bash -c -o posix $ARGUMENTS`', C],
+		['a -c string behind options or -- d5', '!`bash -c -O extglob $ARGUMENTS`', C],
+		['a -c string behind options or -- d6', '!`bash -c -- $ARGUMENTS`', C],
+		['a -c string behind options or -- d7', '!`bash -ec -- $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w1', '!`/bin/env sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w2', '!`/usr/bin/env sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w3', '!`taskset 1 sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w4', '!`taskset -c 0 sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w5', '!`unshare -r sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w6', '!`setpriv --no-new-privs sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w7', '!`bwrap --bind / / sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w8', '!`coproc sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w9', '!`coproc eval $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w10', '!`coproc N { sh -c $ARGUMENTS; }`', C],
+		['a wrapper in front of a shell or eval w11', '!`sudo -k sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w12', '!`sudo -P sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w13', '!`sudo -n sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w14', '!`sudo -E sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w15', '!`xargs -t sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w16', '!`ionice -t sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w17', '!`xargs -a f sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w18', '!`xargs --delimiter , sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w19', '!`timeout --signal KILL 5 sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w20', '!`stdbuf -o L sh -c $ARGUMENTS`', C],
+		['a wrapper in front of a shell or eval w21', '!`exec -a nm sh -c $ARGUMENTS`', C],
+		['a glob in the command word g1', '!`/bin/ba[s]h -c $ARGUMENTS`', C],
+		['a glob in the command word g2', '!`/bin/ba*h -c $ARGUMENTS`', C],
+		['a glob in the command word g3', '!`/bin/?ash -c $ARGUMENTS`', C],
+		['a glob in the command word g4', '!`/bin/s[h] -c $ARGUMENTS`', C],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f1',
+			'!`function f { eval $ARGUMENTS; }; f`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f2',
+			'!`cat <(eval $ARGUMENTS)`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f3',
+			'!`echo $(case x in x) eval $ARGUMENTS;; esac)`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f4',
+			'!`find . -maxdepth 0 -exec sh -c $ARGUMENTS {} +`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f5',
+			'!`find . -maxdepth 0 -execdir sh -c $ARGUMENTS x {} +`',
+			C,
+		],
+		[
+			'a re-reading builtin inside a group, a process substitution or find -exec f6',
+			'!`find . -maxdepth 0 -exec bash -c $ARGUMENTS x {} +`',
+			C,
+		],
+		['a value stored, then read again in the same command v1', '!`x=$ARGUMENTS; eval "$x"`', C],
+		['a value stored, then read again in the same command v2', '!`x=$ARGUMENTS; bash -c "$x"`', C],
+		[
+			'a value stored, then read again in the same command v3',
+			'!`x=$ARGUMENTS; trap "$x" EXIT`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v4',
+			'!`x=$ARGUMENTS; source <(echo "$x")`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v5',
+			'!`set -- $ARGUMENTS; eval "$1"`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v6',
+			'!`a=($ARGUMENTS); eval "${a[0]}"`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v7',
+			'!`read x <<< $ARGUMENTS; eval "$x"`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v8',
+			'!`for x in $ARGUMENTS; do eval "$x"; done`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v9',
+			'!`while read -r l; do eval "$l"; done <<< $ARGUMENTS`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v10',
+			'!`echo $ARGUMENTS | while read l; do eval "$l"; done`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v11',
+			'!`echo $ARGUMENTS | xargs -I{} sh -c {}`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v12',
+			'!`echo $ARGUMENTS | source /dev/stdin`',
+			C,
+		],
+		[
+			'a value stored, then read again in the same command v13',
+			'!`echo $ARGUMENTS > run.sh; sh run.sh`',
+			C,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u1',
+			'!`x=$ARGUMENTS; echo ${a[x]}`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u2',
+			'!`x=$ARGUMENTS; a[x]=1`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u3',
+			'!`x=$ARGUMENTS; echo ${s:x}`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u4',
+			'!`x=$ARGUMENTS; printf -v "$x" hi`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u5',
+			'!`x=$ARGUMENTS; read "$x" <<< v`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u6',
+			'!`x=$ARGUMENTS; [ -v "$x" ]`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u7',
+			'!`x=$ARGUMENTS; declare -n r=$x; r=1`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u8',
+			'!`x=$ARGUMENTS; declare "$x"=1`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u9',
+			'!`x=$ARGUMENTS; echo ${!x}`',
+			B,
+		],
+		[
+			'a value stored, then read as a subscript, offset, name or prompt u10',
+			'!`x=$ARGUMENTS; echo ${x@P}`',
+			A,
+		],
+		['a special variable or compgen that evaluates the value s1', '!`RANDOM=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s2', '!`OPTIND=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s3', '!`SRANDOM=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s4', '!`export RANDOM=$ARGUMENTS`', B],
+		['a special variable or compgen that evaluates the value s5', '!`compgen -C $ARGUMENTS`', A],
+		['an alias a1', '!`shopt -s expand_aliases\nalias a=$ARGUMENTS\na`', A],
+		['an alias a2', '!`shopt -s expand_aliases\nalias a=$ARGUMENTS\na`', C],
+		['an alias a3', '!`shopt -s expand_aliases\nalias -- a=$ARGUMENTS\na`', A],
+		['an alias a4', '!`shopt -s expand_aliases\nalias a=$ARGUMENTS;\na`', A],
+		['an alias a5', '!`shopt -s expand_aliases; alias e=eval\ne $ARGUMENTS`', C],
+	]
+	it.each(refused)('refuses %s', (_name, template, value) => {
+		expect(() => substituteEscaped(template, { $ARGUMENTS: value }, { dialect: 'sh' })).toThrow(
+			InlineShellError,
+		)
+	})
+
+	const allowed: [string, string, string][] = [
+		['l1', '!`[[ $ARGUMENTS -lt 10 ]] && echo y`', '5'],
+		['l2', '!`(( $ARGUMENTS > 3 )) && echo big`', '5'],
+		['l3', '!`echo $(( $ARGUMENTS + 1 ))`', '5'],
+		['l4', '!`echo $(( 1 + 2 )) $ARGUMENTS`', '5'],
+		['l5', '!`mapfile -t lines < <(echo $ARGUMENTS); echo ${#lines[@]}`', '5'],
+		['l6', '!`printf -v out "%s" $ARGUMENTS; echo "$out"`', '5'],
+		['l7', "!`cat <<'EOF'\nhello\nEOF\necho $ARGUMENTS`", '5'],
+		['k1', "!`echo a # it's fine\necho $ARGUMENTS`", 'main'],
+		['k2', '!`git log . $ARGUMENTS`', 'main'],
+		['k3', '!`find . -name $ARGUMENTS`', 'main'],
+		['k4', '!`n=$ARGUMENTS; echo "$n"`', 'main'],
+		['k5', '!`echo $ARGUMENTS | grep -c x`', 'main'],
+		['k6', '!`echo "it\'s $ARGUMENTS"`', 'main'],
+	]
+	it.each(allowed)('still substitutes %s', (_name, template, value) => {
+		expect(() =>
+			substituteEscaped(template, { $ARGUMENTS: value }, { dialect: 'sh' }),
+		).not.toThrow()
+	})
+
+	it.skipIf(process.platform === 'win32')(
+		'runs a numeric value inside arithmetic and a closed heredoc template as written',
+		() => {
+			const text = substituteEscaped(
+				"!`cat <<'EOF'\nhello\nEOF\necho $(( 1 + 2 )) $(( $ARGUMENTS + 1 ))`",
+				{ $ARGUMENTS: '5' },
+				{ dialect: 'sh' },
+			)
+			const [command] = commands(text)
+			expect(execFileSync('bash', ['-c', command as string], { encoding: 'utf8' })).toBe(
+				'hello\n3 6\n',
+			)
+		},
+	)
+})
