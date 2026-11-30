@@ -376,6 +376,7 @@ const WRITTEN_TOOL_NAMES: Readonly<Record<string, string>> = Object.freeze({
 	write: 'Write',
 	edit: 'Edit',
 	multiedit: 'MultiEdit',
+	notebookedit: 'NotebookEdit',
 	bash: 'Bash',
 	grep: 'Grep',
 	glob: 'Glob',
@@ -1262,7 +1263,7 @@ function readRewrittenInput(
 function pathOf(toolInput: unknown): string | undefined {
 	if (toolInput === null || typeof toolInput !== 'object') return undefined
 	const record = toolInput as Record<string, unknown>
-	for (const key of ['path', 'file_path', 'filePath']) {
+	for (const key of ['path', 'file_path', 'filePath', 'notebook_path']) {
 		const value = record[key]
 		if (typeof value === 'string' && value.length > 0) return value
 	}

@@ -26,7 +26,9 @@ function decide(
 		},
 		NOOP_LOGGER,
 	)
-	return gate.evaluate({ toolName, toolInput: { path }, toolDef: undefined })
+	// The notebook tool names its file `notebook_path`; every other file tool says `path`.
+	const toolInput = toolName === 'notebook_edit' ? { notebook_path: path } : { path }
+	return gate.evaluate({ toolName, toolInput, toolDef: undefined })
 }
 
 describe('file rules read as paths', () => {
@@ -67,6 +69,24 @@ describe('file rules read as paths', () => {
 		expect(decide({ edit: { '.env': 'deny' } }, 'write', '.env').decision).toBe('deny')
 		expect(decide({ read: { '.env': 'deny' } }, 'grep', '.env').decision).toBe('deny')
 		expect(decide({ read: { '.env': 'deny' } }, 'edit', '.env').decision).toBe('review')
+	})
+
+	it('apply to the notebook tool through its notebook_path, in every spelling', () => {
+		const table: PermissionsConfig = { edit: { 'private/**': 'deny', 'ok/*.ipynb': 'allow' } }
+		for (const spelling of [
+			'private/a.ipynb',
+			'./private/a.ipynb',
+			'/work/app/private/a.ipynb',
+			'ok/../private/a.ipynb',
+		]) {
+			expect(decide(table, 'notebook_edit', spelling).decision).toBe('deny')
+		}
+		expect(decide(table, 'notebook_edit', 'ok/a.ipynb').decision).toBe('allow')
+		expect(decide(table, 'notebook_edit', 'other/a.ipynb').decision).toBe('review')
+		// a rule on edit only: read stays a separate family
+		expect(
+			decide({ read: { 'private/**': 'deny' } }, 'notebook_edit', 'private/a.ipynb').decision,
+		).toBe('review')
 	})
 
 	it('ask for review and say which rule and path decided', () => {

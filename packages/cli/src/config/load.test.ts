@@ -359,6 +359,24 @@ describe('terminal notification config', () => {
 		},
 	)
 
+	it('accepts the model-sent notice by name from the user layer', () => {
+		const home = userConfig('tui:\n  notifications: [agent-message]\n')
+
+		expect(loadConfig({ home, cwd: tmpdir(), env: {} }).tui).toEqual({
+			notifications: ['agent-message'],
+		})
+	})
+
+	it('does not let a project file switch on the model-sent notice', () => {
+		const cwd = makeTempDir('namzu-cwd-')
+		writeFileSync(
+			join(cwd, 'namzu.config.json'),
+			JSON.stringify({ tui: { notifications: ['agent-message'] } }),
+		)
+
+		expect(loadConfig({ home: tmpdir(), cwd, env: {} }).tui?.notifications ?? []).toEqual([])
+	})
+
 	it.each([true, false])('accepts tui.recap: %s', (recap) => {
 		const cwd = makeTempDir('namzu-cwd-')
 		writeFileSync(join(cwd, 'namzu.config.json'), JSON.stringify({ tui: { recap } }))

@@ -1820,6 +1820,19 @@ The terminal app speaks in the person's terms. `--json`, `namzu exec`, scheduled
 - **Launch flags**: `--provider` with a name Namzu does not know says so above the picker; `--model` with a name the provider does not list warns once the session starts; `/model` with a name it cannot find reads "No model called ... is available to you, so the model was not changed." and leaves only that line in the transcript.
 - **One glossary** (`person-terms.ts`) names the concepts: "reply" where the kernel says turn, "conversation" for session, "summarising the conversation" for compaction, "on this computer" for host. Sizes are `1.2 MB`, spans `20s`, counts are pluralised.
 
+## Prose width and the terminal progress bar
+
+Two opt-in display settings, both in your own config files (a project file cannot set them):
+
+```yaml
+tui:
+  maxProseWidth: 80        # whole number, at least 40; absent means the whole window
+  terminalProgressBar: false # default on in Windows Terminal, ConEmu, iTerm2, Ghostty; true forces it on elsewhere
+```
+
+- `tui.maxProseWidth` wraps paragraphs, headings, list items and quotes to at most that many columns on a wide terminal. Tables, code blocks and rules keep the full width. The normal transcript and the fullscreen view wrap alike. A value under 40 or one that is not a whole number is refused when the config is read.
+- `tui.terminalProgressBar` asks the terminal for its own progress indicator (OSC 9;4, as Windows Terminal, ConEmu and iTerm2 draw it): indeterminate while a reply runs, cleared when it settles and on exit. Both are also rows in `/config` (Maximum prose width, Terminal progress bar).
+
 ## The terminal title
 
 The terminal's own title (the tab or window name) says what the conversation is. It is set with
@@ -2067,7 +2080,7 @@ silently replace an installation identity.
 
 ## Terminal notifications
 
-Off by default. `tui.notifications` in a config file turns on notices written to the terminal itself (`packages/cli/src/integrations/notifications/terminal.ts`): `true` means `turn-settled` (a reply ended) and `approval-required`; a list names the events wanted, and `[]` switches all off. A third event, `idle-prompt`, is asked for by name and is not part of `true`: it says "waiting for your input" once, a minute after a turn ended, and only if nobody has pressed a key since, no permission prompt or picker is open, nothing queued or looping will start a turn by itself, and that turn's end was not announced already. Background agents, shells or workflows still running hold the notice until they finish, then it counts again (`idle.ts`; 60 000 ms). The `approval-required` notice (and the `approval_required` notification hook) goes out only when the dialog has been open for 6 s with no key pressed since it opened, retried until the person has been quiet that long, and not at all when it is answered first (`approval.ts`), so someone at the screen is never pinged. Nothing in a notice carries conversation text.
+Off by default. `tui.notifications` in a config file turns on notices written to the terminal itself (`packages/cli/src/integrations/notifications/terminal.ts`): `true` means `turn-settled` (a reply ended) and `approval-required`; a list names the events wanted, and `[]` switches all off. A third event, `idle-prompt`, is asked for by name and is not part of `true`: it says "waiting for your input" once, a minute after a turn ended, and only if nobody has pressed a key since, no permission prompt or picker is open, nothing queued or looping will start a turn by itself, and that turn's end was not announced already. Background agents, shells or workflows still running hold the notice until they finish, then it counts again (`idle.ts`; 60 000 ms). The `approval-required` notice (and the `approval_required` notification hook) goes out only when the dialog has been open for 6 s with no key pressed since it opened, retried until the person has been quiet that long, and not at all when it is answered first (`approval.ts`), so someone at the screen is never pinged. A fourth, `agent-message`, is also asked for by name: it allows the model's `push_notification` tool to send its own one-line notice (see [The notification tool](../sdk/push-notification.md)). Apart from that one, nothing in a notice carries conversation text.
 
 `tui.notificationMethod` picks the escape sequence: `osc9` (the default; iTerm2's form, `Namzu: <text>`), `kitty` (OSC 99 in three writes: title, body, focus request), `ghostty` (OSC 777 `notify`) or `bel`. There is no automatic choice from `TERM_PROGRAM` and no iTerm2-with-bell variant; none of these is acknowledged by the terminal, so "sent" means written, not shown. The sequences end in BEL.
 

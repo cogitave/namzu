@@ -357,6 +357,7 @@ describe('computer use session reachability', () => {
 				'save_memory',
 				'computer_use',
 				'monitor',
+				'notebook_edit',
 				'Agent',
 				'update_memory',
 				'wait_for_task',

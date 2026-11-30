@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { ContentWidth, Markdown } from './Markdown.js'
 import { markdownRows } from './fullscreen/markdown-rows.js'
 import { headingStyle, ruleWidth } from './markdown-structure.js'
+import { setMaxProseWidth } from './prose-width.js'
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips colour codes to read the text
 const ANSI = /\u001b\[[0-9;]*m/gu
@@ -187,5 +188,56 @@ describe('how each level is told apart', () => {
 		expect(row?.spans[0]?.text).toBe('│')
 		expect(row?.spans.slice(2).every((span) => span.italic === true)).toBe(true)
 		expect(row?.spans.slice(2)[0]?.color).toBe('#body')
+	})
+})
+
+describe('tui.maxProseWidth', () => {
+	const TEXT = `${'word '.repeat(30).trim()}\n\n| a | b |\n| - | - |\n| ${'x'.repeat(60)} | y |\n\n\`\`\`\n${'c'.repeat(100)}\n\`\`\``
+
+	it('wraps prose to the cap while code and tables keep the whole width', () => {
+		setMaxProseWidth(50)
+		try {
+			const rows = draw(TEXT, 120)
+			expect(Math.max(...rows.slice(0, 4).map((r) => stringWidth(r)))).toBeLessThanOrEqual(50)
+			expect(rows.some((r) => r.includes('c'.repeat(100)))).toBe(true)
+			expect(rows.some((r) => stringWidth(r) > 60 && r.includes('x'))).toBe(true)
+		} finally {
+			setMaxProseWidth(undefined)
+		}
+	})
+
+	it('changes nothing without a cap', () => {
+		const rows = draw(TEXT, 120)
+		expect(stringWidth(rows[0] ?? '')).toBeGreaterThan(100)
+	})
+
+	it('caps the fullscreen rows the same way', () => {
+		setMaxProseWidth(50)
+		try {
+			const rows = markdownRows('word '.repeat(30).trim(), 120, 'white')
+			expect(rows.length).toBeGreaterThan(2)
+			expect(rows.every((r) => r.spans.map((x) => x.text).join('').length <= 50)).toBe(true)
+		} finally {
+			setMaxProseWidth(undefined)
+		}
+	})
+
+	it('keeps code inside a quote at the full width, in both screens', () => {
+		setMaxProseWidth(50)
+		try {
+			const quoted = `> \`\`\`\n> ${'x'.repeat(100)}\n> \`\`\``
+			expect(draw(quoted, 120).some((r) => r.includes('x'.repeat(100)))).toBe(true)
+			const rows = markdownRows(quoted, 120, 'white')
+			expect(
+				rows.some((r) =>
+					r.spans
+						.map((x) => x.text)
+						.join('')
+						.includes('x'.repeat(100)),
+				),
+			).toBe(true)
+		} finally {
+			setMaxProseWidth(undefined)
+		}
 	})
 })

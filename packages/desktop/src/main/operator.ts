@@ -189,13 +189,17 @@ import { ReconnectRetries } from '../shared/reconnect-retry.js'
 import { lastReplyText } from '../shared/reply.js'
 import { isReviewModeId } from '../shared/review-modes.js'
 import {
+	SCHEDULE_ACTION_METHODS,
 	SCHEDULE_METHODS,
+	type ScheduleActionAnswer,
 	type ScheduleHistoryAnswer,
 	type ScheduleJobAnswer,
 	type ScheduleJobsView,
 	type ScheduleServiceAnswer,
+	isScheduleActionName,
 	isScheduleHistoryLimit,
 	isScheduleJobId,
+	readScheduleAction,
 	readScheduleHistory,
 	readScheduleJob,
 	readScheduleJobs,
@@ -4185,6 +4189,23 @@ export class Operator {
 		const answer = readScheduleService(await client.request(SCHEDULE_METHODS.service, {}))
 		if (!answer)
 			throw new Error('Namzu answered the schedule service question in a way this app cannot read.')
+		return answer
+	}
+	/**
+	 * One action on one job: pause, resume, run now or delete. The name is checked against the four, the
+	 * id against the UUID rule, and the engine checks the job exists and the rules that belong to it (a
+	 * job nobody confirmed cannot be resumed or run). A refusal comes back as an answer with `ok: false`
+	 * and a line the person can read; only a request that was never valid throws. Null where the engine
+	 * predates the actions.
+	 */
+	async scheduleAction(action: unknown, id: unknown): Promise<ScheduleActionAnswer | null> {
+		if (!isScheduleActionName(action)) throw new Error('Invalid schedule action.')
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		const client = await this.registry(false)
+		if (!client.supportsScheduleActions()) return null
+		const answer = readScheduleAction(await client.request(SCHEDULE_ACTION_METHODS[action], { id }))
+		if (!answer)
+			throw new Error('Namzu answered the scheduled job action in a way this app cannot read.')
 		return answer
 	}
 	async hooksView(projectId?: unknown): Promise<HooksView | null> {

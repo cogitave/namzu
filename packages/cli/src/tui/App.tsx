@@ -33,6 +33,7 @@ import {
 	type MessageId,
 	type PeerAgentNode,
 	type PluginModelSwitchInfo,
+	type PushNotificationOutcome,
 	type ReasoningEffort,
 	type RuntimeContextMessageKind,
 	SKILL_TOOL_NAME,
@@ -46,6 +47,7 @@ import {
 	type WakeBudget,
 	asSessionId,
 	createAssistantMessage,
+	createPushNotificationTool,
 	createRuntimeContextMessage,
 	createUserMessage,
 	generateSessionId,
@@ -198,7 +200,9 @@ import {
 import { playMoment, soundFor } from '../integrations/notifications/sound.js'
 import {
 	type TerminalNotification,
+	agentNotificationEnabled,
 	terminalNotificationEnabled,
+	writeAgentTerminalNotification,
 	writeTerminalNotification,
 } from '../integrations/notifications/terminal.js'
 import {
@@ -951,6 +955,7 @@ import {
 import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { terminalFocus, useTerminalFocused } from './terminal-focus.js'
 import { terminalSupportsHyperlinks } from './terminal-hyperlinks.js'
+import { terminalProgressEnabled, terminalProgressSequence } from './terminal-progress.js'
 import {
 	RESET_TERMINAL_TITLE_SEQUENCE,
 	setTerminalTitleSequence,
@@ -987,6 +992,9 @@ import {
 
 /** The footer notice that says what auto mode does; leaving the mode takes it away. */
 const AUTO_MODE_NOTICE_KEY = 'auto-mode'
+
+/** A keypress this recent means the person is at the keyboard, so the model's notice is not sent. */
+const AGENT_NOTIFICATION_PRESENCE_MS = 60_000
 
 /** How long `/exit` waits for the session to close before leaving anyway. */
 const SESSION_CLOSE_ON_EXIT_MS = 5_000
@@ -3938,6 +3946,16 @@ function AppBody({
 		},
 		[setJobSurface],
 	)
+	const agentNotifyRef = useRef<(message: string) => PushNotificationOutcome>(() => ({
+		status: 'unavailable',
+		detail: 'the terminal is not ready.',
+	}))
+	const pushNotificationToolRef = useRef<ReturnType<typeof createPushNotificationTool> | null>(null)
+	if (pushNotificationToolRef.current === null) {
+		pushNotificationToolRef.current = createPushNotificationTool({
+			notify: (message) => agentNotifyRef.current(message),
+		})
+	}
 	const saveSkillNotifyRef = useRef<(() => void) | null>(null)
 	const saveSkillToolRef = useRef<ReturnType<typeof buildSaveSkillTool> | null>(null)
 	if (saveSkillToolRef.current === null) {
@@ -6911,6 +6929,21 @@ function AppBody({
 		[ctx.tui, pushMessage, session, stdout.isTTY, writeStdout],
 	)
 
+	// The model's own notification (`push_notification`): sent only when the setting names
+	// `agent-message`, and not while the person is at the keyboard, where the reply reaches them.
+	agentNotifyRef.current = (message) => {
+		if (!agentNotificationEnabled(ctx.tui?.notifications)) return { status: 'disabled' }
+		if (Date.now() - lastKeyAtRef.current < AGENT_NOTIFICATION_PRESENCE_MS)
+			return { status: 'user-present' }
+		const result = writeAgentTerminalNotification(message, ctx.tui?.notificationMethod ?? 'osc9', {
+			isTTY: stdout.isTTY,
+			write: writeStdout,
+		})
+		return result.kind === 'request-sent'
+			? { status: 'sent' }
+			: { status: 'unavailable', detail: `the terminal cannot show one (${result.detail}).` }
+	}
+
 	// The approval notice (terminal and hooks) is held back: it goes out only
 	// when a dialog has been open for 6 s with no keypress, and not at all if
 	// it was answered first. `ApprovalNotifier` owns the rule.
@@ -7318,6 +7351,10 @@ function AppBody({
 								...peerTools,
 								...(scheduleRef.current?.tools() ?? []),
 								...(saveSkillToolRef.current ? [saveSkillToolRef.current] : []),
+								...(pushNotificationToolRef.current &&
+								agentNotificationEnabled(ctx.tui?.notifications)
+									? [pushNotificationToolRef.current]
+									: []),
 							],
 							...(activeCtx.structuredOutput
 								? { structuredOutput: activeCtx.structuredOutput }
@@ -10005,6 +10042,34 @@ function AppBody({
 		lastTerminalTitleRef.current = terminalTitle
 		stdout.write(setTerminalTitleSequence(terminalTitle))
 	}, [terminalTitle, titledStream, stdout])
+	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default in terminals that draw it):
+	// indeterminate while a turn runs, cleared when it settles and on exit.
+	const progressBarOn = terminalProgressEnabled(
+		ctx.tui?.terminalProgressBar,
+		process.stdout.isTTY,
+		process.env,
+	)
+	// Written through Ink's own writer, which reaches the terminal even when the
+	// frame is drawn on a proxy stream (full screen).
+	useEffect(() => {
+		if (!progressBarOn) return
+		writeStdout(terminalProgressSequence(titleWorking))
+	}, [progressBarOn, titleWorking, writeStdout])
+	useEffect(() => {
+		if (!progressBarOn) return
+		const clear = () => {
+			try {
+				process.stdout.write(terminalProgressSequence(false))
+			} catch {
+				// The terminal is already gone; there is no indicator to clear.
+			}
+		}
+		process.once('exit', clear)
+		return () => {
+			process.removeListener('exit', clear)
+			clear()
+		}
+	}, [progressBarOn])
 	useEffect(() => {
 		const reset = () => {
 			if (lastTerminalTitleRef.current === undefined) return

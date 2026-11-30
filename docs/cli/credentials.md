@@ -166,6 +166,42 @@ is half the credential. LM Studio is not constructible in this build. Ollama is
 never listed there either: what it needs is a running server, and a running
 server is how discovery finds it.
 
+## A key from a command
+
+A key that has to be fetched when it is needed (a vault, a password manager, a
+short-lived token) can come from a command instead of an environment variable.
+Name one per provider in your own config file or the managed one:
+
+```yaml
+apiKeyHelper:
+  anthropic: vault kv get -field=key secret/anthropic
+  openai: [pass, show, openai]
+```
+
+A string runs through the shell; a list runs the program with those arguments
+and no shell. The command must print the key and exit 0. The output is trimmed
+and must be one line without control characters (a key goes into a request
+header). Namzu stops a command that has not answered in 30 seconds or printed
+more than 64 KB.
+
+- **When it runs.** At the start of a session, then again before a turn once the
+  kept key is five minutes old. `NAMZU_API_KEY_HELPER_TTL_MS` sets that age in
+  milliseconds (`0` runs the command before every turn). When the service
+  refuses a call with 401 or 403 before sending anything back, the command runs
+  once more and, if it prints a different key, the call is made again with it.
+- **When it fails.** A key already kept stays in use, with a warning in the log;
+  with none, the provider has no credential and the refusal says that the key
+  helper failed and how (exit status, timeout, could not start). What the
+  command printed, on either stream, is never shown or logged.
+- **Order.** A key in the provider's environment variable still wins, and the
+  command is not run. The helper outranks a sign-in found on the machine and a
+  key saved by Namzu. Listing and status screens do not run it.
+- **Where it may be set.** Only your own config file and the managed file. A
+  project's `namzu.config.json`, `.namzu/settings.json`, the local files, and a
+  profile in them, are read without it, so a repository cannot make Namzu run
+  its command. It has no Settings row in Desktop: a command is written in the
+  file by hand.
+
 ## Existing Claude sessions
 
 The default Claude session file is `~/.claude/.credentials.json` on Linux and

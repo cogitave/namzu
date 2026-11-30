@@ -78,6 +78,22 @@ describe('reading a job', () => {
 		})
 		expect(read?.job.prompt).toBe('abcdef')
 	})
+	it('drops a session id that is not a plain id, so it never reaches a command', () => {
+		const lastRun = (sessionId: string) => ({
+			runId: 'r1',
+			status: 'succeeded',
+			endedAt: '2026-11-01T00:00:00.000Z',
+			sessionId,
+		})
+		expect(
+			readScheduleJob({ v: 1, job: { ...job, lastRun: lastRun('x; touch /tmp/pwned #') } })?.job
+				.lastRun?.sessionId,
+		).toBeUndefined()
+		expect(
+			readScheduleJob({ v: 1, job: { ...job, lastRun: lastRun('01920000-aaaa') } })?.job.lastRun
+				?.sessionId,
+		).toBe('01920000-aaaa')
+	})
 	it('refuses a detail missing what a screen needs', () => {
 		for (const key of ['createdAt', 'permissions', 'budget', 'notify', 'prompt', 'id'])
 			expect(readScheduleJob({ v: 1, job: { ...job, [key]: undefined } })).toBeUndefined()

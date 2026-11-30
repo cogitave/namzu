@@ -561,14 +561,16 @@ describe('the typed list and map rows, drawn from the real engine list', () => {
 	}
 
 	it(
-		'draws three event checks and no switch of its own, and says what the idle one is',
+		'draws four event checks and no switch of its own, and says what the idle one is',
 		async () => {
 			const html = row(await drawReal('terminal'), 'tui.notifications')
 			// None ticked is off, so a separate switch would only repeat the checks.
 			expect(html).not.toContain('role="switch"')
-			expect(html.match(/type="checkbox"/g)?.length).toBe(3)
+			expect(html.match(/type="checkbox"/g)?.length).toBe(4)
 			expect(html).toContain('Waiting for you')
 			expect(html).toContain('minute of quiet')
+			expect(html).toContain('Sent by Namzu')
+			expect(html).toContain('one-line notice when a long task is done')
 			expect(html).not.toContain('<textarea')
 		},
 		SLOW_IMPORT_MS,

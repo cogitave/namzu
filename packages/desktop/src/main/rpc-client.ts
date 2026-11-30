@@ -171,6 +171,11 @@ export class RuntimeClient extends EventEmitter {
 	supportsScheduleView(): boolean {
 		return this.scheduleView
 	}
+	private scheduleActions = false
+	/** A host that predates the Scheduled screen's actions does not list the four action methods. */
+	supportsScheduleActions(): boolean {
+		return this.scheduleActions
+	}
 	private standingInstructions = false
 	supportsStandingInstructions(): boolean {
 		return this.standingInstructions
@@ -451,6 +456,7 @@ export class RuntimeClient extends EventEmitter {
 		this.browserStatus = offers('browserStatus')
 		this.hooksView = offers('hooksView')
 		this.scheduleView = offers('scheduleView')
+		this.scheduleActions = offers('scheduleActions')
 		this.standingInstructions = offers('standingInstructions')
 		this.savedMemory = offers('savedMemory')
 		this.contextPanel = offers('contextPanel')

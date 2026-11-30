@@ -30,22 +30,21 @@
  *
  * ## Arguments
  *
- * `$ARGUMENTS` in the template is replaced by whatever followed the command.
- * A template WITHOUT it, invoked WITH arguments, is refused rather than run —
- * see `expandCommand`. Dropping them silently is the failure this file is
- * written to avoid, and appending them somewhere the author did not ask for
- * would be guessing where they belong.
+ * `$ARGUMENTS` in the template is replaced by whatever followed the command,
+ * and `$0`, `$1`, ... by its words. A template with none of them, invoked with
+ * arguments, gets them as a last line, `ARGUMENTS: <value>` — see `expandCommand`.
+ * Dropping them silently is the failure this file is written to avoid.
  */
 
 import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { platform } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
 	InlineShellError,
 	expandPluginRootText,
+	fillArguments,
 	findInlineShell,
 	parseFrontmatter,
-	substituteEscaped,
 } from '@namzu/sdk'
 import { customisationLocked } from '../config/customisation-lock.js'
 import type { SkillsConfig } from '../config/schema.js'
@@ -506,79 +505,40 @@ export type ExpandResult =
 /**
  * Fill a command's template with the arguments it was invoked with.
  *
- * Three cases, and the third is the decision worth defending:
- *
- * 1. Template has `$ARGUMENTS` → substituted, with `''` when none were given.
- * 2. No `$ARGUMENTS`, no arguments → the template is a static prompt. Fine.
- * 3. No `$ARGUMENTS`, arguments given → **refused**, naming the file and the
- *    fix.
- *
- * The third could have appended them under a heading instead, and that is
- * friendlier in the moment. It was rejected because it guesses where the author
- * wanted them and because the author never finds out their template ignores
- * arguments. Refusing is one-time friction that teaches the contract.
- *
- * It is also the reversible direction: relaxing a refusal into an append later
- * breaks nobody, while tightening an append into a refusal breaks everyone who
- * had come to rely on it. Where a contract is hard to change, pick the one that
- * can still be changed.
+ * `$ARGUMENTS` takes everything typed after the name; `$0`, `$1`, ... and
+ * `$ARGUMENTS[0]`, ... take one word each, read as a shell line is (a quote groups).
+ * A template with none of them is given the arguments as a last line,
+ * `ARGUMENTS: <value>`, so nothing a person typed is dropped, and a template given no
+ * arguments is the static prompt it was written as. The rules, and the escaping of a
+ * value inside a shell command, are in `fillArguments` (`@namzu/sdk`).
  */
 export function expandCommand(command: UserCommand, args: string): ExpandResult {
 	if (command.problem) return { ok: false, reason: command.problem }
 
-	const trimmed = args.trim()
-	// A template that holds shell commands has its values escaped, so that what a person
-	// types after the name can never start a command, and then read for them once. A
-	// template without any is filled in exactly as it always was.
-	if (findInlineShell(command.template).length > 0) {
+	const hasShell = findInlineShell(command.template).length > 0
+	const variables: Record<string, string> =
+		command.directory !== undefined
+			? {
+					[BASE_DIRECTORY_TOKEN]: command.directory,
+					...(hasShell
+						? { '${NAMZU_SKILL_DIR}': command.directory, '${CLAUDE_SKILL_DIR}': command.directory }
+						: {}),
+				}
+			: {}
+	try {
+		const prompt = fillArguments(command.template, args, { variables })
+		if (!hasShell) return { ok: true, prompt }
+		// A template that holds shell commands has its values escaped, so that what a person
+		// types after the name can never start a command, and then read for them once.
 		const shell: ShellExpansion = {
 			name: command.name,
 			origin: command.shellOrigin ?? 'project',
 			...(command.allowedTools ? { allowedTools: command.allowedTools } : {}),
 			...(command.directory ? { directory: command.directory } : {}),
 		}
-		if (trimmed.length > 0 && !command.template.includes(ARGUMENTS_TOKEN)) {
-			return noExtraText(command, trimmed)
-		}
-		try {
-			const prompt = substituteEscaped(command.template, {
-				[ARGUMENTS_TOKEN]: trimmed,
-				...(command.directory
-					? {
-							[BASE_DIRECTORY_TOKEN]: command.directory,
-							'${NAMZU_SKILL_DIR}': command.directory,
-							'${CLAUDE_SKILL_DIR}': command.directory,
-						}
-					: {}),
-			})
-			return { ok: true, prompt, shell }
-		} catch (error) {
-			if (error instanceof InlineShellError) return { ok: false, reason: error.message }
-			throw error
-		}
-	}
-	// No command in the text, so a value cannot start one: put the folder in as written.
-	const template =
-		command.directory !== undefined
-			? command.template.split(BASE_DIRECTORY_TOKEN).join(command.directory)
-			: command.template
-	if (template.includes(ARGUMENTS_TOKEN)) {
-		return { ok: true, prompt: template.split(ARGUMENTS_TOKEN).join(trimmed) }
-	}
-	if (trimmed.length === 0) return { ok: true, prompt: template }
-	return noExtraText(command, trimmed)
-}
-
-function noExtraText(command: UserCommand, trimmed: string): ExpandResult {
-	// Which file, not where it lives: a skill's file is always named SKILL.md,
-	// so it is told by its folder.
-	const file = basename(command.path)
-	const fileName = file === 'SKILL.md' ? `${basename(dirname(command.path))}/${file}` : file
-	return {
-		ok: false,
-		reason: [
-			`/${command.name} does not take extra text, so “${trimmed}” was not used.`,
-			`Run /${command.name} on its own, or edit ${fileName} to say where extra text goes.`,
-		].join('\n'),
+		return { ok: true, prompt, shell }
+	} catch (error) {
+		if (error instanceof InlineShellError) return { ok: false, reason: error.message }
+		throw error
 	}
 }

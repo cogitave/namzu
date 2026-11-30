@@ -1477,6 +1477,7 @@ function register(): void {
 	])
 	const globalWrites = new Set([
 		'setSettings',
+		'scheduleAction',
 		'removeProject',
 		'renameProject',
 		'locateProject',
@@ -2194,6 +2195,7 @@ function register(): void {
 	handle('scheduleJob', (id: unknown) => operator.scheduleJob(id))
 	handle('scheduleHistory', (id: unknown, limit?: unknown) => operator.scheduleHistory(id, limit))
 	handle('scheduleService', () => operator.scheduleService())
+	handle('scheduleAction', (action: unknown, id: unknown) => operator.scheduleAction(action, id))
 	// The Extensions page: only the methods the page uses go through, and adding a package is only ever
 	// the file the person picked in the native dialog, never a path the page names.
 	handle('extensionsCall', (method: string, params?: Record<string, unknown>) => {
