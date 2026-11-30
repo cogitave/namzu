@@ -5,6 +5,7 @@ describe('public schedule surface', () => {
 	it('exports the time engine, the evaluator and the tool builders', () => {
 		for (const name of [
 			'parseScheduleSpec',
+			'parseScheduleExpiry',
 			'parseCronExpression',
 			'nextFireTime',
 			'previousFireTime',
