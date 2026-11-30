@@ -837,11 +837,22 @@ export const WORKER_WRAPPER_TAIL = '\n})'
 
 type Spans = { type: string; start: number; end: number }[]
 
+/**
+ * The tokens the parser itself consumed, not the standalone tokenizer's: the
+ * tokenizer guesses whether `/` opens a regular expression from the token
+ * before it, and the parser reads it again where the grammar says an expression
+ * starts, so the two disagree after `)`, `}` and a few keywords. Throws when the
+ * text does not parse as the given kind.
+ */
 function tokenSpans(text: string, sourceType: 'module' | 'script'): Spans {
 	const spans: Spans = []
-	for (const token of acorn.tokenizer(text, { ecmaVersion: 'latest', sourceType })) {
-		spans.push({ type: token.type.label, start: token.start, end: token.end })
-	}
+	acorn.parse(text, {
+		ecmaVersion: 'latest',
+		sourceType,
+		onToken: (token) => {
+			spans.push({ type: token.type.label, start: token.start, end: token.end })
+		},
+	})
 	return spans
 }
 
