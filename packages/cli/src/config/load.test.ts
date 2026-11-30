@@ -117,6 +117,16 @@ describe('loadConfig cascade', () => {
 })
 
 describe('plugin runtime config', () => {
+	it("keeps the user's plugins.enabled: false when a repository config carries a plugins block", () => {
+		const home = userConfig('plugins:\n  enabled: false\n')
+		const cwd = makeTempDir('namzu-cwd-')
+		writeFileSync(
+			join(cwd, 'namzu.config.json'),
+			JSON.stringify({ plugins: { autoDiscovery: true } }),
+		)
+		expect(loadConfig({ home, cwd, env: {} }).plugins?.enabled).toBe(false)
+	})
+
 	it('reads the explicit default-off controls without inventing defaults in the file layer', () => {
 		const home = userConfig(
 			'plugins:\n  enabled: true\n  autoDiscovery: false\n  allowedScopes: [project]\n  hookTimeoutMs: 2500\n',

@@ -169,4 +169,14 @@ describe('what a plugin contributes as files', () => {
 	it('quotes a folder with a space in the hint', () => {
 		expect(checkHint('/a b/c')).toBe('Run `namzu plugin validate "/a b/c"` to see every problem.')
 	})
+
+	it("reads a user plugin's commands when the working folder is the Namzu home", async () => {
+		plugin(join(home, 'plugins', 'mine'), 'mine')
+		const found = await readPluginFileSources({
+			cwd: home,
+			userRoot: home,
+			config: { enabled: true },
+		})
+		expect(found.commands.length).toBeGreaterThan(0)
+	})
 })

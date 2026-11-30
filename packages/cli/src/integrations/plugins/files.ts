@@ -153,7 +153,7 @@ export async function readPluginFileSources(options: {
 	const launchDirs = config?.launchDirs ?? []
 	if (config?.enabled !== true && launchDirs.length === 0) return EMPTY_PLUGIN_FILE_SOURCES
 
-	const found: { dir: string; authority: string }[] = []
+	const found: { dir: string; authority: string; scope: PluginScope }[] = []
 	const launched: string[] = []
 	if (config?.enabled === true) {
 		const allowedScopes: readonly PluginScope[] = config.allowedScopes ?? ['project', 'user']
@@ -166,7 +166,7 @@ export async function readPluginFileSources(options: {
 		for (const scope of allowedScopes) {
 			for (const dir of [...discovered[scope]].sort((a, b) => a.localeCompare(b))) {
 				if (scope === 'user' && isReservedPluginDir(userRoot, dir)) continue
-				found.push({ dir, authority: scope === 'project' ? cwd : userRoot })
+				found.push({ dir, authority: scope === 'project' ? cwd : userRoot, scope })
 			}
 		}
 	}
@@ -201,7 +201,8 @@ export async function readPluginFileSources(options: {
 			)
 		}
 	}
-	for (const { dir, authority } of found) await fromFolder(dir, authority, authority !== cwd)
+	for (const { dir, authority, scope } of found)
+		await fromFolder(dir, authority, scope !== 'project')
 	// Installed plugins: the same ones the runtime admits, and a name a
 	// hand-placed or `--plugin-dir` plugin already holds is not theirs.
 	if (config?.enabled === true) {

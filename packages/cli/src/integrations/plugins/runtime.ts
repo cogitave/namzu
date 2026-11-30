@@ -636,10 +636,10 @@ export async function createCliPluginRuntime(
 									{ home: userRoot, cwd, projectTrusted: folderIsTrusted() },
 									from.id,
 								).on
-							: settings.read({
-									rootDir: plugin.rootDir,
-									name: plugin.manifest.name,
-								})
+							: settings.read(
+									{ rootDir: plugin.rootDir, name: plugin.manifest.name },
+									plugin.scope !== 'project',
+								)
 					} catch (error) {
 						startupError = message(error)
 					}

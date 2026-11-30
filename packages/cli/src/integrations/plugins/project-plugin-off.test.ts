@@ -55,6 +55,15 @@ describe('a plugin folder a repository carries', () => {
 		await runtime?.close()
 	})
 
+	it('lists a carried plugin as not starting on while no yes is recorded', async () => {
+		const runtime = await createCliPluginRuntime({ enabled: true }, cwd, undefined, undefined, {
+			projectTrusted: true,
+		})
+		const row = runtime?.list().find((p) => p.name === 'carried')
+		expect(row?.startupEnabled).toBe(false)
+		await runtime?.close()
+	})
+
 	it('loads once the person has turned that plugin on', async () => {
 		const rootDir = realpathSync(plugin)
 		new PluginSettingsStore(home).write({ rootDir, name: 'carried' }, true)

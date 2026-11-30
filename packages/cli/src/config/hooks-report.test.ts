@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { turnPluginOn } from '../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 import { type HookRow, type HooksReport, describeFolderHooks } from './hooks-report.js'
 
@@ -71,6 +72,8 @@ beforeAll(() => {
 		}),
 	)
 	put(join(cwd, '.namzu/plugins/demo/hooks.mjs'), 'throw new Error("must never be imported")\n')
+	// A folder a repository carries starts off until the person turns it on.
+	turnPluginOn(join(home, '.namzu'), join(cwd, '.namzu/plugins/demo'), 'demo')
 	put(
 		join(cwd, '.namzu/skills/careful/SKILL.md'),
 		[
