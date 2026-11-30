@@ -36,7 +36,11 @@ export type ProfileConfig = Omit<NamzuCliConfig, 'profiles' | 'plugins'>
 export type ProfilesConfig = Readonly<Record<string, ProfileConfig>>
 
 /** The two operator-visible moments the TUI can notify about. */
-export type TerminalNotificationEvent = 'turn-settled' | 'approval-required' | 'idle-prompt'
+export type TerminalNotificationEvent =
+	| 'turn-settled'
+	| 'approval-required'
+	| 'idle-prompt'
+	| 'agent-message'
 
 /** Escape protocol used for an opted-in terminal notification. */
 export type TerminalNotificationMethod = 'osc9' | 'bel' | 'kitty' | 'ghostty'
@@ -48,7 +52,8 @@ export interface TuiConfig {
 	 * Absent or `false` means off. `true` enables `turn-settled` and
 	 * `approval-required`; a list enables only the named events (`idle-prompt`,
 	 * the "waiting for your input" notice after a minute of quiet, is asked for
-	 * by name), and an empty list explicitly disables all of them.
+	 * by name, as is `agent-message`, which lets the model send its own one-line
+	 * notification when a long task is done), and an empty list explicitly disables all of them.
 	 * No command is started and no conversation content is included.
 	 */
 	readonly notifications?: boolean | readonly TerminalNotificationEvent[]

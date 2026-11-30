@@ -3000,13 +3000,16 @@ const CONFIG_READERS: ConfigReaders = {
 		else if (Array.isArray(raw.notifications)) {
 			const invalidIndex = raw.notifications.findIndex(
 				(event) =>
-					event !== 'turn-settled' && event !== 'approval-required' && event !== 'idle-prompt',
+					event !== 'turn-settled' &&
+					event !== 'approval-required' &&
+					event !== 'idle-prompt' &&
+					event !== 'agent-message',
 			)
 			if (invalidIndex >= 0) {
 				return invalidConfigValue(
 					context,
 					['notifications', invalidIndex],
-					'must be one of "turn-settled", "approval-required" or "idle-prompt"',
+					'must be one of "turn-settled", "approval-required", "idle-prompt" or "agent-message"',
 				)
 			}
 			notifications = raw.notifications as readonly TerminalNotificationEvent[]
@@ -4325,9 +4328,13 @@ export function mergeTuiConfig(
 	fromProject: boolean,
 ): TuiConfig {
 	if (!fromProject) return { ...below, ...layer }
-	const rest = Object.fromEntries(
+	const kept = Object.fromEntries(
 		Object.entries(layer).filter(([key]) => !PROJECT_DROPPED_TUI_KEYS.includes(key)),
 	) as TuiConfig
+	// `agent-message` lets the model write to the operator's terminal: only the operator opts in.
+	const rest: TuiConfig = Array.isArray(kept.notifications)
+		? { ...kept, notifications: kept.notifications.filter((e) => e !== 'agent-message') }
+		: kept
 	return { ...below, ...rest }
 }
 
