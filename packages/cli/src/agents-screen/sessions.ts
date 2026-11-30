@@ -53,7 +53,11 @@ export function agentsInput(
 			workspaceId: entry.workspaceId,
 			name: entry.peerName ?? entry.label,
 			state: sessionState(entry),
-			...(entry.limited ? { detail: 'may be limited' } : {}),
+			...(entry.limited
+				? { detail: 'may be limited' }
+				: entry.detail
+					? { detail: entry.detail }
+					: {}),
 			since: entry.activityAt,
 			nodes: entry.agents,
 		})),

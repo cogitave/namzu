@@ -71,6 +71,10 @@ export class Entry {
 	activityAt = Date.now()
 	/** The session's own agents, workflows, teammates and tasks, as its record last listed them. */
 	agents: readonly PeerAgentNode[] = []
+	/** The one line the session's record carries about itself: its question, else the end of its latest reply. */
+	detail: string | undefined
+	/** What a session started from the agents screen's box opens with; used once, when it first starts. */
+	prompt: string | undefined
 	private seen: SessionActivity = 'not-started'
 
 	constructor(

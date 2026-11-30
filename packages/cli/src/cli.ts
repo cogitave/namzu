@@ -17,6 +17,7 @@ import { Command, CommanderError, Option } from 'commander'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
 import {
 	acpCommand,
+	agentsCommand,
 	archiveCommand,
 	authCommand,
 	browserCommand,
@@ -811,6 +812,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		extensionCommand,
 		pluginCommand,
 		skillsCommand,
+		agentsCommand,
 		workspacesCommand,
 		providersCommand,
 		updateCommand,

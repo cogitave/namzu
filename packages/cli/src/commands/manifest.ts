@@ -26,6 +26,15 @@ export const computerCommand = lazyCommand(
 	async () => (await import('./computer.js')).computerCommand,
 )
 
+export const agentsCommand = lazyCommand(
+	{
+		name: 'agents',
+		description: 'Open the agents screen: workspaces, their sessions and each session’s agents',
+		passThrough: true,
+	},
+	async () => (await import('./workspaces.js')).agentsCommand,
+)
+
 export const workspacesCommand = lazyCommand(
 	{
 		name: 'workspaces',

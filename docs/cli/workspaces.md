@@ -1,18 +1,62 @@
 ---
 type: Reference
-title: namzu workspaces (preview)
-description: A sidebar of workspaces and sessions beside a tiling of live Namzu panes in tabs (a two-row tab bar with overflow cues, rounded bordered panes with a gap between them), in one terminal, opened with the left arrow from a plain `namzu` or by `namzu workspaces`; its keys, the mouse, starting a session on an account, how tabs and pane trees are remembered and restored, overlays (modals, context menu, go to, keybinds, menu), colours taken from the Namzu theme, the prefix setting, selecting and copying text with the mouse and the `tui.mouse` and `tui.copyOnSelect` settings, what happens when a session stops, and what the preview does not do yet.
+title: namzu agents and workspaces (preview)
+description: The agents screen, opened with the left arrow on an empty message box or by `namzu agents` (`namzu workspaces` opens the same screen): every workspace with its sessions, and under each session the workflows, agents, teammates and background shell tasks it runs, with what each is doing, whether it needs you and how long ago it changed; its header, rows, keys, filter box, shortcuts grid, mouse, the detail line and approval wait a session publishes, and the `tui.workspacesScreen` setting; and the tiled panes it keeps as a second mode (`ctrl+b p`): a sidebar of workspaces and sessions beside a tiling of live Namzu panes in tabs, their keys, mouse, accounts, remembered layout, overlays, colours, the prefix setting, copying text, what happens when a session stops, and what is not done yet.
 resource: packages/cli/src/commands/workspaces.ts
-tags: [cli, workspaces, terminal, preview]
+tags: [cli, agents, workspaces, terminal, preview]
 status: draft
 generated:
   by: claude/sonnet-5.5
   at: 2026-10-31
 ---
 
-# namzu workspaces (preview)
+# namzu agents and workspaces (preview)
 
-`namzu workspaces` opens one terminal with a sidebar on the left and the selected workspace on the right.
+## The agents screen
+
+`namzu agents` (and `namzu workspaces`, the same screen) opens one list of everything that is running: **workspaces** (project folders), the **sessions** in each, and under a session the **agents** it is running: workflows with their agents, plain sub-agents, teammates and background shell tasks. The left arrow on an empty message box opens it from a plain `namzu` as well, with your conversation in the list. Each session is a whole Namzu in its own terminal, started by this host, so the sessions end when you exit (see [What it does not do yet](#what-it-does-not-do-yet)).
+
+From the top:
+
+- A three-row header: the wordmark, `Namzu vX`, `New sessions in <workspace>: <folder>`, and a status line (`1 needs you · 1 working · 1 finished · 1 failed`, or `nothing running`) with `3 workspaces · 5 agents` at the right.
+- When you came from a conversation, a dim line: "Your conversation is in the list · enter opens it · esc returns to it · ctrl+c twice exits all".
+- One block per workspace: its name in bold, its folder and its branch (`main ↑2 ↓1`) in dim, and `2 sessions · 5 agents` at the right. Workspaces are ordered by urgency; sessions inside one by what wants you first (needs you, working, finished, idle, failed).
+- A session row: a fold mark when it has agents (`▾` open, `▸` folded), a state mark, its name, one line of detail and how long ago it changed (`40s`, `4m`, `2h`). A session that needs you or is working starts open; the others start folded and say `2 agents · …`.
+- Agent rows under it with `├─ └─ │`, a state mark, a name, a dim kind word (`workflow`, `agent`, `teammate`, `task`), what it is doing and its age. A row shows the worst state of what is under it: a failed agent turns its workflow and its session red-marked, a question or an approval turns them yellow-marked.
+- The marks: `◆` needs you, `✻ ✽ ✢` working (a spinner), `✓` finished and not looked at, `∙` idle, `✗` failed, `⏹` stopped. Below 100 columns the kind word, the folder and the long hints are dropped.
+- At the bottom, a rule, the box (`describe a task for a new session in <workspace>`), a rule and a hint row that names the keys of the focused row.
+
+| Key | What it does |
+| --- | --- |
+| `↑` `↓`, `ctrl+p` `ctrl+n` | Move over workspaces, sessions and agents; past the last row comes the box, then the first row again (up from the first goes to the box). |
+| `enter` | On a session, or an agent under it, open that session full screen. On a workspace, fold or unfold its sessions. In the box, start a session (below). |
+| `→` | Open the session of the focused row. |
+| `←` | On an agent, go to its parent (the workflow, else the session). |
+| `ctrl+e` | Fold or unfold the agents under the focused session; on a workspace, all of its sessions. |
+| any character | Goes to the box and filters the rows live: a workspace keeps every session when its name or folder matches, a session stays when it, or an agent under it, matches. No match says `No sessions match "…"`. `ctrl+u` empties the box, `backspace` edits it. |
+| `enter` in the box | Starts a new session in the workspace of the focused row (the workspace the cursor last stood on) and gives it what you typed as its first message. It runs in the list: you stay here, and the new row takes focus. |
+| `?` | On an empty box, swaps the hint row for a grid of the keys that work here; `?` or `esc` closes it. |
+| `esc` | Closes the grid; with text in the box, the first press says so and the second clears it; otherwise returns to the session you came from (or the panes, when you came from there). |
+| `ctrl+c` | Twice: asks to end every session (it asks first when one is mid-turn), then leaves. |
+| `ctrl+b p` / `ctrl+b a` | Show the tiled panes (below) / come back to this list. `ctrl+b q` asks to quit. |
+
+The mouse: a click on a row focuses it, the wheel scrolls the list.
+
+A session opened full screen takes the whole terminal; its `←` on an empty message box (under the usual rules) comes back to the list with that session focused, and Esc then returns to it.
+
+### What a row says about a session
+
+A session writes one line about itself into its live record (`detail`, at most 160 characters after it is made one safe line, never the prompt): the question it is waiting on (`ask_user_question`), else the last line of its latest reply, with anything shaped like a secret (key=value pairs, Bearer and `sk-` strings, long tokens, credentials in an address) replaced by `…`; the reply line is still the model's own words, so keep secrets out of replies. The row shows it after the state word: `Needs you · Run migration 0042 on staging?`. A plain sub-agent whose tool call is waiting on you reads `needs approval · edit db/schema.sql` on its own row (the target is a file or path, the program name of a command, or an address without its query; never the command's text), and the yellow mark bubbles up to its session. A teammate's wait reads the same way.
+
+### Which screen opens
+
+`tui.workspacesScreen` (Settings > Terminal, **Agents screen**; your own config files only) is `agents` by default. `sidebar` keeps the earlier screen, a sidebar beside tiled panes, behind the left arrow and `namzu agents`/`namzu workspaces`; it is on its way out and is removed in the next major release. With it set, `ctrl+b a` does nothing and the arm notice reads "Press ← again to open workspaces".
+
+## The panes
+
+The panes are the agents screen's second mode, reached with `ctrl+b p` (and still the whole screen with `tui.workspacesScreen: "sidebar"`). The rest of this page describes them.
+
+The panes screen is one terminal with a sidebar on the left and the selected workspace on the right.
 The sidebar has two sections split by a rule. On top are your **workspaces**, which are project folders: a row is the most urgent state dot and the folder's name in bold, and, when there is something to say, a second line under it with the git branch and `↑` commits ahead and `↓` behind its upstream (a note such as "needs approval" takes the branch's place while something waits for you). A row with nothing to say under its name, such as a folder outside git, is a single line, so the list stays as short as it can; the lists and the click targets follow each row's height. The shown workspace has a faint background tint; in workspace navigation the cursor row has a stronger one. The last row of the section holds **new** (a workspace in the focused pane's folder, started at once) and **menu**. Below the rule is **agents**: every session of every workspace, two lines each: the dot and its workspace's name with its tab when the workspace has several (`site · tab 2`), then the session's name and its account (`login fix · work`). The name is what the session's terminal calls its conversation (the one you gave it with `/rename`, else the one the small model wrote) and the session's own label, `session 3`, until it has one. When the line is too narrow the name gives way and the account stays. While two sessions are exchanging a message, for four seconds after it, each one's second line says so in the accent colour, `→ login fix` on the sender and `← login fix` on the receiver (the other one's name, or its short reference when it is a terminal outside the host), the dot is bold and beats between its colour and the text colour, and a warning keeps the line over it. The host reads this from the `trail` each terminal writes in its live record, which holds who and when and never what was said. With reduced motion or no colour the dot does not beat; the words stay. Click an agent to focus that pane, switching workspace and tab. The header's right-hand word, `grouped` or `priority`, is a toggle: grouped follows the workspaces, priority puts blocked first, then finished, working and idle, newest change first. The branch is read in the background (never before the first frame), again every few seconds and when a workspace is shown, and a folder outside git shows no branch and takes one line.
 A workspace has one or more **tabs**, shown in a two-row bar across the top of the pane area with a "+" to add one (see [The tab bar](#the-tab-bar)), and each tab is a tiling of **panes**. Every pane is a whole Namzu running in its own terminal, so a pane that stops does not take the others down. There are no plain shell panes.
 This is a preview. A plain `namzu` opens exactly as before, one conversation full screen with nothing else visible; the screen below is one key away (see the next section).
@@ -25,7 +69,7 @@ Every session starts in its workspace's folder and inherits the environment the 
 
 ## Opening it from a conversation
 
-In a `namzu` at a terminal (the default full screen view included), press `←` on an empty message box to open this screen. The sidebar is on the left; on the right is the current tab of the selected workspace, live, with the conversation you were in as one of its panes (it becomes a tab of its folder's workspace, or the pane that already carries its conversation id in `workspaces.json`; it is never started a second time). Nothing else is started until you move to it.
+In a `namzu` at a terminal (the default full screen view included), press `←` on an empty message box to open the agents screen above (with `tui.workspacesScreen: "sidebar"`, this one). From the agents screen `ctrl+b p` shows this one, and `ctrl+b a` goes back. The sidebar is on the left; on the right is the current tab of the selected workspace, live, with the conversation you were in as one of its panes (it becomes a tab of its folder's workspace, or the pane that already carries its conversation id in `workspaces.json`; it is never started a second time). Nothing else is started until you move to it.
 
 - `↑` and `↓` move through the sessions in the order the agents list shows them, and the workspace, tab and panes on the right follow. A session you land on starts the moment you land on it.
 - `→` opens the selected session full screen. For the conversation you came from that is its own screen again: the full screen view when you started in it (it takes the alternate screen and the pointer back and redraws), or the plain screen with the whole conversation printed in your terminal's own scrollback exactly once. For any other session the host draws it alone on the whole terminal, sidebar hidden.
@@ -34,13 +78,13 @@ In a `namzu` at a terminal (the default full screen view included), press `←` 
 - `ctrl+b` is the prefix everywhere on this screen, the sidebar included: press it, then one key (`q` asks to quit, `b` hides the sidebar).
 - Ending the conversation you started from (`/exit`, or `ctrl+c` twice) while another session is mid-turn brings this screen up with the quit question; answering no keeps everything running. A session shown full screen that ends puts you back on this screen.
 
-`←` only counts on an empty message box with nothing attached and no `shift`, `ctrl` or `alt` held. If you have just emptied the box by editing (within 2 seconds), the first `←` only shows "Press ← again to open workspaces" and a second one within 3 seconds opens it. Presses closer than 150 ms are key repeat and are ignored, and so are presses within a second after one that opened or armed. Sending a message does not count as editing it away.
+`←` only counts on an empty message box with nothing attached and no `shift`, `ctrl` or `alt` held. If you have just emptied the box by editing (within 2 seconds), the first `←` only shows "Press ← again to open agents" ("open workspaces" with the sidebar screen) and a second one within 3 seconds opens it. Presses closer than 150 ms are key repeat and are ignored, and so are presses within a second after one that opened or armed. Sending a message does not count as editing it away.
 
 The screen opens in the full screen view too (`tui.fullscreen`, on by default). Until this was fixed, a session in it had no workspaces screen at all, so `←` fell through to the workflow cockpit. While the screen is up the full screen view's pointer handling steps aside, so the screen gets the wheel, clicks and drags itself, and when you return to the conversation the alternate screen and the pointer are switched back on before it redraws.
 
 Where this screen cannot be opened (Windows, a terminal that is not interactive, a session started by the workspaces host, or no pseudo-terminal component), `←` never opens the workflow cockpit. While a reply is running, the first `←` on an empty message box says "Press ← again to open agents" and a second one within 3 seconds moves the keys into the task rows under the status line (the same as `↓`; nothing opens when there are none). With nothing running it does nothing. `tui.leftArrowOpensAgents: false` (Settings > Terminal, **Left arrow opens agents**; your own config files only) takes the agents gesture off the key. If the screen was asked for and could not open (no pseudo-terminal component), the footer says "Workspaces cannot open in this terminal". The workflow view is reached with `↓` into the task rows and Enter on a workflow row, or Enter on an agent row in `/tasks`, and the footer no longer offers `← N agents`.
 
-`namzu workspaces` opens the same screen directly, with every session a separate process.
+`namzu agents` and `namzu workspaces` open the agents screen directly (or this screen with the sidebar setting), with every session a separate process.
 
 A session started by the host is itself a `namzu`, but it does not open a workspaces screen of its own: its `←` (under the same rules) writes a private terminal message the host reads and removes from the session's output, and the host goes back one level (from full screen to this screen, from a pane to the sidebar).
 
@@ -63,7 +107,7 @@ The dots come from what each session reports about itself, not from reading its 
 
 ## What a session lists about its agents
 
-A session started by the host also lists its own agents in the live record it already writes (`agents`), so the host can show them under the session. The list holds workflows (each with its agents as children), agents, teammates and background shell tasks, never monitors. A row is an id, the id of its parent, a kind, a state (`needs-you`, `working`, `finished`, `idle`, `failed`, `stopped`), a name of at most 80 characters, one line of detail of at most 160, and the time it started or last changed: no prompt, transcript or command output. The list holds at most 40 rows (ended rows go first when there are more), an ended row leaves 30 seconds after it ended, and it is written at most once a second and only when it changed; a session that is not inside a workspaces host never writes it, and a record without it reads as no agents. A reader keeps only a record that is a regular file of its own user and under 256 KiB, and a list that does not fit these bounds (a name over 80 characters, more than 40 rows, a negative time) drops only the list: the session stays. The host keeps what it reads with the session and clears it when the session exits or its record is gone, so a session that ended never shows its last agents. The agents screen's model counts every row it was given, hangs the members of a cycle under the session, and reads a stopped session as stopped whatever its list said. The first write after a change is made from a timer, never inside the call that asked for it. The host draws nothing from it yet; the agents screen is built on it.
+A session started by the host also lists its own agents in the live record it already writes (`agents`), so the host can show them under the session. The list holds workflows (each with its agents as children), agents, teammates and background shell tasks, never monitors. A row is an id, the id of its parent, a kind, a state (`needs-you`, `working`, `finished`, `idle`, `failed`, `stopped`), a name of at most 80 characters, one line of detail of at most 160, and the time it started or last changed: no prompt, transcript or command output. The list holds at most 40 rows (ended rows go first when there are more), an ended row leaves 30 seconds after it ended, and it is written at most once a second and only when it changed; a session writes it inside a workspaces host, or in a plain terminal after the first left arrow; before that it does not, and a record without it reads as no agents. A reader keeps only a record that is a regular file of its own user and under 256 KiB, and a list that does not fit these bounds (a name over 80 characters, more than 40 rows, a negative time) drops only the list, and a `detail` over 160 characters or not a string drops only the line: the session stays. The host keeps what it reads with the session and clears it when the session exits or its record is gone, so a session that ended never shows its last agents. The agents screen's model counts every row it was given, hangs the members of a cycle under the session, and reads a stopped session as stopped whatever its list said. The first write after a change is made from a timer, never inside the call that asked for it. The agents screen draws it. The record also carries `detail`, one line about the session itself (see [What a row says about a session](#what-a-row-says-about-a-session)), and a plain sub-agent whose call waits on the person is listed as `needs-you` with `needs approval · <tool> <target>`.
 
 ## Panes and tabs
 
@@ -227,5 +271,7 @@ Its pane keeps the last screen with a line at the bottom saying so, and its dot 
 Workspaces needs a pseudo-terminal binding; `namzu doctor` checks it. The CLI ships the prebuilt `@lydell/node-pty` first and falls back to `node-pty`, so a Linux machine without a compiler normally has one. If neither loads, `namzu workspaces` prints one line saying why, points to `namzu doctor`, and runs a single plain session instead. It needs an interactive terminal and exits with an error otherwise.
 
 ## What it does not do yet
+
+The agents screen does not yet reply to a session or an agent from the list (`space`), stop or remove one (`ctrl+x`), pin, rename or find (`ctrl+t`, `ctrl+r`, `ctrl+f`), regroup by state (`ctrl+s`) or jump by group (`alt+↑/↓`, `alt+1-9`); Enter on an agent opens its session, not that agent's transcript; the header names the folder but not the model a new session starts on; `/tasks`, `/workflows` and `/team` still print or open their own views; and sessions are owned by this host, so they end when you exit. Everything below is about the panes.
 
 Quitting ends every session; they come back when you start again but are not kept running in the background (there is no detach and reattach). A child session shown full screen is drawn by the host on the alternate screen, so its output is not in your terminal's scrollback (only the conversation you started from is). Quitting from the workspaces screen (sidebar `ctrl+c`, `ctrl+b` then `q`, `/exit` or a double `ctrl+c` typed in the conversation's pane, or a termination signal) leaves the alternate screen and prints the conversation's whole history once before the final frame, exactly as quitting a plain `namzu` does. Closing its pane is refused while other panes remain. There is no keyboard copy mode, no scrolling while a drag is held at a pane's edge, and no worktree grouping. A session moved to a Codex account with `/auth` keeps the `CODEX_HOME` it started with until it is opened again. There is no keyboard enhancement protocol inside a session (shifted Enter and similar keys arrive as the plain key). The terminal title and hyperlinks a session sets are not forwarded, and a session that asks for mouse reports does not receive them, right-clicks included: a right-click always opens the host's context menu. The keys for reloading the config, opening a notification target and editing the scrollback have no counterpart, and `s` opens the menu overlay rather than settings.

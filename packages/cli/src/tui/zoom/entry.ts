@@ -6,6 +6,7 @@
  * and the pseudo-terminal binding all load here.
  */
 
+import { CLI_VERSION } from '../../version.js'
 import type { HostInput, HostOutput, WorkspacesHost } from '../../workspaces/host.js'
 import { LocalSession } from './local.js'
 import type { TerminalProxy } from './proxy.js'
@@ -22,6 +23,8 @@ export interface WorkspacesEntryDeps {
 	/** The `tui.mouse` and `tui.copyOnSelect` settings. */
 	readonly mouseSetting?: 'full' | 'scroll' | 'off'
 	readonly copyOnSelect?: boolean
+	/** The `tui.workspacesScreen` setting: `sidebar` keeps the earlier screen. */
+	readonly workspacesScreen?: 'agents' | 'sidebar'
 	/** Ends the conversation the way `/exit` does. */
 	readonly requestExit: () => void
 	/** Has the App clear the screen and print its whole transcript again. */
@@ -130,6 +133,8 @@ export function createWorkspacesEntry(deps: WorkspacesEntryDeps): WorkspacesEntr
 				name: deps.cwd.split(/[\\/]/u).filter(Boolean).pop() ?? 'session',
 			},
 			prefix,
+			agentsScreen: deps.workspacesScreen !== 'sidebar',
+			version: CLI_VERSION,
 			colors: palette.colorLevel(deps.env),
 			mouse: mouse.resolveMouseMode(deps.env, deps.mouseSetting),
 			...(deps.copyOnSelect !== undefined ? { copyOnSelect: deps.copyOnSelect } : {}),
