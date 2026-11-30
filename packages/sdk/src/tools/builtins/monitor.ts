@@ -343,12 +343,14 @@ export function createMonitorTool(options: MonitorToolOptions = {}) {
 						success: true,
 						output: `WebSocket monitor started (job ${job.id}, expires in ${formatMonitorDuration(timeoutMs)} unless the server closes the connection first; you get one notice at expiry — start it again if you still need the watch). Each line of each text frame the server sends reaches you as an event while you keep working; binary frames are only counted. The connection opens in the background: if it fails you are told in an event. Do not poll or sleep. Stop it with job {"action":"kill","id":"${job.id}"}. An event may arrive while you are waiting for the user — it is not their reply.`,
 						data: { jobId: job.id, monitor: true, timeoutMs, transport: 'websocket' },
+						launched: true,
 					}
 				}
 				return {
 					success: true,
 					output: `Monitor started (job ${job.id}, expires in ${formatMonitorDuration(timeoutMs)} unless the command ends first; you get one notice at expiry — start it again if you still need the watch). Each line the command prints to stdout reaches you as an event while you keep working; do not poll or sleep. Stop it with job {"action":"kill","id":"${job.id}"}. An event may arrive while you are waiting for the user — it is not their reply.`,
 					data: { jobId: job.id, monitor: true, timeoutMs },
+					launched: true,
 					facts: {
 						kind: 'command',
 						command: input.command as string,

@@ -12,8 +12,8 @@
  * (`EXEC_MONITOR_CAP_MS`), so the wait is bounded by the watches themselves.
  */
 
-import { createUserMessage } from '@namzu/sdk'
-import type { Message } from '@namzu/sdk'
+import { createRuntimeContextMessage } from '@namzu/sdk'
+import type { RuntimeContextOrigin, UserMessage } from '@namzu/sdk'
 
 import type { SessionMonitors } from '../tui/agent.js'
 
@@ -27,18 +27,25 @@ export interface MonitorWatch {
 	 * ends the wait for a signal the process received.
 	 */
 	report(options: { readonly signal: AbortSignal }): Promise<string | undefined>
+	/** The typed origins of the text the last {@link report} returned: which jobs it speaks for. */
+	readonly lastOrigins: readonly RuntimeContextOrigin[]
 }
 
 export function watchMonitors(monitors: SessionMonitors | undefined): MonitorWatch | undefined {
 	if (!monitors) return undefined
-	return {
+	const watch: { lastOrigins: readonly RuntimeContextOrigin[] } & Pick<MonitorWatch, 'report'> = {
+		lastOrigins: [],
 		async report({ signal }) {
 			while (!signal.aborted) {
 				// Only something wake-worthy costs a reporting turn. A stop the
 				// operator asked for is nothing to report on its own: it stays
 				// pending and rides with the next real report, or is dropped with
 				// the session when no monitor is left to speak.
-				if (monitors.wakes()) return monitors.take().text
+				if (monitors.wakes()) {
+					const taken = monitors.take()
+					watch.lastOrigins = taken.origins ?? []
+					return taken.text
+				}
 				if (monitors.running() === 0) return undefined
 				await new Promise<void>((resolve) => {
 					const done = (): void => {
@@ -55,12 +62,17 @@ export function watchMonitors(monitors: SessionMonitors | undefined): MonitorWat
 			return undefined
 		},
 	}
+	return watch
 }
 
-/** What the monitors said, as the model receives it: runtime context, not something typed. */
-export function monitorReportMessage(text: string): Message {
-	return createUserMessage(text, undefined, {
-		type: 'runtime-context',
-		kind: 'job-exit',
-	})
+/**
+ * What the monitors said and what background commands ended, as the model
+ * receives it: runtime context, not something typed. The origins go in the
+ * session log beside the text.
+ */
+export function monitorReportMessage(
+	text: string,
+	origins: readonly RuntimeContextOrigin[] = [],
+): UserMessage {
+	return createRuntimeContextMessage(text, 'job-exit', origins)
 }

@@ -110,6 +110,7 @@ vi.mock('../agent.js', async (importOriginal) => {
 			monitors: {
 				addEvent: (e) => inbox.addEvent(e),
 				addEnd: (j, s) => inbox.addEnd(j, s),
+				addExit: (j, o) => inbox.addExit(j, o),
 				acknowledge: (ids) => inbox.acknowledge(ids),
 				peek: () => inbox.peek(),
 				take: () => inbox.take(),

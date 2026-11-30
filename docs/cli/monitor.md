@@ -46,7 +46,9 @@ A stop the person asked for is reported with the next turn but starts none.
 
 # What the person sees
 
-- There is no transcript row per event; a chatty log would drown the conversation.
+- Each event the model receives is one dim transcript row, in the batches the model reads them in and before the turn they start: `Monitor event: <first line> · <description>`, with up to three more lines of the batch under it and a count of the rest. A monitor's own housekeeping notices that end it are told by the end row, not drawn twice. The first six events of one monitor are drawn one by one; after that one row says `Monitor events continue · <description> · counted on its Monitor row, not drawn one by one`.
+- The `Monitor(...)` row counts the events delivered so far: `Running in the background · 6 events (↓ to manage)`.
+- A turn that only started a monitor, or a command with `run_in_background`, does not end with the line about a command that may have changed files: starting something changes nothing, and what it does is told by its own end.
 - When a monitor ends, one quiet row says how, in the words the model was told (`Monitor "<description>" stream ended`, `... stopped`, `... script failed (exit N)`), or that it ran out of time or printed too much.
 - The footer counts monitors and commands together in one item (`3 bg`); `/tasks` lists them apart, under `Shells` and `Monitors`.
 - `/tasks` lists a monitor under `Monitors`, labelled with its description, with its state, and `x` stops it. The detail screen says what it watches and shows the output the monitor retained, stderr included, which is not an event.

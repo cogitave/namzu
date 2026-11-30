@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createMonitorInbox } from '../../integrations/monitors/inbox.js'
 import type { SessionMonitors } from '../../tui/agent.js'
-import { watchMonitors } from '../exec-monitors.js'
+import { monitorReportMessage, watchMonitors } from '../exec-monitors.js'
 
 function monitors(running: { count: number }): {
 	session: SessionMonitors
@@ -12,6 +12,7 @@ function monitors(running: { count: number }): {
 	const session: SessionMonitors = {
 		addEvent: (e) => inbox.addEvent(e),
 		addEnd: (j, s) => inbox.addEnd(j, s),
+		addExit: (j, o) => inbox.addExit(j, o),
 		acknowledge: (ids) => inbox.acknowledge(ids),
 		peek: () => inbox.peek(),
 		take: () => inbox.take(),
@@ -127,5 +128,43 @@ describe('the single-shot run and its monitors', () => {
 		expect(report).toContain('BOOM')
 		expect(report).toContain('stopped')
 		expect(inbox.size).toBe(0)
+	})
+})
+
+describe('the single-shot run and a background command that ended', () => {
+	const exited = {
+		id: 'b2',
+		owner: 's',
+		command: 'sh ./build.sh',
+		status: 'exited' as const,
+		exitCode: 0,
+		startedAt: 0,
+		exitedAt: 3000,
+	}
+
+	it('reports an exit that is pending, with its typed origin, without waiting on a command still running', async () => {
+		// No monitor runs, so the run does not wait: only what already ended is reported.
+		const { session, inbox } = monitors({ count: 0 })
+		const watch = watchMonitors(session)
+		const signal = new AbortController().signal
+		expect(await watch?.report({ signal })).toBeUndefined()
+		inbox.addExit(exited)
+		const text = await watch?.report({ signal })
+		expect(text).toContain('Background job b2 (sh ./build.sh) exited with code 0')
+		expect(watch?.lastOrigins).toEqual([{ kind: 'job-exit', jobIds: ['b2'] }])
+		const message = monitorReportMessage(text ?? '', watch?.lastOrigins)
+		expect(message.source).toMatchObject({
+			type: 'runtime-context',
+			kind: 'job-exit',
+			origins: [{ kind: 'job-exit', jobIds: ['b2'] }],
+		})
+	})
+
+	it('does not start a reporting turn for a stop nobody asked to hear about', async () => {
+		const { session, inbox } = monitors({ count: 0 })
+		inbox.addExit({ ...exited, status: 'killed', exitCode: undefined })
+		expect(
+			await watchMonitors(session)?.report({ signal: new AbortController().signal }),
+		).toBeUndefined()
 	})
 })

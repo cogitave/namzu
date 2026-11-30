@@ -470,6 +470,7 @@ export async function execJson(
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
 		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
+		jobExitsInInbox: true,
 		...(cli && conversationId
 			? {
 					scope: {
@@ -750,7 +751,9 @@ export async function execJson(
 					[
 						...(history ?? inputMessages),
 						...(workflowReport !== undefined ? [reportMessage(workflowReport)] : []),
-						...(monitorReport !== undefined ? [monitorReportMessage(monitorReport)] : []),
+						...(monitorReport !== undefined
+							? [monitorReportMessage(monitorReport, monitorWatch?.lastOrigins)]
+							: []),
 					],
 					undefined,
 					spendLimitUsd > 0 ? { costLimitUsd: spendLimitUsd - closedTurnsUsd } : undefined,

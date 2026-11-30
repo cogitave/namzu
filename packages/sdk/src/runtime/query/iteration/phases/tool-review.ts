@@ -448,6 +448,7 @@ export async function* runToolReview(
 				ctx.awaitedJobs?.noticesDelivered()
 				jobNoticeDelivered = true
 			},
+			'job-exit',
 		)
 		if (jobNotice) ctx.recorder.pushMessage(jobNotice)
 		const monitorNotice = takeNoticeMessage(
@@ -460,6 +461,7 @@ export async function* runToolReview(
 				ctx.awaitedJobs?.monitorNoticesDelivered()
 				monitorNoticeDelivered = true
 			},
+			'job-event',
 		)
 		if (monitorNotice) ctx.recorder.pushMessage(monitorNotice)
 		const lateResults = takeLateResults(ctx)

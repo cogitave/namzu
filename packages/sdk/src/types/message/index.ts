@@ -414,10 +414,31 @@ export const RUNTIME_CONTEXT_MESSAGE_KINDS = [
 
 export type RuntimeContextMessageKind = (typeof RUNTIME_CONTEXT_MESSAGE_KINDS)[number]
 
+/**
+ * What a background job told the model, as a typed record beside the text tag
+ * the envelope carries. `job-event` is a monitor's output or notice, `job-exit`
+ * a job's end. One message may carry several jobs, so the ids are a list.
+ */
+export const RUNTIME_CONTEXT_ORIGIN_KINDS = ['job-event', 'job-exit'] as const
+export type RuntimeContextOriginKind = (typeof RUNTIME_CONTEXT_ORIGIN_KINDS)[number]
+
+export interface RuntimeContextOrigin {
+	readonly kind: RuntimeContextOriginKind
+	readonly jobIds: readonly string[]
+}
+
+/** The most job ids one recorded origin names. */
+export const MAX_RUNTIME_CONTEXT_ORIGIN_JOBS = 64
+
 /** Host-generated context carried in the provider's required user role. */
 export interface RuntimeContextMessageSource {
 	readonly type: 'runtime-context'
 	readonly kind: RuntimeContextMessageKind
+	/**
+	 * Which background jobs this message speaks for, one entry per kind it
+	 * carries; additive, absent on older records.
+	 */
+	readonly origins?: readonly RuntimeContextOrigin[]
 	/** Optional durable host delivery identity; it never grants operator authority. */
 	readonly deliveryRef?: InboundDeliveryRef
 	/**
@@ -431,6 +452,19 @@ export interface RuntimeContextMessageSource {
 export const MAX_TURN_CONTEXT_KEY_LENGTH = 64
 
 const TURN_CONTEXT_KEY = /^[a-z][a-z0-9-]*$/
+
+/** Runtime validation for a persisted {@link RuntimeContextOrigin}. */
+export function isRuntimeContextOrigin(value: unknown): value is RuntimeContextOrigin {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+	const candidate = value as { readonly kind?: unknown; readonly jobIds?: unknown }
+	return (
+		typeof candidate.kind === 'string' &&
+		(RUNTIME_CONTEXT_ORIGIN_KINDS as readonly string[]).includes(candidate.kind) &&
+		Array.isArray(candidate.jobIds) &&
+		candidate.jobIds.length <= MAX_RUNTIME_CONTEXT_ORIGIN_JOBS &&
+		candidate.jobIds.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)
+	)
+}
 
 export type UserMessageSource =
 	| GoalRoundMessageSource
@@ -487,13 +521,18 @@ export function isRuntimeContextMessageSource(
 		readonly kind?: unknown
 		readonly deliveryRef?: unknown
 		readonly key?: unknown
+		readonly origins?: unknown
 	}
 	return (
 		candidate.type === 'runtime-context' &&
 		typeof candidate.kind === 'string' &&
 		(RUNTIME_CONTEXT_MESSAGE_KINDS as readonly string[]).includes(candidate.kind) &&
 		(candidate.deliveryRef === undefined || isInboundDeliveryRef(candidate.deliveryRef)) &&
-		(candidate.key === undefined || isTurnContextKey(candidate.key))
+		(candidate.key === undefined || isTurnContextKey(candidate.key)) &&
+		(candidate.origins === undefined ||
+			(Array.isArray(candidate.origins) &&
+				candidate.origins.length <= RUNTIME_CONTEXT_ORIGIN_KINDS.length &&
+				candidate.origins.every(isRuntimeContextOrigin)))
 	)
 }
 
@@ -712,10 +751,14 @@ export function createUserMessage(
 export function createRuntimeContextMessage(
 	content: string,
 	kind: RuntimeContextMessageKind,
+	origins?: readonly RuntimeContextOrigin[],
 ): UserMessage {
 	return createUserMessage(content, undefined, {
 		type: 'runtime-context',
 		kind,
+		...(origins?.some((origin) => origin.jobIds.length > 0)
+			? { origins: origins.filter((origin) => origin.jobIds.length > 0) }
+			: {}),
 	})
 }
 

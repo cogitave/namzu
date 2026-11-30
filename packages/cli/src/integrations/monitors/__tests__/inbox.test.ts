@@ -6,7 +6,12 @@ import {
 } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
-import { type SessionMonitorEvent, createMonitorInbox, monitorEventText } from '../inbox.js'
+import {
+	type SessionMonitorEvent,
+	createMonitorInbox,
+	mergeOrigins,
+	monitorEventText,
+} from '../inbox.js'
 
 function event(seq: number, text = 'deploy failed'): SessionMonitorEvent {
 	return {
@@ -129,5 +134,98 @@ describe('the monitor inbox', () => {
 		off()
 		inbox.addEvent(event(2))
 		expect(calls).toBe(1)
+	})
+})
+
+function command(patch: Partial<BackgroundJob> = {}): BackgroundJob {
+	return {
+		id: 'b00000002',
+		owner: 'session',
+		command: 'sh ./login.sh',
+		status: 'exited',
+		startedAt: 1_000,
+		exitedAt: 15_000,
+		exitCode: 0,
+		outputFile: '/tmp/jobs/login.out',
+		...patch,
+	}
+}
+
+describe('the inbox and a background command that ended', () => {
+	it('keeps one notice in the kernel words, with how long it ran and where its output is, and wakes an idle host', () => {
+		const inbox = createMonitorInbox()
+		inbox.addExit(command(), { chunk: 'signed in\n', nextOffset: 10, droppedBytes: 0 })
+		const { ids, text, origins } = inbox.peek()
+		expect(ids).toEqual(['b00000002'])
+		expect(text).toContain('Background job b00000002 (sh ./login.sh) exited with code 0')
+		expect(text).toContain('after 14s')
+		expect(text).toContain('Its output is saved to /tmp/jobs/login.out')
+		// The output is the job's, so it is inside the untrusted frame.
+		expect(text).toMatch(/namzu-untrusted/)
+		expect(text).toContain('signed in')
+		expect(origins).toEqual([{ kind: 'job-exit', jobIds: ['b00000002'] }])
+		expect(inbox.wakes()).toBe(true)
+	})
+
+	it('is told once: taken, or acknowledged by the kernel before or after it arrived', () => {
+		const inbox = createMonitorInbox()
+		inbox.addExit(command())
+		expect(inbox.take().ids).toEqual(['b00000002'])
+		expect(inbox.take().text).toBeUndefined()
+		// The same exit announced again after it was taken is not offered again.
+		inbox.addExit(command())
+		expect(inbox.size).toBe(0)
+
+		const waited = createMonitorInbox()
+		waited.addExit(command({ id: 'b00000003' }))
+		// The model read it to its end (wait_for_job, job read): the kernel acknowledges that id.
+		waited.acknowledge(['b00000003'])
+		expect(waited.size).toBe(0)
+		expect(waited.wakes()).toBe(false)
+		const early = createMonitorInbox()
+		early.acknowledge(['b00000004'])
+		early.addExit(command({ id: 'b00000004' }))
+		expect(early.size).toBe(0)
+		expect(early.wakes()).toBe(false)
+	})
+
+	it('keeps a stop for the next turn and never wakes one', () => {
+		const inbox = createMonitorInbox()
+		inbox.addExit(command({ status: 'killed', exitCode: undefined, signal: 'SIGTERM' }))
+		expect(inbox.size).toBe(1)
+		expect(inbox.wakes()).toBe(false)
+		expect(inbox.peek().text).toContain('was stopped')
+	})
+
+	it('names each kind of news with its jobs, and merges repeats', () => {
+		const inbox = createMonitorInbox()
+		inbox.addEvent(event(1))
+		inbox.addEvent(event(2))
+		inbox.addExit(command())
+		expect(inbox.take().origins).toEqual([
+			{ kind: 'job-event', jobIds: ['b00000001'] },
+			{ kind: 'job-exit', jobIds: ['b00000002'] },
+		])
+		expect(
+			mergeOrigins([
+				{ kind: 'job-exit', jobIds: ['a'] },
+				{ kind: 'job-event', jobIds: ['b'] },
+				{ kind: 'job-exit', jobIds: ['a', 'c'] },
+			]),
+		).toEqual([
+			{ kind: 'job-exit', jobIds: ['a', 'c'] },
+			{ kind: 'job-event', jobIds: ['b'] },
+		])
+	})
+
+	it('tells a screen about each event once, even one the kernel already delivered', () => {
+		const inbox = createMonitorInbox()
+		const seen: string[] = []
+		inbox.onEvent?.((e) => seen.push(e.id))
+		inbox.addEvent(event(1))
+		inbox.acknowledge(['b00000001:1'])
+		inbox.addEvent(event(1))
+		inbox.addEvent(event(2))
+		expect(seen).toEqual(['b00000001:1', 'b00000001:2'])
 	})
 })

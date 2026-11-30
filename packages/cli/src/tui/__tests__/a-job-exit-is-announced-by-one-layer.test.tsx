@@ -180,7 +180,11 @@ it('does not re-announce a job exit that landed while a turn was open', async ()
 	expect(lastMessages[2]?.text).toContain('Background jobs that ended')
 	expect(lastMessages[2]?.text).toContain('b00000002')
 	expect(lastMessages[2]?.text).not.toContain('b00000001')
-	expect(lastMessages[2]?.source).toEqual({ type: 'runtime-context', kind: 'job-exit' })
+	expect(lastMessages[2]?.source).toEqual({
+		type: 'runtime-context',
+		kind: 'job-exit',
+		origins: [{ kind: 'job-exit', jobIds: ['b00000002'] }],
+	})
 	// Said once: it is not in the context of the wake turn as well.
 	expect(contextAt(2)).not.toContain('b00000002')
 	await say(screen, 'third', 4)
@@ -210,7 +214,11 @@ it('wakes the model with an exit that landed after the final tool result', async
 	// The turn ended with the exit unacknowledged: the session starts the next one itself.
 	await waitUntil(screen, () => sends.length >= 2)
 	expect(lastMessages[1]?.text).toContain('b00000001')
-	expect(lastMessages[1]?.source).toEqual({ type: 'runtime-context', kind: 'job-exit' })
+	expect(lastMessages[1]?.source).toEqual({
+		type: 'runtime-context',
+		kind: 'job-exit',
+		origins: [{ kind: 'job-exit', jobIds: ['b00000001'] }],
+	})
 	await say(screen, 'second', 3)
 	expect(contextAt(2)).not.toContain('b00000001')
 })

@@ -35,6 +35,7 @@ import {
 	type PluginModelSwitchInfo,
 	type ReasoningEffort,
 	type RuntimeContextMessageKind,
+	type RuntimeContextOrigin,
 	SKILL_TOOL_NAME,
 	type SessionGoal,
 	SessionGoalActivation,
@@ -195,6 +196,7 @@ import {
 	approveShownMcpServers,
 	pendingServersMessage,
 } from '../integrations/mcp/project-approval.js'
+import { mergeOrigins } from '../integrations/monitors/inbox.js'
 import { playMoment, soundFor } from '../integrations/notifications/sound.js'
 import {
 	type TerminalNotification,
@@ -651,6 +653,7 @@ import {
 	type ModelSwitchRequest,
 	resolveModelSwitch,
 } from './model-switch.js'
+import { createMonitorEventTracker, monitorRunningNote } from './monitor-event-rows.js'
 import { reducedMotion, useReducedMotion } from './motion.js'
 import { nextTask, nextTaskLine } from './next-task.js'
 import { noticeDisplay } from './notice-display.js'
@@ -2389,6 +2392,25 @@ function AppBody({
 			if (previousSessionRef.current !== session) return
 			setNoticeVersion((version) => version + 1)
 		})
+		// What a monitor says is drawn as it arrives, in the batches the model
+		// reads, before any turn it starts: the row is the reason for that turn.
+		const eventRows = createMonitorEventTracker()
+		const offEvents = session.monitors?.onEvent?.((event) => {
+			if (previousSessionRef.current !== session) return
+			const { rows, delivered } = eventRows.next(event)
+			for (const row of rows) {
+				pushMessage('system', row.text, false, undefined, row.detail)
+			}
+			if (event.kind === 'output') {
+				setMessages((rowsNow) =>
+					rowsNow.map((message) =>
+						message.shell?.jobId === event.jobId
+							? { ...message, shell: { ...message.shell, note: monitorRunningNote(delivered) } }
+							: message,
+					),
+				)
+			}
+		})
 		const offExits = session.onJobExit((job) => {
 			// The visible running-shell count belongs to the session even when
 			// the kernel owns this exit's model/transcript notice.
@@ -2431,6 +2453,7 @@ function AppBody({
 		})
 		return () => {
 			offMonitors?.()
+			offEvents?.()
 			offExits()
 		}
 	}, [session])
@@ -12303,6 +12326,8 @@ function AppBody({
 			// What ended is taken now, at admission, so a turn that was already
 			// running has had its chance to take it first and nothing is said twice.
 			let noticeKind: RuntimeContextMessageKind = 'task-completion'
+			// Which background jobs a wake turn's message speaks for, recorded beside its text.
+			let noticeOrigins: RuntimeContextOrigin[] = []
 			if (prompt.kind === 'notice') {
 				const { ended, jobLines, workflowIds } = wakeLedgerRef.current.takeForWake(session)
 				markOrphanNoticesDelivered(workflowIds)
@@ -12316,6 +12341,12 @@ function AppBody({
 					return
 				}
 				if (ended.length === 0) noticeKind = 'job-exit'
+				noticeOrigins = [
+					...(monitorNotice?.origins ?? []),
+					...(jobLines.length > 0
+						? [{ kind: 'job-exit' as const, jobIds: jobLines.map(([id]) => id) }]
+						: []),
+				]
 				text = [
 					...ended,
 					...(monitorNotice?.text ? [monitorNotice.text] : []),
@@ -12384,7 +12415,11 @@ function AppBody({
 								kind: prompt.mail.from.kind === 'person' ? 'person-message' : 'peer-message',
 							}
 						: prompt.kind === 'notice'
-							? { type: 'runtime-context', kind: noticeKind }
+							? {
+									type: 'runtime-context',
+									kind: noticeKind,
+									...(noticeOrigins.length > 0 ? { origins: mergeOrigins(noticeOrigins) } : {}),
+								}
 							: undefined,
 			)
 			// The pasted stretches stay at the same offsets: what follows `text` in

@@ -108,6 +108,7 @@ vi.mock('../agent.js', async (importOriginal) => {
 			monitors: {
 				addEvent: (e) => inbox.addEvent(e),
 				addEnd: (j, s) => inbox.addEnd(j, s),
+				addExit: (j, o) => inbox.addExit(j, o),
 				acknowledge: (ids) => inbox.acknowledge(ids),
 				peek: () => inbox.peek(),
 				take: () => inbox.take(),
@@ -116,6 +117,7 @@ vi.mock('../agent.js', async (importOriginal) => {
 					return inbox.size
 				},
 				onChange: (l) => inbox.onChange(l),
+				onEvent: (l) => inbox.onEvent?.(l) ?? (() => {}),
 				running: () => watching,
 				stats: () => ({ stdoutChars: 0 }),
 			},
@@ -225,10 +227,15 @@ it('wakes an idle session with a monitor event, in the untrusted envelope, and s
 	expect(lastMessages[1]?.source).toEqual({
 		type: 'runtime-context',
 		kind: 'job-exit',
+		origins: [{ kind: 'job-event', jobIds: ['b00000009'] }],
 	})
-	// No transcript row per event, and no raw job id in what the person reads.
-	expect(screen.scrollback().join('\n')).not.toContain('DEPLOY_FAILED')
-	expect(screen.scrollback().join('\n')).not.toContain('b00000009')
+	// One dim transcript row for the event, in the person's words, and no raw job id.
+	await waitUntil(screen, () =>
+		screen.scrollback().join('\n').includes('Monitor event: DEPLOY_FAILED · errors in deploy log'),
+	)
+	const drawn = screen.scrollback().join('\n')
+	expect(drawn.split('Monitor event: DEPLOY_FAILED').length - 1).toBe(1)
+	expect(drawn).not.toContain('b00000009')
 
 	await say(screen, 'later', 3)
 	expect(lastMessages[2]?.text).toBe('later')
@@ -342,4 +349,41 @@ it('does not wake an idle session for a stop the operator asked for, and tells i
 	expect(contextAt(1)).toContain('errors in deploy log')
 	expect(contextAt(1)).toContain('stopped')
 	expect(wakeTurns()).toBe(0)
+})
+
+it('wakes an idle session with a background command that ended, naming the job in the record', async () => {
+	jobs = [
+		{
+			id: 'b00000010',
+			owner: 'session',
+			command: 'sh ./build.sh',
+			status: 'running',
+			startedAt: 0,
+		},
+	]
+	const screen = await renderToScreen(<App ctx={ctx} />, {
+		cols: 120,
+		rows: 40,
+		scrollback: 200,
+	})
+	mounted = screen
+	await waitUntil(screen, () => screen.scrollback().join('\n').includes('a-model'))
+	await say(screen, 'first', 1)
+
+	announce?.({ ...jobs[0], status: 'exited', exitedAt: 14_000, exitCode: 0 } as BackgroundJob)
+	await waitUntil(screen, () => sends.length >= 2)
+	expect(lastMessages[1]?.text).toContain('b00000010')
+	expect(lastMessages[1]?.source).toEqual({
+		type: 'runtime-context',
+		kind: 'job-exit',
+		origins: [{ kind: 'job-exit', jobIds: ['b00000010'] }],
+	})
+	// The person reads a dim row with how long it ran, never the job id.
+	await waitUntil(screen, () =>
+		screen
+			.scrollback()
+			.join('\n')
+			.includes('Background command "sh ./build.sh" finished (exit code 0)'),
+	)
+	expect(screen.scrollback().join('\n')).not.toContain('b00000010')
 })

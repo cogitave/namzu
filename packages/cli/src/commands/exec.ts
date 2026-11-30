@@ -511,6 +511,7 @@ async function execPrint(
 				}
 			: { sessionId, ephemeral: true }),
 		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
+		jobExitsInInbox: true,
 		rules: browserRun ? browserRun.rules : permissions.rules,
 		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(refusedTools.length > 0 ? { withheldTools: refusedTools } : {}),
@@ -955,7 +956,9 @@ async function execPrint(
 				[
 					...(history ?? [...prior, firstMessage, createAssistantMessage(before)]),
 					...(workflowReport !== undefined ? [reportMessage(workflowReport)] : []),
-					...(monitorReport !== undefined ? [monitorReportMessage(monitorReport)] : []),
+					...(monitorReport !== undefined
+						? [monitorReportMessage(monitorReport, monitorWatch?.lastOrigins)]
+						: []),
 				],
 				spendLimitUsd > 0
 					? { ...turnOptions, limits: { costLimitUsd: spendLimitUsd - closedTurnsUsd } }

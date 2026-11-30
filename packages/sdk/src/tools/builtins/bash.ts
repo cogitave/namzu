@@ -755,6 +755,8 @@ const BashToolBase = defineTool({
 						...(job.outputFile === undefined ? {} : { outputFile: job.outputFile }),
 					},
 					facts: { kind: 'command', command: input.command, background: true, jobId: job.id },
+					// Only started: what the job does is told by its own exit notice.
+					launched: true,
 				}
 			} catch (err) {
 				// The per-owner cap, most likely. A refusal that names the limit
