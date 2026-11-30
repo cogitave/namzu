@@ -964,7 +964,7 @@ export function NotificationsSection({ settings }: { settings: DesktopSettingsCo
 			)}
 			{levelRow(
 				'notify-sound',
-				saved?.notificationSound ?? 'none',
+				saved?.notificationSound ?? 'system',
 				(value) => void settings.change({ notificationSound: value as NoticeSound }),
 			)}
 		</>
@@ -1373,7 +1373,7 @@ export function AgentSleepRows({ settings }: Pick<SectionProps, 'settings'>) {
 			<CatalogueRow id="keep-awake-working">
 				<Switch
 					label={labelOf('keep-awake-working')}
-					checked={saved?.keepAwakeWhileWorking ?? false}
+					checked={saved?.keepAwakeWhileWorking ?? true}
 					disabled={!saved}
 					onChange={(value) => void settings.change({ keepAwakeWhileWorking: value })}
 				/>
@@ -1381,7 +1381,7 @@ export function AgentSleepRows({ settings }: Pick<SectionProps, 'settings'>) {
 			<CatalogueRow id="keep-awake-battery" child>
 				<Switch
 					label={labelOf('keep-awake-battery')}
-					checked={saved?.keepAwakeOnBattery ?? false}
+					checked={saved?.keepAwakeOnBattery ?? true}
 					disabled={!saved || !saved.keepAwakeWhileWorking}
 					onChange={(value) => void settings.change({ keepAwakeOnBattery: value })}
 				/>
