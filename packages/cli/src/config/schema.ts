@@ -346,6 +346,19 @@ export interface WorktreesCliConfig {
 	readonly location?: string
 	/** Folders of the project a new worktree holds; the rest is left out of its files. */
 	readonly sparseFolders?: readonly string[]
+	/**
+	 * What a new worktree starts from: `head` (default) is the committed HEAD of the checkout you run
+	 * it in, so unpushed commits are present; `default` is the remote's default branch (`origin`),
+	 * fetched first, for a clean start. When the remote cannot be reached the last fetched copy is
+	 * used, and with none, HEAD, with a notice.
+	 */
+	readonly baseRef?: 'head' | 'default'
+	/**
+	 * Folders of the main checkout, written from its top (`node_modules`), that a new worktree links
+	 * to instead of copying or reinstalling. None by default. A folder that is absolute, leaves the
+	 * project, or whose real place is outside it is refused.
+	 */
+	readonly symlinkDirectories?: readonly string[]
 }
 
 /** How long a conversation sits idle before it is archived. */
@@ -1022,6 +1035,26 @@ export interface NamzuCliConfig {
 	 * `--add-dir` and `/add dir` add to this list for one launch or session.
 	 */
 	readonly additionalDirectories?: readonly string[]
+	/**
+	 * Instruction files to leave out, as absolute paths or globs (`**`, `*`, `?`, `{a,b}`) matched
+	 * against the file's absolute path with forward slashes; a leading `~/` is your home folder and a
+	 * path with no glob characters is also taken relative to the project. Lists from several files are
+	 * combined. Applies to the project's own files (`AGENTS.md`, `AGENTS.local.md`, rules and what they
+	 * include); the file in your Namzu home is never left out by it.
+	 */
+	readonly instructionExcludes?: readonly string[]
+	/**
+	 * Tell the model the repository facts (branch, worktree, `git status` and recent commits).
+	 * Default `true`; `false` leaves them out and the model reads them with a tool when it needs them.
+	 * `NAMZU_INCLUDE_GIT_INSTRUCTIONS` and `NAMZU_DISABLE_GIT_INSTRUCTIONS` override it.
+	 */
+	readonly includeGitInstructions?: boolean
+	/** The language replies are written in, by name, for example `Turkish`. Absent: follow the person's own. */
+	readonly language?: string
+	/** IANA zone for the times Namzu shows and tells the model, for example `Europe/Istanbul`. Absent: this computer's zone. An unknown name falls back to it. */
+	readonly timeZone?: string
+	/** `auto` (default: this computer's habit), `12-hour` or `24-hour`. */
+	readonly timeFormat?: 'auto' | '12-hour' | '24-hour'
 	/**
 	 * Screens to run against every tool result, by name.
 	 *

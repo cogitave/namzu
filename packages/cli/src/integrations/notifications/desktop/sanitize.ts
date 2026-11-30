@@ -20,7 +20,10 @@ const STRIPPED: readonly (readonly [number, number])[] = [
 	[0x2028, 0x202e], // line and paragraph separators, embeddings and overrides
 	[0x2060, 0x206f], // word joiner, invisible operators, isolates, deprecated formats
 	[0xfeff, 0xfeff], // byte-order mark
+	[0xfe00, 0xfe0f], // variation selectors
 	[0xfff9, 0xfffb], // interlinear annotations
+	[0xe0000, 0xe007f], // tag characters (invisible, can spell text)
+	[0xe0100, 0xe01ef], // variation selectors supplement
 ]
 
 function stripped(code: number): boolean {

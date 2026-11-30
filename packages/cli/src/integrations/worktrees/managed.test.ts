@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -230,5 +231,160 @@ describe('CLI managed Git worktrees', () => {
 		expect(notices).toHaveLength(1)
 		expect(notices[0]).toContain('kept in full')
 		await expect(manager.create('whole')).rejects.toThrow('already exists')
+	})
+	/** A repository with a bare "origin" one commit ahead of the local checkout, no network involved. */
+	function withOrigin(): { repo: string; stateRoot: string; remoteTip: string } {
+		const { repo, stateRoot } = fixture()
+		const bare = join(repo, '..', 'origin.git')
+		git(repo, 'branch', '-M', 'main')
+		execFileSync('git', ['clone', '-q', '--bare', repo, bare])
+		git(repo, 'remote', 'add', 'origin', bare)
+		git(repo, 'fetch', '-q', 'origin')
+		git(repo, 'remote', 'set-head', 'origin', 'main')
+		// A second clone pushes a newer commit that the local repository has not fetched.
+		const other = join(repo, '..', 'other')
+		execFileSync('git', ['clone', '-q', bare, other])
+		writeFileSync(join(other, 'remote-only.txt'), 'new\n')
+		git(other, 'add', 'remote-only.txt')
+		git(
+			other,
+			'-c',
+			'user.name=Namzu Test',
+			'-c',
+			'user.email=test@example.com',
+			'commit',
+			'-qm',
+			'ahead',
+		)
+		git(other, 'push', '-q', 'origin', 'main')
+		const remoteTip = git(other, 'rev-parse', 'HEAD')
+		// A local commit that origin does not have.
+		writeFileSync(join(repo, 'local-only.txt'), 'local\n')
+		git(repo, 'add', 'local-only.txt')
+		git(
+			repo,
+			'-c',
+			'user.name=Namzu Test',
+			'-c',
+			'user.email=test@example.com',
+			'commit',
+			'-qm',
+			'local',
+		)
+		return { repo, stateRoot, remoteTip }
+	}
+
+	it('branches from HEAD by default, so a local commit is in the new worktree', async () => {
+		const { repo, stateRoot } = withOrigin()
+		const manager = await openManagedWorktrees(repo, { stateRoot, settings: {} })
+		const created = await manager.create('local')
+		expect(existsSync(join(created.path, 'local-only.txt'))).toBe(true)
+		expect(existsSync(join(created.path, 'remote-only.txt'))).toBe(false)
+	})
+
+	it("branches from the remote's default branch, fetched first, with baseRef default", async () => {
+		const { repo, stateRoot, remoteTip } = withOrigin()
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { baseRef: 'default' },
+		})
+		const created = await manager.create('fresh')
+		expect(git(created.path, 'rev-parse', 'HEAD')).toBe(remoteTip)
+		expect(existsSync(join(created.path, 'remote-only.txt'))).toBe(true)
+		expect(existsSync(join(created.path, 'local-only.txt'))).toBe(false)
+	})
+
+	it('uses the last fetched copy, with a notice, when the remote cannot be reached', async () => {
+		const { repo, stateRoot } = withOrigin()
+		const lastFetched = git(repo, 'rev-parse', 'refs/remotes/origin/main')
+		git(repo, 'remote', 'set-url', 'origin', join(repo, '..', 'gone.git'))
+		const notices: string[] = []
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { baseRef: 'default' },
+			onNotice: (line) => notices.push(line),
+		})
+		const created = await manager.create('offline')
+		expect(git(created.path, 'rev-parse', 'HEAD')).toBe(lastFetched)
+		expect(notices.join('\n')).toContain('Could not fetch origin/main')
+	})
+
+	it('starts from HEAD, with a notice, when there is no remote at all', async () => {
+		const { repo, stateRoot } = fixture()
+		const notices: string[] = []
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { baseRef: 'default' },
+			onNotice: (line) => notices.push(line),
+		})
+		const created = await manager.create('nowhere')
+		expect(git(created.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'HEAD'))
+		expect(notices.join('\n')).toContain('starts from HEAD')
+	})
+
+	it('links the chosen folders of the main checkout into a new worktree', async () => {
+		const { repo, stateRoot } = fixture()
+		mkdirSync(join(repo, 'node_modules', 'dep'), { recursive: true })
+		writeFileSync(join(repo, 'node_modules', 'dep', 'index.js'), 'x\n')
+		const notices: string[] = []
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { symlinkDirectories: ['node_modules', 'missing'] },
+			onNotice: (line) => notices.push(line),
+		})
+		const created = await manager.create('linked')
+		expect(lstatSync(join(created.path, 'node_modules')).isSymbolicLink()).toBe(true)
+		expect(realpathSync(join(created.path, 'node_modules'))).toBe(
+			realpathSync(join(repo, 'node_modules')),
+		)
+		expect(existsSync(join(created.path, 'node_modules', 'dep', 'index.js'))).toBe(true)
+		expect(existsSync(join(created.path, 'missing'))).toBe(false)
+		expect(notices).toEqual([])
+	})
+
+	it('keeps a linked folder out of git status so the new worktree starts clean', async () => {
+		const { repo, stateRoot } = fixture()
+		writeFileSync(join(repo, '.gitignore'), 'node_modules/\n')
+		git(repo, 'add', '.gitignore')
+		git(repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'ignore')
+		mkdirSync(join(repo, 'node_modules', 'dep'), { recursive: true })
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { symlinkDirectories: ['node_modules'] },
+		})
+		const created = await manager.create('clean-link')
+		expect(lstatSync(join(created.path, 'node_modules')).isSymbolicLink()).toBe(true)
+		expect(git(created.path, 'status', '--porcelain')).toBe('')
+		expect(created.dirty).toBe(false)
+	})
+
+	it('refuses to link a folder that is absolute, leaves the project, or really lives outside it', async () => {
+		const { repo, stateRoot } = fixture()
+		const outside = join(repo, '..', 'outside')
+		mkdirSync(outside)
+		symlinkSync(outside, join(repo, 'escape'), 'dir')
+		const notices: string[] = []
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { symlinkDirectories: [outside, '../outside', 'escape', '.git'] },
+			onNotice: (line) => notices.push(line),
+		})
+		const created = await manager.create('contained')
+		expect(existsSync(join(created.path, 'escape'))).toBe(false)
+		expect(existsSync(join(created.path, 'outside'))).toBe(false)
+		expect(notices).toHaveLength(4)
+		expect(notices.join('\n')).toContain('outside the project')
+		// The worktree's own Git link is untouched.
+		expect(lstatSync(join(created.path, '.git')).isFile()).toBe(true)
+	})
+
+	it('leaves a folder alone that the worktree already holds from Git', async () => {
+		const { repo, stateRoot } = fixture()
+		const manager = await openManagedWorktrees(repo, {
+			stateRoot,
+			settings: { symlinkDirectories: ['tracked.txt'] },
+		})
+		const created = await manager.create('tracked')
+		expect(lstatSync(join(created.path, 'tracked.txt')).isSymbolicLink()).toBe(false)
 	})
 })

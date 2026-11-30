@@ -36,7 +36,6 @@ export const COMMON_UNUSED_DIRS: readonly string[] = [
 	'themes',
 	'monitors',
 	'workflows',
-	'bin',
 ]
 
 /**

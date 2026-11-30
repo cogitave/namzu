@@ -1,4 +1,4 @@
-import type { PeerSessionState } from '@namzu/sdk'
+import type { PeerAgentNode, PeerSessionState } from '@namzu/sdk'
 import type { PaneSession } from './session.js'
 import { type Dot, type SessionActivity, aggregateDot, deriveActivity, dotFor } from './status.js'
 import {
@@ -67,6 +67,10 @@ export class Entry {
 	checking = false
 	/** When its activity last changed, as a count that only grows; the priority order puts the newest first. */
 	changedAt = 0
+	/** When its activity last changed (epoch ms); the agents screen shows how long ago. */
+	activityAt = Date.now()
+	/** The session's own agents, workflows, teammates and tasks, as its record last listed them. */
+	agents: readonly PeerAgentNode[] = []
 	private seen: SessionActivity = 'not-started'
 
 	constructor(
@@ -216,7 +220,10 @@ export class Roster {
 	update(entry: Entry): void {
 		const before = entry.observe()
 		const now = entry.activity()
-		if (before !== now) entry.changedAt = ++this.ticks
+		if (before !== now) {
+			entry.changedAt = ++this.ticks
+			entry.activityAt = Date.now()
+		}
 		if ((before === 'working' || before === 'needs-approval') && now === 'idle') {
 			if (!this.isVisible(entry)) entry.unseen = true
 		}
