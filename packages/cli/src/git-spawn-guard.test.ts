@@ -15,7 +15,6 @@ const PACKAGES = resolve(__dirname, '../..')
 const EXEMPT: Readonly<Record<string, string>> = {
 	'cli/src/__fixtures__/git-repo.ts': 'builds a throw-away test repository',
 	'desktop/src/main/new-project.ts': '`git init` in a folder the person just created',
-	'cli/src/tui/placeholder-examples.ts': 'example text for the input box, starts nothing',
 	'sdk/src/tools/git-config-env.ts': 'defines the helpers',
 	'sdk/src/tools/command-shell.ts': 'a shell the caller already gave the settings',
 	'sdk/src/plugin/shell-hook-command.ts': 'reads hook command text, starts nothing',
@@ -26,6 +25,17 @@ const SAFE = /hostGitEnv|withSafeGitConfig|withHostGitConfig/
 // A spawn call whose first argument is the literal program `git`.
 const STARTS_GIT =
 	/\b(?:execFile|execFileSync|spawn|spawnSync|execa|execaSync|nodeSpawn)\s*(?:<[^>]*>)?\(\s*['"`]git['"`]/
+
+// The text of the call that starts at `from` (up to its matching paren).
+function callText(text: string, from: number): string {
+	const open = text.indexOf('(', from)
+	let depth = 0
+	for (let i = open; i < text.length; i++) {
+		if (text[i] === '(') depth++
+		else if (text[i] === ')' && --depth === 0) return text.slice(from, i + 1)
+	}
+	return text.slice(from)
+}
 
 function* sources(dir: string): Generator<string> {
 	for (const name of readdirSync(dir)) {
@@ -50,7 +60,12 @@ describe('git started by the host', () => {
 				const key = relative(PACKAGES, file).split('\\').join('/')
 				if (EXEMPT[key] !== undefined) continue
 				const text = readFileSync(file, 'utf8')
-				if (STARTS_GIT.test(text) && !SAFE.test(text)) offenders.push(key)
+				const global = new RegExp(STARTS_GIT.source, 'g')
+				for (const m of text.matchAll(global)) {
+					if (!SAFE.test(callText(text, m.index ?? 0))) {
+						offenders.push(`${key}:${text.slice(0, m.index).split('\n').length}`)
+					}
+				}
 			}
 		}
 		expect(offenders).toEqual([])
