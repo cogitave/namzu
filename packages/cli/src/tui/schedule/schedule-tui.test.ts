@@ -1097,11 +1097,13 @@ describe('the schedule tool’s host', () => {
 	})
 
 	it('binds a job to a named live session in its folder, shows it, and refuses one that is not there', async () => {
+		// The session registers under the same environment the tool's host reads, as a terminal and
+		// the schedule tool inside it do: a runner that sets XDG_RUNTIME_DIR puts both in that folder.
 		const peers = await openLivePeers({
 			home: sb.home,
 			cwd: sb.project,
 			version: 'test',
-			env: {},
+			env: process.env,
 			mode: () => 'auto',
 			owner: () => 0,
 			state: () => 'idle' as const,
