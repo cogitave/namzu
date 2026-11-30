@@ -1043,7 +1043,7 @@ function git(
 		execFile(
 			'git',
 			[...args],
-			{ cwd, env, timeout: 15_000, windowsHide: true },
+			{ cwd, env: hostGitEnv(env), timeout: 15_000, windowsHide: true },
 			(error, stdout) => {
 				const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
 				done({ code, stdout: String(stdout ?? '') })

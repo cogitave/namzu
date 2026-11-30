@@ -121,6 +121,7 @@ import {
 } from '../authorization/skill-grant.js'
 import { withSessionChildMarker } from '../process/session-child.js'
 import { spawnHostShell } from '../tools/command-shell.js'
+import { withSafeGitConfig } from '../tools/git-config-env.js'
 import type { PluginId } from '../types/ids/index.js'
 import type {
 	PluginCompactionInfo,
@@ -1088,13 +1089,14 @@ export function runShellHook(
 					? // The exec form: no shell reads `command` or any argument.
 						spawn(placed.command, [...placed.args], {
 							cwd: input.cwd,
-							env: withSessionChildMarker(env),
+							env: withSessionChildMarker(withSafeGitConfig(env)),
 							stdio: ['pipe', 'pipe', 'pipe'],
 							detached,
 						})
 					: spawnHostShell(placed.command, {
 							cwd: input.cwd,
-							env,
+							// A hook's own `git status` in a planted folder must not run its program.
+							env: withSafeGitConfig(env),
 							stdio: ['pipe', 'pipe', 'pipe'],
 							detached,
 							// A hook has always run under `sh`, whatever shell the `bash` tool

@@ -124,4 +124,17 @@ describe('isProtectedPath', () => {
 		expect(isProtectedPath('/repo/.namzu/settings.local.json')).toBe(true)
 		expect(isProtectedPath('/repo/sub/.namzu/settings.local.json')).toBe(true)
 	})
+
+	it('sees the Windows spellings of .git', () => {
+		for (const path of [
+			'a/.git./config',
+			'a/.git /config',
+			'a/GIT~1/config',
+			'a/.git::$INDEX_ALLOCATION/config',
+		]) {
+			expect(isProtectedPath(path), path).toBe(true)
+		}
+		expect(isProtectedPath('a/gitignore.txt')).toBe(false)
+		expect(isProtectedPath('a/src/./b')).toBe(false)
+	})
 })

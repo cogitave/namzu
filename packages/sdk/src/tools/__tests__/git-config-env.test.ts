@@ -135,6 +135,26 @@ describe('the git settings every command a session starts carries', () => {
 		expect(isGitProgram('sh')).toBe(false)
 	})
 
+	it('keeps a caller entry when the count has a sign git accepts', () => {
+		const out = withSafeGitConfig({
+			GIT_CONFIG_COUNT: '+1',
+			GIT_CONFIG_KEY_0: 'credential.helper',
+			GIT_CONFIG_VALUE_0: 'store',
+		})
+		expect(pairs(out)[0]).toEqual(['credential.helper', 'store'])
+		expect(out.GIT_CONFIG_COUNT).toBe('3')
+	})
+
+	it('starts after the highest entry when the count is unreadable', () => {
+		const out = withSafeGitConfig({
+			GIT_CONFIG_COUNT: '99999',
+			GIT_CONFIG_KEY_0: 'credential.helper',
+			GIT_CONFIG_VALUE_0: 'store',
+		})
+		expect(pairs(out)[0]).toEqual(['credential.helper', 'store'])
+		expect(pairs(out).map((p) => p[0])).toContain('safe.bareRepository')
+	})
+
 	it('is generic over its entries', () => {
 		expect(pairs(withGitConfig({}, [['a.b', 'c']]))).toEqual([['a.b', 'c']])
 	})

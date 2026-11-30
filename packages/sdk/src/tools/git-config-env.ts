@@ -20,9 +20,9 @@
  *
  * The entries are appended after whatever `GIT_CONFIG_COUNT` the caller
  * already set, so a caller's own entries survive and these win a key they
- * share. Applying the helper twice changes nothing. A count that is not a
- * non-negative whole number is not trusted: it is read as zero, so the
- * settings still apply.
+ * share. Applying the helper twice changes nothing. A count git reads
+ * (`+1`, spaces around it) is honoured; one it cannot use is replaced, and the
+ * new entries go after the highest index already in the environment.
  *
  * git older than 2.31 ignores `GIT_CONFIG_COUNT`, and older than 2.38 does not
  * know `safe.bareRepository`; there the helper is inert, not harmful.
@@ -51,12 +51,23 @@ export function hostGitConfig(platform: NodeJS.Platform = process.platform): Git
 // hostile value from making the helper loop.
 const MAX_ENTRIES = 4096
 
-function readCount(raw: string | undefined): number {
+function readCount(raw: string | undefined): number | undefined {
 	if (raw === undefined) return 0
-	const text = raw.trim()
-	if (!/^\d+$/.test(text)) return 0
-	const n = Number(text)
-	return Number.isSafeInteger(n) && n <= MAX_ENTRIES ? n : 0
+	// The forms git's own number reader accepts: a leading sign and spaces.
+	const m = /^\s*\+?(\d+)\s*$/.exec(raw)
+	if (m === null) return undefined
+	const n = Number(m[1])
+	return Number.isSafeInteger(n) && n <= MAX_ENTRIES ? n : undefined
+}
+
+/** One past the highest `GIT_CONFIG_KEY_<n>` or `GIT_CONFIG_VALUE_<n>` the env holds. */
+function afterHighestIndex(env: Record<string, string | undefined>): number {
+	let next = 0
+	for (const k of Object.keys(env)) {
+		const m = /^GIT_CONFIG_(?:KEY|VALUE)_(\d{1,9})$/.exec(k)
+		if (m !== null) next = Math.max(next, Number(m[1]) + 1)
+	}
+	return next
 }
 
 function findKey(env: Record<string, string | undefined>, name: string): string | undefined {
@@ -75,7 +86,10 @@ export function withGitConfig<E extends Record<string, string | undefined>>(
 ): E {
 	const out: Record<string, string | undefined> = { ...env }
 	const countKey = findKey(out, 'GIT_CONFIG_COUNT')
-	const count = readCount(countKey === undefined ? undefined : out[countKey])
+	const parsed = readCount(countKey === undefined ? undefined : out[countKey])
+	// A count that cannot be read is not trusted, but the entries beside it are
+	// the caller's: start after them rather than over them.
+	const count = parsed ?? afterHighestIndex(out)
 	if (countKey !== undefined && countKey !== 'GIT_CONFIG_COUNT') delete out[countKey]
 
 	// The last value each key holds among the entries already there.
