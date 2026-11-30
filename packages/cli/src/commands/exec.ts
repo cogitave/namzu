@@ -75,6 +75,13 @@ import { resolveProgressNudge } from '../reminders/progress-nudge.js'
 import { refusedByLayers } from '../schedule/policy.js'
 import { useSkillHooksByName } from '../skills/use-hooks.js'
 import {
+	beginStartupRecord,
+	startupNow,
+	startupReady,
+	startupSpan,
+	startupTime,
+} from '../startup-record.js'
+import {
 	type TerminationHandling,
 	type TerminationSignal,
 	withTerminationHandling,
@@ -84,6 +91,7 @@ import { handedBackLines } from '../tui/outcome-line.js'
 import { hostCommandNames } from '../tui/slashCommands.js'
 import { describeTurnInterruption, retryAfterMs } from '../tui/turn-interruption.js'
 import { expandHeadlessCommand } from '../user-commands/store.js'
+import { CLI_VERSION } from '../version.js'
 import { headlessBrowser } from './exec-browser.js'
 import {
 	type ExecFlags,
@@ -327,7 +335,11 @@ async function execPrint(
 	// reasons that have nothing to do with what those tests are about.
 	const logging = contextLogging(ctx)
 	installCliLogging(createStderrSink(logging.format), logging.level)
-	const { probeAgentSession, createAgentSession } = await import('../tui/agent.js')
+	beginStartupRecord('exec', CLI_VERSION)
+	const { probeAgentSession, createAgentSession } = await startupTime(
+		'exec_setup.agent_import',
+		() => import('../tui/agent.js'),
+	)
 	const probe = await probeAgentSession()
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
@@ -500,6 +512,7 @@ async function execPrint(
 			? headlessBrowser(ctx.config, permissions.rules, sessions?.root)
 			: undefined
 	for (const message of browserRun?.diagnostics ?? []) ctx.formatter.error({ message })
+	const buildStartedAt = startupNow()
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
@@ -554,6 +567,8 @@ async function execPrint(
 			return nudge ? { progressNudge: nudge } : {}
 		})(),
 	})
+	startupSpan('session_build', buildStartedAt)
+	startupReady()
 	if (!session.hasProvider) {
 		await session.close()
 		await release()

@@ -15,7 +15,7 @@ rosters and do not inherit executable plugins.
 
 ## Enable loading
 
-Plugin loading is off by default. Set this in the user configuration
+Plugin loading is on by default. A plugin folder that a repository carries (`.namzu/plugins/` in a project) is the exception: it stays off until you turn that plugin on, and its code, tool modules, hooks and MCP servers do not run before then. To switch loading off, or to set the other keys, use the user configuration
 `$NAMZU_HOME/config.yaml` (`~/.namzu/config.yaml` by default), or in the trusted
 project's `.namzu/config.yaml`:
 
@@ -27,7 +27,7 @@ plugins:
   hookTimeoutMs: 30000
 ```
 
-Only the boolean `true` enables loading. These are file settings; environment
+Loading is on unless `enabled: false` is set. These are file settings; environment
 variables do not enable executable plugins. `allowedScopes` defaults to both
 scopes, `autoDiscovery` defaults to true after enablement, and `hookTimeoutMs`
 defaults to the SDK hook timeout. An empty scope list admits neither location.
@@ -385,7 +385,7 @@ the setting; moving it or changing its name gives it a separate identity.
 
 Each record is replaced atomically. Concurrent saves for separate plugins do
 not overwrite one another; for the same plugin the last complete save wins.
-An absent setting uses normal enabled-at-startup behavior. An unreadable or
+An absent setting means on for a user plugin and off for a plugin a project carries. An unreadable or
 invalid setting stops plugin startup rather than silently re-enabling code.
 The error includes the exact record path for repair or removal.
 

@@ -130,7 +130,7 @@ export async function readPluginInventory({
 			let startupEnabled: boolean | undefined
 			let startupError: string | undefined
 			try {
-				startupEnabled = settings.read({ rootDir, name: manifest.name })
+				startupEnabled = settings.read({ rootDir, name: manifest.name }, scope !== 'project')
 			} catch {
 				startupError = 'This plugin’s saved startup settings could not be read.'
 			}
