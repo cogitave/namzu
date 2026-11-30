@@ -1,0 +1,5 @@
+---
+"@namzu/cli": minor
+---
+
+A `deny` rule under `read` (a path, `**`, or the whole tool) now also refuses `edit` and `write` on the same path, new files included, and outranks any `edit` or `write` allow in the same table. This is a security tightening and a changed outcome: a config that denies reading a file but allows writing it (for example `read: { ".env": "deny" }` with `edit: { ".env": "allow" }`) now refuses the write, and there is no setting that keeps the old outcome for the same path; deny `edit` alone if you only meant to stop changes. The widened deny is deny-first and not ordered by specificity: a narrower `edit`, `write` or `read` allow does not lift it, so a `read` table of `"**": "deny"` plus an allowed `src/**` also refuses edits and writes under `src/`; leave the read deny off any path that must stay editable. `allow` and `ask` under `read` are unchanged, and a deny under `edit` still permits reading. New: `--permission-mode`, `/permissions` and `permissions.defaultMode` (not agent files or plugin manifests) also accept `default`, `acceptEdits`, `bypassPermissions` and `dontAsk` (the last means `strict`); the existing names work as before.

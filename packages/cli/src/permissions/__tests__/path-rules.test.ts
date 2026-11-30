@@ -68,7 +68,7 @@ describe('file rules read as paths', () => {
 	it('apply to the sibling tools: edit covers write, read covers search and listing', () => {
 		expect(decide({ edit: { '.env': 'deny' } }, 'write', '.env').decision).toBe('deny')
 		expect(decide({ read: { '.env': 'deny' } }, 'grep', '.env').decision).toBe('deny')
-		expect(decide({ read: { '.env': 'deny' } }, 'edit', '.env').decision).toBe('review')
+		expect(decide({ read: { '.env': 'deny' } }, 'edit', '.env').decision).toBe('deny')
 	})
 
 	it('apply to the notebook tool through its notebook_path, in every spelling', () => {
@@ -100,6 +100,26 @@ describe('file rules read as paths', () => {
 		const table: PermissionsConfig = { edit: { 'src/**': 'deny', 'src/gen/**': 'allow' } }
 		expect(decide(table, 'edit', 'src/gen/a.ts').decision).toBe('allow')
 		expect(decide(table, 'edit', 'src/a.ts').decision).toBe('deny')
+	})
+
+	it('keep a read deny over a narrower edit or write allow, and over a read allow for the same path', () => {
+		const allowlistStyle: PermissionsConfig = {
+			read: { '**': 'deny', 'src/**': 'allow' },
+			edit: { 'src/**': 'allow' },
+			write: { 'src/**': 'allow' },
+		}
+		expect(decide(allowlistStyle, 'read', 'src/a.ts').decision).toBe('allow')
+		expect(decide(allowlistStyle, 'edit', 'src/a.ts').decision).toBe('deny')
+		expect(decide(allowlistStyle, 'write', 'src/a.ts').decision).toBe('deny')
+		const carveOut: PermissionsConfig = {
+			read: { 'src/**': 'deny', 'src/gen/**': 'allow' },
+			edit: { 'src/gen/**': 'allow' },
+		}
+		expect(decide(carveOut, 'read', 'src/gen/a.ts').decision).toBe('allow')
+		expect(decide(carveOut, 'edit', 'src/gen/a.ts').decision).toBe('deny')
+		expect(decide({ read: 'deny', edit: { 'src/**': 'allow' } }, 'edit', 'src/a.ts').decision).toBe(
+			'deny',
+		)
 	})
 
 	it('treat an omitted search path as the working directory', () => {
@@ -173,5 +193,83 @@ describe('a rule on read also covers present_file', () => {
 		const table: PermissionsConfig = { read: { 'docs/**': 'allow' } }
 		expect(decideMany(table, ['docs/a.md', 'docs/b/c.md']).decision).toBe('allow')
 		expect(decideMany(table, ['docs/a.md', 'secret.txt']).decision).toBe('review')
+	})
+})
+
+describe('a deny on read also refuses changing the file', () => {
+	const table: PermissionsConfig = { read: { '.env': 'deny', 'secrets/**': 'deny' } }
+
+	it('refuses edit and write on the denied path, including a file that does not exist yet', () => {
+		for (const tool of ['edit', 'write']) {
+			expect(decide(table, tool, '.env').decision).toBe('deny')
+			expect(decide(table, tool, 'secrets/new-file.txt').decision).toBe('deny')
+		}
+	})
+
+	it('holds however the path is spelled', () => {
+		for (const spelling of ['./.env', '/work/app/.env', 'src/../.env', 'secrets/a/../b.txt']) {
+			expect(decide(table, 'write', spelling).decision).toBe('deny')
+		}
+		expect(
+			decide({ read: { '~/.ssh/**': 'deny' } }, 'write', '~/.ssh/authorized_keys').decision,
+		).toBe('deny')
+	})
+
+	it('wins over an allow on edit for the same path', () => {
+		const both: PermissionsConfig = { read: { '.env': 'deny' }, edit: { '**': 'allow' } }
+		expect(decide(both, 'edit', '.env').decision).toBe('deny')
+		expect(decide(both, 'edit', 'src/a.ts').decision).toBe('allow')
+	})
+
+	it('wins over an edit or write allow whatever order the keys are written in', () => {
+		const first: PermissionsConfig = { edit: { '.env': 'allow' }, read: { '.env': 'deny' } }
+		expect(decide(first, 'edit', '.env').decision).toBe('deny')
+		expect(decide(first, 'write', '.env').decision).toBe('deny')
+		const writeFirst: PermissionsConfig = { write: { '.env': 'allow' }, read: { '.env': 'deny' } }
+		expect(decide(writeFirst, 'write', '.env').decision).toBe('deny')
+		const broad: PermissionsConfig = {
+			edit: { 'src/**': 'allow' },
+			read: { 'src/secret/**': 'deny' },
+		}
+		expect(decide(broad, 'write', 'src/secret/x').decision).toBe('deny')
+		expect(decide(broad, 'edit', 'src/a.ts').decision).toBe('allow')
+	})
+
+	it('a whole-tool or all-wildcard read deny also refuses edit and write', () => {
+		for (const config of [
+			{ read: { '**': 'deny' } },
+			{ read: { '*': 'deny' } },
+			{ read: 'deny' },
+		] as PermissionsConfig[]) {
+			expect(decide(config, 'edit', '.env').decision).toBe('deny')
+			expect(decide(config, 'write', '.env').decision).toBe('deny')
+		}
+	})
+
+	it('leaves other paths alone', () => {
+		expect(decide(table, 'write', 'src/a.ts').decision).toBe('review')
+		expect(decide(table, 'edit', '.env.example').decision).toBe('review')
+	})
+
+	it('does not carry an allow or an ask on read over to writing', () => {
+		expect(decide({ read: { '.env': 'allow' } }, 'write', '.env').decision).toBe('review')
+		expect(decide({ read: { '.env': 'ask' } }, 'write', '.env').decision).toBe('review')
+	})
+
+	it('is one way: a deny on edit still lets the file be read', () => {
+		const editDeny: PermissionsConfig = { edit: { '.env': 'deny' } }
+		expect(decide(editDeny, 'write', '.env').decision).toBe('deny')
+		expect(decide(editDeny, 'read', '.env').decision).toBe('review')
+	})
+
+	it('follows a link to the denied file', () => {
+		const root = mkdtempSync(join(tmpdir(), 'namzu-path-rules-'))
+		const cwd = join(root, 'project')
+		mkdirSync(join(cwd, 'src'), { recursive: true })
+		writeFileSync(join(cwd, '.env'), 'x')
+		symlinkSync(join(cwd, '.env'), join(cwd, 'src', 'plain'))
+		expect(
+			decide({ read: { '.env': 'deny' } }, 'write', 'src/plain', { cwd, home: HOME }).decision,
+		).toBe('deny')
 	})
 })

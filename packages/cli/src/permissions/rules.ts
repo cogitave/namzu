@@ -32,6 +32,7 @@ import {
 	descendantPathBoundary,
 	isPathRuleTool,
 	pathRule,
+	readDenyWriteTools,
 } from './path-rules.js'
 
 /** What the operator wants to happen when a rule matches. */
@@ -425,7 +426,12 @@ export function compilePermissions(
 		}
 		if (isPermissionEffect(permission)) {
 			if (permission === 'allow') rules.push({ type: 'allow_by_name', toolNames: [tool] })
-			if (permission === 'deny') rules.push({ type: 'deny_by_name', toolNames: [tool] })
+			if (permission === 'deny') {
+				rules.push({ type: 'deny_by_name', toolNames: [tool] })
+				if (tool === 'read') {
+					descendantDenials.push({ type: 'deny_by_name', toolNames: [...readDenyWriteTools()] })
+				}
+			}
 			if (permission === 'ask') {
 				rules.push({
 					type: 'custom_pattern',
@@ -469,6 +475,9 @@ export function compilePermissions(
 			// "every call" and keeps the rule that says so.
 			if (isPathRuleTool(tool) && pattern.replaceAll('*', '') !== '') {
 				rules.push(pathRule(tool, pattern, effect, pathContext))
+				if (tool === 'read' && effect === 'deny') {
+					descendantDenials.push(pathRule(tool, pattern, effect, pathContext, readDenyWriteTools()))
+				}
 				if (effect !== 'allow') {
 					const boundary = descendantPathBoundary(tool, pattern, effect, pathContext)
 					if (boundary !== undefined) {
@@ -506,6 +515,9 @@ export function compilePermissions(
 						: commandRule(tool, 'url', pattern, effect === 'ask' ? 'review' : effect),
 				)
 				continue
+			}
+			if (tool === 'read' && effect === 'deny') {
+				descendantDenials.push({ type: 'deny_by_name', toolNames: [...readDenyWriteTools()] })
 			}
 			if (effect === 'ask') {
 				rules.push({
