@@ -570,7 +570,7 @@ export interface ProgressNudgeConfig {
 
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
-	/** Mount the `code_analysis` tool in the interactive terminal. Default `true`. */
+	/** Mount the `code_analysis` tool in the terminal, the desktop app and other ACP clients. Default `true`. */
 	readonly enabled?: boolean
 }
 

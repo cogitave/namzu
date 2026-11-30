@@ -443,6 +443,22 @@ describe('the tools each host offers, listed once', () => {
 		})
 	})
 
+	it('gives open_url no setting: only the host decides', () => {
+		expect(toolOptionsFromConfig({ codeAnalysis: { enabled: false } }, HOSTS.acpDesktop)).toEqual({
+			openUrl: true,
+		})
+	})
+
+	it('keeps the desktop table tied to what the ACP host mounts', () => {
+		const acp = read('../commands/acp.ts')
+		// offered: the save-skill tool is mounted by the host itself
+		expect(HOST_TOOL_OFFERS.acpDesktop.skill).toEqual(expect.any(String))
+		expect(acp).toContain('buildSaveSkillTool')
+		// withheld: no schedule or plan-approval mount in the host
+		for (const withheld of ['scheduleTool', 'exit_plan_mode', 'model_switch'])
+			expect(acp, withheld).not.toContain(withheld)
+	})
+
 	it('has the desktop host and the terminal read the resolver, not their own spelling', () => {
 		for (const file of ['../commands/acp.ts', '../tui/App.tsx'])
 			expect(read(file), file).toContain('toolOptionsFromConfig(')

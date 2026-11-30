@@ -432,6 +432,8 @@ export function capabilityOptionsFromConfig(
  *
  * What a host leaves out on purpose, and why (the per-host table is
  * `HOST_TOOL_OFFERS`, read by its guard test):
+ * - `open_url` has no setting of its own, as in the terminal: it is gated (network, not read-only), so a
+ *   project file that makes it open a page is asked about in the default modes;
  * - the schedule tool needs the schedule card in Desktop, which has its own change;
  * - plan approval, the model switch and the command tool each need a card or a composer to
  *   answer on, which the desktop app has not got (its "Plan only" mode already reads and plans);
@@ -470,13 +472,17 @@ export const HOST_TOOL_OFFERS: Readonly<
 	},
 	acpDesktop: {
 		code_analysis: true,
-		schedule: 'the schedule card is a separate Desktop change; offered when it lands',
+		schedule:
+			'the other desktop app offers scheduling tools; Namzu Desktop has no schedule card to confirm on yet, so it is withheld until one lands',
 		skill: 'the save-skill card already exists; the tool is mounted by the ACP host itself',
-		goals: 'a goal is set in the terminal, which also drives its rounds; Desktop has neither',
-		model_switch: 'Desktop has its own model picker and no answer card for the model asking',
+		goals:
+			'the other desktop app has a goal tool; Namzu sets a goal in the terminal, which also drives its rounds, and Desktop has neither',
+		model_switch:
+			'the other desktop app has a model-switch tool; Namzu Desktop has its own picker and no answer card for the model asking',
 		command: 'the command tool needs the terminal composer to run a command in',
 		open_url: true,
-		plan_mode: 'Desktop offers a "Plan only" mode that reads and plans; no approval card yet',
+		plan_mode:
+			'the other desktop app has a plan-approval tool (ExitPlanMode) with an approval card; Namzu Desktop has "Plan only" and no approval card yet',
 	},
 	acpBare: {
 		code_analysis: true,
