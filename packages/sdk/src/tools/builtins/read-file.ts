@@ -294,6 +294,10 @@ async function readMediaFile(
 			? await readPdfPages(buffer, input.pages, path, context.abortSignal)
 			: readNotebook(buffer, path)
 	if (!media.ok) return mediaFailure(path, buffer.length, media.message, sandboxed)
+	// A notebook shown whole is a read like any other: the body is what a later
+	// edit of it is checked against, and `notebook_edit` refuses a notebook the
+	// session has not read.
+	if (kind === 'notebook') context.fileReadTracker?.recordRead(path, buffer.toString('utf-8'))
 	const text = media.parts
 		.filter((part) => part.type === 'text')
 		.map((part) => part.text)

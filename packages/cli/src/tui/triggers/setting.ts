@@ -27,9 +27,7 @@ export function setComposerTriggers(on: boolean, opts: CascadeOptions = {}): str
 	} catch (error) {
 		return `${explainFailure(error, 'Could not save that setting.')} This conversation ${on ? 'reads' : 'ignores'} composer triggers until it ends.`
 	}
-	const saved = on
-		? 'Composer triggers are on: hypermode and save-as-skill words in a message act for that message, shown before you send it (alt+w drops one).'
-		: 'Composer triggers are off: words in a message are only words. /config triggers on turns them back on. /hypermode and /skills save still work.'
+	const saved = `Set Composer triggers to ${on ? 'on' : 'off'}`
 	let resolved: ReturnType<typeof loadConfigWithProvenance>
 	try {
 		resolved = loadConfigWithProvenance(opts)

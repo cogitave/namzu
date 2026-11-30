@@ -1,5 +1,5 @@
 import { CONTEXT_REQUEST } from '../shared/context-protocol.js'
-import { SCHEDULE_METHODS } from '../shared/schedule-protocol.js'
+import { SCHEDULE_ACTION_METHODS, SCHEDULE_METHODS } from '../shared/schedule-protocol.js'
 import { TERMINAL_METHODS } from '../shared/terminal-protocol.js'
 import { PAL_COMMUNICATION_METHODS } from './pal-communication.js'
 
@@ -68,6 +68,8 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	hooksView: ['namzu/hooks/list'],
 	/** The Scheduled screen reads jobs, one job, its history and the service state; nothing it asks changes a file. */
 	scheduleView: Object.values(SCHEDULE_METHODS),
+	/** Pause, resume, run now and delete go through the engine's own lifecycle functions; the app starts no scheduler. */
+	scheduleActions: Object.values(SCHEDULE_ACTION_METHODS),
 	standingInstructions: ['namzu/instructions/get', 'namzu/instructions/set'],
 	savedMemory: [
 		'namzu/memory/list',

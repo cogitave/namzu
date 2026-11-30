@@ -173,7 +173,7 @@ import {
 	resolveComposerModelChoice,
 	staleEffort,
 } from './model-choice.js'
-import { NavigationRail, SidebarFoot } from './navigation-rail.js'
+import { NavigationRail, ScheduledSidebarRow, SidebarFoot } from './navigation-rail.js'
 import {
 	type NewTabActionId,
 	type NewTabPlacement,
@@ -262,6 +262,8 @@ import { RecordingReview } from './record-review.js'
 import { RenameConversationDialog } from './rename-conversation-dialog.js'
 import { RestoreSkeleton } from './restore-skeleton.js'
 import { retryableReply } from './retry-reply.js'
+import { NEW_SCHEDULE_PROMPT } from './schedule-model.js'
+import { SchedulePage } from './schedule-page.js'
 import { readSessionPanelOpen, writeSessionPanelOpen } from './session-panel-state.js'
 import { SessionPanel } from './session-panel.js'
 import { type SessionServers, type SessionWork, sessionSummary } from './session-summary-model.js'
@@ -914,7 +916,7 @@ export function App({
 		return () => window.removeEventListener('keydown', key)
 	}, [toggleSidebar, commandOpen])
 	const setAppearance = onAppearanceChange
-	const [railSection, setRailSection] = useState<'spaces' | 'customize' | null>(null)
+	const [railSection, setRailSection] = useState<'spaces' | 'customize' | 'scheduled' | null>(null)
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
 	const [settingsFocus, setSettingsFocus] = useState<string>()
 	// Counts every ask to open Settings, so a repeated ask for the same row still reaches the dialog.
@@ -927,7 +929,7 @@ export function App({
 	/** The control that had the focus when Settings opened, so closing puts it back. */
 	const settingsOpener = useRef<HTMLElement | null>(null)
 	/** Customize replaces the conversation with a page of its own. */
-	const pageOpen = railSection === 'customize'
+	const pageOpen = railSection === 'customize' || railSection === 'scheduled'
 	/** The tab Customize opens on: the one left last, for as long as the window lives. */
 	const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills')
 	// Read at all times: it decides whether the strip of tabs or the bar stands above the conversation.
@@ -949,7 +951,7 @@ export function App({
 	useEffect(() => {
 		const previous = previousRailSection.current
 		previousRailSection.current = railSection
-		if (previous === 'customize' && railSection === null)
+		if ((previous === 'customize' || previous === 'scheduled') && railSection === null)
 			input.current?.focus({ preventScroll: true })
 	}, [railSection])
 	// The panes beside the conversation are showing. What they hold is the layout below; this flag is
@@ -4854,7 +4856,7 @@ export function App({
 		if (focused)
 			onShellState({
 				page:
-					railSection === 'customize'
+					railSection === 'customize' || railSection === 'scheduled'
 						? railSection
 						: palsPage
 							? 'pals'
@@ -5423,6 +5425,16 @@ export function App({
 		setPalsPage(false)
 		if (tab) setCustomizeTab(tab)
 		setRailSection('customize')
+		setSettingsOpen(false)
+		setSideOpen(false)
+	}
+	/** The Scheduled page replaces the conversation the way Customize does. */
+	const openScheduled = () => {
+		abandonTabRestore()
+		navigation.current += 1
+		setPalScreen(undefined)
+		setPalsPage(false)
+		setRailSection('scheduled')
 		setSettingsOpen(false)
 		setSideOpen(false)
 	}
@@ -7483,6 +7495,7 @@ export function App({
 								onHome={goHome}
 								onSearch={openCommands}
 								onCustomize={() => openCustomize()}
+								onScheduled={openScheduled}
 								onSettings={() => openSettings()}
 								update={update}
 								onOpenUpdates={() => openSettings('updates')}
@@ -7497,6 +7510,9 @@ export function App({
 									update={update}
 									onOpenUpdates={() => openSettings('updates')}
 								/>
+							}
+							scheduled={
+								<ScheduledSidebarRow active={railSection === 'scheduled'} onClick={openScheduled} />
 							}
 							projectsLoaded={projectsLoaded}
 							activeProject={project}
@@ -7610,7 +7626,7 @@ export function App({
 				data-computer-chat={computerPage ? chatMotion.renderedLayout : undefined}
 				data-chat-minimized={computerPage && floatingChatMinimized}
 				data-page={
-					railSection === 'customize'
+					railSection === 'customize' || railSection === 'scheduled'
 						? railSection
 						: palsPage
 							? 'pals'
@@ -7864,6 +7880,30 @@ export function App({
 							openSettings('tools', 'mcpServers')
 						}}
 						onRecordScreen={recording.available ? () => void act(startRecording) : undefined}
+					/>
+				)}
+				{railSection === 'scheduled' && (
+					<SchedulePage
+						api={api}
+						onCreateWithNamzu={() => {
+							pendingSeed.current = NEW_SCHEDULE_PROMPT
+							void act(newConversation)
+						}}
+						onOpenSession={async (runSessionId, folder) => {
+							// A run's conversation is kept with the task's folder; it opens here only when that
+							// folder is one of the projects in this window.
+							const target = folder
+								? projects.find((item) => item.path === folder && !item.palId)
+								: undefined
+							if (!target) return false
+							const view = (await api.conversations(target.id)).find(
+								(item) => item.id === runSessionId,
+							)
+							if (!view) return false
+							setRailSection(null)
+							await openConversation(view)
+							return true
+						}}
 					/>
 				)}
 				{palsPage && (

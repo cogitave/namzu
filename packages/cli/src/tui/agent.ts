@@ -213,6 +213,7 @@ import {
 	getBuiltinTools,
 	getCodeAnalysisTools,
 	getMonitorTools,
+	getNotebookTools,
 	isClaimableTaskStore,
 	isNamzuError,
 	isReviewExempt,
@@ -404,6 +405,12 @@ import {
 	resolveAnthropicEndpoint,
 	thirdPartyHost,
 } from '../integrations/providers/anthropic-endpoint.js'
+import { createHelperProvider } from '../integrations/providers/api-key-helper.js'
+import {
+	apiKeyHelperFailure,
+	configuredApiKeyHelpers,
+	noteApiKeyHelperFailure,
+} from '../integrations/providers/api-key-helpers.js'
 import {
 	type ComposerModelSettings,
 	resolveProviderReasoning,
@@ -2506,7 +2513,11 @@ export async function probeAgentSession(
 			return null
 		}
 	})()
-	const detected = await discoverProviders(options.env ? { env: options.env } : {})
+	const detected = await discoverProviders({
+		...(options.env ? { env: options.env } : {}),
+		apiKeyHelpers: configuredApiKeyHelpers(options.env),
+		onApiKeyHelperError: noteApiKeyHelperFailure,
+	})
 	cliLogger().debug('provider credentials discovered', {
 		'namzu.boot.discovery_ms': Date.now() - discoveryStartedAt,
 		'namzu.boot.detected_count': detected.length,
@@ -2788,9 +2799,9 @@ function foregroundOnlyBash(tool: ToolDefinition): ToolDefinition {
 }
 
 function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
-	return [...getBuiltinTools(), PresentFileTool].flatMap((source) => {
+	return [...getBuiltinTools(), ...getNotebookTools(), PresentFileTool].flatMap((source) => {
 		if (EXCLUDED_BUILTINS.has(source.name)) return []
-		const tool = ['bash', 'write', 'edit'].includes(source.name)
+		const tool = ['bash', 'write', 'edit', 'notebook_edit'].includes(source.name)
 			? { ...source, executionBarrier: true }
 			: source
 		if (backgroundJobs) return [tool]
@@ -3551,8 +3562,9 @@ export async function createAgentSession(
 		// pieces of advice below are real: an environment variable, or
 		// `--provider`. Keeping the refusal is what makes those turns fail rather
 		// than quietly start on something else.
+		const helperFailure = apiKeyHelperFailure(entry.id)
 		return refuse(
-			`No credential found for ${entry.label}${entry.id === 'zen' ? ' with the selected model. Free models such as space-bunny-free need no key, though Zen may refuse them' : ''}. Set one of: ${entry.envVars.join(', ')} — or pass --provider with one that is configured.`,
+			`No credential found for ${entry.label}${entry.id === 'zen' ? ' with the selected model. Free models such as space-bunny-free need no key, though Zen may refuse them' : ''}. ${helperFailure ? `${helperFailure} ` : ''}Set one of: ${entry.envVars.join(', ')} — or pass --provider with one that is configured.`,
 		)
 	}
 	try {
@@ -3607,10 +3619,25 @@ export async function createAgentSession(
 		})
 	}
 	let provider: LLMProvider
+	// A key from the person's helper command is asked for again before each turn (it answers from
+	// memory until its time is up) and after the service refuses it; see `createHelperProvider`.
+	let helperProvider: ReturnType<typeof createHelperProvider> | undefined
 	try {
-		provider = constructProvider(primary.id, det, model, {
-			sessionId: scope.sessionId,
-		})
+		if (det?.keyHelper && det.apiKey !== undefined) {
+			helperProvider = createHelperProvider({
+				helper: det.keyHelper,
+				initialKey: det.apiKey,
+				build: (key) =>
+					constructProvider(primary.id, { ...(det as DetectedProvider), apiKey: key }, model, {
+						sessionId: scope.sessionId,
+					}),
+			})
+			provider = helperProvider
+		} else {
+			provider = constructProvider(primary.id, det, model, {
+				sessionId: scope.sessionId,
+			})
+		}
 	} catch (err) {
 		return refuse(
 			explainFailure(err, `Namzu could not start ${entry.label}.`),
@@ -3840,6 +3867,13 @@ export async function createAgentSession(
 		currentCodexAccount = credential.accountId
 	}
 	const prepareProviderCredential = (signal?: AbortSignal): Promise<void> => {
+		if (helperProvider) {
+			signal?.throwIfAborted()
+			const synced = helperProvider.sync().then(() => {
+				currentToken = helperProvider?.currentKey
+			})
+			return signal ? observeWithSignal(synced, signal) : synced
+		}
 		if (
 			!subscriptionRefresh &&
 			!borrowedAnthropic &&

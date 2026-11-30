@@ -36,7 +36,11 @@ export type ProfileConfig = Omit<NamzuCliConfig, 'profiles' | 'plugins'>
 export type ProfilesConfig = Readonly<Record<string, ProfileConfig>>
 
 /** The two operator-visible moments the TUI can notify about. */
-export type TerminalNotificationEvent = 'turn-settled' | 'approval-required' | 'idle-prompt'
+export type TerminalNotificationEvent =
+	| 'turn-settled'
+	| 'approval-required'
+	| 'idle-prompt'
+	| 'agent-message'
 
 /** Escape protocol used for an opted-in terminal notification. */
 export type TerminalNotificationMethod = 'osc9' | 'bel' | 'kitty' | 'ghostty'
@@ -48,7 +52,8 @@ export interface TuiConfig {
 	 * Absent or `false` means off. `true` enables `turn-settled` and
 	 * `approval-required`; a list enables only the named events (`idle-prompt`,
 	 * the "waiting for your input" notice after a minute of quiet, is asked for
-	 * by name), and an empty list explicitly disables all of them.
+	 * by name, as is `agent-message`, which lets the model send its own one-line
+	 * notification when a long task is done), and an empty list explicitly disables all of them.
 	 * No command is started and no conversation content is included.
 	 */
 	readonly notifications?: boolean | readonly TerminalNotificationEvent[]
@@ -174,6 +179,17 @@ export interface TuiConfig {
 	 * own config files only.
 	 */
 	readonly syntaxHighlight?: boolean
+	/**
+	 * The most cells a line of prose (paragraphs, headings, lists, quotes) is
+	 * wrapped to, at least 40. Tables and code keep the full width. Absent means
+	 * no cap. Your own config files only.
+	 */
+	readonly maxProseWidth?: number
+	/**
+	 * Ask the terminal to show its own progress indicator (OSC 9;4) while a reply
+	 * runs. Default `false`; only `true` turns it on. Your own config files only.
+	 */
+	readonly terminalProgressBar?: boolean
 }
 
 /** See `NamzuCliConfig.network`. */
@@ -1029,6 +1045,17 @@ export interface NamzuCliConfig {
 	 * attached. Any other file that sets it is ignored, with a note at launch.
 	 */
 	readonly hooksManagedOnly?: boolean
+	/**
+	 * A command per provider that prints that provider's API key, for a key that must be fetched
+	 * when it is needed (a vault, a short-lived token) instead of sitting in an environment
+	 * variable. Key: a provider id. Value: a string, run through the
+	 * shell, or a list, run as a program and its arguments without one. The output is trimmed and
+	 * must be one line. It is kept for five minutes (`NAMZU_API_KEY_HELPER_TTL_MS` changes that, in
+	 * milliseconds; `0` runs it before every turn), is asked again when the service answers 401, and
+	 * is never printed or logged. A key in the provider's environment variable still wins. Only your
+	 * own config file and the managed file can set it: a command from a project's file is ignored.
+	 */
+	readonly apiKeyHelper?: Readonly<Record<string, string | readonly string[]>>
 	/**
 	 * Directories besides the working directory the file tools may reach,
 	 * relative to the project or absolute. Bound read-write into the sandbox.

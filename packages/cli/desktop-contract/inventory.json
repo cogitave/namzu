@@ -143,6 +143,12 @@
       "namzu/schedule/history",
       "namzu/schedule/service"
     ],
+    "scheduleActions": [
+      "namzu/schedule/pause",
+      "namzu/schedule/resume",
+      "namzu/schedule/run",
+      "namzu/schedule/delete"
+    ],
     "standingInstructions": [
       "namzu/instructions/get",
       "namzu/instructions/set"
@@ -595,6 +601,15 @@
           "ScheduleHistoryAnswer",
           "ScheduleServiceStatus",
           "ScheduleServiceAnswer"
+        ]
+      },
+      "src/commands/desktop-host-schedule-actions.ts": {
+        "mirroredBy": "packages/desktop/src/shared/schedule-protocol.ts",
+        "digests": {
+          "ScheduleActionAnswer": "a3150a1bd6a9630e"
+        },
+        "names": [
+          "ScheduleActionAnswer"
         ]
       }
     }

@@ -1,0 +1,65 @@
+/* The Scheduled button: the clock, and a dot when a run waits for the person or a task failed. */
+.scheduled-glyph {
+	position: relative;
+	display: inline-grid;
+	place-items: center;
+}
+.scheduled-attention {
+	position: absolute;
+	top: -3px;
+	right: -4px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--warning);
+	box-shadow: 0 0 0 2px var(--sidebar);
+}
+/* In the open sidebar the entry is a full-width row after Projects: the clock, its name, the dot at the end. */
+.sidebar-scheduled-row {
+	display: flex;
+	align-items: center;
+	gap: var(--frame-row-gap);
+	box-sizing: border-box;
+	width: calc(100% - var(--frame-row-inset) - var(--frame-row-inset-end));
+	height: var(--frame-row-height);
+	margin: 4px var(--frame-row-inset-end) 4px var(--frame-row-inset);
+	padding: 0 var(--frame-row-padding);
+	border: 0;
+	border-radius: var(--frame-row-radius);
+	background: transparent;
+	text-align: left;
+	font: inherit;
+	font-size: var(--text-small);
+	line-height: var(--leading-small);
+	color: var(--sidebar-foreground);
+	cursor: pointer;
+}
+.sidebar-scheduled-row > svg {
+	width: var(--frame-icon-slot);
+	height: var(--frame-icon-slot);
+	flex: none;
+	color: var(--muted-foreground);
+}
+.sidebar-scheduled-name {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sidebar-scheduled-row:hover,
+.sidebar-scheduled-row[aria-current] {
+	background: var(--sidebar-row-hover);
+}
+.sidebar-scheduled-row:focus-visible {
+	outline: 2px solid transparent;
+	outline-offset: -2px;
+	box-shadow: var(--focus-ring-inset);
+}
+.scheduled-attention-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--warning);
+}

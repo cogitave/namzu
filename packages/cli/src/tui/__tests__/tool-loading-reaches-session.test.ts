@@ -62,7 +62,14 @@ const core = [
 	'web_fetch',
 ]
 // Deferred by default: named in the catalogue, loaded through search_tools.
-const deferredByDefault = ['web_search', 'save_memory', 'task_create', 'task_list', 'monitor']
+const deferredByDefault = [
+	'web_search',
+	'save_memory',
+	'task_create',
+	'task_list',
+	'monitor',
+	'notebook_edit',
+]
 const save = {
 	title: 'Fixture fact',
 	summary: 'Exact evidence',
@@ -217,13 +224,14 @@ describe('explicit tool loading reaches the real session and query', () => {
 					...core,
 					'web_search',
 					'web_fetch',
+					'notebook_edit',
 					'save_memory',
 					'task_create',
 					'task_list',
 				]),
 			)
 			expect(names(requests[0])).not.toContain('search_tools')
-			expect(names(requests[0])).toHaveLength(26)
+			expect(names(requests[0])).toHaveLength(27)
 			expect(JSON.stringify(requests[0].messages)).not.toContain('Before using a tool listed under')
 		} finally {
 			await session.close()
@@ -265,7 +273,7 @@ describe('explicit tool loading reaches the real session and query', () => {
 			)
 			expect(names(requests[0])).toContain('monitor')
 			expect(names(requests[0])).not.toContain('search_tools')
-			expect(names(requests[0])).toHaveLength(27)
+			expect(names(requests[0])).toHaveLength(28)
 			expect(JSON.stringify(requests[0].messages)).not.toContain('Before using a tool listed under')
 		} finally {
 			await session.close()

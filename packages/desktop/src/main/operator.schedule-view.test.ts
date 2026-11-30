@@ -153,3 +153,49 @@ it('says nothing when the engine does not list the reads, and asks nothing', asy
 	expect(await owner.scheduleService()).toBeNull()
 	expect(await scheduleRequests()).toEqual([])
 })
+
+it("sends an action as the method and the id and nothing else, and reads the engine's one line back", async () => {
+	const done = {
+		v: 1,
+		ok: true,
+		message: 'morning-brief paused.',
+		state: 'paused',
+		extra: 'DROPPED',
+	}
+	const refused = { v: 1, ok: false, message: 'morning-brief is not active and confirmed' }
+	const { owner, scheduleRequests } = await setup({
+		FIXTURE_SCHEDULE: JSON.stringify({ ...FIXTURE, pause: done, run: refused, delete: done }),
+	})
+	expect(await owner.scheduleAction('pause', ID)).toEqual({
+		v: 1,
+		ok: true,
+		message: 'morning-brief paused.',
+		state: 'paused',
+	})
+	expect((await owner.scheduleAction('run', ID))?.ok).toBe(false)
+	await owner.scheduleAction('delete', ID)
+	expect(await scheduleRequests()).toEqual([
+		{ method: 'namzu/schedule/pause', params: { id: ID } },
+		{ method: 'namzu/schedule/run', params: { id: ID } },
+		{ method: 'namzu/schedule/delete', params: { id: ID } },
+	])
+})
+
+it('refuses an action name or a job id that is not valid before anything is sent', async () => {
+	const { owner, scheduleRequests } = await setup({ FIXTURE_SCHEDULE: JSON.stringify(FIXTURE) })
+	for (const action of ['', 'remove', 'confirm', 'run ', 'PAUSE', 5, null, undefined, {}])
+		await expect(owner.scheduleAction(action, ID)).rejects.toThrow('Invalid schedule action.')
+	for (const id of ['', '../x', ID.toUpperCase(), `${ID}/..`, 5, null, undefined])
+		await expect(owner.scheduleAction('pause', id)).rejects.toThrow('Invalid job id.')
+	expect(await scheduleRequests()).toEqual([])
+})
+
+it('refuses an action answer it cannot read, and asks nothing of an engine that predates actions', async () => {
+	const bad = await setup({
+		FIXTURE_SCHEDULE: JSON.stringify({ ...FIXTURE, pause: { ok: 'yes' } }),
+	})
+	await expect(bad.owner.scheduleAction('pause', ID)).rejects.toThrow('cannot read')
+	const none = await setup()
+	expect(await none.owner.scheduleAction('pause', ID)).toBeNull()
+	expect(await none.scheduleRequests()).toEqual([])
+})

@@ -20,9 +20,7 @@ export function setSpinnerTips(on: boolean, opts: CascadeOptions = {}): string {
 	} catch (error) {
 		return `${explainFailure(error, 'Could not save that setting.')} This conversation ${on ? 'shows' : 'hides'} tips until it ends.`
 	}
-	const saved = on
-		? 'Tips are on: one short tip shows under the working row.'
-		: 'Tips are off. /config tips on turns them back on. The next task still shows under the working row.'
+	const saved = `Set Show tips to ${on ? 'on' : 'off'}`
 	let resolved: ReturnType<typeof loadConfigWithProvenance>
 	try {
 		resolved = loadConfigWithProvenance(opts)

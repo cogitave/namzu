@@ -47,39 +47,41 @@ import { readState, writeState } from '../store/state.js'
 import type {
 	ActiveRun,
 	ScheduleHistoryRecord,
+	ScheduleJob,
 	ScheduleJobState,
 	ScheduleRunResult,
 } from '../types.js'
 import { flag, has, interactive, parseArgs, parseMs, pathsFor } from './args.js'
 import { askYesNo } from './confirm-prompt.js'
 
-export async function pauseCommand(
-	ctx: CommandContext,
-	argv: readonly string[],
+/** What a lifecycle step answers: a line for the person, and whether the step was done. */
+export type JobStepResult =
+	| { ok: true; message: string; state?: string }
+	| { ok: false; message: string }
+
+/**
+ * Pause or resume one job, named or already loaded (a loaded job is never looked up again, so a name that looks like another job's id cannot redirect the step). The rules live here, once: a job is paused only while it is active (or
+ * waiting for its first confirmation), and resumed only while it is paused and its confirmation still
+ * holds. The terminal command and the Desktop app both call it.
+ */
+export function pauseJob(
+	paths: SchedulePaths,
+	ref: string | ScheduleJob,
 	resume = false,
-): Promise<number> {
-	const args = parseArgs(argv, ['home'])
-	if (args.unknown.length > 0 || !args.positionals[0]) {
-		ctx.formatter.error({ message: `usage: namzu schedule ${resume ? 'resume' : 'pause'} <job>` })
-		return EXIT_USAGE
-	}
-	const paths = pathsFor(args)
+): JobStepResult {
 	try {
-		const job = findJob(paths, args.positionals[0])
+		const job = typeof ref === 'string' ? findJob(paths, ref) : ref
 		if (resume) {
-			if (job.state !== 'paused') {
-				ctx.formatter.error({ message: `${job.name} is ${job.state}, not paused` })
-				return 1
-			}
+			if (job.state !== 'paused')
+				return { ok: false, message: `${job.name} is ${job.state}, not paused` }
 			if (!confirmationHolds(job)) {
-				ctx.formatter.error({
+				return {
+					ok: false,
 					message: `${job.name} changed since it was confirmed; confirm it with \`namzu schedule confirm ${job.name}\``,
-				})
-				return 1
+				}
 			}
 		} else if (job.state !== 'active' && job.state !== 'pending-confirmation') {
-			ctx.formatter.error({ message: `${job.name} is ${job.state}` })
-			return 1
+			return { ok: false, message: `${job.name} is ${job.state}` }
 		}
 		const now = new Date()
 		const next = updateJob(paths, job.id, job.revision, (j) =>
@@ -94,15 +96,33 @@ export async function pauseCommand(
 			action: resume ? 'resumed' : 'paused',
 			by: 'operator',
 		})
-		ctx.formatter.print({
-			text: `${next.name} ${resume ? 'resumed' : 'paused'}.`,
+		return {
+			ok: true,
+			message: `${next.name} ${resume ? 'resumed' : 'paused'}.`,
 			state: next.state,
-		})
-		return EXIT_OK
+		}
 	} catch (error) {
-		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
+		return { ok: false, message: error instanceof Error ? error.message : String(error) }
+	}
+}
+
+export async function pauseCommand(
+	ctx: CommandContext,
+	argv: readonly string[],
+	resume = false,
+): Promise<number> {
+	const args = parseArgs(argv, ['home'])
+	if (args.unknown.length > 0 || !args.positionals[0]) {
+		ctx.formatter.error({ message: `usage: namzu schedule ${resume ? 'resume' : 'pause'} <job>` })
+		return EXIT_USAGE
+	}
+	const answer = pauseJob(pathsFor(args), args.positionals[0], resume)
+	if (!answer.ok) {
+		ctx.formatter.error({ message: answer.message })
 		return 1
 	}
+	ctx.formatter.print({ text: answer.message, state: answer.state })
+	return EXIT_OK
 }
 
 export async function removeCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
@@ -137,18 +157,43 @@ export async function removeCommand(ctx: CommandContext, argv: readonly string[]
 					: `Remove the scheduled job ${job.name}? Its history is kept.`
 			if (!(await askYesNo(question))) return 1
 		}
+		const done = await performRemove(paths, job, state, has(args, 'force'))
+		if (!done.ok) {
+			ctx.formatter.error({ message: done.message })
+			return 1
+		}
+		ctx.formatter.print({ text: done.message })
+		return EXIT_OK
+	} catch (error) {
+		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
+		return 1
+	}
+}
+
+/**
+ * The part of removing a job that comes after the checks and the question: close a park nobody can
+ * answer any more, delete the definition, drop a delivery that was discarded on purpose, and record
+ * that it happened. The terminal command (after its prompt) and the Desktop app (after its dialog)
+ * both call it; neither starts a scheduler.
+ */
+export async function performRemove(
+	paths: SchedulePaths,
+	job: ScheduleJob,
+	state: ScheduleJobState,
+	force: boolean,
+): Promise<JobStepResult> {
+	try {
 		// A park nobody can answer once the job is gone: its turn is closed and
 		// the run recorded now. A run still going records its own end.
 		const parked = state.activeRun?.status === 'awaiting-approval' ? state.activeRun : undefined
 		if (parked) {
 			const abandoned = await abandonRemovedPark(paths, parked)
 			if (!abandoned.ok) {
-				ctx.formatter.error({ message: `${job.name}: ${abandoned.reason}; not removed` })
-				return 1
+				return { ok: false, message: `${job.name}: ${abandoned.reason}; not removed` }
 			}
 		}
 		deleteJob(paths, job.id)
-		if (has(args, 'force') && state.deliveryPending?.length) {
+		if (force && state.deliveryPending?.length) {
 			writeState(paths, {
 				...readState(paths, job.id),
 				deliveryPending: undefined,
@@ -181,17 +226,15 @@ export async function removeCommand(ctx: CommandContext, argv: readonly string[]
 			action: 'removed',
 			by: 'operator',
 		})
-		const undelivered =
-			has(args, 'force') && Boolean(state.deliveryPending?.length || state.activeRun?.delivery)
-		ctx.formatter.print({
-			text: undelivered
+		const undelivered = force && Boolean(state.deliveryPending?.length || state.activeRun?.delivery)
+		return {
+			ok: true,
+			message: undelivered
 				? `Removed ${job.name}; its pending or running source result will not be delivered.`
 				: `Removed ${job.name}.`,
-		})
-		return EXIT_OK
+		}
 	} catch (error) {
-		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
-		return 1
+		return { ok: false, message: error instanceof Error ? error.message : String(error) }
 	}
 }
 
@@ -217,6 +260,49 @@ async function abandonRemovedPark(
 			ok: false,
 			reason: `its waiting turn could not be closed: ${error instanceof Error ? error.message : String(error)}`,
 		}
+	}
+}
+
+/**
+ * Ask a running scheduler to start a job now. Unlike `schedule run`, this never runs the job in the
+ * calling process and never starts a scheduler: with none answering it says so and does nothing.
+ * The job must be active and its confirmation must still hold, so an unconfirmed or changed job
+ * cannot be started this way.
+ */
+export async function queueRunNow(
+	paths: SchedulePaths,
+	ref: string | ScheduleJob,
+): Promise<JobStepResult> {
+	try {
+		const job = typeof ref === 'string' ? findJob(paths, ref) : ref
+		if (job.state !== 'active' || !confirmationHolds(job)) {
+			return {
+				ok: false,
+				message:
+					job.state === 'paused'
+						? `${job.name} is paused; resume it first`
+						: `${job.name} is not active and confirmed; confirm it with \`namzu schedule confirm ${job.name}\``,
+			}
+		}
+		const state = readState(paths, job.id)
+		if (state.activeRun) {
+			return {
+				ok: false,
+				message: `${job.name} already has a run ${state.activeRun.status === 'awaiting-approval' ? 'waiting for approval' : 'in progress'}`,
+			}
+		}
+		const endpoint = readEndpoint(paths.endpoint)
+		const answer = endpoint ? await callEndpoint(endpoint, 'run-now', { jobId: job.id }) : undefined
+		if (!answer) {
+			return {
+				ok: false,
+				message: `No schedule service is answering. Run it from a terminal: namzu schedule run ${job.name}`,
+			}
+		}
+		if (!answer.ok) return { ok: false, message: String(answer.message ?? 'refused') }
+		return { ok: true, message: `${job.name} queued with the scheduler.` }
+	} catch (error) {
+		return { ok: false, message: error instanceof Error ? error.message : String(error) }
 	}
 }
 
