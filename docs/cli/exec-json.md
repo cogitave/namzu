@@ -24,7 +24,7 @@ namzu exec --json --session my-window-7 "refactor the parser" \
 
 It takes the same options as the default mode (`--provider`, `--model`,
 `--account` ([accounts](accounts.md#starting-on-an-account)), `--effort`, `--permission-mode`, `--cwd`, `--skills`, `--gate`, `--trust`,
-`--output-schema`, `--mcp-config`, the limit flags, the [per-run flags](run-flags.md) and the `[permissions]` config table),
+`--output-schema`, `--mcp-config`, `--add-dir` ([added directories](add-dir.md#headless-runs)), the limit flags, the [per-run flags](run-flags.md) and the `[permissions]` config table),
 except `--continue`, `--resume`, `--fork-session` and `--wait-for-provider`, which are refused by
 name rather than ignored. With `--output-schema <file>` the settled answer in
 `done.text` is JSON bound to that schema; a schema that cannot be loaded is an
@@ -38,7 +38,17 @@ is already headless. `--output-format text` prints the final text,
 `--output-format json` prints the native final-result JSON value (the same
 formatter as `namzu --format json exec`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
-non-streaming output formats are refused. Without these flags, existing
+non-streaming output formats are refused.
+
+The final result (`--output-format json`, `--format json`) carries, besides
+`text`, `usage`, `budget`, `outcome`, `claimMismatch`, `goalEnding` and
+`handedBack`: `sessionId`, the conversation the run was kept in (an id nothing
+can open with `--resume` when the run kept no record); `subtype`, how the run
+ended (`success`, `max_turns`, `budget`, `timeout`, `refused`, `rejected`,
+`cancelled`, `paused`, `provider_error`, `error`, or `stopped` for a stop reason
+not listed); `numTurns`, the model calls its turns made, summed (absent when the
+kernel reported none); and `durationMs`, wall-clock milliseconds of the run.
+The `done` line of the stream carries `iterations` and `durationMs` for its turn. Without these flags, existing
 formatting and stdin behavior are unchanged.
 
 `--input-format text` treats stdin as prompt text, even with streaming

@@ -69,6 +69,7 @@ export const ADD_FLAGS = [
 	'unmatched',
 	'execution',
 	'tz',
+	'expires',
 	'model',
 	'effort',
 	'max-iterations',
@@ -389,6 +390,9 @@ function requestFrom(
 	const model = flag(args, 'model')
 	const effort = flag(args, 'effort')
 	const tz = flag(args, 'tz') ?? (base?.schedule.kind === 'cron' ? base.schedule.tz : undefined)
+	const expiresFlag = flag(args, 'expires')
+	if (expiresFlag === 'never' && !base)
+		throw new JobRequestError('--expires never needs an existing job')
 	const kindFlag = flag(args, 'kind')
 	if (kindFlag !== undefined && !isRunKind(kindFlag)) {
 		throw new JobRequestError(`--kind is ${RUN_KINDS.join(', ')}`)
@@ -529,6 +533,13 @@ function requestFrom(
 				}
 			: {}),
 		...(tz ? { tz } : {}),
+		// A new time box, or the job's own kept; `--expires never` removes it.
+		// When the schedule changes the kept one is checked against it again.
+		...(expiresFlag !== undefined && expiresFlag !== 'never'
+			? { expires: expiresFlag }
+			: expiresFlag === undefined && base?.expiresAt
+				? { expiresAt: base.expiresAt }
+				: {}),
 		permissions: chosenPermissions,
 		budget,
 		...(runKind === 'script'

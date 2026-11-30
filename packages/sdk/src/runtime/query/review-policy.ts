@@ -32,6 +32,7 @@ import {
 	readShellLine,
 	shellPathAccess,
 } from '../../authorization/shell-paths.js'
+import { withShellSession } from '../../authorization/shell-session-state.js'
 import { effectiveBashWorkingDirectory } from '../../tools/builtins/bash-cwd.js'
 import { BashTool } from '../../tools/builtins/bash.js'
 import { isTrustedReadOnly } from '../../tools/trusted-read-only.js'
@@ -1121,7 +1122,9 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 	 * path, a path in a variable, a program nobody can name or a `sed` script
 	 * that can run something is not that.
 	 */
-	const shellFileCommandsInRoots = async (
+	const shellFileCommandsInRoots = (tc: ToolCallSummary, sessionId?: string): Promise<boolean> =>
+		withShellSession(sessionId, () => shellFileCommandsInRootsIn(tc, sessionId))
+	const shellFileCommandsInRootsIn = async (
 		tc: ToolCallSummary,
 		sessionId?: string,
 	): Promise<boolean> => {

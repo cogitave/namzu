@@ -137,7 +137,7 @@ describe("a tool's own output cap", () => {
 
 	it('lets the read tool open any slice of the saved text', async () => {
 		// Line 6001 is far past anything the preview shows.
-		const { turn } = await run(LARGE, { offset: 6_000, limit: 2 })
+		const { turn } = await run(LARGE, { offset: 6_001, limit: 2 })
 		expect(toolText(turn, 'c1')).not.toContain('row 6001 ')
 		expect(toolText(turn, 'c2')).toContain('row 6001 of the server answer')
 		expect(toolText(turn, 'c2')).toContain('[REDACTED]')

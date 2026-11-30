@@ -159,8 +159,10 @@ import {
 	isToolResultScreenName,
 } from './tool-result-screens.js'
 import {
+	WORKTREE_BASE_REFS,
 	branchPrefixProblem,
 	sparseFolderProblem,
+	symlinkDirectoryProblem,
 	worktreeLocationShapeProblem,
 } from './worktree-settings.js'
 
@@ -774,6 +776,11 @@ const PROJECT_DROPPED_KEYS = [
 	'outputStyle',
 	'attribution',
 	'promptSuggestions',
+	// Words for the model's rules and what it is told about the person's day: the person's own taste.
+	'language',
+	'timeZone',
+	'timeFormat',
+	'includeGitInstructions',
 	'memory.select',
 	'profiles.*.memory.select',
 	'memory.curation',
@@ -1617,6 +1624,36 @@ const CONFIG_READERS: ConfigReaders = {
 		}
 		return v as readonly string[]
 	},
+	instructionExcludes: (v, context) => {
+		if (!Array.isArray(v))
+			return invalidConfigValue(context, [], 'must be a list of paths or globs')
+		for (const [index, entry] of v.entries()) {
+			if (typeof entry !== 'string' || entry.trim().length === 0) {
+				return invalidConfigValue(context, [index], 'must be a path or a glob')
+			}
+		}
+		return v.map((entry) => (entry as string).trim()) as readonly string[]
+	},
+	includeGitInstructions: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be true or false')
+	},
+	language: (v, context) => {
+		const text = proseSetting(v, context)
+		if (text.length > 64)
+			return invalidConfigValue(context, [], 'is a language name, 64 characters at most')
+		if (/[\r\n\u2028\u2029]/u.test(text))
+			return invalidConfigValue(context, [], 'is a language name on one line')
+		return text
+	},
+	timeZone: (v, context) => {
+		if (typeof v === 'string' && v.trim().length > 0 && v.length <= 64) return v.trim()
+		return invalidConfigValue(context, [], 'must be a zone name such as "Europe/Istanbul"')
+	},
+	timeFormat: (v, context) => {
+		if (v === 'auto' || v === '12-hour' || v === '24-hour') return v
+		return invalidConfigValue(context, [], 'must be auto, 12-hour or 24-hour')
+	},
 	toolResultScreens: (v, context) => {
 		if (!Array.isArray(v)) {
 			return invalidConfigValue(context, [], 'must be a list of screen names')
@@ -2144,12 +2181,35 @@ const CONFIG_READERS: ConfigReaders = {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		const raw = v as Record<string, unknown>
 		for (const key of Object.keys(raw))
-			if (key !== 'branchPrefix' && key !== 'location' && key !== 'sparseFolders')
+			if (
+				key !== 'branchPrefix' &&
+				key !== 'location' &&
+				key !== 'sparseFolders' &&
+				key !== 'baseRef' &&
+				key !== 'symlinkDirectories'
+			)
 				return invalidConfigValue(
 					context,
 					[key],
-					'is not a worktrees setting (branchPrefix, location, sparseFolders)',
+					'is not a worktrees setting (branchPrefix, location, sparseFolders, baseRef, symlinkDirectories)',
 				)
+		if (
+			raw.baseRef !== undefined &&
+			!(WORKTREE_BASE_REFS as readonly unknown[]).includes(raw.baseRef)
+		)
+			return invalidConfigValue(
+				context,
+				['baseRef'],
+				`must be one of ${WORKTREE_BASE_REFS.join(', ')}`,
+			)
+		if (raw.symlinkDirectories !== undefined) {
+			if (!Array.isArray(raw.symlinkDirectories))
+				return invalidConfigValue(context, ['symlinkDirectories'], 'must be a list of folders')
+			for (const [index, entry] of raw.symlinkDirectories.entries()) {
+				const problem = typeof entry === 'string' ? symlinkDirectoryProblem(entry) : 'Write text.'
+				if (problem) return invalidConfigValue(context, ['symlinkDirectories', index], problem)
+			}
+		}
 		if (raw.branchPrefix !== undefined) {
 			const problem =
 				typeof raw.branchPrefix === 'string' ? branchPrefixProblem(raw.branchPrefix) : 'Write text.'
@@ -3119,6 +3179,13 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// what a skill may do, written in a file where a project's runs are reviewed.
 	disableSkillShellExecution: undefined,
 	additionalDirectories: undefined,
+	// What a repository's own instruction files may be left out of the prompt is a file decision.
+	instructionExcludes: undefined,
+	// Scalars that change what the model is told: includeGitInstructions has its own variables (below).
+	includeGitInstructions: undefined,
+	language: undefined,
+	timeZone: undefined,
+	timeFormat: undefined,
 	// Absent here for the reason `additionalDirectories` is: the environment
 	// carries scalars, and a screen is a list of names whose meaning belongs
 	// where a project's runs are reviewed.
@@ -3377,6 +3444,28 @@ function readEnv(env: NodeJS.ProcessEnv): {
 			}
 			config.shareDesktopSignIn = share === '1' || share === 'true'
 			variables.shareDesktopSignIn = shareVar
+		}
+	}
+
+	{
+		// The two spellings of one switch: "disable" is the reading most shells use, and wins when both are set.
+		const disable = env.NAMZU_DISABLE_GIT_INSTRUCTIONS
+		const include = env.NAMZU_INCLUDE_GIT_INSTRUCTIONS
+		const flag = (name: string, value: string): boolean => {
+			if (value === '1' || value === 'true') return true
+			if (value === '0' || value === 'false') return false
+			throw new ConfigValueError(
+				{ kind: 'environment', variable: name },
+				'includeGitInstructions',
+				'must be one of "1", "true", "0", or "false"',
+			)
+		}
+		if (disable !== undefined && disable !== '') {
+			config.includeGitInstructions = !flag('NAMZU_DISABLE_GIT_INSTRUCTIONS', disable)
+			variables.includeGitInstructions = 'NAMZU_DISABLE_GIT_INSTRUCTIONS'
+		} else if (include !== undefined && include !== '') {
+			config.includeGitInstructions = flag('NAMZU_INCLUDE_GIT_INSTRUCTIONS', include)
+			variables.includeGitInstructions = 'NAMZU_INCLUDE_GIT_INSTRUCTIONS'
 		}
 	}
 
@@ -3769,6 +3858,14 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 						? { overrides: { ...out.skills?.overrides, ...layer.config.skills.overrides } }
 						: {}),
 				}
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'instructionExcludes' && layer.config.instructionExcludes !== undefined) {
+				// Lists from every file are combined: a file can add a path and never removes another's.
+				out.instructionExcludes = [
+					...new Set([...(out.instructionExcludes ?? []), ...layer.config.instructionExcludes]),
+				]
 				provenance[key] = layer.sourceFor(key)
 				continue
 			}

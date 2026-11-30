@@ -221,6 +221,10 @@ export const WebFetchTool = defineTool({
 	readOnly: true,
 	destructive: false,
 	concurrencySafe: true,
+	// `url` is a URL, not a command line, so the gate does not split it at `&`
+	// and a rule on it tests it whole; the model-written `prompt` is never part
+	// of what a rule compares.
+	urlArgument: 'url',
 
 	async execute(input, context) {
 		const fetcher = context.web?.fetch

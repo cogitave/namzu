@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { z } from 'zod'
 import { findDangerousCommand } from '../../authorization/dangerous-commands.js'
 import { isReadOnlyCommandLine } from '../../authorization/readonly-commands.js'
+import { recordShellCommand } from '../../authorization/shell-session.js'
 import { SANDBOX_KILL_GRACE_MS } from '../../constants/sandbox/index.js'
 import { appendDirsToPath } from '../../plugin/bin-path.js'
 import { killTree } from '../../process/kill-tree.js'
@@ -634,6 +635,12 @@ const BashToolBase = defineTool({
 
 	async execute(input, context) {
 		const startDirectory = bashWorkingDirectoryForExecution(context)
+		// Names this line gives the integer attribute to are remembered for the
+		// session: a later line that stores a subscript into one is arithmetic.
+		recordShellCommand(
+			typeof context.sessionId === 'string' ? context.sessionId : undefined,
+			input.command,
+		)
 		const refused = dangerousCommandReason(input.command)
 		if (refused !== undefined) {
 			return {
