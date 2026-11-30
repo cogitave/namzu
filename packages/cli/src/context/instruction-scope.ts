@@ -42,6 +42,8 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { resolveNamzuHome } from '@namzu/sdk'
 import { parse as parseYaml } from 'yaml'
 
+import type { InstructionExclude } from './instruction-excludes.js'
+import { compileInstructionExcludes } from './instruction-excludes.js'
 import { matchesAnyGlob } from './instruction-glob.js'
 import {
 	INSTRUCTIONS_FILENAME,
@@ -92,9 +94,12 @@ export interface ScopeLoadOptions {
 	readonly touched?: readonly string[]
 	/** The folder conditional `paths` are relative to. Defaults to the scope. */
 	readonly matchBase?: string
+	/** Files the person left out (`instructionExcludes`); never asked about the Namzu home's own. */
+	readonly exclude?: InstructionExclude
 }
 
 interface Collector {
+	readonly exclude: InstructionExclude | undefined
 	readonly roots: readonly string[]
 	readonly touched: readonly string[]
 	readonly matchBase: string
@@ -173,6 +178,7 @@ function followImports(collector: Collector, parent: ProjectInstructionFile, dep
 	for (const token of extractImportTokens(parent.text)) {
 		const candidate = resolveImport(token, parent.path)
 		if (candidate === null) continue
+		if (collector.exclude?.(candidate)) continue
 		let target: string
 		try {
 			target = realpathSync(candidate)
@@ -187,6 +193,7 @@ function followImports(collector: Collector, parent: ProjectInstructionFile, dep
 			continue
 		}
 		if (!isFile) continue
+		if (collector.exclude?.(target)) continue
 		if (!isContainedBy(target, collector.roots)) {
 			collector.skipped.push({
 				path: candidate,
@@ -220,6 +227,7 @@ function addTopLevel(
 	scopeDir: string | undefined,
 	rule: boolean,
 ): void {
+	if (collector.exclude?.(path)) return
 	const outcome = readInstructionAt(path, collector.roots)
 	if (outcome.kind === 'skipped') {
 		collector.skipped.push(outcome.file)
@@ -294,6 +302,7 @@ function newCollector(options: ScopeLoadOptions, matchBase: string): Collector {
 	return {
 		roots: options.roots,
 		touched: options.touched ?? [],
+		exclude: options.exclude,
 		matchBase,
 		processed: new Set(),
 		files: [],
@@ -336,6 +345,8 @@ export interface LoadProjectInstructionsOptions {
 	readonly userHome?: string | null
 	/** Files the session has touched, for conditional rules. */
 	readonly touched?: readonly string[]
+	/** `instructionExcludes`: paths or globs of project instruction files to leave out. */
+	readonly excludes?: readonly string[]
 }
 
 /** The Namzu home, or `null` when none can be resolved. */
@@ -361,13 +372,18 @@ export function loadProjectInstructions(
 	const skipped: SkippedInstructionFile[] = []
 	const userHome = options.userHome === undefined ? userInstructionHome() : options.userHome
 	const touched = options.touched ?? []
+	const exclude = compileInstructionExcludes(options.excludes, searchRoot)
 	if (userHome !== null) {
 		const user = loadUserInstructions(userHome, { touched, matchBase: searchRoot })
 		files.push(...user.files)
 		skipped.push(...user.skipped)
 	}
 	for (const dir of searchPath) {
-		const scope = loadScopeInstructions(dir, { roots: [searchRoot], touched })
+		const scope = loadScopeInstructions(dir, {
+			roots: [searchRoot],
+			touched,
+			...(exclude ? { exclude } : {}),
+		})
 		files.push(...scope.files)
 		skipped.push(...scope.skipped)
 	}
