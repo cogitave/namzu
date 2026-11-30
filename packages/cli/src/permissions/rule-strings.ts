@@ -16,6 +16,7 @@
  */
 
 import type { PermissionEffect, ToolPermission } from './rules.js'
+import { canonicalToolName } from './tool-names.js'
 
 export const RULE_LIST_KEYS = ['allow', 'ask', 'deny'] as const
 type RuleListKey = (typeof RULE_LIST_KEYS)[number]
@@ -36,11 +37,7 @@ function stricter(a: PermissionEffect, b: PermissionEffect): PermissionEffect {
 	return order.indexOf(a) <= order.indexOf(b) ? a : b
 }
 
-/** `WebFetch` becomes `web_fetch`; names that already start lower-case, and MCP names, are kept. */
-function toolNameOf(written: string): string {
-	if (written.startsWith('mcp__') || /^[a-z]/.test(written)) return written
-	return written.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
-}
+const toolNameOf = canonicalToolName
 
 /** Split `Tool(spec)`; undefined when the parentheses do not balance as one trailing group. */
 export function parseRuleString(entry: string): ParsedRuleString | undefined {
