@@ -100,7 +100,9 @@ const detected = [
 	},
 ] as unknown as DetectedProvider[]
 
-async function sessionWith(extra: { monitorTimeoutCapMs?: number; monitorTool?: boolean } = {}) {
+async function sessionWith(
+	extra: { monitorTimeoutCapMs?: number; monitorTool?: boolean; monitorEager?: boolean } = {},
+) {
 	const { createAgentSession } = await import('../agent.js')
 	const session = await createAgentSession(prefs, detected, {
 		cwd: workDir,
@@ -140,6 +142,17 @@ describe('the monitor tool reaches the session', () => {
 		expect(deferredNames()).toContain('monitor')
 		expect(queryParams.monitorTimeoutCapMs).toBe(600_000)
 		expect(session.monitors?.jobs()).toEqual({ commands: 0, monitors: 0 })
+	})
+
+	it('is listed in the first request of the terminal app, and stays deferred for other hosts', async () => {
+		await sessionWith({ monitorEager: true })
+		expect(deferredNames()).not.toContain('monitor')
+		expect(queryToolsets.flatMap((ts) => ts.tools()).map((t) => t.name)).toContain('monitor')
+	})
+
+	it('is not listed by `monitorEager` where the host runs one turn and closes', async () => {
+		const session = await sessionWith({ monitorEager: true, monitorTool: false })
+		expect(session.toolNames()).not.toContain('monitor')
 	})
 
 	it('leaves the kernel cap alone when the host asks for none', async () => {

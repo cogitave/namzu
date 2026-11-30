@@ -10,7 +10,7 @@ generated: { by: claude-code/sonnet-5.5, at: 2026-10-21T00:00:00Z }
 
 # The monitor tool
 
-`MonitorTool` (`packages/sdk/src/tools/builtins/monitor.ts`, name `monitor`) starts a shell command as a background job and tells the model about each line the command prints to stdout, while the model keeps working. It answers "tell me when something happens inside this command" (a log line, a failed check, a status change). The other question, "tell me when this command finishes", is `bash` with `run_in_background` and [`wait_for_job`](bash-tool.md), and the tool's description sends the model there.
+`MonitorTool` (`packages/sdk/src/tools/builtins/monitor.ts`, name `monitor`) starts a shell command as a background job and tells the model about each line the command prints to stdout, while the model keeps working. It answers "tell me when something happens inside this command" (a log line, a failed check, a status change). The other question, "tell me when this command finishes", is `bash` with `run_in_background`: the model ends its turn or keeps working and is told when it exits, and [`wait_for_job`](bash-tool.md) is only for a result needed inside the current step. The tool's description sends the model there.
 
 It is **not** in `getBuiltinTools()`. A host opts in with `getMonitorTools()`, because a watch is only worth starting where something delivers its events and wakes on them. It can be mounted deferred, as `code_analysis` is.
 

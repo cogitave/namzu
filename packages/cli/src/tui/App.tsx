@@ -7375,6 +7375,8 @@ function AppBody({
 				// The composer opens on the saved or automatic model. The effort menu
 				// waits for the provider's model listing, not the person.
 				deferEffortCatalogue: true,
+				// A person is here: list `monitor` up front so the model can pick it.
+				monitorEager: true,
 				...(palEnvironment
 					? {
 							palEnvironment,
