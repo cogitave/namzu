@@ -88,8 +88,8 @@ describe('read token cap', () => {
 		const shown = Number(/showing lines 1-(\d+) of 2400 total/.exec(output)?.[1])
 		expect(shown).toBeGreaterThan(1)
 		expect(shown).toBeLessThan(2000)
-		// 0-indexed offset, the way this tool's `offset` is.
-		expect(output).toContain(`offset=${shown} limit=${shown}`)
+		// `offset` counts from 1, so the next page starts one past the last line shown.
+		expect(output).toContain(`offset=${shown + 1} limit=${shown}`)
 		expect(output).toContain('Do NOT answer from this page alone')
 		const page = output.slice(0, output.indexOf('\n\n[Truncated'))
 		expect(estimateReadTokens(page.replace(/^\d+\t/gm, ''), '.txt')).toBeLessThanOrEqual(25_000)

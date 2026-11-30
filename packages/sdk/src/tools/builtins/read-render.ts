@@ -129,7 +129,7 @@ function partialViewNotice(
 		'',
 		'',
 		`[PARTIAL view — lines ${start + 1}-${shownTo} of ${total}.`,
-		`Continue with read({ offset: ${shownTo}, limit: N }), or narrow with grep.]`,
+		`Continue with read({ offset: ${shownTo + 1}, limit: N }), or narrow with grep.]`,
 	].join('\n')
 }
 
@@ -150,7 +150,9 @@ export function resolveReadWindow(
 		const end = Math.min(totalLines, Math.max(start, last))
 		return { start, end }
 	}
-	const start = Math.max(0, input.offset ?? 0)
+	// `offset` is a line number counted from 1, like `readRange`; 0 and a missing
+	// offset both mean the first line.
+	const start = Math.max(0, (input.offset ?? 1) - 1)
 	// A bare `read({ path })` used to return the entire file, so a 2 MB
 	// lockfile became ~500k tokens in one tool_result. Default to a window
 	// and say so in the output; the model asks for more when it needs it.
@@ -341,7 +343,7 @@ function trimFirstPage(
 	}
 
 	return {
-		output: `${numbered(selected.slice(0, keep))}\n\n[Truncated: PARTIAL view — ${path}: showing lines 1-${keep} of ${totalLines} total (${tokens} tokens, cap ${maxTokens}). Call read with offset=${keep} limit=${keep} for the next page, or grep to find a specific section. ${tail}`,
+		output: `${numbered(selected.slice(0, keep))}\n\n[Truncated: PARTIAL view — ${path}: showing lines 1-${keep} of ${totalLines} total (${tokens} tokens, cap ${maxTokens}). Call read with offset=${keep + 1} limit=${keep} for the next page, or grep to find a specific section. ${tail}`,
 		totalLines,
 		returnedLines: keep,
 		partial: true,
