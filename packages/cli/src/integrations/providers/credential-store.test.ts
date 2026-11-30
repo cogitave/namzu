@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { platform, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import {
@@ -26,11 +26,14 @@ import {
 	credentialsPath,
 	currentUserSid,
 	googleApiKeyPath,
+	icaclsPrivateArgs,
 	readAclSddl,
 	readStoredCodexCredential,
 	readStoredGeminiApiKey,
 	readStoredSubscriptionCredential,
 	replaceStoredSubscriptionCredential,
+	restrictToOwnerWindowsWith,
+	strayFileTrustees,
 	writeStoredCodexCredential,
 	writeStoredGeminiApiKey,
 	writeStoredSubscriptionCredential,
@@ -552,13 +555,32 @@ describe('assertSoleOwnerSddl', () => {
 				assertSoleOwnerSddl(`D:P(A;;FA;;;BA)(A;;FA;;;${US})(A;;FA;;;${other})`, US, 'p', file),
 			).toThrow(name)
 		})
-		it('refuses a file owned by another account, accepts the current account or BA as owner', () => {
-			const body = `D:P(A;;FA;;;BA)(A;;FA;;;${US})`
-			expect(() => assertSoleOwnerSddl(`O:S-1-5-21-9-9-9-1002${body}`, US, 'p', file)).toThrow(
-				/owned by/,
+		it('does not claim to examine an owner, which icacls /save never writes', () => {
+			expect(() =>
+				assertSoleOwnerSddl(`D:P(A;;FA;;;${US})O:S-1-5-21-9-9-9-1002`, US, 'p', file),
+			).not.toThrow()
+		})
+		it('matches the inheritance flags in any case, and needs rights', () => {
+			expect(() => assertSoleOwnerSddl(`D:P(A;oi;FA;;;BA)(A;;FA;;;${US})`, US, 'p', file)).toThrow(
+				CredentialStoreError,
 			)
-			expect(() => assertSoleOwnerSddl(`O:BA${body}`, US, 'p', file)).not.toThrow()
-			expect(() => assertSoleOwnerSddl(`O:${US}${body}`, US, 'p', file)).not.toThrow()
+			expect(() => assertSoleOwnerSddl(`D:P(A;;;;;BA)(A;;FA;;;${US})`, US, 'p', file)).toThrow(
+				CredentialStoreError,
+			)
+		})
+		it.each([
+			['DA', /Domain Admins/],
+			['LA', /local Administrator/],
+			['DU', /Domain Users/],
+		])('names %s in words', (other, name) => {
+			expect(() =>
+				assertSoleOwnerSddl(`D:P(A;;FA;;;${other})(A;;FA;;;${US})`, US, 'p', file),
+			).toThrow(name)
+		})
+		it('says file or folder in the remedy', () => {
+			expect(() => assertSoleOwnerSddl(`D:P(A;;FA;;;WD)(A;;FA;;;${US})`, US, 'p')).toThrow(
+				/file or folder/,
+			)
 		})
 		it('refuses inheritance left on, object entries and a list granting us nothing', () => {
 			expect(() => assertSoleOwnerSddl(`D:AI(A;;FA;;;BA)(A;;FA;;;${US})`, US, 'p', file)).toThrow(
@@ -607,5 +629,80 @@ describe('the proof that a directory is private is not repeated for the same dir
 		expect(cache.size).toBe(2)
 		for (const name of ['d', 'e', 'f', 'g']) cache.remember(name, '1:1:1')
 		expect(cache.size).toBeLessThanOrEqual(3)
+	})
+})
+
+describe('the Windows proof, with the machine faked', () => {
+	const sid = 'S-1-5-21-1-2-3-1001'
+	const LOGON = 'S-1-5-5-0-987654'
+	const fakeIo = (lists: string[], directory = false) => {
+		const calls: string[][] = []
+		let reads = 0
+		return {
+			calls,
+			io: {
+				sid,
+				directory,
+				identity: `1:${Math.random()}:1`,
+				runIcacls: (args: readonly string[]) => {
+					calls.push([...args])
+				},
+				readSddl: () => lists[Math.min(reads++, lists.length - 1)] ?? null,
+			},
+		}
+	}
+
+	it('always removes the Administrators group in the icacls call, on a file and a directory', () => {
+		for (const directory of [false, true]) {
+			const args = icaclsPrivateArgs('C:\\x', sid, directory)
+			expect(args).toContain('/remove:g')
+			expect(args[args.indexOf('/remove:g') + 1]).toBe('*S-1-5-32-544')
+			expect(args).toContain(`*${sid}:${directory ? '(OI)(CI)F' : 'F'}`)
+		}
+	})
+
+	it('removes a logon session and a group left on a new file, then proves it', () => {
+		const { calls, io } = fakeIo([
+			`D:P(A;;FA;;;SY)(A;;FA;;;${LOGON})(A;;FA;;;BA)(A;;FA;;;${sid})`,
+			`D:P(A;;FA;;;SY)(A;;FA;;;${sid})`,
+		])
+		restrictToOwnerWindowsWith('C:\\f', false, io)
+		expect(calls).toHaveLength(2)
+		expect(calls[1]?.slice(1)).toEqual(['/remove:g', `*${LOGON}`, '*S-1-5-32-544'])
+	})
+
+	it('still refuses when the removal did not take a logon session off', () => {
+		const dirty = `D:P(A;;FA;;;${LOGON})(A;;FA;;;${sid})`
+		const { io } = fakeIo([dirty, dirty])
+		expect(() => restrictToOwnerWindowsWith('C:\\f', false, io)).toThrow(/logon session/)
+	})
+
+	it('does not strip entries from a directory; it refuses them', () => {
+		const { calls, io } = fakeIo([`D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`], true)
+		expect(() => restrictToOwnerWindowsWith('C:\\d', false, io)).toThrow(/Administrators/)
+		expect(calls).toHaveLength(1)
+	})
+
+	it('lists only explicit allow entries other than us and SYSTEM', () => {
+		expect(
+			strayFileTrustees(
+				`D:P(A;;FA;;;SY)(A;;FA;;;${sid})(A;;FA;;;BA)(A;;FA;;;WD)(A;;FA;;;DA)(D;;FA;;;AU)(A;OICIIO;FA;;;BU)`,
+				sid,
+			).sort(),
+		).toEqual(['S-1-1-0', 'S-1-5-32-544'])
+	})
+
+	it('writes the Administrators notice once per path', () => {
+		const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+		const ba = `D:P(A;;FA;;;BA)(A;;FA;;;${sid})`
+		try {
+			for (let i = 0; i < 3; i++) {
+				// the removal "does not take": every read still shows the group
+				restrictToOwnerWindowsWith('C:\\once', false, fakeIo([ba]).io)
+			}
+			expect(write).toHaveBeenCalledTimes(1)
+		} finally {
+			write.mockRestore()
+		}
 	})
 })

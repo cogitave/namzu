@@ -314,13 +314,16 @@ SYSTEM-only access does not establish access for the current user. Grants to
 Everyone, Users, Authenticated Users, CREATOR OWNER, or another user or group remain refused.
 Securing a credential file removes the built-in Administrators group the same way it does for a
 directory: a new file in a folder with nothing to inherit receives the creating account's default
-list, which names that group explicitly. If the group is still present on a file after that removal
-(a policy put it back), it is accepted only as a plain, non-inheriting entry on the file, with the
-list protected and the owner being the current account or that group, and namzu prints one line
-naming the path. Members of that group can take ownership of any file, so refusing it protected
-nothing. The directory keeps refusing it. The refusal message names the account in words, such as
-`Everyone (WD)`. The folder that holds the installation identity is secured before the identity
-file is created.
+list, which names that group explicitly. That list can also carry the logon session or other
+groups; after the grant namzu removes every explicit allow entry on the file other than your
+account and SYSTEM, reads the list again, and refuses if any remains. As a last resort, if the
+Administrators group is still present on a file after that removal (a policy put it back), it is
+accepted only as a plain, non-inheriting entry with rights, on a protected list, and namzu prints one
+line naming the path, once per path per run. Members of that group can take ownership of any file,
+so refusing it protected nothing. The directory keeps refusing it. The file's owner is not
+examined. The refusal message names the account in words, such as `Everyone (WD)`, and the remedy
+refers to the file or folder. The folder that holds the installation identity is secured before the
+identity file is created.
 Unsupported or malformed ACL entries cause refusal.
 
 A startup error naming `state/` or `cli/` and a Windows account is a

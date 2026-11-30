@@ -951,21 +951,6 @@ export function assertOwnerOnlyMode(mode: number, path: string): void {
  */
 function restrictToOwnerWindows(path: string, once: boolean): void {
 	const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
-	const run = (exe: string, args: readonly string[]): string => {
-		try {
-			return execFileSync(join(system32, exe), [...args], {
-				encoding: 'utf8',
-				timeout: 10_000,
-				stdio: ['ignore', 'pipe', 'ignore'],
-				windowsHide: true,
-			})
-		} catch (err) {
-			throw new CredentialStoreError(
-				`${exe} could not secure ${path} (${err instanceof Error ? err.message : String(err)}). namzu will not keep a credential in a file it cannot prove is private.`,
-			)
-		}
-	}
-
 	// `whoami /user /fo csv /nh` prints  "DOMAIN\user","S-1-5-21-…"
 	const sid = currentUserSid()
 	if (!sid) {
@@ -973,46 +958,131 @@ function restrictToOwnerWindows(path: string, once: boolean): void {
 			`could not determine the current account’s security identifier, so the protection of ${path} cannot be established.`,
 		)
 	}
-
 	const stat = statSync(path, { bigint: true })
-	const directory = stat.isDirectory()
-	// For generated state only (`once`): a directory this process already proved private, and that
-	// is still the very same directory, is not proved again. Each proof is three Windows
-	// processes, and state partitions are opened many times in one run. A replaced directory has
-	// another identity and is proved afresh.
-	const identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
-	if (once && directory && provenPrivateDirectories.has(path, identity)) return
-	run('icacls.exe', [
+	restrictToOwnerWindowsWith(path, once, {
+		sid,
+		directory: stat.isDirectory(),
+		// A replaced directory has another identity and is proved afresh.
+		identity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
+		runIcacls: (args) => {
+			try {
+				execFileSync(join(system32, 'icacls.exe'), [...args], {
+					encoding: 'utf8',
+					timeout: 10_000,
+					stdio: ['ignore', 'pipe', 'ignore'],
+					windowsHide: true,
+				})
+			} catch (err) {
+				throw new CredentialStoreError(
+					`icacls.exe could not secure ${path} (${err instanceof Error ? err.message : String(err)}). namzu will not keep a credential in a file it cannot prove is private.`,
+				)
+			}
+		},
+		readSddl: () => readAclSddl(path),
+	})
+}
+
+/** What the Windows proof needs from the machine; a test supplies a fake. */
+export interface WindowsAclIo {
+	readonly sid: string
+	readonly directory: boolean
+	readonly identity: string
+	readonly runIcacls: (args: readonly string[]) => void
+	readonly readSddl: () => string | null
+}
+
+/**
+ * The icacls arguments that make `path` private: no inheritance, full control for the current
+ * account, and the built-in Administrators group removed. A new file in a folder with nothing to
+ * inherit gets the creator token's default list, which names that group explicitly, and
+ * `/inheritance:r` drops only inherited entries, so the explicit removal is needed on a file too.
+ * Never reset the ACL through a potentially wider parent descriptor.
+ */
+export function icaclsPrivateArgs(path: string, sid: string, directory: boolean): string[] {
+	return [
 		toNamespacedPath(path),
 		'/inheritance:r',
 		'/grant:r',
 		`*${sid}:${directory ? '(OI)(CI)F' : 'F'}`,
-		// Tighten the named private path, including older generated state
-		// whose non-inheritable parent caused Windows to add this default grant.
-		// `/inheritance:r` drops only inherited entries; a new file in a folder
-		// with nothing to inherit gets the creator token's default list, which
-		// names the Administrators group explicitly, so a file needs this too.
-		// Never reset the ACL through a potentially wider parent descriptor.
 		'/remove:g',
 		'*S-1-5-32-544',
-	])
+	]
+}
 
-	const saved = readAclSddl(path)
+const noticedAdministrators = new Set<string>()
+
+/** Exported for its tests: the Windows proof with the machine behind `io`. */
+export function restrictToOwnerWindowsWith(path: string, once: boolean, io: WindowsAclIo): void {
+	const { sid, directory, identity } = io
+	// For generated state only (`once`): a directory this process already proved private, and that
+	// is still the very same directory, is not proved again. Each proof is three Windows
+	// processes, and state partitions are opened many times in one run.
+	if (once && directory && provenPrivateDirectories.has(path, identity)) return
+	io.runIcacls(icaclsPrivateArgs(path, sid, directory))
+
+	let saved = io.readSddl()
 	if (saved === null) {
 		throw new CredentialStoreError(
 			`could not read back the access-control list of ${path}, so its privacy is unestablished.`,
 		)
 	}
+	if (!directory) {
+		// A new file in a folder with nothing to inherit can carry other explicit entries from the
+		// creator token's default list (a logon session, a group). Remove each, then read again.
+		const stray = strayFileTrustees(saved, sid)
+		if (stray.length > 0) {
+			io.runIcacls([toNamespacedPath(path), '/remove:g', ...stray.map((s) => `*${s}`)])
+			saved = io.readSddl()
+			if (saved === null) {
+				throw new CredentialStoreError(
+					`could not read back the access-control list of ${path}, so its privacy is unestablished.`,
+				)
+			}
+		}
+	}
 	const proof = assertSoleOwnerSddl(saved, sid, path, { file: !directory })
-	if (proof.administratorsAccepted) {
-		// The removal above did not take (a policy or an endpoint agent put the group back).
-		// Members of that group can take ownership of the file anyway, so a file keeps its
-		// protection from every other account; say so once instead of failing every start.
+	if (proof.administratorsAccepted && !noticedAdministrators.has(path)) {
+		noticedAdministrators.add(path)
+		// Last resort: the removal above did not take (a policy or an endpoint agent put the group
+		// back). Members of that group can take ownership of the file anyway, so a file keeps its
+		// protection from every other account; say so once per path instead of failing every start.
 		process.stderr.write(
 			`namzu: ${path} also grants BUILTIN\\Administrators (BA); other accounts have no access. Administrators can take ownership of a file regardless.\n`,
 		)
 	}
 	if (once && directory) provenPrivateDirectories.remember(path, identity)
+}
+
+const ALIAS_SIDS: Readonly<Record<string, string>> = {
+	WD: 'S-1-1-0',
+	AU: 'S-1-5-11',
+	BU: 'S-1-5-32-545',
+	BA: 'S-1-5-32-544',
+	CO: 'S-1-3-0',
+	IU: 'S-1-5-4',
+	AN: 'S-1-5-7',
+	LS: 'S-1-5-19',
+	NS: 'S-1-5-20',
+}
+
+/**
+ * The security identifiers of explicit allow entries on a file that are neither the current
+ * account nor LocalSystem, so they can be removed by name. An alias with no fixed identifier
+ * (such as DA) is left out; the proof refuses it afterwards.
+ */
+export function strayFileTrustees(sddl: string, sid: string): string[] {
+	const body = sddl.match(/D:[A-Z]*(.*?)(?=[OGS]:|[\r\n]|$)/u)?.[1] ?? ''
+	const out = new Set<string>()
+	for (const m of body.matchAll(/\(([^()]*)\)/g)) {
+		const ace = (m[1] ?? '').split(';')
+		if (ace.length !== 6 || ace[0] !== 'A' || /IO|ID/iu.test(ace[1] ?? '')) continue
+		const raw = (ace[5] ?? '').toUpperCase()
+		const resolved = ALIAS_SIDS[raw] ?? raw
+		if (!/^S-1-[0-9-]+$/u.test(resolved)) continue
+		if (resolved === sid.toUpperCase() || resolved === 'S-1-5-18') continue
+		out.add(resolved)
+	}
+	return [...out]
 }
 
 /**
@@ -1114,6 +1184,9 @@ const SID_NAMES: Readonly<Record<string, string>> = {
 	'S-1-5-7': 'Anonymous (AN)',
 	LS: 'Local Service (LS)',
 	NS: 'Network Service (NS)',
+	DA: 'Domain Admins (DA)',
+	LA: 'the local Administrator account (LA)',
+	DU: 'Domain Users (DU)',
 }
 
 function describeTrustee(trustee: string): string {
@@ -1129,8 +1202,8 @@ function describeTrustee(trustee: string): string {
  * access, with no other allowed principal except Windows LocalSystem.
  *
  * With `{ file: true}` the built-in Administrators group (`BA`) is also
- * tolerated, and only as a plain non-inheriting entry while the owner, when the
- * descriptor names one, is the current account or that group. Its members can
+ * tolerated, and only as a plain non-inheriting entry with rights. The owner is not
+ * examined: `icacls /save` does not write one. Its members can
  * take ownership of any file, so refusing it protects nothing, while it made a
  * company machine whose default list names the group unusable. A directory
  * never accepts it. Everything else stays refused.
@@ -1174,17 +1247,6 @@ export function assertSoleOwnerSddl(
 		if (upper === 'BA') return 'S-1-5-32-544'
 		return upper
 	}
-	const owner = sddl.match(/(?:^|[\r\n])\uFEFF?O:(.*?)(?=[GDS]:|[\r\n]|$)/u)?.[1]
-	if (
-		options.file &&
-		owner &&
-		normalizeSid(owner) !== normalizeSid(sid) &&
-		normalizeSid(owner) !== 'S-1-5-32-544'
-	) {
-		throw new CredentialStoreError(
-			`${path} is owned by ${describeTrustee(owner)}, not by your account — refusing to keep a credential there.`,
-		)
-	}
 	for (const ace of aces) {
 		const type = ace[0] ?? ''
 		const trustee = ace[5] ?? ''
@@ -1199,14 +1261,17 @@ export function assertSoleOwnerSddl(
 		const normalized = normalizeSid(trustee)
 		const currentAccount = normalized === normalizeSid(sid)
 		const administrators =
-			options.file === true && normalized === 'S-1-5-32-544' && !/OI|CI|IO|ID/u.test(ace[1] ?? '')
+			options.file === true &&
+			normalized === 'S-1-5-32-544' &&
+			Boolean(ace[2]) &&
+			!/OI|CI|IO|ID/iu.test(ace[1] ?? '')
 		if (administrators) {
 			administratorsAccepted = true
 			continue
 		}
 		if (!currentAccount && normalized !== 'S-1-5-18') {
 			throw new CredentialStoreError(
-				`${path} grants access to an account other than yours (${describeTrustee(trustee)}) — refusing to keep a credential there. Remove that account from the file's Security tab, or run namzu as an account that owns its home folder (set NAMZU_HOME to a folder only you can reach).`,
+				`${path} grants access to an account other than yours (${describeTrustee(trustee)}) — refusing to keep a credential there. Remove that account from the Security tab of the file or folder, or run namzu as an account that owns its home folder (set NAMZU_HOME to a folder only you can reach).`,
 			)
 		}
 		// An inherit-only grant applies to descendants, not this path. A
