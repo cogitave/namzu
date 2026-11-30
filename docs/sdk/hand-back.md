@@ -73,9 +73,9 @@ One paragraph, in one place (`HAND_BACK_GUIDANCE`), added to the static part of 
 - Command line: `namzu exec --hand-back` (also `exec --json`).
 - Programmatic: `TurnConfig.handBack: true`. In the SDK, off or absent means the tool is not registered and the paragraph is not added.
 
-The setting reaches the terminal UI, `exec`, `exec --json` and scheduled runs. Background drains, Pal and learning sessions and the Desktop host do not pass it yet, so a model in those never sees the tool; the Desktop feed ignores the `done` key it adds. A person who has to do something outside Desktop (a sign-in, a check on a page) is not this tool's case: a tool's handoff pause gets a card with Continue and Stop there, and a plain sign-in page is put to the person through `ask_user_question` ([Desktop](../cli/desktop.md#a-turn-that-needs-you)).
+The setting reaches the terminal UI, `exec`, `exec --json` and scheduled runs. Background drains, ACP sessions (including the Desktop host), Pal and learning sessions do not pass it, whatever the setting says, because none of them can show a hand-back, so a model in those never sees the tool; the Desktop feed ignores the `done` key it adds. A person who has to do something outside Desktop (a sign-in, a check on a page) is not this tool's case: a tool's handoff pause gets a card with Continue and Stop there, and a plain sign-in page is put to the person through `ask_user_question` ([Desktop](../cli/desktop.md#a-turn-that-needs-you)).
 
-It is on in the CLI because the owner wants it tried; it changes what the model is told and which tools it has, so it stays switchable.
+It is on in the CLI so that it gets used; it changes what the model is told and which tools it has, so it stays switchable with `handBack.enabled: false`.
 
 ## Before it could be the default
 

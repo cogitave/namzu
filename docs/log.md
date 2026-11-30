@@ -6,6 +6,7 @@
 - **Update** [Provider credentials](cli/credentials.md#a-key-from-a-command): new `apiKeyHelper` setting, a command per provider that prints its API key; kept five minutes (`NAMZU_API_KEY_HELPER_TTL_MS`), run again on a 401, never shown or logged, and honoured only from your own file and the managed one. `.changeset/cli-api-key-helper.md`.
 ## 2026-11-30
 - **Update** [Handing a task back](sdk/hand-back.md), [Composer triggers](cli/composer-triggers.md), [Compacting while idle](cli/context-and-compaction.md), [Memory](cli/memory.md), [Exit codes of exec](cli/exec-exit-codes.md): four CLI defaults are now on: `handBack.enabled`, `compaction.idleCompaction` (acts only with a one-hour cache life), `memory.identifierGrounding` and the `max-effort` composer trigger (`ultrathink`). Each stays switchable off. `.changeset/cli-agent-features-on.md`.
+- **Update** [Handing a task back](sdk/hand-back.md), [Memory recall scores](sdk/memory-recall-scores.md): ACP sessions never offer the hand-back tool; the identifier-grounding CLI default is recorded as differing from the earlier measurement; the four settings' help text now says they are on.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29

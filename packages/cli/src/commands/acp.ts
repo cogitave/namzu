@@ -1254,6 +1254,9 @@ export function createCliAcpRuntime(
 					// Every key the configuration sets for a session, through the one function
 					// `exec` reads them with: this host cannot miss one the terminal honours.
 					...sessionOptionsFromConfig(projectCtx.config, { cwd }),
+					// ACP has no place to report a hand-back (no exit status, no outcome line), so the
+					// tool stays off here whatever the saved setting says.
+					handBack: undefined,
 					// Computer use, browser windows and image generation, from the host's descriptor and
 					// read live, so a change in Settings applies on the next turn.
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),

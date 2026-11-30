@@ -442,7 +442,7 @@ const TRIGGER_WORDS: Readonly<Record<ComposerTriggerId, { label: string; help: s
 	},
 	'max-effort': {
 		label: 'Maximum effort',
-		help: 'The word ultrathink sets the highest effort for one reply.',
+		help: 'On by default: the word ultrathink sets the highest effort for one reply. Switch it off to leave the word as plain text.',
 	},
 }
 
@@ -1773,7 +1773,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'handBack.enabled',
 		'agent',
 		'Let Namzu hand a task back',
-		'Namzu may stop and hand the task back to you when it cannot be done as specified, instead of forcing a result. Adds one tool and a short paragraph to the prompt.',
+		'Namzu may stop and hand the task back to you when it cannot be done as specified, instead of forcing a result. On by default; switch it off to keep the prompt and tool list shorter. Adds one tool and a short paragraph to the prompt.',
 		on,
 		{
 			group: 'helpers-workflows',
@@ -1928,7 +1928,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'compaction.idleCompaction',
 		'agent',
 		'Shorten while you are away',
-		'Shorten a large conversation while you are away. It does nothing while the cache lifetime below is 5 minutes.',
+		'Shorten a large conversation while you are away. On by default, and it does nothing while the cache lifetime below is 5 minutes. Switch it off to never shorten on your behalf.',
 		on,
 		{
 			group: 'long-conversations',
@@ -2030,7 +2030,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'memory.identifierGrounding',
 		'agent',
 		'Check numbers against memory',
-		'When memory is recalled, match identifiers that contain digits, such as ticket or commit numbers, against what was recorded. File and function names are not checked against your files.',
+		'When memory is recalled, match identifiers that contain digits, such as ticket or commit numbers, against what was recorded. File and function names are not checked against your files. On by default; switch it off to skip the check and use fewer tokens.',
 		on,
 		{
 			group: 'memory',
