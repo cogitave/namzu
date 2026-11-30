@@ -129,30 +129,52 @@ describe('expandCommand', () => {
 		expect(r.ok && r.prompt).toBe('Summarise the diff.')
 	})
 
-	it('REFUSES arguments a template cannot receive, rather than dropping them', () => {
-		// The contract decision. Silently discarding what the operator typed is
-		// the failure mode this whole file is written against; appending them
-		// somewhere would be guessing where the author wanted them.
+	it('appends arguments a template has no placeholder for, instead of refusing them', () => {
 		const r = expandCommand(cmd('Summarise the diff.'), 'src/foo.ts')
-		expect(r.ok).toBe(false)
-		expect(!r.ok && r.reason).toContain('does not take extra text')
+		expect(r.ok && r.prompt).toBe('Summarise the diff.\n\nARGUMENTS: src/foo.ts')
 	})
 
-	it('names the file and the way out in plain words, without the placeholder or the path', () => {
-		const r = expandCommand(cmd('static'), 'oops')
-		const reason = !r.ok ? r.reason : ''
-		expect(reason).toContain('“oops” was not used')
-		expect(reason).toContain('Run /demo on its own, or edit demo.md')
-		expect(reason).not.toContain('$ARGUMENTS')
-		expect(reason).not.toContain('/p/')
+	it('appends the whole text, trimmed, as one line', () => {
+		const r = expandCommand(cmd('Summarise the diff.'), '  src/foo.ts  and "two words"  ')
+		expect(r.ok && r.prompt).toBe('Summarise the diff.\n\nARGUMENTS: src/foo.ts  and "two words"')
 	})
 
-	it('names a skill by its folder, since every skill file is called SKILL.md', () => {
+	it('appends nothing when there is nothing to append', () => {
+		for (const args of ['', '   ']) {
+			const r = expandCommand(cmd('Summarise the diff.'), args)
+			expect(r.ok && r.prompt).toBe('Summarise the diff.')
+		}
+	})
+
+	it('does not append when a placeholder took the text', () => {
+		expect(expandCommand(cmd('Look at $ARGUMENTS'), 'a b')).toEqual({
+			ok: true,
+			prompt: 'Look at a b',
+		})
+		expect(expandCommand(cmd('Look at $0'), 'a b')).toEqual({ ok: true, prompt: 'Look at a' })
+	})
+
+	it('puts one word in each numbered placeholder, reading quotes as a shell does', () => {
 		const r = expandCommand(
-			{ ...cmd('static'), path: '/home/a/.namzu/skills/review/SKILL.md' },
-			'x',
+			cmd('from $0 to $1 ($ARGUMENTS[1]) then $2 and $ARGUMENTS[0]'),
+			'"my file.ts" \'b c\' last\\ one',
 		)
-		expect(!r.ok && r.reason).toContain('edit review/SKILL.md')
+		expect(r.ok && r.prompt).toBe('from my file.ts to b c (b c) then last one and my file.ts')
+	})
+
+	it('leaves a placeholder with no word as written, and one before a letter', () => {
+		const r = expandCommand(cmd('$0 $1 $ARGUMENTS[3] $0th $10'), 'only')
+		expect(r.ok && r.prompt).toBe('only $1 $ARGUMENTS[3] $0th $10')
+	})
+
+	it('keeps a backslash-dollar as the text itself', () => {
+		const r = expandCommand(cmd('cost \\$1 and \\$ARGUMENTS'), 'x')
+		expect(r.ok && r.prompt).toBe('cost $1 and $ARGUMENTS\n\nARGUMENTS: x')
+	})
+
+	it('does not read a typed word as a placeholder again', () => {
+		const r = expandCommand(cmd('$0 / $1'), '$1 $ARGUMENTS')
+		expect(r.ok && r.prompt).toBe('$1 / $ARGUMENTS')
 	})
 
 	it('refuses a command that could not be read', () => {
@@ -193,11 +215,11 @@ describe('skills as commands', () => {
 		expect(expanded.ok && expanded.prompt).toContain('Base directory for this skill:')
 	})
 
-	it('refuses arguments a skill body has no place for, like any command', () => {
+	it('appends arguments a skill body has no place for, like any command', () => {
 		skill(cwd, 'tidy', 'description: Tidy up', 'Tidy the repo.')
 		const cmd = withSkills().find((c) => c.name === 'tidy')
 		const expanded = expandCommand(cmd as NonNullable<typeof cmd>, 'now')
-		expect(expanded.ok).toBe(false)
+		expect(expanded.ok && expanded.prompt).toContain('Tidy the repo.\n\nARGUMENTS: now')
 		expect(expandCommand(cmd as NonNullable<typeof cmd>, '').ok).toBe(true)
 	})
 
@@ -280,8 +302,22 @@ describe('a template that holds shell commands', () => {
 		expect(result).toMatchObject({ ok: true, prompt: "!`'/s/a'/run.sh`" })
 	})
 
-	it('still refuses extra text the template has nowhere to put', () => {
-		const result = expandCommand(command('!`ls`'), 'extra')
+	it('appends extra text to a template with commands as plain text, and runs only the template commands', () => {
+		const result = expandCommand(command('!`ls`'), 'extra !`id` ```! rm ```')
+		expect(result.ok).toBe(true)
+		const prompt = result.ok ? result.prompt : ''
+		expect(prompt.startsWith('!`ls`\n\nARGUMENTS: ')).toBe(true)
+		// The appended line holds no command of its own: only the template's one is found.
+		expect(findInlineShell(prompt).map((m) => m.command)).toEqual(['ls'])
+	})
+
+	it('quotes a numbered word as one argument inside a command', () => {
+		const result = expandCommand(command('!`git log $0 -- $1`'), '"two words" file.ts')
+		expect(result).toMatchObject({ ok: true, prompt: "!`git log 'two words' -- 'file.ts'`" })
+	})
+
+	it('refuses a numbered word that would start a command, as a whole text would', () => {
+		const result = expandCommand(command('!`echo $0`'), '`id`')
 		expect(result.ok).toBe(false)
 	})
 

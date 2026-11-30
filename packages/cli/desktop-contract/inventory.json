@@ -137,6 +137,18 @@
     "hooksView": [
       "namzu/hooks/list"
     ],
+    "scheduleView": [
+      "namzu/schedule/jobs",
+      "namzu/schedule/job",
+      "namzu/schedule/history",
+      "namzu/schedule/service"
+    ],
+    "scheduleActions": [
+      "namzu/schedule/pause",
+      "namzu/schedule/resume",
+      "namzu/schedule/run",
+      "namzu/schedule/delete"
+    ],
     "standingInstructions": [
       "namzu/instructions/get",
       "namzu/instructions/set"
@@ -554,6 +566,50 @@
           "QUESTION_NOTIFICATION",
           "QUESTION_CLOSED_NOTIFICATION",
           "ANSWER_QUESTION_METHOD"
+        ]
+      },
+      "src/commands/desktop-host-schedule.ts": {
+        "mirroredBy": "packages/desktop/src/shared/schedule-protocol.ts",
+        "digests": {
+          "SCHEDULE_JOB_ID": "b81e30a5d26e5971",
+          "SCHEDULE_JOBS_MAX": "31dd869e65f3d8c0",
+          "SCHEDULE_HISTORY_MAX": "5465099b6c20502b",
+          "ScheduleStateCode": "104a87f028d00b77",
+          "ScheduleLastRunAnswer": "61c40e4185572d9d",
+          "ScheduleJobSummaryAnswer": "6c0f6449905a5790",
+          "ScheduleProblemAnswer": "d8ea9f18a81eeb7c",
+          "ScheduleJobsAnswer": "ff121f5486a1b1f6",
+          "ScheduleJobDetailAnswer": "2768b8fb4453d337",
+          "ScheduleJobAnswer": "e85950029de50528",
+          "ScheduleHistoryEntryAnswer": "3d88d851f588e1ab",
+          "ScheduleHistoryAnswer": "78476d665b5a4321",
+          "ScheduleServiceStatus": "ab5d40c4dad9ebca",
+          "ScheduleServiceAnswer": "b9391f8d015962a8"
+        },
+        "names": [
+          "SCHEDULE_JOB_ID",
+          "SCHEDULE_JOBS_MAX",
+          "SCHEDULE_HISTORY_MAX",
+          "ScheduleStateCode",
+          "ScheduleLastRunAnswer",
+          "ScheduleJobSummaryAnswer",
+          "ScheduleProblemAnswer",
+          "ScheduleJobsAnswer",
+          "ScheduleJobDetailAnswer",
+          "ScheduleJobAnswer",
+          "ScheduleHistoryEntryAnswer",
+          "ScheduleHistoryAnswer",
+          "ScheduleServiceStatus",
+          "ScheduleServiceAnswer"
+        ]
+      },
+      "src/commands/desktop-host-schedule-actions.ts": {
+        "mirroredBy": "packages/desktop/src/shared/schedule-protocol.ts",
+        "digests": {
+          "ScheduleActionAnswer": "a3150a1bd6a9630e"
+        },
+        "names": [
+          "ScheduleActionAnswer"
         ]
       }
     }

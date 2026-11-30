@@ -56,6 +56,8 @@ export interface JobListing {
 	/** True when an agent job carries a gate. */
 	readonly gated?: true
 	readonly nextFireAt?: string
+	/** The job's time box, ISO-8601 UTC. */
+	readonly expiresAt?: string
 	readonly lastRun?: ScheduleJobState['lastRun']
 	readonly activeRun?: {
 		readonly status: string
@@ -80,6 +82,7 @@ export function listing(job: ScheduleJob, state: ScheduleJobState): JobListing {
 		...(job.runKind && job.runKind !== 'agent' ? { kind: job.runKind } : {}),
 		...(job.gate ? { gated: true as const } : {}),
 		...(nextFireOf(job, state) ? { nextFireAt: nextFireOf(job, state) } : {}),
+		...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 		...(state.lastRun ? { lastRun: state.lastRun } : {}),
 		...(state.activeRun
 			? {
@@ -103,6 +106,9 @@ function rowLines(rows: readonly JobListing[]): string {
 	const host = hostTimeZone()
 	const lines = rows.map((r) => {
 		const next = r.nextFireAt ? `next ${when(r.nextFireAt, r.tz)}` : ''
+		const expires = r.expiresAt
+			? `${r.state === 'expired' ? 'expired' : 'expires'} ${when(r.expiresAt, r.tz)}`
+			: ''
 		const calls = r.lastRun ? callsCount(r.lastRun) : ''
 		const last = r.lastRun
 			? `last ${r.lastRun.status}${calls ? ` (${calls})` : ''} ${when(r.lastRun.endedAt, r.tz)}`
@@ -130,8 +136,8 @@ function rowLines(rows: readonly JobListing[]): string {
 		return [
 			`${r.name}  [${r.state}]  ${r.schedule}${tzWarning}${kind}`,
 			// A job that has never run and has no next fire yet has nothing to say here.
-			...([active, next, last].some(Boolean)
-				? [`  ${[active, next, last].filter(Boolean).join(' · ')}`]
+			...([active, next, expires, last].some(Boolean)
+				? [`  ${[active, next, expires, last].filter(Boolean).join(' · ')}`]
 				: []),
 			`  ${r.workspace === 'none' ? 'workspace: none (private scratch directory)' : r.folder}`,
 			...(r.activeRun?.resumeCommand
@@ -282,6 +288,11 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 					`${job.name}  [${displayState(job)}]  id ${job.id}`,
 					`When        ${describeSchedule(job.schedule, { tz })}`,
 					`Next        ${when(state.nextFireAt, tz)}`,
+					...(job.expiresAt
+						? [
+								`${job.state === 'expired' ? 'Expired     ' : 'Expires     '}${when(job.expiresAt, tz)} (${job.expiresAt})`,
+							]
+						: []),
 					...(job.workspace === 'none'
 						? ['Workspace   none (private scratch directory for this job)']
 						: [`Folder      ${job.folder.canonical}`]),

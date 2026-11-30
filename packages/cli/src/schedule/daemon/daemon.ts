@@ -727,6 +727,7 @@ export class ScheduleDaemon {
 				spec: job.schedule,
 				state: job.state,
 				catchUp: job.catchUp,
+				...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 				createdAt: job.createdAt,
 				updatedAt: job.updatedAt,
 				revision: job.revision,
@@ -798,7 +799,16 @@ export class ScheduleDaemon {
 			// that expired is done now.
 			if (transition === 'expired' || !decision.fire) {
 				updateJob(paths, job.id, job.revision, (j) => ({ ...j, state: transition }))
-				appendHistory(paths, job.id, { v: 1, kind: 'job', at, action: transition, by: 'daemon' })
+				appendHistory(paths, job.id, {
+					v: 1,
+					kind: 'job',
+					at,
+					action: transition,
+					by: 'daemon',
+					...(transition === 'expired' && job.expiresAt && Date.parse(job.expiresAt) <= now
+						? { detail: `reached its expiry, ${job.expiresAt}; it does not run again` }
+						: {}),
+				})
 			}
 		}
 	}

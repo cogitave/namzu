@@ -43,7 +43,8 @@ function shapeProblem(parsed: unknown): string | undefined {
 function bodyProblem(content: string): string | undefined {
 	let parsed: unknown
 	try {
-		parsed = JSON.parse(content)
+		// A byte-order mark is how some editors save a notebook that opens fine.
+		parsed = JSON.parse(content.replace(/^\uFEFF/u, ''))
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error)
 		return `it is not valid JSON (${reason})`

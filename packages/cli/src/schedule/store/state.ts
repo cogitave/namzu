@@ -33,16 +33,21 @@ export function writeState(paths: SchedulePaths, state: ScheduleJobState): void 
 /**
  * When an active job fires next: what the scheduler last computed, or — before
  * it has looked at the job — the spec's own next time. Undefined for a job
- * that is not active.
+ * that is not active, or whose next time is at or after its expiry.
  */
 export function nextFireOf(
-	job: Pick<ScheduleJob, 'state' | 'schedule'>,
+	job: Pick<ScheduleJob, 'state' | 'schedule' | 'expiresAt'>,
 	state: Pick<ScheduleJobState, 'nextFireAt'>,
 	now = new Date(),
 ): string | undefined {
 	if (job.state !== 'active') return undefined
-	if (state.nextFireAt && Date.parse(state.nextFireAt) > now.getTime()) return state.nextFireAt
-	return nextFireTime(job.schedule, now)?.toISOString()
+	const next =
+		state.nextFireAt && Date.parse(state.nextFireAt) > now.getTime()
+			? state.nextFireAt
+			: nextFireTime(job.schedule, now)?.toISOString()
+	// A time at or after the job's expiry is not a next run.
+	if (next && job.expiresAt && Date.parse(next) >= Date.parse(job.expiresAt)) return undefined
+	return next
 }
 
 /** Drop optional keys whose value is undefined, so a spread can remove a field. */

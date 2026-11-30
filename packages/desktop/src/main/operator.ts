@@ -188,6 +188,23 @@ import {
 import { ReconnectRetries } from '../shared/reconnect-retry.js'
 import { lastReplyText } from '../shared/reply.js'
 import { isReviewModeId } from '../shared/review-modes.js'
+import {
+	SCHEDULE_ACTION_METHODS,
+	SCHEDULE_METHODS,
+	type ScheduleActionAnswer,
+	type ScheduleHistoryAnswer,
+	type ScheduleJobAnswer,
+	type ScheduleJobsView,
+	type ScheduleServiceAnswer,
+	isScheduleActionName,
+	isScheduleHistoryLimit,
+	isScheduleJobId,
+	readScheduleAction,
+	readScheduleHistory,
+	readScheduleJob,
+	readScheduleJobs,
+	readScheduleService,
+} from '../shared/schedule-protocol.js'
 import type { DesktopSettings } from '../shared/settings-protocol.js'
 import {
 	type SidebarSectionId,
@@ -4124,6 +4141,72 @@ export class Operator {
 		const client = await this.registry(false)
 		if (!client.supportsExtensions()) return null
 		return client.request(method, params as Record<string, unknown>)
+	}
+	/**
+	 * The Scheduled screen's reads. Jobs belong to the person's Namzu home, not to a project, so the
+	 * engine that answers is the person's own. Each is a plain read: the app starts no scheduler and
+	 * writes nothing, and the only thing a request carries is a job id that matched the pattern here
+	 * before it was sent. Null where the engine predates the reads.
+	 */
+	private async scheduleClient(): Promise<RuntimeClient | null> {
+		const client = await this.registry(false)
+		return client.supportsScheduleView() ? client : null
+	}
+	async scheduleJobs(): Promise<ScheduleJobsView | null> {
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleJobs(await client.request(SCHEDULE_METHODS.jobs, {}))
+		if (!answer)
+			throw new Error('Namzu answered the scheduled jobs question in a way this app cannot read.')
+		return answer
+	}
+	async scheduleJob(id: unknown): Promise<ScheduleJobAnswer | null> {
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleJob(await client.request(SCHEDULE_METHODS.job, { id }))
+		if (!answer || answer.job.id !== id)
+			throw new Error('Namzu answered the scheduled job question in a way this app cannot read.')
+		return answer
+	}
+	async scheduleHistory(id: unknown, limit?: unknown): Promise<ScheduleHistoryAnswer | null> {
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		if (limit !== undefined && !isScheduleHistoryLimit(limit)) throw new Error('Invalid limit.')
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleHistory(
+			await client.request(SCHEDULE_METHODS.history, limit === undefined ? { id } : { id, limit }),
+		)
+		if (!answer || answer.jobId !== id)
+			throw new Error(
+				'Namzu answered the scheduled history question in a way this app cannot read.',
+			)
+		return answer
+	}
+	async scheduleService(): Promise<ScheduleServiceAnswer | null> {
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleService(await client.request(SCHEDULE_METHODS.service, {}))
+		if (!answer)
+			throw new Error('Namzu answered the schedule service question in a way this app cannot read.')
+		return answer
+	}
+	/**
+	 * One action on one job: pause, resume, run now or delete. The name is checked against the four, the
+	 * id against the UUID rule, and the engine checks the job exists and the rules that belong to it (a
+	 * job nobody confirmed cannot be resumed or run). A refusal comes back as an answer with `ok: false`
+	 * and a line the person can read; only a request that was never valid throws. Null where the engine
+	 * predates the actions.
+	 */
+	async scheduleAction(action: unknown, id: unknown): Promise<ScheduleActionAnswer | null> {
+		if (!isScheduleActionName(action)) throw new Error('Invalid schedule action.')
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		const client = await this.registry(false)
+		if (!client.supportsScheduleActions()) return null
+		const answer = readScheduleAction(await client.request(SCHEDULE_ACTION_METHODS[action], { id }))
+		if (!answer)
+			throw new Error('Namzu answered the scheduled job action in a way this app cannot read.')
+		return answer
 	}
 	async hooksView(projectId?: unknown): Promise<HooksView | null> {
 		let client: RuntimeClient

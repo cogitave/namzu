@@ -24,6 +24,10 @@
  *    `missed` record; older than the window, nothing fires.
  * 5. An unfinished run of the same job skips what came due meanwhile.
  * 6. A provider quota hold skips what comes due before the hold ends.
+ * 7. A job with `expiresAt` never fires an occurrence at or after it. The
+ *    first evaluation at or after that instant expires the job, in any
+ *    state, and records what came due before it as one `job-expired` skip:
+ *    a job past its time box does not run, not even to catch up.
  */
 
 import { countOccurrences, nextFireTime, previousFireTime } from './next-fire.js'
@@ -64,11 +68,15 @@ export function evaluateJob(input: ScheduleEvaluationInput): ScheduleDecision {
 	if (state.jobRevision !== undefined && state.jobRevision !== job.revision) {
 		baseMs = Math.max(baseMs, Date.parse(job.updatedAt))
 	}
+	const expiresMs = job.expiresAt === undefined ? Number.NaN : Date.parse(job.expiresAt)
+	const timeBoxed = Number.isFinite(expiresMs)
 	const nextState = (evaluatedMs: number): ScheduleDecision['nextState'] => {
 		const next = nextFireTime(job.spec, new Date(evaluatedMs))
+		// A time at or after the time box is not a next run.
+		const within = next && !(timeBoxed && next.getTime() >= expiresMs)
 		return {
 			lastEvaluatedAt: new Date(evaluatedMs),
-			...(next ? { nextFireAt: next } : {}),
+			...(within ? { nextFireAt: next } : {}),
 			jobRevision: job.revision,
 		}
 	}
@@ -81,6 +89,26 @@ export function evaluateJob(input: ScheduleEvaluationInput): ScheduleDecision {
 	}
 	// Rule 2: a clock that went backwards decides nothing new.
 	if (nowMs <= baseMs) return { skip: [], nextState: nextState(baseMs) }
+
+	// Rule 7: past the time box nothing fires, and the job is done.
+	if (timeBoxed && nowMs >= expiresMs) {
+		// Occurrences strictly before the box closed (ranges count `(from, to]`).
+		const before =
+			expiresMs - 1 > baseMs
+				? countOccurrences(job.spec, new Date(baseMs), new Date(expiresMs - 1))
+				: undefined
+		return {
+			skip:
+				before && before.count > 0 && before.latest
+					? [{ scheduledFor: before.latest, reason: 'job-expired', count: before.count }]
+					: [],
+			jobTransition: 'expired',
+			nextState: {
+				lastEvaluatedAt: new Date(nowMs),
+				jobRevision: job.revision,
+			},
+		}
+	}
 
 	const due = countOccurrences(job.spec, new Date(baseMs), now)
 	if (due.count === 0 || !due.latest) {

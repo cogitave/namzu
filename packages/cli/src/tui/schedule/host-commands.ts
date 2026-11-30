@@ -302,6 +302,7 @@ async function confirmInTui(
 			...(job.script ? { script: job.script } : {}),
 			...(job.gate ? { gate: job.gate } : {}),
 			schedule: describeSchedule(job.schedule, { tz }),
+			...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 			nextFireTimes: upcomingFireTimes(job.schedule, now, 3).map((fire) => fire.toISOString()),
 			rules: policy.lines,
 			unmatched: job.permissions.unmatched,

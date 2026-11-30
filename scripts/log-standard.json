@@ -110,8 +110,8 @@
 		{
 			"file": "packages/cli/src/cli.ts",
 			"symbol": "process.stderr.write",
-			"count": 4,
-			"reason": "runCli's top-level catch: source-aware semantic config refusal, a broader config-load failure, and a fatal-error message; all are bootstrap-time paths in the same category as bin.ts. Plus `namzu resume <id>` of a scheduled run's conversation from another folder: a usage message naming the folder and the command to run there, before any TUI starts."
+			"count": 5,
+			"reason": "runCli's top-level catch: source-aware semantic config refusal, a broader config-load failure, and a fatal-error message; all are bootstrap-time paths in the same category as bin.ts. Plus `namzu resume <id>` of a scheduled run's conversation from another folder: a usage message naming the folder and the command to run there, before any TUI starts. Plus worktreeNotice, the one writer of the `--worktree` launch notices (where the worktree is and how to come back), on stderr so `-p` keeps stdout for the reply."
 		},
 		{
 			"file": "packages/cli/src/commands/doctor.ts",
@@ -244,6 +244,12 @@
 			"symbol": "process.stderr.write",
 			"count": 1,
 			"reason": "installTuiLogSink's fatal handler. Ink owns the screen while the TUI runs, so this sink buffers rather than writes; on a crash it flushes the buffer and then writes the error itself, after Ink's render loop has stopped. This file IS the TUI's sink implementation — the one place permitted to touch the stream directly on the way out of a process that is already ending."
+		},
+		{
+			"file": "packages/cli/src/tui/App.tsx",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "clears the terminal's own progress indicator (OSC 9;4, opt-in tui.terminalProgressBar) when the process exits or the setting turns off while it is shown. Ink's writer may already be gone at exit, so the clear goes to the stream directly. A terminal control sequence, not a log record."
 		},
 		{
 			"file": "packages/cli/src/commands/update.ts",

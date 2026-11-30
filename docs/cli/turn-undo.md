@@ -10,7 +10,7 @@ generated: { by: human:bahadirarda, at: 2026-10-07T00:00:00Z }
 
 # Turn undo
 
-The file history that [`/restore`](file-checkpoints.md) uses is a durable record, keyed by the journal's `TurnId`, of every file the `edit` and `write` tools changed: the file as it was before the call and as it was after. This page describes the record and the plan that reads it. `/restore N` runs this plan for turn N and every later turn, newest first, and applies it without a conflict resolution, so every conflict is left as it is; the Desktop host reaches the same plan through the [ACP methods](#acp-methods) below.
+The file history that [`/restore`](file-checkpoints.md) uses is a durable record, keyed by the journal's `TurnId`, of every file the `edit`, `write` and `notebook_edit` tools changed: the file as it was before the call and as it was after. This page describes the record and the plan that reads it. `/restore N` runs this plan for turn N and every later turn, newest first, and applies it without a conflict resolution, so every conflict is left as it is; the Desktop host reaches the same plan through the [ACP methods](#acp-methods) below.
 
 ## What is stored
 

@@ -25,6 +25,7 @@ import {
 	recordLayerPath,
 	setEnabledPlugin,
 } from '../integrations/plugins/enabled-records.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import { listMarkdownNames, resolvePluginFileDirs } from '../integrations/plugins/files.js'
 import { readPluginHookEntriesOf } from '../integrations/plugins/hook-entries.js'
 import {
@@ -96,8 +97,8 @@ export interface PluginRecordsDeps {
 	/** `plugins.enabled` of the loaded configuration. */
 	readonly loadingOn: boolean
 	/** `plugins.blockedMarketplaces` and `plugins.allowedMarketplaces`: a plugin of a refused marketplace is not turned on. */
-	readonly blockedMarketplaces?: readonly string[]
-	readonly allowedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 }
 
 interface Flags {

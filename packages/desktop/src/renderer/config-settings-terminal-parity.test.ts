@@ -19,6 +19,13 @@ import {
  */
 const CLI = fileURLToPath(new URL('../../../cli/src/config/setting-values.ts', import.meta.url))
 
+/**
+ * The first test pays for compiling the CLI module and its imports on a cold worker, which on a
+ * loaded two-core runner has taken just over the default five seconds; the comparisons themselves
+ * take milliseconds. The work is legitimately slow, so that one test gets more time.
+ */
+const COLD_IMPORT_MS = 30_000
+
 const CONTROLS = [
 	{ min: 0, max: 2_147_483_647, unit: 'ms' },
 	{ min: 1, unit: 'ms' },
@@ -54,32 +61,36 @@ const INPUTS = [
 ]
 
 describe('Desktop and the terminal read numbers alike', () => {
-	it('answer every input the same way for every kind of control', async () => {
-		const cli = (await import(/* @vite-ignore */ CLI)) as Pick<
-			typeof Model,
-			| 'numberFromText'
-			| 'rangeText'
-			| 'parseDuration'
-			| 'parseTokens'
-			| 'formatDuration'
-			| 'displayNumber'
-		>
-		for (const control of CONTROLS)
+	it(
+		'answer every input the same way for every kind of control',
+		async () => {
+			const cli = (await import(/* @vite-ignore */ CLI)) as Pick<
+				typeof Model,
+				| 'numberFromText'
+				| 'rangeText'
+				| 'parseDuration'
+				| 'parseTokens'
+				| 'formatDuration'
+				| 'displayNumber'
+			>
+			for (const control of CONTROLS)
+				for (const input of INPUTS) {
+					expect(cli.numberFromText(input, control), `${JSON.stringify(control)} ${input}`).toEqual(
+						numberFromText(input, control),
+					)
+					expect(cli.rangeText(control)).toBe(rangeText(control))
+				}
 			for (const input of INPUTS) {
-				expect(cli.numberFromText(input, control), `${JSON.stringify(control)} ${input}`).toEqual(
-					numberFromText(input, control),
-				)
-				expect(cli.rangeText(control)).toBe(rangeText(control))
+				expect(cli.parseDuration(input), input).toBe(parseDuration(input))
+				expect(cli.parseTokens(input), input).toBe(parseTokens(input))
 			}
-		for (const input of INPUTS) {
-			expect(cli.parseDuration(input), input).toBe(parseDuration(input))
-			expect(cli.parseTokens(input), input).toBe(parseTokens(input))
-		}
-		for (const ms of [0, 250, 30_000, 90_000, 300_000, 5_400_000]) {
-			expect(cli.formatDuration(ms)).toBe(formatDuration(ms))
-			expect(cli.displayNumber(ms, 'ms')).toBe(displayNumber(ms, 'ms'))
-		}
-	})
+			for (const ms of [0, 250, 30_000, 90_000, 300_000, 5_400_000]) {
+				expect(cli.formatDuration(ms)).toBe(formatDuration(ms))
+				expect(cli.displayNumber(ms, 'ms')).toBe(displayNumber(ms, 'ms'))
+			}
+		},
+		COLD_IMPORT_MS,
+	)
 })
 
 describe('Desktop and the terminal read the list and map controls alike', () => {

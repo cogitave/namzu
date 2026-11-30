@@ -112,6 +112,14 @@ export interface WebContentExtractor {
 export interface WebSearchRequest {
 	readonly query: string
 	readonly limit?: number
+	/**
+	 * Only results from these domains (a domain also covers its subdomains).
+	 * `web_search` filters the hits itself as well, so a backend that cannot
+	 * filter may ignore this; one that can saves a round of over-fetching.
+	 */
+	readonly allowedDomains?: readonly string[]
+	/** Never results from these domains (a domain also covers its subdomains). Same contract as `allowedDomains`. */
+	readonly blockedDomains?: readonly string[]
 	readonly signal?: AbortSignal
 }
 

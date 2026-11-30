@@ -1,0 +1,82 @@
+---
+type: Guide
+title: Scheduled tasks in Desktop
+description: The Scheduled page of Namzu Desktop - the sidebar button and its mark, the task list and its cards, the empty state and templates, a task's detail page, the four actions and what they refuse, and what is left to the terminal for now.
+resource: packages/desktop/src/renderer/schedule-page.tsx
+tags: [cli, desktop, schedule]
+status: stable
+generated: { by: human:bahadirarda, at: 2026-11-30T00:00:00Z }
+---
+
+# Scheduled tasks in Desktop
+
+Desktop shows the tasks that `namzu schedule` keeps and lets you pause, resume, run and delete them. It starts no
+scheduler: tasks run from the schedule service or an open terminal, as before.
+
+## The entry
+
+A row named **Scheduled**, with a clock, sits right after **Projects** in the open sidebar; in the collapsed rail it is a clock button before **Customize**.
+It is drawn only after the engine has answered the schedule reads, so an older engine or a Pal's window never
+shows it. A dot on it says a run waits for you, a task is held, or a task paused itself after failures. It reads
+the list every 30 seconds and when the window comes back into focus, and every 5 seconds while the page is open.
+
+## The list
+
+The page is a serif title, **Scheduled tasks**, then the tabs **Yours** and **Templates**, the search, filter
+and sort buttons and **New task**. Under them one line says whether a schedule service is running (green dot) or
+not (warning dot, with `namzu schedule service install` to copy).
+
+- **Search** matches a name or a folder. **Filter**: All tasks, Active, Paused, Needs attention. **Sort**: Next run
+  (the default; tasks with no next run last) or Name.
+- A **card** shows a tile (a warning or error colour for a run that waits or a task that failed), the name, a
+  status chip (Active, Paused by you, Paused after failures, Held, Waiting for confirmation), Namzu's own chips
+  (**Waiting for you**, **Script · 0 tokens**, **Script + agent**, **Gate**), the schedule in words with the folder,
+  and the next-run and last-run lines. On its right: **Run now**, the switch, edit and delete. A click on the card
+  opens its page; the controls do not.
+- Completed and expired tasks are left out; the foot says "N completed tasks hidden · Show completed".
+- **New task** opens a menu: **Create with Namzu** opens a new conversation with the request in the box, unsent;
+  **Set up manually** is for now the terminal text (below).
+- With no task the page shows a stopwatch, "No scheduled tasks yet.", **Set up manually**, a dotted rule and six
+  templates (Daily briefing, Inbox triage, Meeting prep, Weekly review, Content ideas, Monitor a topic: Namzu's own
+  text and schedule each, nothing tied to an account). The **Templates** tab shows the same list.
+
+## A task's page
+
+**Scheduled tasks** goes back. The header has the name, its chips and schedule and next run, and the same four
+controls. **Runs** shows the last run (status, times, tokens, calls refused, its summary, **Open session**).
+**History** lists runs, skips, missed times and changes to the task, newest first, with **Show more**.
+**Instructions** is the prompt (or says it runs a script). **Details**: When, Folder, Permissions (preset, rule
+count, what a call no rule covers does, browser sites), Gate, Script, Budget, If it keeps failing, Tell me when,
+Model, Made. A held task or one never confirmed has a banner with `namzu schedule confirm <name>` to copy. In a
+narrow window Details move above the sections.
+
+**Open session** opens the run's conversation when the task's folder is a project in this window; otherwise it
+shows `cd <folder> && namzu resume <id>` to copy, because a conversation is kept with its folder.
+
+## The actions
+
+Each goes through the command line's own lifecycle functions ([Scheduled jobs, four actions](desktop.md#scheduled-jobs-four-actions)),
+so the rules are the terminal's:
+
+- The **switch** pauses an active task and resumes a paused one. It is off and says why for a task that is held,
+  waiting for its first confirmation or finished: confirm it in the terminal, where the digest is shown.
+- **Run now** asks a running scheduler to start the task. It is hidden for a held or unconfirmed task and off while
+  a run goes or waits. With no scheduler answering, a notice says so and gives the terminal command; nothing is run
+  in the app.
+- **Delete** asks first ("Delete “name”?"; its run history stays in Sessions). A task with a run going or waiting,
+  or a result still being delivered, is left to `namzu schedule remove`, which spells out what `--force` discards.
+- A refusal is a notice with one plain line, never a silent failure.
+
+## For now, the terminal
+
+Making a task and editing one inside the app comes in a later version, with a form that shows the whole task and
+asks you to confirm it again. Until then **Set up manually**, a template and **Edit** (and **Edit instructions**)
+open a dialog that says so and shows the command to copy: `namzu schedule add <name> --prompt … --when … --permissions
+read-only` (a template fills in its own prompt and cron), or `namzu schedule edit <name> --prompt …`.
+
+## Where it is
+
+`renderer/schedule-page.tsx` and `schedule-page.css` draw the page; `schedule-model.ts` holds every rule that is a
+plain function (chips, lines, order, which controls a task gets, templates, the detail rows); `schedule-store.ts`
+keeps the one snapshot the button and the page share. The pictures in `e2e/scheduled-view.test.mjs` come from a home
+that `e2e/scheduled-seed.ts` fills through the command line's own job builders.

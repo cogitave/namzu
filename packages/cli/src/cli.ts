@@ -8,6 +8,7 @@
  */
 
 import { resolve } from 'node:path'
+import { applyPromptSettings, promptSettingsFromOptions } from './context/prompt-settings.js'
 import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
@@ -288,6 +289,14 @@ interface ResolvedCommandContext extends CommandContext {
 	readonly logging: ResolvedLogging
 }
 
+/**
+ * A `--worktree` launch notice: which worktree was made or reused and how to
+ * come back to it. It goes to stderr so `-p` keeps stdout for the reply.
+ */
+function worktreeNotice(line: string): void {
+	process.stderr.write(`namzu: ${line}\n`)
+}
+
 export async function runCli(opts: RunCliOptions): Promise<number> {
 	let exitCode = 0
 	// The command line after `namzu help ...` is rewritten; what asks for help is read from it.
@@ -387,6 +396,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			'Resume a conversation by id or exact title; with no value, or a value that matches no title, open the picker (the value pre-filters it).',
 		)
 		.option(
+			'-w, --worktree [name]',
+			'Start in a managed Git worktree: the one called <name> if it exists, otherwise a new one (a name is made up when none is given). It is kept afterwards.',
+		)
+		.option(
 			'--from-pr [value]',
 			'Open the picker with only the conversations linked to a pull request; a number or address narrows it to that one.',
 		)
@@ -457,6 +470,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						'continue',
 						'resume',
 						'fromPr',
+						'worktree',
 						'appendSystemPrompt',
 						'systemPrompt',
 						'tools',
@@ -469,17 +483,25 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						'maxOutputTokens',
 						'account',
 					] as const
-				).filter((key) => command.opts()[key] !== undefined)
+				).filter(
+					// `exec` and `-p` run in the worktree `--worktree` makes, so for them it is not a refusal.
+					(key) =>
+						command.opts()[key] !== undefined && !(key === 'worktree' && action.name() === 'exec'),
+				)
 				if (launchOnly.length > 0 && !['namzu', 'resume'].includes(action.name())) {
 					const flags = launchOnly.map(
 						(key) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
 					)
 					// `drain` takes the model and mode flags after it, not the per-run ones.
 					const perRun = launchOnly.some((key) => PER_RUN_FLAG_KEYS.has(key))
+					const onlyWorktree =
+						launchOnly.length === 1 && launchOnly[0] === 'worktree' && action.name() === 'drain'
 					command.error(
-						action.name() === 'exec' || (action.name() === 'drain' && !perRun)
-							? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
-							: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
+						onlyWorktree
+							? '--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
+							: action.name() === 'exec' || (action.name() === 'drain' && !perRun)
+								? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
+								: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
 						{ exitCode: EX_USAGE, code: 'commander.invalidArgument' },
 					)
 				}
@@ -524,6 +546,33 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 							code: 'commander.invalidArgument',
 						},
 					)
+				}
+			}
+			// `-p` and `exec` with `--worktree [name]`: the worktree is made or reused as the
+			// interactive launch does, and the run happens in it. It is kept; where it stayed is
+			// said on stderr in `runCli`'s `finally`, so stdout stays the reply.
+			if (
+				action.name() === 'exec' &&
+				command.opts().worktree !== undefined &&
+				!asksForHelp(helpArgv)
+			) {
+				const requested = command.opts<{ worktree?: string | boolean }>().worktree
+				const { prepareLaunchWorktree } = await import('./integrations/worktrees/launch.js')
+				try {
+					printWorktree = await prepareLaunchWorktree(
+						process.cwd(),
+						typeof requested === 'string' ? requested : undefined,
+						worktreeNotice,
+					)
+				} catch (cause) {
+					command.error(cause instanceof Error ? cause.message : String(cause), {
+						exitCode: EX_USAGE,
+						code: 'commander.invalidArgument',
+					})
+				}
+				if (printWorktree !== undefined) {
+					printCwdBefore = process.cwd()
+					process.chdir(printWorktree.path)
 				}
 			}
 			if (opensSessions(action.name()) && !asksForHelp(helpArgv)) {
@@ -613,6 +662,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	}
 
 	/** The settings layers `--bare` and `--settings` add; read once the command line is parsed. */
+	/** The worktree `-p`/`exec --worktree` ran in, and the folder to go back to. */
+	let printWorktree: import('./integrations/worktrees/launch.js').LaunchWorktree | undefined
+	let printCwdBefore: string | undefined
 	let launchLayers: readonly LaunchSettingsLayer[] = []
 	const selectedConfigOpts = (
 		cwd?: string,
@@ -798,7 +850,76 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 
 	/** The text of `namzu "<text>"`: the first message of the interactive launch. */
 	let launchPrompt: string | undefined
+	/**
+	 * `--worktree [name]`: make or reuse the managed worktree, start the session with it as the
+	 * working folder (as `namzu worktree resume` does) and say where it stayed. Only a terminal
+	 * launch makes one; a pipe prints the marker and creates nothing.
+	 */
 	const launchInteractiveTui = async (
+		initialConversationId?: string,
+		pickConversation = false,
+	): Promise<void> => {
+		const requested = program.opts<{ worktree?: string | boolean }>().worktree
+		if (requested === undefined || !process.stdout.isTTY) {
+			await launchInteractiveTuiHere(initialConversationId, pickConversation)
+			return
+		}
+		// Refused before anything is made: a conversation is looked up by folder, so one chosen
+		// from here could never be found from the worktree, and a session needs a terminal to read.
+		const chosen = program.opts<{ continue?: unknown; resume?: unknown; fromPr?: unknown }>()
+		if (
+			initialConversationId !== undefined ||
+			pickConversation ||
+			chosen.continue !== undefined ||
+			chosen.resume !== undefined ||
+			chosen.fromPr !== undefined
+		) {
+			getBootstrapContext().formatter.error({
+				message:
+					'--worktree cannot be combined with --continue, --resume, --from-pr or resume: a conversation belongs to the folder it ran in. Open it from there, or run namzu --worktree <name> for a new session.',
+			})
+			setExitCode(EX_USAGE)
+			return
+		}
+		if (!process.stdin.isTTY) {
+			getBootstrapContext().formatter.error({
+				message: '--worktree needs an interactive terminal on input too. Nothing was created.',
+			})
+			setExitCode(EX_USAGE)
+			return
+		}
+		const { prepareLaunchWorktree, LaunchWorktreeError } = await import(
+			'./integrations/worktrees/launch.js'
+		)
+		let target: Awaited<ReturnType<typeof prepareLaunchWorktree>>
+		try {
+			target = await prepareLaunchWorktree(
+				process.cwd(),
+				typeof requested === 'string' ? requested : undefined,
+				worktreeNotice,
+			)
+		} catch (cause) {
+			getBootstrapContext().formatter.error({
+				message:
+					cause instanceof LaunchWorktreeError || cause instanceof Error
+						? cause.message
+						: String(cause),
+			})
+			setExitCode(EX_USAGE)
+			return
+		}
+		const previous = process.cwd()
+		try {
+			process.chdir(target.path)
+			await launchInteractiveTuiHere(initialConversationId, pickConversation)
+		} finally {
+			process.chdir(previous)
+		}
+		worktreeNotice(
+			`worktree ${target.label} (${target.branch}) is kept at ${target.path}. Come back with: namzu --worktree ${target.label}`,
+		)
+	}
+	const launchInteractiveTuiHere = async (
 		initialConversationId?: string,
 		/** `namzu resume` with no id: open the picker of this folder's conversations. */
 		pickConversation = false,
@@ -1021,6 +1142,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				return
 			}
 			const buildTuiContext = (resolvedCtx: ResolvedCommandContext, cwd: string) => {
+				// The clock and zone the screen draws are read before the first row is drawn, not when a session starts.
+				applyPromptSettings(promptSettingsFromOptions(resolvedCtx.config))
 				const launchMcp = runtime().launchMcpServers(
 					resolvedCtx.config.mcpServers,
 					launchOpts.mcpConfig ?? [],
@@ -1145,6 +1268,15 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.effort ? { savedEffort: resolvedCtx.config.effort } : {}),
 					...(resolvedCtx.config.closingSummary === false ? { closingSummary: false } : {}),
 					...(resolvedCtx.config.agentSettings === false ? { agentSettings: false } : {}),
+					...(resolvedCtx.config.instructionExcludes?.length
+						? { instructionExcludes: resolvedCtx.config.instructionExcludes }
+						: {}),
+					...(resolvedCtx.config.includeGitInstructions === false
+						? { includeGitInstructions: false }
+						: {}),
+					...(resolvedCtx.config.language ? { language: resolvedCtx.config.language } : {}),
+					...(resolvedCtx.config.timeZone ? { timeZone: resolvedCtx.config.timeZone } : {}),
+					...(resolvedCtx.config.timeFormat ? { timeFormat: resolvedCtx.config.timeFormat } : {}),
 					...(resolvedCtx.config.outputStyle
 						? { outputStyle: resolvedCtx.config.outputStyle }
 						: {}),
@@ -1374,6 +1506,12 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		process.stderr.write(reportCrash(err))
 		return EXIT_INTERNAL_ERROR
 	} finally {
+		if (printCwdBefore !== undefined) process.chdir(printCwdBefore)
+		if (printWorktree !== undefined) {
+			worktreeNotice(
+				`worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"`,
+			)
+		}
 		if (setAsideHome !== undefined) process.env.NAMZU_HOME = setAsideHome.value
 		catalogueRefresh?.cancel()
 		await (await otlpExport)?.shutdown()
@@ -1416,14 +1554,21 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 	for (let i = 0; i < head.length; i++) {
 		const arg = head[i] as string
 		if (PRINT_ROOT_FLAGS.has(arg)) root.push(arg)
-		else if (PRINT_ROOT_VALUE_FLAGS.has(arg)) {
+		else if (arg === '-w' || arg === '--worktree') {
+			// An optional value, taken as the name when it does not look like a flag (the way
+			// the root reads it); write `--worktree=<name>` to keep the prompt unambiguous.
+			root.push(arg)
+			const next = head[i + 1]
+			if (next !== undefined && !next.startsWith('-')) root.push(head[++i] as string)
+		} else if (PRINT_ROOT_VALUE_FLAGS.has(arg)) {
 			root.push(arg)
 			if (i + 1 < head.length) root.push(head[++i] as string)
 		} else if (
 			arg.startsWith('--format=') ||
 			arg.startsWith('--log-format=') ||
 			arg.startsWith('--settings=') ||
-			arg.startsWith('--debug-file=')
+			arg.startsWith('--debug-file=') ||
+			arg.startsWith('--worktree=')
 		)
 			root.push(arg)
 		else rest.push(arg)
@@ -1463,8 +1608,21 @@ export function hoistExecLaunchFlags(
 		} else if (arg.startsWith('--settings=') || arg.startsWith('--debug-file=')) moved.push(arg)
 		else kept.push(arg)
 	}
-	if (moved.length === 0) return undefined
-	return [...args.slice(0, at), ...moved, 'exec', ...kept, ...(end === -1 ? [] : args.slice(end))]
+	// `namzu --add-dir <p> exec …`: the root flag names a folder for the run the
+	// command is about to make, and `exec` reads its own folders from its own
+	// words, so the root one is carried across rather than dropped.
+	const before: string[] = []
+	const carried: string[] = []
+	for (let i = 0; i < at; i++) {
+		const arg = args[i] as string
+		if (arg === '--add-dir') {
+			carried.push(arg)
+			if (i + 1 < at) carried.push(args[++i] as string)
+		} else if (arg.startsWith('--add-dir=')) carried.push(arg)
+		else before.push(arg)
+	}
+	if (moved.length === 0 && carried.length === 0) return undefined
+	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
 }
 
 function isCommandName(program: Command, name: string): boolean {

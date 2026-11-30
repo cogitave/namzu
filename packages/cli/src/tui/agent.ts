@@ -213,6 +213,7 @@ import {
 	getBuiltinTools,
 	getCodeAnalysisTools,
 	getMonitorTools,
+	getNotebookTools,
 	isClaimableTaskStore,
 	isNamzuError,
 	isReviewExempt,
@@ -298,6 +299,7 @@ import {
 import { composeFilePlacementGuidance } from '../context/file-placement.js'
 import { AGENT_LAUNCH_TOOL, FOREGROUND_BASH_DESCRIPTION } from '../context/identity.js'
 import { ProjectInstructionTracker } from '../context/project-tracker.js'
+import { applyPromptSettingsFromOptions } from '../context/prompt-settings.js'
 import {
 	type ResolvedSandbox,
 	type SandboxSummary,
@@ -403,6 +405,12 @@ import {
 	resolveAnthropicEndpoint,
 	thirdPartyHost,
 } from '../integrations/providers/anthropic-endpoint.js'
+import { createHelperProvider } from '../integrations/providers/api-key-helper.js'
+import {
+	apiKeyHelperFailure,
+	configuredApiKeyHelpers,
+	noteApiKeyHelperFailure,
+} from '../integrations/providers/api-key-helpers.js'
 import {
 	type ComposerModelSettings,
 	resolveProviderReasoning,
@@ -1035,6 +1043,10 @@ export type AgentEvent =
 			/** Settled kernel result, including an intentionally empty guarded result. */
 			readonly text?: string
 			readonly stopReason?: StopReason
+			/** Model calls the turn made, from the kernel's settlement of it. */
+			readonly iterations?: number
+			/** Wall-clock milliseconds the turn took, from the kernel's settlement of it. */
+			readonly durationMs?: number
 			readonly budget?: SessionTokenBudgetSummary
 			/** What the turn changed and what checked it, from the kernel's own record of its calls. */
 			readonly outcome?: TurnOutcome
@@ -2501,7 +2513,11 @@ export async function probeAgentSession(
 			return null
 		}
 	})()
-	const detected = await discoverProviders(options.env ? { env: options.env } : {})
+	const detected = await discoverProviders({
+		...(options.env ? { env: options.env } : {}),
+		apiKeyHelpers: configuredApiKeyHelpers(options.env),
+		onApiKeyHelperError: noteApiKeyHelperFailure,
+	})
 	cliLogger().debug('provider credentials discovered', {
 		'namzu.boot.discovery_ms': Date.now() - discoveryStartedAt,
 		'namzu.boot.detected_count': detected.length,
@@ -2783,9 +2799,9 @@ function foregroundOnlyBash(tool: ToolDefinition): ToolDefinition {
 }
 
 function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
-	return [...getBuiltinTools(), PresentFileTool].flatMap((source) => {
+	return [...getBuiltinTools(), ...getNotebookTools(), PresentFileTool].flatMap((source) => {
 		if (EXCLUDED_BUILTINS.has(source.name)) return []
-		const tool = ['bash', 'write', 'edit'].includes(source.name)
+		const tool = ['bash', 'write', 'edit', 'notebook_edit'].includes(source.name)
 			? { ...source, executionBarrier: true }
 			: source
 		if (backgroundJobs) return [tool]
@@ -3163,6 +3179,16 @@ export interface AgentSessionOptions {
 	readonly closingSummary?: boolean
 	/** See `NamzuCliConfig.outputStyle`: a reply-style note after the working rules. */
 	readonly outputStyle?: string
+	/** See `NamzuCliConfig.instructionExcludes`: project instruction files to leave out. */
+	readonly instructionExcludes?: readonly string[]
+	/** See `NamzuCliConfig.includeGitInstructions`: only `false` is ever set. */
+	readonly includeGitInstructions?: boolean
+	/** See `NamzuCliConfig.language`. */
+	readonly language?: string
+	/** See `NamzuCliConfig.timeZone`. */
+	readonly timeZone?: string
+	/** See `NamzuCliConfig.timeFormat`. */
+	readonly timeFormat?: 'auto' | '12-hour' | '24-hour'
 	/** See `NamzuCliConfig.attribution`: text commits and pull request descriptions end with. */
 	readonly attribution?: string
 	/**
@@ -3536,8 +3562,9 @@ export async function createAgentSession(
 		// pieces of advice below are real: an environment variable, or
 		// `--provider`. Keeping the refusal is what makes those turns fail rather
 		// than quietly start on something else.
+		const helperFailure = apiKeyHelperFailure(entry.id)
 		return refuse(
-			`No credential found for ${entry.label}${entry.id === 'zen' ? ' with the selected model. Free models such as space-bunny-free need no key, though Zen may refuse them' : ''}. Set one of: ${entry.envVars.join(', ')} — or pass --provider with one that is configured.`,
+			`No credential found for ${entry.label}${entry.id === 'zen' ? ' with the selected model. Free models such as space-bunny-free need no key, though Zen may refuse them' : ''}. ${helperFailure ? `${helperFailure} ` : ''}Set one of: ${entry.envVars.join(', ')} — or pass --provider with one that is configured.`,
 		)
 	}
 	try {
@@ -3592,10 +3619,25 @@ export async function createAgentSession(
 		})
 	}
 	let provider: LLMProvider
+	// A key from the person's helper command is asked for again before each turn (it answers from
+	// memory until its time is up) and after the service refuses it; see `createHelperProvider`.
+	let helperProvider: ReturnType<typeof createHelperProvider> | undefined
 	try {
-		provider = constructProvider(primary.id, det, model, {
-			sessionId: scope.sessionId,
-		})
+		if (det?.keyHelper && det.apiKey !== undefined) {
+			helperProvider = createHelperProvider({
+				helper: det.keyHelper,
+				initialKey: det.apiKey,
+				build: (key) =>
+					constructProvider(primary.id, { ...(det as DetectedProvider), apiKey: key }, model, {
+						sessionId: scope.sessionId,
+					}),
+			})
+			provider = helperProvider
+		} else {
+			provider = constructProvider(primary.id, det, model, {
+				sessionId: scope.sessionId,
+			})
+		}
 	} catch (err) {
 		return refuse(
 			explainFailure(err, `Namzu could not start ${entry.label}.`),
@@ -3825,6 +3867,13 @@ export async function createAgentSession(
 		currentCodexAccount = credential.accountId
 	}
 	const prepareProviderCredential = (signal?: AbortSignal): Promise<void> => {
+		if (helperProvider) {
+			signal?.throwIfAborted()
+			const synced = helperProvider.sync().then(() => {
+				currentToken = helperProvider?.currentKey
+			})
+			return signal ? observeWithSignal(synced, signal) : synced
+		}
 		if (
 			!subscriptionRefresh &&
 			!borrowedAnthropic &&
@@ -3887,8 +3936,11 @@ export async function createAgentSession(
 			return undefined
 		}
 	}
+	// What the model is told about git, the language and the time is read from here on, in every place that composes it.
+	applyPromptSettingsFromOptions(options)
 	const projectInstructions = new ProjectInstructionTracker(cwd, {
 		...(options.bare ? { disabled: true } : {}),
+		...(options.instructionExcludes?.length ? { excludes: options.instructionExcludes } : {}),
 		onLoaded: (file) => {
 			void instructionsLoaded(hookManager(), String(scope.sessionId), {
 				filePath: file.filePath,
@@ -4986,10 +5038,12 @@ export async function createAgentSession(
 			projectInstructionContext: (childCwd) =>
 				childCwd === cwd
 					? projectInstructions.createTurnContext()
-					: new ProjectInstructionTracker(
-							childCwd,
-							options.bare ? { disabled: true } : {},
-						).createTurnContext(),
+					: new ProjectInstructionTracker(childCwd, {
+							...(options.bare ? { disabled: true } : {}),
+							...(options.instructionExcludes?.length
+								? { excludes: options.instructionExcludes }
+								: {}),
+						}).createTurnContext(),
 			// Same argument as the instructions, one step further: a sub-agent that
 			// does not know what day it is dates a changelog entry from a training
 			// cut-off, and the parent reports the delegation as successful.
@@ -7979,7 +8033,8 @@ export async function createAgentSession(
 							: undefined
 						const [environmentFacts, turnSnapshot] = await Promise.all([
 							readEnvironmentFacts(cwd),
-							readTurnSnapshot(cwd),
+							// `includeGitInstructions` off: the status and recent commits are not recorded.
+							options.includeGitInstructions === false ? null : readTurnSnapshot(cwd),
 						])
 						const environmentPrompt = composeEnvironmentPrompt(
 							{
@@ -10685,6 +10740,12 @@ export function toAgentEvent(
 				text: event.result,
 				...(event.budget ? { budget: event.budget } : {}),
 				...(event.stopReason ? { stopReason: event.stopReason } : {}),
+				...(typeof event.settlement?.iterations === 'number'
+					? { iterations: event.settlement.iterations }
+					: {}),
+				...(typeof event.settlement?.durationMs === 'number'
+					? { durationMs: event.settlement.durationMs }
+					: {}),
 				...(event.settlement?.outcome ? { outcome: event.settlement.outcome } : {}),
 				...(event.settlement?.claimMismatch
 					? { claimMismatch: event.settlement.claimMismatch }
