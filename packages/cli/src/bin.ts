@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url'
 // First, for its effect: the compile cache covers only the modules loaded after it.
 import './compile-cache-enable.js'
 
+// Optional packages that declare the SDK as a peer get the bundle's copy, not a second one.
+import './sdk-peer-enable.js'
+
 // Then the filter, which must be in place before anything below can load
 // `node:sqlite`.
 import './warning-filter.js'
