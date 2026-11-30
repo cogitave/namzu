@@ -112,6 +112,7 @@ import { type ProjectGitState, capMarkdown, createProjectGit } from './desktop-h
 import { createMemoryHost } from './desktop-host-memory.js'
 import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
+import { createDesktopScheduleMethods } from './desktop-host-schedule.js'
 import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
@@ -938,6 +939,7 @@ export function createDesktopHostExtensions(
 ) {
 	const cwd = canonicalProjectPath(directory)
 	const pal = () => palAtWorkspace(cwd)
+	const scheduleView = createDesktopScheduleMethods({ pal: () => Boolean(pal()) })
 	const pluginActions = createDesktopPluginActions({
 		cwd,
 		pal: () => Boolean(pal()),
@@ -1834,6 +1836,8 @@ export function createDesktopHostExtensions(
 		},
 		/** Stage, install, create and remove skills for the Customize page. */
 		...skillActions.methods,
+		/** Scheduled jobs for the Scheduled screen: the list, one job, its history, the service. Reads only. */
+		...scheduleView.methods,
 		/** Marketplaces and plugins for the Customize page: read, show, install, update, remove. */
 		...pluginActions.methods,
 		/** The skills this folder's engine finds, names and tiers only; reads files, runs nothing. */
