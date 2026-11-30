@@ -8,9 +8,17 @@ import {
 } from './terminal.js'
 
 describe('terminalNotificationEnabled', () => {
-	it('keeps absence, false and an empty event list disabled', () => {
+	it("sends the three default notices when unset, and never the model's own", () => {
+		expect(terminalNotificationEnabled(undefined, { kind: 'approval-required' })).toBe(true)
+		expect(terminalNotificationEnabled(undefined, { kind: 'idle-prompt' })).toBe(true)
+		expect(
+			terminalNotificationEnabled(undefined, { kind: 'turn-settled', outcome: 'completed' }),
+		).toBe(true)
+		expect(agentNotificationEnabled(undefined)).toBe(false)
+	})
+
+	it('keeps false and an empty event list disabled', () => {
 		const event = { kind: 'approval-required' } as const
-		expect(terminalNotificationEnabled(undefined, event)).toBe(false)
 		expect(terminalNotificationEnabled(false, event)).toBe(false)
 		expect(terminalNotificationEnabled([], event)).toBe(false)
 	})

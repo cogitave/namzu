@@ -442,7 +442,7 @@ const TRIGGER_WORDS: Readonly<Record<ComposerTriggerId, { label: string; help: s
 	},
 	'max-effort': {
 		label: 'Maximum effort',
-		help: 'The word ultrathink sets the highest effort for one reply.',
+		help: 'On by default: the word ultrathink sets the highest effort for one reply. Switch it off to leave the word as plain text.',
 	},
 }
 
@@ -616,7 +616,8 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'choosing-models',
 			keywords: ['Automatic routing', 'routing', 'default model', 'fast model', 'large model'],
-			defaultText: 'not set: Automatic cannot be chosen until a default model is saved',
+			defaultText:
+				'off: Automatic choice needs a default model, and a fast and a large model, saved here first',
 			confirm: 'The start of each task is sent to a model that decides which model answers.',
 		},
 	),
@@ -713,10 +714,14 @@ const DECLARED: readonly SettingDescriptor[] = [
 	d(
 		'decision',
 		'models',
-		'Model for background decisions',
-		'A second model that helps with notifications, memory, skills and picks. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key.',
+		'Set up a decision model',
+		"Off until you connect a second model that makes small decisions (notifications, skills, picks) more accurate. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key. /model also offers to set it up unless you chose Don't ask again. Text from your conversations is sent to it, so nothing is sent until you connect one.",
 		fileOnly,
-		{ group: 'choosing-models', keywords: ['Decision model', 'second model', 'decision points'] },
+		{
+			group: 'choosing-models',
+			keywords: ['Decision model', 'second model', 'decision points', 'set up', 'connect'],
+			defaultText: 'off: no decision model is connected',
+		},
 	),
 	d(
 		'permissions.autoMode',
@@ -1636,6 +1641,25 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'hypermode',
+		'agent',
+		'Start in hypermode',
+		'Start every new conversation in hypermode: Namzu plans around workflows and runs helper agents in parallel. It is off until you turn it on and uses your limit faster. Typing the word hypermode still turns it on for one message, and /hypermode off ends it for one conversation.',
+		on,
+		{
+			group: 'helpers-workflows',
+			keywords: ['hypermode', 'standing mode', 'parallel agents', 'start in hypermode'],
+			default: false,
+			requires: {
+				...WORKFLOWS_ON,
+				note: 'Dynamic workflows are off, so hypermode cannot start.',
+			},
+			confirm:
+				'Every new conversation will start in hypermode and use your limit faster. You can end it for one conversation with /hypermode off.',
+			confirmWhen: 'on',
+		},
+	),
+	d(
 		'teams.enabled',
 		'agent',
 		'Teammates',
@@ -1773,12 +1797,12 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'handBack.enabled',
 		'agent',
 		'Let Namzu hand a task back',
-		'Namzu may stop and hand the task back to you when it cannot be done as specified, instead of forcing a result. Adds one tool and a short paragraph to the prompt.',
+		'Namzu may stop and hand the task back to you when it cannot be done as specified, instead of forcing a result. On by default; switch it off to keep the prompt and tool list shorter. Adds one tool and a short paragraph to the prompt.',
 		on,
 		{
 			group: 'helpers-workflows',
 			keywords: ['Let the model hand a task back', 'hand back', 'handback'],
-			default: false,
+			default: true,
 		},
 	),
 	d(
@@ -1928,12 +1952,12 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'compaction.idleCompaction',
 		'agent',
 		'Shorten while you are away',
-		'Shorten a large conversation while you are away. It does nothing while the cache lifetime below is 5 minutes.',
+		'Shorten a large conversation while you are away. On by default, and it does nothing while the cache lifetime below is 5 minutes. Switch it off to never shorten on your behalf.',
 		on,
 		{
 			group: 'long-conversations',
 			keywords: ['Shorten while idle', 'idle compaction'],
-			default: false,
+			default: true,
 			requires: {
 				path: 'compaction.promptCacheTtl',
 				is: '1h',
@@ -2030,12 +2054,12 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'memory.identifierGrounding',
 		'agent',
 		'Check numbers against memory',
-		'When memory is recalled, match identifiers that contain digits, such as ticket or commit numbers, against what was recorded. File and function names are not checked against your files.',
+		'When memory is recalled, match identifiers that contain digits, such as ticket or commit numbers, against what was recorded. File and function names are not checked against your files. On by default; switch it off to skip the check and use fewer tokens.',
 		on,
 		{
 			group: 'memory',
 			keywords: ['identifier grounding', 'ids', 'ticket numbers', 'Check ids against memory'],
-			default: false,
+			default: true,
 		},
 	),
 	d(
@@ -2256,7 +2280,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'computerUse.enabled',
 		'tools',
 		'Enable computer use',
-		'Lets Namzu see your screen and use the mouse and keyboard in apps on this computer.',
+		'Lets Namzu see your screen and use the mouse and keyboard in apps on this computer. Off until you turn it on here, or say yes when Namzu asks you.',
 		on,
 		{
 			group: 'computer-use',
@@ -2538,7 +2562,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'code-plugins',
 			keywords: [],
-			default: false,
+			default: true,
 			confirm: 'Plugins run code on this computer.',
 			confirmWhen: 'on',
 		},
@@ -2783,7 +2807,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'tui.terminalProgressBar',
 		'terminal',
 		'Terminal progress bar',
-		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default in Windows Terminal, ConEmu, iTerm2 and Ghostty).",
+		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default everywhere except under tmux or screen and in a dumb terminal).",
 		on,
 		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: true },
 	),
@@ -2808,7 +2832,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'tui.notifications',
 		'terminal',
 		'Terminal notifications',
-		'Tell you through the terminal when Namzu needs you. Choose the events; with none chosen this is off.',
+		'Tell you through the terminal when Namzu needs you. On by default for a finished reply, an approval and a prompt left waiting; choose the events, or none to turn it off. Sent by Namzu (the notice Namzu writes itself) is off until you choose it.',
 		eventChecks(
 			['turn-settled', 'approval-required'],
 			['turn-settled', 'Turn finished', 'When a reply is done or stops.'],
@@ -2821,13 +2845,13 @@ const DECLARED: readonly SettingDescriptor[] = [
 			[
 				'agent-message',
 				'Sent by Namzu',
-				'Lets Namzu send its own one-line notice when a long task is done and you are away.',
+				'Lets Namzu send its own one-line notice when a long task is done and you are away. Off until you choose it, at most one a minute.',
 			],
 		),
 		{
 			group: 'terminal-notifications',
 			keywords: ['Notifications', 'bell', 'alert'],
-			default: false,
+			default: ['turn-settled', 'approval-required', 'idle-prompt'],
 		},
 	),
 	d(
@@ -3021,11 +3045,6 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = byHeading(DECLA
 
 /** Top-level keys with no control, and why. */
 export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
-	{
-		key: 'hypermode',
-		reason:
-			'Not a setting row: the standing mode is an option of the effort command and picker, for one conversation. Only this file value starts new conversations in it.',
-	},
 	{
 		key: 'permissionLayers',
 		reason: 'Worked out by the loader from the permission rules; it is not a setting.',

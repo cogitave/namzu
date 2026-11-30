@@ -49,15 +49,16 @@ export interface TuiConfig {
 	/**
 	 * Notify for TUI events through the terminal itself.
 	 *
-	 * Absent or `false` means off. `true` enables `turn-settled` and
-	 * `approval-required`; a list enables only the named events (`idle-prompt`,
-	 * the "waiting for your input" notice after a minute of quiet, is asked for
-	 * by name, as is `agent-message`, which lets the model send its own one-line
-	 * notification when a long task is done), and an empty list explicitly disables all of them.
+	 * Absent means `turn-settled`, `approval-required` and `idle-prompt` (the
+	 * "waiting for your input" notice after a minute of quiet). `false` turns
+	 * them all off. `true` enables `turn-settled` and `approval-required`; a
+	 * list enables only the named events (`agent-message`, which lets the model
+	 * send its own one-line notification when a long task is done, is never on
+	 * unless named), and an empty list explicitly disables all of them.
 	 * No command is started and no conversation content is included.
 	 */
 	readonly notifications?: boolean | readonly TerminalNotificationEvent[]
-	/** Terminal protocol to write. Defaults to `osc9` when notifications are on. */
+	/** Terminal protocol to write. Defaults to `osc9`. */
 	readonly notificationMethod?: TerminalNotificationMethod
 	/**
 	 * Play a short chime when a turn needs you back: a soft rising pair when a
@@ -194,7 +195,9 @@ export interface TuiConfig {
 	readonly maxProseWidth?: number
 	/**
 	 * Ask the terminal to show its own progress indicator (OSC 9;4) while a reply
-	 * runs. Default `false`; only `true` turns it on. Your own config files only.
+	 * runs. On by default in every interactive terminal except under tmux or
+	 * screen and on a `dumb` terminal; `false` turns it off, `true` turns it on
+	 * even there. Your own config files only.
 	 */
 	readonly terminalProgressBar?: boolean
 }
@@ -355,8 +358,8 @@ export interface GoalCliConfig {
 export interface HandBackCliConfig {
 	/**
 	 * Offer the model a way to hand a task back to a person when it cannot be
-	 * done as specified (`hand_back_task`). Off by default: with it off the tool
-	 * is absent and the system prompt is unchanged.
+	 * done as specified (`hand_back_task`). On by default; `false` removes the tool
+	 * and leaves the system prompt unchanged.
 	 */
 	readonly enabled?: boolean
 }
@@ -465,8 +468,9 @@ export interface CompactionCliConfig {
 	/**
 	 * Compact a large conversation nobody is using just before its one-hour
 	 * prompt cache expires, so coming back does not re-write the whole context.
-	 * Default `false`. Acts only with `promptCacheTtl: '1h'` on a provider that
-	 * reports the cache lifetime; never on one that does not.
+	 * Default `true`. Acts only with `promptCacheTtl: '1h'` on a provider that
+	 * reports the cache lifetime; never on one that does not, so with the 5-minute default
+	 * cache it does nothing. `false` turns it off.
 	 */
 	readonly idleCompaction?: boolean
 	/**
@@ -577,7 +581,7 @@ export interface ProgressNudgeConfig {
 
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
-	/** Mount the `code_analysis` tool in the interactive terminal. Default `true`. */
+	/** Mount the `code_analysis` tool in the terminal, the desktop app and other ACP clients. Default `true`. */
 	readonly enabled?: boolean
 }
 
@@ -603,7 +607,7 @@ export interface WebConfig {
 export interface MemoryCliConfig {
 	/** Recall bounded active project records before each model step. Default true. */
 	readonly recall?: boolean
-	/** Ground automatic recall in mixed letter/digit identifiers when present. Default false. */
+	/** Ground automatic recall in mixed letter/digit identifiers when present. Default true. */
 	readonly identifierGrounding?: boolean
 	/**
 	 * Let the small model choose which stored memories go with a message.
@@ -889,10 +893,10 @@ export interface NamzuCliConfig {
 	/**
 	 * Isolation for the commands this CLI runs.
 	 *
-	 * Absent means ON. That is a change from every version before this one,
-	 * where `sandboxProvider` appeared nowhere in this package and every
-	 * tool call ran in the host process with the host environment — the
-	 * isolation the documentation described held on no path at all.
+	 * Absent means OFF: commands and file tools run on this machine under the permission prompts.
+	 * `sandbox.enabled: true` confines commands (see `SandboxConfig.enabled`); with `requireIsolation`
+	 * naming a control or `workspace: 'ephemeral'` it is on without being named, because both only
+	 * mean anything inside a sandbox.
 	 *
 	 * Named `sandbox` rather than `isolation` because the thing being
 	 * configured is the sandbox; what it enforces is `requireIsolation`
@@ -929,14 +933,15 @@ export interface NamzuCliConfig {
 	 */
 	readonly computerUse?: ComputerUseConfig
 	/**
-	 * The `code_analysis` tool in the interactive terminal: cited, paged
+	 * The `code_analysis` tool in the interactive terminal, the desktop app and any other ACP
+	 * client: cited, paged
 	 * lookups over an index of the project's JavaScript and TypeScript (a
 	 * string literal, the function around it, its source, its callers).
 	 *
 	 * On by default. `{ "enabled": false }` removes the tool from the session
 	 * and the index is never built. Merged across files: `enabled: false` in
 	 * any file holds, and a later file cannot switch it back on. Not settable
-	 * from the environment. `exec`, `drain` and `acp` never mount it.
+	 * from the environment. `exec`, `drain` and scheduled runs mount it only when this key is set.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
 	/**
@@ -1129,7 +1134,7 @@ export interface NamzuCliConfig {
 	 * something a default arranges.
 	 */
 	readonly telemetry?: TelemetryConfig
-	/** Interactive-terminal-only behaviour. Absent leaves notifications off. */
+	/** Interactive-terminal-only behaviour. Absent leaves the default notices on (see `notifications`). */
 	readonly tui?: TuiConfig
 	/**
 	 * Your Namzu network: finding your other machines and messaging their sessions. Absent means the
@@ -1180,9 +1185,10 @@ export interface NamzuCliConfig {
 	 */
 	readonly shareDesktopSignIn?: boolean
 	/**
-	 * Start with hypermode on. Absent or `false` means off. The interactive
-	 * terminal starts every conversation with the mode on (`/hypermode off`
-	 * ends it for that conversation; the file is never rewritten), and `exec`,
+	 * Start with hypermode on. Absent or `false` means off: no conversation starts in it, and the
+	 * word `hypermode` in a message still turns it on for that message. `true` makes the interactive
+	 * terminal start every conversation with the mode on (`/hypermode off` ends it for that conversation;
+	 * the file is never rewritten), and `exec`,
 	 * `exec --json` and scheduled runs tell the model it is on, so a headless
 	 * turn gets the same standing instruction to use workflows or, where a run
 	 * cannot start one, parallel agents. Hypermode never changes the reasoning
@@ -1297,7 +1303,7 @@ export interface ComposerTriggersConfig {
 	readonly languages?: readonly ComposerTriggerLanguage[]
 	/**
 	 * Per built-in trigger. Defaults: `hypermode: arm`, `workflow: arm`, `save-skill: arm`,
-	 * `schedule: suggest`, `max-effort: off`.
+	 * `schedule: suggest`, `max-effort: arm`.
 	 */
 	readonly builtin?: Readonly<Partial<Record<ComposerTriggerId, ComposerTriggerArming>>>
 }

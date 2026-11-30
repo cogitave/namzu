@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { discoverUserCommands } from '../../user-commands/store.js'
 import { discoverAgentDefinitions } from '../subagents/definitions.js'
@@ -44,6 +45,8 @@ function plugin(dir: string, name: string, extra: Record<string, unknown> = {}):
 		join(dir, 'agents', 'checker.md'),
 		'---\nname: checker\ndescription: Checks things.\n---\nCHECKER-PROMPT',
 	)
+	// A folder the repository carries starts off until the person turns it on.
+	if (dir.startsWith(cwd)) turnPluginOn(home, dir, name)
 	return dir
 }
 
@@ -189,5 +192,15 @@ describe('what a plugin contributes as files', () => {
 
 	it('quotes a folder with a space in the hint', () => {
 		expect(checkHint('/a b/c')).toBe('Run `namzu plugin validate "/a b/c"` to see every problem.')
+	})
+
+	it("reads a user plugin's commands when the working folder is the Namzu home", async () => {
+		plugin(join(home, 'plugins', 'mine'), 'mine')
+		const found = await readPluginFileSources({
+			cwd: home,
+			userRoot: home,
+			config: { enabled: true },
+		})
+		expect(found.commands.length).toBeGreaterThan(0)
 	})
 })

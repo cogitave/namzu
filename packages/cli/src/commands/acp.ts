@@ -42,6 +42,7 @@ import {
 	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	sessionOptionsFromConfig,
+	toolOptionsFromConfig,
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
 import {
@@ -1173,6 +1174,8 @@ export function createCliAcpRuntime(
 				const liveConfig = () =>
 					(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd).config
 				candidate = await deps.createSession(prefs, probe.detected, {
+					// What a background command did between prompts rides with the next prompt, as a monitor's events do.
+					jobExitsInInbox: true,
 					...(palEnvironment ? { palEnvironment } : {}),
 					// The desktop shows what a turn writes in its Browser and Files panes; the model is told so.
 					...(runtimeOptions.announce && !palEnvironment ? { desktop: true } : {}),
@@ -1254,6 +1257,11 @@ export function createCliAcpRuntime(
 					// Every key the configuration sets for a session, through the one function
 					// `exec` reads them with: this host cannot miss one the terminal honours.
 					...sessionOptionsFromConfig(projectCtx.config, { cwd }),
+					// The code index (built on its first call) and opening a page for the person, by host.
+					...toolOptionsFromConfig(projectCtx.config, host),
+					// ACP has no place to report a hand-back (no exit status, no outcome line), so the
+					// tool stays off here whatever the saved setting says.
+					handBack: undefined,
 					// Computer use, browser windows and image generation, from the host's descriptor and
 					// read live, so a change in Settings applies on the next turn.
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),

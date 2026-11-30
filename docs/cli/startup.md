@@ -78,6 +78,17 @@ module loaded after it is covered.
   210 ms against about 325 ms for the first, and the cache held 3.7 MB; with a
   half second wait every start took about 310 to 330 ms and the cache stayed
   empty. These figures are one machine's, not a guarantee.
+- The cache entry of a module is keyed by the module's address as well as its content, so a new
+  install (`namzu update` puts each version in a folder of its own) starts cold: the first launch of
+  a new version compiles everything, and Node's portable mode does not help because it makes the key
+  relative to the cache folder, not to the install. A changed file is never read from an old entry
+  (checked by editing one chunk of an installed copy: the entry was refused and rewritten). Entries of
+  versions no longer installed are not removed by Node; deleting `cache/compile` is always safe.
+- The terminal writes the cache itself two seconds after the screen opens
+  (`flushCompileCacheWhenIdle`, as `namzu acp` does), so a terminal that is closed or killed before it
+  exits normally still leaves the next start warm. Measured on one machine, fresh home, the first
+  session killed with SIGKILL four seconds after the prompt appeared: the next start took 727 to 850
+  ms without the write and 525 to 544 ms with it.
 - Windows: the Node documentation for this function names no platform
   exception, and the code does nothing platform-specific. It has been measured
   on Linux only; if a Windows file system refuses the folder, the launch runs
@@ -157,10 +168,19 @@ so the lazy command list above still loads lazily; only what a launch needs is r
   had in the old layout: the build rewrites the expression to the dist root plus the old path, so
   `../package.json`, `../../skills/` and `bin.js` resolve as before. The SDK's own `VERSION` is written
   into the bundle at build time.
-- One consequence: a package kept outside the bundle that imports `@namzu/sdk` (the browser, the
-  sandbox, telemetry) loads the installed SDK package, a second copy next to the bundled one. They
-  share nothing but plain data and `@opentelemetry/api`'s process-wide registry, and nothing in the
-  CLI checks `instanceof` across that boundary. `exec` and the terminal load none of them until used.
+- One consequence, and what is done about it: `@namzu/browser` is kept outside the bundle and imports
+  `@namzu/sdk`, so it used to load the installed SDK package, about a thousand files compiled and
+  linked a second time next to the bundled copy, only to reach a few helpers. That was most of the
+  time the terminal spent between the first screen and a prompt that takes input (about 350 ms), and
+  about 70 MB of memory. A peer dependency asks for the host's copy, so `packages/cli/src/sdk-peer-hook.ts`
+  points that one import at `dist/sdk-peer.js`, the SDK as the bundle carries it (`module.registerHooks`,
+  Node 22.15 and later; on an older Node, including 22.13 and 22.14 which the CLI still supports, nothing
+  is installed and the package loads its own copy, as before, so those two get no saving). Only the browser package's `@namzu/sdk` import is redirected: `@namzu/telemetry`, which
+  registers a tracer and a meter inside the SDK it loads, and `@namzu/sandbox` keep the copy they have
+  always had. The browser package and the CLI now share one SDK, so an error class thrown by one is the
+  one the other checks for. The terminal loads the browser package when a session mounts the
+  browser tools (a few milliseconds now), and loads no telemetry, sandbox or analysis code until
+  something uses it.
 - `dist/` no longer holds one `.js` file per source file. Deep imports into `@namzu/cli/dist/...` were
   never part of the package's `exports`; `scripts/benchmarks/memory-recall.mjs` is the one script in this
   repository that read such a file.
@@ -188,6 +208,14 @@ discovery, the first-turn state) is loaded after the first frame in both builds;
 shorten that work. The published package is 5.1 MB packed (22 MB unpacked, source maps without
 embedded sources); the SDK stays a dependency, so an install holds it twice.
 
+## What the benchmark refuses
+
+`node scripts/bench-startup.mjs --check` also reads the list of modules the loader saw before the
+terminal's prompt took input (`scripts/startup-load-rules.mjs`) and fails when it holds a file of
+`@namzu/telemetry`, `@namzu/sandbox` or `@namzu/analysis`, or a second copy of `@namzu/sdk` read from the
+installed package. These are facts about the built output, not timings, so they hold on a loaded runner.
+Without `--check` the same count is printed as `loaded before ready, not allowed`.
+
 ## Measuring it
 
 ```
@@ -203,7 +231,9 @@ loopback interface (no real model is called):
 | `version ms`, `help ms` | Spawn to exit of `namzu --version` and `namzu --help`. |
 | `tui first byte ms` | Spawn to the first byte on the pseudo-terminal. |
 | `tui first frame ms` | Spawn to the composer box. |
-| `tui ready ms` | Spawn to a composer that accepts typing, in a trusted folder. |
+| `tui ready ms` | Spawn to the composer's `❯` glyph in a trusted folder: the first frame, with the session still building (see "What ready means" below). |
+| `tui discovery ms`, `tui session ready ms` | From the start-up record the build writes: how long provider discovery ran, and when the session was ready to send. |
+| `tui key typed at the first frame is kept` | A key sent the moment the composer is drawn is in the composer once the session is ready. |
 | `exec request ms (stdin tty / pipe / null)` | `namzu exec hello`, spawn to the request reaching the server, with stdin a terminal, an open pipe nobody writes to, and `/dev/null`. |
 | `modules at --version`, `modules at tui first frame` | ES modules loaded, counted by a loader hook in a separate run. |
 | `peak rss kB` | Peak resident memory of the process (Linux, from `/proc`). |
@@ -227,10 +257,10 @@ node scripts/bench-startup.mjs --check
 
 `--check` is the same machinery as a gate, and CI runs it (the
 `Startup and resume budget gate` step, on both the pull-request and the
-direct-push path). It measures six things on the built CLI, each as a fresh
+direct-push path). It measures these on the built CLI, each as a fresh
 process per sample and the **median of at least five** (`--runs` below five is
 refused): `version`, `help`, `exec` to the first model request with stdin an
-open pipe and with `/dev/null`, `tui-ready`, and `resume-request`, which is
+open pipe and with `/dev/null`, `tui-ready`, the three phases of the terminal start (`tui-first-frame`, `tui-discovery`, `tui-session-ready`, read from the start-up record, wall time only) and `resume-request`, which is
 `namzu exec --resume <id>` on a generated session of 400 turns (about 2,400 log
 records and 3.3 MB, written through the SDK's own log writer so the format is the
 shipped one) to the first model request. A resume that did not carry the session's
@@ -252,7 +282,71 @@ references were measured on 2026-11-01 pinned to two cores
 | `exec` request, stdin pipe | 610 | 410 |
 | `exec` request, stdin `/dev/null` | 490 | 400 |
 | `tui-ready` | 670 | 760 |
+| `tui-first-frame` | 420 | |
+| `tui-discovery` | 30 | |
+| `tui-session-ready` | 940 | |
 | `resume-request` | 3,440 | 3,830 |
+
+The gate also fails when a key typed at the first frame is not in the composer once the session is ready.
+The three phase references were measured on 2026-11-30 (two cores, Node 24.22, the largest of three runs' medians:
+first frame 382, 399 and 416 ms; discovery 18, 18 and 28 ms; session ready 809, 855 and 932 ms). No earlier reference
+was changed.
+
+### What ready means
+
+`tui-ready` (670 ms) and the 1.1 to 1.2 seconds a clean start was found to take on a 32-core machine are not
+in conflict: they end at different points of the same start. `tui-ready` stops at the composer's `❯` glyph, which is
+drawn with the first frame, before provider discovery and before the session is built. The longer figure stops where the footer's
+"starting…" goes away, the moment a message can be sent. The 670 ms reference was calibrated against the first
+frame, so a slowdown in the session build passed the gate; the phase metrics measure it. On the same two-core
+machine the first frame is at about 0.4 seconds and the session is ready at about 0.9.
+
+This change does not make the start ready sooner. A repeat measurement against the build before it (three runs per
+cell, interleaved, polled every 100 ms) found the same ready time to within the polling step, with and without a key
+typed. What it adds is a footer that names the step that is running, keys that are kept, and the record that shows
+where the time goes; the time itself is still spent mostly in the session build (see the record below).
+
+The terminal takes typing from the first frame. Until the session is ready the footer says which step runs:
+`discovering providers…` only while discovery runs (it takes a few milliseconds on a clean machine, more where
+credential files are slow to read), then `starting…`. Keys typed meanwhile stay in the composer. An Enter pressed before the session is ready
+holds the message (one at a time), the footer says `sends when ready · esc cancels`, and the message is sent as the first
+thing once the session is ready; Esc puts it back in the composer, and a start that ends at the provider picker or
+fails returns it to the composer too, so nothing typed is lost. A second Enter while one waits keeps its words in
+the composer and says so. Two faults of the input stream showed once keys were kept, and are repaired
+(`packages/cli/src/tui/early-input.ts`): Ink's keyboard check puts back the keys of its first 200 ms, which had
+been read already, so they reached the composer twice; and keys that queue behind the busy first second are read
+together, so `hello` and its Enter arrived as one chunk and the Enter was typed into the message. Until the start
+is over, text and the Enters read with it are handed over as separate keys. A folder that has to ask about trust keeps its message waiting through the question.
+
+### The start-up record
+
+Every interactive start and every `namzu exec` / `-p` start keeps a few named spans, so a slow start can be read
+instead of guessed at. The last 20 starts are in `logs/startup.jsonl` under the Namzu home, one line each
+(`packages/cli/src/startup-record.ts`). Times are milliseconds on the process's own clock; 0 is the moment it started.
+
+```
+namzu debug startup [--last <n>] [--spans] [--json]
+```
+
+prints the last starts as a table, newest first, each with its slowest steps named first (a step that sits inside a
+longer one is listed before it, so the answer names the slow part and not the whole). `--spans` lists every step of
+each start; `--json` prints the same facts for scripts. The spans:
+
+| Span | What it covers |
+|---|---|
+| `module_load` | process start to the start of `main`: the modules loaded before anything runs |
+| `cli_setup` and `cli_setup.runtime_import`, `.tui_import` | `main` to the terminal being launched; the runtime and the terminal screens are imported inside it |
+| `first_byte`, `first_frame` | the first bytes on the terminal; the first frame committed |
+| `discovery` and `discovery.windows_home`, `.credential_reads` | reading preferences and finding providers; on WSL the call into Windows that asks for the paired home; reading the credential files |
+| `session_index` | opening the session store and bringing its index up to date |
+| `session_build` and `session_build.<part>` | building the session: the provider driver, capabilities, the browser package, computer use, memory migration, plugin files, agent definitions, the sub-agent runtime, skills, plugins, MCP servers, reasoning |
+| `ready` | the start could take a message (a terminal), or the session was built (`exec`) |
+
+It holds names and numbers only: no path, no prompt, no file contents, no key. It adds one append of about 1 KB when the start is
+ready: measured inside a real start it took 0.08 to 0.4 ms (open, write, size check, close). It never creates the
+Namzu home, never fails a start, and `NAMZU_STARTUP_RECORD=off` stops it. The first run of the record on a clean
+start showed 400 ms of a 1.17 s start in `session_build.browser_import` (loading `@namzu/browser` for a feature a
+default start does not use), a cost the footer's old label had hidden.
 
 Resuming that session costs about 3.4 seconds before the first request, against
 about 0.5 for a new one; the reference records where it stands today, not where it

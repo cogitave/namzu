@@ -1,11 +1,15 @@
 import { withheldEnvNoticeText } from '../../tools/env-scrub.js'
-import { createRuntimeContextMessage } from '../../types/message/index.js'
+import {
+	type RuntimeContextOriginKind,
+	createRuntimeContextMessage,
+} from '../../types/message/index.js'
 import type { Message, UserMessage } from '../../types/message/index.js'
 import { NOTICE_TAG, frameNotice, readOperatorNotice } from '../../types/message/notice-frame.js'
 import {
 	MONITOR_EVENT_CONTENT_MAX_CHARS,
 	MONITOR_NOTIFICATION_MAX_CHARS,
 } from '../jobs/monitor-stream.js'
+import { formatMonitorDuration } from '../jobs/monitor-stream.js'
 import { type BackgroundJob, type MonitorEvent, describeMonitorEnd } from '../jobs/registry.js'
 import { formatSystemEvent, oneMetadataLine } from '../system-events.js'
 
@@ -55,6 +59,11 @@ export interface SteeringChannel {
 	 * not send a blank message.
 	 */
 	steer(text: string): void
+	/**
+	 * What the undelivered text is about (the ids it was queued under), taken
+	 * without draining. Optional: a host's own channel need not say.
+	 */
+	keys?(): readonly string[]
 
 	/** Take everything queued, leaving the channel empty. */
 	drain(): string | undefined
@@ -86,6 +95,12 @@ export class SteeringBinding implements SteeringChannel {
 		return this.queued.length !== before
 	}
 
+	keys(): readonly string[] {
+		return [
+			...new Set(this.queued.flatMap((entry) => (entry.key === undefined ? [] : [entry.key]))),
+		]
+	}
+
 	drain(): string | undefined {
 		if (this.queued.length === 0) return undefined
 		const joined = this.queued.map((entry) => entry.text).join('\n')
@@ -113,7 +128,7 @@ export const JOB_NOTICE_INLINE_OUTPUT_MAX_BYTES = 2048
  */
 export function formatJobExitNotice(
 	job: Pick<BackgroundJob, 'id' | 'command' | 'status' | 'exitCode' | 'signal'> &
-		Partial<Pick<BackgroundJob, 'exitedAt'>>,
+		Partial<Pick<BackgroundJob, 'exitedAt' | 'startedAt' | 'outputFile'>>,
 	output?: {
 		readonly chunk: string
 		readonly nextOffset: number
@@ -125,7 +140,12 @@ export function formatJobExitNotice(
 			? 'was stopped'
 			: `exited with code ${job.exitCode ?? 'unknown'}${job.signal ? ` (${job.signal})` : ''}`
 	const endedAt = job.exitedAt === undefined ? '' : ` at ${new Date(job.exitedAt).toISOString()}`
-	const head = `Background job ${job.id} (${job.command}) ${outcome}${endedAt}.`
+	const ran =
+		job.exitedAt !== undefined && job.startedAt !== undefined
+			? ` after ${formatMonitorDuration(Math.max(0, job.exitedAt - job.startedAt))}`
+			: ''
+	const saved = job.outputFile === undefined ? '' : ` Its output is saved to ${job.outputFile}.`
+	const head = `Background job ${job.id} (${job.command}) ${outcome}${endedAt}${ran}.${saved}`
 	if (
 		output === undefined ||
 		output.chunk.length === 0 ||
@@ -399,12 +419,20 @@ export function takeNoticeMessage(
 	 * here, and a premature drop would strand the exit.
 	 */
 	onDelivered?: () => void,
+	/** The typed origin the recorded message carries: which kind of news, and the jobs it names. */
+	originKind?: RuntimeContextOriginKind,
 ): UserMessage | undefined {
 	if (!channel?.pending || !hasToolResult(messages)) return undefined
+	// Read before the drain empties the queue.
+	const jobIds = originKind ? (channel.keys?.() ?? []) : []
 	const text = channel.drain()
 	if (text === undefined) return undefined
 	onDelivered?.()
-	return createRuntimeContextMessage(format(text), 'job-exit')
+	return createRuntimeContextMessage(
+		format(text),
+		'job-exit',
+		originKind ? [{ kind: originKind, jobIds }] : undefined,
+	)
 }
 
 /**

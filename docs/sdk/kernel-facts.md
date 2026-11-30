@@ -148,6 +148,7 @@ than read, because reading it would drop the fields this build does not know and
 | Skill suggestions | `skills/.suggestions.json` | command line | `v: 1` | not checked |
 | Learning generator | `generator.json`, `generator.lock` | command line | `version: 1` | not checked |
 | Update state | `attempt-<install>.json`, `previous/` copies | command line | none | read by shape; the updater never acts on a kernel an application manages (see below) |
+| Start-up record | `logs/startup.jsonl` | command line | none | one JSON line per recorded start (span names, millisecond times, mode, version, platform, WSL flag; no path, text or key), the last 20 kept, rewritten to its last 20 lines once it passes 32 KB; read by shape, a line that does not parse is skipped, and an older command line ignores the file |
 | Memory notes | `MEMORY.md`, `USER.md`, typed memory `index.json`, `curation.jsonl` | command line | none | markdown and plain line logs; read by shape |
 | Checkpoint manifest | checkpoints directory `turns/<id>.json`, `blobs/` | command line | `version` (`MANIFEST_VERSION` = 1) | a manifest of another version reads as absent |
 

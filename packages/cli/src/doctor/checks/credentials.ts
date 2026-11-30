@@ -2,11 +2,9 @@ import type { DoctorCheck, DoctorCheckResult } from '@namzu/sdk'
 
 import { hasApiCredential } from '../../integrations/providers/access.js'
 import { discoverProviders } from '../../integrations/providers/discover.js'
-import {
-	claudeCredentialSearchPaths as sessionSearchPaths,
-	wslWindowsHome,
-} from '../../integrations/providers/harness-credentials.js'
+import { claudeCredentialSearchPaths as sessionSearchPaths } from '../../integrations/providers/harness-credentials.js'
 import { KEYCHAIN_SERVICE } from '../../integrations/providers/keychain.js'
+import { windowsHomeForDiscovery } from '../../integrations/providers/windows-home.js'
 
 function missingClaudeSessionNote(env: NodeJS.ProcessEnv, windowsHome: string | null): string {
 	const paths = sessionSearchPaths(undefined, env, windowsHome)
@@ -41,7 +39,7 @@ export const credentialSourcesCheck: DoctorCheck = {
 		const env = ctx.env as NodeJS.ProcessEnv
 		// Use one paired Windows home for discovery and its diagnostic, so the
 		// reported paths are exactly the paths the credential readers checked.
-		const windowsHome = wslWindowsHome(env)
+		const windowsHome = await windowsHomeForDiscovery(env)
 		let detected: Awaited<ReturnType<typeof discoverProviders>>
 		try {
 			detected = await discoverProviders({ env, windowsHome })

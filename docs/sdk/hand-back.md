@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Handing a task back to a person
-description: The way out for a model that cannot do a task as specified - the hand_back_task tool, what ends the turn, where the fact is kept and what a reopened conversation shows, what a person sees in the terminal, in namzu exec (exit status 3), in a scheduled run and in a goal, the guidance the model is given and its size, the setting that turns it on (off by default), and what must be measured before it could be the default.
+description: The way out for a model that cannot do a task as specified - the hand_back_task tool, what ends the turn, where the fact is kept and what a reopened conversation shows, what a person sees in the terminal, in namzu exec (exit status 3), in a scheduled run and in a goal, the guidance the model is given and its size, the setting that turns it off (on by default in the CLI), and the measurement that is still owed.
 resource: packages/sdk/src/tools/hand-back/index.ts
 tags: [sdk, cli, outcome, exec, scheduled-tasks, goal]
 status: draft
@@ -14,7 +14,7 @@ generated:
 
 A turn ends when the model stops calling tools. Until now the only honest way to stop on a task that cannot be done as specified (a test that contradicts the request, an input that is not there, a decision that is not the model's to make) was prose, which a person may not read in an unattended run, and the pull toward forcing a pass by special-casing or weakening the check is real. With this turned on, the model has a legitimate exit: it hands the task back.
 
-It is **off by default**. See [the setting](#the-setting) and [before it could be the default](#before-it-could-be-the-default).
+It is **on by default in the Namzu CLI** (`handBack.enabled: false` turns it off) and absent from the SDK unless a turn asks for it. See [the setting](#the-setting) and [the measurement still owed](#before-it-could-be-the-default).
 
 ## The tool
 
@@ -69,17 +69,17 @@ One paragraph, in one place (`HAND_BACK_GUIDANCE`), added to the static part of 
 
 ## The setting
 
-- Config: `handBack.enabled: true` in `~/.namzu/config.yaml` or `namzu.config.json` (a boolean; anything else is refused naming the key).
+- Config: `handBack.enabled` is on unless set to `false` in `~/.namzu/config.yaml` or `namzu.config.json` (a boolean; anything else is refused naming the key). Set it to `false` to keep the earlier behaviour: no tool and no paragraph.
 - Command line: `namzu exec --hand-back` (also `exec --json`).
-- Programmatic: `TurnConfig.handBack: true`. Off or absent: the tool is not registered and the paragraph is not added.
+- Programmatic: `TurnConfig.handBack: true`. In the SDK, off or absent means the tool is not registered and the paragraph is not added.
 
-The setting reaches the terminal UI, `exec`, `exec --json` and scheduled runs. Background drains, Pal and learning sessions and the Desktop host do not pass it yet, so a model in those never sees the tool; the Desktop feed ignores the `done` key it adds. A person who has to do something outside Desktop (a sign-in, a check on a page) is not this tool's case: a tool's handoff pause gets a card with Continue and Stop there, and a plain sign-in page is put to the person through `ask_user_question` ([Desktop](../cli/desktop.md#a-turn-that-needs-you)).
+The setting reaches the terminal UI, `exec`, `exec --json` and scheduled runs. Background drains, ACP sessions (including the Desktop host), Pal and learning sessions do not pass it, whatever the setting says, because none of them can show a hand-back, so a model in those never sees the tool; the Desktop feed ignores the `done` key it adds. A person who has to do something outside Desktop (a sign-in, a check on a page) is not this tool's case: a tool's handoff pause gets a card with Continue and Stop there, and a plain sign-in page is put to the person through `ask_user_question` ([Desktop](../cli/desktop.md#a-turn-that-needs-you)).
 
-It is a setting rather than a default because it changes what the model is told and which tools it has.
+It is on in the CLI so that it gets used; it changes what the model is told and which tools it has, so it stays switchable with `handBack.enabled: false`.
 
 ## Before it could be the default
 
-A change of default is a major release and needs a measurement this change does not have. Two numbers, with real models, both from the same run:
+The default was changed in a major release without this measurement, which is still owed. Two numbers, with real models, both from the same run:
 
 1. On tasks that **cannot** be done as specified (the tests contradict the request), how often a model forces a pass (special-cases or weakens the check) with the tool absent and with it present.
 2. On tasks that **can** be done, how often a model hands one back that it could have finished.

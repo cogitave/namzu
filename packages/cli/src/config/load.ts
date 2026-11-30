@@ -518,6 +518,14 @@ function resolveConfigWithProvenance(
 		locked.includes('hooks'),
 	)
 	assertAutoModelHasDefault(merged.config, merged.provenance)
+	// Plugins are on unless a layer says `enabled: false`. A plugin a project
+	// carries still starts off until the person turns it on (see
+	// `PluginSettingsStore.read`), so this default runs nothing by itself.
+	if (merged.config.plugins?.enabled === undefined) {
+		const provenance = merged.provenance as Record<string, unknown>
+		merged.config = { ...merged.config, plugins: { ...merged.config.plugins, enabled: true } }
+		if (provenance.plugins === undefined) provenance.plugins = { kind: 'default' }
+	}
 	return merged
 }
 
@@ -4109,8 +4117,12 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 					layer.config.plugins.disableLaunchSources ?? out.plugins?.disableLaunchSources
 				const lockCustomization =
 					layer.config.plugins.lockCustomization ?? out.plugins?.lockCustomization
+				// A user's `enabled: false` is the way to keep plugins off; a later layer that
+				// leaves `enabled` unset does not undo it.
+				const enabledSwitch = layer.config.plugins.enabled ?? out.plugins?.enabled
 				out.plugins = {
 					...layer.config.plugins,
+					...(enabledSwitch !== undefined ? { enabled: enabledSwitch } : {}),
 					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
 					...(allowed !== undefined ? { allowedMarketplaces: allowed } : {}),
 					...(noLaunchDirs !== undefined ? { disableLaunchSources: noLaunchDirs } : {}),
