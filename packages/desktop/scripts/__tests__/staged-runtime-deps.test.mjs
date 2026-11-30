@@ -65,3 +65,25 @@ test('the staged app must carry the computer-use entry file', () => {
 	checkStagedSiblings(out)
 	assert.ok(existsSync(out))
 })
+
+// The built output is what runs: any bare @namzu/* specifier tsc left in dist/main must be staged.
+// Needs `pnpm build` first, so it is skipped on a tree that has not been built.
+const builtMain = join(pkgRoot, 'dist/main')
+test(
+	'every @namzu/* specifier left in the built main process is a runtime dependency',
+	{ skip: !existsSync(builtMain) && 'dist/main is not built' },
+	() => {
+		const found = new Set()
+		for (const entry of readdirSync(builtMain, { recursive: true })) {
+			if (!/\.js$/.test(entry) || /\.test\.js$/.test(entry)) continue
+			const text = readFileSync(join(builtMain, entry), 'utf8')
+			for (const m of text.matchAll(/(?:from\s*|import\s*\(\s*|require\(\s*|import\s*)['"](@namzu\/[^/'"]+)/g))
+				found.add(m[1])
+		}
+		for (const name of found) {
+			assert.ok(RUNTIME_DEPENDENCIES.includes(name), `${name} is in dist/main but not in RUNTIME_DEPENDENCIES`)
+			// The sdk reaches the staged app as computer-use's peer dependency, which it loads at run time.
+			assert.ok(desktop.dependencies[name], `${name} must be under dependencies`)
+		}
+	},
+)

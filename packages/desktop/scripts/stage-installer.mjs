@@ -45,7 +45,8 @@ export const PYTHON = {
 	sha256: '10e5705e44938ee78de35c62b30fdfe2945b53438343d04c0f53548cdd8e91b6',
 }
 // What the main process imports as a value at run time. tsc emits bare imports and nothing bundles
-// main, so a package missing here is missing from the installed app. @namzu/sdk is type-only in main.
+// main, so a package missing here is missing from the installed app. @namzu/sdk is type-only in main, but
+// @namzu/computer-use loads it at run time and declares it as a peer, so npm installs it beside it: keep that.
 export const RUNTIME_DEPENDENCIES = [
 	'@namzu/computer-use',
 	'electron-updater',
