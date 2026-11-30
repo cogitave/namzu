@@ -29,12 +29,13 @@ Every numbered line is a right-aligned line number (width 6), an arrow, then the
 A window is `readRange` or `limit`. A caller that names one has chosen its size, so the 256 KiB rule
 does not apply; the token rule does.
 
-- A window the caller named (`readRange`, or `limit`) that leaves lines out ends with `[Lines 2-3 of 4, as asked.]`, not a partial-view marker: the model got what it asked for. Only a cut the kernel imposed is marked as a partial view: the 2,000-line default (`[PARTIAL view - lines 1-2000 of N. Continue with read({ offset: 2000, limit: N }) ...]`) and the token cap below. The result is still reported as not whole (`truncated`), so it earns no full-read credit either way.
+- `offset` is a line number counted from 1, as `grep` reports lines and as `readRange` counts them: `offset: 100` starts at line 100. A missing `offset` and `0` both mean line 1.
+- A window the caller named (`readRange`, or `limit`) that leaves lines out ends with `[Lines 2-3 of 4, as asked.]`, not a partial-view marker: the model got what it asked for. Only a cut the kernel imposed is marked as a partial view: the 2,000-line default (`[PARTIAL view - lines 1-2000 of N. Continue with read({ offset: 2001, limit: N }) ...]`) and the token cap below. The result is still reported as not whole (`truncated`), so it earns no full-read credit either way.
 - A file over 256 KiB with no window is refused before it is loaded. The error says to use `offset` and
   `limit`, or to search, and names `allow_large`.
 - A result over 25,000 tokens, on the first page of an unwindowed read, is cut to the leading lines that fit.
   The page ends with `[Truncated: PARTIAL view ...]` naming how many lines were shown and the exact next
-  call (`offset=N limit=N`, 0-indexed like this tool's `offset`). A file whose lines are too long to page
+  call (`offset=N limit=N`; `offset` is a line number counted from 1, so the next page starts one past the last line shown). A file whose lines are too long to page
   gets a character excerpt and says it cannot be paged by line.
 - Any other read over 25,000 tokens (a window, or an `offset` past the start) is refused with the count.
 - `allow_large: true` lifts both caps for that one call to four times their size. The kernel does not track the room left in the context, so the factor is

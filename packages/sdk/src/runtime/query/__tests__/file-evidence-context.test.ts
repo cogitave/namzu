@@ -574,7 +574,7 @@ describe('a read that returned the whole file', () => {
 	})
 	it('withholds a windowed read, whose receipt shows a fragment', () => {
 		const lines = Array.from({ length: 6 }, (_, i) => `satir${i + 1}`).join('\n')
-		for (const window of [{ readRange: [2, 4] as [number, number] }, { offset: 1 }, { limit: 3 }]) {
+		for (const window of [{ readRange: [2, 4] as [number, number] }, { offset: 2 }, { limit: 3 }]) {
 			const r = read(lines, window)
 			expect(r.tracker.readWitness?.(key)).toBeUndefined()
 			// The drift guard still holds the WHOLE file, exactly as before.
