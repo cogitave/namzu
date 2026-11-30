@@ -139,7 +139,13 @@ vi.mock('../agent.js', async (importOriginal) => {
 })
 
 const { App } = await import('../App.js')
-const ctx: TuiContext = { cwd: '/work', version: '0.0.0-test' }
+// The terminal's own notices end with a bell by design; this test is about text the agent
+// controls, so it turns them off and every bell left in the output came from the agent.
+const ctx: TuiContext = {
+	cwd: '/work',
+	version: '0.0.0-test',
+	tui: { notifications: false, terminalProgressBar: false },
+}
 let mounted: Screen | null = null
 
 beforeEach(() => {

@@ -1871,6 +1871,16 @@ const defaultExternalEditor: ExternalEditorAdapter = ({ seed, cwd, signal, press
  * The App, drawn inside the theme epoch: a theme change redraws this component,
  * and the epoch it hands down is what makes a memoised row repaint.
  */
+
+/** The terminal's own progress indicator, written straight to the terminal (see the effect in App). */
+function writeProgressSequence(sequence: string): void {
+	try {
+		process.stdout.write(sequence)
+	} catch {
+		// The terminal is already gone; there is no indicator to set or clear.
+	}
+}
+
 export function App(props: AppProps) {
 	const epoch = useThemeSubscription()
 	return (
@@ -10099,21 +10109,17 @@ function AppBody({
 		process.stdout.isTTY,
 		process.env,
 	)
-	// Written through Ink's own writer, which reaches the terminal even when the
-	// frame is drawn on a proxy stream (full screen).
+	// Written straight to the terminal, like the window title: Ink's own writer
+	// prints its text as a line above the frame, which would push the frame down
+	// a row on every change. The sequence moves no cursor, so it can go out
+	// between frames, also when the frame is drawn on a proxy stream (full screen).
 	useEffect(() => {
 		if (!progressBarOn) return
-		writeStdout(terminalProgressSequence(titleWorking))
-	}, [progressBarOn, titleWorking, writeStdout])
+		writeProgressSequence(terminalProgressSequence(titleWorking))
+	}, [progressBarOn, titleWorking])
 	useEffect(() => {
 		if (!progressBarOn) return
-		const clear = () => {
-			try {
-				process.stdout.write(terminalProgressSequence(false))
-			} catch {
-				// The terminal is already gone; there is no indicator to clear.
-			}
-		}
+		const clear = () => writeProgressSequence(terminalProgressSequence(false))
 		process.once('exit', clear)
 		return () => {
 			process.removeListener('exit', clear)

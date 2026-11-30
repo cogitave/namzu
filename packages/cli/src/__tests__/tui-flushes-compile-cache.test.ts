@@ -13,7 +13,7 @@ describe('the terminal path writes the compile cache', () => {
 	it('calls flushCompileCacheWhenIdle right after loading the terminal module', () => {
 		const here = dirname(fileURLToPath(import.meta.url))
 		const source = readFileSync(join(here, '..', 'cli.ts'), 'utf8')
-		const load = source.indexOf("await import('./tui/index.js')")
+		const load = source.indexOf("import('./tui/index.js')")
 		expect(load).toBeGreaterThan(-1)
 		const call = source.indexOf('flushCompileCacheWhenIdle()', load)
 		expect(call).toBeGreaterThan(load)
