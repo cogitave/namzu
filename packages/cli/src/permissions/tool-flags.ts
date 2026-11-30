@@ -41,16 +41,20 @@ export function splitToolList(value: string): { items: string[]; unbalanced: boo
 	return { items, unbalanced: depth !== 0 }
 }
 
-/** Built-in tool names are lower case; a server's tools (`mcp__a__b`) are exact. */
+/** The registered name a flag's entry stands for; a server's tools (`mcp__a__b`) are exact. */
 export function toolKey(name: string): string {
-	return name.includes('__') ? name : currentToolName(name.toLowerCase())
+	return currentToolName(name)
 }
 
 const toolName = toolKey
 
 /** Whether a tool is on offer under `--tools`: every tool when `only` is absent, none when it is empty. */
 export function toolOnOffer(only: readonly string[] | undefined, name: string): boolean {
-	return only === undefined || only.includes(toolKey(name))
+	if (only === undefined) return true
+	// Both sides are resolved: a list built before names were resolved (`agent`)
+	// still offers the tool registered as `Agent`.
+	const key = toolKey(name)
+	return only.some((entry) => toolKey(entry) === key)
 }
 
 /** One flag's lists as a permissions table that gives every entry `effect`. */

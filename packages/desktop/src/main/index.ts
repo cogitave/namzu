@@ -2189,6 +2189,11 @@ function register(): void {
 	handle('commit', (id: string, request: CommitRequestView) => operator.commit(id, request))
 	handle('mcpServers', (id: string) => operator.mcpServers(id))
 	handle('hooksView', (id?: string) => operator.hooksView(id))
+	// Scheduled jobs, read only: the renderer names a job by id and never a path.
+	handle('scheduleJobs', () => operator.scheduleJobs())
+	handle('scheduleJob', (id: unknown) => operator.scheduleJob(id))
+	handle('scheduleHistory', (id: unknown, limit?: unknown) => operator.scheduleHistory(id, limit))
+	handle('scheduleService', () => operator.scheduleService())
 	// The Extensions page: only the methods the page uses go through, and adding a package is only ever
 	// the file the person picked in the native dialog, never a path the page names.
 	handle('extensionsCall', (method: string, params?: Record<string, unknown>) => {

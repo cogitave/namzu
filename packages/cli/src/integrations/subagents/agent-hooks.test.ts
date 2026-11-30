@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PluginLifecycleManager, type SessionId } from '@namzu/sdk'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { recordCustomisationLock } from '../../config/customisation-lock.js'
 import { createAgentHooksHost, readAgentHooks, refusalLine, vetAgentHooks } from './agent-hooks.js'
 
 /**
@@ -363,5 +364,28 @@ describe('a run’s hooks', () => {
 		await preTool(mgr, RUN_A)
 		expect(mgr.listHooks()).toHaveLength(0)
 		expect(h.attached()).toEqual([])
+	})
+})
+
+describe('the managed customisation lock covers hooks', () => {
+	afterEach(() => recordCustomisationLock(undefined))
+
+	it('attaches no hooks of an agent file of the person or the project, and keeps a plugin agent’s', () => {
+		recordCustomisationLock(['hooks'])
+		const { mgr, h } = host()
+		h.attachRun(agent(GUARD, 'user'), RUN_A)()
+		h.attachRun(agent(GUARD, 'project', 'second'), RUN_B)()
+		expect(mgr.listHooks()).toEqual([])
+		const end = h.attachRun(agent(GUARD, 'plugin', 'third'), RUN_A)
+		expect(mgr.listHooks()).toHaveLength(1)
+		end()
+	})
+
+	it('does nothing when the lock covers other surfaces only', () => {
+		recordCustomisationLock(['skills', 'agents', 'servers'])
+		const { mgr, h } = host()
+		const end = h.attachRun(agent(GUARD, 'user'), RUN_A)
+		expect(mgr.listHooks()).toHaveLength(1)
+		end()
 	})
 })

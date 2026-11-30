@@ -46,6 +46,7 @@ import {
 	findInlineShell,
 	parseFrontmatter,
 } from '@namzu/sdk'
+import { customisationLocked } from '../config/customisation-lock.js'
 import type { SkillsConfig } from '../config/schema.js'
 import { CHECK_HINT } from '../integrations/plugins/check-hint.js'
 import { namzuHomePath } from '../integrations/state/home.js'
@@ -264,14 +265,17 @@ export function discoverUserCommands(
 	const reserved = new Set(opts.reserved ?? [])
 	const userDir = userCommandsDir(opts.home)
 	const projectDir = projectCommandsDir(opts.cwd)
-	const user = readCommandsFrom(userDir, 'user')
+	// Under the managed customisation lock the person's and the project's command files are not used.
+	const locked = customisationLocked('skills')
+	const user = locked ? [] : readCommandsFrom(userDir, 'user')
 	// `$HOME/.namzu/commands` does not become project-authored merely because a
 	// session starts in `$HOME`. Besides mislabelling the picker, the old second
 	// read let the project-precedence pass overwrite the same command as
 	// `source: project`. Resolve symlinks too so spelling cannot change scope.
-	const project = samePhysicalDirectory(userDir, projectDir)
-		? []
-		: readCommandsFrom(projectDir, 'project')
+	const project =
+		locked || samePhysicalDirectory(userDir, projectDir)
+			? []
+			: readCommandsFrom(projectDir, 'project')
 
 	const byName = new Map<string, UserCommand>()
 	for (const c of skillCommands(opts)) byName.set(c.name, c) // a command file shadows a skill

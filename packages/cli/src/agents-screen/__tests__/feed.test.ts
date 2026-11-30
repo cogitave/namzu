@@ -1,0 +1,315 @@
+import type { BackgroundJob, PeerAgentNode } from '@namzu/sdk'
+import { PEER_AGENTS_MAX, PeerRecordSchema } from '@namzu/sdk'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SubagentActivity } from '../../integrations/subagents/activity.js'
+import type { TeamMemberView } from '../../integrations/teams/view.js'
+import type { WorkflowRunView } from '../../integrations/workflows/view.js'
+import { FEED_LINGER_MS, buildAgentFeed, createAgentFeed } from '../feed.js'
+
+const NOW = 1_800_000_000_000
+
+function agent(
+	over: Partial<SubagentActivity> & Pick<SubagentActivity, 'viewId'>,
+): SubagentActivity {
+	return {
+		agentId: 'general-purpose',
+		description: over.viewId,
+		prompt: 'SECRET PROMPT',
+		batchId: 'b',
+		workflowId: 'turn-1',
+		workflowGroupId: 'g',
+		phaseId: 'p',
+		workflow: 'Delegated work',
+		phase: 'Work',
+		phaseSequence: 0,
+		status: 'working',
+		startedAt: NOW - 60_000,
+		transcript: [],
+		...over,
+	}
+}
+
+function run(over: Partial<WorkflowRunView> = {}): WorkflowRunView {
+	return {
+		runId: 'r1',
+		workflowId: 'wf:r1',
+		groupId: 'g1',
+		name: 'audit',
+		description: '',
+		status: 'running',
+		startedAt: NOW - 120_000,
+		phases: [
+			{ index: 1, title: 'survey', declared: true },
+			{ index: 2, title: 'review', declared: true },
+		],
+		agents: [
+			{ index: 1, label: 'a', phaseIndex: 1, status: 'done', queuedAt: 0, tokens: 0, toolCalls: 0 },
+			{
+				index: 2,
+				label: 'b',
+				phaseIndex: 1,
+				status: 'running',
+				queuedAt: 0,
+				tokens: 0,
+				toolCalls: 0,
+			},
+			{
+				index: 3,
+				label: 'c',
+				phaseIndex: 2,
+				status: 'queued',
+				queuedAt: 0,
+				tokens: 0,
+				toolCalls: 0,
+			},
+		],
+		logs: [],
+		...over,
+	}
+}
+
+const none = { agents: [], runs: [], members: [], jobs: [] }
+const job = (over: Partial<BackgroundJob>): BackgroundJob =>
+	({
+		id: 'j1',
+		owner: 's',
+		command: 'npm run test:watch',
+		status: 'running',
+		startedAt: NOW - 5000,
+		...over,
+	}) as BackgroundJob
+
+describe('buildAgentFeed', () => {
+	it('is empty for a session with nothing running', () => {
+		expect(buildAgentFeed(none, NOW)).toEqual([])
+	})
+
+	it('lists a workflow with its phases as detail and its agents under it', () => {
+		const nodes = buildAgentFeed(
+			{
+				...none,
+				runs: [run()],
+				agents: [
+					agent({
+						viewId: 'v1',
+						description: 'scout',
+						workflowId: 'wf:r1',
+						workflowRunId: 'r1',
+						latestActivity: 'reading x.ts',
+					}),
+					agent({
+						viewId: 'v2',
+						description: 'writer',
+						workflowId: 'wf:r1',
+						workflowRunId: 'r1',
+						status: 'completed',
+						completedAt: NOW - 1000,
+					}),
+				],
+			},
+			NOW,
+		)
+		expect(nodes[0]).toMatchObject({
+			kind: 'workflow',
+			state: 'working',
+			name: 'audit',
+			detail: 'survey 1/2 · review 0/1',
+		})
+		expect(nodes[1]).toMatchObject({
+			kind: 'agent',
+			parent: nodes[0]?.id,
+			state: 'working',
+			detail: 'general-purpose · reading x.ts',
+		})
+		expect(nodes[2]).toMatchObject({ state: 'finished', detail: 'done' })
+	})
+
+	it("lists plain agents, teammates and shell tasks, and leaves out monitors and a teammate's own agent row", () => {
+		const member: TeamMemberView = {
+			name: 'tester',
+			viewId: 'vt',
+			state: 'working',
+			color: 'blue',
+			since: 0,
+		}
+		const nodes = buildAgentFeed(
+			{
+				agents: [
+					agent({
+						viewId: 'v1',
+						description: 'helper',
+						status: 'failed',
+						error: 'boom',
+						completedAt: NOW - 1000,
+					}),
+					agent({
+						viewId: 'vt',
+						description: 'tests',
+						latestActivity: 'running the billing tests',
+					}),
+				],
+				runs: [],
+				members: [
+					member,
+					{
+						...member,
+						name: 'ask',
+						viewId: 'x',
+						state: 'waiting',
+						ask: { tool: 'bash', action: 'rm -r build' },
+					},
+				],
+				jobs: [
+					job({}),
+					job({ id: 'm', kind: 'monitor' }),
+					job({ id: 'j2', status: 'exited', exitCode: 2, exitedAt: NOW - 1000 }),
+				],
+			},
+			NOW,
+		)
+		expect(nodes.map((n) => [n.kind, n.name, n.state, n.detail])).toEqual([
+			['agent', 'helper', 'failed', 'failed · boom'],
+			['teammate', '@tester', 'working', 'running the billing tests'],
+			['teammate', '@ask', 'needs-you', 'needs approval · bash rm -r build'],
+			['task', 'npm run test:watch', 'working', 'running'],
+			['task', 'npm run test:watch', 'failed', 'failed · exit 2'],
+		])
+	})
+
+	it('drops ended rows after the linger, and keeps running ones however old', () => {
+		const old = NOW - FEED_LINGER_MS - 1
+		const nodes = buildAgentFeed(
+			{
+				...none,
+				agents: [
+					agent({ viewId: 'old', status: 'completed', completedAt: old }),
+					agent({ viewId: 'fresh', status: 'completed', completedAt: NOW - 1000 }),
+					agent({ viewId: 'long', startedAt: 1 }),
+				],
+				runs: [run({ status: 'completed', endedAt: old })],
+			},
+			NOW,
+		)
+		expect(nodes.map((n) => n.name)).toEqual(['fresh', 'long'])
+	})
+
+	it('carries no prompt, makes text one safe line, and always satisfies the record schema', () => {
+		const nodes = buildAgentFeed(
+			{
+				...none,
+				agents: [
+					agent({
+						viewId: 'v',
+						description: 'evil\u001b[31m\nname‮',
+						latestActivity: 'x'.repeat(500),
+					}),
+				],
+				jobs: [job({ command: 'echo "$TOKEN"\nrm -rf /' })],
+			},
+			NOW,
+		)
+		const text = JSON.stringify(nodes)
+		expect(text).not.toContain('SECRET PROMPT')
+		for (const bad of ['\u001b', '\u202e', '\\n']) expect(text).not.toContain(bad)
+		const record = {
+			v: 1,
+			sessionId: 's',
+			ref: 'abcdef',
+			pid: 1,
+			startedAt: 1,
+			kind: 'tui',
+			cwd: '/',
+			permissionMode: 'default',
+			state: 'idle',
+			acceptsMessages: true,
+			address: 'a',
+			token: 't',
+			protocol: 'namzu-peer/1',
+			cliVersion: '1',
+			agents: nodes,
+		}
+		const parsed = PeerRecordSchema.safeParse(record)
+		expect(parsed.success ? 'ok' : parsed.error.message).toBe('ok')
+	})
+
+	it('stays within the cap, dropping the oldest ended rows first', () => {
+		const many = Array.from({ length: PEER_AGENTS_MAX + 10 }, (_, n) =>
+			agent({
+				viewId: `v${n}`,
+				...(n < 5 ? { status: 'completed' as const, completedAt: NOW - 100 - n } : {}),
+				startedAt: NOW - n,
+			}),
+		)
+		const nodes = buildAgentFeed({ ...none, agents: many }, NOW)
+		expect(nodes).toHaveLength(PEER_AGENTS_MAX)
+		expect(nodes.some((n) => n.state === 'finished')).toBe(false)
+	})
+})
+
+describe('createAgentFeed', () => {
+	afterEach(() => vi.useRealTimers())
+	const row = (id: string): PeerAgentNode => ({
+		id,
+		kind: 'agent',
+		state: 'working',
+		name: id,
+		since: 1,
+	})
+
+	it('publishes the first change off the caller, then at most once a second, with the latest list', () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(NOW)
+		const publish = vi.fn()
+		const feed = createAgentFeed({ publish })
+		feed.set([row('a')])
+		// Not inside the call: the write is a disk sync and the caller is a render effect.
+		expect(publish).not.toHaveBeenCalled()
+		vi.advanceTimersByTime(0)
+		expect(publish).toHaveBeenCalledTimes(1)
+		feed.set([row('a'), row('b')])
+		feed.set([row('a'), row('b'), row('c')])
+		expect(publish).toHaveBeenCalledTimes(1)
+		vi.advanceTimersByTime(999)
+		expect(publish).toHaveBeenCalledTimes(1)
+		vi.advanceTimersByTime(1)
+		expect(publish).toHaveBeenCalledTimes(2)
+		expect(feed.nodes().map((n) => n.id)).toEqual(['a', 'b', 'c'])
+	})
+
+	it('does not publish for a list that says what the last one said, nor after it is stopped', () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(NOW)
+		const publish = vi.fn()
+		const feed = createAgentFeed({ publish })
+		feed.set([row('a')])
+		feed.set([row('a')])
+		vi.advanceTimersByTime(0)
+		expect(publish).toHaveBeenCalledTimes(1)
+		feed.set([row('b')])
+		feed.stop()
+		vi.advanceTimersByTime(5000)
+		expect(publish).toHaveBeenCalledTimes(1)
+		feed.set([row('c')])
+		expect(publish).toHaveBeenCalledTimes(1)
+	})
+
+	it('publishes an emptied list too, so the host stops showing what ended', () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(NOW)
+		const publish = vi.fn()
+		const feed = createAgentFeed({ publish })
+		feed.set([row('a')])
+		vi.advanceTimersByTime(1000)
+		feed.set([])
+		vi.advanceTimersByTime(0)
+		expect(publish).toHaveBeenCalledTimes(2)
+		expect(feed.nodes()).toEqual([])
+	})
+
+	it('gives a start time that is not a number the value zero, never NaN', () => {
+		const rows = buildAgentFeed({ ...none, jobs: [job({ startedAt: Number.NaN })] }, NOW)
+		expect(rows).toHaveLength(1)
+		expect(rows[0]?.since).toBe(0)
+		expect(PeerRecordSchema.shape.agents.safeParse(rows).success).toBe(true)
+	})
+})
