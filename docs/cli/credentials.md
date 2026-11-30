@@ -204,7 +204,10 @@ anything is asked, and a moment after start it is asked again in the background,
 so a profile that moved heals on the start after. With no cache yet, discovery
 waits at most 300 ms for the first answer and goes on without it; the answer
 still lands in memory and in the cache, so a later discovery in the same process
-and the next start see it. A probe that times out (one second) or fails is
+and the next start see it. Discovery is not run again when that answer lands late, so on a
+first-ever start with a slow interop the sessions kept only under the Windows profile
+appear from the next start. The cache is keyed by distro and Linux user, so a profile that
+moved is read at its old path for that one start, until the background check corrects it. A probe that times out (one second) or fails is
 remembered for the process and for a minute on disk, so a broken interop is paid
 for once. `namzu doctor` waits for the lookup like discovery does.
 Discovery records

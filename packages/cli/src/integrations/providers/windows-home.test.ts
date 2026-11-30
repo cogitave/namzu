@@ -202,6 +202,20 @@ describe('the shared Windows home lookup', () => {
 		expect(run).toHaveBeenCalledTimes(1)
 	})
 
+	it('the synchronous peek has no answer on a cold start, and the disk cache answers it with no process', async () => {
+		const { command, cacheFile } = scratch()
+		const run = vi.fn(async () => 'C:\\Users\\Arda')
+		const cold = createWindowsHomeLookup({ run, command, cacheFile })
+		// Nothing known and nothing written: no answer, and peeking asks nothing.
+		expect(cold.peek(WSL)).toBeNull()
+		expect(run).not.toHaveBeenCalled()
+		await cold.forDiscovery(WSL)
+		await cold.idle(WSL)
+		// A later start finds the answer on disk before it has asked.
+		const warm = createWindowsHomeLookup({ run: vi.fn(), command, cacheFile })
+		expect(warm.peek(WSL)?.unix).toBe('/mnt/c/Users/Arda')
+	})
+
 	it('keeps a different distro or Linux user apart in the cache file', async () => {
 		const { command, cacheFile } = scratch()
 		mkdirSync(join(cacheFile, '..'), { recursive: true })
