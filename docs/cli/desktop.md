@@ -94,6 +94,13 @@ builds that must not touch a real profile start with `--user-data-dir=<folder>`.
 
 The installed app is self-contained under `resources/`:
 
+- `app.asar` carries the main process's runtime dependencies as `dependencies` of the staged
+  `package.json`, listed in `RUNTIME_DEPENDENCIES` in `scripts/stage-installer.mjs`. tsc emits bare
+  imports and nothing bundles main, so a package imported as a value from `src/main` (such as
+  `@namzu/computer-use`) must be in that list and under `dependencies` in `package.json`; a test
+  fails otherwise. A `workspace:*` range is written as the sibling package's own version, and staging
+  stops unless `node_modules/@namzu/computer-use/dist/index.js` is in the staged app.
+
 - `cli/` is `@namzu/cli` with its workspace and npm dependencies as a flat, link-free
   `node_modules`. `app.isPackaged` makes the app run `resources/cli/dist/bin.js` on
   Electron's own Node (`ELECTRON_RUN_AS_NODE`), exactly as before; an explicit
