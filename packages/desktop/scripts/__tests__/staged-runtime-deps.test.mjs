@@ -51,17 +51,22 @@ test('every value import from @namzu/* in the main process is a runtime dependen
 })
 
 test('workspace ranges become the sibling package version', () => {
-	const versions = runtimeDependencyVersions(desktop, (name) => (name === '@namzu/computer-use' ? '9.8.7' : undefined))
+	const sibling = { '@namzu/computer-use': '9.8.7', '@namzu/sdk': '70.1.0' }
+	const versions = runtimeDependencyVersions(desktop, (name) => sibling[name])
 	assert.equal(versions['@namzu/computer-use'], '9.8.7')
+	assert.equal(versions['@namzu/sdk'], '70.1.0')
 	for (const version of Object.values(versions)) assert.doesNotMatch(version, /workspace:/)
 	assert.throws(() => runtimeDependencyVersions(desktop, () => undefined), /no version/)
 })
 
-test('the staged app must carry the computer-use entry file', () => {
+test('the staged app must carry the entry file of each sibling package it imports', () => {
 	const out = mkdtempSync(join(tmpdir(), 'staged-'))
 	assert.throws(() => checkStagedSiblings(out), /computer-use\/dist\/index\.js/)
 	mkdirSync(join(out, 'node_modules/@namzu/computer-use/dist'), { recursive: true })
 	writeFileSync(join(out, 'node_modules/@namzu/computer-use/dist/index.js'), '')
+	assert.throws(() => checkStagedSiblings(out), /sdk\/dist\/index\.js/)
+	mkdirSync(join(out, 'node_modules/@namzu/sdk/dist'), { recursive: true })
+	writeFileSync(join(out, 'node_modules/@namzu/sdk/dist/index.js'), '')
 	checkStagedSiblings(out)
 	assert.ok(existsSync(out))
 })

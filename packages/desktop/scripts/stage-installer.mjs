@@ -45,10 +45,11 @@ export const PYTHON = {
 	sha256: '10e5705e44938ee78de35c62b30fdfe2945b53438343d04c0f53548cdd8e91b6',
 }
 // What the main process imports as a value at run time. tsc emits bare imports and nothing bundles
-// main, so a package missing here is missing from the installed app. @namzu/sdk is type-only in main, but
-// @namzu/computer-use loads it at run time and declares it as a peer, so npm installs it beside it: keep that.
+// main, so a package missing here is missing from the installed app. @namzu/sdk is imported as a value
+// (the safe git settings for the app's own git calls), and @namzu/computer-use loads it too.
 export const RUNTIME_DEPENDENCIES = [
 	'@namzu/computer-use',
+	'@namzu/sdk',
 	'electron-updater',
 	'ignore',
 	'sherpa-onnx-node',
@@ -57,7 +58,10 @@ export const RUNTIME_DEPENDENCIES = [
 ]
 
 /** Files the staged app must carry for its sibling packages: the entry each package's `main` names. */
-export const STAGED_SIBLING_FILES = ['node_modules/@namzu/computer-use/dist/index.js']
+export const STAGED_SIBLING_FILES = [
+	'node_modules/@namzu/computer-use/dist/index.js',
+	'node_modules/@namzu/sdk/dist/index.js',
+]
 
 /**
  * The version each runtime dependency is installed at. A `workspace:*` range means nothing to npm,

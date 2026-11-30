@@ -25,6 +25,7 @@
 		"@headless-tree/core": "1.7.0",
 		"@headless-tree/react": "1.7.0",
 		"@namzu/computer-use": "workspace:*",
+		"@namzu/sdk": "workspace:*",
 		"@novnc/novnc": "1.7.0",
 		"@pierre/diffs": "1.5.2",
 		"@tanstack/react-virtual": "3.14.13",
@@ -53,7 +54,6 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
-		"@namzu/sdk": "workspace:*",
 		"@playwright/test": "1.63.0",
 		"@tailwindcss/vite": "4.2.2",
 		"@types/react": "^19.2.15",
