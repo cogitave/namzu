@@ -118,7 +118,8 @@ vi.mock('../agent.js', async (importOriginal) => {
 				},
 				onChange: (l) => inbox.onChange(l),
 				onEvent: (l) => inbox.onEvent?.(l) ?? (() => {}),
-				running: () => watching,
+				jobs: () => ({ commands: 0, monitors: watching }),
+				stopRunning: async () => {},
 				stats: () => ({ stdoutChars: 0 }),
 			},
 			send: async function* (messages, opts?: SendOptions): AsyncIterable<AgentEvent> {

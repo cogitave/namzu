@@ -1546,8 +1546,10 @@ const WEB_EXTRACT_MAX_TOKENS = 8192
 
 /** The session's monitors: undelivered events (see `MonitorInbox`) and how many still watch. */
 export type SessionMonitors = MonitorInbox & {
-	/** Monitors of this session that are still running. */
-	running(): number
+	/** Background commands and monitors of this session that are still running. */
+	jobs(): { readonly commands: number; readonly monitors: number }
+	/** Stop every job of this session that is still running (the single-shot run's wait ceiling). */
+	stopRunning(): Promise<void>
 	/** What a monitor has printed so far, which decides how its end is worded. */
 	stats(jobId: string): { readonly stdoutChars: number }
 }
@@ -3259,8 +3261,8 @@ export interface AgentSessionOptions {
 	readonly readImageGenerationEnabled?: () => boolean
 	/**
 	 * Lowest ceiling, in milliseconds, on how long one `monitor` may watch. A
-	 * single-shot run (`exec`) passes 600000 because it waits for its monitors
-	 * before it exits; an interactive host leaves the kernel's 30 minutes.
+	 * single-shot run (`exec`) passes 600000 because it waits for its background
+	 * work before it exits; an interactive host leaves the kernel's 30 minutes.
 	 */
 	readonly monitorTimeoutCapMs?: number
 	/**
@@ -7336,10 +7338,14 @@ export async function createAgentSession(
 						onChange: (listener) => monitorInbox.onChange(listener),
 						onEvent: (listener) => monitorInbox.onEvent?.(listener) ?? (() => {}),
 						stats: (jobId) => jobRegistry.monitorStats(jobId),
-						running: () =>
-							jobRegistry
-								.list(jobOwner)
-								.filter((job) => job.kind === 'monitor' && job.status === 'running').length,
+						jobs: () => {
+							const running = jobRegistry.list(jobOwner).filter((job) => job.status === 'running')
+							const monitors = running.filter((job) => job.kind === 'monitor').length
+							return { commands: running.length - monitors, monitors }
+						},
+						stopRunning: async () => {
+							await jobRegistry.killOwner(jobOwner)
+						},
 					},
 				}
 			: {}),
