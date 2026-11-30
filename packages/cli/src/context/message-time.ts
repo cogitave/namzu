@@ -22,6 +22,47 @@ export interface MessageZone {
 	readonly name?: string
 }
 
+import { type PromptSettings, configuredTimeZone, promptSettings } from './prompt-settings.js'
+
+/**
+ * `zoneName` at `at`: its offset from UTC then, read from the platform's own zone data.
+ * `undefined` when the platform does not know the name.
+ */
+export function namedZone(at: Date, zoneName: string): MessageZone | undefined {
+	try {
+		const parts = new Intl.DateTimeFormat('en-US', {
+			timeZone: zoneName,
+			hourCycle: 'h23',
+			year: 'numeric',
+			month: 'numeric',
+			day: 'numeric',
+			hour: 'numeric',
+			minute: 'numeric',
+			second: 'numeric',
+		}).formatToParts(at)
+		const read = (type: string): number => Number(parts.find((p) => p.type === type)?.value)
+		const asUtc = Date.UTC(
+			read('year'),
+			read('month') - 1,
+			read('day'),
+			read('hour'),
+			read('minute'),
+			read('second'),
+		)
+		const offsetMinutes = Math.round((asUtc - Math.floor(at.getTime() / 1000) * 1000) / 60_000)
+		if (!Number.isFinite(offsetMinutes)) return undefined
+		return { offsetMinutes, name: zoneName }
+	} catch {
+		return undefined
+	}
+}
+
+/** The zone the person chose (`timeZone`) at `at`, else the system's. */
+export function displayZone(at: Date, settings: PromptSettings = promptSettings()): MessageZone {
+	const name = configuredTimeZone(settings)
+	return (name ? namedZone(at, name) : undefined) ?? systemZone(at)
+}
+
 /** The system's zone at `at`. */
 export function systemZone(at: Date): MessageZone {
 	let name: string | undefined
@@ -37,9 +78,13 @@ function two(n: number): string {
 	return String(n).padStart(2, '0')
 }
 
-function clock(at: number, zone: MessageZone): string {
+function clock(at: number, zone: MessageZone, format: PromptSettings['timeFormat']): string {
 	const local = new Date(at + zone.offsetMinutes * 60_000)
-	return `${two(local.getUTCHours())}:${two(local.getUTCMinutes())}`
+	const hours = local.getUTCHours()
+	const minutes = two(local.getUTCMinutes())
+	// The model is handed 24-hour time unless the person asked for the other: it reads it without a meridiem to lose.
+	if (format !== '12-hour') return `${two(hours)}:${minutes}`
+	return `${hours % 12 === 0 ? 12 : hours % 12}:${minutes} ${hours < 12 ? 'AM' : 'PM'}`
 }
 
 function offsetLabel(zone: MessageZone): string {
@@ -68,13 +113,16 @@ export function messageTimeNote(input: {
 	readonly now: number
 	readonly previous?: number
 	readonly zone?: MessageZone
+	readonly settings?: PromptSettings
 }): string | undefined {
-	const zone = input.zone ?? systemZone(new Date(input.now))
+	const settings = input.settings ?? promptSettings()
+	const zone = input.zone ?? displayZone(new Date(input.now), settings)
 	const where = `${offsetLabel(zone)}${zone.name ? ` ${zone.name}` : ''}`
-	if (input.previous === undefined) return `[Sent at ${clock(input.now, zone)}, ${where}]`
+	if (input.previous === undefined)
+		return `[Sent at ${clock(input.now, zone, settings.timeFormat)}, ${where}]`
 	const gap = input.now - input.previous
 	if (!Number.isFinite(gap) || gap < MESSAGE_GAP_NOTE_MS) return undefined
-	return `[Sent ${describeGap(gap)} after the previous message, at ${clock(input.now, zone)}, ${where}]`
+	return `[Sent ${describeGap(gap)} after the previous message, at ${clock(input.now, zone, settings.timeFormat)}, ${where}]`
 }
 
 /** When the person's last typed message in `messages` was sent. */

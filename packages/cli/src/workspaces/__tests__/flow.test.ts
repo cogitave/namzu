@@ -326,6 +326,19 @@ describe('status feed', () => {
 		expect(t.host.roster.entries[0]?.unseen).toBe(true)
 	})
 
+	it('keeps no agent list for a session whose record is gone', () => {
+		const { t, peers } = rig()
+		t.host.start()
+		const agents = [
+			{ id: 'a', kind: 'agent', state: 'working', name: 'scout', since: 1 },
+		] as PeerRecord['agents']
+		peers.publish('slot-1', 'busy', { agents })
+		expect(t.host.roster.entries[0]?.agents).toHaveLength(1)
+		peers.records_ = []
+		t.host.readStatus()
+		expect(t.host.roster.entries[0]?.agents).toEqual([])
+	})
+
 	it('re-reads the records on the poll timer when the watcher says nothing', () => {
 		const { t, peers } = rig()
 		peers.watchers.clear()
