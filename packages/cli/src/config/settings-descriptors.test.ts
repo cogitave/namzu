@@ -349,11 +349,11 @@ describe('where each setting sits', () => {
 		expect(inSection('general')).toEqual([])
 	})
 
-	it('has no row for hypermode: it is an option of the effort command, not a setting', () => {
-		expect(sectionOf('hypermode')).toBeUndefined()
-		expect(SETTING_EXCLUSIONS.find((entry) => entry.key === 'hypermode')?.reason).toMatch(
-			/effort command/,
-		)
+	it('has a row for starting in hypermode', () => {
+		const row = sectionOf('hypermode')
+		expect(row?.default).toBe(false)
+		expect(row?.group).toBe('helpers-workflows')
+		expect(SETTING_EXCLUSIONS.find((entry) => entry.key === 'hypermode')).toBeUndefined()
 	})
 
 	it('lists the workflow rows in order: the capability, its keyword switch, then the size', () => {
