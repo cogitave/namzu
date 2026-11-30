@@ -365,6 +365,36 @@ describe('the file is private, and the store proves it', () => {
 	})
 })
 
+describe.skipIf(platform() !== 'win32')('real icacls on a folder with no inheritable entry', () => {
+	it('removes the Administrators group and every logon-session entry from a new file', async () => {
+		const { execFileSync } = await import('node:child_process')
+		const { restrictToOwner } = await import('./credential-store.js')
+		const icacls = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe')
+		const dir = join(home, 'bare')
+		mkdirSync(dir)
+		// The current account may create files here (a plain grant, not inheritable), and only
+		// LocalSystem inherits into children, so the new file gets the creator token's default list
+		// rather than anything the parent would hand down.
+		const sid = currentUserSid() as string
+		execFileSync(
+			icacls,
+			[dir, '/inheritance:r', '/grant:r', `*${sid}:F`, '/grant:r', '*S-1-5-18:(OI)(CI)F'],
+			{
+				stdio: 'ignore',
+				windowsHide: true,
+			},
+		)
+		const file = join(dir, 'secret.json')
+		writeFileSync(file, '{}')
+		restrictToOwner(file)
+		const sddl = readAclSddl(file) as string
+		expect(sddl).not.toBeNull()
+		expect(sddl).not.toMatch(/;BA\)/)
+		expect(sddl).not.toMatch(/S-1-5-5-0-/)
+		expect(sddl).not.toMatch(/S-1-5-32-544/)
+	})
+})
+
 /**
  * The POSIX assertion, exercised on every platform.
  *

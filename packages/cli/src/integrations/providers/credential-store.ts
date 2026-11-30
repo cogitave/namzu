@@ -1046,6 +1046,7 @@ export function restrictToOwnerWindowsWith(path: string, once: boolean, io: Wind
 		// Last resort: the removal above did not take (a policy or an endpoint agent put the group
 		// back). Members of that group can take ownership of the file anyway, so a file keeps its
 		// protection from every other account; say so once per path instead of failing every start.
+		// A plain stderr line (rare, once per path) rather than a channel the screen could redraw over.
 		process.stderr.write(
 			`namzu: ${path} also grants BUILTIN\\Administrators (BA); other accounts have no access. Administrators can take ownership of a file regardless.\n`,
 		)
@@ -1067,8 +1068,10 @@ const ALIAS_SIDS: Readonly<Record<string, string>> = {
 
 /**
  * The security identifiers of explicit allow entries on a file that are neither the current
- * account nor LocalSystem, so they can be removed by name. An alias with no fixed identifier
- * (such as DA) is left out; the proof refuses it afterwards.
+ * account nor LocalSystem, so they can be removed by name. The alias table is deliberately
+ * partial: an alias with no fixed identifier (such as DA) is left out of the removal, and the
+ * proof refuses the file afterwards naming it. `icacls /save` prints full identifiers, so that
+ * path is not reached in practice.
  */
 export function strayFileTrustees(sddl: string, sid: string): string[] {
 	const body = sddl.match(/D:[A-Z]*(.*?)(?=[OGS]:|[\r\n]|$)/u)?.[1] ?? ''
