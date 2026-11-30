@@ -316,7 +316,7 @@ export const SETTINGS_CATALOGUE: readonly CatalogueEntry[] = [
 				{ value: 'none', label: 'None' },
 			],
 		},
-		default: 'none',
+		default: 'system',
 		appliesWhen: 'now',
 		keywords: [
 			'Play a sound with notifications',
@@ -746,7 +746,7 @@ export const SETTINGS_CATALOGUE: readonly CatalogueEntry[] = [
 		description:
 			'Prevent your computer from going to sleep on its own while a conversation is working, and let it sleep again when none is. Your display can still turn off, and closing a laptop lid still puts it to sleep.',
 		control: toggle,
-		default: false,
+		default: true,
 		appliesWhen: 'now',
 		keywords: [
 			'Keep computer awake while working',
@@ -769,7 +769,7 @@ export const SETTINGS_CATALOGUE: readonly CatalogueEntry[] = [
 		description:
 			"Keep the computer awake on battery power too, while a conversation is working. Needs 'Keep computer awake while Namzu works'. Off, it can sleep whenever it is unplugged.",
 		control: toggle,
-		default: false,
+		default: true,
 		appliesWhen: 'now',
 		keywords: [
 			'Also keep the computer awake while it runs on battery. Off, Namzu lets it sleep whenever it is unplugged.',
