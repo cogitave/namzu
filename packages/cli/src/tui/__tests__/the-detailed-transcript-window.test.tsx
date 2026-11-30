@@ -55,12 +55,24 @@ describe('the detailed transcript window', () => {
 		await vi.waitFor(() => expect(lastFrame() ?? '').toContain('ctrl+e to collapse'))
 		// All of it is more than the screen holds: `g` goes to the top, where the divider is.
 		stdin.write('g')
-		await vi.waitFor(() =>
-			expect(lastFrame() ?? '').toContain('ctrl+e to hide 220 previous messages'),
-		)
-		const frame = lastFrame() ?? ''
-		expect(frame).toContain('row-0-end')
-		expect(frame).toContain('ctrl+e to collapse')
+		// One wait over the whole frame: the divider, the first row and the footer arrive together.
+		await vi.waitFor(() => {
+			const frame = lastFrame() ?? ''
+			expect(frame).toContain('ctrl+e to hide 220 previous messages')
+			expect(frame).toContain('row-0-end')
+			expect(frame).toContain('ctrl+e to collapse')
+		})
+	})
+
+	it('goes to the top on `g` pressed in the same breath as Ctrl+E, before the longer content is measured', async () => {
+		const { lastFrame, stdin } = open(250)
+		stdin.write('\x05')
+		stdin.write('g')
+		await vi.waitFor(() => {
+			const frame = lastFrame() ?? ''
+			expect(frame).toContain('ctrl+e to hide 220 previous messages')
+			expect(frame).toContain('row-0-end')
+		})
 	})
 
 	it('has no divider when every row fits', () => {

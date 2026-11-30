@@ -41,7 +41,7 @@ export interface PathRuleContext {
  */
 const PATH_RULE_TOOLS: Readonly<Record<string, readonly string[]>> = {
 	read: ['read', 'grep', 'glob', 'ls', 'present_file'],
-	edit: ['edit', 'write'],
+	edit: ['edit', 'write', 'notebook_edit'],
 	write: ['write'],
 	grep: ['grep'],
 	glob: ['glob'],
@@ -59,6 +59,8 @@ export function pathRuleTools(tool: string): readonly string[] {
 
 const PATH_ARGUMENT = 'path'
 const PATHS_ARGUMENT = 'paths'
+/** `notebook_edit` names its file in `notebook_path`; a rule on `edit` covers it all the same. */
+const NOTEBOOK_ARGUMENT = 'notebook_path'
 const WINDOWS = process.platform === 'win32'
 
 function slashed(value: string): string {
@@ -173,7 +175,7 @@ export function pathRule(
 			if (!Array.isArray(listed) || listed.length === 0) return undefined
 			values = listed
 		} else {
-			const written = record[PATH_ARGUMENT]
+			const written = record[toolName === 'notebook_edit' ? NOTEBOOK_ARGUMENT : PATH_ARGUMENT]
 			values = [
 				(written === undefined || written === '') && ['grep', 'glob', 'ls'].includes(toolName)
 					? '.'

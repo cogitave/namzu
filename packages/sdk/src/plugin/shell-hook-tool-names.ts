@@ -26,6 +26,7 @@ export const SHELL_HOOK_WRITTEN_TOOL_NAMES: Readonly<Record<string, string>> = O
 	ls: 'LS',
 	lsp: 'LSP',
 	monitor: 'Monitor',
+	notebook_edit: 'NotebookEdit',
 	read: 'Read',
 	search_tools: 'ToolSearch',
 	skill: 'Skill',

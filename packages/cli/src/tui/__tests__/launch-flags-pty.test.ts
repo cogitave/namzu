@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -53,13 +63,14 @@ function composerReady(text: string): boolean {
 	return text.includes('Type a message') || /❯ Try ".+"/.test(text)
 }
 
-async function launch(args: string[], preferences?: object) {
+async function launch(args: string[], preferences?: object, prepare?: (project: string) => void) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-launch-flags-')))
 	roots.push(root)
 	const home = join(root, 'home')
 	const project = join(root, 'project')
 	mkdirSync(home)
 	mkdirSync(project)
+	prepare?.(project)
 	// Trust is the person's decision on first use; this test is about what follows it.
 	writeFileSync(join(home, 'trust.json'), JSON.stringify({ version: 1, trusted: [project] }))
 	if (preferences) writeFileSync(join(home, 'preferences.json'), JSON.stringify(preferences))
@@ -124,7 +135,7 @@ await import(${JSON.stringify(`file://${BIN}`)})
 			await new Promise<void>((resume) => waiting.push(resume))
 		}
 	}
-	return { screenHas, home }
+	return { screenHas, home, project }
 }
 
 describe.skipIf(!binding || process.platform === 'win32')(
@@ -152,6 +163,29 @@ describe.skipIf(!binding || process.platform === 'win32')(
 			expect(screen).toContain('effort high')
 			expect(() => readFileSync(join(home, 'preferences.json'))).toThrow(/ENOENT/)
 		}, 60_000)
+
+		it('starts in a new managed worktree with --worktree and keeps it', async () => {
+			const { screenHas, home } = await launch(
+				['--provider', 'openai', '--model', 'gpt-5', '--worktree', 'demo'],
+				undefined,
+				(project) => {
+					const git = (...args: string[]) =>
+						execFileSync('git', ['-C', project, ...args], { stdio: 'ignore' })
+					git('init', '-q')
+					writeFileSync(join(project, 'a.txt'), 'a\n')
+					git('add', 'a.txt')
+					git('-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'one')
+				},
+			)
+			// The new folder is not yet trusted, so the screen asks about it by its own path.
+			const screen = await screenHas((text) => /worktrees\/demo/.test(text.replace(/\s+/g, '')))
+			expect(screen).toContain('demo')
+			const projects = join(home, 'projects')
+			const found = existsSync(projects)
+				? readdirSync(projects).map((slug) => join(projects, slug, 'worktrees', 'demo'))
+				: []
+			expect(found.some((path) => existsSync(join(path, 'a.txt')))).toBe(true)
+		})
 
 		it('re-models a saved primary for one launch and leaves the file as it was', async () => {
 			const saved = {

@@ -213,6 +213,7 @@ import {
 	getBuiltinTools,
 	getCodeAnalysisTools,
 	getMonitorTools,
+	getNotebookTools,
 	isClaimableTaskStore,
 	isNamzuError,
 	isReviewExempt,
@@ -298,6 +299,7 @@ import {
 import { composeFilePlacementGuidance } from '../context/file-placement.js'
 import { AGENT_LAUNCH_TOOL, FOREGROUND_BASH_DESCRIPTION } from '../context/identity.js'
 import { ProjectInstructionTracker } from '../context/project-tracker.js'
+import { applyPromptSettingsFromOptions } from '../context/prompt-settings.js'
 import {
 	type ResolvedSandbox,
 	type SandboxSummary,
@@ -1041,6 +1043,10 @@ export type AgentEvent =
 			/** Settled kernel result, including an intentionally empty guarded result. */
 			readonly text?: string
 			readonly stopReason?: StopReason
+			/** Model calls the turn made, from the kernel's settlement of it. */
+			readonly iterations?: number
+			/** Wall-clock milliseconds the turn took, from the kernel's settlement of it. */
+			readonly durationMs?: number
 			readonly budget?: SessionTokenBudgetSummary
 			/** What the turn changed and what checked it, from the kernel's own record of its calls. */
 			readonly outcome?: TurnOutcome
@@ -2793,9 +2799,9 @@ function foregroundOnlyBash(tool: ToolDefinition): ToolDefinition {
 }
 
 function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
-	return [...getBuiltinTools(), PresentFileTool].flatMap((source) => {
+	return [...getBuiltinTools(), ...getNotebookTools(), PresentFileTool].flatMap((source) => {
 		if (EXCLUDED_BUILTINS.has(source.name)) return []
-		const tool = ['bash', 'write', 'edit'].includes(source.name)
+		const tool = ['bash', 'write', 'edit', 'notebook_edit'].includes(source.name)
 			? { ...source, executionBarrier: true }
 			: source
 		if (backgroundJobs) return [tool]
@@ -3173,6 +3179,16 @@ export interface AgentSessionOptions {
 	readonly closingSummary?: boolean
 	/** See `NamzuCliConfig.outputStyle`: a reply-style note after the working rules. */
 	readonly outputStyle?: string
+	/** See `NamzuCliConfig.instructionExcludes`: project instruction files to leave out. */
+	readonly instructionExcludes?: readonly string[]
+	/** See `NamzuCliConfig.includeGitInstructions`: only `false` is ever set. */
+	readonly includeGitInstructions?: boolean
+	/** See `NamzuCliConfig.language`. */
+	readonly language?: string
+	/** See `NamzuCliConfig.timeZone`. */
+	readonly timeZone?: string
+	/** See `NamzuCliConfig.timeFormat`. */
+	readonly timeFormat?: 'auto' | '12-hour' | '24-hour'
 	/** See `NamzuCliConfig.attribution`: text commits and pull request descriptions end with. */
 	readonly attribution?: string
 	/**
@@ -3920,8 +3936,11 @@ export async function createAgentSession(
 			return undefined
 		}
 	}
+	// What the model is told about git, the language and the time is read from here on, in every place that composes it.
+	applyPromptSettingsFromOptions(options)
 	const projectInstructions = new ProjectInstructionTracker(cwd, {
 		...(options.bare ? { disabled: true } : {}),
+		...(options.instructionExcludes?.length ? { excludes: options.instructionExcludes } : {}),
 		onLoaded: (file) => {
 			void instructionsLoaded(hookManager(), String(scope.sessionId), {
 				filePath: file.filePath,
@@ -5019,10 +5038,12 @@ export async function createAgentSession(
 			projectInstructionContext: (childCwd) =>
 				childCwd === cwd
 					? projectInstructions.createTurnContext()
-					: new ProjectInstructionTracker(
-							childCwd,
-							options.bare ? { disabled: true } : {},
-						).createTurnContext(),
+					: new ProjectInstructionTracker(childCwd, {
+							...(options.bare ? { disabled: true } : {}),
+							...(options.instructionExcludes?.length
+								? { excludes: options.instructionExcludes }
+								: {}),
+						}).createTurnContext(),
 			// Same argument as the instructions, one step further: a sub-agent that
 			// does not know what day it is dates a changelog entry from a training
 			// cut-off, and the parent reports the delegation as successful.
@@ -8012,7 +8033,8 @@ export async function createAgentSession(
 							: undefined
 						const [environmentFacts, turnSnapshot] = await Promise.all([
 							readEnvironmentFacts(cwd),
-							readTurnSnapshot(cwd),
+							// `includeGitInstructions` off: the status and recent commits are not recorded.
+							options.includeGitInstructions === false ? null : readTurnSnapshot(cwd),
 						])
 						const environmentPrompt = composeEnvironmentPrompt(
 							{
@@ -10718,6 +10740,12 @@ export function toAgentEvent(
 				text: event.result,
 				...(event.budget ? { budget: event.budget } : {}),
 				...(event.stopReason ? { stopReason: event.stopReason } : {}),
+				...(typeof event.settlement?.iterations === 'number'
+					? { iterations: event.settlement.iterations }
+					: {}),
+				...(typeof event.settlement?.durationMs === 'number'
+					? { durationMs: event.settlement.durationMs }
+					: {}),
 				...(event.settlement?.outcome ? { outcome: event.settlement.outcome } : {}),
 				...(event.settlement?.claimMismatch
 					? { claimMismatch: event.settlement.claimMismatch }

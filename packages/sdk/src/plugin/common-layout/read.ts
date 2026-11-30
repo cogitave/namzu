@@ -1080,7 +1080,7 @@ async function readMerged(
 				code: 'component-unsupported',
 				field: dir,
 				path: dir,
-				message: `${dir}/ (${count}) is not used by Namzu.${dir === 'bin' ? ' Programs in bin/ are not put on your path.' : ''}`,
+				message: `${dir}/ (${count}) is not used by Namzu.`,
 			})
 		}
 	}

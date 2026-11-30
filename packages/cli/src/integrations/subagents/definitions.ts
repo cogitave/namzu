@@ -16,10 +16,11 @@ import {
 	discoverAgentDefinitions as discoverFromRoots,
 	expandInlineShell,
 	expandPluginRootText,
+	fillArguments,
 	findInlineShell,
-	substituteEscaped,
 } from '@namzu/sdk'
 
+import { customisationLocked } from '../../config/customisation-lock.js'
 import type { HooksSwitch } from '../../config/hook-layers.js'
 import type { SkillsConfig } from '../../config/schema.js'
 import { PERMISSION_MODE_NAMES } from '../../permissions/mode-names.js'
@@ -113,11 +114,14 @@ export async function discoverAgentDefinitions(opts: {
 			}
 		}),
 	)
+	// Under the managed customisation lock the person's and the project's agent files are not used.
 	const own = await discoverFromRoots(
-		[
-			{ dir: userAgentsDir(opts.home), source: 'user' },
-			{ dir: projectAgentsDir(opts.cwd), source: 'project' },
-		],
+		customisationLocked('agents')
+			? []
+			: [
+					{ dir: userAgentsDir(opts.home), source: 'user' },
+					{ dir: projectAgentsDir(opts.cwd), source: 'project' },
+				],
 		{ permissionModes: AGENT_FILE_PERMISSION_MODES },
 	)
 	const byName = new Map<string, AgentFileDefinition>()
@@ -201,19 +205,20 @@ export async function discoverAgentDefinitions(opts: {
 /**
  * A preloaded skill's text. A skill that holds shell commands has them run only
  * when the caller gave an expander for it; otherwise each command is replaced by a
- * line saying it was not run. There are no arguments at a preload, so `$ARGUMENTS` is empty.
+ * line saying it was not run. There are no arguments at a preload, so `$ARGUMENTS` is empty and a numbered one stays as written.
  */
 async function preloadedBody(
 	skill: SkillInfo,
 	shell: SessionSkillShell | undefined,
 ): Promise<string> {
 	const { body, allowedTools } = loadSkillFile(skill)
-	if (findInlineShell(body).length === 0) return body
+	if (findInlineShell(body).length === 0) return fillArguments(body, '')
 	const directory = dirname(skill.path)
-	const text = substituteEscaped(body, {
-		$ARGUMENTS: '',
-		'${NAMZU_SKILL_DIR}': directory,
-		'${CLAUDE_SKILL_DIR}': directory,
+	const text = fillArguments(body, '', {
+		variables: {
+			'${NAMZU_SKILL_DIR}': directory,
+			'${CLAUDE_SKILL_DIR}': directory,
+		},
 	})
 	if (shell === undefined) {
 		return expandInlineShell(text, {

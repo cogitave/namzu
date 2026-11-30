@@ -167,7 +167,7 @@ describe('ReadFileTool', () => {
 		expect(result.data).toMatchObject({ returnedLines: 2000, totalLines: 5000, truncated: true })
 		expect(result.output).toContain('PARTIAL view — lines 1-2000 of 5000')
 		// The notice names the exact next call rather than describing it.
-		expect(result.output).toContain('offset: 2000')
+		expect(result.output).toContain('offset: 2001')
 	})
 
 	it('guides binary Office documents through extractor tooling', async () => {
@@ -256,7 +256,7 @@ describe('what a read tells the observation ledger', () => {
 
 			for (const window of [
 				{ readRange: [2, 3] as [number, number] },
-				{ offset: 1 },
+				{ offset: 2 },
 				{ limit: 2 },
 			]) {
 				const tracker = createFileReadTracker()
@@ -332,7 +332,7 @@ describe("read opens this session's own retained output, and nothing else outsid
 		const file = join(retained, 'abc.txt')
 		writeFileSync(file, 'one\ntwo\nthree\nfour\n')
 
-		const out = await ReadFileTool.execute({ path: file, offset: 1, limit: 2 }, context)
+		const out = await ReadFileTool.execute({ path: file, offset: 2, limit: 2 }, context)
 
 		expect(out.success).toBe(true)
 		expect(out.output).toContain('two')
@@ -434,7 +434,7 @@ describe('a window the file cannot fill', () => {
 		`${Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n')}\n`
 
 	it('says the file is shorter than the start, with its line count, as a success', async () => {
-		const out = await read(lines(1502), { offset: 5000 })
+		const out = await read(lines(1502), { offset: 5001 })
 
 		expect(out.success).toBe(true)
 		expect(out.output).toBe(
@@ -445,13 +445,38 @@ describe('a window the file cannot fill', () => {
 	})
 
 	it('treats the line after the last as past the end, for offset and for a range', async () => {
-		expect((await read(lines(3), { offset: 3 })).output).toContain('It has 3 lines.')
+		expect((await read(lines(3), { offset: 4 })).output).toContain('It has 3 lines.')
 		expect((await read(lines(3), { readRange: [4, 9] })).output).toContain('(line 4)')
-		expect((await read(lines(3), { offset: 2 })).output).toContain('     3→line 3')
+		expect((await read(lines(3), { offset: 3 })).output).toContain('     3→line 3')
+	})
+
+	it('counts an offset as a line number from 1, the way grep reports lines', async () => {
+		const body = lines(300)
+		const first = await read(body, { offset: 1, limit: 2 })
+		expect(first.output).toContain('     1→line 1\n     2→line 2')
+		expect(first.output).not.toContain('line 3')
+		const at = await read(body, { offset: 100, limit: 2 })
+		expect(at.output).toBe('   100→line 100\n   101→line 101\n\n[Lines 100-101 of 300, as asked.]')
+	})
+
+	it('reads an offset of 0 and a missing offset as the first line', async () => {
+		const missing = (await read(lines(5), { limit: 1 })).output
+		expect(missing).toContain('     1→line 1')
+		expect((await read(lines(5), { offset: 0, limit: 1 })).output).toBe(missing)
+		expect((await read(lines(5), { offset: 1, limit: 1 })).output).toBe(missing)
+	})
+
+	it('names a continuation offset that lands on the next unseen line', async () => {
+		const body = lines(5000)
+		const page = await read(body, {})
+		const next = /read\(\{ offset: (\d+), limit: N \}\)/.exec(page.output)
+		expect(next?.[1]).toBe('2001')
+		const second = await read(body, { offset: Number(next?.[1]), limit: 1 })
+		expect(second.output).toContain('  2001→line 2001')
 	})
 
 	it('uses the singular for a one-line file', async () => {
-		expect((await read('only', { offset: 4 })).output).toContain('It has 1 line.')
+		expect((await read('only', { offset: 5 })).output).toContain('It has 1 line.')
 	})
 
 	it('does not let the past-the-end answer stand in for the file in the ledger', async () => {

@@ -26,10 +26,14 @@ import {
 	openSync,
 	readFileSync,
 	renameSync,
+	statSync,
 	unlinkSync,
 	writeSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+
+/** A job or state file is a few KiB; one over this is not read. */
+export const MAX_VERSIONED_BYTES = 4 * 1024 * 1024
 
 export const PRIVATE_FILE_MODE = 0o600
 export const PRIVATE_DIR_MODE = 0o700
@@ -131,6 +135,8 @@ export function readVersioned<T extends { readonly v: number; readonly kind: str
 ): T | undefined {
 	let text: string
 	try {
+		if (statSync(path).size > MAX_VERSIONED_BYTES)
+			throw new ScheduleFormatError(path, 'is too large')
 		text = readFileSync(path, 'utf8')
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined

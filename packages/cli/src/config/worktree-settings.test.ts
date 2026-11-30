@@ -9,6 +9,7 @@ import {
 	branchPrefixProblem,
 	sparseFolderPath,
 	sparseFolderProblem,
+	symlinkDirectoryProblem,
 	worktreeLocationProblem,
 } from './worktree-settings.js'
 
@@ -53,6 +54,26 @@ describe('worktree settings rules', () => {
 	})
 })
 
+describe('linked folders and the base ref', () => {
+	it('accepts a folder inside the project and refuses the rest', () => {
+		expect(symlinkDirectoryProblem('node_modules')).toBeUndefined()
+		expect(symlinkDirectoryProblem('packages/app/.cache')).toBeUndefined()
+		expect(symlinkDirectoryProblem('/etc')).toMatch(/inside the project/)
+		expect(symlinkDirectoryProblem('../up')).toMatch(/leaves the project/)
+		expect(symlinkDirectoryProblem('.git')).toMatch(/Git's own folder/)
+		expect(symlinkDirectoryProblem('a/.git/hooks')).toMatch(/Git's own folder/)
+		expect(symlinkDirectoryProblem('.')).toMatch(/not the project itself/)
+	})
+
+	it('reads baseRef and symlinkDirectories from the user file and refuses bad ones', () => {
+		const config = load('worktrees:\n  baseRef: default\n  symlinkDirectories: [node_modules]\n')
+		expect(config.worktrees).toEqual({ baseRef: 'default', symlinkDirectories: ['node_modules'] })
+		expect(() => load('worktrees:\n  baseRef: fresh\n')).toThrow(ConfigValueError)
+		expect(() => load('worktrees:\n  symlinkDirectories: [../x]\n')).toThrow(ConfigValueError)
+		expect(() => load('worktrees:\n  symlinkDirectories: node_modules\n')).toThrow(ConfigValueError)
+	})
+})
+
 describe('worktrees and archiveInactive in the config file', () => {
 	it('reads them from the user file', () => {
 		const config = load(
@@ -77,15 +98,17 @@ describe('worktrees and archiveInactive in the config file', () => {
 		expect(config.worktrees).toBeUndefined()
 	})
 
-	it('describes the four rows with their defaults', () => {
+	it('describes the rows with their defaults', () => {
 		const rows = SETTING_DESCRIPTORS.filter(
 			(d) => d.path.startsWith('worktrees.') || d.path === 'archiveInactive',
 		)
 		expect(rows.map((d) => d.path).sort()).toEqual([
 			'archiveInactive',
+			'worktrees.baseRef',
 			'worktrees.branchPrefix',
 			'worktrees.location',
 			'worktrees.sparseFolders',
+			'worktrees.symlinkDirectories',
 		])
 		expect(rows.find((d) => d.path === 'worktrees.location')?.control).toMatchObject({
 			kind: 'text',

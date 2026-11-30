@@ -1,3 +1,4 @@
+import { customisationLocked } from '../../config/customisation-lock.js'
 import { loadConfig, pendingProjectMcpServers } from '../../config/load.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { approveShownMcpServers, fingerprintMcpServer } from './project-approval.js'
@@ -69,10 +70,13 @@ export function listMcpServers(options: {
 	let userNames: Set<string>
 	try {
 		effective = (loadConfig({ cwd }).mcpServers ?? {}) as Record<string, unknown>
-		const split = pendingProjectMcpServers({ cwd })
+		// Under the managed customisation lock the person's and the project's servers are not used,
+		// so none is listed as waiting to start.
+		const locked = customisationLocked('servers')
+		const split = locked ? { declared: {}, pending: [] } : pendingProjectMcpServers({ cwd })
 		declared = split.declared as Record<string, unknown>
 		pending = split.pending
-		userNames = new Set(readUserMcpServers().map((entry) => entry.name))
+		userNames = locked ? new Set() : new Set(readUserMcpServers().map((entry) => entry.name))
 	} catch (error) {
 		return {
 			servers: [],

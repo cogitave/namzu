@@ -1095,6 +1095,27 @@ describe('the schedule tool’s host', () => {
 		})
 	})
 
+	it('shows a model-proposed expiry as one absolute instant, flagged as the model’s choice', async () => {
+		let fullText = ''
+		const { tool } = host(
+			'create',
+			() => sb.project,
+			async (review) => {
+				fullText = review.fullText
+				expect(review.preview.expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+				return 'create'
+			},
+		)
+		expect((await tool.execute({ ...input, expires: 'in 30d' }, {} as never)).success).toBe(true)
+		const [job] = listJobs(sb.paths).jobs
+		expect(job?.expiresAt).toBeDefined()
+		expect(fullText).toContain(job?.expiresAt)
+		expect(fullText).toMatch(/Chosen by the model, not the default: a time limit/)
+		const refused = await tool.execute({ ...input, name: 'early', expires: 'in 1m' }, {} as never)
+		expect(refused.success).toBe(false)
+		expect(refused.error).toMatch(/not after the first run/)
+	})
+
 	it('passes the whole host-computed proposal to the bounded review instead of printing it', async () => {
 		let fullText = ''
 		const { tool, said, questions } = host(
@@ -1153,6 +1174,77 @@ describe('the schedule tool’s host', () => {
 		symlinkSync(sb.project, link)
 		const viaLink = await host('create', () => link).tool.execute({ action: 'list' }, {} as never)
 		expect(viaLink.output).toMatch(/^here · .*\(this folder\)$/m)
+	})
+
+	it('carries the last run, the run count and a one-line preview of what it said', async () => {
+		const job = confirmedJob(sb, { name: 'here', folder: sb.project })
+		const { tool } = host('create')
+		const listedBefore = await tool.execute({ action: 'list' }, {} as never)
+		expect(listedBefore.output).toContain('· 0 runs ·')
+		expect(listedBefore.output).not.toContain('last output')
+		const at = '2026-11-29T09:00:00.000Z'
+		const say = (runId: string, summary: string | undefined, startedAt: string) =>
+			appendHistory(sb.paths, job.id, {
+				v: 1,
+				kind: 'run',
+				at: startedAt,
+				runId,
+				key: runId,
+				trigger: 'scheduled',
+				startedAt,
+				endedAt: startedAt,
+				status: 'completed',
+				...(summary ? { summary } : {}),
+			})
+		say('r1', 'first run said this', '2026-11-28T09:00:00.000Z')
+		say('r2', `\u001b[31mred\u001b[0m\nsecond line ${'y'.repeat(400)}`, at)
+		say('r3', undefined, '2026-11-29T10:00:00.000Z')
+		writeState(sb.paths, {
+			...readState(sb.paths, job.id),
+			lastRun: { runId: 'r3', status: 'completed', endedAt: '2026-11-29T10:00:01.000Z' },
+			counters: { runs: 3, failures: 0, failureStreak: 0 },
+		})
+		const listed = await tool.execute({ action: 'list' }, {} as never)
+		const entry = (
+			listed.data as {
+				jobs: { lastRunAt?: string; runCount?: number; lastOutputPreview?: string }[]
+			}
+		).jobs[0]
+		expect(entry?.lastRunAt).toBe('2026-11-29T10:00:01.000Z')
+		expect(entry?.runCount).toBe(3)
+		// The newest run that said anything, one line, capped.
+		expect(entry?.lastOutputPreview?.startsWith('[31mred[0m second line yyy')).toBe(true)
+		expect([...(entry?.lastOutputPreview ?? '')]).toHaveLength(160)
+		expect(listed.output).toContain('· 3 runs ·')
+		expect(listed.output.split('\n')).toHaveLength(2)
+	})
+
+	it("keeps another folder's run output out of the list, still showing its run count", async () => {
+		const other = join(sb.root, 'other-project')
+		mkdirSync(other)
+		const job = confirmedJob(sb, { name: 'elsewhere', folder: other })
+		const at = '2026-11-29T09:00:00.000Z'
+		appendHistory(sb.paths, job.id, {
+			v: 1,
+			kind: 'run',
+			at,
+			runId: 'r1',
+			key: 'r1',
+			trigger: 'scheduled',
+			startedAt: at,
+			endedAt: at,
+			status: 'completed',
+			summary: 'prod db password is hunter2',
+		})
+		writeState(sb.paths, {
+			...readState(sb.paths, job.id),
+			lastRun: { runId: 'r1', status: 'completed', endedAt: at },
+			counters: { runs: 1, failures: 0, failureStreak: 0 },
+		})
+		const listed = await host('create').tool.execute({ action: 'list' }, {} as never)
+		expect(listed.output).not.toContain('hunter2')
+		expect(JSON.stringify(listed.data)).not.toContain('hunter2')
+		expect(listed.output).toContain('· 1 run ·')
 	})
 
 	it('reports unreadable job files in both the TUI list and model-facing list', async () => {

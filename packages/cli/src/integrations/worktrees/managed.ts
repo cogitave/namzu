@@ -3,8 +3,17 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import { lstat, mkdir, readdir, realpath, rmdir } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import {
+	appendFile,
+	lstat,
+	mkdir,
+	readFile,
+	readdir,
+	realpath,
+	rmdir,
+	symlink,
+} from 'node:fs/promises'
+import { dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import {
 	GitWorktreeDriver,
@@ -18,6 +27,7 @@ import {
 	type WorktreeSettings,
 	sparseFolderPath,
 	sparseFolderProblem,
+	symlinkDirectoryProblem,
 	worktreeLocationProblem,
 } from '../../config/worktree-settings.js'
 import { cliLogger } from '../../logging.js'
@@ -306,7 +316,7 @@ export class ManagedWorktrees {
 		const sourceDirty = this.isGit
 			? (await git(this.sourceRoot, 'status', '--porcelain')).trim().length > 0
 			: false
-		const head = this.isGit ? (await git(this.sourceRoot, 'rev-parse', 'HEAD')).trim() : undefined
+		const head = this.isGit ? await this.startingPoint() : undefined
 		await mkdir(this.worktreesDir, { recursive: true, mode: 0o700 })
 		// The SDK driver correctly recovers a new checkout after a failing
 		// post-checkout hook, but the same evidence describes a pre-existing
@@ -346,6 +356,7 @@ export class ManagedWorktrees {
 					const line = cause instanceof Error ? cause.message : String(cause)
 					if (this.options.onNotice) this.options.onNotice(line)
 				}
+				await this.linkChosenFolders(ref.meta.worktreePath)
 			}
 			return {
 				label: name,
@@ -358,6 +369,148 @@ export class ManagedWorktrees {
 		} finally {
 			await rmdir(lockPath)
 		}
+	}
+
+	/**
+	 * The commit a new worktree starts from. `head` (the default) is the committed HEAD of the
+	 * checkout it was asked from. `default` is the remote's default branch, fetched first; without
+	 * the network the last fetched copy stands, and without one HEAD does, each said in a notice.
+	 */
+	private async startingPoint(): Promise<string> {
+		const head = (await git(this.sourceRoot, 'rev-parse', 'HEAD')).trim()
+		if (this.settings.baseRef !== 'default') return head
+		const notice = (line: string): void => this.options.onNotice?.(line)
+		const branch = await this.remoteDefaultBranch()
+		if (branch === undefined) {
+			notice('This repository has no default branch on origin, so the worktree starts from HEAD.')
+			return head
+		}
+		const tracking = `refs/remotes/origin/${branch}`
+		try {
+			await runFile(
+				'git',
+				['-C', this.sourceRoot, 'fetch', '--quiet', 'origin', `+refs/heads/${branch}:${tracking}`],
+				{ timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+			)
+		} catch {
+			notice(`Could not fetch origin/${branch}; using the copy fetched last time.`)
+		}
+		try {
+			return (await git(this.sourceRoot, 'rev-parse', '--verify', `${tracking}^{commit}`)).trim()
+		} catch {
+			notice(`origin/${branch} is not available here, so the worktree starts from HEAD.`)
+			return head
+		}
+	}
+
+	/** The branch origin calls its default, from the local record or, failing that, a usual name. */
+	private async remoteDefaultBranch(): Promise<string | undefined> {
+		try {
+			const named = (
+				await git(this.sourceRoot, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+			).trim()
+			if (named.startsWith('origin/') && named.length > 'origin/'.length)
+				return named.slice('origin/'.length)
+		} catch {
+			// No local record; ask the remote below.
+		}
+		try {
+			const listing = await runFile(
+				'git',
+				['-C', this.sourceRoot, 'ls-remote', '--symref', 'origin', 'HEAD'],
+				{ timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+			)
+			const match = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listing.stdout)
+			if (match?.[1]) return match[1]
+		} catch {
+			// Unreachable remote: a usual name that exists locally is the last resort.
+		}
+		for (const name of ['main', 'master']) {
+			try {
+				await git(
+					this.sourceRoot,
+					'rev-parse',
+					'--verify',
+					'--quiet',
+					`refs/remotes/origin/${name}`,
+				)
+				return name
+			} catch {
+				// Try the next name.
+			}
+		}
+		return undefined
+	}
+
+	/**
+	 * Link the chosen folders of the main checkout into a new worktree, so a dependency folder is
+	 * shared and not copied. A folder that is missing is skipped; one that is already in the
+	 * worktree (tracked by Git) is left alone; one whose real place is outside the project, or whose
+	 * place in the worktree would resolve outside it, is refused with a notice. Nothing here fails
+	 * the worktree: it exists and works without the links.
+	 */
+	private async linkChosenFolders(worktreePath: string): Promise<void> {
+		const folders = (this.settings.symlinkDirectories ?? []).map(sparseFolderPath)
+		if (folders.length === 0) return
+		const notice = (line: string): void => this.options.onNotice?.(line)
+		const mainReal = await realpath(this.repoRoot)
+		const treeReal = await realpath(worktreePath)
+		const inside = (root: string, path: string): boolean => path.startsWith(root + sep)
+		for (const folder of folders) {
+			const problem = symlinkDirectoryProblem(folder)
+			if (problem) {
+				notice(`${problem} It was not linked into ${worktreePath}.`)
+				continue
+			}
+			try {
+				let source: string
+				try {
+					source = await realpath(join(this.repoRoot, folder))
+				} catch (cause) {
+					if ((cause as NodeJS.ErrnoException).code === 'ENOENT') continue
+					throw cause
+				}
+				if (!inside(mainReal, source)) {
+					notice(`${folder} is really ${source}, outside the project, so it was not linked.`)
+					continue
+				}
+				const target = join(worktreePath, folder)
+				await mkdir(dirname(target), { recursive: true })
+				const parent = await realpath(dirname(target))
+				if (parent !== treeReal && !inside(treeReal, parent)) {
+					notice(`${folder} would be placed outside the worktree, so it was not linked.`)
+					continue
+				}
+				try {
+					await lstat(target)
+					continue
+				} catch (cause) {
+					if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause
+				}
+				await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+				// A trailing-slash ignore pattern does not match a link, so keep the link out of
+				// `git status` and out of `git add -A` for this worktree.
+				await this.excludeFromStatus(worktreePath, folder)
+			} catch (cause) {
+				notice(
+					`${folder} could not be linked into ${worktreePath}: ${cause instanceof Error ? cause.message : String(cause)}`,
+				)
+			}
+		}
+	}
+
+	private async excludeFromStatus(worktreePath: string, folder: string): Promise<void> {
+		const file = (
+			await git(worktreePath, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude')
+		).trim()
+		await mkdir(dirname(file), { recursive: true })
+		const line = `/${folder.replace(/\\/g, '/').replace(/\/+$/, '')}`
+		let current = ''
+		try {
+			current = await readFile(file, 'utf8')
+		} catch {}
+		if (current.split('\n').includes(line)) return
+		await appendFile(file, `${current === '' || current.endsWith('\n') ? '' : '\n'}${line}\n`)
 	}
 
 	/**

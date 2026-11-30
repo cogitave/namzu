@@ -148,6 +148,12 @@ export interface ScheduleJob {
 		readonly effort?: string
 	}
 	readonly catchUp: { readonly windowMs: number }
+	/**
+	 * The job's time box, ISO-8601 UTC: it never runs at or after this instant
+	 * and ends as `expired`. Always absolute: `in 7d` was resolved when the job
+	 * was made. Bound by the confirmation digest.
+	 */
+	readonly expiresAt?: string
 	readonly notify: {
 		readonly finished: boolean
 		readonly failed: boolean
@@ -211,9 +217,11 @@ export function jobFormatVersion(job: {
 	readonly gate?: ScheduleJob['gate']
 	readonly delivery?: ScheduleJob['delivery']
 	readonly deliveryWaiverRunIds?: readonly string[]
+	readonly expiresAt?: string
 }): 1 | 2 | 3 {
 	if (
 		job.script?.report === 'json-v1' ||
+		job.expiresAt ||
 		job.gate ||
 		job.workspace ||
 		job.delivery ||
