@@ -72,6 +72,29 @@ describe('the agents list of a record', () => {
 	})
 })
 
+describe('the detail line of a record', () => {
+	it('accepts one line of at most 160 characters and refuses a longer one', () => {
+		expect(PeerRecordSchema.safeParse({ ...validRecord(), detail: 'x'.repeat(160) }).success).toBe(
+			true,
+		)
+		expect(PeerRecordSchema.safeParse({ ...validRecord(), detail: 'x'.repeat(161) }).success).toBe(
+			false,
+		)
+	})
+})
+
+describe('the detail line for a reader', () => {
+	it('drops a line that is too long or not a string and keeps the session', () => {
+		for (const detail of ['x'.repeat(161), 7, { a: 1 }]) {
+			const parsed = PeerRecordReaderSchema.safeParse({ ...validRecord(), detail })
+			expect(parsed.success).toBe(true)
+			expect(parsed.success && parsed.data.detail).toBeUndefined()
+		}
+		const ok = PeerRecordReaderSchema.safeParse({ ...validRecord(), detail: 'fine' })
+		expect(ok.success && ok.data.detail).toBe('fine')
+	})
+})
+
 describe('derivePeerRef', () => {
 	it('is the first 6 hex characters of sha256(sessionId)', () => {
 		const expected = createHash('sha256').update('sess-1', 'utf8').digest('hex').slice(0, 6)

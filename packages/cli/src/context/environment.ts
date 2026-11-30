@@ -265,6 +265,10 @@ export interface EnvironmentFacts {
 	 * tools (the interactive terminal and the desktop app), false for a run nobody confirms in.
 	 */
 	readonly skills?: { readonly save: boolean }
+	/** True for a run that is one turn and closes: no `monitor` tool is offered, so nothing can wake it later. */
+	readonly monitorOff?: boolean
+	/** True for a run that is one turn and waits for its monitors before it exits (`exec`): a background command's exit starts no new turn. */
+	readonly singleShot?: boolean
 	/** The switch is on but the desktop did not start: why, in one line. */
 	readonly computerUseFailure?: string
 }
@@ -415,6 +419,14 @@ const FACTS_FRAMING =
 export const COMPUTER_USE_OFFER_FACT =
 	'Computer use (seeing the screen, the mouse and the keyboard) is a switch the person controls. When no computer_use tool is in your tool list it is off, or it is on and could not start (a reason is given to you when that is so). You never turn it on yourself. If you need it and you have request_computer_use, call it: the person sees one question and only their yes turns it on, and computer_use appears from their next message. Without that tool, say in one line that you need it and that they turn it on with /config computerUse.enabled on (or Settings, Tools).'
 
+/** Said to a run that ends with its turn: no event can start another one. */
+export const MONITOR_OFF_FACT =
+	'Waiting: this run ends with its turn, so no monitor is offered and nothing can wake it later. Do not end your turn on a background command; wait for it inside the turn with `wait_for_job`, or finish what you can and say what is left.'
+
+/** Said to a one-turn run that still offers `monitor`: only a monitor event is waited for. */
+export const SINGLE_SHOT_WAIT_FACT =
+	"Waiting: this run ends with its turn. A background command's exit does not start another one, so wait for a result you need inside the turn with `wait_for_job`; a `monitor` you started is waited for before the run ends."
+
 /** What a session knows about creating skills, so a question about it is answered without a search. */
 export function skillFactLines(save: boolean): string[] {
 	if (!save)
@@ -475,6 +487,8 @@ export function composeEnvironmentPrompt(
 	if (facts.wsl) lines.push(...wslLines(facts.wsl, facts.boundary))
 	if (facts.host === 'desktop') lines.push(DESKTOP_PREVIEW_FACT)
 	if (facts.skills) lines.push(...skillFactLines(facts.skills.save))
+	if (facts.monitorOff) lines.push(MONITOR_OFF_FACT)
+	else if (facts.singleShot) lines.push(SINGLE_SHOT_WAIT_FACT)
 	if (facts.computerUseOffer) lines.push(COMPUTER_USE_OFFER_FACT)
 	if (facts.computerUseOffer && facts.computerUseFailure)
 		lines.push(

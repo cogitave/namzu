@@ -98,8 +98,10 @@ export const PeerRecordSchema = z
 		limitedUntil: z.number().int().positive().optional(),
 		/** The latest exchanges with other terminals, newest last; absent for a terminal that has had none or does not report them. */
 		trail: z.array(PeerExchangeSchema).max(PEER_TRAIL_MAX).optional(),
-		/** The session's own agents, workflows, teammates and background tasks, for a host that draws them as a tree; written only inside a workspaces host, at most once a second. */
+		/** The session's own agents, workflows, teammates and background tasks, for a host that draws them as a tree; written inside a workspaces host, or in a plain terminal after its first left arrow, at most once a second. */
 		agents: z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).optional(),
+		/** One line of what the session is on: the question it waits on, else the last line of its latest reply; at most 160 characters, never the prompt. Written where `agents` is. */
+		detail: z.string().max(160).optional(),
 		/** A role another machine (or the person) set for this session; descriptive only, never a permission. */
 		role: z.string().min(1).max(500).optional(),
 		/** The name of the machine that set the role. */
@@ -121,6 +123,13 @@ export const PeerRecordReaderSchema = PeerRecordSchema.extend({
 			const parsed = z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).safeParse(value)
 			return parsed.success ? parsed.data : undefined
 		}, z.array(PeerAgentNodeSchema).max(PEER_AGENTS_MAX).optional())
+		.optional(),
+	// A line that does not fit (too long, not a string) drops only the line, never the whole session.
+	detail: z
+		.preprocess((value) => {
+			const parsed = z.string().max(160).safeParse(value)
+			return parsed.success ? parsed.data : undefined
+		}, z.string().max(160).optional())
 		.optional(),
 }).strip()
 

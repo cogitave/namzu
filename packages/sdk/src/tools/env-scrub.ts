@@ -54,6 +54,18 @@ export { isCredentialEnvKey }
 // Two copies would mean a name in one and not the other — a variable the
 // credential seam reads a secret from and this scrub hands to a shell.
 
+/**
+ * Names a host wrote on purpose into the process environment (for example the user's own
+ * settings `env` block). They arrive through `process.env`, but unlike an inherited variable
+ * somebody decided a command should see them, so the scrub leaves them in.
+ */
+let deliberateKeys: ReadonlySet<string> = new Set()
+
+/** Replaces the set of names the scrub leaves in; an empty list clears it. */
+export function setDeliberateEnvKeys(names: Iterable<string>): void {
+	deliberateKeys = new Set(names)
+}
+
 /** Outcome of a scrub — the surviving environment and what was withheld. */
 export interface ScrubbedEnv {
 	readonly env: Record<string, string>
@@ -81,7 +93,7 @@ export function scrubInheritedEnv(source: NodeJS.ProcessEnv = process.env): Scru
 
 	for (const [key, value] of Object.entries(source)) {
 		if (value === undefined) continue
-		if (isCredentialEnvKey(key)) {
+		if (isCredentialEnvKey(key) && !deliberateKeys.has(key)) {
 			dropped.push(key)
 			continue
 		}

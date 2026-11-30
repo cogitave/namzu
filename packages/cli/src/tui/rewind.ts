@@ -229,7 +229,8 @@ export const REWIND_OPTION_LABELS: Readonly<Record<RewindOption, string>> = {
 }
 
 export const REWIND_CONTEXT_PLACEHOLDER = 'add context (optional)'
-export const REWIND_CODE_WARNING = '⚠ Rewinding does not affect files edited manually or via bash.'
+export const REWIND_CODE_WARNING =
+	'⚠ Changes made by shell commands or by hand are not tracked and cannot be undone.'
 
 export function isSummarize(option: RewindOption): boolean {
 	return option === 'summarize' || option === 'summarize_up_to'

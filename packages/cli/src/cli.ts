@@ -18,6 +18,7 @@ import { Command, CommanderError, Option } from 'commander'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
 import {
 	acpCommand,
+	agentsCommand,
 	archiveCommand,
 	authCommand,
 	browserCommand,
@@ -57,6 +58,7 @@ import { hookSwitch } from './config/hook-layers.js'
 import type { LaunchSettingsLayer, loadConfigWithProvenance } from './config/load.js'
 import { positiveTokenCount, readModelLaunchEnvironment } from './config/model-environment.js'
 import type { NamzuCliConfig } from './config/schema.js'
+import { applySettingsEnv } from './config/settings-env.js'
 import {
 	bindTrustedProjectContext,
 	refreshCachedContext,
@@ -605,6 +607,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			bare?: boolean
 		}>()
 		const { config: loadedConfig, provenance } = load()
+		// The settings `env` block reaches every command, hook and tool server the session starts.
+		applySettingsEnv(loadedConfig.env)
 		// `--plugin-dir` is a launch decision, so it joins the plugin settings here
 		// and never reaches a file. Folders are taken relative to where Namzu was
 		// started.
@@ -812,6 +816,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		extensionCommand,
 		pluginCommand,
 		skillsCommand,
+		agentsCommand,
 		workspacesCommand,
 		providersCommand,
 		updateCommand,
@@ -1147,6 +1152,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				setExitCode(EX_USAGE)
 				return
 			}
+			// Loaded here and not at the top: the resolver reaches the SDK, and the lazy command
+			// shell must print its help without it.
+			const { sessionOptionsFromConfig } = await import('./config/session-options.js')
 			const buildTuiContext = (resolvedCtx: ResolvedCommandContext, cwd: string) => {
 				// The clock and zone the screen draws are read before the first row is drawn, not when a session starts.
 				applyPromptSettings(promptSettingsFromOptions(resolvedCtx.config))
@@ -1185,10 +1193,18 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					],
 					...(browserSites ? { browserRules: browserSites.rules } : {}),
 				})
-				const additionalDirectories = [
-					...(resolvedCtx.config.additionalDirectories ?? []),
-					...(launchOpts.addDir ?? []),
-				].map((dir) => resolve(cwd, dir))
+				const sessionOptions = sessionOptionsFromConfig(resolvedCtx.config, {
+					cwd,
+					limitsFromFlags: {
+						...(launchOpts.maxOutputTokens !== undefined
+							? { maxResponseTokens: launchOpts.maxOutputTokens }
+							: {}),
+						...(launchOpts.doneGate === false ? { doneGate: false } : {}),
+					},
+					...(launchOpts.addDir?.length ? { additionalDirectories: launchOpts.addDir } : {}),
+					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
+				})
+				const additionalDirectories = sessionOptions.additionalDirectories
 				const fullPlanResult = permissionPlanFor(resolvedCtx.config)
 				const fullPlan = 'plan' in fullPlanResult ? fullPlanResult.plan : undefined
 				return {
@@ -1218,7 +1234,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						? { permissionSettings: resolvedCtx.config.permissionSettings }
 						: {}),
 					...(Object.keys(launchSettings).length > 0 ? { launchSettings } : {}),
-					...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
+					sessionOptions,
+					...(additionalDirectories ? { additionalDirectories } : {}),
 					rules: livePermissionRules.rules,
 					reloadPermissionRules: livePermissionRules.reload,
 					...(browserSites ? { browser: { ...browserConfig, sites: browserSites.sites } } : {}),

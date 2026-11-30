@@ -46,7 +46,7 @@ bash reads one startup file even non-interactively, the one `BASH_ENV` names, an
 
 `bash` takes an optional `description` (at most 200 characters), the model's own few words for what the command does; a background job started with it, or a foreground command moved to the background, keeps it as `BackgroundJob.description` for a host to show instead of the command line (`BackgroundJobRegistryRef.start` and `adopt` take it). Background jobs (`run_in_background`) run in the same shell (`packages/sdk/src/runtime/jobs/registry.ts`), started by the same `spawnHostShell`; see [a job that cannot start](../cli/background-jobs.md#a-job-that-cannot-start). To be told about each line a long-running command prints, rather than when it finishes, the model uses the opt-in [monitor tool](monitor-tool.md), which starts the same kind of job and delivers its stdout lines as events.
 
-For finite work, `wait_for_job` without an output condition waits for exit.
+A finite background command is not waited for: the model is told when it exits, ends its turn or keeps working, and does not poll. `wait_for_job` without an output condition is for a result needed inside the current step.
 For a persistent server, set `output_contains` to its exact readiness marker and
 optionally `output_stream` to `stdout`, `stderr` or `either`. This bounded
 observation can return while the process remains running and never holds a
@@ -141,7 +141,7 @@ A file a successful `bash` call printed is on the session's read ledger, so `edi
 
 ## Long sleeps
 
-Where the host has background jobs, a call that opens with `sleep` for 25 seconds or more (alone, or followed by `&&`, `;`, `||` or a pipe) is refused before it runs, and the result says to use `monitor` with an until-loop, or `run_in_background` with `wait_for_job`. The guard recognizes a first sub-command exactly shaped as `sleep <numeric seconds>`; it is a waiting-workflow hint, not a shell security parser. A suffixed operand such as `sleep 30s`, a variable operand, a sleep later in a chain, a shorter one, and any call with `run_in_background` are not affected, nor is a host without background jobs or with them switched off.
+Where the host has background jobs, a call that opens with `sleep` for 25 seconds or more (alone, or followed by `&&`, `;`, `||` or a pipe) is refused before it runs, and the result says to run a background until-loop (`run_in_background`, then end the turn: the exit is announced) or `monitor`. A chain of two or more `sleep <seconds>` sub-commands that add up to 25 seconds or more is refused the same way. A `timeout` of less than ten minutes wrapped round a sign-in or an until-loop, found in any sub-command (after `VAR=value`, `env`, `timeout` or `gtimeout`) by its command words (`login`, `./login.sh`, `gh auth`, `until`; a flag such as `--auth` or a path such as `/auth/health` does not count), is refused in the foreground and as a background launch: a sign-in waits for a person, and a short cap ends it first, so the result says to drop the wrapper. The guard recognizes a first sub-command exactly shaped as `sleep <numeric seconds>`; it is a waiting-workflow hint, not a shell security parser. A suffixed operand such as `sleep 30s`, a variable operand, a sleep later in a chain, a shorter one, and any call with `run_in_background` (for the sleep checks; the timeout-wrapper check applies to it too) are not affected, nor is a host without background jobs or with them switched off.
 
 ## Moving a running command to the background
 

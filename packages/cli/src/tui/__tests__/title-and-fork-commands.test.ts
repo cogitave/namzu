@@ -7,7 +7,7 @@ import { CLI_LOCAL_COMMANDS, parseSlash, runSlash } from '../slashCommands.js'
  * Both of these commands can destroy something by being read too eagerly.
  *
  * A bare `/rename` or `/title` typed while deciding what to call something must
- * open the editor, not clear — a name erased by an early enter is a loss nobody
+ * never clear (it names the conversation with the small model, or opens the editor) — a name erased by an early enter is a loss nobody
  * notices until `/resume` is a list of opening messages again. And `/fork` must
  * be the command it says it is: a copy, leaving the original alone.
  */
@@ -80,7 +80,7 @@ describe('/rename and /title', () => {
 
 	it('advertises the interactive command under the established name', () => {
 		const rename = CLI_LOCAL_COMMANDS.find((command) => command.name === 'rename')
-		expect(rename?.description).toMatch(/opens an editor/i)
+		expect(rename?.description).toMatch(/small model names it.*editor opens/i)
 	})
 })
 

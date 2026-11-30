@@ -36,6 +36,7 @@ import {
 	type PushNotificationOutcome,
 	type ReasoningEffort,
 	type RuntimeContextMessageKind,
+	type RuntimeContextOrigin,
 	SKILL_TOOL_NAME,
 	type SessionGoal,
 	SessionGoalActivation,
@@ -50,6 +51,7 @@ import {
 	createPushNotificationTool,
 	createRuntimeContextMessage,
 	createUserMessage,
+	formatJobExitNotice,
 	generateSessionId,
 	generateTurnId,
 	isCompactionMessage,
@@ -202,6 +204,7 @@ import {
 	approveShownMcpServers,
 	pendingServersMessage,
 } from '../integrations/mcp/project-approval.js'
+import { mergeOrigins } from '../integrations/monitors/inbox.js'
 import { playMoment, soundFor } from '../integrations/notifications/sound.js'
 import {
 	type TerminalNotification,
@@ -252,10 +255,11 @@ import {
 	signedInSubscriptionProviders,
 	writePreferences,
 } from '../integrations/providers/index.js'
-import { generateTitle } from '../integrations/sessions/ai-title.js'
+import { createTitleAttempts, generateTitle } from '../integrations/sessions/ai-title.js'
 import {
 	displayConversationTitle,
 	displayTitleFor,
+	ownWordsOfConversation,
 	typedTextOf,
 } from '../integrations/sessions/display-title.js'
 import { journalOf } from '../integrations/sessions/journal-trail.js'
@@ -661,6 +665,7 @@ import {
 	type ModelSwitchRequest,
 	resolveModelSwitch,
 } from './model-switch.js'
+import { createMonitorEventTracker, monitorRunningNote } from './monitor-event-rows.js'
 import { reducedMotion, useReducedMotion } from './motion.js'
 import { nextTask, nextTaskLine } from './next-task.js'
 import { noticeDisplay } from './notice-display.js'
@@ -858,7 +863,7 @@ import { IDLE_COMPACTION_NOTICE } from '../integrations/compaction/idle-compacti
 import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
 import { startupMark, startupNow, startupReady, startupSpan } from '../startup-record.js'
-import { hostSlot } from '../workspaces/signal.js'
+import { type AgentsFocus, hostSlot } from '../workspaces/signal.js'
 import { UpdateNoticeRow, noticeHoldsFooter } from './UpdateNoticeRow.js'
 import { wroteBy, wroteLineText, wroteOf } from './agent-tokens.js'
 import { agentViewCommandClass } from './agent-view-commands.js'
@@ -882,9 +887,6 @@ import {
 import { describeModelRefusal, refusalDetail } from './model-refusal.js'
 import { openInBrowser } from './open-browser.js'
 import {
-	type CannotTellReason,
-	NOTHING_TOLD,
-	type OutcomeTelling,
 	claimMismatchLine,
 	goalEndingLine,
 	handedBackLines,
@@ -916,6 +918,7 @@ import {
 	setRecapSetting,
 } from './recap-setting.js'
 import { recapRows, recapTurns } from './recap-turns.js'
+import { requireSessionOptions } from './require-session-options.js'
 import {
 	type RestoreOptions,
 	agentCompletionRows,
@@ -1062,7 +1065,7 @@ export interface AppProps {
 	 * no workspaces screen to open (Windows, no terminal), which keeps `←` opening the
 	 * agents cockpit. Resolves false when it could not be opened, and the cockpit opens instead.
 	 */
-	readonly onOpenWorkspaces?: () => Promise<boolean>
+	readonly onOpenWorkspaces?: (focus?: AgentsFocus) => Promise<boolean>
 	/**
 	 * Asked before a typed exit (`/exit`, ctrl+c or ctrl+d twice) ends the conversation; false keeps
 	 * it, because the workspaces screen asked whether to hang up sessions that are mid-turn.
@@ -1646,8 +1649,6 @@ export function projectConversation(
 		presenter: restore?.presenter ?? builtinToolPresenter(),
 		...(restore?.trail ? { trail: restore.trail } : {}),
 		...(restore?.cwd ? { cwd: restore.cwd } : {}),
-		...(restore?.cannotTellReason ? { cannotTellReason: restore.cannotTellReason } : {}),
-		...(restore?.telling ? { telling: restore.telling } : {}),
 		...(restore?.showTurnDuration !== undefined
 			? { showTurnDuration: restore.showTurnDuration }
 			: {}),
@@ -1666,7 +1667,6 @@ export function projectConversation(
 		}
 	}
 	out.push(...writer.finish())
-	restore?.onTold?.(writer.told())
 	return numberDetailRows(mergeGroupRows(out))
 
 	function projectMessage(message: Message): readonly TranscriptMessage[] {
@@ -2390,18 +2390,6 @@ function AppBody({
 	const sandboxShell = sandboxRunsShellUnasked(session?.sandbox)
 	const sandboxShellRef = useRef(sandboxShell)
 	sandboxShellRef.current = sandboxShell
-	// Why no change detector can answer: the tools work in a copy of the folder.
-	const cannotTellReasonRef = useRef<CannotTellReason | undefined>(undefined)
-	cannotTellReasonRef.current = session?.sandbox?.workspace === 'ephemeral' ? 'copy' : undefined
-	// What the outcome lines already said in the conversation on screen; keyed by
-	// the conversation so another one starts with nothing said.
-	const outcomeToldRef = useRef<{
-		id: string | undefined
-		telling: OutcomeTelling
-	}>({
-		id: undefined,
-		telling: NOTHING_TOLD,
-	})
 	// The shell commands running in the foreground that Ctrl+B can move to the
 	// background; each is offered once it has run for a couple of seconds.
 	const [offeredCommands, setOfferedCommands] = useState<ReadonlySet<string>>(new Set())
@@ -2440,6 +2428,25 @@ function AppBody({
 			if (previousSessionRef.current !== session) return
 			setNoticeVersion((version) => version + 1)
 		})
+		// What a monitor says is drawn as it arrives, in the batches the model
+		// reads, before any turn it starts: the row is the reason for that turn.
+		const eventRows = createMonitorEventTracker()
+		const offEvents = session.monitors?.onEvent?.((event) => {
+			if (previousSessionRef.current !== session) return
+			const { rows, delivered } = eventRows.next(event)
+			for (const row of rows) {
+				pushMessage('system', row.text, false, undefined, row.detail)
+			}
+			if (event.kind === 'output') {
+				setMessages((rowsNow) =>
+					rowsNow.map((message) =>
+						message.shell?.jobId === event.jobId
+							? { ...message, shell: { ...message.shell, note: monitorRunningNote(delivered) } }
+							: message,
+					),
+				)
+			}
+		})
 		const offExits = session.onJobExit((job) => {
 			// The visible running-shell count belongs to the session even when
 			// the kernel owns this exit's model/transcript notice.
@@ -2455,13 +2462,27 @@ function AppBody({
 				}
 				return
 			}
-			const text = describeJobExit({
-				jobId: job.id,
-				command: job.command,
-				status: job.status === 'killed' ? 'killed' : 'exited',
-				...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
-				...(job.signal ? { signal: job.signal } : {}),
-			})
+			// A job that ended on its own is told with the same facts the kernel's
+			// own notice carries (how long it ran, where its output is, its output
+			// when short), so the model does not read the job again to learn them.
+			let ranOutput: ReturnType<NonNullable<typeof session.readJob>> | undefined
+			if (job.status !== 'killed') {
+				try {
+					ranOutput = session.readJob?.(job.id)
+				} catch {
+					// The record is gone; the notice still stands without its output.
+				}
+			}
+			const text =
+				job.status === 'killed'
+					? describeJobExit({
+							jobId: job.id,
+							command: job.command,
+							status: job.status === 'killed' ? 'killed' : 'exited',
+							...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
+							...(job.signal ? { signal: job.signal } : {}),
+						})
+					: formatJobExitNotice(job, ranOutput)
 			// SDK delivery can run before this listener on a host with different
 			// subscription order. The tombstone keeps that acknowledged exit out of
 			// the next turn even when its UI event arrives later.
@@ -2482,6 +2503,7 @@ function AppBody({
 		})
 		return () => {
 			offMonitors?.()
+			offEvents?.()
 			offExits()
 		}
 	}, [session])
@@ -3693,6 +3715,8 @@ function AppBody({
 	const learningQuestions = learningQuestionsRef.current
 	/** The questions waiting on the person, one on screen at a time. */
 	const permissionAsksRef = useRef<AskQueue<PendingPermission> | null>(null)
+	/** Moves when the set of open questions does; a workspaces host's agent list reads who is waiting on a yes. */
+	const [asksVersion, setAsksVersion] = useState(0)
 	if (permissionAsksRef.current === null) {
 		permissionAsksRef.current = new AskQueue<PendingPermission>(
 			(pending) => {
@@ -3720,6 +3744,7 @@ function AppBody({
 			},
 			() => {
 				setPermissionCount(permissionAsksRef.current?.count())
+				setAsksVersion((version) => version + 1)
 				// The background learning cycle holds still while any question is open.
 				learningQuestions.set((permissionAsksRef.current?.open ?? 0) > 0)
 			},
@@ -3849,7 +3874,7 @@ function AppBody({
 	conversationNamesRef.current = conversationNames
 	// A conversation is titled once per launch: the first message asks, and a
 	// failed ask frees the next message to try again.
-	const generatedTitleAttemptedRef = useRef(new Set<string>())
+	const generatedTitleAttemptsRef = useRef(createTitleAttempts())
 	// A title written by the model while a turn held the log; saved when the turn ends.
 	const pendingGeneratedTitleRef = useRef<
 		{ readonly sessionId: SessionId; readonly title: string } | undefined
@@ -4229,8 +4254,13 @@ function AppBody({
 	const conversationGenRef = useRef<number>(0)
 	const peersRef = useRef<LivePeers | null>(null)
 	/** What this session lists of its own agents for a workspaces host; only built inside one. */
+	/** The workspaces host was put up around this terminal by its `←`; the agents list is then written to the record. */
+	const hostOpenedRef = useRef(false)
+	const [hostOpened, setHostOpened] = useState(false)
 	const agentFeedRef = useRef<{
 		nodes(): readonly PeerAgentNode[]
+		detail(): string | undefined
+		setDetail(next: string | undefined): void
 		set(next: readonly PeerAgentNode[]): void
 		stop(): void
 	} | null>(null)
@@ -7158,11 +7188,7 @@ function AppBody({
 					trail: trailFromRecords(journalOf(restored)),
 					cwd: ctxRef.current.cwd,
 					attachmentDir: attachmentDirOf(sessions, asSessionId(requestedConversationId)),
-					...(cannotTellReasonRef.current ? { cannotTellReason: cannotTellReasonRef.current } : {}),
 					showTurnDuration: showTurnDurationRef.current,
-					onTold: (telling) => {
-						outcomeToldRef.current = { id: requestedConversationId, telling }
-					},
 				}),
 				...(resumedTitle
 					? [
@@ -7375,6 +7401,11 @@ function AppBody({
 						...(sessionsRef.current ? { home: sessionsRef.current.root } : {}),
 					}
 				: undefined
+			// The code index is the terminal's own default (on unless switched off), so the
+			// resolver's value for it is replaced below, never merged.
+			requireSessionOptions(activeCtx)
+			const { codeAnalysis: _resolverCodeAnalysis, ...resolvedOptions } =
+				activeCtx.sessionOptions ?? {}
 			const sessionBuildStartedAt = startupNow()
 			const s = await createAgentSession(sessionPrefs, detectedNow, {
 				scope,
@@ -7390,6 +7421,8 @@ function AppBody({
 				// The composer opens on the saved or automatic model. The effort menu
 				// waits for the provider's model listing, not the person.
 				deferEffortCatalogue: true,
+				// A person is here: list `monitor` up front so the model can pick it.
+				monitorEager: true,
 				...(palEnvironment
 					? {
 							palEnvironment,
@@ -7400,6 +7433,10 @@ function AppBody({
 					: {
 							// A person is here to confirm: the model may propose scheduled jobs
 							// and session loops (never in exec, a scheduled run or a sub-agent).
+							// Everything the saved settings decide comes from the one resolver every
+							// other host reads (`sessionOptionsFromConfig`, run at launch); what
+							// follows is only what the terminal adds or decides on its own.
+							...resolvedOptions,
 							extraTools: [
 								...peerTools,
 								...(scheduleRef.current?.tools() ?? []),
@@ -7412,11 +7449,7 @@ function AppBody({
 							...(activeCtx.structuredOutput
 								? { structuredOutput: activeCtx.structuredOutput }
 								: {}),
-							...(activeCtx.additionalDirectories
-								? { additionalDirectories: activeCtx.additionalDirectories }
-								: {}),
 							...(sessionsRef.current ? { stateRoot: sessionsRef.current.root } : {}),
-							learningObservations: activeCtx.learningObservations !== false,
 							// Learn by itself in the background of this conversation, unless the
 							// config key turned it off.
 							backgroundLearning: {
@@ -7475,9 +7508,9 @@ function AppBody({
 							// The browser tools, when the config did not switch them off. The
 							// profile is the one `/browser profile` chose, else the config's.
 							...(browserOptions ? { browser: browserOptions } : {}),
-							// The code index tool: on unless the config switched it off.
+							// The code index (on unless switched off) and opening pages, as the host table says
+							// for the terminal; laid over the resolver's value, never merged with it.
 							...toolOptionsFromConfig(activeCtx, HOSTS.terminal),
-							...(activeCtx.imageGeneration ? { imageGeneration: activeCtx.imageGeneration } : {}),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
 							...(activeCtx.replaceSystem ? { replaceSystem: activeCtx.replaceSystem } : {}),
@@ -7495,42 +7528,17 @@ function AppBody({
 										conversationSessions: sessionsRef.current,
 									}
 								: {}),
-							...(activeCtx.handBack?.enabled !== false ? { handBack: true } : {}),
-							...(activeCtx.savedEffort ? { savedEffort: activeCtx.savedEffort } : {}),
-							...(activeCtx.closingSummary === false ? { closingSummary: false } : {}),
 							// Read and change the safe settings, each change asked on a prompt. On unless
 							// the config turned it off.
 							...(activeCtx.agentSettings === false
 								? {}
 								: { settingsTools: { cwd: activeCtx.cwd } }),
-							...(activeCtx.outputStyle ? { outputStyle: activeCtx.outputStyle } : {}),
-							...(activeCtx.attribution ? { attribution: activeCtx.attribution } : {}),
-							...(activeCtx.mcpServers ? { mcpServers: activeCtx.mcpServers } : {}),
 							// The composer is ready at once; each server's tools join as it connects.
 							toolServers: 'background',
-							...(activeCtx.plugins ? { plugins: activeCtx.plugins } : {}),
+							// Skill overrides change in an open conversation, so the live value wins.
 							...(activeCtx.skills ? { skills: activeCtx.skills } : {}),
 							skillsNow: () => ctxRef.current.skills,
-							...(activeCtx.web ? { web: activeCtx.web } : {}),
-							...(activeCtx.smallModel ? { smallModel: activeCtx.smallModel } : {}),
-							...(activeCtx.hooks ? { hooks: activeCtx.hooks } : {}),
-							...(activeCtx.hooksSwitch ? { hooksSwitch: activeCtx.hooksSwitch } : {}),
-							...(activeCtx.skillShellDisabled === true ? { skillShellDisabled: true } : {}),
-							...(activeCtx.compaction ? { compaction: activeCtx.compaction } : {}),
-							...(activeCtx.memory ? { memory: activeCtx.memory } : {}),
-							...(activeCtx.workflow ? { workflow: activeCtx.workflow } : {}),
-							...(activeCtx.limits ? { limits: activeCtx.limits } : {}),
-							...(activeCtx.sandbox ? { sandbox: activeCtx.sandbox } : {}),
-							...(activeCtx.decision ? { decision: activeCtx.decision } : {}),
 							...(activeCtx.routing && autoOn ? { routing: activeCtx.routing } : {}),
-							// The operator's screens, on the same terms as every other
-							// config field the App forwards. `!== undefined` rather than a
-							// length test: `[]` is the off switch, and dropping it here
-							// would leave the kernel's default in force in the interactive
-							// session — always on, for the one operator who said otherwise.
-							...(activeCtx.toolResultScreens !== undefined
-								? { toolResultScreens: activeCtx.toolResultScreens }
-								: {}),
 							// Somebody is at this terminal, so the model may ask them one
 							// question when a decision is genuinely theirs.
 							askUser: true,
@@ -9631,11 +9639,7 @@ function AppBody({
 				trail: trailFromRecords(journalOf(msgs)),
 				cwd: ctxRef.current.cwd,
 				attachmentDir: attachmentDirOf(sessions, conv.id),
-				...(cannotTellReasonRef.current ? { cannotTellReason: cannotTellReasonRef.current } : {}),
 				showTurnDuration: showTurnDurationRef.current,
-				onTold: (telling) => {
-					outcomeToldRef.current = { id: conv.id, telling }
-				},
 			})
 			// A queue can outlive its turn by one render: the turn has set idle and
 			// cleared `abortRef`, while the passive queue pump is paused behind this
@@ -10001,35 +10005,37 @@ function AppBody({
 	}, [])
 
 	/**
-	 * After a conversation's first message, ask the small model for a name.
+	 * Ask the small model for a name on a human message, for as long as the
+	 * conversation has none (the desktop host follows the same rule).
 	 *
-	 * A side job: it runs beside the turn, never delays or fails it, and a
-	 * conversation that already has a name or a title is left alone. The title
+	 * A side job: it runs beside the turn, never delays or fails it, one request
+	 * at a time, and a conversation that already has a name or a title is left alone. The title
 	 * shows at once in the terminal title and is saved for `/resume` when the log
 	 * is free.
 	 */
 	const startGeneratedTitle = useCallback(
 		(sideModel: SideModel | undefined, sessionId: SessionId, turnId: TurnId, message: string) => {
 			const sessions = sessionsRef.current
-			if (!sideModel || !sessions || generatedTitleAttemptedRef.current.has(sessionId)) return
-			generatedTitleAttemptedRef.current.add(sessionId)
-			const typed = typedTextOf(message)
-			const text = typed.text.trim() ? typed.text : (typed.firstFile ?? '')
+			if (!sideModel || !sessions || !generatedTitleAttemptsRef.current.begin(sessionId)) return
 			void (async () => {
 				try {
 					const existing = await titlesOf(sessions, sessionId)
-					if (existing.named !== undefined || existing.generated !== undefined) return
+					if (existing.named !== undefined || existing.generated !== undefined) {
+						generatedTitleAttemptsRef.current.settle(sessionId)
+						return
+					}
 					const title = await generateTitle({
 						sideModel,
 						sessionId,
 						turnId,
-						message: text,
+						message,
 						signal: AbortSignal.timeout(30_000),
 					})
 					if (title === undefined) {
-						generatedTitleAttemptedRef.current.delete(sessionId)
+						generatedTitleAttemptsRef.current.fail(sessionId)
 						return
 					}
+					generatedTitleAttemptsRef.current.settle(sessionId)
 					pendingGeneratedTitleRef.current = { sessionId, title }
 					if (scopeRef.current?.sessionId === sessionId) {
 						setConversationNames((names) =>
@@ -10042,7 +10048,7 @@ function AppBody({
 						await flushGeneratedTitle()
 					}
 				} catch {
-					generatedTitleAttemptedRef.current.delete(sessionId)
+					generatedTitleAttemptsRef.current.fail(sessionId)
 				}
 			})()
 		},
@@ -10161,6 +10167,32 @@ function AppBody({
 			}
 			try {
 				if (!clear && title === '') {
+					// No name given: the small model names the conversation from what was said so
+					// far. With no small model, or nothing to name yet, the editor opens instead.
+					const sideModel = idleStateRef.current.session?.sideModel
+					if (sideModel) {
+						pushMessage('system', 'Naming this conversation...')
+						let generated: string | undefined
+						try {
+							generated = await generateTitle({
+								sideModel,
+								sessionId: scope.sessionId,
+								turnId: generateTurnId(),
+								message: ownWordsOfConversation(await loadConversation(sessions, scope.sessionId)),
+								signal: AbortSignal.timeout(30_000),
+							})
+						} catch {
+							// Any failure falls through to the editor below.
+							generated = undefined
+						}
+						if (generated !== undefined) {
+							await setTitle(sessions, scope.sessionId, generated)
+							setConversationNames({ named: generated })
+							pushMessage('system', `Named "${generated}".`)
+							return
+						}
+						pushMessage('system', "Couldn't generate a name from this conversation yet.")
+					}
 					const current = await titleOf(sessions, scope.sessionId)
 					textPromptTokenRef.current += 1
 					setTextPrompt({
@@ -10804,8 +10836,6 @@ function AppBody({
 				await printLiveRowsBeforeClear()
 				settleAllRef.current = false
 				resetTranscript()
-				// These rows carry no outcome lines, so nothing has been told on screen.
-				outcomeToldRef.current = { id: undefined, telling: NOTHING_TOLD }
 				setMessages(
 					projectConversation(forked.messages, nextId, readablePrefix, {
 						cwd: ctxRef.current.cwd,
@@ -10909,8 +10939,6 @@ function AppBody({
 				await printLiveRowsBeforeClear()
 				settleAllRef.current = false
 				resetTranscript()
-				// These rows carry no outcome lines, so nothing has been told on screen.
-				outcomeToldRef.current = { id: undefined, telling: NOTHING_TOLD }
 				setMessages(
 					projectConversation(result.messages, nextId, readable, {
 						cwd: ctxRef.current.cwd,
@@ -12138,19 +12166,9 @@ function AppBody({
 					// What the turn changed and what checked it, from the kernel's own
 					// record of its calls: one quiet line, and none for a turn that
 					// changed nothing.
-					// A verdict that says only that the folder cannot be watched is
-					// told once per conversation, not under every turn.
-					const conversationId = scopeRef.current?.sessionId
-					if (outcomeToldRef.current.id !== conversationId)
-						outcomeToldRef.current = { id: conversationId, telling: NOTHING_TOLD }
-					const said = outcomeNotice(
-						event.outcome,
-						outcomeToldRef.current.telling,
-						cannotTellReasonRef.current,
-						ctxRef.current.cwd,
-					)
-					outcomeToldRef.current.telling = said.telling
-					if (said.line) pushSystem('notice', said.line)
+					// A turn the record cannot judge, or that was not checked, says nothing.
+					const outcomeText = outcomeNotice(event.outcome, ctxRef.current.cwd)
+					if (outcomeText) pushSystem('notice', outcomeText)
 					// Under it, once, when the answer said a check passed and the record
 					// disagrees. Shown only; the model is not told and nothing blocks.
 					const claimLine = claimMismatchLine(event.claimMismatch)
@@ -12424,6 +12442,8 @@ function AppBody({
 			// What ended is taken now, at admission, so a turn that was already
 			// running has had its chance to take it first and nothing is said twice.
 			let noticeKind: RuntimeContextMessageKind = 'task-completion'
+			// Which background jobs a wake turn's message speaks for, recorded beside its text.
+			let noticeOrigins: RuntimeContextOrigin[] = []
 			if (prompt.kind === 'notice') {
 				const { ended, jobLines, workflowIds } = wakeLedgerRef.current.takeForWake(session)
 				markOrphanNoticesDelivered(workflowIds)
@@ -12437,6 +12457,12 @@ function AppBody({
 					return
 				}
 				if (ended.length === 0) noticeKind = 'job-exit'
+				noticeOrigins = [
+					...(monitorNotice?.origins ?? []),
+					...(jobLines.length > 0
+						? [{ kind: 'job-exit' as const, jobIds: jobLines.map(([id]) => id) }]
+						: []),
+				]
 				text = [
 					...ended,
 					...(monitorNotice?.text ? [monitorNotice.text] : []),
@@ -12505,7 +12531,11 @@ function AppBody({
 								kind: prompt.mail.from.kind === 'person' ? 'person-message' : 'peer-message',
 							}
 						: prompt.kind === 'notice'
-							? { type: 'runtime-context', kind: noticeKind }
+							? {
+									type: 'runtime-context',
+									kind: noticeKind,
+									...(noticeOrigins.length > 0 ? { origins: mergeOrigins(noticeOrigins) } : {}),
+								}
 							: undefined,
 			)
 			// The pasted stretches stay at the same offsets: what follows `text` in
@@ -14675,6 +14705,24 @@ function AppBody({
 		  ) => void)
 		| undefined
 	>(undefined)
+	/**
+	 * Inside a workspaces host, `/tasks`, `/workflows` and `/team` open the agents screen on the matching
+	 * row instead of their own dialogs. False (and nothing happens) outside a host, with the earlier
+	 * sidebar chosen, or where no screen can be put up.
+	 */
+	const openAgentsScreenOn = useCallback(
+		(focus: AgentsFocus): boolean => {
+			if (!onOpenWorkspaces || ctx.tui?.workspacesScreen === 'sidebar') return false
+			if (!hostSlot(process.env) && !hostOpenedRef.current) return false
+			if (!hostOpenedRef.current) {
+				hostOpenedRef.current = true
+				setHostOpened(true)
+			}
+			void onOpenWorkspaces(focus)
+			return true
+		},
+		[onOpenWorkspaces, ctx.tui?.workspacesScreen],
+	)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 	const handleSubmit = useCallback(
 		(
@@ -15265,6 +15313,7 @@ function AppBody({
 							pushMessage('system', 'Workflows are available once the conversation starts.')
 							return
 						}
+						if (openAgentsScreenOn('workflows')) return
 						void source
 							.history()
 							.then((runs) => {
@@ -15301,6 +15350,57 @@ function AppBody({
 						void showSpendInSession(slash.days)
 						return
 					}
+					case 'stop-node': {
+						// The agents screen types this into the session: the same stop paths the rail and the
+						// Background dialog use, reached by the id the screen shows the row with.
+						const sep = slash.id.indexOf(':')
+						const kind = sep < 0 ? '' : slash.id.slice(0, sep)
+						const ref = sep < 0 ? '' : slash.id.slice(sep + 1)
+						let stopped = false
+						if (kind === 'a') stopped = session?.stopSubagent?.(ref) === true
+						else if (kind === 'w') stopped = session?.workflows?.stop(ref) === true
+						else if (kind === 'g') {
+							for (const agent of subagentsRef.current) {
+								if (agent.workflowGroupId !== ref) continue
+								if (session?.stopSubagent?.(agent.viewId)) stopped = true
+							}
+						} else if (kind === 't') {
+							const member = session?.team?.members().find((m) => m.name === ref)
+							stopped = member ? session?.stopSubagent?.(member.viewId) === true : false
+						} else if (kind === 'j' && session?.stopJob) {
+							void session.stopJob(ref).then(
+								() => pushMessage('system', 'Stopped.'),
+								(error) =>
+									pushSystem('error', explainFailure(error, 'Could not stop the command.')),
+							)
+							return
+						}
+						pushMessage(
+							'system',
+							stopped ? 'Asked it to stop.' : 'That is not running here any more.',
+						)
+						return
+					}
+					case 'tell-node': {
+						const sep = slash.id.indexOf(':')
+						const kind = sep < 0 ? '' : slash.id.slice(0, sep)
+						const ref = sep < 0 ? '' : slash.id.slice(sep + 1)
+						const viewId =
+							kind === 'a'
+								? ref
+								: kind === 't'
+									? session?.team?.members().find((m) => m.name === ref)?.viewId
+									: undefined
+						if (!viewId) {
+							pushMessage('system', 'That agent cannot be addressed from here.')
+							return
+						}
+						void submitChildMessage(viewId, slash.text).then(
+							() => undefined,
+							(error) => pushSystem('error', explainFailure(error, 'The message was not sent.')),
+						)
+						return
+					}
 					case 'team': {
 						const source = session?.team
 						if (!source) {
@@ -15315,6 +15415,7 @@ function AppBody({
 							pushMessage('system', asked.text)
 							return
 						}
+						if (slash.args.length === 0 && openAgentsScreenOn('team')) return
 						const members = source.members()
 						if (asked.kind === 'stop') {
 							const wanted = asked.name.toLowerCase()
@@ -15351,6 +15452,7 @@ function AppBody({
 							pushMessage('system', 'Background tasks are available once the conversation starts.')
 							return
 						}
+						if (openAgentsScreenOn('tasks')) return
 						openBackgroundTasks()
 						return
 					}
@@ -17123,6 +17225,8 @@ function AppBody({
 			applyReasoningEffort,
 			appLifetime,
 			ctx.cwd,
+			openAgentsScreenOn,
+			submitChildMessage,
 			doResume,
 			doUnarchive,
 			enqueueQueued,
@@ -17137,6 +17241,7 @@ function AppBody({
 			openLiveModelPicker,
 			abandonActiveTurn,
 			pushMessage,
+			pushSystem,
 			rawOutput,
 			rememberProjectNote,
 			removeStoredCredential,
@@ -17983,7 +18088,10 @@ function AppBody({
 			bypass: () => permissionModeRef.current === 'bypass',
 			mode: () => permissionModeRef.current,
 			state: () =>
-				permissionResolveRef.current
+				// A question card waits on the person the same way an approval does.
+				permissionResolveRef.current ||
+				questionDialogRef.current !== null ||
+				choicePickerRef.current?.kind === 'user-question'
 					? 'awaiting-permission'
 					: stateRef.current === 'idle'
 						? 'idle'
@@ -18012,9 +18120,13 @@ function AppBody({
 						account: () => hostFacts().account,
 						limited: () => hostFacts().limited,
 						limitedUntil: () => hostFacts().limitedUntil,
-						agents: () => agentFeedRef.current?.nodes() ?? [],
 					}
 				: {}),
+			// The agents list and the session's own line are written inside a host, and in a plain
+			// terminal from the moment its `←` has put a host up around it.
+			agents: () => agentFeedRef.current?.nodes() ?? [],
+			detail: () => agentFeedRef.current?.detail(),
+			feedsHost: () => hostOpenedRef.current,
 		})
 			.then((peers) => {
 				peersStartingRef.current = false
@@ -18038,9 +18150,9 @@ function AppBody({
 	// session never reaches it.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `railNow` re-runs this when an ended row leaves the list.
 	useEffect(() => {
-		if (!hostSlot(process.env)) return
+		if (!hostSlot(process.env) && !hostOpened) return
 		let cancelled = false
-		void import('../agents-screen/feed.js').then(({ buildAgentFeed, createAgentFeed }) => {
+		void import('../agents-screen/feed.js').then(({ askOf, buildAgentFeed, createAgentFeed }) => {
 			if (cancelled) return
 			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
 			agentFeedRef.current.set(
@@ -18050,6 +18162,10 @@ function AppBody({
 						runs: workflowRuns,
 						members: teamSnap.members,
 						jobs: backgroundJobs,
+						asks: (permissionAsksRef.current?.values() ?? []).flatMap((pending) => {
+							const asked = reviewSource(pending.source, scopeRef.current?.sessionId)
+							return asked && pending.toolCalls[0] ? [askOf(asked, pending.toolCalls[0])] : []
+						}),
 					},
 					Date.now(),
 				),
@@ -18058,7 +18174,30 @@ function AppBody({
 		return () => {
 			cancelled = true
 		}
-	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow])
+	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow, asksVersion, hostOpened])
+	// The session's own line for its row: the question it waits on, else the last line of its latest reply.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `messages` and the question are what move; the line is read from them.
+	useEffect(() => {
+		if (!hostSlot(process.env) && !hostOpened) return
+		let cancelled = false
+		void import('../agents-screen/feed.js').then(({ createAgentFeed, sessionDetailLine }) => {
+			if (cancelled) return
+			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
+			const reply = [...messages].reverse().find((m) => m.role === 'assistant' && !m.pending)
+			const asked =
+				questionDialog?.question.question ??
+				(choicePicker?.kind === 'user-question' ? choicePicker.title : undefined)
+			agentFeedRef.current.setDetail(
+				sessionDetailLine({
+					...(asked ? { question: asked } : {}),
+					...(reply ? { reply: reply.content } : {}),
+				}),
+			)
+		})
+		return () => {
+			cancelled = true
+		}
+	}, [messages, questionDialog, choicePicker, hostOpened])
 	useEffect(() => () => agentFeedRef.current?.stop(), [])
 
 	// A rename or a generated title reaches the session's record, so the sidebar and the
@@ -20132,6 +20271,12 @@ function AppBody({
 		!onOpenWorkspaces &&
 		replyRunningNow &&
 		ctx.tui?.leftArrowOpensAgents !== false
+	// With a screen to open, the empty composer's `←` opens the agents screen (unless the earlier sidebar is chosen).
+	const leftOpensAgentsScreen =
+		footerKeysLive &&
+		onOpenWorkspaces !== undefined &&
+		ctx.tui?.leftArrowOpensAgents !== false &&
+		ctx.tui?.workspacesScreen !== 'sidebar'
 	const runningAgentCount = liveSubagents.filter(
 		(agent) => railActionFor(agent, teamRail?.members.get(agent.viewId)) === 'stop',
 	).length
@@ -20810,9 +20955,15 @@ function AppBody({
 										}}
 										replyRunning={replyRunningNow}
 										leftArrowOpensAgents={ctx.tui?.leftArrowOpensAgents !== false}
+										screenName={ctx.tui?.workspacesScreen === 'sidebar' ? 'workspaces' : 'agents'}
 										onOpenWorkspaces={
 											onOpenWorkspaces
-												? () =>
+												? () => {
+														// From now on the record carries the agents list for the host to draw.
+														if (!hostOpenedRef.current) {
+															hostOpenedRef.current = true
+															setHostOpened(true)
+														}
 														void onOpenWorkspaces().then((opened) => {
 															if (!opened) {
 																notices.add({
@@ -20823,6 +20974,7 @@ function AppBody({
 																})
 															}
 														})
+													}
 												: undefined
 										}
 										onScrollTranscript={() =>
@@ -20923,8 +21075,9 @@ function AppBody({
 							hyperlinks={hyperlinks}
 							// `←` is offered only where it does something: no workspaces screen to open, and a reply
 							// running (its second press moves into the rows). `↓` always does.
-							agentCount={leftOffersAgents ? runningAgentCount : 0}
-							workflowCount={leftOffersAgents ? runningWorkflowCount : 0}
+							agentCount={leftOffersAgents || leftOpensAgentsScreen ? runningAgentCount : 0}
+							workflowCount={leftOffersAgents || leftOpensAgentsScreen ? runningWorkflowCount : 0}
+							offerAgentsScreen={leftOpensAgentsScreen}
 							canManage={
 								footerKeysLive && railFocus === null && (runningShellCount > 0 || railHasRows)
 							}

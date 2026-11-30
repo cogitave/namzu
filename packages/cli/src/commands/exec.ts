@@ -105,7 +105,12 @@ import {
 	unknownOptionMessage,
 } from './exec-flags.js'
 import { execJson, writeJsonLine } from './exec-json.js'
-import { EXEC_MONITOR_CAP_MS, monitorReportMessage, watchMonitors } from './exec-monitors.js'
+import {
+	EXEC_BACKGROUND_WAIT_CEILING_MS,
+	backgroundWaitCeilingMs,
+	monitorReportMessage,
+	watchMonitors,
+} from './exec-monitors.js'
 import { MAX_REPORT_TURNS, commandSpend, reportMessage, watchWorkflows } from './exec-workflows.js'
 import { duration, pauseWait } from './provider-wait.js'
 import { resolveResume } from './resume.js'
@@ -523,7 +528,8 @@ async function execPrint(
 					conversationSessions: sessions,
 				}
 			: { sessionId, ephemeral: true }),
-		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
+		monitorTimeoutCapMs: EXEC_BACKGROUND_WAIT_CEILING_MS,
+		jobExitsInInbox: true,
 		rules: browserRun ? browserRun.rules : permissions.rules,
 		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(refusedTools.length > 0 ? { withheldTools: refusedTools } : {}),
@@ -718,6 +724,7 @@ async function execPrint(
 		...(measured.claimMismatch ? { claimMismatch: measured.claimMismatch } : {}),
 		...(measured.goalEnding ? { goalEnding: measured.goalEnding } : {}),
 		...(measured.handedBack ? { handedBack: measured.handedBack } : {}),
+		...(monitorWatch?.outcome ? { backgroundWait: monitorWatch.outcome } : {}),
 	})
 	let stopReason: StopReason | undefined
 	// Written from inside `consume`, so held on an object: a `let` assigned
@@ -847,7 +854,10 @@ async function execPrint(
 	// the model started is reported on in a turn of its own.
 	let history: readonly Message[] | undefined
 	const watch = watchWorkflows(session.workflows)
-	const monitorWatch = watchMonitors(session.monitors)
+	const monitorWatch = watchMonitors(session.monitors, {
+		ceilingMs: backgroundWaitCeilingMs(),
+		onCeiling: (line) => ctx.formatter.info(line),
+	})
 	/** Auto mode got no verdict three times in a row and the kernel ended the turn. */
 	let autoModeStopped = false
 	const turnOptions = {
@@ -970,7 +980,9 @@ async function execPrint(
 				[
 					...(history ?? [...prior, firstMessage, createAssistantMessage(before)]),
 					...(workflowReport !== undefined ? [reportMessage(workflowReport)] : []),
-					...(monitorReport !== undefined ? [monitorReportMessage(monitorReport)] : []),
+					...(monitorReport !== undefined
+						? [monitorReportMessage(monitorReport, monitorWatch?.lastOrigins)]
+						: []),
 				],
 				spendLimitUsd > 0
 					? { ...turnOptions, limits: { costLimitUsd: spendLimitUsd - closedTurnsUsd } }

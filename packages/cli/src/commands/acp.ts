@@ -1177,6 +1177,8 @@ export function createCliAcpRuntime(
 				const liveConfig = () =>
 					(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd).config
 				candidate = await deps.createSession(prefs, probe.detected, {
+					// What a background command did between prompts rides with the next prompt, as a monitor's events do.
+					jobExitsInInbox: true,
 					...(palEnvironment ? { palEnvironment } : {}),
 					// The desktop shows what a turn writes in its Browser and Files panes; the model is told so.
 					...(runtimeOptions.announce && !palEnvironment ? { desktop: true } : {}),
@@ -1461,8 +1463,8 @@ export function createCliAcpRuntime(
 			// `record.route` never holds `onEvent` itself anymore.
 			let liveInbox: LivePromptInbox | undefined
 			let liveTurn: { mode: PermissionMode } | undefined
-			// A conversation's first message is named once, beside its first turn.
-			if (history.length === 0 && prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
+			// A conversation with no name is asked for one beside each turn until it has one.
+			if (prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
 			const routedEvent = (event: SessionEvent): void => {
 				if (
 					event.type === 'turn_completed' ||

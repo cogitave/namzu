@@ -93,47 +93,16 @@ function newestPerCommand(checks: readonly TurnOutcomeCheck[]): TurnOutcomeCheck
 }
 
 /**
- * Why no detector could answer, when the program knows. `copy`: the turn's
- * tools work in a sandbox's own copy of the folder, so the folder is not the
- * one they change. Whether the folder is not a repository, or git did not
- * answer in time, is not told apart by the record, so neither is named.
+ * The line the terminal draws under a turn. A turn whose record cannot say
+ * (`unknown`) or that was simply not checked (`unchecked`) draws nothing: a
+ * person reads no line about a check nobody asked for. Every other verdict is
+ * `outcomeLine`. The kernel's record, `exec` output, the Desktop feed and the
+ * delegation line are not touched: they keep `outcomeLine` and the verdict for
+ * every turn.
  */
-export type CannotTellReason = 'copy'
-
-/** What the terminal has already said about this conversation's outcomes. */
-export interface OutcomeTelling {
-	/** The `cannot tell` verdict was already drawn in this conversation. */
-	readonly toldCannotTell: boolean
-}
-
-export const NOTHING_TOLD: OutcomeTelling = { toldCannotTell: false }
-
-/**
- * The line the terminal draws under a turn, and what it has now told.
- *
- * `cannot tell` is a standing condition of the folder, not something this turn
- * did, so the first turn of a conversation that gets it says it in full, with
- * the reason when it is known and that it will not be said again; later turns
- * with that verdict add nothing. Every other verdict is `outcomeLine`, every
- * time. The kernel's record, `exec` output, the Desktop feed and the delegation
- * line are not touched: they keep `outcomeLine` and the verdict for every turn.
- */
-export function outcomeNotice(
-	outcome: TurnOutcome | undefined,
-	telling: OutcomeTelling,
-	reason?: CannotTellReason,
-	cwd?: string,
-): { readonly line?: string; readonly telling: OutcomeTelling } {
-	if (outcome?.verdict !== 'unknown') {
-		const line = outcomeLine(outcome, cwd)
-		return { ...(line ? { line } : {}), telling }
-	}
-	if (telling.toldCannotTell) return { telling }
-	const why = reason === 'copy' ? ' (the tools work in a separate copy of the folder)' : ''
-	return {
-		line: `A command ran that may have changed files · cannot tell here${why} · not repeated in this conversation`,
-		telling: { toldCannotTell: true },
-	}
+export function outcomeNotice(outcome: TurnOutcome | undefined, cwd?: string): string | undefined {
+	if (outcome?.verdict === 'unknown' || outcome?.verdict === 'unchecked') return undefined
+	return outcomeLine(outcome, cwd)
 }
 
 /**

@@ -45,9 +45,21 @@ export interface ScreenInput {
 	/** The workspace new sessions go into, and what they start on. */
 	readonly newSessions: {
 		readonly workspace: string
-		readonly model: string
+		readonly model?: string
 		readonly folder?: string
 	}
+	/** What the header counts when `model` is only the rows that pass the box's filter. */
+	readonly summary?: AgentsModel
+	/** Workspaces whose sessions are folded away under their header. */
+	readonly collapsed?: ReadonlySet<string>
+	/** First list row shown, when the wheel set it; absent keeps the focused row in view. */
+	readonly scroll?: number
+	/** The shortcuts grid replaces the hint row. */
+	readonly help?: boolean
+	/** Leave out the hints for keys that are not wired yet (reply, stop, remove, find). */
+	readonly basicKeys?: boolean
+	/** A line that replaces the hint row for a moment (an armed key's second press). */
+	readonly notice?: string
 	/** The row with focus, by {@link rowKey}; `box` for the box; absent for none. */
 	readonly focus?: string
 	/** Draw the banner a person sees when they came from a session. */
@@ -56,6 +68,23 @@ export interface ScreenInput {
 	readonly boxText?: string
 	/** Which frame of the working spinner to draw. */
 	readonly frame?: number
+	/** The reply panel under the list, open on the focused row. */
+	readonly panel?: ReplyPanel
+}
+
+/** What the reply panel shows; the host reads it off the session and the row. */
+export interface ReplyPanel {
+	/** The row's name and what state it is in. */
+	readonly title: string
+	readonly state: AgentState
+	/** What the session says it is on: the question, the need, or its last lines. */
+	readonly lines: readonly string[]
+	/** The numbered answers the session is asking for, in order (1 is the first). */
+	readonly options: readonly string[]
+	/** What is typed so far. */
+	readonly text: string
+	/** The row is a tree row: the placeholder names the agent. */
+	readonly agent?: string
 }
 
 /** The key a row is addressed by: stable across redraws, so focus survives a refresh. */
@@ -200,8 +229,13 @@ function segmentSpans(segments: readonly string[], base: Role): Span[] {
 	return out
 }
 
-function sessionDetail(session: SessionRow): Span[] {
+function sessionDetail(session: SessionRow, showWorkspace: boolean): Span[] {
 	const out: Span[] = []
+	// Under Pinned and the state bands the workspace is a column of its own, first in the detail.
+	if (showWorkspace && session.workspaceName !== '') {
+		out.push(span(session.workspaceName, 'text'))
+		out.push(span(SEP, 'muted'))
+	}
 	const word = STATE_WORD[session.shown]
 	// A folded session leads with how many agents it hides.
 	if (session.folded && session.agents > 0) {
@@ -239,7 +273,35 @@ function nodeDetail(node: AgentNode, narrow: boolean): Span[] {
 	return out
 }
 
-function workspaceRow(group: WorkspaceGroup, columns: number, focus: boolean): Line {
+/** `text` cut at its start to `max` columns, so the last parts of a path stay. */
+function clipStart(text: string, max: number): string {
+	if (max <= 0) return ''
+	if (width(text) <= max) return text
+	let out = ''
+	for (const ch of [...text].reverse()) {
+		if (width(`${ch}${out}`) > max - 1) break
+		out = `${ch}${out}`
+	}
+	return `…${out}`
+}
+
+/** The folder and the branch after a workspace's name: the branch stays, the folder gives way at its start. */
+function headerRest(path: string, git: string | undefined, room: number): string {
+	const lead = '  '
+	const tail = git ? `${SEP}${git}` : ''
+	const pathRoom = room - width(lead) - width(tail)
+	if (pathRoom >= 4) return `${lead}${clipStart(path, pathRoom)}${tail}`
+	// No room for a useful folder: the branch alone, or what fits of the folder.
+	if (git && width(lead) + width(git) <= room) return `${lead}${git}`
+	return clip(`${lead}${path}`, room)
+}
+
+function workspaceRow(
+	group: WorkspaceGroup,
+	columns: number,
+	focus: boolean,
+	collapsed: boolean,
+): Line {
 	const narrow = columns < NARROW
 	const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 	const counts =
@@ -258,11 +320,11 @@ function workspaceRow(group: WorkspaceGroup, columns: number, focus: boolean): L
 	const right = width(counts) + MARGIN
 	const room = Math.max(0, columns - MARGIN - right - 1)
 	const name = clip(group.name, room)
-	const rest = clip(
-		`  ${[group.path, ...(git ? [git] : [])].join(SEP)}`,
-		Math.max(0, room - width(name)),
-	)
-	const spans: Span[] = [span(' '.repeat(MARGIN), 'text'), span(name, 'text', true)]
+	const rest = headerRest(group.path, git, Math.max(0, room - width(name)))
+	const spans: Span[] = [
+		collapsed ? span('▸ ', 'muted') : span(' '.repeat(MARGIN), 'text'),
+		span(name, 'text', true),
+	]
 	if (rest) spans.push(span(rest, 'muted'))
 	const used = spansWidth(spans)
 	spans.push(span(' '.repeat(Math.max(1, columns - MARGIN - width(counts) - used)), 'text'))
@@ -280,16 +342,17 @@ function treeRows(
 	now: number,
 	focusKey: string | undefined,
 	frame: number,
-): Line[] {
+): (() => Line)[] {
 	const narrow = columns < NARROW
-	const rows: Line[] = []
+	const rows: (() => Line)[] = []
 	const walk = (nodes: readonly AgentNode[], trail: readonly boolean[]) => {
 		nodes.forEach((node, index) => {
 			const last = index === nodes.length - 1
 			const guide = trail.map((more) => (more ? '│  ' : '   ')).join('')
 			const branch = last ? '└─ ' : '├─ '
 			const key = `n:${session.key}:${node.id}`
-			rows.push(
+			// Drawn only when the row is on screen: a long list costs what is visible.
+			rows.push(() =>
 				listRow({
 					columns,
 					lead: [
@@ -317,6 +380,7 @@ function sessionRow(
 	now: number,
 	focus: boolean,
 	frame: number,
+	showWorkspace: boolean,
 ): Line {
 	const fold = session.nodes.length === 0 ? '  ' : session.folded ? '▸ ' : '▾ '
 	return listRow({
@@ -324,14 +388,14 @@ function sessionRow(
 		lead: [span(' '.repeat(MARGIN), 'text'), span(fold, 'muted'), markSpan(session.shown, frame)],
 		name: session.name,
 		nameRole: 'text',
-		detail: sessionDetail(session),
+		detail: sessionDetail(session, showWorkspace),
 		age: ageWord(now - session.since),
 		focus,
 	})
 }
 
 function header(input: ScreenInput): Line[] {
-	const { columns, model } = { columns: input.width, model: input.model }
+	const { columns, model } = { columns: input.width, model: input.summary ?? input.model }
 	const narrow = columns < NARROW
 	const logo = NAMZU_WORDMARK.split('\n')
 	const mark = columns >= 48
@@ -346,10 +410,12 @@ function header(input: ScreenInput): Line[] {
 	first.push(span(`Namzu v${input.version}`, 'text', true))
 	if (attribution) first.push(span(attribution, 'muted'))
 	const target = input.newSessions
-	const folder = !narrow && target.folder ? `${SEP}${target.folder}` : ''
+	const where = [target.model, !narrow ? target.folder : undefined]
+		.filter((part): part is string => part !== undefined && part !== '')
+		.join(SEP)
 	second.push(span('New sessions in ', 'muted'))
 	second.push(span(target.workspace, 'text', true))
-	second.push(span(`: ${target.model}${folder}`, 'muted'))
+	if (where !== '') second.push(span(`: ${where}`, 'muted'))
 
 	const c = model.counts
 	const parts: Span[] = []
@@ -364,7 +430,7 @@ function header(input: ScreenInput): Line[] {
 	add(c.failed, 'failed', 'error')
 	if (parts.length === 0) parts.push(span('nothing running', 'muted'))
 	const third: Span[] = [span(' '.repeat(indent), 'text'), ...parts]
-	const totals = `${model.workspaces.length} ${model.workspaces.length === 1 ? 'workspace' : 'workspaces'}${SEP}${model.agents} ${model.agents === 1 ? 'agent' : 'agents'}`
+	const totals = `${model.workspaceCount} ${model.workspaceCount === 1 ? 'workspace' : 'workspaces'}${SEP}${model.agents} ${model.agents === 1 ? 'agent' : 'agents'}`
 	const gap = columns - MARGIN - width(totals) - spansWidth(third)
 	if (gap >= 2) {
 		third.push(span(' '.repeat(gap), 'text'))
@@ -393,7 +459,12 @@ interface HintItem {
 	readonly wideOnly?: boolean
 }
 
-function footer(target: FocusTarget | 'box' | undefined, boxText: string, columns: number): Line {
+function footer(
+	target: FocusTarget | 'box' | undefined,
+	boxText: string,
+	columns: number,
+	basicKeys: boolean,
+): Line {
 	const narrow = columns < NARROW
 	const help = narrow ? '? help' : '? for shortcuts'
 	const join = (items: readonly HintItem[]): Line => {
@@ -405,51 +476,185 @@ function footer(target: FocusTarget | 'box' | undefined, boxText: string, column
 			columns,
 		)
 	}
+	// Keys that are not wired yet are named only when `basicKeys` leaves them out of the hints.
+	const more = (items: readonly HintItem[]): readonly HintItem[] => (basicKeys ? [] : items)
+	const group: HintItem = { key: 'ctrl+s', long: 'group', short: 'group', wideOnly: true }
 	if (target === 'box') {
 		return boxText === ''
-			? join([{ key: '↑', long: 'go to the list', short: 'list' }])
+			? join([{ key: '↑', long: 'go to the list', short: 'list' }, group])
 			: join([
 					{ key: 'enter', long: 'create', short: 'create' },
 					{ key: 'esc×2', long: 'clear', short: 'clear' },
-					{ key: 'ctrl+f', long: 'find', short: 'find', wideOnly: true },
+					...more([{ key: 'ctrl+f', long: 'find', short: 'find', wideOnly: true }]),
 				])
 	}
 	if (!target) return join([])
 	if (target.kind === 'workspace') {
-		return join([
-			{ key: 'enter', long: 'collapse', short: 'collapse' },
-			{ key: 'ctrl+x', long: 'remove all', short: 'remove all' },
-		])
+		return join([{ key: 'enter', long: 'collapse', short: 'collapse' }, group])
 	}
 	if (target.kind === 'session') {
 		const s = target.session
 		const open = s.shown === 'finished' ? 'resume' : 'open'
 		return join([
 			{ key: 'enter', long: open, short: open },
-			{ key: 'space', long: 'reply', short: 'reply' },
-			{ key: 'ctrl+x', long: 'stop', short: 'stop' },
+			...more([
+				{ key: 'space', long: 'reply', short: 'reply' },
+				{ key: 'ctrl+x', long: 'stop', short: 'stop' },
+			]),
 			...(s.nodes.length > 0
 				? [{ key: 'ctrl+e', long: 'fold', short: 'fold', wideOnly: true }]
 				: []),
+			...more([
+				{
+					key: 'ctrl+t',
+					long: s.pinned ? 'unpin' : 'pin',
+					short: s.pinned ? 'unpin' : 'pin',
+					wideOnly: true,
+				},
+				group,
+				{ key: 'ctrl+f', long: 'find', short: 'find', wideOnly: true },
+			]),
 		])
 	}
 	const task = target.node.kind === 'task'
 	return join([
 		{ key: 'enter', long: 'view', short: 'view' },
-		...(task ? [] : [{ key: 'space', long: 'reply', short: 'reply' }]),
-		{ key: 'ctrl+x', long: 'stop', short: 'stop' },
+		...more([
+			...(task ? [] : [{ key: 'space', long: 'reply', short: 'reply' }]),
+			{ key: 'ctrl+x', long: 'stop', short: 'stop' },
+		]),
 		...(task ? [] : [{ key: 'ctrl+e', long: 'fold', short: 'fold', wideOnly: true }]),
 		{ key: '←', long: 'session', short: 'session' },
 	])
 }
 
-function findTarget(model: AgentsModel, key: string | undefined): FocusTarget | undefined {
-	if (key === undefined || key === 'box') return undefined
-	return focusOrder(model).find((t) => rowKey(t) === key)
+/** What the shortcuts grid lists: only keys that do something on this screen, three columns by three rows. */
+const HELP_ITEMS: readonly (readonly [string, string])[] = [
+	['↑/↓', 'to move'],
+	['enter', 'to open'],
+	['→', 'to open'],
+	['←', 'to go to the parent'],
+	['space', 'to reply'],
+	['space, 1-9', 'to answer'],
+	['ctrl+x', 'to stop'],
+	['ctrl+t', 'to pin or unpin'],
+	['ctrl+s', 'to change grouping'],
+	['ctrl+f', 'to find'],
+	['ctrl+e', 'to fold agents'],
+	['type', 'to filter'],
+	['esc', 'to go back'],
+	['ctrl+b p', 'for panes'],
+	['ctrl+c', 'twice to exit all'],
+]
+
+/** Rows of the grid; the hint row is replaced by this many. */
+export const HELP_ROWS = 5
+
+function helpGrid(columns: number): Line[] {
+	const cell = Math.max(18, Math.floor((columns - MARGIN) / 3))
+	const rows: Line[] = []
+	for (let r = 0; r < HELP_ROWS; r++) {
+		const spans: Span[] = [span(' '.repeat(MARGIN), 'text')]
+		for (let c = 0; c < 3; c++) {
+			const item = HELP_ITEMS[c * HELP_ROWS + r]
+			if (!item) continue
+			const text = clip(`${item[0]} ${item[1]}`, cell - 1)
+			spans.push(span(item[0], 'text'))
+			spans.push(span(text.slice(item[0].length), 'muted'))
+			spans.push(span(' '.repeat(Math.max(1, cell - width(text))), 'text'))
+		}
+		rows.push(fitLine(spans, columns))
+	}
+	return rows
 }
 
-/** The whole screen: exactly `height` lines, none wider than `width`. */
-export function renderAgentsScreen(input: ScreenInput): Line[] {
+/** The reply panel as rows: a rounded box with what the row says, the numbered answers, and the line being typed. */
+function replyPanel(
+	panel: ReplyPanel,
+	columns: number,
+	maxBody: number,
+): { readonly lines: Line[]; readonly replyAt: number; readonly cursorX: number } {
+	const outer = Math.max(8, columns - MARGIN * 2)
+	const inner = outer - 4
+	const pad = (spans: Span[], used: number): Span[] => [
+		...spans,
+		span(' '.repeat(Math.max(0, inner - used)), 'text'),
+	]
+	const frame = (content: Span[], used: number): Line => ({
+		spans: [
+			span(' '.repeat(MARGIN), 'text'),
+			span('│ ', 'muted'),
+			...pad(content, used),
+			span(' │', 'muted'),
+		],
+	})
+	const word = STATE_WORD[panel.state]
+	const title = clip(panel.title, Math.max(4, inner - (word ? width(word.word) + 3 : 0)))
+	const head: Span[] = [span('╭─ ', 'muted'), span(title, 'text', true)]
+	if (word) {
+		head.push(span(SEP, 'muted'), span(word.word, word.role))
+	}
+	const used = spansWidth(head)
+	head.push(span(` ${'─'.repeat(Math.max(0, outer - used - 2))}╮`, 'muted'))
+	const lines: Line[] = [{ spans: [span(' '.repeat(MARGIN), 'text'), ...head] }]
+
+	const options = panel.options.slice(0, 9)
+	const room = Math.max(0, maxBody)
+	const keep = options.slice(0, room)
+	const text = panel.lines.slice(0, Math.max(0, room - keep.length))
+	for (const line of text) {
+		const clipped = clip(line, inner)
+		lines.push(frame([span(clipped, 'muted')], width(clipped)))
+	}
+	keep.forEach((option, index) => {
+		const clipped = clip(option, Math.max(1, inner - 3))
+		lines.push(
+			frame(
+				[span(`${index + 1}`, 'warning', true), span(`  ${clipped}`, 'text')],
+				width(clipped) + 3,
+			),
+		)
+	})
+	const shown = clipStart(panel.text, Math.max(1, inner - 3))
+	const placeholder = panel.agent ? `reply to ${panel.agent}` : 'reply'
+	const typed: Span[] =
+		panel.text === ''
+			? [span('❯ ', 'suggestion'), span(clip(placeholder, inner - 3), 'muted')]
+			: [span('❯ ', 'suggestion'), span(shown, 'text')]
+	lines.push(
+		frame(typed, 2 + (panel.text === '' ? Math.min(width(placeholder), inner - 3) : width(shown))),
+	)
+	const replyAt = lines.length - 1
+	lines.push({
+		spans: [span(' '.repeat(MARGIN), 'text'), span(`╰${'─'.repeat(outer - 2)}╯`, 'muted')],
+	})
+	return { lines, replyAt, cursorX: MARGIN + 4 + width(shown) }
+}
+
+function findTarget(
+	model: AgentsModel,
+	key: string | undefined,
+	collapsed?: ReadonlySet<string>,
+): FocusTarget | undefined {
+	if (key === undefined || key === 'box') return undefined
+	return focusOrder(model, collapsed).find((t) => rowKey(t) === key)
+}
+
+/** The screen as lines, and what a press at each row lands on. */
+export interface ScreenLayout {
+	readonly lines: Line[]
+	/** Per screen row: the key of the list row or `box`, or undefined for a row that is neither. */
+	readonly hits: readonly (string | undefined)[]
+	/** First list row drawn, how many list rows there are and how many fit: the wheel clamps against these. */
+	readonly start: number
+	readonly total: number
+	readonly room: number
+	/** Where the typing cursor goes while the reply panel is open. */
+	readonly cursor?: { readonly x: number; readonly y: number }
+}
+
+/** The whole screen: exactly `height` lines, none wider than `width`, and what each row answers to. */
+export function layoutAgentsScreen(input: ScreenInput): ScreenLayout {
 	const { width: columns, height, model, now } = input
 	const frame = input.frame ?? 0
 	const head = header(input)
@@ -462,61 +667,141 @@ export function renderAgentsScreen(input: ScreenInput): Line[] {
 		top.push(fitLine([span(`${' '.repeat(MARGIN)}${text}`, 'muted')], columns), { spans: [] })
 	}
 
-	// The list, row by row, remembering which row has focus.
-	const list: Line[] = []
+	// The list, row by row, remembering which row has focus and what each row is.
+	// Rows are kept as makers and only the ones in the window are drawn.
+	const list: (() => Line)[] = []
+	const keys: (string | undefined)[] = []
 	let focusAt = -1
-	const push = (line: Line) => {
-		if (line.focus) focusAt = list.length
-		list.push(line)
+	const push = (line: Line | (() => Line), key?: string) => {
+		if (key !== undefined && key === input.focus) focusAt = list.length
+		list.push(typeof line === 'function' ? line : () => line)
+		keys.push(key)
 	}
 	if (model.workspaces.length === 0) {
-		list.push(
-			fitLine(
-				[
-					span(
-						`${' '.repeat(MARGIN)}No sessions yet · describe a task below to start one`,
-						'muted',
-					),
-				],
-				columns,
-			),
-		)
+		const query = input.boxText ?? ''
+		push({
+			spans: [
+				span(
+					`${' '.repeat(MARGIN)}${
+						query === ''
+							? 'No sessions yet · describe a task below to start one'
+							: `No sessions match "${clip(query, 40)}" · enter starts one with it`
+					}`,
+					'muted',
+				),
+			],
+		})
 	}
 	model.workspaces.forEach((group, index) => {
-		if (index > 0) list.push({ spans: [] })
-		push(workspaceRow(group, columns, input.focus === `w:${group.id}`))
+		if (index > 0) push({ spans: [] })
+		const folded = input.collapsed?.has(group.id) === true
+		push(
+			() => workspaceRow(group, columns, input.focus === `w:${group.id}`, folded),
+			`w:${group.id}`,
+		)
+		if (folded) return
 		for (const session of group.sessions) {
-			push(sessionRow(session, columns, now, input.focus === `s:${session.key}`, frame))
+			push(
+				() =>
+					sessionRow(
+						session,
+						columns,
+						now,
+						input.focus === `s:${session.key}`,
+						frame,
+						(group.kind ?? 'workspace') !== 'workspace',
+					),
+				`s:${session.key}`,
+			)
 			if (session.folded) continue
-			for (const line of treeRows(session, columns, now, input.focus, frame)) push(line)
+			const rows = treeRows(session, columns, now, input.focus, frame)
+			const ids: string[] = []
+			const collect = (nodes: readonly AgentNode[]) => {
+				for (const node of nodes) {
+					ids.push(`n:${session.key}:${node.id}`)
+					collect(node.children)
+				}
+			}
+			collect(session.nodes)
+			rows.forEach((line, at) => push(line, ids[at]))
 		}
 	})
 
-	const room = Math.max(0, height - top.length - 4)
+	// The reply panel takes the place of the box at the bottom, as it does in the screen it follows, and
+	// the list keeps at least three rows.
+	const built = input.panel
+		? replyPanel(input.panel, columns, Math.min(6, Math.max(1, height - top.length - 1 - 3 - 3)))
+		: undefined
+	const bottom = built ? 1 : input.help ? 3 + HELP_ROWS : 4
+	const room = Math.max(0, height - top.length - bottom - (built?.lines.length ?? 0))
 	let start = 0
-	if (list.length > room && focusAt >= 0)
+	if (input.scroll !== undefined)
+		start = Math.min(Math.max(0, list.length - room), Math.max(0, input.scroll))
+	else if (list.length > room && focusAt >= 0)
 		start = Math.min(list.length - room, Math.max(0, focusAt - room + 1))
-	const shown = list.slice(start, start + room)
-	while (shown.length < room) shown.push({ spans: [] })
+	const shown = list.slice(start, start + room).map((make) => make())
+	const shownKeys = keys.slice(start, start + room)
+	while (shown.length < room) {
+		shown.push({ spans: [] })
+		shownKeys.push(undefined)
+	}
 
 	const rule: Line = { spans: [span('─'.repeat(columns), 'muted')] }
 	const prompt = input.boxText ?? ''
 	const placeholder = `describe a task for a new session in ${input.newSessions.workspace}`
 	const boxSpans: Span[] = [span('❯ ', 'muted')]
 	boxSpans.push(prompt === '' ? span(placeholder, 'muted') : span(prompt, 'text'))
-	const target = input.focus === 'box' ? 'box' : findTarget(model, input.focus)
-	const out = [
-		...top,
-		...shown,
-		rule,
-		fitLine(boxSpans, columns),
-		rule,
-		footer(target, prompt, columns),
-	]
+	const target = input.focus === 'box' ? 'box' : findTarget(model, input.focus, input.collapsed)
+	const hint = input.help
+		? helpGrid(columns)
+		: [
+				input.notice
+					? fitLine([span(`${' '.repeat(MARGIN)}${input.notice}`, 'warning')], columns)
+					: built
+						? fitLine(
+								[
+									span(
+										`${' '.repeat(MARGIN)}enter send${SEP}space close${SEP}ctrl+x stop`,
+										'muted',
+									),
+								],
+								columns,
+							)
+						: footer(target, prompt, columns, input.basicKeys === true),
+			]
+	const out = built
+		? [...top, ...shown, ...built.lines, ...hint]
+		: [...top, ...shown, rule, fitLine(boxSpans, columns), rule, ...hint]
+	const hits: (string | undefined)[] = built
+		? [...top.map(() => undefined), ...shownKeys, ...built.lines.map(() => undefined), undefined]
+		: [
+				...top.map(() => undefined),
+				...shownKeys,
+				undefined,
+				'box',
+				undefined,
+				...hint.map(() => undefined),
+			]
 	// Whatever the width, no row passes the last column.
-	return out
+	const lines = out
 		.slice(0, height)
 		.map((line) => ({ ...fitLine(line.spans, columns), ...(line.focus ? { focus: true } : {}) }))
+	const cursor = built
+		? { x: Math.min(columns - 1, built.cursorX), y: top.length + shown.length + built.replyAt }
+		: undefined
+	return {
+		lines,
+		hits: hits.slice(0, height),
+		start,
+		total: list.length,
+		room,
+		...(cursor && cursor.y < height ? { cursor } : {}),
+	}
+}
+
+/** The whole screen: exactly `height` lines, none wider than `width`. */
+export function renderAgentsScreen(input: ScreenInput): Line[] {
+	return layoutAgentsScreen(input).lines
 }
 
 /** Plain text of a line, as the terminal would show it (trailing blanks trimmed). */
