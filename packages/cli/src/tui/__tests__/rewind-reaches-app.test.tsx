@@ -329,7 +329,10 @@ it('shows the options for a prompt, the line that follows the focus, and the war
 	await frameShows(harness, 'Restore code and conversation')
 	await frameShows(harness, 'The conversation will be forked.')
 	await frameShows(harness, 'The code will be restored +2 -1 in a.txt.')
-	await frameShows(harness, 'Rewinding does not affect files edited manually or via bash.')
+	await frameShows(
+		harness,
+		'Changes made by shell commands or by hand are not tracked and cannot be undone.',
+	)
 	const frame = harness.lastFrame() ?? ''
 	for (const label of [
 		'Restore conversation',
