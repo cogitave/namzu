@@ -865,9 +865,6 @@ import {
 import { describeModelRefusal, refusalDetail } from './model-refusal.js'
 import { openInBrowser } from './open-browser.js'
 import {
-	type CannotTellReason,
-	NOTHING_TOLD,
-	type OutcomeTelling,
 	claimMismatchLine,
 	goalEndingLine,
 	handedBackLines,
@@ -1625,8 +1622,6 @@ export function projectConversation(
 		presenter: restore?.presenter ?? builtinToolPresenter(),
 		...(restore?.trail ? { trail: restore.trail } : {}),
 		...(restore?.cwd ? { cwd: restore.cwd } : {}),
-		...(restore?.cannotTellReason ? { cannotTellReason: restore.cannotTellReason } : {}),
-		...(restore?.telling ? { telling: restore.telling } : {}),
 		...(restore?.showTurnDuration !== undefined
 			? { showTurnDuration: restore.showTurnDuration }
 			: {}),
@@ -1645,7 +1640,6 @@ export function projectConversation(
 		}
 	}
 	out.push(...writer.finish())
-	restore?.onTold?.(writer.told())
 	return numberDetailRows(mergeGroupRows(out))
 
 	function projectMessage(message: Message): readonly TranscriptMessage[] {
@@ -2339,18 +2333,6 @@ function AppBody({
 	const sandboxShell = sandboxRunsShellUnasked(session?.sandbox)
 	const sandboxShellRef = useRef(sandboxShell)
 	sandboxShellRef.current = sandboxShell
-	// Why no change detector can answer: the tools work in a copy of the folder.
-	const cannotTellReasonRef = useRef<CannotTellReason | undefined>(undefined)
-	cannotTellReasonRef.current = session?.sandbox?.workspace === 'ephemeral' ? 'copy' : undefined
-	// What the outcome lines already said in the conversation on screen; keyed by
-	// the conversation so another one starts with nothing said.
-	const outcomeToldRef = useRef<{
-		id: string | undefined
-		telling: OutcomeTelling
-	}>({
-		id: undefined,
-		telling: NOTHING_TOLD,
-	})
 	// The shell commands running in the foreground that Ctrl+B can move to the
 	// background; each is offered once it has run for a couple of seconds.
 	const [offeredCommands, setOfferedCommands] = useState<ReadonlySet<string>>(new Set())
@@ -7075,11 +7057,7 @@ function AppBody({
 					trail: trailFromRecords(journalOf(restored)),
 					cwd: ctxRef.current.cwd,
 					attachmentDir: attachmentDirOf(sessions, asSessionId(requestedConversationId)),
-					...(cannotTellReasonRef.current ? { cannotTellReason: cannotTellReasonRef.current } : {}),
 					showTurnDuration: showTurnDurationRef.current,
-					onTold: (telling) => {
-						outcomeToldRef.current = { id: requestedConversationId, telling }
-					},
 				}),
 				...(resumedTitle
 					? [
@@ -9534,11 +9512,7 @@ function AppBody({
 				trail: trailFromRecords(journalOf(msgs)),
 				cwd: ctxRef.current.cwd,
 				attachmentDir: attachmentDirOf(sessions, conv.id),
-				...(cannotTellReasonRef.current ? { cannotTellReason: cannotTellReasonRef.current } : {}),
 				showTurnDuration: showTurnDurationRef.current,
-				onTold: (telling) => {
-					outcomeToldRef.current = { id: conv.id, telling }
-				},
 			})
 			// A queue can outlive its turn by one render: the turn has set idle and
 			// cleared `abortRef`, while the passive queue pump is paused behind this
@@ -10683,8 +10657,6 @@ function AppBody({
 				await printLiveRowsBeforeClear()
 				settleAllRef.current = false
 				resetTranscript()
-				// These rows carry no outcome lines, so nothing has been told on screen.
-				outcomeToldRef.current = { id: undefined, telling: NOTHING_TOLD }
 				setMessages(
 					projectConversation(forked.messages, nextId, readablePrefix, {
 						cwd: ctxRef.current.cwd,
@@ -10788,8 +10760,6 @@ function AppBody({
 				await printLiveRowsBeforeClear()
 				settleAllRef.current = false
 				resetTranscript()
-				// These rows carry no outcome lines, so nothing has been told on screen.
-				outcomeToldRef.current = { id: undefined, telling: NOTHING_TOLD }
 				setMessages(
 					projectConversation(result.messages, nextId, readable, {
 						cwd: ctxRef.current.cwd,
@@ -12017,19 +11987,9 @@ function AppBody({
 					// What the turn changed and what checked it, from the kernel's own
 					// record of its calls: one quiet line, and none for a turn that
 					// changed nothing.
-					// A verdict that says only that the folder cannot be watched is
-					// told once per conversation, not under every turn.
-					const conversationId = scopeRef.current?.sessionId
-					if (outcomeToldRef.current.id !== conversationId)
-						outcomeToldRef.current = { id: conversationId, telling: NOTHING_TOLD }
-					const said = outcomeNotice(
-						event.outcome,
-						outcomeToldRef.current.telling,
-						cannotTellReasonRef.current,
-						ctxRef.current.cwd,
-					)
-					outcomeToldRef.current.telling = said.telling
-					if (said.line) pushSystem('notice', said.line)
+					// A turn the record cannot judge, or that was not checked, says nothing.
+					const outcomeText = outcomeNotice(event.outcome, ctxRef.current.cwd)
+					if (outcomeText) pushSystem('notice', outcomeText)
 					// Under it, once, when the answer said a check passed and the record
 					// disagrees. Shown only; the model is not told and nothing blocks.
 					const claimLine = claimMismatchLine(event.claimMismatch)

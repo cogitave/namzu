@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
+- **Update** [Turn outcome](sdk/turn-outcome.md), [Turn undo](cli/turn-undo.md): the terminal no longer draws the `A command ran that may have changed files · cannot tell` line or a `not checked` line under a turn, live or on resume; the verdict stays in `exec` output, the session log, the Desktop feed and the delegation line. The rewind screen always carries the one-line note that shell-made changes are not tracked and cannot be undone. `.changeset/cli-no-cannot-tell-line.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29
