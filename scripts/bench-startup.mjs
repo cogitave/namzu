@@ -40,6 +40,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { loadViolations } from './startup-load-rules.mjs'
 
 const MIN_CHECK_SAMPLES = 5
 // Committed beside this script, deliberately not a flag or an environment variable: a budget
@@ -238,6 +239,14 @@ const loaderHookUrl = `data:text/javascript,${encodeURIComponent(
 	`import { register } from 'node:module'; register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(hookSource)}`)})`,
 )}`
 
+function readLines(file) {
+	try {
+		return readFileSync(file, 'utf8').split('\n').filter(Boolean)
+	} catch {
+		return []
+	}
+}
+
 function countLines(file) {
 	try {
 		const t = readFileSync(file, 'utf8')
@@ -364,6 +373,7 @@ async function tuiRun({ loadLog }) {
 		if (seen.ready === undefined && buf.includes('❯')) {
 			seen.ready = now
 			seen.readyCpu = cpuMsOfPid(term.pid)
+			if (loadLog) seen.loadedAtReady = readLines(loadLog)
 		}
 	})
 	try {
@@ -480,6 +490,8 @@ if (want('tui')) {
 	const counted = await tuiRun({ loadLog })
 	results['modules at tui first frame'] = counted.modules ?? null
 	process.stderr.write(`${'modules at tui first frame'.padEnd(34)} ${counted.modules}\n`)
+	results['loaded before ready that may not be'] = loadViolations(counted.loadedAtReady ?? []).map((v) => v.url)
+	process.stderr.write(`${'loaded before ready, not allowed'.padEnd(34)} ${results['loaded before ready that may not be'].length}\n`)
 }
 
 if (want('exec')) {
@@ -631,8 +643,20 @@ async function runCheck() {
 		model.close()
 	}
 
+	// What a start may not load before the prompt takes input: asserted on the loader's list of
+	// modules, so it holds on a loaded runner as on a quiet one.
+	const loadLog = join(work, 'modules-tui-check.log')
+	rmSync(loadLog, { force: true })
+	const loaded = (await tuiRun({ loadLog })).loadedAtReady ?? []
+	const violations = loadViolations(loaded)
+
 	const rows = []
-	let failed = false
+	let failed = violations.length > 0
+	for (const v of violations) rows.push(`${v.rule.padEnd(28)} ${v.say}: ${v.url}`)
+	if (loaded.length === 0) {
+		failed = true
+		rows.push('loaded modules               the loader recorded nothing before the prompt took input; the load rules checked nothing')
+	}
 	for (const [name, m] of Object.entries(measured)) {
 		for (const key of ['wallMs', 'cpuMs']) {
 			const value = m[key]

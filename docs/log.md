@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
+- **Update** [Startup time](cli/startup.md#the-bundled-build): `@namzu/browser` now shares the CLI's SDK instead of loading a second copy (about 350 ms and 70 MB less before the terminal's prompt takes input); the terminal writes the compile cache itself after two seconds, so a killed first session no longer leaves the next start cold; how the cache behaves across an update is written down; `--check` fails when telemetry, sandbox or analysis code, or a second SDK, loads before the prompt. `.changeset/cli-startup-one-sdk.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#notebook_edit): `notebook_edit` loads on demand through `search_tools` in the CLI (its schema is not on every request); it left `getBuiltinTools()` for `getNotebookTools()`, and `toolLoading: 'eager'` still sends it. `.changeset/sdk-notebook-edit.md`.
 
 ## 2026-11-29

@@ -8,6 +8,7 @@
  */
 
 import { resolve } from 'node:path'
+import { flushCompileCacheWhenIdle } from './compile-cache.js'
 import { applyPromptSettings, promptSettingsFromOptions } from './context/prompt-settings.js'
 import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
@@ -1338,6 +1339,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				buildTuiContext(resolveTrustedProjectContext(commandCtx, cwd), cwd),
 			)
 			const { launchTui } = await import('./tui/index.js')
+			// A terminal closed or killed leaves no exit to write the compile cache at: write it once the
+			// session has settled, so the next start is warm.
+			flushCompileCacheWhenIdle()
 			const resumeCommand = launchOpts.outputSchema
 				? ([
 						...(opts.resumeCommand ?? ['namzu']),

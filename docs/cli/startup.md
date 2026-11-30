@@ -78,6 +78,17 @@ module loaded after it is covered.
   210 ms against about 325 ms for the first, and the cache held 3.7 MB; with a
   half second wait every start took about 310 to 330 ms and the cache stayed
   empty. These figures are one machine's, not a guarantee.
+- The cache entry of a module is keyed by the module's address as well as its content, so a new
+  install (`namzu update` puts each version in a folder of its own) starts cold: the first launch of
+  a new version compiles everything, and Node's portable mode does not help because it makes the key
+  relative to the cache folder, not to the install. A changed file is never read from an old entry
+  (checked by editing one chunk of an installed copy: the entry was refused and rewritten). Entries of
+  versions no longer installed are not removed by Node; deleting `cache/compile` is always safe.
+- The terminal writes the cache itself two seconds after the screen opens
+  (`flushCompileCacheWhenIdle`, as `namzu acp` does), so a terminal that is closed or killed before it
+  exits normally still leaves the next start warm. Measured on one machine, fresh home, the first
+  session killed with SIGKILL four seconds after the prompt appeared: the next start took 727 to 850
+  ms without the write and 525 to 544 ms with it.
 - Windows: the Node documentation for this function names no platform
   exception, and the code does nothing platform-specific. It has been measured
   on Linux only; if a Windows file system refuses the folder, the launch runs
@@ -157,10 +168,19 @@ so the lazy command list above still loads lazily; only what a launch needs is r
   had in the old layout: the build rewrites the expression to the dist root plus the old path, so
   `../package.json`, `../../skills/` and `bin.js` resolve as before. The SDK's own `VERSION` is written
   into the bundle at build time.
-- One consequence: a package kept outside the bundle that imports `@namzu/sdk` (the browser, the
-  sandbox, telemetry) loads the installed SDK package, a second copy next to the bundled one. They
-  share nothing but plain data and `@opentelemetry/api`'s process-wide registry, and nothing in the
-  CLI checks `instanceof` across that boundary. `exec` and the terminal load none of them until used.
+- One consequence, and what is done about it: `@namzu/browser` is kept outside the bundle and imports
+  `@namzu/sdk`, so it used to load the installed SDK package, about a thousand files compiled and
+  linked a second time next to the bundled copy, only to reach a few helpers. That was most of the
+  time the terminal spent between the first screen and a prompt that takes input (about 350 ms), and
+  about 70 MB of memory. A peer dependency asks for the host's copy, so `packages/cli/src/sdk-peer-hook.ts`
+  points that one import at `dist/sdk-peer.js`, the SDK as the bundle carries it (`module.registerHooks`,
+  Node 22.15 and later; on an older Node nothing is installed and the package loads its own copy, as
+  before). Only the browser package's `@namzu/sdk` import is redirected: `@namzu/telemetry`, which
+  registers a tracer and a meter inside the SDK it loads, and `@namzu/sandbox` keep the copy they have
+  always had. The browser package and the CLI now share one SDK, so an error class thrown by one is the
+  one the other checks for. The terminal loads the browser package when a session mounts the
+  browser tools (a few milliseconds now), and loads no telemetry, sandbox or analysis code until
+  something uses it.
 - `dist/` no longer holds one `.js` file per source file. Deep imports into `@namzu/cli/dist/...` were
   never part of the package's `exports`; `scripts/benchmarks/memory-recall.mjs` is the one script in this
   repository that read such a file.
@@ -187,6 +207,14 @@ The terminal is ready later than it paints because the session behind it (the SD
 discovery, the first-turn state) is loaded after the first frame in both builds; bundling does not
 shorten that work. The published package is 5.1 MB packed (22 MB unpacked, source maps without
 embedded sources); the SDK stays a dependency, so an install holds it twice.
+
+## What the benchmark refuses
+
+`node scripts/bench-startup.mjs --check` also reads the list of modules the loader saw before the
+terminal's prompt took input (`scripts/startup-load-rules.mjs`) and fails when it holds a file of
+`@namzu/telemetry`, `@namzu/sandbox` or `@namzu/analysis`, or a second copy of `@namzu/sdk` read from the
+installed package. These are facts about the built output, not timings, so they hold on a loaded runner.
+Without `--check` the same count is printed as `loaded before ready, not allowed`.
 
 ## Measuring it
 
