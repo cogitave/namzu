@@ -715,7 +715,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'decision',
 		'models',
 		'Set up a decision model',
-		'Off until you connect a second model that makes small decisions (notifications, skills, picks) more accurate. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key. /model also offers to set it up unless you chose Don\'t ask again. Text from your conversations is sent to it, so nothing is sent until you connect one.',
+		"Off until you connect a second model that makes small decisions (notifications, skills, picks) more accurate. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key. /model also offers to set it up unless you chose Don't ask again. Text from your conversations is sent to it, so nothing is sent until you connect one.",
 		fileOnly,
 		{
 			group: 'choosing-models',
