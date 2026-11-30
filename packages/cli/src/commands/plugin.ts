@@ -203,12 +203,11 @@ export const pluginCommand: CommandDef = {
 	actions: PLUGIN_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const verb = rawArgs[0]
+		// The command's own output and the person's own messages: why it refused or could not read a record.
+		const out = (text: string) => process.stdout.write(text)
+		const err = (text: string) => process.stderr.write(text)
 		if (verb === 'init') {
-			return runPluginInit(rawArgs.slice(1), {
-				cwd: () => process.cwd(),
-				out: (text) => process.stdout.write(text),
-				err: (text) => process.stderr.write(text),
-			})
+			return runPluginInit(rawArgs.slice(1), { cwd: () => process.cwd(), out, err })
 		}
 		const isMarketplace = verb === 'marketplace'
 		const isRecord = (PLUGIN_RECORD_VERBS as readonly string[]).includes(verb ?? '')
@@ -216,8 +215,8 @@ export const pluginCommand: CommandDef = {
 		if (isRecord || isInstall || isMarketplace) {
 			const interactive = process.stdin.isTTY === true && process.stderr.isTTY === true
 			const deps = {
-				out: (text: string) => process.stdout.write(text),
-				err: (text: string) => process.stderr.write(text),
+				out,
+				err,
 				cwd: () => process.cwd(),
 				namzuHome: namzuHomePath(),
 				isTrusted: (dir: string) => isTrusted(dir),
