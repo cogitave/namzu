@@ -2,4 +2,4 @@
 "@namzu/sdk": patch
 ---
 
-A read-only shell line that spelled its path with the start directory no longer asks for permission: `isReadOnlyCommandLine` reads `$PWD` and `${PWD}`, alone or as the leading part of a longer word, as that directory written out, so `grep -r foo "$PWD/src"` is decided like the same line with the path typed out. Only that exact spelling: `$PWDfoo` is another variable and `${PWD:-.}` is decided at run time, so both still ask, and every other `$` refuses the line as before. No configuration to change.
+A read-only shell line that spelled its path with the start directory no longer asks for permission: `isReadOnlyCommandLine` reads `$PWD` and `${PWD}`, alone or as the leading part of a longer word, as that directory written out, so `grep -r foo "$PWD/src"` is decided like the same line with the path typed out, and the outside-root floor reads the same variable the same way, so `cat "$PWD/../secret"` is asked about exactly as `cat ../secret` is. Only that exact spelling: `$PWDfoo` is another variable and `${PWD:-.}` is decided at run time, so both still ask, and every other `$` refuses the line as before. No configuration to change.

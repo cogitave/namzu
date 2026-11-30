@@ -65,6 +65,25 @@ describe('what a shell line reaches', () => {
 		expect(found.outsidePaths.length).toBe(2)
 	})
 
+	it('reads the working-directory variable as the directory the line starts in', async () => {
+		const out = join(worktree, '..', 'secret')
+		// A path climbed out of the roots through the variable is asked about
+		// where the spelled-out path is, for a read and for a write alike.
+		const through = await reach('cat "$PWD/../secret"')
+		expect(through.outsidePaths).toEqual((await reach(`cat ${out}`)).outsidePaths)
+		expect(through.outsidePaths).toEqual([out])
+		expect((await reach('printf a > "$PWD/../../etc/x"')).outsidePaths).not.toEqual([])
+		// The braced spelling and an unquoted one read the same way, and so does
+		// a word carrying the variable in the middle rather than at its start.
+		expect((await reach('cat "${PWD}/../secret"')).outsidePaths).toEqual([out])
+		expect((await reach('cat $PWD/../secret')).outsidePaths).toEqual([out])
+		expect((await reach('printf a > x/"$PWD"/out')).outsidePaths).toEqual([])
+		// A path that stays inside is left alone, and a `cd` through the variable
+		// out of the roots is asked about.
+		expect((await reach('cat "$PWD/src/a.ts"')).outsidePaths).toEqual([])
+		expect((await reach('cd "$PWD/.." && cat ../x')).outsidePaths).not.toEqual([])
+	})
+
 	it('reports nothing outside the roots when the turn does not review them, but still the floors', async () => {
 		const found = await reach('cat /etc/hosts; touch .envrc; rm -rf "$X/"', [worktree], false)
 		expect(found.outsidePaths).toEqual([])

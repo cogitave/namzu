@@ -130,29 +130,61 @@ export function expandBraces(value: string, limit = 16): string[] {
 	return out
 }
 
-/** The path a use names with `~` and `$HOME` read as the home directory, or why it cannot be. */
+/**
+ * `$PWD` or `${PWD}` inside a word. The lookahead keeps `$PWDfoo` a variable of
+ * its own, and the braced form carries its own braces, so `${PWD:-x}` — which
+ * decides its value at run time — matches neither.
+ */
+const WORKING_DIRECTORY_VARIABLE = /\$(?:\{PWD\}|PWD(?![A-Za-z0-9_]))/g
+
+/**
+ * The path a use names with `~` and the variables whose value is known before
+ * the line runs, or why it cannot be.
+ *
+ * `$NAMZU_SCRATCH` names the session's scratch folder; `$PWD` and `${PWD}` name
+ * the directory the line starts in. A word resolved from one of those carries
+ * `resolved`, so the caller does not treat it as decided at run time; anything
+ * else that expands has no path.
+ */
 function settle(
 	value: string,
 	home: string,
-	scratch?: string,
+	scratch: string | undefined,
+	startDirectory: string | undefined,
 ):
 	| { readonly path: string }
-	| { readonly unresolved: true; readonly scratch?: never }
-	| { readonly path: string; readonly scratch: true } {
+	| { readonly unresolved: true; readonly resolved?: never }
+	| { readonly path: string; readonly resolved: true } {
 	if (scratch !== undefined) {
 		const named = /^\$(?:\{NAMZU_SCRATCH\}|NAMZU_SCRATCH)(?=\/|$)/.exec(value)
 		const rest = named === null ? undefined : value.slice(named[0].length)
 		if (rest !== undefined && !/[$`~*?[{]/.test(rest)) {
-			return { path: resolve(scratch, `.${rest}`), scratch: true }
+			return { path: resolve(scratch, `.${rest}`), resolved: true }
 		}
 	}
-	if (value === '~') return { path: home }
-	if (value.startsWith('~/')) return { path: resolve(home, value.slice(2)) }
-	if (value.startsWith('~')) return { unresolved: true }
-	const variable = /^\$(?:\{HOME\}|HOME)(?=\/|$)/.exec(value)
-	if (variable !== null) return { path: resolve(home, `.${value.slice(variable[0].length)}`) }
-	if (/[$`]/.test(value)) return { unresolved: true }
-	return { path: value }
+	// `$PWD` and `${PWD}` name the directory the line starts in, which the shell
+	// fixes before the line runs, so a word carrying one reads as the same word
+	// with that directory spelled out. Every other expansion leaves a `$` behind
+	// and is therefore decided at run time.
+	const spelled =
+		startDirectory === undefined
+			? value
+			: value.replace(WORKING_DIRECTORY_VARIABLE, () => startDirectory)
+	const spelledOut = spelled !== value
+	if (spelledOut && /[$`]/.test(spelled)) return { unresolved: true }
+	if (spelled === '~') return spelledOut ? { path: home, resolved: true } : { path: home }
+	if (spelled.startsWith('~/')) {
+		const path = resolve(home, spelled.slice(2))
+		return spelledOut ? { path, resolved: true } : { path }
+	}
+	if (spelled.startsWith('~')) return { unresolved: true }
+	const variable = /^\$(?:\{HOME\}|HOME)(?=\/|$)/.exec(spelled)
+	if (variable !== null) {
+		const path = resolve(home, `.${spelled.slice(variable[0].length)}`)
+		return spelledOut ? { path, resolved: true } : { path }
+	}
+	if (/[$`]/.test(spelled)) return { unresolved: true }
+	return spelledOut ? { path: spelled, resolved: true } : { path: spelled }
 }
 
 /** The part of a glob path before the first segment that holds a glob character. */
@@ -207,9 +239,9 @@ export async function shellEscalations(
 			.map((value) => resolve(cwd, value))
 		for (const use of access.uses) {
 			for (const spelled of expandBraces(use.path)) {
-				const settled = settle(spelled, home, scratch)
+				const settled = settle(spelled, home, scratch, cwd)
 				const unresolved =
-					('scratch' in settled ? false : use.unresolved) || 'unresolved' in settled
+					('resolved' in settled ? false : use.unresolved) || 'unresolved' in settled
 				const base = 'path' in settled ? settled.path : spelled
 				// Where a relative path may start from. Usually the directory the
 				// line began in; after a literal `cd <relative>` also the directory

@@ -1,7 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
-- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines): a read-only line may spell its path with the start directory, `$PWD` or `${PWD}`, alone or as the leading part of a longer word, and is decided like the same path typed out (`$PWDfoo` and `${PWD:-.}` still ask). `.changeset/sdk-readonly-pwd-path.md`.
+- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines): a read-only line may spell its path with the start directory, `$PWD` or `${PWD}`, alone or as the leading part of a longer word, and is decided like the same path typed out; the outside-root floor reads the same variable as that directory, so `cat "$PWD/../secret"` is asked about exactly as `cat ../secret` is (`$PWDfoo` and `${PWD:-.}` still ask). `.changeset/sdk-readonly-pwd-path.md`.
 
 ## 2026-11-29
 - **Update** [Permission layers](cli/permission-layers.md#rules-as-lists): rule names resolve to the registered tool name in any case (`Agent` and `agent` both reach the `Agent` tool, so a deny written that way now refuses it); `Agent(name)` reads the sub-agent type and not the task text; `WebFetch(domain:host)` compares the parsed host, with `*.host` for subdomains, and `web_fetch` declares `urlArgument` so any URL rule tests the address and not the model's `prompt`. `.changeset/permission-rule-matching.md`.
