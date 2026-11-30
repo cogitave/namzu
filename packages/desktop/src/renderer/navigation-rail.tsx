@@ -173,7 +173,7 @@ function ScheduledRailButton({
 }
 
 /**
- * The Scheduled entry of the open sidebar: a full-width row after Projects, the clock and its name on
+ * The Scheduled entry of the open sidebar: a full-width row under New conversation, the clock and its name on
  * the left and the attention dot on the right. Drawn only once the engine has answered the schedule reads.
  */
 export function ScheduledSidebarRow({ active, onClick }: { active: boolean; onClick: () => void }) {

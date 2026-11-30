@@ -32,21 +32,28 @@ function filesMentioning(pattern: RegExp): string[] {
 }
 
 describe('where the schedule tools are registered', () => {
-	it('only the TUI integration builds them', () => {
+	it('only the TUI integration and the desktop host build them, and only the TUI builds the loops', () => {
 		expect(filesMentioning(/buildScheduleTools|buildSessionLoopTools/)).toEqual([
+			'commands/desktop-host-schedule-tool.ts',
 			'tui/schedule/integration.ts',
 		])
+		// A desktop conversation has no tick and no screen of its own: the schedule tool alone.
+		expect(filesMentioning(/buildSessionLoopTools|buildSessionTimerTools|buildWakeUpTool/)).toEqual(
+			['tui/schedule/integration.ts'],
+		)
 	})
 
 	it('only the App and the desktop host hand a session extra tools, and agent.ts adds them to the main registry alone', () => {
 		expect(filesMentioning(/extraTools:/)).toEqual(['commands/acp.ts', 'tui/App.tsx'])
-		// The desktop host hands over the skill-save tool alone: never the schedule tools.
+		// The desktop host hands over the skill-save tool and, when its host descriptor says a person
+		// can confirm on a card, the schedule tool: never the loops, timers or wake-up.
 		const acp = readFileSync(join(SRC, 'commands/acp.ts'), 'utf8')
 		const extra = acp.slice(
 			acp.indexOf('extraTools: ['),
 			acp.indexOf(']', acp.indexOf('extraTools: [')),
 		)
 		expect(extra).toContain('buildSaveSkillTool(')
+		expect(extra).toContain('host.mountsScheduleTool')
 		expect(extra).not.toMatch(/buildScheduleTools|buildSessionLoopTools/)
 		const agent = readFileSync(join(SRC, 'tui/agent.ts'), 'utf8')
 		const buildToolsAt = agent.indexOf('buildTools: () => {')

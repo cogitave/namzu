@@ -255,6 +255,11 @@ script — or from a model's own shell call — writes the job inert
 (`awaiting confirmation`), and the scheduler never runs it until someone runs
 `namzu schedule confirm <name>` on a terminal or confirms it in the TUI.
 
+**Desktop** is the second place that confirms what the model proposes. Its conversation has the same
+`schedule` tool, and the proposal is drawn as a card above the message box with the same facts as the terminal's
+review screen and two buttons, Cancel and Confirm; the job is saved by the same code and records `tool-confirmed`.
+See [Asking Namzu to schedule something](desktop-scheduled.md#asking-namzu-to-schedule-something).
+
 Asking in words in the TUI composer ("schedule this", "run it every day",
 "bunu her sabah çalıştır") only offers a [composer trigger](composer-triggers.md)
 — `Schedule? · alt+w: the agent proposes a job; you confirm it on screen` —

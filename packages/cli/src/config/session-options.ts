@@ -283,26 +283,80 @@ export interface HostDescriptor {
 	readonly isPal: boolean
 	/** One turn, then the session closes: a setting changed meanwhile cannot apply. */
 	readonly oneTurn: boolean
+	/**
+	 * The model is given the `schedule` tool, and a person confirms every job it proposes on this
+	 * host's own screen or card. Only a host with a person to answer has it; a host that cannot ask
+	 * never does, because a job runs later with nobody watching.
+	 */
+	readonly mountsScheduleTool: boolean
 }
 
 /** Every entry point that builds a session, as the descriptor it passes. */
 export const HOSTS = {
 	/** `namzu`, `namzu resume`: a person at the terminal. */
-	terminal: { canAsk: true, hasScreenOwner: true, isPal: false, oneTurn: false },
+	terminal: {
+		canAsk: true,
+		hasScreenOwner: true,
+		isPal: false,
+		oneTurn: false,
+		mountsScheduleTool: true,
+	},
 	/** `namzu acp --desktop`: the desktop app draws the cards. */
-	acpDesktop: { canAsk: true, hasScreenOwner: true, isPal: false, oneTurn: false },
+	acpDesktop: {
+		canAsk: true,
+		hasScreenOwner: true,
+		isPal: false,
+		oneTurn: false,
+		mountsScheduleTool: true,
+	},
 	/** `namzu acp` for any other client: no card to ask on. */
-	acpBare: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: false },
+	acpBare: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: false,
+		mountsScheduleTool: false,
+	},
 	/** A Pal conversation over ACP: its own computer behind the same tool name. */
-	pal: { canAsk: false, hasScreenOwner: false, isPal: true, oneTurn: false },
+	pal: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: true,
+		oneTurn: false,
+		mountsScheduleTool: false,
+	},
 	/** `namzu exec`, `namzu -p`. */
-	exec: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	exec: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		mountsScheduleTool: false,
+	},
 	/** `namzu exec --json`. */
-	execJson: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	execJson: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		mountsScheduleTool: false,
+	},
 	/** `namzu drain`: a durable background resume. */
-	drain: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	drain: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		mountsScheduleTool: false,
+	},
 	/** A scheduled run. */
-	scheduled: { canAsk: false, hasScreenOwner: false, isPal: false, oneTurn: true },
+	scheduled: {
+		canAsk: false,
+		hasScreenOwner: false,
+		isPal: false,
+		oneTurn: true,
+		mountsScheduleTool: false,
+	},
 } as const satisfies Record<string, HostDescriptor>
 
 /** The part of the configuration the capability options read. */

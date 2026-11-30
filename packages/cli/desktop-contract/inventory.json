@@ -11,7 +11,8 @@
         "namzu/tasks"
       ],
       "optionalCapabilities": [
-        "namzu/browser-pane"
+        "namzu/browser-pane",
+        "namzu/schedule-card"
       ],
       "clientInfoName": "namzu-desktop"
     },

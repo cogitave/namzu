@@ -220,3 +220,63 @@ it('leaves a plain question without a skill', async () => {
 	await owner.cancel(session.id)
 	await sent
 })
+
+const SCHEDULE_CARD = {
+	action: 'create',
+	name: 'weekday-report',
+	when: 'at 09:00 on Monday through Friday (UTC)',
+	nextRuns: ['2026-12-01T09:00:00.000Z'],
+	folder: '/work/project',
+	kind: 'agent',
+	model: 'deepseek/deepseek-chat',
+	prompt: 'List the TODO comments.',
+	permissions: {
+		rules: ['allow read'],
+		unmatched: 'deny',
+		execution: 'host',
+		network: false,
+		changes: false,
+	},
+	budget: { maxIterations: 20, tokenBudget: 200000, timeoutSeconds: 900 },
+	warnings: [],
+	findings: [],
+	fullText: 'PROPOSED BY THE MODEL, NOT BY YOU',
+	proposedByModel: true,
+}
+
+it('carries a scheduled task the model proposed on the waiting request, and only an answer to it creates', async () => {
+	const { owner, question, wait } = harness({
+		FIXTURE_SCHEDULE_REVIEW: JSON.stringify(SCHEDULE_CARD),
+	})
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	const asked = question()
+	const sent = owner.send(session.id, 'remind me every weekday')
+	const request = await asked
+	expect(request.scheduleReview).toMatchObject({ name: 'weekday-report', kind: 'agent' })
+	// It waits for the person, and no approval (a standing "allow" included) answers it.
+	expect(owner.needsYou()).toEqual([session.id])
+	expect(() => owner.respondPermission(session.id, request.id, { outcome: 'approve_all' })).toThrow(
+		'answer it with its own card',
+	)
+	const cleared = wait(
+		(event) => event.kind === 'permission-cleared' && event.requestId === request.id,
+	)
+	await owner.answerQuestion(session.id, request.id, {
+		kind: 'answer',
+		answers: [{ questionId: 'schedule-review', selectedOptionIds: ['create'] }],
+	})
+	await cleared
+	await sent
+})
+
+it('drops a schedule card that does not read in full, so the host is told it was skipped', async () => {
+	const { owner } = harness({
+		FIXTURE_SCHEDULE_REVIEW: JSON.stringify({ ...SCHEDULE_CARD, permissions: { rules: [] } }),
+	})
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	// The host is told "skipped" at once, so its turn ends and nothing waits for the person.
+	await owner.send(session.id, 'remind me')
+	expect(owner.needsYou()).toEqual([])
+})

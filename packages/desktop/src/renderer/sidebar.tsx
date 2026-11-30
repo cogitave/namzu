@@ -123,7 +123,7 @@ export function Sidebar({
 }: {
 	/** The controls the rail holds while the sidebar is collapsed: Settings and the update button. */
 	foot?: ReactNode
-	/** The Scheduled row, drawn right after the Projects section. */
+	/** The Scheduled row, drawn in the top navigation group, right after New conversation. */
 	scheduled?: ReactNode
 	/** False until the first list of projects has arrived; the empty hint waits for it. */
 	projectsLoaded?: boolean
@@ -355,6 +355,7 @@ export function Sidebar({
 					<SquarePenIcon aria-hidden="true" />
 					New conversation
 				</button>
+				{scheduled}
 				<div className="sidebar-scroll">
 					{pals}
 					<SidebarSection
@@ -517,7 +518,6 @@ export function Sidebar({
 							)}
 						</nav>
 					</SidebarSection>
-					{scheduled}
 					{archiveSectionVisible({
 						view: archiveView,
 						recents: recent.length,
