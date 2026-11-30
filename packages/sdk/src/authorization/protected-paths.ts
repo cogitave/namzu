@@ -32,11 +32,22 @@ export const PROTECTED_DIRECTORIES: readonly string[] = [
 	'.devcontainer',
 	'.yarn',
 	'.mvn',
+	// Credential homes: a key, token or kubeconfig written here is used later
+	// by every command that signs in with it.
+	'.ssh',
+	'.aws',
+	'.azure',
+	'.gnupg',
+	'.kube',
+	'.docker',
 ]
 
 /** Directory sequences; the segments must be adjacent. */
 export const PROTECTED_NESTED_DIRECTORIES: readonly (readonly string[])[] = [
 	['.config', 'git'],
+	['.config', 'gh'],
+	['.config', 'glab-cli'],
+	['.config', 'gcloud'],
 	// A skill, agent or command folder is read back as instructions, and a
 	// skill's hooks run commands. `.agents/skills` is one of the folders Namzu
 	// loads skills from, at every level from the checkout root down.
