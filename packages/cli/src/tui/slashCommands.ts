@@ -268,6 +268,8 @@ export type SlashAction =
 	 */
 	/** `instructions` is the free text after `/compact`, in the person's words. */
 	| { kind: 'compact'; instructions?: string }
+	/** Show or change the automatic-compaction switch for this conversation. */
+	| { kind: 'autocompact'; args: readonly string[] }
 	/**
 	 * Draw where the context goes. Async in App because the instruction files,
 	 * skills and agents are read from disk to size them.
@@ -1954,6 +1956,21 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 			const instructions = args.join(' ').trim()
 			return instructions.length > 0 ? { kind: 'compact', instructions } : { kind: 'compact' }
 		},
+	},
+	{
+		name: 'autocompact',
+		modelRun: 'confirm',
+		immediate: true,
+		description:
+			'Turn automatic compaction on or off, or set its size: /autocompact [on|off|auto|<tokens>].',
+		help: {
+			usage: ['/autocompact [on|off|auto|<tokens>]'],
+			details: [
+				'With nothing after it, says whether automatic compaction is on and where it starts.',
+				'off stops the compaction the context size starts; /compact still works, and a prompt the provider refuses as too large is shortened once and retried. A size such as 200k turns it on at that many tokens. auto goes back to the saved settings. Affects this conversation only; the saved choice is compaction.autoCompact.',
+			],
+		},
+		action: (_ctx, args) => ({ kind: 'autocompact', args }),
 	},
 	{
 		name: 'copy',

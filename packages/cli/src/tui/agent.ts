@@ -1,6 +1,7 @@
 import { childScratchpadFact } from '../context/subagent-scratchpad-fact.js'
 import { debugRequested } from '../debug-requested.js'
 import { isDefaultAccountId } from '../integrations/accounts/binding.js'
+import { autoCompactOverride } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveIdleCompactionMinTokens } from '../integrations/compaction/idle-compaction.js'
 import {
 	createGenerateImageTool,
@@ -5069,7 +5070,9 @@ export async function createAgentSession(
 					}
 				: {}),
 			...(modelEnvironment.effort ? { defaultEffort: modelEnvironment.effort } : {}),
-			...(options.compaction?.autoCompactWindowTokens !== undefined
+			...(options.compaction?.autoCompactWindowTokens !== undefined ||
+			options.compaction?.autoCompact === false ||
+			options.compaction?.autoCompactPercent !== undefined
 				? { compactionConfig: compactionConfigFor(options.compaction) }
 				: {}),
 			maxIterations: options.limits?.maxIterations,
@@ -7166,7 +7169,7 @@ export async function createAgentSession(
 			return reasoningEffortDefault
 		},
 		...(reasoningSettled ? { reasoningSettled } : {}),
-		...(options.compaction?.idleCompaction !== false
+		...(options.compaction?.idleCompaction !== false && options.compaction?.autoCompact !== false
 			? {
 					idleCompaction: {
 						minTokens: resolveIdleCompactionMinTokens(
@@ -9607,7 +9610,21 @@ export const DEFAULT_SOFT_TARGET_HEADROOM = 0.05
  * one, and the headroom: the project's own (zero included) or, for the
  * salience strategy only, {@link DEFAULT_SOFT_TARGET_HEADROOM}.
  */
-export function compactionConfigFor(compaction: CompactionCliConfig | undefined): CompactionConfig {
+export function compactionConfigFor(saved: CompactionCliConfig | undefined): CompactionConfig {
+	// What `/autocompact` set for this conversation outranks the saved settings.
+	const now = autoCompactOverride()
+	const compaction: CompactionCliConfig | undefined =
+		now.autoCompact === undefined && now.autoCompactWindowTokens === undefined
+			? saved
+			: {
+					...saved,
+					...(now.autoCompact !== undefined ? { autoCompact: now.autoCompact } : {}),
+					...(now.autoCompactWindowTokens === null
+						? { autoCompactWindowTokens: undefined }
+						: now.autoCompactWindowTokens !== undefined
+							? { autoCompactWindowTokens: now.autoCompactWindowTokens }
+							: {}),
+				}
 	const strategy = compaction?.strategy ?? COMPACTION_CONFIG.strategy
 	const headroom =
 		compaction?.softTargetHeadroom ??
@@ -9624,6 +9641,10 @@ export function compactionConfigFor(compaction: CompactionCliConfig | undefined)
 			: {}),
 		...(compaction?.autoCompactWindowTokens !== undefined
 			? { autoCompactWindowTokens: compaction.autoCompactWindowTokens }
+			: {}),
+		...(compaction?.autoCompact === false ? { autoCompact: false } : {}),
+		...(compaction?.autoCompactPercent !== undefined
+			? { triggerThreshold: compaction.autoCompactPercent / 100 }
 			: {}),
 		...(compaction?.modelSummary !== undefined ? { modelSummary: compaction.modelSummary } : {}),
 	}

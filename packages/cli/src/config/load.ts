@@ -37,6 +37,8 @@ import {
 	resolveAutoCompactWindowSetting,
 	shellHookEnvProblems,
 } from '@namzu/sdk'
+import { readSwitch } from '../integrations/auto-update/policy.js'
+import { parseAutoCompactPercent } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
 import { type PolicyEntry, policyEntryProblem } from '../integrations/plugins/fetch/policy.js'
 import { ALL_PROVIDER_IDS } from '../integrations/providers/registry.js'
@@ -1493,6 +1495,8 @@ const CONFIG_READERS: ConfigReaders = {
 			strategy?: unknown
 			softTargetHeadroom?: unknown
 			autoCompactWindowTokens?: unknown
+			autoCompact?: unknown
+			autoCompactPercent?: unknown
 			recallEvidence?: unknown
 			resolveEvidenceQueries?: unknown
 			retainedToolPreviewChars?: unknown
@@ -1510,6 +1514,8 @@ const CONFIG_READERS: ConfigReaders = {
 				key !== 'strategy' &&
 				key !== 'softTargetHeadroom' &&
 				key !== 'autoCompactWindowTokens' &&
+				key !== 'autoCompact' &&
+				key !== 'autoCompactPercent' &&
 				key !== 'contextWindowTokens' &&
 				key !== 'consolidate' &&
 				key !== 'recallEvidence' &&
@@ -1531,6 +1537,18 @@ const CONFIG_READERS: ConfigReaders = {
 		) {
 			return invalidConfigValue(context, ['deduplicateObservations'], 'must be true or false')
 		}
+		if (raw.autoCompact !== undefined && typeof raw.autoCompact !== 'boolean')
+			return invalidConfigValue(context, ['autoCompact'], 'must be true or false')
+		if (
+			raw.autoCompactPercent !== undefined &&
+			(typeof raw.autoCompactPercent !== 'number' ||
+				parseAutoCompactPercent(raw.autoCompactPercent) === undefined)
+		)
+			return invalidConfigValue(
+				context,
+				['autoCompactPercent'],
+				'must be a percent of the window from 1 to 100, such as 70',
+			)
 		if (raw.recallEvidence !== undefined && typeof raw.recallEvidence !== 'boolean')
 			return invalidConfigValue(context, ['recallEvidence'], 'must be true or false')
 		if (raw.resolveEvidenceQueries !== undefined && typeof raw.resolveEvidenceQueries !== 'boolean')
@@ -1630,6 +1648,10 @@ const CONFIG_READERS: ConfigReaders = {
 				: {}),
 			...(autoCompactWindow?.tokens !== undefined
 				? { autoCompactWindowTokens: autoCompactWindow.tokens }
+				: {}),
+			...(raw.autoCompact !== undefined ? { autoCompact: raw.autoCompact } : {}),
+			...(raw.autoCompactPercent !== undefined
+				? { autoCompactPercent: raw.autoCompactPercent }
 				: {}),
 			...(raw.contextWindowTokens !== undefined
 				? { contextWindowTokens: raw.contextWindowTokens }
@@ -3405,6 +3427,37 @@ function readEnv(env: NodeJS.ProcessEnv): {
 } {
 	const config: MutableConfig = {}
 	const variables: EnvVariablesUsed = {}
+	// Two more compaction variables, each deciding only its own member.
+	const compactionFromEnv: { autoCompact?: boolean; autoCompactPercent?: number } = {}
+	const disableAutoCompact = env.NAMZU_DISABLE_AUTO_COMPACT
+	if (disableAutoCompact !== undefined) {
+		const disabled = readSwitch(disableAutoCompact)
+		if (disabled === true) {
+			compactionFromEnv.autoCompact = false
+		} else if (disabled === undefined && disableAutoCompact.trim() !== '') {
+			configWarnings.add(
+				`NAMZU_DISABLE_AUTO_COMPACT="${disableAutoCompact.slice(0, 32).replace(/[^\w.% -]+/g, '?')}" isn't a switch (use 1, true, yes or on), so Namzu ignores it.`,
+			)
+		}
+	}
+	const autoCompactPercentWritten = env.NAMZU_AUTOCOMPACT_PCT
+	if (autoCompactPercentWritten !== undefined) {
+		const percent = parseAutoCompactPercent(autoCompactPercentWritten)
+		if (percent === undefined) {
+			configWarnings.add(
+				`NAMZU_AUTOCOMPACT_PCT="${autoCompactPercentWritten.slice(0, 32).replace(/[^\w.% -]+/g, '?')}" isn't a percent of the window from 1 to 100, so Namzu ignores it.`,
+			)
+		} else {
+			compactionFromEnv.autoCompactPercent = percent
+		}
+	}
+	if (Object.keys(compactionFromEnv).length > 0) {
+		config.compaction = { ...compactionFromEnv }
+		variables.compaction =
+			compactionFromEnv.autoCompact === false
+				? 'NAMZU_DISABLE_AUTO_COMPACT'
+				: 'NAMZU_AUTOCOMPACT_PCT'
+	}
 	for (const key of ['limits', 'compaction'] as const) {
 		const variable = ENV_VARIABLE_NAMES[key]
 		if (!variable || env[variable] === undefined) continue
@@ -3415,7 +3468,7 @@ function readEnv(env: NodeJS.ProcessEnv): {
 			const written = resolveAutoCompactWindowSetting(env[variable] as string, variable)
 			if (written.warning) configWarnings.add(written.warning)
 			if (written.tokens === undefined) continue
-			config.compaction = { autoCompactWindowTokens: written.tokens }
+			config.compaction = { ...config.compaction, autoCompactWindowTokens: written.tokens }
 			variables[key] = variable
 			continue
 		}

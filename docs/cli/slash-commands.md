@@ -64,6 +64,7 @@ spelling.
 | `/review` | Choose a review target, or provide custom instructions: /review [instructions]. |
 | `/mcp` | Show connection state, tool counts, failures and the servers still connecting; `/mcp tools` lists tool names. `/mcp details` is equivalent. |
 | `/diff` | Show what is uncommitted in this working tree, grouped per file with its line counts and the changed lines, drawn like an edit's result (line-number gutter, full-width green and red rows, changed words highlighted, three lines of context). |
+| `/autocompact` | Show or change automatic compaction for this conversation: `/autocompact [on\|off\|auto\|<tokens>]`. |
 | `/compact` | Summarise the older half of this conversation to free up context. `/compact <what to keep>` says what the summary must keep. |
 | `/btw <question>` | Ask a quick side question while the main work goes on. The [small model](small-model.md) answers from the recent conversation (the latest prompts and replies, cut short, without tool output) and cannot read files or run commands; the question and the answer are shown once and are not added to the conversation. It also works during a turn. |
 | `/plan [description]` | Switch this conversation to plan mode (the same as choosing it in `/permissions`). With a description, it is sent as your next message once the mode is on. In plan mode already, `/plan` says so. |
@@ -190,7 +191,7 @@ built-in or from the kernel, declares no class.
 | Class | What happens | Commands |
 |---|---|---|
 | `run` | The model runs it at once and the answer is shown as if you had typed it. | `help`, `status`, `cost`, `context`, `doctor`, `release notes`, `hooks`, `diff`, `workflows`, `tasks list`, `mcp` (not its prompt and resource forms), `copy`, and the read forms below |
-| `confirm` | You are asked first, with the exact line (“Do you want to run /goal write the changelog?”). On no, nothing runs. | `goal`, `schedule`, `loop`, `fast`, `ultrafast`, `effort`, `hypermode`, `orchestrate`, `model`, `plan`, `compact`, `clear`, `new`, `branch`, `fork`, `worktree`, `rewind`, `undo`, `checkpoint`, `restore`, `memory`, `skills`, `resume`, `abandon`, `review`, `init`, `paste`, `export`, `recap`, `btw`, `theme`, `tui`, `vim`, `raw`, `rename` |
+| `confirm` | You are asked first, with the exact line (“Do you want to run /goal write the changelog?”). On no, nothing runs. | `goal`, `schedule`, `loop`, `fast`, `ultrafast`, `effort`, `hypermode`, `orchestrate`, `model`, `plan`, `compact`, `autocompact`, `clear`, `new`, `branch`, `fork`, `worktree`, `rewind`, `undo`, `checkpoint`, `restore`, `memory`, `skills`, `resume`, `abandon`, `review`, `init`, `paste`, `export`, `recap`, `btw`, `theme`, `tui`, `vim`, `raw`, `rename` |
 | `never` | The model does not run it and does not ask. It tells you to type the command yourself, naming it. | `setup`, `config`, `settings`, `peers`, `browser`, `feedback`, `archive`, `unarchive`, `exit`, `add dir`, `plugin`, `plugins`, `login`, `auth`, `logout`, `terminal setup`, `permissions` |
 
 A command that both reads and changes takes the class of the form that was

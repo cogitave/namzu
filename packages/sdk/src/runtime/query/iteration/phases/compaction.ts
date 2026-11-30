@@ -852,6 +852,8 @@ async function runCompactionCheckInner(
 	const configured = ctx.compactionConfig
 	if (!configured) return
 	if (configured.strategy === 'disabled') return
+	// Automatic compaction off: only a pass the provider forced (an overflow) runs.
+	if (configured.autoCompact === false && !options?.force) return
 	const deepened = options?.deeper ? deepenConfig(configured, ctx.recorder.messages) : configured
 
 	const measured = measureContext(ctx)
