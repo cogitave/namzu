@@ -8,7 +8,55 @@
  * else in the folder's block is dropped, with a note, never half applied.
  */
 
-import { isCredentialEnvKey, setDeliberateEnvKeys } from '@namzu/sdk'
+// The SDK entry point is not imported at the top: `--version`, root help and a retired command
+// reach this file and must load no SDK code. The name test below is a pinned copy of the SDK's
+// (a test holds both to the same answers), and the shell scrub's list is set through a lazy import.
+
+/** Key-name patterns that mark a variable credential-shaped; a copy of the SDK's table. */
+const CREDENTIAL_KEY_PATTERNS: readonly RegExp[] = [
+	/KEY/i,
+	/SECRET/i,
+	/TOKEN/i,
+	/PASSWORD/i,
+	/PASSWD/i,
+	/CREDENTIAL/i,
+	/(^|_)AUTH(_|$)/i,
+	/PRIVATE/i,
+	/SESSION_ID/i,
+	/COOKIE/i,
+	/SIGNATURE/i,
+	/(^|_)PAT(_|$)/i,
+]
+
+/** Credential-bearing names none of the patterns match; a copy of the SDK's list. */
+const CREDENTIAL_KEY_EXACT: ReadonlySet<string> = new Set([
+	'AWS_SESSION_TOKEN',
+	'AWS_SECURITY_TOKEN',
+	'GOOGLE_APPLICATION_CREDENTIALS',
+	'NPM_CONFIG__AUTH',
+	'GH_ENTERPRISE_TOKEN',
+	'DOCKER_AUTH_CONFIG',
+	'KUBECONFIG',
+	'NETRC',
+])
+
+function isCredentialEnvKey(key: string): boolean {
+	if (CREDENTIAL_KEY_EXACT.has(key.toUpperCase())) return true
+	return CREDENTIAL_KEY_PATTERNS.some((pattern) => pattern.test(key))
+}
+
+/** Settles once the scrub's kept-names list holds what the last apply exported. */
+let deliberateSettled: Promise<void> = Promise.resolve()
+/** Whether the scrub's list currently holds names this module registered. */
+let deliberateRegistered = false
+
+/** Resolves when the shell scrub has been told the names the last `applySettingsEnv` set. */
+export function deliberateEnvKeysSettled(): Promise<void> {
+	return deliberateSettled
+}
+
+/** The name test this module uses, exported so a test can hold it to the SDK's answers. */
+export { isCredentialEnvKey as isCredentialEnvKeyCopy }
 
 /** A name an exported variable may have: what every shell accepts. */
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -284,6 +332,11 @@ export function applySettingsEnv(
 	// Written on purpose, so the shell tool's inherited-credential scrub leaves them in. A
 	// folder's block never carries a credential-shaped name (refused above), so this only
 	// ever lets through what the user's own or the managed file set.
-	if (target === process.env) setDeliberateEnvKeys(set)
+	// An empty block with nothing registered before it leaves the SDK unloaded.
+	if (target === process.env && (set.length > 0 || deliberateRegistered)) {
+		deliberateRegistered = set.length > 0
+		const names = [...set]
+		deliberateSettled = import('@namzu/sdk').then((sdk) => sdk.setDeliberateEnvKeys(names))
+	}
 	return set
 }

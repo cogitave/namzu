@@ -8,7 +8,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isCredentialEnvKey } from '@namzu/sdk'
 import { ConfigValueError, loadConfig, takeConfigWarnings } from './load.js'
 import { findSetting } from './setting-cli.js'
-import { applySettingsEnv, folderMaySetEnv } from './settings-env.js'
+import {
+	applySettingsEnv,
+	deliberateEnvKeysSettled,
+	folderMaySetEnv,
+	isCredentialEnvKeyCopy,
+} from './settings-env.js'
 
 const deliberate = vi.hoisted(() => vi.fn())
 vi.mock('@namzu/sdk', async (importOriginal) => ({
@@ -298,11 +303,13 @@ describe('applySettingsEnv', () => {
 describe('applySettingsEnv and the shell tool scrub', () => {
 	afterEach(() => applySettingsEnv(undefined))
 
-	it('tells the shell tool the names were written on purpose, so a credential-shaped one is kept', () => {
+	it('tells the shell tool the names were written on purpose, so a credential-shaped one is kept', async () => {
 		deliberate.mockClear()
 		applySettingsEnv({ DEPLOY_TOKEN: 'x', FEATURE: '1' })
+		await deliberateEnvKeysSettled()
 		expect(deliberate).toHaveBeenLastCalledWith(['DEPLOY_TOKEN', 'FEATURE'])
 		applySettingsEnv(undefined)
+		await deliberateEnvKeysSettled()
 		expect(deliberate).toHaveBeenLastCalledWith([])
 	})
 
@@ -311,6 +318,41 @@ describe('applySettingsEnv and the shell tool scrub', () => {
 		applySettingsEnv({ DEPLOY_TOKEN: 'x' }, {})
 		expect(deliberate).not.toHaveBeenCalled()
 		applySettingsEnv(undefined, {})
+	})
+})
+
+describe('the start-up copy of the credential-name test', () => {
+	it.each([
+		'PATH',
+		'HOME',
+		'API_KEY',
+		'api_key',
+		'MY_TOKEN',
+		'PASSWORD',
+		'DB_PASSWD',
+		'SECRET',
+		'GH_PAT',
+		'PATH_X',
+		'AUTH',
+		'X_AUTH_Y',
+		'AUTHOR',
+		'SESSION_ID',
+		'COOKIE',
+		'SIGNATURE',
+		'KUBECONFIG',
+		'kubeconfig',
+		'NETRC',
+		'AWS_SESSION_TOKEN',
+		'NPM_CONFIG__AUTH',
+		'GOOGLE_APPLICATION_CREDENTIALS',
+		'DOCKER_AUTH_CONFIG',
+		'PRIVATE_X',
+		'FEATURE',
+		'NODE_ENV',
+		'PATIENT',
+		'',
+	])('answers as the SDK does for %s', (name) => {
+		expect(isCredentialEnvKeyCopy(name)).toBe(isCredentialEnvKey(name))
 	})
 })
 
