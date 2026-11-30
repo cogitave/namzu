@@ -83,10 +83,10 @@ describe('file rules read as paths', () => {
 		}
 		expect(decide(table, 'notebook_edit', 'ok/a.ipynb').decision).toBe('allow')
 		expect(decide(table, 'notebook_edit', 'other/a.ipynb').decision).toBe('review')
-		// a rule on edit only: read stays a separate family
+		// a read deny also refuses the tools that change a file, notebook_edit among them
 		expect(
 			decide({ read: { 'private/**': 'deny' } }, 'notebook_edit', 'private/a.ipynb').decision,
-		).toBe('review')
+		).toBe('deny')
 	})
 
 	it('ask for review and say which rule and path decided', () => {
