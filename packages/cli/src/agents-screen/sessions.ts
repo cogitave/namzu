@@ -33,6 +33,8 @@ export function agentsInput(
 	roster: Roster,
 	git: (workspaceId: string) => WorkspaceGit | undefined = () => undefined,
 	home?: string,
+	/** The slots whose current turn the person stopped from the screen; their rows show as stopped. */
+	interrupted: ReadonlySet<string> = new Set(),
 ): { workspaces: WorkspaceInput[]; sessions: SessionInput[] } {
 	const shorten = (path: string): string =>
 		home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path
@@ -53,6 +55,8 @@ export function agentsInput(
 			workspaceId: entry.workspaceId,
 			name: entry.peerName ?? entry.label,
 			state: sessionState(entry),
+			...(interrupted.has(entry.slot) ? { interrupted: true } : {}),
+			...(entry.pinned ? { pinned: true } : {}),
 			...(entry.limited
 				? { detail: 'may be limited' }
 				: entry.detail

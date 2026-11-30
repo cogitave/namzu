@@ -29,6 +29,8 @@ export type InputAction =
 	| { readonly type: 'mode'; readonly mode: InputMode }
 	| { readonly type: 'nav'; readonly key: NavKey; readonly from: KeyContext }
 	| { readonly type: 'mouse'; readonly mouse: MouseEvent }
+	/** A bracketed paste while the agents screen has the keyboard: one block of text, never keys. */
+	| { readonly type: 'paste'; readonly text: string }
 
 /** A pointer event in screen cells, counted from 0. */
 export interface MouseEvent {
@@ -67,6 +69,9 @@ const MODE_KEYS: Readonly<Record<string, InputMode>> = {
 export class InputRouter {
 	private mode: InputMode = 'terminal'
 	private pasting = false
+	/** What a paste onto the agents screen has gathered so far. */
+	private screenPaste = ''
+	private screenPasting = false
 	private carry = ''
 	private capturing = false
 	/** The agents screen has the keyboard: Esc and Enter reach the host as keys, and the keyboard never goes to a session. */
@@ -91,6 +96,10 @@ export class InputRouter {
 	/** On while the agents screen is up: every key is the host's, the prefix's command included. */
 	setScreenKeys(on: boolean): void {
 		this.screenKeys = on
+		if (!on) {
+			this.screenPasting = false
+			this.screenPaste = ''
+		}
 		if (on && this.mode === 'terminal') this.mode = 'navigate'
 	}
 
@@ -141,6 +150,28 @@ export class InputRouter {
 					pending += PASTE_BEGIN
 					i += PASTE_BEGIN.length
 					this.pasting = true
+					continue
+				}
+			}
+			if (this.screenKeys && !this.capturing) {
+				if (this.screenPasting) {
+					const end = chunk.indexOf(PASTE_END, i)
+					if (end < 0) {
+						this.screenPaste += chunk.slice(i)
+						i = chunk.length
+					} else {
+						this.screenPaste += chunk.slice(i, end)
+						i = end + PASTE_END.length
+						this.screenPasting = false
+						flush()
+						actions.push({ type: 'paste', text: this.screenPaste })
+						this.screenPaste = ''
+					}
+					continue
+				}
+				if (chunk.startsWith(PASTE_BEGIN, i)) {
+					this.screenPasting = true
+					i += PASTE_BEGIN.length
 					continue
 				}
 			}

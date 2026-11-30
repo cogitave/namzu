@@ -127,6 +127,10 @@ export type SlashAction =
 	| { kind: 'peers'; args: readonly string[] }
 	/** `/team`: the teammates and the team's tasks, or stop one. */
 	| { kind: 'team'; args: readonly string[] }
+	/** Stop one agent, workflow, teammate or background task by the id the agents screen names it with. */
+	| { kind: 'stop-node'; id: string }
+	/** Send a line to one agent or teammate by the id the agents screen names it with. */
+	| { kind: 'tell-node'; id: string; text: string }
 	/** Open the list of this conversation's workflow runs. */
 	| { kind: 'workflows' }
 	/** Open the Background dialog: this session's commands, monitors and subagents. */
@@ -1124,6 +1128,31 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		description: 'List your teammates and what each is on, or stop one.',
 		help: { usage: ['/team', '/team tasks', '/team stop <name>'] },
 		action: (_ctx, args) => ({ kind: 'team', args }),
+	},
+	{
+		name: 'stop',
+		modelRun: 'never',
+		immediate: true,
+		discoverable: false,
+		description:
+			'Stop one agent, workflow, teammate or background task by its id (the agents screen types this).',
+		help: { usage: ['/stop <id>'] },
+		action: (_ctx, args) =>
+			args.length === 1
+				? { kind: 'stop-node', id: args[0] as string }
+				: { kind: 'message', role: 'system', content: 'Usage: /stop <id>' },
+	},
+	{
+		name: 'tell',
+		modelRun: 'never',
+		immediate: true,
+		discoverable: false,
+		description: 'Send a line to one agent or teammate by its id (the agents screen types this).',
+		help: { usage: ['/tell <id> <message>'] },
+		action: (_ctx, args) =>
+			args.length >= 2
+				? { kind: 'tell-node', id: args[0] as string, text: args.slice(1).join(' ') }
+				: { kind: 'message', role: 'system', content: 'Usage: /tell <id> <message>' },
 	},
 	{
 		name: 'workflows',

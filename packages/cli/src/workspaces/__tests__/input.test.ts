@@ -251,6 +251,15 @@ describe('InputRouter', () => {
 			expect(r.current).toBe('navigate')
 		})
 
+		it('hands a bracketed paste over as one block, even across chunks and with Enter or Esc inside', () => {
+			const r = screen()
+			expect(r.feed('\x1b[200~line one\r')).toEqual([])
+			expect(r.feed('line\x1btwo\x1b[201~x')).toEqual([
+				{ type: 'paste', text: 'line one\rline\x1btwo' },
+				{ type: 'nav', key: { kind: 'char', char: 'x' }, from: 'navigate' },
+			])
+		})
+
 		it('gives the old behaviour back once the screen is off', () => {
 			const r = screen()
 			r.setScreenKeys(false)

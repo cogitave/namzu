@@ -57,6 +57,11 @@ export interface AgentNode {
 
 export interface SessionRow {
 	readonly key: string
+	/** The workspace the session belongs to, whichever group draws it. */
+	readonly workspaceId: string
+	readonly workspaceName: string
+	/** Kept at the top in the Pinned group. */
+	readonly pinned: boolean
 	readonly name: string
 	/** What the session reported about itself. */
 	readonly state: AgentState
@@ -72,8 +77,18 @@ export interface SessionRow {
 	readonly folded: boolean
 }
 
+/** What a group is: a workspace, the Pinned group, or one of the state bands (Needs input, Working, Completed). */
+export type GroupKind = 'workspace' | 'pinned' | 'band'
+
+/** How the list is grouped: by workspace, or by what wants the person (state bands). */
+export type Grouping = 'workspace' | 'state'
+
+export const PINNED_GROUP = 'group:pinned'
+
 export interface WorkspaceGroup {
 	readonly id: string
+	/** Absent means a workspace. */
+	readonly kind?: GroupKind
 	readonly name: string
 	readonly path: string
 	readonly branch: string | undefined
@@ -91,7 +106,10 @@ export interface StatusCounts {
 }
 
 export interface AgentsModel {
+	/** Every group the list draws, in order (Pinned first when there is one). */
 	readonly workspaces: readonly WorkspaceGroup[]
+	/** How many workspaces there are, whichever way the list is grouped. */
+	readonly workspaceCount: number
 	readonly counts: StatusCounts
 	readonly sessions: number
 	/** Agents and teammates that are not finished, over every session. */
@@ -112,6 +130,9 @@ export interface SessionInput {
 	readonly workspaceId: string
 	readonly name: string
 	readonly state: AgentState
+	/** The person stopped its current turn: the row shows it as stopped while its agents stay listed. */
+	readonly interrupted?: boolean
+	readonly pinned?: boolean
 	readonly detail?: string
 	readonly since: number
 	/** What the session published about its own agents, as read from its record. */
@@ -121,6 +142,8 @@ export interface SessionInput {
 export interface ModelOptions {
 	/** Sessions whose folded state the person chose: true folds, false opens. The rest follow the default. */
 	readonly folds?: ReadonlyMap<string, boolean>
+	/** Workspaces (the default) or state bands; pinned sessions lead in both. */
+	readonly grouping?: Grouping
 }
 
 /** An agent or teammate that is still part of the work. */
@@ -187,17 +210,23 @@ export function buildAgentsModel(
 	options: ModelOptions = {},
 ): AgentsModel {
 	const rows = new Map<string, SessionRow[]>()
+	const workspaceNames = new Map(workspaces.map((ws) => [ws.id, ws.name]))
 	for (const input of sessions) {
 		// A session that has ended has no agents: what its record last said is not shown.
 		const nodes = input.state === 'stopped' ? [] : buildNodes(input.nodes ?? [])
-		let shown = input.state
+		const own: AgentState =
+			input.interrupted === true && input.state !== 'stopped' ? 'stopped' : input.state
+		let shown = own
 		for (const node of nodes) shown = worseState(shown, node.shown)
 		const defaultFolded = !(shown === 'needs-you' || shown === 'working')
 		const chosen = options.folds?.get(input.key)
 		const row: SessionRow = {
 			key: input.key,
+			workspaceId: input.workspaceId,
+			workspaceName: workspaceNames.get(input.workspaceId) ?? '',
+			pinned: input.pinned === true,
 			name: sanitizeLine(input.name, 80),
-			state: input.state,
+			state: own,
 			shown,
 			detail: input.detail === undefined ? undefined : sanitizeLine(input.detail, 160),
 			since: input.since,
@@ -210,10 +239,13 @@ export function buildAgentsModel(
 		rows.set(input.workspaceId, list)
 	}
 
+	const sorted = (list: SessionRow[]): SessionRow[] =>
+		newestFirst([...list]).sort((a, b) => LIST_ORDER[a.shown] - LIST_ORDER[b.shown])
+	const pinned = sorted([...rows.values()].flat().filter((row) => row.pinned))
+	const unpinned = (list: readonly SessionRow[]): SessionRow[] => list.filter((row) => !row.pinned)
+
 	const groups: WorkspaceGroup[] = workspaces.map((ws) => {
-		const own = newestFirst([...(rows.get(ws.id) ?? [])]).sort(
-			(a, b) => LIST_ORDER[a.shown] - LIST_ORDER[b.shown],
-		)
+		const own = sorted(unpinned(rows.get(ws.id) ?? []))
 		return {
 			id: ws.id,
 			name: ws.name,
@@ -228,15 +260,48 @@ export function buildAgentsModel(
 	// A workspace is as urgent as its most urgent session; one with no sessions goes last.
 	const urgency = (g: WorkspaceGroup): number =>
 		g.sessions.length === 0 ? 99 : Math.min(...g.sessions.map((s) => LIST_ORDER[s.shown]))
-	const ordered = groups
+	const byWorkspace = groups
 		.map((g, index) => ({ g, index }))
 		.sort((a, b) => urgency(a.g) - urgency(b.g) || a.index - b.index)
 		.map((x) => x.g)
+
+	const synthetic = (
+		id: string,
+		kind: GroupKind,
+		name: string,
+		list: SessionRow[],
+	): WorkspaceGroup => ({
+		id,
+		kind,
+		name,
+		path: '',
+		branch: undefined,
+		ahead: 0,
+		behind: 0,
+		sessions: list,
+		agents: list.reduce((sum, s) => sum + s.agents, 0),
+	})
+	const bands: WorkspaceGroup[] = []
+	if (options.grouping === 'state') {
+		const rest = sorted(unpinned([...rows.values()].flat()))
+		const band = (id: string, name: string, keep: (row: SessionRow) => boolean) => {
+			const list = rest.filter(keep)
+			if (list.length > 0) bands.push(synthetic(`group:${id}`, 'band', name, list))
+		}
+		band('needs', 'Needs input', (r) => r.shown === 'needs-you')
+		band('working', 'Working', (r) => r.shown === 'working')
+		band('completed', 'Completed', (r) => r.shown !== 'needs-you' && r.shown !== 'working')
+	}
+	const ordered: WorkspaceGroup[] = [
+		...(pinned.length > 0 ? [synthetic(PINNED_GROUP, 'pinned', 'Pinned', pinned)] : []),
+		...(options.grouping === 'state' ? bands : byWorkspace),
+	]
 
 	const all = ordered.flatMap((g) => g.sessions)
 	const count = (state: AgentState) => all.filter((s) => s.shown === state).length
 	return {
 		workspaces: ordered,
+		workspaceCount: workspaces.length,
 		counts: {
 			needsYou: count('needs-you'),
 			working: count('working'),

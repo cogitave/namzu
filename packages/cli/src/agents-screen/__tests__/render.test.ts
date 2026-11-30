@@ -121,6 +121,7 @@ describe('layout audit', () => {
 			...sampleInput(100, 14),
 			model: {
 				workspaces: [],
+				workspaceCount: 0,
 				counts: { needsYou: 0, working: 0, finished: 0, failed: 0 },
 				sessions: 0,
 				agents: 0,
@@ -149,12 +150,12 @@ describe('the hint row follows the focused row', () => {
 		)
 
 	it('names the keys of a workspace, a session, an agent, a task and the box', () => {
-		expect(hint('w:w-api')).toBe('  enter to collapse · ctrl+x to remove all · ? for shortcuts')
+		expect(hint('w:w-api')).toBe('  enter to collapse · ctrl+s to group · ? for shortcuts')
 		expect(hint('s:billing')).toBe(
-			'  enter to open · space to reply · ctrl+x to stop · ctrl+e to fold · ? for shortcuts',
+			'  enter to open · space to reply · ctrl+x to stop · ctrl+e to fold · ctrl+t to pin · ctrl+s to group · ctrl+f to find · ? for shortcuts',
 		)
 		expect(hint('s:nav')).toBe(
-			'  enter to resume · space to reply · ctrl+x to stop · ? for shortcuts',
+			'  enter to resume · space to reply · ctrl+x to stop · ctrl+t to pin · ctrl+s to group · ctrl+f to find · ? for shortcuts',
 		)
 		expect(hint('n:billing:a1')).toContain('← to session')
 		expect(hint('n:billing:j1')).toBe(

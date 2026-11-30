@@ -33,6 +33,11 @@ From the top:
 | `→` | Open the session of the focused row. |
 | `←` | On an agent, go to its parent (the workflow, else the session). |
 | `ctrl+e` | Fold or unfold the agents under the focused session; on a workspace, all of its sessions. |
+| `space` | On a session or an agent, open the reply panel (below). Not on a background task, which takes no reply. In the box it is a space. |
+| `ctrl+x` | On an agent, workflow, teammate or background task, stop it. On a session, ask first and then stop its current turn (below). |
+| `ctrl+t` | Pin the focused session (or the session an agent row hangs under) to the top, in a **Pinned** group; again unpins it. |
+| `ctrl+s` | Switch the grouping between workspaces and state bands (**Needs input**, **Working**, **Completed**). |
+| `ctrl+f` | With text in the box, move focus to the next row that holds it (sessions, agents and workspaces), wrapping round; with the box empty, go to the box. |
 | any character | Goes to the box and filters the rows live: a workspace keeps every session when its name or folder matches, a session stays when it, or an agent under it, matches. No match says `No sessions match "…"`. `ctrl+u` empties the box, `backspace` edits it. |
 | `enter` in the box | Starts a new session in the workspace of the focused row (the workspace the cursor last stood on) and gives it what you typed as its first message. It runs in the list: you stay here, and the new row takes focus. |
 | `?` | On an empty box, swaps the hint row for a grid of the keys that work here; `?` or `esc` closes it. |
@@ -41,6 +46,35 @@ From the top:
 | `ctrl+b p` / `ctrl+b a` | Show the tiled panes (below) / come back to this list. `ctrl+b q` asks to quit. |
 
 The mouse: a click on a row focuses it, the wheel scrolls the list.
+
+### Replying and answering
+
+`space` on a session or an agent opens a rounded panel in place of the box, under the list: the row's name and state, what it says (the question it is waiting on or its last words; for a session that is not asking, the last two lines of its screen with secret-shaped text replaced by `…`), the numbered answers when the session is asking one, and a `❯ reply` line. The footer reads `enter send · space close · ctrl+x stop`.
+
+- A paste while the panel is open is one block: line breaks become spaces, control bytes (an Esc among them) are dropped, and it lands in the reply line, never as Enter or Esc and never in the box; with no panel it lands in the box. The screen turns bracketed paste on for this.
+- Numbered answers are read only from the live prompt card, the last numbered run with nothing but the terminal's own furniture (rules, the prompt line, a key hint) under it; a numbered list in the transcript above an approval card offers none. A digit is sent only while the session still waits on a question.
+- `space` on an agent that has already ended does not open the panel and says so. The `?` grid lists it as `space, 1-9` (to answer).
+- A digit `1`-`9` on an empty reply line answers a numbered question: the host presses that number in the session. The numbers are read off the session's own screen, so the session is given the whole terminal's size while the panel is open (the tiled view fits it again when shown).
+- `enter` sends what you typed to that session's message box as if you had typed it, then presses Enter. For an agent or a teammate it is addressed to that agent (the session runs `/tell <id> <message>`, which queues the message for it or starts a follow-up, as the cockpit does); for a workflow or anything else it goes to the session with the row named (`About workflow "audit": …`).
+- `→` on an empty line opens the session; `space` on an empty line and `esc` close the panel.
+- A session that is waiting on an answer or an approval takes only a number from here: a typed line could answer an approval by accident (`y`, `a`), so a reply, and a stop of one of its agents, say so and send nothing. Open the session to type to it. A session that was never started says so.
+- What you send is typed into the session's message box, so a draft already in it goes with it.
+
+### Stopping
+
+`ctrl+x` goes through the session's own stop paths; the host never ends a process.
+
+- On an agent, workflow, teammate or background task, at once: the host types `/stop <id>` into the session (the same stops the rail and the Background dialog use: a sub-agent, a workflow run, every agent of a labelled group, a teammate, a shell job). The row reads `⏹ stopped` when the session reports it. An ended row says it already ended.
+- On a session, it asks first (`Stop what <name> is doing now? ctrl+x again to stop it · esc to keep it`; for a session waiting on a question, `Dismiss the question and stop <name>? ...`), and a second `ctrl+x` presses Esc in that session, its own interrupt key. The row shows `⏹ Stopped` until the session works again; its agents keep running and keep the mark of what they are doing. A session with no turn running says so.
+- `/stop` and `/tell` are typed by the screen and are left out of the command menu and `/help`; the model cannot run them.
+
+### Pinning, grouping and finding
+
+Pinned sessions lead the list in a **Pinned** group, whichever grouping is on, and are saved with the layout (`pinned` on the saved session). `ctrl+s` regroups: by workspace (the default), or by state in the order **Needs input**, **Working**, **Completed**, each row then leading its detail with its workspace (`site · Needs you · …`); empty bands are left out, and a new session still goes to the workspace of the row you stood on. The choice is saved with the layout (`agents.grouping` in `workspaces.json`, written only when it is `state`) and comes back on the next run of this host.
+
+### From a session
+
+Typed in a session of this host (or in a plain terminal after its first left arrow), `/tasks`, `/workflows` and bare `/team` open this screen with focus on the first running row of that kind (a task, a workflow, a teammate; the session's own row when it has none), instead of the Background dialog, the workflow list and the team text. Its rows arrive a second after the screen opens, so focus lands when they do. Outside a host (a plain terminal that has not opened it, `tui.workspacesScreen: "sidebar"`) they keep their own views, and `/team stop <name>` and `/team tasks` always do.
 
 A session opened full screen takes the whole terminal; its `←` on an empty message box (under the usual rules) comes back to the list with that session focused, and Esc then returns to it.
 
@@ -166,7 +200,7 @@ A session started on an account runs on that account's provider and model, so a 
 
 ## Remembering your layout
 
-Your workspaces, their tabs and pane trees (split directions, ratios, zoom, tab names, which pane has focus, and each pane's name, conversation and account), which workspace was shown, and the sidebar's choices (collapsed, width, section split, agents order; an optional `sidebar` object, written only when something differs from the default) are kept in `workspaces.json` under the Namzu home, readable only by you. The file's `version` is 3. An install from before the rename kept this in `spaces.json`: when `workspaces.json` does not exist yet, that file is read (a version 2 file as it is, a version 1 file from an earlier preview as one tab per session, in the same order, with the session that had focus as the shown tab) and written out as `workspaces.json`. `spaces.json` is never modified or removed, so a build from before the rename keeps working against it; from then on only `workspaces.json` is read. Start `namzu workspaces` again and they come back:
+Your workspaces, their tabs and pane trees (split directions, ratios, zoom, tab names, which pane has focus, and each pane's name, conversation, account and whether it is pinned on the agents screen), which workspace was shown, the sidebar's choices (collapsed, width, section split, agents order; an optional `sidebar` object, written only when something differs from the default) and the agents screen's grouping (an optional `agents` object, written only when it is `state`) are kept in `workspaces.json` under the Namzu home, readable only by you. The file's `version` is 3. An install from before the rename kept this in `spaces.json`: when `workspaces.json` does not exist yet, that file is read (a version 2 file as it is, a version 1 file from an earlier preview as one tab per session, in the same order, with the session that had focus as the shown tab) and written out as `workspaces.json`. `spaces.json` is never modified or removed, so a build from before the rename keeps working against it; from then on only `workspaces.json` is read. Start `namzu workspaces` again and they come back:
 
 - Every saved session is listed, and none is started until its tab is shown. The tab you were on opens at once, all its panes together.
 - A session that had a conversation opens it again with the account it was on. One that never got a reply starts fresh.
@@ -272,6 +306,6 @@ Workspaces needs a pseudo-terminal binding; `namzu doctor` checks it. The CLI sh
 
 ## What it does not do yet
 
-The agents screen does not yet reply to a session or an agent from the list (`space`), stop or remove one (`ctrl+x`), pin, rename or find (`ctrl+t`, `ctrl+r`, `ctrl+f`), regroup by state (`ctrl+s`) or jump by group (`alt+↑/↓`, `alt+1-9`); Enter on an agent opens its session, not that agent's transcript; the header names the folder but not the model a new session starts on; `/tasks`, `/workflows` and `/team` still print or open their own views; and sessions are owned by this host, so they end when you exit. Everything below is about the panes.
+The agents screen does not yet remove a session or rename one (`ctrl+x` on a header or a stopped session, `ctrl+r`), jump by group (`alt+↑/↓`, `alt+1-9`) or collapse to a count a band that is empty; Enter on an agent opens its session, not that agent's transcript; `/peers` still prints its own text; and sessions are owned by this host, so they end when you exit. Everything below is about the panes.
 
 Quitting ends every session; they come back when you start again but are not kept running in the background (there is no detach and reattach). A child session shown full screen is drawn by the host on the alternate screen, so its output is not in your terminal's scrollback (only the conversation you started from is). Quitting from the workspaces screen (sidebar `ctrl+c`, `ctrl+b` then `q`, `/exit` or a double `ctrl+c` typed in the conversation's pane, or a termination signal) leaves the alternate screen and prints the conversation's whole history once before the final frame, exactly as quitting a plain `namzu` does. Closing its pane is refused while other panes remain. There is no keyboard copy mode, no scrolling while a drag is held at a pane's edge, and no worktree grouping. A session moved to a Codex account with `/auth` keeps the `CODEX_HOME` it started with until it is opened again. There is no keyboard enhancement protocol inside a session (shifted Enter and similar keys arrive as the plain key). The terminal title and hyperlinks a session sets are not forwarded, and a session that asks for mouse reports does not receive them, right-clicks included: a right-click always opens the host's context menu. The keys for reloading the config, opening a notification target and editing the scrollback have no counterpart, and `s` opens the menu overlay rather than settings.

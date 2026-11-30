@@ -846,7 +846,7 @@ import { renderCheckpoints, renderRestore, renderRestoreNote } from '../checkpoi
 import { IDLE_COMPACTION_NOTICE } from '../integrations/compaction/idle-compaction.js'
 import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
-import { hostSlot } from '../workspaces/signal.js'
+import { type AgentsFocus, hostSlot } from '../workspaces/signal.js'
 import { UpdateNoticeRow, noticeHoldsFooter } from './UpdateNoticeRow.js'
 import { wroteBy, wroteLineText, wroteOf } from './agent-tokens.js'
 import { agentViewCommandClass } from './agent-view-commands.js'
@@ -1048,7 +1048,7 @@ export interface AppProps {
 	 * no workspaces screen to open (Windows, no terminal), which keeps `←` opening the
 	 * agents cockpit. Resolves false when it could not be opened, and the cockpit opens instead.
 	 */
-	readonly onOpenWorkspaces?: () => Promise<boolean>
+	readonly onOpenWorkspaces?: (focus?: AgentsFocus) => Promise<boolean>
 	/**
 	 * Asked before a typed exit (`/exit`, ctrl+c or ctrl+d twice) ends the conversation; false keeps
 	 * it, because the workspaces screen asked whether to hang up sessions that are mid-turn.
@@ -14556,6 +14556,24 @@ function AppBody({
 		  ) => void)
 		| undefined
 	>(undefined)
+	/**
+	 * Inside a workspaces host, `/tasks`, `/workflows` and `/team` open the agents screen on the matching
+	 * row instead of their own dialogs. False (and nothing happens) outside a host, with the earlier
+	 * sidebar chosen, or where no screen can be put up.
+	 */
+	const openAgentsScreenOn = useCallback(
+		(focus: AgentsFocus): boolean => {
+			if (!onOpenWorkspaces || ctx.tui?.workspacesScreen === 'sidebar') return false
+			if (!hostSlot(process.env) && !hostOpenedRef.current) return false
+			if (!hostOpenedRef.current) {
+				hostOpenedRef.current = true
+				setHostOpened(true)
+			}
+			void onOpenWorkspaces(focus)
+			return true
+		},
+		[onOpenWorkspaces, ctx.tui?.workspacesScreen],
+	)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 	const handleSubmit = useCallback(
 		(
@@ -15125,6 +15143,7 @@ function AppBody({
 							pushMessage('system', 'Workflows are available once the conversation starts.')
 							return
 						}
+						if (openAgentsScreenOn('workflows')) return
 						void source
 							.history()
 							.then((runs) => {
@@ -15161,6 +15180,57 @@ function AppBody({
 						void showSpendInSession(slash.days)
 						return
 					}
+					case 'stop-node': {
+						// The agents screen types this into the session: the same stop paths the rail and the
+						// Background dialog use, reached by the id the screen shows the row with.
+						const sep = slash.id.indexOf(':')
+						const kind = sep < 0 ? '' : slash.id.slice(0, sep)
+						const ref = sep < 0 ? '' : slash.id.slice(sep + 1)
+						let stopped = false
+						if (kind === 'a') stopped = session?.stopSubagent?.(ref) === true
+						else if (kind === 'w') stopped = session?.workflows?.stop(ref) === true
+						else if (kind === 'g') {
+							for (const agent of subagentsRef.current) {
+								if (agent.workflowGroupId !== ref) continue
+								if (session?.stopSubagent?.(agent.viewId)) stopped = true
+							}
+						} else if (kind === 't') {
+							const member = session?.team?.members().find((m) => m.name === ref)
+							stopped = member ? session?.stopSubagent?.(member.viewId) === true : false
+						} else if (kind === 'j' && session?.stopJob) {
+							void session.stopJob(ref).then(
+								() => pushMessage('system', 'Stopped.'),
+								(error) =>
+									pushSystem('error', explainFailure(error, 'Could not stop the command.')),
+							)
+							return
+						}
+						pushMessage(
+							'system',
+							stopped ? 'Asked it to stop.' : 'That is not running here any more.',
+						)
+						return
+					}
+					case 'tell-node': {
+						const sep = slash.id.indexOf(':')
+						const kind = sep < 0 ? '' : slash.id.slice(0, sep)
+						const ref = sep < 0 ? '' : slash.id.slice(sep + 1)
+						const viewId =
+							kind === 'a'
+								? ref
+								: kind === 't'
+									? session?.team?.members().find((m) => m.name === ref)?.viewId
+									: undefined
+						if (!viewId) {
+							pushMessage('system', 'That agent cannot be addressed from here.')
+							return
+						}
+						void submitChildMessage(viewId, slash.text).then(
+							() => undefined,
+							(error) => pushSystem('error', explainFailure(error, 'The message was not sent.')),
+						)
+						return
+					}
 					case 'team': {
 						const source = session?.team
 						if (!source) {
@@ -15175,6 +15245,7 @@ function AppBody({
 							pushMessage('system', asked.text)
 							return
 						}
+						if (slash.args.length === 0 && openAgentsScreenOn('team')) return
 						const members = source.members()
 						if (asked.kind === 'stop') {
 							const wanted = asked.name.toLowerCase()
@@ -15211,6 +15282,7 @@ function AppBody({
 							pushMessage('system', 'Background tasks are available once the conversation starts.')
 							return
 						}
+						if (openAgentsScreenOn('tasks')) return
 						openBackgroundTasks()
 						return
 					}
@@ -16983,6 +17055,8 @@ function AppBody({
 			applyReasoningEffort,
 			appLifetime,
 			ctx.cwd,
+			openAgentsScreenOn,
+			submitChildMessage,
 			doResume,
 			doUnarchive,
 			enqueueQueued,
@@ -16997,6 +17071,7 @@ function AppBody({
 			openLiveModelPicker,
 			abandonActiveTurn,
 			pushMessage,
+			pushSystem,
 			rawOutput,
 			rememberProjectNote,
 			removeStoredCredential,
@@ -17843,7 +17918,10 @@ function AppBody({
 			bypass: () => permissionModeRef.current === 'bypass',
 			mode: () => permissionModeRef.current,
 			state: () =>
-				permissionResolveRef.current
+				// A question card waits on the person the same way an approval does.
+				permissionResolveRef.current ||
+				questionDialogRef.current !== null ||
+				choicePickerRef.current?.kind === 'user-question'
 					? 'awaiting-permission'
 					: stateRef.current === 'idle'
 						? 'idle'

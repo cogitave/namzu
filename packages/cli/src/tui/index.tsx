@@ -10,7 +10,7 @@ import React from 'react'
 
 import { type TerminationSignal, handleTerminationSignals } from '../termination.js'
 import { mouseOn, resolveMouseMode, writeLaunchMouseReset } from '../workspaces/mouse.js'
-import { hostedByHost, workspacesSignal } from '../workspaces/signal.js'
+import { type AgentsFocus, hostedByHost, workspacesSignal } from '../workspaces/signal.js'
 import { App } from './App.js'
 import { openConsoleInput } from './console-input.js'
 import {
@@ -193,15 +193,15 @@ export async function launchTui(
 		)
 		return workspaces.current
 	}
-	const onOpenWorkspaces: (() => Promise<boolean>) | undefined = hosted
-		? () => {
-				process.stdout.write(workspacesSignal('zoom-out'))
+	const onOpenWorkspaces: ((focus?: AgentsFocus) => Promise<boolean>) | undefined = hosted
+		? (focus) => {
+				process.stdout.write(workspacesSignal(focus ? `agents-${focus}` : 'zoom-out'))
 				return Promise.resolve(true)
 			}
 		: proxy !== null
-			? async () => {
+			? async (focus) => {
 					try {
-						return await (await workspacesEntry()).open()
+						return await (await workspacesEntry()).open(focus)
 					} catch {
 						return false
 					}
