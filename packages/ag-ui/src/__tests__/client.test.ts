@@ -105,7 +105,14 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 	return { promise, resolve }
 }
 
-describe('the official AG-UI HttpAgent consumes a real Namzu query', () => {
+// Each test here runs a real Namzu query behind a real HTTP socket, and the
+// first one also loads the kernel's lazy modules. That takes about 1 s on an
+// idle machine but has passed 5 s on a loaded CI runner, so these tests get a
+// longer budget. A hang still fails, at 30 s instead of 5 s.
+const REAL_QUERY_MS = 30_000
+const REAL_QUERY = 'the official AG-UI HttpAgent consumes a real Namzu query'
+
+describe(REAL_QUERY, { timeout: REAL_QUERY_MS }, () => {
 	it('replaces stale browser history before streaming and keeps model admission explicit', async () => {
 		const provider = new MockLLMProvider({ turns: [{ text: 'Fresh answer', chunkSize: 2 }] })
 		let retainedUI: AGUITurnUI | undefined
