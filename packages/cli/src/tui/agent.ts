@@ -4139,10 +4139,16 @@ export async function createAgentSession(
 		const absolute = resolve(cwd, dir)
 		if (absolute !== resolve(cwd) && !directories.includes(absolute)) directories.push(absolute)
 	}
+	// Bound once the tool servers start, below; a folder added before then is
+	// already in the list the servers are first asked for.
+	const mcpRoots: { changed?: () => void } = {}
 	const sessionDirectories: SessionDirectories = createSessionDirectories(
 		cwd,
 		directories,
-		(path) => directoryAdded(hookManager(), String(scope.sessionId), path),
+		async (path) => {
+			mcpRoots.changed?.()
+			await directoryAdded(hookManager(), String(scope.sessionId), path)
+		},
 	)
 	// `/restore` snapshots live with the conversation they belong to
 	// (`<session-id>/file-history/`), not in a tree of their own. Read per
@@ -4636,6 +4642,8 @@ export async function createAgentSession(
 	const mcpStart = {
 		cwd,
 		...(options.disableMcpSkills === true ? { disableSkills: true } : {}),
+		roots: () => [cwd, ...directories],
+		...(options.askUser || options.questions ? {} : { unattended: true }),
 		elicit: elicitThroughQuestions(
 			() => elicitationHost.ask,
 			() =>
@@ -4650,6 +4658,7 @@ export async function createAgentSession(
 			: await startupTime('session_build.mcp_servers', () =>
 					connectMcpServers(options.mcpServers, mcpStart),
 				)
+	mcpRoots.changed = () => mcp.rootsChanged?.()
 	toolsets.push(...mcp.toolsets)
 	// External connector discovery is reported separately from executable
 	// plugin discovery. Folding both counts together would make a failed server
