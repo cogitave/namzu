@@ -582,7 +582,11 @@ import { windowGuessLine } from './context-grid.js'
 import { CONTEXT_NOTICE_KEY, contextMeter, contextNotice } from './context-meter.js'
 import { buildContextRow, effectiveContextWindow } from './context-usage.js'
 import { assistantTranscriptTexts } from './conversation-history.js'
-import { type CopyResponseTarget, copyTargetsForResponse } from './copy-targets.js'
+import {
+	type CopyResponseTarget,
+	assistantAnswersNewestFirst,
+	copyTargetsForResponse,
+} from './copy-targets.js'
 import {
 	cleanupOnStart,
 	loadEarlierPrompts,
@@ -859,6 +863,7 @@ import { workingLabel } from './working-label.js'
 
 import type { BrowserControl } from '../browser/control.js'
 import { renderCheckpoints, renderRestore, renderRestoreNote } from '../checkpoints/store.js'
+import { runAutoCompactCommand } from '../integrations/compaction/auto-compact-switch.js'
 import { IDLE_COMPACTION_NOTICE } from '../integrations/compaction/idle-compaction.js'
 import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
@@ -942,7 +947,9 @@ import {
 import { SIGNIN_AUTO_RESUME_CAP, SIGNIN_WATCH_MS, startSignInWatch } from './sign-in-watch.js'
 import {
 	type CommandPickerEntry,
+	type SessionSpend,
 	type SlashContext,
+	addSessionSpend,
 	baseBranchReviewPrompt,
 	commandPickerDescription,
 	commitReviewPrompt,
@@ -2623,6 +2630,7 @@ function AppBody({
 			}
 		})
 	}, [announceUnfinishedRuns, session])
+	const [sessionSpend, setSessionSpend] = useState<SessionSpend | null>(null)
 	const [usage, setUsage] = useState<{
 		budget?: Extract<AgentEvent, { kind: 'usage' }>['budget']
 		totalTokens: number
@@ -5813,7 +5821,7 @@ function AppBody({
 	 * never saved.
 	 */
 	const applyFastMode = useCallback(
-		async (tier: FastTier, command?: string): Promise<void> => {
+		async (tier: FastTier, on?: boolean, command?: string): Promise<void> => {
 			const say = (text: string): void => {
 				if (command) pushCommandResult(command, text)
 				else pushMessage('system', text)
@@ -5823,7 +5831,17 @@ function AppBody({
 				return
 			}
 			const was = fastModeRef.current
-			const wanted = requestedFastTier(was, tier)
+			const label = tier === 'ultrafast' ? 'Ultrafast' : 'Fast mode'
+			if (on === false && was === undefined) {
+				say(`${label} is already off.`)
+				return
+			}
+			if (on === true && was === tier) {
+				say(`${label} is already on.`)
+				return
+			}
+			// `off` ends whichever tier is running, not only the one named.
+			const wanted = on === false ? undefined : requestedFastTier(was, tier)
 			if (wanted === undefined) {
 				setFastMode(undefined)
 				if (was !== undefined) say(fastOffMessage(was))
@@ -8691,6 +8709,7 @@ function AppBody({
 		// The same state the status bar reads, unformatted. `/cost` prints exact
 		// figures where the bar abbreviates to fit.
 		usage,
+		sessionSpend,
 		permissions: {
 			currentMode: () => ({
 				mode: permissionModeRef.current,
@@ -9109,6 +9128,23 @@ function AppBody({
 				// Don't offer the active (empty/just-started) conversation.
 				const needle = query?.trim() ?? ''
 				const everyone = recent.filter((c) => c.id !== scopeRef.current?.sessionId)
+				// A full session id names one conversation: open it, no list.
+				const exact = needle.length > 0 ? everyone.find((c) => c.id === needle) : undefined
+				if (exact && !pr && openConversationRef.current) {
+					// Keep the picker up for the read, as a pick from the list does, so
+					// the composer takes nothing for a switch that is not settled.
+					setResumePr(null)
+					setResumeList(everyone)
+					setResumeOthers(null)
+					setResumeQuery(needle)
+					setResumeScope('folder')
+					setResumeRenaming(null)
+					setResumeNotice(undefined)
+					setSelectedResume(Math.max(0, everyone.indexOf(exact)))
+					setPhase('resume')
+					await openConversationRef.current(exact)
+					return
+				}
 				const others = filterConversations(onlyLinkedToPullRequest(everyone, pr ?? null), needle)
 				if (others.length === 0) {
 					pushMessage(
@@ -9137,6 +9173,8 @@ function AppBody({
 		[ensureSessions, pushMessage, resumeActiveTurn],
 	)
 
+	/** Set once `resumeConversation` exists; `/resume <id>` opens through it. */
+	const openConversationRef = useRef<((conv: RecentConversation) => Promise<void>) | null>(null)
 	const doResume = useCallback(
 		async (query?: string, pr?: PullRequestFilter) => {
 			// The list is read before the picker opens. A message queued behind a
@@ -9652,6 +9690,7 @@ function AppBody({
 			wakeGoalDriver()
 			cancelPendingModelSwitch()
 			conversationGenRef.current += 1
+			setSessionSpend(null)
 			// A pause belongs to the conversation it paused; another one does not inherit it.
 			setHandoffPark(null)
 			pausedTurnMayBeWaitingRef.current = false
@@ -9751,6 +9790,7 @@ function AppBody({
 			pushSystem,
 		],
 	)
+	openConversationRef.current = resumeConversation
 
 	const restoreArchivedConversation = useCallback(
 		async (conv: RecentConversation) => {
@@ -9861,6 +9901,7 @@ function AppBody({
 				wakeGoalDriver()
 				cancelPendingModelSwitch()
 				conversationGenRef.current += 1
+				setSessionSpend(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
 				setHandoffPark(null)
 				pausedTurnMayBeWaitingRef.current = false
@@ -10630,7 +10671,11 @@ function AppBody({
 				// The fork owns the displayed history, except for host-only results
 				// delivered to the original conversation's sidecar inbox.
 				scope.sessionId = forked.id
-				void session?.changeConversation?.({ from: original as SessionId, reason: 'replaced' })
+				void session?.changeConversation?.({
+					from: original as SessionId,
+					reason: 'replaced',
+					starting: 'fork',
+				})
 				// The copy's own history: the original's messages name ids the copy's
 				// log never gave out, and the next send would be refused.
 				modelHistoryRef.current = forked.messages
@@ -10812,6 +10857,7 @@ function AppBody({
 
 				cancelPendingModelSwitch()
 				conversationGenRef.current += 1
+				setSessionSpend(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
 				setHandoffPark(null)
 				autoResumeAttemptRef.current = 0
@@ -13354,6 +13400,10 @@ function AppBody({
 						setQueuePause({ outcome: abnormalTerminal.outcome })
 					}
 					modelHistoryRef.current = nextModelHistory
+					if (st.lastUsage) {
+						const spent = st.lastUsage
+						setSessionSpend((total) => addSessionSpend(total, spent))
+					}
 					if (st.completed && st.text.trim().length > 0) {
 						lastCompletedOutputRef.current = {
 							text: st.text,
@@ -16227,7 +16277,7 @@ function AppBody({
 						return
 					}
 					case 'resume':
-						void doResume()
+						void doResume(slash.query)
 						return
 					case 'unarchive':
 						void doUnarchive()
@@ -16870,7 +16920,15 @@ function AppBody({
 						return
 					}
 					case 'copy': {
-						const target = lastCompletedOutputRef.current
+						let target: NonNullable<typeof lastCompletedOutputRef.current> | null | undefined
+						if (slash.nth !== undefined) {
+							const earlier = assistantAnswersNewestFirst(modelHistoryRef.current)[slash.nth - 1]
+							if (earlier === undefined) {
+								pushMessage('system', `There is no answer ${slash.nth} back to copy.`)
+								return
+							}
+							target = { text: earlier, provenance: 'persisted' }
+						} else target = lastCompletedOutputRef.current
 						if (!target) {
 							pushMessage(
 								'system',
@@ -17091,8 +17149,24 @@ function AppBody({
 						)
 						return
 					}
+					case 'autocompact': {
+						const saved = ctxRef.current.compaction
+						pushMessage(
+							'system',
+							runAutoCompactCommand(slash.args, {
+								autoCompact: saved?.autoCompact !== false,
+								...(saved?.autoCompactWindowTokens !== undefined
+									? { windowTokens: saved.autoCompactWindowTokens }
+									: {}),
+								...(saved?.autoCompactPercent !== undefined
+									? { percent: saved.autoCompactPercent }
+									: {}),
+							}),
+						)
+						return
+					}
 					case 'fast-mode': {
-						void applyFastMode(slash.tier, dispatch.trim())
+						void applyFastMode(slash.tier, slash.on, dispatch.trim())
 						return
 					}
 					case 'hypermode': {

@@ -24,7 +24,7 @@
  * same facts as `NAMZU_HOOK_EVENT`, `NAMZU_SESSION_ID`, `NAMZU_TURN_ID`,
  * `NAMZU_TOOL_NAME` and, when the input names a file, `NAMZU_TOOL_PATH`;
  * `NAMZU_PROJECT_DIR` is the folder the session was started for.
- * `session_start` also sends `source` (`startup`, `resume` or `clear`) and
+ * `session_start` also sends `source` (`startup`, `resume`, `clear`, `fork` or `compact`) and
  * `session_end` `reason` (`exit`, `replaced` or `clear`).
  *
  * `session_start` and `session_end` run outside any turn, so they carry no
@@ -1326,6 +1326,8 @@ interface ShellHookReading {
 	watchPaths?: readonly string[]
 	/** On `elicitation` and `elicitation_result`: the answer the hook gave. */
 	elicitation?: PluginElicitationAnswer
+	/** On `permission_denied`: the hook said the call may be tried again. */
+	retry?: boolean
 	/** Why the JSON was set aside, when it was. */
 	invalid?: string
 }
@@ -1498,6 +1500,12 @@ function readShellHookJson(
 	}
 	const additional = optionalString('additionalContext', specific)
 	if (additional && additional.trim().length > 0) reading.context = additional.trim()
+	if (event === 'permission_denied' && specific.retry !== undefined) {
+		if (typeof specific.retry !== 'boolean') {
+			return { invalid: 'hookSpecificOutput: `retry` must be true or false' }
+		}
+		if (specific.retry) reading.retry = true
+	}
 
 	if (event === 'elicitation' || event === 'elicitation_result') {
 		const action = specific.action
@@ -2000,6 +2008,14 @@ export function shellHookVerdict(
 				...(reading.permission ? { permission: reading.permission } : {}),
 			}
 		}
+		case 'permission_denied':
+			// The refusal stands; the hook can only say the call may be tried again.
+			return {
+				action: 'continue',
+				...(reading.retry ? { retryable: true } : {}),
+				...(reading.halt ? { halt: reading.halt } : {}),
+				...(reading.notice ? { notice: reading.notice } : {}),
+			}
 		default:
 			// Nothing here can be changed by a verdict, but a stop request still
 			// can end the turn, and a warning still reaches the operator.

@@ -55,7 +55,7 @@ describe('the command shell', () => {
 		expect(out).not.toContain('exec|e')
 		expect(out).toContain('--permission-mode <mode>')
 		expect(out.replace(/\s+/g, ' ')).toContain(
-			'(choices: "prompt", "accept-edits", "plan", "bypass", "auto", "strict")',
+			'(choices: "prompt", "accept-edits", "plan", "bypass", "auto", "strict", "default", "acceptEdits", "bypassPermissions", "dontAsk")',
 		)
 		expect(loads).toEqual([])
 	})

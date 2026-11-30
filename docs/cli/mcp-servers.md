@@ -177,10 +177,10 @@ source `Plugin <name>` and an **Approve** button
 | `inheritEnv` | stdio | Names of variables copied from the operator's own environment. The child gets process plumbing plus what is named, never the whole environment — a server that needs one token is granted that token, and a reviewer can see which. |
 | `url`, `headers` | HTTP | The server's endpoint and the headers every request carries. Redirects are refused: a credentialed body is never replayed to a location the config did not name. A header value may also be a `${VAR}` reference (below). |
 | `connectTimeoutMs` | both | How long this server has to connect, hand shake and list its tools. Default 10,000 ms. Must be a positive number no greater than 2,147,483,647 ms, Node's maximum timer delay; anything else is refused with a reason. |
-| `requestTimeoutMs` | both | Deadline for each MCP round trip, including prompt/resource discovery and reads. Unset preserves the SDK's 30,000 ms default. Must be finite and positive, no greater than 2,147,483,647 ms; invalid values fail this server by name. Independent of the startup `connectTimeoutMs`. |
+| `requestTimeoutMs` | both | Deadline for each MCP round trip, including prompt/resource discovery and reads, and for one tool call. Unset, discovery and reads keep the SDK's 30,000 ms default and a tool call may run up to the default tool deadline (see [How long a tool call may run](#how-long-a-tool-call-may-run)). Set, it is also the tool call's deadline, and the turn's own tool deadline follows it, so a value above 120 seconds is not cut at 120. Must be finite and positive, no greater than 2,147,483,647 ms; invalid values fail this server by name. Independent of the startup `connectTimeoutMs`. |
 | `eraProbeTimeoutMs` | both | How long this server's era probe — see below — waits for an answer, in milliseconds. Defaults to the SDK's own `2000`, clamped to `connectTimeoutMs`. Must be a positive number; anything else is refused with a reason. |
 | `resetTimeoutOnProgress` | both | `true` makes `requestTimeoutMs` an idle deadline for a tool call whose server reports progress: each progress report whose value rose restarts it for that call, so a server that works for a minute and reports throughout is not cut off at `requestTimeoutMs`. Default `false`, which keeps one fixed deadline per request. Only tool calls are extended; every other request keeps the fixed deadline. Anything but `true` or `false` fails this server by name. |
-| `maxTotalTimeoutMs` | both | The most a progress-extended call may take in total, in milliseconds, counted from when the call was issued. Progress never extends it. A positive whole number, no greater than 2,147,483,647 and not below this server's `requestTimeoutMs`; anything else fails this server by name. Validated even when `resetTimeoutOnProgress` is off, but used only with it. Default ten times the request deadline, 300,000 ms (5 minutes) at the default 30,000 ms. A call that stops reporting fails after `requestTimeoutMs` of silence ("timed out after N ms with no progress"); one that never stops fails at the cap ("timed out at its total limit of N ms"). Either way the server is sent a cancellation. With `resetTimeoutOnProgress` on, the server's tools also carry a turn deadline of this cap plus 5 seconds, so the 120-second default tool deadline does not cut the call first. |
+| `maxTotalTimeoutMs` | both | The most a progress-extended call may take in total, in milliseconds, counted from when the call was issued. Progress never extends it. A positive whole number, no greater than 2,147,483,647 and not below this server's `requestTimeoutMs`; anything else fails this server by name. Validated even when `resetTimeoutOnProgress` is off, but used only with it. Default ten times the request deadline, 300,000 ms (5 minutes) at the default 30,000 ms. A call that stops reporting fails after `requestTimeoutMs` of silence ("timed out after N ms with no progress"); one that never stops fails at the cap ("timed out at its total limit of N ms"). Either way the server is sent a cancellation. With `resetTimeoutOnProgress` on, the turn's tool window for the server is the larger of its tool deadline and this cap, so the 120-second default tool deadline does not cut the call first; the client still enforces the cap itself. |
 | `allow`, `deny` | both | Lists of server-reported tool, prompt or resource names, before the `mcp__` prefix. `deny` wins over `allow`; malformed lists fail that server by name. |
 | `maxRetries` | both | Nonnegative integer retry budget for calls the SDK classifies as safe to repeat. Unset leaves the SDK default. |
 | `requireApproval` | both | `true` asks for approval on every tool this server contributes, including prompts and resources. Default `false`. |
@@ -254,6 +254,14 @@ This is deliberately narrower than the `${VAR}`/`${VAR:-default}` interpolation 
 A `${VAR_NAME}` reference to a variable that is not set in the operator's environment fails that one server with a named reason (`references ${VAR_NAME}, which is not set in the operator's environment`) through the same per-server failure reporting every other bad entry uses — never a silent empty string. That is the whole point of not supporting `:-default`: a secret header sent empty is worse than a server that refuses to start.
 
 `inheritEnv` stays the primary idiom for "grant this named variable to the child process under its own name" — it is a flat, reviewable allowlist. `${VAR_NAME}` is for the config *value* itself: renaming an operator's variable into whatever key or header name a server expects, and — since `inheritEnv` only reaches a stdio child's process environment — the only secret-safe option `headers` has ever had.
+
+## How long a tool call may run
+
+A tool call may run for up to 100,000,000 ms (about 28 hours) by default. An MCP tool is often a build, a crawl or a model run, and a short cap cuts legitimate work. It is a ceiling, not a wait: Stop ends a stuck call at once and the server is sent a cancellation. A run with nobody to press Stop (`exec`, a scheduled run, a sub-agent) gets 3,600,000 ms (one hour) instead, so a server that never answers cannot hold it for a day. The turn's own tool deadline for these tools follows the same value, so the 120-second default for other tools does not cut an MCP call first.
+
+Bring it down for every server with `NAMZU_MCP_TOOL_TIMEOUT` (milliseconds, a whole number from 1 to 2,147,483,647), or for one server with `requestTimeoutMs`, which wins. A value that is not a valid number is ignored. Discovery and reads keep `requestTimeoutMs` (30,000 ms unset).
+
+`NAMZU_MCP_TIMEOUT` (milliseconds) sets how long a server without its own `connectTimeoutMs` has to connect, in place of the 10,000 ms default below.
 
 ## The connect deadline
 
@@ -358,11 +366,15 @@ closing provenance delimiter. Framing identifies the source; it is not a claim
 that prompt injection has been prevented. Server errors are withheld rather
 than printing arbitrary remote error bodies.
 
+## Folders offered to a server (roots)
+
+A session declares the MCP `roots` capability, with change notifications, on the legacy handshake. A server that asks with `roots/list` is told the working directory and every added folder (`additionalDirectories`, `/add dir`) as `file://` addresses, read at the moment it asks. When `/add dir` adds a folder, every connected server is sent `notifications/roots/list_changed`. A server that never asks sees no difference. Roots tell a server where the session works; they do not widen what a server's tools may do.
+
 ## Bounded MCP results
 
 CLI-mounted MCP tools keep their live definitions, source, approval flags and
 existing deferral behavior. Each carries a 30,000-character cap for what the
-model is shown (`maxOutputChars` on the tool). The trigger is the length of the
+model is shown (`maxOutputChars` on the tool); `NAMZU_MAX_MCP_OUTPUT_CHARS` sets another cap, a whole number of characters from 1,000 to 50,000,000 (anything else is ignored), and the figures below follow it. The trigger is the length of the
 result's text: a result whose text is 30,000 characters or fewer, with
 structured and rich fields that also fit, is passed on as it is. A result over it
 is not cut and forgotten: the complete text, which the connector has already

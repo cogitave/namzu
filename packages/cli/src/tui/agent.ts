@@ -1,6 +1,7 @@
 import { childScratchpadFact } from '../context/subagent-scratchpad-fact.js'
 import { debugRequested } from '../debug-requested.js'
 import { isDefaultAccountId } from '../integrations/accounts/binding.js'
+import { autoCompactOverride } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveIdleCompactionMinTokens } from '../integrations/compaction/idle-compaction.js'
 import {
 	createGenerateImageTool,
@@ -1991,7 +1992,7 @@ export interface AgentSession {
 	readonly changeConversation?: (change: {
 		readonly from: SessionId
 		readonly reason: Extract<PluginSessionEndReason, 'clear' | 'replaced'>
-		readonly starting?: Extract<PluginSessionSource, 'clear'>
+		readonly starting?: Extract<PluginSessionSource, 'clear' | 'fork'>
 	}) => Promise<void>
 	/** Children created in this process, available for the TUI's observational view. */
 	readonly onSubagentReport?: (
@@ -4139,10 +4140,16 @@ export async function createAgentSession(
 		const absolute = resolve(cwd, dir)
 		if (absolute !== resolve(cwd) && !directories.includes(absolute)) directories.push(absolute)
 	}
+	// Bound once the tool servers start, below; a folder added before then is
+	// already in the list the servers are first asked for.
+	const mcpRoots: { changed?: () => void } = {}
 	const sessionDirectories: SessionDirectories = createSessionDirectories(
 		cwd,
 		directories,
-		(path) => directoryAdded(hookManager(), String(scope.sessionId), path),
+		async (path) => {
+			mcpRoots.changed?.()
+			await directoryAdded(hookManager(), String(scope.sessionId), path)
+		},
 	)
 	// `/restore` snapshots live with the conversation they belong to
 	// (`<session-id>/file-history/`), not in a tree of their own. Read per
@@ -4636,6 +4643,8 @@ export async function createAgentSession(
 	const mcpStart = {
 		cwd,
 		...(options.disableMcpSkills === true ? { disableSkills: true } : {}),
+		roots: () => [cwd, ...directories],
+		...(options.askUser || options.questions ? {} : { unattended: true }),
 		elicit: elicitThroughQuestions(
 			() => elicitationHost.ask,
 			() =>
@@ -4650,6 +4659,7 @@ export async function createAgentSession(
 			: await startupTime('session_build.mcp_servers', () =>
 					connectMcpServers(options.mcpServers, mcpStart),
 				)
+	mcpRoots.changed = () => mcp.rootsChanged?.()
 	toolsets.push(...mcp.toolsets)
 	// External connector discovery is reported separately from executable
 	// plugin discovery. Folding both counts together would make a failed server
@@ -5060,7 +5070,9 @@ export async function createAgentSession(
 					}
 				: {}),
 			...(modelEnvironment.effort ? { defaultEffort: modelEnvironment.effort } : {}),
-			...(options.compaction?.autoCompactWindowTokens !== undefined
+			...(options.compaction?.autoCompactWindowTokens !== undefined ||
+			options.compaction?.autoCompact === false ||
+			options.compaction?.autoCompactPercent !== undefined
 				? { compactionConfig: compactionConfigFor(options.compaction) }
 				: {}),
 			maxIterations: options.limits?.maxIterations,
@@ -6280,6 +6292,8 @@ export async function createAgentSession(
 	 * resumed conversation gets it from the hooks run again and not twice.
 	 */
 	let sessionHookContext: string | undefined
+	/** The latest text `session_start` hooks gave after a compaction pass; dropped with the conversation. */
+	let compactionHookContext: string | undefined
 	/** What `post_model_switch` hooks said, for the first request after the switch. */
 	let modelSwitchHookContext: string | undefined
 	/** Counts conversations this session has moved through, so a late answer for an old one is dropped. */
@@ -6319,6 +6333,8 @@ export async function createAgentSession(
 		skillHooksNotAttached = []
 		sessionStarted = false
 		sessionHookContext = undefined
+		compactionHookContext = undefined
+		sessionPlugins.manager.dropCompactionContext(String(change.from))
 		nextSessionSource = change.starting
 		const ended = sessionPlugins.manager
 			.executeHooks('session_end', { sessionId: change.from, endReason: change.reason })
@@ -7153,7 +7169,7 @@ export async function createAgentSession(
 			return reasoningEffortDefault
 		},
 		...(reasoningSettled ? { reasoningSettled } : {}),
-		...(options.compaction?.idleCompaction !== false
+		...(options.compaction?.idleCompaction !== false && options.compaction?.autoCompact !== false
 			? {
 					idleCompaction: {
 						minTokens: resolveIdleCompactionMinTokens(
@@ -8304,8 +8320,18 @@ export async function createAgentSession(
 								render: () => notAttached,
 							})
 						}
-						if (sessionHookContext !== undefined) {
-							const hookContext = frameOperatorHookContext([sessionHookContext])
+						// What the `session_start` hooks said after a compaction (source
+						// `compact`) replaces the last such text and joins this turn.
+						const compactedContext = sessionPlugins?.manager.takeCompactionContext(
+							String(scope.sessionId),
+						)
+						if (compactedContext !== undefined) compactionHookContext = compactedContext
+						if (sessionHookContext !== undefined || compactionHookContext !== undefined) {
+							const hookContext = frameOperatorHookContext(
+								[sessionHookContext, compactionHookContext].filter(
+									(text): text is string => text !== undefined,
+								),
+							)
 							promptContributions.register({
 								id: 'namzu.hooks.session-start',
 								placement: 'context',
@@ -9584,7 +9610,21 @@ export const DEFAULT_SOFT_TARGET_HEADROOM = 0.05
  * one, and the headroom: the project's own (zero included) or, for the
  * salience strategy only, {@link DEFAULT_SOFT_TARGET_HEADROOM}.
  */
-export function compactionConfigFor(compaction: CompactionCliConfig | undefined): CompactionConfig {
+export function compactionConfigFor(saved: CompactionCliConfig | undefined): CompactionConfig {
+	// What `/autocompact` set for this conversation outranks the saved settings.
+	const now = autoCompactOverride()
+	const compaction: CompactionCliConfig | undefined =
+		now.autoCompact === undefined && now.autoCompactWindowTokens === undefined
+			? saved
+			: {
+					...saved,
+					...(now.autoCompact !== undefined ? { autoCompact: now.autoCompact } : {}),
+					...(now.autoCompactWindowTokens === null
+						? { autoCompactWindowTokens: undefined }
+						: now.autoCompactWindowTokens !== undefined
+							? { autoCompactWindowTokens: now.autoCompactWindowTokens }
+							: {}),
+				}
 	const strategy = compaction?.strategy ?? COMPACTION_CONFIG.strategy
 	const headroom =
 		compaction?.softTargetHeadroom ??
@@ -9601,6 +9641,10 @@ export function compactionConfigFor(compaction: CompactionCliConfig | undefined)
 			: {}),
 		...(compaction?.autoCompactWindowTokens !== undefined
 			? { autoCompactWindowTokens: compaction.autoCompactWindowTokens }
+			: {}),
+		...(compaction?.autoCompact === false ? { autoCompact: false } : {}),
+		...(compaction?.autoCompactPercent !== undefined
+			? { triggerThreshold: compaction.autoCompactPercent / 100 }
 			: {}),
 		...(compaction?.modelSummary !== undefined ? { modelSummary: compaction.modelSummary } : {}),
 	}

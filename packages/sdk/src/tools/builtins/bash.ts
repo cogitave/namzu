@@ -203,10 +203,49 @@ function bashInputIsReadOnly(input: BashInput | undefined): boolean {
 
 const MAX_SHELL_PROGRESS_CHARS = 160
 
+/**
+ * The last `max` characters of `text`, moved back to the start of an escape
+ * sequence the cut would land inside: a progress line is shown as text, and the
+ * tail of `ESC [ 38;2;255;106;0 m` is not a colour but `;2;255;106;0m`.
+ */
+function tailWhole(text: string, max: number): string {
+	if (text.length <= max) return text
+	let from = text.length - max
+	const esc = text.lastIndexOf('\u001b', from)
+	if (esc >= 0 && from - esc <= 64) {
+		const kind = text.charCodeAt(esc + 1)
+		let open = false
+		if (kind === 0x5b) {
+			// CSI: parameter and intermediate bytes (0x20-0x3f), then a final byte.
+			open = true
+			for (let i = esc + 2; i < from; i++) {
+				const code = text.charCodeAt(i)
+				if (code < 0x20 || code > 0x3f) {
+					open = false
+					break
+				}
+			}
+		} else if (kind === 0x5d) {
+			// OSC: open until BEL or ST.
+			open = true
+			for (let i = esc + 2; i < from; i++) {
+				const code = text.charCodeAt(i)
+				if (code === 0x07 || code === 0x9c || (code === 0x1b && text.charCodeAt(i + 1) === 0x5c)) {
+					open = false
+					break
+				}
+			}
+		}
+		if (open) from = esc
+	}
+	return text.slice(from)
+}
+
 /** Keep a bounded tail even when a process never writes a newline. */
 function appendProgressTail(previous: string, chunk: string, start: number, end: number): string {
-	return (previous + chunk.slice(Math.max(start, end - MAX_SHELL_PROGRESS_CHARS), end)).slice(
-		-MAX_SHELL_PROGRESS_CHARS,
+	return tailWhole(
+		previous + tailWhole(chunk.slice(start, end), MAX_SHELL_PROGRESS_CHARS),
+		MAX_SHELL_PROGRESS_CHARS,
 	)
 }
 

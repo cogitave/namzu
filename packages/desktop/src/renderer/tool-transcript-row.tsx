@@ -18,6 +18,7 @@ import { ShellCell } from './shell-cell-view.js'
 import { savedSkillOfTool } from './skill-save-card-model.js'
 import { SkillSavedCard } from './skill-saved-card.js'
 import { ToolBodyView } from './tool-output-view.js'
+import { plainTerminalText } from './tool-output.js'
 import { type ActionKind, toolTranscriptPresentation } from './tool-transcript-presentation.js'
 import { ToolView } from './tool-view.js'
 import { elapsedLabel } from './transcript-layout.js'
@@ -287,7 +288,7 @@ export function ToolTranscriptRow({
 				{detailView && <ToolView view={detailView} state={state} />}
 				{tool.progress && (
 					<output className="tool-progress">
-						{tool.progress.message}
+						{plainTerminalText(tool.progress.message)}
 						{tool.progress.fraction !== undefined && (
 							<progress value={tool.progress.fraction} max={1} />
 						)}

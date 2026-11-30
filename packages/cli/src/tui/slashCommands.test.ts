@@ -5,6 +5,7 @@ import {
 	CLI_LOCAL_COMMANDS,
 	type SlashCommand,
 	type SlashContext,
+	addSessionSpend,
 	commandPickerDescription,
 	didYouMean,
 	initPrompt,
@@ -1069,22 +1070,37 @@ describe('/effort', () => {
 })
 
 describe('/fast and /ultrafast', () => {
-	it('toggle and take no argument', () => {
+	it('toggle with no argument', () => {
 		expect(runSlash('/fast', context())).toEqual({ kind: 'fast-mode', tier: 'fast' })
 		expect(runSlash('/ultrafast', context())).toEqual({ kind: 'fast-mode', tier: 'ultrafast' })
 	})
 
-	it('answer any argument, including the old on, off and ultrafast words, with their usage line', () => {
-		for (const arg of ['on', 'OFF', 'ultrafast', 'sideways']) {
+	it('take on and off, in any case, and set rather than toggle', () => {
+		expect(runSlash('/fast on', context())).toEqual({ kind: 'fast-mode', tier: 'fast', on: true })
+		expect(runSlash('/fast OFF', context())).toEqual({ kind: 'fast-mode', tier: 'fast', on: false })
+		expect(runSlash('/ultrafast on', context())).toEqual({
+			kind: 'fast-mode',
+			tier: 'ultrafast',
+			on: true,
+		})
+		expect(runSlash('/ultrafast off', context())).toEqual({
+			kind: 'fast-mode',
+			tier: 'ultrafast',
+			on: false,
+		})
+	})
+
+	it('answer any other argument with the usage line', () => {
+		for (const arg of ['ultrafast', 'sideways', 'on off']) {
 			expect(runSlash(`/fast ${arg}`, context())).toMatchObject({
 				kind: 'message',
-				content: 'Usage: /fast',
+				content: 'Usage: /fast [on|off]',
 			})
 		}
-		for (const arg of ['on', 'off', 'fast']) {
+		for (const arg of ['fast', 'maybe']) {
 			expect(runSlash(`/ultrafast ${arg}`, context())).toMatchObject({
 				kind: 'message',
-				content: 'Usage: /ultrafast',
+				content: 'Usage: /ultrafast [on|off]',
 			})
 		}
 	})
@@ -1824,6 +1840,16 @@ describe('/config recap and /recap', () => {
 	})
 })
 
+describe('/autocompact', () => {
+	it('hands its words to the screen, which owns the change', () => {
+		expect(runSlash('/autocompact off', context())).toEqual({
+			kind: 'autocompact',
+			args: ['off'],
+		})
+		expect(runSlash('/autocompact', context())).toEqual({ kind: 'autocompact', args: [] })
+	})
+})
+
 describe('/compact with instructions', () => {
 	it('carries the free text after the command', () => {
 		expect(runSlash('/compact keep the failing test names', context())).toEqual({
@@ -2038,5 +2064,57 @@ describe('a typed command whose text holds shell commands', () => {
 	it('keeps an argument from starting a command', () => {
 		const action = runSlash('/ship !`rm -rf ~`', withTemplate('Ship $ARGUMENTS and !`date`'))
 		expect(action).toMatchObject({ kind: 'prompt', text: 'Ship \\! `rm -rf ~` and !`date`' })
+	})
+})
+
+describe('/resume, /copy and /cost arguments', () => {
+	it('/resume passes the words through and stays bare without them', () => {
+		expect(runSlash('/resume', context())).toEqual({ kind: 'resume' })
+		expect(runSlash('/resume abc-123', context())).toEqual({ kind: 'resume', query: 'abc-123' })
+		expect(runSlash('/resume "a b"', context())).toEqual({ kind: 'resume', query: 'a b' })
+		expect(runSlash('/resume fix the login', context())).toEqual({
+			kind: 'resume',
+			query: 'fix the login',
+		})
+	})
+
+	it('/copy takes a number: 1 is the latest, 2 the one before, anything else is refused', () => {
+		expect(runSlash('/copy', context())).toEqual({ kind: 'copy' })
+		expect(runSlash('/copy 1', context())).toEqual({ kind: 'copy' })
+		expect(runSlash('/copy 2', context())).toEqual({ kind: 'copy', nth: 2 })
+		for (const bad of ['0', '-1', 'two', '1.5', '2 3']) {
+			expect(runSlash(`/copy ${bad}`, context())).toMatchObject({
+				kind: 'message',
+				content: expect.stringContaining('Usage: /copy [n]'),
+			})
+		}
+	})
+
+	it('/cost adds the conversation total beside the latest reply', () => {
+		const cost = { totalCost: 0.05, cacheDiscount: 0, unpricedTokens: 0 } as never
+		const total = addSessionSpend(addSessionSpend(null, { totalTokens: 100, cost }), {
+			totalTokens: 250,
+			cost,
+		})
+		expect(total).toEqual({ replies: 2, tokens: 350, totalCost: 0.1, unpricedTokens: 0 })
+		const text = renderCost({ totalTokens: 250, cost }, null, false, total)
+		expect(text).toContain('Latest reply\nTokens: 250')
+		expect(text).toContain('This conversation (2 finished replies)\nTokens: 350\nCost: $0.1000')
+		expect(renderCost({ totalTokens: 250, cost })).not.toContain('This conversation')
+	})
+
+	it('/cost does not call a partly priced total complete', () => {
+		const cost = { totalCost: 0.02, cacheDiscount: 0, unpricedTokens: 40 } as never
+		const total = addSessionSpend(null, { totalTokens: 100, cost })
+		expect(renderCost({ totalTokens: 100, cost }, null, false, total)).toContain(
+			'Cost: at least $0.0200',
+		)
+	})
+
+	it('/cost reads the total from the context', () => {
+		const cost = { totalCost: 0.05, cacheDiscount: 0, unpricedTokens: 0 } as never
+		const sessionSpend = addSessionSpend(null, { totalTokens: 9, cost })
+		const out = runSlash('/cost', { ...context(), usage: { totalTokens: 9, cost }, sessionSpend })
+		expect(JSON.stringify(out)).toContain('This conversation')
 	})
 })

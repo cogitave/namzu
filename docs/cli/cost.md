@@ -10,7 +10,7 @@ generated: { by: process:claude-code, at: 2026-11-12T00:00:00Z }
 
 # Spend by day and model
 
-`/cost` in the terminal shows the latest reply. Two more forms show what the
+`/cost` in the terminal shows the latest reply and, beneath it, the total of the replies finished in the open conversation since it was opened on this screen. Two more forms show what the
 conversations on this machine cost over a number of days, and where it went:
 
 - `/cost days [n]` in the terminal;

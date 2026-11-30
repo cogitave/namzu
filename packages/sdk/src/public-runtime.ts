@@ -311,6 +311,7 @@ export {
 } from './utils/shell-compress.js'
 export { createChildAbortController } from './utils/abort.js'
 export { memoizeAsync } from './utils/memoize.js'
+export { plainTerminalText } from './utils/plain-terminal-text.js'
 export {
 	NAMZU_TMPDIR_ENV,
 	type PrivateTempRootOptions,

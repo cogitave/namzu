@@ -41,6 +41,7 @@ describe('what the model may do with each slash command', () => {
 		expect(names('confirm')).toEqual(
 			[
 				'abandon',
+				'autocompact',
 				'branch',
 				'btw',
 				'checkpoint',
