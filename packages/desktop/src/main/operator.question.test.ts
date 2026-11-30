@@ -242,6 +242,7 @@ const SCHEDULE_CARD = {
 	budget: { maxIterations: 20, tokenBudget: 200000, timeoutSeconds: 900 },
 	warnings: [],
 	findings: [],
+	changes: [],
 	fullText: 'PROPOSED BY THE MODEL, NOT BY YOU',
 	proposedByModel: true,
 }

@@ -282,7 +282,7 @@ describe('the display face', () => {
 })
 
 // The serif face (Geist Serif) draws the word Namzu at the top of the sidebar (at the title size), the
-// title of Customize and the headings of a document page. It is named in a stylesheet only where this
+// titles of Customize and Scheduled and the headings of a document page. It is named in a stylesheet only where this
 // list allows, and never in a component.
 describe('the serif face', () => {
 	const SERIF_USE = /--font-brand|--font-document|--font-serif-system|Geist Serif/
@@ -290,7 +290,7 @@ describe('the serif face', () => {
 	const DOCUMENT_HEADINGS =
 		/^\.document-page-sheet \.document-markdown h[1-4](, \.document-page-sheet \.document-markdown h[1-4])*$/
 
-	it('is named only in theme.css, on the sidebar wordmark, the Customize title and the document headings', () => {
+	it('is named only in theme.css, on the sidebar wordmark, the Customize and Scheduled titles and the document headings', () => {
 		const bad = uses
 			.filter(
 				(d) =>
@@ -299,6 +299,8 @@ describe('the serif face', () => {
 							/^:root$|^:root\[data-interface-font="system"\]$|^@font-face$/.test(d.selector)) ||
 						(d.file === 'style.css' && d.selector === '.sidebar-wordmark') ||
 						(d.file === 'customize-page.css' && d.selector === '.customize-title') ||
+						(d.file === 'schedule-page.css' &&
+							(d.selector === '.schedule-title' || d.selector === '.schedule-detail-copy h2')) ||
 						(d.file === 'document-page.css' && DOCUMENT_HEADINGS.test(d.selector))
 					),
 			)
@@ -330,7 +332,12 @@ describe('the serif face', () => {
 			.filter((d) => d.prop === 'font-weight')
 			.filter(
 				(d) =>
-					['.sidebar-wordmark', '.customize-title'].includes(d.selector) ||
+					[
+						'.sidebar-wordmark',
+						'.customize-title',
+						'.schedule-title',
+						'.schedule-detail-copy h2',
+					].includes(d.selector) ||
 					(d.file === 'document-page.css' && DOCUMENT_HEADINGS.test(d.selector)),
 			)
 			.map((d) => d.value)
