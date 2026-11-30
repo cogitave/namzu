@@ -42,6 +42,12 @@ export function statusChip(job: ScheduleJobSummaryAnswer): Chip {
 		case 'active':
 			return { label: 'Active', tone: 'good' }
 		case 'paused':
+			if (job.pausedBy === 'auto-event-rate')
+				return {
+					label: 'Paused: too many updates',
+					tone: 'warn',
+					title: 'What it watches changed too often, so it stopped itself.',
+				}
 			return job.pausedBy === 'auto-failure-streak'
 				? {
 						label: 'Paused after failures',
@@ -108,7 +114,10 @@ export function needsAttention(job: ScheduleJobSummaryAnswer): boolean {
 	if (isHiddenByDefault(job)) return false
 	if (job.activeRun?.status === 'awaiting-approval') return true
 	if (job.state === 'held') return true
-	return job.state === 'paused' && job.pausedBy === 'auto-failure-streak'
+	return (
+		job.state === 'paused' &&
+		(job.pausedBy === 'auto-failure-streak' || job.pausedBy === 'auto-event-rate')
+	)
 }
 
 export function railMark(jobs: readonly ScheduleJobSummaryAnswer[] | undefined): boolean {

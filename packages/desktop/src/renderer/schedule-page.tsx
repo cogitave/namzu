@@ -464,7 +464,11 @@ function Meta({
 
 function tileTone(job: ScheduleJobSummaryAnswer): string {
 	if (job.activeRun?.status === 'awaiting-approval') return 'warn'
-	if (job.state === 'held' || (job.state === 'paused' && job.pausedBy === 'auto-failure-streak'))
+	if (
+		job.state === 'held' ||
+		(job.state === 'paused' &&
+			(job.pausedBy === 'auto-failure-streak' || job.pausedBy === 'auto-event-rate'))
+	)
 		return 'bad'
 	if (job.state === 'active') return 'good'
 	return 'plain'
