@@ -223,12 +223,25 @@
 	white-space: nowrap;
 }
 .schedule-card-line {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	display: flex;
+	min-width: 0;
+	white-space: pre;
 	color: var(--muted-foreground);
 	font-size: var(--text-small);
 	line-height: 20px;
+}
+.schedule-card-when {
+	flex: 0 1 auto;
+	min-width: 16ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.schedule-card-where {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 40%;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .schedule-card-meta {
 	display: flex;
@@ -377,7 +390,17 @@
 	font-size: var(--text-caption);
 }
 
-/* Empty state and templates */
+/* Empty state and templates: one narrow column, however wide the page is. */
+.schedule-narrow {
+	max-width: 600px;
+	margin: 0 auto;
+}
+.schedule-run-why {
+	margin: 0 0 12px;
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
+	line-height: 20px;
+}
 .schedule-empty {
 	display: flex;
 	flex-direction: column;
@@ -657,15 +680,6 @@
 	}
 	.schedule-details {
 		order: -1;
-	}
-	/* The controls stay on the right: Run now keeps only its arrow. */
-	.schedule-run {
-		width: 28px;
-		padding: 0;
-		justify-content: center;
-	}
-	.schedule-run-label {
-		display: none;
 	}
 }
 @container schedule (max-width: 520px) {

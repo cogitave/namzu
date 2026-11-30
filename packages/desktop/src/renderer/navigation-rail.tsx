@@ -172,6 +172,30 @@ function ScheduledRailButton({
 	)
 }
 
+/**
+ * The Scheduled entry of the open sidebar: a full-width row after Projects, the clock and its name on
+ * the left and the attention dot on the right. Drawn only once the engine has answered the schedule reads.
+ */
+export function ScheduledSidebarRow({ active, onClick }: { active: boolean; onClick: () => void }) {
+	const schedule = useSchedule(typeof window === 'undefined' ? undefined : window.namzu)
+	if (schedule.supported !== true) return null
+	const mark = scheduleMark(schedule)
+	return (
+		<button
+			type="button"
+			className="sidebar-scheduled-row"
+			data-control="scheduled"
+			aria-label={mark ? 'Scheduled, needs you' : 'Scheduled'}
+			aria-current={active ? 'page' : undefined}
+			onClick={onClick}
+		>
+			<ClockIcon aria-hidden="true" />
+			<span className="sidebar-scheduled-name">Scheduled</span>
+			{mark && <span className="scheduled-attention-dot" data-schedule-mark aria-hidden="true" />}
+		</button>
+	)
+}
+
 function settingsTooltip(): string {
 	return `Settings (${typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘,' : 'Ctrl+,'})`
 }
@@ -186,7 +210,6 @@ export function SidebarFoot({
 	section,
 	onHome,
 	onCustomize,
-	onScheduled,
 	onSettings,
 	update,
 	onOpenUpdates,
@@ -194,7 +217,6 @@ export function SidebarFoot({
 	section: 'home' | 'spaces' | 'customize' | 'scheduled' | 'settings'
 	onHome?: () => void
 	onCustomize?: () => void
-	onScheduled?: () => void
 	onSettings: () => void
 	update?: { state: UpdateState; onOpen: () => void; onCheck: () => void }
 	onOpenUpdates?: () => void
@@ -208,9 +230,6 @@ export function SidebarFoot({
 				</RailButton>
 			)}
 			<ExtensionsRailButton side="top" />
-			{onScheduled && (
-				<ScheduledRailButton side="top" active={section === 'scheduled'} onClick={onScheduled} />
-			)}
 			{onCustomize && (
 				<RailButton
 					control="customize"

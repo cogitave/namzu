@@ -8,6 +8,7 @@ import {
 	controlsFor,
 	detailRows,
 	extraChips,
+	friendlySchedule,
 	futureTime,
 	historyRow,
 	listView,
@@ -109,6 +110,21 @@ describe('time words', () => {
 })
 
 describe('lines', () => {
+	it('words a schedule short enough for a card', () => {
+		expect(friendlySchedule('at 08:30 on Monday through Friday (Europe/Istanbul)')).toBe(
+			'Weekdays at 08:30 (Europe/Istanbul)',
+		)
+		expect(
+			friendlySchedule(
+				'at 09:00 on day 1 of the month in January, April, July, October (Europe/Istanbul)',
+			),
+		).toBe('Day 1 of Jan, Apr, Jul, Oct at 09:00 (Europe/Istanbul)')
+		expect(friendlySchedule('at 02:00 every day (Europe/Istanbul)')).toBe(
+			'Every day at 02:00 (Europe/Istanbul)',
+		)
+		expect(friendlySchedule('every 30 minutes')).toBe('Every 30 minutes')
+	})
+
 	it('starts the schedule line with a capital and shortens the home folder', () => {
 		expect(scheduleLine(job())).toBe('Every weekday at 08:30 · ~/code/shop')
 		expect(scheduleLine(job({ folder: undefined, workspace: 'none' }))).toBe(

@@ -201,9 +201,52 @@ export function stamp(iso: string, now: Date): string {
 
 /** "Weekdays at 08:30 · ~/code/shop": the schedule and where it runs. */
 export function scheduleLine(job: ScheduleJobSummaryAnswer): string {
-	const when = sentence(job.schedule)
-	const where = job.folder ? tidyPath(job.folder) : job.workspace === 'none' ? 'no folder' : ''
+	const { when, where } = scheduleParts(job)
 	return where ? `${when} · ${where}` : when
+}
+
+/** The schedule's short wording and the folder, apart, so a card can cut the first and keep the second. */
+export function scheduleParts(job: ScheduleJobSummaryAnswer): { when: string; where: string } {
+	return {
+		when: friendlySchedule(job.schedule),
+		where: job.folder ? tidyPath(job.folder) : job.workspace === 'none' ? 'no folder' : '',
+	}
+}
+
+const MONTHS: Record<string, string> = {
+	January: 'Jan',
+	February: 'Feb',
+	March: 'Mar',
+	April: 'Apr',
+	May: 'May',
+	June: 'Jun',
+	July: 'Jul',
+	August: 'Aug',
+	September: 'Sep',
+	October: 'Oct',
+	November: 'Nov',
+	December: 'Dec',
+}
+
+/**
+ * The engine's sentence in the words a card has room for: "at 08:30 on Monday through Friday (Europe/Istanbul)"
+ * becomes "Weekdays at 08:30 (Europe/Istanbul)", and month names are cut to three letters. Anything it
+ * does not recognise stays as the engine wrote it, with a capital.
+ */
+export function friendlySchedule(text: string): string {
+	let out = text
+	const at = /^at (\d{1,2}:\d{2}) (?:on )?(.+?)( \([^)]*\))?$/.exec(out)
+	if (at) {
+		const [, time, rest, zone = ''] = at
+		const days = /^Monday through Friday$/.test(rest ?? '') ? 'weekdays' : rest
+		out = `${days} at ${time}${zone}`
+	}
+	out = out.replace(
+		/\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/g,
+		(m) => MONTHS[m] ?? m,
+	)
+	out = out.replace(/ of the month in /, ' of ')
+	return sentence(out)
 }
 
 /** The engine words a schedule in lower case ("at 08:30 on …", "every 30 minutes"); a line starts with a capital. */

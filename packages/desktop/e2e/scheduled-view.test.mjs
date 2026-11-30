@@ -135,7 +135,7 @@ test("before: the app without the Scheduled screen, with a fixture home of five 
 
 const open = async (w) => {
 	await openProject(w);
-	const rail = w.page.getByRole("button", { name: "Scheduled", exact: true });
+	const rail = w.page.getByRole("button", { name: /^Scheduled(, needs you)?$/ });
 	await expect(rail.first()).toBeVisible({ timeout: T });
 	await rail.first().click();
 	await expect(w.page.getByRole("heading", { name: "Scheduled tasks" })).toBeVisible({
@@ -181,6 +181,10 @@ test("the list: five tasks as cards, the sidebar mark, and a clean layout at 144
 		await expect(cardOf(world, "quarterly-invoice-sweep").getByText("Held", { exact: true })).toBeVisible();
 		// A held task can neither be switched on nor run from here.
 		const held = cardOf(world, "quarterly-invoice-sweep");
+		await expect(page.getByText("1 completed task hidden")).toBeVisible();
+		await expect(held.getByText("Run now", { exact: true })).toBeVisible();
+		// The sidebar row after Projects carries the mark at its end.
+		await expect(page.locator("aside.sidebar .sidebar-scheduled-row [data-schedule-mark]")).toBeVisible();
 		await expect(held.getByRole("switch")).toBeDisabled();
 		await expect(held.getByRole("button", { name: /^Run .* now$/ })).toBeDisabled();
 		// No scheduler runs in the fixture home: the service line says so and how to install it.
@@ -255,6 +259,8 @@ test("the detail page: runs, history, instructions and the details column", { sk
 		await page.getByRole("button", { name: "Scheduled tasks", exact: true }).click();
 		await page.getByRole("button", { name: "Open quarterly-invoice-sweep" }).click();
 		await expect(page.getByText("namzu schedule confirm quarterly-invoice-sweep")).toBeVisible({ timeout: T });
+		await expect(page.locator("[data-schedule-run-why]")).toContainText("Confirm this task in the terminal first.");
+		await expect(page.locator("[data-schedule-page] .schedule-run-label")).toBeVisible();
 		await shoot(world, "detail-held", 1440, 960);
 		failed = false;
 	} finally {

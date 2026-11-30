@@ -173,7 +173,7 @@ import {
 	resolveComposerModelChoice,
 	staleEffort,
 } from './model-choice.js'
-import { NavigationRail, SidebarFoot } from './navigation-rail.js'
+import { NavigationRail, ScheduledSidebarRow, SidebarFoot } from './navigation-rail.js'
 import {
 	type NewTabActionId,
 	type NewTabPlacement,
@@ -262,6 +262,8 @@ import { RecordingReview } from './record-review.js'
 import { RenameConversationDialog } from './rename-conversation-dialog.js'
 import { RestoreSkeleton } from './restore-skeleton.js'
 import { retryableReply } from './retry-reply.js'
+import { NEW_SCHEDULE_PROMPT } from './schedule-model.js'
+import { SchedulePage } from './schedule-page.js'
 import { readSessionPanelOpen, writeSessionPanelOpen } from './session-panel-state.js'
 import { SessionPanel } from './session-panel.js'
 import { type SessionServers, type SessionWork, sessionSummary } from './session-summary-model.js'
@@ -278,8 +280,6 @@ import {
 } from './sidebar-catalogue.js'
 import { useSidebarSections } from './sidebar-section.js'
 import { type ConversationCollection, Sidebar } from './sidebar.js'
-import { NEW_SCHEDULE_PROMPT } from './schedule-model.js'
-import { SchedulePage } from './schedule-page.js'
 import { NEW_SKILL_EVENT, OPEN_SKILLS_EVENT, newSkillPrompt } from './skill-create.js'
 import type { SlashHandlers } from './slash-actions.js'
 import {
@@ -7506,11 +7506,13 @@ export function App({
 								<SidebarFoot
 									section={railSection ?? 'home'}
 									onCustomize={() => openCustomize()}
-									onScheduled={openScheduled}
 									onSettings={() => openSettings()}
 									update={update}
 									onOpenUpdates={() => openSettings('updates')}
 								/>
+							}
+							scheduled={
+								<ScheduledSidebarRow active={railSection === 'scheduled'} onClick={openScheduled} />
 							}
 							projectsLoaded={projectsLoaded}
 							activeProject={project}
@@ -7890,9 +7892,13 @@ export function App({
 						onOpenSession={async (runSessionId, folder) => {
 							// A run's conversation is kept with the task's folder; it opens here only when that
 							// folder is one of the projects in this window.
-							const target = folder ? projects.find((item) => item.path === folder && !item.palId) : undefined
+							const target = folder
+								? projects.find((item) => item.path === folder && !item.palId)
+								: undefined
 							if (!target) return false
-							const view = (await api.conversations(target.id)).find((item) => item.id === runSessionId)
+							const view = (await api.conversations(target.id)).find(
+								(item) => item.id === runSessionId,
+							)
 							if (!view) return false
 							setRailSection(null)
 							await openConversation(view)

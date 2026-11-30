@@ -28,7 +28,6 @@ import {
 	SettingsIcon,
 	SortIcon,
 	SunriseIcon,
-	TimerIcon,
 	TrashIcon,
 	TriangleAlertIcon,
 	XIcon,
@@ -54,7 +53,7 @@ import {
 	metaLines,
 	runFacts,
 	runStatus,
-	scheduleLine,
+	scheduleParts,
 	sentence,
 	serviceLine,
 	statusChip,
@@ -334,7 +333,9 @@ export function SchedulePage({
 							</p>
 						)}
 						{tab === 'templates' ? (
-							<TemplateList onUse={useTemplate} />
+							<div className="schedule-narrow">
+								<TemplateList onUse={useTemplate} />
+							</div>
 						) : !schedule.loaded ? (
 							<p className="schedule-quiet">Reading your scheduled tasks…</p>
 						) : jobs.length === 0 ? (
@@ -581,7 +582,15 @@ function Card({
 							<ChipView key={chip.label} chip={chip} />
 						))}
 					</span>
-					<span className="schedule-card-line">{scheduleLine(job)}</span>
+					<span className="schedule-card-line">
+						<span className="schedule-card-when">{scheduleParts(job).when}</span>
+						{scheduleParts(job).where && (
+							<>
+								<span aria-hidden="true"> · </span>
+								<span className="schedule-card-where">{scheduleParts(job).where}</span>
+							</>
+						)}
+					</span>
 					<span className="schedule-card-meta">
 						{metaLines(job, now).map((line) => (
 							<Meta key={line.text} icon={line.icon} {...(line.tone ? { tone: line.tone } : {})}>
@@ -632,9 +641,9 @@ function TemplateList({ onUse }: { onUse: (t: ScheduleTemplate) => void }) {
 
 function Empty({ onSetUp, onUse }: { onSetUp: () => void; onUse: (t: ScheduleTemplate) => void }) {
 	return (
-		<>
+		<div className="schedule-narrow">
 			<div className="schedule-empty">
-				<TimerIcon className="schedule-stopwatch" aria-hidden="true" />
+				<ClockIcon className="schedule-stopwatch" aria-hidden="true" />
 				<p>No scheduled tasks yet.</p>
 				<button type="button" className="schedule-secondary" onClick={onSetUp}>
 					Set up manually
@@ -642,7 +651,7 @@ function Empty({ onSetUp, onUse }: { onSetUp: () => void; onUse: (t: ScheduleTem
 			</div>
 			<div className="schedule-divider" aria-hidden="true" />
 			<TemplateList onUse={onUse} />
-		</>
+		</div>
 	)
 }
 
@@ -787,6 +796,14 @@ function DetailPage({
 					onDelete={() => onDelete(job)}
 				/>
 			</header>
+			{(() => {
+				const run = controlsFor(job).runNow
+				return run.disabled && run.why ? (
+					<p className="schedule-run-why" data-schedule-run-why>
+						Run now is off: {run.why}
+					</p>
+				) : null
+			})()}
 			{heldBanner && (
 				<output className="schedule-banner">
 					<TriangleAlertIcon aria-hidden="true" />

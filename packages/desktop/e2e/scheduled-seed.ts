@@ -27,6 +27,7 @@ const ids = {
 	disk: '01920000-0000-7000-8000-000000000003',
 	export: '01920000-0000-7000-8000-000000000004',
 	invoice: '01920000-0000-7000-8000-000000000005',
+	done: '01920000-0000-7000-8000-000000000006',
 }
 
 function make(
@@ -105,6 +106,19 @@ if (mode !== 'empty') {
 			model: 'deepseek/deepseek-chat',
 		},
 		ids.invoice,
+	)
+
+	const done = make(
+		{
+			...base,
+			name: 'one-off-migration-check',
+			prompt: 'Check that the migration finished.',
+			when: '0 3 * * *',
+			tz: 'Europe/Istanbul',
+			permissions: { preset: 'read-only' },
+			model: 'deepseek/deepseek-chat',
+		},
+		ids.done,
 	)
 
 	const state = (job: ScheduleJob, over: Partial<ScheduleJobState>): void =>
@@ -190,6 +204,7 @@ if (mode !== 'empty') {
 		pausedAt: ago(8 * H),
 		pausedBy: 'auto-failure-streak',
 	}))
+	updateJob(paths, done.id, done.revision, (j) => ({ ...j, state: 'completed' }))
 	state(invoice, { counters: { runs: 2, failures: 0, failureStreak: 0 } })
 	updateJob(paths, invoice.id, invoice.revision, (j) => ({
 		...j,
