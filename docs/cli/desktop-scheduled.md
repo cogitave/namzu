@@ -13,9 +13,9 @@ generated: { by: human:bahadirarda, at: 2026-11-30T00:00:00Z }
 Desktop shows the tasks that `namzu schedule` keeps and lets you pause, resume, run and delete them. It starts no
 scheduler: tasks run from the schedule service or an open terminal, as before.
 
-## The button
+## The entry
 
-A clock button named **Scheduled** stands before **Customize** in the sidebar's foot (and in the collapsed rail).
+A row named **Scheduled**, with a clock, sits right after **Projects** in the open sidebar; in the collapsed rail it is a clock button before **Customize**.
 It is drawn only after the engine has answered the schedule reads, so an older engine or a Pal's window never
 shows it. A dot on it says a run waits for you, a task is held, or a task paused itself after failures. It reads
 the list every 30 seconds and when the window comes back into focus, and every 5 seconds while the page is open.
