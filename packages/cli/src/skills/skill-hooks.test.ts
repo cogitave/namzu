@@ -488,7 +488,10 @@ describe('the managed customisation lock covers hooks', () => {
 
 	it('treats a folder beside the program’s skills that only shares the start of its name as the person’s', () => {
 		recordCustomisationLock(['hooks'])
-		const sibling = { ...skill(GUARD), dirPath: join(`${resolve(systemSkillsDir())}-work`, 'guarded') }
+		const sibling = {
+			...skill(GUARD),
+			dirPath: join(`${resolve(systemSkillsDir())}-work`, 'guarded'),
+		}
 		const { mgr, h } = host()
 		h.prepareHooks(sibling, { forked: false }).attach()
 		expect(mgr.listHooks()).toEqual([])
