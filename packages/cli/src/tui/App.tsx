@@ -1338,6 +1338,8 @@ type ChoicePickerState = {
 			 * commits it with the level. Starts as the state in force.
 			 */
 			readonly hypermodePending?: boolean
+			/** Tab flipped the hypermode row in this picker, so Enter on that row applies what it shows. */
+			readonly hypermodeTabbed?: boolean
 			/** Workflows are off in Settings, so the hypermode row cannot be turned on. */
 			readonly workflowsOff?: boolean
 	  }
@@ -6762,7 +6764,7 @@ function AppBody({
 				// flipped the row first, Enter applies what the row now shows.
 				applyEffortChoice({
 					command: '/effort',
-					hypermode: picker.hypermodePending ?? true,
+					hypermode: picker.hypermodeTabbed === true ? (picker.hypermodePending ?? true) : true,
 					...(picker.selectedSession ? { selectedSession: picker.selectedSession } : {}),
 				})
 				return
@@ -21359,6 +21361,7 @@ function withHypermodePending(
 	return {
 		...picker,
 		hypermodePending: pending,
+		hypermodeTabbed: true,
 		options: picker.options.map((option, index) =>
 			index === last
 				? {
