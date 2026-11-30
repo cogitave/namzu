@@ -161,21 +161,6 @@ pre {
 		calc(var(--frame-lights-inset) - var(--frame-rail-width))
 	);
 }
-/* With the sidebar open beside the page, the cluster is the sidebar's: it sits over the sidebar's band,
-   one cluster inset from its edge (after the traffic lights on macOS), the search at the band's other
-   end, and the main header's title starts one title inset from the edge. Collapsed, or in the narrow
-   layout where the sidebar is an overlay, it stays at the main header's left as before. */
-@media (min-width: 768px) {
-	.app:not([data-sidebar-collapsed="true"]) {
-		--frame-header-start: var(--frame-title-inset);
-	}
-	.app:not([data-sidebar-collapsed="true"]) .window-titlebar {
-		grid-column: 2;
-	}
-	:root[data-chrome-platform="darwin"] .app:not([data-sidebar-collapsed="true"]) {
-		--frame-cluster-start: var(--frame-lights-inset);
-	}
-}
 .window-titlebar-cluster {
 	display: flex;
 	align-items: center;
@@ -195,6 +180,9 @@ pre {
 }
 .window-titlebar-button[aria-expanded="true"] {
 	color: var(--foreground);
+}
+:root[data-chrome-platform="darwin"] .sidebar-chrome {
+	padding-inline-start: var(--frame-lights-inset);
 }
 .window-titlebar-item {
 	display: flex;
@@ -335,17 +323,15 @@ pre {
 .sidebar-chrome {
 	position: relative;
 	isolation: isolate;
-	/* The sidebar's header draws no line under it. Its left end is the header's cluster (the menu,
-	   the sidebar toggle, back and forward), drawn over it by .window-titlebar; the search is at the right. */
+	/* The sidebar's header draws no line under it: the rows start 8 below the band. It holds the word Namzu and the search. */
 	background: var(--sidebar);
 }
-/* The word Namzu: a plain wordmark row under the band, in the serif cut of the interface family, in
-   the text colour, on the left edge of the rows' icon slot below it. It is text, not a control. */
+/* The word Namzu: plain text on the band's left, in the serif cut of the interface family, in the text
+   colour, on the left edge of the rows' icon slot below it (x 18). It is text, not a control; the search
+   is at the band's right end. */
 .sidebar-wordmark {
 	flex: none;
-	display: flex;
-	align-items: center;
-	height: var(--frame-header-height);
+	display: block;
 	padding-inline-start: calc(var(--frame-row-inset) + var(--frame-row-padding));
 	font-family: var(--font-brand);
 	font-size: var(--text-title);
@@ -355,6 +341,17 @@ pre {
 	color: var(--foreground);
 	white-space: nowrap;
 	user-select: none;
+}
+@media (max-width: 767.98px) {
+	/* In the overlay the band has its own 12 px side padding: the word still starts on the rows' edge. */
+	.sidebar-wordmark {
+		margin-inline-start: -12px;
+	}
+}
+:root[data-chrome-platform="darwin"] .sidebar-wordmark {
+	/* The traffic lights' inset is the band's padding; the word starts one gap after it. */
+	padding-inline-start: 12px;
+	margin-inline-start: 0;
 }
 .sidebar-section-title {
 	/* The band, its room above and below and the text's start are the frame's: the text starts on the

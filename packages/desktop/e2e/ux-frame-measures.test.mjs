@@ -86,6 +86,8 @@ const MEASURE = () => {
 		settingsHeader: rect(q(".plugins-sidebar-header")),
 		settingsHeaderShadow: q(".plugins-sidebar-header") ? getComputedStyle(q(".plugins-sidebar-header")).boxShadow : null,
 		brand: rect(q(".sidebar-wordmark")),
+		brandInk: (() => { const el = q(".sidebar-wordmark"); const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().left; })(),
+		search: rect(q(".sidebar-chrome .sidebar-search")),
 		gone: document.querySelectorAll(".beta-badge, .brand-dither, .sidebar-workspace-menu, .sidebar .namzu-wordmark").length,
 		newConversation: row(q(".sidebar-new-conversation"), q(".sidebar-new-conversation")),
 		pal: pal ? row(pal, pal.querySelector("span:not(.pal-character):not(.pal-avatar)")) : null,
@@ -155,15 +157,16 @@ for (const tabs of ["shown", "hidden"]) {
 				assert.equal(control.h, 28, `${tag}: a control in the band is 28 high`);
 				assert.equal(control.y - m.topbar.y, 4, `${tag}: and 4 from the top of the band`);
 			}
-			// The word Namzu is its own band under the sidebar's header, and the pill, the dither band and the menu are gone.
-			assert.equal(m.brand.y, m.chrome.bottom, `${tag}: the word Namzu is the row under the header band`);
-			assert.equal(m.brand.h, 36, `${tag}: and is 36 high`);
+			// The word Namzu is in the 36 band uncut, on the rows' icon slot's left edge, with the search at the band's right; the pill, dither band and menu are gone.
+			assert.ok(m.brand.y >= m.chrome.y && m.brand.bottom <= m.chrome.bottom, `${tag}: the word Namzu is inside the header band`);
+			assert.equal(m.brandInk, 18, `${tag}: the word starts on the rows' icon slot's left edge`);
+			assert.ok(m.brand.right <= m.search.x, `${tag}: the word ends before the search begins`);
 			assert.equal(m.gone, 0, `${tag}: no Beta pill, dither band, workspace menu or pixel wordmark in the sidebar`);
-			// C. The title (the bar's own; the strip has its tabs) starts one title inset (24) from the sidebar's edge:
-			// the left cluster is in the sidebar's band.
-			const titleStart = 24;
-			if (tabs === "hidden") assert.equal(m.titleX - m.workspace.x, titleStart, `${tag}: the title starts one title inset in`);
-			else assert.equal(m.tab.x - m.workspace.x, titleStart, `${tag}: the first tab starts one title inset in`);
+			// C. The title (the bar's own; the strip has its tabs) starts after the left cluster: 12 in, four
+			// 28 controls 4 apart, 12 after.
+			const afterCluster = 12 + 4 * 28 + 3 * 4 + 12;
+			if (tabs === "hidden") assert.equal(m.titleX - m.workspace.x, afterCluster, `${tag}: the title starts 12 after the left cluster`);
+			else assert.equal(m.tab.x - m.workspace.x, afterCluster, `${tag}: the first tab starts 12 after the left cluster`);
 
 			// D. Rows: 32 high (a conversation row 28), 2 apart (conversations 1), the box from x 8 to x 277, every label at x 44, the slot at x 18.
 			const rowRight = m.sidebar.right - 1 - 10;
@@ -176,7 +179,7 @@ for (const tabs of ["shown", "hidden"]) {
 				assert.equal(r.label, 44, `${tag}: ${name} label starts at x 44`);
 				assert.equal(r.radius, "10px", `${tag}: ${name} row's corners are 10`);
 			}
-			assert.equal(m.newConversation.y - m.brand.bottom, 8, `${tag}: the first row starts 8 under the word Namzu`);
+			assert.equal(m.newConversation.y - m.chrome.bottom, 8, `${tag}: the first row starts 8 under the header band`);
 			assert.equal(m.pal.y - m.newConversation.y, 34, `${tag}: two neighbouring rows' tops are 34 apart (navigation)`);
 			assert.equal(m.conversation.y - m.project.y, 33, `${tag}: a conversation's top is 33 under its project's top (32 high and 1 apart)`);
 			assert.equal(m.pal.label, 44, `${tag}: a Pal row's label starts at x 44`);

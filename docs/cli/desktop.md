@@ -2105,7 +2105,7 @@ focus when the rail and the foot swap keeps it. Opening or closing the sidebar m
 exactly the width that changes (288 px open, 48 px collapsed). In a window of 767 px or less the sidebar is an
 overlay beside the rail (its left edge is the rail's right edge, 48 px from the window's, and it is placed over the whole grid so it never starts a rail's width further in) that starts under the 36 px header band, so the band's menu, toggle, back, forward and title stay in view and reachable while it is open (the scrim leaves the band undimmed), and the foot is not drawn. The sidebar's header and the top bar's hairline end on
 one line: both are 36 px, with the strip of tabs and without it, and in Settings (see
-[The frame's numbers](#the-frames-numbers)). The word Namzu is a 36 px row of its own under the band (see [One band at the top](#one-band-at-the-top)). Home
+[The frame's numbers](#the-frames-numbers)). The sidebar's band holds the word Namzu at its left and the search at its right (see [One band at the top](#one-band-at-the-top)). Home
 owns the chat and blank composer. Spaces, Scheduled and Plugins are not on the rail:
 a destination that cannot open is not drawn (no disabled button, no "coming soon"), and
 each returns when it exists. Plugins is still reached from the composer's + menu. When
@@ -3892,22 +3892,19 @@ A finished reply's activity line is one quiet sentence at 14 px, muted, with the
 ## One band at the top
 
 The window starts with the 36 px header band, on every platform: no strip sits above it. The sidebar's
-header (the cluster at the left and the search at the right) is at the top left and the main header beside
-it, both from y 0 to y 36; the word Namzu is the 36 px row under the sidebar's band. The numbers are `--frame-cluster-*` tokens in `theme.css`; `e2e/ux-one-band.test.mjs` measures
+header (the word Namzu at the left, the search at the right) is at the top left and the main header beside
+it, both from y 0 to y 36. The numbers are `--frame-cluster-*` tokens in `theme.css`; `e2e/ux-one-band.test.mjs` measures
 them in the running app at 1280 by 820.
 
-- **The left cluster** is at the sidebar's band, 12 px in from the window's left edge, while the sidebar is
-  open beside the page (767 px and wider); the sidebar's **Search** button is at the other end of the band.
-  Collapsed to the rail, or in the narrow layout where the sidebar is an overlay, it is at the main header's
-  left, 12 px in from the rail's edge, as before. It is one component (`WindowTitlebar`) either way, so its
-  shortcuts, tooltips and hit testing are the same: a **Menu** button, the sidebar toggle, **Back** and **Forward**, each
+- **The left cluster** is at the main header's left, 12 px in from the sidebar's edge (from the rail's edge
+  when the sidebar is collapsed): a **Menu** button, the sidebar toggle, **Back** and **Forward**, each
   28 by 28, 4 apart and centred in the band. Back and Forward are at half strength while there is nowhere
-  to go. With the sidebar open the title, or the strip of tabs, starts one title inset (24 px) from the
-  sidebar's edge; with the cluster in the main header it starts 12 px after the cluster.
-- **The word Namzu** is plain text, not a control: Geist Serif Regular at 20/28, in the text colour (no green),
-  letter-spacing -0.01em, its left edge on the rows' icon slot (x 18), in a 36 px row under the band; the
-  first row under it starts 8 px below. The pixel lettering, its dither band, the Beta pill, the chevron
-  and the one-item workspace menu are gone from the sidebar.
+  to go. The title, or the strip of tabs, starts 12 px after the cluster.
+- **The word Namzu** is plain text, not a control, in the sidebar's band: Geist Serif Regular at 20/28, in the
+  text colour (no green), letter-spacing -0.01em, its left edge on the rows' icon slot (x 18), with the
+  search button at the band's right end. The pixel lettering, its dither band, the Beta pill, the chevron
+  and the one-item workspace menu are gone from the sidebar. In the narrow overlay the word is in the same
+  band, in the place the brand was.
 - **The Menu button** opens one menu with **File**, **Edit**, **View** and **Window** as rows with a chevron;
   a row opens its commands to the side, its top on the row's top and 4 px from the menu. File holds
   New conversation, Start from scratch and Use an existing folder. Edit, View and Window are the items of
@@ -3918,8 +3915,8 @@ them in the running app at 1280 by 820.
   focus returns to the button (to the field that had it before, when a command ran, so Copy and Paste
   reach it). The accelerators work with the menu closed. The native menu bar stays hidden.
 - **macOS** keeps the system menu bar as the menu, so the cluster has no Menu button (three controls). The
-  traffic lights keep an 80 px inset: with the sidebar open the cluster starts after them in the sidebar's
-  band; with the sidebar collapsed the cluster starts after them in the main header and Home sits in the first row under the band the lights cover.
+  traffic lights keep an 80 px inset at the sidebar header's left (the word Namzu starts after it); with the sidebar collapsed the cluster
+  starts after them and Home sits in the first row under the band the lights cover.
 - **A side panel** starts at the band's bottom edge and ends at the window's right edge, so the band runs
   the whole width of the main area over it and nothing of the panel sits under the window's own buttons.
   The same holds where the panel covers the whole pane (a narrow window).
@@ -4213,16 +4210,15 @@ by 820. The sidebar is 288 px wide including its 1 px edge line; x positions bel
 
 - **One header band, 36 px**, on the sidebar side and on the main side, with the strip of tabs or the
   conversation bar, in Settings and on every other page, and above the collapsed rail. Controls in the band
-  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The sidebar's band holds the icon
-  cluster; the word Namzu sits in its own 36 px row under it, so nothing in the band is cut.
+  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The word Namzu (20/28) fits the
+  sidebar's 36 band uncut, beside the search.
 - **The line under the header** is the main header's only: the sidebar's header draws none. The main
   header draws its 1 px line on every screen except the home screen (a new conversation with nothing in
   it, where there is nothing to separate); Settings, Plugins and Pals, which have no top bar of their own,
   get the same line across the pane at the same y. It is an inset shadow inside the band, so it never
   changes the 36.
-- **The main header's title** starts one title inset (24 px) from the main area's left edge while the cluster
-  is in the sidebar, and 12 px after the left cluster when it is in the main header (so 148 px from the main
-  area's left edge with the menu button, 116 on macOS); its controls end 8 px from the right edge and are 4 apart (on
+- **The main header's title** starts 12 px after the left cluster (so 148 px from the main area's left edge
+  with the menu button, 116 on macOS); its controls end 8 px from the right edge and are 4 apart (on
   Windows and Linux, 8 px before the window's own buttons).
 - **Rows are 32 px high** (a conversation row in a project's list or in Recents is 28, see below) with 2 px between neighbouring rows (tops 34 apart) and corners of 10 px. The first
   row starts 8 px under the header band. A row's box runs from x 8 to x 277: 8 from the sidebar's left

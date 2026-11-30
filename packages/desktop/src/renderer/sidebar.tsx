@@ -274,6 +274,9 @@ export function Sidebar({
 				aria-label="Projects and conversations"
 			>
 				<div className="sidebar-chrome relative flex h-(--frame-header-height) shrink-0 items-center gap-2 px-3 md:px-0">
+					<span className="sidebar-wordmark" data-sidebar-wordmark>
+						Namzu
+					</span>
 					<Tooltip>
 						<TooltipTrigger
 							render={
@@ -301,9 +304,6 @@ export function Sidebar({
 					>
 						<XIcon />
 					</Button>
-				</div>
-				<div className="sidebar-wordmark" data-sidebar-wordmark>
-					Namzu
 				</div>
 				<button
 					type="button"

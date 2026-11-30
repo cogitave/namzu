@@ -301,9 +301,12 @@ const READS: ReadonlyArray<readonly [string, string, string, string]> = [
 	['style.css', '.window-titlebar-button', 'height', '--frame-control-size'],
 	['style.css', '.topbar', 'padding-left', '--frame-header-start'],
 	['style.css', '.topbar', 'padding-right', '--frame-controls-inset'],
-	// The word under the sidebar's band: one band high, on the rows' icon slot's left edge.
-	['style.css', '.sidebar-wordmark', 'height', '--frame-header-height'],
-	['style.css', '.sidebar-wordmark', 'padding-inline-start', '--frame-row-inset'],
+	[
+		'style.css',
+		':root[data-chrome-platform="darwin"] .sidebar-chrome',
+		'padding-inline-start',
+		'--frame-lights-inset',
+	],
 	['sidebar-navigation.css', '.sidebar-day-heading > h3', 'font-weight', '--weight-control'],
 	['style.css', '.project-row, .sidebar-new-conversation', 'height', '--frame-row-height'],
 	['style.css', '.project-row, .sidebar-new-conversation', 'gap', '--frame-row-gap'],

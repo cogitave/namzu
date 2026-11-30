@@ -1,9 +1,7 @@
 // The top of the window is one band, 36 high, on every platform: the sidebar's header at the left, the
-// main header beside it, no strip above them. The header's left cluster is a menu button (where the
-// platform has no menu bar), the sidebar toggle, back and forward, each 28 by 28 and 4 apart. With the
-// sidebar open it sits in the sidebar's band, 12 in from its edge, with the search at the band's other end
-// and the word Namzu under it; the title is one title inset from the sidebar's edge. Collapsed to the
-// rail, the cluster is at the main header's left. The menu button opens one menu: File, Edit, View and
+// main header beside it, no strip above them. The main header's left cluster is a menu button (where the
+// platform has no menu bar), the sidebar toggle, back and forward, each 28 by 28 and 4 apart, 12 in from
+// the sidebar's edge, with the title 12 after them. The menu button opens one menu: File, Edit, View and
 // Window as rows, each opening its commands to the side; its commands are the application menu's, and
 // the keyboard reaches every one. Vertical positions are relative to the band, so they hold whatever
 // sits above it. Scripted model, no paid call, no owner data.
@@ -104,7 +102,7 @@ test("one band: both headers start at the top and are 36 high, with the left clu
 				`${screen}: no text in the band names the window`,
 			);
 
-			// The four controls: 28 by 28, 4 apart, the first 12 in from the sidebar's edge (the window's), centred in the band.
+			// The four controls: 28 by 28, 4 apart, the first 12 in from the sidebar's edge, centred in the band.
 			const [menu, toggle, back, forward] = await Promise.all(["Menu", "Toggle sidebar", "Go back", "Go forward"].map((n) => box(w, n)));
 			const edge = workspace.x;
 			assert.equal(edge, 288, `${screen}: the main area starts where the sidebar ends`);
@@ -114,28 +112,26 @@ test("one band: both headers start at the top and are 36 high, with the left clu
 				assert.equal(b.h, 28, `${screen}: ${name} is 28 high`);
 				assert.equal(b.y - main.y, 4, `${screen}: ${name} is centred in the band`);
 			}
-			assert.equal(menu.x, 12, `${screen}: the menu button is 12 in from the sidebar's edge`);
+			assert.equal(menu.x - edge, 12, `${screen}: the menu button is 12 in from the sidebar's edge`);
 			assert.equal(toggle.x - menu.right, 4, `${screen}: the toggle is 4 after the menu button`);
 			assert.equal(back.x - toggle.right, 4, `${screen}: back is 4 after the toggle`);
 			assert.equal(forward.x - back.right, 4, `${screen}: forward is 4 after back`);
 			if (screen === "conversation") {
 				const title = await area(w, ".conversation-bar-title-text");
-				assert.equal(title.x - edge, 24, "the title starts one title inset from the sidebar's edge");
+				assert.equal(title.x - forward.right, 12, "the title starts 12 after the cluster");
 				assert.equal(title.h <= 36, true);
 			}
-			// The cluster is in the sidebar's band: the search is at the band's other end, the word is under it.
+			// The sidebar's band holds the plain word Namzu (Geist Serif, text colour, not a control) and the search at its right.
 			const search = await area(w, ".sidebar-chrome .sidebar-search");
 			const brand = await area(w, ".sidebar-wordmark");
-			assert.ok(forward.right < search.x, `${screen}: the cluster ends before the search begins`);
-			assert.ok(search.right <= sidebar.right, `${screen}: the search is inside the sidebar's band`);
-			assert.equal(brand.y, sidebar.bottom, `${screen}: the word Namzu is the row under the band`);
-			assert.equal(brand.h, 36, `${screen}: and is a band high`);
+			assert.ok(brand.right <= search.x, `${screen}: the word ends before the search begins`);
+			assert.ok(brand.y >= sidebar.y && brand.bottom <= sidebar.bottom, `${screen}: the word is inside the sidebar's band`);
 			const word = await w.page.evaluate(() => {
 				const el = document.querySelector(".sidebar-wordmark");
 				const s = getComputedStyle(el);
 				const range = document.createRange();
 				range.selectNodeContents(el);
-				return { text: el.textContent, font: s.fontFamily, size: s.fontSize, weight: s.fontWeight, color: s.color, ink: range.getBoundingClientRect().left, fg: getComputedStyle(document.body).color, controls: el.querySelectorAll("button, a, [role=button]").length };
+				return { text: el.textContent, font: s.fontFamily, size: s.fontSize, weight: s.fontWeight, color: s.color, ink: range.getBoundingClientRect().left, fg: getComputedStyle(document.body).color, controls: el.querySelectorAll("button, a, [role=button]").length, face: document.fonts.check('20px "Geist Serif"') };
 			});
 			assert.equal(word.text, "Namzu", `${screen}: the wordmark is the word`);
 			assert.match(word.font, /^"Geist Serif"/, `${screen}: set in Geist Serif`);
@@ -143,8 +139,8 @@ test("one band: both headers start at the top and are 36 high, with the left clu
 			assert.equal(word.color, word.fg, `${screen}: in the text colour, not green`);
 			assert.equal(word.ink, 18, `${screen}: on the icons' left edge (x 18)`);
 			assert.equal(word.controls, 0, `${screen}: and it is not a control`);
+			assert.equal(word.face, true, `${screen}: the face is loaded`);
 			assert.equal(await w.page.locator(".beta-badge, .brand-dither, .sidebar-workspace-menu, .sidebar-brand").count(), 0, `${screen}: no pill, dither band or workspace menu`);
-			assert.equal(await w.page.evaluate(() => document.fonts.check('20px "Geist Serif"')), true, `${screen}: the face is loaded`);
 			// Nowhere to go is half strength; the history has somewhere to go forward to only after going back.
 			const opacity = await w.page.evaluate(() => ({
 				back: getComputedStyle(document.querySelector('[aria-label="Go back"]')).opacity,
@@ -378,13 +374,12 @@ test("on macOS the header keeps the system menu bar and the traffic lights' inse
 			document.documentElement.dataset.chromePlatform = "darwin";
 		});
 		const side = await w.page.evaluate(() => {
-			const bar = document.querySelector(".window-titlebar");
-			const cluster = bar.querySelector(".window-titlebar-cluster").getBoundingClientRect();
-			return { left: bar.getBoundingClientRect().left, pad: getComputedStyle(bar).paddingInlineStart, first: cluster.left };
+			const chrome = document.querySelector(".sidebar-chrome");
+			const brand = document.querySelector(".sidebar-wordmark").getBoundingClientRect();
+			return { pad: getComputedStyle(chrome).paddingInlineStart, brand: brand.left };
 		});
-		assert.equal(side.left, 0, "the cluster sits over the sidebar's band");
-		assert.equal(side.pad, "80px", "and starts after the 80 the traffic lights take");
-		assert.equal(side.first, 80, "its first control begins after them");
+		assert.equal(side.pad, "80px", "the sidebar's header keeps an 80 inset for the traffic lights");
+		assert.equal(side.brand, 80, "the wordmark begins after them");
 		const cluster = await w.page.evaluate(() => getComputedStyle(document.querySelector(".app")).getPropertyValue("--frame-cluster-width").trim());
 		assert.ok(cluster.includes("calc"), "the cluster's width is computed from the control count");
 		const count = await w.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--frame-cluster-count").trim());

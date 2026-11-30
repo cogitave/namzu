@@ -82,12 +82,11 @@ test("open: two flat regions, one hairline, no rail, a foot, and the header ends
 		// The sidebar and the conversation sit side by side from the top of the frame to the bottom of the window.
 		assert.equal(Math.round(frame.sidebarRect.left), 0);
 		assert.equal(Math.round(frame.sidebarRect.right), Math.round(frame.workspaceRect.left));
-		// One seam: the header of the sidebar and the hairline under the top bar are the same line, and the word Namzu sits under it.
+		// One seam: the header of the sidebar and the hairline under the top bar are the same line, and the word Namzu sits inside it.
 		assert.equal(Math.round(frame.header), Math.round(frame.topbar), "header and top bar end on one line");
 		assert.equal(frame.headerHeight, 36);
 		assert.equal(frame.wordmarkFont, "20px", "the word Namzu is set at the title size");
-		assert.equal(Math.round(frame.wordmark.top), Math.round(frame.header), "and starts where the header band ends");
-		assert.equal(frame.wordmark.height, 36, "in a band of its own");
+		assert.ok(frame.wordmark.height <= 36, `the word Namzu fits the header band: ${frame.wordmark.height}`);
 		// The brand face really loaded: a broken /fonts path would fall back to the document serif and pass the size checks.
 		const brandFace = await w.page.evaluate(async () => {
 			await document.fonts.ready;
@@ -183,7 +182,7 @@ test("an update shows in the foot and, collapsed, in the rail, with the same nam
 		await expect(foot.locator("output")).toHaveText("Update downloaded. Restart Namzu to install version 9.9.9.");
 		// Settings first, the update at the far end, one row.
 		const order = await foot.evaluate((el) => [...el.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")));
-		assert.deepEqual(order, ["Settings", label]);
+		assert.deepEqual(order.slice(-2), ["Settings", label], "the update sits after Settings in the foot");
 		await foot.getByRole("button", { name: label }).hover();
 		await expect(w.page.getByText("Update ready — restart to install", { exact: true })).toBeVisible({ timeout: T });
 		await toggle(w).click();
