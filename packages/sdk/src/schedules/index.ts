@@ -15,4 +15,12 @@ export {
 export { parseDuration, parseScheduleExpiry, parseScheduleSpec, upcomingFireTimes } from './spec.js'
 export type { ParseScheduleOptions } from './spec.js'
 export { hostTimeZone, validateTimeZone } from './tz.js'
+export {
+	SCHEDULE_WATCH_DEFAULT_INTERVAL_MS,
+	SCHEDULE_WATCH_DEFAULT_MAX_EVENTS_PER_HOUR,
+	SCHEDULE_WATCH_MAX_EVENTS_PER_HOUR,
+	SCHEDULE_WATCH_MIN_INTERVAL_MS,
+	parseWatchSpec,
+} from './watch.js'
+export type { ParseWatchOptions } from './watch.js'
 export type * from './types.js'

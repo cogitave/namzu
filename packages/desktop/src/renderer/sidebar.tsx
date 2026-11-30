@@ -1,4 +1,3 @@
-import { Menu } from '@base-ui/react/menu'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BackgroundWorkStatus } from '../shared/background-work-protocol.js'
 import type { ThreadState } from '../shared/projection.js'
@@ -7,11 +6,9 @@ import type { SidebarSectionId } from '../shared/sidebar-sections.js'
 import type { TerminalTabView } from '../shared/terminal-tabs.js'
 import { ADD_PROJECT_LABEL, AddProjectMenu } from './add-project-menu.js'
 import { ArchivedThreadRow } from './archived-thread-row.js'
-import { BrandDither } from './brand-dither.js'
 import { compareConversationOrder } from './conversation-order.js'
 import {
 	ArchiveIcon,
-	ChevronDownIcon,
 	FolderIcon,
 	FolderOpenIcon,
 	PlusIcon,
@@ -40,9 +37,7 @@ import { Button } from './ui/button.js'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from './ui/collapsible.js'
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip.js'
 import { useLocalDay } from './use-local-day.js'
-import { Wordmark } from './wordmark.js'
 import './sidebar-navigation.css'
-import { MENU_OFFSET } from './menu-metrics.js'
 
 export type Appearance = 'system' | 'light' | 'dark'
 export type ConversationCollection = 'projects' | 'recents'
@@ -123,7 +118,7 @@ export function Sidebar({
 }: {
 	/** The controls the rail holds while the sidebar is collapsed: Settings and the update button. */
 	foot?: ReactNode
-	/** The Scheduled row, drawn right after the Projects section. */
+	/** The Scheduled row, drawn in the top navigation group, right after New conversation. */
 	scheduled?: ReactNode
 	/** False until the first list of projects has arrived; the empty hint waits for it. */
 	projectsLoaded?: boolean
@@ -282,42 +277,9 @@ export function Sidebar({
 				aria-label="Projects and conversations"
 			>
 				<div className="sidebar-chrome relative flex h-(--frame-header-height) shrink-0 items-center gap-2 px-3 md:px-0">
-					<BrandDither />
-					<Menu.Root>
-						<Menu.Trigger
-							render={
-								<Button
-									className="sidebar-workspace-menu relative z-10 ml-3 min-w-0"
-									variant="ghost-muted"
-									aria-label="Workspace menu"
-								/>
-							}
-						>
-							<span className="sidebar-brand">
-								<Wordmark />
-								<span className="beta-badge">Beta</span>
-							</span>
-							<ChevronDownIcon className="size-3" aria-hidden="true" />
-						</Menu.Trigger>
-						<Menu.Portal>
-							<Menu.Positioner
-								className="z-(--z-popover) outline-none"
-								align="start"
-								sideOffset={MENU_OFFSET}
-							>
-								<Menu.Popup className="workspace-menu-popup menu-popup">
-									<Menu.Item
-										className="menu-item"
-										onClick={onNewConversation}
-										disabled={newConversationDisabled}
-									>
-										<SquarePenIcon aria-hidden="true" />
-										<span className="menu-label">New conversation</span>
-									</Menu.Item>
-								</Menu.Popup>
-							</Menu.Positioner>
-						</Menu.Portal>
-					</Menu.Root>
+					<span className="sidebar-wordmark" data-sidebar-wordmark>
+						Namzu
+					</span>
 					<Tooltip>
 						<TooltipTrigger
 							render={
@@ -355,6 +317,7 @@ export function Sidebar({
 					<SquarePenIcon aria-hidden="true" />
 					New conversation
 				</button>
+				{scheduled}
 				<div className="sidebar-scroll">
 					{pals}
 					<SidebarSection
@@ -517,7 +480,6 @@ export function Sidebar({
 							)}
 						</nav>
 					</SidebarSection>
-					{scheduled}
 					{archiveSectionVisible({
 						view: archiveView,
 						recents: recent.length,

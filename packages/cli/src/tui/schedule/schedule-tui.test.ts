@@ -22,6 +22,7 @@ import {
 } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { answerModelsListing } from '../../__fixtures__/models-endpoint.js'
+import { openLivePeers } from '../../integrations/peers/runtime.js'
 import { openSessions, startConversation } from '../../integrations/sessions/store.js'
 import { __resetCliLoggerForTests } from '../../logging.js'
 import {
@@ -1093,6 +1094,52 @@ describe('the schedule tool’s host', () => {
 			provider: 'deepseek',
 			model: 'deepseek-chat',
 		})
+	})
+
+	it('binds a job to a named live session in its folder, shows it, and refuses one that is not there', async () => {
+		// The session registers under the same environment the tool's host reads, as a terminal and
+		// the schedule tool inside it do: a runner that sets XDG_RUNTIME_DIR puts both in that folder.
+		const peers = await openLivePeers({
+			home: sb.home,
+			cwd: sb.project,
+			version: 'test',
+			env: process.env,
+			mode: () => 'auto',
+			owner: () => 0,
+			state: () => 'idle' as const,
+			ready: () => true,
+			available: () => {},
+			report: () => {},
+		})
+		try {
+			let fullText = ''
+			const { tool } = host(
+				'create',
+				() => sb.project,
+				async (review) => {
+					fullText = review.fullText
+					expect(review.preview.delivery).toMatchObject({ kind: 'session', ref: peers.ref })
+					return 'create'
+				},
+			)
+			expect((await tool.execute({ ...input, deliverTo: peers.ref }, {} as never)).success).toBe(
+				true,
+			)
+			const [job] = listJobs(sb.paths).jobs
+			expect(job?.delivery).toMatchObject({ kind: 'session', ref: peers.ref })
+			expect(fullText).toMatch(/handed to the live session/)
+			expect(fullText).toMatch(
+				/Chosen by the model, not the default: the result goes to the live session/,
+			)
+			const refused = await tool.execute(
+				{ ...input, name: 'ghost', deliverTo: 'no-such-session' },
+				{} as never,
+			)
+			expect(refused.success).toBe(false)
+			expect(refused.error).toMatch(/no live session/)
+		} finally {
+			await peers.close()
+		}
 	})
 
 	it('shows a model-proposed expiry as one absolute instant, flagged as the model’s choice', async () => {

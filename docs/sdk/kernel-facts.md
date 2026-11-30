@@ -215,7 +215,7 @@ One data file holds it: **`packages/cli/desktop-contract/inventory.json`**. The 
 fields it reads, the required and optional methods, the notifications, the flags) and this file disagree, so something
 the app starts relying on is recorded for the guard below. It records, as read from `packages/desktop/src`:
 
-- the `initialize` request the application sends and the fields it reads from the answer (`initialize`; `client.capabilities` are named every time, and `client.optionalCapabilities` only when the app can do what the word promises: `namzu/browser-pane`, named when the setting leaves the agent's browser to the Browser pane and a window or display exists);
+- the `initialize` request the application sends and the fields it reads from the answer (`initialize`; `client.capabilities` are named every time, and `client.optionalCapabilities` only when the app can do what the word promises: `namzu/browser-pane`, named when the setting leaves the agent's browser to the Browser pane and a window or display exists, and `namzu/schedule-card`, named by every app that can draw the confirmation card for a job the model proposes: an engine that does not see it never gives the model the `schedule` tool);
 - the core ACP methods it uses (`coreMethods`);
 - the nine extension methods it requires, without which it refuses the host (`requiredMethods`);
 - the optional groups it probes, each a feature that is simply off when any method of the group is missing

@@ -23,7 +23,7 @@ import {
 	type ScheduleUpdateRequest,
 	describeSchedule,
 	hostTimeZone,
-	installedCommandShellForDialect,
+	installedScriptShell,
 	upcomingFireTimes,
 	validateTimeZone,
 } from '@namzu/sdk'
@@ -61,8 +61,12 @@ import {
 	compileScriptCheckPolicy,
 } from '../../schedule/policy.js'
 import { verifyScheduledScript } from '../../schedule/script-check.js'
-import { scriptShellUnavailableReason } from '../../schedule/script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	scriptShellUnavailableReason,
+} from '../../schedule/script-shell.js'
 import { readManifest } from '../../schedule/service/manifest.js'
+import { resolveSessionTarget } from '../../schedule/session-target.js'
 import { appendHistory, foldHistory, readHistory } from '../../schedule/store/history.js'
 import {
 	ScheduleConflictError,
@@ -73,8 +77,9 @@ import {
 	updateJob,
 } from '../../schedule/store/jobs.js'
 import { nextFireOf, readState } from '../../schedule/store/state.js'
-import type { ScheduleJob } from '../../schedule/types.js'
+import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
+import { CLI_VERSION } from '../../version.js'
 import type { ScheduleReviewAnswer, ScheduleReviewRequest } from '../ScheduleReviewOverlay.js'
 import type { QuestionFn } from '../agent.js'
 
@@ -90,7 +95,7 @@ export interface ScheduleUi {
 	readonly config: () => Pick<NamzuCliConfig, 'limits'>
 	readonly sessionId: () => string | undefined
 	/** The persisted requesting conversation, if this session has been materialized. */
-	readonly sourceConversation?: () => ScheduleJobPreview['delivery']
+	readonly sourceConversation?: () => SourceConversationDelivery | undefined
 	/** Show a system line in the transcript. */
 	readonly say: (text: string) => void
 	/** Ask the person on the terminal. */
@@ -203,9 +208,11 @@ function confirmationBody(
 								'Script report: JSON v1 (quiet/changed; optional scheduler state); stdout must be one JSON object line.',
 							]
 						: []),
-					p.runKind === 'script'
-						? 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker and must be reviewed here'
-						: 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker, and the permission set governs the agent phase',
+					p.script.shell === 'powershell'
+						? `Runs exactly as shown; ${POWERSHELL_REVIEW_NOTE}`
+						: p.runKind === 'script'
+							? 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker and must be reviewed here'
+							: 'Runs exactly as shown; code passed to another interpreter is not parsed by the shell checker, and the permission set governs the agent phase',
 				]
 			: []
 	const gateSection = p.gate
@@ -346,6 +353,20 @@ export function updateRequest(
 		prompt: runKind === 'script' ? '' : (changes.prompt ?? current.prompt),
 		when: changes.when ?? '',
 		...(spec ? { spec } : {}),
+		// A watch the model did not touch keeps the server it was confirmed
+		// against, exactly; the model never names or changes a watched server.
+		...(spec?.kind === 'watch' && current.watch
+			? {
+					watch: {
+						server: spec.server,
+						uri: spec.uri,
+						minIntervalMs: spec.minIntervalMs,
+						maxEventsPerHour: spec.maxEventsPerHour,
+						serverDigest: current.watch.serverDigest,
+						serverSummary: current.watch.serverSummary,
+					},
+				}
+			: {}),
 		...(privateWorkspace
 			? { workspace: 'none' as const }
 			: {
@@ -434,6 +455,10 @@ export function chosenByTheModel(
 		out.push(
 			`${Math.round(draft.budget.timeoutMs / 1000)} s per run (the default is ${Math.round(timeout / 60_000)} min)`,
 		)
+	if (draft.deliverTo !== undefined && job.delivery?.kind === 'session')
+		out.push(
+			`the result goes to the live session "${job.delivery.title}" instead of this conversation`,
+		)
 	if (draft.expires !== undefined && job.expiresAt)
 		out.push(`a time limit: the job ends ${job.expiresAt} and does not run after it`)
 	if (draft.permissions.browser?.headed) out.push('a visible browser window during each run')
@@ -474,14 +499,14 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 		// floor or a `deny` rule refuses never reaches this confirmation
 		// screen at all.
 		if (job.runKind && job.runKind !== 'agent' && job.script) {
-			const selectedShell = installedCommandShellForDialect(job.script.shell)
+			const selectedShell = installedScriptShell(job.script.shell)
 			if (!selectedShell) throw new Error(scriptShellUnavailableReason(job.script.shell))
 			const scriptPolicy = compileScriptCheckPolicy(job.permissions, {
 				layers,
 				namzuHome: ui.home(),
 				folder: job.folder,
 			})
-			const checked = verifyScheduledScript(job.script.body, selectedShell.dialect, scriptPolicy)
+			const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 			if (!checked.ok) {
 				throw new Error(
 					`The ${job.runKind === 'script' ? 'script' : 'wake-gate script'} was refused: ${checked.reason}`,
@@ -598,7 +623,22 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 				)
 			const now = new Date()
 			const folder = draft.workspace === 'none' ? undefined : resolve(ui.cwd(), draft.folder ?? '.')
-			const delivery = ui.sourceConversation?.()
+			// A session the model named wins over the conversation it was asked in; the
+			// person sees it in the preview and confirms it with the rest of the job.
+			const delivery: ScheduleJob['delivery'] =
+				draft.deliverTo !== undefined && draft.workspace !== 'none'
+					? await resolveSessionTarget(
+							{ home: ui.home(), version: CLI_VERSION },
+							draft.deliverTo,
+							folder as string,
+						)
+					: draft.deliverTo !== undefined
+						? (() => {
+								throw new JobRequestError(
+									'a job with no project folder has no session to hand results to',
+								)
+							})()
+						: ui.sourceConversation?.()
 			const job = buildJob(
 				{
 					name: draft.name,
@@ -768,6 +808,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 							promptFindings: request.promptFindings,
 							fullText: renderUpdateConfirmation(request, entry.lines),
 							permissionsChange: request.permissionsChange,
+							changes: request.changes,
 						},
 						signal,
 					)) === 'save'

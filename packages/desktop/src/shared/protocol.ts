@@ -79,7 +79,12 @@ import type {
 	PalSubscriptionDisable,
 } from './pal-communication-protocol.js'
 import type { PalComputerSetupState } from './pal-computer-setup.js'
-import type { QuestionItem, QuestionResponse, SkillSaveCard } from './question-protocol.js'
+import type {
+	QuestionItem,
+	QuestionResponse,
+	ScheduleReviewCard,
+	SkillSaveCard,
+} from './question-protocol.js'
 import type {
 	ScheduleActionAnswer,
 	ScheduleActionName,
@@ -693,6 +698,12 @@ export interface PermissionView {
 	 * card shows the file and answers with `answerQuestion` (`user`, `project` or `cancel`).
 	 */
 	skillSave?: SkillSaveCard
+	/**
+	 * Set with `question` on the request that asks whether to create or change a scheduled task the
+	 * agent proposed: the card shows the whole job and answers with `answerQuestion` (`create` or
+	 * `save`, or `cancel`). Nothing is saved until the person presses Confirm.
+	 */
+	scheduleReview?: ScheduleReviewCard
 }
 /**
  * Reject carries the person's note to the model (`feedback`) and, apart from any wrapper, as they wrote it (`note`) for the record; approve carries nothing.

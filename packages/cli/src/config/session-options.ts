@@ -293,6 +293,12 @@ export interface HostDescriptor {
 	readonly codeIndexByDefault: boolean
 	/** The model may open a page in the person's own browser: the person is at this machine's screen. */
 	readonly opensPages: boolean
+	/**
+	 * The model is given the `schedule` tool, and a person confirms every job it proposes on this
+	 * host's own screen or card. Only a host with a person to answer has it; a host that cannot ask
+	 * never does, because a job runs later with nobody watching.
+	 */
+	readonly mountsScheduleTool: boolean
 }
 
 /** Every entry point that builds a session, as the descriptor it passes. */
@@ -305,6 +311,7 @@ export const HOSTS = {
 		oneTurn: false,
 		codeIndexByDefault: true,
 		opensPages: true,
+		mountsScheduleTool: true,
 	},
 	/** `namzu acp --desktop`: the desktop app draws the cards. */
 	acpDesktop: {
@@ -314,6 +321,7 @@ export const HOSTS = {
 		oneTurn: false,
 		codeIndexByDefault: true,
 		opensPages: true,
+		mountsScheduleTool: true,
 	},
 	/** `namzu acp` for any other client: no card to ask on. */
 	acpBare: {
@@ -323,6 +331,7 @@ export const HOSTS = {
 		oneTurn: false,
 		codeIndexByDefault: true,
 		opensPages: false,
+		mountsScheduleTool: false,
 	},
 	/** A Pal conversation over ACP: its own computer behind the same tool name. */
 	pal: {
@@ -332,6 +341,7 @@ export const HOSTS = {
 		oneTurn: false,
 		codeIndexByDefault: false,
 		opensPages: false,
+		mountsScheduleTool: false,
 	},
 	/** `namzu exec`, `namzu -p`. */
 	exec: {
@@ -341,6 +351,7 @@ export const HOSTS = {
 		oneTurn: true,
 		codeIndexByDefault: false,
 		opensPages: false,
+		mountsScheduleTool: false,
 	},
 	/** `namzu exec --json`. */
 	execJson: {
@@ -350,6 +361,7 @@ export const HOSTS = {
 		oneTurn: true,
 		codeIndexByDefault: false,
 		opensPages: false,
+		mountsScheduleTool: false,
 	},
 	/** `namzu drain`: a durable background resume. */
 	drain: {
@@ -359,6 +371,7 @@ export const HOSTS = {
 		oneTurn: true,
 		codeIndexByDefault: false,
 		opensPages: false,
+		mountsScheduleTool: false,
 	},
 	/** A scheduled run. */
 	scheduled: {
@@ -368,6 +381,7 @@ export const HOSTS = {
 		oneTurn: true,
 		codeIndexByDefault: false,
 		opensPages: false,
+		mountsScheduleTool: false,
 	},
 } as const satisfies Record<string, HostDescriptor>
 

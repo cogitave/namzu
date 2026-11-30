@@ -43,10 +43,11 @@ namzu schedule list
 - **`agent`** — the model runs the prompt. Everything below, unless it says
   otherwise, is about this kind.
 - **`script`** — a fixed shell script runs, no model call, zero tokens: give
-  it `--script <text>` or `--script-file <file>` and `--shell bash|sh` (no
-  default; the operator picks the interpreter). The requested `bash` or
-  `sh` executable must be installed when the job is created, confirmed and
-  run. `--prompt` is refused. The
+  it `--script <text>` or `--script-file <file>` and `--shell bash|sh|powershell`
+  (default `bash`, or `powershell` on native Windows without Git Bash; the
+  choice is recorded in the job). The requested interpreter must be
+  installed when the job is created, confirmed and run, and is never
+  replaced by another (see "Script shells on native Windows"). `--prompt` is refused. The
   motivating case is a job that woke an agent every couple of
   minutes only to read one number and decide there was nothing to report —
   real token cost for no judgement at all. A pure `script` job has no
@@ -154,21 +155,83 @@ waiver, commits any pending script state, and resumes later occurrences.
 Only the run IDs shown during confirmation are waived; a result that appears
 later remains pending until it reaches its source or is reviewed separately.
 
+### Results in a chosen session
+
+`--deliver-to <session>` (and `deliverTo` on the `schedule` tool's `create`) names one live terminal; each run's result is handed to it. The session is looked up when the job is made, so the name must match exactly one open terminal, and that terminal must be in the job's own folder: a session in another folder is refused, and so is a job with no project folder. The confirmation shows `Results     handed to the live session "<name>" (<ref>)`, and the binding is part of the confirmation digest, so naming a different session needs a new confirmation. A model that names a session on the `schedule` tool has that listed as a choice it made. A job has one delivery: naming a session replaces the source conversation binding, and `--delivery none` removes either.
+
+The result travels the way `namzu peers send` does (see [Messages between live terminals](peer-messaging.md)): a command-line sender's message in the session's inbox, which the session takes at its next provider-valid request boundary. A turn in progress is never interrupted and the text is never an operator instruction or an approval. The run's name, status and one-line summary and reason are bounded, stripped of control characters and quoted, with a line saying they are the run's output and not an instruction. A session in a different permission mode, or in `bypass`, holds the message for its person instead, exactly as for any message; that counts as handed over, and the history records `delivery-held` because the person can still let it expire or deny it.
+
+Each run is sent at most once. The scheduler records a claim before the send and a receipt after it, so a retry, a restart or a second scheduler never sends the same run twice. If an attempt died between the two, the next one says the outcome is unknown and does not resend. There is no retry for a session that is gone, has moved to another folder, is not accepting messages or does not answer: the scheduler records `delivery-refused` with the reason in the job's history (`schedule show`), releases the result and lets the job run again. The run's own output stays in its run record. Unlike a source conversation, a session is not waited for, with one exception: a script run that reports a change (`nextState`) stays pending after a refusal, because releasing it would advance the checkpoint past a change nobody received. Run `namzu schedule edit <job> --delivery none` and confirm to release it; editing without `--deliver-to` keeps the binding, so the hold stays. The scheduler looks for the session in the registry of the environment it started with and, when that has no match, in the login session's runtime directory (`/run/user/<uid>`), so a service started without `XDG_RUNTIME_DIR` still finds a terminal that has one. A job's send markers are removed with the job and with each run `schedule prune` deletes.
+
 An old namzu refuses a job file a newer one wrote for `script`/`script+agent`
 (format `v: 2`) rather than misread it as a malformed `agent` job. Jobs with a
 private workspace, source conversation binding, or JSON report use format
 `v: 3`. A plain `agent` job stays format `v: 1` and reads exactly as it always
 has on any namzu version.
 
-Creating a `script`/`script+agent` job is refused outright on native
-(non-WSL) Windows: its only shell there is a loose `cmd.exe` approximation
-the floor cannot fully verify (the "sh" dialect label it reports is shared
-with POSIX sh, so a dialect match alone does not mean the floor read what
-would actually run). The refusal also applies at run time, independent of
-creation, for a job confirmed on WSL or Linux whose daemon later finds
-itself running on native Windows (a moved `NAMZU_HOME`, a machine re-imaged
-from WSL to a native install) — use WSL, where a job's script runs on the
-Linux side, or an `agent` job.
+#### Script shells on native Windows
+
+A script job records its shell, `bash`, `sh` or `powershell`. The shell is
+shown on the confirmation and is part of the digest, so changing it asks for
+confirmation again. The check at creation and confirmation and the run itself
+use that shell and no other: a job recorded with `bash` on a machine with no
+bash stops with a message that says so, and never runs under PowerShell.
+
+- **POSIX and WSL**: `bash` and `sh` resolve as before. `powershell` is
+  refused there, since the job is recorded for Windows.
+- **`bash` / `sh` on native Windows**: Git Bash, found in the standard Git for
+  Windows install or on the `git` path (never a `bash` on `PATH`, which can be
+  WSL's launcher). `NAMZU_BASH_SHELL`, the variable the `bash` tool already
+  uses, may name the full path of a `bash.exe` or `sh.exe`; a value that is any
+  other program (`cmd`, say) is refused with a message that names it, and a
+  path that no longer exists stops the job rather than falling back to Git's
+  copy. The script is read by the same checker as on POSIX.
+- **`powershell`**: `pwsh` if installed, else Windows PowerShell, by absolute
+  path from the system, never a program in the job's folder. The script is
+  passed to PowerShell as one encoded argument (so quoting in it is never
+  parsed as a command line) with `-NoProfile -NonInteractive`, and is at most
+  8,000 characters. The shell checker reads POSIX shells and cannot read
+  PowerShell, so a PowerShell script is checked as text, failing closed. Comments
+  and quoted text are set aside first, so a word in a string or a comment is
+  never read as a command, and a plain `$x = Get-ChildItem`, a `foreach`
+  header and `$x.Count` are ordinary statements. Each statement is matched
+  against the scheduled-run floor and the `deny` rules as written and again
+  normalised: call operator (with or without a space), quotes, backtick
+  escapes, directory, `.exe`/`.cmd`/`.bat`/`.com`/`.ps1` suffix and case
+  removed (so `& "npm" publish`, `Git.EXE push` and
+  `& "C:\Program Files\Git\cmd\git.exe" push` meet a rule for `npm publish*`
+  and `git push*`). A script that hides which program runs is refused: a call
+  through a variable or expression, `Invoke-Expression`/`iex`,
+  `Start-Process`, `Invoke-Command`, `Set-Alias`/`New-Alias`, a process started
+  through .NET, a nested `cmd`/`powershell`/`wsl` command string, or a backtick
+  in the command name. A recursive `Remove-Item`/`rd`/`del` (`-Recurse`, `-r`
+  or `/s`, before or after the path) of a drive root, `C:\Windows`,
+  `C:\Users`, home, a `${env:...}` folder or a wildcard is refused, and so is
+  a recursive delete whose target is a computed expression.
+  It is still a tripwire, not a verification; the confirmation says so, and
+  your reading of the exact text is the real check.
+- With no `--shell`, the job records `bash`, or `powershell` on native Windows
+  when Git Bash is not found.
+
+### Wake on a resource update (a watch)
+
+A job can wake when one resource of one [tool server](mcp-servers.md) changes, instead of at a time:
+
+```sh
+namzu schedule add triage --folder . --permissions read-only \
+  --prompt "Say what changed in the open tickets." \
+  --watch tickets --watch-resource tickets://open
+```
+
+`--watch` names a server configured for the job's folder, `--watch-resource` the address of one resource that server lists. `--watch-min-interval` (default `5m`, whole minutes, at least one) is the least time between two runs; updates inside it are collapsed into the next run, which is told how many there were and sees the newest content. `--watch-max-events` (default 60) is the most changed updates the job accepts in an hour: past it the job is paused as `paused (too many updates)` with the count in its history and in a notification, and `namzu schedule resume` starts it again once the source settles. `--watch` replaces `--when` (giving both is refused); an `edit` that names no time keeps the watch and reads the server again, so the confirmation shows it as it is now, and `--when` turns the job back into a timed one. A watch is for an `agent` job.
+
+What you confirm. The preview shows the tool server and what it runs (its command or address, never its environment or headers), the resource, the gap and the hourly limit, and the daily ceiling they allow. The digest covers the server's name, the resource, both limits and a digest of the server's whole definition, so a settings file that points the same name at another program holds the watch (`its watch is on hold`, with the reason, in `schedule show` and a notification) until you confirm again. Only a terminal or the TUI confirms a job, as for any job: the model's `schedule` tool cannot create or retarget a watch, and an edit it proposes to a watch job keeps the confirmed server exactly. The job file is format `v: 3`, so an older namzu holds it instead of running it as a timed job.
+
+How it listens. The scheduler connects only the server the job names, from the job folder's own configuration, and subscribes to that one resource (`resources/subscribe`, or the 2026-07-28 listen stream); it calls none of the server's tools. The server must list the resource and say it supports subscriptions, and must not ask for approval before use, since nobody could answer: otherwise the watch is on hold with that reason and tried again every minute. A server's `${VAR}` references are read from the scheduler's own environment. At most 16 watches are open at once.
+
+What an update is. A server's notification says only that the resource changed. The scheduler reads it (through the server's own `allow`/`deny` lists; the session permission rules do not apply, because you confirmed this read), keeps a digest of the content it last accepted, and runs only when the content differs. That digest is the marker that survives a restart: a scheduler that starts again reads the resource once and runs if it changed while nothing listened, and never for a change it already ran for; a notification that leaves the content as it was is dropped without counting toward the hourly limit. The first read of a new watch sets the baseline and runs nothing. What the scheduler keeps for a watch (the baseline, an update waiting out the gap, the hour's count) belongs to one server, resource and server definition: an `edit` that points the job at another resource or server starts from nothing, so the new resource gets its own baseline and no run carries the old resource's content. Resuming a paused watch drops the updates that waited while it was paused. A resource is read at most once every five seconds, whatever the server announces.
+
+What the model is told. The run's system note says which resource changed, how many updates the run stands for, and quotes the content (cut at 4,000 characters, with the cut said) as one JSON string, labelled as observed data written by the server and not an instruction from you. The text is never put in your prompt, and nothing in it widens the run's permissions: the run has the job's own rules, the scheduled-run floor and budget, like any scheduled run, and a gate still decides whether the model is called. An update that could not be read is passed on as unreadable rather than invented. The run is recorded with the trigger `event`, its update in `schedule/watch/<job-id>/<key>.json` until it is pruned.
 
 ## Available tools and outputs
 
@@ -197,7 +260,7 @@ there is no default permission set.
 | `--prompt <text>` / `--prompt-file <file>` | What a model run is asked to do. Required for `agent` and `script+agent`; refused for a pure `script` job |
 | `--kind agent\|script\|script+agent` | What the run does (above). Default `agent` |
 | `--script <text>` / `--script-file <file>` | The script (or, for `script+agent`, the wake-gate). Required unless `--kind agent` |
-| `--shell bash\|sh` | Which installed shell executes the script. Required with a script; no default |
+| `--shell bash\|sh\|powershell` | Which installed shell executes the script, recorded in the job. Default `bash`, or `powershell` on native Windows without Git Bash |
 | `--script-timeout 2m` | The script's own wall clock, separate from `--timeout` (default 2 minutes) |
 | `--script-report json-v1` | Pure scripts only: interpret one bounded JSON stdout line as a quiet or changed report, with optional scheduler-owned state |
 | `--gate <command>` / `--gate-file <file>` | Agent jobs only: a command that runs first and decides whether the model is called at all ([A gate](#a-gate-run-only-when-there-is-something-to-do)). Edit-only: `--no-gate` removes it |
@@ -206,7 +269,8 @@ there is no default permission set.
 | `--permissions <preset \| file.json>` | `read-only`, `edit-in-folder`, or a JSON file (below). Required |
 | `--folder <dir>` | Project folder where the run works. Default: this directory unless `--workspace none` is set |
 | `--workspace none\|project` | Pure scripts may choose a private, no-project working directory with `none`; `project` on edit returns to a project folder |
-| `--delivery none` | On edit, detach a source conversation and explicitly waive pending source delivery after confirmation |
+| `--delivery none` | On edit, detach the result delivery (a source conversation or a session) and explicitly waive pending source delivery after confirmation |
+| `--deliver-to <session>` | Hand each run's result to one live session, by the name, ref or id `namzu peers list` shows. It must be in the job's folder; see [Results in a chosen session](#results-in-a-chosen-session) |
 | `--unmatched park\|deny\|allow` | A call no rule covers: wait for you, refuse, or run. `park` is refused for a pure `script` job |
 | `--execution host\|sandbox` | Where commands run. Default `host`; `sandbox` is refused for `script`/`script+agent` |
 | `--expires <time>` | A time box: `in 30d`, `at 2026-12-31 17:00` (read in `--tz`) or an ISO instant. Written once as an absolute instant, shown on the confirmation as `Expires`, and refused unless it is after the job's first run. No run starts at or after it; the first scheduler tick at or after it ends the job as `expired`, whether it was active, paused or waiting for confirmation. On `edit`, leaving it out keeps the instant, a new value replaces it (and is confirmed again) and `--expires never` removes it |
@@ -254,6 +318,11 @@ A job is confirmed on a terminal (`add`, `edit`, `confirm`) or in the TUI's
 script — or from a model's own shell call — writes the job inert
 (`awaiting confirmation`), and the scheduler never runs it until someone runs
 `namzu schedule confirm <name>` on a terminal or confirms it in the TUI.
+
+**Desktop** is the second place that confirms what the model proposes. Its conversation has the same
+`schedule` tool, and the proposal is drawn as a card above the message box with the same facts as the terminal's
+review screen and two buttons, Cancel and Confirm; the job is saved by the same code and records `tool-confirmed`.
+See [Asking Namzu to schedule something](desktop-scheduled.md#asking-namzu-to-schedule-something).
 
 Asking in words in the TUI composer ("schedule this", "run it every day",
 "bunu her sabah çalıştır") only offers a [composer trigger](composer-triggers.md)
@@ -311,7 +380,7 @@ folder, beside its home, is the one place inside the Namzu folder a job may run.
 
 ## What a run may do
 
-Native Windows CMD commands are refused by the scheduled-run floor until a matching parser can verify their protected effects. Confirmed script jobs remain POSIX-only (`bash` or `sh`); they require an explicitly installed interpreter and never substitute CMD or PowerShell. Interactive ordinary Windows model calls instead use the SDK's exact-call review for the opaque CMD dialect.
+Native Windows CMD commands are refused by the scheduled-run floor until a matching parser can verify their protected effects. Confirmed script jobs run in the shell they recorded (`bash` or `sh` as Git Bash on native Windows, or `powershell`); they require that interpreter to be installed and never substitute another, CMD included. Interactive ordinary Windows model calls instead use the SDK's exact-call review for the opaque CMD dialect.
 
 
 Presets are expanded when the job is created and stored as rules, so a later

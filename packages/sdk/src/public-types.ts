@@ -708,6 +708,7 @@ export type {
 	DescribeScheduleOptions,
 	OccurrenceCount,
 	ParseScheduleOptions,
+	ParseWatchOptions,
 	ScheduleAtSpec,
 	ScheduleCronSpec,
 	ScheduleDecision,
@@ -721,6 +722,7 @@ export type {
 	ScheduleObservedGap,
 	ScheduleSkipReason,
 	ScheduleSpec,
+	ScheduleWatchSpec,
 } from './schedules/index.js'
 export type {
 	ScheduleBrowserGrant,

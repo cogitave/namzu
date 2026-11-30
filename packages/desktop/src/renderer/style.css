@@ -184,47 +184,8 @@ pre {
 .window-titlebar-button[aria-expanded="true"] {
 	color: var(--foreground);
 }
-.sidebar-workspace-menu {
-	display: flex;
-	min-width: 0;
-	align-items: center;
-	gap: 12px;
-	/* The wordmark (two rows, 21 high) and the Beta chip sit in the 36px band with the frame's control height. */
-	height: var(--frame-control-size);
-	padding: 0 12px;
-	border-radius: var(--radius-control);
-	cursor: pointer;
-}
-.sidebar-brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-.beta-badge {
-	flex: none;
-	padding: 0 6px;
-	border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
-	border-radius: var(--radius-pill);
-	background: color-mix(in srgb, var(--primary) 12%, transparent);
-	color: var(--primary);
-	font-size: var(--text-caption);
-	font-weight: var(--weight-strong);
-	line-height: var(--leading-caption);
-	letter-spacing: 0.02em;
-}
 :root[data-chrome-platform="darwin"] .sidebar-chrome {
 	padding-inline-start: var(--frame-lights-inset);
-}
-:root[data-chrome-platform="darwin"] .sidebar-workspace-menu {
-	margin-inline-start: 0;
-}
-.sidebar-workspace-menu:hover {
-	background: var(--sidebar-row-hover);
-}
-.sidebar-workspace-menu:focus-visible {
-	outline: 2px solid transparent;
-	outline-offset: -2px;
-	box-shadow: var(--focus-ring-inset);
 }
 .window-titlebar-item {
 	display: flex;
@@ -365,32 +326,35 @@ pre {
 .sidebar-chrome {
 	position: relative;
 	isolation: isolate;
-	/* The sidebar's header draws no line under it: the rows start 8 below the band. */
+	/* The sidebar's header draws no line under it: the rows start 8 below the band. It holds the word Namzu and the search. */
 	background: var(--sidebar);
 }
-.brand-dither {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	z-index: -1;
-	pointer-events: none;
-	fill: var(--primary);
-	opacity: 0.14;
-	animation: brand-dither-arrive 360ms var(--ease-out);
+/* The word Namzu: plain text on the band's left, in the serif cut of the interface family, in the text
+   colour, on the left edge of the rows' icon slot below it (x 18). It is text, not a control; the search
+   is at the band's right end. */
+.sidebar-wordmark {
+	flex: none;
+	display: block;
+	padding-inline-start: calc(var(--frame-row-inset) + var(--frame-row-padding));
+	font-family: var(--font-brand);
+	font-size: var(--text-title);
+	font-weight: 400;
+	line-height: var(--leading-title);
+	letter-spacing: -0.01em;
+	color: var(--foreground);
+	white-space: nowrap;
+	user-select: none;
 }
-@keyframes brand-dither-arrive {
-	from {
-		opacity: 0;
-	}
-	to {
-		opacity: 0.14;
+@media (max-width: 767.98px) {
+	/* In the overlay the band has its own 12 px side padding: the word still starts on the rows' edge. */
+	.sidebar-wordmark {
+		margin-inline-start: -12px;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	:root:not([data-motion="full"]) .brand-dither {
-		animation: none;
-	}
+:root[data-chrome-platform="darwin"] .sidebar-wordmark {
+	/* The traffic lights' inset is the band's padding; the word starts one gap after it. */
+	padding-inline-start: 12px;
+	margin-inline-start: 0;
 }
 .sidebar-section-title {
 	/* The band, its room above and below and the text's start are the frame's: the text starts on the

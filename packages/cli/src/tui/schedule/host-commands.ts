@@ -14,7 +14,7 @@ import {
 	type ScheduleJobPreview,
 	describeSchedule,
 	hostTimeZone,
-	installedCommandShellForDialect,
+	installedScriptShell,
 	upcomingFireTimes,
 } from '@namzu/sdk'
 import { readPermissionLayers } from '../../config/load.js'
@@ -40,7 +40,10 @@ import {
 } from '../../schedule/policy.js'
 import { parkedRunWords, resumeCommand } from '../../schedule/resume-command.js'
 import { verifyScheduledScript } from '../../schedule/script-check.js'
-import { scriptShellUnavailableReason } from '../../schedule/script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	scriptShellUnavailableReason,
+} from '../../schedule/script-shell.js'
 import {
 	type ScheduleHome,
 	locateJob,
@@ -58,7 +61,7 @@ import {
 	updateJob,
 } from '../../schedule/store/jobs.js'
 import { nextFireOf, readState } from '../../schedule/store/state.js'
-import type { ScheduleJob } from '../../schedule/types.js'
+import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
 import type { ScheduleReviewAnswer, ScheduleReviewRequest } from '../ScheduleReviewOverlay.js'
 import type { QuestionFn } from '../agent.js'
@@ -69,7 +72,7 @@ export interface ScheduleCommandContext {
 	readonly cwd: string
 	readonly config: Pick<NamzuCliConfig, 'limits'>
 	readonly model?: { readonly provider: string; readonly model?: string }
-	readonly sourceConversation?: ScheduleJobPreview['delivery']
+	readonly sourceConversation?: SourceConversationDelivery
 	readonly say: (text: string) => void
 	readonly ask: QuestionFn
 	readonly extraRoots?: readonly string[]
@@ -145,6 +148,8 @@ async function listHome(ctx: ScheduleCommandContext, paths: SchedulePaths): Prom
 		)
 		if (job.delivery?.kind === 'source-conversation')
 			lines.push(`    Results return to source conversation ${job.delivery.sessionId}`)
+		if (job.delivery?.kind === 'session')
+			lines.push(`    Results go to the live session "${job.delivery.title}" (${job.delivery.ref})`)
 		if (state.activeRun?.status === 'awaiting-approval' && state.activeRun.sessionId) {
 			const command = resumeCommand(job, state.activeRun.sessionId)
 			const verb = state.activeRun.handoff ? 'when that is done, continue it' : 'answer it'
@@ -225,7 +230,7 @@ async function confirmInTui(
 			say(`The ${runKind} job has no script recorded.`)
 			return 'cancel'
 		}
-		const selectedShell = installedCommandShellForDialect(job.script.shell)
+		const selectedShell = installedScriptShell(job.script.shell)
 		if (!selectedShell) {
 			say(scriptShellUnavailableReason(job.script.shell))
 			return 'cancel'
@@ -235,7 +240,7 @@ async function confirmInTui(
 			namzuHome: paths.home,
 			folder: job.folder,
 		})
-		const checked = verifyScheduledScript(job.script.body, selectedShell.dialect, scriptPolicy)
+		const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 		if (!checked.ok) {
 			say(
 				`The ${runKind === 'script' ? 'script' : 'wake-gate script'} was refused: ${checked.reason}`,
@@ -251,14 +256,16 @@ async function confirmInTui(
 	const scriptSection =
 		runKind !== 'agent' && job.script
 			? [
-					`${runKind === 'script' ? 'Script' : 'Wake-gate script'} (exactly as it will run, ${job.script.shell}; shell commands checked against the scheduled-run floor and deny rules)`,
+					`${runKind === 'script' ? 'Script' : 'Wake-gate script'} (exactly as it will run, ${job.script.shell}${job.script.shell === 'powershell' ? '' : '; shell commands checked against the scheduled-run floor and deny rules'})`,
 					...job.script.body.split('\n').map((line) => `  │ ${line}`),
 					...(job.script.report === 'json-v1'
 						? [
 								'Script report: JSON v1 (quiet/changed; optional scheduler state); stdout must be one JSON object line.',
 							]
 						: []),
-					'Code passed to another interpreter is not parsed by the shell checker; review it here.',
+					job.script.shell === 'powershell'
+						? POWERSHELL_REVIEW_NOTE
+						: 'Code passed to another interpreter is not parsed by the shell checker; review it here.',
 				]
 			: []
 	const now = new Date()

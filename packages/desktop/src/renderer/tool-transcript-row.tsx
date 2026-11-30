@@ -12,6 +12,8 @@ import {
 	WrenchIcon,
 } from './icons.js'
 import { MessageTime, timeDescription } from './message.js'
+import { ScheduleCreatedCard } from './schedule-created-card.js'
+import { scheduleCreatedOfTool } from './schedule-review-card-model.js'
 import { ShellCell } from './shell-cell-view.js'
 import { savedSkillOfTool } from './skill-save-card-model.js'
 import { SkillSavedCard } from './skill-saved-card.js'
@@ -105,6 +107,9 @@ export function ToolTranscriptRow({
 	// A skill that was saved reads as a card, not as one more action line.
 	const saved = savedSkillOfTool(tool)
 	if (saved) return <SkillSavedCard name={saved.name} path={saved.path} />
+	// A task the person confirmed reads as a card with a link to its page.
+	const created = scheduleCreatedOfTool(tool)
+	if (created) return <ScheduleCreatedCard name={created.name} paused={created.paused} />
 	// What the model saw after this call, when the host sent it and it is among the newest few.
 	const frame = thread.computerFrames?.find((item) => item.toolCallId === tool.toolCallId)
 	const thumb = frame ? <ComputerFrameThumb frame={frame} /> : null

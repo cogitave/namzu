@@ -15,12 +15,15 @@ import {
 	type CommandShell,
 	type CommandShellProbe,
 	SANDBOX_SHELL_LAUNCHER,
+	defaultScriptShellName,
 	findCommandShell,
 	findCommandShellForDialect,
+	findScriptShell,
 	hostCommandShell,
 	hostShellSpawn,
 	sandboxShellSpawn,
 	setHostCommandShellForTesting,
+	windowsShellOverrideProblem,
 	withoutBashStartup,
 } from '../command-shell.js'
 
@@ -338,4 +341,87 @@ describe('background jobs', () => {
 			expect(registry.read(job.id).chunk).toContain('/bin/sh')
 		},
 	)
+})
+
+describe('scheduled script shells on Windows', () => {
+	const GIT_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe'
+	const GIT_SH = 'C:\\Program Files\\Git\\bin\\sh.exe'
+	const PWSH = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
+	const WINPS = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+
+	function win(
+		executables: readonly string[],
+		env: NodeJS.ProcessEnv = {},
+		powershell: readonly string[] = [PWSH, WINPS],
+	): CommandShellProbe {
+		return {
+			env: { ProgramFiles: 'C:\\Program Files', ...env },
+			platform: 'win32',
+			isExecutable: (path) => executables.includes(path),
+			cwd: 'C:\\work',
+			windowsPowerShell: () => powershell,
+		}
+	}
+
+	it('finds Git Bash for bash and its sh.exe for sh, never WSL bash from PATH', () => {
+		const p = win([GIT_BASH, GIT_SH])
+		expect(findScriptShell('bash', p)).toMatchObject({
+			path: GIT_BASH,
+			dialect: 'bash',
+			windows: true,
+		})
+		expect(findScriptShell('sh', p)).toMatchObject({ path: GIT_SH, dialect: 'sh', windows: true })
+		expect(findScriptShell('bash', win([]))).toBeUndefined()
+	})
+
+	it('takes NAMZU_BASH_SHELL when it names bash.exe or sh.exe by absolute path', () => {
+		const custom = 'D:\\tools\\bash.exe'
+		const p = win([custom, GIT_BASH], { NAMZU_BASH_SHELL: custom })
+		expect(findScriptShell('bash', p)).toMatchObject({ path: custom, source: 'override' })
+		// A missing override stops the job; it does not fall back to Git's bash.
+		expect(findScriptShell('bash', win([GIT_BASH], { NAMZU_BASH_SHELL: custom }))).toBeUndefined()
+		// A relative override can name different programs from different folders.
+		expect(
+			findScriptShell('bash', win(['bash.exe'], { NAMZU_BASH_SHELL: 'bash.exe' })),
+		).toBeUndefined()
+	})
+
+	it('refuses an override that is not bash or sh instead of ignoring it', () => {
+		const p = win([GIT_BASH, GIT_SH, 'C:\\Windows\\System32\\cmd.exe'], {
+			NAMZU_BASH_SHELL: 'C:\\Windows\\System32\\cmd.exe',
+		})
+		expect(findScriptShell('bash', p)).toBeUndefined()
+		expect(findScriptShell('sh', p)).toBeUndefined()
+		expect(windowsShellOverrideProblem(p.env)).toBe('cmd')
+		expect(windowsShellOverrideProblem({ NAMZU_BASH_SHELL: 'C:\\x\\bash.exe' })).toBeUndefined()
+	})
+
+	it('picks pwsh first, then Windows PowerShell, and never a program in the working directory', () => {
+		expect(findScriptShell('powershell', win([PWSH, WINPS]))?.path).toBe(PWSH)
+		expect(findScriptShell('powershell', win([WINPS]))?.path).toBe(WINPS)
+		const planted = 'C:\\work\\pwsh.exe'
+		expect(findScriptShell('powershell', win([planted], {}, [planted]))).toBeUndefined()
+		expect(
+			findScriptShell('powershell', win([PWSH], {}, ['pwsh.exe', 'C:\\x\\evil.exe'])),
+		).toBeUndefined()
+		expect(findScriptShell('powershell', win([]))).toBeUndefined()
+		expect(findScriptShell('powershell', probe(['/usr/bin/pwsh']))).toBeUndefined()
+	})
+
+	it('defaults to bash, and to PowerShell on Windows without Git Bash', () => {
+		expect(defaultScriptShellName(win([GIT_BASH]))).toBe('bash')
+		expect(defaultScriptShellName(win([WINPS]))).toBe('powershell')
+		expect(defaultScriptShellName(probe([]))).toBe('bash')
+	})
+
+	it('passes a PowerShell script as one encoded argument', () => {
+		const shell = findScriptShell('powershell', win([PWSH])) as CommandShell
+		const script = `Write-Output "a'b" ; "$env:X" # ünï`
+		const spawn = hostShellSpawn(script, {}, shell)
+		expect(spawn.file).toBe(PWSH)
+		const encoded = spawn.args.at(-1) as string
+		expect(spawn.args.at(-2)).toBe('-EncodedCommand')
+		expect(spawn.args.join(' ')).not.toContain('Write-Output')
+		expect(Buffer.from(encoded, 'base64').toString('utf16le')).toContain(script)
+	})
 })

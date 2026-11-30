@@ -8,6 +8,7 @@
 
 import type { ScheduleBrowserGrant, ScheduleJobLifecycle, ScheduleSpec } from '@namzu/sdk'
 import type { PermissionsConfig } from '../permissions/rules.js'
+import type { ScriptShellName } from './script-shell.js'
 
 /** The format before `runKind`/`script`/`check-failed` existed. Always readable. */
 export const SCHEDULE_FORMAT_VERSION_LEGACY = 1
@@ -81,6 +82,43 @@ export interface ScheduleJobGate {
 	readonly timeoutMs: number
 }
 
+/** The conversation that created the job; its results post back into it as status rows. */
+export interface SourceConversationDelivery {
+	readonly kind: 'source-conversation'
+	readonly sessionId: string
+	readonly projectSlug: string
+	readonly projectId: string
+	readonly tenantId: string
+}
+
+/**
+ * One live session the operator named when the job was confirmed. The ref is
+ * that terminal's own (it ends with the terminal); `folder` is the canonical
+ * folder both the job and the session were in, and a delivery to a session
+ * that has moved to another folder is refused.
+ */
+export interface SessionDelivery {
+	readonly kind: 'session'
+	readonly ref: string
+	readonly title: string
+	readonly folder: string
+}
+
+export type ScheduleJobDelivery = SourceConversationDelivery | SessionDelivery
+
+/**
+ * What a watch job pins besides its spec (which names the server and the
+ * resource): a digest of the tool server's own definition (command, address,
+ * arguments, environment names) as it was when the job was confirmed. The
+ * server a name points at can be changed by a settings file, so the daemon
+ * compares before it subscribes, and a different server holds the watch.
+ */
+export interface ScheduleJobWatch {
+	readonly serverDigest: string
+	/** What the server was when confirmed, in one line a person reads (never its environment or headers). */
+	readonly serverSummary: string
+}
+
 export interface ScheduleJob {
 	readonly v: 1 | 2 | 3
 	readonly kind: 'schedule-job'
@@ -101,8 +139,8 @@ export interface ScheduleJob {
 	readonly script?: {
 		/** The confirmed script text, verbatim. */
 		readonly body: string
-		/** No default: chosen when the script was proposed. */
-		readonly shell: 'bash' | 'sh'
+		/** Recorded when the script was proposed, and bound by the confirmation digest. */
+		readonly shell: ScriptShellName
 		/** Separate from `budget.timeoutMs`. */
 		readonly timeoutMs: number
 		/** Pure scripts only; stdout follows the structured report protocol. */
@@ -122,16 +160,16 @@ export interface ScheduleJob {
 	readonly gate?: ScheduleJobGate
 	/** Pure scripts only. Absent keeps the existing project-folder behavior. */
 	readonly workspace?: 'none'
-	/** Optional delivery back to the conversation that created the job. */
-	readonly delivery?: {
-		readonly kind: 'source-conversation'
-		readonly sessionId: string
-		readonly projectSlug: string
-		readonly projectId: string
-		readonly tenantId: string
-	}
+	/**
+	 * Where a run's result goes: back to the conversation that created the
+	 * job, or to one live session the operator named. Bound by the
+	 * confirmation digest.
+	 */
+	readonly delivery?: ScheduleJobDelivery
 	/** Exact pending run IDs whose source delivery the operator approved waiving. */
 	readonly deliveryWaiverRunIds?: readonly string[]
+	/** Present exactly when `schedule.kind` is `'watch'`. Bound by the confirmation digest. */
+	readonly watch?: ScheduleJobWatch
 	readonly folder: { readonly path: string; readonly canonical: string }
 	readonly trust: {
 		readonly canonical: string
@@ -164,7 +202,7 @@ export interface ScheduleJob {
 	readonly retention: { readonly keepSessions: number }
 	readonly state: ScheduleJobLifecycle
 	readonly pausedAt?: string
-	readonly pausedBy?: 'operator' | 'auto-failure-streak' | 'tool'
+	readonly pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
 	/** How long a run may stay parked on a decision before it is abandoned. */
 	readonly approvalTtlMs: number
 	readonly projectDigest: ProjectDigest
@@ -218,9 +256,11 @@ export function jobFormatVersion(job: {
 	readonly delivery?: ScheduleJob['delivery']
 	readonly deliveryWaiverRunIds?: readonly string[]
 	readonly expiresAt?: string
+	readonly watch?: ScheduleJobWatch
 }): 1 | 2 | 3 {
 	if (
 		job.script?.report === 'json-v1' ||
+		job.watch ||
 		job.expiresAt ||
 		job.gate ||
 		job.workspace ||
@@ -255,7 +295,8 @@ export function runResultVersion(fields: {
 		: SCHEDULE_FORMAT_VERSION_LEGACY
 }
 
-export type ScheduleRunTrigger = 'scheduled' | 'late' | 'catch-up' | 'manual'
+/** `event`: a watch's resource changed. */
+export type ScheduleRunTrigger = 'scheduled' | 'late' | 'catch-up' | 'manual' | 'event'
 
 /**
  * Tool calls of one run that were refused (never ran) or failed (ran and
@@ -338,6 +379,8 @@ export interface ScheduleJobState {
 		readonly gateStartFailures?: number
 	}
 	readonly quotaHoldUntil?: string
+	/** A watch job's memory between updates. */
+	readonly watch?: ScheduleWatchState
 	/** The last failure signature notified, so the same failure is told once. */
 	readonly lastIncident?: { readonly signature: string; readonly at: string }
 	/** The last definition-change notification, by digest, so it is told once. */
@@ -346,6 +389,45 @@ export interface ScheduleJobState {
 	readonly lastDeliveryIssue?: { readonly key: string; readonly reason: string }
 	/** Sessions of this job's runs already archived by retention, newest last. */
 	readonly archivedSessions?: readonly string[]
+}
+
+/**
+ * What the daemon keeps of a watch job. The server's update says only that a
+ * resource changed, so the marker is a digest of the content last accepted:
+ * a daemon that restarts reads the resource again and runs only when the
+ * digest differs, and an update that leaves the content as it was is dropped.
+ */
+export interface ScheduleWatchState {
+	/**
+	 * Which resource the rest of this state was kept for: a digest of the
+	 * server name, the resource and the pinned server definition. State kept
+	 * for another source is dropped, never run under the new one's label.
+	 */
+	readonly source?: string
+	/** The content last accepted (queued for a run, or the baseline when the watch began). */
+	readonly lastSeen?: { readonly digest: string; readonly at: string }
+	/** Updates accepted since the last run was queued, waiting out the gap between runs. */
+	readonly pending?: {
+		readonly count: number
+		readonly firstAt: string
+		readonly lastAt: string
+		/** The newest content, capped. Absent when the resource could not be read. */
+		readonly payload?: string
+		/** The content was cut to fit the cap. */
+		readonly truncated?: boolean
+		/** The newest update could not be read back. */
+		readonly unreadable?: boolean
+	}
+	/** When the last event run was queued, for the gap between runs. */
+	readonly lastRunAt?: string
+	/** The hour the rate limit counts in. */
+	readonly window?: { readonly startedAt: string; readonly count: number }
+	/** Whether the subscription is live, and why not when it is not. */
+	readonly status?: {
+		readonly kind: 'watching' | 'held'
+		readonly reason?: string
+		readonly at: string
+	}
 }
 
 export type ScheduleHistoryRecord =
@@ -420,6 +502,8 @@ export type ScheduleHistoryRecord =
 				| 'resumed'
 				| 'removed'
 				| 'delivery-waived'
+				| 'delivery-refused'
+				| 'delivery-held'
 				| 'completed'
 				| 'expired'
 				| 'tampered'
