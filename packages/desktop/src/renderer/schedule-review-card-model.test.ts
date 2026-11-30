@@ -26,6 +26,9 @@ const card = (extra: Partial<ScheduleReviewCard> = {}): ScheduleReviewCard => ({
 	folder: '/work/project',
 	kind: 'agent',
 	model: 'deepseek/deepseek-chat',
+	delivery: 'source-conversation',
+	notifyOnFinish: true,
+	credentialSource: 'DEEPSEEK_API_KEY (environment)',
 	prompt: 'List the TODO comments.',
 	permissions: {
 		rules: ['allow read', 'deny bash'],
@@ -69,7 +72,9 @@ describe('the schedule confirmation card', () => {
 			'Name',
 			'When',
 			'Folder',
+			'Results',
 			'Runs',
+			'Credential',
 			'Prompt',
 			'Permissions',
 			'Budget',
@@ -82,6 +87,9 @@ describe('the schedule confirmation card', () => {
 		expect(html).toContain('Show the 2 rules')
 		expect(html).toContain('<li>deny bash</li>')
 		expect(html).toContain('Never')
+		expect(html).toContain('Posted back into this conversation')
+		expect(html).toContain('DEEPSEEK_API_KEY (environment)')
+		expect(html).toContain('(your time)')
 		expect(html).toContain('>Cancel')
 		expect(html).toContain('data-action="confirm"')
 		expect(html.match(/<button/g)).toHaveLength(2)
@@ -149,6 +157,8 @@ describe('reading the card from the host', () => {
 			{ budget: { maxIterations: -1, tokenBudget: 0, timeoutSeconds: 1 } },
 			{ fullText: '' },
 			{ nextRuns: 'soon' },
+			{ delivery: 'elsewhere' },
+			{ notifyOnFinish: 'yes' },
 		])
 			expect(readScheduleReviewCard(sent(broken)), JSON.stringify(broken)).toBeUndefined()
 		expect(readScheduleReviewCard(null)).toBeUndefined()

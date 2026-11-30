@@ -67,6 +67,11 @@ export interface ScheduleReviewCard {
 	folder: string
 	kind: 'agent' | 'script' | 'script+agent'
 	model?: string
+	/** Where the results go. */
+	delivery: 'source-conversation' | 'none'
+	notifyOnFinish: boolean
+	/** Which credential the agent phase uses; absent for a pure script. */
+	credentialSource?: string
 	prompt: string
 	script?: { body: string; shell: string; timeoutSeconds: number }
 	gate?: { command: string; shell: string; timeoutSeconds: number }
@@ -306,6 +311,12 @@ export function readScheduleReviewCard(value: unknown): ScheduleReviewCard | und
 		gate = { command, shell, timeoutSeconds: seconds }
 	}
 	const model = text(value.model, 200)
+	const delivery =
+		value.delivery === 'source-conversation' || value.delivery === 'none'
+			? value.delivery
+			: undefined
+	if (!delivery || !flag(value.notifyOnFinish)) return undefined
+	const credentialSource = text(value.credentialSource, 500)
 	const expiresAt = text(value.expiresAt, 64)
 	const note = text(value.hiddenCharactersNote, 1_000)
 	return {
@@ -316,6 +327,9 @@ export function readScheduleReviewCard(value: unknown): ScheduleReviewCard | und
 		folder,
 		kind,
 		...(model ? { model } : {}),
+		delivery,
+		notifyOnFinish: value.notifyOnFinish,
+		...(credentialSource ? { credentialSource } : {}),
 		prompt,
 		...(script ? { script } : {}),
 		...(gate ? { gate } : {}),

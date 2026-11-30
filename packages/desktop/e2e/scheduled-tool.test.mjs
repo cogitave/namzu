@@ -189,7 +189,7 @@ test("the card: nothing is saved until Confirm, then a link to the task in Sched
 		await send(w, "Please set up the first reminder");
 		const card = w.page.getByRole("region", { name: "A scheduled task to confirm" });
 		await expect(card).toBeVisible({ timeout: T });
-		for (const label of ["Name", "When", "Folder", "Runs", "Prompt", "Permissions", "Budget", "Expires"])
+		for (const label of ["Name", "When", "Folder", "Results", "Runs", "Credential", "Prompt", "Permissions", "Budget", "Expires"])
 			await expect(card.locator("dt", { hasText: new RegExp(`^${label}$`) })).toBeVisible();
 		await expect(card.getByText("morning-merged-prs").first()).toBeVisible();
 		await expect(card.getByRole("button", { name: "Confirm" })).toBeVisible();

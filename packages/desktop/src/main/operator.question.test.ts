@@ -229,6 +229,8 @@ const SCHEDULE_CARD = {
 	folder: '/work/project',
 	kind: 'agent',
 	model: 'deepseek/deepseek-chat',
+	delivery: 'source-conversation',
+	notifyOnFinish: true,
 	prompt: 'List the TODO comments.',
 	permissions: {
 		rules: ['allow read'],

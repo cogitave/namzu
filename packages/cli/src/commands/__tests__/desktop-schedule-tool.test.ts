@@ -52,7 +52,7 @@ const input = {
 	permissions: { preset: 'read-only', unmatched: 'deny' },
 }
 
-function setup(sessionId = 'session-a') {
+function setup(sessionId = 'session-a', bound = false) {
 	const notices: { method: string; params: Record<string, unknown> }[] = []
 	const relay = createQuestionRelay((method, params) => notices.push({ method, params }))
 	const [tool] = buildDesktopScheduleTools({
@@ -62,7 +62,16 @@ function setup(sessionId = 'session-a') {
 		cwd: () => sb.project,
 		model: () => ({ provider: 'deepseek', model: 'deepseek-chat' }),
 		config: () => ({}),
-		sourceConversation: () => undefined,
+		sourceConversation: () =>
+			bound
+				? {
+						kind: 'source-conversation',
+						sessionId,
+						projectSlug: 'project',
+						projectId: 'project-id',
+						tenantId: 'tenant-id',
+					}
+				: undefined,
 	})
 	if (!tool) throw new Error('no schedule tool')
 	const run = (args: Record<string, unknown> = input, signal?: AbortSignal) =>
@@ -92,7 +101,7 @@ function setup(sessionId = 'session-a') {
 
 describe('the schedule confirmation card', () => {
 	it('carries the whole job from the host, offers Cancel and Confirm, and saves nothing while it waits', async () => {
-		const { run, card, reply, settled } = setup()
+		const { run, card, reply, settled } = setup('session-a', true)
 		const done = run()
 		await settled()
 		const sent = card()
@@ -106,6 +115,11 @@ describe('the schedule confirmation card', () => {
 		expect(payload.permissions.unmatched).toBe('deny')
 		expect(payload.budget.maxIterations).toBeGreaterThan(0)
 		expect(payload.fullText).toContain('PROPOSED BY THE MODEL, NOT BY YOU')
+		// Where the results go and which credential runs the job are on the face, not only in fullText.
+		expect(payload.delivery).toBe('source-conversation')
+		expect(payload.notifyOnFinish).toBe(true)
+		expect(payload.credentialSource).toEqual(expect.any(String))
+		expect(payload.fullText).toContain('Results')
 		const question = (
 			sent?.params.question as { questions: { id: string; options: { id: string }[] }[] }
 		).questions[0]
@@ -300,6 +314,7 @@ describe('which hosts have the schedule tool', () => {
 		announce: boolean
 		computerUse: boolean
 		card?: boolean
+		pal?: boolean
 	}): Promise<AgentSessionOptions> {
 		const seen: AgentSessionOptions[] = []
 		const sent: MCPJsonRpcMessage[] = []
@@ -346,6 +361,15 @@ describe('which hosts have the schedule tool', () => {
 			decideTrust: ({ cwd: dir }: { cwd: string }) => ({ allowed: true as const, cwd: dir }),
 			resolveProjectContext: (ctx: CommandContext) => ctx,
 			resolveSession: (id: string) => resolveAcpSession(id, async () => undefined),
+			...(options.pal
+				? {
+						palBinding: async () => ({
+							definition: { id: 'pal-a', revision: 1 },
+							pal: { id: 'pal-a', paused: false },
+						}),
+						palRuntime: async () => ({ busy: () => false }),
+					}
+				: {}),
 		} as unknown as AcpRuntimeDependencies
 		const runtime = createCliAcpRuntime(
 			{
@@ -400,6 +424,12 @@ describe('which hosts have the schedule tool', () => {
 	it('leaves it out when the app did not say it can draw the card, even a desktop one', async () => {
 		const old = await sessionOptions({ announce: true, computerUse: true, card: false })
 		expect((old.extraTools ?? []).map((tool) => tool.name)).toEqual(['save_skill'])
+	})
+
+	it('leaves it out of a Pal conversation even when the app offers the card', async () => {
+		const options = await sessionOptions({ announce: true, computerUse: true, pal: true })
+		expect(options.palEnvironment).toBeDefined()
+		expect((options.extraTools ?? []).map((tool) => tool.name)).not.toContain('schedule')
 	})
 
 	it('leaves it out of a client with no card to confirm on', async () => {

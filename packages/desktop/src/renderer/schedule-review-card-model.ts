@@ -68,6 +68,13 @@ export function budgetText(budget: ScheduleReviewCard['budget'], kind: ScheduleR
 	return `Each run: ${plural(budget.maxIterations, 'step')}, ${tokens}, stops after ${minutes}.`
 }
 
+/** A moment in the viewer's own zone, with the zone said: the schedule line beside it may name another. */
+export function localMoment(iso: string): string {
+	const date = new Date(iso)
+	if (Number.isNaN(date.getTime())) return iso
+	return `${date.toLocaleString(undefined, { timeZoneName: 'short' })} (your time)`
+}
+
 export function permissionsText(permissions: ScheduleReviewCard['permissions']): string {
 	const rules =
 		permissions.rules.length === 0 ? 'No rules' : plural(permissions.rules.length, 'rule')
@@ -81,17 +88,30 @@ export function scheduleReviewView(card: ScheduleReviewCard): ScheduleReviewView
 		{
 			label: 'When',
 			value: friendlySchedule(card.when),
-			...(card.nextRuns[0]
-				? { note: `First run ${new Date(card.nextRuns[0]).toLocaleString()}` }
-				: {}),
+			...(card.nextRuns[0] ? { note: `First run ${localMoment(card.nextRuns[0])}` } : {}),
 		},
 		{ label: 'Folder', value: tidyPath(card.folder) },
+		{
+			label: 'Results',
+			value:
+				card.delivery === 'source-conversation'
+					? 'Posted back into this conversation'
+					: 'Not posted back into a conversation',
+			note: card.notifyOnFinish
+				? 'You are notified when a run finishes.'
+				: 'Success notices are off; failures still notify.',
+		},
 		{
 			label: 'Runs',
 			value: KIND[card.kind],
 			...(card.model ? { note: card.model } : {}),
 		},
 	]
+	if (card.kind !== 'script')
+		rows.push({
+			label: 'Credential',
+			value: card.credentialSource ?? 'Not checked here: the scheduler looks for one when it runs.',
+		})
 	if (card.script)
 		rows.push({
 			label: 'Script',
@@ -134,7 +154,7 @@ export function scheduleReviewView(card: ScheduleReviewCard): ScheduleReviewView
 	rows.push({ label: 'Budget', value: budgetText(card.budget, card.kind) })
 	rows.push({
 		label: 'Expires',
-		value: card.expiresAt ? new Date(card.expiresAt).toLocaleString() : 'Never',
+		value: card.expiresAt ? localMoment(card.expiresAt) : 'Never',
 	})
 	return {
 		title: change
