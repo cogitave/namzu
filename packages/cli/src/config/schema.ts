@@ -886,10 +886,10 @@ export interface NamzuCliConfig {
 	/**
 	 * Isolation for the commands this CLI runs.
 	 *
-	 * Absent means ON. That is a change from every version before this one,
-	 * where `sandboxProvider` appeared nowhere in this package and every
-	 * tool call ran in the host process with the host environment — the
-	 * isolation the documentation described held on no path at all.
+	 * Absent means OFF: commands and file tools run on this machine under the permission prompts.
+	 * `sandbox.enabled: true` confines commands (see `SandboxConfig.enabled`); with `requireIsolation`
+	 * naming a control or `workspace: 'ephemeral'` it is on without being named, because both only
+	 * mean anything inside a sandbox.
 	 *
 	 * Named `sandbox` rather than `isolation` because the thing being
 	 * configured is the sandbox; what it enforces is `requireIsolation`
@@ -1169,9 +1169,10 @@ export interface NamzuCliConfig {
 	 */
 	readonly shareDesktopSignIn?: boolean
 	/**
-	 * Start with hypermode on. Absent or `false` means off. The interactive
-	 * terminal starts every conversation with the mode on (`/hypermode off`
-	 * ends it for that conversation; the file is never rewritten), and `exec`,
+	 * Start with hypermode on. Absent or `false` means off: no conversation starts in it, and the
+	 * word `hypermode` in a message still turns it on for that message. `true` makes the interactive
+	 * terminal start every conversation with the mode on (`/hypermode off` ends it for that conversation;
+	 * the file is never rewritten), and `exec`,
 	 * `exec --json` and scheduled runs tell the model it is on, so a headless
 	 * turn gets the same standing instruction to use workflows or, where a run
 	 * cannot start one, parallel agents. Hypermode never changes the reasoning

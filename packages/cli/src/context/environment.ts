@@ -408,7 +408,7 @@ const FACTS_FRAMING =
  * offered and while it is not, so a flip never changes the prompt.
  */
 export const COMPUTER_USE_OFFER_FACT =
-	'Computer use (seeing the screen, the mouse and the keyboard) is a switch the person controls. When no computer_use tool is in your tool list it is off, or it is on and could not start (a reason is given to you when that is so). The person turns it on with /config computerUse.enabled on (or Settings, Tools), and the tool appears from their next message. You never turn it on yourself; if you need it, say so in one line and tell them that.'
+	'Computer use (seeing the screen, the mouse and the keyboard) is a switch the person controls. When no computer_use tool is in your tool list it is off, or it is on and could not start (a reason is given to you when that is so). You never turn it on yourself. If you need it and you have request_computer_use, call it: the person sees one question and only their yes turns it on, and computer_use appears from their next message. Without that tool, say in one line that you need it and that they turn it on with /config computerUse.enabled on (or Settings, Tools).'
 
 /** What a session knows about creating skills, so a question about it is answered without a search. */
 export function skillFactLines(save: boolean): string[] {

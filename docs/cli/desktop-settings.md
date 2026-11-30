@@ -191,3 +191,15 @@ Every row the reference has under its memory settings is now offered. What stays
 `permissionLayers` and `permissionSettings` are derived by the loader. `tui.spacesPrefix` is a deprecated
 alias of `tui.workspacesPrefix`. Project-scope limits (for example a project cannot set `model` or
 `decision`) stay in the loader; Desktop only edits the user file.
+
+## Features that stay off still have a row
+
+A feature that stays off by default is still findable from Settings, and the terminal's `/config` shows the same rows, because both read the engine's list:
+
+| Row | Where | What it says |
+| --- | --- | --- |
+| Start in hypermode (`hypermode`) | Agent, helpers and workflows | Off. Every new conversation starts in hypermode and uses your limit faster; the word `hypermode` in a message still works for one message. Needs dynamic workflows on. |
+| Set up a decision model (`decision`) | Models, choosing models | Off until you connect one: answer Yes to the offer after `/model`, or add a `decision` block to your config file. Text from your conversations is sent to it, so nothing is sent before then. |
+| Models for automatic choice (`routing`) and Choose the model automatically (`model: auto`) | Models | Off: Automatic needs a default model and a fast and a large one saved first. |
+| Terminal notifications, *Sent by Namzu* (`tui.notifications`: `agent-message`) | Terminal notifications | Off until chosen; at most one notice a minute. |
+| Enable computer use (`computerUse.enabled`) | Tools, computer use | Off. The model can ask you to turn it on with one question card; see [Computer use settings](computer-use-settings.md#asking-to-turn-it-on). |

@@ -25,6 +25,10 @@ import {
 	compactionHistoryLines,
 	describeCompactionFailure,
 } from './compaction-rows.js'
+import {
+	COMPUTER_USE_ENABLE_TOOL_NAME,
+	createComputerUseEnableTool,
+} from './computer-use-enable-offer.js'
 import { type ComputerUseLive, createComputerUseLive } from './computer-use-live.js'
 import { connectorCallSummary } from './connector-label.js'
 import { conversationInUseSentence, minutesUntilFree } from './conversation-in-use.js'
@@ -2662,6 +2666,9 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	// has just shown a draft must be able to call it at once: behind a search it stalled or told
 	// the person the tool did not exist.
 	SAVE_SKILL_TOOL_NAME,
+	// Present only while computer use is off and a person can answer. The prompt tells the model to
+	// call it by name; behind a search the offer would never be made.
+	COMPUTER_USE_ENABLE_TOOL_NAME,
 ] as const
 export { DEFERRED_TOOL_GUIDANCE }
 
@@ -4438,6 +4445,31 @@ export async function createAgentSession(
 					computerUseHasControl(computerUseHost.capabilities),
 			),
 		)
+		// The one-step offer: while the switch is off and somebody can answer, the model may ask the
+		// person to turn it on. Only the person's yes writes their own file; see the module.
+		if (options.computerUseUnattended !== true) {
+			let computerUseOfferDeclined = false
+			toolsets.push(
+				readyWhen(
+					toolset('computer-use-offer', [
+						createComputerUseEnableTool({
+							ask: () => elicitationHost.ask,
+							isOn: () => live.wanted(),
+							notify: (on) => live.notify(on),
+							load: { cwd },
+							onDeclined: () => {
+								computerUseOfferDeclined = true
+							},
+						}),
+					]),
+					() =>
+						!computerUseOfferDeclined &&
+						!live.wanted() &&
+						turnReadsImages &&
+						elicitationHost.ask !== undefined,
+				),
+			)
+		}
 		// A switch that is on when the session is built starts now, as it always did.
 		await startupTime('session_build.computer_use', () => live.refresh())
 	}
