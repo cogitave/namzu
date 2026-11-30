@@ -444,7 +444,11 @@ async function tuiRun({ loadLog, typeKey = false }) {
 	} finally {
 		rss.stop()
 		const kb = peakRssKb(term.pid) ?? rss.state.kb
+		// Wait for the terminal to be gone before its home is removed: a process that was told to
+		// stop can still write its start-up record or compile cache on the way out.
+		const exited = new Promise((ok) => term.onExit(ok))
 		term.kill()
+		await exited
 		model.close()
 		seen.rssKb = kb
 	}
@@ -768,7 +772,8 @@ async function runCheck() {
 	const report = { measured, keyKept: typedKey.keyKept === true, resume: resumeInfo, runs: opts.runs, node: process.version, platform: `${process.platform}-${process.arch}`, ciScale: budgets.ciScale, headroom: budgets.headroom }
 	if (opts.out) writeFileSync(opts.out, `${JSON.stringify(report, null, 2)}\n`)
 	process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
-	if (!opts.work) rmSync(work, { recursive: true, force: true })
+	// A grandchild the terminal started may still be closing a file; retry rather than fail the gate.
+	if (!opts.work) rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 	if (failed) {
 		process.stderr.write('startup budget exceeded (or the resume metric is invalid); see the rows marked OVER above\n')
 		process.exitCode = 1
