@@ -54,7 +54,7 @@ describe('glob lists the newest files first', () => {
 	})
 
 	it('says the order in its description', () => {
-		expect(GlobTool.description).toContain('newest modification first')
+		expect(GlobTool.description).toContain('500 paths, newest first')
 	})
 })
 
