@@ -107,6 +107,8 @@ export interface ComputerUseEnableToolDeps {
 	readonly load?: EnableOptions
 	/** Injectable for a test; the default writes the user file. */
 	readonly enable?: (opts: EnableOptions) => ComputerUseEnableOutcome
+	/** Told when the person said no, so the host can drop the tool from the list for the rest of the conversation. */
+	readonly onDeclined?: () => void
 }
 
 const fail = (error: string) => ({ success: false as const, output: '', error })
@@ -169,6 +171,7 @@ export function createComputerUseEnableTool(deps: ComputerUseEnableToolDeps): To
 			)
 			if (answer.kind !== 'answer' || !answer.selectedOptionIds.includes('enable')) {
 				declined = true
+				deps.onDeclined?.()
 				return fail(
 					'The person did not turn computer use on. Do not ask again in this conversation; carry on another way or say what is needed.',
 				)

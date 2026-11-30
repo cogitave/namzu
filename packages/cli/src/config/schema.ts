@@ -1169,7 +1169,7 @@ export interface NamzuCliConfig {
 	/**
 	 * Start with hypermode on. Absent or `false` means off: no conversation starts in it, and the
 	 * word `hypermode` in a message still turns it on for that message. `true` makes the interactive
-	 * terminal start every conversation with the mode on (`/effort` ends it for that conversation;
+	 * terminal start every conversation with the mode on (`/hypermode off` ends it for that conversation;
 	 * the file is never rewritten), and `exec`,
 	 * `exec --json` and scheduled runs tell the model it is on, so a headless
 	 * turn gets the same standing instruction to use workflows or, where a run

@@ -4425,6 +4425,7 @@ export async function createAgentSession(
 		// The one-step offer: while the switch is off and somebody can answer, the model may ask the
 		// person to turn it on. Only the person's yes writes their own file; see the module.
 		if (options.computerUseUnattended !== true) {
+			let computerUseOfferDeclined = false
 			toolsets.push(
 				readyWhen(
 					toolset('computer-use-offer', [
@@ -4433,9 +4434,16 @@ export async function createAgentSession(
 							isOn: () => live.wanted(),
 							notify: (on) => live.notify(on),
 							load: { cwd },
+							onDeclined: () => {
+								computerUseOfferDeclined = true
+							},
 						}),
 					]),
-					() => !live.wanted() && turnReadsImages && elicitationHost.ask !== undefined,
+					() =>
+						!computerUseOfferDeclined &&
+						!live.wanted() &&
+						turnReadsImages &&
+						elicitationHost.ask !== undefined,
 				),
 			)
 		}

@@ -715,7 +715,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'decision',
 		'models',
 		'Set up a decision model',
-		'Off until you connect a second model that makes small decisions (notifications, skills, picks) more accurate. Pick a model with /model and answer Yes to the offer, or add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key. Text from your conversations is sent to it, so nothing is sent until you connect one.',
+		'Off until you connect a second model that makes small decisions (notifications, skills, picks) more accurate. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key. /model also offers to set it up unless you chose Don\'t ask again. Text from your conversations is sent to it, so nothing is sent until you connect one.',
 		fileOnly,
 		{
 			group: 'choosing-models',
@@ -1644,7 +1644,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'hypermode',
 		'agent',
 		'Start in hypermode',
-		'Start every new conversation in hypermode: Namzu plans around workflows and runs helper agents in parallel. It is off until you turn it on and uses your limit faster. Typing the word hypermode still turns it on for one message, and /effort ends it for one conversation.',
+		'Start every new conversation in hypermode: Namzu plans around workflows and runs helper agents in parallel. It is off until you turn it on and uses your limit faster. Typing the word hypermode still turns it on for one message, and /hypermode off ends it for one conversation.',
 		on,
 		{
 			group: 'helpers-workflows',
@@ -1655,7 +1655,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 				note: 'Dynamic workflows are off, so hypermode cannot start.',
 			},
 			confirm:
-				'Every new conversation will start in hypermode and use your limit faster. You can end it for one conversation with /effort.',
+				'Every new conversation will start in hypermode and use your limit faster. You can end it for one conversation with /hypermode off.',
 			confirmWhen: 'on',
 		},
 	),
