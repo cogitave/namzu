@@ -2763,6 +2763,22 @@ const DECLARED: readonly SettingDescriptor[] = [
 			default: true,
 		},
 	),
+	d(
+		'tui.maxProseWidth',
+		'terminal',
+		'Maximum prose width',
+		'Wrap paragraphs, lists and quotes to at most this many columns; tables and code keep the full width. Empty means the whole window.',
+		num(40, undefined, 'columns'),
+		{ group: 'terminal-look', keywords: ['line length', 'text width', 'wrap'] },
+	),
+	d(
+		'tui.terminalProgressBar',
+		'terminal',
+		'Terminal progress bar',
+		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default in Windows Terminal, ConEmu, iTerm2 and Ghostty).",
+		on,
+		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: true },
+	),
 	d('tui.spinnerTips', 'terminal', 'Tips while working', 'Show a tip next to the spinner.', on, {
 		group: 'terminal-look',
 		keywords: ['spinner tips'],

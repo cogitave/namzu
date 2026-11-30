@@ -951,6 +951,7 @@ import {
 import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { terminalFocus, useTerminalFocused } from './terminal-focus.js'
 import { terminalSupportsHyperlinks } from './terminal-hyperlinks.js'
+import { terminalProgressEnabled, terminalProgressSequence } from './terminal-progress.js'
 import {
 	RESET_TERMINAL_TITLE_SEQUENCE,
 	setTerminalTitleSequence,
@@ -10005,6 +10006,34 @@ function AppBody({
 		lastTerminalTitleRef.current = terminalTitle
 		stdout.write(setTerminalTitleSequence(terminalTitle))
 	}, [terminalTitle, titledStream, stdout])
+	// The terminal's own progress indicator (`tui.terminalProgressBar`, on by default in terminals that draw it):
+	// indeterminate while a turn runs, cleared when it settles and on exit.
+	const progressBarOn = terminalProgressEnabled(
+		ctx.tui?.terminalProgressBar,
+		process.stdout.isTTY,
+		process.env,
+	)
+	// Written through Ink's own writer, which reaches the terminal even when the
+	// frame is drawn on a proxy stream (full screen).
+	useEffect(() => {
+		if (!progressBarOn) return
+		writeStdout(terminalProgressSequence(titleWorking))
+	}, [progressBarOn, titleWorking, writeStdout])
+	useEffect(() => {
+		if (!progressBarOn) return
+		const clear = () => {
+			try {
+				process.stdout.write(terminalProgressSequence(false))
+			} catch {
+				// The terminal is already gone; there is no indicator to clear.
+			}
+		}
+		process.once('exit', clear)
+		return () => {
+			process.removeListener('exit', clear)
+			clear()
+		}
+	}, [progressBarOn])
 	useEffect(() => {
 		const reset = () => {
 			if (lastTerminalTitleRef.current === undefined) return

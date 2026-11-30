@@ -2969,6 +2969,8 @@ const CONFIG_READERS: ConfigReaders = {
 			spinnerTips?: unknown
 			showTurnDuration?: unknown
 			syntaxHighlight?: unknown
+			maxProseWidth?: unknown
+			terminalProgressBar?: unknown
 			workspacesPrefix?: unknown
 			spacesPrefix?: unknown
 			mouse?: unknown
@@ -2983,6 +2985,15 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, ['showTurnDuration'], 'must be true or false')
 		if (raw.syntaxHighlight !== undefined && typeof raw.syntaxHighlight !== 'boolean')
 			return invalidConfigValue(context, ['syntaxHighlight'], 'must be true or false')
+		if (raw.terminalProgressBar !== undefined && typeof raw.terminalProgressBar !== 'boolean')
+			return invalidConfigValue(context, ['terminalProgressBar'], 'must be true or false')
+		if (
+			raw.maxProseWidth !== undefined &&
+			(typeof raw.maxProseWidth !== 'number' ||
+				!Number.isInteger(raw.maxProseWidth) ||
+				raw.maxProseWidth < 40)
+		)
+			return invalidConfigValue(context, ['maxProseWidth'], 'must be a whole number of at least 40')
 
 		let notifications: boolean | readonly TerminalNotificationEvent[] | undefined
 		if (typeof raw.notifications === 'boolean') notifications = raw.notifications
@@ -3104,6 +3115,10 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.spinnerTips !== undefined ? { spinnerTips: raw.spinnerTips } : {}),
 			...(raw.showTurnDuration !== undefined ? { showTurnDuration: raw.showTurnDuration } : {}),
 			...(raw.syntaxHighlight !== undefined ? { syntaxHighlight: raw.syntaxHighlight } : {}),
+			...(raw.maxProseWidth !== undefined ? { maxProseWidth: raw.maxProseWidth as number } : {}),
+			...(raw.terminalProgressBar !== undefined
+				? { terminalProgressBar: raw.terminalProgressBar }
+				: {}),
 			...(raw.sound !== undefined ? { sound: raw.sound } : {}),
 		}
 	},
@@ -4301,7 +4316,7 @@ export function mergeCodeAnalysisConfig(
 }
 
 /**
- * `tui` from one more layer: later keys win. `theme`, `reducedMotion`, `showExpandedTodos`, `agentCalls`, `fullscreen`, `syntaxHighlight`, `wheelRows`, `wheelAccel`, `leftArrowOpensAgents` and `editorMode` are the
+ * `tui` from one more layer: later keys win. `theme`, `reducedMotion`, `showExpandedTodos`, `agentCalls`, `fullscreen`, `syntaxHighlight`, `maxProseWidth`, `terminalProgressBar`, `wheelRows`, `wheelAccel`, `leftArrowOpensAgents` and `editorMode` are the
  * operator's own taste, so a project layer's values for them are dropped.
  */
 export function mergeTuiConfig(
@@ -4324,6 +4339,8 @@ export const PROJECT_DROPPED_TUI_KEYS: readonly string[] = [
 	'agentCalls',
 	'fullscreen',
 	'syntaxHighlight',
+	'maxProseWidth',
+	'terminalProgressBar',
 	'wheelRows',
 	'wheelAccel',
 	'leftArrowOpensAgents',
