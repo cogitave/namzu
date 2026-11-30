@@ -5,6 +5,7 @@ import {
 	type ChatCompletionParams,
 	HOLD_EXPIRY_MS,
 	MockLLMProvider,
+	type PeerAgentNode,
 	PeerClient,
 	createManualClock,
 	createUserMessage,
@@ -17,6 +18,7 @@ import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../subagents/__fixtures__/parent.js'
 import {
 	type LivePeers,
+	type LivePeersOptions,
 	displayTitle,
 	openLivePeers,
 	peerMailMessage,
@@ -535,7 +537,9 @@ it('keeps a display name to one safe line of bounded length', () => {
 	expect([...displayTitle('x'.repeat(200), '/work/proj')]).toHaveLength(40)
 })
 
-async function pairInOneHome(sender: { hostSlot?: string }, receiver: { hostSlot?: string }) {
+type PairSide = Partial<Pick<LivePeersOptions, 'hostSlot' | 'agents'>>
+
+async function pairInOneHome(sender: PairSide, receiver: PairSide) {
 	const root = mkdtempSync(join(tmpdir(), 'np-'))
 	roots.push(root)
 	const home = join(root, 'h')
@@ -587,6 +591,31 @@ it('leaves the trail out of a terminal that is not inside a workspaces host, so 
 	await from.send(to.ref, 'hello')
 	expect(read(from.id)?.trail).toBeUndefined()
 	expect(read(to.id)?.trail).toBeUndefined()
+})
+
+it("lists a session's own agents in its record only inside a workspaces host, as given", async () => {
+	let list: readonly PeerAgentNode[] = []
+	const row = (id: string): PeerAgentNode => ({
+		id,
+		kind: 'agent',
+		state: 'working',
+		name: id,
+		since: 5,
+	})
+	const inside = await pairInOneHome(
+		{ hostSlot: 's-a', agents: () => list },
+		{ agents: () => [row('x')] },
+	)
+	expect(inside.read(inside.from.id)?.agents).toBeUndefined()
+	list = [row('a'), { ...row('b'), parent: 'a', detail: 'reading' }]
+	inside.from.publish()
+	expect(inside.read(inside.from.id)?.agents).toEqual(list)
+	list = []
+	inside.from.publish()
+	expect(inside.read(inside.from.id)?.agents).toBeUndefined()
+	// A terminal outside a host never writes it, so older builds still read its record.
+	inside.to.publish()
+	expect(inside.read(inside.to.id)?.agents).toBeUndefined()
 })
 
 it('does not record an exchange the other side refused', async () => {

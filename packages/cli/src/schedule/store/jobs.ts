@@ -66,7 +66,7 @@ export function stableStringify(value: unknown): string {
  * its trust, the permissions, the schedule, the model, the budget, the
  * approval window, the pinned project config, and — when the job runs one —
  * the script's exact text, shell, timeout and report mode, plus any private
- * workspace or source-conversation delivery binding. This digest is a tripwire:
+ * workspace or source-conversation delivery binding, and the time box. This digest is a tripwire:
  * a later change to any bound field needs re-confirmation.
  *
  * The script group is added only for a non-agent `runKind`; workspace, gate
@@ -86,6 +86,7 @@ export function jobSecurityDigest(job: ScheduleJob): string {
 				...(job.workspace !== undefined ? { workspace: job.workspace } : {}),
 				...(job.gate !== undefined ? { gate: job.gate } : {}),
 				...(job.delivery !== undefined ? { delivery: job.delivery } : {}),
+				...(job.expiresAt !== undefined ? { expiresAt: job.expiresAt } : {}),
 				...(job.deliveryWaiverRunIds?.length
 					? { deliveryWaiverRunIds: job.deliveryWaiverRunIds }
 					: {}),

@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Span } from '@opentelemetry/api'
 import type { AuthorizationGate } from '../../authorization/gate.js'
 import { unknownProgramInLine } from '../../authorization/program.js'
+import { withShellSession } from '../../authorization/shell-session-state.js'
 import { type SkillGrantSet, compileSkillGrant } from '../../authorization/skill-grant.js'
 import { extractFromToolCall, extractFromToolResult } from '../../compaction/extractor.js'
 import type { WorkingStateManager } from '../../compaction/manager.js'
@@ -1336,8 +1337,28 @@ export class ToolExecutor {
 		return typeof configured === 'function' ? configured() : configured
 	}
 
-	/** Evaluate the turn's operator policy against one already-prepared value. */
+	// Every line a call reads, to decide on it or to run it, is read with what
+	// earlier lines of this session declared: see `shell-session-state.ts`.
 	evaluatePreparedAuthorization(toolName: string, input: unknown) {
+		return withShellSession(this.config.sessionId, () =>
+			this.evaluatePreparedAuthorizationIn(toolName, input),
+		)
+	}
+
+	prepareBatchForReview(...args: Parameters<ToolExecutor['prepareBatchForReviewIn']>) {
+		return withShellSession(this.config.sessionId, () => this.prepareBatchForReviewIn(...args))
+	}
+
+	reprepareBatchForReview(...args: Parameters<ToolExecutor['reprepareBatchForReviewIn']>) {
+		return withShellSession(this.config.sessionId, () => this.reprepareBatchForReviewIn(...args))
+	}
+
+	executeBatch(...args: Parameters<ToolExecutor['executeBatchIn']>) {
+		return withShellSession(this.config.sessionId, () => this.executeBatchIn(...args))
+	}
+
+	/** Evaluate the turn's operator policy against one already-prepared value. */
+	private evaluatePreparedAuthorizationIn(toolName: string, input: unknown) {
 		return this.config.authorizationGate?.evaluate({
 			toolName,
 			toolInput: input,
@@ -1377,7 +1398,7 @@ export class ToolExecutor {
 	 * The returned projection is what policy and a human review; execution later
 	 * consumes the registry-owned preparations rather than parsing again.
 	 */
-	async prepareBatchForReview(
+	private async prepareBatchForReviewIn(
 		response: ChatCompletionResponse,
 		hostModifiedCallIds?: ReadonlySet<string>,
 	): Promise<PreparedToolBatch> {
@@ -1679,7 +1700,7 @@ export class ToolExecutor {
 	}
 
 	/** Re-prepare only calls whose raw input a reviewer actually changed. */
-	async reprepareBatchForReview(
+	private async reprepareBatchForReviewIn(
 		response: ChatCompletionResponse,
 		previous: PreparedToolBatch,
 		changedCallIds: ReadonlySet<string>,
@@ -1747,7 +1768,7 @@ export class ToolExecutor {
 		return batch
 	}
 
-	async executeBatch(
+	private async executeBatchIn(
 		response: ChatCompletionResponse,
 		denials?: ToolCallDenials,
 		prior?: PriorToolResults,
@@ -2735,6 +2756,9 @@ export class ToolExecutor {
 				: {}),
 			abortSignal: this.config.abortSignal,
 			env: this.config.env,
+			...(this.config.pluginManager && !this.config.sandbox
+				? { pluginBinDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+				: {}),
 			log: (level, message) => this.log[level](message),
 			permissionContext: {
 				mode: this.batchMode ?? this.resolvePermissionMode(),
@@ -2813,6 +2837,9 @@ export class ToolExecutor {
 									: {}),
 								workingDirectory: this.config.workingDirectory,
 								env: this.config.env,
+								...(this.config.pluginManager && !this.config.sandbox
+									? { pathDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+									: {}),
 								...(this.config.sandbox?.spawnDetached
 									? {
 											spawn: (job: {

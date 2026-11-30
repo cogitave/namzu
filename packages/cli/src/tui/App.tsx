@@ -31,6 +31,7 @@ import {
 	type Message,
 	type MessageAttachment,
 	type MessageId,
+	type PeerAgentNode,
 	type PluginModelSwitchInfo,
 	type PushNotificationOutcome,
 	type ReasoningEffort,
@@ -4173,6 +4174,12 @@ function AppBody({
 	 */
 	const conversationGenRef = useRef<number>(0)
 	const peersRef = useRef<LivePeers | null>(null)
+	/** What this session lists of its own agents for a workspaces host; only built inside one. */
+	const agentFeedRef = useRef<{
+		nodes(): readonly PeerAgentNode[]
+		set(next: readonly PeerAgentNode[]): void
+		stop(): void
+	} | null>(null)
 	const networkRef = useRef<NetworkRuntime | null>(null)
 	const peersStartingRef = useRef(false)
 	const [peerVersion, wakePeers] = useState(0)
@@ -17796,6 +17803,7 @@ function AppBody({
 						account: () => hostFacts().account,
 						limited: () => hostFacts().limited,
 						limitedUntil: () => hostFacts().limitedUntil,
+						agents: () => agentFeedRef.current?.nodes() ?? [],
 					}
 				: {}),
 		})
@@ -17815,6 +17823,34 @@ function AppBody({
 				if (!disposed) pushSystem('error', explainFailure(error, 'Peer messaging unavailable.'))
 			})
 	}, [phase, appLifetime.signal, pushMessage, pushSystem, addNotice, stdout.isTTY])
+
+	// Inside a workspaces host the session lists its agents, workflows, teammates and background tasks in
+	// its record (one write a second at most). The module loads here, never at startup, and a plain
+	// session never reaches it.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `railNow` re-runs this when an ended row leaves the list.
+	useEffect(() => {
+		if (!hostSlot(process.env)) return
+		let cancelled = false
+		void import('../agents-screen/feed.js').then(({ buildAgentFeed, createAgentFeed }) => {
+			if (cancelled) return
+			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
+			agentFeedRef.current.set(
+				buildAgentFeed(
+					{
+						agents: subagents,
+						runs: workflowRuns,
+						members: teamSnap.members,
+						jobs: backgroundJobs,
+					},
+					Date.now(),
+				),
+			)
+		})
+		return () => {
+			cancelled = true
+		}
+	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow])
+	useEffect(() => () => agentFeedRef.current?.stop(), [])
 
 	// A rename or a generated title reaches the session's record, so the sidebar and the
 	// other sessions call it by its new name.

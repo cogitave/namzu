@@ -1,6 +1,6 @@
 import { Text } from 'ink'
 import { render } from 'ink-testing-library'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { LiveActivity, type LiveActivityProps } from '../LiveActivity.js'
 import type { Tip } from '../spinner-tips.js'
@@ -54,9 +54,6 @@ describe('the tip row under the working row', () => {
 	})
 })
 
-/** Let the effect's state update reach the next frame; no clock is involved. */
-const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
-
 function memoryStore(history: TipHistory): TipHistoryStore & { shown: string[] } {
 	const shown: string[] = []
 	return {
@@ -98,8 +95,9 @@ describe('picking the tip', () => {
 		expect(h.lastFrame()).toBe('none')
 		expect(store.shown).toEqual([])
 		h.rerender(<Probe busy={false} enabled store={store} />)
-		await settle()
-		expect(h.lastFrame()).toBe('first tip')
+		// The effect's state update reaches a later frame; on a loaded runner one
+		// turn of the event loop is not always enough, so the frame itself is awaited.
+		await vi.waitFor(() => expect(h.lastFrame()).toBe('first tip'))
 		expect(store.shown).toEqual(['one'])
 		// the next reply starts: the tip holds, and nothing more is recorded
 		h.rerender(<Probe busy enabled store={store} />)

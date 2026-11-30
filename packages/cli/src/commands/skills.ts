@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline'
+import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
 import type { SkillsConfig } from '../config/schema.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
 import { EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
@@ -274,10 +275,14 @@ function toListItem(skill: SkillInfo): SkillListItem {
 
 function renderSkillsText(cwd: string, skills: readonly SkillListItem[]): string {
 	if (skills.length === 0) {
-		return 'No skills yet. Create skills in .namzu/skills/ or ~/.namzu/skills/.'
+		return customisationLocked('skills')
+			? (customisationLockNote(['skills']) ?? '')
+			: 'No skills yet. Create skills in .namzu/skills/ or ~/.namzu/skills/.'
 	}
 
 	const lines = [`Skills available for ${oneLine(cwd)} (${skills.length}):`]
+	const lockNote = customisationLocked('skills') ? customisationLockNote(['skills']) : undefined
+	if (lockNote !== undefined) lines.push(lockNote)
 	for (const skill of skills) {
 		const status = skill.disabled ? 'disabled · ' : skill.usable ? '' : 'unavailable · '
 		lines.push(

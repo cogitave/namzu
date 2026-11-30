@@ -83,6 +83,7 @@ import {
 	basename,
 	lexShellCommandLine,
 } from './shell-lexer.js'
+import { type ShellAttributes, currentShellAttributes } from './shell-session-state.js'
 
 /** The commands a line runs, and whether that list can be trusted as complete. */
 export interface CommandLineDecomposition {
@@ -232,14 +233,27 @@ function writes(redirection: ShellRedirection): boolean {
  * asks for it again. The last line lexed is kept so that is one lexing.
  */
 let cached:
-	| { readonly command: string; readonly dialect: ShellDialect; readonly result: ShellLexResult }
+	| {
+			readonly command: string
+			readonly dialect: ShellDialect
+			readonly attributes: ShellAttributes | undefined
+			readonly result: ShellLexResult
+	  }
 	| undefined
 
 function lex(command: string, dialect: ShellDialect): ShellLexResult {
-	if (cached !== undefined && cached.command === command && cached.dialect === dialect) {
+	// The session's attributes are part of the reading: another session, or
+	// the same one after it declared a name, reads the same text differently.
+	const attributes = currentShellAttributes()
+	if (
+		cached !== undefined &&
+		cached.command === command &&
+		cached.dialect === dialect &&
+		cached.attributes === attributes
+	) {
 		return cached.result
 	}
-	const result = lexShellCommandLine(command, { dialect })
-	cached = { command, dialect, result }
+	const result = lexShellCommandLine(command, { dialect, ...(attributes ? { attributes } : {}) })
+	cached = { command, dialect, attributes, result }
 	return result
 }
