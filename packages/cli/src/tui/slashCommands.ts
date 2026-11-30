@@ -183,7 +183,8 @@ export type SlashAction =
 	 * Turn fast inference on or off (or flip it) for this conversation, or ask for
 	 * the tier above it. `toggle` turns it on when it is off and off otherwise.
 	 */
-	| { kind: 'fast-mode'; tier: 'fast' | 'ultrafast' }
+	/** `on`/`off` set the tier; absent, it toggles. */
+	| { kind: 'fast-mode'; tier: 'fast' | 'ultrafast'; on?: boolean }
 	/** `/config triggers on|off|list`: the composer triggers' one switch, written to the user config. */
 	| { kind: 'composer-triggers'; setting: 'on' | 'off' | 'list' }
 	/** Open the theme chooser. */
@@ -228,7 +229,8 @@ export type SlashAction =
 	| { kind: 'save-skill'; name?: string }
 	/** `/skills save off|on`: stop or resume proposing skills after a task. */
 	| { kind: 'skill-suggestions'; on: boolean }
-	| { kind: 'resume' }
+	/** `/resume [session id or search words]`: the picker, narrowed to the words; an exact id opens that conversation. */
+	| { kind: 'resume'; query?: string }
 	/** Manage separate Git checkouts; a new checkout opens in a fresh TUI launch. */
 	| { kind: 'worktree'; args: readonly string[] }
 	/**
@@ -276,7 +278,8 @@ export type SlashAction =
 	 */
 	| { kind: 'context'; details: boolean }
 	/** Choose a raw source region from the latest available assistant output. */
-	| { kind: 'copy' }
+	/** `/copy [n]`: the picker over the latest answer, or the nth from the end (2 is the one before). */
+	| { kind: 'copy'; nth?: number }
 	/** Toggle or explicitly select copy-friendly plain transcript rendering. */
 	| { kind: 'raw'; enabled: boolean | 'toggle' }
 	/** Choose whether the verified Markdown projection goes to the clipboard or a file. */
@@ -509,6 +512,11 @@ export interface SlashContext {
 			readonly windowRequested?: number
 		}
 	} | null
+	/**
+	 * What the replies finished in this conversation spent together, from the
+	 * same per-reply figures `usage` holds; `null` before the first one ends.
+	 */
+	readonly sessionSpend?: SessionSpend | null
 	/** What decides a tool call right now — flags, config, and session state. */
 	readonly permissions: {
 		/** Live mode and why it currently has that value, read at render time. */
@@ -1660,8 +1668,14 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'confirm',
 		// Changes which conversation is open, so it never runs over a reply: it is
 		// kept as typed and runs, with its guards met, when the reply has ended.
+		help: { usage: ['/resume', '/resume <session id or search words>'] },
 		description: 'Continue a paused reply, or resume a past conversation.',
-		action: () => ({ kind: 'resume' }),
+		action: (_ctx, args) => {
+			const joined = args.join(' ').trim()
+			// One pair of surrounding quotes is not part of the search.
+			const query = /^(["']).*\1$/.test(joined) ? joined.slice(1, -1).trim() : joined
+			return query.length > 0 ? { kind: 'resume', query } : { kind: 'resume' }
+		},
 	},
 	{
 		name: 'abandon',
@@ -1749,7 +1763,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'run',
 		immediate: true,
 		help: { usage: ['/cost [details]', '/cost days [n]'] },
-		description: 'Show usage and cost for the current or latest reply.',
+		description: 'Show usage and cost for the latest reply and this conversation.',
 		action: (ctx, args) => {
 			if (args[0]?.toLowerCase() === 'days') {
 				const days = parseSpendDays(args.slice(1))
@@ -1762,7 +1776,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 					: { kind: 'spend', days }
 			}
 			return reportCommand('cost', args, (details) =>
-				renderCost(ctx.usage, ctx.compaction, details),
+				renderCost(ctx.usage, ctx.compaction, details, ctx.sessionSpend ?? null),
 			)
 		},
 	},
@@ -1977,8 +1991,19 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'run',
 		// Opens a picker over the latest finished answer; kept as typed and run when
 		// the reply has ended, like the commands that change the conversation.
-		description: 'Copy the latest answer, a code block or a quote.',
-		action: () => ({ kind: 'copy' }),
+		help: { usage: ['/copy', '/copy <n>'] },
+		description: 'Copy the latest answer, a code block or a quote: /copy 2 for the one before.',
+		action: (_ctx, args) => {
+			if (args.length === 0) return { kind: 'copy' }
+			const nth = args.length === 1 && /^\d+$/.test(args[0] ?? '') ? Number(args[0]) : 0
+			if (!Number.isSafeInteger(nth) || nth < 1)
+				return {
+					kind: 'message',
+					role: 'system',
+					content: 'Usage: /copy [n]  (n is 1 for the latest answer, 2 for the one before)',
+				}
+			return nth === 1 ? { kind: 'copy' } : { kind: 'copy', nth }
+		},
 	},
 	{
 		name: 'raw',
@@ -2223,9 +2248,9 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
-			usage: ['/fast'],
+			usage: ['/fast [on|off]'],
 			details: [
-				'Fast mode asks the model for faster replies at a higher price: a multiple of the standard rate on an API key, or more of your plan allowance on a Codex subscription. It exists on a few Anthropic and OpenAI models, and the command is listed in the menu only on a model that offers it; typed on any other it is refused with the reason. Off by default, never saved by this command, and it never changes reasoning effort. It toggles: off turns fast on, fast turns it off, and ultrafast switches to fast. `namzu --fast` starts a conversation with fast mode on.',
+				'Fast mode asks the model for faster replies at a higher price: a multiple of the standard rate on an API key, or more of your plan allowance on a Codex subscription. It exists on a few Anthropic and OpenAI models, and the command is listed in the menu only on a model that offers it; typed on any other it is refused with the reason. Off by default, never saved by this command, and it never changes reasoning effort. `/fast on` and `/fast off` set it instead of toggling; with no argument it toggles: off turns fast on, fast turns it off, and ultrafast switches to fast. `namzu --fast` starts a conversation with fast mode on.',
 			],
 		},
 		description: 'Toggle fast inference for this conversation.',
@@ -2238,9 +2263,9 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
-			usage: ['/ultrafast'],
+			usage: ['/ultrafast [on|off]'],
 			details: [
-				'Ultrafast is the tier above fast mode, offered on the Codex subscription models whose account lists it. It uses much more of your plan allowance, applies to this conversation only, is never saved, and never changes reasoning effort. The command is listed in the menu only on a model that offers it; typed on any other it is refused with the reason. It toggles: off turns ultrafast on, ultrafast turns it off, and fast switches to ultrafast.',
+				'Ultrafast is the tier above fast mode, offered on the Codex subscription models whose account lists it. It uses much more of your plan allowance, applies to this conversation only, is never saved, and never changes reasoning effort. The command is listed in the menu only on a model that offers it; typed on any other it is refused with the reason. `/ultrafast on` and `/ultrafast off` set it instead of toggling; with no argument it toggles: off turns ultrafast on, ultrafast turns it off, and fast switches to ultrafast.',
 			],
 		},
 		description: 'Toggle the fastest inference tier for this conversation.',
@@ -2336,11 +2361,13 @@ export function initPrompt(instructionFiles: readonly string[]): string {
 }
 
 /** The session's shell hooks, by event, in the order the config file gave them. */
-/** `/fast` and `/ultrafast` toggle and take no argument. */
+/** `/fast [on|off]` and `/ultrafast [on|off]`: no argument toggles. */
 function speedAction(tier: 'fast' | 'ultrafast', args: readonly string[]): SlashAction {
-	if (args.join(' ').trim().length > 0)
-		return { kind: 'message', role: 'system', content: `Usage: /${tier}` }
-	return { kind: 'fast-mode', tier }
+	const choice = args.join(' ').trim().toLowerCase()
+	if (choice.length === 0) return { kind: 'fast-mode', tier }
+	if (choice === 'on') return { kind: 'fast-mode', tier, on: true }
+	if (choice === 'off') return { kind: 'fast-mode', tier, on: false }
+	return { kind: 'message', role: 'system', content: `Usage: /${tier} [on|off]` }
 }
 
 /** `/hypermode [on|off]`, and its deprecated `/orchestrate` alias. */
@@ -2816,10 +2843,32 @@ function costAmount(cost: CostInfo): string {
 	return `$${cost.totalCost.toFixed(4)}${cost.totalCost === 0 ? ' (measured zero)' : ''}`
 }
 
+/** The replies finished in one conversation, added up. */
+export interface SessionSpend {
+	readonly replies: number
+	readonly tokens: number
+	readonly totalCost: number
+	readonly unpricedTokens: number
+}
+
+/** Add one finished reply's own usage to a conversation's running total. */
+export function addSessionSpend(
+	total: SessionSpend | null | undefined,
+	reply: { readonly totalTokens: number; readonly cost: CostInfo },
+): SessionSpend {
+	return {
+		replies: (total?.replies ?? 0) + 1,
+		tokens: (total?.tokens ?? 0) + reply.totalTokens,
+		totalCost: (total?.totalCost ?? 0) + reply.cost.totalCost,
+		unpricedTokens: (total?.unpricedTokens ?? 0) + reply.cost.unpricedTokens,
+	}
+}
+
 export function renderCost(
 	usage: SlashContext['usage'],
 	compaction: CompactionSummary | null = null,
 	details = false,
+	sessionSpend: SessionSpend | null = null,
 ): string {
 	if (usage === null) return 'No usage reported yet. Send a message to begin.'
 	const lines = [
@@ -2845,9 +2894,18 @@ export function renderCost(
 		if (usage.budget.poisoned)
 			lines.push('Further spending is blocked until usage for those requests is confirmed.')
 	}
+	if (sessionSpend !== null && sessionSpend.replies > 0) {
+		const total = { totalCost: sessionSpend.totalCost, unpricedTokens: sessionSpend.unpricedTokens }
+		lines.push(
+			'',
+			`This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
+			`Tokens: ${sessionSpend.tokens.toLocaleString('en-US')}`,
+			`Cost: ${costAmount({ ...total, cacheDiscount: 0 })}`,
+		)
+	}
 	if (details) {
 		lines.push(
-			'Cost covers the latest reply’s own model calls, excluding delegated work and earlier replies. These are not conversation totals.',
+			'Latest-reply figures cover that reply’s own model calls, excluding delegated work and earlier replies. The conversation figures add up the replies finished since it was opened here.',
 		)
 		if (usage.cost.unpricedTokens > 0) {
 			lines.push('Missing prices do not mean those tokens were free.')
