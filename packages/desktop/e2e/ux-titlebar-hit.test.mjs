@@ -179,10 +179,7 @@ test("every control in the title band takes the click and empty space still drag
 		await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 		await settled(w);
 		await everyState(w, "conversation with the Changes pane open");
-		// Settings, which has no top bar of its own.
-		await w.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-		await expect(w.page.getByRole("region", { name: "Settings", exact: true })).toBeVisible({ timeout: T });
-		await everyState(w, "settings");
+		// Settings is a modal dialog over the whole window now (it has no band of its own to replay), so it is not a state here.
 		// Fullscreen.
 		await w.app.evaluate(({ BrowserWindow }) => {
 			for (const win of BrowserWindow.getAllWindows()) win.setFullScreen(true);

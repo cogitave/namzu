@@ -4213,9 +4213,8 @@ by 820. The sidebar is 288 px wide including its 1 px edge line; x positions bel
 
 - **One header band, 36 px**, on the sidebar side and on the main side, with the strip of tabs or the
   conversation bar, in Settings and on every other page, and above the collapsed rail. Controls in the band
-  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The wordmark (22 px high), the
-  Beta chip and the dither band fit inside the 36 uncut; the dither squares are drawn at the band's own
-  height so they stay square.
+  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The sidebar's band holds the icon
+  cluster; the word Namzu sits in its own 36 px row under it, so nothing in the band is cut.
 - **The line under the header** is the main header's only: the sidebar's header draws none. The main
   header draws its 1 px line on every screen except the home screen (a new conversation with nothing in
   it, where there is nothing to separate); Settings, Plugins and Pals, which have no top bar of their own,
