@@ -1070,7 +1070,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 							: {}),
 						...(launchOpts.doneGate === false ? { doneGate: false } : {}),
 					},
-					...(launchOpts.addDir?.length ? { addDirectories: launchOpts.addDir } : {}),
+					...(launchOpts.addDir?.length ? { additionalDirectories: launchOpts.addDir } : {}),
 					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
 				})
 				const additionalDirectories = sessionOptions.additionalDirectories

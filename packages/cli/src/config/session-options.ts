@@ -24,8 +24,6 @@ export interface SessionOptionsExtras {
 	readonly limitsFromFlags?: TurnLimitsConfig
 	/** `--hand-back`: on even when the config leaves it off. */
 	readonly handBackFlag?: boolean
-	/** Folders a flag adds (`--add-dir`), after the configured ones. */
-	readonly addDirectories?: readonly string[]
 	/** Tool servers after the host resolved its flags; absent: the config's own. */
 	readonly mcpServers?: AgentSessionOptions['mcpServers']
 	/** `--add-dir` folders, already absolute and checked; added to the configured list. */
@@ -162,8 +160,8 @@ export function sessionOptionsFromConfig(
 	const hooksSwitch = hookSwitch(config)
 	const additionalDirectories = [
 		...new Set(
-			[...(config.additionalDirectories ?? []), ...(extras.addDirectories ?? [])].map((dir) =>
-				resolve(extras.cwd, dir),
+			[...(config.additionalDirectories ?? []), ...(extras.additionalDirectories ?? [])].map(
+				(dir) => resolve(extras.cwd, dir),
 			),
 		),
 	]
