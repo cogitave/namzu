@@ -19,6 +19,13 @@ import {
  */
 const CLI = fileURLToPath(new URL('../../../cli/src/config/setting-values.ts', import.meta.url))
 
+/**
+ * The first test pays for compiling the CLI module and its imports on a cold worker, which on a
+ * loaded two-core runner has taken just over the default five seconds; the comparisons themselves
+ * take milliseconds. The work is legitimately slow, so that one test gets more time.
+ */
+const COLD_IMPORT_MS = 30_000
+
 const CONTROLS = [
 	{ min: 0, max: 2_147_483_647, unit: 'ms' },
 	{ min: 1, unit: 'ms' },
@@ -79,7 +86,7 @@ describe('Desktop and the terminal read numbers alike', () => {
 			expect(cli.formatDuration(ms)).toBe(formatDuration(ms))
 			expect(cli.displayNumber(ms, 'ms')).toBe(displayNumber(ms, 'ms'))
 		}
-	})
+	}, COLD_IMPORT_MS)
 })
 
 describe('Desktop and the terminal read the list and map controls alike', () => {
