@@ -535,7 +535,7 @@ const HELP_ITEMS: readonly (readonly [string, string])[] = [
 	['→', 'to open'],
 	['←', 'to go to the parent'],
 	['space', 'to reply'],
-	['1-9', 'to answer a question'],
+	['space, 1-9', 'to answer'],
 	['ctrl+x', 'to stop'],
 	['ctrl+t', 'to pin or unpin'],
 	['ctrl+s', 'to change grouping'],

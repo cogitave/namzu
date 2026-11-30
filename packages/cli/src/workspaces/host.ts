@@ -19,6 +19,7 @@ import {
 	filterModel,
 	newSessionWorkspace,
 	screenKey,
+	screenPaste,
 	screenPress,
 	screenWheel,
 	stopQuestion,
@@ -1328,6 +1329,7 @@ export class WorkspacesHost {
 					this.startShown()
 				this.requestRender()
 			} else if (action.type === 'mouse') this.mouse(action.mouse)
+			else if (action.type === 'paste') this.agentsPaste(action.text)
 			else this.key(action.from, action.key)
 		}
 	}
@@ -1871,7 +1873,12 @@ export class WorkspacesHost {
 			...(ui.quitArmed
 				? { notice: 'Press ctrl+c again to exit all sessions' }
 				: ui.stopArmed
-					? { notice: stopQuestion(this.agentsRowName(visible, ui.stopArmed)) }
+					? {
+							notice: stopQuestion(
+								this.agentsRowName(visible, ui.stopArmed),
+								this.agentsRowAsking(visible, ui.stopArmed),
+							),
+						}
 					: ui.escArmed
 						? { notice: 'Press esc again to clear what you typed' }
 						: ui.note && now - ui.note.at < NOTE_MS
@@ -1900,6 +1907,13 @@ export class WorkspacesHost {
 		return first ? `w:${first.id}` : 'box'
 	}
 
+	/** A paste onto the agents screen is one block of text: into the open reply panel, else into the box. */
+	private agentsPaste(text: string): void {
+		if (this.view !== 'agents') return
+		screenPaste(this.agentsUi, text)
+		this.requestRender()
+	}
+
 	private agentsKey(key: NavKey): void {
 		const { visible } = this.agentsModels()
 		const wasOpen = this.agentsUi.reply !== undefined
@@ -1919,6 +1933,15 @@ export class WorkspacesHost {
 		if (!child || child.status === 'exited' || child.local) return
 		const { columns, rows } = this.options.output
 		child.resize(Math.max(1, columns), Math.max(1, rows))
+	}
+
+	/** Whether the session a row key belongs to is waiting on the person. */
+	private agentsRowAsking(model: ReturnType<typeof buildAgentsModel>, key: string): boolean {
+		for (const target of focusOrder(model)) {
+			if (target.kind === 'session' && rowKey(target) === key)
+				return target.session.shown === 'needs-you'
+		}
+		return false
 	}
 
 	/** The name of the session a row key belongs to, for a line that names it. */
@@ -2029,6 +2052,11 @@ export class WorkspacesHost {
 		const entry = this.roster.entries.find((e) => e.slot === action.session)
 		const child = entry?.child
 		if (!entry || !child || child.status === 'exited') return
+		// The card may have been answered elsewhere since the panel drew it: a digit is only an answer to a question.
+		if (sessionState(entry) !== 'needs-you') {
+			this.agentsNote('That question is no longer waiting')
+			return
+		}
 		child.write(String(action.digit))
 		this.agentsNote(`Answered ${action.digit}`)
 	}
@@ -2103,6 +2131,9 @@ export class WorkspacesHost {
 				return
 			case 'reply':
 				this.agentsReply(action)
+				return
+			case 'note':
+				this.agentsNote(action.text)
 				return
 			case 'answer':
 				this.agentsAnswer(action)
@@ -2226,9 +2257,10 @@ export class WorkspacesHost {
 					: { x: 0, y: 0, visible: false },
 		)
 		let out = ''
-		if (this.pasteOn) {
-			this.pasteOn = false
-			out += '\x1b[?2004l'
+		// Bracketed paste stays on here so a paste arrives as one block, never as keys.
+		if (!this.pasteOn) {
+			this.pasteOn = true
+			out += '\x1b[?2004h'
 		}
 		out += this.writer.render(frame)
 		if (out !== '') output.write(out)

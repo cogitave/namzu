@@ -103,6 +103,22 @@ describe('the reply panel', () => {
 		expect(text).toContain('Sent to billing work')
 	})
 
+	it('keeps a multi-line paste in the open panel as one line, and sends nothing until Enter', async () => {
+		const t = await listWith('idle')
+		t.pty.print('\x1b[?2004h')
+		t.type(' ')
+		const before = t.pty.writes.length
+		t.type('\x1b[200~line one\nline two \x1b three\x1b[201~')
+		await t.frame()
+		expect(t.pty.writes.length).toBe(before)
+		const text = await t.text()
+		expect(text).toContain('╭─ billing work')
+		expect(text).toContain('❯ line one line two')
+		expect(text).not.toContain('No sessions match')
+		t.type('\r')
+		expect(t.pty.writes.slice(before)).toEqual(['\x1b[200~line one line two  three\x1b[201~'])
+	})
+
 	it('sends to an agent by its id, and to the session with the name for a workflow', async () => {
 		const t = await listWith('idle')
 		// session, then its tree rows: workflow, agent, teammate, task

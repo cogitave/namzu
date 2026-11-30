@@ -1,11 +1,53 @@
 import { describe, expect, it } from 'vitest'
 import { buildAgentsModel } from '../model.js'
 import { layoutAgentsScreen, lineText, renderAgentsScreen } from '../render.js'
-import { createScreenState, newSessionWorkspace, screenKey, stopQuestion } from '../screen.js'
+import {
+	createScreenState,
+	newSessionWorkspace,
+	screenKey,
+	screenPaste,
+	stopQuestion,
+} from '../screen.js'
 import { NOW, sampleInput, sampleModel } from './support/sample.js'
 
 const key = (char: string) => ({ kind: 'char' as const, char })
 const CTRL_X = '\x18'
+
+describe('a paste onto the screen', () => {
+	it('goes into the open reply panel as one line, never as Enter or Esc', () => {
+		const model = sampleModel()
+		const state = createScreenState('s:billing')
+		screenKey(state, model, key(' '))
+		screenPaste(state, 'line one\nline two \x1b[31m sk\r\nend')
+		expect(state.reply?.text).toBe('line one line two [31m sk end')
+		expect(state.boxText).toBe('')
+		expect(state.reply).toBeDefined()
+	})
+
+	it('goes into the box when no panel is open', () => {
+		const state = createScreenState('s:billing')
+		screenPaste(state, 'a\nb')
+		expect(state.boxText).toBe('a b')
+		expect(state.focus).toBe('box')
+	})
+})
+
+describe('the reply panel on an ended agent', () => {
+	it('does not open, and says why', () => {
+		const state = createScreenState('n:billing:a2')
+		expect(screenKey(state, sampleModel(), key(' '))).toEqual({
+			kind: 'note',
+			text: 'scout-web has already ended',
+		})
+		expect(state.reply).toBeUndefined()
+	})
+})
+
+describe('the stop question over a waiting session', () => {
+	it('says the question is dismissed', () => {
+		expect(stopQuestion('x', true)).toContain('Dismiss the question')
+	})
+})
 
 describe('the reply panel keys', () => {
 	it('opens on space over a session or an agent, not over a task, the box or a workspace', () => {

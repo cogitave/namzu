@@ -43,6 +43,35 @@ describe('what the reply panel reads off a screen', () => {
 	})
 })
 
+describe('numbered text that is not the prompt card', () => {
+	it('offers nothing for a transcript list above an approval card', () => {
+		const rows = [
+			'Here are the options I considered:',
+			'1. Rewrite the module',
+			'2. Patch the bug',
+			'3. Leave it',
+			'',
+			'╭────────────────────────╮',
+			'│ Run rm -rf build?      │',
+			'│ [y] allow [a] always [n] no │',
+			'╰────────────────────────╯',
+			'❯ ',
+		]
+		expect(numberedAnswers(rows)).toEqual({ question: undefined, options: [] })
+	})
+
+	it('still reads a card whose key hint sits under the answers', () => {
+		const rows = [
+			'Pick one',
+			'1. A',
+			'2. B',
+			'Enter to select · ↑/↓ to navigate · Esc to cancel',
+			'❯ ',
+		]
+		expect(numberedAnswers(rows).options).toEqual(['A', 'B'])
+	})
+})
+
 describe('a card drawn around the question', () => {
 	it('reads answers inside box edges, with a pointer and a second column left out', () => {
 		const rows = [

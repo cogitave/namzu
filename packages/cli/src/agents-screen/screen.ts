@@ -92,6 +92,8 @@ export type ScreenAction =
 	| { readonly kind: 'answer'; readonly session: string; readonly digit: number }
 	/** Stop an agent, workflow, teammate or background task (`node`), or a session's current turn (no `node`). */
 	| { readonly kind: 'stop'; readonly session: string; readonly node?: string }
+	/** A line for the host to show in place of the hint row. */
+	| { readonly kind: 'note'; readonly text: string }
 	/** Pin or unpin a session. */
 	| { readonly kind: 'pin'; readonly session: string }
 	/** Something the host remembers changed (the grouping). */
@@ -218,8 +220,34 @@ function matches(model: AgentsModel, collapsed: ReadonlySet<string>, text: strin
 }
 
 /** A line of the stop question the first ctrl+x on a session shows. */
-export function stopQuestion(name: string): string {
+export function stopQuestion(name: string, asking = false): string {
+	if (asking)
+		return `Dismiss the question and stop ${name}? ctrl+x again to stop it · esc to keep it`
 	return `Stop what ${name} is doing now? ctrl+x again to stop it · esc to keep it`
+}
+
+/** Pasted text as one line: line breaks become spaces, other control bytes (an Esc among them) are dropped. */
+export function pastedLine(text: string): string {
+	return [...text.replace(/\s*[\r\n]+\s*/g, ' ')]
+		.map((c) => (c === '\t' ? ' ' : c))
+		.filter(printable)
+		.join('')
+}
+
+/** A bracketed paste: into the reply panel when it is open, else into the box. Never read as keys. */
+export function screenPaste(state: ScreenState, text: string): void {
+	const clean = pastedLine(text)
+	state.escArmed = false
+	state.quitArmed = false
+	state.stopArmed = undefined
+	state.note = undefined
+	if (clean === '') return
+	if (state.reply) {
+		state.reply.text += clean
+		return
+	}
+	state.boxText += clean
+	state.focus = 'box'
 }
 
 /** Control bytes a person types into the panel's line are dropped; text and spaces go in. */
@@ -449,6 +477,14 @@ export function screenKey(state: ScreenState, model: AgentsModel, key: NavKey): 
 			if (c === ' ' && (target?.kind === 'session' || target?.kind === 'node')) {
 				// A background task takes no reply; everything else opens the panel on its row.
 				if (target.kind === 'node' && target.node.kind === 'task') return NONE
+				// An ended agent takes no reply either.
+				if (
+					target.kind === 'node' &&
+					(target.node.state === 'finished' ||
+						target.node.state === 'failed' ||
+						target.node.state === 'stopped')
+				)
+					return { kind: 'note', text: `${target.node.name} has already ended` }
 				state.reply = { key: rowKey(target), text: '', options: 0 }
 				return NONE
 			}

@@ -9,3 +9,5 @@ The agents screen now replies, stops, pins, regroups and finds, and `/tasks`, `/
 A session that has a question open (`ask_user_question`) now publishes the same waiting state as an approval, so `namzu peers` and the network list it as waiting on a person and the agents screen marks it as needing you.
 
 Typed in a session of the workspaces host, `/tasks`, `/workflows` and `/team` open the agents screen on the first running task, workflow or teammate instead of their own dialogs; outside the host, and with `tui.workspacesScreen: "sidebar"`, they behave as before. `/stop <id>` and `/tell <id> <message>` are new slash commands the screen types; they are not in the command menu and the model cannot run them.
+
+A paste onto the screen is read as one block (into the reply panel as one line, else into the box) instead of as keys, numbered answers come only from the live prompt card, and the reply panel does not open on an ended agent.

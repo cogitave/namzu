@@ -51,6 +51,9 @@ The mouse: a click on a row focuses it, the wheel scrolls the list.
 
 `space` on a session or an agent opens a rounded panel in place of the box, under the list: the row's name and state, what it says (the question it is waiting on or its last words; for a session that is not asking, the last two lines of its screen with secret-shaped text replaced by `…`), the numbered answers when the session is asking one, and a `❯ reply` line. The footer reads `enter send · space close · ctrl+x stop`.
 
+- A paste while the panel is open is one block: line breaks become spaces, control bytes (an Esc among them) are dropped, and it lands in the reply line, never as Enter or Esc and never in the box; with no panel it lands in the box. The screen turns bracketed paste on for this.
+- Numbered answers are read only from the live prompt card, the last numbered run with nothing but the terminal's own furniture (rules, the prompt line, a key hint) under it; a numbered list in the transcript above an approval card offers none. A digit is sent only while the session still waits on a question.
+- `space` on an agent that has already ended does not open the panel and says so. The `?` grid lists it as `space, 1-9` (to answer).
 - A digit `1`-`9` on an empty reply line answers a numbered question: the host presses that number in the session. The numbers are read off the session's own screen, so the session is given the whole terminal's size while the panel is open (the tiled view fits it again when shown).
 - `enter` sends what you typed to that session's message box as if you had typed it, then presses Enter. For an agent or a teammate it is addressed to that agent (the session runs `/tell <id> <message>`, which queues the message for it or starts a follow-up, as the cockpit does); for a workflow or anything else it goes to the session with the row named (`About workflow "audit": …`).
 - `→` on an empty line opens the session; `space` on an empty line and `esc` close the panel.
@@ -62,7 +65,7 @@ The mouse: a click on a row focuses it, the wheel scrolls the list.
 `ctrl+x` goes through the session's own stop paths; the host never ends a process.
 
 - On an agent, workflow, teammate or background task, at once: the host types `/stop <id>` into the session (the same stops the rail and the Background dialog use: a sub-agent, a workflow run, every agent of a labelled group, a teammate, a shell job). The row reads `⏹ stopped` when the session reports it. An ended row says it already ended.
-- On a session, it asks first (`Stop what <name> is doing now? ctrl+x again to stop it · esc to keep it`), and a second `ctrl+x` presses Esc in that session, its own interrupt key. The row shows `⏹ Stopped` until the session works again; its agents keep running and keep the mark of what they are doing. A session with no turn running says so.
+- On a session, it asks first (`Stop what <name> is doing now? ctrl+x again to stop it · esc to keep it`; for a session waiting on a question, `Dismiss the question and stop <name>? ...`), and a second `ctrl+x` presses Esc in that session, its own interrupt key. The row shows `⏹ Stopped` until the session works again; its agents keep running and keep the mark of what they are doing. A session with no turn running says so.
 - `/stop` and `/tell` are typed by the screen and are left out of the command menu and `/help`; the model cannot run them.
 
 ### Pinning, grouping and finding
