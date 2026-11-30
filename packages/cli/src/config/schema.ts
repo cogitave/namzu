@@ -49,15 +49,16 @@ export interface TuiConfig {
 	/**
 	 * Notify for TUI events through the terminal itself.
 	 *
-	 * Absent or `false` means off. `true` enables `turn-settled` and
-	 * `approval-required`; a list enables only the named events (`idle-prompt`,
-	 * the "waiting for your input" notice after a minute of quiet, is asked for
-	 * by name, as is `agent-message`, which lets the model send its own one-line
-	 * notification when a long task is done), and an empty list explicitly disables all of them.
+	 * Absent means `turn-settled`, `approval-required` and `idle-prompt` (the
+	 * "waiting for your input" notice after a minute of quiet). `false` turns
+	 * them all off. `true` enables `turn-settled` and `approval-required`; a
+	 * list enables only the named events (`agent-message`, which lets the model
+	 * send its own one-line notification when a long task is done, is never on
+	 * unless named), and an empty list explicitly disables all of them.
 	 * No command is started and no conversation content is included.
 	 */
 	readonly notifications?: boolean | readonly TerminalNotificationEvent[]
-	/** Terminal protocol to write. Defaults to `osc9` when notifications are on. */
+	/** Terminal protocol to write. Defaults to `osc9`. */
 	readonly notificationMethod?: TerminalNotificationMethod
 	/**
 	 * Play a short chime when a turn needs you back: a soft rising pair when a
@@ -187,7 +188,9 @@ export interface TuiConfig {
 	readonly maxProseWidth?: number
 	/**
 	 * Ask the terminal to show its own progress indicator (OSC 9;4) while a reply
-	 * runs. Default `false`; only `true` turns it on. Your own config files only.
+	 * runs. On by default in every interactive terminal except under tmux or
+	 * screen and on a `dumb` terminal; `false` turns it off, `true` turns it on
+	 * even there. Your own config files only.
 	 */
 	readonly terminalProgressBar?: boolean
 }
@@ -1122,7 +1125,7 @@ export interface NamzuCliConfig {
 	 * something a default arranges.
 	 */
 	readonly telemetry?: TelemetryConfig
-	/** Interactive-terminal-only behaviour. Absent leaves notifications off. */
+	/** Interactive-terminal-only behaviour. Absent leaves the default notices on (see `notifications`). */
 	readonly tui?: TuiConfig
 	/**
 	 * Your Namzu network: finding your other machines and messaging their sessions. Absent means the

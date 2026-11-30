@@ -73,6 +73,9 @@ namzu config set permissionChecks '[{"tool":"bash","input":{"command":"rm -rf /"
 namzu config set browser.sites '{"https://example.com":"read","*":"ask"}'
 ```
 
+Unset sends three events: turn-settled, approval-required and idle-prompt. `on` is the narrower two-event
+set (turn-settled and approval-required), so it drops idle-prompt.
+
 - A **list** is a comma list of values or labels, `none` for an empty one (a folder or a skill that is itself
   called `none` is written as JSON), or JSON. An empty list for a setting whose default is none (`additionalDirectories`,
   `skills.disabled`) removes the key. A switch with events

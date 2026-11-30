@@ -2,7 +2,8 @@
  * `tui.terminalProgressBar`: the terminal's own progress indicator (OSC 9;4,
  * understood by Windows Terminal, ConEmu, iTerm2 and others) shows an
  * indeterminate bar while a turn runs and clears when it settles. On by
- * default in terminals known to draw it, off elsewhere unless turned on; nothing is written to a stream that is not a terminal.
+ * default in every interactive terminal except under tmux or screen and on a
+ * dumb terminal; nothing is written to a stream that is not a terminal.
  */
 
 /** Indeterminate progress. */
@@ -15,20 +16,20 @@ export function terminalProgressSequence(working: boolean): string {
 }
 
 /**
- * Terminals known to draw OSC 9;4. An unset setting turns the indicator on
- * only in these, and never under a multiplexer, which would pass it on or
- * show it as text; `true` turns it on anywhere that is a terminal.
+ * Where an unset setting leaves the indicator off: under a multiplexer, which
+ * would pass the sequence on or show it as text, and on a `dumb` terminal.
+ * Every other terminal either draws OSC 9;4 or ignores it.
  */
 export function terminalDrawsProgress(env: Readonly<Record<string, string | undefined>>): boolean {
 	if (env.TMUX || env.STY) return false
-	return Boolean(
-		env.WT_SESSION ||
-			env.ConEmuPID ||
-			env.TERM_PROGRAM === 'iTerm.app' ||
-			env.TERM_PROGRAM === 'ghostty',
-	)
+	return env.TERM !== 'dumb'
 }
 
+/**
+ * On in every interactive terminal unless `tui.terminalProgressBar` is `false`;
+ * `true` also turns it on under a multiplexer or a dumb terminal. Nothing is
+ * written to a stream that is not a terminal.
+ */
 export function terminalProgressEnabled(
 	setting: boolean | undefined,
 	isTTY: boolean | undefined,

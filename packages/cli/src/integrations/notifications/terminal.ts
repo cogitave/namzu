@@ -21,13 +21,25 @@ export type TerminalNotificationResult =
 	| { readonly kind: 'unavailable'; readonly detail: string }
 	| { readonly kind: 'write-failed'; readonly detail: string }
 
+/**
+ * What an unset `tui.notifications` sends: the notices that bring you back to
+ * Namzu. `agent-message` (the model's own `push_notification`) is never in it.
+ */
+export const DEFAULT_TERMINAL_NOTIFICATIONS: readonly TerminalNotificationEvent[] = [
+	'turn-settled',
+	'approval-required',
+	'idle-prompt',
+]
+
 /** Whether one configured setting includes this semantic event. */
 export function terminalNotificationEnabled(
 	setting: boolean | readonly TerminalNotificationEvent[] | undefined,
 	notification: TerminalNotification,
 ): boolean {
-	// `true` keeps meaning the two moments it always meant. The idle notice is
-	// new and is asked for by name: `['idle-prompt']`.
+	// Unset means the three notices that bring you back; `false` is none.
+	// `true` keeps meaning the two moments it always meant, without the idle
+	// notice, which a list asks for by name: `['idle-prompt']`.
+	if (setting === undefined) return DEFAULT_TERMINAL_NOTIFICATIONS.includes(notification.kind)
 	if (setting === true) return notification.kind !== 'idle-prompt'
 	if (!Array.isArray(setting)) return false
 	return setting.includes(notification.kind)
