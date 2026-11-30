@@ -593,6 +593,7 @@ import {
 	startOpenRouter,
 } from './decision-setup-flow.js'
 import { isSessionPlanPath } from './display-path.js'
+import { closeStartupInput } from './early-input.js'
 import { type EditablePrompt, editablePrompts } from './edit-prompts.js'
 import { type EditorMode, describeEditorMode, saveEditorMode } from './editor-mode.js'
 import type { TuiExitSummary } from './exit-summary.js'
@@ -763,6 +764,12 @@ import {
 import { setSpinnerTips } from './spinner-tips-setting.js'
 import { sendWithRebuiltHistory } from './stale-history-retry.js'
 import {
+	type StartupStage,
+	createStartupInput,
+	startupHandOff,
+	startupHint,
+} from './startup-input.js'
+import {
 	CLOSING_GLYPH,
 	CONTINUATION_GLYPH,
 	SYSTEM_ROW_GLYPH,
@@ -845,6 +852,7 @@ import { renderCheckpoints, renderRestore, renderRestoreNote } from '../checkpoi
 import { IDLE_COMPACTION_NOTICE } from '../integrations/compaction/idle-compaction.js'
 import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
+import { startupMark, startupNow, startupReady, startupSpan } from '../startup-record.js'
 import { hostSlot } from '../workspaces/signal.js'
 import { UpdateNoticeRow, noticeHoldsFooter } from './UpdateNoticeRow.js'
 import { wroteBy, wroteLineText, wroteOf } from './agent-tokens.js'
@@ -1785,6 +1793,14 @@ type RunningTool = ActiveTool & {
 
 /** The round vocabulary, fixed to the composer trigger ids this screen knows. */
 type QueuedPrompt = RoundQueuedPrompt<TriggerId>
+
+/** What the composer handed over, kept as it was while the start finishes (`startup-input.ts`). */
+interface StartupSubmit {
+	readonly value: string
+	readonly attachments: readonly MessageAttachment[] | undefined
+	readonly mode: ComposerSubmitMode
+	readonly meta: SubmitMeta
+}
 type HumanQueuedPrompt = RoundHumanQueuedPrompt<TriggerId>
 type LiveInput = RoundLiveInput<TriggerId>
 type ActiveTurnInbox = RoundActiveTurnInbox<TriggerId>
@@ -2044,6 +2060,18 @@ function AppBody({
 	const [startupExplained, setStartupExplained] = useState(false)
 	const phaseRef = useRef(phase)
 	phaseRef.current = phase
+	// Which step the start is in, for the footer. Discovery is the first thing a start does, so it begins
+	// as `discovering`; it is `starting` from the moment discovery has answered.
+	const [startStage, setStartStage] = useState<StartupStage>('discovering')
+	// The start takes typing from the first frame: until the session is ready the composer is live,
+	// and an Enter pressed meanwhile waits (`startup-input.ts`). Closed for good once the start
+	// leaves probing for anything but the trust question, so a re-probe later in a conversation
+	// (a Pal's switch, say) keeps its composer as paused as it was.
+	const [startupOpen, setStartupOpen] = useState(true)
+	const startupOpenRef = useRef(true)
+	const startupInputRef = useRef(createStartupInput<StartupSubmit>())
+	const [startupWaiting, setStartupWaiting] = useState(false)
+	const startingUp = phase === 'probing' && startupOpen
 	const [session, setSession] = useState<AgentSession | null>(null)
 	// Once a usable session publishes the transcript, temporary lifecycle
 	// surfaces must never take ownership of it. Ink's <Static> remembers which
@@ -7245,7 +7273,9 @@ function AppBody({
 			const autoOn =
 				ctxRef.current.routing !== undefined &&
 				(options.auto ?? (persistSelection ? false : autoActiveRef.current))
+			const sessionIndexStartedAt = startupNow()
 			const scope = await ensureSessions()
+			startupSpan('session_index', sessionIndexStartedAt)
 			if (signal?.aborted) return
 			const activeCtx = ctxRef.current
 			const definition = await tuiPalDefinition(activeCtx.cwd, scope.sessionId, activeCtx.palId)
@@ -7323,6 +7353,7 @@ function AppBody({
 						...(sessionsRef.current ? { home: sessionsRef.current.root } : {}),
 					}
 				: undefined
+			const sessionBuildStartedAt = startupNow()
 			const s = await createAgentSession(sessionPrefs, detectedNow, {
 				scope,
 				cwd: activeCtx.cwd,
@@ -7497,6 +7528,7 @@ function AppBody({
 							openUrl: true,
 						}),
 			})
+			startupSpan('session_build', sessionBuildStartedAt)
 			if (signal?.aborted) {
 				void s.close()
 				return
@@ -7986,6 +8018,8 @@ function AppBody({
 					ctxRef.current.palId ||
 					tuiPalOwner(ctxRef.current.cwd)
 				) {
+					// Opening the conversation comes before discovery: the start is not discovering yet.
+					setStartStage('starting')
 					try {
 						await ensureSessions()
 					} catch (error) {
@@ -8004,7 +8038,13 @@ function AppBody({
 						return
 					}
 				}
-				const probe = await probeAgentSession()
+				setStartStage('discovering')
+				let probe: Awaited<ReturnType<typeof probeAgentSession>>
+				try {
+					probe = await probeAgentSession()
+				} finally {
+					setStartStage('starting')
+				}
 				if (signal?.aborted) return
 				setDetected(probe.detected)
 				if (probe.keyMigrationNotice) pushMessage('system', probe.keyMigrationNotice)
@@ -14568,6 +14608,48 @@ function AppBody({
 	} | null>(null)
 	/** A typed command whose shell commands have run, until its line is submitted again. */
 	const shellExpandedSlot = useRef(createShellExpansionSlot()).current
+	// The first frame is on screen (this is the first commit; the renderer paints it right after).
+	useEffect(() => {
+		startupMark('first_frame')
+	}, [])
+	// The start is ready for the person once there is a session to talk to or a screen asking them
+	// something; the start-up record closes there (`startup-record.ts`).
+	useEffect(() => {
+		if (phase === 'ready' || phase === 'picker') startupReady()
+	}, [phase])
+	// A message that waited for the start goes where the start ended: sent, as the first thing, when
+	// there is a session; back in the box, with a line saying why, when there is none.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs on the phase only; the rest is read through refs.
+	useEffect(() => {
+		if (startupHandOff(phase) === 'wait') return
+		startupOpenRef.current = false
+		setStartupOpen(false)
+		closeStartupInput()
+		const waiting = startupInputRef.current.take()
+		if (waiting === null) return
+		setStartupWaiting(false)
+		if (startupHandOff(phase) === 'send') {
+			handleSubmitRef.current?.(waiting.value, waiting.attachments, waiting.mode, waiting.meta)
+			return
+		}
+		composerDraftTokenRef.current += 1
+		setComposerDraft({
+			token: composerDraftTokenRef.current,
+			text: waiting.value,
+			...(waiting.attachments && waiting.attachments.length > 0
+				? { attachments: [...waiting.attachments] }
+				: {}),
+		})
+		notices.add({
+			key: 'start-message-returned',
+			text:
+				phase === 'picker'
+					? 'Your message is back in the box: choose a provider, then send it again.'
+					: 'Namzu could not start a session, so your message is back in the box.',
+			priority: 'immediate',
+			timeoutMs: 6000,
+		})
+	}, [phase])
 	const handleSubmitRef = useRef<
 		| ((
 				value: string,
@@ -14585,6 +14667,27 @@ function AppBody({
 			mode: ComposerSubmitMode,
 			meta: SubmitMeta,
 		) => {
+			// The start is not finished: what was typed waits for the session instead of being
+			// sent into nothing, and the footer says so (`startup-input.ts`).
+			if (phaseRef.current === 'probing' && startupOpenRef.current && meta.source === 'composer') {
+				if (startupInputRef.current.offer({ value, attachments, mode, meta })) {
+					setStartupWaiting(true)
+				} else {
+					composerDraftTokenRef.current += 1
+					setComposerDraft({
+						token: composerDraftTokenRef.current,
+						text: value,
+						...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
+					})
+					notices.add({
+						key: 'start-message-waiting',
+						text: 'One message is already waiting for the start to finish. Yours is back in the box.',
+						priority: 'immediate',
+						timeoutMs: 4000,
+					})
+				}
+				return
+			}
 			if (goalCommandInFlightRef.current) {
 				const text =
 					'A goal command is still being saved. Wait for it to finish before sending another command or prompt.'
@@ -18267,6 +18370,22 @@ function AppBody({
 				permission === null
 			)
 				return
+			// Esc while a message waits for the start: it stays unsent and goes back in the box.
+			if (key.escape && startupInputRef.current.has()) {
+				const waiting = startupInputRef.current.take()
+				setStartupWaiting(false)
+				if (waiting) {
+					composerDraftTokenRef.current += 1
+					setComposerDraft({
+						token: composerDraftTokenRef.current,
+						text: waiting.value,
+						...(waiting.attachments && waiting.attachments.length > 0
+							? { attachments: [...waiting.attachments] }
+							: {}),
+					})
+				}
+				return
+			}
 			// Startup has refused admission, so there is no draft or active turn to
 			// protect with the ready screen's two-press exit ladder.
 			if (phase === 'unhealthy') {
@@ -19891,7 +20010,7 @@ function AppBody({
 												: 'enter continue · or type a message · esc stop'
 										: goalStatus && phase === 'ready' && state === 'idle'
 											? undefined
-											: hintForPhase(phase, state, composerHasDraft)
+											: hintForPhase(phase, state, composerHasDraft, startStage, startupWaiting)
 	const permissionSource = reviewSource(permission, scopeRef.current?.sessionId)
 	const permissionOwner = permissionSource
 		? subagents.find((agent) => agent.sessionId === permissionSource)
@@ -20555,7 +20674,7 @@ function AppBody({
 									activation={hypermodeActivation}
 									animate={externalEditorRequest === null}
 									focus={
-										phase === 'ready' &&
+										(phase === 'ready' || startingUp) &&
 										state !== 'awaiting-permission' &&
 										!compacting &&
 										externalEditorRequest === null &&
@@ -20615,7 +20734,7 @@ function AppBody({
 											fullscreenSearching ||
 											scrollOpen ||
 											jobSurface !== null ||
-											phase !== 'ready' ||
+											(phase !== 'ready' && !startingUp) ||
 											state === 'awaiting-permission' ||
 											compacting ||
 											conversationMutation !== null ||
@@ -21011,8 +21130,10 @@ function hintForPhase(
 	state: 'idle' | 'thinking' | 'tool' | 'awaiting-permission',
 	/** Whether the active-turn composer contains text, a paste, or an attachment. */
 	hasDraft = false,
+	startStage: StartupStage = 'starting',
+	startupWaiting = false,
 ): string {
-	if (phase === 'probing') return 'discovering providers…'
+	if (phase === 'probing') return startupHint(startStage, startupWaiting)
 	if (phase === 'unhealthy') return 'esc or Ctrl+C exit'
 	if (state !== 'idle') return hasDraft ? 'enter queue · tab after reply · esc interrupt' : ''
 	// The composer already points to /help. Keeping the complete key list in

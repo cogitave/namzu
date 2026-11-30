@@ -259,7 +259,8 @@ async function press(harness: ReturnType<typeof render>, count: number): Promise
 async function mountReady(extra: Partial<TuiContext> = {}) {
 	const harness = render(<App ctx={{ ...ctx, ...extra }} />)
 	mounted.push(harness)
-	await vi.waitFor(() => expect(harness.lastFrame() ?? '').toContain('Type a message'))
+	// The composer is on screen from the first frame; the session is ready when the model is named.
+	await vi.waitFor(() => expect(harness.lastFrame() ?? '').toContain('a-model'))
 	return harness
 }
 

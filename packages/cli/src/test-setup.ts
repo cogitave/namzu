@@ -136,7 +136,14 @@ if (process.env.NAMZU_MODEL_CATALOGUE_REFRESH === undefined) {
 	process.env.NAMZU_MODEL_CATALOGUE_REFRESH = '0'
 }
 
-// For the same reason, computer use starts without cua-driver: on Windows and
+// The start-up record (`startup-record.ts`) is one append to a file under the Namzu home on every
+// recorded start. A test that runs a start has no use for it, and `startup-record.test.ts` turns it
+// back on with its own home.
+if (process.env.NAMZU_STARTUP_RECORD === undefined) {
+	process.env.NAMZU_STARTUP_RECORD = 'off'
+}
+
+// Computer use starts without cua-driver too: on Windows and
 // under WSL a session's first initialize() downloads its 27-29 MB archive from
 // GitHub. A test that opened a session there reached the network (the DeepSeek
 // capability test's fetch stub caught it). Tests about the driver pass their
