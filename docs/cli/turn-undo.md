@@ -77,7 +77,7 @@ Desktop's reply card offers Undo from `undo-status` and confirms from `undo-prev
 
 ## Not covered
 
-Shell commands (`bash`, jobs, `run_code`) change files the history cannot see; a turn that ran one says so. Sub-agent edits, files over 8 MiB, files outside the project and edits made inside a sandbox are recorded as skipped, with the path and the reason. Fork support exists in the store (a fork adopts its parent's manifests up to the fork point and hard-links the bodies) and is not yet wired to the fork commands.
+Shell commands (`bash`, jobs, `run_code`) change files the history cannot see. The terminal says so once, on the rewind screen (`/rewind`, `/undo`): `Changes made by shell commands or by hand are not tracked and cannot be undone.` It no longer says it under every turn. Sub-agent edits, files over 8 MiB, files outside the project and edits made inside a sandbox are recorded as skipped, with the path and the reason. Fork support exists in the store (a fork adopts its parent's manifests up to the fork point and hard-links the bodies) and is not yet wired to the fork commands.
 
 ## Limits worth knowing
 

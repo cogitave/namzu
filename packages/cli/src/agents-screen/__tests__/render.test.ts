@@ -121,6 +121,7 @@ describe('layout audit', () => {
 			...sampleInput(100, 14),
 			model: {
 				workspaces: [],
+				workspaceCount: 0,
 				counts: { needsYou: 0, working: 0, finished: 0, failed: 0 },
 				sessions: 0,
 				agents: 0,
@@ -149,12 +150,12 @@ describe('the hint row follows the focused row', () => {
 		)
 
 	it('names the keys of a workspace, a session, an agent, a task and the box', () => {
-		expect(hint('w:w-api')).toBe('  enter to collapse · ctrl+x to remove all · ? for shortcuts')
+		expect(hint('w:w-api')).toBe('  enter to collapse · ctrl+s to group · ? for shortcuts')
 		expect(hint('s:billing')).toBe(
-			'  enter to open · space to reply · ctrl+x to stop · ctrl+e to fold · ? for shortcuts',
+			'  enter to open · space to reply · ctrl+x to stop · ctrl+e to fold · ctrl+t to pin · ctrl+s to group · ctrl+f to find · ? for shortcuts',
 		)
 		expect(hint('s:nav')).toBe(
-			'  enter to resume · space to reply · ctrl+x to stop · ? for shortcuts',
+			'  enter to resume · space to reply · ctrl+x to stop · ctrl+t to pin · ctrl+s to group · ctrl+f to find · ? for shortcuts',
 		)
 		expect(hint('n:billing:a1')).toContain('← to session')
 		expect(hint('n:billing:j1')).toBe(
@@ -188,5 +189,61 @@ describe('animation and banner', () => {
 		expect(text.some((l) => l.includes('Your conversation'))).toBe(false)
 		expect(text[3]).toBe('')
 		expect(text[4]).toContain('api')
+	})
+})
+
+describe('a workspace header with a long folder', () => {
+	it('cuts the folder at its start and keeps the branch and the marks', () => {
+		const model = sampleModel()
+		const long = '~/aaaa/bbbb/cccc/dddd/eeee/ffff/gggg/hhhh/iiii/jjjj/kkkk/llll/mmmm/nnnn/site'
+		const input = sampleInput(100, 30)
+		const first = model.workspaces.map((g) =>
+			g.name === 'api' ? { ...g, path: long, ahead: 2, behind: 1 } : g,
+		)
+		const lines = renderAgentsScreen({ ...input, model: { ...model, workspaces: first } }).map(
+			lineText,
+		)
+		const header = lines.find((l) => /^\s*api\s/u.test(l)) as string
+		expect(header).toContain('main ↑2 ↓1')
+		expect(header).toContain('…')
+		expect(header).toContain('/site')
+		for (const l of lines) expect(clip(l, 100)).toBe(l)
+	})
+
+	it('draws a workspace with no sessions as a header of its own', () => {
+		const model = sampleModel()
+		const empty = { ...model.workspaces[0], id: 'w-empty', name: 'empty', sessions: [], agents: 0 }
+		const lines = renderAgentsScreen({
+			...sampleInput(100, 30),
+			model: { ...model, workspaces: [...model.workspaces, empty as never] },
+		}).map(lineText)
+		expect(lines.some((l) => l.includes('empty') && l.includes('0 sessions'))).toBe(true)
+	})
+})
+
+describe('only the visible window is drawn', () => {
+	it('keeps the focused row on screen in a long list and matches a one-row-at-a-time scroll', () => {
+		const model = sampleModel()
+		const base = model.workspaces[0]?.sessions[0]
+		if (!base) throw new Error('sample has no session')
+		const many = Array.from({ length: 300 }, (_, i) => ({
+			...base,
+			key: `x${i}`,
+			name: `job ${i}`,
+		}))
+		const big = {
+			...model,
+			workspaces: [{ ...(model.workspaces[0] as never as object), sessions: many }] as never,
+		}
+		const input = { ...sampleInput(100, 14), model: big as never }
+		const last = rowKey({
+			kind: 'session',
+			session: many[299],
+			workspace: big.workspaces[0],
+		} as never)
+		const lines = renderAgentsScreen({ ...input, focus: last }).map(lineText)
+		expect(lines).toHaveLength(14)
+		expect(lines.some((l) => l.startsWith('❯ ') && l.includes('job 299'))).toBe(true)
+		expect(lines.some((l) => l.includes('job 0 '))).toBe(false)
 	})
 })

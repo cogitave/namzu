@@ -72,6 +72,11 @@ ignored because a run happens to be in the background. Each entry point states o
 (`HostDescriptor`: whether a question can be put to a person, whether a person sits at its screen, whether it runs a
 Pal, whether it is one turn):
 
+The terminal app takes the rest of what the saved settings decide about a session (`sessionOptionsFromConfig`) from the same
+place: the launch runs the resolver once, with `--max-output-tokens`, `--no-done-gate`, `--add-dir` and the tool servers the
+launch flags resolved layered in, and the screen hands the result to the session as it is. What it adds on top is its own: the live
+switches above, the browser profile, and the code index, which stays on unless `codeAnalysis.enabled` is false.
+
 | Entry point | Computer use when `enabled` is true |
 | --- | --- |
 | `namzu`, `namzu resume` (terminal app) | Offered. Questions are asked on the screen. |
