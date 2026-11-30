@@ -500,6 +500,82 @@ describe('assertSoleOwnerSddl', () => {
 		).not.toThrow()
 	})
 
+	describe('Administrators (BA) on a file', () => {
+		const file = { file: true }
+		it.each(['BA', 'S-1-5-32-544'])('accepts %s beside us as a plain entry', (ba) => {
+			expect(
+				assertSoleOwnerSddl(`D:PAI(A;;FA;;;${ba})(A;;FA;;;${US})`, US, 'p', file)
+					.administratorsAccepted,
+			).toBe(true)
+		})
+		it('reports nothing when the group is absent', () => {
+			expect(assertSoleOwnerSddl(`D:P(A;;FA;;;${US})`, US, 'p', file).administratorsAccepted).toBe(
+				false,
+			)
+		})
+		it('still refuses the group on a directory or with no options', () => {
+			expect(() => assertSoleOwnerSddl(`D:P(A;;FA;;;BA)(A;;FA;;;${US})`, US, 'p')).toThrow(
+				/BUILTIN\\Administrators \(BA\)/,
+			)
+			expect(() =>
+				assertSoleOwnerSddl(`D:P(A;;FA;;;BA)(A;;FA;;;${US})`, US, 'p', { file: false }),
+			).toThrow(CredentialStoreError)
+		})
+		it.each(['(A;OICIFA;FA;;;BA)', '(A;OICI;FA;;;BA)', '(A;IO;FA;;;BA)', '(A;ID;FA;;;BA)'])(
+			'refuses an inheriting form of the group: %s',
+			(entry) => {
+				expect(() => assertSoleOwnerSddl(`D:P${entry}(A;;FA;;;${US})`, US, 'p', file)).toThrow(
+					CredentialStoreError,
+				)
+			},
+		)
+		it('refuses BA plus an ordinary user, naming the user', () => {
+			expect(() =>
+				assertSoleOwnerSddl(
+					`D:P(A;;FA;;;BA)(A;;FA;;;${US})(A;;FA;;;S-1-5-21-9-9-9-1002)`,
+					US,
+					'p',
+					file,
+				),
+			).toThrow(/S-1-5-21-9-9-9-1002/)
+		})
+		it.each([
+			['WD', /Everyone \(WD\)/],
+			['AU', /Authenticated Users \(AU\)/],
+			['BU', /Users \(BU\)/],
+			['CO', /CREATOR OWNER \(CO\)/],
+			['S-1-3-0', /CREATOR OWNER/],
+			['IU', /Interactive/],
+			['S-1-5-5-0-123456', /logon session/],
+		])('refuses %s on a file beside BA', (other, name) => {
+			expect(() =>
+				assertSoleOwnerSddl(`D:P(A;;FA;;;BA)(A;;FA;;;${US})(A;;FA;;;${other})`, US, 'p', file),
+			).toThrow(name)
+		})
+		it('refuses a file owned by another account, accepts the current account or BA as owner', () => {
+			const body = `D:P(A;;FA;;;BA)(A;;FA;;;${US})`
+			expect(() => assertSoleOwnerSddl(`O:S-1-5-21-9-9-9-1002${body}`, US, 'p', file)).toThrow(
+				/owned by/,
+			)
+			expect(() => assertSoleOwnerSddl(`O:BA${body}`, US, 'p', file)).not.toThrow()
+			expect(() => assertSoleOwnerSddl(`O:${US}${body}`, US, 'p', file)).not.toThrow()
+		})
+		it('refuses inheritance left on, object entries and a list granting us nothing', () => {
+			expect(() => assertSoleOwnerSddl(`D:AI(A;;FA;;;BA)(A;;FA;;;${US})`, US, 'p', file)).toThrow(
+				/inherits/,
+			)
+			expect(() => assertSoleOwnerSddl(`D:P(OA;;FA;;;BA)(A;;FA;;;${US})`, US, 'p', file)).toThrow(
+				/unsupported/,
+			)
+			expect(() => assertSoleOwnerSddl('D:P(A;;FA;;;BA)(A;;FA;;;SY)', US, 'p', file)).toThrow(
+				/no access granted/,
+			)
+			expect(() =>
+				assertSoleOwnerSddl(`D:P(A;;FA;;;BA)(A;OICIIO;FA;;;${US})`, US, 'p', file),
+			).toThrow(/no access granted/)
+		})
+	})
+
 	it('never puts the path-holder secret in its message', () => {
 		try {
 			assertSoleOwnerSddl(`D:PAI(A;;FA;;;${THEM})`, US, '/home/x/.namzu/credentials.json')

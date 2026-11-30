@@ -987,10 +987,14 @@ function restrictToOwnerWindows(path: string, once: boolean): void {
 		'/inheritance:r',
 		'/grant:r',
 		`*${sid}:${directory ? '(OI)(CI)F' : 'F'}`,
-		// Tighten the named private directory, including older generated state
+		// Tighten the named private path, including older generated state
 		// whose non-inheritable parent caused Windows to add this default grant.
+		// `/inheritance:r` drops only inherited entries; a new file in a folder
+		// with nothing to inherit gets the creator token's default list, which
+		// names the Administrators group explicitly, so a file needs this too.
 		// Never reset the ACL through a potentially wider parent descriptor.
-		...(directory ? ['/remove:g', '*S-1-5-32-544'] : []),
+		'/remove:g',
+		'*S-1-5-32-544',
 	])
 
 	const saved = readAclSddl(path)
@@ -999,7 +1003,15 @@ function restrictToOwnerWindows(path: string, once: boolean): void {
 			`could not read back the access-control list of ${path}, so its privacy is unestablished.`,
 		)
 	}
-	assertSoleOwnerSddl(saved, sid, path)
+	const proof = assertSoleOwnerSddl(saved, sid, path, { file: !directory })
+	if (proof.administratorsAccepted) {
+		// The removal above did not take (a policy or an endpoint agent put the group back).
+		// Members of that group can take ownership of the file anyway, so a file keeps its
+		// protection from every other account; say so once instead of failing every start.
+		process.stderr.write(
+			`namzu: ${path} also grants BUILTIN\\Administrators (BA); other accounts have no access. Administrators can take ownership of a file regardless.\n`,
+		)
+	}
 	if (once && directory) provenPrivateDirectories.remember(path, identity)
 }
 
@@ -1085,9 +1097,43 @@ export function currentUserSid(): string | null {
 }
 let knownUserSid: string | undefined
 
+const SID_NAMES: Readonly<Record<string, string>> = {
+	WD: 'Everyone (WD)',
+	'S-1-1-0': 'Everyone (WD)',
+	AU: 'Authenticated Users (AU)',
+	'S-1-5-11': 'Authenticated Users (AU)',
+	BU: 'Users (BU)',
+	'S-1-5-32-545': 'Users (BU)',
+	BA: 'BUILTIN\\Administrators (BA)',
+	'S-1-5-32-544': 'BUILTIN\\Administrators (BA)',
+	CO: 'CREATOR OWNER (CO)',
+	'S-1-3-0': 'CREATOR OWNER (CO)',
+	IU: 'Interactive (IU)',
+	'S-1-5-4': 'Interactive (IU)',
+	AN: 'Anonymous (AN)',
+	'S-1-5-7': 'Anonymous (AN)',
+	LS: 'Local Service (LS)',
+	NS: 'Network Service (NS)',
+}
+
+function describeTrustee(trustee: string): string {
+	const upper = trustee.toUpperCase()
+	const named = SID_NAMES[upper]
+	if (named) return named
+	if (upper.startsWith('S-1-5-5-')) return `a logon session (${trustee})`
+	return `${trustee}`
+}
+
 /**
  * Require a protected SDDL discretionary ACL that grants the current account
  * access, with no other allowed principal except Windows LocalSystem.
+ *
+ * With `{ file: true}` the built-in Administrators group (`BA`) is also
+ * tolerated, and only as a plain non-inheriting entry while the owner, when the
+ * descriptor names one, is the current account or that group. Its members can
+ * take ownership of any file, so refusing it protects nothing, while it made a
+ * company machine whose default list names the group unusable. A directory
+ * never accepts it. Everything else stays refused.
  *
  * Split out from the spawning above because it is the actual assertion, and
  * an assertion that can only run on one operating system is an assertion
@@ -1095,7 +1141,12 @@ let knownUserSid: string | undefined
  * `(A;;FA;;;US)(A;;FA;;;WD)` grants us AND everyone, and a check that stopped
  * at a match would call that private.
  */
-export function assertSoleOwnerSddl(sddl: string, sid: string, path: string): void {
+export function assertSoleOwnerSddl(
+	sddl: string,
+	sid: string,
+	path: string,
+	options: { readonly file?: boolean } = {},
+): { administratorsAccepted: boolean } {
 	const dacl = sddl.match(/D:([A-Z]*)(.*?)(?=[OGS]:|[\r\n]|$)/u)
 	const flags = dacl?.[1] ?? ''
 	const body = dacl?.[2] ?? ''
@@ -1116,8 +1167,24 @@ export function assertSoleOwnerSddl(sddl: string, sid: string, path: string): vo
 		)
 	}
 	let grantsCurrentAccount = false
-	const normalizeSid = (value: string): string =>
-		value.toUpperCase() === 'SY' ? 'S-1-5-18' : value.toUpperCase()
+	let administratorsAccepted = false
+	const normalizeSid = (value: string): string => {
+		const upper = value.toUpperCase()
+		if (upper === 'SY') return 'S-1-5-18'
+		if (upper === 'BA') return 'S-1-5-32-544'
+		return upper
+	}
+	const owner = sddl.match(/(?:^|[\r\n])\uFEFF?O:(.*?)(?=[GDS]:|[\r\n]|$)/u)?.[1]
+	if (
+		options.file &&
+		owner &&
+		normalizeSid(owner) !== normalizeSid(sid) &&
+		normalizeSid(owner) !== 'S-1-5-32-544'
+	) {
+		throw new CredentialStoreError(
+			`${path} is owned by ${describeTrustee(owner)}, not by your account — refusing to keep a credential there.`,
+		)
+	}
 	for (const ace of aces) {
 		const type = ace[0] ?? ''
 		const trustee = ace[5] ?? ''
@@ -1129,10 +1196,17 @@ export function assertSoleOwnerSddl(sddl: string, sid: string, path: string): vo
 			)
 		}
 		if (type === 'D') continue
-		const currentAccount = normalizeSid(trustee) === normalizeSid(sid)
-		if (!currentAccount && normalizeSid(trustee) !== 'S-1-5-18') {
+		const normalized = normalizeSid(trustee)
+		const currentAccount = normalized === normalizeSid(sid)
+		const administrators =
+			options.file === true && normalized === 'S-1-5-32-544' && !/OI|CI|IO|ID/u.test(ace[1] ?? '')
+		if (administrators) {
+			administratorsAccepted = true
+			continue
+		}
+		if (!currentAccount && normalized !== 'S-1-5-18') {
 			throw new CredentialStoreError(
-				`${path} grants access to an account other than yours (${trustee}) — refusing to keep a credential there.`,
+				`${path} grants access to an account other than yours (${describeTrustee(trustee)}) — refusing to keep a credential there. Remove that account from the file's Security tab, or run namzu as an account that owns its home folder (set NAMZU_HOME to a folder only you can reach).`,
 			)
 		}
 		// An inherit-only grant applies to descendants, not this path. A
@@ -1146,4 +1220,5 @@ export function assertSoleOwnerSddl(sddl: string, sid: string, path: string): vo
 			`${path} ended with no access granted to your account, which is not a credential store — refusing.`,
 		)
 	}
+	return { administratorsAccepted }
 }
