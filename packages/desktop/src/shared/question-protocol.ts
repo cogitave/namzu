@@ -86,6 +86,8 @@ export interface ScheduleReviewCard {
 	expiresAt?: string
 	warnings: string[]
 	findings: string[]
+	/** For a change: the `-`/`+` lines saying what differs from the job as it stands. */
+	changes: string[]
 	/** The whole confirmation text, nothing clipped. */
 	fullText: string
 	hiddenCharactersNote?: string
@@ -235,7 +237,9 @@ export function readSkillSaveCard(value: unknown): SkillSaveCard | undefined {
 	}
 }
 
-const MAX_SCHEDULE_TEXT = 200_000
+// Above the tool's worst case: a 20,000-character prompt, a script and a gate, each shown as
+// `\u{CODEPOINT}` escapes (up to 8 characters per character), plus the rest of the card.
+const MAX_SCHEDULE_TEXT = 600_000
 
 const str = (value: unknown, max: number): string | undefined =>
 	typeof value === 'string' && value.length <= max ? value : undefined
@@ -261,19 +265,20 @@ export function readScheduleReviewCard(value: unknown): ScheduleReviewCard | und
 		value.kind === 'agent' || value.kind === 'script' || value.kind === 'script+agent'
 			? value.kind
 			: undefined
-	const name = text(value.name, 200)
-	const when = text(value.when, 500)
-	const folder = text(value.folder, 2_000)
+	const name = text(value.name, 2_000)
+	const when = text(value.when, 4_000)
+	const folder = text(value.folder, 40_000)
 	const prompt = str(value.prompt, MAX_SCHEDULE_TEXT)
 	const fullText = str(value.fullText, MAX_SCHEDULE_TEXT)
 	const nextRuns = strings(value.nextRuns, 10, 64)
-	const warnings = strings(value.warnings)
-	const findings = strings(value.findings)
+	const warnings = strings(value.warnings, 40, 16_000)
+	const findings = strings(value.findings, 40, 16_000)
+	const changes = strings(value.changes, 400, 4_000)
 	if (!action || !kind || !name || !when || !folder) return undefined
-	if (prompt === undefined || !fullText?.trim() || !nextRuns || !warnings || !findings)
+	if (prompt === undefined || !fullText?.trim() || !nextRuns || !warnings || !findings || !changes)
 		return undefined
 	if (!record(value.permissions) || !record(value.budget)) return undefined
-	const rules = strings(value.permissions.rules, 200)
+	const rules = strings(value.permissions.rules, 200, 16_000)
 	const unmatched =
 		value.permissions.unmatched === 'park' ||
 		value.permissions.unmatched === 'deny' ||
@@ -344,6 +349,7 @@ export function readScheduleReviewCard(value: unknown): ScheduleReviewCard | und
 		...(expiresAt ? { expiresAt } : {}),
 		warnings,
 		findings,
+		changes,
 		fullText,
 		...(note ? { hiddenCharactersNote: note } : {}),
 		proposedByModel: value.proposedByModel,

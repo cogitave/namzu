@@ -83,7 +83,7 @@ a **card above the message box**, where an approval is, and nothing is saved unt
   shown as `\u{CODEPOINT}`, nothing cut.
 - **Cancel** (Esc) saves nothing and takes the focus when the card opens, so a stray Enter cannot confirm. **Confirm**
   ignores a click that lands just after the card appeared. A change to an existing task (`update`) is the same card
-  titled "Save the change to …".
+  titled "Save the change to …", with a **What changes** block first (one `-` or `+` line per difference from the task as it stands, computed by the engine as the terminal's change screen does) and a "(changed)" mark on the rows it touches.
 - The card is a question the engine asks the person, not a permission request: no permission mode (Auto included), no
   "allow for this conversation" given earlier, and no text from the model or a tool can answer it. Each proposal asks
   again; an earlier Confirm covers nothing. If the turn stops or the wait runs out, the card closes and nothing is saved.

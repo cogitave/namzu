@@ -80,6 +80,8 @@ export interface ScheduleReviewCard {
 	readonly warnings: readonly string[]
 	/** What the prompt tripwire found. */
 	readonly findings: readonly string[]
+	/** For a change: one `-`/`+` line per difference from the job as it stands, host-computed. */
+	readonly changes: readonly string[]
 	/** The whole host-computed confirmation, nothing clipped. */
 	readonly fullText: string
 	/** Set when any text below shows a hidden character as `\u{CODEPOINT}`: what that means. */
@@ -153,6 +155,7 @@ export function scheduleReviewCard(request: ScheduleReviewRequest): ScheduleRevi
 		...(p.expiresAt ? { expiresAt: p.expiresAt } : {}),
 		warnings: p.warnings.map((warning) => v(warning)),
 		findings: (request.promptFindings ?? []).map((finding) => v(finding)),
+		changes: (request.changes ?? []).map((line) => v(line)),
 		fullText: visibleScheduleMessage(request.fullText),
 		proposedByModel: request.proposedByModel !== false,
 	}

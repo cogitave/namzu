@@ -111,3 +111,39 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+.schedule-review-changes {
+	margin: 0 0 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+	border-radius: var(--radius-control);
+}
+
+.schedule-review-changes h4 {
+	margin: 0 0 4px;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.schedule-review-changes ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 12px;
+}
+
+.schedule-review-changes li {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.schedule-review-changes li[data-sign="minus"] {
+	opacity: 0.75;
+}
+
+.schedule-review-row[data-changed="true"] dt::after {
+	content: " (changed)";
+	font-weight: 400;
+	opacity: 0.7;
+}

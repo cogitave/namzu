@@ -1184,19 +1184,25 @@ export function createCliAcpRuntime(
 					// terminal's "somebody is typing" brings with it.
 					...(questionRelay && !palEnvironment ? { questions: true } : {}),
 					// The desktop can save a skill the model drafted: the same tool the terminal has, its
-					// confirmation drawn as a card by the app. Never answered by a permission mode.
-					...(questionRelay && !palEnvironment
+					// confirmation drawn as a card by the app. Never answered by a permission mode. The
+					// model may also propose a job that runs later; the app draws the whole job on a card
+					// and only the person's Confirm saves it. A host that cannot ask, or an app that cannot
+					// draw the card, never has it. Each tool has its own guard, so each is tested alone.
+					...(questionRelay &&
+					(!palEnvironment ||
+						(host.mountsScheduleTool && runtimeOptions.clientOffers?.(SCHEDULE_CARD_CAPABILITY)))
 						? {
 								extraTools: [
-									buildSaveSkillTool({
-										cwd: () => cwd,
-										config: () => projectCtx.config.skills,
-										sessionId: () => target.sessionId,
-										confirm: questionRelay.skillSaveConfirm(sessionId, () => cwd),
-									}),
-									// The model may propose a job that runs later; the app draws the whole job on a
-									// card and only the person's Confirm saves it. A host that cannot ask, or an app that cannot draw
-									// the card, never has it.
+									...(!palEnvironment
+										? [
+												buildSaveSkillTool({
+													cwd: () => cwd,
+													config: () => projectCtx.config.skills,
+													sessionId: () => target.sessionId,
+													confirm: questionRelay.skillSaveConfirm(sessionId, () => cwd),
+												}),
+											]
+										: []),
 									...(host.mountsScheduleTool &&
 									runtimeOptions.clientOffers?.(SCHEDULE_CARD_CAPABILITY)
 										? await mountScheduleTool({

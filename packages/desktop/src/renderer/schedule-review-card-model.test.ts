@@ -40,6 +40,7 @@ const card = (extra: Partial<ScheduleReviewCard> = {}): ScheduleReviewCard => ({
 	budget: { maxIterations: 20, tokenBudget: 200000, timeoutSeconds: 900 },
 	warnings: [],
 	findings: [],
+	changes: [],
 	fullText: 'PROPOSED BY THE MODEL, NOT BY YOU\nName weekday-report',
 	proposedByModel: true,
 	...extra,
@@ -237,5 +238,38 @@ describe('the created card', () => {
 		expect(
 			renderToStaticMarkup(createElement(ScheduleCreatedCard, { name: 'a', paused: true })),
 		).toContain('Created paused')
+	})
+})
+
+describe('a change card', () => {
+	const update = card({
+		action: 'update',
+		changes: ['- When at 09:00', '+ When at 10:00', '+ Prompt  Look again'],
+	})
+
+	it('puts what changes first and marks the rows it touches', () => {
+		const view = scheduleReviewView(update)
+		expect(view.changes).toEqual(update.changes)
+		const changed = view.rows.filter((row) => row.changed).map((row) => row.label)
+		expect(changed).toEqual(['When', 'Prompt'])
+		expect(draw(update)).toContain('What changes')
+	})
+
+	it('shows no change block for a new job', () => {
+		expect(scheduleReviewView(card()).changes).toEqual([])
+		expect(draw(card())).not.toContain('What changes')
+	})
+
+	it('reads the changes and rejects a card without them', () => {
+		expect(readScheduleReviewCard(update)?.changes).toEqual(update.changes)
+		expect(readScheduleReviewCard({ ...update, changes: undefined })).toBeUndefined()
+	})
+
+	it('reads a card at the tool\u2019s worst case', () => {
+		const big = 'x'.repeat(300_000)
+		expect(
+			readScheduleReviewCard(card({ fullText: big, prompt: big.slice(0, 160_000) })),
+		).toBeDefined()
+		expect(readScheduleReviewCard(card({ folder: 'f'.repeat(30_000) }))).toBeDefined()
 	})
 })

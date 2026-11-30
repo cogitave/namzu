@@ -99,6 +99,18 @@ export function ComposerScheduleReview({
 				</header>
 				<p className="schedule-review-byline">{view.byline}</p>
 				<div className="schedule-review-body">
+					{view.changes.length > 0 && (
+						<section className="schedule-review-changes" aria-label="What changes">
+							<h4>What changes</h4>
+							<ul>
+								{view.changes.map((line, index) => (
+									<li key={`${index}:${line}`} data-sign={line.startsWith('-') ? 'minus' : 'plus'}>
+										{line}
+									</li>
+								))}
+							</ul>
+						</section>
+					)}
 					<dl className="schedule-review-rows">
 						{view.rows.map((row) => (
 							<div
@@ -106,6 +118,7 @@ export function ComposerScheduleReview({
 								className="schedule-review-row"
 								data-block={row.block || undefined}
 								data-tone={row.tone}
+								data-changed={row.changed || undefined}
 							>
 								<dt>{row.label}</dt>
 								<dd>

@@ -104,6 +104,15 @@ const jobFilesOf = (home, name) => {
 	}
 };
 
+const CHANGE = (name, text) => ({
+	match: new RegExp(text, "i"),
+	steps: [
+		{ tool: "search_tools", args: { query: "select:schedule" } },
+		{ tool: "schedule", args: { action: "update", job: name, when: "0 10 * * 1-5", prompt: "Summarise the merged pull requests of the last two days." } },
+		{ text: `Changed ${name}.` },
+	],
+});
+
 const PROPOSE = (name, text) => ({
 	match: new RegExp(text, "i"),
 	steps: [
@@ -178,7 +187,7 @@ test("the card: nothing is saved until Confirm, then a link to the task in Sched
 	timeout: 600000,
 }, async () => {
 	const world = await createWorld({
-		rules: [PROPOSE("morning-merged-prs", "first reminder"), PROPOSE("second-digest", "second reminder")],
+		rules: [PROPOSE("morning-merged-prs", "first reminder"), PROPOSE("second-digest", "second reminder"), CHANGE("second-digest", "change the digest")],
 	});
 	let failed = true;
 	try {
@@ -231,6 +240,23 @@ test("the card: nothing is saved until Confirm, then a link to the task in Sched
 		await expect(w.page.getByRole("heading", { name: "Scheduled tasks" }).or(w.page.getByRole("heading", { name: "second-digest" })).first()).toBeVisible({ timeout: T });
 		await expect(w.page.getByRole("region", { name: "second-digest details" })).toBeVisible({ timeout: T });
 		await shoot(w, "task-page", 1440, 960);
+		// A change says what changes first, on the face of the card.
+		// The scripted model repeats a call id inside one conversation, so the change goes in a new one.
+		await w.page.getByRole("button", { name: "Open project" }).first().click();
+		await w.page.getByRole("button", { name: "New conversation" }).first().click();
+		await send(w, "Please change the digest");
+		await expect(card).toBeVisible({ timeout: T });
+		const changes = card.getByRole("region", { name: "What changes" });
+		await expect(changes).toBeVisible({ timeout: T });
+		await expect(changes.getByText(/^\+ When/)).toBeVisible();
+		for (const [x, y] of SIZES) {
+			await size(w, x, y);
+			clean(await audit(w, ".schedule-review-card"), `change card ${x}`);
+			await shoot(w, "card-change", x, y);
+		}
+		await size(w, 1440, 960);
+		await card.getByRole("button", { name: /^Cancel/ }).click();
+		await expect(card).toHaveCount(0, { timeout: T });
 		assert.deepEqual(w.faults ?? [], []);
 		failed = false;
 	} finally {

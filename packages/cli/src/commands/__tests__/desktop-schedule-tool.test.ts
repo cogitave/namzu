@@ -131,6 +131,26 @@ describe('the schedule confirmation card', () => {
 		await done
 	})
 
+	it('says what a change alters on the card itself, with the - and + lines', async () => {
+		const first = setup()
+		const created = first.run()
+		await first.settled()
+		first.reply(['create'])
+		await created
+		const change = first.run({ action: 'update', job: 'weekday-report', when: '0 10 * * 1-5' })
+		await vi.waitFor(() => expect(first.questions().length).toBe(2))
+		const payload = first.card()?.params.scheduleReview as ScheduleReviewCard
+		expect(payload.action).toBe('update')
+		expect(payload.changes.some((line) => line.startsWith('- ') && line.includes('09:00'))).toBe(
+			true,
+		)
+		expect(payload.changes.some((line) => line.startsWith('+ ') && line.includes('10:00'))).toBe(
+			true,
+		)
+		first.reply(['cancel'])
+		await change
+	})
+
 	it('saves exactly the confirmed job when the person presses Confirm', async () => {
 		const { run, reply, settled, card } = setup()
 		const done = run()
@@ -429,7 +449,10 @@ describe('which hosts have the schedule tool', () => {
 	it('leaves it out of a Pal conversation even when the app offers the card', async () => {
 		const options = await sessionOptions({ announce: true, computerUse: true, pal: true })
 		expect(options.palEnvironment).toBeDefined()
-		expect((options.extraTools ?? []).map((tool) => tool.name)).not.toContain('schedule')
+		// Each guard is seen alone: the schedule tool depends only on the host's own flag, and
+		// the skill tool only on the Pal check, so neither hides the other going missing.
+		expect(HOSTS.pal.mountsScheduleTool).toBe(false)
+		expect(options.extraTools).toBeUndefined()
 	})
 
 	it('leaves it out of a client with no card to confirm on', async () => {

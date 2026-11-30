@@ -50,7 +50,7 @@ describe('where the schedule tools are registered', () => {
 		const acp = readFileSync(join(SRC, 'commands/acp.ts'), 'utf8')
 		const extra = acp.slice(
 			acp.indexOf('extraTools: ['),
-			acp.indexOf(']', acp.indexOf('extraTools: [')),
+			acp.indexOf('settingsTools', acp.indexOf('extraTools: [')),
 		)
 		expect(extra).toContain('buildSaveSkillTool(')
 		expect(extra).toContain('host.mountsScheduleTool')

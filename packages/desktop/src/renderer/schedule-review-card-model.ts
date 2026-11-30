@@ -27,12 +27,16 @@ export interface ScheduleReviewRow {
 	/** Long text the person must read whole: shown in its own scrolling box, never cut. */
 	block?: boolean
 	tone?: 'warn'
+	/** The model's change touches this row. */
+	changed?: boolean
 }
 
 export interface ScheduleReviewView {
 	title: string
 	/** Who proposed it: this card exists only for a job the model proposed. */
 	byline: string
+	/** For a change: the `-`/`+` lines, shown first. */
+	changes: string[]
 	rows: ScheduleReviewRow[]
 	warnings: string[]
 	/** The whole confirmation, for the person who wants every line. */
@@ -79,6 +83,38 @@ export function permissionsText(permissions: ScheduleReviewCard['permissions']):
 	const rules =
 		permissions.rules.length === 0 ? 'No rules' : plural(permissions.rules.length, 'rule')
 	return `${rules}. ${UNMATCHED[permissions.unmatched]}`
+}
+
+/** The words a change line starts with, per row: which rows the model's change touches. */
+const ROW_WORDS: Record<string, readonly string[]> = {
+	Name: ['name'],
+	When: ['when', 'schedule', 'next', 'time zone', 'tz'],
+	Folder: ['folder', 'workspace', 'scope', 'dirs', 'directories'],
+	Results: ['results', 'notify'],
+	Runs: ['kind', 'model'],
+	Script: ['script', 'shell'],
+	Gate: ['gate'],
+	Prompt: ['prompt'],
+	Permissions: [
+		'permission',
+		'rule',
+		'unmatched',
+		'execution',
+		'network',
+		'allow',
+		'deny',
+		'browser',
+	],
+	Budget: ['budget'],
+	Expires: ['expires'],
+}
+
+function touches(label: string, changes: readonly string[]): boolean {
+	const words = ROW_WORDS[label.startsWith('Prompt') ? 'Prompt' : label] ?? []
+	return changes.some((line) => {
+		const body = line.replace(/^[-+]\s*/, '').toLowerCase()
+		return words.some((word) => body.startsWith(word))
+	})
 }
 
 export function scheduleReviewView(card: ScheduleReviewCard): ScheduleReviewView {
@@ -156,11 +192,13 @@ export function scheduleReviewView(card: ScheduleReviewCard): ScheduleReviewView
 		label: 'Expires',
 		value: card.expiresAt ? localMoment(card.expiresAt) : 'Never',
 	})
+	if (change) for (const row of rows) if (touches(row.label, card.changes)) row.changed = true
 	return {
 		title: change
 			? `Save the change to "${card.name}"?`
 			: `Create the scheduled task "${card.name}"?`,
 		byline: 'Proposed by the model. It runs later, with nobody watching.',
+		changes: change ? card.changes : [],
 		rows,
 		warnings: [
 			...(card.permissions.changes
