@@ -249,6 +249,7 @@ import type { OpenIn, OpenTarget } from './open-in.js'
 import { PalCommunicationManager } from './pal-communication.js'
 import { palFolderToReveal } from './pal-folder.js'
 import type { PalStreamProxy } from './pal-stream-proxy.js'
+import { withPlainProgress } from './plain-progress.js'
 import { createProjectCompare } from './project-compare.js'
 import { projectDraftOwner } from './project-draft-owner.js'
 import { ProjectFiles, confineProjectPath, resolveProjectLinks } from './project-files.js'
@@ -7798,7 +7799,7 @@ export class Operator {
 					kind: 'update',
 					projectId: project.view.id,
 					sessionId: session.view.id,
-					update: params.update,
+					update: params.update ? withPlainProgress(params.update) : params.update,
 				})
 				if (
 					session.liveInputs?.size &&
