@@ -118,7 +118,12 @@ import {
 	resolveWorkingDirectory,
 	unknownOptionMessage,
 } from './exec-flags.js'
-import { EXEC_MONITOR_CAP_MS, monitorReportMessage, watchMonitors } from './exec-monitors.js'
+import {
+	EXEC_BACKGROUND_WAIT_CEILING_MS,
+	backgroundWaitCeilingMs,
+	monitorReportMessage,
+	watchMonitors,
+} from './exec-monitors.js'
 import { MAX_REPORT_TURNS, commandSpend, reportMessage, watchWorkflows } from './exec-workflows.js'
 import { parsePriorMessages } from './prior-messages.js'
 import { describeSpendStop, resolveRunFlags } from './run-flags.js'
@@ -469,7 +474,8 @@ export async function execJson(
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
-		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
+		monitorTimeoutCapMs: EXEC_BACKGROUND_WAIT_CEILING_MS,
+		jobExitsInInbox: true,
 		...(cli && conversationId
 			? {
 					scope: {
@@ -671,7 +677,10 @@ export async function execJson(
 	// workflow the model started is waited for and reported on before exit.
 	let history: readonly Message[] | undefined
 	const watch = watchWorkflows(session.workflows)
-	const monitorWatch = watchMonitors(session.monitors)
+	const monitorWatch = watchMonitors(session.monitors, {
+		ceilingMs: backgroundWaitCeilingMs(),
+		onCeiling: (message) => write({ kind: 'notice', message }),
+	})
 	const turnOptions = {
 		signal: turnAbort.signal,
 		...(extraSystem ? { extraSystem } : {}),
@@ -750,7 +759,9 @@ export async function execJson(
 					[
 						...(history ?? inputMessages),
 						...(workflowReport !== undefined ? [reportMessage(workflowReport)] : []),
-						...(monitorReport !== undefined ? [monitorReportMessage(monitorReport)] : []),
+						...(monitorReport !== undefined
+							? [monitorReportMessage(monitorReport, monitorWatch?.lastOrigins)]
+							: []),
 					],
 					undefined,
 					spendLimitUsd > 0 ? { costLimitUsd: spendLimitUsd - closedTurnsUsd } : undefined,
@@ -760,6 +771,7 @@ export async function execJson(
 			reportMcpDiscoveries()
 			writeRun({
 				...(terminalEvent ?? { kind: 'done' }),
+				...(monitorWatch?.outcome ? { backgroundWait: monitorWatch.outcome } : {}),
 				...(commandSpend(earlierBudgets, budget, session.workflows)
 					? { budget: commandSpend(earlierBudgets, budget, session.workflows) }
 					: {}),
@@ -861,6 +873,7 @@ export async function execJson(
 						kind: 'done' as const,
 						...(conversationId ? { sessionId: conversationId } : {}),
 					}),
+					...(monitorWatch?.outcome ? { backgroundWait: monitorWatch.outcome } : {}),
 					...(commandSpend(earlierBudgets, budget, session.workflows)
 						? { budget: commandSpend(earlierBudgets, budget, session.workflows) }
 						: {}),

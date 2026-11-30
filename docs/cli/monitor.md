@@ -16,7 +16,7 @@ The SDK's [monitor tool](../sdk/monitor-tool.md) turns each stdout line of a lon
 
 A session that has a job registry offers `monitor` **deferred**, as it does `code_analysis`: the model finds it with `search_tools`, and its schema is not sent on turns that never watch anything. That covers the terminal, `exec`, `exec --json`, ACP and Desktop (which runs through ACP). A session that had nothing deferred before (`exec`, ACP) now carries the `search_tools` tool and one line of hint per request so the monitor can be loaded on demand. With `toolLoading: "eager"` the monitor is mounted eagerly instead, with no `search_tools` and no hint added for its sake. Setting `NAMZU_DISABLE_BACKGROUND_TASKS` removes it, as it removes background `bash`.
 
-Hosts that run one turn and close the session (a scheduled run, `drain`) pass `monitorTool: false` to `createAgentSession` and do not offer it: closing would stop the watch before it reported, and nobody is there to wake. The option defaults to true for the hosts that can wait or wake. A sub-agent does not get the tool; a Pal conversation does not either, because a Pal has no host that wakes on events. A single-shot run lowers the longest watch to 10 minutes (`monitorTimeoutCapMs`), since it waits for its monitors before it exits.
+Hosts that run one turn and close the session (a scheduled run, `drain`) pass `monitorTool: false` to `createAgentSession` and do not offer it: closing would stop the watch before it reported, and nobody is there to wake. The option defaults to true for the hosts that can wait or wake. A sub-agent does not get the tool; a Pal conversation does not either, because a Pal has no host that wakes on events. A single-shot run lowers the longest watch to 10 minutes (`monitorTimeoutCapMs`, the same number as its wait ceiling, `NAMZU_PRINT_BG_WAIT_CEILING_MS`), since it waits for its background work before it exits.
 
 # Watching a WebSocket
 
@@ -39,14 +39,16 @@ The ledger hands over whole events only, bounded by the kernel's own `capMonitor
 | Host | What a monitor event does |
 | --- | --- |
 | Terminal | An idle session starts a turn by itself, as it does for a workflow that ended; the model reads the events and answers without the person typing. A running turn gets them on its next tool result. Events that arrive while a person's message is queued ride with that message. |
-| `exec`, `exec --json` | After the main turn, while the session still owns a running monitor, the run waits for it to speak or end (the registry tells it; nothing polls), gives the model what arrived as one message, and lets it reply. It does this once per arrival, at most eight times with the workflow reports, and exits when no monitor is left. Only an event or an end that would wake a terminal starts that turn: a stop the operator asked for does not, and is told with the next real report. The printed answer is the last reply's. |
+| `exec`, `exec --json` | After the main turn, while the session still owns a running monitor or background command, the run waits for it to speak or end (the registry tells it; nothing polls), gives the model what arrived as one message, and lets it reply. It does this once per arrival, at most eight times with the workflow reports, and exits when none is left, or when the shared wait ceiling is reached (see [Waiting in a one-shot run](background-jobs.md#learning-that-it-ended)). Only an event or an end that would wake a terminal starts that turn: a stop the operator asked for does not, and is told with the next real report. The printed answer is the last reply's. |
 | ACP and Desktop | ACP starts no turn of its own, so events that arrive between prompts wait and ride with the next prompt as context. A monitor started in a turn still reaches that turn's tool results. |
 
 A stop the person asked for is reported with the next turn but starts none.
 
 # What the person sees
 
-- There is no transcript row per event; a chatty log would drown the conversation.
+- Each event the model receives is one dim transcript row, in the batches the model reads them in and before the turn they start: `Monitor event: <first line> · <description>`, with up to three more lines of the batch under it and a count of the rest. A monitor's own housekeeping notices that end it are told by the end row, not drawn twice. The first six events of one monitor are drawn one by one; after that one row says `Monitor events continue · <description> · counted on its Monitor row, not drawn one by one`.
+- The `Monitor(...)` row counts the events delivered so far: `Running in the background · 6 events (↓ to manage)`.
+- A turn that only started a monitor, or a command with `run_in_background`, does not end with the line about a command that may have changed files: starting something changes nothing, and what it does is told by its own end.
 - When a monitor ends, one quiet row says how, in the words the model was told (`Monitor "<description>" stream ended`, `... stopped`, `... script failed (exit N)`), or that it ran out of time or printed too much.
 - The footer counts monitors and commands together in one item (`3 bg`); `/tasks` lists them apart, under `Shells` and `Monitors`.
 - `/tasks` lists a monitor under `Monitors`, labelled with its description, with its state, and `x` stops it. The detail screen says what it watches and shows the output the monitor retained, stderr included, which is not an event.

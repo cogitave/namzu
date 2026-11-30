@@ -1553,8 +1553,10 @@ const WEB_EXTRACT_MAX_TOKENS = 8192
 
 /** The session's monitors: undelivered events (see `MonitorInbox`) and how many still watch. */
 export type SessionMonitors = MonitorInbox & {
-	/** Monitors of this session that are still running. */
-	running(): number
+	/** Background commands and monitors of this session that are still running. */
+	jobs(): { readonly commands: number; readonly monitors: number }
+	/** Stop every job of this session that is still running (the single-shot run's wait ceiling). */
+	stopRunning(): Promise<void>
 	/** What a monitor has printed so far, which decides how its end is worded. */
 	stats(jobId: string): { readonly stdoutChars: number }
 }
@@ -3270,8 +3272,8 @@ export interface AgentSessionOptions {
 	readonly readImageGenerationEnabled?: () => boolean
 	/**
 	 * Lowest ceiling, in milliseconds, on how long one `monitor` may watch. A
-	 * single-shot run (`exec`) passes 600000 because it waits for its monitors
-	 * before it exits; an interactive host leaves the kernel's 30 minutes.
+	 * single-shot run (`exec`) passes 600000 because it waits for its background
+	 * work before it exits; an interactive host leaves the kernel's 30 minutes.
 	 */
 	readonly monitorTimeoutCapMs?: number
 	/**
@@ -3281,6 +3283,14 @@ export interface AgentSessionOptions {
 	 *  passes false: the close would stop the watch before it reported.
 	 */
 	readonly monitorTool?: boolean
+	/**
+	 * Keep the end of every background job the model started in the session's
+	 * inbox (`session.monitors`), not only a monitor's. For hosts with no
+	 * ledger of their own that tells the model what ended between turns: a
+	 * single-shot run, `exec --json` and ACP. The terminal keeps its own
+	 * (`WakeLedger`) and leaves this off, so an exit is never told twice.
+	 */
+	readonly jobExitsInInbox?: boolean
 	/**
 	 * Offer `get_settings` and `set_setting` (deferred): the model reads the safe settings and,
 	 * with the person's yes on a card, changes one. Present only for a host that can ask a person
@@ -4072,8 +4082,19 @@ export async function createAgentSession(
 			monitorInbox.addEvent({ ...event, command })
 		})
 		jobRegistry.onExit((job) => {
-			if (job.owner !== jobOwner || job.kind !== 'monitor') return
-			monitorInbox.addEnd(job, jobRegistry.monitorStats(job.id))
+			if (job.owner !== jobOwner) return
+			if (job.kind === 'monitor') {
+				monitorInbox.addEnd(job, jobRegistry.monitorStats(job.id))
+				return
+			}
+			if (options.jobExitsInInbox !== true) return
+			let output: ReturnType<typeof jobRegistry.read> | undefined
+			try {
+				output = jobRegistry.read(job.id)
+			} catch {
+				// The record is gone; the notice still stands without its output.
+			}
+			monitorInbox.addExit(job, output)
 		})
 	}
 	// Session-scoped and mutable: `/add dir` adds to it, and every turn reads
@@ -7340,6 +7361,7 @@ export async function createAgentSession(
 					monitors: {
 						addEvent: (event) => monitorInbox.addEvent(event),
 						addEnd: (job, stats) => monitorInbox.addEnd(job, stats),
+						addExit: (job, output) => monitorInbox.addExit(job, output),
 						acknowledge: (ids) => monitorInbox.acknowledge(ids),
 						peek: () => monitorInbox.peek(),
 						take: () => monitorInbox.take(),
@@ -7348,11 +7370,16 @@ export async function createAgentSession(
 							return monitorInbox.size
 						},
 						onChange: (listener) => monitorInbox.onChange(listener),
+						onEvent: (listener) => monitorInbox.onEvent?.(listener) ?? (() => {}),
 						stats: (jobId) => jobRegistry.monitorStats(jobId),
-						running: () =>
-							jobRegistry
-								.list(jobOwner)
-								.filter((job) => job.kind === 'monitor' && job.status === 'running').length,
+						jobs: () => {
+							const running = jobRegistry.list(jobOwner).filter((job) => job.status === 'running')
+							const monitors = running.filter((job) => job.kind === 'monitor').length
+							return { commands: running.length - monitors, monitors }
+						},
+						stopRunning: async () => {
+							await jobRegistry.killOwner(jobOwner)
+						},
 					},
 				}
 			: {}),

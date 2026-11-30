@@ -139,7 +139,7 @@ describe('the monitor tool reaches the session', () => {
 		expect(session.toolNames()).toContain('monitor')
 		expect(deferredNames()).toContain('monitor')
 		expect(queryParams.monitorTimeoutCapMs).toBe(600_000)
-		expect(session.monitors?.running()).toBe(0)
+		expect(session.monitors?.jobs()).toEqual({ commands: 0, monitors: 0 })
 	})
 
 	it('leaves the kernel cap alone when the host asks for none', async () => {
