@@ -699,6 +699,54 @@ jobs:
       - name: Docs fence gate
         run: node tools/check-doc-fences.mjs
 
+  # The Desktop end-to-end suite: the real Electron app, the real CLI host and a
+  # scripted model, driven through Playwright on a virtual display. Nothing in
+  # it needs a network or a credential. The files run one at a time inside a
+  # shard (several windows on one display steal each other's focus), and the
+  # suite is cut into shards that run side by side. Keep the `/4` in the name and
+  # the command equal to the `shard` list: a shard that is not in the list is a
+  # quarter of the suite that never runs.
+  desktop-e2e:
+    name: Desktop e2e (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the packages
+        run: pnpm -r build
+
+      - name: Run the install of the display and the libraries Electron loads
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libatk-bridge2.0-0t64 libcups2t64
+
+      - name: Desktop end-to-end flows
+        run: pnpm --filter @namzu/desktop test:e2e --test-shard=${{ matrix.shard }}/4
+
+      - name: Upload the pictures and logs of a failed flow
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-failure-${{ matrix.shard }}
+          path: /tmp/namzu-e2e-*
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The record release.yml reads to skip re-validating a merge. Runs only when
   # every gate job succeeded — both matrix legs of `check`, which between them
   # carry every gate (`matrix.gates` partitions them, it does not duplicate
@@ -733,7 +781,7 @@ jobs:
   # download; it also expires within minutes. It is never printed.
   validated-tree:
     name: Record the validated tree
-    needs: [check, docs, sdk-coverage, test-sdk, test-cli, publish-shape, publish-install, rust, windows-helper]
+    needs: [check, docs, sdk-coverage, test-sdk, test-cli, desktop-e2e, publish-shape, publish-install, rust, windows-helper]
     if: ${{ success() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     permissions:

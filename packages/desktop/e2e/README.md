@@ -49,7 +49,7 @@ It was run in WSL under Xvfb, not on the Windows side.
 - On failure the temp directory is kept and its path printed; `shots/failure.png`
   inside it is the screenshot.
 
-Not run by CI yet: it needs a built workspace and a display.
+CI runs it on every pull request: the `desktop-e2e` job in `.github/workflows/ci.yml` builds the workspace, installs `xvfb` and the Electron runtime libraries, and runs four shards (`--test-shard=N/4`) side by side. A failed shard uploads the kept temp folders (`/tmp/namzu-e2e-*`, with `shots/failure.png`). `release.yml` exempts it by name in `check-workflow-gate-parity.mjs`: a direct push still runs every other gate. Run one shard locally the same way: `pnpm --filter @namzu/desktop test:e2e --test-shard=1/4`.
 
 ## Engine delivery on real engines
 

@@ -68,7 +68,7 @@ async function size(w, width, height) {
 async function converse(w, text, done) {
 	await w.page.getByRole("button", { name: "New conversation" }).first().click();
 	await send(w, text);
-	const card = w.page.getByRole("region", { name: "Tool approval" });
+	const card = w.page.getByRole("region", { name: "Permission to act" });
 	for (;;) {
 		const seen = await Promise.race([
 			card.waitFor({ timeout: T }).then(() => "card"),
