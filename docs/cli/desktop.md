@@ -385,6 +385,49 @@ The workflow is not part of the `ci.yml`/`release.yml` gate parity.
 The installer is unsigned, so anyone who can write to that release can ship an update to every
 install; restrict who has `contents: write`, and sign the installer before wide distribution.
 
+### The install smoke
+
+`.github/workflows/desktop-install-smoke.yml` (**Desktop install smoke**) runs on a pull request or push to
+`main` that changes `packages/desktop`, `packages/sdk`, `packages/cli`, `packages/computer-use`,
+`pnpm-lock.yaml` or `scripts/kernel`, and on dispatch. It exists because an app can build, pass every unit
+test and still stop at start on a clean PC: Desktop 0.8.14 did, with `ERR_MODULE_NOT_FOUND` for `zod`
+from `app.asar`, since nothing installed the installer or started the packed app.
+
+`stage` (Linux) and `package` (`windows-latest`) repeat the release workflow's steps and build the same
+unsigned NSIS installer, without the Pal computer image. Then `install-smoke` runs on one fresh
+`windows-latest` machine per account, with `packages/desktop/scripts/install-smoke.ps1`:
+
+1. installs with `Namzu-Setup-<version>.exe /S` for the account, waits for the installer process to exit
+   (bounded) and checks the install folder, `resources/app.asar`, `resources/cli`, the uninstaller and the
+   per-user uninstall entry;
+2. starts the installed `Namzu.exe` with a throwaway `NAMZU_HOME`, `NAMZU_NETWORK=off` and one saved
+   project folder in `projects.json`, so the engine starts with no click and no key;
+3. polls the app's own log, `%APPDATA%\Namzu\logs\desktop.ndjson`, up to 240 seconds, until it holds
+   `window_shown`, `cli_started` and `engine_ready`. Each poll fails the run at once if the process has
+   exited, if the log holds `startup_failed`, `unhandled_error`, `ipc_failed`, `cli_closed`,
+   `cli_transport_failed` (an `ipc_failed` for the Pal list refused with `authentication-failed` is the signed-out
+   app working as designed and is let through), `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
+   `project_restore_failed`, or if an error dialog of the app or Windows Error Reporting is on screen;
+4. takes a screenshot of the window, closes the window, stops the app by its process id if it does not
+   exit by itself, and checks the log has no `unhandled_error` or `shutdown_failed`;
+5. uninstalls silently and checks the app files and the uninstall entry are gone and the app data folder
+   was kept.
+
+The accounts are `plain` (the runner's own) and `turkish`, a new standard local account named
+`Test Kullan<dotless i>c<dotless i> <S with cedilla>` run as a scheduled task of that account
+(`install-smoke-as-user.ps1`, which gives it the batch logon right and builds its profile), so the install folder, the app data folder and the Namzu
+home all hold a space and Turkish letters. A task has no screen of its own, so that account's screenshot is
+best effort and comes out blank (a window composed by the GPU does not paint itself into a bitmap), so
+that account's evidence is the log, while the plain account's real screenshot is required. Each uploads `install-smoke-<account>`: `smoke.log`,
+`result.json`, `logs/` (the app's two log files) and the screenshots.
+
+What it does not prove: SmartScreen's "unknown publisher" page and antivirus on a person's PC (the
+installer is unsigned and nothing here runs a real antivirus or the browser's download check), a machine
+with a different region, language or a redirected profile folder, a first run with a network, the
+updater, the Pal computer image and the engine on WSL, or what a person does after the window opens.
+It proves that a freshly installed app starts, shows its window and starts its engine on a clean Windows
+machine, for a standard account and one whose path is not plain ASCII.
+
 ### Computer use on this PC
 
 Desktop starts the engine as `namzu acp --desktop`; that mode answers consent questions (plugin install, marketplace add, MCP approval, settings writes) from what its stdio says, so it refuses to start in a process a running session started (the session-child marker), such as a model's own shell, and a session's shell command that runs it is refused before it starts by the command-line floor (a guard, not a sandbox: a detached process with a cleared environment is not seen, and on Windows and macOS clearing the marker alone is enough; see [Permission layers](permission-layers.md)). That path mounts the host `computer_use` tool, so an agent in a Desktop conversation can look at and drive this PC the way the terminal can (`packages/cli/src/commands/acp.ts`, `CliAcpRuntimeOptions.computerUse`). A plain `namzu acp` client gets it too when the person turned computer use on, with nobody to ask: anything that needs a person is refused at once (see [Computer use settings](computer-use-settings.md#every-entry-point-reads-it)). Nothing about the approvals changes: the first look at the screen in a conversation is asked about, every action still follows the conversation's permission mode, and the host's `Escape` stops it. A conversation with a Pal keeps the Pal's own computer behind the same tool name and does not also get the PC's. When this device cannot offer computer use (the helper did not start, or the provider cannot return images), the tool is listed with the reason and the agent says so when it is asked. When an application needs the real keyboard and mouse for a moment while you are using them, Desktop shows a card, "Let <app> use your keyboard and mouse for a moment?", with two answers, "Allow this app" and "Not now". It travels as the permission request `namzu acp` already sends (a call named `screen_moment`, marked `alwaysAsk`; `packages/cli/src/commands/acp-screen-question.ts`), so "Allow for this conversation" never answers it and the card offers no such choice: Desktop never answers it for you. A yes is remembered by the foreground ladder for that application until the conversation ends (`packages/computer-use/src/foreground/ladder.ts`), so the same application is not asked again, and another application is. Enter and Esc both say "not now" (you are probably typing), and only Ctrl+Enter or the button allows it. As in the terminal, the question has no timeout of its own: it stays until you answer or the reply stops; when nobody can answer (the connection fails) Namzu waits for a still moment instead, and a stopped reply counts as no. The retry of a paused reply does not carry this channel. This is separate from the Pal computer below.
