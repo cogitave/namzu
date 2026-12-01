@@ -78,4 +78,11 @@ describe('a line break in the pattern explains an empty search', () => {
 		expect(result.output).toContain('No entries at this offset.')
 		expect(result.output).not.toContain('contains a line break')
 	})
+
+	it('does not read a class that excludes a line break as one that needs it', async () => {
+		const { context } = workspace({ 'a.txt': 'x\n' })
+		const result = await run(context, {}, 'needle[^\\n]*')
+		expect(result.output).toContain('No matches found')
+		expect(result.output).not.toContain('contains a line break')
+	})
 })

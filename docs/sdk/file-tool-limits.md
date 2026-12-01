@@ -243,7 +243,7 @@ A pattern written to match a line break — one in the pattern itself, or `\n`, 
 cannot be found inside a single line, and every line is tested on its own while `multiline` is off. A search
 that found nothing and holds such a pattern adds a sentence naming the pattern and pointing at
 `multiline: true`, so an empty result is not left to read as "this text is not here". A pattern written
-`\\n` searches for a backslash and an `n` and gets no such sentence.
+`\\n` searches for a backslash and an `n`, and a negated class such as `[^\n]` excludes a line break rather than asking for one; neither gets such a sentence.
 
 This is the kernel's own walker, not an external search program, because the same search must run inside sandbox guests where a
 host binary does not exist: files over 5 MB, binaries and symlinks are skipped, files that `.gitignore`,

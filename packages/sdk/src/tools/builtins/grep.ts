@@ -735,6 +735,11 @@ function patternNeedsLineBreak(pattern: string): boolean {
 	for (let index = 0; index < pattern.length; index += 1) {
 		const char = pattern[index]
 		if (char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029') return true
+		if (char === '[' && pattern[index + 1] === '^') {
+			// A negated class such as `[^\n]` excludes a line break; it does not ask for one.
+			index = skipNegatedClass(pattern, index + 2)
+			continue
+		}
 		if (char !== '\\') continue
 		const next = pattern[index + 1]
 		// An escaped backslash and the `n` after it are a literal `\n` in the
@@ -747,6 +752,15 @@ function patternNeedsLineBreak(pattern: string): boolean {
 		if (next === 'u' && ['2028', '2029'].includes(pattern.slice(index + 2, index + 6))) return true
 	}
 	return false
+}
+
+/** The index of the `]` that closes a negated class whose body starts at `from`, or the end of the pattern. */
+function skipNegatedClass(pattern: string, from: number): number {
+	for (let index = from; index < pattern.length; index += 1) {
+		if (pattern[index] === '\\') index += 1
+		else if (pattern[index] === ']') return index
+	}
+	return pattern.length
 }
 
 /**
