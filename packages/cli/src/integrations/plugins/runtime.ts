@@ -188,7 +188,10 @@ export async function createCliPluginRuntime(
 	 */
 	hooks?: HooksConfig,
 	/** What a hook's stdin says about the session; each is read at every hook run. */
-	hookHost?: Pick<ShellHookOptions, 'transcriptPath' | 'permissionMode' | 'judge'> & {
+	hookHost?: Pick<
+		ShellHookOptions,
+		'transcriptPath' | 'permissionMode' | 'judge' | 'mcpToolCall'
+	> & {
 		/** The session now, for the hooks the host fires itself (`file_changed`, `cwd_changed`). */
 		readonly sessionId?: () => string
 	},

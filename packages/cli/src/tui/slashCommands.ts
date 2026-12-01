@@ -2579,7 +2579,9 @@ function pluginHookEntryLine(view: PluginHookEntryView): string {
 			? `POST ${entry.url}`
 			: entry.type === 'prompt'
 				? `ask: ${entry.prompt.replace(/\s+/g, ' ').slice(0, 60)}`
-				: entry.command
+				: entry.type === 'mcp_tool'
+					? `mcp: ${entry.server}/${entry.tool}`
+					: entry.command
 	const when = entry.matcher ? ` · matches ${entry.matcher}` : ''
 	const filter = entry.if ? ` · if ${entry.if}` : ''
 	const once = entry.once ? ' · once' : ''
@@ -2649,7 +2651,9 @@ export function renderHooks(hooks: HooksConfig | undefined, view: HooksView = {}
 					? `POST ${entry.url}`
 					: entry.type === 'prompt'
 						? `ask: ${entry.prompt.replace(/\s+/g, ' ').slice(0, 60)}`
-						: entry.command
+						: entry.type === 'mcp_tool'
+							? `mcp: ${entry.server}/${entry.tool}`
+							: entry.command
 			const background = entry.type === undefined && entry.async ? ' · in background' : ''
 			const failure = entry.onFailure === 'block' ? ' · blocks when it fails' : ''
 			const envNames = entry.type === undefined ? Object.keys(entry.env ?? {}) : []

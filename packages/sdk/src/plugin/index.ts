@@ -68,11 +68,14 @@ export {
 } from './shell-hook-tool-names.js'
 export type {
 	HttpHookEntry,
+	McpToolHookEntry,
 	PromptHookEntry,
 	ShellHookEntry,
 	ShellHookEvent,
 	ShellHookHandler,
 	ShellHookJudge,
+	ShellHookMcpToolAnswer,
+	ShellHookMcpToolCaller,
 	ShellHookOnFailure,
 	ShellHookCall,
 	ShellHookInput,
