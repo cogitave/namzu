@@ -524,7 +524,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	#catchUp: Promise<void> | undefined
 
 	#startBackgroundSync(home: string): void {
-		this.#catchUp = this.sync(home).catch(() => {
+		this.#catchUp = this.syncNow(home).catch(() => {
 			// A failed catch-up (the index closed, a log vanished mid-read) leaves the
 			// rows the last sync wrote; the next open syncs again.
 		})

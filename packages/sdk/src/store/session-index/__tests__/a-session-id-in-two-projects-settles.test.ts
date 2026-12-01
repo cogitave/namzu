@@ -1,10 +1,10 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { discoverSessionLogs } from '../rebuild.js'
 import { SqliteSessionIndex } from '../sqlite.js'
-import { SLUG, homeWithFixtures } from './support.js'
+import { SLUG, homeWithFixtures, syntheticLog } from './support.js'
 
 let root: string
 let home: string
@@ -71,6 +71,22 @@ describe('one session id under two projects', () => {
 			expect((await second.listSessions()).map((s) => s.id)).toEqual(before)
 		} finally {
 			second.close()
+		}
+	})
+
+	it('a background catch-up that has a new log to index finishes, and reads see that log', async () => {
+		const seed = await SqliteSessionIndex.open({ home, path })
+		seed.close()
+		// Written after the index was current, so the catch-up has to index it, which reads the
+		// row it wrote back: that read must not wait for the catch-up it is part of.
+		const { sessionId, text } = syntheticLog('arrived-after-the-last-open', 2)
+		writeFileSync(join(home, 'projects', SLUG, `${sessionId}.jsonl`), text)
+		const index = await SqliteSessionIndex.open({ home, path, syncInBackground: true })
+		try {
+			expect((await index.getSession(sessionId))?.id).toBe(sessionId)
+			expect((await index.listSessions()).map((s) => s.id)).toContain(sessionId)
+		} finally {
+			index.close()
 		}
 	})
 
