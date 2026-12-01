@@ -5,6 +5,7 @@ import {
 	ArrowUpRight,
 	Blocks,
 	BriefcaseBusiness,
+	CalendarDays,
 	ChevronsDownUp,
 	CircleCheck,
 	Circle as CircleStroke,
@@ -27,10 +28,12 @@ import {
 	Hash,
 	House,
 	Image,
+	Lightbulb,
 	ListChecks,
 	ListFilter,
 	ListTree,
 	type LucideIcon,
+	Mail,
 	Maximize2,
 	Menu as MenuLines,
 	MessageSquare,
@@ -41,7 +44,9 @@ import {
 	Pencil,
 	Pin,
 	PinOff,
+	Play,
 	Plug,
+	Radar,
 	RefreshCw,
 	Settings,
 	ShieldCheck,
@@ -49,6 +54,8 @@ import {
 	SquareSlash,
 	SquareSplitHorizontal,
 	SquareSplitVertical,
+	Sunrise,
+	Timer,
 	Trash2,
 	TriangleAlert,
 	Upload,
@@ -305,3 +312,13 @@ export const CustomizeIcon = createOutlineIcon(BriefcaseBusiness)
 export const SortIcon = createOutlineIcon(ArrowUpDown)
 export const CodeIcon = createOutlineIcon(Code)
 export const FileIcon = createOutlineIcon(FileStock)
+
+/** The Scheduled screen: the run-now arrow, the stopwatch of its empty state, and its six template tiles. */
+export const PlayIcon = createOutlineIcon(Play)
+export const TimerIcon = createOutlineIcon(Timer)
+export const CalendarIcon = createOutlineIcon(CalendarDays)
+export const MailIcon = createOutlineIcon(Mail)
+export const LightbulbIcon = createOutlineIcon(Lightbulb)
+export const RadarIcon = createOutlineIcon(Radar)
+export const SunriseIcon = createOutlineIcon(Sunrise)
+export const ClockIcon = createOutlineIcon(Clock)

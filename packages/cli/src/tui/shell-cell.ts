@@ -25,6 +25,7 @@
  */
 
 import stringWidth from 'string-width'
+import { plainOf, wrapColoured } from './sgr-colour.js'
 import { hiddenLinesHint } from './truncation.js'
 
 import { theme } from './theme.js'
@@ -60,11 +61,14 @@ export interface ShellOutput {
 	readonly folded?: readonly string[]
 	/** The command was handed to a background job, or moved to one: it is not finished. */
 	readonly background?: true
+	/** The background job this call started; a monitor's row counts its events by it. */
+	readonly jobId?: string
 }
 
 export type ShellTone = 'out' | 'err' | 'dim'
 
 export interface ShellRow {
+	/** The row's text; a line of command output keeps the colour it was printed in (see `sgr-colour.ts`). */
 	readonly text: string
 	readonly tone: ShellTone
 }
@@ -165,7 +169,7 @@ export function wrapWords(line: string, width: number): string[] {
 
 function visualLines(lines: readonly string[], width: number | undefined): string[] {
 	if (width === undefined) return [...lines]
-	return lines.flatMap((line) => wrapShellLine(line, width))
+	return lines.flatMap((line) => wrapColoured(line, (plain) => wrapShellLine(plain, width)))
 }
 
 export interface ShellRowOptions {
@@ -195,7 +199,9 @@ function lineStream(
 	options: ShellRowOptions,
 ): ShellRow[] {
 	const wrap = (line: string) =>
-		options.width === undefined ? [line] : wrapWords(line, options.width)
+		options.width === undefined
+			? [line]
+			: wrapColoured(line, (plain) => wrapWords(plain, options.width as number))
 	const shown = options.expanded ? lines : lines.slice(0, limit)
 	const rows: ShellRow[] = shown.flatMap(wrap).map((text) => ({ text, tone }))
 	const hidden = options.expanded
@@ -232,7 +238,7 @@ function stream(
 			text: hiddenLinesHint(hidden, {
 				...(options.byLine
 					? {}
-					: { chars: rows.slice(limit).reduce((sum, row) => sum + row.text.length, 0) }),
+					: { chars: rows.slice(limit).reduce((sum, row) => sum + plainOf(row.text).length, 0) }),
 				canExpand: options.canExpand !== false,
 				...(options.hint !== undefined ? { hint: options.hint } : {}),
 			}),
@@ -274,7 +280,7 @@ export function shellCollapses(shell: ShellOutput | undefined): boolean {
 
 /** Every line of the row as plain text, for raw output and the height estimate. */
 export function shellPlainLines(shell: ShellOutput): string[] {
-	return shellResultRows(shell, { expanded: true }).map((row) => row.text)
+	return shellResultRows(shell, { expanded: true }).map((row) => plainOf(row.text))
 }
 
 /** The live rows under a running call's header. `tail` is the output seen so far. */

@@ -41,14 +41,7 @@ import { type AgentEvent, toAgentEvent } from './agent.js'
 import { isRunning } from './background-agents.js'
 import { GENERATE_IMAGE_TOOL } from './generated-image-rows.js'
 import { type UsedMemory, memoryUsedRow, mergeUsedMemories } from './memory-used-row.js'
-import {
-	type CannotTellReason,
-	NOTHING_TOLD,
-	type OutcomeTelling,
-	claimMismatchLine,
-	handedBackLines,
-	outcomeNotice,
-} from './outcome-line.js'
+import { claimMismatchLine, handedBackLines, outcomeNotice } from './outcome-line.js'
 import { systemRowStyle } from './system-rows.js'
 import { tokenColor } from './theme.js'
 import { type ToolEndStart, type ToolRow, formatToolCall, toolEndRows } from './tool-end-rows.js'
@@ -473,12 +466,6 @@ export interface RestoreOptions {
 	readonly cwd?: string
 	/** Where copies of attached files are kept, so their rows can link to them. */
 	readonly attachmentDir?: string
-	/** Why no change detector answers for this conversation, when known. */
-	readonly cannotTellReason?: CannotTellReason
-	/** What was already said of this conversation's outcomes, to carry on from. */
-	readonly telling?: OutcomeTelling
-	/** Called once the rows are built, with what they told of the outcomes. */
-	readonly onTold?: (telling: OutcomeTelling) => void
 	/** `tui.showTurnDuration`: false leaves the `Worked for` part of each turn's closing line out. */
 	readonly showTurnDuration?: boolean
 }
@@ -506,8 +493,6 @@ export interface RestoredTurnWriter {
 	enter(message: Message): readonly TranscriptMessage[]
 	/** The closing rows of the last turn. */
 	finish(): readonly TranscriptMessage[]
-	/** What the rows drawn so far have told of the outcomes. */
-	told(): OutcomeTelling
 }
 
 export function createRestoredTurnWriter(
@@ -523,7 +508,6 @@ export function createRestoredTurnWriter(
 	let current: string | undefined
 	const shownMemories = new Set<string>()
 	const atTurn = (turnId: string): number => trail.turns.get(turnId)?.startedAt ?? Date.now()
-	let telling: OutcomeTelling = options.telling ?? NOTHING_TOLD
 	// The final answer of each turn: the assistant text after its last tool result.
 	const answers = new Map<string, string>()
 	// The turns the model handed back: the saved call and its words are the record.
@@ -539,11 +523,10 @@ export function createRestoredTurnWriter(
 			chain && chain.turnId === turnId ? { turnId, text: chain.text + text } : { turnId, text }
 		answers.set(turnId, chain.text)
 	}
-	// The line under a finished turn, with the same once-only rule as live.
+	// The line under a finished turn, with the same rule as live.
 	const outcomeRows = (turnId: string, turn: TurnTrail): TranscriptMessage[] => {
 		if (turn.completed !== true) return []
-		const said = outcomeNotice(turn.outcome, telling, options.cannotTellReason)
-		telling = said.telling
+		const line = outcomeNotice(turn.outcome)
 		const style = systemRowStyle('notice')
 		const notice = (content: string): TranscriptMessage => ({
 			id: nextId(),
@@ -553,7 +536,7 @@ export function createRestoredTurnWriter(
 			glyphColor: style.color,
 		})
 		const rows: TranscriptMessage[] = []
-		if (said.line) rows.push(notice(said.line))
+		if (line) rows.push(notice(line))
 		// The same comparison as live, from the answer and the record the log
 		// holds: it is pure, so a reopened conversation draws the same line.
 		const answer = answers.get(turnId)
@@ -705,7 +688,6 @@ export function createRestoredTurnWriter(
 			current = undefined
 			return rows
 		},
-		told: () => telling,
 	}
 }
 

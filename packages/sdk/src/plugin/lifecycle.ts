@@ -45,6 +45,7 @@ import { toErrorMessage } from '../utils/error.js'
 import { generatePluginId } from '../utils/id.js'
 import { SCOPE_ATTRIBUTE } from '../utils/log/types.js'
 import type { Logger } from '../utils/logger.js'
+import { registerPluginBinSource, resolvePluginBinDirectory } from './bin-path.js'
 import type { LayoutFinding } from './common-layout/types.js'
 import { type DefinedPlugin, definePlugin } from './define.js'
 import { assertEnableable, loadPluginManifestWithFindings } from './loader.js'
@@ -75,6 +76,8 @@ interface PluginAdmission {
 
 const DEFAULT_PLUGIN_MCP_CONNECT_TIMEOUT_MS = 10_000
 const PLUGIN_MCP_CLOSE_TIMEOUT_MS = 5_000
+/** Sessions whose post-compaction hook text is kept at once; older ones are let go. */
+const MAX_COMPACTION_CONTEXT_SESSIONS = 16
 
 /** One deadline across handshake and all initial discovery requests. */
 async function beforePluginMcpDeadline<T>(
@@ -403,6 +406,7 @@ export class PluginLifecycleManager {
 	private readonly skillRegistry: SkillRegistry | undefined
 
 	constructor(config: PluginLifecycleManagerConfig) {
+		registerPluginBinSource(this)
 		this.pluginRegistry = config.pluginRegistry
 		this.skillRegistry = config.skillRegistry
 		this.scopeRoots = Object.freeze({ ...config.scopeRoots })
@@ -602,6 +606,39 @@ export class PluginLifecycleManager {
 		return () => {
 			this.hooksChangedListeners.delete(listener)
 		}
+	}
+
+	private readonly compactionContext = new Map<string, string>()
+
+	/**
+	 * Keep what the `session_start` hooks said after a compaction pass (source
+	 * `compact`) of one session, for the host to put in front of the model on
+	 * that session's next turn. Keyed by session, so a sub-agent that shares
+	 * this manager and compacts does not hand its text to its parent. A later
+	 * pass of the same session replaces it.
+	 */
+	noteCompactionContext(sessionId: string, text: string): void {
+		// Only the host's own session ever takes its text; a child session's entry
+		// is never taken, so the map is bounded and the oldest entry leaves first.
+		this.compactionContext.delete(sessionId)
+		this.compactionContext.set(sessionId, text)
+		while (this.compactionContext.size > MAX_COMPACTION_CONTEXT_SESSIONS) {
+			const oldest = this.compactionContext.keys().next().value
+			if (oldest === undefined) break
+			this.compactionContext.delete(oldest)
+		}
+	}
+
+	/** The text {@link noteCompactionContext} kept for a session, handed over once. */
+	takeCompactionContext(sessionId: string): string | undefined {
+		const text = this.compactionContext.get(sessionId)
+		this.compactionContext.delete(sessionId)
+		return text
+	}
+
+	/** Drop what a session kept, for a conversation that ended before its next turn. */
+	dropCompactionContext(sessionId: string): void {
+		this.compactionContext.delete(sessionId)
 	}
 
 	private notifyHooksChanged(): void {
@@ -1294,6 +1331,36 @@ export class PluginLifecycleManager {
 			for (const release of contributions.configReleases) release()
 		}
 	}
+
+	/**
+	 * The `bin/` folders of the plugins that are enabled right now, for the end
+	 * of a shell command's PATH. Read each call, so turning a plugin off takes
+	 * its programs off the next command. A folder that is not safe (see
+	 * {@link resolvePluginBinDirectory}) is left out and said once per plugin.
+	 */
+	enabledBinDirs(): readonly string[] {
+		const dirs: string[] = []
+		for (const pluginId of this.pluginContributions.keys()) {
+			const admission = this.pluginAdmissions.get(pluginId)
+			if (!admission || admission.inCode) continue
+			const found = resolvePluginBinDirectory(admission.rootDir)
+			if (found === undefined) continue
+			if (found.dir === undefined) {
+				if (!this.binRefusalsSaid.has(pluginId)) {
+					this.binRefusalsSaid.add(pluginId)
+					this.log.warn('Plugin bin/ left off PATH', {
+						'namzu.plugin.name': admission.manifest.name,
+						'exception.message': found.refused,
+					})
+				}
+				continue
+			}
+			dirs.push(found.dir)
+		}
+		return dirs
+	}
+
+	private readonly binRefusalsSaid = new Set<PluginId>()
 
 	disable(pluginId: PluginId): Promise<void> {
 		return this.serializeLifecycle(pluginId, () => this.disableOwned(pluginId))

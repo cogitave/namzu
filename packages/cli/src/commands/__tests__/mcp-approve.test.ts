@@ -52,7 +52,7 @@ it('starts a project server only after `mcp approve`, and names an unknown one',
 	expect(pendingProjectMcpServers({ cwd: project }).pending).toEqual(['tickets'])
 
 	stdout = ''
-	expect(await run('approve')).toBe(0)
+	expect(await run('approve', '--yes')).toBe(0)
 	expect(JSON.parse(stdout).approved).toEqual(['tickets'])
 	expect(pendingProjectMcpServers({ cwd: project }).pending).toEqual([])
 	expect(Object.keys(loadConfig({ cwd: project }).mcpServers ?? {}).sort()).toEqual([
@@ -86,11 +86,11 @@ it('starts a new approvals list with --new-list when the old one cannot be read,
 		runCli({ argv: ['node', 'namzu', '--format', 'json', 'mcp', ...args] })
 
 	// Refused first, with the way out named; the file is left as it is.
-	expect(await run('approve')).not.toBe(0)
+	expect(await run('approve', '--yes')).not.toBe(0)
 	expect(stderr).toContain('namzu mcp approve --new-list')
 	expect(readFileSync(join(home, 'mcp-approvals.json'), 'utf8')).toBe('{ damaged')
 
-	expect(await run('approve', '--new-list')).toBe(0)
+	expect(await run('approve', '--new-list', '--yes')).toBe(0)
 	const answer = JSON.parse(stdout)
 	expect(answer.approved).toEqual(['tickets'])
 	expect(readFileSync(answer.keptAt, 'utf8')).toBe('{ damaged')

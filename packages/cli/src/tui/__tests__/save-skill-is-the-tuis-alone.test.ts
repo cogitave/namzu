@@ -183,9 +183,10 @@ describe('save_skill belongs to the TUI alone', () => {
 			expect(readFileSync(join(SRC, surface), 'utf8')).not.toMatch(/save_skill|buildSaveSkillTool/)
 		}
 		// The desktop host offers it only to a conversation with an app to confirm in (the question
-		// relay exists only when the app said how to reach it), never to a Pal's.
+		// relay exists only when the app said how to reach it), never to a Pal's. The same block may
+		// also mount the schedule tool, under its own guard.
 		expect(readFileSync(join(SRC, 'commands/acp.ts'), 'utf8')).toMatch(
-			/questionRelay && !palEnvironment\s*\?\s*\{\s*extraTools: \[\s*buildSaveSkillTool/,
+			/questionRelay &&[\s\S]{0,300}?extraTools: \[\s*\.\.\.\(!palEnvironment\s*\?\s*\[\s*buildSaveSkillTool/,
 		)
 	})
 

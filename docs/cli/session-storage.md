@@ -41,6 +41,7 @@ rewritten.
 │   ├── deliveries/<session-id>/     source-conversation notices, one immutable file per result
 │   ├── claims/<job-id>/<key>.json    one per occurrence ever started, published with link
 │   ├── history/<job-id>.jsonl        runs, skips, missed occurrences and job changes
+│   ├── watch/<job-id>/<key>.json     the update a watch's run was started for (quoted to the model, capped)
 │   ├── runs/<job-id>/<run-id>.json   each run's result; <run-id>.log beside it is the run's output
 │   ├── daemon/                       lease.<fence>.json, lease.json, endpoint.json, heartbeat.json, notify.json, stop.json, log/
 │   ├── daemon.env                    optional KEY=value credentials for scheduled runs (0600)
@@ -141,6 +142,7 @@ you alone:
 | `schedule/deliveries/` | Durable notices returned to the exact conversation that proposed a job. They are displayed by the TUI but never appended as model messages. | No, unless losing those notices is intended. |
 | `schedule/script-state/` | Last committed opaque state for jobs using the JSON script report. The scheduler advances it only after the run result is settled. | No; deleting it makes the next script poll start from empty state. |
 | `schedule/history/`, `schedule/runs/`, `schedule/daemon/log/` | Records and output of past runs, and the scheduler's log. | Yes. |
+| `schedule/watch/` | The update each watch run was started for, kept until the run's claim ages out. | Yes, once its run is over; a run that has not started yet is then refused as missing its update. |
 | `schedule/claims/` | Which occurrences already started. | Only while the scheduler is stopped: deleting one while it runs can re-run an occurrence after a backward clock jump inside the catch-up window. |
 | `schedule/state/` | The scheduler's memory of each job, including source results still awaiting delivery. | Only while the scheduler is stopped and no delivery is pending; occurrences within the catch-up window may then be caught up again. |
 | Old run sessions | The scheduler **archives** (never deletes) a job's completed-run sessions beyond its newest `retention.keepSessions` (default 20), so `/resume` stays usable. | `namzu schedule prune --delete` deletes old runs and their sessions after listing them, a removed job's included, and a removed job's history once none of its runs is left. |

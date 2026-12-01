@@ -55,12 +55,15 @@ export function TranscriptScreen({
 	const [showAll, setShowAll] = useState(
 		() => (pending ? messages.length + 1 : messages.length) <= TRANSCRIPT_SCREEN_WHOLE,
 	)
-	// Rows scrolled up from the newest; 0 follows the stream.
+	// Rows scrolled up from the newest; 0 follows the stream. It may name more rows than the
+	// measured content has yet (a jump to the top is asked before the longer content is measured),
+	// so it is clamped where it is used, never trusted to be in range.
 	const [offset, setOffset] = useState(0)
 	const [contentRows, setContentRows] = useState(0)
 	const content = useRef<DOMElement>(null)
 	const height = Math.max(3, rows - FOOTER_ROWS - SCREEN_SLACK)
 	const maxOffset = Math.max(0, contentRows - height)
+	const scrolled = Math.min(offset, maxOffset)
 	const at = Math.min(Math.max(pendingAt ?? messages.length, 0), messages.length)
 	const ordered = pending ? [...messages.slice(0, at), pending, ...messages.slice(at)] : messages
 	const { hiddenCount, shown } = screenWindow(ordered, showAll)
@@ -85,14 +88,16 @@ export function TranscriptScreen({
 		}
 		const page = Math.max(1, height - 1)
 		if (key.upArrow || input === 'k') setOffset((o) => Math.min(maxOffset, o + 1))
-		else if (key.downArrow || input === 'j') setOffset((o) => Math.max(0, o - 1))
+		else if (key.downArrow || input === 'j')
+			setOffset((o) => Math.max(0, Math.min(o, maxOffset) - 1))
 		else if (key.pageUp || (key.ctrl && input === 'b') || input === 'b')
 			setOffset((o) => Math.min(maxOffset, o + page))
 		else if (key.pageDown || input === ' ' || (key.ctrl && input === 'f'))
-			setOffset((o) => Math.max(0, o - page))
+			setOffset((o) => Math.max(0, Math.min(o, maxOffset) - page))
 		else if (key.ctrl && input === 'u') setOffset((o) => Math.min(maxOffset, o + page / 2))
-		else if (key.ctrl && input === 'd') setOffset((o) => Math.max(0, o - Math.floor(page / 2)))
-		else if (key.home || input === 'g') setOffset(maxOffset)
+		else if (key.ctrl && input === 'd')
+			setOffset((o) => Math.max(0, Math.min(o, maxOffset) - Math.floor(page / 2)))
+		else if (key.home || input === 'g') setOffset(Number.POSITIVE_INFINITY)
 		else if (key.end || input === 'G') setOffset(0)
 	})
 
@@ -105,12 +110,7 @@ export function TranscriptScreen({
 				justifyContent="flex-end"
 				overflow="hidden"
 			>
-				<Box
-					ref={content}
-					flexDirection="column"
-					flexShrink={0}
-					marginBottom={-Math.min(offset, maxOffset)}
-				>
+				<Box ref={content} flexDirection="column" flexShrink={0} marginBottom={-scrolled}>
 					<ContentWidth.Provider value={Math.max(10, columns - 4)}>
 						{divider ? (
 							<Box>

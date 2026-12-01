@@ -47,6 +47,7 @@ import {
 	type MarketplaceListView,
 	type MarketplacePreviewView,
 	type MarketplaceRemoveView,
+	type MarketplaceReviewView,
 	type MarketplaceUpdateView,
 	OP_ID_PATTERN,
 	OP_PROGRESS_NOTIFICATION,
@@ -69,6 +70,7 @@ import {
 	readMarketplaceList,
 	readMarketplacePreview,
 	readMarketplaceRemove,
+	readMarketplaceReview,
 	readMarketplaceUpdate,
 	readOpCancel,
 	readOpProgress,
@@ -186,6 +188,23 @@ import {
 import { ReconnectRetries } from '../shared/reconnect-retry.js'
 import { lastReplyText } from '../shared/reply.js'
 import { isReviewModeId } from '../shared/review-modes.js'
+import {
+	SCHEDULE_ACTION_METHODS,
+	SCHEDULE_METHODS,
+	type ScheduleActionAnswer,
+	type ScheduleHistoryAnswer,
+	type ScheduleJobAnswer,
+	type ScheduleJobsView,
+	type ScheduleServiceAnswer,
+	isScheduleActionName,
+	isScheduleHistoryLimit,
+	isScheduleJobId,
+	readScheduleAction,
+	readScheduleHistory,
+	readScheduleJob,
+	readScheduleJobs,
+	readScheduleService,
+} from '../shared/schedule-protocol.js'
 import type { DesktopSettings } from '../shared/settings-protocol.js'
 import {
 	type SidebarSectionId,
@@ -230,6 +249,7 @@ import type { OpenIn, OpenTarget } from './open-in.js'
 import { PalCommunicationManager } from './pal-communication.js'
 import { palFolderToReveal } from './pal-folder.js'
 import type { PalStreamProxy } from './pal-stream-proxy.js'
+import { withPlainProgress } from './plain-progress.js'
 import { createProjectCompare } from './project-compare.js'
 import { projectDraftOwner } from './project-draft-owner.js'
 import { ProjectFiles, confineProjectPath, resolveProjectLinks } from './project-files.js'
@@ -1532,11 +1552,13 @@ export class Operator {
 	/** The client that adds marketplaces and installs plugins, or null when the engine cannot. */
 	private async pluginsManageClient(
 		projectId: unknown,
+		needs?: 'marketplaceReview',
 	): Promise<{ client: RuntimeClient; current: () => boolean } | null> {
 		const project =
 			projectId === undefined || projectId === null ? undefined : this.project(projectId)
 		const client = project && !project.view.palId ? project.client : await this.registry(false)
 		if (!client.supportsPluginsManage()) return null
+		if (needs === 'marketplaceReview' && !client.supportsMarketplaceReview()) return null
 		return {
 			client,
 			current: () =>
@@ -1560,6 +1582,7 @@ export class Operator {
 		},
 		read: (value: unknown) => T | null,
 		projectId: unknown,
+		needs?: 'marketplaceReview',
 	): Promise<T | null> {
 		const row =
 			change && typeof change === 'object' && !Array.isArray(change)
@@ -1577,7 +1600,7 @@ export class Operator {
 			(shape.check !== undefined && !shape.check(row))
 		)
 			throw new Error(`Invalid ${shape.what}.`)
-		const plugins = await this.pluginsManageClient(projectId)
+		const plugins = await this.pluginsManageClient(projectId, needs)
 		if (!plugins) return null
 		const result = await plugins.client.request(method, row)
 		return plugins.current() ? read(result) : null
@@ -1600,12 +1623,32 @@ export class Operator {
 			projectId,
 		)
 	}
+	async reviewMarketplace(
+		source: unknown,
+		opId?: unknown,
+		projectId?: unknown,
+	): Promise<MarketplaceReviewView | null> {
+		return this.pluginRequest(
+			'namzu/marketplaces/review',
+			{ source, ...(opId !== undefined ? { opId } : {}) },
+			{
+				allowed: ['source', 'opId'],
+				required: ['source'],
+				what: 'marketplace address',
+				check: (r) =>
+					typeof r.source === 'string' && r.source.trim() !== '' && r.source.length <= 4096,
+			},
+			readMarketplaceReview,
+			projectId,
+			'marketplaceReview',
+		)
+	}
 	async addMarketplace(change: unknown, projectId?: unknown): Promise<MarketplaceAddView | null> {
 		return this.pluginRequest(
 			'namzu/marketplaces/add',
 			change,
 			{
-				allowed: ['source', 'scope', 'accepted', 'opId'],
+				allowed: ['source', 'scope', 'accepted', 'commit', 'digest', 'opId'],
 				required: ['source', 'scope', 'accepted'],
 				what: 'marketplace',
 				check: (r) =>
@@ -4099,6 +4142,72 @@ export class Operator {
 		const client = await this.registry(false)
 		if (!client.supportsExtensions()) return null
 		return client.request(method, params as Record<string, unknown>)
+	}
+	/**
+	 * The Scheduled screen's reads. Jobs belong to the person's Namzu home, not to a project, so the
+	 * engine that answers is the person's own. Each is a plain read: the app starts no scheduler and
+	 * writes nothing, and the only thing a request carries is a job id that matched the pattern here
+	 * before it was sent. Null where the engine predates the reads.
+	 */
+	private async scheduleClient(): Promise<RuntimeClient | null> {
+		const client = await this.registry(false)
+		return client.supportsScheduleView() ? client : null
+	}
+	async scheduleJobs(): Promise<ScheduleJobsView | null> {
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleJobs(await client.request(SCHEDULE_METHODS.jobs, {}))
+		if (!answer)
+			throw new Error('Namzu answered the scheduled jobs question in a way this app cannot read.')
+		return answer
+	}
+	async scheduleJob(id: unknown): Promise<ScheduleJobAnswer | null> {
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleJob(await client.request(SCHEDULE_METHODS.job, { id }))
+		if (!answer || answer.job.id !== id)
+			throw new Error('Namzu answered the scheduled job question in a way this app cannot read.')
+		return answer
+	}
+	async scheduleHistory(id: unknown, limit?: unknown): Promise<ScheduleHistoryAnswer | null> {
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		if (limit !== undefined && !isScheduleHistoryLimit(limit)) throw new Error('Invalid limit.')
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleHistory(
+			await client.request(SCHEDULE_METHODS.history, limit === undefined ? { id } : { id, limit }),
+		)
+		if (!answer || answer.jobId !== id)
+			throw new Error(
+				'Namzu answered the scheduled history question in a way this app cannot read.',
+			)
+		return answer
+	}
+	async scheduleService(): Promise<ScheduleServiceAnswer | null> {
+		const client = await this.scheduleClient()
+		if (!client) return null
+		const answer = readScheduleService(await client.request(SCHEDULE_METHODS.service, {}))
+		if (!answer)
+			throw new Error('Namzu answered the schedule service question in a way this app cannot read.')
+		return answer
+	}
+	/**
+	 * One action on one job: pause, resume, run now or delete. The name is checked against the four, the
+	 * id against the UUID rule, and the engine checks the job exists and the rules that belong to it (a
+	 * job nobody confirmed cannot be resumed or run). A refusal comes back as an answer with `ok: false`
+	 * and a line the person can read; only a request that was never valid throws. Null where the engine
+	 * predates the actions.
+	 */
+	async scheduleAction(action: unknown, id: unknown): Promise<ScheduleActionAnswer | null> {
+		if (!isScheduleActionName(action)) throw new Error('Invalid schedule action.')
+		if (!isScheduleJobId(id)) throw new Error('Invalid job id.')
+		const client = await this.registry(false)
+		if (!client.supportsScheduleActions()) return null
+		const answer = readScheduleAction(await client.request(SCHEDULE_ACTION_METHODS[action], { id }))
+		if (!answer)
+			throw new Error('Namzu answered the scheduled job action in a way this app cannot read.')
+		return answer
 	}
 	async hooksView(projectId?: unknown): Promise<HooksView | null> {
 		let client: RuntimeClient
@@ -7472,6 +7581,7 @@ export class Operator {
 			],
 			question: { questions: notice.questions },
 			...(notice.skillSave ? { skillSave: notice.skillSave } : {}),
+			...(notice.scheduleReview ? { scheduleReview: notice.scheduleReview } : {}),
 		}
 		this.emit({ kind: 'permission', request })
 	}
@@ -7690,7 +7800,7 @@ export class Operator {
 					kind: 'update',
 					projectId: project.view.id,
 					sessionId: session.view.id,
-					update: params.update,
+					update: params.update ? withPlainProgress(params.update) : params.update,
 				})
 				if (
 					session.liveInputs?.size &&

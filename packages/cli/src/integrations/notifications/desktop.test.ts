@@ -206,4 +206,9 @@ describe('what a notification says', () => {
 		expect(sanitizeLine('x'.repeat(300), 10)).toBe(`${'x'.repeat(9)}…`)
 		expect(summaryOf('\n\n# Result\nsecond line')).toBe('Result')
 	})
+
+	it('strips tag characters and variation selectors', () => {
+		const text = `a${String.fromCodePoint(0xe0041)}b${String.fromCodePoint(0xfe0f)}c${String.fromCodePoint(0xe0100)}d`
+		expect(sanitizeLine(text, 100)).toBe('abcd')
+	})
 })

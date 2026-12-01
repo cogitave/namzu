@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { Command } from 'commander'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { removeTempDir } from './__fixtures__/temp-dir.js'
-import { runCli } from './cli.js'
+import { printModeArgs, runCli } from './cli.js'
 
 /** Error text is wrapped at word boundaries; compare it as a sentence. */
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -89,6 +91,91 @@ describe('runCli', () => {
 		expect(flat(stderr)).toContain('already names one')
 	})
 
+	it('refuses --worktree on a subcommand instead of ignoring it', async () => {
+		expect(await invoke(['-w', 'one', 'providers', 'list', '--json'])).toBe(64)
+		expect(stderr).toContain('--worktree apply to the interactive TUI, not this subcommand')
+	})
+
+	it('refuses --worktree on drain', async () => {
+		expect(await invoke(['-w', 'x', 'drain'])).toBe(64)
+		expect(flat(stderr)).toContain('does not apply to this command')
+	})
+
+	it('reads --worktree before exec as a root option in print mode', () => {
+		const program = new Command()
+		const cases: [string[], string[]][] = [
+			[
+				['-p', '--trust', '-w', 'zz', 'hi'],
+				['-w', 'zz', 'exec', '-p', '--trust', 'hi'],
+			],
+			[
+				['-p', 'hi', '-w'],
+				['-w', 'exec', '-p', 'hi'],
+			],
+			[
+				['--trust', '--worktree=zz', '-p', 'hi'],
+				['--worktree=zz', 'exec', '--trust', '-p', 'hi'],
+			],
+		]
+		for (const [given, expected] of cases) expect(printModeArgs(program, given)).toEqual(expected)
+	})
+
+	describe('-p with --worktree', () => {
+		const git = (cwd: string, ...args: string[]) =>
+			execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+		const saved = { home: process.env.HOME, namzu: process.env.NAMZU_HOME, cwd: process.cwd() }
+		let project: string
+
+		beforeEach(() => {
+			const root = mkdtempSync(join(tmpdir(), 'namzu-print-worktree-'))
+			tempRoots.push(root)
+			mkdirSync(join(root, 'home'))
+			mkdirSync(join(root, 'namzu'))
+			process.env.HOME = join(root, 'home')
+			process.env.NAMZU_HOME = join(root, 'namzu')
+			mkdirSync(join(root, 'repo'))
+			project = realpathSync(join(root, 'repo'))
+			git(project, 'init', '-q')
+			writeFileSync(join(project, 'a.txt'), 'a\n')
+			git(project, 'add', 'a.txt')
+			git(project, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'one')
+			process.chdir(project)
+		})
+
+		afterEach(() => {
+			process.chdir(saved.cwd)
+			process.env.HOME = saved.home
+			if (saved.namzu === undefined) process.env.NAMZU_HOME = undefined
+			else process.env.NAMZU_HOME = saved.namzu
+		})
+
+		it('makes the worktree, runs in it, keeps it and says so on stderr only', async () => {
+			// No provider is configured, so the run itself ends in an error; what is asserted is
+			// where it ran and what was left behind.
+			await invoke(['-p', '--trust', '--worktree=demo', 'hi'])
+			const line = /worktree demo \([^)]*\) is kept at (\S+?)\. Run in it again/.exec(stderr)
+			expect(line).not.toBeNull()
+			const path = line?.[1] as string
+			expect(existsSync(join(path, 'a.txt'))).toBe(true)
+			expect(git(path, 'rev-parse', '--show-toplevel')).toBe(realpathSync(path))
+			expect(stdout).not.toContain('worktree demo')
+			expect(realpathSync(process.cwd())).toBe(project)
+		})
+
+		it('reuses the worktree of the same name on the next run', async () => {
+			await invoke(['-p', '--trust', '--worktree=again', 'hi'])
+			const first = /is kept at (\S+?)\. Run in it/.exec(stderr)?.[1]
+			stderr = ''
+			await invoke(['-p', '--trust', '--worktree=again', 'hi'])
+			expect(/is kept at (\S+?)\. Run in it/.exec(stderr)?.[1]).toBe(first)
+		})
+
+		it('refuses -c with --worktree before anything is made', async () => {
+			expect(await invoke(['-c', '--worktree=nope', 'exec', 'hi'])).toBe(64)
+			expect(stderr).not.toContain('is kept at')
+		})
+	})
+
 	it('points the launch flags at their place after exec', async () => {
 		expect(await invoke(['--provider', 'zen', 'exec', 'hello'])).toBe(64)
 		expect(stderr).toContain('namzu exec --provider <value> "<prompt>"')
@@ -100,7 +187,7 @@ describe('runCli', () => {
 		stderr = ''
 		expect(await invoke(['--permission-mode', 'yolo'])).toBe(64)
 		expect(flat(stderr)).toContain(
-			'Choose one of prompt, accept-edits, plan, bypass, auto, strict.',
+			'Choose one of prompt, accept-edits, plan, bypass, auto, strict, default, acceptEdits, bypassPermissions, dontAsk.',
 		)
 	})
 

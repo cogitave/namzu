@@ -69,6 +69,12 @@ export interface CommandShell {
 	readonly source: 'override' | 'bash' | 'sh' | 'platform'
 	/** True when this is a Windows executable (Git Bash), which needs Windows-only spawn details. */
 	readonly windows?: true
+	/**
+	 * True when this is PowerShell (a scheduled script job's own choice, never the
+	 * `bash` tool's). It is run with the line as one encoded argument, not `-c`,
+	 * and `dialect` is `cmd`: the shell lexer cannot read PowerShell.
+	 */
+	readonly powershell?: true
 }
 
 /** What resolution looks at. Injected by tests to simulate a host without bash. */
@@ -81,6 +87,11 @@ export interface CommandShellProbe {
 	 * Absent or throwing means git was not found on PATH.
 	 */
 	readonly whereGit?: () => readonly string[]
+	/**
+	 * Windows only: the paths that name PowerShell, best first (`pwsh`, then
+	 * Windows PowerShell). Absent or throwing means none was found.
+	 */
+	readonly windowsPowerShell?: () => readonly string[]
 	/** Windows only: the working directory, whose own programs are never trusted. Default: `process.cwd()`. */
 	readonly cwd?: string
 }
@@ -280,6 +291,160 @@ export function findCommandShellForDialect(
 	return undefined
 }
 
+/** The interpreters a scheduled script job can record. */
+export type ScriptShellName = 'bash' | 'sh' | 'powershell'
+
+function windowsProgramName(path: string): string {
+	return (
+		path
+			.split(/[\\/]/)
+			.at(-1)
+			?.toLowerCase()
+			.replace(/\.exe$/, '') ?? ''
+	)
+}
+
+/**
+ * What `NAMZU_BASH_SHELL` names on Windows, when it is not bash or sh. A script
+ * job refuses such a value rather than ignore it, since the operator asked for
+ * that program and a different one would run instead.
+ */
+export function windowsShellOverrideProblem(env: NodeJS.ProcessEnv): string | undefined {
+	const override = env.NAMZU_BASH_SHELL
+	if (override === undefined || override === '') return undefined
+	const name = windowsProgramName(override)
+	return name === 'bash' || name === 'sh' ? undefined : name
+}
+
+/**
+ * The interpreter a scheduled script job recorded, never another one.
+ *
+ * - `bash` / `sh` off Windows: {@link findCommandShellForDialect}.
+ * - `bash` / `sh` on Windows: Git Bash. `NAMZU_BASH_SHELL` may name a
+ *   `bash.exe` or `sh.exe` by absolute path; any other program there makes the
+ *   answer "none" (see {@link windowsShellOverrideProblem}). Without the
+ *   variable, bash is Git for Windows' own (`findGitBash`, never a `bash` found
+ *   on PATH, which can be WSL's launcher) and sh is the `sh.exe` beside it.
+ * - `powershell`: Windows only. `pwsh` first, then Windows PowerShell, each by
+ *   an absolute path that is not inside the working directory.
+ *
+ * No branch falls back to a different shell. Undefined means "not here".
+ */
+export function findScriptShell(
+	name: ScriptShellName,
+	probe: CommandShellProbe,
+): CommandShell | undefined {
+	if (name === 'powershell') {
+		if (probe.platform !== 'win32') return undefined
+		const cwd = probe.cwd ?? process.cwd()
+		let candidates: readonly string[] = []
+		try {
+			candidates = probe.windowsPowerShell?.() ?? []
+		} catch {
+			return undefined
+		}
+		for (const raw of candidates) {
+			const candidate = raw.trim()
+			const program = windowsProgramName(candidate)
+			if (program !== 'pwsh' && program !== 'powershell') continue
+			if (!win32.isAbsolute(candidate) || insideDirectory(candidate, cwd)) continue
+			if (probe.isExecutable(candidate)) {
+				return { path: candidate, dialect: 'cmd', source: 'platform', powershell: true }
+			}
+		}
+		return undefined
+	}
+	if (probe.platform !== 'win32') return findCommandShellForDialect(name, probe)
+	const override = probe.env.NAMZU_BASH_SHELL
+	if (override !== undefined && override !== '') {
+		const program = windowsProgramName(override)
+		if (program !== 'bash' && program !== 'sh') return undefined
+		if (program === name) {
+			return win32.isAbsolute(override) && probe.isExecutable(override)
+				? { path: override, dialect: name, source: 'override', windows: true }
+				: undefined
+		}
+	}
+	const gitBash = findGitBash(probe)
+	if (gitBash === undefined) return undefined
+	if (name === 'bash') return { path: gitBash, dialect: 'bash', source: 'bash', windows: true }
+	const sh = win32.join(win32.dirname(gitBash), 'sh.exe')
+	return probe.isExecutable(sh)
+		? { path: sh, dialect: 'sh', source: 'sh', windows: true }
+		: undefined
+}
+
+/**
+ * The shell a script job gets when none is named: bash, and on Windows without
+ * Git Bash, PowerShell. The caller records the answer in the job.
+ */
+export function defaultScriptShellName(probe: CommandShellProbe): ScriptShellName {
+	return probe.platform === 'win32' && findScriptShell('bash', probe) === undefined
+		? 'powershell'
+		: 'bash'
+}
+
+/** `where.exe pwsh`, then Windows PowerShell's fixed path, both by absolute path. */
+function wherePowerShell(): readonly string[] {
+	const root = process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
+	const found: string[] = []
+	try {
+		found.push(
+			...execFileSync(win32.join(root, 'System32', 'where.exe'), ['pwsh'], {
+				encoding: 'utf8',
+				windowsHide: true,
+				stdio: ['ignore', 'pipe', 'ignore'],
+				timeout: 5000,
+			}).split(/\r?\n/),
+		)
+	} catch {
+		// pwsh is not on PATH
+	}
+	found.push(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
+	return found
+}
+
+function hostScriptProbe(): CommandShellProbe {
+	return {
+		env: process.env,
+		platform: process.platform,
+		isExecutable,
+		whereGit,
+		windowsPowerShell: wherePowerShell,
+	}
+}
+
+/** {@link findScriptShell} against this host; re-checked at every confirmation and fire. */
+export function installedScriptShell(name: ScriptShellName): CommandShell | undefined {
+	return findScriptShell(name, hostScriptProbe())
+}
+
+/** {@link defaultScriptShellName} against this host. */
+export function hostDefaultScriptShellName(): ScriptShellName {
+	return defaultScriptShellName(hostScriptProbe())
+}
+
+/** The longest PowerShell script one process can be given (Windows allows 32,767 characters on a command line). */
+export const POWERSHELL_MAX_SCRIPT_CHARS = 8000
+
+/** Output is read as UTF-8, so the console is told to write it. */
+const POWERSHELL_PROLOGUE = '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n'
+
+/**
+ * PowerShell's argv for one script: the script as a single base64 argument
+ * (UTF-16LE), so nothing in it is ever parsed as a command line.
+ */
+export function powershellArgs(script: string): readonly string[] {
+	return [
+		'-NoProfile',
+		'-NonInteractive',
+		'-OutputFormat',
+		'Text',
+		'-EncodedCommand',
+		Buffer.from(POWERSHELL_PROLOGUE + script, 'utf16le').toString('base64'),
+	]
+}
+
 function isExecutable(path: string): boolean {
 	try {
 		accessSync(path, constants.X_OK)
@@ -337,6 +502,7 @@ export function hostShellSpawn(
 	readonly env: NodeJS.ProcessEnv
 } {
 	if (shell.path === undefined) return { file: undefined, args: [command], env }
+	if (shell.powershell === true) return { file: shell.path, args: powershellArgs(command), env }
 	if (shell.dialect !== 'bash') return { file: shell.path, args: ['-c', command], env }
 	const clean = withoutBashStartup(env)
 	// Git for Windows: the line is read as bash, so `>nul` must already have

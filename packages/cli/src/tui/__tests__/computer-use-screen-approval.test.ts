@@ -1,12 +1,41 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { QuestionAnswer, QuestionFn } from '../agent.js'
-import { screenApprover, screenQuestionApp } from '../computer-use-screen-approval.js'
+import {
+	SCREEN_NEEDS_PERSON,
+	screenApprover,
+	screenQuestionApp,
+} from '../computer-use-screen-approval.js'
 
 const subject = { app: 'Editor', exe: 'editor.exe' }
 
 describe('the one question computer use asks', () => {
 	it('is unavailable where nobody can answer, so the run parks instead of asking', async () => {
 		await expect(screenApprover(() => undefined)(subject)).resolves.toBe('unavailable')
+	})
+
+	it('is refused at once, in plain words, where the host has nobody to ask, and never asks', async () => {
+		const ask = vi.fn<QuestionFn>(async () => ({ kind: 'answer', selectedOptionIds: ['allow'] }))
+		await expect(
+			screenApprover(
+				() => ask,
+				() => true,
+			)(subject),
+		).resolves.toEqual({
+			kind: 'refused',
+			reason: SCREEN_NEEDS_PERSON,
+		})
+		await expect(
+			screenApprover(
+				() => undefined,
+				() => true,
+			)(subject),
+		).resolves.toEqual({
+			kind: 'refused',
+			reason: SCREEN_NEEDS_PERSON,
+		})
+		expect(ask).not.toHaveBeenCalled()
+		expect(SCREEN_NEEDS_PERSON).toMatch(/needs a person/)
+		expect(SCREEN_NEEDS_PERSON).toMatch(/terminal app/)
 	})
 
 	it.each([

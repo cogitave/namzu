@@ -10,12 +10,13 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { installedCommandShellForDialect } from '@namzu/sdk'
+import { hostDefaultScriptShellName, installedScriptShell } from '@namzu/sdk'
 import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
 import { EXIT_OK, EXIT_USAGE } from '../../exit-codes.js'
 import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
 import type { PermissionsConfig } from '../../permissions/rules.js'
+import { CLI_VERSION } from '../../version.js'
 import {
 	type JobRequest,
 	JobRequestError,
@@ -40,12 +41,21 @@ import {
 	isPresetName,
 } from '../policy.js'
 import { verifyScheduledScript } from '../script-check.js'
-import { scriptShellUnavailableReason } from '../script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	SCRIPT_SHELLS,
+	type ScriptShellName,
+	isScriptShellName,
+	scriptShellUnavailableReason,
+} from '../script-shell.js'
+import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
 import { readState } from '../store/state.js'
-import type { ScheduleJob, ScheduleRunKind } from '../types.js'
+import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
+import { folderMcpServers } from '../watch/connector.js'
+import { describeServer, serverSpecDigest } from '../watch/server.js'
 import {
 	type ParsedArgs,
 	flag,
@@ -69,6 +79,7 @@ export const ADD_FLAGS = [
 	'unmatched',
 	'execution',
 	'tz',
+	'expires',
 	'model',
 	'effort',
 	'max-iterations',
@@ -100,6 +111,11 @@ export const ADD_FLAGS = [
 	'gate-timeout',
 	'no-gate!',
 	'delivery',
+	'deliver-to',
+	'watch',
+	'watch-resource',
+	'watch-min-interval',
+	'watch-max-events',
 ] as const
 
 const RUN_KINDS: readonly ScheduleRunKind[] = ['agent', 'script', 'script+agent']
@@ -342,11 +358,93 @@ function promptOf(args: ParsedArgs): string {
 	throw new JobRequestError('--prompt (or --prompt-file) is required')
 }
 
+/** `--deliver-to <name>`: the live session in the job's folder that receives each run's result. */
+async function sessionFromFlag(
+	args: ParsedArgs,
+	paths: SchedulePaths,
+	base?: ScheduleJob,
+): Promise<SessionDelivery | undefined> {
+	const name = flag(args, 'deliver-to')
+	if (name === undefined) return undefined
+	if (flag(args, 'workspace') === 'none' || (!has(args, 'folder') && base?.workspace === 'none'))
+		throw new JobRequestError('a job with no project folder has no session to hand results to')
+	return resolveSessionTarget(
+		{ home: paths.home, version: CLI_VERSION },
+		name,
+		resolve(flag(args, 'folder') ?? base?.folder.path ?? process.cwd()),
+	)
+}
+
+/**
+ * `--watch <server> --watch-resource <uri>`: wake on a change of one resource
+ * of one tool server instead of a time. The server is looked up in the job
+ * folder's own configuration now, and what it is is pinned, so the person
+ * confirms the server and not only its name. An edit that does not name a
+ * time keeps the watch (read again, so the confirmation shows the server as
+ * it is today); `--when` turns the job back into a timed one.
+ */
+function watchFrom(
+	args: ParsedArgs,
+	base: ScheduleJob | undefined,
+	runKind: ScheduleRunKind,
+): JobRequest['watch'] {
+	const names = ['watch', 'watch-resource', 'watch-min-interval', 'watch-max-events'] as const
+	const given = names.filter((name) => has(args, name))
+	const kept = base?.schedule.kind === 'watch' && !has(args, 'when') ? base.schedule : undefined
+	if (given.length === 0 && !kept) return undefined
+	if (has(args, 'when')) throw new JobRequestError('a job wakes on --when or on --watch, not both')
+	if (runKind !== 'agent') throw new JobRequestError('--watch only applies to an agent job')
+	const server = flag(args, 'watch') ?? kept?.server
+	const uri = flag(args, 'watch-resource') ?? kept?.uri
+	if (!server) throw new JobRequestError('--watch-resource needs --watch <tool server>')
+	if (!uri) throw new JobRequestError('--watch needs --watch-resource <address of the resource>')
+	const folder = resolve(flag(args, 'folder') ?? base?.folder.path ?? process.cwd())
+	let servers: ReturnType<typeof folderMcpServers>
+	try {
+		servers = folderMcpServers(folder)
+	} catch (error) {
+		throw new JobRequestError(
+			`the tool servers of ${folder} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+		)
+	}
+	const definition = servers?.[server]
+	if (!definition) {
+		const known = Object.keys(servers ?? {})
+		throw new JobRequestError(
+			`there is no tool server "${server}" in the configuration of ${folder}${known.length > 0 ? ` (it has: ${known.join(', ')})` : ''}`,
+		)
+	}
+	if (definition.requireApproval) {
+		throw new JobRequestError(
+			`the tool server "${server}" asks for approval before use, and nobody can answer for a watch`,
+		)
+	}
+	const gap = parseMs('--watch-min-interval', flag(args, 'watch-min-interval'))
+	const most = parseCount('--watch-max-events', flag(args, 'watch-max-events'))
+	return {
+		server,
+		uri,
+		...(gap !== undefined
+			? { minIntervalMs: gap }
+			: kept
+				? { minIntervalMs: kept.minIntervalMs }
+				: {}),
+		...(most !== undefined
+			? { maxEventsPerHour: most }
+			: kept
+				? { maxEventsPerHour: kept.maxEventsPerHour }
+				: {}),
+		serverDigest: serverSpecDigest(definition),
+		serverSummary: describeServer(definition),
+	}
+}
+
 function requestFrom(
 	args: ParsedArgs,
 	name: string,
 	base?: ScheduleJob,
 	waiverRunIds: readonly string[] = [],
+	session?: SessionDelivery,
 ): JobRequest {
 	const notifyFinished = flag(args, 'notify-finished')
 	if (notifyFinished !== undefined && notifyFinished !== 'true' && notifyFinished !== 'false') {
@@ -389,6 +487,9 @@ function requestFrom(
 	const model = flag(args, 'model')
 	const effort = flag(args, 'effort')
 	const tz = flag(args, 'tz') ?? (base?.schedule.kind === 'cron' ? base.schedule.tz : undefined)
+	const expiresFlag = flag(args, 'expires')
+	if (expiresFlag === 'never' && !base)
+		throw new JobRequestError('--expires never needs an existing job')
 	const kindFlag = flag(args, 'kind')
 	if (kindFlag !== undefined && !isRunKind(kindFlag)) {
 		throw new JobRequestError(`--kind is ${RUN_KINDS.join(', ')}`)
@@ -400,9 +501,13 @@ function requestFrom(
 	const workspace = workspaceFlag === 'project' ? undefined : (workspaceFlag ?? base?.workspace)
 	const deliveryFlag = flag(args, 'delivery')
 	if (deliveryFlag !== undefined && deliveryFlag !== 'none')
-		throw new JobRequestError('--delivery is none (only when editing a source-bound job)')
+		throw new JobRequestError(
+			'--delivery is none (only when editing a job with a source conversation or a session)',
+		)
 	if (deliveryFlag === 'none' && !base)
 		throw new JobRequestError('--delivery none needs an existing job')
+	if (deliveryFlag === 'none' && session)
+		throw new JobRequestError('--delivery none and --deliver-to cannot be combined')
 	if (workspace === 'none' && has(args, 'folder'))
 		throw new JobRequestError('--workspace none cannot be combined with --folder')
 	if (workspaceFlag === 'project' && base?.workspace === 'none' && !has(args, 'folder'))
@@ -430,15 +535,17 @@ function requestFrom(
 		)
 	}
 	const shellFlag = flag(args, 'shell')
-	if (shellFlag !== undefined && shellFlag !== 'bash' && shellFlag !== 'sh') {
-		throw new JobRequestError('--shell is bash or sh')
+	if (shellFlag !== undefined && !isScriptShellName(shellFlag)) {
+		throw new JobRequestError(`--shell is ${SCRIPT_SHELLS.join(', ')}`)
 	}
 	const scriptGiven = has(args, 'script') || has(args, 'script-file')
 	const scriptBody = scriptGiven ? scriptBodyOf(args) : base?.script?.body
-	const shell = shellFlag ?? base?.script?.shell
-	if (runKind !== 'agent' && shell === undefined) {
-		throw new JobRequestError('--shell bash|sh is required for a script or script+agent job')
-	}
+	// Not given: bash, or PowerShell on Windows without Git Bash. The choice is
+	// recorded in the job, shown at confirmation and bound by its digest.
+	const shell =
+		shellFlag ??
+		base?.script?.shell ??
+		(runKind !== 'agent' ? hostDefaultScriptShellName() : undefined)
 	const scriptTimeoutMs =
 		parseMs('--script-timeout', flag(args, 'script-timeout')) ?? base?.script?.timeoutMs
 	const scriptReportFlag = flag(args, 'script-report')
@@ -500,6 +607,7 @@ function requestFrom(
 		)
 	}
 	const gate = gateInput(args, runKind, base)
+	const watch = watchFrom(args, base, runKind)
 	return {
 		name,
 		prompt,
@@ -509,18 +617,23 @@ function requestFrom(
 					runKind,
 					script: {
 						body: scriptBody ?? '',
-						shell: shell as 'bash' | 'sh',
+						shell: shell as ScriptShellName,
 						...(scriptTimeoutMs !== undefined ? { timeoutMs: scriptTimeoutMs } : {}),
 						...(scriptReport ? { report: scriptReport } : {}),
 					},
 				}
 			: {}),
 		when: flag(args, 'when') ?? '',
+		...(watch ? { watch } : {}),
 		...(!flag(args, 'when') && !flag(args, 'tz') && base ? { spec: base.schedule } : {}),
 		...(workspace === 'none'
 			? { workspace }
 			: { folder: resolve(flag(args, 'folder') ?? base?.folder.path ?? process.cwd()) }),
-		...(base?.delivery && deliveryFlag !== 'none' ? { delivery: base.delivery } : {}),
+		...(session
+			? { delivery: session }
+			: base?.delivery && deliveryFlag !== 'none'
+				? { delivery: base.delivery }
+				: {}),
 		...(base?.deliveryWaiverRunIds?.length || waiverRunIds.length
 			? {
 					deliveryWaiverRunIds: [
@@ -529,6 +642,13 @@ function requestFrom(
 				}
 			: {}),
 		...(tz ? { tz } : {}),
+		// A new time box, or the job's own kept; `--expires never` removes it.
+		// When the schedule changes the kept one is checked against it again.
+		...(expiresFlag !== undefined && expiresFlag !== 'never'
+			? { expires: expiresFlag }
+			: expiresFlag === undefined && base?.expiresAt
+				? { expiresAt: base.expiresAt }
+				: {}),
 		permissions: chosenPermissions,
 		budget,
 		...(runKind === 'script'
@@ -605,14 +725,14 @@ async function confirmOnTerminal(
 	// digest (the exact text cannot change unnoticed) and freshly against
 	// current config-file denies (see `runFire`).
 	if (job.runKind && job.runKind !== 'agent' && job.script) {
-		const selectedShell = installedCommandShellForDialect(job.script.shell)
+		const selectedShell = installedScriptShell(job.script.shell)
 		if (!selectedShell) throw new JobRequestError(scriptShellUnavailableReason(job.script.shell))
 		const scriptPolicy = compileScriptCheckPolicy(job.permissions, {
 			layers,
 			namzuHome: paths.home,
 			folder: job.folder,
 		})
-		const checked = verifyScheduledScript(job.script.body, selectedShell.dialect, scriptPolicy)
+		const checked = verifyScheduledScript(job.script.body, job.script.shell, scriptPolicy)
 		if (!checked.ok) {
 			throw new JobRequestError(
 				`the ${job.runKind === 'script' ? 'script' : 'wake-gate script'} was refused: ${checked.reason}`,
@@ -631,12 +751,16 @@ async function confirmOnTerminal(
 			.join('\n')
 	if (job.runKind && job.runKind !== 'agent' && job.script) {
 		const scriptRules =
-			job.runKind === 'script'
-				? 'shell commands are checked against the scheduled-run floor and deny rules; interpreter code (for example, Python) is not parsed and must be reviewed by you'
-				: 'the scheduled-run floor and every deny rule apply to the gate, and the permission set governs the agent phase'
+			job.script.shell === 'powershell'
+				? job.runKind === 'script'
+					? POWERSHELL_REVIEW_NOTE
+					: `${POWERSHELL_REVIEW_NOTE}; the permission set governs the agent phase`
+				: job.runKind === 'script'
+					? 'shell commands are checked against the scheduled-run floor and deny rules; interpreter code (for example, Python) is not parsed and must be reviewed by you'
+					: 'the scheduled-run floor and every deny rule apply to the gate, and the permission set governs the agent phase'
 		ctx.formatter.info(
 			visibleScheduleMessage(
-				`${job.runKind === 'script' ? 'Script' : 'Wake-gate script'} (${job.script.shell}, shell checks passed)\n${indented(job.script.body)}\nThe stored source runs as entered; ${scriptRules}`,
+				`${job.runKind === 'script' ? 'Script' : 'Wake-gate script'} (${job.script.shell}${job.script.shell === 'powershell' ? '' : ', shell checks passed'})\n${indented(job.script.body)}\nThe stored source runs as entered; ${scriptRules}`,
 			),
 		)
 	}
@@ -692,7 +816,8 @@ export async function addCommand(ctx: CommandContext, argv: readonly string[]): 
 		if (has(args, 'delivery'))
 			throw new JobRequestError('--delivery none only applies to schedule edit')
 		const now = new Date()
-		const built = buildJob(requestFrom(args, name), {
+		const session = await sessionFromFlag(args, paths)
+		const built = buildJob(requestFrom(args, name, undefined, [], session), {
 			paths,
 			config: ctx.config,
 			now,
@@ -752,7 +877,7 @@ function deliveryWaiverLines(paths: SchedulePaths, job: ScheduleJob): string[] {
 	)
 	if (pending.length === 0) return []
 	return [
-		`Pending result${pending.length === 1 ? '' : 's'} (${pending.length}) will stay in schedule history but will not appear in the old source conversation. Its script state will advance when the scheduler settles it.`,
+		`Pending result${pending.length === 1 ? '' : 's'} (${pending.length}) will stay in schedule history but will not appear in the old source conversation or session. Its script state will advance when the scheduler settles it.`,
 		...pending.slice(0, 3).map((item) => {
 			const result = item.result
 			const finding =
@@ -787,7 +912,8 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		if (detaching && !current.delivery && waiverRunIds.length === 0)
 			throw new JobRequestError('this job has no source binding or pending source result to detach')
 		const now = new Date()
-		const rebuilt = buildJob(requestFrom(args, current.name, current, waiverRunIds), {
+		const session = await sessionFromFlag(args, paths, current)
+		const rebuilt = buildJob(requestFrom(args, current.name, current, waiverRunIds, session), {
 			paths,
 			config: ctx.config,
 			now,

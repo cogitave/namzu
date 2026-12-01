@@ -270,7 +270,7 @@ are request-only. They are:
   without the optional
   `readWitness`/`recordFullRead` methods establishes no read entries, and neither
   does a resumed conversation until something reads a file again: the replay
-  below rebuilds bodies from `write` and `edit` calls only.
+  below rebuilds bodies from `write` and `edit` calls only (a successful `notebook_edit` only drops the notebook body a read showed).
 - **Owned delegated work:** `CompletionInbox.describeRunningWork()` (request-only)
   and `describeSettledWork()` (recorded, once per task that finished) observe up
   to sixteen owned tasks without claiming or draining them;

@@ -1,5 +1,6 @@
 import {
 	appendFileSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -34,7 +35,12 @@ afterEach(() => removeTempDir(root))
 async function run(
 	verb: PluginRecordVerb,
 	args: string[],
-	options: { trusted?: boolean; loadingOn?: boolean } = {},
+	options: {
+		trusted?: boolean
+		loadingOn?: boolean
+		blocked?: string[]
+		allowed?: string[]
+	} = {},
 ): Promise<{ code: number; out: string; err: string; json: () => Record<string, any> }> {
 	let out = ''
 	let err = ''
@@ -49,6 +55,8 @@ async function run(
 		namzuHome: home,
 		isTrusted: () => options.trusted ?? true,
 		loadingOn: options.loadingOn ?? true,
+		...(options.blocked !== undefined ? { blockedMarketplaces: options.blocked } : {}),
+		...(options.allowed !== undefined ? { allowedMarketplaces: options.allowed } : {}),
 	}
 	const code = await runPluginRecords(verb, args, deps)
 	return { code, out, err, json: () => JSON.parse(out) }
@@ -263,6 +271,22 @@ describe('a plugin that will not load', () => {
 		expect((await run('details', ['ledger@mkt', '--json'])).json().origin).toEqual({
 			marketplace: 'mkt',
 		})
+	})
+})
+
+describe('namzu plugin enable when the marketplace is refused', () => {
+	it('will not turn a plugin on once its marketplace source is blocked or not allowed, and still turns it off', async () => {
+		installFixture(home, { id: 'ledger@m' })
+		addMarketplace(home, 'm')
+		const dir = join(home, 'catalogs', 'm')
+		for (const options of [{ blocked: [dir] }, { blocked: ['*'] }, { allowed: ['acme/*'] }]) {
+			const result = await run('enable', ['ledger@m'], options)
+			expect(result.code, JSON.stringify(options)).toBe(77)
+			expect(result.err).toContain('ledger@m was not loaded')
+		}
+		expect(existsSync(recordLayerPath('user', { home, cwd }))).toBe(false)
+		expect((await run('enable', ['ledger@m'], { allowed: [dir] })).code).toBe(0)
+		expect((await run('disable', ['ledger@m'], { blocked: ['*'] })).code).toBe(0)
 	})
 })
 

@@ -19,6 +19,7 @@
 
 import { dirname, join } from 'node:path'
 import {
+	POWERSHELL_MAX_SCRIPT_CHARS,
 	SCHEDULE_CATCH_UP_WINDOW_MS,
 	type ScheduleSpec,
 	countOccurrences,
@@ -26,7 +27,10 @@ import {
 	generateScheduleJobId,
 	hostTimeZone,
 	installedCommandShellForDialect,
+	installedScriptShell,
+	parseScheduleExpiry,
 	parseScheduleSpec,
+	parseWatchSpec,
 	upcomingFireTimes,
 	validateTimeZone,
 } from '@namzu/sdk'
@@ -50,7 +54,12 @@ import {
 	allowsCommands,
 	expandPermissions,
 } from './policy.js'
-import { scriptShellUnavailableReason } from './script-shell.js'
+import {
+	POWERSHELL_REVIEW_NOTE,
+	type ScriptShellName,
+	isScriptShellName,
+	scriptShellUnavailableReason,
+} from './script-shell.js'
 import { computeProjectDigest } from './store/digest.js'
 import { JOB_NAME, jobSecurityDigest } from './store/jobs.js'
 import type { ConfirmationSurface, ScheduleBudget, ScheduleJob, ScheduleRunKind } from './types.js'
@@ -77,6 +86,20 @@ export interface JobRequest {
 	/** Unused (kept empty) for a pure `script` job; the agent's instruction otherwise. */
 	readonly prompt: string
 	readonly when: string
+	/**
+	 * Wake on an update of one resource of one tool server instead of a time.
+	 * Agent jobs only; `when` and `spec` are then ignored. `serverDigest` and
+	 * `serverSummary` are what the server was when the request was made, taken
+	 * from the configuration by the caller, never from a proposal.
+	 */
+	readonly watch?: {
+		readonly server: string
+		readonly uri: string
+		readonly minIntervalMs?: number
+		readonly maxEventsPerHour?: number
+		readonly serverDigest: string
+		readonly serverSummary: string
+	}
 	/** A spec already parsed (an edit that keeps its schedule); `when` is then ignored. */
 	readonly spec?: ScheduleSpec
 	/** Required for project jobs. Omitted when `workspace` is `'none'`. */
@@ -86,6 +109,13 @@ export interface JobRequest {
 	readonly delivery?: ScheduleJob['delivery']
 	readonly deliveryWaiverRunIds?: readonly string[]
 	readonly tz?: string
+	/**
+	 * A time box in words (`in 7d`, `at 2026-12-31 17:00`), turned into one
+	 * absolute instant here. Wins over `expiresAt`.
+	 */
+	readonly expires?: string
+	/** A time box already resolved (an edit that keeps it); checked against the schedule again. */
+	readonly expiresAt?: string
 	readonly permissions: PermissionInput
 	readonly budget?: Partial<ScheduleBudget>
 	/** `provider` or `provider/model`; absent: the operator's configured primary. */
@@ -105,7 +135,7 @@ export interface JobRequest {
 	/** Required when `runKind` is `'script'` or `'script+agent'` (the wake-gate). */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: ScriptShellName
 		readonly timeoutMs?: number
 		readonly report?: 'json-v1'
 	}
@@ -265,22 +295,24 @@ export function buildJob(
 			)
 		}
 	}
-	// Native (non-WSL) Windows resolves the `bash` tool's shell to `cmd.exe`,
-	// read only as a loose `sh`-dialect approximation — an acceptable bar for
-	// a human watching a live turn, not for a whole script body confirmed
-	// once and never reviewed again. WSL is unaffected: a WSL process reports
-	// `platform: 'linux'`, since `__fire` there runs inside the distro.
-	if (runKind !== 'agent' && process.platform === 'win32') {
-		throw new JobRequestError(
-			`a ${runKind} job is not supported on native Windows yet: its script would run through cmd.exe, read only as a loose approximation the floor cannot fully verify. Use WSL, where a job’s script runs on the Linux side, or an agent job.`,
-		)
-	}
-	if (
-		runKind !== 'agent' &&
-		request.script &&
-		!installedCommandShellForDialect(request.script.shell)
-	) {
-		throw new JobRequestError(scriptShellUnavailableReason(request.script.shell))
+	// The job records the interpreter it was confirmed for (bash or sh, which is
+	// Git Bash on native Windows, or powershell). A host that lacks it refuses
+	// the job; nothing here substitutes another shell.
+	if (runKind !== 'agent' && request.script) {
+		if (!isScriptShellName(request.script.shell)) {
+			throw new JobRequestError('the script shell is bash, sh or powershell')
+		}
+		if (!installedScriptShell(request.script.shell)) {
+			throw new JobRequestError(scriptShellUnavailableReason(request.script.shell))
+		}
+		if (
+			request.script.shell === 'powershell' &&
+			request.script.body.length > POWERSHELL_MAX_SCRIPT_CHARS
+		) {
+			throw new JobRequestError(
+				`a powershell script is at most ${POWERSHELL_MAX_SCRIPT_CHARS} characters (it is passed to PowerShell as one argument); keep the job's script short and call a script file it names`,
+			)
+		}
 	}
 	const permissions = (() => {
 		try {
@@ -333,6 +365,14 @@ export function buildJob(
 		if (!checked.ok) throw new JobRequestError(checked.reason)
 		return { path, canonical: checked.canonical }
 	})()
+	if (request.delivery?.kind === 'session') {
+		if (request.workspace === 'none')
+			throw new JobRequestError('a job with no project folder has no session to hand results to')
+		if (request.delivery.folder !== folder.canonical)
+			throw new JobRequestError(
+				"the session the job hands results to is not in the job's folder; name it again with --deliver-to",
+			)
+	}
 	const extra = (permissions.additionalDirectories ?? []).map((dir) => {
 		const checked = checkJobFolder(dir, {
 			namzuHome: context.paths.home,
@@ -342,12 +382,46 @@ export function buildJob(
 		return checked.canonical
 	})
 	const tz = validateTimeZone(request.tz ?? hostTimeZone())
+	if (request.watch && runKind !== 'agent') {
+		throw new JobRequestError('a watch only applies to an agent job')
+	}
 	let spec: ScheduleSpec
 	try {
-		spec = request.spec ?? parseScheduleSpec(request.when, { now: context.now, tz })
+		spec = request.watch
+			? parseWatchSpec({
+					server: request.watch.server,
+					uri: request.watch.uri,
+					...(request.watch.minIntervalMs !== undefined
+						? { minIntervalMs: request.watch.minIntervalMs }
+						: {}),
+					...(request.watch.maxEventsPerHour !== undefined
+						? { maxEventsPerHour: request.watch.maxEventsPerHour }
+						: {}),
+				})
+			: (request.spec ?? parseScheduleSpec(request.when, { now: context.now, tz }))
+		if (spec.kind === 'watch' && !request.watch) {
+			throw new JobRequestError('a watch needs its server pinned; pass the watch, not a schedule')
+		}
 	} catch (error) {
 		throw new JobRequestError(error instanceof Error ? error.message : String(error))
 	}
+	const expiresAt = (() => {
+		try {
+			if (request.expires !== undefined)
+				return parseScheduleExpiry(request.expires, spec, { now: context.now, tz })
+			if (request.expiresAt === undefined) return undefined
+			// Kept across an edit: it must still be ahead, and after the first run
+			// the schedule has now.
+			return parseScheduleExpiry(`at ${request.expiresAt}`, spec, { now: context.now, tz })
+		} catch (error) {
+			const text = error instanceof Error ? error.message : String(error)
+			throw new JobRequestError(
+				request.expires === undefined
+					? `${text} (the job's expiry; give a new one with expires, or never to remove it)`
+					: text,
+			)
+		}
+	})()
 	const limits = context.config.limits ?? {}
 	const budget: ScheduleBudget = {
 		maxIterations: positive(
@@ -389,6 +463,15 @@ export function buildJob(
 			...(request.gate ? { gate: request.gate as NonNullable<ScheduleJob['gate']> } : {}),
 			delivery: request.delivery,
 			deliveryWaiverRunIds: request.deliveryWaiverRunIds,
+			...(expiresAt ? { expiresAt } : {}),
+			...(request.watch
+				? {
+						watch: {
+							serverDigest: request.watch.serverDigest,
+							serverSummary: request.watch.serverSummary,
+						},
+					}
+				: {}),
 		}),
 		kind: 'schedule-job',
 		id,
@@ -435,6 +518,14 @@ export function buildJob(
 		folder,
 		trust: null,
 		schedule: spec,
+		...(request.watch
+			? {
+					watch: {
+						serverDigest: request.watch.serverDigest,
+						serverSummary: request.watch.serverSummary,
+					},
+				}
+			: {}),
 		permissions: {
 			...permissions,
 			...(extra.length > 0 ? { additionalDirectories: extra } : {}),
@@ -449,6 +540,7 @@ export function buildJob(
 					},
 				}),
 		catchUp: { windowMs: SCHEDULE_CATCH_UP_WINDOW_MS },
+		...(expiresAt ? { expiresAt } : {}),
 		notify: {
 			finished: request.notifyOnFinish ?? true,
 			failed: true,
@@ -547,6 +639,8 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 					}
 				: rebuilt.folder,
 		schedule: rebuilt.schedule,
+		watch: rebuilt.watch,
+		expiresAt: rebuilt.expiresAt,
 		permissions: rebuilt.permissions,
 		budget: rebuilt.budget,
 		// Keep an older pure script's real (unused) model field across edits,
@@ -563,6 +657,9 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 /** At most how many times a day the schedule fires (the busiest of the next seven days). */
 export function runsPerDay(spec: ScheduleSpec, now: Date): number {
 	if (spec.kind === 'at') return 1
+	// At most one run per gap, and no more updates than the hour's limit let through.
+	if (spec.kind === 'watch')
+		return Math.min(Math.floor((24 * 60 * 60_000) / spec.minIntervalMs), spec.maxEventsPerHour * 24)
 	if (spec.kind === 'every') return Math.ceil((24 * 60 * 60_000) / spec.everyMs)
 	let most = 0
 	for (let d = 0; d < 7; d++) {
@@ -609,10 +706,27 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 				]
 			: []),
 		`When        ${describeSchedule(job.schedule, { tz })}`,
-		`Next        ${next.length > 0 ? next.join(' · ') : 'never'}`,
+		`Next        ${job.schedule.kind === 'watch' ? 'when the resource next changes' : next.length > 0 ? next.join(' · ') : 'never'}`,
+		...(job.schedule.kind === 'watch' && job.watch
+			? [
+					`Watch       tool server "${job.schedule.server}" (${job.watch.serverSummary}), resource ${job.schedule.uri}`,
+					`            pinned to that server definition (${job.watch.serverDigest.slice(0, 12)}); a different one holds the watch until you confirm again`,
+					'            the scheduler reads the resource on each change and shows the run its content as quoted data, never as your instruction (up to 4,000 characters); the first read sets the baseline, so only later changes run',
+				]
+			: []),
+		...(job.expiresAt
+			? [
+					`Expires     ${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: tz }).format(new Date(job.expiresAt))} (${job.expiresAt}); no run at or after it, then the job ends`,
+				]
+			: []),
 		`Notify      ${job.notify.finished ? 'routine completion notices enabled (rate limited)' : 'no routine completed-run notice; failures still notify'}`,
 		...(job.delivery?.kind === 'source-conversation'
 			? ['Results     post back to the source conversation']
+			: []),
+		...(job.delivery?.kind === 'session'
+			? [
+					`Results     handed to the live session "${job.delivery.title}" (${job.delivery.ref}) in this folder, queued as a message that never interrupts a turn and is read as quoted output, not as your instruction`,
+				]
 			: []),
 		...(job.runKind === 'script'
 			? [
@@ -662,7 +776,9 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 			: []),
 		...(job.runKind === 'script'
 			? [
-					'Script check  shell commands meet the floor and deny rules; review interpreter code yourself',
+					job.script?.shell === 'powershell'
+						? `Script check  ${POWERSHELL_REVIEW_NOTE}`
+						: 'Script check  shell commands meet the floor and deny rules; review interpreter code yourself',
 					'Permissions   allow, ask and unmatched rules below do not constrain this script',
 				]
 			: ['Permissions']),

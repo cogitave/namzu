@@ -5,6 +5,7 @@
  * driven without a terminal. `TranscriptScreen.tsx` draws what these return.
  */
 
+import { plainOf } from './sgr-colour.js'
 import type { TranscriptMessage } from './types.js'
 
 /** Rows the screen shows before the person asks for all of them, once the conversation is longer than {@link TRANSCRIPT_SCREEN_WHOLE}. */
@@ -116,7 +117,7 @@ export function transcriptPlainText(
 		const body = [
 			message.content,
 			...(message.detail ?? []),
-			...(message.shell ? [...message.shell.stdout, ...message.shell.stderr] : []),
+			...(message.shell ? [...message.shell.stdout, ...message.shell.stderr].map(plainOf) : []),
 		].join('\n')
 		out.push(`${who}${stamp ? ` (${stamp})` : ''}:\n${body}`)
 	}

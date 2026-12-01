@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isCredentialEnvKey, scrubInheritedEnv } from '../env-scrub.js'
+import { isCredentialEnvKey, scrubInheritedEnv, setDeliberateEnvKeys } from '../env-scrub.js'
 
 /**
  * What an inherited environment is allowed to carry into a command the model
@@ -107,5 +107,23 @@ describe('scrubbing an inherited environment', () => {
 			// biome-ignore lint/performance/noDelete: `process.env` is not an ordinary object — assigning `undefined` stores the STRING "undefined" and the variable stays set, which is the opposite of what this cleanup is for.
 			delete process.env.NAMZU_ENV_SCRUB_PROBE_TOKEN
 		}
+	})
+})
+
+describe('a name the host wrote on purpose', () => {
+	it('stays in the environment while an inherited one of the same shape is withheld', () => {
+		setDeliberateEnvKeys(['DEPLOY_TOKEN'])
+		try {
+			const { env, dropped } = scrubInheritedEnv({
+				DEPLOY_TOKEN: 'x',
+				OTHER_TOKEN: 'y',
+				FEATURE: '1',
+			})
+			expect(env.DEPLOY_TOKEN).toBe('x')
+			expect(dropped).toEqual(['OTHER_TOKEN'])
+		} finally {
+			setDeliberateEnvKeys([])
+		}
+		expect(scrubInheritedEnv({ DEPLOY_TOKEN: 'x' }).dropped).toEqual(['DEPLOY_TOKEN'])
 	})
 })

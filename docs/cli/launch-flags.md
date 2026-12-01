@@ -33,7 +33,7 @@ Five options choose how one interactive session starts. They are written before 
 | `--model <id>` | the model for this launch | a model id the provider offers |
 | `--effort <level>` | the reasoning effort | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
 | `--fast` | fast inference, on for the first session | none; Anthropic and OpenAI models that offer it (`/fast` explains), billed at a multiple of the standard rate or using more of a Codex subscription's allowance |
-| `--permission-mode <mode>` | the permission mode | `prompt`, `accept-edits`, `plan`, `bypass`, `auto`, `strict` ([Permission modes](permission-modes.md)) |
+| `--permission-mode <mode>` | the permission mode | `prompt`, `accept-edits`, `plan`, `bypass`, `auto`, `strict`; also `default`, `acceptEdits`, `bypassPermissions`, `dontAsk` ([Permission modes](permission-modes.md)) |
 
 Two switches change what Shift+Tab may reach rather than where the session starts. `--dangerously-skip-permissions` starts in `bypass`, and `--allow-dangerously-skip-permissions` keeps the launch mode but lets Shift+Tab and `/permissions` reach `bypass`; the cycle is `prompt`, `accept-edits`, `plan`, then `bypass` (only when the launch allowed it), then `auto` (unless `permissions.disableAutoMode` is set), then `prompt`. `--permission-mode bypass` counts as launching in `bypass`. `--permission-mode auto` is the classifier mode, not the old no-prompt one. A launch the settings or the root guard forbid (`permissions.disableBypassMode`, bypass as the superuser outside a sandbox) is refused with exit status 64 and a plain sentence. The first time a launch starts in `bypass` it asks `Start in bypass mode? [y/N]` once; a no starts in the ordinary mode. `--allow-dangerously-skip-permissions` is for the interactive session only; `namzu exec` does not take it.
 
@@ -54,6 +54,7 @@ These options change what one launch starts with. All are session-only: nothing 
 | `--system-prompt <text\|@file>` | replaces Namzu's own system prompt text |
 | `--tools <list>` | offers the model only these tools |
 | `-n`, `--name <name>` | names the conversation |
+| `-w`, `--worktree [name]` | starts in a managed Git worktree, see below |
 | `--bare` | minimal start, see below |
 | `--teams` | lets the `Agent` tool start named teammates for this launch, see [Teammates](teams.md) |
 | `--debug-file <path>` | writes every log record to a file |
@@ -77,6 +78,10 @@ This **removes tools**, it is not a permission rule: a tool that is not listed i
 ### `--name`
 
 `-n "billing fix"` or `--name "billing fix"` names the conversation as `/rename` does, so the resume picker, `namzu --resume "billing fix"` and the terminal title carry it. The conversation is created at once rather than at the first message. With `-c`, `-r` or `namzu resume <id>` it renames the conversation you open. In `namzu exec` and `-p` it names the conversation the run is kept in.
+
+### `--worktree`
+
+`-w` or `--worktree [name]` starts the session in the managed worktree called `name`, making it if it does not exist and reusing it if it does; with no name one is made up. Branch, base ref, sparse and linked folders follow the [worktree settings](worktrees.md#settings-for-worktrees), and the worktree is kept when you leave. Before the command only (not after `exec`). The interactive session needs a terminal. With `-p` or `exec` the one-shot run does the same: the worktree is made or reused, the turn runs with it as the working folder, and it is kept; where it stayed is written to stderr (`namzu: worktree <name> (<branch>) is kept at <path>`), so stdout stays the reply. In print mode a word after `-w` that does not start with `-` is read as the name, so write `-p "<prompt>" -w` or `--worktree=<name>` to keep the prompt unambiguous. It cannot be combined with `-c`, `-r`, `--from-pr` or `resume`, because a conversation is stored by the folder it ran in, and `drain` and other subcommands refuse it (exit 64); nothing is created when it is refused.
 
 ### `--bare`
 

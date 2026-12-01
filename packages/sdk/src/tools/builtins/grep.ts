@@ -25,6 +25,7 @@ import {
 import {
 	MAX_FILES_SEARCHED,
 	SEARCH_BUDGET_MS,
+	SEARCH_TOOL_TIMEOUT_MS,
 	hostDisplayPath,
 	ignoredHint,
 	isEntryLimit,
@@ -334,7 +335,7 @@ function isBinaryContent(buffer: Buffer): boolean {
 export const GrepTool = defineTool({
 	name: 'grep',
 	description:
-		'Searches file contents using a regular expression. By default returns the paths of matching files, newest first; output_mode "content" returns matching lines with file paths, line numbers and optional context lines, and "count" returns the number of matching lines per file. Set multiline for a pattern that spans lines and type (js, py, rust, ...) to search one kind of file. In content mode, before_context and after_context override symmetric context_lines; only_matching returns matched substrings without context. Results are paged: head_limit (default 250, 0 for none) and offset. A line over 500 characters is replaced by a notice. Searches hidden files unless include_hidden is false. Skips files that .gitignore and .ignore rules exclude unless include_ignored is set, and files the read rules of the session deny. Says when a result is limited or a search stopped early. Skips binary files, files over 5 MB, and symlinks. Choose the narrowest relevant directory. To find files by name, use glob.',
+		'Searches file contents using a regular expression. By default returns the paths of matching files, newest first; output_mode "content" returns matching lines with file paths, line numbers and optional context lines, and "count" returns the number of matching lines per file. Set multiline for a pattern that spans lines and type (js, py, rust, ...) to search one kind of file. In content mode, before_context and after_context override symmetric context_lines; only_matching returns matched substrings without context. Content and count rows are ordered by file path. Results are paged: head_limit (default 250, 0 for none) and offset. A line over 500 characters is replaced by a notice. Searches hidden files unless include_hidden is false. Skips files that .gitignore and .ignore rules exclude unless include_ignored is set, and files the read rules of the session deny. Says when a result is limited or a search stopped early. Skips binary files, files over 5 MB, and symlinks. Choose the narrowest relevant directory. To find files by name, use glob.',
 	inputSchema,
 	category: 'analysis',
 	// Declared so a path outside the turn's roots can be reviewed before the
@@ -359,7 +360,7 @@ export const GrepTool = defineTool({
 			},
 		}
 	},
-	timeoutMs: 15_000,
+	timeoutMs: SEARCH_TOOL_TIMEOUT_MS,
 
 	async execute(input, context) {
 		context.abortSignal?.throwIfAborted()
@@ -429,7 +430,8 @@ export const GrepTool = defineTool({
 		const afterContext = input.after_context ?? input.context_lines ?? 0
 		// Content lines in output order. Only content mode uses them as the
 		// result; the other modes build from `matchedFiles`.
-		const results: string[] = []
+		let results: string[] = []
+		const contentFiles: { relPath: string; lines: string[] }[] = []
 		const matchedFiles: { relPath: string; host?: string; count: number }[] = []
 		let totalMatches = 0
 		let filesSearched = 0
@@ -441,8 +443,9 @@ export const GrepTool = defineTool({
 		let timedOut = false
 		let legacyEntryLimit = false
 		let fileLimit = false
-		// A file list is ordered newest first, so the walk cannot stop at the
-		// first page: it reads a generous multiple of it, then sorts and pages.
+		// A file list is ordered newest first and content and count rows by path,
+		// so the walk cannot stop at the first page: it reads a generous multiple
+		// of it, then sorts and pages.
 		// The count includes the offset, so every page the model is told to ask
 		// for can be served.
 		const filesToCollect =
@@ -514,6 +517,7 @@ export const GrepTool = defineTool({
 					: (walked?.displayName(filePath) ??
 						hostDisplayPath(context.workingDirectory, join(lexicalRoot, relative(root, filePath))))
 
+				results = []
 				if (mode === 'content' && input.only_matching) {
 					for (const fragment of matchingFragments(content, regex, multiline)) {
 						signal?.throwIfAborted()
@@ -525,7 +529,11 @@ export const GrepTool = defineTool({
 							break
 						}
 					}
-					if (pageHasMore) break
+					if (results.length > 0) contentFiles.push({ relPath, lines: results })
+					if (contentFiles.length >= filesToCollect) {
+						enough = true
+						break
+					}
 					continue
 				}
 
@@ -574,7 +582,13 @@ export const GrepTool = defineTool({
 						count: fileMatches,
 					})
 				}
-				if (pageHasMore) break
+				if (mode === 'content' && results.length > 0) {
+					contentFiles.push({ relPath, lines: results })
+					if (contentFiles.length >= filesToCollect) {
+						enough = true
+						break
+					}
+				}
 				if (mode === 'files_with_matches' && matchedFiles.length >= filesToCollect) {
 					enough = true
 					break
@@ -605,9 +619,17 @@ export const GrepTool = defineTool({
 		// Entries as the model will page through them.
 		let entriesOut: string[]
 		if (mode === 'content') {
-			entriesOut = results
+			// By file path, so a page asked for later is the same on every run:
+			// the walk's own order is whatever the file system lists.
+			entriesOut = []
+			for (const file of [...contentFiles].sort((a, b) => byPath(a.relPath, b.relPath))) {
+				if ((beforeContext > 0 || afterContext > 0) && entriesOut.length > 0) entriesOut.push('--')
+				entriesOut.push(...file.lines)
+			}
 		} else if (mode === 'count') {
-			entriesOut = matchedFiles.map((f) => `${f.relPath}:${f.count}`)
+			entriesOut = [...matchedFiles]
+				.sort((a, b) => byPath(a.relPath, b.relPath))
+				.map((f) => `${f.relPath}:${f.count}`)
 		} else {
 			entriesOut = (await sortByNewest(matchedFiles)).map((f) => f.relPath)
 		}
@@ -647,7 +669,7 @@ export const GrepTool = defineTool({
 		const notices = [
 			...(moreRemain
 				? [
-						`[More results are available: pass offset: ${offset + headLimit} to continue, or narrow the path or pattern.${enough ? ` Files are ordered newest first among the first ${filesToCollect.toLocaleString('en-US')} that matched.` : ''}]`,
+						`[More results are available: pass offset: ${offset + headLimit} to continue, or narrow the path or pattern.${enough ? ` Files are ordered ${mode === 'files_with_matches' ? 'newest first' : 'by path'} among the first ${filesToCollect.toLocaleString('en-US')} that matched.` : ''}]`,
 					]
 				: []),
 			...(stoppedEarly
@@ -692,6 +714,11 @@ export const GrepTool = defineTool({
 /** A line past the column cap is not printed: one minified bundle would be the whole result. */
 function clipLine(line: string, kind: 'matching' | 'context'): string {
 	return line.length > MAX_LINE_COLUMNS ? `[Omitted long ${kind} line]` : line
+}
+
+/** Code-unit order, the same on every machine and locale. */
+function byPath(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0
 }
 
 /**

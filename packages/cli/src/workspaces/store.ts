@@ -16,6 +16,8 @@ export interface SavedSession {
 	readonly account?: string
 	/** The account id picked when it started, for a session with no conversation yet. */
 	readonly pickedAccount?: string
+	/** Kept at the top of the agents screen. */
+	readonly pinned?: true
 }
 
 /** A pane tree as kept: a split with its direction, ratio and two children, or one session. */
@@ -64,6 +66,8 @@ export interface SavedLayout {
 	/** The workspace that was shown. */
 	readonly focus?: { readonly workspace: number }
 	readonly sidebar?: SavedSidebar
+	/** The agents screen's own choices. */
+	readonly agents?: { readonly grouping?: 'workspace' | 'state' }
 }
 
 /** The largest tree read back, so a damaged file cannot ask for an absurd layout. */
@@ -102,6 +106,7 @@ function readSession(raw: unknown): SavedSession | undefined {
 	const pickedAccount = text(session.pickedAccount, 128)
 	return {
 		label,
+		...(session.pinned === true ? { pinned: true as const } : {}),
 		...(conversationId ? { conversationId } : {}),
 		...(account ? { account } : {}),
 		...(pickedAccount ? { pickedAccount } : {}),
@@ -251,9 +256,18 @@ export function parseLayout(raw: unknown): SavedLayout | undefined {
 			: undefined
 	const fs = index(legacy ? focus?.space : focus?.workspace)
 	const sidebar = readSidebar(body.sidebar)
+	const agentsBody =
+		typeof body.agents === 'object' && body.agents !== null
+			? (body.agents as Record<string, unknown>)
+			: undefined
+	const grouping =
+		agentsBody?.grouping === 'workspace' || agentsBody?.grouping === 'state'
+			? agentsBody.grouping
+			: undefined
 	return {
 		version: 3,
 		workspaces,
+		...(grouping ? { agents: { grouping } } : {}),
 		...(fs !== undefined && workspaces[fs] !== undefined ? { focus: { workspace: fs } } : {}),
 		...(sidebar ? { sidebar } : {}),
 	}

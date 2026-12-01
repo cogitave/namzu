@@ -1,6 +1,9 @@
 import { resolve } from 'node:path'
 
+import { hookModuleRecovery } from '@namzu/sdk'
+
 import { planSettingChange } from '../config/setting-cli.js'
+import { runsInsideSession } from '../integrations/peers/process-ancestry.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 import { isTrusted } from '../integrations/trust/store.js'
 
@@ -13,6 +16,7 @@ import { createFormatter } from '../output/index.js'
 import { askYesNo } from '../schedule/commands/confirm-prompt.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { PLUGIN_ACTIONS } from './actions/small.js'
+import { PLUGIN_INIT_HELP, runPluginInit } from './plugin-init.js'
 import {
 	MARKETPLACE_VERBS,
 	PLUGIN_INSTALL_HELP,
@@ -44,6 +48,7 @@ export const PLUGIN_VALIDATE_EXIT = {
 
 const HELP = [
 	'Usage: namzu plugin validate [--json] [--] [path]',
+	'       namzu plugin init <name>   (write a new plugin folder; see below)',
 	'       namzu plugin list | details <id> | enable <id> | disable <id>   (installed plugins)',
 	'       namzu plugin install | uninstall | update | prune | marketplace   (see below)',
 	'',
@@ -70,6 +75,8 @@ const HELP = [
 	'  66  the folder could not be read',
 	'  64  the command line is wrong',
 	'',
+	PLUGIN_INIT_HELP,
+	'',
 	PLUGIN_RECORD_HELP,
 	'',
 	PLUGIN_INSTALL_HELP,
@@ -90,7 +97,7 @@ function parseArgs(rawArgs: readonly string[]): ParsedArgs {
 			error:
 				sub === undefined
 					? 'plugin needs a subcommand: validate, list, details, enable or disable. Run `namzu plugin --help`.'
-					: `unknown plugin subcommand: ${sub}. The ones there are: validate, ${PLUGIN_RECORD_VERBS.join(', ')}, ${PLUGIN_INSTALL_VERBS.join(', ')}, marketplace (${MARKETPLACE_VERBS.join(', ')}).`,
+					: `unknown plugin subcommand: ${sub}. The ones there are: validate, init, ${PLUGIN_RECORD_VERBS.join(', ')}, ${PLUGIN_INSTALL_VERBS.join(', ')}, marketplace (${MARKETPLACE_VERBS.join(', ')}).`,
 		}
 	}
 	let json = false
@@ -147,7 +154,9 @@ export function renderPluginReport(report: PluginValidationReport): string {
 	if (report.hooksModule !== undefined) {
 		const module = report.hooksModule
 		if (module.status === 'refused') {
-			lines.push(`hooks module ${oneLine(module.entry)} is not run:`)
+			lines.push(
+				`hooks module ${oneLine(module.entry)} is refused, so it is not run, and a tool call is refused while it stays refused. ${oneLine(hookModuleRecovery(report.plugin.name ?? '<name>'))}`,
+			)
 			for (const line of module.summary.refused) lines.push(`  ${oneLine(line)}`)
 		} else if (module.status === 'empty') {
 			lines.push(
@@ -155,7 +164,7 @@ export function renderPluginReport(report: PluginValidationReport): string {
 			)
 		} else {
 			lines.push(
-				`hooks module ${oneLine(module.entry)} runs in an isolated worker when the plugin is on:`,
+				`hooks module ${oneLine(module.entry)} runs in a worker with your permissions when the plugin is on:`,
 			)
 			for (const line of module.lines) lines.push(`  ${oneLine(line)}`)
 		}
@@ -194,20 +203,30 @@ export const pluginCommand: CommandDef = {
 	actions: PLUGIN_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const verb = rawArgs[0]
+		// The command's own output and the person's own messages: why it refused or could not read a record.
+		const out = (text: string) => process.stdout.write(text)
+		const err = (text: string) => process.stderr.write(text)
+		if (verb === 'init') {
+			return runPluginInit(rawArgs.slice(1), { cwd: () => process.cwd(), out, err })
+		}
 		const isMarketplace = verb === 'marketplace'
 		const isRecord = (PLUGIN_RECORD_VERBS as readonly string[]).includes(verb ?? '')
 		const isInstall = (PLUGIN_INSTALL_VERBS as readonly string[]).includes(verb ?? '')
 		if (isRecord || isInstall || isMarketplace) {
 			const interactive = process.stdin.isTTY === true && process.stderr.isTTY === true
 			const deps = {
-				out: (text: string) => process.stdout.write(text),
-				err: (text: string) => process.stderr.write(text),
+				out,
+				err,
 				cwd: () => process.cwd(),
 				namzuHome: namzuHomePath(),
 				isTrusted: (dir: string) => isTrusted(dir),
 				loadingOn: ctx.config.plugins?.enabled === true,
 				blockedMarketplaces: ctx.config.plugins?.blockedMarketplaces ?? [],
+				...(ctx.config.plugins?.allowedMarketplaces !== undefined
+					? { allowedMarketplaces: ctx.config.plugins.allowedMarketplaces }
+					: {}),
 				interactive,
+				insideSession: () => runsInsideSession(),
 				ask: askYesNo,
 				now: () => new Date(),
 				enableLoading: () => {

@@ -41,6 +41,30 @@ describe('what the model is told about the standing mode', () => {
 		expect(ask([...history, createAssistantMessage('ok'), createUserMessage('more')])).toEqual([])
 	})
 
+	it('puts the workflow guidance after the full text when the session can load it, and not after the sparse one', () => {
+		const guidance = '# Writing a workflow script\n\nbody'
+		const first = hypermodeReminders({
+			messages: [createUserMessage('go')],
+			on: true,
+			toolListed: true,
+			guidance,
+		})
+		expect(first[0]).toContain(guidance)
+		expect(first[0]).toContain('Use the `workflow` tool on every substantive task')
+		const history = withSaid([createUserMessage('go')], first)
+		const later = [...history, ...messagesAfter(10), createUserMessage('more')]
+		const sparse = hypermodeReminders({ messages: later, on: true, toolListed: true, guidance })
+		expect(sparse[0]).toContain('form="sparse"')
+		expect(sparse[0]).not.toContain(guidance)
+		const without = hypermodeReminders({
+			messages: [createUserMessage('go')],
+			on: true,
+			toolListed: false,
+			guidance,
+		})
+		expect(without[0]).not.toContain(guidance)
+	})
+
 	it('repeats it sparsely once ten operator messages have passed', () => {
 		const history = withSaid([createUserMessage('go')], ask([createUserMessage('go')]))
 		expect(ask([...history, ...messagesAfter(HYPERMODE_REMINDER_EVERY - 1)])).toEqual([])

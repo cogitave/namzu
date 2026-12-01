@@ -122,6 +122,81 @@ describe('when the model is offered the workflow tool', () => {
 		expect(call.systemPrompt ?? '').not.toContain('workflow size guideline')
 	})
 
+	it('points its description at the workflow-authoring skill when the session can load it, and the skill is offered', async () => {
+		const call = await sendWith('fix the failing test in cart.ts')
+		const description = offered(call)?.description ?? ''
+		expect(description).toContain('load the `workflow-authoring` skill')
+		expect(description).not.toContain('Adversarial verify')
+		const names = call.toolsets.flatMap((toolset) => toolset.tools().map((tool) => tool.name))
+		expect(names).toContain('skill')
+		const skills = (call as { skillRegistry?: { names(): readonly string[] } }).skillRegistry
+		expect(skills?.names()).toContain('workflow-authoring')
+	})
+
+	it('inlines the whole guidance when the skill is not offered', async () => {
+		const { createAgentSession } = await import('../agent.js')
+		const session = await createAgentSession(preferences, detectedAnthropic(), {
+			cwd,
+			skills: { builtin: false },
+		})
+		try {
+			for await (const _event of session.send([{ role: 'user', content: 'go', timestamp: 0 }], {
+				workflowReview: REVIEWER,
+			})) {
+				// drain
+			}
+		} finally {
+			await session.close()
+		}
+		const description =
+			offered(queryCalls[0] as { toolsets: readonly Toolset[] })?.description ?? ''
+		expect(description).toContain('# Writing a workflow script')
+		expect(description).toContain('Adversarial verify')
+		expect(description).not.toContain('load the `workflow-authoring` skill')
+	})
+
+	it('says the guidance up front with the standing hypermode, once, and not on an ordinary turn', async () => {
+		const { createAgentSession } = await import('../agent.js')
+		const session = await createAgentSession(preferences, detectedAnthropic(), {
+			cwd,
+			reminders: true,
+		})
+		try {
+			for (const hypermode of [false, true]) {
+				for await (const _event of session.send([createUserMessage('go')], {
+					workflowReview: REVIEWER,
+					...(hypermode ? { hypermode: true } : {}),
+				})) {
+					// drain
+				}
+			}
+		} finally {
+			await session.close()
+		}
+		const said = async (index: number) => {
+			const call = queryCalls[index] as { reminders?: ReminderSource } | undefined
+			return (
+				(await call?.reminders?.({ messages: [createUserMessage('go')] } as never)) ?? []
+			).join('\n')
+		}
+		expect(await said(0)).not.toContain('# Writing a workflow script')
+		expect(await said(1)).toContain('# Writing a workflow script')
+	})
+
+	it('loads the guidance for a turn that carried the keyword, as request-only context', async () => {
+		const contextOf = (call: unknown): string =>
+			(
+				(
+					call as { promptContributions?: { render(p: string, c: unknown): readonly string[] } }
+				).promptContributions?.render('context', { iteration: 2 }) ?? []
+			).join('\n')
+		const armed = await sendWith('hypermode audit the packages', { workflowGuidance: true })
+		expect(contextOf(armed)).toContain('# Writing a workflow script')
+		queryCalls.length = 0
+		const plain = await sendWith('audit the packages')
+		expect(contextOf(plain)).not.toContain('# Writing a workflow script')
+	})
+
 	it('keeps the system prompt identical whether hypermode is on or off', async () => {
 		const { createAgentSession } = await import('../agent.js')
 		const session = await createAgentSession(preferences, detectedAnthropic(), { cwd })

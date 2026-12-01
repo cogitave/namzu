@@ -165,8 +165,8 @@ function unavailable(why: string): Extract<AutoReviewDecision, { verdict: 'block
  * client that cannot be built on this machine is almost always a missing
  * credential; anything else is classified by the kernel from the error.
  */
-function whyUnreachable(error: unknown): string {
-	return describeCheckFailure(error)
+function whyUnreachable(error: unknown, model?: string): string {
+	return describeCheckFailure(error, undefined, model)
 }
 
 /**
@@ -261,9 +261,11 @@ export function createSessionClassifier(
 				}
 				decision = await classifier.review(request)
 			} catch (error) {
-				const why = whyUnreachable(error)
+				const model = deps.settings?.model ?? deps.active().model
+				const why = whyUnreachable(error, model)
 				deps.log?.warn('auto review could not reach the check model', {
 					'namzu.auto_review.failure': why,
+					'namzu.auto_review.model': model,
 					'namzu.auto_review.error': error instanceof Error ? error.message : String(error),
 				})
 				return counted(unavailable(why))

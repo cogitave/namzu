@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 
 const run = promisify(execFile)
 const REVIEW_GIT_TIMEOUT_MS = 10_000
@@ -21,6 +22,7 @@ async function git(cwd: string, args: readonly string[]): Promise<string | null>
 			cwd,
 			timeout: REVIEW_GIT_TIMEOUT_MS,
 			maxBuffer: 1024 * 1024 * 8,
+			env: hostGitEnv(),
 		})
 		return stdout
 	} catch {

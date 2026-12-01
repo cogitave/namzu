@@ -21,6 +21,7 @@ import {
 	askPreCompact,
 	messageText,
 	postCompactSummary,
+	startAfterCompaction,
 } from './hooks.js'
 import { adoptableSkills, handledSkillNames } from './loaded-skills.js'
 import { WorkingStateManager } from './manager.js'
@@ -186,6 +187,11 @@ async function afterPass(
 	} catch (error) {
 		if (input.signal?.aborted) throw error
 	}
+	await startAfterCompaction(hooks.manager, {
+		sessionId: hooks.sessionId,
+		...(input.signal ? { signal: input.signal } : {}),
+		...(hooks.emitEvent ? { emitEvent: hooks.emitEvent } : {}),
+	})
 }
 
 async function publishManualCompaction(

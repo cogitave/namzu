@@ -249,7 +249,7 @@ function noteHookModule(root: string, out: Collector): void {
 			code: 'hooks-module-scan-refused',
 			field: 'hooks',
 			path: refusal.file,
-			message: `${refusal.file}:${refusal.line}: ${refusal.message}. The module does not run; its plain hook entries still load.`,
+			message: `${refusal.file}:${refusal.line}: ${refusal.message}. The module does not run, and a tool call is refused until it is fixed or the plugin is turned off; its plain hook entries still load.`,
 		})
 	}
 	if (scan.refusals.length > 0) return
@@ -278,7 +278,7 @@ function noteHookModule(root: string, out: Collector): void {
 		code: 'hooks-module-used',
 		field: 'hooks',
 		path: located.entry,
-		message: `${located.entry} runs in an isolated worker (events: ${summary.events.join(', ') || 'none'}).`,
+		message: `${located.entry} runs in a worker with your permissions (events: ${summary.events.join(', ') || 'none'}).`,
 	})
 }
 
@@ -1080,7 +1080,7 @@ async function readMerged(
 				code: 'component-unsupported',
 				field: dir,
 				path: dir,
-				message: `${dir}/ (${count}) is not used by Namzu.${dir === 'bin' ? ' Programs in bin/ are not put on your path.' : ''}`,
+				message: `${dir}/ (${count}) is not used by Namzu.`,
 			})
 		}
 	}

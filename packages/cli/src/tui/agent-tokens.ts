@@ -75,3 +75,15 @@ export function agentUsageText(
 	]
 	return parts.length > 0 ? parts.join(' · ') : undefined
 }
+
+/**
+ * `6.82M tokens`: everything the agents of a workflow used, sent and written,
+ * as the run's own total reports it. This is the figure the workflow's closing
+ * message and its bill carry, so the rail and the closing line show it too;
+ * what the agents wrote alone sat at a few percent of it and read as a small run.
+ */
+export function spentText(spent: number | undefined): string | undefined {
+	return spent === undefined || spent <= 0
+		? undefined
+		: `${formatCompactCount(spent)} tokens`.replace(/(\d\.\d)0M/, '$1M')
+}

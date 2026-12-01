@@ -1,11 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { terminalNotificationEnabled, writeTerminalNotification } from './terminal.js'
+import {
+	agentNotificationEnabled,
+	terminalNotificationEnabled,
+	writeAgentTerminalNotification,
+	writeTerminalNotification,
+} from './terminal.js'
 
 describe('terminalNotificationEnabled', () => {
-	it('keeps absence, false and an empty event list disabled', () => {
+	it("sends the three default notices when unset, and never the model's own", () => {
+		expect(terminalNotificationEnabled(undefined, { kind: 'approval-required' })).toBe(true)
+		expect(terminalNotificationEnabled(undefined, { kind: 'idle-prompt' })).toBe(true)
+		expect(
+			terminalNotificationEnabled(undefined, { kind: 'turn-settled', outcome: 'completed' }),
+		).toBe(true)
+		expect(agentNotificationEnabled(undefined)).toBe(false)
+	})
+
+	it('keeps false and an empty event list disabled', () => {
 		const event = { kind: 'approval-required' } as const
-		expect(terminalNotificationEnabled(undefined, event)).toBe(false)
 		expect(terminalNotificationEnabled(false, event)).toBe(false)
 		expect(terminalNotificationEnabled([], event)).toBe(false)
 	})
@@ -100,5 +113,32 @@ describe('writeTerminalNotification', () => {
 				write,
 			}),
 		).toEqual({ kind: 'write-failed', detail: 'stream closed' })
+	})
+})
+
+describe("the model's own notification", () => {
+	it('is asked for by name, never implied by `true`', () => {
+		expect(agentNotificationEnabled(true)).toBe(false)
+		expect(agentNotificationEnabled(undefined)).toBe(false)
+		expect(agentNotificationEnabled(['turn-settled'])).toBe(false)
+		expect(agentNotificationEnabled(['agent-message'])).toBe(true)
+	})
+
+	it('writes the line and keeps an escape or bell in it from ending the request early', () => {
+		const write = vi.fn()
+		const result = writeAgentTerminalNotification('done\x07\x1b[31m now', 'osc9', {
+			isTTY: true,
+			write,
+		})
+		expect(result).toEqual({ kind: 'request-sent' })
+		expect(write).toHaveBeenCalledWith('\x1b]9;Namzu: done[31m now\x07')
+	})
+
+	it('says unavailable when stdout is not a terminal', () => {
+		const write = vi.fn()
+		expect(writeAgentTerminalNotification('x', 'bel', { isTTY: false, write }).kind).toBe(
+			'unavailable',
+		)
+		expect(write).not.toHaveBeenCalled()
 	})
 })
