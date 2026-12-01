@@ -48,7 +48,9 @@ readiness no longer scales with the number of logs.
 One session id speaks through one log. When the same id exists under several
 project folders (a session folder copied around), discovery keeps the largest
 log, the first by path on a tie, so an unchanged home is fresh on every later
-open instead of two logs overwriting each other's row each time. The SDK's own floor is Node.js 20, and importing it never loads
+open instead of two logs overwriting each other's row each time.
+
+The SDK's own floor is Node.js 20, and importing it never loads
 SQLite.
 
 ## What it answers
