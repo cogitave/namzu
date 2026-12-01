@@ -255,10 +255,11 @@ describe('permission_denied', () => {
 			log: logger(),
 		})
 		attachShellHooks(manager, hooks, { cwd: scratch })
+		const provider = new MockLLMProvider({
+			turns: [toolCall('note', { text: 'x' }), { text: 'done' }],
+		})
 		await drainQuery({
-			provider: new MockLLMProvider({
-				turns: [toolCall('note', { text: 'x' }), { text: 'done' }],
-			}),
+			provider,
 			toolsets: [testToolset(...harness.tools)],
 			agentId: 'a',
 			agentName: 'A',
@@ -279,7 +280,7 @@ describe('permission_denied', () => {
 				logDecisions: false,
 			},
 		})
-		return harness
+		return Object.assign(harness, { sentToModel: () => JSON.stringify(provider.requests) })
 	}
 
 	it('fires for a call a rule refused, with the tool, its input and the reason', async () => {
@@ -293,6 +294,25 @@ describe('permission_denied', () => {
 		expect(events[0]?.tool_input).toEqual({ text: 'x' })
 		expect(typeof events[0]?.reason).toBe('string')
 		expect((events[0]?.reason as string).length).toBeGreaterThan(0)
+	})
+
+	const retryAnswer = (retry: unknown) =>
+		printJson({ hookSpecificOutput: { hookEventName: 'PermissionDenied', retry } })
+	const RETRY_NOTE = 'The permission_denied hook indicated you may retry this tool call.'
+
+	it('tells the model it may retry when the hook answers retry: true, and the call still does not run', async () => {
+		const harness = await denyingRun({ permission_denied: [{ command: retryAnswer(true) }] })
+		expect(harness.executions).toEqual([])
+		expect(harness.sentToModel()).toContain(RETRY_NOTE)
+	})
+
+	it('says nothing about a retry when the hook answers retry: false or nothing', async () => {
+		const no = await denyingRun({ permission_denied: [{ command: retryAnswer(false) }] })
+		expect(no.sentToModel()).not.toContain(RETRY_NOTE)
+		const none = await denyingRun({
+			permission_denied: [{ command: recorder('denied-r').command }],
+		})
+		expect(none.sentToModel()).not.toContain(RETRY_NOTE)
 	})
 
 	it('does not fire for a call a hook refused before it was asked about', async () => {

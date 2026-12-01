@@ -1828,7 +1828,10 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 				// A monitor's end is told in the monitor's own words (the same
 				// `describeMonitorEnd` the transcript and a single-shot run use) and
 				// in the same envelope as its events, rather than as a generic exit.
-				monitorNotices?.steer(formatMonitorEnd(job, params.backgroundJobs.monitorStats(job.id)))
+				monitorNotices?.steer(
+					formatMonitorEnd(job, params.backgroundJobs.monitorStats(job.id)),
+					job.id,
+				)
 				pendingMonitorEndIds.add(job.id)
 				void eventTranslator
 					.emitEvent({
@@ -1878,7 +1881,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			} catch {
 				// The record is gone; the event still stands without its command.
 			}
-			monitorNotices?.steer(formatMonitorEvent(event, command))
+			monitorNotices?.steer(formatMonitorEvent(event, command), event.jobId)
 			pendingMonitorEventIds.add(event.id)
 			void eventTranslator
 				.emitEvent({

@@ -46,6 +46,7 @@ import {
 	EXIT_UNTRUSTED,
 	EXIT_USAGE,
 } from '../../../exit-codes.js'
+import type { PolicyEntry } from './policy.js'
 import { gitUrlProblem, isCommitId, repoPathProblem } from './source.js'
 
 /** A fetch that did not work, with the exit status it maps to and a sentence for a person. */
@@ -124,7 +125,7 @@ export interface FetchOptions {
 	 * The marketplace block list. A download checks every address it is sent to against it. Git is
 	 * never allowed to follow an HTTP redirect, since its own hops cannot be checked.
 	 */
-	readonly blockedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
 	readonly timeoutMs?: number
 	/** The person asked to stop: Git is killed, a download is dropped, nothing is kept. */
 	readonly signal?: AbortSignal
@@ -439,6 +440,10 @@ function hostOf(url: string): string {
 	}
 }
 
+/** Git's and the hosts' own words for a missing repository; a bare "not found" or "404" is not enough, an object id or a path can spell both. */
+const NOT_FOUND =
+	/Repository not found|repository '[^']*' (not found|does not exist)|does not appear to be a git repository|(returned error|HTTP\/[\d.]+|status( code)?):? 404|\b404 Not Found/i
+
 /** The sentence and exit status for a git run that failed. */
 export function explainGitFailure(run: GitRun, url: string, timeoutMs: number): FetchError {
 	if (run.missing)
@@ -460,6 +465,16 @@ export function explainGitFailure(run: GitRun, url: string, timeoutMs: number): 
 			'timeout',
 		)
 	const text = run.stderr
+	// First, so that a failed integrity check wins: its lines carry object ids and paths that
+	// can spell "404" or "not found", and a clean-up line after the abort can say the same.
+	if (
+		/fsck|bad object|corrupt|object .* is (broken|invalid)|invalid .* in (commit|tree)/i.test(text)
+	)
+		return new FetchError(
+			EXIT_DATAERR,
+			'The repository failed Git’s integrity checks, so nothing was taken from it.',
+			'fsck',
+		)
 	if (
 		/could not read (Username|Password)|terminal prompts disabled|Authentication failed|Permission denied \(publickey|Host key verification failed|no (supported )?authentication/i.test(
 			text,
@@ -480,11 +495,7 @@ export function explainGitFailure(run: GitRun, url: string, timeoutMs: number): 
 			'That branch, tag or commit does not exist in the repository.',
 			'ref',
 		)
-	if (
-		/Repository not found|not found|does not appear to be a git repository|does not exist|404/i.test(
-			text,
-		)
-	)
+	if (NOT_FOUND.test(text))
 		return new FetchError(
 			EXIT_NOINPUT,
 			'Repository not found or not accessible. Check the address, and that your own Git setup may read it.',
@@ -498,14 +509,6 @@ export function explainGitFailure(run: GitRun, url: string, timeoutMs: number): 
 		return new FetchError(EXIT_UNAVAILABLE, `Could not reach ${hostOf(url)}.`, 'network')
 	if (/protocol .* is not allowed|transport .* not allowed/i.test(text))
 		return new FetchError(EXIT_DATAERR, 'That kind of address is not allowed.', 'protocol')
-	if (
-		/fsck|bad object|corrupt|object .* is (broken|invalid)|invalid .* in (commit|tree)/i.test(text)
-	)
-		return new FetchError(
-			EXIT_DATAERR,
-			'The repository failed Git’s integrity checks, so nothing was taken from it.',
-			'fsck',
-		)
 	const first = text
 		.split('\n')
 		.map((line) => line.trim())

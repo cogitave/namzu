@@ -442,7 +442,7 @@ const TRIGGER_WORDS: Readonly<Record<ComposerTriggerId, { label: string; help: s
 	},
 	'max-effort': {
 		label: 'Maximum effort',
-		help: 'The word ultrathink sets the highest effort for one reply.',
+		help: 'On by default: the word ultrathink sets the highest effort for one reply. Switch it off to leave the word as plain text.',
 	},
 }
 
@@ -534,6 +534,11 @@ export function appliesWhenFor(path: string): AppliesWhen {
 		'agentSettings',
 		'outputStyle',
 		'attribution',
+		'instructionExcludes',
+		'includeGitInstructions',
+		'language',
+		'timeZone',
+		'timeFormat',
 		'effort',
 		'respectGitignore',
 		'refusalFallback',
@@ -611,7 +616,8 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'choosing-models',
 			keywords: ['Automatic routing', 'routing', 'default model', 'fast model', 'large model'],
-			defaultText: 'not set: Automatic cannot be chosen until a default model is saved',
+			defaultText:
+				'off: Automatic choice needs a default model, and a fast and a large model, saved here first',
 			confirm: 'The start of each task is sent to a model that decides which model answers.',
 		},
 	),
@@ -708,10 +714,14 @@ const DECLARED: readonly SettingDescriptor[] = [
 	d(
 		'decision',
 		'models',
-		'Model for background decisions',
-		'A second model that helps with notifications, memory, skills and picks. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key.',
+		'Set up a decision model',
+		"Off until you connect a second model that makes small decisions (notifications, skills, picks) more accurate. Add a decision section to your config file (see the decision points page in the docs); the file names the variable that holds the key, never the key. /model also offers to set it up unless you chose Don't ask again. Text from your conversations is sent to it, so nothing is sent until you connect one.",
 		fileOnly,
-		{ group: 'choosing-models', keywords: ['Decision model', 'second model', 'decision points'] },
+		{
+			group: 'choosing-models',
+			keywords: ['Decision model', 'second model', 'decision points', 'set up', 'connect'],
+			defaultText: 'off: no decision model is connected',
+		},
 	),
 	d(
 		'permissions.autoMode',
@@ -1108,6 +1118,41 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'worktrees.baseRef',
+		'projects',
+		'Worktree starting point',
+		'What a new worktree branches from.',
+		pick(
+			[
+				'head',
+				'This checkout',
+				'The committed HEAD of the checkout you run it in, so unpushed commits are there.',
+			],
+			[
+				'default',
+				'Remote default branch',
+				"The remote's default branch, fetched first, for a clean start. Falls back to the last fetched copy, then to this checkout.",
+			],
+		),
+		{
+			group: 'worktrees',
+			keywords: ['base ref', 'branch from', 'origin main', 'fresh worktree', 'worktree start'],
+			default: 'head',
+		},
+	),
+	d(
+		'worktrees.symlinkDirectories',
+		'projects',
+		'Linked folders',
+		'Folders of the main checkout, such as node_modules, that a new worktree links to instead of copying.',
+		{ kind: 'list', itemLabel: 'folder', placeholder: 'node_modules' },
+		{
+			group: 'worktrees',
+			keywords: ['symlink', 'node_modules', 'share folders', 'link directories', 'worktree link'],
+			default: [],
+		},
+	),
+	d(
 		'statusMarks',
 		'appearance',
 		'Label conversations by status',
@@ -1342,6 +1387,65 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'language',
+		'agent',
+		'Language',
+		'The language Namzu answers you in, for example Turkish. Leave it empty to follow the language you write in.',
+		{ kind: 'text', placeholder: 'For example: Turkish' },
+		{
+			group: 'while-working',
+			keywords: ['response language', 'reply language', 'locale'],
+		},
+	),
+	d(
+		'includeGitInstructions',
+		'agent',
+		'Git status in context',
+		'Tell Namzu which branch you are on and what changed in the repository. Turn it off and it looks when it needs to.',
+		on,
+		{
+			group: 'while-working',
+			keywords: ['git instructions', 'branch', 'git status', 'repository facts'],
+			default: true,
+		},
+	),
+	d(
+		'instructionExcludes',
+		'projects',
+		'Skip instruction files',
+		'Instruction files Namzu leaves out, as full paths or patterns such as **/team/AGENTS.md. Your own file in the Namzu home is never skipped.',
+		{ kind: 'list', itemLabel: 'path or pattern', placeholder: '**/legacy/AGENTS.md' },
+		{
+			group: 'folders',
+			keywords: ['exclude', 'ignore instructions', 'skip AGENTS.md'],
+			default: [],
+		},
+	),
+	d(
+		'timeZone',
+		'agent',
+		'Time zone',
+		'The time zone for times Namzu shows and tells the model, for example Europe/Istanbul. Leave it empty to use this computer.',
+		{ kind: 'text', placeholder: 'Europe/Istanbul' },
+		{ group: 'while-working', keywords: ['timezone', 'iana', 'utc'] },
+	),
+	d(
+		'timeFormat',
+		'agent',
+		'Time format',
+		'How times are written.',
+		pick(
+			['auto', 'Automatic', "Follow this computer's habit."],
+			['12-hour', '12-hour clock', 'Times such as 3:45 PM.'],
+			['24-hour', '24-hour clock', 'Times such as 15:45.'],
+		),
+		{
+			group: 'while-working',
+			keywords: ['clock', '12 hour', '24 hour', 'am pm'],
+			defaultText: 'automatic',
+		},
+	),
+	d(
 		'promptSuggestions',
 		'agent',
 		'Prompt suggestions',
@@ -1537,6 +1641,25 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'hypermode',
+		'agent',
+		'Start in hypermode',
+		'Start every new conversation in hypermode: Namzu plans around workflows and runs helper agents in parallel. It is off until you turn it on and uses your limit faster. Typing the word hypermode still turns it on for one message, and /hypermode off ends it for one conversation.',
+		on,
+		{
+			group: 'helpers-workflows',
+			keywords: ['hypermode', 'standing mode', 'parallel agents', 'start in hypermode'],
+			default: false,
+			requires: {
+				...WORKFLOWS_ON,
+				note: 'Dynamic workflows are off, so hypermode cannot start.',
+			},
+			confirm:
+				'Every new conversation will start in hypermode and use your limit faster. You can end it for one conversation with /hypermode off.',
+			confirmWhen: 'on',
+		},
+	),
+	d(
 		'teams.enabled',
 		'agent',
 		'Teammates',
@@ -1674,12 +1797,12 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'handBack.enabled',
 		'agent',
 		'Let Namzu hand a task back',
-		'Namzu may stop and hand the task back to you when it cannot be done as specified, instead of forcing a result. Adds one tool and a short paragraph to the prompt.',
+		'Namzu may stop and hand the task back to you when it cannot be done as specified, instead of forcing a result. On by default; switch it off to keep the prompt and tool list shorter. Adds one tool and a short paragraph to the prompt.',
 		on,
 		{
 			group: 'helpers-workflows',
 			keywords: ['Let the model hand a task back', 'hand back', 'handback'],
-			default: false,
+			default: true,
 		},
 	),
 	d(
@@ -1736,6 +1859,30 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'How much further below half the window one round of shortening goes, as a fraction of the window. A larger value shortens less often; 0 shortens only to half the window.',
 		num(0, 1, 'of the window'),
 		{ group: 'long-conversations', keywords: ['soft target headroom', 'advanced'], default: 0.05 },
+	),
+	d(
+		'compaction.autoCompact',
+		'agent',
+		'Shorten automatically',
+		'Shorten the conversation when the context fills. Off, only /compact shortens it, and a prompt the provider refuses as too large is shortened once and retried.',
+		on,
+		{
+			group: 'long-conversations',
+			keywords: ['auto compact', 'autocompact', 'NAMZU_DISABLE_AUTO_COMPACT'],
+			default: true,
+		},
+	),
+	d(
+		'compaction.autoCompactPercent',
+		'agent',
+		'Shorten at this share of the window',
+		'Shorten the conversation when it reaches this percent of the model window. Absent, Namzu leaves room for the reply.',
+		num(1, 100, '%'),
+		{
+			group: 'long-conversations',
+			keywords: ['auto compact percent', 'NAMZU_AUTOCOMPACT_PCT'],
+			defaultText: 'room for the reply',
+		},
 	),
 	d(
 		'compaction.autoCompactWindowTokens',
@@ -1829,12 +1976,12 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'compaction.idleCompaction',
 		'agent',
 		'Shorten while you are away',
-		'Shorten a large conversation while you are away. It does nothing while the cache lifetime below is 5 minutes.',
+		'Shorten a large conversation while you are away. On by default, and it does nothing while the cache lifetime below is 5 minutes. Switch it off to never shorten on your behalf.',
 		on,
 		{
 			group: 'long-conversations',
 			keywords: ['Shorten while idle', 'idle compaction'],
-			default: false,
+			default: true,
 			requires: {
 				path: 'compaction.promptCacheTtl',
 				is: '1h',
@@ -1931,12 +2078,12 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'memory.identifierGrounding',
 		'agent',
 		'Check numbers against memory',
-		'When memory is recalled, match identifiers that contain digits, such as ticket or commit numbers, against what was recorded. File and function names are not checked against your files.',
+		'When memory is recalled, match identifiers that contain digits, such as ticket or commit numbers, against what was recorded. File and function names are not checked against your files. On by default; switch it off to skip the check and use fewer tokens.',
 		on,
 		{
 			group: 'memory',
 			keywords: ['identifier grounding', 'ids', 'ticket numbers', 'Check ids against memory'],
-			default: false,
+			default: true,
 		},
 	),
 	d(
@@ -2157,7 +2304,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'computerUse.enabled',
 		'tools',
 		'Enable computer use',
-		'Lets Namzu see your screen and use the mouse and keyboard in apps on this computer.',
+		'Lets Namzu see your screen and use the mouse and keyboard in apps on this computer. Off until you turn it on here, or say yes when Namzu asks you.',
 		on,
 		{
 			group: 'computer-use',
@@ -2383,6 +2530,14 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'servers-hooks', keywords: ['Connected servers', 'mcp'] },
 	),
 	d(
+		'env',
+		'tools',
+		'Environment variables',
+		'Variables set for every command, hook and tool server a conversation starts, as name: value pairs. Edit them in the config file. A project file may not set names that change what runs or where credentials go (PATH, LD_*, GIT_*, NODE_OPTIONS, proxies, keys, NAMZU_*); only your own file can.',
+		fileOnly,
+		{ group: 'servers-hooks', keywords: ['env', 'environment', 'variables', 'export'] },
+	),
+	d(
 		'hooks',
 		'tools',
 		'Hooks',
@@ -2431,7 +2586,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{
 			group: 'code-plugins',
 			keywords: [],
-			default: false,
+			default: true,
 			confirm: 'Plugins run code on this computer.',
 			confirmWhen: 'on',
 		},
@@ -2664,6 +2819,22 @@ const DECLARED: readonly SettingDescriptor[] = [
 			default: true,
 		},
 	),
+	d(
+		'tui.maxProseWidth',
+		'terminal',
+		'Maximum prose width',
+		'Wrap paragraphs, lists and quotes to at most this many columns; tables and code keep the full width. Empty means the whole window.',
+		num(40, undefined, 'columns'),
+		{ group: 'terminal-look', keywords: ['line length', 'text width', 'wrap'] },
+	),
+	d(
+		'tui.terminalProgressBar',
+		'terminal',
+		'Terminal progress bar',
+		"Show the terminal's own progress indicator while a reply runs, in terminals that have one (on by default everywhere except under tmux or screen and in a dumb terminal).",
+		on,
+		{ group: 'terminal-look', keywords: ['OSC 9;4', 'taskbar progress'], default: true },
+	),
 	d('tui.spinnerTips', 'terminal', 'Tips while working', 'Show a tip next to the spinner.', on, {
 		group: 'terminal-look',
 		keywords: ['spinner tips'],
@@ -2685,7 +2856,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'tui.notifications',
 		'terminal',
 		'Terminal notifications',
-		'Tell you through the terminal when Namzu needs you. Choose the events; with none chosen this is off.',
+		'Tell you through the terminal when Namzu needs you. On by default for a finished reply, an approval and a prompt left waiting; choose the events, or none to turn it off. Sent by Namzu (the notice Namzu writes itself) is off until you choose it.',
 		eventChecks(
 			['turn-settled', 'approval-required'],
 			['turn-settled', 'Turn finished', 'When a reply is done or stops.'],
@@ -2695,11 +2866,16 @@ const DECLARED: readonly SettingDescriptor[] = [
 				'Waiting for you',
 				'After a minute of quiet, a notice that Namzu is still waiting for your message.',
 			],
+			[
+				'agent-message',
+				'Sent by Namzu',
+				'Lets Namzu send its own one-line notice when a long task is done and you are away. Off until you choose it, at most one a minute.',
+			],
 		),
 		{
 			group: 'terminal-notifications',
 			keywords: ['Notifications', 'bell', 'alert'],
-			default: false,
+			default: ['turn-settled', 'approval-required', 'idle-prompt'],
 		},
 	),
 	d(
@@ -2748,6 +2924,21 @@ const DECLARED: readonly SettingDescriptor[] = [
 			group: 'terminal-message-box',
 			keywords: ['vim', 'vi', 'modal', 'editor', 'keybindings', 'keys'],
 			default: 'normal',
+		},
+	),
+	d(
+		'tui.workspacesScreen',
+		'terminal',
+		'Agents screen',
+		'Which screen the left arrow on an empty message box and `namzu agents` open: the agents list (workspaces, their sessions and each session’s agents), or the earlier sidebar beside tiled panes. The sidebar is on its way out and goes in the next major release.',
+		pick(
+			['agents', 'Agents list', 'Workspaces with their sessions and agents in one list.'],
+			['sidebar', 'Sidebar (on its way out)', 'The earlier screen: a sidebar beside tiled panes.'],
+		),
+		{
+			group: 'terminal-look',
+			keywords: ['workspaces', 'agents screen', 'sidebar', 'left arrow'],
+			default: 'agents',
 		},
 	),
 	d(
@@ -2879,11 +3070,6 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = byHeading(DECLA
 /** Top-level keys with no control, and why. */
 export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 	{
-		key: 'hypermode',
-		reason:
-			'Not a setting row: the standing mode is an option of the effort command and picker, for one conversation. Only this file value starts new conversations in it.',
-	},
-	{
 		key: 'permissionLayers',
 		reason: 'Worked out by the loader from the permission rules; it is not a setting.',
 	},
@@ -2895,6 +3081,11 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 	{
 		key: 'permissionSettings',
 		reason: 'Worked out by the loader from `permissions`; set the keys inside `permissions`.',
+	},
+	{
+		key: 'apiKeyHelper',
+		reason:
+			'A command per provider that the engine runs to get a key; it is written in the config file by hand, so no settings row offers to run a command typed into a form.',
 	},
 ]
 
@@ -2925,5 +3116,10 @@ export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
 		key: 'plugins.disableLaunchSources',
 		reason:
 			'An organisation switch that refuses --plugin-dir and --mcp-config, written in the managed file by hand; no other file can set it.',
+	},
+	{
+		key: 'plugins.lockCustomization',
+		reason:
+			'An organisation switch (true, or a list of skills, agents, hooks and servers) that limits those surfaces to plugin, managed and built-in sources, written in the managed file by hand; no other file can set it.',
 	},
 ]

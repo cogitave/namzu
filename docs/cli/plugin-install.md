@@ -130,7 +130,7 @@ is also imported as one), and the hooks module a
 common-layout plugin names in its hooks file, which runs in a worker with your permissions;
 **scripts**, meaning every file
 with an execute bit, a program extension (`.js .mjs .cjs .sh .ps1 .bat .cmd .py
-.rb .pl`) or a place under `bin/` or `hooks/`; and the **tools a skill or command
+.rb .pl`) or a place under `bin/` (its programs go on the shell's PATH while the plugin is on, after the programs already there) or `hooks/`; and the **tools a skill or command
 pre-approves**. What Namzu has no place for, and what it left out of a hooks
 file or a skill, is listed too, so nobody assumes it runs. A name or command
 from the plugin is shown without its control characters. Every script and module is listed, one line
@@ -215,7 +215,7 @@ repository, or null), `layout`, `findings`, `surface`, `surfaceSha256`, `invento
 | 66 | not found, or an install record that cannot be read (nothing is changed and the file is kept) |
 | 69 | unavailable: `git` is missing, the host could not be reached, a download timed out, or an entry that Namzu does not install (`npm`, `command`) |
 | 75 | a yes is needed and none can be asked |
-| 77 | the folder is not trusted, or `plugins.blockedMarketplaces` refuses the marketplace, or `plugins.allowedMarketplaces` does not name it, or a download would reach an address inside this computer's own network |
+| 77 | the folder is not trusted, or `plugins.blockedMarketplaces` refuses the marketplace, or `plugins.allowedMarketplaces` does not name it (entries may carry a branch, tag or commit id, or be a host or path pattern: see [Plugin marketplaces](plugin-marketplaces.md)), or a download would reach an address inside this computer's own network |
 
 ## Update, uninstall, prune
 

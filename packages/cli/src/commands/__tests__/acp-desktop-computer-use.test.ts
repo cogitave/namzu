@@ -319,3 +319,17 @@ it('passes the site rules the app enforces under the engine’s own', async () =
 	await channel.listTabs()
 	expect(asked[0]).toMatchObject({ rules: { deny: ['bank.example'] } })
 })
+
+it('gives the desktop the code index and open_url, and any other client the index only', async () => {
+	const desktop = await optionsSeen({ computerUse: true })
+	expect(desktop.codeAnalysis).toEqual({})
+	expect(desktop.openUrl).toBe(true)
+	const bare = await optionsSeen()
+	expect(bare.codeAnalysis).toEqual({})
+	expect(bare.openUrl).toBeUndefined()
+})
+
+it('leaves the code index out of a conversation whose settings switched it off', async () => {
+	const seen = await optionsSeen({ computerUse: true }, { codeAnalysis: { enabled: false } })
+	expect(seen.codeAnalysis).toEqual({ enabled: false })
+})

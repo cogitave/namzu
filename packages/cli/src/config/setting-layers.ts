@@ -15,6 +15,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { resolveAutoCompactWindowSetting } from '@namzu/sdk'
+import { parseAutoCompactPercent } from '../integrations/compaction/auto-compact-switch.js'
 
 import { readSwitch } from '../integrations/auto-update/policy.js'
 import { fullscreenFromEnv } from '../tui/fullscreen/mode.js'
@@ -70,6 +71,15 @@ export const ENVIRONMENT_BINDINGS: Readonly<Record<string, EnvBinding>> = {
 		variable: 'NAMZU_AUTO_COMPACT_WINDOW',
 		read: (raw, variable) => resolveAutoCompactWindowSetting(raw, variable).tokens,
 	},
+	'compaction.autoCompact': {
+		variable: 'NAMZU_DISABLE_AUTO_COMPACT',
+		// Only the disabling spelling decides anything: `0` does not turn it back on.
+		read: (raw) => (readSwitch(raw) === true ? false : undefined),
+	},
+	'compaction.autoCompactPercent': {
+		variable: 'NAMZU_AUTOCOMPACT_PCT',
+		read: (raw) => parseAutoCompactPercent(raw),
+	},
 	format: {
 		variable: 'NAMZU_FORMAT',
 		read: (raw) => (raw === 'text' || raw === 'json' || raw === 'yaml' ? raw : undefined),
@@ -112,6 +122,7 @@ export const ENVIRONMENT_BINDINGS: Readonly<Record<string, EnvBinding>> = {
 const PROJECT_DROPPED = [
 	'agentSettings',
 	'decision',
+	'apiKeyHelper',
 	'model',
 	'routing',
 	'smallModel',
@@ -124,6 +135,7 @@ const PROJECT_DROPPED = [
 const LOCAL_DROPPED = [
 	'agentSettings',
 	'decision',
+	'apiKeyHelper',
 	'model',
 	'routing',
 	'memory.select',

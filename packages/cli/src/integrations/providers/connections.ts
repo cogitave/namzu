@@ -82,6 +82,7 @@ function howOf(detected: DetectedProvider): {
 			return { how: 'environment', envName: source.envName }
 		case 'stored-api-key':
 		case 'stored-gemini-key':
+		case 'helper':
 			return { how: 'saved-key' }
 		case 'claude-file':
 		case 'keychain':

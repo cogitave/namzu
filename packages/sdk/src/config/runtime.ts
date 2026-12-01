@@ -65,6 +65,13 @@ export const CompactionConfigSchema = z.object({
 	 * to a flat `0.7`; pass that to keep the earlier behaviour.
 	 */
 	triggerThreshold: z.number().min(0).max(1).optional(),
+	/**
+	 * `false` stops the pass the context size starts (summary trigger and the
+	 * salience soft target). A pass a provider overflow forces, and a
+	 * host-requested compaction, still run. Absent or `true` keeps automatic
+	 * compaction on.
+	 */
+	autoCompact: z.boolean().optional(),
 	/** Optional automatic-summary window; capped to the actual model window. */
 	autoCompactWindowTokens: z.number().int().positive().safe().optional(),
 	/**

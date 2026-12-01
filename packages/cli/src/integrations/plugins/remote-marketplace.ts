@@ -16,7 +16,13 @@ import { terminalDisplayText } from '../../tui/terminal-display.js'
 import { setExtraKnownMarketplace } from './enabled-records.js'
 import type { FetchOptions } from './fetch/git.js'
 import { type FetchedMarketplace, fetchMarketplace } from './fetch/index.js'
-import { type Refusal, type SourcePolicy, isBlockedSource, sourceRefusal } from './fetch/policy.js'
+import {
+	type PolicyEntry,
+	type Refusal,
+	type SourcePolicy,
+	isBlockedSource,
+	sourceRefusal,
+} from './fetch/policy.js'
 import {
 	type MarketplaceSource,
 	type RemoteEntrySource,
@@ -162,11 +168,14 @@ export function entryAddress(remote: RemoteEntrySource): {
 	source: string
 	[key: string]: unknown
 } {
+	if (remote.kind === 'archive') return { source: 'url', url: remote.url }
+	const pinned = {
+		...(remote.ref !== undefined ? { ref: remote.ref } : {}),
+		...(remote.sha !== undefined ? { sha: remote.sha } : {}),
+	}
 	return remote.kind === 'github'
-		? { source: 'github', repo: remote.repo }
-		: remote.kind === 'archive'
-			? { source: 'url', url: remote.url }
-			: { source: 'git', url: remote.url }
+		? { source: 'github', repo: remote.repo, ...pinned }
+		: { source: 'git', url: remote.url, ...pinned }
 }
 
 /**
@@ -316,7 +325,7 @@ export function newerVersions(home: string, name: string, catalog: Catalog): Upd
 /** Fetch options that also carry the block list, which a download checks on every redirect hop. */
 export function withBlockList(
 	fetch: FetchOptions | undefined,
-	blocked: readonly string[] | undefined,
+	blocked: readonly PolicyEntry[] | undefined,
 ): FetchOptions | undefined {
 	if (blocked === undefined || blocked.length === 0) return fetch
 	return { ...fetch, blockedMarketplaces: blocked }
@@ -330,8 +339,8 @@ export function isInside(outer: string, inner: string): boolean {
 export interface RefreshOptions {
 	readonly home: string
 	readonly now: Date
-	readonly blockedMarketplaces?: readonly string[]
-	readonly allowedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 	readonly fetch?: FetchOptions
 	/** The sentence for an error; the command line's own wording by default. */
 	readonly describe?: (error: unknown) => string

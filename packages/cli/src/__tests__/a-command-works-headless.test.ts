@@ -116,12 +116,11 @@ describe('a command file in a headless run', () => {
 		})
 	})
 
-	it('is refused, not silently sent, when its arguments cannot land', async () => {
+	it('sends arguments it has no placeholder for as an ARGUMENTS line, not refused', async () => {
 		writeCommand('static.md', 'Summarise the diff.')
-		const { code, errors } = await run('/static extra words')
-		expect(code).not.toBe(0)
-		expect(errors.join('\n')).toContain('does not take extra text')
-		expect(sent).toHaveLength(0)
+		const { code } = await run('/static extra words')
+		expect(code).toBe(0)
+		expect(sent.join('\n')).toContain('Summarise the diff.\n\nARGUMENTS: extra words')
 	})
 
 	it('is refused when the file cannot be read', async () => {

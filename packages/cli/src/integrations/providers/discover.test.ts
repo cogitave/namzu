@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { makeTempDir } from '../../__fixtures__/temp-dir.js'
 
 import {
+	writeStoredApiKey,
 	writeStoredCodexCredential,
 	writeStoredSubscriptionCredential,
 } from './credential-store.js'
@@ -404,5 +405,77 @@ describe('discoverProviders — http provider', () => {
 			home: tmpHome(),
 		})
 		expect(findDetected(list, 'http')).toBeNull()
+	})
+})
+
+describe('discoverProviders — apiKeyHelper', () => {
+	const fixed = (key: string) => ({
+		get: vi.fn(async () => key),
+		reset: vi.fn(),
+	})
+
+	it('takes the key from the helper, ahead of a saved key, and carries the helper', async () => {
+		const home = tmpHome()
+		const helper = fixed('from-helper')
+		writeStoredApiKey('openai', 'saved-key', home)
+		const found = findDetected(
+			await discoverProviders({ ...HERMETIC, env: {}, home, apiKeyHelpers: { openai: helper } }),
+			'openai',
+		)
+		expect(found).toMatchObject({
+			apiKey: 'from-helper',
+			source: { kind: 'helper' },
+			keyHelper: helper,
+		})
+		expect(found?.alternatives).toContainEqual(expect.objectContaining({ kind: 'stored-api-key' }))
+	})
+
+	it('yields to a key in the environment and does not run the command', async () => {
+		const helper = fixed('from-helper')
+		const found = findDetected(
+			await discoverProviders({
+				...HERMETIC,
+				env: { OPENAI_API_KEY: 'from-env' },
+				home: tmpHome(),
+				apiKeyHelpers: { openai: helper },
+			}),
+			'openai',
+		)
+		expect(found).toMatchObject({ apiKey: 'from-env', source: { kind: 'env' } })
+		expect(found?.keyHelper).toBeUndefined()
+		expect(helper.get).not.toHaveBeenCalled()
+	})
+
+	it('runs no command unless the caller passes the helpers', async () => {
+		const found = findDetected(
+			await discoverProviders({ ...HERMETIC, env: {}, home: tmpHome() }),
+			'openai',
+		)
+		expect(found).toBeNull()
+	})
+
+	it('survives a failing helper, falls back to the next source and reports without a secret', async () => {
+		const home = tmpHome()
+		writeStoredApiKey('openai', 'saved-key', home)
+		const failed = vi.fn()
+		const found = findDetected(
+			await discoverProviders({
+				...HERMETIC,
+				env: {},
+				home,
+				apiKeyHelpers: {
+					openai: {
+						get: async () => {
+							throw new Error('The API key helper exited with status 1.')
+						},
+						reset: () => {},
+					},
+				},
+				onApiKeyHelperError: failed,
+			}),
+			'openai',
+		)
+		expect(found).toMatchObject({ apiKey: 'saved-key', source: { kind: 'stored-api-key' } })
+		expect(failed).toHaveBeenCalledWith('openai', 'The API key helper exited with status 1.')
 	})
 })

@@ -32,6 +32,9 @@
  * reports; the callers decide.
  */
 
+import { basename } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
 import {
 	UnauthorizedError,
 	auth,
@@ -44,6 +47,7 @@ import {
 	type MCPClientConfig,
 	type MCPFetchLike,
 	MCPHttpStatusError,
+	type MCPRoot,
 	MCPToolDiscovery,
 	type MCPToolDrift,
 	type MCPToolsetOptions,
@@ -60,10 +64,10 @@ import {
 
 import { cliLogger } from '../../logging.js'
 import {
-	MCP_OUTPUT_CHARS,
 	MCP_TRUNCATION_NOTICE,
 	boundedMcpText,
 	boundedMcpToolset,
+	mcpOutputChars,
 } from './output.js'
 import { type McpPromptListing, promptsOf } from './prompts.js'
 
@@ -339,6 +343,12 @@ export interface McpConnection {
 	/** Names of the servers still being reached. Read live. */
 	readonly pending: readonly string[]
 	/**
+	 * Tell every connected server the session's folders changed (it will ask
+	 * `roots/list` again). Only meaningful when {@link McpStartOptions.roots}
+	 * was given.
+	 */
+	rootsChanged?(): void
+	/**
 	 * The resources the connected servers publish, after each server's own
 	 * allow and deny lists. A server that asks for approval before use is left
 	 * out: a mention would read it without that question. One server failing to
@@ -357,6 +367,20 @@ export interface McpConnection {
 	 * when the server is not connected, does not list it, or it holds no text.
 	 */
 	readResource(server: string, uri: string, signal?: AbortSignal): Promise<string | null>
+	/**
+	 * Hear when one resource that {@link listResources} lists changes. The
+	 * server says only that it changed, never what it now holds: read it with
+	 * {@link readResource}. Refused, with the reason, when the server is not
+	 * connected, asks for approval before use, does not list the resource or
+	 * does not advertise subscriptions; a refusal sends nothing to the server.
+	 * `onLost` is called once if the connection ends while the watch is held.
+	 */
+	watchResource(
+		server: string,
+		uri: string,
+		listener: { readonly onUpdate: () => void; readonly onLost?: (reason: string) => void },
+		signal?: AbortSignal,
+	): Promise<{ readonly ok: true; stop(): Promise<void> } | { readonly ok: false; reason: string }>
 	/**
 	 * The skills the servers that were opted in (`skills: true`) offer, named
 	 * `server:skill`. Empty when no server was opted in, the switch is off, or
@@ -715,13 +739,61 @@ const reasonOf = (err: unknown): string => (err instanceof Error ? err.message :
  * operator who mistyped the key they were relying on, and silently running
  * with 10s would produce the very failure they were configuring away.
  */
-export function connectDeadlineFor(spec: McpServerSpec): number | string {
+export function connectDeadlineFor(
+	spec: McpServerSpec,
+	env: NodeJS.ProcessEnv = process.env,
+): number | string {
 	const ms = spec.connectTimeoutMs
-	if (ms === undefined) return CONNECT_TIMEOUT_MS
+	if (ms === undefined) return envMillis(env[MCP_CONNECT_TIMEOUT_ENV]) ?? CONNECT_TIMEOUT_MS
 	if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0 || ms > MAX_CONNECT_TIMEOUT_MS) {
 		return `connectTimeoutMs must be a positive number of milliseconds at most ${MAX_CONNECT_TIMEOUT_MS}, got ${JSON.stringify(ms)}`
 	}
 	return ms
+}
+
+/** Set to change how long a server without its own `connectTimeoutMs` has to connect. */
+export const MCP_CONNECT_TIMEOUT_ENV = 'NAMZU_MCP_TIMEOUT'
+/** Set to change how long a tool call may run when its server sets no `requestTimeoutMs`. */
+export const MCP_TOOL_TIMEOUT_ENV = 'NAMZU_MCP_TOOL_TIMEOUT'
+/**
+ * How long a tool call may run by default: 100,000,000 ms, about 28 hours. An
+ * MCP tool is often a build, a crawl or a model run, so no short cap is right
+ * for all of them. It is a ceiling, not a wait: the person's Stop ends a
+ * stuck call at once, and a server's own `requestTimeoutMs` or
+ * `NAMZU_MCP_TOOL_TIMEOUT` brings it down.
+ */
+export const DEFAULT_MCP_TOOL_TIMEOUT_MS = 100_000_000
+/**
+ * The default for a run with nobody at it (exec, a scheduled run, a
+ * sub-agent): one hour. No person can press Stop there, so a server that
+ * accepts a call and never answers must not hold the run for a day.
+ */
+export const DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS = 3_600_000
+
+/** A positive whole number of milliseconds within a timer's range, else `undefined`. */
+function envMillis(raw: string | undefined): number | undefined {
+	const text = raw?.trim()
+	if (!text || !/^\d+$/.test(text)) return undefined
+	const n = Number(text)
+	return n >= 1 && n <= MAX_CONNECT_TIMEOUT_MS ? n : undefined
+}
+
+/**
+ * The deadline for one tool call on this server: its own `requestTimeoutMs`
+ * when set, else `NAMZU_MCP_TOOL_TIMEOUT`, else {@link DEFAULT_MCP_TOOL_TIMEOUT_MS}
+ * (or {@link DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS} when `unattended`). A bad environment value is ignored. `requestTimeout` is the already validated
+ * per-server value.
+ */
+export function toolCallTimeoutFor(
+	requestTimeout: number | undefined,
+	env: NodeJS.ProcessEnv = process.env,
+	unattended = false,
+): number {
+	return (
+		requestTimeout ??
+		envMillis(env[MCP_TOOL_TIMEOUT_ENV]) ??
+		(unattended ? DEFAULT_UNATTENDED_MCP_TOOL_TIMEOUT_MS : DEFAULT_MCP_TOOL_TIMEOUT_MS)
+	)
 }
 
 /** A configured per-request deadline, or a named refusal; unset preserves the SDK default. */
@@ -838,6 +910,8 @@ export const REMOTE_CONNECT_BATCH = 20
 
 export interface McpStartOptions {
 	readonly cwd: string
+	/** `true` for a run with nobody to press Stop: the default tool deadline is one hour, not about 28. */
+	readonly unattended?: boolean
 	/** At most this many child-process servers connect at once. Default {@link LOCAL_CONNECT_BATCH}. */
 	readonly localBatch?: number
 	/** At most this many remote servers connect at once. Default {@link REMOTE_CONNECT_BATCH}. */
@@ -853,6 +927,21 @@ export interface McpStartOptions {
 	 * switch (`disableMcpSkills`). No skill is asked for and none is offered.
 	 */
 	readonly disableSkills?: boolean
+	/**
+	 * The folders the session works in (absolute paths), offered to a server
+	 * that asks with `roots/list`. Given, every server is built to declare the
+	 * `roots` capability; `McpConnection.rootsChanged()` tells them when the
+	 * list changes. Left out, none is declared.
+	 */
+	readonly roots?: () => readonly string[]
+}
+
+/** Folder paths as the `file://` roots a server is offered. */
+function rootsOf(paths: () => readonly string[]): MCPRoot[] {
+	return paths().map((path) => ({
+		uri: pathToFileURL(path).href,
+		name: basename(path) || path,
+	}))
 }
 
 type LiveServer = {
@@ -920,10 +1009,10 @@ function resourcesOf(
 					const item = block as { text?: unknown; resource?: { text?: unknown } }
 					const found = typeof item.text === 'string' ? item.text : item.resource?.text
 					if (typeof found !== 'string') continue
-					const remaining = MCP_OUTPUT_CHARS - text.length
+					const remaining = mcpOutputChars() - text.length
 					if (remaining <= 100) {
 						text =
-							text.slice(0, MCP_OUTPUT_CHARS - MCP_TRUNCATION_NOTICE.length) + MCP_TRUNCATION_NOTICE
+							text.slice(0, mcpOutputChars() - MCP_TRUNCATION_NOTICE.length) + MCP_TRUNCATION_NOTICE
 						break
 					}
 					text += (text ? '\n' : '') + boundedMcpText(found, remaining - (text ? 1 : 0))
@@ -1084,6 +1173,14 @@ export function startMcpServers(
 				transport: connectedTransport,
 				...(eraProbeTimeoutMs !== undefined ? { eraProbeTimeoutMs } : {}),
 				...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),
+				toolCallTimeoutMs: toolCallTimeoutFor(
+					requestTimeoutMs,
+					process.env,
+					options.unattended === true,
+				),
+				...(options.roots
+					? { roots: () => rootsOf(options.roots as () => readonly string[]) }
+					: {}),
 				...progressDeadline,
 				...(options.elicit ? { onElicitation: options.elicit } : {}),
 				...(offersSkills ? { skills: true } : {}),
@@ -1392,6 +1489,10 @@ export function startMcpServers(
 			return [...pending]
 		},
 		ready,
+		rootsChanged: () => {
+			if (closed) return
+			for (const client of clients) client.notifyRootsChanged()
+		},
 		listPrompts: async (signal, name) => {
 			if (closed) return []
 			const lists = await Promise.all(
@@ -1418,6 +1519,77 @@ export function startMcpServers(
 		readResource: async (server, uri, signal) => {
 			const found = closed ? undefined : live.find((entry) => entry?.name === server)
 			return found?.resources ? found.resources.read(uri, signal) : null
+		},
+		watchResource: async (server, uri, listener, signal) => {
+			const found = closed ? undefined : live.find((entry) => entry?.name === server)
+			if (!found)
+				return { ok: false as const, reason: `the tool server "${server}" is not connected` }
+			if (!found.resources) {
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" asks for approval before use, and nobody can answer for a watch`,
+				}
+			}
+			if (found.client.getState().status !== 'connected') {
+				return { ok: false as const, reason: `the tool server "${server}" is not connected` }
+			}
+			if (!(await found.resources.list(signal)).some((resource) => resource.uri === uri)) {
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" does not list the resource ${uri}`,
+				}
+			}
+			const client = found.client
+			let live_ = true
+			const offNotification = client.onNotification((method, params) => {
+				if (live_ && method === 'notifications/resources/updated' && params?.uri === uri) {
+					try {
+						listener.onUpdate()
+					} catch {
+						// A listener that throws must not take the connection down with it.
+					}
+				}
+			})
+			const offLifecycle = client.onLifecycle((event) => {
+				if (event.type !== 'mcp_client_disconnected' && event.type !== 'mcp_client_error') return
+				if (!live_) return
+				live_ = false
+				try {
+					listener.onLost?.(
+						event.type === 'mcp_client_error'
+							? event.error
+							: 'the connection to the tool server ended',
+					)
+				} catch {}
+			})
+			const stop = async (): Promise<void> => {
+				live_ = false
+				offNotification()
+				offLifecycle()
+				try {
+					if (client.getState().status === 'connected') await client.unsubscribeResource(uri)
+				} catch {
+					// Already gone: nothing was left to unsubscribe from.
+				}
+			}
+			let accepted: boolean
+			try {
+				accepted = await client.subscribeResource(uri, signal ? { signal } : undefined)
+			} catch (error) {
+				await stop()
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" refused the subscription: ${reasonOf(error)}`,
+				}
+			}
+			if (!accepted) {
+				await stop()
+				return {
+					ok: false as const,
+					reason: `the tool server "${server}" does not announce resource updates`,
+				}
+			}
+			return { ok: true as const, stop }
 		},
 		onSettled: (listener) => {
 			settledListeners.add(listener)

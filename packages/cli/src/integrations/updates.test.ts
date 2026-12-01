@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { checkNamzuUpdate, compareVersions, latestNamzuVersion } from './updates.js'
+import {
+	checkNamzuUpdate,
+	compareVersions,
+	fetchNamzuRelease,
+	latestNamzuVersion,
+	parseUpdateTarget,
+} from './updates.js'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -99,5 +105,48 @@ describe('latestNamzuVersion', () => {
 			latest: '14.3.0',
 			how: 'namzu update',
 		})
+	})
+})
+
+describe('naming a version to fetch', () => {
+	it('reads a channel or one exact version and nothing else', () => {
+		expect(parseUpdateTarget('stable')).toEqual({ kind: 'channel', channel: 'stable' })
+		expect(parseUpdateTarget('v14.1.0')).toEqual({ kind: 'version', version: '14.1.0' })
+		for (const bad of [
+			'^14.0.0',
+			'14',
+			'next',
+			'../x',
+			'https://a.invalid/x.tgz',
+			'14.1.0/../..',
+			'14.1.0+build',
+		])
+			expect(parseUpdateTarget(bad)).toBeNull()
+	})
+
+	it('asks the registry for exactly that version and checks its answer', async () => {
+		const urls: string[] = []
+		const answer = (version: string) =>
+			(async (url: string) => {
+				urls.push(url)
+				return new Response(JSON.stringify({ version }), { status: 200 })
+			}) as unknown as typeof globalThis.fetch
+		const got = await fetchNamzuRelease({ channel: '14.1.0', fetch: answer('14.1.0') })
+		expect(got.version).toBe('14.1.0')
+		expect(urls).toEqual(['https://registry.npmjs.org/@namzu/cli/14.1.0'])
+		await expect(fetchNamzuRelease({ channel: '14.1.0', fetch: answer('14.9.0') })).rejects.toThrow(
+			'answered 14.9.0',
+		)
+	})
+
+	it('makes no request for a target that is not a channel or a version', async () => {
+		const fetch = vi.fn()
+		await expect(
+			fetchNamzuRelease({
+				channel: '../../evil',
+				fetch: fetch as unknown as typeof globalThis.fetch,
+			}),
+		).rejects.toThrow('not a channel or a version')
+		expect(fetch).not.toHaveBeenCalled()
 	})
 })

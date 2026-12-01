@@ -4,7 +4,11 @@ import {
 	resolveTriggerThreshold,
 } from '../../../../compaction/context-window.js'
 import { findDanglingMessages } from '../../../../compaction/dangling.js'
-import { askPreCompact, postCompactSummary } from '../../../../compaction/hooks.js'
+import {
+	askPreCompact,
+	postCompactSummary,
+	startAfterCompaction,
+} from '../../../../compaction/hooks.js'
 import {
 	LOADED_SKILLS_ENTRY_KEY,
 	type RenderedSkills,
@@ -829,6 +833,13 @@ export async function runCompactionCheck(
 				ctx.emitEvent,
 			)
 			applyLifecycleHookResults('post_compact', results)
+			await startAfterCompaction(ctx.pluginManager, {
+				sessionId: ctx.recorder.sessionId,
+				turnId: ctx.recorder.turnId,
+				iteration: ctx.recorder.currentIteration,
+				signal: ctx.abortController.signal,
+				emitEvent: ctx.emitEvent,
+			})
 		}
 	}
 }
@@ -841,6 +852,8 @@ async function runCompactionCheckInner(
 	const configured = ctx.compactionConfig
 	if (!configured) return
 	if (configured.strategy === 'disabled') return
+	// Automatic compaction off: only a pass the provider forced (an overflow) runs.
+	if (configured.autoCompact === false && !options?.force) return
 	const deepened = options?.deeper ? deepenConfig(configured, ctx.recorder.messages) : configured
 
 	const measured = measureContext(ctx)

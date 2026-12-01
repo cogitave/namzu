@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { fileStore, legacySpacesFilePath, workspacesFilePath } from '../store.js'
+import { fileStore, legacySpacesFilePath, parseLayout, workspacesFilePath } from '../store.js'
 
 const session = { label: 'session 1', conversationId: 'conv-a' }
 
@@ -116,5 +116,38 @@ describe('the layout file from before the rename', () => {
 		const h = home()
 		expect(fileStore(h.next, undefined, h.old).load()).toBeUndefined()
 		expect(existsSync(h.next)).toBe(false)
+	})
+})
+
+describe('what the agents screen keeps in the layout', () => {
+	const base = {
+		version: 3,
+		workspaces: [
+			{
+				name: 'a',
+				cwd: '/a',
+				tabs: [{ tree: { session: { label: 's', pinned: true } } }],
+			},
+		],
+	}
+
+	it('reads a pinned session and the grouping', () => {
+		const layout = parseLayout({ ...base, agents: { grouping: 'state' } })
+		const tree = layout?.workspaces[0]?.tabs[0]?.tree
+		expect(tree && 'session' in tree ? tree.session.pinned : undefined).toBe(true)
+		expect(layout?.agents).toEqual({ grouping: 'state' })
+	})
+
+	it('drops a grouping or a pin it does not know, and keeps the rest', () => {
+		const layout = parseLayout({
+			...base,
+			agents: { grouping: 'sideways' },
+			workspaces: [
+				{ name: 'a', cwd: '/a', tabs: [{ tree: { session: { label: 's', pinned: 'yes' } } }] },
+			],
+		})
+		const tree = layout?.workspaces[0]?.tabs[0]?.tree
+		expect(tree && 'session' in tree ? tree.session.pinned : 'missing').toBeUndefined()
+		expect(layout?.agents).toBeUndefined()
 	})
 })

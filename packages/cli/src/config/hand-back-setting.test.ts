@@ -15,7 +15,7 @@ function load(user?: string) {
 }
 
 describe('handBack.enabled', () => {
-	it('is absent by default, which means the tool is not offered', () => {
+	it('is absent by default, which means the tool is offered', () => {
 		expect(load().handBack).toBeUndefined()
 	})
 
@@ -30,8 +30,8 @@ describe('handBack.enabled', () => {
 		expect(() => load('handBack:\n  always: true\n')).toThrow(/always/u)
 	})
 
-	it('is a described setting with default off', () => {
+	it('is a described setting with default on', () => {
 		const found = SETTING_DESCRIPTORS.find((d) => d.path === 'handBack.enabled')
-		expect(found?.default).toBe(false)
+		expect(found?.default).toBe(true)
 	})
 })

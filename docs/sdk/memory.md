@@ -441,8 +441,8 @@ coordinate separate store objects/processes, or throttle explicit memory tools.
 No result is shared across callers; a later admitted pass uses its own current
 query and reads fresh records.
 
-Identifier grounding is opt-in through `MemoryRecallOptions.identifierGrounding: true`
-(default false).
+Identifier grounding is opt-in in the SDK through `MemoryRecallOptions.identifierGrounding: true`
+(default false); the CLI turns it on unless `memory.identifierGrounding` is `false`.
 When enabled, recall extracts up to 32 mixed-letter/digit word tokens from the
 last 4,000 query characters (for example `quartz9` or `worker_v2`). Tokens must
 begin with a letter or underscore and contain both a Unicode letter and number.

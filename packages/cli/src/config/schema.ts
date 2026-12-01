@@ -14,12 +14,14 @@ import type {
 	ShellHooksConfig,
 } from '@namzu/sdk'
 import type { McpServersConfig } from '../integrations/mcp/servers.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import type { FormatName } from '../output/index.js'
 import type { BrowserSitesConfig } from '../permissions/browser-sites.js'
 import type { PermissionChecksConfig } from '../permissions/checks.js'
 import type { PermissionsConfig } from '../permissions/rules.js'
 import type { PermissionSettings } from '../permissions/settings.js'
 import type { ThemeSetting } from '../tui/theme-palettes.js'
+import type { CustomisationLockSetting } from './customisation-lock.js'
 import type { ToolResultScreenConfig } from './tool-result-screens.js'
 
 /**
@@ -34,7 +36,11 @@ export type ProfileConfig = Omit<NamzuCliConfig, 'profiles' | 'plugins'>
 export type ProfilesConfig = Readonly<Record<string, ProfileConfig>>
 
 /** The two operator-visible moments the TUI can notify about. */
-export type TerminalNotificationEvent = 'turn-settled' | 'approval-required' | 'idle-prompt'
+export type TerminalNotificationEvent =
+	| 'turn-settled'
+	| 'approval-required'
+	| 'idle-prompt'
+	| 'agent-message'
 
 /** Escape protocol used for an opted-in terminal notification. */
 export type TerminalNotificationMethod = 'osc9' | 'bel' | 'kitty' | 'ghostty'
@@ -43,14 +49,16 @@ export interface TuiConfig {
 	/**
 	 * Notify for TUI events through the terminal itself.
 	 *
-	 * Absent or `false` means off. `true` enables `turn-settled` and
-	 * `approval-required`; a list enables only the named events (`idle-prompt`,
-	 * the "waiting for your input" notice after a minute of quiet, is asked for
-	 * by name), and an empty list explicitly disables all of them.
+	 * Absent means `turn-settled`, `approval-required` and `idle-prompt` (the
+	 * "waiting for your input" notice after a minute of quiet). `false` turns
+	 * them all off. `true` enables `turn-settled` and `approval-required`; a
+	 * list enables only the named events (`agent-message`, which lets the model
+	 * send its own one-line notification when a long task is done, is never on
+	 * unless named), and an empty list explicitly disables all of them.
 	 * No command is started and no conversation content is included.
 	 */
 	readonly notifications?: boolean | readonly TerminalNotificationEvent[]
-	/** Terminal protocol to write. Defaults to `osc9` when notifications are on. */
+	/** Terminal protocol to write. Defaults to `osc9`. */
 	readonly notificationMethod?: TerminalNotificationMethod
 	/**
 	 * Play a short chime when a turn needs you back: a soft rising pair when a
@@ -67,6 +75,13 @@ export interface TuiConfig {
 	 * Escape cannot be used. Pressing it twice sends it to the session.
 	 */
 	readonly workspacesPrefix?: string
+	/**
+	 * Which screen the left arrow on an empty message box and `namzu agents` open: `agents`
+	 * (workspaces with their sessions and each session's agents as a list; the default) or
+	 * `sidebar` (the earlier screen: a sidebar beside tiled panes). `sidebar` is on its way
+	 * out and is removed in the next major.
+	 */
+	readonly workspacesScreen?: 'agents' | 'sidebar'
 	/**
 	 * @deprecated The name from before `namzu workspaces` was renamed. It is still read
 	 * when `workspacesPrefix` is absent; move the value to `workspacesPrefix`. Removed in the next major.
@@ -172,6 +187,19 @@ export interface TuiConfig {
 	 * own config files only.
 	 */
 	readonly syntaxHighlight?: boolean
+	/**
+	 * The most cells a line of prose (paragraphs, headings, lists, quotes) is
+	 * wrapped to, at least 40. Tables and code keep the full width. Absent means
+	 * no cap. Your own config files only.
+	 */
+	readonly maxProseWidth?: number
+	/**
+	 * Ask the terminal to show its own progress indicator (OSC 9;4) while a reply
+	 * runs. On by default in every interactive terminal except under tmux or
+	 * screen and on a `dumb` terminal; `false` turns it off, `true` turns it on
+	 * even there. Your own config files only.
+	 */
+	readonly terminalProgressBar?: boolean
 }
 
 /** See `NamzuCliConfig.network`. */
@@ -330,8 +358,8 @@ export interface GoalCliConfig {
 export interface HandBackCliConfig {
 	/**
 	 * Offer the model a way to hand a task back to a person when it cannot be
-	 * done as specified (`hand_back_task`). Off by default: with it off the tool
-	 * is absent and the system prompt is unchanged.
+	 * done as specified (`hand_back_task`). On by default; `false` removes the tool
+	 * and leaves the system prompt unchanged.
 	 */
 	readonly enabled?: boolean
 }
@@ -344,6 +372,19 @@ export interface WorktreesCliConfig {
 	readonly location?: string
 	/** Folders of the project a new worktree holds; the rest is left out of its files. */
 	readonly sparseFolders?: readonly string[]
+	/**
+	 * What a new worktree starts from: `head` (default) is the committed HEAD of the checkout you run
+	 * it in, so unpushed commits are present; `default` is the remote's default branch (`origin`),
+	 * fetched first, for a clean start. When the remote cannot be reached the last fetched copy is
+	 * used, and with none, HEAD, with a notice.
+	 */
+	readonly baseRef?: 'head' | 'default'
+	/**
+	 * Folders of the main checkout, written from its top (`node_modules`), that a new worktree links
+	 * to instead of copying or reinstalling. None by default. A folder that is absolute, leaves the
+	 * project, or whose real place is outside it is refused.
+	 */
+	readonly symlinkDirectories?: readonly string[]
 }
 
 /** How long a conversation sits idle before it is archived. */
@@ -385,6 +426,20 @@ export interface WorkflowCliConfig {
 export interface CompactionCliConfig {
 	/** Automatic-summary window, bounded by the real model context without redefining it. */
 	readonly autoCompactWindowTokens?: number
+	/**
+	 * `false` stops the compaction the context size starts. `/compact` still
+	 * works, and a prompt the provider refuses as too large is still relieved
+	 * once, so a conversation that outgrows the window is not lost mid-turn.
+	 * Default `true`. The environment variable `NAMZU_DISABLE_AUTO_COMPACT`
+	 * (`1` or `true`) turns it off.
+	 */
+	readonly autoCompact?: boolean
+	/**
+	 * Summarise when the context reaches this percent of the window (1 to 100).
+	 * Absent, the trigger is derived from the window less room for the reply.
+	 * The environment variable `NAMZU_AUTOCOMPACT_PCT` sets it.
+	 */
+	readonly autoCompactPercent?: number
 	/** Bounded historical evidence recall in recorded conversations. Default true; false disables it. */
 	readonly recallEvidence?: boolean
 	/** Resolve follow-up search references with a metered model call when recall is enabled. Default true. */
@@ -427,8 +482,9 @@ export interface CompactionCliConfig {
 	/**
 	 * Compact a large conversation nobody is using just before its one-hour
 	 * prompt cache expires, so coming back does not re-write the whole context.
-	 * Default `false`. Acts only with `promptCacheTtl: '1h'` on a provider that
-	 * reports the cache lifetime; never on one that does not.
+	 * Default `true`. Acts only with `promptCacheTtl: '1h'` on a provider that
+	 * reports the cache lifetime; never on one that does not, so with the 5-minute default
+	 * cache it does nothing. `false` turns it off.
 	 */
 	readonly idleCompaction?: boolean
 	/**
@@ -539,7 +595,7 @@ export interface ProgressNudgeConfig {
 
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
-	/** Mount the `code_analysis` tool in the interactive terminal. Default `true`. */
+	/** Mount the `code_analysis` tool in the terminal, the desktop app and other ACP clients. Default `true`. */
 	readonly enabled?: boolean
 }
 
@@ -565,7 +621,7 @@ export interface WebConfig {
 export interface MemoryCliConfig {
 	/** Recall bounded active project records before each model step. Default true. */
 	readonly recall?: boolean
-	/** Ground automatic recall in mixed letter/digit identifiers when present. Default false. */
+	/** Ground automatic recall in mixed letter/digit identifiers when present. Default true. */
 	readonly identifierGrounding?: boolean
 	/**
 	 * Let the small model choose which stored memories go with a message.
@@ -646,14 +702,16 @@ export interface PluginConfig {
 	 * refuse. An entry is `*` (every source, local ones too), `owner/repo`,
 	 * `owner/*`, `host/path`, `host/*`, a bare host (that host and its
 	 * subdomains), `*.host` (its subdomains only) or an absolute folder or file
-	 * path (that path and what is under it). Entries are compared with the
+	 * path (that path and what is under it), `{ address, ref }` (a repository entry bound to a
+	 * branch, tag or commit id), `{ hostPattern }` or `{ pathPattern }` (a regular expression over
+	 * the host, or over a folder or file source's path). Entries are compared with the
 	 * source's normalised address, so `www.`, an scp or ssh spelling and GitHub's
 	 * content hosts name the same repository. Checked again on every redirect
 	 * hop of a download, and a plugin already installed from a marketplace that
 	 * is blocked now is not loaded. Read from the user's own file and the
 	 * managed file only; a project or local file cannot set it.
 	 */
-	readonly blockedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
 	/**
 	 * The only marketplace sources that may be added or installed from, in the
 	 * entry forms of `blockedMarketplaces`. When it is set, a source it does not
@@ -661,13 +719,20 @@ export interface PluginConfig {
 	 * marketplace it no longer admits is not loaded. Managed file only: a user,
 	 * project or local file cannot set it.
 	 */
-	readonly allowedMarketplaces?: readonly string[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 	/**
 	 * Refuse the launch flags that add plugins or tool servers for one run
 	 * (`--plugin-dir` and `--mcp-config`), so none can be added around the
 	 * marketplace lists. Managed file only.
 	 */
 	readonly disableLaunchSources?: boolean
+	/**
+	 * Limit what the session customises itself from to plugin, managed and built-in sources:
+	 * `true` locks skills (and custom commands), agents, hooks and tool servers; a list such as
+	 * `[skills, hooks]` locks those surfaces (`skills`, `agents`, `hooks`, `servers`). The user's
+	 * own and the project's folders and files are ignored for a locked surface. Managed file only.
+	 */
+	readonly lockCustomization?: CustomisationLockSetting
 }
 
 export interface NamzuCliConfig {
@@ -842,10 +907,10 @@ export interface NamzuCliConfig {
 	/**
 	 * Isolation for the commands this CLI runs.
 	 *
-	 * Absent means ON. That is a change from every version before this one,
-	 * where `sandboxProvider` appeared nowhere in this package and every
-	 * tool call ran in the host process with the host environment — the
-	 * isolation the documentation described held on no path at all.
+	 * Absent means OFF: commands and file tools run on this machine under the permission prompts.
+	 * `sandbox.enabled: true` confines commands (see `SandboxConfig.enabled`); with `requireIsolation`
+	 * naming a control or `workspace: 'ephemeral'` it is on without being named, because both only
+	 * mean anything inside a sandbox.
 	 *
 	 * Named `sandbox` rather than `isolation` because the thing being
 	 * configured is the sandbox; what it enforces is `requireIsolation`
@@ -882,14 +947,15 @@ export interface NamzuCliConfig {
 	 */
 	readonly computerUse?: ComputerUseConfig
 	/**
-	 * The `code_analysis` tool in the interactive terminal: cited, paged
+	 * The `code_analysis` tool in the interactive terminal, the desktop app and any other ACP
+	 * client: cited, paged
 	 * lookups over an index of the project's JavaScript and TypeScript (a
 	 * string literal, the function around it, its source, its callers).
 	 *
 	 * On by default. `{ "enabled": false }` removes the tool from the session
 	 * and the index is never built. Merged across files: `enabled: false` in
 	 * any file holds, and a later file cannot switch it back on. Not settable
-	 * from the environment. `exec`, `drain` and `acp` never mount it.
+	 * from the environment. `exec`, `drain` and scheduled runs mount it only when this key is set.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
 	/**
@@ -1006,11 +1072,42 @@ export interface NamzuCliConfig {
 	 */
 	readonly hooksManagedOnly?: boolean
 	/**
+	 * A command per provider that prints that provider's API key, for a key that must be fetched
+	 * when it is needed (a vault, a short-lived token) instead of sitting in an environment
+	 * variable. Key: a provider id. Value: a string, run through the
+	 * shell, or a list, run as a program and its arguments without one. The output is trimmed and
+	 * must be one line. It is kept for five minutes (`NAMZU_API_KEY_HELPER_TTL_MS` changes that, in
+	 * milliseconds; `0` runs it before every turn), is asked again when the service answers 401, and
+	 * is never printed or logged. A key in the provider's environment variable still wins. Only your
+	 * own config file and the managed file can set it: a command from a project's file is ignored.
+	 */
+	readonly apiKeyHelper?: Readonly<Record<string, string | readonly string[]>>
+	/**
 	 * Directories besides the working directory the file tools may reach,
 	 * relative to the project or absolute. Bound read-write into the sandbox.
 	 * `--add-dir` and `/add dir` add to this list for one launch or session.
 	 */
 	readonly additionalDirectories?: readonly string[]
+	/**
+	 * Instruction files to leave out, as absolute paths or globs (`**`, `*`, `?`, `{a,b}`) matched
+	 * against the file's absolute path with forward slashes; a leading `~/` is your home folder and a
+	 * path with no glob characters is also taken relative to the project. Lists from several files are
+	 * combined. Applies to the project's own files (`AGENTS.md`, `AGENTS.local.md`, rules and what they
+	 * include); the file in your Namzu home is never left out by it.
+	 */
+	readonly instructionExcludes?: readonly string[]
+	/**
+	 * Tell the model the repository facts (branch, worktree, `git status` and recent commits).
+	 * Default `true`; `false` leaves them out and the model reads them with a tool when it needs them.
+	 * `NAMZU_INCLUDE_GIT_INSTRUCTIONS` and `NAMZU_DISABLE_GIT_INSTRUCTIONS` override it.
+	 */
+	readonly includeGitInstructions?: boolean
+	/** The language replies are written in, by name, for example `Turkish`. Absent: follow the person's own. */
+	readonly language?: string
+	/** IANA zone for the times Namzu shows and tells the model, for example `Europe/Istanbul`. Absent: this computer's zone. An unknown name falls back to it. */
+	readonly timeZone?: string
+	/** `auto` (default: this computer's habit), `12-hour` or `24-hour`. */
+	readonly timeFormat?: 'auto' | '12-hour' | '24-hour'
 	/**
 	 * Screens to run against every tool result, by name.
 	 *
@@ -1051,7 +1148,7 @@ export interface NamzuCliConfig {
 	 * something a default arranges.
 	 */
 	readonly telemetry?: TelemetryConfig
-	/** Interactive-terminal-only behaviour. Absent leaves notifications off. */
+	/** Interactive-terminal-only behaviour. Absent leaves the default notices on (see `notifications`). */
 	readonly tui?: TuiConfig
 	/**
 	 * Your Namzu network: finding your other machines and messaging their sessions. Absent means the
@@ -1059,6 +1156,14 @@ export interface NamzuCliConfig {
 	 * only: a repository cannot open a listener on your machine.
 	 */
 	readonly network?: NetworkConfig
+	/**
+	 * Variables exported to the process every command, hook and tool server of a session inherits,
+	 * name to text. Your own file and the managed file may set any name; a project file, its local
+	 * file and a profile declared in either may not set names that change what runs or where a
+	 * credential goes (`PATH`, `LD_*`, `GIT_*`, `NODE_OPTIONS`, proxies, provider keys and
+	 * addresses, `NAMZU_*`): those are dropped with a note.
+	 */
+	readonly env?: Readonly<Record<string, string>>
 	/**
 	 * Teammates: named helpers with their own conversation that work beside the main one. Off by default.
 	 * Your own config files only: a repository cannot start helpers that spend your limit.
@@ -1094,9 +1199,10 @@ export interface NamzuCliConfig {
 	 */
 	readonly shareDesktopSignIn?: boolean
 	/**
-	 * Start with hypermode on. Absent or `false` means off. The interactive
-	 * terminal starts every conversation with the mode on (`/hypermode off`
-	 * ends it for that conversation; the file is never rewritten), and `exec`,
+	 * Start with hypermode on. Absent or `false` means off: no conversation starts in it, and the
+	 * word `hypermode` in a message still turns it on for that message. `true` makes the interactive
+	 * terminal start every conversation with the mode on (`/hypermode off` ends it for that conversation;
+	 * the file is never rewritten), and `exec`,
 	 * `exec --json` and scheduled runs tell the model it is on, so a headless
 	 * turn gets the same standing instruction to use workflows or, where a run
 	 * cannot start one, parallel agents. Hypermode never changes the reasoning
@@ -1211,7 +1317,7 @@ export interface ComposerTriggersConfig {
 	readonly languages?: readonly ComposerTriggerLanguage[]
 	/**
 	 * Per built-in trigger. Defaults: `hypermode: arm`, `workflow: arm`, `save-skill: arm`,
-	 * `schedule: suggest`, `max-effort: off`.
+	 * `schedule: suggest`, `max-effort: arm`.
 	 */
 	readonly builtin?: Readonly<Partial<Record<ComposerTriggerId, ComposerTriggerArming>>>
 }

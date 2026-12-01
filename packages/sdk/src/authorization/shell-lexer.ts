@@ -146,6 +146,15 @@ export interface ShellLexResult {
 	readonly complete: boolean
 	/** Why the line is opaque, for diagnostics. Empty when it is not. */
 	readonly reasons: readonly string[]
+	/**
+	 * Names the line gives the integer (or name-reference) attribute to, with
+	 * `declare`, `typeset` or `local`: a later value stored into one is
+	 * evaluated as arithmetic. A host that keeps a shell session records them
+	 * (see `shell-session.ts`).
+	 */
+	readonly integerNames: readonly string[]
+	/** The line gives the attribute to names it does not spell out, or may do so through `eval` or `source`. */
+	readonly integerNamesUnknown: boolean
 }
 
 /**
@@ -232,12 +241,18 @@ import {
 	shellInvocation,
 	unwrapReexecChain,
 } from './reexec-wrapper.js'
+import { type ShellAttributes, currentShellAttributes } from './shell-session-state.js'
 
 export type { ShellDialect }
 
 export interface ShellLexOptions {
 	/** Default `bash`. */
 	readonly dialect?: ShellDialect
+	/**
+	 * What earlier lines of the same shell session gave the integer attribute
+	 * to. Default: the session the caller runs in (`withShellSession`), if any.
+	 */
+	readonly attributes?: ShellAttributes
 }
 
 export function lexShellCommandLine(line: string, options: ShellLexOptions = {}): ShellLexResult {
@@ -251,9 +266,11 @@ export function lexShellCommandLine(line: string, options: ShellLexOptions = {})
 			opaque: true,
 			complete: false,
 			reasons: ['native CMD command parsing is unavailable'],
+			integerNames: [],
+			integerNamesUnknown: false,
 		}
 	}
-	const context = new Context(line.length)
+	const context = new Context(line.length, options.attributes ?? currentShellAttributes())
 	context.setDialect(line, options.dialect ?? 'bash')
 	try {
 		lexInto(line, context, 'line', 0)
@@ -270,6 +287,8 @@ export function lexShellCommandLine(line: string, options: ShellLexOptions = {})
 		opaque: context.reasons.size > 0,
 		complete: context.complete,
 		reasons: [...context.reasons],
+		integerNames: [...context.declaredNames],
+		integerNamesUnknown: context.declaredUnknown,
 	}
 }
 
@@ -286,8 +305,27 @@ class Context {
 	 */
 	private rescans: number
 
-	constructor(length: number) {
+	constructor(
+		length: number,
+		private readonly prior: ShellAttributes | undefined = undefined,
+	) {
 		this.rescans = 4 * length + 4096
+	}
+
+	/** Names this line gives the integer attribute to, and whether it may give it to more. */
+	readonly declaredNames = new Set<string>()
+	declaredUnknown = false
+
+	/**
+	 * A value that may hold a subscript or an expansion is stored into `name`.
+	 * If an earlier line of the session gave `name` the integer attribute, or
+	 * may have given it to any name, bash evaluates the value as arithmetic.
+	 * `undefined` is a name the lexer cannot read.
+	 */
+	storedInto(name: string | undefined): void {
+		if (this.prior === undefined) return
+		if (this.prior.unknown || name === undefined || this.prior.integers.has(name))
+			this.opaque('arithmetic')
 	}
 
 	opaque(reason: string): void {
@@ -483,6 +521,28 @@ function subscriptOrExpands(word: ShellWord): boolean {
 function subscriptWithExpansion(word: ShellWord): boolean {
 	return word.value.includes('[') && (word.expands || /[$`]/.test(word.value))
 }
+
+/** The variable a `NAME`, `NAME[sub]` or `NAME+` operand stores into; undefined when it is not a plain name. */
+function plainName(text: string): string | undefined {
+	const match = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[.*\])?\+?$/s.exec(text)
+	return match === null ? undefined : (match[1] as string)
+}
+
+/**
+ * Text with a letter or underscore in it. Stored into an integer name, a bare
+ * word like that is read as a variable and its value evaluated again, so
+ * `x=y` runs what an earlier call stored in `y`.
+ */
+const NAMES_A_VARIABLE = /[A-Za-z_]/
+
+/** `NAME=`, `NAME+=` or `NAME[sub]=` at the start of a word. */
+const ASSIGNMENT_NAME = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\+?=/
+
+/** A parameter expansion that assigns: `${NAME:=word}`, `${NAME=word}`. */
+const ASSIGNING_EXPANSION = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?:?=/g
+
+/** Text that hands a name the integer or name-reference attribute when read as a line. */
+const DECLARES_INTEGER = /\b(?:declare|typeset|local)\b[^;&|\n]*\s-[A-Za-z]*[in]/
 
 const PLAIN_INTEGER_ARGUMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:=[0-9\s+\-*/%()<>=!&|^~?:,]*)?$/
 
@@ -947,6 +1007,7 @@ class Parser {
 		this.context.compoundWords.push(name.word)
 		// The loop variable takes whatever the list holds.
 		this.context.bracketAssigned()
+		let listHoldsBracket = false
 		this.newlines()
 		token = this.peek()
 		if (token.kind === 'word' && !token.word.quoted && token.word.value === 'in') {
@@ -966,6 +1027,12 @@ class Parser {
 				token = this.takePlainWord()
 				if (token.kind === 'word') {
 					this.context.compoundWords.push(token.word)
+					if (
+						token.word.value.includes('[') ||
+						token.word.expands ||
+						NAMES_A_VARIABLE.test(token.word.value)
+					)
+						listHoldsBracket = true
 					continue
 				}
 				if (token.kind === 'newline' || (token.kind === 'op' && token.op === ';')) break
@@ -976,6 +1043,7 @@ class Parser {
 			this.take()
 			this.newlines()
 		}
+		if (listHoldsBracket) this.context.storedInto(plainName(name.word.value))
 		this.loopBody()
 	}
 
@@ -1409,6 +1477,10 @@ class Parser {
 	 */
 	private inspectArithmeticBuiltin(command: ShellCommand): void {
 		for (let i = 0; i < command.assignments; i += 1) this.noteBracketAssignment(command.words[i])
+		for (const word of command.words) {
+			for (const match of word.value.matchAll(ASSIGNING_EXPANSION))
+				this.context.storedInto(match[1])
+		}
 		let at = command.assignments
 		for (;;) {
 			const word = command.words[at]
@@ -1418,6 +1490,17 @@ class Parser {
 				// later word, the line asks.
 				if (command.words.slice(at + 1).some(subscriptWithExpansion))
 					this.context.opaque('arithmetic')
+				// A command name held in a variable may be `declare`: flags that
+				// give the integer or name-reference attribute then name a name the
+				// lexer cannot read.
+				if (
+					command.words
+						.slice(at + 1)
+						.some((arg) => !arg.expands && /^-[A-Za-z]*[in]/.test(arg.value))
+				) {
+					this.context.declaredUnknown = true
+					this.context.declaredArithmetic()
+				}
 				return
 			}
 			if ((word.value === 'builtin' || word.value === 'command') && command.words[at + 1]) {
@@ -1452,6 +1535,14 @@ class Parser {
 			// eval reads its words as a line again, where a name with a subscript
 			// and an expansion can reach `unset` or `declare -i`.
 			if (args.some(subscriptWithExpansion)) this.context.opaque('arithmetic')
+			// What it runs may give the attribute to any name.
+			if (args.some((word) => word.expands || DECLARES_INTEGER.test(word.value)))
+				this.context.declaredUnknown = true
+			return
+		}
+		if (name === 'source' || name === '.') {
+			// A file read into the shell may declare anything.
+			this.context.declaredUnknown = true
 			return
 		}
 		if (name === 'let') {
@@ -1468,12 +1559,15 @@ class Parser {
 					this.context.bracketAssigned()
 					const target = args[i + 1]
 					if (target !== undefined && subscriptOrExpands(target)) this.context.opaque('arithmetic')
+					// The formatted text is stored: whatever its arguments hold.
+					this.context.storedInto(target === undefined ? undefined : plainName(target.value))
 					i += 1
 					continue
 				}
 				if (value.startsWith('-v')) {
 					this.context.bracketAssigned()
 					if (subscriptOrExpands(args[i] as ShellWord)) this.context.opaque('arithmetic')
+					this.context.storedInto(plainName(value.slice(2)))
 				}
 			}
 			return
@@ -1490,6 +1584,10 @@ class Parser {
 		if (name === 'mapfile' || name === 'readarray' || name === 'getopts') {
 			this.context.bracketAssigned()
 			if (args.some((word) => subscriptOrExpands(word))) this.context.opaque('arithmetic')
+			// Input stores into the named array (default MAPFILE); getopts into its name.
+			const operands = args.filter((word) => !word.value.startsWith('-'))
+			if (name !== 'getopts' && operands.length === 0) this.context.storedInto('MAPFILE')
+			for (const word of operands) this.context.storedInto(plainName(word.value))
 			return
 		}
 		if (name === 'test' || name === '[') {
@@ -1498,6 +1596,10 @@ class Parser {
 				if ((value === '-v' || value === '-R') && subscriptOrExpands(args[i + 1] as ShellWord))
 					this.context.opaque('arithmetic')
 			}
+			return
+		}
+		if (name === 'export' || name === 'readonly') {
+			for (const word of args) this.noteBracketAssignment(word)
 			return
 		}
 		if (name !== 'declare' && name !== 'typeset' && name !== 'local') return
@@ -1521,6 +1623,11 @@ class Parser {
 			if (flags && word.value.startsWith('-') && !word.expands) continue
 			const equals = word.value.indexOf('=')
 			const nameFor = equals < 0 ? word.value : word.value.slice(0, equals)
+			if (integer || nameref) {
+				const declared = plainName(nameFor)
+				if (declared === undefined) this.context.declaredUnknown = true
+				else this.context.declaredNames.add(declared)
+			}
 			if (nameFor.includes('[') || (word.expands && /[$`]/.test(nameFor)))
 				this.context.opaque('arithmetic')
 			else if (nameref && word.value.slice(equals + 1).includes('[') && equals >= 0)
@@ -1534,6 +1641,7 @@ class Parser {
 	/** The names `read` stores into, minus the arguments of its options. */
 	private inspectRead(args: ShellWord[]): void {
 		let options = true
+		let targets = 0
 		for (let i = 0; i < args.length; i += 1) {
 			const value = (args[i] as ShellWord).value
 			if (options && value === '--') {
@@ -1548,13 +1656,20 @@ class Parser {
 						const operand = rest.length > 0 ? rest : (args[i + 1]?.value ?? '')
 						if (rest.length === 0) i += 1
 						if (letter === 'a' && operand.includes('[')) this.context.opaque('arithmetic')
+						if (letter === 'a') {
+							this.context.storedInto(plainName(operand))
+							targets += 1
+						}
 						break
 					}
 				}
 				continue
 			}
 			if (subscriptOrExpands(args[i] as ShellWord)) this.context.opaque('arithmetic')
+			this.context.storedInto(plainName(value))
+			targets += 1
 		}
+		if (targets === 0) this.context.storedInto('REPLY')
 	}
 
 	/** A plain `NAME=value` whose value holds a subscript: dangerous once NAME is `-i` or `-n`. */
@@ -1563,7 +1678,15 @@ class Parser {
 		const equals = word.value.indexOf('=')
 		if (equals <= 0) return
 		const value = word.value.slice(equals + 1)
-		if (value.includes('[') || (word.expands && /[$`]/.test(value))) this.context.bracketAssigned()
+		if (value.includes('[') || (word.expands && /[$`]/.test(value))) {
+			this.context.bracketAssigned()
+			const named = ASSIGNMENT_NAME.exec(word.value)
+			this.context.storedInto(named === null ? undefined : named[1])
+		} else if (NAMES_A_VARIABLE.test(value)) {
+			// A name holds whatever an earlier call stored in it.
+			const named = ASSIGNMENT_NAME.exec(word.value)
+			this.context.storedInto(named === null ? undefined : named[1])
+		}
 	}
 
 	/** Read the payload of `bash -c payload` as a command line of its own. */

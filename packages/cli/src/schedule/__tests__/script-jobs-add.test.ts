@@ -7,6 +7,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { installedScriptShell } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readPreferences } from '../../integrations/providers/preferences.js'
 import { __resetCliLoggerForTests } from '../../logging.js'
@@ -460,21 +461,67 @@ describe('schedule add --kind script', () => {
 		expect(both.out.errors.join(' ')).toMatch(/not both/)
 	})
 
-	it('requires --shell for a script job', async () => {
+	it('records the default shell (bash here) in the job when --shell is not given', async () => {
+		const ctx = recordingContext()
+		const code = await addCommand(ctx, [
+			'noshell',
+			...base(sb),
+			'--kind',
+			'script',
+			'--script',
+			'echo hi',
+			'--permissions',
+			permissions(sb, { bash: 'allow' }),
+			'--yes',
+		])
+		if (installedScriptShell('bash')) {
+			expect(code).toBe(0)
+			expect(findJob(sb.paths, 'noshell').script?.shell).toBe('bash')
+		} else expect(code).toBe(64)
+	})
+
+	it.skipIf(process.platform === 'win32')(
+		'refuses --shell powershell off Windows, saying why, and writes no job',
+		async () => {
+			const ctx = recordingContext()
+			expect(
+				await addCommand(ctx, [
+					'ps-here',
+					...base(sb),
+					'--kind',
+					'script',
+					'--script',
+					'Get-Date',
+					'--shell',
+					'powershell',
+					'--permissions',
+					permissions(sb, { bash: 'allow' }),
+					'--yes',
+				]),
+			).toBe(64)
+			expect(ctx.out.errors.join('\n')).toMatch(/powershell shell runs only on Windows/)
+			expect(() => findJob(sb.paths, 'ps-here')).toThrow(/No scheduled job/)
+		},
+	)
+
+	it('rejects a shell that is none of bash, sh, powershell', async () => {
 		const ctx = recordingContext()
 		expect(
 			await addCommand(ctx, [
-				'noshell',
+				'cmd-shell',
 				...base(sb),
 				'--kind',
 				'script',
 				'--script',
-				'echo hi',
+				'dir',
+				'--shell',
+				'cmd',
 				'--permissions',
 				permissions(sb, { bash: 'allow' }),
+				'--yes',
 			]),
 		).toBe(64)
-		expect(ctx.out.errors.join(' ')).toMatch(/--shell/)
+		expect(ctx.out.errors.join(' ')).toMatch(/--shell is bash, sh, powershell/)
 	})
 
 	it('rejects --kind of anything but agent, script or script+agent', async () => {

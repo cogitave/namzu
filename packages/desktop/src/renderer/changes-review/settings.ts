@@ -22,12 +22,12 @@ export const LIST_FIT_WIDTH = LIST_WIDTH.default + 160
 export const SPLIT_FIT_WIDTH = 560
 
 export const DISPLAY_DEFAULTS: ChangesDisplay = {
-	showFiles: false,
+	showFiles: true,
 	listPosition: 'auto',
 	listWidth: LIST_WIDTH.default,
 	groupByFolder: false,
 	separateKinds: false,
-	sideBySide: false,
+	sideBySide: true,
 	wordWrap: true,
 	highlightWords: true,
 	hideWhitespace: false,

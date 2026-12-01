@@ -1,15 +1,17 @@
 import type { SessionEvent, SessionId, TurnId } from '@namzu/sdk'
-import { generateTitle } from '../integrations/sessions/ai-title.js'
+import { createTitleAttempts, generateTitle } from '../integrations/sessions/ai-title.js'
 import type { SideModel } from '../integrations/small-model/side-model.js'
 
 /**
  * The name the small model gives a conversation, told to the desktop so its
  * sidebar and header can show it in place of the first words typed.
  *
- * The terminal asks for the same name after a conversation's first message
- * (`ai-title.ts`); this is the desktop host doing that once per conversation,
- * beside the first turn, and saying the result as one `namzu/` notification.
- * A failed request says nothing: the desktop keeps what it already shows.
+ * The terminal asks for the same name on each message until the conversation
+ * has one (`ai-title.ts`); this is the desktop host following the same rule
+ * through the same `createTitleAttempts`: beside a turn, one request at a time
+ * per conversation, saying the result as one `namzu/` notification. A request
+ * that gives nothing says nothing: the desktop keeps what it already shows and
+ * the next message asks again.
  */
 export const TITLE_NOTIFICATION = 'namzu/session/title'
 
@@ -46,7 +48,7 @@ export interface TitleFeedOptions {
 }
 
 export interface TitleFeed {
-	/** The first message of a conversation: the next `turn_started` of that conversation asks for its name. */
+	/** A message of a conversation that may have no name yet: the next `turn_started` of that conversation asks for it. */
 	expect(sessionId: string, message: string): void
 	/** Every event of the conversation; starts the request at its turn's start. */
 	observe(sessionId: string, event: SessionEvent): void
@@ -58,7 +60,7 @@ export interface TitleFeed {
 
 export function createTitleFeed(options: TitleFeedOptions): TitleFeed {
 	const waiting = new Map<string, string>()
-	const attempted = new Set<string>()
+	const attempts = createTitleAttempts()
 	const unsaved = new Map<string, string>()
 	const saving = new Map<string, Promise<void>>()
 	const flush = async (sessionId: string): Promise<void> => {
@@ -80,7 +82,7 @@ export function createTitleFeed(options: TitleFeedOptions): TitleFeed {
 	}
 	return {
 		expect(sessionId, message) {
-			if (attempted.has(sessionId)) return
+			if (attempts.isSettled(sessionId)) return
 			waiting.set(sessionId, message)
 		},
 		observe(sessionId, event) {
@@ -89,11 +91,13 @@ export function createTitleFeed(options: TitleFeedOptions): TitleFeed {
 			if (message === undefined) return
 			waiting.delete(sessionId)
 			const side = options.sideModel(sessionId)
-			if (!side || attempted.has(sessionId)) return
-			attempted.add(sessionId)
+			if (!side || !attempts.begin(sessionId)) return
 			void (async () => {
 				try {
-					if (await options.hasTitle(sessionId)) return
+					if (await options.hasTitle(sessionId)) {
+						attempts.settle(sessionId)
+						return
+					}
 					const generated = await generateTitle({
 						sideModel: side,
 						sessionId: sessionId as SessionId,
@@ -102,16 +106,17 @@ export function createTitleFeed(options: TitleFeedOptions): TitleFeed {
 						signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
 					})
 					if (generated === undefined) {
-						attempted.delete(sessionId)
+						attempts.fail(sessionId)
 						return
 					}
+					attempts.settle(sessionId)
 					const title = fitTitle(generated)
 					unsaved.set(sessionId, title)
 					const body: TitleNotification = { sessionId, title }
 					options.notify(TITLE_NOTIFICATION, { ...body })
 					await flush(sessionId)
 				} catch {
-					attempted.delete(sessionId)
+					attempts.fail(sessionId)
 				}
 			})()
 		},

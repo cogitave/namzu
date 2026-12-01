@@ -146,30 +146,26 @@ export function rateWords(multiplier: number): string {
 
 /** What turning the mode on costs, in plain words; a number only where a source states one. */
 export function fastOnMessage(verdict?: Extract<FastModeVerdict, { ok: true }>): string {
-	if (verdict === undefined) {
-		return 'Fast mode on: faster replies, billed at twice the standard rate. /fast turns it off.'
-	}
+	if (verdict === undefined) return 'Fast mode on · billed at twice the standard rate'
 	const { tier, rate } = verdict
 	if (rate.kind === 'billing') {
 		return rate.multiplier !== undefined
-			? `Fast mode on: faster replies, billed at ${rateWords(rate.multiplier)} the standard rate. /fast turns it off.`
-			: 'Fast mode on: faster replies, billed above the standard rate. /fast turns it off.'
+			? `Fast mode on · billed at ${rateWords(rate.multiplier)} the standard rate`
+			: 'Fast mode on · billed above the standard rate'
 	}
 	if (tier === 'ultrafast') {
 		return rate.multiplier !== undefined
-			? `Ultrafast on: the fastest replies, using your plan allowance ${rate.multiplier}x as fast. /ultrafast turns it off.`
-			: 'Ultrafast on: the fastest replies, using much more of your plan allowance. /ultrafast turns it off.'
+			? `Ultrafast on · using your plan allowance ${rate.multiplier}x as fast`
+			: 'Ultrafast on · using much more of your plan allowance'
 	}
 	return rate.multiplier !== undefined
-		? `Fast mode on: faster replies, using your plan allowance ${rate.multiplier}x as fast. /fast turns it off.`
-		: 'Fast mode on: faster replies, using more of your plan allowance. /fast turns it off.'
+		? `Fast mode on · using your plan allowance ${rate.multiplier}x as fast`
+		: 'Fast mode on · using more of your plan allowance'
 }
 
 /** The tier that was on has ended. */
 export function fastOffMessage(tier: FastTier = 'fast'): string {
-	return tier === 'ultrafast'
-		? 'Ultrafast off: standard speed and rate.'
-		: 'Fast mode off: standard speed and rate.'
+	return tier === 'ultrafast' ? 'Ultrafast off' : 'Fast mode off'
 }
 
 /** `--fast` named a model that cannot take it; the launch continues at standard speed. */

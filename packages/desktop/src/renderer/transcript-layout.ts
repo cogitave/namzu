@@ -1,5 +1,6 @@
 import type { ThreadState, TimelineEntry } from '../shared/projection.js'
 import type { ChatMessage } from '../shared/protocol.js'
+import { scheduleCreatedOfTool } from './schedule-review-card-model.js'
 import { savedSkillOfTool } from './skill-save-card-model.js'
 import { daySeparatorLabel } from './time-format.js'
 import type { ActionKind, ToolTranscriptState } from './tool-transcript-presentation.js'
@@ -298,8 +299,8 @@ export function transcriptTurns(thread: ThreadState): TranscriptTurn[] {
 			if (entry.kind === 'tool') {
 				const tool = thread.tools[entry.id]
 				if (!tool) continue
-				// A saved skill is a card the person should see, so it stays out of the folded work.
-				if (savedSkillOfTool(tool)) {
+				// A saved skill or a created task is a card the person should see, so it stays out of the folded work.
+				if (savedSkillOfTool(tool) || scheduleCreatedOfTool(tool)) {
 					if (work.length || user.length) append()
 					segments.push({ user: [], activity: [], answer: [entry] })
 					continue

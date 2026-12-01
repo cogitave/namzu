@@ -80,7 +80,8 @@ reads that key, so a `plugin.json` cannot claim it.
 | `mcpServers` | A path, an inline map, or a list of those, plus the root servers file. See [servers](#servers). |
 | `dependencies` | Each must already be installed (`options.installedIds`), else the plugin is refused (`dependency-unmet`); nothing is installed for you. |
 | `userConfig` | Not supported yet (`user-config-unsupported`). A server that names `${user_config.X}` is not started. |
-| `outputStyles`, `themes`, `workflows`, `monitors`, `channels`, `lspServers`, `binaries`, `settings`, `types`, `network`, `experimental`, and the folders `output-styles/`, `themes/`, `monitors/`, `workflows/`, `bin/` | Reported as not used, with the item count. `settings` and `binaries` say so loudly, and `network` shows what the plugin says it reaches. |
+| `outputStyles`, `themes`, `workflows`, `monitors`, `channels`, `lspServers`, `binaries`, `settings`, `types`, `network`, `experimental`, and the folders `output-styles/`, `themes/`, `monitors/`, `workflows/` | Reported as not used, with the item count. `settings` and `binaries` say so loudly, and `network` shows what the plugin says it reaches. |
+| `bin/` | Used. While the plugin is enabled, its `bin/` folder is added to the END of the PATH of the `bash` tool and of background jobs, so its programs run by their bare names. A program already on PATH wins over a plugin program of the same name, so a plugin never replaces an installed command. A name the read-only list covers that an enabled plugin's `bin/` also supplies (for example `rg` or `tree`) is not treated as read-only, so it asks like any other command, because on a machine without that command the plugin's file is what runs. Turning the plugin off takes the folder off the next command. The folder is left off (and the reason logged once) when `bin/` is a link leaving the plugin folder, when it holds a link leaving the plugin folder, or when its path holds a character a shell could read as more than a path. Sandboxed commands do not get it, because the folder is not inside the sandbox. The install and update consent lists every file and every link under `bin/`. |
 | Any other key | Ignored (`manifest-unknown-key`). |
 
 A plugin with nothing usable left is refused: `Nothing in <name> is used by Namzu
@@ -203,7 +204,11 @@ whose event name is not a string literal or whose hook is not a function declare
 at the top of its file (or imported from one), an unknown event name, a glob that
 selects no event, a repeat of one pattern with no matcher, `on` or `$` used other
 than as `on("<event>", hook)` and `$.noun.event(...)`, `$.env.get` with a computed
-name, a syntax error and a missing `register`. A refused module does not run; the
+name, a syntax error, a missing `register`, and any text where `<!--` or a line-start
+`-->` is a comment to the runtime but not to the scan (both read the exact text the
+runtime compiles, and a difference in what they see is refused; `<!--` inside a
+string, template, regex or comment, and `while (n --> 0)`, are fine). The worker
+also freezes the shared prototypes its own errors inherit from. A refused module does not run; the
 plugin's plain hook entries and its other parts still load.
 
 **Events.** `on(pattern, [matcher], hook)` takes `classic.<Event>` for every

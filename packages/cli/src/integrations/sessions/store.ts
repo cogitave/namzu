@@ -158,6 +158,8 @@ export interface OpenSessionsOptions {
 	readonly indexBackend?: 'auto' | 'sqlite' | 'scan'
 	/** Inspect existing history without initializing identity, project or SQLite files. */
 	readonly readOnly?: boolean
+	/** Open the index without waiting for it to catch up with every log; reads wait for it. */
+	readonly syncInBackground?: boolean
 }
 
 /** Who created a conversation, as its `session_started.agent` records it. */
@@ -287,6 +289,7 @@ export async function openSessions(
 			: options.indexBackend
 				? { backend: options.indexBackend }
 				: {}),
+		...(options.syncInBackground ? { syncInBackground: true } : {}),
 	})
 	return {
 		...scope,

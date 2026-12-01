@@ -24,7 +24,7 @@ namzu exec --json --session my-window-7 "refactor the parser" \
 
 It takes the same options as the default mode (`--provider`, `--model`,
 `--account` ([accounts](accounts.md#starting-on-an-account)), `--effort`, `--permission-mode`, `--cwd`, `--skills`, `--gate`, `--trust`,
-`--output-schema`, `--mcp-config`, the limit flags, the [per-run flags](run-flags.md) and the `[permissions]` config table),
+`--output-schema`, `--mcp-config`, `--add-dir` ([added directories](add-dir.md#headless-runs)), the limit flags, the [per-run flags](run-flags.md) and the `[permissions]` config table),
 except `--continue`, `--resume`, `--fork-session` and `--wait-for-provider`, which are refused by
 name rather than ignored. With `--output-schema <file>` the settled answer in
 `done.text` is JSON bound to that schema; a schema that cannot be loaded is an
@@ -38,7 +38,17 @@ is already headless. `--output-format text` prints the final text,
 `--output-format json` prints the native final-result JSON value (the same
 formatter as `namzu --format json exec`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
-non-streaming output formats are refused. Without these flags, existing
+non-streaming output formats are refused.
+
+The final result (`--output-format json`, `--format json`) carries, besides
+`text`, `usage`, `budget`, `outcome`, `claimMismatch`, `goalEnding` and
+`handedBack`: `sessionId`, the conversation the run was kept in (an id nothing
+can open with `--resume` when the run kept no record); `subtype`, how the run
+ended (`success`, `max_turns`, `budget`, `timeout`, `refused`, `rejected`,
+`cancelled`, `paused`, `provider_error`, `error`, or `stopped` for a stop reason
+not listed); `numTurns`, the model calls its turns made, summed (absent when the
+kernel reported none); and `durationMs`, wall-clock milliseconds of the run.
+The `done` line of the stream carries `iterations` and `durationMs` for its turn. Without these flags, existing
 formatting and stdin behavior are unchanged.
 
 `--input-format text` treats stdin as prompt text, even with streaming
@@ -90,7 +100,7 @@ NDJSON, so stdout stays a clean protocol stream.
 | `notice` | Something the host should show but that is not a failure: a config notice, an MCP policy refusal or discovery change (including a changed definition held at its earlier version), or a turn that ran but could not be saved. MCP refusals are reported before the turn; changes discovered during it are reported before `done`. |
 | `paused` | The turn parked with a checkpoint (a provider wait or a decision): `turnId`, `checkpointId`, `reason`, and any retry guidance. |
 | `error` | A failure, in band. A refusal to start a turn in a busy session has `code: "turn_in_progress"` and names the active turn. An invocation stopped by SIGTERM, SIGHUP or SIGINT writes one with `code: "terminated"` just before its last `done` (see below). |
-| `done` | Always last. `text` is the settled answer — use it, not the concatenated deltas. Carries `sessionId`, `turnId` and `stopReason`, and `outcome` when the turn kept a [record of what it changed and what checked it](../sdk/turn-outcome.md), and `claimMismatch` when the answer says a check passed and that record says otherwise ([the answer against the record](../sdk/turn-outcome.md#the-answer-against-the-record)): `claim`, `said`, `quote`, `record` and `recordSays`. It is absent in every other case, and shadow only. `handedBack` (`kind`, `blocker`, `tried`, `needed`) when the model [handed the task back to a person](../sdk/hand-back.md) (only with `--hand-back` or `handBack.enabled`; the process still exits 0 here, and `namzu exec` exits 3). `goalEnding` (`goalId`, `ending`, `sentence`, `refusals`, and `handedBack` when the goal ended because the model handed the round back) when a goal confirmed by the record [ended in the command](goals.md#what-you-see-and-scripts); `exec` sets no goals today, so it is not yet present. |
+| `done` | Always last. `text` is the settled answer — use it, not the concatenated deltas. Carries `sessionId`, `turnId` and `stopReason`, and `outcome` when the turn kept a [record of what it changed and what checked it](../sdk/turn-outcome.md), and `claimMismatch` when the answer says a check passed and that record says otherwise ([the answer against the record](../sdk/turn-outcome.md#the-answer-against-the-record)): `claim`, `said`, `quote`, `record` and `recordSays`. It is absent in every other case, and shadow only. `backgroundWait` (`finished`, `ceiling` or `interrupted`) when the run stayed open for [background work still running after the last turn](background-jobs.md#learning-that-it-ended) (absent when it did not wait; at `ceiling` a `notice` event carries the line saying the work was stopped). `handedBack` (`kind`, `blocker`, `tried`, `needed`) when the model [handed the task back to a person](../sdk/hand-back.md) (only with `--hand-back` or `handBack.enabled`; the process still exits 0 here, and `namzu exec` exits 3). `goalEnding` (`goalId`, `ending`, `sentence`, `refusals`, and `handedBack` when the goal ended because the model handed the round back) when a goal confirmed by the record [ended in the command](goals.md#what-you-see-and-scripts); `exec` sets no goals today, so it is not yet present. |
 
 ## History: `--session`
 
