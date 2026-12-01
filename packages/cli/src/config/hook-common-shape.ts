@@ -59,6 +59,7 @@ const KIND_KEYS = {
 	command: ['command', 'args', 'async', 'env'],
 	http: ['url', 'headers', 'allowedEnvVars'],
 	prompt: ['prompt'],
+	mcp_tool: ['server', 'tool', 'arguments'],
 } as const
 const SHARED_KEYS = ['type', 'timeout', 'if', 'once', 'statusMessage', 'onFailure']
 
@@ -197,10 +198,10 @@ export function readHookGroup(
 			continue
 		}
 		const kind = hook.type === undefined ? 'command' : hook.type
-		if (kind !== 'command' && kind !== 'http' && kind !== 'prompt') {
+		if (kind !== 'command' && kind !== 'http' && kind !== 'prompt' && kind !== 'mcp_tool') {
 			lost(
 				index,
-				`is of type ${JSON.stringify(kind)}, a kind this kernel does not have (it has command, http and prompt)`,
+				`is of type ${JSON.stringify(kind)}, a kind this kernel does not have (it has command, http, prompt and mcp_tool)`,
 			)
 			continue
 		}
@@ -297,6 +298,25 @@ export function readHookGroup(
 				continue
 			}
 			out.push({ type: 'prompt', prompt, ...shared })
+		} else if (kind === 'mcp_tool') {
+			const server = text(hook.server)
+			const tool = text(hook.tool)
+			if (server === undefined || tool === undefined) {
+				lost(index, 'has no "server" and "tool" naming the tool to call')
+				continue
+			}
+			let toolArguments: Record<string, unknown> | undefined
+			if (hook.arguments !== undefined) {
+				if (isMapping(hook.arguments)) toolArguments = hook.arguments
+				else ignored('arguments', 'a mapping of argument names to values')
+			}
+			out.push({
+				type: 'mcp_tool',
+				server,
+				tool,
+				...(toolArguments !== undefined ? { arguments: toolArguments } : {}),
+				...shared,
+			})
 		} else {
 			const command = text(hook.command)
 			if (command === undefined) {

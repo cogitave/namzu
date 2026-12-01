@@ -362,6 +362,7 @@ export function readPluginHookEntriesOf(plugin: {
 export function describeEntryRuns(entry: HookEntry): string {
 	if (entry.type === 'http') return `POST ${entry.url}`
 	if (entry.type === 'prompt') return `ask: ${entry.prompt.replace(/\s+/g, ' ').slice(0, 60)}`
+	if (entry.type === 'mcp_tool') return `mcp: ${entry.server}/${entry.tool}`
 	return [entry.command, ...(entry.args ?? [])].join(' ')
 }
 

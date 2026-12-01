@@ -273,3 +273,61 @@ describe('the worktree events', () => {
 		expect(config.hooks.worktree_create?.[0]?.matcher).toBe('anything')
 	})
 })
+
+describe('an mcp_tool hook in the common shape', () => {
+	it('names the server and the tool, and carries its argument object', () => {
+		const hooks = load({
+			PreToolUse: [
+				{
+					hooks: [
+						{
+							type: 'mcp_tool',
+							server: 'policy',
+							tool: 'check_command',
+							arguments: { strict: true, tags: ['rm', 'push'] },
+							onFailure: 'block',
+						},
+					],
+				},
+			],
+		}).hooks
+		expect(hooks?.pre_tool_use?.[0]).toMatchObject({
+			type: 'mcp_tool',
+			server: 'policy',
+			tool: 'check_command',
+			arguments: { strict: true, tags: ['rm', 'push'] },
+			onFailure: 'block',
+			toolNames: 'written',
+		})
+		expect(hookConfigProblems()).toEqual([])
+	})
+
+	it('is not loaded without a server and a tool to name', () => {
+		const hooks = load({ PreToolUse: [{ hooks: [{ type: 'mcp_tool', server: 'policy' }] }] }).hooks
+		expect(hooks?.pre_tool_use ?? []).toEqual([])
+		expect(hookConfigProblems().some((problem) => problem.severity === 'problem')).toBe(true)
+	})
+
+	it('runs without arguments when "arguments" is not a mapping, and says so', () => {
+		const hooks = load({
+			PreToolUse: [
+				{ hooks: [{ type: 'mcp_tool', server: 'policy', tool: 'check', arguments: 'x' }] },
+			],
+		}).hooks
+		expect(hooks?.pre_tool_use?.[0]).toMatchObject({
+			type: 'mcp_tool',
+			server: 'policy',
+			tool: 'check',
+		})
+		expect(hooks?.pre_tool_use?.[0]).not.toHaveProperty('arguments')
+		expect(hookConfigProblems().some((problem) => problem.severity === 'note')).toBe(true)
+	})
+
+	it('says of a kind this kernel does not have that mcp_tool is one it has', () => {
+		load({ PreToolUse: [{ hooks: [{ type: 'carrier_pigeon', url: 'http://x' }] }] })
+		const message = hookConfigProblems()
+			.map((problem) => problem.message)
+			.join('\n')
+		expect(message).toContain('command, http, prompt and mcp_tool')
+	})
+})

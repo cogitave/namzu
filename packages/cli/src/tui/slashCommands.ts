@@ -1,16 +1,25 @@
 import { dirname } from 'node:path'
 import { customisationLockNote, customisationLockSummary } from '../config/customisation-lock.js'
-import { type HookConfigProblem, hookConfigProblems, readPermissionLayers } from '../config/load.js'
+import {
+	type HookConfigProblem,
+	hookConfigProblems,
+	loadConfig,
+	readPermissionLayers,
+} from '../config/load.js'
 import { bothFilesNotes, presentFolderFiles } from '../config/project-files.js'
 import { findSetting, unknownSettingMessage } from '../config/setting-cli.js'
 import { installationRows } from '../installation.js'
 import type { PluginHookProblem } from '../integrations/plugins/hook-entries.js'
+import { sourcePolicyOf } from '../integrations/plugins/installed-source.js'
+import { readKnownMarketplaces } from '../integrations/plugins/records.js'
+import { marketplaceRefreshSkip } from '../integrations/plugins/remote-marketplace.js'
 import type { PluginHookEntryView } from '../integrations/plugins/runtime.js'
 import {
 	type ApiKeyLogoutTarget,
 	apiKeyLogoutTarget,
 } from '../integrations/providers/connections.js'
 import { DEFAULT_SPEND_DAYS, MAX_SPEND_DAYS } from '../integrations/spend/day.js'
+import { namzuHomePath } from '../integrations/state/home.js'
 import type { AttachedAgentHook } from '../integrations/subagents/agent-hooks.js'
 import { isTrusted } from '../integrations/trust/store.js'
 import { LOCAL_SETTINGS_FILE } from '../permissions/local-settings.js'
@@ -2579,7 +2588,9 @@ function pluginHookEntryLine(view: PluginHookEntryView): string {
 			? `POST ${entry.url}`
 			: entry.type === 'prompt'
 				? `ask: ${entry.prompt.replace(/\s+/g, ' ').slice(0, 60)}`
-				: entry.command
+				: entry.type === 'mcp_tool'
+					? `mcp: ${entry.server}/${entry.tool}`
+					: entry.command
 	const when = entry.matcher ? ` · matches ${entry.matcher}` : ''
 	const filter = entry.if ? ` · if ${entry.if}` : ''
 	const once = entry.once ? ' · once' : ''
@@ -2649,7 +2660,9 @@ export function renderHooks(hooks: HooksConfig | undefined, view: HooksView = {}
 					? `POST ${entry.url}`
 					: entry.type === 'prompt'
 						? `ask: ${entry.prompt.replace(/\s+/g, ' ').slice(0, 60)}`
-						: entry.command
+						: entry.type === 'mcp_tool'
+							? `mcp: ${entry.server}/${entry.tool}`
+							: entry.command
 			const background = entry.type === undefined && entry.async ? ' · in background' : ''
 			const failure = entry.onFailure === 'block' ? ' · blocks when it fails' : ''
 			const envNames = entry.type === undefined ? Object.keys(entry.env ?? {}) : []
@@ -3096,6 +3109,30 @@ export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false)
 	return lines.join('\n')
 }
 
+/**
+ * The marketplaces Namzu would never refresh by itself, each said in the words a refresh prints
+ * for it: a source the settings refuse, or one pinned to a commit. `undefined` when every
+ * marketplace is one a refresh updates, and when the records or the settings cannot be read —
+ * the commands that read those already say when a file will not parse.
+ */
+function marketplacesWithoutUpdate(cwd: string): string | undefined {
+	try {
+		const known = readKnownMarketplaces(namzuHomePath())
+		if (known.state === 'unreadable') return undefined
+		const policy = sourcePolicyOf(loadConfig({ cwd }).plugins)
+		const parts: string[] = []
+		for (const name of [...known.marketplaces.keys()].sort()) {
+			const market = known.marketplaces.get(name)
+			if (market === undefined) continue
+			const skip = marketplaceRefreshSkip(market, policy)
+			if (skip !== undefined) parts.push(`${name}: ${skip.message}`)
+		}
+		return parts.length > 0 ? parts.join(' · ') : undefined
+	} catch {
+		return undefined
+	}
+}
+
 export function statusRows(ctx: SlashContext): [string, string][] {
 	const current = ctx.permissions.currentMode()
 	const permissions = current.mode
@@ -3113,6 +3150,8 @@ export function statusRows(ctx: SlashContext): [string, string][] {
 			: []),
 		['Instructions', ctx.instructionFiles.map((file) => homePath(file)).join(', ') || 'None'],
 	]
+	const skipped = marketplacesWithoutUpdate(ctx.cwd)
+	if (skipped !== undefined) rows.push(['Marketplaces', skipped])
 	const folderFiles = [
 		...presentFolderFiles(ctx.cwd, 'project'),
 		...presentFolderFiles(ctx.cwd, 'local'),
