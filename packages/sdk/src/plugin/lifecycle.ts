@@ -76,6 +76,8 @@ interface PluginAdmission {
 
 const DEFAULT_PLUGIN_MCP_CONNECT_TIMEOUT_MS = 10_000
 const PLUGIN_MCP_CLOSE_TIMEOUT_MS = 5_000
+/** Sessions whose post-compaction hook text is kept at once; older ones are let go. */
+const MAX_COMPACTION_CONTEXT_SESSIONS = 16
 
 /** One deadline across handshake and all initial discovery requests. */
 async function beforePluginMcpDeadline<T>(
@@ -604,6 +606,39 @@ export class PluginLifecycleManager {
 		return () => {
 			this.hooksChangedListeners.delete(listener)
 		}
+	}
+
+	private readonly compactionContext = new Map<string, string>()
+
+	/**
+	 * Keep what the `session_start` hooks said after a compaction pass (source
+	 * `compact`) of one session, for the host to put in front of the model on
+	 * that session's next turn. Keyed by session, so a sub-agent that shares
+	 * this manager and compacts does not hand its text to its parent. A later
+	 * pass of the same session replaces it.
+	 */
+	noteCompactionContext(sessionId: string, text: string): void {
+		// Only the host's own session ever takes its text; a child session's entry
+		// is never taken, so the map is bounded and the oldest entry leaves first.
+		this.compactionContext.delete(sessionId)
+		this.compactionContext.set(sessionId, text)
+		while (this.compactionContext.size > MAX_COMPACTION_CONTEXT_SESSIONS) {
+			const oldest = this.compactionContext.keys().next().value
+			if (oldest === undefined) break
+			this.compactionContext.delete(oldest)
+		}
+	}
+
+	/** The text {@link noteCompactionContext} kept for a session, handed over once. */
+	takeCompactionContext(sessionId: string): string | undefined {
+		const text = this.compactionContext.get(sessionId)
+		this.compactionContext.delete(sessionId)
+		return text
+	}
+
+	/** Drop what a session kept, for a conversation that ended before its next turn. */
+	dropCompactionContext(sessionId: string): void {
+		this.compactionContext.delete(sessionId)
 	}
 
 	private notifyHooksChanged(): void {

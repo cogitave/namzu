@@ -21,6 +21,7 @@ import type {
 	MCPRequestOptions,
 	MCPResource,
 	MCPResourceTemplate,
+	MCPRoot,
 	MCPServerCapabilities,
 	MCPToolDefinition,
 	MCPToolResult,
@@ -381,7 +382,29 @@ export class MCPClient {
 	 * to avoid cutting a call this client would have kept alive.
 	 */
 	getToolCallWindowMs(): number | undefined {
-		return this.resetTimeoutOnProgress ? this.maxTotalTimeoutMs : undefined
+		const fixed = this.config.toolCallTimeoutMs
+		if (!this.resetTimeoutOnProgress) return fixed
+		return fixed === undefined ? this.maxTotalTimeoutMs : Math.max(fixed, this.maxTotalTimeoutMs)
+	}
+
+	/** The deadline a request of this method holds, when nothing extends it. */
+	private fixedDeadlineMs(method: string): number {
+		return method === 'tools/call' && this.config.toolCallTimeoutMs !== undefined
+			? this.config.toolCallTimeoutMs
+			: this.requestTimeoutMs
+	}
+
+	/**
+	 * Tell the server its roots changed. A no-op until connected, on a modern
+	 * connection (which has no such notification) or when no `roots` were given.
+	 */
+	notifyRootsChanged(): void {
+		if (!this.config.roots || !this.isConnected() || this.era?.kind !== 'legacy') return
+		void this.notify('notifications/roots/list_changed', {}).catch((err) => {
+			this.log.debug('Failed to send roots/list_changed', {
+				'exception.message': toErrorMessage(err),
+			})
+		})
 	}
 
 	constructor(config: MCPClientConfig) {
@@ -390,6 +413,9 @@ export class MCPClient {
 			config.requestTimeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS,
 			'MCPClient requestTimeoutMs',
 		)
+		if (config.toolCallTimeoutMs !== undefined) {
+			validateConnectorTimeoutMs(config.toolCallTimeoutMs, 'MCPClient toolCallTimeoutMs')
+		}
 		this.resetTimeoutOnProgress = config.resetTimeoutOnProgress === true
 		const maxTotal = validateConnectorTimeoutMs(
 			config.maxTotalTimeoutMs ??
@@ -523,6 +549,7 @@ export class MCPClient {
 			capabilities: {
 				...(this.config.capabilities ?? {}),
 				...(this.config.onElicitation ? { elicitation: {} } : {}),
+				...(this.config.roots ? { roots: { listChanged: true } } : {}),
 			},
 			clientInfo: this.config.clientInfo ?? NAMZU_CLIENT_INFO,
 		})) as MCPInitializeResult
@@ -1224,7 +1251,8 @@ export class MCPClient {
 		this.taskWaits.add(wait)
 		const extendable = this.resetTimeoutOnProgress && options?.onProgress !== undefined
 		const started = Date.now()
-		const totalDeadline = started + (extendable ? this.maxTotalTimeoutMs : this.requestTimeoutMs)
+		const totalDeadline =
+			started + (extendable ? this.maxTotalTimeoutMs : this.fixedDeadlineMs('tools/call'))
 		let lastChange = started
 		let reports = 0
 		let seen: string | undefined
@@ -1903,7 +1931,12 @@ export class MCPClient {
 
 		this.pendingRequests.set(id, entry)
 		const expire = (deadline: 'request' | 'idle' | 'total_cap'): void => {
-			const limit = deadline === 'total_cap' ? this.maxTotalTimeoutMs : this.requestTimeoutMs
+			const limit =
+				deadline === 'total_cap'
+					? this.maxTotalTimeoutMs
+					: deadline === 'request'
+						? this.fixedDeadlineMs(method)
+						: this.requestTimeoutMs
 			const what =
 				deadline === 'request'
 					? `timed out after ${limit}ms`
@@ -1922,7 +1955,10 @@ export class MCPClient {
 		}
 		const armIdle = (): void => {
 			clearTimeout(idleTimer)
-			idleTimer = setTimeout(() => expire(extendable ? 'idle' : 'request'), this.requestTimeoutMs)
+			idleTimer = setTimeout(
+				() => expire(extendable ? 'idle' : 'request'),
+				extendable ? this.requestTimeoutMs : this.fixedDeadlineMs(method),
+			)
 		}
 		if (progressToken !== undefined && options?.onProgress) {
 			this.progressRequests.set(progressToken, {
@@ -2217,6 +2253,27 @@ export class MCPClient {
 			void this.transport.send({ jsonrpc: '2.0', id: message.id, result: {} }).catch((err) => {
 				this.log.debug('Failed to send ping reply', { 'exception.message': toErrorMessage(err) })
 			})
+			return
+		}
+		if (
+			message.method === 'roots/list' &&
+			message.id !== undefined &&
+			this.config.roots &&
+			this.era?.kind === 'legacy'
+		) {
+			let roots: readonly MCPRoot[] = []
+			try {
+				roots = this.config.roots()
+			} catch (err) {
+				this.log.debug('Roots provider failed', { 'exception.message': toErrorMessage(err) })
+			}
+			void this.transport
+				.send({ jsonrpc: '2.0', id: message.id, result: { roots: [...roots] } })
+				.catch((err) => {
+					this.log.debug('Failed to send roots/list reply', {
+						'exception.message': toErrorMessage(err),
+					})
+				})
 			return
 		}
 		if (message.method && message.id !== undefined) {

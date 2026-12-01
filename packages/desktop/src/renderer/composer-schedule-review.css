@@ -1,0 +1,149 @@
+/* The schedule confirmation card reuses the approval card (ring, band, footer, button sizes); these
+   rules only place its summary rows and its text boxes. The body scrolls inside the card so a long
+   job never pushes Cancel and Confirm out of the window. Every colour is a theme token, and a long
+   line wraps instead of widening the card. */
+.schedule-review-byline {
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: var(--text-small);
+	line-height: var(--leading-small);
+}
+.approval-card > .schedule-review-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 0;
+	max-height: min(46vh, 420px);
+	overflow: auto;
+}
+.schedule-review-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+	min-width: 0;
+}
+.schedule-review-row {
+	display: grid;
+	grid-template-columns: minmax(72px, 112px) minmax(0, 1fr);
+	gap: 4px 12px;
+	min-width: 0;
+	font-size: var(--text-small);
+	line-height: var(--leading-small);
+}
+.schedule-review-row dt {
+	color: var(--muted-foreground);
+}
+.schedule-review-row dd {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	min-width: 0;
+}
+.schedule-review-value {
+	color: var(--foreground);
+	overflow-wrap: anywhere;
+}
+.schedule-review-note {
+	color: var(--muted-foreground);
+	overflow-wrap: anywhere;
+}
+.schedule-review-row[data-tone="warn"] .schedule-review-note {
+	color: var(--warning-foreground);
+}
+.schedule-review-text {
+	margin: 0;
+	max-height: 160px;
+	padding: 6px 10px;
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-control);
+	background: var(--card);
+	color: var(--foreground);
+	font: inherit;
+	font-family: var(--font-mono);
+	font-size: var(--font-size-code);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.schedule-review-text:focus-visible {
+	outline: 2px solid transparent;
+	box-shadow: var(--focus-ring);
+}
+.schedule-review-full {
+	max-height: 15rem;
+}
+.schedule-review-list {
+	color: var(--muted-foreground);
+}
+.schedule-review-list summary {
+	cursor: pointer;
+	width: fit-content;
+}
+.schedule-review-list ul {
+	margin: 4px 0 0;
+	padding-left: 18px;
+	overflow-wrap: anywhere;
+}
+.schedule-review-warnings {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	color: var(--warning-foreground);
+	font-size: var(--text-small);
+	line-height: var(--leading-small);
+}
+.schedule-review-all {
+	font-size: var(--text-small);
+	line-height: var(--leading-small);
+	color: var(--muted-foreground);
+}
+.schedule-review-all summary {
+	cursor: pointer;
+	width: fit-content;
+}
+.schedule-review-all[open] > summary {
+	margin-bottom: 6px;
+}
+@media (max-width: 560px) {
+	.schedule-review-row {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.schedule-review-changes {
+	margin: 0 0 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+	border-radius: var(--radius-control);
+}
+
+.schedule-review-changes h4 {
+	margin: 0 0 4px;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.schedule-review-changes ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 12px;
+}
+
+.schedule-review-changes li {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.schedule-review-changes li[data-sign="minus"] {
+	opacity: 0.75;
+}
+
+.schedule-review-row[data-changed="true"] dt::after {
+	content: " (changed)";
+	font-weight: 400;
+	opacity: 0.7;
+}

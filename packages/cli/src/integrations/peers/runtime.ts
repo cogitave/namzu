@@ -8,6 +8,7 @@ import {
 	type Message,
 	PEER_PROTOCOL_VERSION,
 	PEER_TRAIL_MAX,
+	type PeerAgentNode,
 	PeerClient,
 	type PeerExchange,
 	type PeerFrom,
@@ -188,6 +189,21 @@ export interface LivePeersOptions {
 	readonly limited?: () => boolean
 	/** When the spent allowance is expected back (epoch ms), if known. */
 	readonly limitedUntil?: () => number | undefined
+	/**
+	 * The session's own agents, workflows, teammates and background tasks, for a host that draws
+	 * them as a tree. Written to the record only inside a workspaces host (with `hostSlot`).
+	 */
+	readonly agents?: () => readonly PeerAgentNode[]
+	/**
+	 * One line of what the session is on (the question it waits on, else the last line of its latest
+	 * reply), already made safe and at most 160 characters. Written only inside a workspaces host.
+	 */
+	readonly detail?: () => string | undefined
+	/**
+	 * True once a workspaces host has been put up around a plain terminal (its first `←`): from then
+	 * on the agents list and the detail line are written too, as they are for a session the host started.
+	 */
+	readonly feedsHost?: () => boolean
 }
 
 /** The longest display name a record carries: it is drawn in a narrow sidebar and in a message header. */
@@ -317,6 +333,12 @@ export async function openLivePeers(options: LivePeersOptions) {
 		// Only a terminal inside a workspaces host writes it, like the other host-facing fields, so a
 		// plain terminal stays readable by builds that predate it.
 		...(options.hostSlot && trail.length > 0 ? { trail: [...trail] } : {}),
+		...((options.hostSlot || options.feedsHost?.()) && (options.agents?.().length ?? 0) > 0
+			? { agents: [...(options.agents?.() ?? [])] }
+			: {}),
+		...((options.hostSlot || options.feedsHost?.()) && options.detail?.()
+			? { detail: options.detail() as string }
+			: {}),
 		...(role ? { role: role.role, roleBy: role.by, roleAt: role.at } : {}),
 	})
 	const from = (): PeerFrom => {

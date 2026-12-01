@@ -23,6 +23,8 @@ const ROOT_TOKEN = '__NAMZU_DIST_ROOT__'
 const entries = {
 	bin: join(srcDir, 'bin.ts'),
 	index: join(srcDir, 'index.ts'),
+	// The SDK this bundle carries, as a module the optional packages are pointed at (sdk-peer-hook.ts).
+	'sdk-peer': join(srcDir, 'sdk-peer.ts'),
 	// The process that parses for the code index. It is forked by path, so it is an
 	// entry of its own rather than a chunk.
 	'analysis-host': join(srcDir, 'integrations/analysis/host-entry.ts'),

@@ -286,6 +286,8 @@ export interface ComposerProps {
 	readonly replyRunning?: boolean
 	/** `tui.leftArrowOpensAgents`: false takes the agents gesture off `←`. On when absent. */
 	readonly leftArrowOpensAgents?: boolean
+	/** What `←` on an empty box opens, in the words of the notice that arms it. `agents` when absent. */
+	readonly screenName?: 'agents' | 'workspaces'
 	/**
 	 * `←` on an empty composer opens the workspaces screen (see `zoom/gesture.ts` for when a
 	 * press fires, only arms, or is ignored). Absent where there is none, and the agents
@@ -791,6 +793,7 @@ export function Composer({
 	onOpenAgents,
 	replyRunning = false,
 	leftArrowOpensAgents = true,
+	screenName = 'agents',
 	onOpenWorkspaces,
 	onScrollTranscript,
 	onRecallQueued,
@@ -2245,7 +2248,7 @@ export function Composer({
 				if (verdict === 'arm') {
 					onFooterNotice?.({
 						key: WORKSPACES_HINT_KEY,
-						text: 'Press ← again to open workspaces',
+						text: `Press ← again to open ${screenName}`,
 						priority: 'immediate',
 						timeoutMs: ARM_MS,
 					})

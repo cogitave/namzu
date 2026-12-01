@@ -44,6 +44,10 @@ Without `-p` the prompt is the first message of the interactive session, sent on
 
 Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. `namzu exec` is unchanged and is what scheduled jobs, workflow files and Desktop call.
 
+### Background work after the last turn
+
+If the model started a background command or a monitor and its last turn ends while it still runs, `-p`, `exec` and `exec --json` stay open: each exit notice or monitor event starts one more turn, and the last answer is the result. The wait has one ceiling for the whole run, 10 minutes by default. `NAMZU_PRINT_BG_WAIT_CEILING_MS` sets it in milliseconds; `0` waits with no ceiling, and a value that is not a whole non-negative number is ignored. At the ceiling the jobs still running are stopped and one line on stderr says how long it waited and how many commands and monitors it stopped. A job you stopped does not hold the run. The JSON result and the last `--json` line carry `backgroundWait` (`finished`, `ceiling` or `interrupted`) when the run waited. See [Background jobs](background-jobs.md#learning-that-it-ended).
+
 ## Print-only options without `-p`
 
 `--output-format`, `--input-format` and `--max-budget-usd` mean nothing in the interactive session. Without `-p` they are refused in one line (`--output-format needs -p: ...`, exit 64). After a subcommand they belong to that subcommand.

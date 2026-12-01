@@ -31,6 +31,23 @@ describe('filtering the resume list', () => {
 		expect(filterConversations(list, 'on ci').map((r) => r.title)).toEqual(['Build fails'])
 		expect(filterConversations(list, 'ship').map((r) => r.title)).toEqual(['Release notes'])
 	})
+	it('finds a conversation by the start of its session id', () => {
+		const target = list[1] as RecentConversation
+		expect(filterConversations(list, target.id).map((r) => r.title)).toEqual(['Release notes'])
+		expect(filterConversations(list, target.id.toUpperCase()).map((r) => r.title)).toEqual([
+			'Release notes',
+		])
+	})
+	it('does not match a short word inside the session id', () => {
+		const ids = [
+			row({ id: 'ses_0190fade-0000-7000-8000-000000000001' as never, title: 'Release notes' }),
+			row({ id: 'ses_0190beef-0000-7000-8000-000000000002' as never, title: 'Fix login' }),
+		]
+		expect(filterConversations(ids, 'ses')).toEqual([])
+		expect(filterConversations(ids, 'fade')).toEqual([])
+		expect(filterConversations(ids, '42')).toEqual([])
+		expect(filterConversations(ids, 'ses_0190beef').map((r) => r.title)).toEqual(['Fix login'])
+	})
 	it('needs every word to match', () => {
 		expect(filterConversations(list, 'build ship')).toEqual([])
 	})

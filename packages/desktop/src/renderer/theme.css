@@ -89,8 +89,12 @@
 		monospace;
 	--font-sans-app: "Geist", var(--font-sans-system);
 	--font-mono-app: "Geist Mono", var(--font-mono-system);
-	/* The headings of a document page: a serif the machine already has, so nothing is shipped for it. */
-	--font-document: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+	/* The serif voice: Geist Serif first, then whatever serif the machine has. It sets the headings of a
+	   document page and the title of Customize, and the word Namzu in the sidebar. "Your device's" drops
+	   the shipped face and leaves the machine's serif alone. */
+	--font-serif-system: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+	--font-document-app: "Geist Serif", var(--font-serif-system);
+	--font-document: var(--font-document-app);
 	--font-sans: var(--font-sans-app);
 	--font-mono: var(--font-mono-app);
 	--font-terminal: var(--font-mono-app);
@@ -98,7 +102,10 @@
 	   The interface face is its fallback, and "Your device's" points it at the platform stack, so
 	   no pixel letter is drawn then. */
 	--font-display-app: "Geist Pixel", var(--font-sans-app);
+	/* The brand voice: the word Namzu at the top of the sidebar, in the serif cut of the same family. */
+	--font-brand-app: var(--font-document-app);
 	--font-display: var(--font-display-app);
+	--font-brand: var(--font-brand-app);
 	--radius: 0.625rem;
 	--radius-control: 0.5rem;
 	--control-radius: var(--radius-control);
@@ -707,8 +714,19 @@
 	font-display: block;
 	src: url("/fonts/GeistPixel-Square.woff2") format("woff2");
 }
+/* The serif face: Geist Serif as one variable file, for the word Namzu, the title of Customize and the
+   headings of a document page (400 and 500 are used). */
+@font-face {
+	font-family: "Geist Serif";
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: block;
+	src: url("/fonts/GeistSerifVF.woff2") format("woff2");
+}
 :root[data-interface-font="system"] {
 	--font-sans: var(--font-sans-system);
 	--font-mono: var(--font-mono-system);
 	--font-display: var(--font-sans-system);
+	--font-document: var(--font-serif-system);
+	--font-brand: var(--font-serif-system);
 }

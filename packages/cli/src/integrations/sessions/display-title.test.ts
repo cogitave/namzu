@@ -1,6 +1,11 @@
 import type { Message } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
-import { displayConversationTitle, typedTextOf } from './display-title.js'
+import {
+	displayConversationTitle,
+	ownWordsOf,
+	ownWordsOfConversation,
+	typedTextOf,
+} from './display-title.js'
 import { conversationTitle } from './store.js'
 
 const user = (content: string) => ({ role: 'user', content }) as Message
@@ -24,6 +29,24 @@ describe('the wrapper the desktop app adds for an attached file', () => {
 	it('reads an escaped file name back as the person saw it', () => {
 		const wrapped = `Attached text file: ${JSON.stringify('Sözleşme "son" ışık.txt')}\nbody`
 		expect(typedTextOf(wrapped).firstFile).toBe('Sözleşme "son" ışık.txt')
+	})
+})
+
+describe('the words a name is made from', () => {
+	it('drops the attachment wrapper, and falls back to the file name for attachments only', () => {
+		expect(ownWordsOf('Look at this\n\nAttached text file: "a.txt"\nbody')).toBe('Look at this')
+		expect(ownWordsOf('Attached text file: "a.txt"\nbody')).toBe('a.txt')
+		expect(ownWordsOf('  plain words ')).toBe('plain words')
+	})
+
+	it('joins the first few human messages of a conversation', () => {
+		const messages = [
+			user('first thing'),
+			{ role: 'assistant', content: 'reply' } as Message,
+			user('second thing\n\nAttached image: "x.png"'),
+		]
+		expect(ownWordsOfConversation(messages)).toBe('first thing\n\nsecond thing')
+		expect(ownWordsOfConversation([])).toBe('')
 	})
 })
 

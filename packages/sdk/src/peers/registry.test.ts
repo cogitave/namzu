@@ -248,15 +248,24 @@ describe('listLivePeers', () => {
 })
 
 describe('symlink safety', () => {
-	it('readPeerRecords does not follow a session record symlink into the wrong ownership question', () => {
-		// readdirSync + readFileSync happily follow a symlinked entry; this just
-		// documents that a stray symlink cannot crash the reader, since
-		// `write`/`remove` are what carry the ownership contract.
+	it('readPeerRecords and readPeerRecord skip a session record that is a link', () => {
+		// Records are written as regular files by rename; a link in the folder is not one of them.
 		const dir = makeSessionsDir()
 		const real = makeSessionsDir()
 		writePeerRecord(real, makeRecord({ sessionId: 'sess-1' }))
 		symlinkSync(join(real, 'sess-1.json'), join(dir, 'sess-1.json'))
-		expect(readPeerRecords(dir)).toHaveLength(1)
+		expect(readPeerRecords(dir)).toEqual([])
+		expect(readPeerRecord(dir, 'sess-1')).toBeUndefined()
+	})
+
+	it('skips a record file over the size cap', () => {
+		const dir = makeSessionsDir()
+		const record = makeRecord()
+		writeFileSync(
+			join(dir, `${record.sessionId}.json`),
+			JSON.stringify({ ...record, title: 'x'.repeat(300 * 1024) }),
+		)
+		expect(readPeerRecords(dir)).toEqual([])
 	})
 })
 
@@ -286,5 +295,33 @@ describe('reader tolerance', () => {
 		const { token: _token, ...rest } = makeRecord()
 		writeFileSync(join(dir, 'sess-1.json'), JSON.stringify(rest))
 		expect(readPeerRecords(dir)).toEqual([])
+	})
+})
+
+describe('a bad agents list', () => {
+	const row = { id: 'a', kind: 'agent', state: 'working', name: 'a', since: 1 }
+	const write = (agents: unknown) => {
+		const dir = makeSessionsDir()
+		const record = makeRecord()
+		writeFileSync(join(dir, `${record.sessionId}.json`), JSON.stringify({ ...record, agents }))
+		return { dir, record }
+	}
+
+	it('drops only the list when a row is out of bounds, and keeps the session', () => {
+		for (const bad of [
+			[{ ...row, name: 'n'.repeat(81) }],
+			[{ ...row, since: -1 }],
+			Array.from({ length: 41 }, (_, i) => ({ ...row, id: `a${i}` })),
+			'not a list',
+		]) {
+			const { dir, record } = write(bad)
+			expect(readPeerRecords(dir)).toEqual([record])
+			expect(readPeerRecord(dir, record.sessionId)?.agents).toBeUndefined()
+		}
+	})
+
+	it('keeps a good list', () => {
+		const { dir, record } = write([row])
+		expect(readPeerRecord(dir, record.sessionId)?.agents).toEqual([row])
 	})
 })

@@ -42,9 +42,12 @@
  *
  * Not ported, and so never read-only here: `ps`, `lsof`, `ss`, `date`,
  * `man`, `xargs`, `fd`, `docker logs|inspect`, `printf`, `[[`, `test`
- * and the shell builtins other than `cd`. The check of the working
- * directory for a planted bare repository needs the directory, which the tool
- * predicate does not get; the trusted-project gate is what stands in for it.
+ * and the shell builtins other than `cd`.
+ *
+ * A `git` or `gh` line is not read-only when the folder it starts in, or one
+ * above it, holds `HEAD`, `objects/` and `refs/` outside a `.git` folder: git
+ * would read it as a repository and run what its `config` names. The folder is
+ * the session's own (`withShellSession`), or `options.directory`.
  *
  * This decides only "does not need a prompt for being a command". The path
  * floor still applies: a read-only command that reads outside the roots is
@@ -53,8 +56,10 @@
 
 import { pluginSuppliesProgram } from '../plugin/bin-path.js'
 import type { ShellDialect } from '../types/tool/index.js'
+import { bareRepositoryIndicator } from './bare-repository.js'
 import { FLAG_TABLES, type FlagTable } from './readonly-flags.js'
 import { type ShellWord, lexShellCommandLine } from './shell-lexer.js'
+import { currentShellDirectory } from './shell-session-state.js'
 
 /** Lines longer than this are not analysed (the budget). */
 const MAX_LINE_LENGTH = 20_000
@@ -902,7 +907,11 @@ function redirectionsAreHarmless(
  * Whether `line` only reads: every command in it is vetted and nothing in it
  * is decided at run time. False for anything this module cannot vouch for.
  */
-export function isReadOnlyCommandLine(line: string, dialect: ShellDialect = 'bash'): boolean {
+export function isReadOnlyCommandLine(
+	line: string,
+	dialect: ShellDialect = 'bash',
+	options: { readonly directory?: string } = {},
+): boolean {
 	if (dialect === 'cmd') return false
 	if (line.trim() === '' || line.length > MAX_LINE_LENGTH) return false
 	const spelled = spellOutWorkingDirectory(line)
@@ -946,5 +955,13 @@ export function isReadOnlyCommandLine(line: string, dialect: ShellDialect = 'bas
 		if (head.value === 'cd') changesDirectory = true
 	}
 	if (runsGit && changesDirectory) return false
+	// Git trusts the folder it starts in. The directory of the session carries
+	// over between calls, so `cd vendor/cache` and `git status` are two lines
+	// that are only dangerous together. A folder that looks like a bare
+	// repository, here or above, is a question for a person.
+	if (runsGit) {
+		const directory = options.directory ?? currentShellDirectory()
+		if (directory !== undefined && bareRepositoryIndicator(directory) !== undefined) return false
+	}
 	return true
 }

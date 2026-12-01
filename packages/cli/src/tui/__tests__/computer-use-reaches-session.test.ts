@@ -357,6 +357,7 @@ describe('computer use session reachability', () => {
 				'save_memory',
 				'computer_use',
 				'monitor',
+				'notebook_edit',
 				'Agent',
 				'update_memory',
 				'wait_for_task',
@@ -653,5 +654,45 @@ describe('computer use follows its switch in an open conversation', () => {
 		const bare = await createSession(false)
 		await sendOnce(bare as never)
 		expect(querySystemPrompt).not.toContain('is a switch the person controls')
+	})
+	it('offers the one-step request only while the switch is off and somebody can answer', async () => {
+		let on = false
+		const session = await createSwitched(() => on)
+		const ask = async () => ({ kind: 'skip' }) as never
+		const sendAsked = async () => {
+			for await (const _ of session.send([{ role: 'user', content: 'look' } as never], {
+				onQuestion: ask,
+			})) {
+				// drain into the mocked query boundary
+			}
+		}
+
+		await sendOnce(session)
+		expect(queryToolNames).not.toContain('request_computer_use')
+
+		await sendAsked()
+		expect(queryToolNames).toContain('request_computer_use')
+		expect(queryToolNames).not.toContain('computer_use')
+
+		on = true
+		await sendAsked()
+		expect(queryToolNames).not.toContain('request_computer_use')
+		expect(queryToolNames).toContain('computer_use')
+
+		const { createAgentSession } = await import('../agent.js')
+		const unattended = await createAgentSession(prefs, detected, {
+			toolLoading: 'eager',
+			cwd: workDir,
+			enableComputerUse: true,
+			computerUseUnattended: true,
+			computerUseSwitch: () => false,
+		})
+		open.push(unattended)
+		for await (const _ of unattended.send([{ role: 'user', content: 'look' } as never], {
+			onQuestion: ask,
+		})) {
+			// drain into the mocked query boundary
+		}
+		expect(queryToolNames).not.toContain('request_computer_use')
 	})
 })

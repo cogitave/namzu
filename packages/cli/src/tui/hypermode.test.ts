@@ -10,6 +10,7 @@ import {
 	HYPERMODE_ROW_LABEL,
 	hypermodeOffMessage,
 	hypermodeOnMessage,
+	hypermodeTail,
 } from './hypermode.js'
 
 describe('what the operator reads', () => {
@@ -19,18 +20,20 @@ describe('what the operator reads', () => {
 
 	it('says the effort stays, and mentions workflows', () => {
 		expect(hypermodeOnMessage('high')).toBe(
-			'Hypermode is on for this conversation: Namzu will use workflows for substantial tasks. Effort stays high.',
+			'Hypermode on (this conversation): workflows on every substantial task. Effort stays high.',
 		)
 		expect(hypermodeOnMessage(undefined)).toContain('Effort stays at the model default.')
 		expect(hypermodeOnMessage(undefined, false)).toBe(
-			'Hypermode is on for this conversation: Namzu will use workflows for substantial tasks.',
+			'Hypermode on (this conversation): workflows on every substantial task.',
 		)
-		expect(hypermodeOffMessage(undefined, false)).toBe(
-			'Hypermode is off: workflows are offered only when you ask for one.',
-		)
-		expect(hypermodeOffMessage('low')).toBe(
-			'Hypermode is off: workflows are offered only when you ask for one. Effort stays low.',
-		)
+		expect(hypermodeOffMessage(undefined, false)).toBe('Hypermode off.')
+		expect(hypermodeOffMessage('low')).toBe('Hypermode off. Effort stays low.')
+		expect(hypermodeOffMessage(undefined)).toBe('Hypermode off. Effort stays at the model default.')
+	})
+
+	it('tails a level line with the mode when one pick changed both', () => {
+		expect(hypermodeTail(true)).toBe(' · Hypermode on')
+		expect(hypermodeTail(false)).toBe(' · Hypermode off')
 	})
 })
 

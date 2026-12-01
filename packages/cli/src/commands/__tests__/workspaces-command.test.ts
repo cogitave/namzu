@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { type WorkspacesDeps, runWorkspaces } from '../workspaces.js'
+import {
+	AGENTS_HELP,
+	type WorkspacesDeps,
+	agentsCommand,
+	runWorkspaces,
+	workspacesCommand,
+} from '../workspaces.js'
 
 function deps(over: Partial<WorkspacesDeps> = {}) {
 	const errors: string[] = []
@@ -35,5 +41,16 @@ describe('namzu workspaces', () => {
 			'Workspaces needs a terminal component that is not available here (the terminal component failed to load). Starting a single session instead. Run "namzu doctor" to see how to get it.\n',
 		)
 		expect(d.runPlain).toHaveBeenCalledWith(process.execPath, ['/dist/bin.js', '--model', 'x'])
+	})
+})
+
+describe('namzu agents', () => {
+	it('is its own command with its own help, and namzu workspaces stays beside it', () => {
+		expect(agentsCommand.name).toBe('agents')
+		expect(workspacesCommand.name).toBe('workspaces')
+		expect(agentsCommand.help).toBe(AGENTS_HELP)
+		expect(AGENTS_HELP).toContain('ctrl+b p')
+		expect(AGENTS_HELP).toContain('tui.workspacesScreen')
+		expect(workspacesCommand.help).toContain('namzu agents --help')
 	})
 })

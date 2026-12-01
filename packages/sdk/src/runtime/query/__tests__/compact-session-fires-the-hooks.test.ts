@@ -92,7 +92,7 @@ async function run(trigger: 'idle' | 'manual' | undefined, refuse: boolean, inst
 describe('compactSession hooks', () => {
 	it('fires both hooks as manual for a plain request, with the typed words', async () => {
 		const { calls, grew } = await run(undefined, false, 'keep it')
-		expect(calls.map((c) => c.event)).toEqual(['pre_compact', 'post_compact'])
+		expect(calls.map((c) => c.event)).toEqual(['pre_compact', 'post_compact', 'session_start'])
 		expect(calls[0]?.context.compaction).toMatchObject({
 			trigger: 'manual',
 			instructions: 'keep it',
@@ -103,7 +103,9 @@ describe('compactSession hooks', () => {
 
 	it('fires both hooks as auto for an idle pass', async () => {
 		const { calls } = await run('idle', false)
-		expect(calls.map((c) => c.context.compaction?.trigger)).toEqual(['auto', 'auto'])
+		expect(
+			calls.filter((c) => c.event !== 'session_start').map((c) => c.context.compaction?.trigger),
+		).toEqual(['auto', 'auto'])
 	})
 
 	it('refuses a person’s pass and appends nothing to the log', async () => {

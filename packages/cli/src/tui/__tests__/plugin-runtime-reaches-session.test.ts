@@ -6,6 +6,7 @@ import { createUserMessage } from '@namzu/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { answerModelsListing } from '../../__fixtures__/models-endpoint.js'
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { createCliPluginRuntime } from '../../integrations/plugins/runtime.js'
 import {
@@ -20,6 +21,7 @@ const HOOK_RECORD = '__namzuPluginRuntimeReachabilityTest'
 
 afterEach(() => {
 	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
 	delete (globalThis as Record<string, unknown>)[HOOK_RECORD]
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
@@ -154,6 +156,11 @@ async function projectWithPlugin(manifest: unknown): Promise<string> {
 	const plugin = join(cwd, '.namzu', 'plugins', 'ledger')
 	await mkdir(join(plugin, 'skills', 'reconcile'), { recursive: true })
 	await writeFile(join(plugin, 'plugin.json'), JSON.stringify(manifest), 'utf8')
+	// A plugin folder a repository carries starts off until the person turns it on.
+	const home = join(cwd, '.test-home')
+	await mkdir(home, { recursive: true })
+	vi.stubEnv('NAMZU_HOME', home)
+	turnPluginOn(home, plugin, (manifest as { name: string }).name)
 	return cwd
 }
 

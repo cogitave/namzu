@@ -3,7 +3,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
-import type { UpdateChannel } from '../config/schema.js'
 import { EXIT_FAIL, EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE } from '../exit-codes.js'
 import {
 	PUBLIC_REGISTRY,
@@ -39,18 +38,27 @@ import {
 	runNpmUpdate,
 } from '../integrations/npm-global.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
-import { type NamzuRelease, compareVersions, fetchNamzuRelease } from '../integrations/updates.js'
+import {
+	type NamzuRelease,
+	compareVersions,
+	fetchNamzuRelease,
+	parseUpdateTarget,
+} from '../integrations/updates.js'
 import type { CommandDef } from './types.js'
 import { startUpdateProgress } from './update-progress.js'
 
 const HELP = `namzu update — update the active global Namzu installation
 
 Usage:
-  namzu update
-  namzu update --check
+  namzu update [target] [--check] [--force]
+
+Target is stable, latest, or a version number such as 14.2.1. A version older than the
+one running is a downgrade, and the command says so before it installs. Only releases
+published on the npm registry can be installed.
 
 Options:
   --check   Check the registry without changing the installation
+  --force   Reinstall even when the chosen version is the one already running
   -h, --help  Show this help`
 
 export { npmGlobalPrefixFor, removeOwnPowerShellShim, runNpmUpdate }
@@ -60,8 +68,11 @@ export interface UpdateCommandDeps {
 	readonly currentVersion: string
 	readonly packageRoot: string
 	readonly platform: NodeJS.Platform
-	/** What the registry says the channel points at, with the digest and address of its tarball. */
-	readonly latestRelease: (channel: UpdateChannel) => Promise<NamzuRelease>
+	/**
+	 * What the registry says a channel (`stable`, `latest`) or one exact version is, with the
+	 * digest and address of its tarball.
+	 */
+	readonly latestRelease: (target: string) => Promise<NamzuRelease>
 	/**
 	 * Put the tarball at `file`, checked against the release's digest. Left out, it is
 	 * downloaded from the registry the release came from.
@@ -137,7 +148,7 @@ const productionDeps: UpdateCommandDeps = {
 	currentVersion: readInstalledVersion(PACKAGE_ROOT),
 	packageRoot: PACKAGE_ROOT,
 	platform: process.platform,
-	latestRelease: (channel) => fetchNamzuRelease({ channel }),
+	latestRelease: (target) => fetchNamzuRelease({ channel: target }),
 	runNpm: runNpmUpdate,
 	installedVersion: readInstalledVersion,
 	safety: { home: safeHome(), smokeTest: smokeTestInstalled },
@@ -160,10 +171,29 @@ const productionDeps: UpdateCommandDeps = {
 	},
 }
 
-function parseArgs(rawArgs: readonly string[]): { readonly check: boolean } | null {
-	if (rawArgs.length === 0) return { check: false }
-	if (rawArgs.length === 1 && rawArgs[0] === '--check') return { check: true }
-	return null
+interface UpdateFlags {
+	readonly check: boolean
+	readonly force: boolean
+	/** The channel or exact version the person named; absent means the configured channel. */
+	readonly target?: string
+}
+
+function parseArgs(rawArgs: readonly string[]): UpdateFlags | null {
+	let check = false
+	let force = false
+	let target: string | undefined
+	for (const arg of rawArgs) {
+		if (arg === '--check') check = true
+		else if (arg === '--force') force = true
+		else if (arg.startsWith('-') || target !== undefined) return null
+		else target = arg
+	}
+	if (target !== undefined) {
+		const parsed = parseUpdateTarget(target)
+		if (!parsed) return null
+		target = parsed.kind === 'channel' ? parsed.channel : parsed.version
+	}
+	return { check, force, ...(target !== undefined ? { target } : {}) }
 }
 
 export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
@@ -175,7 +205,9 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 		handler: async ({ ctx, rawArgs }) => {
 			const flags = parseArgs(rawArgs)
 			if (!flags) {
-				ctx.formatter.error({ message: 'Usage: namzu update [--check]' })
+				ctx.formatter.error({
+					message: 'Usage: namzu update [stable|latest|<version>] [--check] [--force]',
+				})
 				return EXIT_USAGE
 			}
 
@@ -186,25 +218,47 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 			})
 			let release: NamzuRelease
 			try {
-				release = await deps.latestRelease(policy.channel)
+				release = await deps.latestRelease(flags.target ?? policy.channel)
 			} catch (error) {
 				const text = error instanceof Error ? error.message : String(error)
+				const named = flags.target !== undefined
+				const exact = named && flags.target !== 'stable' && flags.target !== 'latest'
 				ctx.formatter.error({
 					message:
-						policy.channel === 'stable' && /HTTP 404/.test(text)
-							? 'No stable release has been published yet, so there is nothing to follow. Set the channel to latest to follow new releases.'
-							: `Could not check the latest Namzu version: ${text}`,
+						exact && /HTTP 404/.test(text)
+							? `Namzu ${flags.target} has not been published, so there is nothing to install.`
+							: (named ? flags.target === 'stable' : policy.channel === 'stable') &&
+									/HTTP 404/.test(text)
+								? 'No stable release has been published yet, so there is nothing to follow. Set the channel to latest to follow new releases.'
+								: `Could not check the ${exact ? `Namzu ${flags.target}` : 'latest Namzu'} version: ${text}`,
 				})
 				return EXIT_UNAVAILABLE
 			}
 
 			const latest = release.version
-			if (compareVersions(latest, deps.currentVersion) <= 0) {
+			const order = compareVersions(latest, deps.currentVersion)
+			// Naming a target is a choice to land on exactly that: a lower one is a downgrade.
+			// With no target the command only ever moves forward.
+			const downgrade = flags.target !== undefined && order < 0
+			const reinstall = flags.force && order === 0
+			if (order <= 0 && !downgrade && !reinstall) {
 				ctx.formatter.print({
 					current: deps.currentVersion,
 					latest,
 					upToDate: true,
 					text: `Namzu ${deps.currentVersion} is up to date.`,
+				})
+				return EXIT_OK
+			}
+
+			if (flags.check && (downgrade || reinstall)) {
+				ctx.formatter.print({
+					current: deps.currentVersion,
+					latest,
+					upToDate: false,
+					text: downgrade
+						? `Namzu ${latest} is older than the running ${deps.currentVersion}. Run \`namzu update ${latest}\` to go back to it.`
+						: `Namzu ${latest} is the running version. Run \`namzu update --force\` to reinstall it.`,
 				})
 				return EXIT_OK
 			}
@@ -235,7 +289,7 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 					current: deps.currentVersion,
 					latest,
 					upToDate: false,
-					text: `Namzu ${latest} is available (current: ${deps.currentVersion}). Run \`namzu update\` to install it.${
+					text: `Namzu ${latest} is available (current: ${deps.currentVersion}). Run \`namzu update${flags.target !== undefined ? ` ${flags.target}` : ''}\` to install it.${
 						last?.outcome === 'failed' && last.detail
 							? `\nThe last automatic update did not finish: ${last.detail}${
 									last.log ? `\nWhat the installer printed is in ${last.log}` : ''
@@ -279,7 +333,7 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 				return EXIT_FAIL
 			}
 			try {
-				return await installUpdate({ deps, ctx, release, prefix, pnpmDir })
+				return await installUpdate({ deps, ctx, release, prefix, pnpmDir, downgrade })
 			} finally {
 				lock?.release()
 			}
@@ -293,6 +347,8 @@ interface InstallInput {
 	readonly release: NamzuRelease
 	readonly prefix: string | null
 	readonly pnpmDir: string | null
+	/** The version is older than the running one and was asked for by name. */
+	readonly downgrade?: boolean
 }
 
 /**
@@ -335,6 +391,7 @@ async function installVerified({
 	prefix,
 	pnpmDir,
 	tarball,
+	downgrade,
 }: InstallInput & { readonly tarball: string }): Promise<number> {
 	const latest = release.version
 	const executable = pnpmDir ? 'pnpm' : deps.platform === 'win32' ? 'npm.cmd' : 'npm'
@@ -347,8 +404,13 @@ async function installVerified({
 			? pnpmInstallArgs(latest, PUBLIC_REGISTRY, tarball)
 			: npmInstallArgs(cwd, latest, PUBLIC_REGISTRY, tarball),
 	}
+	if (downgrade) {
+		ctx.formatter.info(
+			`Going back from ${deps.currentVersion} to the older ${latest}. Settings a newer version wrote may not be understood by it, and an automatic update can offer the newer version again.`,
+		)
+	}
 	ctx.formatter.info(
-		`Updating the active ${pnpmDir ? 'pnpm' : 'npm'} installation from ${deps.currentVersion} to ${latest}…`,
+		`${latest === deps.currentVersion ? 'Reinstalling' : 'Updating'} the active ${pnpmDir ? 'pnpm' : 'npm'} installation from ${deps.currentVersion} to ${latest}…`,
 	)
 
 	// The copy kept before the installer touches anything, so a failed update leaves a working Namzu.
@@ -509,11 +571,12 @@ async function installVerified({
 		if (marking) clearInProgress(shared, scope)
 		const open = deps.windowsOpen?.() ?? 0
 		if (deps.safety) pruneOlderPrevious(shared, 2, scopeFor(deps.platform, prefix, pnpmDir))
+		const previousVersion = deps.currentVersion
 		ctx.formatter.print({
 			previous: deps.currentVersion,
 			current: installed,
 			updated: true,
-			text: `Updated Namzu ${deps.currentVersion} → ${installed}.${
+			text: `${installed === previousVersion ? `Reinstalled Namzu ${installed}.` : `Updated Namzu ${previousVersion} → ${installed}.`}${
 				leftFileEntry
 					? ' pnpm still lists Namzu as a local file; run `pnpm add --global @namzu/cli` once to switch it to the registry.'
 					: ''

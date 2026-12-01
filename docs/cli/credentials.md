@@ -166,6 +166,42 @@ is half the credential. LM Studio is not constructible in this build. Ollama is
 never listed there either: what it needs is a running server, and a running
 server is how discovery finds it.
 
+## A key from a command
+
+A key that has to be fetched when it is needed (a vault, a password manager, a
+short-lived token) can come from a command instead of an environment variable.
+Name one per provider in your own config file or the managed one:
+
+```yaml
+apiKeyHelper:
+  anthropic: vault kv get -field=key secret/anthropic
+  openai: [pass, show, openai]
+```
+
+A string runs through the shell; a list runs the program with those arguments
+and no shell. The command must print the key and exit 0. The output is trimmed
+and must be one line without control characters (a key goes into a request
+header). Namzu stops a command that has not answered in 30 seconds or printed
+more than 64 KB.
+
+- **When it runs.** At the start of a session, then again before a turn once the
+  kept key is five minutes old. `NAMZU_API_KEY_HELPER_TTL_MS` sets that age in
+  milliseconds (`0` runs the command before every turn). When the service
+  refuses a call with 401 or 403 before sending anything back, the command runs
+  once more and, if it prints a different key, the call is made again with it.
+- **When it fails.** A key already kept stays in use, with a warning in the log;
+  with none, the provider has no credential and the refusal says that the key
+  helper failed and how (exit status, timeout, could not start). What the
+  command printed, on either stream, is never shown or logged.
+- **Order.** A key in the provider's environment variable still wins, and the
+  command is not run. The helper outranks a sign-in found on the machine and a
+  key saved by Namzu. Listing and status screens do not run it.
+- **Where it may be set.** Only your own config file and the managed file. A
+  project's `namzu.config.json`, `.namzu/settings.json`, the local files, and a
+  profile in them, are read without it, so a repository cannot make Namzu run
+  its command. It has no Settings row in Desktop: a command is written in the
+  file by hand.
+
 ## Existing Claude sessions
 
 The default Claude session file is `~/.claude/.credentials.json` on Linux and
@@ -193,11 +229,24 @@ entry. Custom macOS Keychain entries are not currently discovered.
 Without a directory override, WSL may also reuse a session from its paired
 Windows home. That home is `%USERPROFILE%` as `cmd.exe` reports it. Both
 `cmd.exe` and the home are found under the drive mount root
-(`[automount] root` in `/etc/wsl.conf`, `/mnt/` by default). The home is asked
-for once per process, not once per sign-in family: each ask is a blocking round
-trip into Windows (about 35 ms), and discovery used to pay it four times at
-every start. Only an answer is kept; a probe that timed out or failed is asked
-again at the next discovery, so a long-lived engine recovers. Discovery records
+(`[automount] root` in `/etc/wsl.conf`, `/mnt/` by default), and `cmd.exe` is
+started by that absolute path, never through `PATH`. The lookup is one shared,
+asynchronous step for provider discovery, the shared Namzu Desktop sign-in and
+the network roster's secret; nothing waits on Windows with the event loop
+stopped. It starts as soon as the interactive start begins, in parallel with
+module loading. The answer is kept in `<Namzu home>/cache/windows-home.json`,
+keyed by the distro name and the Linux user: the next start has it before
+anything is asked, and a moment after start it is asked again in the background,
+so a profile that moved heals on the start after. With no cache yet, discovery
+waits at most 300 ms for the first answer and goes on without it; the answer
+still lands in memory and in the cache, so a later discovery in the same process
+and the next start see it. Discovery is not run again when that answer lands late, so on a
+first-ever start with a slow interop the sessions kept only under the Windows profile
+appear from the next start. The cache is keyed by distro and Linux user, so a profile that
+moved is read at its old path for that one start, until the background check corrects it. A probe that times out (one second) or fails is
+remembered for the process and for a minute on disk, so a broken interop is paid
+for once. `namzu doctor` waits for the lookup like discovery does.
+Discovery records
 the exact file it selected. Subsequent reads and a rotating Claude refresh use
 that same file, preserving its other fields.
 Namzu does not copy borrowed sessions into its own credential store.
@@ -223,7 +272,7 @@ meanwhile is taken as it stands and never overwritten.
 - **Where it comes from.** The provider list and `/model` say "Signed in with
   Namzu Desktop on Windows" for a shared sign-in. The Windows home is found the
   documented way (`cmd.exe /c echo %USERPROFILE%` under the drive mount root),
-  never guessed from a user name. A failed lookup is retried after a minute and
+  never guessed from a user name. A failed lookup is remembered for a minute and
   means no shared sign-in.
 - **Only the default home.** `NAMZU_HOME`, an explicit home, or a Windows
   `credentials.json` that is a link or not a regular file, or a `.namzu` folder that
@@ -311,8 +360,19 @@ current account. Windows may serialize this account as `SY` or `S-1-5-18`;
 `SY` denotes the operating system, as documented in Microsoft's
 [SDDL SID reference](https://learn.microsoft.com/en-us/windows/win32/secauthz/sid-strings).
 SYSTEM-only access does not establish access for the current user. Grants to
-Everyone, Users, Authenticated Users, or another user remain refused. A remaining
-Administrators grant also fails validation, including on credential files.
+Everyone, Users, Authenticated Users, CREATOR OWNER, or another user or group remain refused.
+Securing a credential file removes the built-in Administrators group the same way it does for a
+directory: a new file in a folder with nothing to inherit receives the creating account's default
+list, which names that group explicitly. That list can also carry the logon session or other
+groups; after the grant namzu removes every explicit allow entry on the file other than your
+account and SYSTEM, reads the list again, and refuses if any remains. As a last resort, if the
+Administrators group is still present on a file after that removal (a policy put it back), it is
+accepted only as a plain, non-inheriting entry with rights, on a protected list, and namzu prints one
+line naming the path, once per path per run. Members of that group can take ownership of any file,
+so refusing it protected nothing. The directory keeps refusing it. The file's owner is not
+examined. The refusal message names the account in words, such as `Everyone (WD)`, and the remedy
+refers to the file or folder. The folder that holds the installation identity is secured before the
+identity file is created.
 Unsupported or malformed ACL entries cause refusal.
 
 A startup error naming `state/` or `cli/` and a Windows account is a
