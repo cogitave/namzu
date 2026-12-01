@@ -255,3 +255,12 @@ it('keeps a server called json reachable with -- when its command ends in -', as
 		node: { command: 'node', args: ['stdin.js'] },
 	})
 })
+
+it('treats an explicit -- as the delimiter before the stdin marker', async () => {
+	const { home, invoke } = setup()
+	// `-` after -- is a command for a server called json, not the standard-input marker
+	expect((await invoke('add', 'json', '--', '-')).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
+		json: { command: '-' },
+	})
+})

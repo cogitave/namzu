@@ -99,8 +99,9 @@ const HELP = [
 	'',
 	'In `add json <name> <json>`, json is the JSON form when exactly two arguments follow it and',
 	'the second is a JSON object or -; - reads that one object from standard input, and input that',
-	'is not one JSON object is refused. Otherwise "json" is an ordinary server name, so a command',
-	'for a server called json goes after --: namzu mcp add json -- node -',
+	'is not one JSON object is refused. Otherwise "json" is an ordinary server name. An explicit --',
+	'always starts the command, so a server called json needs its command after it: namzu mcp add',
+	'json -- node - (and namzu mcp add json -- - runs the command -).',
 	'',
 	'Use --format json for structured output. Values of headers, environment',
 	'variables and command arguments are hidden in list/get/test output.',
@@ -1000,8 +1001,9 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 	const { scope } = taken
 	// `add json <name> <json>`: the JSON form only when exactly two arguments follow `json` and the
 	// second is a JSON object, or `-` for one read from standard input. Anything else keeps
-	// "json" as an ordinary server name.
-	if (taken.rest.length === 3 && taken.rest[0] === 'json') {
+	// "json" as an ordinary server name. An explicit `--` always starts the command, so it turns
+	// the form off: `namzu mcp add json -- -` is a server called json running `-`.
+	if (taken.rest.length === 3 && taken.rest[0] === 'json' && !taken.rest.includes('--')) {
 		if (taken.rest[2] === '-') return { kind: 'add-json', name: taken.rest[1] as string, scope }
 		const entry = jsonObjectOf(taken.rest[2])
 		if (entry !== undefined) return parseAddJson(taken.rest[1] as string, entry, scope)
