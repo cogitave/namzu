@@ -8,6 +8,7 @@
 import { execFile } from 'node:child_process'
 import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { join, relative as relativePath, sep } from 'node:path'
+import { hostGitEnv } from '@namzu/sdk'
 import type {
 	ProjectChangeFile,
 	ProjectChangesView,
@@ -45,7 +46,7 @@ export const runGitBytes: GitBytes = (args, cwd, limits) =>
 				timeout: limits.timeoutMs,
 				maxBuffer: limits.maxBytes,
 				encoding: 'buffer',
-				env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+				env: hostGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: '0' }),
 				windowsHide: true,
 			},
 			(error, stdout) => {

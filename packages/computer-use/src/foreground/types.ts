@@ -297,12 +297,18 @@ export type ForegroundOutcome<T> =
 	| { readonly kind: 'blocked'; readonly block: ForegroundBlock }
 
 /** What the user answers when the screen is needed while they are using it. */
-export type ForegroundAnswer = 'allow' | 'deny' | 'unavailable'
+export type ForegroundAnswer =
+	| 'allow'
+	| 'deny'
+	| 'unavailable'
+	| { readonly kind: 'refused'; readonly reason: string }
 
 /**
  * Asks the person, once, whether an application may use the screen for a
- * moment. `unavailable` means nobody can answer (a run with no one watching):
- * the ladder then waits and retries within its bound instead.
+ * moment. `unavailable` means nobody can answer right now: the ladder then
+ * waits and retries within its bound instead. `{ kind: 'refused', reason }`
+ * means nobody can answer in this run at all (nothing is watching): the ladder
+ * stops at once and the model reads `reason`, with nothing sent and no wait.
  */
 export type ForegroundApprover = (
 	subject: ForegroundSubject,

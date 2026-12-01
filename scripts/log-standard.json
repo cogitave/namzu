@@ -36,6 +36,12 @@
 			"reason": "`namzu computer` prints a refusal or failure sentence on stderr, as every command does: it is the command's diagnostic output for the person, not a log."
 		},
 		{
+			"file": "packages/cli/src/integrations/providers/credential-store.ts",
+			"symbol": "process.stderr.write",
+			"count": 1,
+			"reason": "The one line a person is told when Windows keeps the Administrators group on a credential file and namzu accepts it: the command's diagnostic output for the person (stderr, so stdout events stay clean), not a log."
+		},
+		{
 			"file": "packages/cli/src/integrations/plugins/runtime.ts",
 			"symbol": "process.stderr.write",
 			"count": 1,
@@ -110,8 +116,8 @@
 		{
 			"file": "packages/cli/src/cli.ts",
 			"symbol": "process.stderr.write",
-			"count": 4,
-			"reason": "runCli's top-level catch: source-aware semantic config refusal, a broader config-load failure, and a fatal-error message; all are bootstrap-time paths in the same category as bin.ts. Plus `namzu resume <id>` of a scheduled run's conversation from another folder: a usage message naming the folder and the command to run there, before any TUI starts."
+			"count": 5,
+			"reason": "runCli's top-level catch: source-aware semantic config refusal, a broader config-load failure, and a fatal-error message; all are bootstrap-time paths in the same category as bin.ts. Plus `namzu resume <id>` of a scheduled run's conversation from another folder: a usage message naming the folder and the command to run there, before any TUI starts. Plus worktreeNotice, the one writer of the `--worktree` launch notices (where the worktree is and how to come back), on stderr so `-p` keeps stdout for the reply."
 		},
 		{
 			"file": "packages/cli/src/commands/doctor.ts",
@@ -246,6 +252,12 @@
 			"reason": "installTuiLogSink's fatal handler. Ink owns the screen while the TUI runs, so this sink buffers rather than writes; on a crash it flushes the buffer and then writes the error itself, after Ink's render loop has stopped. This file IS the TUI's sink implementation — the one place permitted to touch the stream directly on the way out of a process that is already ending."
 		},
 		{
+			"file": "packages/cli/src/tui/App.tsx",
+			"symbol": "process.stdout.write",
+			"count": 1,
+			"reason": "clears the terminal's own progress indicator (OSC 9;4, opt-in tui.terminalProgressBar) when the process exits or the setting turns off while it is shown. Ink's writer may already be gone at exit, so the clear goes to the stream directly. A terminal control sequence, not a log record."
+		},
+		{
 			"file": "packages/cli/src/commands/update.ts",
 			"symbol": "process.stderr.write",
 			"count": 1,
@@ -260,8 +272,14 @@
 		{
 			"file": "packages/cli/src/commands/mcp.ts",
 			"symbol": "process.stderr.write",
+			"count": 2,
+			"reason": "a retired `mcp add` flag spelling prints the one line naming the new form, the same bare line a retired command prints; and a bare `mcp approve` at a terminal prints the servers it would approve on stderr before it asks, so stdout keeps only the formatter's answer."
+		},
+		{
+			"file": "packages/cli/src/commands/acp.ts",
+			"symbol": "process.stderr.write",
 			"count": 1,
-			"reason": "a retired `mcp add` flag spelling prints the one line naming the new form, the same bare line a retired command prints."
+			"reason": "`acp --desktop` refused in a session-started process says why on stderr before any transport opens; stdout is the protocol channel, so no formatter or logger writes there."
 		},
 		{
 			"file": "packages/cli/src/network/install.ts",

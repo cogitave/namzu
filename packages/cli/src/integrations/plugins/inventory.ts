@@ -27,6 +27,27 @@ export interface PluginInventoryView {
 const MAX_PLUGINS = 256
 const text = (value: string) => value.slice(0, 2_000)
 
+/**
+ * What a plugin folder brings. A manifest at `<root>/plugin.json` is read as it is (and gives the
+ * time it changed); a plugin in the common layout keeps its manifest elsewhere, so the one the
+ * loader read is handed over. Nothing runs; a folder that cannot be read says nothing.
+ */
+async function detailsOf(
+	rootDir: string,
+	known?: Parameters<typeof readPluginManifestDetails>[1],
+): Promise<PluginManifestDetails> {
+	const plain = await readPluginManifestDetails(rootDir)
+	if (Object.keys(plain).length > 0) return plain
+	try {
+		return await readPluginManifestDetails(
+			rootDir,
+			known ?? (await loadPluginManifest(rootDir, { skillsSupported: true })),
+		)
+	} catch {
+		return {}
+	}
+}
+
 /** Reads already trusted configuration and manifests; never imports modules or starts a session. */
 export async function readPluginInventory({
 	cwd,
@@ -44,9 +65,7 @@ export async function readPluginInventory({
 	if (runtime) {
 		const loaded = runtime.list()
 		const shown = loaded.slice(0, MAX_PLUGINS)
-		const details = await Promise.all(
-			shown.map((plugin) => readPluginManifestDetails(plugin.rootDir)),
-		)
+		const details = await Promise.all(shown.map((plugin) => detailsOf(plugin.rootDir)))
 		return {
 			plugins: shown.map((plugin, index) => ({
 				...details[index],
@@ -111,12 +130,12 @@ export async function readPluginInventory({
 			let startupEnabled: boolean | undefined
 			let startupError: string | undefined
 			try {
-				startupEnabled = settings.read({ rootDir, name: manifest.name })
+				startupEnabled = settings.read({ rootDir, name: manifest.name }, scope !== 'project')
 			} catch {
 				startupError = 'This plugin’s saved startup settings could not be read.'
 			}
 			plugins.push({
-				...(await readPluginManifestDetails(rootDir)),
+				...(await detailsOf(rootDir, manifest)),
 				name: text(manifest.name),
 				version: text(manifest.version),
 				description: text(manifest.description),

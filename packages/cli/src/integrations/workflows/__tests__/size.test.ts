@@ -9,6 +9,7 @@ import {
 	largeRunReason,
 	parseTokenTarget,
 	sessionWorkflowSizeAdvice,
+	sizeGuidelineLabel,
 	workflowSizeAdvice,
 	workflowTokenCeiling,
 } from '../size.js'
@@ -150,6 +151,11 @@ describe('isLargeRun', () => {
 	it('is suppressed by hypermode', () => {
 		expect(isLargeRun({ ...base, scheduledAgents: 99, hypermode: true })).toBe(false)
 	})
+	it('keeps the default cap at 25 when no guideline was configured, and moves it for an explicit medium', () => {
+		const eleven = { ...base, scheduledAgents: 11, startedAgents: 11 }
+		expect(isLargeRun(eleven)).toBe(false)
+		expect(isLargeRun({ ...eleven, guideline: 'medium' })).toBe(true)
+	})
 	it('uses a configured guideline as the agent cap', () => {
 		expect(
 			isLargeRun({
@@ -175,6 +181,47 @@ describe('isLargeRun', () => {
 				guideline: 'unrestricted',
 			}),
 		).toBe(true)
+	})
+	it('reads the token threshold from the configuration, the environment winning', () => {
+		const run = { scheduledAgents: 1, startedAgents: 1, totalTokens: 6000, hypermode: false }
+		expect(isLargeRun({ ...run, sizeWarningTokens: 5000 })).toBe(true)
+		expect(isLargeRun({ ...run, sizeWarningTokens: 7000 })).toBe(false)
+		expect(
+			isLargeRun({
+				...run,
+				sizeWarningTokens: 5000,
+				env: { NAMZU_WORKFLOW_SIZE_WARNING_TOKENS: '9000' },
+			}),
+		).toBe(false)
+	})
+	it('warns at 1.5M total, 1.5M projected, 70k per agent before any starts, and 25 agents', () => {
+		const b = { hypermode: false, guideline: 'unrestricted' as const }
+		expect(isLargeRun({ ...b, scheduledAgents: 25, startedAgents: 25, totalTokens: 25 })).toBe(
+			false,
+		)
+		expect(isLargeRun({ ...b, scheduledAgents: 26, startedAgents: 26, totalTokens: 26 })).toBe(true)
+		expect(isLargeRun({ ...b, scheduledAgents: 2, startedAgents: 2, totalTokens: 1_500_001 })).toBe(
+			true,
+		)
+		expect(isLargeRun({ ...b, scheduledAgents: 2, startedAgents: 2, totalTokens: 1_500_000 })).toBe(
+			false,
+		)
+		// projected: 400k average x 4 scheduled
+		expect(isLargeRun({ ...b, scheduledAgents: 4, startedAgents: 2, totalTokens: 800_000 })).toBe(
+			true,
+		)
+		// nothing started: 70k assumed per agent, 22 agents is 1.54M
+		expect(isLargeRun({ ...b, scheduledAgents: 22, startedAgents: 0, totalTokens: 0 })).toBe(true)
+		expect(isLargeRun({ ...b, scheduledAgents: 21, startedAgents: 0, totalTokens: 0 })).toBe(false)
+		expect(
+			isLargeRun({
+				...b,
+				hypermode: true,
+				scheduledAgents: 99,
+				startedAgents: 0,
+				totalTokens: 9e6,
+			}),
+		).toBe(false)
 	})
 	it('lets the environment override both caps', () => {
 		const env = {
@@ -255,5 +302,14 @@ describe('largeRunNotice', () => {
 	})
 	it('has its own words for a token cause', () => {
 		expect(largeRunNotice('big-sweep', { by: 'tokens' })).toContain('a lot of tokens')
+	})
+})
+
+describe('sizeGuidelineLabel', () => {
+	it('names a configured guideline, and nothing for none or unrestricted', () => {
+		expect(sizeGuidelineLabel('medium')).toBe('medium size')
+		expect(sizeGuidelineLabel('large')).toBe('large size')
+		expect(sizeGuidelineLabel('unrestricted')).toBeUndefined()
+		expect(sizeGuidelineLabel(undefined)).toBeUndefined()
 	})
 })

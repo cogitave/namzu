@@ -8,6 +8,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from 'node:fs'
+import { platform } from 'node:os'
 import { dirname } from 'node:path'
 
 import { restrictToOwner } from '../providers/credential-store.js'
@@ -22,6 +23,10 @@ import { restrictToOwner } from '../providers/credential-store.js'
  */
 export function publishPrivateJsonIfAbsent(path: string, value: unknown): void {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+	// Windows hands a new file the creator token's default list, which can name the
+	// Administrators group, when its folder has nothing to inherit. Make the folder
+	// private first, as the credential writers do, so the file inherits the current account only.
+	if (platform() === 'win32') restrictToOwner(dirname(path))
 	const candidate = `${path}.candidate.${randomUUID()}`
 	const descriptor = openSync(candidate, 'wx', 0o600)
 	try {

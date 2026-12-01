@@ -103,6 +103,21 @@ export function listEntries(archive: Buffer, limits: ArchiveLimits): ArchiveEntr
 	return out
 }
 
+const RESERVED_DEVICE =
+	/^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?$/i
+
+/** Why a name would be unsafe on Windows (a reserved device name, a stream, a trailing dot or space), or `undefined`. */
+function windowsHazard(name: string): string | undefined {
+	if (name.includes(':')) return 'has a colon, which Windows reads as a data stream'
+	for (const part of name.split('/')) {
+		if (part === '' || part === '.' || part === '..') continue
+		if (RESERVED_DEVICE.test(part)) return `uses ${part}, a name Windows reserves for a device`
+		if (part.endsWith('.') || part.endsWith(' '))
+			return 'has a part that ends in a dot or a space, which Windows removes'
+	}
+	return undefined
+}
+
 /** The zip-safety rules, applied to names and sizes only. */
 export function checkEntries(entries: readonly ArchiveEntry[], limits: ArchiveLimits): void {
 	const subject = subjectOf(limits)
@@ -117,15 +132,20 @@ export function checkEntries(entries: readonly ArchiveEntry[], limits: ArchiveLi
 		if (n.startsWith('/') || n.startsWith('\\') || /^[A-Za-z]:/.test(n))
 			throw bad('zip-name', `An entry has an absolute path: ${n}.`)
 		if (n.includes('\\')) throw bad('zip-name', `An entry name has a backslash: ${n}.`)
+		// Refused on every platform, so an archive installs the same everywhere: on Windows these
+		// reach a device, an alternate data stream, or a name with its last dot or space removed.
+		const hazard = windowsHazard(n)
+		if (hazard !== undefined) throw bad('zip-name', `${n} ${hazard}.`)
 		if (n.split('/').some((p) => p === '..'))
 			throw bad('zip-slip', `An entry climbs out of the ${subject} folder: ${n}.`)
 		if (seen.has(n)) throw bad('zip-duplicate', `The ${subject} names ${n} twice.`)
 		seen.add(n)
-		const fold = n.toLowerCase()
+		// Folded as macOS and Windows fold: letter case, and composed against decomposed accents.
+		const fold = n.normalize('NFC').toLowerCase()
 		if (seenFold.has(fold))
 			throw bad(
 				'zip-case',
-				`Two entries differ only by letter case (${n}); Windows would merge them.`,
+				`Two entries differ only by letter case or accent spelling (${n}); Windows and macOS would merge them.`,
 			)
 		seenFold.add(fold)
 		const type = e.mode & 0o170000
@@ -147,7 +167,8 @@ export function checkEntries(entries: readonly ArchiveEntry[], limits: ArchiveLi
 	}
 }
 
-export function readEntry(archive: Buffer, e: ArchiveEntry): Buffer {
+/** One entry's bytes. A stored entry is a view of `archive` unless `copy` is set. */
+export function readEntry(archive: Buffer, e: ArchiveEntry, copy = true): Buffer {
 	const at = e.localOffset
 	if (at + 30 > archive.length || archive.readUInt32LE(at) !== LOCAL)
 		throw bad('zip', `The header of ${e.name} is malformed.`)
@@ -157,7 +178,12 @@ export function readEntry(archive: Buffer, e: ArchiveEntry): Buffer {
 	const data = archive.subarray(start, end)
 	let out: Buffer
 	try {
-		out = e.method === 0 ? Buffer.from(data) : inflateRawSync(data, { maxOutputLength: e.size + 1 })
+		out =
+			e.method === 0
+				? copy
+					? Buffer.from(data)
+					: data
+				: inflateRawSync(data, { maxOutputLength: e.size + 1 })
 	} catch {
 		throw bad('zip-bomb', `${e.name} does not inflate to its declared size.`)
 	}
@@ -166,11 +192,29 @@ export function readEntry(archive: Buffer, e: ArchiveEntry): Buffer {
 	return out
 }
 
-/** Every file of an archive, in memory, after the zip-safety checks. Directory entries are dropped. */
-export function openArchive(archive: Buffer, limits: ArchiveLimits): Map<string, ArchiveFile> {
+/**
+ * Each file of an archive, one at a time and after the zip-safety checks, so a caller that writes
+ * each file out holds one inflated file at a time, not every file at once. A stored file's bytes
+ * are a view of `archive`: copy them to keep them past the archive.
+ */
+export function eachArchiveFile(
+	archive: Buffer,
+	limits: ArchiveLimits,
+	visit: (name: string, file: ArchiveFile) => void,
+): void {
 	const entries = listEntries(archive, limits)
 	checkEntries(entries, limits)
+	for (const e of entries) {
+		if (e.name.endsWith('/')) continue
+		visit(e.name, { bytes: readEntry(archive, e, false), executable: (e.mode & 0o111) !== 0 })
+	}
+}
+
+/** Every file of an archive, in memory, after the zip-safety checks. Directory entries are dropped. */
+export function openArchive(archive: Buffer, limits: ArchiveLimits): Map<string, ArchiveFile> {
 	const files = new Map<string, ArchiveFile>()
+	const entries = listEntries(archive, limits)
+	checkEntries(entries, limits)
 	for (const e of entries) {
 		if (e.name.endsWith('/')) continue
 		files.set(e.name, { bytes: readEntry(archive, e), executable: (e.mode & 0o111) !== 0 })

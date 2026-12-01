@@ -26,6 +26,15 @@ export const computerCommand = lazyCommand(
 	async () => (await import('./computer.js')).computerCommand,
 )
 
+export const agentsCommand = lazyCommand(
+	{
+		name: 'agents',
+		description: 'Open the agents screen: workspaces, their sessions and each session’s agents',
+		passThrough: true,
+	},
+	async () => (await import('./workspaces.js')).agentsCommand,
+)
+
 export const workspacesCommand = lazyCommand(
 	{
 		name: 'workspaces',
@@ -78,6 +87,16 @@ export const sendCommand = lazyCommand(
 		passThrough: true,
 	},
 	async () => (await import('./send.js')).sendCommand,
+)
+
+export const debugCommand = lazyCommand(
+	{
+		name: 'debug',
+		description:
+			'Look at how Namzu itself behaves; `startup` shows what the last starts spent time on',
+		passThrough: true,
+	},
+	async () => (await import('./debug.js')).debugCommand,
 )
 
 export const doctorCommand = lazyCommand(

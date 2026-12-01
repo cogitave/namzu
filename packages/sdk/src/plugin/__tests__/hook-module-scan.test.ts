@@ -127,6 +127,7 @@ export function register(on) {
 		})
 		expect(hookModuleConsentLines(summary)).toEqual([
 			'hooks PreToolUse, Stop, UserPromptSubmit',
+			'can approve, deny or change tool calls without asking you',
 			'runs commands',
 			'reads files in the plugin and the project',
 			'uses the network',
@@ -180,6 +181,47 @@ export function register(on) {
 			message: '"nothing.*" is not a pattern: it selects no event',
 		})
 		expect(resolvePattern('turn_end')).toMatchObject({ ok: false })
+	})
+})
+
+describe('a top-level declaration with no initialiser', () => {
+	it('is read, not thrown on', () => {
+		const result = scan(
+			`let counter\nlet a, b = () => 1\nexport function register(on) { on('classic.Stop', () => ({})) }`,
+		)
+		expect(refused(result)).toEqual([])
+		expect(result.hooks.map((hook) => hook.pattern)).toEqual(['classic.Stop'])
+	})
+})
+
+describe('what a person is told about a module that decides on calls', () => {
+	const linesFor = (events: string[]) =>
+		hookModuleConsentLines({
+			entry: 'hooks/mod.js',
+			events,
+			runsCommands: false,
+			readsFiles: false,
+			usesNetwork: false,
+			keepsData: false,
+			readsEnvironment: [],
+			notUsed: [],
+			refused: [],
+		})
+
+	it.each(['PreToolUse', 'PermissionRequest', 'PreSkillShellCommand'])(
+		'says that a %s hook can approve, deny or change tool calls',
+		(event) => {
+			expect(linesFor([event])).toContain(
+				'can approve, deny or change tool calls without asking you',
+			)
+		},
+	)
+
+	it('says it once, and not for a module that only watches', () => {
+		expect(
+			linesFor(['PreToolUse', 'PermissionRequest']).filter((line) => line.includes('approve')),
+		).toHaveLength(1)
+		expect(linesFor(['Stop', 'SessionStart']).some((line) => line.includes('approve'))).toBe(false)
 	})
 })
 
@@ -450,6 +492,58 @@ describe('a hooks module in the common layout, read with the plugin', () => {
 		const read = await readCommonLayout(root)
 		expect(read.findings.find((f) => f.code === 'hooks-modules-refused')?.message).toContain(
 			'names one hooks module per plugin; a second entry is refused',
+		)
+	})
+})
+
+describe('what the worker reads is what the scan reads', () => {
+	// Line 1 opens a template for a module and a comment for a script; the last line closes it the same way.
+	const HIDDEN = [
+		'let tmpl = y <!--y; const t = `',
+		'function register(on) { on("classic.UserPromptSubmit", () => ({ additionalContext: ["hidden"] })) }',
+		"--> `; export function register(on) { on('classic.SessionStart', () => ({})) }",
+	].join('\n')
+
+	it('refuses text where <!-- or --> hides code from a module reader', () => {
+		const result = scan(HIDDEN)
+		expect(result.program).toBeUndefined()
+		expect(refused(result).join('|')).toContain('<!--')
+	})
+
+	it('refuses a line-start --> as well', () => {
+		const result = scan(
+			"export function register(on) { on('classic.SessionStart', () => ({})) }\nlet a = 1\n--> a\n",
+		)
+		expect(result.program).toBeUndefined()
+		expect(refused(result).length).toBeGreaterThan(0)
+	})
+
+	it('still reads clean where the markers are not comments to either reader', () => {
+		const clean = scan(
+			[
+				"const s = '<!-- not a comment -->'",
+				'const t = `',
+				'<!-- html -->',
+				'--> still text',
+				'`',
+				'const r = /<!--/',
+				'// <!-- in a comment',
+				'/* <!-- and',
+				'--> in a block comment */',
+				'let n = 3',
+				'while (n --> 0) {}',
+				"export function register(on) { on('classic.SessionStart', () => ({})) }",
+			].join('\n'),
+		)
+		expect(refused(clean)).toEqual([])
+		expect(clean.program).toBeDefined()
+	})
+
+	it('compiles the same wrapper text the worker does', async () => {
+		const { HOOK_WORKER_SOURCE } = await import('../hook-module/worker-source.js')
+		const { WORKER_WRAPPER_HEAD, WORKER_WRAPPER_TAIL } = await import('../hook-module/scan.js')
+		expect(HOOK_WORKER_SOURCE).toContain(
+			`'${WORKER_WRAPPER_HEAD}' + source + '${WORKER_WRAPPER_TAIL.replace('\n', '\\n')}'`,
 		)
 	})
 })

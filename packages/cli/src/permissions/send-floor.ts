@@ -10,6 +10,11 @@
  * reads); the third is process ancestry, read by the sender and by the receiving terminal. Each covers
  * what the others miss.
  *
+ * The same floor refuses `namzu mcp approve` and `namzu acp --desktop` (the operator commands that answer
+ * a consent for whoever starts them), read the same way. Their own session checks (marker and process
+ * ancestry) are lost by a process that detaches and clears its environment, so this reading of the line
+ * is the layer that still sees it; it is a guard against a model's shell, not a sandbox.
+ *
  * ## What it reads
  *
  * The line goes through the SDK's one shell reader (`lexShellCommandLine`), in the `bash` and `sh`
@@ -61,6 +66,10 @@ import {
 export const SEND_FLOOR_REASON =
 	'a command line a session runs may not run `namzu send`: a message to another session must come from a person at their own terminal, not from a tool or an agent. It holds in every permission mode, so rewording the command will not help'
 
+/** Why the rule refused an operator command (`mcp approve`, `acp --desktop`), in one plain sentence. */
+export const OPERATOR_FLOOR_REASON =
+	"a command line a session runs may not run `namzu mcp approve` or `namzu acp --desktop`: approving a tool server or answering a consent is a person's answer at their own terminal, not a tool's. It holds in every permission mode, so rewording the command will not help"
+
 const CLI_EXTENSIONS = /\.(?:exe|cmd|bat|ps1)$/
 const CLI_ENTRY = /^bin(?:\.[cm]?js)?$/
 
@@ -90,6 +99,9 @@ const UNREAD_RUNNERS =
 	/^(?:sh|bash|dash|zsh|ksh|ash|mksh|busybox|fish|csh|tcsh|pwsh|powershell|cmd|wsl|python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby|php[0-9.]*|lua[0-9.]*|osascript|awk|gawk|mawk|nawk|sed|gsed|tclsh|expect|eval|source|\.|xargs|parallel|watch|su|runuser|ssh|script|flock|at|batch|crontab|trap)$/
 
 /** The CLI named anywhere in text, then `send` after it. For a line the reader cannot account for. */
+const CLI_THEN_OPERATOR =
+	/(?:^|[^a-z0-9_.-])(?:namzu(?:\.(?:exe|cmd|bat|ps1))?|@namzu\/cli(?:@[a-z0-9._-]+)?|bin\.[cm]?js)(?![a-z0-9_-])[\s\S]{0,400}?(?:(?:^|[^a-z0-9_.-])mcp(?![a-z0-9_-])[\s\S]{0,400}?(?:^|[^a-z0-9_.-])approve(?![a-z0-9_-])|(?:^|[^a-z0-9_.-])acp(?![a-z0-9_-])[\s\S]{0,400}?(?:^|\s)--desktop(?![a-z0-9_-]))/
+
 const CLI_THEN_SEND =
 	/(?:^|[^a-z0-9_.-])(?:namzu(?:\.(?:exe|cmd|bat|ps1))?|@namzu\/cli(?:@[a-z0-9._-]+)?|bin\.[cm]?js)(?![a-z0-9_-])[\s\S]{0,400}?(?:^|[^a-z0-9_.-])send(?![a-z0-9_-])/
 
@@ -118,6 +130,8 @@ function runsSend(command: ShellCommand): string | null {
 
 	const cli = words.findIndex((word) => !word.expands && namesCli(word.value))
 	if (cli >= 0) {
+		let seenMcp = false
+		let seenAcp = false
 		for (let i = cli + 1; i < words.length; i++) {
 			const word = words[i]
 			if (word === undefined) continue
@@ -126,6 +140,11 @@ function runsSend(command: ShellCommand): string | null {
 			const text = lower(word.value)
 			if (text === 'send') return 'it runs `namzu send`'
 			if (text === 'peers') return null
+			if (text === 'mcp') seenMcp = true
+			else if (text === 'acp') seenAcp = true
+			else if (seenMcp && text === 'approve') return 'it runs `namzu mcp approve`'
+			else if (seenAcp && (text === '--desktop' || text.startsWith('--desktop=')))
+				return 'it runs `namzu acp --desktop`'
 		}
 		return null
 	}
@@ -160,8 +179,8 @@ function textVariants(line: string): readonly string[] {
 }
 
 function namesSendAfterCli(line: string, decoded?: string): boolean {
-	return [...textVariants(line), ...(decoded === undefined ? [] : [decoded])].some((text) =>
-		CLI_THEN_SEND.test(text),
+	return [...textVariants(line), ...(decoded === undefined ? [] : [decoded])].some(
+		(text) => CLI_THEN_SEND.test(text) || CLI_THEN_OPERATOR.test(text),
 	)
 }
 
@@ -184,7 +203,7 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 		.flatMap((r) => r.commands.flatMap((c) => c.words.map((w) => lower(w.value))))
 		.join(' ')
 	if (namesSendAfterCli(line, decoded))
-		return 'the line runs text it does not hold as commands, and that text names the CLI and `send`'
+		return 'the line runs text it does not hold as commands, and that text names the CLI and `send`, `mcp approve` or `acp --desktop`'
 	return null
 }
 
@@ -201,7 +220,9 @@ export function sendFloorRule(): AuthorizationRule {
 			return findSendInLine(line, call.commandDialect)
 		} catch {
 			// A line the reader fails on is a line it cannot vouch for.
-			return namesSendAfterCli(line) ? 'the line cannot be read and names `namzu send`' : null
+			return namesSendAfterCli(line)
+				? 'the line cannot be read and names a command a session may not run'
+				: null
 		}
 	}
 	return {
@@ -210,7 +231,11 @@ export function sendFloorRule(): AuthorizationRule {
 		decide: (call) => (find(call) === null ? null : 'deny'),
 		describe: (call) => {
 			const why = find(call)
-			return why === null ? null : `${SEND_FLOOR_REASON} (${why})`
+			if (why === null) return null
+			const reason = /mcp approve|acp --desktop/.test(why)
+				? OPERATOR_FLOOR_REASON
+				: SEND_FLOOR_REASON
+			return `${reason} (${why})`
 		},
 	}
 }

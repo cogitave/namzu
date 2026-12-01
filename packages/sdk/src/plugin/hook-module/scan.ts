@@ -271,9 +271,9 @@ function walk(
 	parents.pop()
 }
 
-function isFunctionNode(node: AnyNode | undefined): boolean {
+function isFunctionNode(node: AnyNode | null | undefined): boolean {
 	return (
-		node !== undefined &&
+		node != null &&
 		(node.type === 'FunctionDeclaration' ||
 			node.type === 'FunctionExpression' ||
 			node.type === 'ArrowFunctionExpression')
@@ -831,6 +831,66 @@ interface Edit {
  * file's neighbours, exports become assignments, and nothing else changes, so a
  * line number in an error is the line in the author's file.
  */
+/** The wrapper the worker compiles around a file's text, character for character. */
+export const WORKER_WRAPPER_HEAD = '(function (__exports, __import) {"use strict";'
+export const WORKER_WRAPPER_TAIL = '\n})'
+
+type Spans = { type: string; start: number; end: number }[]
+
+/**
+ * The tokens the parser itself consumed, not the standalone tokenizer's: the
+ * tokenizer guesses whether `/` opens a regular expression from the token
+ * before it, and the parser reads it again where the grammar says an expression
+ * starts, so the two disagree after `)`, `}` and a few keywords. Throws when the
+ * text does not parse as the given kind.
+ */
+function tokenSpans(text: string, sourceType: 'module' | 'script'): Spans {
+	const spans: Spans = []
+	acorn.parse(text, {
+		ecmaVersion: 'latest',
+		sourceType,
+		onToken: (token) => {
+			spans.push({ type: token.type.label, start: token.start, end: token.end })
+		},
+	})
+	return spans
+}
+
+/**
+ * The scan parses a module; the worker compiles a script, and a script reads
+ * `<!--` and a line-start `-->` as comments. Read the exact text the worker
+ * compiles both ways: where the two token lists differ, something is code to
+ * one reader and a comment to the other. Returns the line of the first
+ * difference, 0 for none, and -1 when the text cannot be tokenized.
+ */
+export function htmlCommentDivergence(source: string): number {
+	const text = WORKER_WRAPPER_HEAD + source + WORKER_WRAPPER_TAIL
+	let asModule: Spans
+	let asScript: Spans
+	try {
+		asModule = tokenSpans(text, 'module')
+		asScript = tokenSpans(text, 'script')
+	} catch {
+		return -1
+	}
+	const length = Math.min(asModule.length, asScript.length)
+	let at = -1
+	for (let i = 0; i < length; i++) {
+		const a = asModule[i] as Spans[number]
+		const b = asScript[i] as Spans[number]
+		if (a.type !== b.type || a.start !== b.start || a.end !== b.end) {
+			at = Math.min(a.start, b.start)
+			break
+		}
+	}
+	if (at === -1 && asModule.length === asScript.length) return 0
+	if (at === -1) {
+		const longer = asModule.length > asScript.length ? asModule : asScript
+		at = (longer[length] as Spans[number]).start
+	}
+	return text.slice(0, at).split('\n').length
+}
+
 function rewrite(code: string, ast: AnyNode, resolved: ReadonlyMap<string, string>): string {
 	const edits: Edit[] = []
 	const prelude: string[] = []
@@ -979,9 +1039,21 @@ export function scanHookModule(root: string, entry: string): HookModuleScan {
 				const target = resolveImport(state, rel, item.specifier)
 				if (target !== undefined) resolved.set(item.specifier, target)
 			}
-			files[rel] = rewrite(analysis.code, analysis.ast, resolved)
+			const text = rewrite(analysis.code, analysis.ast, resolved)
+			const divergence = htmlCommentDivergence(text)
+			if (divergence !== 0) {
+				refuse(
+					state,
+					rel,
+					Math.max(divergence, 1),
+					divergence < 0
+						? `${rel}: the text cannot be read the way it will run.`
+						: `${rel}: a <!-- or --> that the module reads as code and the runtime reads as a comment (line ${divergence}).`,
+				)
+			}
+			files[rel] = text
 		}
-		program = { entry: entryRel, files }
+		if (state.refusals.length === 0) program = { entry: entryRel, files }
 	}
 	const calls = state.calls.map((call, index) => {
 		const at = state.callStarts[index]

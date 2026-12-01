@@ -128,4 +128,8 @@ describe('the footer never names hypermode', () => {
 		expect(fitStatusLine({ ...base, effort: 'high' }).effort).toBe('effort high')
 		expect(fitStatusLine({ ...base }).effort).toBeNull()
 	})
+	it('has no hypermode item in the laid-out line', () => {
+		const layout = fitStatusLine({ ...base, effort: 'high', hypermode: true } as never)
+		expect(Object.keys(layout)).not.toContain('hypermode')
+	})
 })

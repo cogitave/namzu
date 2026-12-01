@@ -14,7 +14,12 @@ The file tools reach the working directory without asking. A path elsewhere is a
 
 - **`/add dir <path>`** adds it for the rest of the session; relative to the working directory or absolute. A directory outside the working directory is added only after you answer yes to the question it asks, since adding it lets every file tool reach it without asking again. Inside or outside is decided after links are followed, as the file tools decide it: a link in the working directory that points elsewhere is asked about, the question names where it leads, and that canonical path is what is stored, so a link retargeted afterwards does not carry the approval with it. A directory inside the working directory is not added, since the tools already reach it and a root inside the tree the agent writes to could later be swapped for a link. `/add dir` alone lists what is added.
 - **`--add-dir <path>`**, repeatable, adds it for one launch.
+- **`namzu exec --add-dir <path>`** and **`namzu -p --add-dir <path>`**, repeatable, do the same for one headless run; see [Headless runs](#headless-runs).
 - **`additionalDirectories`** in `namzu.config.json` or `~/.namzu/config.yaml`, a list of paths, adds it for every session in the project.
+
+## Headless runs
+
+`namzu exec` (also `exec --json` and `-p`) reads `--add-dir` after the command. A relative path is relative to the directory the command was started in, like `--cwd`. Each folder must exist and be a directory: otherwise nothing is started and `exec` exits 64 with `--add-dir does not exist: <path>` or `--add-dir is not a directory: <path>` (`exec --json` writes the same text as an `error` event). The folder is kept by its real path, so a link retargeted later does not move the root, and a folder that is the working directory or inside it is left out, as `/add dir` does. The folders join the `additionalDirectories` of the configuration and reach the file tools and the sandbox exactly as in a session. The flag names a root and nothing more: the run's permission rules, `permissions.outsideRoot`, the sandbox and any managed settings decide what a tool may do there, and a deny still wins.
 
 ## What changes
 

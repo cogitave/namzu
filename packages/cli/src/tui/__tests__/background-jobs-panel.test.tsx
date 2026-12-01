@@ -12,6 +12,7 @@ import {
 	maxBackgroundJobTailOffset,
 } from '../BackgroundJobsPanel.js'
 import { backgroundRows, jobKey } from '../background-view.js'
+import { plainOf, sgrSpans } from '../sgr-colour.js'
 import { type Screen, renderToScreen } from './support/screen.js'
 
 const STARTED = 1_000
@@ -152,7 +153,9 @@ describe('the Background dialog shell rows', () => {
 		expect(visible).toContain('Output:')
 		expect(visible).toContain('npm run dev\\u{001b}[2J')
 		expect(visible).toContain('Earlier output was dropped')
-		expect(visible).toContain('\\u{001b}[31munsafe')
+		// Colour codes in the output are dropped; the command's own escape stays visible.
+		expect(visible).toContain('unsafe')
+		expect(visible).not.toContain('\\u{001b}[31m')
 		expect(visible).toContain('last line')
 		expect(visible).toContain('x stop')
 		expect(screen.bufferType()).toBe('normal')
@@ -246,6 +249,27 @@ describe('the Background dialog shell rows', () => {
 		expect(rows.join('\n')).toContain('TAIL')
 		expect(rows.join('\n')).not.toContain('HEAD')
 		expect(maxBackgroundJobTailOffset(output('one\ntwo\nthree\nfour\nfive'), 20, 40)).toBe(1)
+	})
+
+	it('keeps the colour of a test run and never shows a code as text', () => {
+		const rows = backgroundJobOutputRows(output('\u001b[32m✓\u001b[39m adds two numbers\n'), 60)
+		expect(rows.map(plainOf).join('\n')).toContain('✓ adds two numbers')
+		expect(sgrSpans(rows.find((row) => row.includes('✓')) ?? '')[0]).toMatchObject({
+			text: '✓',
+			style: { fg: 'green' },
+		})
+		expect(rows.join('\n')).not.toContain('\\u{001b}')
+	})
+
+	it('drops cursor and screen codes but keeps colour across a wrapped line', () => {
+		const rows = backgroundJobOutputRows(
+			output(`\u001b[2K\u001b[1A\u001b[31m${'red '.repeat(30)}\u001b[0m end\n`),
+			40,
+		)
+		expect(rows.length).toBeGreaterThan(1)
+		expect(rows.join('\n')).not.toContain('\u001b[2K')
+		expect(rows.join('\n')).not.toContain('\u001b[1A')
+		for (const row of rows.slice(0, -1)) expect(sgrSpans(row)[0]?.style.fg).toBe('red')
 	})
 })
 

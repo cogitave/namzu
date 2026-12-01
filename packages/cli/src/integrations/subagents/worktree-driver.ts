@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 import type {
 	BranchWorkspaceParams,
 	CreateWorkspaceParams,
@@ -90,7 +91,9 @@ export class DelegatedWorktreeDriver {
 		// HEAD would be the wrong starting commit for this child.
 		// Outside Git only a hook can make the worktree, and there is no commit to start from.
 		const head = isGit
-			? (await runFile('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'])).stdout.trim()
+			? (
+					await runFile('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { env: hostGitEnv() })
+				).stdout.trim()
 			: undefined
 		await mkdir(worktreesDir, { recursive: true, mode: 0o700 })
 		const baseRef = params.baseRef ?? head

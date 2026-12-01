@@ -171,6 +171,19 @@ describe('sharing the screen', () => {
 		expect(consent.sessions.size).toBe(0)
 	})
 
+	it('refuses the first look at once in auto mode when nobody can be asked', async () => {
+		const { handler, consent } = policy('auto', null)
+		expect(await handler(review('a', screenshot))).toEqual({
+			action: 'reject_tools',
+			feedback: SCREEN_CONSENT_UNATTENDED_REFUSAL,
+		})
+		expect(await handler(review('a', click))).toEqual({
+			action: 'reject_tools',
+			feedback: SCREEN_CONSENT_UNATTENDED_REFUSAL,
+		})
+		expect(consent.sessions.size).toBe(0)
+	})
+
 	it('does not ask about a call that shows nothing of the screen', async () => {
 		const { handler, prompt } = policy('prompt', 'approve')
 		expect(await handler(review('a', cursor, read))).toEqual({ action: 'approve_tools' })

@@ -9,9 +9,11 @@ import {
 	attachShellHooks,
 	createShellHook,
 	discoverAllPluginDirs,
+	hookModuleRecovery,
 	loadPluginManifestWithFindings,
 	locateHookModule,
 	startHookModule,
+	withHookModuleRecovery,
 } from '@namzu/sdk'
 
 import type { HooksSwitch } from '../../config/hook-layers.js'
@@ -34,6 +36,7 @@ import {
 	currentEnabledAnswer,
 	planInstalledPlugins,
 	readInstalledManifest,
+	sourcePolicyOf,
 } from './installed-source.js'
 import { isReservedPluginDir } from './records.js'
 import { PluginSettingsStore } from './settings.js'
@@ -301,9 +304,24 @@ export async function createCliPluginRuntime(
 				scope: plugin.scope,
 				rootDir: plugin.rootDir,
 			})
-			if (dataDirOverlapsPlugin(dataDir, plugin.rootDir)) return undefined
 			const located = locateHookModule(plugin.rootDir)
+			// A module that is named but cannot start guards nothing, so the person is told rather than left to assume it does.
+			if (located.kind === 'refused') {
+				warningLines.push(
+					withHookModuleRecovery(
+						`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: ${located.message}`,
+						plugin.manifest.name,
+					),
+				)
+				return undefined
+			}
 			if (located.kind !== 'found') return undefined
+			if (dataDirOverlapsPlugin(dataDir, plugin.rootDir)) {
+				warningLines.push(
+					`Plugin ${plugin.manifest.name}: its hooks module is not loaded, so none of its hooks run: its data folder ${dataDir} would overlap the plugin's own folder. ${hookModuleRecovery(plugin.manifest.name)}`,
+				)
+				return undefined
+			}
 			const handle = await startHookModule({
 				plugin: { name: plugin.manifest.name, root: plugin.rootDir, dataDir },
 				entry: located.entry,
@@ -426,6 +444,7 @@ export async function createCliPluginRuntime(
 			cwd,
 			projectTrusted: folderIsTrusted(),
 			allowedScopes,
+			policy: sourcePolicyOf(config),
 		})
 		for (const problem of plan.problems) {
 			warningLines.push(problem.message)
@@ -513,10 +532,12 @@ export async function createCliPluginRuntime(
 				}
 				installed.push(plugin)
 				noteLayoutFindings(plugin)
-				const enabled = settings.read({
-					rootDir: plugin.rootDir,
-					name: plugin.manifest.name,
-				})
+				// A project plugin the person never turned on stays off: the folder
+				// came with the repository, and enabling it would run its code.
+				const enabled = settings.read(
+					{ rootDir: plugin.rootDir, name: plugin.manifest.name },
+					scope !== 'project',
+				)
 				if (enabled) await manager.enable(plugin.id)
 			}
 		}
@@ -615,10 +636,10 @@ export async function createCliPluginRuntime(
 									{ home: userRoot, cwd, projectTrusted: folderIsTrusted() },
 									from.id,
 								).on
-							: settings.read({
-									rootDir: plugin.rootDir,
-									name: plugin.manifest.name,
-								})
+							: settings.read(
+									{ rootDir: plugin.rootDir, name: plugin.manifest.name },
+									plugin.scope !== 'project',
+								)
 					} catch (error) {
 						startupError = message(error)
 					}

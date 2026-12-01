@@ -5,6 +5,7 @@ import { createUserMessage } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptySessionLog } from '../../__fixtures__/session-log.js'
 
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import type { DetectedProvider, Preferences } from '../../integrations/providers/index.js'
 import { SessionOperationOwner, createAgentSession } from '../agent.js'
@@ -153,6 +154,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	for (const release of operations.releases.splice(0)) release()
+	vi.unstubAllEnvs()
 	removeTempDir(cwd)
 })
 
@@ -314,6 +316,11 @@ describe('AgentSession close owns its live work', () => {
 				skills: ['skills/settle'],
 			}),
 		)
+		// A plugin folder a repository carries starts off until the person turns it on.
+		const home = join(cwd, '.test-home')
+		mkdirSync(home, { recursive: true })
+		vi.stubEnv('NAMZU_HOME', home)
+		turnPluginOn(home, join(cwd, '.namzu', 'plugins', 'owner'), 'owner')
 		writeFileSync(
 			join(pluginDir, 'SKILL.md'),
 			'---\nname: settle\ndescription: settle session work\n---\n\nOwned body.\n',

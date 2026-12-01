@@ -40,7 +40,7 @@ import { cliGate } from '../../permissions/read-only-gate.js'
 const NOT_SERVED: ReadonlySet<string> = new Set(['job', 'wait_for_job', 'verify_outputs'])
 
 /** What an `accept-edits` launch approves without a person. */
-const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit', 'write'])
+const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit', 'write', 'notebook_edit'])
 
 export interface McpToolServerOptions {
 	readonly cwd: string

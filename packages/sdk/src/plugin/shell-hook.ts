@@ -24,7 +24,7 @@
  * same facts as `NAMZU_HOOK_EVENT`, `NAMZU_SESSION_ID`, `NAMZU_TURN_ID`,
  * `NAMZU_TOOL_NAME` and, when the input names a file, `NAMZU_TOOL_PATH`;
  * `NAMZU_PROJECT_DIR` is the folder the session was started for.
- * `session_start` also sends `source` (`startup`, `resume` or `clear`) and
+ * `session_start` also sends `source` (`startup`, `resume`, `clear`, `fork` or `compact`) and
  * `session_end` `reason` (`exit`, `replaced` or `clear`).
  *
  * `session_start` and `session_end` run outside any turn, so they carry no
@@ -121,6 +121,7 @@ import {
 } from '../authorization/skill-grant.js'
 import { withSessionChildMarker } from '../process/session-child.js'
 import { spawnHostShell } from '../tools/command-shell.js'
+import { withSafeGitConfig } from '../tools/git-config-env.js'
 import type { PluginId } from '../types/ids/index.js'
 import type {
 	PluginCompactionInfo,
@@ -376,6 +377,7 @@ const WRITTEN_TOOL_NAMES: Readonly<Record<string, string>> = Object.freeze({
 	write: 'Write',
 	edit: 'Edit',
 	multiedit: 'MultiEdit',
+	notebookedit: 'NotebookEdit',
 	bash: 'Bash',
 	grep: 'Grep',
 	glob: 'Glob',
@@ -1087,13 +1089,14 @@ export function runShellHook(
 					? // The exec form: no shell reads `command` or any argument.
 						spawn(placed.command, [...placed.args], {
 							cwd: input.cwd,
-							env: withSessionChildMarker(env),
+							env: withSessionChildMarker(withSafeGitConfig(env)),
 							stdio: ['pipe', 'pipe', 'pipe'],
 							detached,
 						})
 					: spawnHostShell(placed.command, {
 							cwd: input.cwd,
-							env,
+							// A hook's own `git status` in a planted folder must not run its program.
+							env: withSafeGitConfig(env),
 							stdio: ['pipe', 'pipe', 'pipe'],
 							detached,
 							// A hook has always run under `sh`, whatever shell the `bash` tool
@@ -1262,7 +1265,7 @@ function readRewrittenInput(
 function pathOf(toolInput: unknown): string | undefined {
 	if (toolInput === null || typeof toolInput !== 'object') return undefined
 	const record = toolInput as Record<string, unknown>
-	for (const key of ['path', 'file_path', 'filePath']) {
+	for (const key of ['path', 'file_path', 'filePath', 'notebook_path']) {
 		const value = record[key]
 		if (typeof value === 'string' && value.length > 0) return value
 	}
@@ -1323,6 +1326,8 @@ interface ShellHookReading {
 	watchPaths?: readonly string[]
 	/** On `elicitation` and `elicitation_result`: the answer the hook gave. */
 	elicitation?: PluginElicitationAnswer
+	/** On `permission_denied`: the hook said the call may be tried again. */
+	retry?: boolean
 	/** Why the JSON was set aside, when it was. */
 	invalid?: string
 }
@@ -1495,6 +1500,12 @@ function readShellHookJson(
 	}
 	const additional = optionalString('additionalContext', specific)
 	if (additional && additional.trim().length > 0) reading.context = additional.trim()
+	if (event === 'permission_denied' && specific.retry !== undefined) {
+		if (typeof specific.retry !== 'boolean') {
+			return { invalid: 'hookSpecificOutput: `retry` must be true or false' }
+		}
+		if (specific.retry) reading.retry = true
+	}
 
 	if (event === 'elicitation' || event === 'elicitation_result') {
 		const action = specific.action
@@ -1997,6 +2008,14 @@ export function shellHookVerdict(
 				...(reading.permission ? { permission: reading.permission } : {}),
 			}
 		}
+		case 'permission_denied':
+			// The refusal stands; the hook can only say the call may be tried again.
+			return {
+				action: 'continue',
+				...(reading.retry ? { retryable: true } : {}),
+				...(reading.halt ? { halt: reading.halt } : {}),
+				...(reading.notice ? { notice: reading.notice } : {}),
+			}
 		default:
 			// Nothing here can be changed by a verdict, but a stop request still
 			// can end the turn, and a warning still reaches the operator.

@@ -345,8 +345,93 @@ describe('failing closed', () => {
 		const decision = await review(classifier)
 		expect(decision).toMatchObject({ verdict: 'block', cause: 'unavailable' })
 		expect((decision as { reason: string }).reason).toContain(why)
-		// The provider's own text stays out of the sentence the person and the model read.
-		expect((decision as { reason: string }).reason).not.toContain('nope')
+	})
+
+	it('says what the provider said, scrubbed and short, when the class alone says nothing', async () => {
+		const secret = `sk-${'a'.repeat(30)}`
+		const long = `${'x'.repeat(400)}`
+		const { classifier } = make([
+			new ProviderError({
+				code: 'invalid_request',
+				message: `Unsupported value: service_tier for key ${secret}\n ${long}`,
+				status: 400,
+			}),
+		])
+		const reason = ((await review(classifier)) as { reason: string }).reason
+		expect(reason).toContain('provider returned 400 (reviewer-1): Unsupported value: service_tier')
+		expect(reason).not.toContain(secret)
+		expect(reason).not.toContain('\n')
+		expect(reason.length).toBeLessThan(260)
+	})
+
+	it('says what a plain error said when there is no status at all', async () => {
+		const { classifier } = make([new Error('CodexProvider: something the driver refused')])
+		const reason = ((await review(classifier)) as { reason: string }).reason
+		expect(reason).toContain(
+			'provider error (reviewer-1): CodexProvider: something the driver refused',
+		)
+	})
+
+	it('logs the model, the status and the code beside the whole message', async () => {
+		const warned: { message: string; data?: Record<string, unknown> }[] = []
+		const log: Logger = {
+			debug: () => {},
+			info: () => {},
+			warn: (message, data) => warned.push({ message, data }),
+			error: () => {},
+			child: () => log,
+		}
+		const { classifier } = make(
+			[new ProviderError({ code: 'invalid_request', message: 'whole message', status: 422 })],
+			{ log },
+		)
+		await review(classifier)
+		expect(warned[0]?.data).toMatchObject({
+			'namzu.auto_review.model': 'reviewer-1',
+			'namzu.auto_review.error': 'whole message',
+			'namzu.auto_review.error_status': 422,
+			'namzu.auto_review.error_code': 'invalid_request',
+		})
+	})
+
+	it('still checks on a route whose driver refuses disabled reasoning beside a real effort', async () => {
+		// The Codex subscription driver: it answers its levels whatever thinking is
+		// asked for, and refuses `thinking: disabled` unless the effort is `none`.
+		const requests: ChatCompletionParams[] = []
+		const provider: LLMProvider = {
+			id: 'codex-like',
+			name: 'Codex-like',
+			reasoningEffortLevelsFor: () => ['low', 'medium', 'high'],
+			chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
+				requests.push(params)
+				return (async function* () {
+					if (params.thinking?.type === 'disabled' && params.effort !== 'none') {
+						throw new Error(
+							'CodexProvider: disabling reasoning requires `effort: "none"`; omitting that level would not prove reasoning was disabled.',
+						)
+					}
+					yield {
+						id: 'r',
+						delta: { content: '<verdict>allow' },
+						finishReason: 'stop',
+						usage: {
+							promptTokens: 1,
+							completionTokens: 1,
+							totalTokens: 2,
+							cachedTokens: 0,
+							cacheWriteTokens: 0,
+						},
+					}
+				})()
+			},
+		}
+		const classifier = createAutoReviewClassifier({ provider, model: 'sol', sleep: async () => {} })
+		expect(await review(classifier)).toMatchObject({ verdict: 'allow', stage: 1 })
+		expect(requests).toHaveLength(2)
+		expect(requests[1]?.thinking).toBeUndefined()
+		// The finding is kept: the next check asks once.
+		expect(await review(classifier)).toMatchObject({ verdict: 'allow', stage: 1 })
+		expect(requests).toHaveLength(3)
 	})
 
 	it('logs the cause it keeps out of the sentence', async () => {

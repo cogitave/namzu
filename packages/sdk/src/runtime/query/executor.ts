@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Span } from '@opentelemetry/api'
 import type { AuthorizationGate } from '../../authorization/gate.js'
 import { unknownProgramInLine } from '../../authorization/program.js'
+import { withShellSession } from '../../authorization/shell-session-state.js'
 import { type SkillGrantSet, compileSkillGrant } from '../../authorization/skill-grant.js'
 import { extractFromToolCall, extractFromToolResult } from '../../compaction/extractor.js'
 import type { WorkingStateManager } from '../../compaction/manager.js'
@@ -115,8 +116,9 @@ import {
 } from './file-evidence-context.js'
 import { seedObservationLedger } from './file-evidence-seed.js'
 import { DEFAULT_TOOL_RESULT_GUARDRAILS } from './guardrail-presets.js'
-import { declaredWriteEscalation, shellEscalations } from './path-escalation.js'
+import { declaredWriteEscalation, protectedRoots, shellEscalations } from './path-escalation.js'
 import type { ToolResultObservation } from './project-instructions.js'
+import { CLASSIFY_NESTED_REFUSAL, allowedCallTooWide } from './review-policy.js'
 import { savedPresentation } from './saved-presentation.js'
 import { ToolCallBudget, assertMaxToolCalls } from './tool-call-budget.js'
 import {
@@ -832,6 +834,9 @@ export function deniedToolOutput(toolName: string, reason: string): string {
 	return `Error: Tool "${toolName}" was not executed. ${reason}`
 }
 
+/** Added directories already warned about in this process. */
+const warnedProtectedDirectories = new Set<string>()
+
 export class ToolExecutor {
 	/** The recovery routes this turn actually has, so a pointer never names a missing tool. */
 	private recoveryRoutes(): RetainedOutputRoutes {
@@ -904,6 +909,20 @@ export class ToolExecutor {
 		this.emitEvent = emitEvent
 		this.log = log
 		this.probes = probes
+		this.warnProtectedAddedDirectories()
+	}
+
+	/** Tell the operator once per folder that an added directory is itself protected. */
+	private warnProtectedAddedDirectories(): void {
+		const added = this.config.additionalDirectories
+		if (added === undefined || added.length === 0) return
+		for (const directory of protectedRoots(added)) {
+			if (warnedProtectedDirectories.has(directory)) continue
+			warnedProtectedDirectories.add(directory)
+			this.log.warn('An added directory is a protected folder, so writes in it are asked about', {
+				'namzu.runtime.added_directory': directory,
+			})
+		}
 	}
 
 	setWorkingStateManager(manager: WorkingStateManager): void {
@@ -1330,13 +1349,63 @@ export class ToolExecutor {
 		}
 	}
 
+	/**
+	 * The host folder this session's next shell command starts in, for the
+	 * read-only decision on a git line. Undefined inside a sandbox, whose files
+	 * are not this host's.
+	 */
+	private shellDirectory(): string | undefined {
+		if (this.sandboxed) return undefined
+		try {
+			return effectiveBashWorkingDirectory(this.config.sessionId, this.config.workingDirectory, {
+				sandboxed: false,
+			})
+		} catch {
+			return undefined
+		}
+	}
+
 	private resolvePermissionMode(): PermissionMode {
 		const configured = this.config.permissionMode
 		return typeof configured === 'function' ? configured() : configured
 	}
 
-	/** Evaluate the turn's operator policy against one already-prepared value. */
+	// Every line a call reads, to decide on it or to run it, is read with what
+	// earlier lines of this session declared: see `shell-session-state.ts`.
 	evaluatePreparedAuthorization(toolName: string, input: unknown) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.evaluatePreparedAuthorizationIn(toolName, input),
+			this.shellDirectory(),
+		)
+	}
+
+	prepareBatchForReview(...args: Parameters<ToolExecutor['prepareBatchForReviewIn']>) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.prepareBatchForReviewIn(...args),
+			this.shellDirectory(),
+		)
+	}
+
+	reprepareBatchForReview(...args: Parameters<ToolExecutor['reprepareBatchForReviewIn']>) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.reprepareBatchForReviewIn(...args),
+			this.shellDirectory(),
+		)
+	}
+
+	executeBatch(...args: Parameters<ToolExecutor['executeBatchIn']>) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.executeBatchIn(...args),
+			this.shellDirectory(),
+		)
+	}
+
+	/** Evaluate the turn's operator policy against one already-prepared value. */
+	private evaluatePreparedAuthorizationIn(toolName: string, input: unknown) {
 		return this.config.authorizationGate?.evaluate({
 			toolName,
 			toolInput: input,
@@ -1376,7 +1445,7 @@ export class ToolExecutor {
 	 * The returned projection is what policy and a human review; execution later
 	 * consumes the registry-owned preparations rather than parsing again.
 	 */
-	async prepareBatchForReview(
+	private async prepareBatchForReviewIn(
 		response: ChatCompletionResponse,
 		hostModifiedCallIds?: ReadonlySet<string>,
 	): Promise<PreparedToolBatch> {
@@ -1678,7 +1747,7 @@ export class ToolExecutor {
 	}
 
 	/** Re-prepare only calls whose raw input a reviewer actually changed. */
-	async reprepareBatchForReview(
+	private async reprepareBatchForReviewIn(
 		response: ChatCompletionResponse,
 		previous: PreparedToolBatch,
 		changedCallIds: ReadonlySet<string>,
@@ -1746,7 +1815,7 @@ export class ToolExecutor {
 		return batch
 	}
 
-	async executeBatch(
+	private async executeBatchIn(
 		response: ChatCompletionResponse,
 		denials?: ToolCallDenials,
 		prior?: PriorToolResults,
@@ -2375,14 +2444,34 @@ export class ToolExecutor {
 		// The mode the turn is decided under answers a nested call as it answers the same
 		// call made directly: the tool that made this one reads, so the policy never saw it.
 		// Asked only when there is a mode to answer to: with none, the call is decided as before.
-		const reviewMode = this.config.reviewMode?.()
-		const modeRefusal =
-			reviewMode === undefined
+		// Asked again right before the call starts (below), because a hook or the person can
+		// change the mode while the earlier steps wait.
+		const askMode = (): string | undefined => {
+			const mode = this.config.reviewMode?.()
+			return mode === undefined
 				? undefined
-				: nestedCallModeRefusal(reviewMode, {
+				: nestedCallModeRefusal(mode, {
 						readOnly: isTrustedReadOnly(nestedTool, preparedInput, this.toolSource(name)),
 						allowedByRule: gateResult?.decision === 'allow' && gateResult.matchedRule !== null,
+						ruleTooWide:
+							gateResult?.decision === 'allow' &&
+							allowedCallTooWide({
+								name,
+								tool: nestedTool,
+								input: preparedInput,
+								allowRule: gateResult.matchedRule,
+							}),
 					})
+		}
+		const modeRefusal = askMode()
+		// A model loaded the text that made this call, and auto mode would have sent the call
+		// to its reviewer: it is not run and not a failure. The model is asked to make the call
+		// itself (see `ToolDispatchOptions.handOff`), where the reviewer does see it. A rule's
+		// deny still fails the load, and so does every other mode's refusal.
+		const handedOff =
+			options?.handOff === true &&
+			modeRefusal === CLASSIFY_NESTED_REFUSAL &&
+			gateResult?.decision !== 'deny'
 		const runGranted =
 			modeRefusal === undefined &&
 			gateResult?.decision === 'review' &&
@@ -2394,8 +2483,20 @@ export class ToolExecutor {
 			modeRefusal !== undefined ||
 			(gateResult && gateResult.decision !== 'allow' && !runGranted)
 		) {
+			// A hand-off still asks the caller's last word first: a guard that refuses the
+			// command at load must not lose to the model's own call, which the classifier
+			// decides without that guard. A refusal is the answer, and nothing is handed off.
+			if (handedOff && options?.beforeRun) {
+				const refusal = await options.beforeRun({ name, input: preparedInput, toolUseId: nestedId })
+				signal.throwIfAborted()
+				if (refusal !== undefined) {
+					await progress.close()
+					return { success: false, output: '', error: refusal }
+				}
+			}
 			const reason =
-				modeRefusal !== undefined
+				modeRefusal !== undefined &&
+				!(modeRefusal === CLASSIFY_NESTED_REFUSAL && gateResult?.decision === 'deny')
 					? `Blocked: ${modeRefusal}.`
 					: nestedEscalation
 						? 'Blocked: this nested call reaches a protected path, removal floor, outside-root boundary or another safety escalation. Call it directly so it can be reviewed.'
@@ -2403,7 +2504,9 @@ export class ToolExecutor {
 							? `Blocked: "${name}" requires the person's approval for every call, and an approval cannot be requested from inside another tool. Call it directly.`
 							: gateResult?.decision === 'deny'
 								? `Blocked by the authorization gate: ${gateResult.reason}`
-								: `Blocked by the authorization gate: this nested call requires an explicit allow rule because an operator review cannot be opened from inside another tool. ${gateResult?.reason}`
+								: gateResult?.matchedRule === null
+									? `Blocked by the authorization gate: this nested call requires an explicit allow rule because an operator review cannot be opened from inside another tool. ${gateResult.reason}`
+									: `Blocked by the authorization gate: a rule or safety check asked for this call, an operator review cannot be opened from inside another tool, and no allow rule lifts that: call it directly so a person can review it. ${gateResult?.reason}`
 			const output = deniedToolOutput(name, reason)
 			// Same fail-closed durability rule as a direct gate denial: if the
 			// configured session log cannot record the refusal, do not quietly carry
@@ -2438,7 +2541,12 @@ export class ToolExecutor {
 				outputLength: output.length,
 				...(via ? { via } : {}),
 			})
-			return { success: false, output: '', error: reason }
+			return {
+				success: false,
+				output: '',
+				error: reason,
+				...(handedOff ? { data: { handedOff: true } } : {}),
+			}
 		}
 
 		// A review approved the PARENT's escalation, as the parent's input
@@ -2527,6 +2635,33 @@ export class ToolExecutor {
 				isError: true,
 				durationMs: Date.now() - startedAt,
 				outputLength: message.length + 7,
+				...(via ? { via } : {}),
+			})
+			return { success: false, output: '', error: message }
+		}
+
+		// The mode is read once more, after the hooks and the veto had their time: a switch
+		// to a stricter one in that window must still stop this call before it starts.
+		const lateRefusal = askMode()
+		if (lateRefusal !== undefined) {
+			const message = `Blocked: ${lateRefusal}.`
+			if (this.config.recordAudit) {
+				await this.config.recordAudit({
+					what: { action: 'tool_call', tool: name },
+					outcome: 'refused',
+					reason: message,
+				})
+			}
+			await progress.close()
+			await this.emitEvent({
+				type: 'tool_completed',
+				turnId: this.config.turnId,
+				toolUseId: nestedId,
+				toolName: name,
+				result: deniedToolOutput(name, message),
+				isError: true,
+				durationMs: Date.now() - startedAt,
+				outputLength: message.length,
 				...(via ? { via } : {}),
 			})
 			return { success: false, output: '', error: message }
@@ -2668,6 +2803,9 @@ export class ToolExecutor {
 				: {}),
 			abortSignal: this.config.abortSignal,
 			env: this.config.env,
+			...(this.config.pluginManager && !this.config.sandbox
+				? { pluginBinDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+				: {}),
 			log: (level, message) => this.log[level](message),
 			permissionContext: {
 				mode: this.batchMode ?? this.resolvePermissionMode(),
@@ -2746,6 +2884,9 @@ export class ToolExecutor {
 									: {}),
 								workingDirectory: this.config.workingDirectory,
 								env: this.config.env,
+								...(this.config.pluginManager && !this.config.sandbox
+									? { pathDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+									: {}),
 								...(this.config.sandbox?.spawnDetached
 									? {
 											spawn: (job: {

@@ -17,10 +17,16 @@ import { setExtraKnownMarketplace } from './enabled-records.js'
 import type { FetchOptions } from './fetch/git.js'
 import { type FetchedMarketplace, fetchMarketplace } from './fetch/index.js'
 import {
+	type PolicyEntry,
+	type Refusal,
+	type SourcePolicy,
+	isBlockedSource,
+	sourceRefusal,
+} from './fetch/policy.js'
+import {
 	type MarketplaceSource,
 	type RemoteEntrySource,
 	describeSource,
-	isBlockedSource,
 	isCommitId,
 } from './fetch/source.js'
 import { discardStaging, stagingFolder } from './install-plan.js'
@@ -46,6 +52,20 @@ export const MARKETPLACE_NOTICE = [
 
 export const MARKETPLACE_BLOCKED = 'Adding this marketplace is turned off in your settings.'
 export const DOWNLOAD_BLOCKED = 'Downloading from this marketplace is turned off in your settings.'
+export const MARKETPLACE_NOT_ALLOWED =
+	'Adding this marketplace is not allowed: your settings name the only marketplaces that may be added, and it is not one of them.'
+export const DOWNLOAD_NOT_ALLOWED =
+	'Downloading from this marketplace is not allowed: your settings name the only marketplaces that may be used, and it is not one of them.'
+
+/** The sentence for a marketplace source the policy refuses to be added. */
+export function marketplaceRefusalText(refusal: Refusal): string {
+	return refusal === 'blocked' ? MARKETPLACE_BLOCKED : MARKETPLACE_NOT_ALLOWED
+}
+
+/** The sentence for a download the policy refuses. */
+export function downloadRefusalText(refusal: Refusal): string {
+	return refusal === 'blocked' ? DOWNLOAD_BLOCKED : DOWNLOAD_NOT_ALLOWED
+}
 
 /** The sentence for a plugin that kept its version while its files changed: an update cannot apply it. */
 export function sameVersionChanged(id: string, version: string): string {
@@ -148,23 +168,33 @@ export function entryAddress(remote: RemoteEntrySource): {
 	source: string
 	[key: string]: unknown
 } {
+	if (remote.kind === 'archive') return { source: 'url', url: remote.url }
+	const pinned = {
+		...(remote.ref !== undefined ? { ref: remote.ref } : {}),
+		...(remote.sha !== undefined ? { sha: remote.sha } : {}),
+	}
 	return remote.kind === 'github'
-		? { source: 'github', repo: remote.repo }
-		: remote.kind === 'archive'
-			? { source: 'url', url: remote.url }
-			: { source: 'git', url: remote.url }
+		? { source: 'github', repo: remote.repo, ...pinned }
+		: { source: 'git', url: remote.url, ...pinned }
 }
 
-/** Whether the settings forbid downloading a catalog entry: its marketplace or its own address is blocked. */
-export function downloadBlocked(
+/**
+ * Why the settings forbid installing from a catalog entry, or `undefined`: its marketplace may not
+ * be used (blocked, or not in the allow list), or the entry's own address is blocked. The allow
+ * list names marketplaces, so an allowed marketplace's entries are not held to it one by one.
+ */
+export function downloadRefusal(
 	market: KnownMarketplace | undefined,
-	remote: RemoteEntrySource,
-	blocked: readonly string[] | undefined,
-): boolean {
-	return (
-		(market !== undefined && isBlockedSource(market.source, blocked)) ||
-		isBlockedSource(entryAddress(remote), blocked)
-	)
+	remote: RemoteEntrySource | undefined,
+	policy: SourcePolicy,
+): Refusal | undefined {
+	if (market !== undefined) {
+		const refusal = sourceRefusal(market.source, policy)
+		if (refusal !== undefined) return refusal
+	}
+	if (remote !== undefined && isBlockedSource(entryAddress(remote), policy.blocked))
+		return 'blocked'
+	return undefined
 }
 
 export type FetchedCatalog =
@@ -292,6 +322,15 @@ export function newerVersions(home: string, name: string, catalog: Catalog): Upd
 	return out
 }
 
+/** Fetch options that also carry the block list, which a download checks on every redirect hop. */
+export function withBlockList(
+	fetch: FetchOptions | undefined,
+	blocked: readonly PolicyEntry[] | undefined,
+): FetchOptions | undefined {
+	if (blocked === undefined || blocked.length === 0) return fetch
+	return { ...fetch, blockedMarketplaces: blocked }
+}
+
 export function isInside(outer: string, inner: string): boolean {
 	const rel = relative(outer, inner)
 	return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
@@ -300,7 +339,8 @@ export function isInside(outer: string, inner: string): boolean {
 export interface RefreshOptions {
 	readonly home: string
 	readonly now: Date
-	readonly blockedMarketplaces?: readonly string[]
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 	readonly fetch?: FetchOptions
 	/** The sentence for an error; the command line's own wording by default. */
 	readonly describe?: (error: unknown) => string
@@ -329,8 +369,18 @@ export async function refreshRemoteMarketplace(
 		...partial,
 	})
 	const kind = market.source.source
-	if (isBlockedSource(market.source, options.blockedMarketplaces))
-		return row({ outcome: 'failed', message: 'refreshing it is turned off in your settings.' })
+	const refusal = sourceRefusal(market.source, {
+		blocked: options.blockedMarketplaces,
+		allowed: options.allowedMarketplaces,
+	})
+	if (refusal !== undefined)
+		return row({
+			outcome: 'failed',
+			message:
+				refusal === 'blocked'
+					? 'refreshing it is turned off in your settings.'
+					: 'refreshing it is not allowed: your settings do not name it among the marketplaces that may be used.',
+		})
 	const ref = typeof market.source.ref === 'string' ? market.source.ref : undefined
 	if ((kind === 'github' || kind === 'git') && ref !== undefined && isCommitId(ref))
 		return row({ outcome: 'pinned', message: `pinned at ${ref.slice(0, 7)}` })
@@ -346,7 +396,7 @@ export async function refreshRemoteMarketplace(
 			fetched = await fetchMarketplace(
 				market.source as unknown as MarketplaceSource,
 				staging,
-				options.fetch,
+				withBlockList(options.fetch, options.blockedMarketplaces),
 			)
 		} catch (error) {
 			if (options.fetch?.signal?.aborted) throw error

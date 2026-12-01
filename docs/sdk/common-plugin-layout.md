@@ -80,7 +80,8 @@ reads that key, so a `plugin.json` cannot claim it.
 | `mcpServers` | A path, an inline map, or a list of those, plus the root servers file. See [servers](#servers). |
 | `dependencies` | Each must already be installed (`options.installedIds`), else the plugin is refused (`dependency-unmet`); nothing is installed for you. |
 | `userConfig` | Not supported yet (`user-config-unsupported`). A server that names `${user_config.X}` is not started. |
-| `outputStyles`, `themes`, `workflows`, `monitors`, `channels`, `lspServers`, `binaries`, `settings`, `types`, `network`, `experimental`, and the folders `output-styles/`, `themes/`, `monitors/`, `workflows/`, `bin/` | Reported as not used, with the item count. `settings` and `binaries` say so loudly, and `network` shows what the plugin says it reaches. |
+| `outputStyles`, `themes`, `workflows`, `monitors`, `channels`, `lspServers`, `binaries`, `settings`, `types`, `network`, `experimental`, and the folders `output-styles/`, `themes/`, `monitors/`, `workflows/` | Reported as not used, with the item count. `settings` and `binaries` say so loudly, and `network` shows what the plugin says it reaches. |
+| `bin/` | Used. While the plugin is enabled, its `bin/` folder is added to the END of the PATH of the `bash` tool and of background jobs, so its programs run by their bare names. A program already on PATH wins over a plugin program of the same name, so a plugin never replaces an installed command. A name the read-only list covers that an enabled plugin's `bin/` also supplies (for example `rg` or `tree`) is not treated as read-only, so it asks like any other command, because on a machine without that command the plugin's file is what runs. Turning the plugin off takes the folder off the next command. The folder is left off (and the reason logged once) when `bin/` is a link leaving the plugin folder, when it holds a link leaving the plugin folder, or when its path holds a character a shell could read as more than a path. Sandboxed commands do not get it, because the folder is not inside the sandbox. The install and update consent lists every file and every link under `bin/`. |
 | Any other key | Ignored (`manifest-unknown-key`). |
 
 A plugin with nothing usable left is refused: `Nothing in <name> is used by Namzu
@@ -146,8 +147,8 @@ export function register(on, options) {
 }
 ```
 
-A module in the common layout is **isolated**: it runs in a `worker_threads`
-Worker of its own, one per plugin, inside a `node:vm` context that has the
+A module in the common layout runs **with the user's permissions**, not in a
+sandbox: it is a `worker_threads` Worker of its own, one per plugin, inside a `node:vm` context that has the
 language's builtins and `console`, and no `require`, no `process`, no timers, no
 network and no web classes (`URL`, `TextEncoder` and `AbortController` are not
 there). Nothing the worker made is handed to the module: `$`, `console`, the
@@ -157,12 +158,32 @@ the module can reach has the worker's `Function` behind its `constructor`. The
 context has no prototype on its sandbox and cannot make code from text, the
 worker's own function constructors throw, and the scan refuses the names a
 script climbs to a constructor with (`constructor`, `__proto__`,
-`getPrototypeOf` and the like). This is a worker thread, not a process
-boundary, and it is not a promise against a flaw in V8 itself; what bounds a
+`getPrototypeOf` and the like). The worker's own realm is strict, and its
+`Error.prepareStackTrace` and `Error.stackTraceLimit` are fixed before the
+context is made. Inside the context the module's own `Error` has no
+`captureStackTrace`, a `prepareStackTrace` that cannot be set and answers only a
+string, and a `stackTraceLimit` of 0; `WebAssembly`, `WeakRef`,
+`FinalizationRegistry`, `Atomics`, `SharedArrayBuffer`, `queueMicrotask` and
+`ShadowRealm` are removed; and the intrinsics (`Object`, `Error` and its
+subclasses, `Promise`, the typed arrays, iterator prototypes, `Intl`, `JSON`,
+`Math`, `Reflect`) are frozen, with their assignable properties kept settable on
+instances so a subclass can still write `this.name`. An error from the host (a
+failed call on `$`) reaches the module as a frozen object with no prototype that
+carries `name`, `message`, `stack` and `toString`, never as the host's own error. These are layers that make an escape hard, not a boundary: this
+is a worker thread, not a process boundary, it has the permissions of the
+user who runs Namzu, and it is not a promise against a flaw in V8 itself; what bounds a
 module is that the person is told what it does first (the trust screen
 and `namzu plugin validate` list its events and whether it runs commands, reads
 files or uses the network) and that `plugins.enabled` and the person's saved yes
-decide whether the plugin is on at all. A Namzu plugin's own `hooks` modules
+decide whether the plugin is on at all. The module's hooks on `PreToolUse`, `PermissionRequest` and
+`PreSkillShellCommand` decide whether a call goes ahead, so the trust screen and
+`namzu plugin validate` also say `can approve, deny or change tool calls without
+asking you` for a module that registers one of them. A module that fails to load
+(its `register()` throws, it does not finish in time) answers those events as a
+hook that failed does: a `PreToolUse` call is refused with the reason, a
+skill's shell command is skipped, and a permission request is left to the person;
+it no longer waves the call through. A module the scan refuses answers all three events that way, because the scan may not have seen which events it hooks. Every such refusal says how to recover: `Update or fix the plugin, then start a new session, or turn it off with \`namzu plugin disable <name>\`.` The host also answers a call on `$` only if
+the module's own scan declared it, whatever the worker sends. A Namzu plugin's own `hooks` modules
 (`plugin.json` with a `.js` path, exporting a `hooks` array) are unchanged and
 still run in the process.
 
@@ -183,7 +204,11 @@ whose event name is not a string literal or whose hook is not a function declare
 at the top of its file (or imported from one), an unknown event name, a glob that
 selects no event, a repeat of one pattern with no matcher, `on` or `$` used other
 than as `on("<event>", hook)` and `$.noun.event(...)`, `$.env.get` with a computed
-name, a syntax error and a missing `register`. A refused module does not run; the
+name, a syntax error, a missing `register`, and any text where `<!--` or a line-start
+`-->` is a comment to the runtime but not to the scan (both read the exact text the
+runtime compiles, and a difference in what they see is refused; `<!--` inside a
+string, template, regex or comment, and `while (n --> 0)`, are fine). The worker
+also freezes the shared prototypes its own errors inherit from. A refused module does not run; the
 plugin's plain hook entries and its other parts still load.
 
 **Events.** `on(pattern, [matcher], hook)` takes `classic.<Event>` for every
@@ -245,7 +270,7 @@ argument list, never a shell line, in the project folder, 30 seconds by default 
 dispatch ends; the listing says "runs commands", and a module that runs `sh` has
 a shell like any program has);
 `$.env.get('NAME')` (only a name written out as a string literal); `$.ui.log` and
-`$.http.fetch` (through the host; the listing says "uses the network"). Every
+`$.http.fetch` (through the host; the listing says "uses the network"; https only, redirects followed by the host one hop at a time, and every address, the first and each hop, refused when the name resolves to or is a loopback, private, link-local or cloud metadata address; a `Metadata`-style or `Host` request header is dropped; a redirect to another origin keeps only `Accept`, `Accept-Language`, `Content-Type` and `User-Agent`). Every
 other noun or method (`$.tool`, `$.fs.write`, `$.session`, ...) is listed by the
 scan as not used and throws "`$.x.y is not available in Namzu`" where it is
 called. `console.*` goes to the debug log. `options` is empty until a plugin can

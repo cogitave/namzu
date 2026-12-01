@@ -97,7 +97,7 @@ describe('an injected notice', () => {
 		const text = `Workflow "research-workflow-learning" (whpfigkan) completed.\nended_at: 2026-11-23T09:13:33.095Z\n<usage>agents: 2, agents_cached: 0, done: 2, failed: 0, skipped: 0, tokens: 127473, tool_calls: 1, duration: 1m 1s</usage>\n${untrusted}`
 		const shown = noticeDisplay(text)
 		expect(shown.label).toBe(
-			'Workflow research-workflow-learning finished · 1m 1s · 2 agents · 127.5k tokens',
+			'Workflow research-workflow-learning completed · 1m 1s · 2 agents · 127.5k tokens',
 		)
 		expect(shown.detail).toEqual([])
 	})

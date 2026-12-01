@@ -25,6 +25,7 @@ import {
 	recordLayerPath,
 	setEnabledPlugin,
 } from '../integrations/plugins/enabled-records.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import { listMarkdownNames, resolvePluginFileDirs } from '../integrations/plugins/files.js'
 import { readPluginHookEntriesOf } from '../integrations/plugins/hook-entries.js'
 import {
@@ -35,6 +36,8 @@ import {
 	type InstalledCandidate,
 	admissionScope,
 	currentEnabledAnswer,
+	installedPluginRefusal,
+	installedRefusalText,
 	loadInstalledManifest,
 	readLayers,
 } from '../integrations/plugins/installed-source.js'
@@ -93,6 +96,9 @@ export interface PluginRecordsDeps {
 	readonly isTrusted: (dir: string) => boolean
 	/** `plugins.enabled` of the loaded configuration. */
 	readonly loadingOn: boolean
+	/** `plugins.blockedMarketplaces` and `plugins.allowedMarketplaces`: a plugin of a refused marketplace is not turned on. */
+	readonly blockedMarketplaces?: readonly PolicyEntry[]
+	readonly allowedMarketplaces?: readonly PolicyEntry[]
 }
 
 interface Flags {
@@ -688,6 +694,16 @@ async function runToggle(deps: PluginRecordsDeps, flags: Flags, enable: boolean)
 				: `${id} is not installed for this folder or for you.`,
 			{ id },
 		)
+	}
+	if (enable) {
+		const refusal = installedPluginRefusal(deps.namzuHome, id, {
+			blocked: deps.blockedMarketplaces,
+			allowed: deps.allowedMarketplaces,
+		})
+		if (refusal !== undefined)
+			return failure(deps, flags.json, command, EXIT_UNTRUSTED, installedRefusalText(id, refusal), {
+				id,
+			})
 	}
 	// Where the answer is written: the scope asked for, else the user's own file for a user
 	// install and this computer's file for a folder's plugin ("off for me").

@@ -17,12 +17,13 @@
  * the only signal its caller is listening for.
  */
 
-import { statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { DEFAULT_GATE_MAX_RETRIES, createCommandGate } from '@namzu/sdk'
 import type { AccountRegistry, ReasoningEffort, ReviewAnswer } from '@namzu/sdk'
 
+import { customisationLocked } from '../config/customisation-lock.js'
 import { positiveTokenCount } from '../config/model-environment.js'
 import type { SkillsConfig } from '../config/schema.js'
 import {
@@ -105,6 +106,11 @@ export interface ExecFlags {
 	noSessionPersistence: boolean
 	/** `--hand-back`: offer the model the way to hand a task back to a person. */
 	handBack: boolean
+	/**
+	 * `--browser`: mount the browser tools for this run. Off otherwise: the saved browser setting
+	 * is not read as a reason to start a browser in a script.
+	 */
+	browser: boolean
 	skills: string[]
 	/** `--max-iterations <n>`: main-loop iterations; 0 is unlimited. */
 	maxIterations: number | null
@@ -187,6 +193,11 @@ export interface ExecFlags {
 	 */
 	mcpConfigs: string[]
 	/**
+	 * `--add-dir <path>`, repeatable: another folder the file tools may reach
+	 * for this run, as given. `resolveAddDirs` checks and canonicalizes them.
+	 */
+	addDirs: string[]
+	/**
 	 * `--flags` this parser does not know.
 	 *
 	 * Collected rather than folded into `rest`, because `rest` becomes the
@@ -214,6 +225,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		forkSession: false,
 		noSessionPersistence: false,
 		handBack: false,
+		browser: false,
 		skills: [],
 		maxIterations: null,
 		tokenBudget: null,
@@ -235,11 +247,13 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		outputFormat: null,
 		outputSchema: null,
 		mcpConfigs: [],
+		addDirs: [],
 		unknown: [],
 		rest: [],
 	}
 	const take = (a: string, name: string, set: (v: string) => void, i: { v: number }): boolean => {
-		if (a === `--${name}` && i.v + 1 < rawArgs.length) {
+		if (a === `--${name}`) {
+			if (i.v + 1 >= rawArgs.length) throw new Error(`--${name} takes a value`)
 			set(rawArgs[++i.v])
 			return true
 		}
@@ -441,6 +455,10 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			out.handBack = true
 			continue
 		}
+		if (a === '--browser') {
+			out.browser = true
+			continue
+		}
 		if (a === '--no-session-persistence') {
 			out.noSessionPersistence = true
 			continue
@@ -460,6 +478,19 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 				trimmed((v) => {
 					out.outputSchema = v
 				}),
+				idx,
+			)
+		)
+			continue
+		if (
+			take(
+				a,
+				'add-dir',
+				(v) => {
+					const dir = v.trim()
+					if (!dir) throw new Error('--add-dir takes a folder, got an empty value')
+					out.addDirs.push(dir)
+				},
 				idx,
 			)
 		)
@@ -618,6 +649,48 @@ export function resolveWorkingDirectory(raw: string | null): { cwd: string } | {
 		return { error: `--cwd does not exist: ${cwd}` }
 	}
 	return { cwd }
+}
+
+/**
+ * The folders `--add-dir` names, checked and made canonical, or the reason one
+ * cannot be used.
+ *
+ * Paths on the command line are relative to the directory the command was
+ * started in, like `--cwd`. Each must exist and be a folder; it is stored by
+ * its real path, because the file tools resolve a root through its links at
+ * every call and a stored spelling would follow a link retargeted later. A
+ * folder that is the working directory or inside it is left out (the tools
+ * already reach it, and a root inside the tree the agent writes to could be
+ * swapped for a link), as `/add dir` does. The run's own `permissions` and
+ * sandbox settings still decide what the tools may do in each folder: this
+ * only names the roots, it grants no permission.
+ */
+export function resolveAddDirs(
+	raw: readonly string[],
+	cwd: string,
+): { dirs: string[] } | { error: string } {
+	const dirs: string[] = []
+	let realCwd: string
+	try {
+		realCwd = realpathSync(cwd)
+	} catch {
+		realCwd = resolve(cwd)
+	}
+	for (const entry of raw) {
+		const absolute = resolve(process.cwd(), entry)
+		let real: string
+		try {
+			if (!statSync(absolute).isDirectory())
+				return { error: `--add-dir is not a directory: ${absolute}` }
+			real = realpathSync(absolute)
+		} catch {
+			return { error: `--add-dir does not exist: ${absolute}` }
+		}
+		const rel = relative(realCwd, real)
+		if (rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) continue
+		if (!dirs.includes(real)) dirs.push(real)
+	}
+	return { dirs }
 }
 
 /**
@@ -815,12 +888,24 @@ export function applyLaunchFlags(
 	return applyAccountFlag(applied, flags, registry)
 }
 
-/** The tool servers this run starts: the config's, plus each `--mcp-config` file's. */
+/**
+ * The tool servers this run starts: the config's, plus each `--mcp-config` file's.
+ * `refuseLaunchSources` is the managed `plugins.disableLaunchSources` switch: a launch that adds
+ * a server file is refused. `--strict-mcp-config` alone only removes servers and stays allowed.
+ */
 export function launchMcpServers(
 	configured: McpServersConfig | undefined,
 	files: readonly string[],
 	strict = false,
+	refuseLaunchSources = false,
 ): { readonly servers: McpServersConfig | undefined } | { readonly error: string } {
+	if (refuseLaunchSources && files.length > 0)
+		return { error: '--mcp-config is turned off by your organization settings.' }
+	if (customisationLocked('servers') && files.length > 0)
+		return {
+			error:
+				'--mcp-config is turned off: your organization limits tool servers to its own and plugins.',
+		}
 	// Strict with no file names no servers at all.
 	if (strict && files.length === 0) return { servers: {} }
 	try {

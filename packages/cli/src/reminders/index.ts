@@ -45,7 +45,11 @@ export interface CliReminderOptions {
 	/** Whether the memory tools are in this session; set, the memory nudge may speak. */
 	readonly memoryTools?: boolean
 	/** Whether hypermode is on, and whether the `workflow` tool is listed; absent means no hypermode reminders. */
-	readonly hypermode?: () => { readonly on: boolean; readonly toolListed: boolean }
+	readonly hypermode?: () => {
+		readonly on: boolean
+		readonly toolListed: boolean
+		readonly guidance?: string
+	}
 	/**
 	 * The date and working directory as this turn read them; absent means the
 	 * system prompt carries them and no environment reminder is sent.

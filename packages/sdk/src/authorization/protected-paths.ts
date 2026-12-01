@@ -32,10 +32,27 @@ export const PROTECTED_DIRECTORIES: readonly string[] = [
 	'.devcontainer',
 	'.yarn',
 	'.mvn',
+	// Credential homes: a key, token or kubeconfig written here is used later
+	// by every command that signs in with it.
+	'.ssh',
+	'.aws',
+	'.azure',
+	'.gnupg',
+	'.kube',
+	'.docker',
 ]
 
 /** Directory sequences; the segments must be adjacent. */
-export const PROTECTED_NESTED_DIRECTORIES: readonly (readonly string[])[] = [['.config', 'git']]
+export const PROTECTED_NESTED_DIRECTORIES: readonly (readonly string[])[] = [
+	['.config', 'git'],
+	['.config', 'gh'],
+	['.config', 'glab-cli'],
+	['.config', 'gcloud'],
+	// A skill, agent or command folder is read back as instructions, and a
+	// skill's hooks run commands. `.agents/skills` is one of the folders Namzu
+	// loads skills from, at every level from the checkout root down.
+	['.agents', 'skills'],
+]
 
 /** File names; a path whose last segment is one of these is protected. */
 export const PROTECTED_FILE_NAMES: readonly string[] = [
@@ -79,14 +96,29 @@ export const PROTECTED_FILE_NAMES: readonly string[] = [
 	'maven-wrapper.properties',
 	'.devcontainer.json',
 	'pyrightconfig.json',
+	// A skill file declares hooks (shell commands run later, outside the bash
+	// prompt) and the tools it pre-approves, wherever the folder it sits in is.
+	'SKILL.md',
 ]
 
 /**
- * Folders under the project directory that hold what a person or the model
- * authors on purpose (skills, agent definitions, commands). Writing there is
- * the point of the folder, so the project directory is not protected on their
- * account. Only the first project directory in a path can be excused: a second
- * one deeper down, or any other protected name below, still protects the path.
+ * Names that are protected as the first segment of a path below a working
+ * root: the legacy project skills folder is `<root>/skills`, which a nested
+ * `src/skills` is not. Only a spelling relative to the root can say which, so a
+ * caller that has an absolute path passes the part below its root.
+ */
+export const PROTECTED_ROOT_DIRECTORIES: readonly string[] = ['skills']
+
+/**
+ * Folders under the project directory that hold what is authored on purpose
+ * (skills, agent definitions, commands). They are excused from the protection
+ * of `.namzu` only for a remote session: one whose working folder is a
+ * checkout the operator is not sitting at, where authoring through the model is
+ * the way the folder gets written. In a local session they are protected like
+ * the rest of `.namzu`, because a skill written there is loaded by a later
+ * session, which attaches its hooks and honours the tools it allows. Only the
+ * first project directory in a path can be excused: a second one deeper down,
+ * or any other protected name below, still protects the path.
  *
  * `worktrees` is not one of them. The checkouts of delegated work live in the
  * Namzu home (`projects/<slug>/worktrees/`), whose writes are judged by their
@@ -100,29 +132,74 @@ export const PROJECT_DIRECTORY_AUTHORED_FOLDERS: readonly string[] = [
 ]
 
 const PROJECT_DIRECTORY = '.namzu'
+const SKILL_FILE = 'skill.md'
 
 /** Lower case, with the two letters that fold into ASCII on some file systems. */
-function fold(name: string): string {
+function lower(name: string): string {
 	return name.toLowerCase().replace(/ı/g, 'i').replace(/ſ/g, 's')
 }
 
+/** The six letters an 8.3 short name keeps of a long one: no dots, no spaces. */
+function shortStem(name: string): string {
+	return name.replace(/[^a-z0-9]/g, '').slice(0, 6)
+}
+
+// Protected names by the stem their NTFS short alias (`GIT~1` for `.git`) starts with.
+const SHORT_STEMS = new Map<string, string>()
+function rememberShortNames(names: readonly string[]): void {
+	for (const raw of names) {
+		const name = lower(raw)
+		const stem = shortStem(name)
+		if (stem !== '' && !SHORT_STEMS.has(stem)) SHORT_STEMS.set(stem, name)
+	}
+}
+
+/**
+ * A path segment as the file system names it: lower case, with the two letters
+ * that fold into ASCII, a stream suffix (`:$INDEX_ALLOCATION`) dropped, the
+ * trailing dots and spaces Windows ignores removed, and an 8.3 alias read as
+ * the long name it stands for.
+ */
+function fold(name: string): string {
+	let out = lower(name)
+	const colon = out.indexOf(':')
+	if (colon > 0) out = out.slice(0, colon)
+	const trimmed = out.replace(/[. ]+$/, '')
+	if (trimmed !== '') out = trimmed
+	const alias = /^([a-z0-9]{1,6})~\d+$/.exec(out)
+	if (alias !== null) return SHORT_STEMS.get(alias[1] as string) ?? out
+	return out
+}
+
+rememberShortNames([...PROTECTED_DIRECTORIES, ...PROTECTED_FILE_NAMES])
 const AUTHORED = new Set(PROJECT_DIRECTORY_AUTHORED_FOLDERS.map(fold))
 const DIRECTORIES = new Set(PROTECTED_DIRECTORIES.map(fold))
 const FILE_NAMES = new Set(PROTECTED_FILE_NAMES.map(fold))
+const ROOT_DIRECTORIES = new Set(PROTECTED_ROOT_DIRECTORIES.map(fold))
 const NESTED = PROTECTED_NESTED_DIRECTORIES.map((sequence) => sequence.map(fold))
+
+export interface ProtectedPathOptions {
+	/**
+	 * The session is a remote one, so the authored folders under `.namzu` are
+	 * not asked about. False (the default) for every local session.
+	 */
+	readonly remoteSession?: boolean
+}
 
 /**
  * Whether a write to `path` is one of the protected kinds. Pure: it reads the
  * spelling it is given, so a caller that wants a symlink's target covered
  * passes the canonical path as well.
  */
-export function isProtectedPath(path: string): boolean {
+export function isProtectedPath(path: string, options: ProtectedPathOptions = {}): boolean {
 	const segments = path.split(/[\\/]+/).map(fold)
+	const first = segments[0]
+	if (first !== undefined && ROOT_DIRECTORIES.has(first) && segments.length > 1) return true
 	let excused = false
 	for (let index = 0; index < segments.length; index += 1) {
 		const segment = segments[index] as string
 		if (!DIRECTORIES.has(segment)) continue
-		if (segment === PROJECT_DIRECTORY && !excused) {
+		if (segment === PROJECT_DIRECTORY && !excused && options.remoteSession === true) {
 			const next = segments[index + 1]
 			if (next !== undefined && AUTHORED.has(next)) {
 				excused = true
@@ -137,5 +214,7 @@ export function isProtectedPath(path: string): boolean {
 		}
 	}
 	const last = segments[segments.length - 1]
-	return last !== undefined && last !== '' && FILE_NAMES.has(last)
+	if (last === undefined || last === '' || !FILE_NAMES.has(last)) return false
+	// A skill file inside an excused authored folder is the point of the excuse.
+	return !(excused && last === SKILL_FILE)
 }

@@ -118,7 +118,7 @@ it('refuses a call that needs a person and names the rule to add', async () => {
 
 it('runs a call an allow rule covers, and a deny rule always wins', async () => {
 	const dir = folder()
-	const client = connect(provider(dir, { allowed: ['write', 'read'], denied: ['read'] }))
+	const client = connect(provider(dir, { allowed: ['write', 'glob'], denied: ['glob'] }))
 	const wrote = await client.request('tools/call', {
 		name: 'write',
 		arguments: { path: join(dir, 'new.txt'), content: 'written' },
@@ -126,8 +126,8 @@ it('runs a call an allow rule covers, and a deny rule always wins', async () => 
 	expect(wrote.result.isError).toBeUndefined()
 	expect(readFileSync(join(dir, 'new.txt'), 'utf8')).toBe('written')
 	const denied = await client.request('tools/call', {
-		name: 'read',
-		arguments: { path: join(dir, 'note.txt') },
+		name: 'glob',
+		arguments: { pattern: '*.txt', path: dir },
 	})
 	expect(denied.result.isError).toBe(true)
 	expect(denied.result.content[0].text).toContain('denied')

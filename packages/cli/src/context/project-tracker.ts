@@ -13,6 +13,7 @@ import {
 } from '@namzu/sdk'
 import { visibleProjectInstructionPath } from './project-path.js'
 
+import { type InstructionExclude, compileInstructionExcludes } from './instruction-excludes.js'
 import {
 	type ScopeInstructions,
 	loadScopeInstructions,
@@ -59,6 +60,8 @@ export interface ProjectInstructionTrackerOptions {
 	readonly userHome?: string | null
 	/** Load no instruction file at all, the person's own included (`--bare`). */
 	readonly disabled?: boolean
+	/** `instructionExcludes`: paths or globs of project instruction files to leave out. */
+	readonly excludes?: readonly string[]
 	/**
 	 * Called once for each file the first time it is part of what the session
 	 * is given: the files found at the start say `session_start`, an included
@@ -153,6 +156,7 @@ export class ProjectInstructionTracker {
 	private user: ScopeInstructions = { files: [], skipped: [] }
 	private readonly onLoaded: ProjectInstructionTrackerOptions['onLoaded']
 	private readonly disabled: boolean
+	private readonly exclude: InstructionExclude | undefined
 	/** The files already announced to `onLoaded`, by path. */
 	private readonly announced = new Set<string>()
 	private announcedStart = false
@@ -165,6 +169,7 @@ export class ProjectInstructionTracker {
 		this.userHome = options.userHome === undefined ? userInstructionHome() : options.userHome
 		this.onLoaded = options.onLoaded
 		this.disabled = options.disabled === true
+		this.exclude = compileInstructionExcludes(options.excludes, this.root)
 		this.refreshDirectories(instructionSearchPath(this.cwd))
 	}
 
@@ -269,7 +274,11 @@ export class ProjectInstructionTracker {
 				: loadUserInstructions(this.userHome, { touched, matchBase: this.root })
 		for (const directory of [...directories]) {
 			this.registerPath(directory)
-			const loaded = loadScopeInstructions(directory, { roots: [this.root], touched })
+			const loaded = loadScopeInstructions(directory, {
+				roots: [this.root],
+				touched,
+				...(this.exclude ? { exclude: this.exclude } : {}),
+			})
 			this.scopes.set(directory, {
 				directory,
 				files: loaded.files,

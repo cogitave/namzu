@@ -10,6 +10,10 @@
  * value can never be taken for an option.
  */
 
+import { domainToASCII } from 'node:url'
+
+import { isPrivateAddress } from '@namzu/sdk'
+
 export type MarketplaceSource =
 	| {
 			readonly source: 'github'
@@ -37,6 +41,18 @@ export const NOT_AN_ADDRESS =
 	'Not a marketplace address. Use owner/repo, an https:// address, or a folder path.'
 
 const KNOWN_GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org']
+/**
+ * Hosts that serve the content of a GitHub repository under another name; each is read as
+ * `github.com`, so a policy that names the repository covers it. `ssh.github.com` is GitHub's
+ * ssh-over-443 front, `api` hosts carry the repository under `/repos/`.
+ */
+const GITHUB_CONTENT_HOSTS: Readonly<Record<string, 'api' | 'content'>> = {
+	'codeload.github.com': 'content',
+	'raw.githubusercontent.com': 'content',
+	'raw.github.com': 'content',
+	'ssh.github.com': 'content',
+	'api.github.com': 'api',
+}
 const SCP_FORM = /^([A-Za-z0-9_][\w.-]*)@([A-Za-z0-9][\w.-]*):([^\s\\]+)$/
 const SHORTHAND = /^([\w][\w.-]*)\/([\w][\w.-]*?)(?:\.git)?(?:[#@](.+))?$/
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -131,6 +147,8 @@ export function parseRemoteAddress(input: string): RemoteAddress {
 }
 
 function parseHttps(value: string): RemoteAddress {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+	if (/[\\\u0000-\u001f\u007f]/.test(value)) return { ok: false, message: NOT_AN_ADDRESS }
 	const { base, ref } = splitRef(value)
 	let url: URL
 	try {
@@ -230,7 +248,9 @@ export function normalizeAddress(text: string): string {
 	} else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
 		try {
 			const url = new URL(value)
-			host = url.hostname
+			// What would be contacted is the host Git reads, which a backslash can make differ from the
+			// URL parser's; a block or allow entry is compared with that one.
+			host = gitStyleHost(value) ?? url.hostname
 			path = url.pathname
 		} catch {
 			value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
@@ -248,7 +268,16 @@ export function normalizeAddress(text: string): string {
 		.replace(/:\d*$/, '')
 		.toLowerCase()
 		.replace(/\.+$/, '')
+	// A host written in Unicode reads as the punycode the URL parser makes of it, so an entry and
+	// an address agree whichever way each was typed.
+	if (/[^\u0020-\u007e]/.test(host)) host = domainToASCII(host) || host
 	if (host.startsWith('www.') && KNOWN_GIT_HOSTS.includes(host.slice(4))) host = host.slice(4)
+	const alias = Object.hasOwn(GITHUB_CONTENT_HOSTS, host) ? GITHUB_CONTENT_HOSTS[host] : undefined
+	if (alias !== undefined) {
+		host = 'github.com'
+		// The API names a repository as `/repos/<owner>/<repo>/...`.
+		if (alias === 'api') path = path.replace(/^\/repos(?=\/)/i, '')
+	}
 	try {
 		path = decodeURIComponent(path)
 	} catch {
@@ -260,45 +289,13 @@ export function normalizeAddress(text: string): string {
 		.replace(/\/+$/, '')
 		.replace(/\.git$/, '')
 		.replace(/\/+$/, '')
-	return `${host}${path.startsWith('/') || path === '' ? '' : '/'}${path}`
-}
-
-/** `host/path` of a source, as {@link normalizeAddress} reads it: what a block-list entry is compared with. */
-export function sourceKey(source: { readonly source: string; readonly [key: string]: unknown }):
-	| string
-	| undefined {
-	if (source.source === 'github') return normalizeAddress(`github.com/${String(source.repo)}`)
-	if (source.source === 'git' || source.source === 'url')
-		return normalizeAddress(String(source.url))
-	return undefined
-}
-
-/** Whether `blocked` (entries like `acme/tools`, `github.com/acme/*`, `example.com`) names this source. */
-export function isBlockedSource(
-	source: { readonly source: string; readonly [key: string]: unknown },
-	blocked: readonly string[] | undefined,
-): boolean {
-	if (blocked === undefined || blocked.length === 0) return false
-	const key = sourceKey(source)
-	if (key === undefined) return false
-	for (const raw of blocked) {
-		let entry = raw.trim().toLowerCase()
-		if (entry === '') continue
-		const wildcard = entry.endsWith('/*')
-		if (wildcard) entry = entry.slice(0, -2)
-		const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//.test(entry)
-		// `owner/repo` and `owner/*` mean GitHub.
-		if (!hasScheme && !entry.split('/')[0]?.includes('.') && !entry.includes('@'))
-			entry = `github.com/${entry}`
-		entry = normalizeAddress(entry)
-		if (entry === '') continue
-		if (wildcard) {
-			if (key.startsWith(`${entry}/`)) return true
-		} else if (!entry.includes('/')) {
-			if (key === entry || key.startsWith(`${entry}/`)) return true
-		} else if (key === entry) return true
+	// Every address on GitHub that belongs to one repository (a page, an archive, a release asset)
+	// is read as that repository, so a block entry for the repository covers each way into it.
+	if (host === 'github.com') {
+		const segments = path.split('/').filter((part) => part !== '')
+		if (segments.length > 2) path = `/${segments.slice(0, 2).join('/')}`.replace(/\.git$/, '')
 	}
-	return false
+	return `${host}${path.startsWith('/') || path === '' ? '' : '/'}${path}`
 }
 
 // ---------------------------------------------------------------------------
@@ -322,11 +319,71 @@ export type EntrySourceRead =
 	| { readonly ok: false; readonly unsupported: boolean; readonly reason: string }
 
 const SHA256 = /^[0-9a-f]{64}$/i
+const INSIDE_HOST = "it names a host inside this computer's own network"
+
+/** Whether a host written as an address (or `localhost`) is inside this computer's own network. */
+export function isInsideHost(host: string): boolean {
+	const bare = host
+		.toLowerCase()
+		.replace(/^\[|\]$/g, '')
+		.replace(/\.+$/, '')
+	if (bare === 'localhost' || bare.endsWith('.localhost')) return true
+	// An address in any spelling the URL parser reads (`2130706433`, `0x7f.1`) is checked as it reads it.
+	let canonical = bare
+	if (/^[0-9a-fx.]+$/i.test(bare) || bare.includes(':')) {
+		try {
+			canonical = new URL(`http://${bare.includes(':') ? `[${bare}]` : bare}/`).hostname.replace(
+				/^\[|\]$/g,
+				'',
+			)
+		} catch {
+			return false
+		}
+	}
+	return isPrivateAddress(canonical)
+}
+
+/**
+ * The host the way Git and curl read it: the text after the last `@` of the authority, which
+ * ends at the first `/`, `?` or `#`, without a port. The URL parser reads some spellings
+ * differently (a backslash ends its authority, Git's does not), so the two are compared.
+ */
+export function gitStyleHost(url: string): string | undefined {
+	const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url)
+	if (match === null) return undefined
+	let host = (match[1] as string).slice((match[1] as string).lastIndexOf('@') + 1)
+	if (host.startsWith('[')) {
+		const close = host.indexOf(']')
+		host = close < 0 ? host : host.slice(0, close + 1)
+	} else {
+		host = host.replace(/:[^:]*$/, '')
+	}
+	host = host.toLowerCase().replace(/\.+$/, '')
+	if (/[^\u0020-\u007e]/.test(host)) host = domainToASCII(host) || host
+	return host
+}
+
+/** Whether the URL parser and Git would read different hosts out of this address. */
+function hostsDiffer(url: string, parsedHostname: string): boolean {
+	const git = gitStyleHost(url)
+	if (git === undefined) return true
+	let parsed = parsedHostname.toLowerCase().replace(/\.+$/, '')
+	if (/[^\u0020-\u007e]/.test(parsed)) parsed = domainToASCII(parsed) || parsed
+	return git !== parsed
+}
 
 /** Why a git address (not a person's typing: a catalog's) may not be used, or `undefined`. */
 export function gitUrlProblem(url: string, allowFile: boolean): string | undefined {
 	if (url.startsWith('-') || /\s/.test(url)) return 'it is not a Git address'
-	if (SCP_FORM.test(url)) return undefined
+	// A backslash or a control character is read one way by the URL parser and another by Git, so
+	// every check made on the parsed host could be about a different host than the one contacted.
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+	if (/[\\\u0000-\u001f\u007f]/.test(url)) return 'it is not a Git address'
+	const scpHost = SCP_FORM.exec(url)
+	if (scpHost !== null) {
+		if (!allowFile && isInsideHost(scpHost[2] as string)) return INSIDE_HOST
+		return undefined
+	}
 	if (/^https:\/\//i.test(url) || /^ssh:\/\//i.test(url)) {
 		let parsed: URL
 		try {
@@ -337,6 +394,8 @@ export function gitUrlProblem(url: string, allowFile: boolean): string | undefin
 		if (parsed.password !== '' || (parsed.protocol === 'https:' && parsed.username !== ''))
 			return 'it has sign-in details in it'
 		if (parsed.hostname === '' || parsed.hostname.startsWith('-')) return 'it names no host'
+		if (!allowFile && isInsideHost(parsed.hostname)) return INSIDE_HOST
+		if (hostsDiffer(url, parsed.hostname)) return 'it is not a Git address'
 		if (parsed.protocol === 'ssh:') {
 			let user = parsed.username
 			try {

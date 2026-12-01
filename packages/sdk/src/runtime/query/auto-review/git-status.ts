@@ -22,6 +22,7 @@ import { join, resolve } from 'node:path'
 
 import { basename, commandSpan, lexShellCommandLine } from '../../../authorization/shell-lexer.js'
 import type { ShellCommand, ShellWord } from '../../../authorization/shell-lexer.js'
+import { hostGitEnv } from '../../../tools/git-config-env.js'
 import type { ShellDialect } from '../../../types/tool/index.js'
 
 /** How long git may take to answer. */
@@ -365,13 +366,13 @@ export function gitStatusRunner(timeoutMs: number = GIT_STATUS_TIMEOUT_MS): GitS
 					windowsHide: true,
 					encoding: 'utf8',
 					// A partial clone would fetch missing objects over the network.
-					env: {
+					env: hostGitEnv({
 						...process.env,
 						GIT_OPTIONAL_LOCKS: '0',
 						GIT_TERMINAL_PROMPT: '0',
 						GIT_NO_LAZY_FETCH: '1',
 						LC_ALL: 'C',
-					},
+					}),
 					...(signal ? { signal } : {}),
 				},
 				(error, stdout) => (error ? fail(error) : done(stdout)),

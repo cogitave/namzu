@@ -94,13 +94,18 @@ afterEach(() => {
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function openWith(web: { fetch?: boolean } | undefined, extras: Partial<TuiContext> = {}) {
+async function openWith(
+	web: { fetch?: boolean } | undefined,
+	limits?: Record<string, number>,
+	extras: Partial<TuiContext> = {},
+) {
 	const ctx: TuiContext = {
 		cwd: process.cwd(),
 		version: '0.0.0-test',
 		rules: [],
 		skipPermissions: false,
-		...(web ? { web } : {}),
+		// The saved settings arrive as the launch resolved them (`sessionOptionsFromConfig`).
+		sessionOptions: { ...(web ? { web } : {}), ...(limits ? { limits } : {}) },
 		...extras,
 	} as unknown as TuiContext
 	const harness = render(<App ctx={ctx} />)
@@ -129,7 +134,7 @@ describe('the App creating its session', () => {
 		'passes explicit token allowance %s and iteration limit to the session',
 		async (tokenBudget) => {
 			const limits = { tokenBudget, maxIterations: 3 }
-			const options = await openWith(undefined, { limits })
+			const options = await openWith(undefined, limits)
 			expect(options.limits).toEqual(limits)
 		},
 	)

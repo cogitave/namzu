@@ -184,11 +184,9 @@ function RewindConfirm({ rows, state, options, now }: RewindPickerProps) {
 					)
 				})}
 			</Box>
-			{canRestoreCode ? (
-				<Box paddingTop={1}>
-					<Text color={theme.text.muted}>{REWIND_CODE_WARNING}</Text>
-				</Box>
-			) : null}
+			<Box paddingTop={1}>
+				<Text color={theme.text.muted}>{REWIND_CODE_WARNING}</Text>
+			</Box>
 		</Box>
 	)
 }

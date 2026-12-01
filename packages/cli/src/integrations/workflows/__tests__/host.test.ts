@@ -292,7 +292,9 @@ describe('the configured caps', () => {
 
 		it('still backgrounds a run that asks for an agent, and tells the end as before', async () => {
 			const h = await make({ held: true })
-			const result = await h.start({ script: `${META}return await agent('hi')` })
+			const result = await h.start({
+				script: `${META}return await parallel([() => agent('hi'), () => agent('ho')])`,
+			})
 			expect(result.success).toBe(true)
 			expect(result.output).toContain('started in the background')
 			expect(h.host.registry.running()).toHaveLength(1)
@@ -307,7 +309,7 @@ describe('the configured caps', () => {
 			const context = { ...h.context, abortSignal: controller.signal } as typeof h.context
 			controller.abort()
 			const result = await h.host.tool.execute(
-				{ script: `${META}return await agent('hi')` },
+				{ script: `${META}return await parallel([() => agent('hi'), () => agent('ho')])` },
 				context,
 			)
 			expect(result.success).toBe(true)

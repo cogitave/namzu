@@ -162,6 +162,98 @@ export function isPrivateAddress(address: string): boolean {
 	return false
 }
 
+/**
+ * Why `hostname` may not be fetched because of where it points, or `undefined`
+ * when every address it resolves to is outside the host's own network.
+ *
+ * The same check {@link GuardedFetchProvider} makes, for a caller that does its
+ * own fetching (a plugin download, a hook module's `$.http.fetch`) and so
+ * walks its own redirects: call it for the first address and for every hop.
+ * It fails closed: a name that cannot be resolved, or resolves to nothing, is
+ * refused, since the fetch that follows would resolve it again for real.
+ */
+export async function privateAddressProblem(
+	hostname: string,
+	options: {
+		readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+		readonly signal?: AbortSignal
+		/**
+		 * The request goes out through a proxy, which resolves the name itself: this machine failing
+		 * to resolve it says nothing about where it points, so that failure is not a refusal. A name
+		 * that does resolve here is still checked, and a literal address always is.
+		 */
+		readonly proxied?: boolean
+	} = {},
+): Promise<string | undefined> {
+	const name = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+	let addresses: readonly string[]
+	if (isIP(name) !== 0) {
+		addresses = [name]
+	} else {
+		const resolve =
+			options.resolve ??
+			(async (value: string) => (await lookup(value, { all: true })).map((r) => r.address))
+		try {
+			addresses = await resolve(name, options.signal)
+		} catch (error) {
+			if (options.proxied === true && !options.signal?.aborted) return undefined
+			return `${name} could not be resolved (${error instanceof Error ? error.message : String(error)}), so nothing here can say where it points`
+		}
+		if (addresses.length === 0) return `${name} resolves to no addresses`
+	}
+	for (const address of addresses) {
+		if (isPrivateAddress(address))
+			return `${name} resolves to ${address}, inside this host's own network`
+	}
+	return undefined
+}
+
+/** Whether a proxy variable holds an http or https proxy address (what the client library uses). */
+function usableProxy(value: string | undefined): boolean {
+	const text = (value ?? '').trim()
+	if (text === '') return false
+	try {
+		const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`)
+		return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname !== ''
+	} catch {
+		return false
+	}
+}
+
+/** Whether `host` is on the `NO_PROXY` list of the environment (`*`, a name, or a dotted suffix). */
+function bypassesProxy(env: NodeJS.ProcessEnv, host: string): boolean {
+	const bare = host
+		.toLowerCase()
+		.replace(/^\[|\]$/g, '')
+		.replace(/\.+$/, '')
+	const lists = [env.NO_PROXY, env.no_proxy].filter((v): v is string => typeof v === 'string')
+	for (const list of lists) {
+		for (const raw of list.split(',')) {
+			const entry = raw.trim().toLowerCase().replace(/:\d+$/, '')
+			if (entry === '') continue
+			if (entry === '*') return true
+			const name = entry.replace(/^\*?\./, '')
+			if (bare === name || bare.endsWith(`.${name}`)) return true
+		}
+	}
+	return false
+}
+
+/**
+ * Whether a web request to `host` goes through a proxy: `HTTPS_PROXY` or `HTTP_PROXY` (either case)
+ * holds an http or https address and `NO_PROXY` does not name the host. These are the variables
+ * the CLI's own connection setup reads, so a value it ignores (a socks address, `ALL_PROXY`) does
+ * not count. Behind a proxy the proxy resolves names, so {@link privateAddressProblem} is told
+ * (`proxied`) not to treat a name this machine cannot resolve as unsafe; the check is then limited
+ * to literal addresses and to names this machine can resolve. Without `host`, `NO_PROXY` is not
+ * consulted.
+ */
+export function proxyConfigured(env: NodeJS.ProcessEnv = process.env, host?: string): boolean {
+	const set = [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy].some(usableProxy)
+	if (!set) return false
+	return host === undefined || !bypassesProxy(env, host)
+}
+
 /** A canonical IPv6 address (as `new URL` writes it, no dots) as its eight 16-bit groups. */
 function expandHextets(canonical: string): number[] {
 	const [head = '', tail] = canonical.split('::')

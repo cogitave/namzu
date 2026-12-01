@@ -110,6 +110,7 @@ vi.mock('../agent.js', async (importOriginal) => {
 			monitors: {
 				addEvent: (e) => inbox.addEvent(e),
 				addEnd: (j, s) => inbox.addEnd(j, s),
+				addExit: (j, o) => inbox.addExit(j, o),
 				acknowledge: (ids) => inbox.acknowledge(ids),
 				peek: () => inbox.peek(),
 				take: () => inbox.take(),
@@ -118,7 +119,8 @@ vi.mock('../agent.js', async (importOriginal) => {
 					return inbox.size
 				},
 				onChange: (l) => inbox.onChange(l),
-				running: () => watching,
+				jobs: () => ({ commands: 0, monitors: watching }),
+				stopRunning: async () => {},
 				stats: () => ({ stdoutChars: 0 }),
 			},
 			send: async function* (messages, opts?: SendOptions): AsyncIterable<AgentEvent> {

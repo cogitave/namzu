@@ -138,6 +138,6 @@ describe('what read marks as a cut', () => {
 	it('still marks the cut the default cap imposed as a partial view', async () => {
 		const capped = await ReadFileTool.execute({ path: 'f.txt' }, lines(2500))
 		expect(capped.output).toContain('[PARTIAL view — lines 1-2000 of 2500.')
-		expect(capped.output).toContain('read({ offset: 2000, limit: N })')
+		expect(capped.output).toContain('read({ offset: 2001, limit: N })')
 	})
 })

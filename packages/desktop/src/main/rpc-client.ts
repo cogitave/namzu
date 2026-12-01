@@ -151,6 +151,11 @@ export class RuntimeClient extends EventEmitter {
 	supportsPluginsManage(): boolean {
 		return this.pluginsManage
 	}
+	private marketplaceReview = false
+	/** A host that predates reading a marketplace before it is added does not list `namzu/marketplaces/review`. */
+	supportsMarketplaceReview(): boolean {
+		return this.marketplaceReview
+	}
 	private browserStatus = false
 	/** A host that predates the browser status does not list `namzu/browser/status`. */
 	supportsBrowserStatus(): boolean {
@@ -160,6 +165,16 @@ export class RuntimeClient extends EventEmitter {
 	/** A host that predates the hooks view does not list `namzu/hooks/list`. */
 	supportsHooksView(): boolean {
 		return this.hooksView
+	}
+	private scheduleView = false
+	/** A host that predates the Scheduled screen does not list the four `namzu/schedule/*` reads. */
+	supportsScheduleView(): boolean {
+		return this.scheduleView
+	}
+	private scheduleActions = false
+	/** A host that predates the Scheduled screen's actions does not list the four action methods. */
+	supportsScheduleActions(): boolean {
+		return this.scheduleActions
 	}
 	private standingInstructions = false
 	supportsStandingInstructions(): boolean {
@@ -437,8 +452,11 @@ export class RuntimeClient extends EventEmitter {
 		this.skillsCatalog = offers('skillsCatalog')
 		this.skillsManage = offers('skillsManage')
 		this.pluginsManage = offers('pluginsManage')
+		this.marketplaceReview = offers('marketplaceReview')
 		this.browserStatus = offers('browserStatus')
 		this.hooksView = offers('hooksView')
+		this.scheduleView = offers('scheduleView')
+		this.scheduleActions = offers('scheduleActions')
 		this.standingInstructions = offers('standingInstructions')
 		this.savedMemory = offers('savedMemory')
 		this.contextPanel = offers('contextPanel')

@@ -63,3 +63,24 @@ describe('tui.wheelRows and tui.wheelAccel', () => {
 		expect(rowsControl).toMatchObject({ kind: 'number', min: 1, max: 20 })
 	})
 })
+
+describe('tui.workspacesScreen', () => {
+	it('is absent by default, so the agents list opens', () => {
+		expect(load().tui?.workspacesScreen).toBeUndefined()
+	})
+
+	it.each(['agents', 'sidebar'])('reads workspacesScreen: %s', (value) => {
+		expect(load(`tui:\n  workspacesScreen: ${value}\n`).tui?.workspacesScreen).toBe(value)
+	})
+
+	it('refuses other values, naming the key', () => {
+		expect(() => load('tui:\n  workspacesScreen: panes\n')).toThrow(ConfigValueError)
+		expect(() => load('tui:\n  workspacesScreen: panes\n')).toThrow(/workspacesScreen/u)
+	})
+
+	it('has a descriptor that names its default and offers both screens', () => {
+		const descriptor = SETTING_DESCRIPTORS.find((d) => d.path === 'tui.workspacesScreen')
+		expect(descriptor?.default).toBe('agents')
+		expect(JSON.stringify(descriptor)).toContain('sidebar')
+	})
+})

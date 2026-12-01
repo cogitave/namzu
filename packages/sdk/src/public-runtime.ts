@@ -258,6 +258,8 @@ export {
 // can assert its variables are ones the host-bash scrub will withhold —
 // the check that stops the two tables drifting apart.
 export { isCredentialEnvKey } from './constants/credential-env-keys.js'
+// Names the host wrote on purpose (the user's settings `env` block): the host-bash scrub keeps them.
+export { setDeliberateEnvKeys } from './tools/env-scrub.js'
 
 export {
 	createToolPresenter,
@@ -310,6 +312,7 @@ export {
 } from './utils/shell-compress.js'
 export { createChildAbortController } from './utils/abort.js'
 export { memoizeAsync } from './utils/memoize.js'
+export { plainTerminalText } from './utils/plain-terminal-text.js'
 export {
 	NAMZU_TMPDIR_ENV,
 	type PrivateTempRootOptions,
@@ -408,6 +411,7 @@ export {
 	SteeringBinding,
 	attachSteering,
 	capMonitorNotifications,
+	formatJobExitNotice,
 	formatMonitorEnd,
 	formatMonitorEvent,
 	formatSteeringNote,
@@ -591,6 +595,11 @@ export {
 	shapeShellOutput,
 	splitShellToolOutput,
 	substituteEscaped,
+	SKILL_ARGUMENTS_LINE_LABEL,
+	SKILL_ARGUMENTS_SHELL_READ_MAX_CHARS,
+	fillArguments,
+	splitSkillArguments,
+	takesSkillArguments,
 	PRE_SKILL_SHELL_COMMAND_EVENT,
 	SKILL_SHELL_TOOL_NAME,
 	createPreToolUseShellHook,
@@ -608,6 +617,9 @@ export type {
 	InlineShellMarker,
 	InlineShellOptions,
 	InlineShellOutcome,
+	FillArgumentsOptions,
+	PlaceholderRead,
+	PlaceholderReader,
 	PreToolUseShellHookOptions,
 	SkillShellHookOptions,
 	ToolSkillShellHostOptions,
@@ -857,6 +869,8 @@ export {
 	readCommonLayout,
 	hookModuleConsentEntry,
 	hookModuleConsentLines,
+	hookModuleRecovery,
+	withHookModuleRecovery,
 	locateHookModule,
 	scanHookModule,
 	startHookModule,
@@ -951,10 +965,16 @@ export {
 	nextFireTime,
 	parseCronExpression,
 	parseDuration,
+	parseScheduleExpiry,
 	parseScheduleSpec,
+	parseWatchSpec,
 	previousFireTime,
 	SCHEDULE_CATCH_UP_WINDOW_MS,
 	SCHEDULE_LATE_GRACE_MS,
+	SCHEDULE_WATCH_DEFAULT_INTERVAL_MS,
+	SCHEDULE_WATCH_DEFAULT_MAX_EVENTS_PER_HOUR,
+	SCHEDULE_WATCH_MAX_EVENTS_PER_HOUR,
+	SCHEDULE_WATCH_MIN_INTERVAL_MS,
 	ScheduleValidationError,
 	upcomingFireTimes,
 	validateTimeZone,
@@ -1502,6 +1522,8 @@ export {
 	createUserMessage,
 	isProjectInstructionMessageSource,
 	isRuntimeContextMessageSource,
+	isRuntimeContextOrigin,
+	RUNTIME_CONTEXT_ORIGIN_KINDS,
 	isModelContentOmission,
 	MAX_PROJECT_INSTRUCTION_SOURCE_FILES,
 	RUNTIME_CONTEXT_MESSAGE_KINDS,
@@ -1793,6 +1815,7 @@ export {
 	ASK_RULE_UNATTENDED_REFUSAL,
 	CLASSIFIER_SAFE_TOOLS,
 	CLASSIFIER_TRANSCRIPT_TOO_LONG_FEEDBACK,
+	CLASSIFY_NESTED_REFUSAL,
 	OUTSIDE_ROOTS_UNATTENDED_REFUSAL,
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
@@ -1803,6 +1826,7 @@ export {
 	SCREEN_CONSENT_UNATTENDED_REFUSAL,
 	STRICT_MODE_REFUSAL,
 	UNFINISHED_CHECK_UNATTENDED_REFUSAL,
+	allowedCallTooWide,
 	batchNeedsReview,
 	createReviewHandler,
 	createReviewPolicy,
@@ -1869,6 +1893,8 @@ export {
 	GuardedFetchProvider,
 	WebFetchRefusedError,
 	isPrivateAddress,
+	privateAddressProblem,
+	proxyConfigured,
 } from './connector/web/index.js'
 
 // Where an attachment's bytes live when the message does not carry them.
@@ -2176,6 +2202,7 @@ export {
 	OUTSTANDING_EXPIRY_MS,
 	PEER_PROTOCOL_VERSION,
 	PEER_RECORD_VERSION,
+	PEER_AGENTS_MAX,
 	PEER_TRAIL_MAX,
 	PeerAddressError,
 	PeerClient,

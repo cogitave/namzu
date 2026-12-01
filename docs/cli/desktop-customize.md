@@ -225,8 +225,11 @@ nothing, and the page then shows the old Plugins tab and **Create with Namzu** o
   sentence (`Will add github.com/acme/tools (default branch)`, `Will add /path/to/folder`), its
   refusal in its words, or *Adding this marketplace is turned off in your settings.* for an address
   `plugins.blockedMarketplaces` names; **Add** stays off until the address is accepted.
-  **Add** is the consent: it calls `namzu/marketplaces/add` for the *Yours* place with `accepted:
-  marketplace-v1`, shows the phase the engine announces (`Checking…`, `Downloading…`, `Reading…`) and
+  **Review** (the button's first label) calls `namzu/marketplaces/review`, which reads the marketplace
+  aside and keeps nothing, and the dialog then lists its name, owner, plugin count and, for a
+  repository, the commit that would be added. **Add** is the consent: it calls `namzu/marketplaces/add` for the
+  *Yours* place with `accepted: marketplace-v1` and that commit, so a repository that moved on after the
+  review is refused and has to be reviewed again. The dialog shows the phase the engine announces (`Checking…`, `Downloading…`, `Reading…`) and
   **Cancel** stops the step through `namzu/ops/cancel`. A repository, `owner/repo[#ref]` or https
   address is fetched aside by the same functions as `namzu plugin marketplace add` and moved into
   place only after it was read; **Cancel** kills Git (or drops the download) and removes the staging
