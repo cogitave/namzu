@@ -27,6 +27,15 @@ hyphens. When omitted, Namzu generates one. If the source checkout has
 uncommitted files, they stay there; the new checkout starts from committed
 files, and the command says that explicitly.
 
+A checkout whose Git directory is not its own is refused before Git runs: a
+`.git` that is a symbolic link, a `.git` that is a file naming another
+checkout's Git directory, a link on one of the state entries under `.git`
+(`objects`, `refs`, `HEAD`, `config`), or a file directly under `.git` that is
+one of several hard links — a `git-new-workdir` layout or a `cp -al` copy.
+Creating a worktree there would register it in the repository on the other end
+instead, so Namzu names what it found and asks for a plain clone. A checkout
+with no `.git` at all is left to Git, which reports it better.
+
 `list` shows only registered checkouts whose path and branch match Namzu's
 managed root. It marks a checkout with uncommitted files. A Git worktree made
 elsewhere, or an unrelated directory placed under the managed root, is not
