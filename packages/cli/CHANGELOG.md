@@ -1,5 +1,15 @@
 # @namzu/cli
 
+## 62.0.1
+
+### Patch Changes
+
+- d358124: With hypermode on, the terminal names it once, at the right end of the message box's upper rule. The footer no longer repeats it after the effort ("auto mode on · hypermode"), which showed the same mode twice. Nothing to change on your side; `/effort` still only turns hypermode on when you choose its row in the picker.
+- d358124: Starting the terminal no longer waits for the session index to re-read every log. A session id that exists under several project folders (a copied session folder) made two logs overwrite one row on every launch, so the index re-read thousands of logs each time; it now indexes one log per id, the one written last, and settles after the first open. The index catches up with the logs in the background (`openSessionIndex({ syncInBackground: true })`), and every listing, search and lookup waits for that catch-up. Nothing to change in your code.
+- d358124: The terminal's answer to the start-up keyboard check is no longer typed into the message box. When start-up kept the process busy for more than 200 ms, a terminal such as Windows Terminal answered after the check had given up and `[?0u` appeared in the box. Both answers Namzu asks for (the keyboard check and the `auto` theme's background colour) are now dropped before keys are read, whenever they arrive and even when split across reads. Nothing to change on your side.
+- Updated dependencies [d358124]
+  - @namzu/sdk@71.0.1
+
 ## 62.0.0
 
 ### Major Changes
