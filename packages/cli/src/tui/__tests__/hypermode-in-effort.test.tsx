@@ -1,6 +1,6 @@
 /**
  * Hypermode is an option of the effort command, for this conversation: any level can carry it, the
- * footer names it after the effort, and it is refused with one plain sentence while dynamic
+ * message box's upper rule names it once (the footer does not repeat it), and it is refused with one plain sentence while dynamic
  * workflows are off. A saved `hypermode: true` starts a conversation in it only while workflows are
  * on, and says why once when they are not.
  */
@@ -131,11 +131,12 @@ it('turns hypermode on with a level, names it once on the frame, and never saves
 	const harness = await start({ cwd: '/w', version: '0.0.0-test' })
 	await run(harness, '/effort high hypermode on')
 	await vi.waitFor(() => expect(screen(harness)).toContain('· Hypermode on'))
-	// The frame keeps its marker, and the footer names the mode after the effort.
+	// The frame keeps its marker, and the footer shows the effort without repeating the mode.
 	const lines = (harness.lastFrame() ?? '').split('\n')
 	const framed = lines.filter((l) => /\bhypermode\b/.test(l) && /─/.test(l))
 	expect(framed).toHaveLength(1)
-	expect(screen(harness)).toContain('effort high · hypermode')
+	expect(screen(harness)).toContain('effort high')
+	expect(screen(harness)).not.toContain('effort high · hypermode')
 	// One row for the level and the mode, under the command as typed.
 	expect(screen(harness)).toContain(
 		'Set effort level to high (this conversation): Deeper reasoning for complex problems · Hypermode on',
@@ -194,7 +195,10 @@ it('keeps hypermode on when the picker row is chosen again', async () => {
 	harness.stdin.write('\r')
 	await vi.waitFor(() => expect(nth(screen(harness), 'Hypermode on (this conversation)')).toBe(2))
 	expect(screen(harness)).not.toContain('Hypermode off')
-	expect(screen(harness)).toContain('· hypermode')
+	const framed = (harness.lastFrame() ?? '')
+		.split('\n')
+		.filter((l) => /\bhypermode\b/.test(l) && /─/.test(l))
+	expect(framed).toHaveLength(1)
 })
 
 it('flips hypermode with Tab without closing or writing, and Enter commits it with the level', async () => {
@@ -245,7 +249,9 @@ it('a level pick alone leaves hypermode on and writes one row under the command'
 		),
 	)
 	expect(screen(harness)).not.toContain('· Hypermode')
-	expect(screen(harness)).toContain('effort low · hypermode')
+	expect(screen(harness)).toContain('effort low')
+	expect(screen(harness)).not.toContain('effort low · hypermode')
+	expect(screen(harness)).toContain('hypermode ─')
 	expect(screen(harness)).toContain('› /effort')
 })
 
