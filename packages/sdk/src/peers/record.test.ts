@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { PEER_PROTOCOL_VERSION } from './protocol.js'
 import {
+	PEER_AGENTS_MAX,
 	PEER_RECORD_VERSION,
 	PeerRecordReaderSchema,
 	PeerRecordSchema,
@@ -26,6 +27,73 @@ function validRecord() {
 		cliVersion: '1.0.0',
 	}
 }
+
+describe('the agents list of a record', () => {
+	const node = (n: number) => ({
+		id: `n${n}`,
+		kind: 'agent' as const,
+		state: 'working' as const,
+		name: `agent ${n}`,
+		since: 1000 + n,
+	})
+
+	it('accepts rows with a parent and a detail, up to the cap, and refuses one more', () => {
+		const full = Array.from({ length: PEER_AGENTS_MAX }, (_, n) => node(n))
+		const withParent = [
+			{ ...node(0), kind: 'workflow' as const },
+			{ ...node(1), parent: 'n0', detail: 'reading' },
+		]
+		expect(PeerRecordSchema.safeParse({ ...validRecord(), agents: withParent }).success).toBe(true)
+		expect(PeerRecordSchema.safeParse({ ...validRecord(), agents: full }).success).toBe(true)
+		expect(
+			PeerRecordSchema.safeParse({ ...validRecord(), agents: [...full, node(99)] }).success,
+		).toBe(false)
+	})
+
+	it('keeps a row to state, name, one line and a time: no other field, no long text', () => {
+		const bad = [
+			{ ...node(1), prompt: 'secret' },
+			{ ...node(1), state: 'sleeping' },
+			{ ...node(1), kind: 'monitor' },
+			{ ...node(1), name: 'x'.repeat(81) },
+			{ ...node(1), detail: 'x'.repeat(161) },
+		]
+		for (const row of bad)
+			expect(PeerRecordSchema.safeParse({ ...validRecord(), agents: [row] }).success).toBe(false)
+	})
+
+	it('is dropped, not fatal, for a reader that predates it', () => {
+		const parsed = PeerRecordReaderSchema.safeParse({
+			...validRecord(),
+			agents: [node(1)],
+			future: 1,
+		})
+		expect(parsed.success).toBe(true)
+	})
+})
+
+describe('the detail line of a record', () => {
+	it('accepts one line of at most 160 characters and refuses a longer one', () => {
+		expect(PeerRecordSchema.safeParse({ ...validRecord(), detail: 'x'.repeat(160) }).success).toBe(
+			true,
+		)
+		expect(PeerRecordSchema.safeParse({ ...validRecord(), detail: 'x'.repeat(161) }).success).toBe(
+			false,
+		)
+	})
+})
+
+describe('the detail line for a reader', () => {
+	it('drops a line that is too long or not a string and keeps the session', () => {
+		for (const detail of ['x'.repeat(161), 7, { a: 1 }]) {
+			const parsed = PeerRecordReaderSchema.safeParse({ ...validRecord(), detail })
+			expect(parsed.success).toBe(true)
+			expect(parsed.success && parsed.data.detail).toBeUndefined()
+		}
+		const ok = PeerRecordReaderSchema.safeParse({ ...validRecord(), detail: 'fine' })
+		expect(ok.success && ok.data.detail).toBe('fine')
+	})
+})
 
 describe('derivePeerRef', () => {
 	it('is the first 6 hex characters of sha256(sessionId)', () => {

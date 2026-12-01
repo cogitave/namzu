@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { type CliPluginRuntime, createCliPluginRuntime } from './runtime.js'
 import { PluginSettingsStore } from './settings.js'
@@ -34,6 +35,7 @@ it('does not import disabled contributions on restart, but can explicitly re-ena
 		}),
 	)
 	await writeFile(join(root, 'first.mjs'), 'export const tools = []\n')
+	turnPluginOn(home, root, 'ledger')
 	const start = async () => {
 		const runtime = (await createCliPluginRuntime(
 			{ enabled: true, allowedScopes: ['project'] },
@@ -143,6 +145,7 @@ it('reports plugin skills through `skills.size`, live across enable/disable', as
 		join(root, 'skills', 'reconcile', 'SKILL.md'),
 		'---\nname: reconcile\ndescription: Reconcile ledger\n---\n\nRead ledger.\n',
 	)
+	turnPluginOn(home, root, 'ledger')
 	const runtime = (await createCliPluginRuntime(
 		{ enabled: true, allowedScopes: ['project'] },
 		cwd,

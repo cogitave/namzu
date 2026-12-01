@@ -26,6 +26,7 @@
  */
 
 import { execFile } from 'node:child_process'
+import { hostGitEnv } from '@namzu/sdk'
 
 export type PrReview = 'approved' | 'changes' | 'pending' | 'merged' | 'draft'
 
@@ -70,7 +71,7 @@ export const runCommand: RunCommand = (file, args, options) =>
 				windowsHide: true,
 				maxBuffer: 1024 * 1024,
 				// Never let a credential prompt wait on a terminal that is not ours.
-				env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' },
+				env: hostGitEnv({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }),
 			},
 			(error, stdout, stderr) => {
 				if (error) reject(Object.assign(error, { stderr: String(stderr ?? '') }))

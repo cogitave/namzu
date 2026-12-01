@@ -112,7 +112,13 @@ describe('the paths a shell line names', () => {
 
 	it('ignores commands outside the table', () => {
 		expect(uses('node script.js /etc/passwd')).toEqual([])
-		expect(uses('curl https://example.com -o /etc/x')).toEqual([])
+		expect(uses('curl https://example.com')).toEqual([])
+	})
+
+	it('reads the output operands of downloads, copies and unpacks as writes', () => {
+		expect(uses('curl https://example.com -o /etc/x')).toEqual(['write:curl:/etc/x'])
+		expect(uses('dd if=a of=b')).toEqual(['write:dd:b'])
+		expect(uses('unzip a.zip -d out')).toEqual(['write:unzip:out'])
 	})
 
 	it('tells the caller a cd ran', () => {

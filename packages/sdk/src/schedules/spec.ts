@@ -208,3 +208,45 @@ export function upcomingFireTimes(spec: ScheduleSpec, after: Date, count = 3): D
 	}
 	return out
 }
+
+/**
+ * Turn the words for a job's time box into one absolute instant (ISO-8601
+ * UTC), written down at creation so `in 7d` means seven days from now and not
+ * from every later read. The words are a time: `in 7d`, `at 2026-12-31 17:00`
+ * (read in `tz`), a bare `2026-12-31 17:00` or an ISO instant. A repeating
+ * schedule is refused. The instant must be after the spec's first run, or the
+ * job would end before it ran once.
+ */
+export function parseScheduleExpiry(
+	input: string,
+	spec: ScheduleSpec,
+	options: ParseScheduleOptions = {},
+): string {
+	const now = options.now ?? new Date()
+	const text = input.trim()
+	if (text === '') throw new ScheduleValidationError('expires needs a time', '')
+	const lower = text.toLowerCase()
+	const words = lower.startsWith('in ') || lower.startsWith('at ') ? text : `at ${text}`
+	let parsed: ScheduleSpec
+	try {
+		parsed = parseScheduleSpec(words, options)
+	} catch (error) {
+		if (error instanceof ScheduleValidationError)
+			throw new ScheduleValidationError(`expires: ${error.message}`, error.token)
+		throw error
+	}
+	if (parsed.kind !== 'at') {
+		throw new ScheduleValidationError(
+			'expires is a time (in 7d, at 2026-12-31 17:00), not a repeating schedule',
+			text,
+		)
+	}
+	const first = nextFireTime(spec, now)
+	if (first && Date.parse(parsed.at) <= first.getTime()) {
+		throw new ScheduleValidationError(
+			`expires ${parsed.at} is not after the first run (${first.toISOString()}); the job would end before it ran`,
+			text,
+		)
+	}
+	return parsed.at
+}

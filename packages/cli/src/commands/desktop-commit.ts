@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { withSafeGitConfig } from '@namzu/sdk'
 import { looksSecret } from '../memory/anchors.js'
 
 /**
@@ -89,7 +90,8 @@ export const execGit: GitExec = (args, cwd) =>
 				cwd,
 				timeout: 60_000,
 				maxBuffer: 8 * 1024 * 1024,
-				env: process.env,
+				// The person's own commit hooks still run; a planted folder's program does not.
+				env: withSafeGitConfig(process.env),
 				windowsHide: true,
 			},
 			(error, stdout, stderr) => {

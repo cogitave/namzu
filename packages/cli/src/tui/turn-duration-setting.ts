@@ -27,7 +27,7 @@ export function setShowTurnDuration(on: boolean, opts: CascadeOptions = {}): str
 	} catch (error) {
 		return `${explainFailure(error, 'Could not save that setting.')} This conversation ${on ? 'shows' : 'hides'} the turn duration until it ends.`
 	}
-	const saved = describeTurnDuration(on)
+	const saved = `Set Show turn duration to ${on ? 'on' : 'off'}`
 	let resolved: ReturnType<typeof loadConfigWithProvenance>
 	try {
 		resolved = loadConfigWithProvenance(opts)

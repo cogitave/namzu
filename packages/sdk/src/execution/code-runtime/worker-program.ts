@@ -27,21 +27,25 @@ async function main() {
 	let sliceStart = 0
 	let cpuUsed = 0
 	let interrupted = false
+	// Slices are timed on the monotonic sub-millisecond clock. Date.now() is
+	// whole milliseconds: a slice of 32 microtasks lasts a few microseconds, so
+	// its start and end read the same value and add 0 to the total, and a loop
+	// of such slices can run forever without the total ever growing.
+	const clock = () => performance.now()
 	function inSlice(fn) {
 		if (!cpu) return fn()
-		if (sliceDepth === 0) sliceStart = Date.now()
+		if (sliceDepth === 0) sliceStart = clock()
 		sliceDepth++
 		try { return fn() }
 		finally {
 			sliceDepth--
-			if (sliceDepth === 0) cpuUsed += Date.now() - sliceStart
+			if (sliceDepth === 0) cpuUsed += clock() - sliceStart
 		}
 	}
 	runtime.setInterruptHandler(() => {
-		const now = Date.now()
 		const stop = cpu
-			? sliceDepth > 0 && (now - sliceStart >= cpu.sliceMs || cpuUsed + (now - sliceStart) >= cpu.totalMs)
-			: now >= workerData.deadline
+			? sliceDepth > 0 && (clock() - sliceStart >= cpu.sliceMs || cpuUsed + (clock() - sliceStart) >= cpu.totalMs)
+			: Date.now() >= workerData.deadline
 		if (stop) interrupted = true
 		return stop
 	})

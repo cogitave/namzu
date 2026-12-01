@@ -91,7 +91,7 @@ flow(
 	async (w) => {
 		await replyOnScreen(w);
 
-		// The three files loaded from the app's own folder under the unchanged policy.
+		// The five files loaded from the app's own folder under the unchanged policy.
 		const faces = await w.page.evaluate(async () => {
 			await document.fonts.ready;
 			return [...document.fonts].map((f) => `${f.family} ${f.style} ${f.weight} ${f.status}`);
@@ -101,6 +101,7 @@ flow(
 			"Geist normal 100 900 loaded",
 			"Geist Mono normal 100 900 loaded",
 			"Geist Pixel normal 400 loaded",
+			"Geist Serif normal 100 900 loaded",
 		].sort());
 		const policy = await w.page.evaluate(
 			() => document.querySelector('meta[http-equiv="Content-Security-Policy"]').content,

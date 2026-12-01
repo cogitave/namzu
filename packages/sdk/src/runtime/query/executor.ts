@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Span } from '@opentelemetry/api'
 import type { AuthorizationGate } from '../../authorization/gate.js'
 import { unknownProgramInLine } from '../../authorization/program.js'
+import { withShellSession } from '../../authorization/shell-session-state.js'
 import { type SkillGrantSet, compileSkillGrant } from '../../authorization/skill-grant.js'
 import { extractFromToolCall, extractFromToolResult } from '../../compaction/extractor.js'
 import type { WorkingStateManager } from '../../compaction/manager.js'
@@ -115,7 +116,7 @@ import {
 } from './file-evidence-context.js'
 import { seedObservationLedger } from './file-evidence-seed.js'
 import { DEFAULT_TOOL_RESULT_GUARDRAILS } from './guardrail-presets.js'
-import { declaredWriteEscalation, shellEscalations } from './path-escalation.js'
+import { declaredWriteEscalation, protectedRoots, shellEscalations } from './path-escalation.js'
 import type { ToolResultObservation } from './project-instructions.js'
 import { CLASSIFY_NESTED_REFUSAL, allowedCallTooWide } from './review-policy.js'
 import { savedPresentation } from './saved-presentation.js'
@@ -833,6 +834,9 @@ export function deniedToolOutput(toolName: string, reason: string): string {
 	return `Error: Tool "${toolName}" was not executed. ${reason}`
 }
 
+/** Added directories already warned about in this process. */
+const warnedProtectedDirectories = new Set<string>()
+
 export class ToolExecutor {
 	/** The recovery routes this turn actually has, so a pointer never names a missing tool. */
 	private recoveryRoutes(): RetainedOutputRoutes {
@@ -905,6 +909,20 @@ export class ToolExecutor {
 		this.emitEvent = emitEvent
 		this.log = log
 		this.probes = probes
+		this.warnProtectedAddedDirectories()
+	}
+
+	/** Tell the operator once per folder that an added directory is itself protected. */
+	private warnProtectedAddedDirectories(): void {
+		const added = this.config.additionalDirectories
+		if (added === undefined || added.length === 0) return
+		for (const directory of protectedRoots(added)) {
+			if (warnedProtectedDirectories.has(directory)) continue
+			warnedProtectedDirectories.add(directory)
+			this.log.warn('An added directory is a protected folder, so writes in it are asked about', {
+				'namzu.runtime.added_directory': directory,
+			})
+		}
 	}
 
 	setWorkingStateManager(manager: WorkingStateManager): void {
@@ -1331,13 +1349,63 @@ export class ToolExecutor {
 		}
 	}
 
+	/**
+	 * The host folder this session's next shell command starts in, for the
+	 * read-only decision on a git line. Undefined inside a sandbox, whose files
+	 * are not this host's.
+	 */
+	private shellDirectory(): string | undefined {
+		if (this.sandboxed) return undefined
+		try {
+			return effectiveBashWorkingDirectory(this.config.sessionId, this.config.workingDirectory, {
+				sandboxed: false,
+			})
+		} catch {
+			return undefined
+		}
+	}
+
 	private resolvePermissionMode(): PermissionMode {
 		const configured = this.config.permissionMode
 		return typeof configured === 'function' ? configured() : configured
 	}
 
-	/** Evaluate the turn's operator policy against one already-prepared value. */
+	// Every line a call reads, to decide on it or to run it, is read with what
+	// earlier lines of this session declared: see `shell-session-state.ts`.
 	evaluatePreparedAuthorization(toolName: string, input: unknown) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.evaluatePreparedAuthorizationIn(toolName, input),
+			this.shellDirectory(),
+		)
+	}
+
+	prepareBatchForReview(...args: Parameters<ToolExecutor['prepareBatchForReviewIn']>) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.prepareBatchForReviewIn(...args),
+			this.shellDirectory(),
+		)
+	}
+
+	reprepareBatchForReview(...args: Parameters<ToolExecutor['reprepareBatchForReviewIn']>) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.reprepareBatchForReviewIn(...args),
+			this.shellDirectory(),
+		)
+	}
+
+	executeBatch(...args: Parameters<ToolExecutor['executeBatchIn']>) {
+		return withShellSession(
+			this.config.sessionId,
+			() => this.executeBatchIn(...args),
+			this.shellDirectory(),
+		)
+	}
+
+	/** Evaluate the turn's operator policy against one already-prepared value. */
+	private evaluatePreparedAuthorizationIn(toolName: string, input: unknown) {
 		return this.config.authorizationGate?.evaluate({
 			toolName,
 			toolInput: input,
@@ -1377,7 +1445,7 @@ export class ToolExecutor {
 	 * The returned projection is what policy and a human review; execution later
 	 * consumes the registry-owned preparations rather than parsing again.
 	 */
-	async prepareBatchForReview(
+	private async prepareBatchForReviewIn(
 		response: ChatCompletionResponse,
 		hostModifiedCallIds?: ReadonlySet<string>,
 	): Promise<PreparedToolBatch> {
@@ -1679,7 +1747,7 @@ export class ToolExecutor {
 	}
 
 	/** Re-prepare only calls whose raw input a reviewer actually changed. */
-	async reprepareBatchForReview(
+	private async reprepareBatchForReviewIn(
 		response: ChatCompletionResponse,
 		previous: PreparedToolBatch,
 		changedCallIds: ReadonlySet<string>,
@@ -1747,7 +1815,7 @@ export class ToolExecutor {
 		return batch
 	}
 
-	async executeBatch(
+	private async executeBatchIn(
 		response: ChatCompletionResponse,
 		denials?: ToolCallDenials,
 		prior?: PriorToolResults,
@@ -2735,6 +2803,9 @@ export class ToolExecutor {
 				: {}),
 			abortSignal: this.config.abortSignal,
 			env: this.config.env,
+			...(this.config.pluginManager && !this.config.sandbox
+				? { pluginBinDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+				: {}),
 			log: (level, message) => this.log[level](message),
 			permissionContext: {
 				mode: this.batchMode ?? this.resolvePermissionMode(),
@@ -2813,6 +2884,9 @@ export class ToolExecutor {
 									: {}),
 								workingDirectory: this.config.workingDirectory,
 								env: this.config.env,
+								...(this.config.pluginManager && !this.config.sandbox
+									? { pathDirs: () => this.config.pluginManager?.enabledBinDirs() ?? [] }
+									: {}),
 								...(this.config.sandbox?.spawnDetached
 									? {
 											spawn: (job: {

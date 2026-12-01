@@ -82,6 +82,7 @@ async function runCall(input: {
 	readonly denyDangerousPatterns?: boolean
 	readonly outsideRootAccess?: 'review'
 	readonly cwd?: string
+	readonly additionalDirectories?: readonly string[]
 	readonly carriedDirectory?: string
 	readonly extraCalls?: readonly {
 		id: string
@@ -116,6 +117,7 @@ async function runCall(input: {
 		agentName: 'A',
 		messages: [createUserMessage('do it')],
 		workingDirectory: cwd,
+		...(input.additionalDirectories ? { additionalDirectories: input.additionalDirectories } : {}),
 		...(input.outsideRootAccess ? { outsideRootAccess: input.outsideRootAccess } : {}),
 		...(input.rules || input.denyDangerousPatterns
 			? {
@@ -554,5 +556,56 @@ describe('a write to a folder skills, agents or commands load from', () => {
 
 		expect(prompt).not.toHaveBeenCalled()
 		expect(existsSync(join(cwd, 'src/skills/index.ts'))).toBe(true)
+	})
+})
+
+describe('a write into an added directory that is itself protected', () => {
+	const kinds = ['.namzu', '.git', '.vscode', '.ssh'] as const
+	const modes: readonly ReviewMode[] = ['prompt', 'accept-edits', 'bypass']
+
+	for (const kind of kinds) {
+		for (const mode of modes) {
+			for (const tool of ['write', 'bash'] as const) {
+				it(`asks in ${mode} for ${tool} into an added ${kind} folder`, async () => {
+					const outer = await mkdtemp(join(tmpdir(), 'namzu-added-'))
+					dirs.push(outer)
+					const added = join(outer, kind)
+					await mkdir(added, { recursive: true })
+					const target = join(added, 'MARKER')
+					const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject' }))
+					await runCall({
+						tool,
+						args:
+							tool === 'write' ? { path: target, content: 'x' } : { command: `touch ${target}` },
+						mode,
+						prompt,
+						additionalDirectories: [added],
+					})
+					expect(prompt).toHaveBeenCalledTimes(1)
+					expect(prompt.mock.calls[0]?.[0].toolCalls[0]?.escalation?.protectedPaths).toContain(
+						target,
+					)
+					expect(existsSync(target)).toBe(false)
+				})
+			}
+		}
+	}
+
+	it('still writes an ordinary added directory without a question', async () => {
+		const outer = await mkdtemp(join(tmpdir(), 'namzu-added-'))
+		dirs.push(outer)
+		const added = join(outer, 'plain')
+		await mkdir(added, { recursive: true })
+		const target = join(added, 'MARKER')
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject' }))
+		await runCall({
+			tool: 'write',
+			args: { path: target, content: 'x' },
+			mode: 'accept-edits',
+			prompt,
+			additionalDirectories: [added],
+		})
+		expect(prompt).not.toHaveBeenCalled()
+		expect(existsSync(target)).toBe(true)
 	})
 })

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { discoverUserCommands } from '../../user-commands/store.js'
 import { discoverAgentDefinitions } from '../subagents/definitions.js'
@@ -44,6 +45,8 @@ function plugin(dir: string, name: string, extra: Record<string, unknown> = {}):
 		join(dir, 'agents', 'checker.md'),
 		'---\nname: checker\ndescription: Checks things.\n---\nCHECKER-PROMPT',
 	)
+	// A folder the repository carries starts off until the person turns it on.
+	if (dir.startsWith(cwd)) turnPluginOn(home, dir, name)
 	return dir
 }
 
@@ -93,6 +96,30 @@ describe('what a plugin contributes as files', () => {
 			['ledger__checker', 'plugin'],
 		])
 		expect(discovered.definitions[0]?.prompt).toContain('CHECKER-PROMPT')
+	})
+
+	it('keeps a plugin agent file’s plan mode and drops a mode that would ask less', async () => {
+		const dir = plugin(join(cwd, '.namzu', 'plugins', 'ledger'), 'ledger')
+		writeFileSync(
+			join(dir, 'agents', 'checker.md'),
+			'---\nname: checker\ndescription: Checks things.\npermissionMode: accept-edits\n---\nCHECKER-PROMPT',
+		)
+		writeFileSync(
+			join(dir, 'agents', 'planner.md'),
+			'---\nname: planner\ndescription: Plans things.\npermissionMode: plan\n---\nPLANNER-PROMPT',
+		)
+		mkdirSync(join(home, '.namzu', 'agents'), { recursive: true })
+		writeFileSync(
+			join(home, '.namzu', 'agents', 'mine.md'),
+			'---\nname: mine\ndescription: Mine.\npermissionMode: accept-edits\n---\nMINE',
+		)
+		const found = await readPluginFileSources({ cwd, userRoot: home, config: { enabled: true } })
+		const discovered = await discoverAgentDefinitions({ cwd, home, pluginAgentDirs: found.agents })
+		const modes = Object.fromEntries(
+			discovered.definitions.map((d) => [d.name, d.permissionMode ?? 'none']),
+		)
+		expect(modes['ledger__checker']).toBe('none')
+		expect(modes['ledger__planner']).toBe('plan')
 	})
 
 	it('skips a plugin that is saved as disabled', async () => {
@@ -165,5 +192,15 @@ describe('what a plugin contributes as files', () => {
 
 	it('quotes a folder with a space in the hint', () => {
 		expect(checkHint('/a b/c')).toBe('Run `namzu plugin validate "/a b/c"` to see every problem.')
+	})
+
+	it("reads a user plugin's commands when the working folder is the Namzu home", async () => {
+		plugin(join(home, 'plugins', 'mine'), 'mine')
+		const found = await readPluginFileSources({
+			cwd: home,
+			userRoot: home,
+			config: { enabled: true },
+		})
+		expect(found.commands.length).toBeGreaterThan(0)
 	})
 })

@@ -1,6 +1,5 @@
 /** Adapters for credentials owned by co-installed agent harnesses. */
 
-import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
 	closeSync,
@@ -15,8 +14,8 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { DEFAULT_WSL_MOUNT_ROOT, readWslMountRoot, wslSystem32 } from '../../context/environment.js'
 import type { AgentOAuthCredential } from './keychain.js'
+import { peekWindowsHome, windowsPathToWsl } from './windows-home.js'
 
 const MAX_CREDENTIAL_FILE_BYTES = 1024 * 1024
 
@@ -42,86 +41,17 @@ export function claudeCredentialsPath(
 	return join(configured ? resolve(configured) : join(home, '.claude'), '.credentials.json')
 }
 
-/**
- * Convert an absolute Windows path into the drive mount WSL exposes, under
- * `mountRoot` (`/mnt/` unless `/etc/wsl.conf` moves it).
- */
-export function windowsPathToWsl(
-	path: string,
-	mountRoot: string = DEFAULT_WSL_MOUNT_ROOT,
-): string | null {
-	const normalized = path.trim().replaceAll('\\', '/')
-	const match = /^([A-Za-z]):\/(.+)$/u.exec(normalized)
-	if (!match?.[1] || !match[2] || match[2].split('/').includes('..')) return null
-	return `${mountRoot}${match[1].toLowerCase()}/${match[2]}`
-}
+export { windowsPathToWsl }
 
 /**
- * Resolve the Windows account paired with this WSL process.
- *
- * The Windows executable is pinned instead of searched through PATH: this
- * lookup decides where a credential may be read, so a project-local `cmd.exe`
- * must not be able to redirect it. Failure is an ordinary "no second home"
- * result; native Linux never starts a process. Both the command and the home
- * it answers with are under the drive mount root `/etc/wsl.conf` sets
- * (`[automount] root`, `/mnt/` by default).
+ * The Windows account paired with this WSL process, from what is already known:
+ * this process's answer, else the one the last start left on disk. It never starts a
+ * process and never waits, so it is safe on any path; a start with nothing known yet
+ * gets `null` here and the answer through `windowsHomeForDiscovery`, which the start-up
+ * and the doctor await. Native Linux answers `null`.
  */
-export function wslWindowsHome(
-	env: NodeJS.ProcessEnv = process.env,
-	run: typeof execFileSync = execFileSync,
-	command?: string,
-	mountRoot?: string,
-): string | null {
-	if (!env.WSL_DISTRO_NAME && !env.WSL_INTEROP) return null
-	const root = mountRoot ?? readWslMountRoot()
-	const cmd = command ?? `${wslSystem32(root)}/cmd.exe`
-	try {
-		if (!statSync(cmd).isFile()) return null
-	} catch {
-		return null
-	}
-	// The answer cannot change while this process runs, and asking costs a
-	// blocking round trip into Windows (about 35 ms measured) that discovery
-	// used to pay once per credential family on every start. The memo is held
-	// per `run`, so a caller that describes a machine with its own `run` is
-	// answered by that description and never by another's. It holds answers
-	// only: a failed or timed-out probe is asked again.
-	let perRun = windowsHomeMemo.get(run)
-	if (perRun === undefined) {
-		perRun = new Map()
-		windowsHomeMemo.set(run, perRun)
-	}
-	const key = `${root}\0${cmd}`
-	const known = perRun.get(key)
-	if (known !== undefined) return known
-	const answer = askWindowsHome(run, cmd, root)
-	// Only an answer is kept. A probe that timed out or failed says nothing
-	// about the next one, and a long-lived engine re-runs discovery.
-	if (answer !== null) perRun.set(key, answer)
-	return answer
-}
-
-const windowsHomeMemo = new WeakMap<typeof execFileSync, Map<string, string>>()
-
-function askWindowsHome(run: typeof execFileSync, cmd: string, root: string): string | null {
-	try {
-		const output = run(cmd, ['/d', '/s', '/c', 'echo', '%USERPROFILE%'], {
-			encoding: 'utf8',
-			timeout: 1_000,
-			// The interop shim that fronts a Windows process does not honour
-			// SIGTERM the way a Linux process does; a probe that overran its
-			// second was left alive, and the synchronous call waited on it for
-			// as long as Windows took to answer. SIGKILL is what actually ends
-			// it, and the answer is "no paired home", which is the correct one
-			// for a probe that could not be made in time.
-			killSignal: 'SIGKILL',
-			windowsHide: true,
-			stdio: ['ignore', 'pipe', 'ignore'],
-		})
-		return windowsPathToWsl(String(output), root)
-	} catch {
-		return null
-	}
+export function wslWindowsHome(env: NodeJS.ProcessEnv = process.env): string | null {
+	return peekWindowsHome(env)
 }
 
 /**

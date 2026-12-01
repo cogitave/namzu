@@ -57,7 +57,7 @@ describe('a background job names its output file', () => {
 		expect(result.success).toBe(true)
 		expect(result.output).toContain(`saved to ${FILE}`)
 		expect(result.output).toContain('do not redirect it into a file of your own')
-		expect(result.output).toContain('Use wait_for_job to wait for it to finish')
+		expect(result.output).toContain('You will be notified when it exits')
 		expect(result.data).toMatchObject({ jobId: 'b00000001', outputFile: FILE })
 	})
 

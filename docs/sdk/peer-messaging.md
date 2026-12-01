@@ -67,7 +67,7 @@ at }`: the other terminal's `ref`, `in` or `out`, and when in epoch
 milliseconds; `PEER_TRAIL_MAX` is the cap). A trail names who talked and never
 what was said: no text and no size ever reach a record, which every process of
 the user can read. A record without them is still valid, and
-only a session started inside a workspaces host writes them. A reader from this
+only a session started inside a workspaces host, or a plain terminal after its first left arrow, writes `agents` and `detail`. A reader from this
 release on ignores a field it does not know; earlier builds skip a record that
 has one, so a workspaces host's terminals are invisible to them. Writing a record
 stays strict.

@@ -19,3 +19,30 @@ export const PERMISSION_MODE_NAMES = [
 ] as const
 
 export type PermissionModeName = (typeof PERMISSION_MODE_NAMES)[number]
+
+/**
+ * The camel-case spellings of the same modes, accepted wherever a person
+ * types a mode (the flag, `/permissions`, `permissions.defaultMode`) so a
+ * settings file written for another tool's vocabulary still reads. `dontAsk`
+ * is `strict`: both refuse a call that would have prompted. `plan` and `auto`
+ * are the same word in both vocabularies.
+ */
+export const PERMISSION_MODE_ALIASES: Readonly<Record<string, PermissionModeName>> = {
+	default: 'prompt',
+	acceptEdits: 'accept-edits',
+	bypassPermissions: 'bypass',
+	dontAsk: 'strict',
+}
+
+/** Every word a mode may be typed as: the names, then their aliases. */
+export const PERMISSION_MODE_WORDS: readonly string[] = [
+	...PERMISSION_MODE_NAMES,
+	...Object.keys(PERMISSION_MODE_ALIASES),
+]
+
+/** The canonical name for a typed word, or undefined when it is neither a name nor an alias. */
+export function canonicalPermissionModeName(word: unknown): PermissionModeName | undefined {
+	if (typeof word !== 'string') return undefined
+	if ((PERMISSION_MODE_NAMES as readonly string[]).includes(word)) return word as PermissionModeName
+	return Object.hasOwn(PERMISSION_MODE_ALIASES, word) ? PERMISSION_MODE_ALIASES[word] : undefined
+}

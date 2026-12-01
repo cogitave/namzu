@@ -67,8 +67,8 @@ test("open: two flat regions, one hairline, no rail, a foot, and the header ends
 				workspaceRect: rect("main.workspace"),
 				header: rect(".sidebar-chrome")?.bottom,
 				topbar: rect(".topbar")?.bottom,
-				wordmark: rect(".sidebar .namzu-wordmark"),
-				wordmarkFont: style(".sidebar .namzu-wordmark")?.fontSize,
+				wordmark: rect(".sidebar-wordmark"),
+				wordmarkFont: style(".sidebar-wordmark")?.fontSize,
 				headerHeight: rect(".sidebar-chrome")?.height,
 			};
 		});
@@ -82,11 +82,25 @@ test("open: two flat regions, one hairline, no rail, a foot, and the header ends
 		// The sidebar and the conversation sit side by side from the top of the frame to the bottom of the window.
 		assert.equal(Math.round(frame.sidebarRect.left), 0);
 		assert.equal(Math.round(frame.sidebarRect.right), Math.round(frame.workspaceRect.left));
-		// One seam: the header of the sidebar and the hairline under the top bar are the same line, and the wordmark still fits.
+		// One seam: the header of the sidebar and the hairline under the top bar are the same line, and the word Namzu sits inside it.
 		assert.equal(Math.round(frame.header), Math.round(frame.topbar), "header and top bar end on one line");
 		assert.equal(frame.headerHeight, 36);
-		assert.equal(frame.wordmarkFont, "9.5px", "the wordmark is not shrunk to fit");
-		assert.ok(frame.wordmark.height < 30, `the wordmark fits the header with room: ${frame.wordmark.height}`);
+		assert.equal(frame.wordmarkFont, "20px", "the word Namzu is set at the title size");
+		assert.ok(frame.wordmark.height <= 36, `the word Namzu fits the header band: ${frame.wordmark.height}`);
+		// The brand face really loaded: a broken /fonts path would fall back to the document serif and pass the size checks.
+		const brandFace = await w.page.evaluate(async () => {
+			await document.fonts.ready;
+			return {
+				check: document.fonts.check('20px "Geist Serif"'),
+				medium: document.fonts.check('500 20px "Geist Serif"'),
+				weights: [...document.fonts].filter((f) => f.family.replaceAll('"', "") === "Geist Serif").map((f) => f.weight),
+				loaded: [...document.fonts].filter((f) => f.family.replaceAll('"', "") === "Geist Serif").map((f) => f.status),
+			};
+		});
+		assert.equal(brandFace.check, true, "Geist Serif is available to the word Namzu");
+		assert.equal(brandFace.medium, true, "Geist Serif has the medium weight the document headings use");
+		assert.deepEqual(brandFace.weights, ["100 900"], "Geist Serif is one variable file");
+		assert.equal(brandFace.loaded.includes("loaded"), true, `a Geist Serif FontFace is loaded (saw ${JSON.stringify(brandFace.loaded)})`);
 
 		// The foot says what the rail said: the name, and the tooltip with the shortcut.
 		await foot.getByRole("button", { name: "Settings", exact: true }).hover();
@@ -172,7 +186,7 @@ test("an update shows in the foot and, collapsed, in the rail, with the same nam
 		await expect(foot.locator("output")).toHaveText("Update downloaded. Restart Namzu to install version 9.9.9.");
 		// Settings first, the update at the far end, one row.
 		const order = await foot.evaluate((el) => [...el.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")));
-		assert.deepEqual(order, ["Settings", label]);
+		assert.deepEqual(order.slice(-2), ["Settings", label], "the update sits after Settings in the foot");
 		await foot.getByRole("button", { name: label }).hover();
 		await expect(w.page.getByText("Update ready — restart to install", { exact: true })).toBeVisible({ timeout: T });
 		await toggle(w).click();
@@ -188,7 +202,7 @@ test("an update shows in the foot and, collapsed, in the rail, with the same nam
 	}
 });
 
-test("Home is the sidebar's New conversation row; on a page with its own sidebar the foot carries Home", { timeout: 280000 }, async () => {
+test("Home is the sidebar's New conversation row, and Settings is a dialog over the frame", { timeout: 280000 }, async () => {
 	const w = await createWorld({ tabs: "hidden" });
 	let failed = true;
 	try {
@@ -196,14 +210,13 @@ test("Home is the sidebar's New conversation row; on a page with its own sidebar
 		await openProject(w);
 		await size(w, 1280, 820);
 		await open(w);
-		await w.page.getByRole("button", { name: "Settings", exact: true }).click();
+		await w.page.locator(".sidebar-foot").getByRole("button", { name: "Settings", exact: true }).click();
 		const sections = w.page.getByRole("navigation", { name: "Settings sections" });
 		await expect(sections).toBeVisible({ timeout: T });
 		await expect(w.page.locator(".navigation-rail")).toHaveCount(0);
-		const foot = w.page.locator(".sidebar-foot");
-		await expect(foot.getByRole("button", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
-		await foot.getByRole("button", { name: "Home", exact: true }).click();
+		await w.page.keyboard.press("Escape");
 		await expect(sections).toHaveCount(0, { timeout: T });
+		await w.page.locator(".sidebar-new-conversation").click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		failed = false;
 	} finally {

@@ -28,12 +28,17 @@ export const ORCHESTRATE_ALIAS_NOTICE =
  * levels, where there is nothing to keep and the sentence is left out.
  */
 export function hypermodeOnMessage(effort: string | undefined, hasLevels = true): string {
-	return `Hypermode is on for this conversation: Namzu will use workflows for substantial tasks.${effortStays(effort, hasLevels)}`
+	return `Hypermode on (this conversation): ${HYPERMODE_SUMMARY}.${effortStays(effort, hasLevels)}`
 }
 
 /** What `/hypermode off` and the picker say. */
 export function hypermodeOffMessage(effort: string | undefined, hasLevels = true): string {
-	return `Hypermode is off: workflows are offered only when you ask for one.${effortStays(effort, hasLevels)}`
+	return `Hypermode off.${effortStays(effort, hasLevels)}`
+}
+
+/** The short tail a level line carries when the same pick also changed hypermode. */
+export function hypermodeTail(enabled: boolean): string {
+	return ` · Hypermode ${enabled ? 'on' : 'off'}`
 }
 
 function effortStays(effort: string | undefined, hasLevels: boolean): string {

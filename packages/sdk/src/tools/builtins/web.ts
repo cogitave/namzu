@@ -57,7 +57,61 @@ const searchInput = z.object({
 		.max(25)
 		.optional()
 		.describe('How many results to return. The provider may return fewer.'),
+	allowed_domains: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Only include search results from these domains (a domain also covers its subdomains), for example ["docs.example.com"]. Cannot be combined with blocked_domains.',
+		),
+	blocked_domains: z
+		.array(z.string())
+		.optional()
+		.describe(
+			'Never include search results from these domains (a domain also covers its subdomains). Cannot be combined with allowed_domains.',
+		),
 })
+
+/** A domain as written by a model: a host, a URL, or `www.`/`*.` prefixed. Undefined when nothing is left. */
+function normalizeDomain(raw: string): string | undefined {
+	let d = raw.trim().toLowerCase()
+	d = d.replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+	d = d.split(/[/?#]/, 1)[0] ?? ''
+	d = d.replace(/^[^@]*@/, '').replace(/:\d+$/, '')
+	d = d
+		.replace(/^\*\./, '')
+		.replace(/^www\./, '')
+		.replace(/\.$/, '')
+	if (d === '') return undefined
+	// The URL parser gives the same (punycode) form hostOf sees, so a Unicode
+	// domain matches the host of a result.
+	try {
+		d = new URL(`http://${d}`).hostname.replace(/\.$/, '')
+	} catch {
+		return undefined
+	}
+	return d === '' ? undefined : d
+}
+
+function hostOf(url: string): string | undefined {
+	try {
+		const host = new URL(url).hostname
+			.toLowerCase()
+			.replace(/^www\./, '')
+			.replace(/\.$/, '')
+		// mailto:, file: and data: addresses have no host and cannot be shown to match a list.
+		return host === '' ? undefined : host
+	} catch {
+		return undefined
+	}
+}
+
+function inDomains(host: string, domains: readonly string[]): boolean {
+	return domains.some((d) => host === d || host.endsWith(`.${d}`))
+}
+
+/** How many results are asked for when a filter will drop some of them. */
+const OVERFETCH_FACTOR = 3
+const OVERFETCH_MAX = 50
 
 export const WEB_FETCH_TOOL_NAME = 'web_fetch'
 export const WEB_SEARCH_TOOL_NAME = 'web_search'
@@ -167,6 +221,10 @@ export const WebFetchTool = defineTool({
 	readOnly: true,
 	destructive: false,
 	concurrencySafe: true,
+	// `url` is a URL, not a command line, so the gate does not split it at `&`
+	// and a rule on it tests it whole; the model-written `prompt` is never part
+	// of what a rule compares.
+	urlArgument: 'url',
 
 	async execute(input, context) {
 		const fetcher = context.web?.fetch
@@ -350,7 +408,7 @@ function redirectNotice(
 export const WebSearchTool = defineTool({
 	name: WEB_SEARCH_TOOL_NAME,
 	description:
-		"Searches the web and returns titles, URLs and the provider's own snippets. A snippet is the provider's summary, not the page: fetch a result with web_fetch before relying on its contents, and do not state something as fact on a snippet alone.",
+		"Searches the web and returns titles, URLs and the provider's own snippets. `allowed_domains` keeps only results from those domains and `blocked_domains` drops results from those domains (a domain also covers its subdomains); set only one of the two in a call. A snippet is the provider's summary, not the page: fetch a result with web_fetch before relying on its contents, and do not state something as fact on a snippet alone.",
 	inputSchema: searchInput,
 	category: 'network',
 	permissions: ['network_access'],
@@ -372,11 +430,50 @@ export const WebSearchTool = defineTool({
 			}
 		}
 
-		const result = await context.web.search.search({
+		if (input.allowed_domains?.length && input.blocked_domains?.length) {
+			return {
+				success: false,
+				output: '',
+				error: 'Error: Cannot specify both allowed_domains and blocked_domains in the same request',
+			}
+		}
+		const allowed = (input.allowed_domains ?? []).map(normalizeDomain)
+		const blocked = (input.blocked_domains ?? []).map(normalizeDomain)
+		if (allowed.includes(undefined) || blocked.includes(undefined)) {
+			return {
+				success: false,
+				output: '',
+				error: 'allowed_domains and blocked_domains entries must be domain names, not empty.',
+			}
+		}
+		const allow = allowed as string[]
+		const block = blocked as string[]
+		const filtering = allow.length > 0 || block.length > 0
+
+		const raw = await context.web.search.search({
 			query: input.query,
-			...(input.limit === undefined ? {} : { limit: input.limit }),
+			...(input.limit === undefined
+				? {}
+				: {
+						limit: filtering
+							? Math.min(Math.max(input.limit * OVERFETCH_FACTOR, input.limit), OVERFETCH_MAX)
+							: input.limit,
+					}),
+			...(allow.length > 0 ? { allowedDomains: allow } : {}),
+			...(block.length > 0 ? { blockedDomains: block } : {}),
 			...(context.abortSignal ? { signal: context.abortSignal } : {}),
 		})
+		let hits = raw.hits
+		if (filtering) {
+			hits = hits.filter((hit) => {
+				const host = hostOf(hit.url)
+				if (host === undefined) return false // an address that cannot be read cannot be shown to be allowed
+				if (allow.length > 0 && !inDomains(host, allow)) return false
+				return !inDomains(host, block)
+			})
+		}
+		if (input.limit !== undefined) hits = hits.slice(0, input.limit)
+		const result = { query: raw.query, hits }
 
 		if (result.hits.length === 0) {
 			// A real answer, and distinct from the refusal above: the search

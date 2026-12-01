@@ -28,7 +28,7 @@ fails before enumeration. Expansion cannot introduce a path outside the root.
 Matching and directory pruning share one parsed, per-path-component grammar,
 including hidden-name behavior in grouped wildcard alternatives.
 
-The tool reports at most 500 paths. It asks the enumerator for one additional
+The tool reports at most 500 paths, newest modification first on the host (a sandbox reports no times and keeps the walk's order). On the host it collects up to 10,000 matches, sorts, then caps, and the notice says how many matched; in a sandbox it asks the enumerator for one additional
 match so the result can distinguish a complete list from a truncated one.
 `data.truncated` and an output notice identify limited or incomplete results.
 A limit is a normal result, not a failure: the 500-path cap, the examined-entry
@@ -36,8 +36,7 @@ bound (see [Ignore files](#ignore-files-and-the-entry-bound)) and a spent time
 budget all return `success: true` with the paths found so far and a note saying
 what was cut. Only a search that ends with nothing found because its time budget
 ran out, or whose walk cannot start, is an error, because "no files" would then
-be untrue. The tool stops itself after 12 seconds, inside its 15-second
-execution deadline, so that it can still return what it has; its abort signal
+be untrue. The tool stops itself after 12 seconds (`NAMZU_SEARCH_TIMEOUT_SECONDS`), inside an execution deadline 3 seconds longer, so that it can still return what it has; its abort signal
 reaches the enumerator. Paths are shown relative to the working directory when
 the file lies under it and absolute otherwise, without a `./` prefix; in a
 sandbox they are relative to the sandbox root.
@@ -77,7 +76,7 @@ Choose a narrow `path` or a directory prefix in `include` to limit traversal.
 Wildcard dotfiles remain included in sandbox Grep searches and excluded on
 the host; explicitly named dotfiles remain searchable on either path.
 
-Grep stops itself after 12 seconds, inside a 15-second execution deadline, and
+Grep stops itself after 12 seconds (`NAMZU_SEARCH_TIMEOUT_SECONDS`), inside an execution deadline 3 seconds longer, and
 after reading 50,000 files. It skips symlink entries, binary contents and files
 larger than 5 MiB (5,242,880 bytes). In a sandboxed walk the enumerator's size
 metadata rejects known oversized files before a read; the host walk reports no
@@ -107,7 +106,7 @@ A full page, a spent time budget with matches, the entry bound, the file bound
 and unreadable files are normal results (`success: true`) with a note saying what
 was cut; `data.truncated` is true, `data.incomplete` is true when the search did
 not reach every file, and the facts carry `limited` or `incomplete`. A file list
-is ordered newest first, so the walk cannot stop at the first page: it reads
+is ordered newest first, and content and count rows by path, so the walk cannot stop at the first page (count mode reads every file): it reads
 until it has `offset + max(head_limit * 4, 1000)` matching files, then sorts and
 pages, and says so; the count includes the offset, so every offset the note offers
 can be served (the newest-first order is among the files read, which can differ

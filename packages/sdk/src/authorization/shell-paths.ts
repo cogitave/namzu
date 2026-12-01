@@ -1011,6 +1011,382 @@ function touchOperands(args: Args): ShellWord[] {
 	return out
 }
 
+/** The value of a flag that may be attached (`-oX`, `--output=X`) or separate (`-o X`). */
+function flagValues(args: Args, short: string, long: readonly string[]): ShellWord[] {
+	const out: ShellWord[] = []
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i] as ShellWord
+		const text = arg.value
+		if (text === '--') break
+		if (text.startsWith('--')) {
+			const eq = text.indexOf('=')
+			const name = eq >= 0 ? text.slice(0, eq) : text
+			if (!long.includes(name)) continue
+			if (eq >= 0) out.push(derived(arg, text.slice(eq + 1)))
+			else if (args[i + 1] !== undefined) out.push(args[i + 1] as ShellWord)
+			continue
+		}
+		if (text.startsWith('-') && text.length > 1 && short !== '') {
+			const at = text.indexOf(short, 1)
+			if (at < 0) continue
+			const rest = text.slice(at + 1)
+			if (rest !== '') out.push(derived(arg, rest))
+			else if (args[i + 1] !== undefined) out.push(args[i + 1] as ShellWord)
+		}
+	}
+	return out
+}
+
+/** Whether any short flag cluster holds one of `letters` (`-xf`, `-x`). */
+function hasShort(args: Args, letters: string): boolean {
+	return args.some(
+		(a) =>
+			!a.value.startsWith('--') &&
+			a.value.startsWith('-') &&
+			[...letters].some((l) => a.value.slice(1).includes(l)),
+	)
+}
+
+/**
+ * Positional arguments once the value of every option that takes one is
+ * skipped. `valuedLong` are `--name VALUE` options (`--name=VALUE` is one
+ * word and never needs skipping); `valuedShort` letters take the rest of the
+ * cluster or, when last, the next word. An option not named here is a switch.
+ */
+function operandsSkippingValues(
+	args: Args,
+	valuedLong: ReadonlySet<string>,
+	valuedShort: string,
+): ShellWord[] {
+	const out: ShellWord[] = []
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i] as ShellWord
+		const text = arg.value
+		if (text === '--') {
+			out.push(...args.slice(i + 1))
+			break
+		}
+		if (text === '-' || !text.startsWith('-')) {
+			out.push(arg)
+		} else if (text.startsWith('--')) {
+			if (!text.includes('=') && valuedLong.has(text)) i += 1
+		} else {
+			for (let j = 1; j < text.length; j += 1) {
+				if (valuedShort.includes(text[j] as string)) {
+					if (j === text.length - 1) i += 1
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+const GIT_CLONE_VALUED = set(
+	'--depth',
+	'--branch',
+	'--origin',
+	'--config',
+	'--template',
+	'--reference',
+	'--reference-if-able',
+	'--separate-git-dir',
+	'--jobs',
+	'--filter',
+	'--upload-pack',
+	'--server-option',
+	'--shallow-since',
+	'--shallow-exclude',
+	'--bundle-uri',
+	'--ref-format',
+	'--object-format',
+	'--revision',
+)
+const GIT_INIT_VALUED = set(
+	'--template',
+	'--initial-branch',
+	'--object-format',
+	'--separate-git-dir',
+	'--ref-format',
+)
+const RSYNC_VALUED = set(
+	'--exclude',
+	'--include',
+	'--filter',
+	'--exclude-from',
+	'--include-from',
+	'--rsh',
+	'--rsync-path',
+	'--log-file',
+	'--backup-dir',
+	'--partial-dir',
+	'--temp-dir',
+	'--files-from',
+	'--port',
+	'--bwlimit',
+	'--max-size',
+	'--min-size',
+	'--timeout',
+	'--compare-dest',
+	'--copy-dest',
+	'--link-dest',
+	'--suffix',
+	'--chmod',
+	'--chown',
+	'--usermap',
+	'--groupmap',
+	'--block-size',
+	'--compress-level',
+	'--skip-compress',
+	'--address',
+	'--sockopts',
+	'--out-format',
+	'--info',
+	'--debug',
+	'--read-batch',
+	'--write-batch',
+	'--only-write-batch',
+	'--password-file',
+	'--protocol',
+	'--iconv',
+	'--max-delete',
+	'--modify-window',
+	'--checksum-seed',
+	'--stop-after',
+	'--stop-at',
+	'--early-input',
+	'--outbuf',
+)
+
+/**
+ * The places a program writes through an output flag or a destination operand,
+ * for the programs that download, copy or unpack. None of them is in the
+ * reading table, and each can plant a file at a path the line names. One that
+ * downloads or unpacks into the current directory when it is given no
+ * destination reports `.`.
+ */
+function outputTargets(program: string, args: Args): ShellWord[] {
+	const dot = word('.')
+	switch (program) {
+		case 'curl': {
+			const out = flagValues(args, 'o', ['--output'])
+			out.push(...flagValues(args, 'D', ['--dump-header']))
+			out.push(...flagValues(args, 'c', ['--cookie-jar']))
+			out.push(...flagValues(args, '', ['--output-dir', '--trace', '--trace-ascii', '--stderr']))
+			if (hasShort(args, 'O') || args.some((a) => a.value === '--remote-name')) out.push(dot)
+			return out
+		}
+		case 'wget': {
+			const document = flagValues(args, 'O', ['--output-document'])
+			const out = [...document]
+			out.push(...flagValues(args, 'P', ['--directory-prefix']))
+			out.push(...flagValues(args, 'o', ['--output-file']))
+			out.push(...flagValues(args, 'a', ['--append-output']))
+			out.push(...flagValues(args, '', ['--save-cookies']))
+			if (document.length === 0) out.push(dot)
+			return out
+		}
+		case 'dd':
+			return args.filter((a) => a.value.startsWith('of=')).map((a) => derived(a, a.value.slice(3)))
+		case 'install':
+			return [...copyOperands(args).map((operand) => operand.word), ...(hasShort(args, 'd') ? operands(args) : [])]
+		case 'rsync': {
+			const rest = operandsSkippingValues(args, RSYNC_VALUED, 'eTBMfgp'.replace(/[gp]/g, ''))
+			return rest.length > 1 ? [rest[rest.length - 1] as ShellWord] : []
+		}
+		case 'tar': {
+			const out = [...flagValues(args, 'C', ['--directory'])]
+			const first = args[0]?.value ?? ''
+			const old = !first.startsWith('-') && /^[A-Za-z]+$/.test(first) ? first : ''
+			const has = (letter: string): boolean => old.includes(letter) || hasShort(args, letter)
+			const extracts = has('x') || args.some((a) => a.value === '--extract' || a.value === '--get')
+			const creates = has('c') || args.some((a) => a.value === '--create')
+			if (extracts && out.length === 0) out.push(dot)
+			const rewrites =
+				has('r') ||
+				has('u') ||
+				has('A') ||
+				args.some((a) => /^--(?:append|update|catenate|concatenate|delete)$/.test(a.value))
+			if (creates || rewrites) {
+				out.push(...flagValues(args, 'f', ['--file']))
+				const named = args[1]
+				if (old.includes('f') && named !== undefined) out.push(named)
+			}
+			return out
+		}
+		case 'unzip': {
+			const lists = args.some((a) => {
+				if (a.value.startsWith('--') || !a.value.startsWith('-')) return false
+				for (const letter of a.value.slice(1)) {
+					if ('dxP'.includes(letter)) return false
+					if ('lptvZ'.includes(letter)) return true
+				}
+				return false
+			})
+			if (lists) return []
+			const out = flagValues(args, 'd', [])
+			return out.length > 0 ? out : [dot]
+		}
+		case 'git': {
+			const valued = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
+			let index = 0
+			let base = ''
+			const hooked: ShellWord[] = []
+			while (index < args.length && (args[index] as ShellWord).value.startsWith('-')) {
+				const flag = (args[index] as ShellWord).value
+				index += 1
+				if (valued.has(flag) && index < args.length) {
+					if (flag === '-C') base = (args[index] as ShellWord).value
+					if (
+						flag === '-c' &&
+						/^core\.(?:hookspath|fsmonitor|sshcommand|pager|editor)=/i.test(
+							(args[index] as ShellWord).value,
+						)
+					) {
+						hooked.push(word('.git/hooks'))
+					}
+					index += 1
+				}
+			}
+			const sub = args[index]?.value
+			const place = (target: ShellWord | undefined): ShellWord => {
+				const value = target?.value ?? '.'
+				const placed =
+					base === '' || value.startsWith('/') || value.startsWith('~')
+						? value
+						: `${base.replace(/\/+$/, '')}/${value}`
+				return target === undefined ? word(placed) : derived(target, placed)
+			}
+			const tail = args.slice(index + 1)
+			if (sub === 'clone' || sub === 'init') {
+				const rest = operandsSkippingValues(
+					tail,
+					sub === 'clone' ? GIT_CLONE_VALUED : GIT_INIT_VALUED,
+					sub === 'clone' ? 'bocju' : 'b',
+				)
+				// A clone names its destination last; one operand is only the source.
+				const target =
+					sub === 'clone' ? (rest.length > 1 ? rest[rest.length - 1] : undefined) : rest[0]
+				return [...hooked, place(target)]
+			}
+			if (sub === 'config') {
+				const file = flagValues(tail, 'f', ['--file'])
+				if (file.length > 0) return [...hooked, ...file.map((f) => place(f))]
+				const reads = tail.some((a) =>
+					/^(?:--get|--get-all|--get-regexp|--get-urlmatch|--list|-l|--show-origin|--show-scope|--name-only)$/.test(
+						a.value,
+					),
+				)
+				const given = operandsSkippingValues(
+					tail,
+					set('--file', '--blob', '--type', '--default'),
+					'f',
+				)
+				const writes = tail.some((a) =>
+					/^(?:--add|--unset|--unset-all|--replace-all|--edit|-e|--rename-section|--remove-section)$/.test(
+						a.value,
+					),
+				)
+				const risky =
+					/^(?:core|alias|credential|filter|include|includeif|url|protocol|gpg|diff|merge|pager|sequence|uploadpack|receive|http|ssh|safe|submodule)\./i.test(
+						given[0]?.value ?? '',
+					) ||
+					/\.(?:command|cmd|driver|textconv|program|sshcommand|helper|path)$/i.test(
+						given[0]?.value ?? '',
+					)
+				if (!reads && (writes || given.length >= 2) && risky) {
+					return [...hooked, place(word('.git/config'))]
+				}
+				return hooked
+			}
+			if (sub === 'archive')
+				return [...hooked, ...flagValues(tail, 'o', ['--output']).map((f) => place(f))]
+			if (sub === 'bundle' && tail[0]?.value === 'create' && tail[1] !== undefined) {
+				return [...hooked, place(tail[1])]
+			}
+			if (sub === 'worktree' && tail[0]?.value === 'add') {
+				const dest = operandsSkippingValues(tail.slice(1), set('--reason'), 'bB')[0]
+				return [...hooked, ...(dest !== undefined ? [place(dest)] : [])]
+			}
+			return hooked
+		}
+		case 'ln': {
+			const into = flagValues(args, 't', ['--target-directory'])
+			if (into.length > 0) return into
+			const rest = operandsSkippingValues(args, set('--suffix'), 'S')
+			return rest.length > 0 ? [rest.length > 1 ? (rest[rest.length - 1] as ShellWord) : dot] : []
+		}
+		case 'zip': {
+			const out = flagValues(args, 'O', ['--output-file'])
+			if (out.length > 0) return out
+			const first = operandsSkippingValues(
+				args,
+				set('--temp-path', '--password'),
+				'btnPpdf'.replace(/[pdf]/g, ''),
+			)[0]
+			return first === undefined ? [] : [first]
+		}
+		case 'patch': {
+			const out = flagValues(args, 'o', ['--output'])
+			if (out.length > 0) return out
+			const first = operandsSkippingValues(
+				args,
+				set(
+					'--strip',
+					'--input',
+					'--directory',
+					'--reject-file',
+					'--backup-prefix',
+					'--suffix',
+					'--basename-prefix',
+					'--fuzz',
+					'--version-control',
+				),
+				'pidDrBVYzF',
+			)[0]
+			return first === undefined ? [] : [first]
+		}
+		case 'truncate':
+			return operandsSkippingValues(args, set('--size', '--reference', '--io-blocks'), 'sr')
+		case 'perl': {
+			const inPlace = args.some((a) => /^-[A-Za-z0-9]*i/.test(a.value) && !a.value.startsWith('--'))
+			if (!inPlace) return []
+			const script = args.some(
+				(a) => /^-[A-Za-z0-9]*[eE]/.test(a.value) && !a.value.startsWith('--'),
+			)
+			const files = operandsSkippingValues(args, set(), 'eEIMmxCl'.replace(/[Cl]/g, ''))
+			return script ? files : files.slice(1)
+		}
+		case 'sort':
+			return flagValues(args, 'o', ['--output'])
+		case 'openssl':
+			return args.flatMap((a, i) =>
+				['-out', '-keyout', '-outform'].includes(a.value) &&
+				a.value !== '-outform' &&
+				args[i + 1] !== undefined
+					? [args[i + 1] as ShellWord]
+					: [],
+			)
+		case 'ssh-keygen': {
+			const key = flagValues(args, 'f', [])
+			return key.flatMap((k) => [k, derived(k, `${k.value}.pub`)])
+		}
+		case 'find':
+			return args.flatMap((a, i) =>
+				/^-f(?:print|print0|printf|ls)$/.test(a.value) && args[i + 1] !== undefined
+					? [args[i + 1] as ShellWord]
+					: [],
+			)
+		case 'aria2c':
+			return [
+				...flagValues(args, 'd', ['--dir']),
+				...flagValues(args, '', ['--out', '--log', '--save-cookies', '--save-session']),
+			]
+		default:
+			return []
+	}
+}
+
 /** Commands that create or change what their operands name. `sed` is added per call when it edits in place. */
 const WRITERS = new Set(['mkdir', 'touch', 'rm', 'rmdir', 'tee'])
 
@@ -1076,6 +1452,16 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 					...(directory !== undefined ? { directory } : {}),
 				})
 			}
+		}
+		for (const arg of outputTargets(program, args)) {
+			if (arg.value === '' || arg.value === '-' || isHarmlessTarget(arg.value)) continue
+			uses.push({
+				path: arg.value,
+				access: 'write',
+				via: program,
+				unresolved: expandsAtRuntime(arg),
+				...(directory !== undefined ? { directory } : {}),
+			})
 		}
 		if (program === 'mv' || program === 'cp') {
 			// `mv` removes its sources, so each is a write; `cp` leaves its sources

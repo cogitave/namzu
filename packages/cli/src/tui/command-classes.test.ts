@@ -41,6 +41,7 @@ describe('what the model may do with each slash command', () => {
 		expect(names('confirm')).toEqual(
 			[
 				'abandon',
+				'autocompact',
 				'branch',
 				'btw',
 				'checkpoint',
@@ -93,7 +94,9 @@ describe('what the model may do with each slash command', () => {
 				'plugins',
 				'settings',
 				'setup',
+				'stop',
 				'team',
+				'tell',
 				'terminal setup',
 				'unarchive',
 			].sort(),

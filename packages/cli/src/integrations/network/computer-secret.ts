@@ -9,6 +9,8 @@ import {
 	resolveComputerSecret,
 } from '@namzu/sdk'
 
+import { freshWindowsProfile } from '../providers/windows-home.js'
+
 /** The real file system and process calls behind `resolveComputerSecret`. */
 export function systemSecretDeps(harden: (dir: string) => void): ResolveSecretDeps {
 	return {
@@ -32,19 +34,23 @@ export function systemSecretDeps(harden: (dir: string) => void): ResolveSecretDe
 			await writeFile(path, text, { mode: 0o600 })
 		},
 		exec: (command, args) =>
-			new Promise((resolve) => {
-				try {
-					// A short real wait on a real child process; nothing depends on it finishing.
-					execFile(
-						command,
-						[...args],
-						{ timeout: 4000, windowsHide: true, cwd: '/mnt/c' },
-						(error, stdout) => resolve(error ? undefined : String(stdout).trim()),
-					)
-				} catch {
-					resolve(undefined)
-				}
-			}),
+			// The paired Windows profile is asked once per process, by absolute path, and shared
+			// with provider discovery: no second spawn and no PATH lookup for it.
+			command === 'cmd.exe' && args.join(' ') === '/c echo %USERPROFILE%'
+				? freshWindowsProfile().then((profile) => profile ?? undefined)
+				: new Promise((resolve) => {
+						try {
+							// A short real wait on a real child process; nothing depends on it finishing.
+							execFile(
+								command,
+								[...args],
+								{ timeout: 4000, windowsHide: true, cwd: '/mnt/c' },
+								(error, stdout) => resolve(error ? undefined : String(stdout).trim()),
+							)
+						} catch {
+							resolve(undefined)
+						}
+					}),
 	}
 }
 
