@@ -405,7 +405,8 @@ unsigned NSIS installer, without the Pal computer image. Then `install-smoke` ru
 3. polls the app's own log, `%APPDATA%\Namzu\logs\desktop.ndjson`, up to 240 seconds, until it holds
    `window_shown`, `cli_started` and `engine_ready`. Each poll fails the run at once if the process has
    exited, if the log holds `startup_failed`, `unhandled_error`, `ipc_failed`, `cli_closed`,
-   `cli_transport_failed`, `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
+   `cli_transport_failed` (an `ipc_failed` for the Pal list refused with `authentication-failed` is the signed-out
+   app working as designed and is let through), `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
    `project_restore_failed`, or if an error dialog of the app or Windows Error Reporting is on screen;
 4. takes a screenshot of the window, closes the window, stops the app by its process id if it does not
    exit by itself, and checks the log has no `unhandled_error` or `shutdown_failed`;
@@ -413,9 +414,10 @@ unsigned NSIS installer, without the Pal computer image. Then `install-smoke` ru
    was kept.
 
 The accounts are `plain` (the runner's own) and `turkish`, a new standard local account named
-`Test Kullan<dotless i>c<dotless i> <S with cedilla>` started with `Start-Process -Credential
--LoadUserProfile` (`install-smoke-as-user.ps1`), so the install folder, the app data folder and the Namzu
-home all hold a space and Turkish letters. Each uploads `install-smoke-<account>`: `smoke.log`,
+`Test Kullan<dotless i>c<dotless i> <S with cedilla>` run as a scheduled task of that account
+(`install-smoke-as-user.ps1`, which gives it the batch logon right and builds its profile), so the install folder, the app data folder and the Namzu
+home all hold a space and Turkish letters. A task has no screen of its own, so that account's screenshot is
+best effort (the window paints itself into a picture when it can) while the plain account's is required. Each uploads `install-smoke-<account>`: `smoke.log`,
 `result.json`, `logs/` (the app's two log files) and the screenshots.
 
 What it does not prove: SmartScreen's "unknown publisher" page and antivirus on a person's PC (the
