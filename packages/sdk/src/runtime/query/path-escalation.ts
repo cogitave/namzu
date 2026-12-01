@@ -22,6 +22,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { isProtectedPath } from '../../authorization/protected-paths.js'
+import { isReadOnlyCommandLine } from '../../authorization/readonly-commands.js'
 import { dangerousRemoval } from '../../authorization/removal.js'
 import type { ShellDialect } from '../../authorization/shell-lexer.js'
 import { readShellLine, shellPathAccess } from '../../authorization/shell-paths.js'
@@ -183,7 +184,26 @@ export function expandBraces(value: string, limit = 16): string[] {
  * its own, and the braced form carries its own braces, so `${PWD:-x}` — which
  * decides its value at run time — matches neither.
  */
-const WORKING_DIRECTORY_VARIABLE = /\$(?:\{PWD\}|PWD(?![A-Za-z0-9_]))/g
+const WORKING_DIRECTORY_VARIABLE = /\$(?:\{PWD\}|PWD(?![A-Za-z0-9_]))/
+
+/** Whether `$PWD` or `${PWD}` appears outside double and single quotes. */
+function hasUnquotedWorkingDirectory(line: string): boolean {
+	let single = false
+	let double = false
+	for (let i = 0; i < line.length; i += 1) {
+		const c = line[i] as string
+		if (c === '\\' && !single) {
+			i += 1
+			continue
+		}
+		if (c === "'" && !double) single = !single
+		else if (c === '"' && !single) double = !double
+		else if (c === '$' && !single && !double) {
+			if (/^\$(?:\{PWD\}|PWD(?![A-Za-z0-9_]))/.test(line.slice(i))) return true
+		}
+	}
+	return false
+}
 
 /**
  * The path a use names with `~` and the variables whose value is known before
@@ -217,7 +237,7 @@ function settle(
 	const spelled =
 		startDirectory === undefined
 			? value
-			: value.replace(WORKING_DIRECTORY_VARIABLE, () => startDirectory)
+			: value.replace(new RegExp(WORKING_DIRECTORY_VARIABLE, 'g'), () => startDirectory)
 	const spelledOut = spelled !== value
 	if (spelledOut && /[$`]/.test(spelled)) return { unresolved: true }
 	if (spelled === '~') return spelledOut ? { path: home, resolved: true } : { path: home }
@@ -274,12 +294,19 @@ export async function shellEscalations(
 	const reads =
 		line.split('$NAMZU_SCRATCH').length - 1 + (line.split('${NAMZU_SCRATCH}').length - 1)
 	const scratch = mentions === reads ? context.scratchpadDirectory : undefined
-	// `$PWD` names the starting directory only while the line leaves PWD alone:
-	// `PWD=/etc`, `export PWD=...`, `read PWD`, `for PWD in ...` and `declare PWD=...`
-	// each mention it without reading it, which hands it back to run time.
-	const pwdMentions = line.split('PWD').length - 1
-	const pwdReads = (line.match(WORKING_DIRECTORY_VARIABLE) ?? []).length
-	const pwdHeld = pwdMentions === pwdReads
+	// `$PWD` is read as the start directory only for a line the read-only
+	// recogniser accepts: every command on it is a known reader, it assigns
+	// nothing, and it never runs `cd`, `eval`, `source` or a function, so
+	// nothing before the use can have changed the variable. Any other line
+	// keeps `$PWD` as a word decided at run time, so a write through it is
+	// asked about. An unquoted use is also left alone when the directory holds
+	// a space or a glob character, since splitting and globbing would then
+	// change which paths the word names.
+	const pwdHeld =
+		cwd !== undefined &&
+		WORKING_DIRECTORY_VARIABLE.test(line) &&
+		isReadOnlyCommandLine(line, dialect) &&
+		(!/[\s*?[]/.test(cwd) || !hasUnquotedWorkingDirectory(line))
 	if (cwd !== undefined) {
 		// A link made earlier in this very line leads somewhere that cannot be
 		// read before the line runs: `ln -s /etc l && cd l && echo x > passwd`

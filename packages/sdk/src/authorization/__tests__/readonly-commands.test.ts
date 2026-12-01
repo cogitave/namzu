@@ -317,6 +317,20 @@ describe('the working-directory variable names the start directory', () => {
 		['the variable as the program', '"$PWD/x"'],
 		['a cd before it, which moves what the variable names', 'cd sub && cat "$PWD/x"'],
 		['a rider after it', 'cat "$PWD/x"; rm -rf y'],
+		['an assignment of it', 'PWD=/etc cat "$PWD/x"'],
+		['an assignment before it', 'PWD=/etc; cat "$PWD/x"'],
+		['an export of it', 'export PWD=/etc && cat "$PWD/x"'],
+		['a quoted export of it', 'export "PWD=/etc" && cat "$PWD/x"'],
+		['a read into it', 'read PWD; cat "$PWD/x"'],
+		['a loop over it', 'for PWD in /etc; do cat $PWD/hosts; done'],
+		['a declaration of it', 'declare PWD=/etc; cat "$PWD/x"'],
+		['an eval before it', 'eval "PWD=/etc"; cat "$PWD/x"'],
+		['a source before it', 'source ./env.sh; cat "$PWD/x"'],
+		['a printf into it', 'printf -v PWD /etc; cat "$PWD/x"'],
+		['a function around it', 'f() { PWD=/etc; }; f; cat "$PWD/x"'],
+		['a pushd before it', 'pushd /etc && cat "$PWD/x"'],
+		['a popd before it', 'popd && cat "$PWD/x"'],
+		['a cd before it', 'cd /etc; cat "$PWD/x"'],
 	])('refuses %s', (_why, line) => {
 		expect(allowed(line)).toBe(false)
 	})

@@ -76,39 +76,49 @@ describe('what a shell line reaches', () => {
 		expect(found.outsidePaths.length).toBe(2)
 	})
 
-	it('reads the working-directory variable as the directory the line starts in', async () => {
+	it('reads the working-directory variable as the directory the line starts in for a read-only line', async () => {
 		const out = join(worktree, '..', 'secret')
-		// A path climbed out of the roots through the variable is asked about
-		// where the spelled-out path is, for a read and for a write alike.
 		const through = await reach('cat "$PWD/../secret"')
 		expect(through.outsidePaths).toEqual((await reach(`cat ${out}`)).outsidePaths)
 		expect(through.outsidePaths).toEqual([out])
-		expect((await reach('printf a > "$PWD/../../etc/x"')).outsidePaths).not.toEqual([])
-		// The braced spelling and an unquoted one read the same way, and so does
-		// a word carrying the variable in the middle rather than at its start.
 		expect((await reach('cat "${PWD}/../secret"')).outsidePaths).toEqual([out])
 		expect((await reach('cat $PWD/../secret')).outsidePaths).toEqual([out])
-		expect((await reach('printf a > x/"$PWD"/out')).outsidePaths).toEqual([])
-		// A path that stays inside is left alone, and a `cd` through the variable
-		// out of the roots is asked about.
-		expect((await reach('cat "$PWD/src/a.ts"')).outsidePaths).toEqual([])
-		expect((await reach('cd "$PWD/.." && cat ../x')).outsidePaths).not.toEqual([])
-		// After a `cd` the variable no longer names the start directory, so a write
-		// through it is decided at run time and asked about.
-		expect((await reach('cd src && printf a > "$PWD/x"')).outsidePaths).not.toEqual([])
+		// Plain read-only lines inside the roots are left alone.
+		for (const line of ['cat "$PWD/README.md"', 'ls $PWD', 'grep -r foo "$PWD/src"']) {
+			const found = await reach(line)
+			expect(found.outsidePaths, line).toEqual([])
+			expect(found.protectedPaths, line).toEqual([])
+		}
 	})
 
-	it('hands the variable back to run time when the line assigns it', async () => {
+	it('leaves the variable to run time on every line the read-only recogniser does not accept', async () => {
 		for (const line of [
 			'PWD=/etc; rm "$PWD/x"',
-			'export PWD=/etc && rm "$PWD/x"',
-			'PWD=/etc; echo x > $PWD/hosts',
-			'read PWD; echo x > $PWD/hosts',
+			'rm "$PWD/x"',
+			'export PWD=/etc && echo x > $PWD/hosts',
+			'export "PWD=/etc"; echo x > "$PWD/hosts"',
+			'read P\\WD; echo x > "$PWD/hosts"',
 			'for PWD in /etc; do echo x > $PWD/hosts; done',
 			'declare PWD=/etc; echo x > "$PWD/hosts"',
+			'eval "PWD=/etc"; echo x > "$PWD/hosts"',
+			'printf -v PWD /etc; echo x > "$PWD/hosts"',
+			'f() { PWD=/etc; }; f; echo x > "$PWD/hosts"',
+			'cd /etc; rm "$PWD/x"',
+			'cd src && printf a > "$PWD/x"',
+			'echo x > "$PWD/inside"',
 		]) {
 			expect((await reach(line)).outsidePaths, line).not.toEqual([])
 		}
+	})
+
+	it('does not resolve an unquoted variable when the start directory holds a space', async () => {
+		const spaced = join(base, 'a dir')
+		mkdirSync(spaced, { recursive: true })
+		const reachFrom = (line: string) =>
+			shellEscalations(line, 'bash', { roots: [spaced], cwd: spaced, reviewOutside: true })
+		expect((await reachFrom('echo x > $PWD/hosts')).outsidePaths).not.toEqual([])
+		expect((await reachFrom('cat $PWD/x')).outsidePaths).toEqual([])
+		expect((await reachFrom('cat "$PWD/x"')).outsidePaths).toEqual([])
 	})
 
 	it('reports nothing outside the roots when the turn does not review them, but still the floors', async () => {
