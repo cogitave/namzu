@@ -242,3 +242,16 @@ it('refuses an unreadable standard input', async () => {
 	expect(result.stderr).toContain('Could not read standard input')
 	expect(existsSync(join(home, 'config.yaml'))).toBe(false)
 })
+
+it('keeps a server called json reachable with -- when its command ends in -', async () => {
+	const { home, invoke } = setup()
+	// the command after -- belongs to a server named json, and its last argument is a literal -
+	expect((await invoke('add', 'json', '--', 'node', '-')).code).toBe(0)
+	// the same words in the JSON slot read the object from standard input for a server named node
+	piped('{"command":"node","args":["stdin.js"]}')
+	expect((await invoke('add', 'json', 'node', '-')).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
+		json: { command: 'node', args: ['-'] },
+		node: { command: 'node', args: ['stdin.js'] },
+	})
+})

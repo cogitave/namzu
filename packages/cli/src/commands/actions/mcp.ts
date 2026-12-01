@@ -27,7 +27,7 @@ export const MCP_ACTIONS: readonly ActionHelp[] = [
 		path: ['add'],
 		operands: '<name> [url] [-- <command> [arguments...]]',
 		summary:
-			'Add a tool server: an HTTP address, or a command after --. "add json <name> <json>" takes one .mcp.json entry, or "add json <name> -" reads it from standard input.',
+			'Add a tool server: an HTTP address, or a command after --. "add json <name> <json>" takes one .mcp.json entry; "add json <name> -" reads that object from standard input, and a server called json needs its command after -- (namzu mcp add json -- node -).',
 		flags: [
 			SCOPE,
 			{ flag: '-t, --transport <stdio|http>', description: 'What kind of server (default stdio).' },
