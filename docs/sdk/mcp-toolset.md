@@ -89,7 +89,10 @@ becomes a union of those shapes rather than an empty object. Each branch and
 its properties reach the model, and the validator accepts a call matching any
 one branch, so a server that spelled out two alternative payloads is no longer
 described as taking no arguments. A branch written without an explicit
-`type: 'object'` is read as the object its `properties` describe.
+`type: 'object'` is read as the object its `properties` describe. Providers
+refuse a root without `type: "object"`, so the model is shown one flat object
+holding every branch's properties (requiring only what every branch requires)
+while the union stays the validator.
 
 ## Tool call progress
 

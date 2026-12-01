@@ -515,6 +515,40 @@ function mergeAllOf(members: readonly unknown[], parent: Record<string, unknown>
 
 type JsonRecord = Record<string, unknown>
 
+/**
+ * The model-facing form of a root `anyOf`/`oneOf`: one object holding every
+ * member's properties, requiring only what every member requires. The union
+ * itself stays the validator. Returns undefined when the root is no union.
+ */
+export function flattenRootUnion(schema: MCPJsonSchema): JsonRecord | undefined {
+	const inlined = inlineSchemaRefs(schema as unknown as Record<string, unknown>)
+	const own = inlined.properties as JsonRecord | undefined
+	if (own !== undefined && Object.keys(own).length > 0) return undefined
+	const members = (inlined.anyOf ?? inlined.oneOf) as unknown[] | undefined
+	if (!Array.isArray(members) || members.length === 0) return undefined
+
+	const properties: JsonRecord = {}
+	let required: string[] | undefined
+	for (const raw of members) {
+		if (typeof raw !== 'object' || raw === null) continue
+		const member = Array.isArray((raw as JsonRecord).allOf)
+			? mergeAllOf((raw as JsonRecord).allOf as unknown[], raw as JsonRecord)
+			: (raw as JsonRecord)
+		for (const [key, value] of Object.entries(
+			(member.properties as JsonRecord | undefined) ?? {},
+		)) {
+			if (!(key in properties)) properties[key] = value
+		}
+		const req = (member.required as string[] | undefined) ?? []
+		required = required === undefined ? [...req] : required.filter((key) => req.includes(key))
+	}
+	return {
+		type: 'object',
+		properties,
+		...(required && required.length > 0 ? { required } : {}),
+	}
+}
+
 /** What `z.literal` takes. */
 type LiteralValue = string | number | bigint | boolean | null | undefined
 
@@ -563,6 +597,7 @@ export function mcpToolToToolDefinition(
 	maxRetries?: number,
 ): ToolDefinition {
 	const inputSchema = mcpJsonSchemaToZod(tool.inputSchema)
+	const flatModelSchema = flattenRootUnion(tool.inputSchema)
 	// A call the client keeps alive on progress must not be cut by the
 	// executor's own per-tool deadline (120 s unless the host says otherwise)
 	// first. Only with `resetTimeoutOnProgress`; otherwise no `timeoutMs`, so
@@ -600,6 +635,10 @@ export function mcpToolToToolDefinition(
 			? `[MCP:${serverName}] ${tool.description}`
 			: `[MCP:${serverName}] ${tool.name}`,
 		inputSchema,
+		// A root union is validated through `inputSchema` (the union), but the
+		// model is shown one flat object: providers refuse a root without
+		// `type: "object"`, and one such tool would fail every turn.
+		...(flatModelSchema ? { modelInputSchema: flatModelSchema } : {}),
 		// Carried as the server wrote it. It is shown to the model, never
 		// validated here, so rebuilding it would only lose fidelity.
 		...(tool.outputSchema

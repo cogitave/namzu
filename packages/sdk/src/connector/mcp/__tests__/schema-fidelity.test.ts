@@ -4,7 +4,7 @@ import { findPortableSchemaViolations } from '../../../registry/tool/portable.js
 import { renderToolSchema } from '../../../registry/tool/schema.js'
 
 import type { MCPJsonSchema } from '../../../types/connector/index.js'
-import { mcpJsonSchemaToZod } from '../adapter.js'
+import { flattenRootUnion, mcpJsonSchemaToZod, mcpToolToToolDefinition } from '../adapter.js'
 import { inlineSchemaRefs } from '../schema-refs.js'
 
 /**
@@ -323,6 +323,50 @@ describe('root unions', () => {
 		expect(members[0].properties.query.type).toBe('string')
 		expect(members[1].properties.url.type).toBe('string')
 		expect(findPortableSchemaViolations(wire)).toEqual([])
+	})
+
+	it('shows the model one flat object, because a wire refuses a typeless root', () => {
+		const flat = flattenRootUnion(
+			asSchema({
+				anyOf: [
+					{
+						type: 'object',
+						properties: { query: { type: 'string' }, limit: { type: 'integer' } },
+						required: ['query', 'limit'],
+					},
+					{
+						properties: { url: { type: 'string' }, limit: { type: 'integer' } },
+						required: ['url', 'limit'],
+					},
+				],
+			}),
+		) as RenderedSchema
+		expect(flat.type).toBe('object')
+		expect(Object.keys(flat.properties).sort()).toEqual(['limit', 'query', 'url'])
+		expect(flat.required).toEqual(['limit'])
+		expect(flat.anyOf).toBeUndefined()
+		expect(findPortableSchemaViolations(flat)).toEqual([])
+		expect(
+			flattenRootUnion(asSchema({ type: 'object', properties: { a: { type: 'string' } } })),
+		).toBeUndefined()
+	})
+
+	it('a bridged tool with a root union carries the flat model schema', () => {
+		const def = mcpToolToToolDefinition(
+			{
+				name: 't',
+				inputSchema: asSchema({
+					anyOf: [
+						{ type: 'object', properties: { query: { type: 'string' } } },
+						{ type: 'object', properties: { url: { type: 'string' } } },
+					],
+				}),
+			},
+			{} as never,
+			'srv',
+		)
+		expect(def.modelInputSchema?.type).toBe('object')
+		expect(def.inputSchema.safeParse({ url: 'x' }).success).toBe(true)
 	})
 
 	it('resolves refs inside a branch', () => {
