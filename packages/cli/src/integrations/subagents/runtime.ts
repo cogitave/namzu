@@ -2185,7 +2185,20 @@ export async function createSubagentRuntime(
 					launched: true,
 				}
 			}
-			return completedAgentResult(outcome.handle, publicTaskId(outcome.handle.taskId))
+			// A child whose own turn stopped short is asked once more, in its own
+			// conversation, for the whole answer in brief; the partial tail is
+			// reported only when that second attempt also stops short.
+			return completedAgentResultAfterBriefAsk(
+				outcome.handle,
+				publicTaskId(outcome.handle.taskId),
+				(stopped) =>
+					askFinishedChildAgain(
+						stopped,
+						BRIEF_WHOLE_ANSWER_MESSAGE,
+						context.turnId,
+						context.abortSignal,
+					),
+			)
 		},
 	})
 	const launchWorkflowAgent = async (launch: WorkflowAgentLaunch): Promise<WorkflowAgentResult> => {
@@ -3475,6 +3488,80 @@ export async function createSubagentRuntime(
 		}
 	}
 
+	/**
+	 * Run one more turn of a finished child whose own turn stopped short, in the
+	 * child's own conversation and under this turn's authority, and hand back the
+	 * handle it settled on. `undefined` when the child cannot be asked again — an
+	 * isolated checkout, a stopped child, a task this conversation no longer
+	 * retains — and the caller then reports the partial tail it already has.
+	 *
+	 * Narrower than `send_message`'s resume, and deliberately so: this runs
+	 * inside the delegating call, so its completion is that call's tool result
+	 * and never a task notification. The child's row records the run that
+	 * finished; the retry is part of the same delegating call.
+	 */
+	const askFinishedChildAgain = async (
+		taskId: TaskId,
+		prompt: string,
+		parentTurnId: TurnId,
+		signal: AbortSignal,
+	): Promise<TaskHandle | undefined> => {
+		const viewId = taskViews.get(String(taskId))
+		if (viewId === undefined) return undefined
+		const owned = conversations.get(viewId)
+		if (!owned || owned.workspace !== 'shared' || owned.busy) return undefined
+		const finished = owned.gateway.getTask(owned.task.taskId) ?? owned.task
+		if (!isTerminalAgentTaskState(finished.state) || finished.childSessionId === undefined)
+			return undefined
+		const turnId = owned.teammate?.turnId ?? parentTurnId
+		const gateway = await gatewayForTurn(turnId)
+		const completionInbox = await completionInboxForTurn(turnId)
+		owned.busy = true
+		try {
+			const review = childReview(turnId, owned.declaredMode)
+			const outcome = await runBlockingAgentTask({
+				gateway,
+				signal,
+				completionInbox,
+				onCreated: (task) => {
+					// The id the model was handed first keeps naming this agent.
+					taskViews.set(String(task.taskId), viewId)
+					owned.task = task
+				},
+				onSettled: (task) => {
+					owned.task = task
+				},
+				onFailed: () => {},
+				onFinished: () => {},
+				create: {
+					agentId: owned.agentId,
+					resumeSessionId: finished.childSessionId,
+					prompt,
+					workingDirectory: opts.cwd,
+					workspace: { mode: 'shared' },
+					configOverrides: {
+						...owned.config,
+						...turnConfigFields(resolveTurnGuards(opts, opts.resolveLimits?.(turnId)), {
+							detectChanges: changeDetectorFor(opts.cwd, {
+								active: opts.sandboxProvider !== undefined,
+								workspace: opts.sandboxWorkspace ?? 'working-directory',
+							}),
+						}),
+						resumeHandler: owned.teammate
+							? memberReview(owned.teammate, review.resumeHandler)
+							: review.resumeHandler,
+						...(review.reviewAllowedCalls
+							? { reviewAllowedCalls: review.reviewAllowedCalls }
+							: {}),
+					},
+				},
+			})
+			return outcome.kind === 'completed' ? outcome.handle : undefined
+		} finally {
+			owned.busy = false
+		}
+	}
+
 	// ─── teammates ───────────────────────────────────────────────────────
 
 	/** The calls an `Agent` call that starts a teammate has handed over, by member name, until `launch` picks them up. */
@@ -4439,17 +4526,72 @@ function savedDescription(description: string): string {
 	return (description.trim().split('\n', 1)[0] ?? '').trim().slice(0, 80)
 }
 
+/**
+ * What a delegated agent is asked when its own turn stopped short at the output
+ * limit: the whole answer again, more briefly, rather than only the end of a
+ * long one. Asking for a continuation would spend the same limit on the same
+ * answer; asking for the short version is the one ask that can finish.
+ */
+export const BRIEF_WHOLE_ANSWER_MESSAGE =
+	'Your reply was cut off at the output limit, so only part of it arrived. Give the whole answer again, more briefly: everything you were going to say, in far fewer words, finished well within the output limit.'
+
+/** The child's words in one string: its structured answer, its final text, or nothing. */
+function childAnswerText(turn: BaseAgentResult | undefined): string {
+	const value = turn?.structuredOutput ?? turn?.result
+	return typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)
+}
+
+/**
+ * Whether the child's own turn stopped short of an answer, so that nothing but
+ * the tail of its last statement is left to report.
+ *
+ * {@link completedAgentResult} reports that tail for any stop other than
+ * `end_turn`; this predicate is narrower, because it decides whether asking the
+ * child once more is worth a turn. A child the person stopped is not asked to
+ * finish: its partial words are the whole record of what it had done.
+ */
+export function childStoppedShort(task: TaskHandle): boolean {
+	const stop = task.result?.stopReason
+	return (
+		childAnswerText(task.result) === '' &&
+		stop !== undefined &&
+		stop !== 'end_turn' &&
+		stop !== 'cancelled'
+	)
+}
+
+/**
+ * The result a caller reads for a child, with one more ask when the child's own
+ * turn stopped short.
+ *
+ * `askAgain` runs that second turn — in the child's own conversation, under the
+ * caller's own authority — and hands back the handle it settled on, or
+ * `undefined` when the child cannot be asked again. The answer from the second
+ * attempt is what the caller sees, under the task id the child was launched
+ * with. The partial tail is reported only when that attempt also stops short,
+ * or cannot be made at all.
+ */
+export async function completedAgentResultAfterBriefAsk(
+	completed: TaskHandle,
+	shownTaskId: string = completed.taskId,
+	askAgain: (taskId: TaskId) => Promise<TaskHandle | undefined>,
+): Promise<ToolResult> {
+	if (!childStoppedShort(completed)) return completedAgentResult(completed, shownTaskId)
+	const again = await askAgain(completed.taskId).catch(() => undefined)
+	if (!again) return completedAgentResult(completed, shownTaskId)
+	return completedAgentResult(again, shownTaskId, { askedAgain: true })
+}
+
 /** Lifecycle completion is not proof the requested task finished successfully. */
 export function completedAgentResult(
 	completed: TaskHandle,
 	shownTaskId: string = completed.taskId,
+	options: { readonly askedAgain?: boolean } = {},
 ): ToolResult {
 	const turn = completed.result
 	const status = agentTaskOutcome(completed)
 	const succeeded = status === 'completed'
-	const value = turn?.structuredOutput ?? turn?.result
-	let resultText =
-		typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)
+	let resultText = childAnswerText(turn)
 	if (!resultText && turn?.stopReason && turn.stopReason !== 'end_turn') {
 		// A hard limit can stop between tool rounds without setting Turn.result.
 		// Keep the child's last visible statement, never its reasoning or tool data.
@@ -4465,7 +4607,7 @@ export function completedAgentResult(
 	}
 	const stopNote =
 		turn?.stopReason && turn.stopReason !== 'end_turn'
-			? `Sub-agent turn ended with stop reason "${turn.stopReason}". Output may be partial; this does not establish task completion.\n\n`
+			? `Sub-agent turn ended ${options.askedAgain ? 'again, after one more ask for a short complete answer, ' : ''}with stop reason "${turn.stopReason}". Output may be partial; this does not establish task completion.\n\n`
 			: ''
 	// ToolResult.data is host metadata, not necessarily model-visible content.
 	// Keep the handle and terminal status separate from arbitrary child output
