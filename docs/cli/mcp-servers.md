@@ -22,12 +22,15 @@ An external tool server is declared under `mcpServers` in `namzu.config.json`, o
 | `namzu mcp add -t http <name> <url>` | the same, with the address after the name |
 | `namzu mcp add <name> -- <command> [arguments...]` | a local command (`-t stdio` is the default) |
 | `namzu mcp add json <name> '<json>'` | whatever one `mcpServers` entry says |
+| `namzu mcp add json <name> -` | the same, with that object read from standard input |
 
 Flags: `-s, --scope user|project`; `-t, --transport stdio|http` (`sse` is refused: servers that need Server-Sent Events are not supported); `-e, --env NAME=value` for a command server, repeated (`NAME=${OTHER}` reads the value from your environment when the server starts, and a value written literally is saved in the file as written); `-H, --header 'NAME: value'` for an HTTP server, repeated.
 
 **Scope.** `user` writes `~/.namzu/config.yaml`. `project` writes `.mcp.json` in the current folder, keeping every other key in that file. A server written there does not start until you run `namzu mcp approve <name>`, exactly like one a teammate committed, and the command says so. `remove -s project` takes an entry out of `.mcp.json`.
 
 **`add json`.** The JSON is one object with the shape of one entry in the config file: `command`, `args`, `env`, `inheritEnv`, `cwd` for a local command, or `url` and `headers` for an HTTP server, plus the optional timeouts and `allow`/`deny` lists. A `type` key of `stdio` or `http` is read and not saved. The entry is checked with the checks a session applies when it starts the server (one of command and url, field types, timeout ranges), and with the same rules as the flags: no credentials in the address, header values only as `${ENV_VAR}` or `Bearer ${ENV_VAR}`, credentials and URL queries only over HTTPS or to this computer. Nothing is saved when a check fails. `json` is the JSON form only when exactly two arguments follow it and the second is a JSON object; otherwise it is an ordinary server name, so `namzu mcp add json node server.js` saves a server called `json`.
+
+The object may instead be piped in: `namzu mcp add json <name> -` reads exactly one JSON object from standard input. This keeps a token or header value out of the shell's history and out of the process list, where an argument is visible to every other user of the machine. The piped object goes through the same checks, so a refusal reads the same either way; empty, malformed or unreadable input, and input that is not one JSON object, is refused and nothing is saved.
 
 `--env NAME` (without a value) and `--header NAME=VALUE` are retired: they print `` `--env NAME` is now `--env NAME=${NAME}` `` or `` `--header NAME=VALUE` is now `--header 'NAME: VALUE'` `` and exit 64 without saving anything.
 

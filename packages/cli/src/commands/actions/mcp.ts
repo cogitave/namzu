@@ -27,7 +27,7 @@ export const MCP_ACTIONS: readonly ActionHelp[] = [
 		path: ['add'],
 		operands: '<name> [url] [-- <command> [arguments...]]',
 		summary:
-			'Add a tool server: an HTTP address, or a command after --. "add json <name> <json>" takes one .mcp.json entry.',
+			'Add a tool server: an HTTP address, or a command after --. "add json <name> <json>" takes one .mcp.json entry, or "add json <name> -" reads it from standard input.',
 		flags: [
 			SCOPE,
 			{ flag: '-t, --transport <stdio|http>', description: 'What kind of server (default stdio).' },
