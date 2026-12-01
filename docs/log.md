@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-01
+- **Update** Desktop end-to-end flows fail when the app logs an error: renderer `console.error`, the app's stderr and the engine host's stderr are collected during a flow and any error not named in `packages/desktop/e2e/log-allowlist.mjs` fails it at the end, with every collected line printed (`packages/desktop/e2e/README.md`). Test code only, so there is no changeset.
 - **Update** [SQLite sessions](sdk/sqlite-sessions.md): a session id found under several project folders is indexed from one log (the one written last), so an unchanged home no longer re-reads those logs on every open; `openSessionIndex` takes `syncInBackground`, and the terminal uses it so starting a session no longer waits for the whole-home catch-up. `.changeset/session-index-settles.md`.
 - **Update** [Terminal design](cli/terminal-design.md): the terminal's answers to the keyboard check and the background colour query are dropped before the key parser reads them, however late they come, so `[?0u` is no longer typed into the message box on a busy start. `.changeset/terminal-replies-not-typed.md`.
 - **Update** [Terminal design](cli/terminal-design.md): hypermode is named once, on the message box's upper rule; the footer no longer repeats it, as this page already said. `.changeset/hypermode-named-once.md`.
