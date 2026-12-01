@@ -81,6 +81,101 @@ export function runtimeDependencyVersions(desktop, siblingVersion) {
 	)
 }
 
+/**
+ * The packages an installed tree holds only because something lists them as a peer dependency.
+ *
+ * `npm install` puts the non-optional peers of every package into the tree, but electron-builder
+ * builds the list of files to pack from `dependencies` and `optionalDependencies` alone, so a package
+ * reachable only as a peer is left out of the app archive and the app fails to start with a missing
+ * module. This walks the installed tree twice from the app's own dependencies, once the way the
+ * packer does and once also following the peers a package does not mark optional, and returns what
+ * only the second walk reaches, as top-level folders of <nodeModules>.
+ *
+ * Throws when a peer-only package is installed below another package (a direct dependency would put
+ * a second copy beside it) or when a required peer is not installed at all.
+ */
+export function peerOnlyPackages(nodeModules, roots) {
+	const manifests = new Map()
+	const manifest = (dir) => {
+		if (!manifests.has(dir)) {
+			const file = join(dir, 'package.json')
+			manifests.set(dir, existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null)
+		}
+		return manifests.get(dir)
+	}
+	// Node's lookup: the package folder below the nearest node_modules above `from`.
+	const find = (name, from) => {
+		for (let dir = from; ; dir = dirname(dir)) {
+			const candidate = join(dir, 'node_modules', name)
+			if (manifest(candidate)) return candidate
+			if (dir === dirname(dir) || dir === dirname(nodeModules)) return undefined
+		}
+	}
+	const walk = (withPeers) => {
+		const seen = new Map()
+		const missing = []
+		const visit = (dir) => {
+			if (seen.has(dir)) return
+			seen.set(dir, manifest(dir))
+			const pkg = manifest(dir)
+			const wanted = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {})]
+			const optional = new Set(Object.keys(pkg.optionalDependencies ?? {}))
+			if (withPeers)
+				for (const name of Object.keys(pkg.peerDependencies ?? {}))
+					if (pkg.peerDependenciesMeta?.[name]?.optional !== true) wanted.push(name)
+			for (const name of wanted) {
+				const found = find(name, dir)
+				if (found) visit(found)
+				else if (withPeers && !optional.has(name) && !(name in (pkg.dependencies ?? {})))
+					missing.push(`${pkg.name} needs ${name}, which is not installed`)
+			}
+		}
+		for (const name of roots) {
+			const dir = join(nodeModules, name)
+			if (!manifest(dir)) throw new Error(`${name} is not installed in ${nodeModules}.`)
+			visit(dir)
+		}
+		return { seen, missing }
+	}
+	const direct = walk(false)
+	const all = walk(true)
+	if (all.missing.length > 0) throw new Error(`The staged tree lacks a required peer dependency: ${all.missing[0]}.`)
+	const found = []
+	for (const [dir, pkg] of all.seen) {
+		if (direct.seen.has(dir)) continue
+		if (dirname(dir) !== nodeModules && dirname(dirname(dir)) !== nodeModules)
+			throw new Error(`${pkg.name} is installed below another package (${dir}) and only as a peer; pin it by hand.`)
+		found.push({ name: pkg.name, version: pkg.version })
+	}
+	return found.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The `npm install` flags for the staged app: production packages, no scripts, for the target's platform. */
+export function npmInstallArguments(target) {
+	return [
+		'install',
+		'--omit=dev',
+		'--ignore-scripts',
+		'--no-audit',
+		'--no-fund',
+		'--no-package-lock',
+		`--os=${target.platform}`,
+		`--cpu=${target.arch}`,
+	]
+}
+
+/**
+ * The version of a package this workspace resolves (what pnpm's lockfile installed for the packages the
+ * app is built from), or undefined when no workspace package installs it.
+ */
+function workspaceVersion(name) {
+	for (const folder of ['desktop', 'sdk', 'computer-use']) {
+		const file = join(repoRoot, 'packages', folder, 'node_modules', name, 'package.json')
+		if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8')).version
+	}
+	return undefined
+}
+
 /** Throws when the staged app at <out> lacks a sibling package's entry file. */
 export function checkStagedSiblings(out) {
 	for (const file of STAGED_SIBLING_FILES)
@@ -241,23 +336,26 @@ async function main() {
 	cpSync(join(pkgRoot, 'electron-builder.yml'), join(out, 'electron-builder.yml'))
 	cpSync(join(pkgRoot, 'scripts/installer-after-pack.cjs'), join(out, 'installer-after-pack.cjs'))
 	cpSync(join(pkgRoot, 'scripts/packed-smoke.mjs'), join(out, 'packed-smoke.mjs'))
+	cpSync(join(pkgRoot, 'scripts/check-packed.mjs'), join(out, 'check-packed.mjs'))
 	// The installer is for --target (Windows x64 by default) whatever machine stages it, so the
 	// platform-specific optional packages (the speech engine's native addon) are chosen for it, not
 	// for this host.
-	run(
-		'npm',
-		[
-			'install',
-			'--omit=dev',
-			'--ignore-scripts',
-			'--no-audit',
-			'--no-fund',
-			'--no-package-lock',
-			`--os=${target.platform}`,
-			`--cpu=${target.arch}`,
-		],
-		{ cwd: out },
-	)
+	run('npm', npmInstallArguments(target), { cwd: out })
+	// Peers are direct dependencies of the packed app (see peerOnlyPackages), pinned to the version the
+	// workspace itself resolves, so the app runs on what its packages were built and tested against.
+	const stagedManifest = JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'))
+	for (let pass = 0; pass < 4; pass += 1) {
+		const peers = peerOnlyPackages(join(out, 'node_modules'), Object.keys(stagedManifest.dependencies))
+		if (peers.length === 0) break
+		for (const peer of peers)
+			stagedManifest.dependencies[peer.name] = workspaceVersion(peer.name) ?? peer.version
+		stagedManifest.dependencies = Object.fromEntries(Object.entries(stagedManifest.dependencies).sort(([a], [b]) => a.localeCompare(b)))
+		writeFileSync(join(out, 'package.json'), `${JSON.stringify(stagedManifest, null, 2)}\n`)
+		console.log(`Staged peers pinned as dependencies: ${peers.map((p) => p.name).join(', ')}`)
+		run('npm', npmInstallArguments(target), { cwd: out })
+	}
+	if (peerOnlyPackages(join(out, 'node_modules'), Object.keys(stagedManifest.dependencies)).length > 0)
+		throw new Error('The staged app still has packages reachable only as peers.')
 	checkStagedSiblings(out)
 	const sherpaAddon = `sherpa-onnx-${target.platform === 'win32' ? 'win' : target.platform}-${target.arch}`
 	if (!existsSync(join(out, `node_modules/${sherpaAddon}/sherpa-onnx.node`)))
