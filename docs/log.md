@@ -1,7 +1,7 @@
 # Documentation update log
 
 ## 2026-11-30
-- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines): a read-only line may spell its path with the start directory, `$PWD` or `${PWD}`, alone or as the leading part of a longer word, and is decided like the same path typed out; the outside-root floor reads the variable as that directory only for a line the read-only recogniser accepts, and an unquoted use stays unresolved when the start directory holds a space or glob character (`$PWDfoo` and `${PWD:-.}` still ask). `.changeset/sdk-readonly-pwd-path.md`.
+- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines): a read-only line may spell its path with the start directory, `$PWD` or `${PWD}`, alone or as the leading part of a longer word, and is decided like the same path typed out; the outside-root floor reads the variable as that directory only for a line the read-only recogniser accepts, and an unquoted use from a start directory with a space, a glob character or a backslash is asked about (`$PWDfoo` and `${PWD:-.}` still ask). `.changeset/sdk-readonly-pwd-path.md`.
 
 ## 2026-12-01
 - **Update** [SQLite sessions](sdk/sqlite-sessions.md): a session id found under several project folders is indexed from one log (the one written last), so an unchanged home no longer re-reads those logs on every open; `openSessionIndex` takes `syncInBackground`, and the terminal uses it so starting a session no longer waits for the whole-home catch-up. `.changeset/session-index-settles.md`.

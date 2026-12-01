@@ -186,6 +186,9 @@ export function expandBraces(value: string, limit = 16): string[] {
  */
 const WORKING_DIRECTORY_VARIABLE = /\$(?:\{PWD\}|PWD(?![A-Za-z0-9_]))/
 
+/** A directory whose every character an unquoted expansion leaves as it is: no space, glob character or backslash. */
+const PLAIN_DIRECTORY = /^[A-Za-z0-9._/@%+,:=~-]*$/
+
 /** Whether `$PWD` or `${PWD}` appears outside double and single quotes. */
 function hasUnquotedWorkingDirectory(line: string): boolean {
 	let single = false
@@ -299,14 +302,18 @@ export async function shellEscalations(
 	// nothing, and it never runs `cd`, `eval`, `source` or a function, so
 	// nothing before the use can have changed the variable. Any other line
 	// keeps `$PWD` as a word decided at run time, so a write through it is
-	// asked about. An unquoted use is also left alone when the directory holds
-	// a space or a glob character, since splitting and globbing would then
-	// change which paths the word names.
-	const pwdHeld =
+	// asked about. An unquoted use is resolved only when every character of
+	// the directory is one the shell leaves alone in an expanded word; any
+	// other (a space, a glob character, a backslash that a glob reads as an
+	// escape) would let splitting or globbing change which paths the word
+	// names, so the use stays unresolved and, on a read-only line, is asked
+	// about rather than left to run.
+	const readOnlyWithPwd =
 		cwd !== undefined &&
 		WORKING_DIRECTORY_VARIABLE.test(line) &&
-		isReadOnlyCommandLine(line, dialect) &&
-		(!/[\s*?[]/.test(cwd) || !hasUnquotedWorkingDirectory(line))
+		isReadOnlyCommandLine(line, dialect)
+	const pwdHeld =
+		readOnlyWithPwd && (PLAIN_DIRECTORY.test(cwd) || !hasUnquotedWorkingDirectory(line))
 	if (cwd !== undefined) {
 		// A link made earlier in this very line leads somewhere that cannot be
 		// read before the line runs: `ln -s /etc l && cd l && echo x > passwd`
@@ -363,8 +370,15 @@ export async function shellEscalations(
 				if (!context.reviewOutside) continue
 				if (unresolved) {
 					// A write whose target is decided at runtime cannot be checked; a
-					// read of one is left alone.
-					if (use.access === 'write') outside.add(spelled)
+					// read of one is left alone. The exception is a read through
+					// `$PWD` on a line accepted as read-only only because `$PWD` was
+					// expected to name the start directory: left alone, it would run
+					// unasked wherever the shell's splitting or globbing took it.
+					if (
+						use.access === 'write' ||
+						(readOnlyWithPwd && WORKING_DIRECTORY_VARIABLE.test(spelled))
+					)
+						outside.add(spelled)
 					continue
 				}
 				if (

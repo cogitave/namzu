@@ -117,8 +117,33 @@ describe('what a shell line reaches', () => {
 		const reachFrom = (line: string) =>
 			shellEscalations(line, 'bash', { roots: [spaced], cwd: spaced, reviewOutside: true })
 		expect((await reachFrom('echo x > $PWD/hosts')).outsidePaths).not.toEqual([])
-		expect((await reachFrom('cat $PWD/x')).outsidePaths).toEqual([])
+		// The read-only line is asked about: split, the word names other paths.
+		expect((await reachFrom('cat $PWD/x')).outsidePaths).not.toEqual([])
 		expect((await reachFrom('cat "$PWD/x"')).outsidePaths).toEqual([])
+	})
+
+	it('asks about an unquoted variable when the start directory holds a backslash or a glob character', async () => {
+		// A glob reads a backslash in an expanded value as an escape: from
+		// `a\b`, `cat $PWD/*` lists the sibling `ab`, outside the roots.
+		for (const name of ['a\\b', 'a*b', 'a[b']) {
+			const odd = join(base, name)
+			mkdirSync(odd, { recursive: true })
+			const reachFrom = (line: string) =>
+				shellEscalations(line, 'bash', { roots: [odd], cwd: odd, reviewOutside: true })
+			expect((await reachFrom('cat $PWD/*')).outsidePaths, name).not.toEqual([])
+			expect((await reachFrom('ls $PWD')).outsidePaths, name).not.toEqual([])
+		}
+		// Quoted, the value is neither split nor globbed, so a backslash is plain.
+		const slashed = join(base, 'a\\b')
+		expect(
+			(
+				await shellEscalations('cat "$PWD/x"', 'bash', {
+					roots: [slashed],
+					cwd: slashed,
+					reviewOutside: true,
+				})
+			).outsidePaths,
+		).toEqual([])
 	})
 
 	it('reports nothing outside the roots when the turn does not review them, but still the floors', async () => {
