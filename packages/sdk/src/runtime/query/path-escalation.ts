@@ -274,6 +274,12 @@ export async function shellEscalations(
 	const reads =
 		line.split('$NAMZU_SCRATCH').length - 1 + (line.split('${NAMZU_SCRATCH}').length - 1)
 	const scratch = mentions === reads ? context.scratchpadDirectory : undefined
+	// `$PWD` names the starting directory only while the line leaves PWD alone:
+	// `PWD=/etc`, `export PWD=...`, `read PWD`, `for PWD in ...` and `declare PWD=...`
+	// each mention it without reading it, which hands it back to run time.
+	const pwdMentions = line.split('PWD').length - 1
+	const pwdReads = (line.match(WORKING_DIRECTORY_VARIABLE) ?? []).length
+	const pwdHeld = pwdMentions === pwdReads
 	if (cwd !== undefined) {
 		// A link made earlier in this very line leads somewhere that cannot be
 		// read before the line runs: `ln -s /etc l && cd l && echo x > passwd`
@@ -293,7 +299,7 @@ export async function shellEscalations(
 					spelled,
 					home,
 					scratch,
-					use.directory === undefined ? cwd : undefined,
+					use.directory === undefined && pwdHeld ? cwd : undefined,
 				)
 				const unresolved =
 					('resolved' in settled ? false : use.unresolved) || 'unresolved' in settled

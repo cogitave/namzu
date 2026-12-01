@@ -98,6 +98,19 @@ describe('what a shell line reaches', () => {
 		expect((await reach('cd src && printf a > "$PWD/x"')).outsidePaths).not.toEqual([])
 	})
 
+	it('hands the variable back to run time when the line assigns it', async () => {
+		for (const line of [
+			'PWD=/etc; rm "$PWD/x"',
+			'export PWD=/etc && rm "$PWD/x"',
+			'PWD=/etc; echo x > $PWD/hosts',
+			'read PWD; echo x > $PWD/hosts',
+			'for PWD in /etc; do echo x > $PWD/hosts; done',
+			'declare PWD=/etc; echo x > "$PWD/hosts"',
+		]) {
+			expect((await reach(line)).outsidePaths, line).not.toEqual([])
+		}
+	})
+
 	it('reports nothing outside the roots when the turn does not review them, but still the floors', async () => {
 		const found = await reach('cat /etc/hosts; touch .envrc; rm -rf "$X/"', [worktree], false)
 		expect(found.outsidePaths).toEqual([])
