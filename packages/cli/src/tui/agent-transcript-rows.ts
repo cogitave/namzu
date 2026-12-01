@@ -26,6 +26,7 @@ import { END_WORDS, SYSTEM_ROW_GLYPH, endWord } from './system-rows.js'
 import { EXPAND_HINT } from './truncation.js'
 
 import { DEFAULT_SHOW_TURN_DURATION } from '../config/turn-duration-default.js'
+import { configuredTimeZone, promptSettings } from '../context/prompt-settings.js'
 import {
 	DEFAULT_AGENT_PHASE,
 	DEFAULT_AGENT_WORKFLOW,
@@ -409,7 +410,15 @@ export const SETTLE_LINE_MIN_MS = 3_000
 
 /** The clock time a closing line was written at, `3:45 PM` in the person's own locale. */
 export function doneClock(at: Date): string {
-	return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+	const settings = promptSettings()
+	const timeZone = configuredTimeZone(settings)
+	const format = settings.timeFormat
+	return at.toLocaleTimeString(undefined, {
+		hour: 'numeric',
+		minute: '2-digit',
+		...(timeZone ? { timeZone } : {}),
+		...(format === '12-hour' ? { hour12: true } : format === '24-hour' ? { hour12: false } : {}),
+	})
 }
 
 /**

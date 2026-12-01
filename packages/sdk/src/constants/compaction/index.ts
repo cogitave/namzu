@@ -5,7 +5,7 @@
 // because both mutate file content.
 export const READ_TOOLS = new Set(['read'])
 
-export const EDIT_TOOLS = new Set(['write', 'edit'])
+export const EDIT_TOOLS = new Set(['write', 'edit', 'notebook_edit'])
 
 export const SHELL_TOOLS = new Set(['bash'])
 

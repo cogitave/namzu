@@ -19,6 +19,8 @@ import {
 	COMPUTER_USE_OFFER_FACT,
 	DESKTOP_PREVIEW_FACT,
 	type EnvironmentFacts,
+	MONITOR_OFF_FACT,
+	SINGLE_SHOT_WAIT_FACT,
 	composeEnvironmentPrompt,
 	environmentFactLines,
 	localIsoDate,
@@ -280,5 +282,28 @@ describe('the computer use switch', () => {
 			'could not start: ',
 		)
 		expect(composeEnvironmentPrompt({ ...base, computerUseFailure: 'x' })).not.toContain('x')
+	})
+})
+
+describe('what a run that ends with its turn is told about waiting', () => {
+	const base = { cwd: '/work', date: '2026-11-30' } as unknown as EnvironmentFacts
+
+	it('a run with no monitor says to wait inside the turn, not to end it', () => {
+		const text = composeEnvironmentPrompt({ ...base, monitorOff: true })
+		expect(text).toContain(MONITOR_OFF_FACT)
+		expect(MONITOR_OFF_FACT).toContain('Do not end your turn on a background command')
+		expect(MONITOR_OFF_FACT).toContain('wait_for_job')
+	})
+
+	it('a single-shot run that offers monitor says an exit starts no new turn', () => {
+		const text = composeEnvironmentPrompt({ ...base, singleShot: true })
+		expect(text).toContain(SINGLE_SHOT_WAIT_FACT)
+		expect(text).not.toContain(MONITOR_OFF_FACT)
+	})
+
+	it('a session that can be woken gets neither line', () => {
+		const text = composeEnvironmentPrompt(base)
+		expect(text).not.toContain(MONITOR_OFF_FACT)
+		expect(text).not.toContain(SINGLE_SHOT_WAIT_FACT)
 	})
 })

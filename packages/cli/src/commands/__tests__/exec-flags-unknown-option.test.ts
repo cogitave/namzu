@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { unknownOptionMessage } from '../exec-flags.js'
+import { parseExecFlags, unknownOptionMessage } from '../exec-flags.js'
 
 /**
  * `namzu exec "..." --verbose` is the order a person types, and the answer was
@@ -45,5 +45,11 @@ describe('a refusal that names the actual fix', () => {
 		expect(message).toContain('--verbose')
 		expect(message).toContain('--log-format')
 		expect(message).toContain('are global options')
+	})
+})
+
+describe('a value flag written last', () => {
+	it('says it takes a value instead of calling it unknown', () => {
+		expect(() => parseExecFlags(['hello', '--add-dir'])).toThrow('--add-dir takes a value')
 	})
 })

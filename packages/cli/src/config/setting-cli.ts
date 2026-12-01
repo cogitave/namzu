@@ -612,6 +612,7 @@ export type SettingPlan =
 			readonly confirm?: string
 			/** Writes the change and says what it did and when it applies. */
 			readonly apply: () => string
+			readonly applyForScreen: () => string
 	  }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -682,6 +683,18 @@ export function planSettingChange(
 					? `${row.label} is back to its default: ${row.defaultText.replace(/\.$/, '')}.`
 					: `${row.label} is now ${row.valueText}.`
 			return `${head} ${row.appliesText}`
+		},
+		// The terminal screen's wording: what was set, and the apply time only when a
+		// restart is needed to see it.
+		applyForScreen: () => {
+			writeSetting({ path: key, ...(value !== undefined ? { value } : {}) }, opts)
+			const row = readSettingRow(key, opts)
+			const head =
+				text === undefined || !row.set
+					? `Set ${row.label} to default (${row.defaultText.replace(/\.$/, '')})`
+					: `Set ${row.label} to ${row.valueText}`
+			const restart = entry.appliesWhen === 'next-start' || entry.appliesWhen === 'next-launch'
+			return restart ? `${head}. ${row.appliesText}` : head
 		},
 	}
 }

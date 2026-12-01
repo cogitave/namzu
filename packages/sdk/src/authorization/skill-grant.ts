@@ -91,6 +91,7 @@ export const SKILL_TOOL_NAME_ALIASES: Readonly<Record<string, string>> = Object.
 	write: 'write',
 	edit: 'edit',
 	multiedit: 'edit',
+	notebookedit: 'notebook_edit',
 	bash: 'bash',
 	grep: 'grep',
 	glob: 'glob',

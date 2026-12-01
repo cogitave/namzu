@@ -18,7 +18,7 @@ export interface EnvironmentReminderInput {
 	readonly messages: readonly Message[]
 	readonly facts: Pick<
 		EnvironmentFacts,
-		'today' | 'branch' | 'isRepository' | 'scratchpadDirectory'
+		'today' | 'branch' | 'isRepository' | 'scratchpadDirectory' | 'gitOmitted'
 	>
 }
 

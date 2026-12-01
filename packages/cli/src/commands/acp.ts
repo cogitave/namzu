@@ -42,6 +42,7 @@ import {
 	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	sessionOptionsFromConfig,
+	toolOptionsFromConfig,
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
 import {
@@ -54,7 +55,7 @@ import { flushCompileCacheWhenIdle } from '../compile-cache.js'
 import { SET_SETTING_TOOL } from '../config/agent-settings-tools.js'
 import type { AgentSettingsContext, DesktopPreferences } from '../config/agent-settings.js'
 import { describeAgentChange } from '../config/agent-settings.js'
-import type { SkillsConfig } from '../config/schema.js'
+import type { NamzuCliConfig, SkillsConfig } from '../config/schema.js'
 import {
 	refreshTrustedProjectContext,
 	resolveTrustedProjectContext,
@@ -116,6 +117,7 @@ import {
 } from '../permissions/rules.js'
 import type { PermissionSettings } from '../permissions/settings.js'
 import { resolveProgressNudge } from '../reminders/progress-nudge.js'
+import { SCHEDULE_CARD_CAPABILITY } from '../schedule/review-card.js'
 import { SKILLS_HOST_COMMAND } from '../skills/save-card.js'
 import { buildSaveSkillTool } from '../skills/save.js'
 import { type TerminalHost, createTerminalHost } from '../terminal/host.js'
@@ -135,7 +137,7 @@ import {
 	createAcpPaneLink,
 	paneSiteRules,
 } from './acp-browser-pane.js'
-import { createQuestionRelay, routeQuestions } from './acp-desktop-question.js'
+import { type QuestionRelay, createQuestionRelay, routeQuestions } from './acp-desktop-question.js'
 import { withCliHarnesses } from './acp-harness.js'
 import {
 	type ProviderRetryStatus,
@@ -825,6 +827,8 @@ export interface CliAcpRuntimeOptions {
 	 * with the small model, beside its first turn, and tells the desktop the name.
 	 */
 	readonly announce?: (method: string, params: Record<string, unknown>) => void
+	/** Whether the connected app named a capability at `initialize`; absent means it named none. */
+	readonly clientOffers?: (capability: string) => boolean
 	/** How the desktop app's own preferences are reached; absent when the app did not say. */
 	readonly desktopPreferences?: DesktopPreferences
 	/**
@@ -1173,6 +1177,8 @@ export function createCliAcpRuntime(
 				const liveConfig = () =>
 					(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd).config
 				candidate = await deps.createSession(prefs, probe.detected, {
+					// What a background command did between prompts rides with the next prompt, as a monitor's events do.
+					jobExitsInInbox: true,
 					...(palEnvironment ? { palEnvironment } : {}),
 					// The desktop shows what a turn writes in its Browser and Files panes; the model is told so.
 					...(runtimeOptions.announce && !palEnvironment ? { desktop: true } : {}),
@@ -1181,16 +1187,43 @@ export function createCliAcpRuntime(
 					// terminal's "somebody is typing" brings with it.
 					...(questionRelay && !palEnvironment ? { questions: true } : {}),
 					// The desktop can save a skill the model drafted: the same tool the terminal has, its
-					// confirmation drawn as a card by the app. Never answered by a permission mode.
-					...(questionRelay && !palEnvironment
+					// confirmation drawn as a card by the app. Never answered by a permission mode. The
+					// model may also propose a job that runs later; the app draws the whole job on a card
+					// and only the person's Confirm saves it. A host that cannot ask, or an app that cannot
+					// draw the card, never has it. Each tool has its own guard, so each is tested alone.
+					...(questionRelay &&
+					(!palEnvironment ||
+						(host.mountsScheduleTool && runtimeOptions.clientOffers?.(SCHEDULE_CARD_CAPABILITY)))
 						? {
 								extraTools: [
-									buildSaveSkillTool({
-										cwd: () => cwd,
-										config: () => projectCtx.config.skills,
-										sessionId: () => target.sessionId,
-										confirm: questionRelay.skillSaveConfirm(sessionId, () => cwd),
-									}),
+									...(!palEnvironment
+										? [
+												buildSaveSkillTool({
+													cwd: () => cwd,
+													config: () => projectCtx.config.skills,
+													sessionId: () => target.sessionId,
+													confirm: questionRelay.skillSaveConfirm(sessionId, () => cwd),
+												}),
+											]
+										: []),
+									...(host.mountsScheduleTool &&
+									runtimeOptions.clientOffers?.(SCHEDULE_CARD_CAPABILITY)
+										? await mountScheduleTool({
+												relay: questionRelay,
+												sessionId: target.sessionId,
+												cwd: () => cwd,
+												config: liveConfig,
+												model: () => ({
+													provider: primary.id,
+													model:
+														primary.model ??
+														probe.detected.find(({ entry }) => entry.id === primary.id)?.entry
+															.defaultModel ??
+														undefined,
+												}),
+												sessions: () => conversationState,
+											})
+										: []),
 								],
 							}
 						: {}),
@@ -1254,6 +1287,11 @@ export function createCliAcpRuntime(
 					// Every key the configuration sets for a session, through the one function
 					// `exec` reads them with: this host cannot miss one the terminal honours.
 					...sessionOptionsFromConfig(projectCtx.config, { cwd }),
+					// The code index (built on its first call) and opening a page for the person, by host.
+					...toolOptionsFromConfig(projectCtx.config, host),
+					// ACP has no place to report a hand-back (no exit status, no outcome line), so the
+					// tool stays off here whatever the saved setting says.
+					handBack: undefined,
 					// Computer use, browser windows and image generation, from the host's descriptor and
 					// read live, so a change in Settings applies on the next turn.
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),
@@ -1425,8 +1463,8 @@ export function createCliAcpRuntime(
 			// `record.route` never holds `onEvent` itself anymore.
 			let liveInbox: LivePromptInbox | undefined
 			let liveTurn: { mode: PermissionMode } | undefined
-			// A conversation's first message is named once, beside its first turn.
-			if (history.length === 0 && prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
+			// A conversation with no name is asked for one beside each turn until it has one.
+			if (prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
 			const routedEvent = (event: SessionEvent): void => {
 				if (
 					event.type === 'turn_completed' ||
@@ -2653,6 +2691,56 @@ export function desktopServerExtensions(
 }
 
 /**
+ * The `schedule` tool of a desktop conversation. Loaded when a conversation that may have it is
+ * opened, never at start-up: the tool host is the terminal's own and is not small.
+ */
+async function mountScheduleTool(input: {
+	relay: QuestionRelay
+	sessionId: string
+	cwd: () => string
+	config: () => Pick<NamzuCliConfig, 'limits'>
+	model: () => { provider: string; model?: string | undefined }
+	sessions: () =>
+		| {
+				readonly root?: string
+				readonly slug: string
+				readonly projectId: string
+				readonly tenantId: string
+		  }
+		| undefined
+}) {
+	const [{ buildDesktopScheduleTools }, { sourceConversationBinding: bind }] = await Promise.all([
+		import('./desktop-host-schedule-tool.js'),
+		import('../tui/schedule/source-deliveries.js'),
+	])
+	return buildDesktopScheduleTools({
+		relay: input.relay,
+		sessionId: input.sessionId,
+		home: () => input.sessions()?.root ?? resolveNamzuHome(),
+		cwd: input.cwd,
+		model: () => {
+			const { provider, model } = input.model()
+			return model ? { provider, model } : { provider }
+		},
+		config: input.config,
+		sourceConversation: () => {
+			const sessions = input.sessions()
+			return bind(
+				sessions ?? null,
+				sessions
+					? {
+							sessionId: input.sessionId,
+							projectId: sessions.projectId,
+							tenantId: sessions.tenantId,
+						}
+					: null,
+				true,
+			)
+		},
+	})
+}
+
+/**
  * Why a desktop host must not start in this environment, or `undefined` when it may. The host
  * answers the app's consent questions (plugin install, marketplace add, MCP approval, settings
  * writes) from what a request says, on the assumption that the app is its only writer. A process
@@ -2715,6 +2803,7 @@ export async function runAcpCommand(
 	const runtime = withCliHarnesses(
 		createCliAcpRuntime(ctx, DEFAULT_RUNTIME_DEPS, {
 			computerUse: desktop,
+			clientOffers: (capability: string) => server.clientOffers(capability),
 			...(paneLink ? { browserPane: paneLink } : {}),
 			...(desktop
 				? {

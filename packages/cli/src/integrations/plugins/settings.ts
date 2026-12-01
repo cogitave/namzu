@@ -40,7 +40,12 @@ export class PluginSettingsStore {
 		return join(this.directory, `${key}.json`)
 	}
 
-	read(plugin: PluginLocation): boolean {
+	/**
+	 * `missing` is the answer when no record exists. User and launch-dir
+	 * plugins default on; a plugin a repository carries (project scope) passes
+	 * `false`, so code a person never saw does not run until they turn it on.
+	 */
+	read(plugin: PluginLocation, missing = true): boolean {
 		const path = this.path(plugin)
 		try {
 			try {
@@ -53,7 +58,7 @@ export class PluginSettingsStore {
 					throw new Error('setting must be a regular file')
 				}
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') return missing
 				throw error
 			}
 			const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))

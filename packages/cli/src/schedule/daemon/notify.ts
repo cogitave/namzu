@@ -22,6 +22,8 @@ export type NoticeKind =
 	| 'held'
 	| 'needs-confirmation'
 	| 'auto-paused'
+	/** A watch job's server could not be listened to. Told once per reason. */
+	| 'watch-held'
 	/** `runKind: 'script'`/`'script+agent'`: the script (or wake-gate) itself malfunctioned. */
 	| 'check-failed'
 	/** An `agent` job's gate could not start several runs in a row. */
@@ -188,8 +190,18 @@ export function noticeText(
 			return { title, body: 'changed outside namzu and is on hold; confirm it with /schedule' }
 		case 'needs-confirmation':
 			return { title, body: 'needs confirmation before it runs; open /schedule' }
+		case 'watch-held':
+			return {
+				title,
+				body: `its watch is on hold: ${extra.reason ?? 'the tool server is unavailable'}`,
+			}
 		case 'auto-paused':
-			return { title, body: `paused after ${extra.failures ?? 'several'} failed runs in a row` }
+			return {
+				title,
+				body: extra.reason
+					? `paused: ${extra.reason}`
+					: `paused after ${extra.failures ?? 'several'} failed runs in a row`,
+			}
 	}
 }
 

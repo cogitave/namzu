@@ -330,6 +330,38 @@ describe('AGUIEventMapper', () => {
 		])
 	})
 
+	it('sends a command result as plain text: no escape codes, a progress bar at its last frame', () => {
+		const printed =
+			'\u001b[32mPASS\u001b[0m a.test.ts\n  10%\r\u001b[K100%\n\u001b]8;;https://example.com\u0007docs\u001b]8;;\u0007'
+		const events = mapAll([
+			native('tool_executing', { toolUseId: TOOL, toolName: 'bash', input: {} }),
+			native('tool_completed', {
+				toolUseId: TOOL,
+				toolName: 'bash',
+				result: printed,
+				isError: false,
+			}),
+			turnCompleted(),
+		])
+		expect(ofType(events, EventType.TOOL_CALL_RESULT)[0]?.content).toBe(
+			'PASS a.test.ts\n100%\ndocs',
+		)
+	})
+
+	it('sends the result of a tool that is not a command as it is', () => {
+		const events = mapAll([
+			native('tool_executing', { toolUseId: TOOL, toolName: 'read_file', input: {} }),
+			native('tool_completed', {
+				toolUseId: TOOL,
+				toolName: 'read_file',
+				result: 'a,b\rc,d\n\u001b]0;x\ny',
+				isError: false,
+			}),
+			turnCompleted(),
+		])
+		expect(ofType(events, EventType.TOOL_CALL_RESULT)[0]?.content).toBe('a,b\rc,d\n\u001b]0;x\ny')
+	})
+
 	it('maps executor-only calls using an announced synthetic parent', async () => {
 		const events = mapAll([
 			native('tool_executing', { toolUseId: TOOL, toolName: 'lookup', input: {} }),

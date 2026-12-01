@@ -390,8 +390,9 @@ describe('the rules that place the frame', () => {
 		expect(get('style.css', '.sidebar-chrome')).toBeUndefined()
 		// Home (a new conversation with nothing in it) has nothing to separate.
 		expect(get('style.css', '.workspace:has([data-composer-home]) > .topbar')).toBe('none')
-		// Settings, Customize and Pals have no top bar: the same line, at the same y, inside the same band.
-		const page = '.workspace:is([data-page="customize"], [data-page="pals"])::before'
+		// Settings, Customize, Scheduled and Pals have no top bar: the same line, at the same y, inside the same band.
+		const page =
+			'.workspace:is([data-page="customize"], [data-page="scheduled"], [data-page="pals"])::before'
 		expect(get('style.css', page)).toBe('inset 0 -1px 0 var(--border)')
 		expect(get('style.css', page, 'height')).toBe('var(--frame-header-height)')
 		expect(get('style.css', page, 'top') ?? get('style.css', page, 'inset')).toBeDefined()

@@ -61,6 +61,8 @@ export interface ShellOutput {
 	readonly folded?: readonly string[]
 	/** The command was handed to a background job, or moved to one: it is not finished. */
 	readonly background?: true
+	/** The background job this call started; a monitor's row counts its events by it. */
+	readonly jobId?: string
 }
 
 export type ShellTone = 'out' | 'err' | 'dim'

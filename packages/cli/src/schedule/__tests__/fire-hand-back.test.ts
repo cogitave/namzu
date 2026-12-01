@@ -58,7 +58,7 @@ const HAND_BACK = {
 	needed: 'say which channel to use',
 }
 
-/** The real session, with the setting on, as `handBack.enabled` would make it. */
+/** The real session, with the setting as `handBack.enabled` would make it (on is the default). */
 const agentWith = (handBack: boolean) => ({
 	probeAgentSession: async () => ({
 		preferences: null,
@@ -69,7 +69,7 @@ const agentWith = (handBack: boolean) => ({
 	createAgentSession: ((prefs, detected, options) =>
 		createAgentSession(prefs, detected, {
 			...options,
-			...(handBack ? { handBack: true } : {}),
+			handBack,
 		})) as typeof createAgentSession,
 })
 

@@ -21,9 +21,11 @@ const state = (text: string) =>
 		?.state ?? 'none'
 
 describe('deep-thinking keyword', () => {
-	it('keeps the default off; a keyword alone cannot change effort', () => {
-		expect(resolveComposerTriggers(undefined).arming['max-effort']).toBe('off')
-		expect(detectTriggers('ultrathink fix the parser', compileRegistry(), context).hits).toEqual([])
+	it('is on by default; a keyword alone cannot change effort', () => {
+		expect(resolveComposerTriggers(undefined).arming['max-effort']).toBe('arm')
+		expect(
+			detectTriggers('ultrathink fix the parser', compileRegistry(), context).hits.map((h) => h.id),
+		).toEqual(['max-effort'])
 	})
 
 	it.each([

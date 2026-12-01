@@ -24,7 +24,7 @@ export function createHookPathFilter(cwd: string): ShellHookPathFilter {
 			toolInput !== null && typeof toolInput === 'object'
 				? (toolInput as Record<string, unknown>)
 				: undefined
-		const written = input?.path
+		const written = callTool === 'notebook_edit' ? input?.notebook_path : input?.path
 		const searchTool = callTool === 'grep' || callTool === 'glob' || callTool === 'ls'
 		if (!(typeof written === 'string' && written !== '') && !searchTool) return undefined
 		const rule = pathRule(tool, pattern, 'ask', { cwd })

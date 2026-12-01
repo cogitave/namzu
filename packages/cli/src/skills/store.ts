@@ -32,6 +32,7 @@ import {
 	parseFrontmatter,
 	skillHooksSource,
 } from '@namzu/sdk'
+import { customisationLocked } from '../config/customisation-lock.js'
 import type { SkillOverride, SkillsConfig } from '../config/schema.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 
@@ -185,6 +186,8 @@ export function skillRoots(
 	if (opts.config?.builtin !== false) {
 		roots.push({ tier: 'system', dir: opts.systemDir ?? systemSkillsDir() })
 	}
+	// The managed customisation lock leaves the built-in tier only; plugins' skills do not come through here.
+	if (customisationLocked('skills')) return roots
 	roots.push({ tier: 'agents-user', dir: agentsUserSkillsDir(opts.home) })
 	roots.push({ tier: 'user', dir: userSkillsDir(opts.home) })
 	roots.push({ tier: 'legacy-project', dir: legacyProjectSkillsDir(opts.cwd) })

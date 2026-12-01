@@ -81,9 +81,9 @@ Desktop and from `namzu config set`, and one value it writes:
 
 | Kind | Row | What it writes |
 | --- | --- | --- |
-| `toggle-checks` | `tui.notifications`: three event checks (none ticked is off) | `false` for off; `true` when exactly *Turn finished* and *Approval needed* are ticked (what `true` means in the loader); otherwise the list of ticked events (`turn-settled`, `approval-required`, `idle-prompt`). Unticking the last event writes `false`. *Waiting for you* (`idle-prompt`) is a notice after a minute of quiet that Namzu is still waiting for your message. |
+| `toggle-checks` | `tui.notifications`: four event checks (none ticked is off; unset is the first three on) | `false` for off; `true` when exactly *Turn finished* and *Approval needed* are ticked (what `true` means in the loader); otherwise the list of ticked events (`turn-settled`, `approval-required`, `idle-prompt`, `agent-message`). Unticking the last event writes `false`. *Waiting for you* (`idle-prompt`) is a notice after a minute of quiet that Namzu is still waiting for your message. *Sent by Namzu* (`agent-message`) lets the model send its own one-line notice with the `push_notification` tool ([The notification tool](../sdk/push-notification.md)). |
 | `key` | `tui.workspacesPrefix`: a pick | The key as the loader spells it, `ctrl+<letter>` or `ctrl+space`. The list (`PREFIX_KEYS`, from `workspaces/prefix.ts`) leaves out `ctrl+c`, `ctrl+d`, `ctrl+z` and the keys that are Tab, Enter, Backspace or Escape (and the other letters the prefix reader refuses). Default Ctrl+B. |
-| `levels` | `composerTriggers.builtin`: one Arm, Suggest or Off choice for each of `hypermode`, `workflow`, `save-skill`, `schedule`, `max-effort` | A map of the triggers that differ from their default (arm, arm, arm, suggest, off). Setting a trigger to its default removes its entry; the key goes when the map is empty. |
+| `levels` | `composerTriggers.builtin`: one Arm, Suggest or Off choice for each of `hypermode`, `workflow`, `save-skill`, `schedule`, `max-effort` | A map of the triggers that differ from their default (arm, arm, arm, suggest, arm). Setting a trigger to its default removes its entry; the key goes when the map is empty. |
 | `screens` | `toolResultScreens`: a check for each screen the reader knows (`correspondence`, `injection`) and a list of tools the correspondence screen lets through | The list the reader takes: a screen as its name, or `{ name: correspondence, passthroughTools: [...] }` when tools are listed. Only the default (`correspondence`, no tools) removes the key; unticking every screen writes `[]` (screening off). Asks first when the new list drops the default screen. |
 | `checks` with `allLabel` | `telemetry.sessionExport.eventTypes`: a check for every event type the export can carry | The ticked event types. All ticked removes the key, because a missing key means every event, new ones too. None ticked writes `[]` and the row says "Nothing will be saved." The choices are `SESSION_EXPORT_EVENT_TYPES` (`integrations/telemetry/session-export.ts`), the kernel's own list. |
 | `toggle-list` | `telemetry.sessionExport.redactors`: one switch, *Hide secrets* | On writes `["secrets"]` (the default), off writes `[]` and asks first. `secrets` is the only redactor the engine installs by name. |
@@ -174,7 +174,7 @@ Both acts on the person's home only: a project's own files cannot set either, an
 
 ## What is never shown
 
-`mcpServers`, `hooks`, `decision`, `statusLine`, `profiles` and `telemetry.otlp.headers` hold commands or
+`mcpServers`, `hooks`, `env`, `decision`, `statusLine`, `profiles` and `telemetry.otlp.headers` hold commands or
 secrets. Their control is file only: `namzu config` and the generic Desktop row say **Set in your config file**
 or **Not set** and never read the value out or write it. The one exception is the Tool servers row, which adds,
 changes and removes a server's command or address through its own methods and never reads or shows a server's
@@ -191,3 +191,15 @@ Every row the reference has under its memory settings is now offered. What stays
 `permissionLayers` and `permissionSettings` are derived by the loader. `tui.spacesPrefix` is a deprecated
 alias of `tui.workspacesPrefix`. Project-scope limits (for example a project cannot set `model` or
 `decision`) stay in the loader; Desktop only edits the user file.
+
+## Features that stay off still have a row
+
+A feature that stays off by default is still findable from Settings, and the terminal's `/config` shows the same rows, because both read the engine's list:
+
+| Row | Where | What it says |
+| --- | --- | --- |
+| Start in hypermode (`hypermode`) | Agent, helpers and workflows | Off. Every new conversation starts in hypermode and uses your limit faster; the word `hypermode` in a message still works for one message. Needs dynamic workflows on. |
+| Set up a decision model (`decision`) | Models, choosing models | Off until you connect one: answer Yes to the offer after `/model`, or add a `decision` block to your config file. Text from your conversations is sent to it, so nothing is sent before then. |
+| Models for automatic choice (`routing`) and Choose the model automatically (`model: auto`) | Models | Off: Automatic needs a default model and a fast and a large one saved first. |
+| Terminal notifications, *Sent by Namzu* (`tui.notifications`: `agent-message`) | Terminal notifications | Off until chosen; at most one notice a minute. |
+| Enable computer use (`computerUse.enabled`) | Tools, computer use | Off. The model can ask you to turn it on with one question card; see [Computer use settings](computer-use-settings.md#asking-to-turn-it-on). |

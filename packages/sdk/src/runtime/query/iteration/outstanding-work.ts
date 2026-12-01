@@ -283,7 +283,11 @@ export function deliverAwaitedJobExits(ctx: IterationContext): boolean {
 		[NAMZU.TURN_ID]: ctx.recorder.turnId,
 		'namzu.runtime.jobs': delivered.exits.map((job) => job.id),
 	})
-	ctx.recorder.pushMessage(createRuntimeContextMessage(formatJobNote(delivered.text), 'job-exit'))
+	ctx.recorder.pushMessage(
+		createRuntimeContextMessage(formatJobNote(delivered.text), 'job-exit', [
+			{ kind: 'job-exit', jobIds: delivered.exits.map((job) => job.id) },
+		]),
+	)
 	ctx.onJobNoticeDelivered?.()
 	return true
 }
@@ -303,13 +307,18 @@ export function deliverAwaitedJobExits(ctx: IterationContext): boolean {
  */
 export function deliverMonitorNotices(ctx: IterationContext): boolean {
 	if (!ctx.monitorNotices) return false
+	const jobIds = ctx.monitorNotices.keys?.() ?? []
 	const text = ctx.awaitedJobs?.takeMonitorDelivery(() => ctx.monitorNotices?.drain())
 	if (text === undefined) return false
 
 	ctx.log.info('Delivering monitor events the turn held itself open for', {
 		[NAMZU.TURN_ID]: ctx.recorder.turnId,
 	})
-	ctx.recorder.pushMessage(createRuntimeContextMessage(formatMonitorNote(text), 'job-exit'))
+	ctx.recorder.pushMessage(
+		createRuntimeContextMessage(formatMonitorNote(text), 'job-exit', [
+			{ kind: 'job-event', jobIds },
+		]),
+	)
 	ctx.onMonitorNoticeDelivered?.()
 	return true
 }
@@ -485,7 +494,11 @@ export function deliverArrivedJobExits(ctx: IterationContext): void {
 		[NAMZU.TURN_ID]: ctx.recorder.turnId,
 		'namzu.runtime.jobs': delivered.exits.map((job) => job.id),
 	})
-	ctx.recorder.pushMessage(createRuntimeContextMessage(formatJobNote(delivered.text), 'job-exit'))
+	ctx.recorder.pushMessage(
+		createRuntimeContextMessage(formatJobNote(delivered.text), 'job-exit', [
+			{ kind: 'job-exit', jobIds: delivered.exits.map((job) => job.id) },
+		]),
+	)
 	ctx.onJobNoticeDelivered?.()
 }
 
@@ -497,6 +510,7 @@ export function deliverArrivedJobExits(ctx: IterationContext): void {
  */
 function deliverArrivedMonitorNotices(ctx: IterationContext): void {
 	if (!ctx.monitorNotices) return
+	const jobIds = ctx.monitorNotices.keys?.() ?? []
 	const text = ctx.awaitedJobs?.takeMonitorDelivery(() => ctx.monitorNotices?.drain())
 	if (text === undefined) return
 
@@ -508,6 +522,10 @@ function deliverArrivedMonitorNotices(ctx: IterationContext): void {
 	ctx.log.info('Delivering monitor events the turn would have settled over', {
 		[NAMZU.TURN_ID]: ctx.recorder.turnId,
 	})
-	ctx.recorder.pushMessage(createRuntimeContextMessage(formatMonitorNote(text), 'job-exit'))
+	ctx.recorder.pushMessage(
+		createRuntimeContextMessage(formatMonitorNote(text), 'job-exit', [
+			{ kind: 'job-event', jobIds },
+		]),
+	)
 	ctx.onMonitorNoticeDelivered?.()
 }

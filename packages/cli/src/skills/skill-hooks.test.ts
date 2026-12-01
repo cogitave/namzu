@@ -1,10 +1,12 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { PluginLifecycleManager, type SessionId } from '@namzu/sdk'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { recordCustomisationLock } from '../config/customisation-lock.js'
 import { createSkillHooksHost, skillHookEnv } from './skill-hooks.js'
+import { systemSkillsDir } from './store.js'
 
 /**
  * A skill's hooks are attached when the skill is used and end with the
@@ -455,5 +457,43 @@ describe('a forked skill’s hooks', () => {
 		h.prepareHooks(skill(GUARD), { forked: true, sessionId: PARENT }).attach()
 		// Two uses, two agents, two scoped sets (plus the two binders each).
 		expect(mgr.listHooks()).toHaveLength(6)
+	})
+})
+
+describe('the managed customisation lock covers hooks', () => {
+	afterEach(() => recordCustomisationLock(undefined))
+
+	it('attaches no hooks of a skill file of the person or the project, and says nothing', () => {
+		recordCustomisationLock(['hooks'])
+		const { mgr, h, lines } = host()
+		const plan = h.prepareHooks(skill(GUARD), { forked: false })
+		plan.attach()
+		h.use(skill(GUARD))
+		expect(plan.withholdGrants).toBe(false)
+		expect(mgr.listHooks()).toEqual([])
+		expect(lines).toEqual([])
+	})
+
+	it('does not stop a skill that ships with the program, and a lock on other surfaces leaves hooks alone', () => {
+		recordCustomisationLock(['hooks'])
+		const builtIn = { ...skill(GUARD), dirPath: join(systemSkillsDir(), 'guarded') }
+		const { mgr, h } = host()
+		h.prepareHooks(builtIn, { forked: false }).attach()
+		expect(mgr.listHooks()).toHaveLength(1)
+		recordCustomisationLock(['skills', 'agents', 'servers'])
+		const other = host()
+		other.h.prepareHooks(skill(GUARD), { forked: false }).attach()
+		expect(other.mgr.listHooks()).toHaveLength(1)
+	})
+
+	it('treats a folder beside the program’s skills that only shares the start of its name as the person’s', () => {
+		recordCustomisationLock(['hooks'])
+		const sibling = {
+			...skill(GUARD),
+			dirPath: join(`${resolve(systemSkillsDir())}-work`, 'guarded'),
+		}
+		const { mgr, h } = host()
+		h.prepareHooks(sibling, { forked: false }).attach()
+		expect(mgr.listHooks()).toEqual([])
 	})
 })

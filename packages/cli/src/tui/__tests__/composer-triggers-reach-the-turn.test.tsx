@@ -401,7 +401,7 @@ it('turns every trigger off with /config triggers off, in the user file', async 
 	await typeKeys('/config triggers off')
 	await enter()
 	await until(
-		() => shown().includes('Composer triggers are off'),
+		() => shown().includes('Set Composer triggers to off'),
 		'/config triggers off said nothing',
 	)
 	expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toMatch(

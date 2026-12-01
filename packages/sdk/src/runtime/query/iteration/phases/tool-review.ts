@@ -42,6 +42,10 @@ import {
 import { type IterationContext, awaitDecisionDurably } from './context.js'
 import { PerCallReview } from './per-call-review.js'
 
+/** Added to a refusal a `permission_denied` hook said may be tried again. */
+export const PERMISSION_DENIED_RETRY_NOTE =
+	'The permission_denied hook indicated you may retry this tool call.'
+
 interface VerificationAwareContext extends IterationContext {
 	readonly verificationGate?: AuthorizationGate
 }
@@ -305,14 +309,17 @@ export async function* runToolReview(
 	 * a hook's answer changes nothing; one that throws is logged, not allowed to
 	 * fail the step.
 	 */
-	const announceRefusals = async (denials?: ToolCallDenials): Promise<void> => {
-		if (!ctx.pluginManager || !denials || denials.size === 0) return
+	const announceRefusals = async (
+		denials?: ToolCallDenials,
+	): Promise<ToolCallDenials | undefined> => {
+		if (!ctx.pluginManager || !denials || denials.size === 0) return denials
+		let told: Map<string, string> | undefined
 		for (const summary of toolCallSummaries) {
 			const reason = denials.get(summary.id)
 			if (reason === undefined || declines?.has(summary.id)) continue
-			if (ctx.abortController.signal.aborted) return
+			if (ctx.abortController.signal.aborted) return told ?? denials
 			try {
-				await ctx.pluginManager.executeHooks(
+				const results = await ctx.pluginManager.executeHooks(
 					'permission_denied',
 					{
 						sessionId: ctx.recorder.sessionId,
@@ -325,13 +332,18 @@ export async function* runToolReview(
 					},
 					ctx.emitEvent,
 				)
+				if (results.some((result) => result.action === 'continue' && result.retryable === true)) {
+					told ??= new Map(denials)
+					told.set(summary.id, `${reason}\n\n${PERMISSION_DENIED_RETRY_NOTE}`)
+				}
 			} catch (error) {
-				if (ctx.abortController.signal.aborted) return
+				if (ctx.abortController.signal.aborted) return told ?? denials
 				ctx.log.warn('A permission_denied hook failed', {
 					'exception.message': error instanceof Error ? error.message : String(error),
 				})
 			}
 		}
+		return told ?? denials
 	}
 
 	/**
@@ -374,14 +386,14 @@ export async function* runToolReview(
 		denials?: ToolCallDenials,
 		review?: ReviewedExecution,
 	): Promise<void> => {
-		await announceRefusals(denials)
+		const told = await announceRefusals(denials)
 		const startedAt = Date.now()
 		const watch = watchForOperator(ctx, startedAt)
 		let batch: Awaited<ReturnType<typeof ctx.toolExecutor.executeBatch>>
 		try {
 			batch = await ctx.toolExecutor.executeBatch(
 				response,
-				withRepeatRefusals(denials),
+				withRepeatRefusals(told),
 				undefined,
 				preparedBatch,
 				declines,
@@ -448,6 +460,7 @@ export async function* runToolReview(
 				ctx.awaitedJobs?.noticesDelivered()
 				jobNoticeDelivered = true
 			},
+			'job-exit',
 		)
 		if (jobNotice) ctx.recorder.pushMessage(jobNotice)
 		const monitorNotice = takeNoticeMessage(
@@ -460,6 +473,7 @@ export async function* runToolReview(
 				ctx.awaitedJobs?.monitorNoticesDelivered()
 				monitorNoticeDelivered = true
 			},
+			'job-event',
 		)
 		if (monitorNotice) ctx.recorder.pushMessage(monitorNotice)
 		const lateResults = takeLateResults(ctx)
@@ -657,6 +671,7 @@ export async function* runToolReview(
 				toolDef: ctx.tools.get(tc.name),
 				...dialectFor(tc.name),
 				...sourceFor(tc.name),
+				sessionId: ctx.recorder.sessionId,
 			}),
 		}))
 		for (const gr of gateResults) {
@@ -1065,6 +1080,7 @@ export async function* runToolReview(
 					toolDef: ctx.tools.get(tc.name),
 					...dialectFor(tc.name),
 					...sourceFor(tc.name),
+					sessionId: ctx.recorder.sessionId,
 				}).decision,
 		})
 		try {
@@ -1188,6 +1204,7 @@ export async function* runToolReview(
 						toolDef: ctx.tools.get(summary.name),
 						...dialectFor(summary.name),
 						...sourceFor(summary.name),
+						sessionId: ctx.recorder.sessionId,
 					})
 					if (gateResult.decision === 'allow') continue
 					const reason =
