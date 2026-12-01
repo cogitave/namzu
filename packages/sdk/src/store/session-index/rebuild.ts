@@ -204,7 +204,46 @@ export async function discoverSessionLogs(home: string): Promise<SessionLogLocat
 		await collectLogs(join(projects, entry.name), entry.name, found, 0)
 	}
 	found.sort((a, b) => (a.logPath < b.logPath ? -1 : a.logPath > b.logPath ? 1 : 0))
-	return found
+	return await onePerSession(found)
+}
+
+/**
+ * The index keys a row by session id, so two logs with one id (a session
+ * folder copied into another project) would each overwrite the other's row on
+ * every sync and never settle. One log speaks for an id: the one written last,
+ * the first by path on a tie. A pure function of the files, so a rebuild and an
+ * incremental sync agree and a second sync of an unchanged home reads nothing;
+ * the copy that is written to next becomes the one listed.
+ */
+async function onePerSession(found: SessionLogLocation[]): Promise<SessionLogLocation[]> {
+	const byId = new Map<string, SessionLogLocation[]>()
+	for (const log of found) {
+		const group = byId.get(log.sessionId)
+		if (group === undefined) byId.set(log.sessionId, [log])
+		else group.push(log)
+	}
+	if (byId.size === found.length) return found
+	const chosen = new Set<SessionLogLocation>()
+	for (const group of byId.values()) {
+		let best = group[0] as SessionLogLocation
+		if (group.length > 1) {
+			let bestWritten = -1
+			for (const log of group) {
+				let written = -1
+				try {
+					written = (await stat(log.logPath)).mtimeMs
+				} catch {
+					// Gone since the walk; it loses to any log that is still there.
+				}
+				if (written > bestWritten) {
+					best = log
+					bestWritten = written
+				}
+			}
+		}
+		chosen.add(best)
+	}
+	return found.filter((log) => chosen.has(log))
 }
 
 // ─── rows ──────────────────────────────────────────────────────────────────
@@ -701,7 +740,13 @@ export abstract class SessionIndexBase implements SessionIndex {
 	abstract searchEvidence(options: EvidenceSearchOptions): Promise<EvidenceHit[]>
 	abstract close(): void
 
+	/** Resolves once the index reflects the logs. A backend that syncs after opening overrides it. */
+	protected settled(): Promise<void> {
+		return Promise.resolve()
+	}
+
 	async getSession(sessionId: SessionId): Promise<IndexedSession | undefined> {
+		await this.settled()
 		const row = this.readSession(sessionId)
 		return row === undefined ? undefined : sessionView(row)
 	}
