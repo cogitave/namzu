@@ -201,4 +201,19 @@ describe('filtering and artifacts', () => {
 		expect(written.suites[0]?.suite).toBe('a')
 		expect(written.suites[0]?.report.failed).toBe(2)
 	})
+
+	it('refuses an empty or whitespace-only --out and names the flag', async () => {
+		// An empty path resolves to the working directory, so the run either
+		// writes nothing at all or dies in writeFile with a bare filesystem
+		// error. Refusing it early is the only message a person can act on.
+		await writeFile(join(dir, 'a.eval.js'), suiteSource(), 'utf-8')
+
+		const blank = await run(['--out', ''])
+		expect(blank.code).toBe(EVAL_EXIT.usage)
+		expect(blank.errors[0]).toMatch(/--out/)
+
+		const spaces = await run(['--out', '   '])
+		expect(spaces.code).toBe(EVAL_EXIT.usage)
+		expect(spaces.errors[0]).toMatch(/--out/)
+	})
 })
