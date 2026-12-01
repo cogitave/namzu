@@ -302,7 +302,6 @@ describe('the working-directory variable names the start directory', () => {
 		['git diff -- "$PWD/src/a.ts"', 'git diff -- /the/start/dir/src/a.ts'],
 		['find "$PWD" -name "*.ts"', 'find /the/start/dir -name "*.ts"'],
 		['echo "built in $PWD" 2>&1', 'echo "built in /the/start/dir" 2>&1'],
-		['cd "$PWD" && pwd', 'cd /the/start/dir && pwd'],
 	])('%s is decided like %s', (variable, spelled) => {
 		expect(allowed(variable)).toBe(allowed(spelled))
 		expect(allowed(variable)).toBe(true)
@@ -316,6 +315,7 @@ describe('the working-directory variable names the start directory', () => {
 		['a write through it', 'ls > "$PWD/out"'],
 		['git beside a cd into it', 'cd "$PWD" && git status'],
 		['the variable as the program', '"$PWD/x"'],
+		['a cd before it, which moves what the variable names', 'cd sub && cat "$PWD/x"'],
 		['a rider after it', 'cat "$PWD/x"; rm -rf y'],
 	])('refuses %s', (_why, line) => {
 		expect(allowed(line)).toBe(false)

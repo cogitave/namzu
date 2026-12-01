@@ -93,6 +93,9 @@ describe('what a shell line reaches', () => {
 		// out of the roots is asked about.
 		expect((await reach('cat "$PWD/src/a.ts"')).outsidePaths).toEqual([])
 		expect((await reach('cd "$PWD/.." && cat ../x')).outsidePaths).not.toEqual([])
+		// After a `cd` the variable no longer names the start directory, so a write
+		// through it is decided at run time and asked about.
+		expect((await reach('cd src && printf a > "$PWD/x"')).outsidePaths).not.toEqual([])
 	})
 
 	it('reports nothing outside the roots when the turn does not review them, but still the floors', async () => {

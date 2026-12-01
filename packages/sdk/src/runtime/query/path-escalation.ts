@@ -287,7 +287,14 @@ export async function shellEscalations(
 			.map((value) => resolve(cwd, value))
 		for (const use of access.uses) {
 			for (const spelled of expandBraces(use.path)) {
-				const settled = settle(spelled, home, scratch, cwd)
+				// After a `cd` the shell holds another directory, so `$PWD` no longer
+				// names the one the line started in and is left to run time.
+				const settled = settle(
+					spelled,
+					home,
+					scratch,
+					use.directory === undefined ? cwd : undefined,
+				)
 				const unresolved =
 					('resolved' in settled ? false : use.unresolved) || 'unresolved' in settled
 				const base = 'path' in settled ? settled.path : spelled

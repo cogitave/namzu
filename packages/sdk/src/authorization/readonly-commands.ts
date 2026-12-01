@@ -955,6 +955,9 @@ export function isReadOnlyCommandLine(
 		if (head.value === 'cd') changesDirectory = true
 	}
 	if (runsGit && changesDirectory) return false
+	// `$PWD` is read as the directory the line starts in; after a `cd` the shell
+	// holds another one, so the two spellings no longer name the same path.
+	if (spelled !== line && changesDirectory) return false
 	// Git trusts the folder it starts in. The directory of the session carries
 	// over between calls, so `cd vendor/cache` and `git status` are two lines
 	// that are only dangerous together. A folder that looks like a bare
