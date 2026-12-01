@@ -37,8 +37,11 @@ import {
 	resolveAutoCompactWindowSetting,
 	shellHookEnvProblems,
 } from '@namzu/sdk'
+import { readSwitch } from '../integrations/auto-update/policy.js'
+import { parseAutoCompactPercent } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
 import { type PolicyEntry, policyEntryProblem } from '../integrations/plugins/fetch/policy.js'
+import { ALL_PROVIDER_IDS } from '../integrations/providers/registry.js'
 import { parsePrefix } from '../workspaces/prefix.js'
 
 import { parse as yamlParse } from 'yaml'
@@ -152,6 +155,7 @@ import {
 	type SkillOverride,
 	type WebConfig,
 } from './schema.js'
+import { envEntryProblem, mergeEnvLayer } from './settings-env.js'
 import {
 	TOOL_RESULT_SCREEN_NAMES,
 	TOOL_RESULT_SCREEN_OPTION_KEYS,
@@ -159,8 +163,10 @@ import {
 	isToolResultScreenName,
 } from './tool-result-screens.js'
 import {
+	WORKTREE_BASE_REFS,
 	branchPrefixProblem,
 	sparseFolderProblem,
+	symlinkDirectoryProblem,
 	worktreeLocationShapeProblem,
 } from './worktree-settings.js'
 
@@ -514,6 +520,14 @@ function resolveConfigWithProvenance(
 		locked.includes('hooks'),
 	)
 	assertAutoModelHasDefault(merged.config, merged.provenance)
+	// Plugins are on unless a layer says `enabled: false`. A plugin a project
+	// carries still starts off until the person turns it on (see
+	// `PluginSettingsStore.read`), so this default runs nothing by itself.
+	if (merged.config.plugins?.enabled === undefined) {
+		const provenance = merged.provenance as Record<string, unknown>
+		merged.config = { ...merged.config, plugins: { ...merged.config.plugins, enabled: true } }
+		if (provenance.plugins === undefined) provenance.plugins = { kind: 'default' }
+	}
 	return merged
 }
 
@@ -765,6 +779,8 @@ const PROJECT_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
+	'apiKeyHelper',
+	'profiles.*.apiKeyHelper',
 	'model',
 	'routing',
 	'smallModel',
@@ -774,6 +790,11 @@ const PROJECT_DROPPED_KEYS = [
 	'outputStyle',
 	'attribution',
 	'promptSuggestions',
+	// Words for the model's rules and what it is told about the person's day: the person's own taste.
+	'language',
+	'timeZone',
+	'timeFormat',
+	'includeGitInstructions',
 	'memory.select',
 	'profiles.*.memory.select',
 	'memory.curation',
@@ -791,6 +812,8 @@ const LOCAL_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
+	'apiKeyHelper',
+	'profiles.*.apiKeyHelper',
 	'model',
 	'routing',
 	'memory.select',
@@ -1125,6 +1148,34 @@ const CONFIG_READERS: ConfigReaders = {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
 	},
+	apiKeyHelper: (v, context) => {
+		if (!isConfigMapping(v)) {
+			return invalidConfigValue(context, [], 'must be a mapping from a provider id to a command')
+		}
+		const out: Record<string, string | readonly string[]> = {}
+		for (const [provider, command] of Object.entries(v as Record<string, unknown>)) {
+			if (!(ALL_PROVIDER_IDS as readonly string[]).includes(provider)) {
+				return invalidConfigValue(context, [provider], 'is not a provider id')
+			}
+			if (typeof command === 'string' && command.trim() !== '') {
+				out[provider] = command
+			} else if (
+				Array.isArray(command) &&
+				command.length > 0 &&
+				command.every((part) => typeof part === 'string') &&
+				(command[0] as string).trim() !== ''
+			) {
+				out[provider] = command as string[]
+			} else {
+				return invalidConfigValue(
+					context,
+					[provider],
+					'must be a command (a string) or a program and its arguments (a list of strings)',
+				)
+			}
+		}
+		return out
+	},
 	disableSkillShellExecution: (v, context) => {
 		if (typeof v === 'boolean') return v
 		return invalidConfigValue(context, [], 'must be a boolean')
@@ -1195,6 +1246,17 @@ const CONFIG_READERS: ConfigReaders = {
 				: {}),
 			...(raw.sameComputer !== undefined ? { sameComputer: raw.sameComputer as boolean } : {}),
 		}
+	},
+	env: (v, context) => {
+		if (!isConfigMapping(v))
+			return invalidConfigValue(context, [], 'must be a mapping of variable names to text')
+		const out: Record<string, string> = Object.create(null) as Record<string, string>
+		for (const [name, value] of Object.entries(v)) {
+			const problem = envEntryProblem(name, value)
+			if (problem !== undefined) return invalidConfigValue(context, [name], problem)
+			out[name] = String(value)
+		}
+		return out
 	},
 	teams: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
@@ -1445,6 +1507,8 @@ const CONFIG_READERS: ConfigReaders = {
 			strategy?: unknown
 			softTargetHeadroom?: unknown
 			autoCompactWindowTokens?: unknown
+			autoCompact?: unknown
+			autoCompactPercent?: unknown
 			recallEvidence?: unknown
 			resolveEvidenceQueries?: unknown
 			retainedToolPreviewChars?: unknown
@@ -1462,6 +1526,8 @@ const CONFIG_READERS: ConfigReaders = {
 				key !== 'strategy' &&
 				key !== 'softTargetHeadroom' &&
 				key !== 'autoCompactWindowTokens' &&
+				key !== 'autoCompact' &&
+				key !== 'autoCompactPercent' &&
 				key !== 'contextWindowTokens' &&
 				key !== 'consolidate' &&
 				key !== 'recallEvidence' &&
@@ -1483,6 +1549,18 @@ const CONFIG_READERS: ConfigReaders = {
 		) {
 			return invalidConfigValue(context, ['deduplicateObservations'], 'must be true or false')
 		}
+		if (raw.autoCompact !== undefined && typeof raw.autoCompact !== 'boolean')
+			return invalidConfigValue(context, ['autoCompact'], 'must be true or false')
+		if (
+			raw.autoCompactPercent !== undefined &&
+			(typeof raw.autoCompactPercent !== 'number' ||
+				parseAutoCompactPercent(raw.autoCompactPercent) === undefined)
+		)
+			return invalidConfigValue(
+				context,
+				['autoCompactPercent'],
+				'must be a percent of the window from 1 to 100, such as 70',
+			)
 		if (raw.recallEvidence !== undefined && typeof raw.recallEvidence !== 'boolean')
 			return invalidConfigValue(context, ['recallEvidence'], 'must be true or false')
 		if (raw.resolveEvidenceQueries !== undefined && typeof raw.resolveEvidenceQueries !== 'boolean')
@@ -1583,6 +1661,10 @@ const CONFIG_READERS: ConfigReaders = {
 			...(autoCompactWindow?.tokens !== undefined
 				? { autoCompactWindowTokens: autoCompactWindow.tokens }
 				: {}),
+			...(raw.autoCompact !== undefined ? { autoCompact: raw.autoCompact } : {}),
+			...(raw.autoCompactPercent !== undefined
+				? { autoCompactPercent: raw.autoCompactPercent }
+				: {}),
 			...(raw.contextWindowTokens !== undefined
 				? { contextWindowTokens: raw.contextWindowTokens }
 				: {}),
@@ -1616,6 +1698,36 @@ const CONFIG_READERS: ConfigReaders = {
 			}
 		}
 		return v as readonly string[]
+	},
+	instructionExcludes: (v, context) => {
+		if (!Array.isArray(v))
+			return invalidConfigValue(context, [], 'must be a list of paths or globs')
+		for (const [index, entry] of v.entries()) {
+			if (typeof entry !== 'string' || entry.trim().length === 0) {
+				return invalidConfigValue(context, [index], 'must be a path or a glob')
+			}
+		}
+		return v.map((entry) => (entry as string).trim()) as readonly string[]
+	},
+	includeGitInstructions: (v, context) => {
+		if (typeof v === 'boolean') return v
+		return invalidConfigValue(context, [], 'must be true or false')
+	},
+	language: (v, context) => {
+		const text = proseSetting(v, context)
+		if (text.length > 64)
+			return invalidConfigValue(context, [], 'is a language name, 64 characters at most')
+		if (/[\r\n\u2028\u2029]/u.test(text))
+			return invalidConfigValue(context, [], 'is a language name on one line')
+		return text
+	},
+	timeZone: (v, context) => {
+		if (typeof v === 'string' && v.trim().length > 0 && v.length <= 64) return v.trim()
+		return invalidConfigValue(context, [], 'must be a zone name such as "Europe/Istanbul"')
+	},
+	timeFormat: (v, context) => {
+		if (v === 'auto' || v === '12-hour' || v === '24-hour') return v
+		return invalidConfigValue(context, [], 'must be auto, 12-hour or 24-hour')
 	},
 	toolResultScreens: (v, context) => {
 		if (!Array.isArray(v)) {
@@ -2144,12 +2256,35 @@ const CONFIG_READERS: ConfigReaders = {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		const raw = v as Record<string, unknown>
 		for (const key of Object.keys(raw))
-			if (key !== 'branchPrefix' && key !== 'location' && key !== 'sparseFolders')
+			if (
+				key !== 'branchPrefix' &&
+				key !== 'location' &&
+				key !== 'sparseFolders' &&
+				key !== 'baseRef' &&
+				key !== 'symlinkDirectories'
+			)
 				return invalidConfigValue(
 					context,
 					[key],
-					'is not a worktrees setting (branchPrefix, location, sparseFolders)',
+					'is not a worktrees setting (branchPrefix, location, sparseFolders, baseRef, symlinkDirectories)',
 				)
+		if (
+			raw.baseRef !== undefined &&
+			!(WORKTREE_BASE_REFS as readonly unknown[]).includes(raw.baseRef)
+		)
+			return invalidConfigValue(
+				context,
+				['baseRef'],
+				`must be one of ${WORKTREE_BASE_REFS.join(', ')}`,
+			)
+		if (raw.symlinkDirectories !== undefined) {
+			if (!Array.isArray(raw.symlinkDirectories))
+				return invalidConfigValue(context, ['symlinkDirectories'], 'must be a list of folders')
+			for (const [index, entry] of raw.symlinkDirectories.entries()) {
+				const problem = typeof entry === 'string' ? symlinkDirectoryProblem(entry) : 'Write text.'
+				if (problem) return invalidConfigValue(context, ['symlinkDirectories', index], problem)
+			}
+		}
 		if (raw.branchPrefix !== undefined) {
 			const problem =
 				typeof raw.branchPrefix === 'string' ? branchPrefixProblem(raw.branchPrefix) : 'Write text.'
@@ -2876,7 +3011,10 @@ const CONFIG_READERS: ConfigReaders = {
 			spinnerTips?: unknown
 			showTurnDuration?: unknown
 			syntaxHighlight?: unknown
+			maxProseWidth?: unknown
+			terminalProgressBar?: unknown
 			workspacesPrefix?: unknown
+			workspacesScreen?: unknown
 			spacesPrefix?: unknown
 			mouse?: unknown
 			copyOnSelect?: unknown
@@ -2890,19 +3028,31 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, ['showTurnDuration'], 'must be true or false')
 		if (raw.syntaxHighlight !== undefined && typeof raw.syntaxHighlight !== 'boolean')
 			return invalidConfigValue(context, ['syntaxHighlight'], 'must be true or false')
+		if (raw.terminalProgressBar !== undefined && typeof raw.terminalProgressBar !== 'boolean')
+			return invalidConfigValue(context, ['terminalProgressBar'], 'must be true or false')
+		if (
+			raw.maxProseWidth !== undefined &&
+			(typeof raw.maxProseWidth !== 'number' ||
+				!Number.isInteger(raw.maxProseWidth) ||
+				raw.maxProseWidth < 40)
+		)
+			return invalidConfigValue(context, ['maxProseWidth'], 'must be a whole number of at least 40')
 
 		let notifications: boolean | readonly TerminalNotificationEvent[] | undefined
 		if (typeof raw.notifications === 'boolean') notifications = raw.notifications
 		else if (Array.isArray(raw.notifications)) {
 			const invalidIndex = raw.notifications.findIndex(
 				(event) =>
-					event !== 'turn-settled' && event !== 'approval-required' && event !== 'idle-prompt',
+					event !== 'turn-settled' &&
+					event !== 'approval-required' &&
+					event !== 'idle-prompt' &&
+					event !== 'agent-message',
 			)
 			if (invalidIndex >= 0) {
 				return invalidConfigValue(
 					context,
 					['notifications', invalidIndex],
-					'must be one of "turn-settled", "approval-required" or "idle-prompt"',
+					'must be one of "turn-settled", "approval-required", "idle-prompt" or "agent-message"',
 				)
 			}
 			notifications = raw.notifications as readonly TerminalNotificationEvent[]
@@ -2951,6 +3101,13 @@ const CONFIG_READERS: ConfigReaders = {
 		// An unknown mode is an error rather than a quiet fall back to the usual keys.
 		if (raw.editorMode !== undefined && raw.editorMode !== 'normal' && raw.editorMode !== 'vim') {
 			return invalidConfigValue(context, ['editorMode'], 'must be "normal" or "vim"')
+		}
+		if (
+			raw.workspacesScreen !== undefined &&
+			raw.workspacesScreen !== 'agents' &&
+			raw.workspacesScreen !== 'sidebar'
+		) {
+			return invalidConfigValue(context, ['workspacesScreen'], 'must be "agents" or "sidebar"')
 		}
 		if (raw.wheelAccel !== undefined && typeof raw.wheelAccel !== 'boolean') {
 			return invalidConfigValue(context, ['wheelAccel'], 'must be true or false')
@@ -3007,10 +3164,17 @@ const CONFIG_READERS: ConfigReaders = {
 				? { leftArrowOpensAgents: raw.leftArrowOpensAgents }
 				: {}),
 			...(raw.editorMode !== undefined ? { editorMode: raw.editorMode as 'normal' | 'vim' } : {}),
+			...(raw.workspacesScreen !== undefined
+				? { workspacesScreen: raw.workspacesScreen as 'agents' | 'sidebar' }
+				: {}),
 			...(raw.recap !== undefined ? { recap: raw.recap } : {}),
 			...(raw.spinnerTips !== undefined ? { spinnerTips: raw.spinnerTips } : {}),
 			...(raw.showTurnDuration !== undefined ? { showTurnDuration: raw.showTurnDuration } : {}),
 			...(raw.syntaxHighlight !== undefined ? { syntaxHighlight: raw.syntaxHighlight } : {}),
+			...(raw.maxProseWidth !== undefined ? { maxProseWidth: raw.maxProseWidth as number } : {}),
+			...(raw.terminalProgressBar !== undefined
+				? { terminalProgressBar: raw.terminalProgressBar }
+				: {}),
 			...(raw.sound !== undefined ? { sound: raw.sound } : {}),
 		}
 	},
@@ -3118,7 +3282,17 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Turning the commands inside skills off loosens nothing, but it is a standing decision about
 	// what a skill may do, written in a file where a project's runs are reviewed.
 	disableSkillShellExecution: undefined,
+	// Runs a command and takes its output as a credential: a file decision, never a variable a
+	// shell profile could carry invisibly.
+	apiKeyHelper: undefined,
 	additionalDirectories: undefined,
+	// What a repository's own instruction files may be left out of the prompt is a file decision.
+	instructionExcludes: undefined,
+	// Scalars that change what the model is told: includeGitInstructions has its own variables (below).
+	includeGitInstructions: undefined,
+	language: undefined,
+	timeZone: undefined,
+	timeFormat: undefined,
 	// Absent here for the reason `additionalDirectories` is: the environment
 	// carries scalars, and a screen is a list of names whose meaning belongs
 	// where a project's runs are reviewed.
@@ -3161,6 +3335,8 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Opens a listener on this machine and tells the network it is there: a file decision. The hard stop
 	// `NAMZU_NETWORK=off` is read by the network policy itself, not carried as a config field.
 	network: undefined,
+	// Changes what every command runs with: a file decision, never a variable that sets variables.
+	env: undefined,
 	// Starts helpers that spend the person's limit: a file decision. `NAMZU_TEAMS=1` and `--teams` turn it on
 	// for one run and are read by the teams resolver (`integrations/teams/enabled.ts`), not carried as a config field.
 	teams: undefined,
@@ -3276,6 +3452,37 @@ function readEnv(env: NodeJS.ProcessEnv): {
 } {
 	const config: MutableConfig = {}
 	const variables: EnvVariablesUsed = {}
+	// Two more compaction variables, each deciding only its own member.
+	const compactionFromEnv: { autoCompact?: boolean; autoCompactPercent?: number } = {}
+	const disableAutoCompact = env.NAMZU_DISABLE_AUTO_COMPACT
+	if (disableAutoCompact !== undefined) {
+		const disabled = readSwitch(disableAutoCompact)
+		if (disabled === true) {
+			compactionFromEnv.autoCompact = false
+		} else if (disabled === undefined && disableAutoCompact.trim() !== '') {
+			configWarnings.add(
+				`NAMZU_DISABLE_AUTO_COMPACT="${disableAutoCompact.slice(0, 32).replace(/[^\w.% -]+/g, '?')}" isn't a switch (use 1, true, yes or on), so Namzu ignores it.`,
+			)
+		}
+	}
+	const autoCompactPercentWritten = env.NAMZU_AUTOCOMPACT_PCT
+	if (autoCompactPercentWritten !== undefined) {
+		const percent = parseAutoCompactPercent(autoCompactPercentWritten)
+		if (percent === undefined) {
+			configWarnings.add(
+				`NAMZU_AUTOCOMPACT_PCT="${autoCompactPercentWritten.slice(0, 32).replace(/[^\w.% -]+/g, '?')}" isn't a percent of the window from 1 to 100, so Namzu ignores it.`,
+			)
+		} else {
+			compactionFromEnv.autoCompactPercent = percent
+		}
+	}
+	if (Object.keys(compactionFromEnv).length > 0) {
+		config.compaction = { ...compactionFromEnv }
+		variables.compaction =
+			compactionFromEnv.autoCompact === false
+				? 'NAMZU_DISABLE_AUTO_COMPACT'
+				: 'NAMZU_AUTOCOMPACT_PCT'
+	}
 	for (const key of ['limits', 'compaction'] as const) {
 		const variable = ENV_VARIABLE_NAMES[key]
 		if (!variable || env[variable] === undefined) continue
@@ -3286,7 +3493,7 @@ function readEnv(env: NodeJS.ProcessEnv): {
 			const written = resolveAutoCompactWindowSetting(env[variable] as string, variable)
 			if (written.warning) configWarnings.add(written.warning)
 			if (written.tokens === undefined) continue
-			config.compaction = { autoCompactWindowTokens: written.tokens }
+			config.compaction = { ...config.compaction, autoCompactWindowTokens: written.tokens }
 			variables[key] = variable
 			continue
 		}
@@ -3377,6 +3584,28 @@ function readEnv(env: NodeJS.ProcessEnv): {
 			}
 			config.shareDesktopSignIn = share === '1' || share === 'true'
 			variables.shareDesktopSignIn = shareVar
+		}
+	}
+
+	{
+		// The two spellings of one switch: "disable" is the reading most shells use, and wins when both are set.
+		const disable = env.NAMZU_DISABLE_GIT_INSTRUCTIONS
+		const include = env.NAMZU_INCLUDE_GIT_INSTRUCTIONS
+		const flag = (name: string, value: string): boolean => {
+			if (value === '1' || value === 'true') return true
+			if (value === '0' || value === 'false') return false
+			throw new ConfigValueError(
+				{ kind: 'environment', variable: name },
+				'includeGitInstructions',
+				'must be one of "1", "true", "0", or "false"',
+			)
+		}
+		if (disable !== undefined && disable !== '') {
+			config.includeGitInstructions = !flag('NAMZU_DISABLE_GIT_INSTRUCTIONS', disable)
+			variables.includeGitInstructions = 'NAMZU_DISABLE_GIT_INSTRUCTIONS'
+		} else if (include !== undefined && include !== '') {
+			config.includeGitInstructions = flag('NAMZU_INCLUDE_GIT_INSTRUCTIONS', include)
+			variables.includeGitInstructions = 'NAMZU_INCLUDE_GIT_INSTRUCTIONS'
 		}
 	}
 
@@ -3772,6 +4001,28 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				provenance[key] = layer.sourceFor(key)
 				continue
 			}
+			if (key === 'instructionExcludes' && layer.config.instructionExcludes !== undefined) {
+				// Lists from every file are combined: a file can add a path and never removes another's.
+				out.instructionExcludes = [
+					...new Set([...(out.instructionExcludes ?? []), ...layer.config.instructionExcludes]),
+				]
+				provenance[key] = layer.sourceFor(key)
+				continue
+			}
+			if (key === 'env' && layer.config.env !== undefined) {
+				// Per name, the later layer winning. A folder's files may not set the names that change
+				// what runs or where a credential goes; those are dropped, the rest stand.
+				const source = layer.sourceFor(key)
+				const merged = mergeEnvLayer(out.env, layer.config.env, isProjectSource(source))
+				if (merged.refused.length > 0) {
+					configWarnings.add(
+						`env in ${describeSource(source)}: ${merged.refused.join(', ')} ${merged.refused.length === 1 ? 'is' : 'are'} ignored. A project file cannot set variables that change what runs or where credentials go; set ${merged.refused.length === 1 ? 'it' : 'them'} in your own config file.`,
+					)
+				}
+				out.env = merged.env
+				provenance[key] = source
+				continue
+			}
 			if (key === 'teams' && layer.config.teams !== undefined) {
 				out.teams = { ...out.teams, ...layer.config.teams }
 				provenance[key] = layer.sourceFor(key)
@@ -3919,8 +4170,12 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 					layer.config.plugins.disableLaunchSources ?? out.plugins?.disableLaunchSources
 				const lockCustomization =
 					layer.config.plugins.lockCustomization ?? out.plugins?.lockCustomization
+				// A user's `enabled: false` is the way to keep plugins off; a later layer that
+				// leaves `enabled` unset does not undo it.
+				const enabledSwitch = layer.config.plugins.enabled ?? out.plugins?.enabled
 				out.plugins = {
 					...layer.config.plugins,
+					...(enabledSwitch !== undefined ? { enabled: enabledSwitch } : {}),
 					...(blocked.length > 0 ? { blockedMarketplaces: blocked } : {}),
 					...(allowed !== undefined ? { allowedMarketplaces: allowed } : {}),
 					...(noLaunchDirs !== undefined ? { disableLaunchSources: noLaunchDirs } : {}),
@@ -4168,7 +4423,7 @@ export function mergeCodeAnalysisConfig(
 }
 
 /**
- * `tui` from one more layer: later keys win. `theme`, `reducedMotion`, `showExpandedTodos`, `agentCalls`, `fullscreen`, `syntaxHighlight`, `wheelRows`, `wheelAccel`, `leftArrowOpensAgents` and `editorMode` are the
+ * `tui` from one more layer: later keys win. `theme`, `reducedMotion`, `showExpandedTodos`, `agentCalls`, `fullscreen`, `syntaxHighlight`, `maxProseWidth`, `terminalProgressBar`, `wheelRows`, `wheelAccel`, `leftArrowOpensAgents`, `workspacesScreen` and `editorMode` are the
  * operator's own taste, so a project layer's values for them are dropped.
  */
 export function mergeTuiConfig(
@@ -4177,9 +4432,13 @@ export function mergeTuiConfig(
 	fromProject: boolean,
 ): TuiConfig {
 	if (!fromProject) return { ...below, ...layer }
-	const rest = Object.fromEntries(
+	const kept = Object.fromEntries(
 		Object.entries(layer).filter(([key]) => !PROJECT_DROPPED_TUI_KEYS.includes(key)),
 	) as TuiConfig
+	// `agent-message` lets the model write to the operator's terminal: only the operator opts in.
+	const rest: TuiConfig = Array.isArray(kept.notifications)
+		? { ...kept, notifications: kept.notifications.filter((e) => e !== 'agent-message') }
+		: kept
 	return { ...below, ...rest }
 }
 
@@ -4191,9 +4450,12 @@ export const PROJECT_DROPPED_TUI_KEYS: readonly string[] = [
 	'agentCalls',
 	'fullscreen',
 	'syntaxHighlight',
+	'maxProseWidth',
+	'terminalProgressBar',
 	'wheelRows',
 	'wheelAccel',
 	'leftArrowOpensAgents',
+	'workspacesScreen',
 	'editorMode',
 ]
 
@@ -4218,6 +4480,7 @@ export function projectLayerHolds(path: string, value: unknown): boolean {
 			// A project may only switch the commands off, never on.
 			return value === true
 		case 'worktrees':
+		case 'apiKeyHelper':
 		case 'cleanupPeriodDays':
 		case 'promptHistory':
 			return false

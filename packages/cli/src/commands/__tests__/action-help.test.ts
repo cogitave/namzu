@@ -53,7 +53,12 @@ const AREAS: ReadonlyArray<{ def: CommandDef; sources: readonly string[] }> = [
 	{ def: archiveCommand, sources: ['commands/archive.ts'] },
 	{
 		def: pluginCommand,
-		sources: ['commands/plugin.ts', 'commands/plugin-records.ts', 'commands/plugin-install.ts'],
+		sources: [
+			'commands/plugin.ts',
+			'commands/plugin-records.ts',
+			'commands/plugin-install.ts',
+			'commands/plugin-init.ts',
+		],
 	},
 	{ def: githubCommand, sources: ['commands/github.ts'] },
 	{

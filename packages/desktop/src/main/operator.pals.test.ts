@@ -810,6 +810,49 @@ it('rejects foreign Pal frames and keeps reused permission wire ids owned by the
 		await Promise.all([finishedA.promise, finishedB.promise])
 	}
 })
+it('hands the window a running command’s output as plain text', async () => {
+	const events: DesktopEvent[] = []
+	const finished = deferred()
+	const { owner, pal } = fixture((event) => {
+		events.push(event)
+		if (event.kind === 'state' && !event.running) finished.resolve()
+	})
+	const opened = await owner.openPal(pal.id)
+	const conversation = await owner.newConversation(opened.project.id)
+	const entered = deferred()
+	const complete = deferred()
+	transport.requestHook = async (_cwd, method) => {
+		if (method !== 'session/prompt') return undefined
+		entered.resolve()
+		await complete.promise
+		return { stopReason: 'end_turn' }
+	}
+	owner.send(conversation.id, 'Run the build')
+	await entered.promise
+	try {
+		workspaceClient(pal.workspace).emit('frame', {
+			method: 'session/update',
+			params: {
+				sessionId: conversation.id,
+				update: {
+					kind: 'tool_call',
+					toolCallId: 'build-1',
+					title: 'bash',
+					status: 'pending',
+					view: { kind: 'generic', label: 'bash' },
+					progress: { message: '\u001b[32mcompiling\u001b[0m\r 40%\r\u001b[K100%' },
+				},
+			},
+		})
+		const shown = events.find(
+			(event) => event.kind === 'update' && event.update.kind === 'tool_call',
+		)
+		expect(shown).toMatchObject({ update: { progress: { message: '100%' } } })
+	} finally {
+		complete.resolve()
+		await finished.promise
+	}
+})
 it('discards late frames from a replaced Pal client while its resumed conversation is running', async () => {
 	const events: DesktopEvent[] = []
 	const finished = deferred()

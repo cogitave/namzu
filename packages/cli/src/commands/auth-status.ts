@@ -50,6 +50,8 @@ function describeSource(source: DetectionSource): { kind: AuthKind; account: str
 		case 'stored-api-key':
 		case 'stored-gemini-key':
 			return { kind: 'api-key', account: 'saved by Namzu' }
+		case 'helper':
+			return { kind: 'api-key', account: 'from your API key helper' }
 		case 'opencode-file':
 			return { kind: 'api-key', account: 'saved by OpenCode' }
 		// Local servers, the anonymous free option and typed-in keys are not stored credentials.

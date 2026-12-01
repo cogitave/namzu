@@ -118,7 +118,7 @@ describe('a skill that holds shell commands', () => {
 		expect(ran).toEqual(['git branch --show-current'])
 	})
 
-	it('leaves text with no command exactly as it was, arguments line and all', async () => {
+	it('fills the arguments into text with no command and runs nothing', async () => {
 		const tool = createSkillTool({ shell: {} })
 		const result = await tool.execute(
 			{ name: 'ship', args: 'now' },
@@ -127,7 +127,7 @@ describe('a skill that holds shell commands', () => {
 				dispatchOf(() => 'allow'),
 			),
 		)
-		expect(result.output).toBe('Arguments: now\n\nUse $ARGUMENTS and `ls`.')
+		expect(result.output).toBe('Use now and `ls`.')
 	})
 
 	it('without the host’s opt-in nothing runs and the text is as written', async () => {

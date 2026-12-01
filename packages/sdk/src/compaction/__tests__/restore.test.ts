@@ -194,3 +194,17 @@ describe('which bodies come back', () => {
 		)
 	})
 })
+
+describe('a notebook cell edit', () => {
+	it('drops the notebook body a read showed, as an edit does', () => {
+		const m = manager()
+		read(m, 'a.ipynb', '<cell id="a">OLD</cell id="a">')
+		recordRestorable(m, {
+			toolName: 'notebook_edit',
+			input: { notebook_path: 'a.ipynb', cell_id: 'a', new_source: 'NEW' },
+			output: 'Updated cell a',
+			success: true,
+		})
+		expect(renderRestoredContext(m.getState())?.includes('OLD') ?? false).toBe(false)
+	})
+})

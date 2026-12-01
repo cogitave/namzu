@@ -293,10 +293,27 @@ cannot turn installing on or pick a channel.
 `namzu update` runs the same code once, in the foreground, with the same lock,
 the same checked download, the same kept copy and the same start check, and shows
 progress. It ignores a version the background update gave up on: asking for it
-is a request to try again. It follows the
-configured channel. `namzu update --check` reports what is available without
-changing anything. It also updates pnpm global installs; it refuses a layout it
-does not recognise instead of guessing.
+is a request to try again. With no target it follows the
+configured channel and only ever moves forward. `namzu update --check` reports
+what is available without changing anything. It also updates pnpm global installs;
+it refuses a layout it does not recognise instead of guessing.
+
+### Choosing a version
+
+`namzu update [target] [--check] [--force]` takes one target: `stable`, `latest`, or
+an exact version number such as `14.1.0`. A range, a URL, a path or any other word is
+a usage error and nothing is requested. The registry is asked for that one name only,
+and its answer must be the version asked for; the download is then checked against the
+registry's digest and installed through the same steps as any update, so only releases
+published on the registry can be installed.
+
+- A target older than the running version is a downgrade. It runs, after one line that
+  says Namzu is going back and that settings the newer version wrote may not be
+  understood by the older one. An automatic update can offer the newer version again.
+- A target equal to the running version does nothing; `--force` reinstalls it
+  (`namzu update --force` reinstalls what the configured channel points at).
+- `--check` with a target reports what the command would do and changes nothing.
+- A version the registry never published says so and installs nothing.
 
 ## Known limits
 

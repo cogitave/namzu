@@ -104,16 +104,16 @@ describe('exec when the model hands the task back', () => {
 		expect(JSON.parse(out)).not.toHaveProperty('handedBack')
 	})
 
-	it('offers the tool only when the flag or the setting says so', async () => {
+	it('offers the tool unless the setting says false', async () => {
 		turns = [[{ kind: 'done', text: 'x', stopReason: 'end_turn' }]]
 		await execCommand.handler({ ctx: context().ctx, rawArgs: ['hi'] })
-		expect(sessionOptions).not.toHaveProperty('handBack')
+		expect(sessionOptions).toMatchObject({ handBack: true })
 		turns = [[{ kind: 'done', text: 'x', stopReason: 'end_turn' }]]
 		await execCommand.handler({
-			ctx: context({ handBack: { enabled: true } }).ctx,
+			ctx: context({ handBack: { enabled: false } }).ctx,
 			rawArgs: ['hi'],
 		})
-		expect(sessionOptions).toMatchObject({ handBack: true })
+		expect(sessionOptions).not.toHaveProperty('handBack')
 	})
 
 	it('a failed turn is still 1, never 3', async () => {

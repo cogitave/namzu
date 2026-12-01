@@ -4,8 +4,9 @@
  * The SDK owns WHEN something is due and nothing about how a host stores a
  * job or runs it: the CLI keeps its job files, claims and history records to
  * itself, so its on-disk format is not SDK API. The unions exported here
- * (`ScheduleDecision`, `ScheduleSkipReason`, `ScheduleMissedReason`) may grow
- * in a minor release; switch over them with a `default:` branch.
+ * (`ScheduleSpec`, `ScheduleDecision`, `ScheduleSkipReason`,
+ * `ScheduleMissedReason`) may grow in a minor release; switch over them with
+ * a `default:` branch.
  */
 
 /** A single instant (ISO-8601 UTC). */
@@ -34,7 +35,29 @@ export interface ScheduleCronSpec {
 	readonly tz: string
 }
 
-export type ScheduleSpec = ScheduleAtSpec | ScheduleEverySpec | ScheduleCronSpec
+/**
+ * Not a time: the job wakes when one resource of one tool server changes.
+ * The evaluator never finds an occurrence for it (the host's watch is what
+ * starts a run), so the time engine reports no next run and a time box, a
+ * pause or a pending confirmation still apply as for any job.
+ */
+export interface ScheduleWatchSpec {
+	readonly kind: 'watch'
+	/** The tool server's configured name. */
+	readonly server: string
+	/** The resource's address, exactly as the server lists it. */
+	readonly uri: string
+	/**
+	 * At least this long between two runs; updates that arrive meanwhile
+	 * collapse into the next run. Whole seconds, at least
+	 * {@link SCHEDULE_WATCH_MIN_INTERVAL_MS}.
+	 */
+	readonly minIntervalMs: number
+	/** More updates than this in one hour pause the job. A positive whole number. */
+	readonly maxEventsPerHour: number
+}
+
+export type ScheduleSpec = ScheduleAtSpec | ScheduleEverySpec | ScheduleCronSpec | ScheduleWatchSpec
 
 /** A parsed cron expression: each field as the sorted set of values it allows. */
 export interface CronExpression {
@@ -67,6 +90,7 @@ export type ScheduleSkipReason =
 	| 'beyond-catch-up-window'
 	| 'one-shot-expired'
 	| 'quota-hold'
+	| 'job-expired'
 
 /** Why occurrences were missed. Best effort; may grow in a minor release. */
 export type ScheduleMissedReason = 'daemon-not-running' | 'machine-asleep' | 'clock-jumped-forward'
@@ -89,6 +113,12 @@ export interface ScheduleEvaluationJob {
 	readonly updatedAt: string
 	/** Bumped on every definition change. */
 	readonly revision: number
+	/**
+	 * The job's time box, ISO-8601 UTC. An occurrence at or after this instant
+	 * never fires, and the first evaluation at or after it ends the job
+	 * (`jobTransition: 'expired'`), whatever state it was in.
+	 */
+	readonly expiresAt?: string
 }
 
 /** What the host remembers between evaluations of one job. */

@@ -31,6 +31,36 @@ export function typedTextOf(content: string): { text: string; firstFile?: string
 }
 
 /**
+ * What a person said in a message, for naming a conversation: the words they
+ * typed without the desktop's attachment wrapper, or the first attached file's
+ * name when the message was only attachments. Both hosts take the words a title
+ * is made from through this one function.
+ */
+export function ownWordsOf(content: string): string {
+	const typed = typedTextOf(content)
+	return (typed.text.trim() ? typed.text : (typed.firstFile ?? '')).trim()
+}
+
+/** How many of a conversation's first messages a name made on request reads. */
+const NAMING_MESSAGES = 3
+
+/**
+ * The person's own words across the start of a conversation, for a name asked
+ * for after the first message (`/rename` with no name). Empty when they have
+ * typed nothing yet.
+ */
+export function ownWordsOfConversation(messages: readonly Message[]): string {
+	const words: string[] = []
+	for (const message of messages) {
+		if (message.role !== 'user' || message.source !== undefined) continue
+		const own = ownWordsOf(chipPastedRanges(message.content, message.pasted))
+		if (own !== '') words.push(own)
+		if (words.length === NAMING_MESSAGES) break
+	}
+	return words.join('\n\n')
+}
+
+/**
  * The title to show for a conversation saved with `title`: a title made from the
  * unchipped first message (saved before chips were kept out of titles) is shown
  * as the chipped one; a title a person or the model chose is left alone.

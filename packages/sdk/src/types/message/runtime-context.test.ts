@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { isInboundDeliveryRef } from './inbound-delivery.js'
 import {
+	MAX_RUNTIME_CONTEXT_ORIGIN_JOBS,
 	RUNTIME_CONTEXT_MESSAGE_KINDS,
 	createRuntimeContextMessage,
 	createTurnContextEntry,
@@ -23,6 +24,16 @@ describe('runtime-authored user-message provenance', () => {
 			source: { type: 'runtime-context', kind },
 		})
 		expect(isRuntimeContextMessageSource(message.source)).toBe(true)
+	})
+
+	it('cuts a long list of job ids to the cap instead of making the message unstorable', () => {
+		const jobIds = Array.from({ length: MAX_RUNTIME_CONTEXT_ORIGIN_JOBS + 36 }, (_, i) => `b${i}`)
+		const message = createRuntimeContextMessage('ends', 'job-exit', [{ kind: 'job-exit', jobIds }])
+
+		expect(isRuntimeContextMessageSource(message.source)).toBe(true)
+		const origins = (message.source as { origins?: readonly { jobIds: readonly string[] }[] })
+			.origins
+		expect(origins?.[0]?.jobIds).toEqual(jobIds.slice(0, MAX_RUNTIME_CONTEXT_ORIGIN_JOBS))
 	})
 
 	it.each([

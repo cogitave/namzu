@@ -258,7 +258,7 @@ it('cancels an in-flight replacement and closes its late candidate without publi
 	candidate.resolve(makeSession(NEXT))
 	await until(screen, () => closeCandidate.mock.calls.length === 1, 'Late candidate was not closed')
 	expect(closeOld).not.toHaveBeenCalled()
-	expect(screen.viewport().join('\n')).not.toContain(`Switched to codex · ${NEXT}`)
+	expect(screen.viewport().join('\n')).not.toContain(`Set model to ${NEXT} for this conversation`)
 })
 
 it('settles a reserved switch on the conversation it was asked in before a waiting /new opens the next one', async () => {
@@ -429,7 +429,7 @@ it('previews and applies a standalone Turkish model intent without a model turn'
 	await until(screen, () => constructed.length === 2, 'Host did not select model')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes('Switched to codex · claude-opus-5'),
+		() => screen.viewport().join('\n').includes('Set model to claude-opus-5 for this conversation'),
 		'Host did not confirm model',
 	)
 	expect(sent).toHaveLength(0)
@@ -532,7 +532,7 @@ it('previews supported effort as requested and unsupported effort as unavailable
 	await press(screen, '\r')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes('Reasoning: high'),
+		() => screen.viewport().join('\n').includes('Set effort level to high (this conversation)'),
 		'Effort command did not execute',
 	)
 	expect(sent).toHaveLength(0)
@@ -543,24 +543,27 @@ it('previews supported effort as requested and unsupported effort as unavailable
 it('turning hypermode on leaves the effort alone and says so', async () => {
 	const screen = await open()
 	await submit(screen, '/effort low')
-	await until(screen, () => screen.viewport().join('\n').includes('Reasoning: low'), '/effort low')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Set effort level to low (this conversation)'),
+		'/effort low',
+	)
 	await submit(screen, '/hypermode on')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes('Hypermode is on'),
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
 		'Hypermode did not turn on',
 	)
 	const text = screen.viewport().join('\n').replace(/\s+/g, ' ')
-	expect(text).toContain('Namzu will use workflows for substantial tasks. Effort stays low.')
+	expect(text).toContain('workflows on every substantial task. Effort stays low.')
 	const viewport = screen.viewport()
 	const frameTop = viewport.find((row) => /^\s*─+ hypermode ─\s*$/u.test(row)) ?? ''
 	const frameBottom = lowerRuleRow(viewport)
 	expect(frameTop).toContain('hypermode')
 	expect(frameBottom).toBeGreaterThanOrEqual(0)
-	// The composer's rule names the mode, and the footer does not say it again after the effort.
+	// The composer's rule names the mode; the footer shows the effort and does not repeat it.
 	expect(viewport[frameBottom + 1]).toContain('effort low')
 	expect(viewport[frameBottom + 1]).not.toContain('hypermode')
-	expect(viewport.join('\n')).not.toContain('Hypermode on')
 	await submit(screen, 'go')
 	await until(screen, () => sent.length === 1, 'Turn was not sent')
 	expect(sent[0]?.options?.effort).toBe('low')
@@ -570,9 +573,17 @@ it('turning hypermode on leaves the effort alone and says so', async () => {
 it('turning hypermode off leaves the effort alone and says workflows are on request', async () => {
 	const screen = await open()
 	await submit(screen, '/hypermode on')
-	await until(screen, () => screen.viewport().join('\n').includes('Hypermode is on'), 'on')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
+		'on',
+	)
 	await submit(screen, '/effort high')
-	await until(screen, () => screen.viewport().join('\n').includes('Reasoning: high'), 'high')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Set effort level to high (this conversation)'),
+		'high',
+	)
 	await submit(screen, '/hypermode off')
 	await until(
 		screen,
@@ -581,9 +592,7 @@ it('turning hypermode off leaves the effort alone and says workflows are on requ
 				.viewport()
 				.join('\n')
 				.replace(/\s+/g, ' ')
-				.includes(
-					'Hypermode is off: workflows are offered only when you ask for one. Effort stays high.',
-				),
+				.includes('Hypermode off. Effort stays high.'),
 		'off',
 	)
 	await submit(screen, 'go')
@@ -614,9 +623,13 @@ it('says the effort stays at the model default when none was chosen', async () =
 it('leaves the effort unset on a model that publishes levels, turning hypermode on and then off', async () => {
 	const screen = await open()
 	await submit(screen, '/hypermode on')
-	await until(screen, () => screen.viewport().join('\n').includes('Hypermode is on'), 'on')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
+		'on',
+	)
 	await submit(screen, '/hypermode off')
-	await until(screen, () => screen.viewport().join('\n').includes('Hypermode is off'), 'off')
+	await until(screen, () => screen.viewport().join('\n').includes('Hypermode off.'), 'off')
 	await submit(screen, 'go')
 	await until(screen, () => sent.length === 1, 'Turn was not sent')
 	expect(sent[0]?.options?.effort).toBeUndefined()
@@ -626,13 +639,20 @@ it('leaves the effort unset on a model that publishes levels, turning hypermode 
 it('keeps hypermode on when an effort level is chosen, and says nothing about turning it off', async () => {
 	const screen = await open()
 	await submit(screen, '/hypermode on')
-	await until(screen, () => screen.viewport().join('\n').includes('Hypermode is on'), 'on')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
+		'on',
+	)
 	await submit(screen, '/effort high')
-	await until(screen, () => screen.viewport().join('\n').includes('Reasoning: high'), 'high')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Set effort level to high (this conversation)'),
+		'high',
+	)
 	const text = screen.viewport().join('\n').replace(/\s+/g, ' ')
 	expect(text).not.toMatch(/hypermode (is )?off/i)
 	expect(text).toContain('effort high')
-	expect(text).not.toContain('Hypermode on')
 	expect(text).toMatch(/─ hypermode ─/u)
 	await submit(screen, 'go')
 	await until(screen, () => sent.length === 1, 'Turn was not sent')
@@ -643,7 +663,11 @@ it('keeps hypermode on when an effort level is chosen, and says nothing about tu
 it('opts a keyword turn into workflows without touching the effort or the standing mode', async () => {
 	const screen = await open()
 	await submit(screen, '/effort low')
-	await until(screen, () => screen.viewport().join('\n').includes('Reasoning: low'), 'low')
+	await until(
+		screen,
+		() => screen.viewport().join('\n').includes('Set effort level to low (this conversation)'),
+		'low',
+	)
 	// The keyword arms only when it is typed, one key at a time.
 	for (const ch of 'hypermode audit the repo') await press(screen, ch)
 	await press(screen, '\r')
@@ -651,7 +675,7 @@ it('opts a keyword turn into workflows without touching the effort or the standi
 	expect(sent[0]?.options?.effort).toBe('low')
 	expect(sent[0]?.options?.hypermode).toBeUndefined()
 	expect((sent[0]?.options?.hostContext?.() ?? []).join('\n')).toContain('use the `workflow` tool')
-	expect(screen.viewport().join('\n')).not.toContain('Hypermode is on for this conversation')
+	expect(screen.viewport().join('\n')).not.toContain('Hypermode on (this conversation)')
 })
 
 it('keeps /orchestrate working as a deprecated alias that says so', async () => {
@@ -659,7 +683,7 @@ it('keeps /orchestrate working as a deprecated alias that says so', async () => 
 	await submit(screen, '/orchestrate on')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes('Hypermode is on'),
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
 		'/orchestrate on did not turn hypermode on',
 	)
 	const text = screen.viewport().join('\n').replace(/\s+/g, ' ')
@@ -667,7 +691,9 @@ it('keeps /orchestrate working as a deprecated alias that says so', async () => 
 		'/orchestrate is deprecated: the mode is now called hypermode. Use /hypermode',
 	)
 	// The line comes before the mode's own confirmation, not after it.
-	expect(text.indexOf('/orchestrate is deprecated')).toBeLessThan(text.indexOf('Hypermode is on'))
+	expect(text.indexOf('/orchestrate is deprecated')).toBeLessThan(
+		text.indexOf('Hypermode on (this conversation)'),
+	)
 	await submit(screen, 'go')
 	await until(screen, () => sent.length === 1, 'Turn was not sent')
 	expect(sent[0]?.options?.hypermode).toBe(true)
@@ -683,13 +709,13 @@ it('hypermode survives a model switch, which resets the effort to the new defaul
 	await submit(screen, '/hypermode on')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes('Hypermode is on'),
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
 		'Hypermode did not turn on',
 	)
 	await submit(screen, `/model ${NEXT}`)
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes(`Switched to codex · ${NEXT}`),
+		() => screen.viewport().join('\n').includes(`Set model to ${NEXT} for this conversation`),
 		'Switch did not finish',
 	)
 	await submit(screen, 'continue')
@@ -705,7 +731,7 @@ it('accepts hypermode on a model that publishes no effort menu without saying an
 	await submit(screen, '/hypermode on')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes('Hypermode is on'),
+		() => screen.viewport().join('\n').includes('Hypermode on (this conversation)'),
 		'Hypermode did not turn on',
 	)
 	const text = screen.viewport().join('\n').replace(/\s+/g, ' ')
@@ -722,7 +748,7 @@ it('routes the original spaced Turkish Luna request directly to the host', async
 	await submit(screen, 'gpt-5.6 lunaya geçer misin')
 	await until(
 		screen,
-		() => screen.viewport().join('\n').includes(`Switched to codex · ${NEXT}`),
+		() => screen.viewport().join('\n').includes(`Set model to ${NEXT} for this conversation`),
 		'Turkish Luna request did not select the catalogue model',
 	)
 	expect(sent).toHaveLength(0)
@@ -744,7 +770,7 @@ it.each([false, true])(
 		await submit(screen, `/model ${NEXT}`)
 		await until(
 			screen,
-			() => screen.viewport().join('\n').includes(`Switched to codex · ${NEXT}`),
+			() => screen.viewport().join('\n').includes(`Set model to ${NEXT} for this conversation`),
 			'Switch did not finish',
 		)
 		const text = screen.scrollback().join('\n')

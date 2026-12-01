@@ -13,5 +13,6 @@ export const sdkTestIsolation = {
 	setupFiles: [
 		'./src/__fixtures__/sdk-test-working-directory.ts',
 		'./src/__fixtures__/vi-wait-for-budget.ts',
+		'./src/__fixtures__/sdk-test-home.ts',
 	],
 } satisfies Pick<InlineConfig, 'pool' | 'setupFiles'>

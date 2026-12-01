@@ -8,6 +8,7 @@
 import { render } from 'ink-testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { withSessionOptions } from '../../__fixtures__/session-options-for.js'
 import type { Preferences } from '../../integrations/providers/index.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession } from '../agent.js'
@@ -124,7 +125,7 @@ async function runOneTurn(decision?: TuiContext['decision']) {
 		skipPermissions: false,
 		...(decision ? { decision } : {}),
 	} as unknown as TuiContext
-	const harness = render(<App ctx={ctx} />)
+	const harness = render(<App ctx={withSessionOptions(ctx)} />)
 	mounted.push(harness)
 	await frameShows(harness.lastFrame, 'Type a message')
 	harness.stdin.write('go')

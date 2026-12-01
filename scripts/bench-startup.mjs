@@ -7,8 +7,12 @@
 //   version / help      spawn to exit of `namzu --version` / `namzu --help`
 //   tui first byte      spawn to the first byte on the pseudo-terminal
 //   tui first frame     spawn to the composer box (its rule line), still loading
-//   tui ready           spawn to a usable composer (its "❯" prompt glyph, never the placeholder
-//                       text, which changes), in a trusted folder
+//   tui ready           spawn to the composer's "❯" prompt glyph (never the placeholder text, which
+//                       changes), in a trusted folder: THE FIRST FRAME (see "what ready means" below)
+//   tui phases          from the start-up record the build itself writes (packages/cli/src/
+//                       startup-record.ts, the same file `namzu debug startup` prints): first frame,
+//                       provider discovery, session ready, and whether a key typed at the first
+//                       frame is still in the composer once the session is ready
 //   exec request        `namzu exec hello`, spawn to the request arriving at the fake server,
 //                       with stdin a terminal, an open pipe nobody writes to, and /dev/null
 //   modules             ES modules loaded at `--version` and at the TUI's first frame
@@ -18,6 +22,20 @@
 // set of metrics, a fresh process per sample, the median of at least five, CPU time recorded
 // beside wall time, each compared with a budget committed in scripts/bench-startup.budgets.json.
 // It adds one metric the manual run lacks: resuming a large generated session.
+//
+// What "ready" means, and why `tui-ready` (reference 670 ms) is not the 1.1 s of the start-up study
+// =========================================================================================
+// The two numbers end at different points of the same start. `tui-ready` stops at the first "❯"
+// in the output, which is the composer box of the FIRST FRAME: the banner and the box are drawn
+// once the modules are loaded, while provider discovery and the whole session build are still
+// ahead. The study (1.1 to 1.2 s on a 32-core machine) stopped later, where the footer's
+// "discovering providers…" went away: the session was built and a message could be sent. On the
+// same build the first frame is about 0.5 to 0.6 s and the session is ready at about 1.1 to 1.2 s.
+// The 670 ms reference was calibrated on 2 cores on 2026-11-01 against the first frame, so it never
+// covered the session build, and a slowdown there (the 400 ms of `@namzu/browser` the start-up
+// record now names) passed the gate. The phase metrics below close that gap. Since the composer
+// takes typing from the first frame, the first frame is when typing can begin and "session ready"
+// is when a send can leave; the gate measures both, and no existing budget is changed.
 //
 // Every run gets a fresh HOME and NAMZU_HOME under --work (default: a temp directory),
 // WSL_DISTRO_NAME / WSL_INTEROP / CI unset and, with --strip-mnt (default on), every /mnt/*
@@ -40,6 +58,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { loadViolations } from './startup-load-rules.mjs'
 
 const MIN_CHECK_SAMPLES = 5
 // Committed beside this script, deliberately not a flag or an environment variable: a budget
@@ -202,7 +221,8 @@ const SECRET_VARS = [
 
 function benchEnv(home, { modelUrl, loadLog } = {}) {
 	const env = { ...process.env }
-	for (const k of ['WSL_DISTRO_NAME', 'WSL_INTEROP', 'CI', 'NODE_OPTIONS', 'GITHUB_ACTIONS', ...SECRET_VARS]) delete env[k]
+	// NAMZU_STARTUP_RECORD: the phase metrics read the build's own start-up record, so it is on.
+	for (const k of ['WSL_DISTRO_NAME', 'WSL_INTEROP', 'CI', 'NODE_OPTIONS', 'GITHUB_ACTIONS', 'NAMZU_STARTUP_RECORD', ...SECRET_VARS]) delete env[k]
 	env.HOME = home
 	env.USERPROFILE = home
 	env.NAMZU_HOME = join(home, '.namzu')
@@ -237,6 +257,14 @@ export async function load(url, context, nextLoad) {
 const loaderHookUrl = `data:text/javascript,${encodeURIComponent(
 	`import { register } from 'node:module'; register(${JSON.stringify(`data:text/javascript,${encodeURIComponent(hookSource)}`)})`,
 )}`
+
+function readLines(file) {
+	try {
+		return readFileSync(file, 'utf8').split('\n').filter(Boolean)
+	} catch {
+		return []
+	}
+}
 
 function countLines(file) {
 	try {
@@ -343,19 +371,44 @@ function until(predicate, label, ms = 60000) {
 	})
 }
 
-async function tuiRun({ loadLog }) {
+/** The last start recorded under a Namzu home, or null. */
+function lastStartRecord(home) {
+	try {
+		const lines = readFileSync(join(home, '.namzu', 'logs', 'startup.jsonl'), 'utf8').trim().split('\n')
+		return JSON.parse(lines[lines.length - 1])
+	} catch {
+		return null
+	}
+}
+
+const spanOf = (record, name) => record?.spans?.find((row) => row[0] === name)
+
+/** The text of the composer's row on an emulated screen: the line that starts with the prompt glyph. */
+function composerRow(terminal) {
+	const buffer = terminal.buffer.active
+	for (let y = buffer.length - 1; y >= 0; y--) {
+		const text = buffer.getLine(y)?.translateToString(true) ?? ''
+		if (text.startsWith('❯')) return text
+	}
+	return ''
+}
+
+async function tuiRun({ loadLog, typeKey = false }) {
 	const model = await startFakeModel()
 	const { home, project } = freshHome('tui')
 	const env = benchEnv(home, { modelUrl: model.url, loadLog })
 	const t0 = performance.now()
 	const term = ptySpawn([], env, project)
 	const rss = trackRss(term.pid)
+	// The screen as a terminal would show it, only when a typed key has to be found on it.
+	const screen = typeKey ? new (requireFromCli('@xterm/headless').Terminal)({ cols: 120, rows: 42, allowProposedApi: true }) : null
 	let buf = ''
 	const seen = {}
 	const modulesAt = {}
 	term.onData((d) => {
 		const now = performance.now() - t0
 		buf += d
+		screen?.write(d)
 		if (seen.firstByte === undefined) seen.firstByte = now
 		if (seen.firstFrame === undefined && buf.includes('──────')) {
 			seen.firstFrame = now
@@ -364,15 +417,38 @@ async function tuiRun({ loadLog }) {
 		if (seen.ready === undefined && buf.includes('❯')) {
 			seen.ready = now
 			seen.readyCpu = cpuMsOfPid(term.pid)
+			if (loadLog) seen.loadedAtReady = readLines(loadLog)
+			// A key typed the moment the composer is drawn: the start must not drop it.
+			if (typeKey) term.write('q')
 		}
 	})
 	try {
 		await until(() => seen.ready !== undefined, 'composer ready')
+		// The build writes its own start-up record when the session is ready; waiting for that
+		// file is waiting for the real event, not for a guessed time.
+		await until(() => typeof lastStartRecord(home)?.readyMs === 'number', 'the start-up record')
+		const record = lastStartRecord(home)
+		seen.recordFirstFrame = spanOf(record, 'first_frame')?.[1]
+		seen.discoveryMs = spanOf(record, 'discovery')?.[2]
+		seen.sessionReadyMs = record.readyMs
+		if (typeKey) {
+			// Kept means: once the session is ready, the typed key is in the composer's row.
+			try {
+				await until(() => composerRow(screen).includes('q'), 'the typed key in the composer', 15000)
+				seen.keyKept = true
+			} catch {
+				seen.keyKept = false
+			}
+		}
 		await new Promise((r) => setTimeout(r, 200))
 	} finally {
 		rss.stop()
 		const kb = peakRssKb(term.pid) ?? rss.state.kb
+		// Wait for the terminal to be gone before its home is removed: a process that was told to
+		// stop can still write its start-up record or compile cache on the way out.
+		const exited = new Promise((ok) => term.onExit(ok))
 		term.kill()
+		await exited
 		model.close()
 		seen.rssKb = kb
 	}
@@ -465,21 +541,30 @@ if (want('version')) {
 }
 
 if (want('tui')) {
-	const samples = { firstByte: [], firstFrame: [], ready: [], rssKb: [], modules: [] }
+	const samples = { firstByte: [], firstFrame: [], ready: [], rssKb: [], modules: [], discovery: [], sessionReady: [] }
 	await tuiRun({}) // warm the file cache
 	for (let i = 0; i < opts.runs; i++) {
 		const r = await tuiRun({})
 		for (const k of ['firstByte', 'firstFrame', 'ready', 'rssKb']) samples[k].push(r[k])
+		samples.discovery.push(r.discoveryMs)
+		samples.sessionReady.push(r.sessionReadyMs)
 	}
 	record('tui first byte ms', samples.firstByte)
 	record('tui first frame ms', samples.firstFrame)
-	record('tui ready ms', samples.ready)
+	record('tui ready ms (first frame glyph)', samples.ready)
+	record('tui discovery ms (record)', samples.discovery)
+	record('tui session ready ms (record)', samples.sessionReady)
+	const typed = await tuiRun({ typeKey: true })
+	results['tui key typed at the first frame is kept'] = typed.keyKept === true
+	process.stderr.write(`${'tui key typed at first frame kept'.padEnd(34)} ${typed.keyKept === true}\n`)
 	record('tui peak rss kB', samples.rssKb)
 	const loadLog = join(work, 'modules-tui.log')
 	rmSync(loadLog, { force: true })
 	const counted = await tuiRun({ loadLog })
 	results['modules at tui first frame'] = counted.modules ?? null
 	process.stderr.write(`${'modules at tui first frame'.padEnd(34)} ${counted.modules}\n`)
+	results['loaded before ready that may not be'] = loadViolations(counted.loadedAtReady ?? []).map((v) => v.url)
+	process.stderr.write(`${'loaded before ready, not allowed'.padEnd(34)} ${results['loaded before ready that may not be'].length}\n`)
 }
 
 if (want('exec')) {
@@ -602,6 +687,12 @@ async function runCheck() {
 	const tui = []
 	for (let i = 0; i < opts.runs; i++) tui.push(await tuiRun({}))
 	measured['tui-ready'] = { wallMs: med(tui.map((r) => r.ready)), cpuMs: med(tui.map((r) => r.readyCpu)) }
+	// The phases of the same start, read from the build's own start-up record (see the header).
+	measured['tui-first-frame'] = { wallMs: med(tui.map((r) => r.recordFirstFrame)) }
+	measured['tui-discovery'] = { wallMs: med(tui.map((r) => r.discoveryMs)) }
+	measured['tui-session-ready'] = { wallMs: med(tui.map((r) => r.sessionReadyMs)) }
+	// Not a time: a key typed at the first frame has to be in the composer once the session is ready.
+	const typedKey = await tuiRun({ typeKey: true })
 
 	// Resume: bootstrap one conversation through the real CLI so the project, tenant and index
 	// exist exactly as a person's would, then grow its log and open it repeatedly.
@@ -631,13 +722,34 @@ async function runCheck() {
 		model.close()
 	}
 
+	// What a start may not load before the prompt takes input: asserted on the loader's list of
+	// modules, so it holds on a loaded runner as on a quiet one.
+	const loadLog = join(work, 'modules-tui-check.log')
+	rmSync(loadLog, { force: true })
+	const loaded = (await tuiRun({ loadLog })).loadedAtReady ?? []
+	const violations = loadViolations(loaded)
+
 	const rows = []
-	let failed = false
+	let failed = violations.length > 0
+	for (const v of violations) rows.push(`${v.rule.padEnd(28)} ${v.say}: ${v.url}`)
+	if (loaded.length === 0) {
+		failed = true
+		rows.push('loaded modules               the loader recorded nothing before the prompt took input; the load rules checked nothing')
+	}
 	for (const [name, m] of Object.entries(measured)) {
 		for (const key of ['wallMs', 'cpuMs']) {
+			// A phase read from the start-up record has a wall time only; no CPU clock sits behind it.
+			if (!(key in m)) continue
 			const value = m[key]
 			if (value === null) {
-				rows.push(`${name.padEnd(28)} ${key.padEnd(7)} not measurable on ${process.platform}; skipped`)
+				// A wall time that is missing means the start-up record was not written or lacks the span:
+				// the gate would pass on nothing, so that is a failure. A CPU clock that is missing is the platform.
+				if (key === 'wallMs') {
+					failed = true
+					rows.push(`${name.padEnd(28)} ${key.padEnd(7)} not measured: the start-up record has no such span`)
+				} else {
+					rows.push(`${name.padEnd(28)} ${key.padEnd(7)} not measurable on ${process.platform}; skipped`)
+				}
 				continue
 			}
 			const limit = limitOf(name, key)
@@ -646,15 +758,22 @@ async function runCheck() {
 			rows.push(`${name.padEnd(28)} ${key.padEnd(7)} ${value.toFixed(1).padStart(8)} ms  budget ${limit.toFixed(1).padStart(8)} ms  ${over ? 'OVER' : 'ok'}`)
 		}
 	}
+	if (typedKey.keyKept !== true) {
+		failed = true
+		rows.push('tui-key-kept                a key typed at the first frame was not in the composer once the session was ready (it was dropped)')
+	} else {
+		rows.push('tui-key-kept                a key typed at the first frame is in the composer once the session is ready: ok')
+	}
 	if (!resumeInfo.carriedHistory) {
 		failed = true
 		rows.push('resume-request               the resumed request did not carry the session\'s history; the metric measured something else')
 	}
 	process.stderr.write(`${rows.join('\n')}\nresumed session: ${resumeInfo.turns} turns, ${(resumeInfo.logBytes / 1e6).toFixed(2)} MB of log\n`)
-	const report = { measured, resume: resumeInfo, runs: opts.runs, node: process.version, platform: `${process.platform}-${process.arch}`, ciScale: budgets.ciScale, headroom: budgets.headroom }
+	const report = { measured, keyKept: typedKey.keyKept === true, resume: resumeInfo, runs: opts.runs, node: process.version, platform: `${process.platform}-${process.arch}`, ciScale: budgets.ciScale, headroom: budgets.headroom }
 	if (opts.out) writeFileSync(opts.out, `${JSON.stringify(report, null, 2)}\n`)
 	process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
-	if (!opts.work) rmSync(work, { recursive: true, force: true })
+	// A grandchild the terminal started may still be closing a file; retry rather than fail the gate.
+	if (!opts.work) rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 	if (failed) {
 		process.stderr.write('startup budget exceeded (or the resume metric is invalid); see the rows marked OVER above\n')
 		process.exitCode = 1

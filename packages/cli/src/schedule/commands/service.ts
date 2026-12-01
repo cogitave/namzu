@@ -77,6 +77,7 @@ import { taskXml } from '../service/windows-task.js'
 import { wslTaskDefinition } from '../service/wsl.js'
 import { listJobs } from '../store/jobs.js'
 import { readState } from '../store/state.js'
+import { mcpWatchConnector } from '../watch/connector.js'
 import { flag, has, parseArgs, parseMs, pathsFor } from './args.js'
 
 const PLATFORMS: readonly string[] = [
@@ -625,6 +626,7 @@ export async function daemonCommand(ctx: CommandContext, argv: readonly string[]
 		},
 		fingerprint: installedFingerprint(bin),
 		onceOrExit: has(args, 'once-or-exit'),
+		watchConnector: mcpWatchConnector(),
 	})
 	const stop = () => daemon.stop()
 	process.on('SIGTERM', stop)

@@ -6,6 +6,7 @@
 
 import { execFile } from 'node:child_process'
 import { basename, resolve } from 'node:path'
+import { hostGitEnv } from '@namzu/sdk'
 
 export interface WorkspaceGit {
 	readonly gitWorktree?: string
@@ -48,7 +49,7 @@ const runGit: GitRun = (args, cwd) =>
 		execFile(
 			'git',
 			[...args],
-			{ cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true },
+			{ cwd, timeout: GIT_TIMEOUT_MS, windowsHide: true, env: hostGitEnv() },
 			(error, stdout) => (error ? reject(error) : resolveRun(stdout)),
 		)
 	})

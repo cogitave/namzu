@@ -5,6 +5,7 @@ import {
 	type ChatCompletionParams,
 	HOLD_EXPIRY_MS,
 	MockLLMProvider,
+	type PeerAgentNode,
 	PeerClient,
 	createManualClock,
 	createUserMessage,
@@ -17,6 +18,7 @@ import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../subagents/__fixtures__/parent.js'
 import {
 	type LivePeers,
+	type LivePeersOptions,
 	displayTitle,
 	openLivePeers,
 	peerMailMessage,
@@ -535,7 +537,9 @@ it('keeps a display name to one safe line of bounded length', () => {
 	expect([...displayTitle('x'.repeat(200), '/work/proj')]).toHaveLength(40)
 })
 
-async function pairInOneHome(sender: { hostSlot?: string }, receiver: { hostSlot?: string }) {
+type PairSide = Partial<Pick<LivePeersOptions, 'hostSlot' | 'agents' | 'detail' | 'feedsHost'>>
+
+async function pairInOneHome(sender: PairSide, receiver: PairSide) {
 	const root = mkdtempSync(join(tmpdir(), 'np-'))
 	roots.push(root)
 	const home = join(root, 'h')
@@ -587,6 +591,31 @@ it('leaves the trail out of a terminal that is not inside a workspaces host, so 
 	await from.send(to.ref, 'hello')
 	expect(read(from.id)?.trail).toBeUndefined()
 	expect(read(to.id)?.trail).toBeUndefined()
+})
+
+it("lists a session's own agents in its record only inside a workspaces host, as given", async () => {
+	let list: readonly PeerAgentNode[] = []
+	const row = (id: string): PeerAgentNode => ({
+		id,
+		kind: 'agent',
+		state: 'working',
+		name: id,
+		since: 5,
+	})
+	const inside = await pairInOneHome(
+		{ hostSlot: 's-a', agents: () => list },
+		{ agents: () => [row('x')] },
+	)
+	expect(inside.read(inside.from.id)?.agents).toBeUndefined()
+	list = [row('a'), { ...row('b'), parent: 'a', detail: 'reading' }]
+	inside.from.publish()
+	expect(inside.read(inside.from.id)?.agents).toEqual(list)
+	list = []
+	inside.from.publish()
+	expect(inside.read(inside.from.id)?.agents).toBeUndefined()
+	// A terminal outside a host never writes it, so older builds still read its record.
+	inside.to.publish()
+	expect(inside.read(inside.to.id)?.agents).toBeUndefined()
 })
 
 it('does not record an exchange the other side refused', async () => {
@@ -1077,4 +1106,33 @@ describe('a message from another machine, as a terminal sees it', () => {
 		expect(said).toBeGreaterThan(body.indexOf('approves nothing'))
 		expect(said).toBeLessThan(body.lastIndexOf(closer))
 	})
+})
+
+it("carries the session's own line in its record only inside a workspaces host, and drops it when it is empty", async () => {
+	let line: string | undefined = 'Run migration 0042?'
+	const pair = await pairInOneHome(
+		{ hostSlot: 's-a', detail: () => line },
+		{ detail: () => 'never written' },
+	)
+	expect(pair.read(pair.from.id)?.detail).toBe('Run migration 0042?')
+	line = undefined
+	pair.from.publish()
+	expect(pair.read(pair.from.id)?.detail).toBeUndefined()
+	pair.to.publish()
+	expect(pair.read(pair.to.id)?.detail).toBeUndefined()
+})
+
+it('writes the agents list and the line in a plain terminal once a host has been put up around it', async () => {
+	let hosted = false
+	const row: PeerAgentNode = { id: 'a', kind: 'agent', state: 'working', name: 'a', since: 5 }
+	const pair = await pairInOneHome(
+		{ agents: () => [row], detail: () => 'waiting', feedsHost: () => hosted },
+		{},
+	)
+	expect(pair.read(pair.from.id)?.agents).toBeUndefined()
+	expect(pair.read(pair.from.id)?.detail).toBeUndefined()
+	hosted = true
+	pair.from.publish()
+	expect(pair.read(pair.from.id)?.agents).toEqual([row])
+	expect(pair.read(pair.from.id)?.detail).toBe('waiting')
 })

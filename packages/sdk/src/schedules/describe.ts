@@ -125,6 +125,8 @@ export function describeSchedule(
 			return `once at ${formatWall(Date.parse(spec.at), tz)} (${tz})`
 		case 'every':
 			return describeInterval(spec.everyMs)
+		case 'watch':
+			return `when ${spec.uri} changes on the tool server ${spec.server} (at most one run every ${describeInterval(spec.minIntervalMs).replace(/^every /, '')}; paused past ${spec.maxEventsPerHour} updates an hour)`
 		case 'cron': {
 			let e: CronExpression
 			try {

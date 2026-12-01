@@ -12,6 +12,7 @@ import {
 	replacedInstallLine,
 } from './integrations/auto-update/replaced-install.js'
 import { resumeInvocation } from './resume-invocation.js'
+import { startupMark, startupSpan } from './startup-record.js'
 import { terminationInProgress } from './termination-state.js'
 
 async function plainFailure(err: unknown): Promise<string | undefined> {
@@ -32,6 +33,9 @@ async function plainFailure(err: unknown): Promise<string | undefined> {
 
 /** Run the command line as `entrypoint`, the file that was started (`bin.js`, or `bin.ts` from source). */
 export function main(entrypoint: string): Promise<void> {
+	// Everything before this line is module loading: what the start-up record calls `module_load`.
+	startupSpan('module_load', 0)
+	startupMark('main')
 	// `--start-check` is how an update asks a new copy whether it can start a session. It loads
 	// what a session needs and nothing else, before the command shell is built.
 	if (process.argv[2] === '--start-check') {

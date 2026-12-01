@@ -2,10 +2,27 @@ import { type ToolDefinition, type ToolResult, type Toolset, wrapUntrusted } fro
 
 /** Character budget for one server result, including its truncation notice. */
 export const MCP_OUTPUT_CHARS = 30_000
+
+/** The environment variable that raises or lowers {@link MCP_OUTPUT_CHARS}. */
+export const MCP_OUTPUT_ENV = 'NAMZU_MAX_MCP_OUTPUT_CHARS'
+const MAX_MCP_OUTPUT_CHARS = 50_000_000
+
+/**
+ * The character budget in force: `NAMZU_MAX_MCP_OUTPUT_CHARS` when it holds a
+ * whole number from 1,000 to 50,000,000, else {@link MCP_OUTPUT_CHARS}. A bad
+ * value is ignored rather than guessed at. Read at each use, so a setting made
+ * before a session starts applies to everything it runs.
+ */
+export function mcpOutputChars(env: NodeJS.ProcessEnv = process.env): number {
+	const raw = env[MCP_OUTPUT_ENV]?.trim()
+	if (!raw || !/^\d+$/.test(raw)) return MCP_OUTPUT_CHARS
+	const n = Number(raw)
+	return n >= 1_000 && n <= MAX_MCP_OUTPUT_CHARS ? n : MCP_OUTPUT_CHARS
+}
 export const MCP_TRUNCATION_NOTICE =
 	'\n[MCP output truncated; additional data and rich content omitted.]'
 
-export function boundedMcpText(text: string, limit = MCP_OUTPUT_CHARS): string {
+export function boundedMcpText(text: string, limit = mcpOutputChars()): string {
 	if (text.length <= limit) return text
 	if (limit <= MCP_TRUNCATION_NOTICE.length)
 		return MCP_TRUNCATION_NOTICE.slice(0, Math.max(0, limit))
@@ -48,8 +65,8 @@ export function boundedMcpResult(result: ToolResult): ToolResult {
 	const { output, ...secondary } = result
 	if (
 		(result.error?.length ?? 0) <= 1_000 &&
-		output.length <= MCP_OUTPUT_CHARS &&
-		fits(secondary, { left: MCP_OUTPUT_CHARS }, new Set())
+		output.length <= mcpOutputChars() &&
+		fits(secondary, { left: mcpOutputChars() }, new Set())
 	)
 		return result
 	const dropped =
@@ -93,7 +110,7 @@ export function boundedMcpToolset(entry: Toolset): Toolset {
 				if (!found) {
 					found = {
 						...tool,
-						maxOutputChars: MCP_OUTPUT_CHARS,
+						maxOutputChars: mcpOutputChars(),
 						execute: async (input, context) => boundedMcpResult(await tool.execute(input, context)),
 					}
 					wrapped.set(tool, found)

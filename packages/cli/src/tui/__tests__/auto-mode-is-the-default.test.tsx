@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { render } from 'ink-testing-library'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { withSessionOptions } from '../../__fixtures__/session-options-for.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import type { DetectedProvider, Preferences } from '../../integrations/providers/index.js'
 import {
@@ -192,7 +193,7 @@ async function until(check: () => boolean): Promise<void> {
 const flat = (harness: ReturnType<typeof render>) => harness.frames.join('\n').replace(/\s+/g, ' ')
 
 async function mount(extra: Partial<TuiContext> = {}) {
-	const harness = render(<App ctx={{ ...base, ...extra }} />)
+	const harness = render(<App ctx={withSessionOptions({ ...base, ...extra })} />)
 	mounted.push(harness)
 	await until(() => sessionShown && (harness.lastFrame() ?? '').includes('Type a message'))
 	return harness

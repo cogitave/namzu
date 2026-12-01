@@ -19,6 +19,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 
 import { Command, CommanderError } from 'commander'
 
@@ -232,7 +233,11 @@ async function suiteVersionOf(file: string): Promise<string | undefined> {
 async function commitOf(root: string): Promise<string | undefined> {
 	if (root.split(sep).includes('node_modules')) return undefined
 	try {
-		const { stdout } = await run('git', ['rev-parse', 'HEAD'], { cwd: root, timeout: 5_000 })
+		const { stdout } = await run('git', ['rev-parse', 'HEAD'], {
+			cwd: root,
+			timeout: 5_000,
+			env: hostGitEnv(),
+		})
 		const commit = stdout.trim()
 		if (!/^[0-9a-f]{7,64}$/.test(commit)) return undefined
 		// A report must not name a commit that did not produce it: with
@@ -240,6 +245,7 @@ async function commitOf(root: string): Promise<string | undefined> {
 		const changed = await run('git', ['status', '--porcelain', '--untracked-files=no'], {
 			cwd: root,
 			timeout: 5_000,
+			env: hostGitEnv(),
 		})
 		return changed.stdout.trim().length > 0 ? `${commit}-dirty` : commit
 	} catch {

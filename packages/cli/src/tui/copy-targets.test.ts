@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { copyTargetsForResponse } from './copy-targets.js'
+import type { Message } from '@namzu/sdk'
+import { assistantAnswersNewestFirst, copyTargetsForResponse } from './copy-targets.js'
 
 describe('copyTargetsForResponse', () => {
 	it('preserves fenced code language, CRLF, trailing whitespace and source order', () => {
@@ -56,5 +57,40 @@ describe('copyTargetsForResponse', () => {
 		copyTargetsForResponse(source)
 
 		expect(source).toBe(before)
+	})
+})
+
+describe('the answers /copy N counts back through', () => {
+	const say = (role: 'user' | 'assistant' | 'tool', content: string) =>
+		({ role, content }) as Message
+	it('takes the last text of each reply, newest first, skipping tool traffic', () => {
+		const history = [
+			say('user', 'one'),
+			say('assistant', 'first draft'),
+			say('tool', 'result'),
+			say('assistant', 'first answer'),
+			say('user', 'two'),
+			say('assistant', ''),
+			say('assistant', 'second answer'),
+		]
+		expect(assistantAnswersNewestFirst(history)).toEqual(['second answer', 'first answer'])
+	})
+	it('does not split a reply at a message the system injected', () => {
+		const injected = {
+			role: 'user',
+			content: 'also Y',
+			source: { type: 'runtime-context' },
+		} as never
+		const history = [
+			say('user', 'do it'),
+			say('assistant', 'Working on X'),
+			injected,
+			say('assistant', 'final'),
+		]
+		expect(assistantAnswersNewestFirst(history)).toEqual(['final'])
+	})
+	it('has nothing for a conversation with no answers', () => {
+		expect(assistantAnswersNewestFirst([say('user', 'hi')])).toEqual([])
+		expect(assistantAnswersNewestFirst([])).toEqual([])
 	})
 })

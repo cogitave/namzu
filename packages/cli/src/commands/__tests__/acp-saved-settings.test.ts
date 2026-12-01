@@ -109,10 +109,11 @@ function build() {
 it('builds the session with the options exec builds from the same configuration', async () => {
 	const { created, prompt, runtime } = build()
 	await prompt()
-	const expected = sessionOptionsFromConfig(config as never, { cwd })
+	const { handBack: _noHandBack, ...expected } = sessionOptionsFromConfig(config as never, { cwd })
 	expect(created[0]).toMatchObject(expected)
 	expect(created[0]?.limits).toEqual(config.limits)
-	expect(created[0]?.handBack).toBe(true)
+	// ACP cannot show a hand-back, so the tool is never offered whatever the setting says.
+	expect(created[0]?.handBack).toBeUndefined()
 	expect(created[0]?.workflow).toEqual(config.workflow)
 	await runtime.close()
 })

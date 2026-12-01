@@ -6,7 +6,9 @@
  * and the pseudo-terminal binding all load here.
  */
 
+import { CLI_VERSION } from '../../version.js'
 import type { HostInput, HostOutput, WorkspacesHost } from '../../workspaces/host.js'
+import type { AgentsFocus } from '../../workspaces/signal.js'
 import { LocalSession } from './local.js'
 import type { TerminalProxy } from './proxy.js'
 
@@ -22,6 +24,8 @@ export interface WorkspacesEntryDeps {
 	/** The `tui.mouse` and `tui.copyOnSelect` settings. */
 	readonly mouseSetting?: 'full' | 'scroll' | 'off'
 	readonly copyOnSelect?: boolean
+	/** The `tui.workspacesScreen` setting: `sidebar` keeps the earlier screen. */
+	readonly workspacesScreen?: 'agents' | 'sidebar'
 	/** Ends the conversation the way `/exit` does. */
 	readonly requestExit: () => void
 	/** Has the App clear the screen and print its whole transcript again. */
@@ -32,7 +36,7 @@ export interface WorkspacesEntryDeps {
 
 export interface WorkspacesEntry {
 	/** Shows the workspaces screen, or moves the keyboard to its sidebar when it is already up. False when it cannot be shown here. */
-	open(): Promise<boolean>
+	open(focus?: AgentsFocus): Promise<boolean>
 	/** The conversation wants to end: false when it was asked to stay because other sessions are mid-turn. */
 	confirmExit(): Promise<boolean>
 	/** The conversation is about to unmount: leaves the workspaces screen and has the history printed on the main screen. True when it did. */
@@ -130,6 +134,8 @@ export function createWorkspacesEntry(deps: WorkspacesEntryDeps): WorkspacesEntr
 				name: deps.cwd.split(/[\\/]/u).filter(Boolean).pop() ?? 'session',
 			},
 			prefix,
+			agentsScreen: deps.workspacesScreen !== 'sidebar',
+			version: CLI_VERSION,
 			colors: palette.colorLevel(deps.env),
 			mouse: mouse.resolveMouseMode(deps.env, deps.mouseSetting),
 			...(deps.copyOnSelect !== undefined ? { copyOnSelect: deps.copyOnSelect } : {}),
@@ -150,12 +156,12 @@ export function createWorkspacesEntry(deps: WorkspacesEntryDeps): WorkspacesEntr
 	}
 
 	return {
-		async open() {
+		async open(focus?: AgentsFocus) {
 			built ??= build().catch(() => null)
 			const parts = await built
 			if (parts === null) return false
 			if (parts.host.visible) parts.host.focusSidebar()
-			else parts.host.openWorkspaces()
+			else parts.host.openWorkspaces(focus)
 			return true
 		},
 		async confirmExit() {
