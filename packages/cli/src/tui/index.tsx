@@ -43,6 +43,7 @@ import { installPasteMarkerGuard } from './paste-marker-guard.js'
 import { createPointerRegions } from './pointer/regions.js'
 import { liveRenderOption } from './render-mode.js'
 import { terminalFocus } from './terminal-focus.js'
+import { installTerminalReplyFilter } from './terminal-reply-filter.js'
 import { applyLaunchTheme } from './theme-launch.js'
 import { fileTipHistory } from './tip-history.js'
 import type { TuiContext } from './types.js'
@@ -146,6 +147,10 @@ export async function launchTui(
 	// back after its keyboard check, and they must not reach the composer twice (see `early-input.ts`).
 	const stopReplayGuard = installReplayGuard(inputStream)
 	const stopPasteMarkerGuard = installPasteMarkerGuard(inputStream)
+	// The terminal's answers to the questions Namzu and Ink ask it (the keyboard check, the background
+	// colour) are dropped however late they come, so they are never typed into the message box
+	// (see `terminal-reply-filter.ts`).
+	const stopTerminalReplyFilter = installTerminalReplyFilter(inputStream)
 	// Keypad keys (a code of their own under the kitty protocol) are read as the keys they stand for.
 	const stopKeypadKeys = installKeypadKeys(inputStream)
 	const stopFocusReporting = installFocusReporting(inputStream, process.stdout, (focused) =>
@@ -411,6 +416,7 @@ export async function launchTui(
 		stopWheel?.()
 		stopKeypadKeys()
 		stopPasteMarkerGuard()
+		stopTerminalReplyFilter()
 		stopReplayGuard()
 		if (panicReset) process.off('exit', panicReset)
 		consoleInput?.release()
