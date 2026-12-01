@@ -1,8 +1,9 @@
 # Runs install-smoke.ps1 as a new local, non-administrator Windows account whose name has a space and
 # Turkish letters ("Test Kullanici S" with the dotless i, the cedilla S and the dotless i again), so the
 # per-user install folder, the app data folder and the throwaway Namzu home all hold those characters.
-# The account's profile is loaded for the run (Start-Process -Credential -LoadUserProfile), so the app
-# sees that profile's AppData, not the starter's.
+# It runs as a scheduled task of that account with a password logon: Windows then builds the account's
+# own profile and environment (a process started from the administrator with Start-Process -Credential
+# inherits the administrator's environment and, on a runner, no loaded profile).
 #
 # For a disposable CI machine only: it creates a user and gives it a known password. The password is
 # generated here, masked in the log and never written to a file.
@@ -35,27 +36,51 @@ if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser 
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 New-LocalUser -Name $name -Password $secure -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword | Out-Null
 Add-LocalGroupMember -Group 'Users' -Member $name
-Write-Host ('created local user "{0}" ({1} characters)' -f $name, $name.Length)
-# A standard account, as on a person's PC.
-$credential = New-Object System.Management.Automation.PSCredential(('{0}\{1}' -f $env:COMPUTERNAME, $name), $secure)
-$process = $null
+$sid = (Get-LocalUser -Name $name).SID.Value
+Write-Host ('created local user "{0}" ({1} characters, {2})' -f $name, $name.Length, $sid)
+
+# A scheduled task logs its account on as a batch job, which an ordinary account is not allowed to by default.
+$work = Join-Path $env:RUNNER_TEMP 'rights'
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+$inf = Join-Path $work 'rights.inf'
+& secedit.exe /export /cfg $inf /areas USER_RIGHTS | Out-Null
+$text = Get-Content -LiteralPath $inf -Raw
+if ($text -match '(?m)^SeBatchLogonRight\s*=\s*(.*)$') {
+	$text = $text -replace '(?m)^SeBatchLogonRight\s*=\s*(.*)$', ('SeBatchLogonRight = $1,*' + $sid)
+} else {
+	$text = $text -replace '(?m)^\[Privilege Rights\]', ("[Privilege Rights]`r`nSeBatchLogonRight = *" + $sid)
+}
+Set-Content -LiteralPath $inf -Value $text -Encoding Unicode
+& secedit.exe /configure /db (Join-Path $work 'rights.sdb') /cfg $inf /areas USER_RIGHTS | Out-Null
+Write-Host ('granted the batch logon right, secedit exit {0}' -f $LASTEXITCODE)
+
+$taskName = 'NamzuInstallSmoke'
+$command = "& '{0}' -Installer '{1}' -Out '{2}' -Label turkish-user *>&1 | Out-File -LiteralPath '{2}\stdout.txt' -Encoding utf8; exit `$LASTEXITCODE" -f (Join-Path $inbox 'install-smoke.ps1'), (Join-Path $inbox 'Namzu-Setup.exe'), $Out
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -Command "' + $command + '"') -WorkingDirectory $inbox
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds $TotalTimeoutSec) -StartWhenAvailable
 try {
-	$arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Installer "{1}" -Out "{2}" -Label turkish-user -RequireScreenshot' -f (Join-Path $inbox 'install-smoke.ps1'), (Join-Path $inbox 'Namzu-Setup.exe'), $Out
-	$process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $inbox -PassThru -RedirectStandardOutput (Join-Path $Out 'stdout.txt') -RedirectStandardError (Join-Path $Out 'stderr.txt')
-	Write-Host ('started the smoke as process {0}' -f $process.Id)
-	if (-not $process.WaitForExit($TotalTimeoutSec * 1000)) {
-		& taskkill.exe /PID $process.Id /T /F | Out-Null
-		throw ('the smoke did not finish within {0} seconds' -f $TotalTimeoutSec)
+	Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -User ('{0}\{1}' -f $env:COMPUTERNAME, $name) -Password $password -RunLevel Limited | Out-Null
+	$begin = Get-Date
+	Start-ScheduledTask -TaskName $taskName
+	Write-Host 'started the smoke as a scheduled task of that account'
+	$deadline = [DateTime]::UtcNow.AddSeconds($TotalTimeoutSec)
+	while ($true) {
+		$state = (Get-ScheduledTask -TaskName $taskName).State
+		$info = Get-ScheduledTaskInfo -TaskName $taskName
+		if ($state -eq 'Ready' -and $info.LastRunTime -ge $begin.AddSeconds(-2)) { break }
+		if ([DateTime]::UtcNow -gt $deadline) {
+			Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+			throw ('the smoke did not finish within {0} seconds' -f $TotalTimeoutSec)
+		}
+		Start-Sleep -Seconds 2
 	}
-	Write-Host ('the smoke exited with {0}' -f $process.ExitCode)
-	$resultFile = Join-Path $Out 'result.json'
-	if (-not (Test-Path -LiteralPath $resultFile)) { throw 'the smoke wrote no result.json' }
-	if ($process.ExitCode -ne 0) { throw ('the smoke failed: ' + (Get-Content -Raw -LiteralPath $resultFile)) }
+	$code = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
+	Write-Host ('the smoke ended with {0}' -f $code)
+	if (-not (Test-Path -LiteralPath (Join-Path $Out 'result.json'))) { throw 'the smoke wrote no result.json' }
+	if ($code -ne 0) { throw ('the smoke failed: ' + (Get-Content -Raw -LiteralPath (Join-Path $Out 'result.json'))) }
 } finally {
-	foreach ($captured in 'stdout.txt', 'stderr.txt') {
-		$file = Join-Path $Out $captured
-		if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0) { Write-Host ('--- ' + $captured); Get-Content -LiteralPath $file | ForEach-Object { Write-Host "  | $_" } }
-	}
-	if (Test-Path -LiteralPath (Join-Path $Out 'smoke.log')) { Get-Content -LiteralPath (Join-Path $Out 'smoke.log') | ForEach-Object { Write-Host "  | $_" } }
+	$stdout = Join-Path $Out 'stdout.txt'
+	if (Test-Path -LiteralPath $stdout) { Write-Host '--- the smoke output'; Get-Content -LiteralPath $stdout | ForEach-Object { Write-Host "  | $_" } }
+	Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 	Remove-LocalUser -Name $name -ErrorAction SilentlyContinue
 }

@@ -25,7 +25,7 @@ param(
 	[string]$Label = 'smoke',
 	[int]$InstallTimeoutSec = 600,
 	[int]$ReadyTimeoutSec = 240,
-	[int]$QuitTimeoutSec = 45,
+	[int]$QuitTimeoutSec = 10,
 	[int]$UninstallTimeoutSec = 300,
 	[switch]$RequireScreenshot
 )
@@ -122,7 +122,11 @@ function Get-ProcessTree([int]$RootId) {
 
 # Stops one process and what it started, by its exact id.
 function Stop-Tree([int]$RootId) {
-	& taskkill.exe /PID $RootId /T /F 2>&1 | Out-Null
+	if (-not (Get-Process -Id $RootId -ErrorAction SilentlyContinue)) { return }
+	# taskkill writes to stderr when the process ends between the check and the kill; that is not an error here.
+	$previous = $ErrorActionPreference
+	$ErrorActionPreference = 'Continue'
+	try { & taskkill.exe /PID $RootId /T /F 2>&1 | Out-Null } finally { $ErrorActionPreference = $previous }
 }
 
 # The words of a dialog, read through UI Automation (a task dialog's text is not a window of its own).
