@@ -417,7 +417,8 @@ The accounts are `plain` (the runner's own) and `turkish`, a new standard local 
 `Test Kullan<dotless i>c<dotless i> <S with cedilla>` run as a scheduled task of that account
 (`install-smoke-as-user.ps1`, which gives it the batch logon right and builds its profile), so the install folder, the app data folder and the Namzu
 home all hold a space and Turkish letters. A task has no screen of its own, so that account's screenshot is
-best effort (the window paints itself into a picture when it can) while the plain account's is required. Each uploads `install-smoke-<account>`: `smoke.log`,
+best effort and comes out blank (a window composed by the GPU does not paint itself into a bitmap), so
+that account's evidence is the log, while the plain account's real screenshot is required. Each uploads `install-smoke-<account>`: `smoke.log`,
 `result.json`, `logs/` (the app's two log files) and the screenshots.
 
 What it does not prove: SmartScreen's "unknown publisher" page and antivirus on a person's PC (the
