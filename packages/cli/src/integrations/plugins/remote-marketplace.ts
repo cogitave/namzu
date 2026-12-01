@@ -352,14 +352,14 @@ export interface RefreshOptions {
  * `/status` and the command say the same thing. `undefined` means a refresh would update it.
  * A local folder or file has no source to fetch, so it is never skipped here: a refresh reads
  * one again without consulting the settings, so a refused local marketplace would be named
- * with a reason the command never prints. The settings are asked about a remote source only.
+ * with a reason the command never prints. The settings are asked about a remote source (github, git, url) only.
  */
 export function marketplaceRefreshSkip(
 	market: KnownMarketplace,
 	policy: SourcePolicy,
 ): { readonly outcome: 'pinned' | 'failed'; readonly message: string } | undefined {
 	const kind = market.source.source
-	if (kind !== 'github' && kind !== 'git') return undefined
+	if (kind === 'directory' || kind === 'file') return undefined
 	const refusal = sourceRefusal(market.source, policy)
 	if (refusal !== undefined)
 		return {

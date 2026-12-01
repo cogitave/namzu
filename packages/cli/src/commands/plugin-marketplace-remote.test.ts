@@ -626,6 +626,27 @@ describe('plugins.allowedMarketplaces', () => {
 		})
 		expect(ok.code, ok.err).toBe(0)
 	})
+
+	it('does not refresh a hosted catalog the list does not name', async () => {
+		const catalog = (names: string[]) => ({
+			type: 'application/json',
+			body: JSON.stringify({
+				name: 'hosted',
+				owner: { name: 'H' },
+				plugins: names.map((name) => ({
+					name,
+					source: { source: 'archive', url: 'https://example.test/a.zip' },
+				})),
+			}),
+		})
+		served.set('/m.json', catalog(['one']))
+		addresses.set('https://example.test/m.json', `${base}/m.json`)
+		expect((await market(['add', 'https://example.test/m.json', '--yes'])).code).toBe(0)
+		served.set('/m.json', catalog(['one', 'two']))
+		const update = await market(['update', 'hosted', '--json'], { allowed: ['other/*'] })
+		expect(update.json().results[0]).toMatchObject({ outcome: 'failed' })
+		expect(update.json().results[0].message).toContain('refreshing it is not allowed')
+	})
 })
 
 describe('namzu plugin install, from entries that are downloaded', () => {
