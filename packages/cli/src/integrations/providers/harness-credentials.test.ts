@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import {
 	claudeCredentialSearchPaths,
@@ -191,68 +191,8 @@ describe('the paired Windows home visible from WSL', () => {
 		expect(windowsPathToWsl('D:/People/Ada', '/')).toBe('/d/People/Ada')
 	})
 
-	it('runs cmd.exe from, and answers with a home under, a moved mount root', () => {
-		const run = vi.fn(() => 'C:\\Users\\Arda\r\n')
-		// The default command is under the moved root; it does not exist here,
-		// so the probe answers "no paired home" without starting anything.
-		expect(wslWindowsHome({ WSL_DISTRO_NAME: 'test' }, run as never, undefined, '/win/')).toBeNull()
-		expect(run).not.toHaveBeenCalled()
-		const root = home()
-		const command = join(root, 'cmd.exe')
-		writeFileSync(command, '')
-		expect(wslWindowsHome({ WSL_DISTRO_NAME: 'test' }, run as never, command, '/win/')).toBe(
-			'/win/c/Users/Arda',
-		)
-	})
-
-	it('starts the Windows lookup once per process and answers every later ask from it', () => {
-		const root = home()
-		const command = join(root, 'cmd.exe')
-		writeFileSync(command, '')
-		const run = vi.fn(() => 'C:\\Users\\Arda\r\n')
-		const env = { WSL_DISTRO_NAME: 'test' }
-		for (let i = 0; i < 4; i++) {
-			expect(wslWindowsHome(env, run as never, command, '/mnt/')).toBe('/mnt/c/Users/Arda')
-		}
-		expect(run).toHaveBeenCalledTimes(1)
-		// Another machine description is another answer, not the recorded one.
-		const other = vi.fn(() => 'D:\\People\\Ada\r\n')
-		expect(wslWindowsHome(env, other as never, command, '/mnt/')).toBe('/mnt/d/People/Ada')
-	})
-
-	it('does not keep a failed lookup: the next ask tries Windows again', () => {
-		const root = home()
-		const command = join(root, 'cmd.exe')
-		writeFileSync(command, '')
-		const env = { WSL_DISTRO_NAME: 'test' }
-		const run = vi
-			.fn()
-			.mockImplementationOnce(() => {
-				throw new Error('timed out')
-			})
-			.mockImplementation(() => 'C:\\Users\\Arda\r\n')
-		expect(wslWindowsHome(env, run as never, command, '/mnt/')).toBeNull()
-		expect(wslWindowsHome(env, run as never, command, '/mnt/')).toBe('/mnt/c/Users/Arda')
-		expect(wslWindowsHome(env, run as never, command, '/mnt/')).toBe('/mnt/c/Users/Arda')
-		expect(run).toHaveBeenCalledTimes(2)
-	})
-
-	it('uses the pinned system command only on WSL', () => {
-		const root = home()
-		const command = join(root, 'cmd.exe')
-		writeFileSync(command, '')
-		const run = vi.fn(() => 'C:\\Users\\Arda\r\n')
-		expect(wslWindowsHome({ WSL_DISTRO_NAME: 'test' }, run as never, command, '/mnt/')).toBe(
-			'/mnt/c/Users/Arda',
-		)
-		expect(run).toHaveBeenCalledWith(
-			command,
-			['/d', '/s', '/c', 'echo', '%USERPROFILE%'],
-			expect.objectContaining({ timeout: 1_000, killSignal: 'SIGKILL' }),
-		)
-		const nativeRun = vi.fn()
-		expect(wslWindowsHome({}, nativeRun as never, command)).toBeNull()
-		expect(nativeRun).not.toHaveBeenCalled()
+	it('never starts a process: with nothing known it answers no second home', () => {
+		expect(wslWindowsHome({})).toBeNull()
 	})
 })
 

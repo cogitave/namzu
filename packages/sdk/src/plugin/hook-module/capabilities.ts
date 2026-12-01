@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
+import { privateAddressProblem, proxyConfigured } from '../../connector/web/guarded-fetch.js'
 import type { Logger } from '../../utils/logger.js'
 
 /** The most one read, one output stream or one answer body may hold. */
@@ -23,6 +24,17 @@ export const MAX_STORE_BYTES = 1024 * 1024
 export const DEFAULT_PROCESS_TIMEOUT_MS = 30_000
 export const MAX_PROCESS_TIMEOUT_MS = 10 * 60_000
 export const HTTP_TIMEOUT_MS = 30_000
+const MAX_HTTP_REDIRECTS = 5
+/** The request headers that follow a redirect to another origin. */
+const CROSS_ORIGIN_HEADERS: ReadonlySet<string> = new Set([
+	'accept',
+	'accept-language',
+	'content-type',
+	'user-agent',
+])
+
+/** A request header that only a caller reaching a cloud metadata service sets. */
+const METADATA_HEADER = /metadata/i
 /** The file the module's store is kept in, inside the plugin's data folder. */
 export const STORE_FILE = 'hook-module-store.json'
 
@@ -35,12 +47,24 @@ export interface CapabilityBridgeOptions {
 	readonly projectDir: string
 	/** The variables the scan found named by literal; `$.env.get` answers no other. */
 	readonly envNames: readonly string[]
+	/**
+	 * The calls the module's own scan found, as `$.noun.method`. When given, the bridge answers
+	 * only these, so a call the module did not declare is refused here whatever the worker sent.
+	 * Without it every supported call is answered.
+	 */
+	readonly allowedCalls?: readonly string[]
 	/** The environment those variables are read from, and a child inherits. Default `process.env`. */
 	readonly environment?: Readonly<Record<string, string | undefined>>
 	readonly log: Logger
 	readonly pluginName: string
 	/** The web fetch. Default the global one. */
 	readonly fetch?: typeof fetch
+	/** How a host name becomes addresses for the private-address check. Default `node:dns`. Tests inject it. */
+	readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+	/** Let `$.http.fetch` use plain http to 127.0.0.1 or `[::1]`. For a test's own server; never set by a host. */
+	readonly allowLoopbackHttp?: boolean
+	/** Test only: whether requests go through a proxy; read from the environment when absent. */
+	readonly proxied?: boolean
 }
 
 export interface CapabilityBridge {
@@ -412,23 +436,60 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		} catch {
 			throw new Error(`${url} is not a URL`)
 		}
-		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-			throw new Error(`${parsed.protocol} is not http or https`)
-		}
 		const spec = isRecord(init) ? init : {}
 		const headers: Record<string, string> = {}
 		if (isRecord(spec.headers)) {
 			for (const [key, value] of Object.entries(spec.headers)) {
-				if (typeof value === 'string') headers[key] = value
+				// A cloud metadata service asks for a header (`Metadata`, `Metadata-Flavor`,
+				// `X-aws-ec2-metadata-token`) that proves the caller meant to reach it;
+				// a module does not get to set one. `Host` would route a checked address
+				// to another virtual host.
+				if (typeof value === 'string' && !METADATA_HEADER.test(key) && key.toLowerCase() !== 'host')
+					headers[key] = value
 			}
 		}
 		if (spec.body !== undefined && typeof spec.body !== 'string') throw new Error('body is text')
-		const response = await fetchImpl(parsed, {
-			method: typeof spec.method === 'string' ? spec.method : 'GET',
-			headers,
-			...(typeof spec.body === 'string' ? { body: spec.body } : {}),
-			signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-		})
+		let method = typeof spec.method === 'string' ? spec.method : 'GET'
+		let body = typeof spec.body === 'string' ? spec.body : undefined
+		const deadline = AbortSignal.timeout(HTTP_TIMEOUT_MS)
+		// Every hop is checked before it is requested, and redirects are never left to
+		// `fetch`: a public address that answers `302 -> http://169.254.169.254/` must
+		// not be followed there.
+		let response: Response
+		for (let hop = 0; ; hop++) {
+			await assertReachable(parsed, deadline)
+			response = await fetchImpl(parsed, {
+				method,
+				headers,
+				...(body !== undefined ? { body } : {}),
+				redirect: 'manual',
+				signal: deadline,
+			})
+			const location = response.headers.get('location')
+			if (response.status < 300 || response.status >= 400 || location === null) break
+			await response.body?.cancel().catch(() => undefined)
+			if (hop >= MAX_HTTP_REDIRECTS) throw new Error(`${parsed.hostname} redirected too many times`)
+			let next: URL
+			try {
+				next = new URL(location, parsed)
+			} catch {
+				throw new Error(`${parsed.hostname} redirected to something that is not an address`)
+			}
+			if (next.origin !== parsed.origin) {
+				// Only request headers that say what is wanted cross to another origin; a custom
+				// `X-Api-Key` or a signature header is a credential whatever its name.
+				for (const key of Object.keys(headers))
+					if (!CROSS_ORIGIN_HEADERS.has(key.toLowerCase())) delete headers[key]
+			}
+			if (
+				response.status === 303 ||
+				((response.status === 301 || response.status === 302) && method === 'POST')
+			) {
+				method = 'GET'
+				body = undefined
+			}
+			parsed = next
+		}
 		const bytes = Buffer.from(await response.arrayBuffer())
 		const answered: Record<string, string> = {}
 		response.headers.forEach((value, key) => {
@@ -442,6 +503,26 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		}
 	}
 
+	/** Refuse an address a module may not reach: not https, or inside this machine's own network. */
+	const assertReachable = async (target: URL, signal: AbortSignal): Promise<void> => {
+		if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+			throw new Error(`${target.protocol} is not http or https`)
+		}
+		const loopback = target.hostname === '127.0.0.1' || target.hostname === '[::1]'
+		if (target.protocol === 'http:' && !(options.allowLoopbackHttp === true && loopback)) {
+			throw new Error(`${target.hostname}: only https addresses are fetched`)
+		}
+		if (options.allowLoopbackHttp === true && loopback) return
+		const problem = await privateAddressProblem(target.hostname, {
+			...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
+			proxied: options.proxied ?? proxyConfigured(process.env, target.hostname),
+			signal,
+		})
+		if (problem !== undefined) throw new Error(`${target.hostname} was not fetched: ${problem}`)
+	}
+	const allowedCalls =
+		options.allowedCalls === undefined ? undefined : new Set(options.allowedCalls)
+
 	return {
 		endProcesses() {
 			for (const child of children) {
@@ -454,6 +535,9 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 			children.clear()
 		},
 		async call(noun, method, args) {
+			if (allowedCalls !== undefined && !allowedCalls.has(`$.${noun}.${method}`)) {
+				throw new Error(`$.${noun}.${method} is not among the calls this module declares`)
+			}
 			switch (`${noun}.${method}`) {
 				case 'fs.read':
 					return fs.read(args)

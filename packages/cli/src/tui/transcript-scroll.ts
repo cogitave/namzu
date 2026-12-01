@@ -12,7 +12,12 @@
  * function so the behaviour can be driven without a terminal or a clock.
  */
 
-import { SHELL_RESULT_INDENT, renderedDetailLines, renderedDiffRows } from './Transcript.js'
+import {
+	SHELL_RESULT_INDENT,
+	renderedDetailLines,
+	renderedDiffRows,
+	renderedShellRows,
+} from './Transcript.js'
 import { contentColorForRole, glyphColorForRole, glyphForRole } from './Transcript.js'
 import { attachmentLine } from './attachment-rows.js'
 import { type ContextView, formatTokens } from './context-grid.js'
@@ -21,6 +26,7 @@ import { fitHintPlain } from './hint-fit.js'
 import { type HintWords, NO_NEWS, type News, newOutputHint } from './new-output.js'
 import { commandRows, hintRows } from './read-search-group.js'
 import { laterReplyBlocks } from './reply-mark.js'
+import { plainOf, sgrSpans, wrapColoured } from './sgr-colour.js'
 import { truncateChoiceText, wrapChoiceText } from './terminal-choice-text.js'
 import { terminalDisplayText } from './terminal-display.js'
 import { paint, rowTints, theme } from './theme.js'
@@ -186,6 +192,10 @@ export function messageScrollRows(
 		message.statusRows || options.hint === undefined
 			? plainLines
 			: renderedDetailLines(message, undefined, options.hint)
+	// A command's rows keep the colour the output was printed in, as styled runs.
+	const shellRows = message.statusRows ? null : renderedShellRows(message, undefined, options.hint)
+	const plainShellRows =
+		shellRows && options.hint !== undefined ? renderedShellRows(message) : shellRows
 	// A change is painted as the transcript paints it: its own rows, fitted to
 	// the width, with the fill and the colours, not wrapped as plain text.
 	const columns = width + GUTTER
@@ -212,15 +222,22 @@ export function messageScrollRows(
 								const text = spans.map((span) => span.text).join('')
 								return { text, hint: viewRowText(worded) !== viewRowText(row), spans }
 							})
-						: wordedLines.flatMap((line, i) =>
-								wrapChoiceText(
-									fitHintPlain(line.length > 0 ? line : ' ', width + GUTTER),
-									width + GUTTER,
-								).map((text) => ({
-									text,
-									hint: line !== plainLines[i],
-								})),
-							)),
+						: shellRows
+							? shellRows.flatMap((row, i) => {
+									const plainRow = plainShellRows?.[i]
+									const hinted =
+										plainRow !== undefined && plainOf(plainRow.text) !== plainOf(row.text)
+									return shellRowDetail(row.text, width + GUTTER, hinted)
+								})
+							: wordedLines.flatMap((line, i) =>
+									wrapChoiceText(
+										fitHintPlain(line.length > 0 ? line : ' ', width + GUTTER),
+										width + GUTTER,
+									).map((text) => ({
+										text,
+										hint: line !== plainLines[i],
+									})),
+								)),
 				]
 	const hinted = (message.meta?.endsWith(EXPAND_HINT) ?? false) || detail.some((line) => line.hint)
 	const rows: ScrollRow[] = []
@@ -266,6 +283,37 @@ export function messageScrollRows(
 	}
 	const wantsGap = hasPrev && glyph !== '⎿'
 	return { hinted, gap: wantsGap ? { glyph: ' ', glyphColor, text: '', color } : null, rows }
+}
+
+/**
+ * One row of a command's output for the scroll view: indented under the
+ * result, wrapped to the width, each wrapped row a run per colour it was
+ * printed in. A row with no colour is the plain text it always was.
+ */
+function shellRowDetail(
+	text: string,
+	columns: number,
+	hint: boolean,
+): { text: string; hint: boolean; spans?: readonly ScrollSpan[] }[] {
+	const indent = ' '.repeat(SHELL_RESULT_INDENT)
+	const room = Math.max(4, columns - SHELL_RESULT_INDENT)
+	const wrap = (plain: string): string[] => [
+		...wrapChoiceText(fitHintPlain(plain.length > 0 ? plain : ' ', room), room),
+	]
+	if (!text.includes('\u001b')) {
+		return wrap(text).map((row) => ({ text: `${indent}${row}`, hint }))
+	}
+	return wrapColoured(text, wrap).map((row) => {
+		const spans: ScrollSpan[] = [
+			{ text: indent },
+			...sgrSpans(row).map((span) => ({
+				text: span.text,
+				...(span.style.fg ? { color: span.style.fg } : {}),
+				...(span.style.bg ? { background: span.style.bg } : {}),
+			})),
+		]
+		return { text: spans.map((span) => span.text).join(''), hint, spans }
+	})
 }
 
 /** Spans cut to `columns` characters, the last one shortened with an ellipsis. */

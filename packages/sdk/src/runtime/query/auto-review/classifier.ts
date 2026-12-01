@@ -198,6 +198,12 @@ export {
 	autoReviewUnavailableFeedback,
 } from './feedback.js'
 
+/** The HTTP status the failure carried, as the one log attribute it is kept under. */
+function statusOf(error: unknown): { 'namzu.auto_review.error_status'?: number } {
+	const status = classifyProviderError(error).status
+	return status !== undefined ? { 'namzu.auto_review.error_status': status } : {}
+}
+
 class DeadlineError extends Error {
 	readonly retryable = true
 	constructor() {
@@ -430,11 +436,14 @@ export function createAutoReviewClassifier(
 			if (request.signal?.aborted) {
 				return blocked(started, 0, 'aborted', 'the review was cancelled before it finished')
 			}
-			const why = describeCheckFailure(error, options.quickDeadlineMs ?? 60_000)
+			const why = describeCheckFailure(error, options.quickDeadlineMs ?? 60_000, options.model)
 			log.warn('auto review could not complete', {
 				'namzu.auto_review.stage': 1,
 				'namzu.auto_review.failure': why,
+				'namzu.auto_review.model': options.model,
 				'namzu.auto_review.error': error instanceof Error ? error.message : String(error),
+				'namzu.auto_review.error_code': classifyProviderError(error).code,
+				...statusOf(error),
 			})
 			return blocked(
 				started,
@@ -457,11 +466,14 @@ export function createAutoReviewClassifier(
 			if (request.signal?.aborted) {
 				return blocked(started, 1, 'aborted', 'the review was cancelled before it finished')
 			}
-			const why = describeCheckFailure(error, options.reasonedDeadlineMs ?? 120_000)
+			const why = describeCheckFailure(error, options.reasonedDeadlineMs ?? 120_000, options.model)
 			log.warn('auto review could not complete', {
 				'namzu.auto_review.stage': 2,
 				'namzu.auto_review.failure': why,
+				'namzu.auto_review.model': options.model,
 				'namzu.auto_review.error': error instanceof Error ? error.message : String(error),
+				'namzu.auto_review.error_code': classifyProviderError(error).code,
+				...statusOf(error),
 			})
 			return blocked(
 				started,

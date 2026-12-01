@@ -30,6 +30,13 @@ export const DESKTOP_CLIENT_CAPABILITIES = ['permission', 'namzu/tasks'] as cons
  */
 export const DESKTOP_BROWSER_PANE_CAPABILITY = 'namzu/browser-pane'
 
+/**
+ * Named at `initialize` by every app that can draw the schedule confirmation card (a job the model
+ * proposed, with Cancel and Confirm). An engine that does not see it never gives the model the
+ * `schedule` tool, so an older app is never asked to confirm a job it cannot show.
+ */
+export const DESKTOP_SCHEDULE_CARD_CAPABILITY = 'namzu/schedule-card'
+
 export function desktopInitializeParams(clientVersion?: string, added: readonly string[] = []) {
 	return {
 		protocolVersion: 1,

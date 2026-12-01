@@ -38,3 +38,14 @@ describe('slash commands are spelled as keywords', () => {
 		expect(text('/terminal-setup')).toBe('This command is now `/terminal setup`.')
 	})
 })
+
+describe('/permissions takes the camel-case mode names', () => {
+	it.each([
+		['dontAsk', 'strict'],
+		['acceptEdits', 'accept-edits'],
+		['bypassPermissions', 'bypass'],
+		['default', 'prompt'],
+	])('reads %s', (word, mode) => {
+		expect(runSlash(`/permissions ${word}`, ctx)).toMatchObject({ kind: 'permission-mode', mode })
+	})
+})

@@ -17,7 +17,10 @@ const JOB_OPTIONS: readonly ActionFlag[] = [
 	{ flag: '--prompt-file <file>', description: 'Read the prompt from a file.' },
 	{ flag: '--script <text>', description: 'A shell script to run.' },
 	{ flag: '--script-file <file>', description: 'Read the script from a file.' },
-	{ flag: '--shell <bash|sh>', description: 'The shell for the script.' },
+	{
+		flag: '--shell <bash|sh|powershell>',
+		description: 'The shell for the script (default bash; powershell on Windows without Git Bash).',
+	},
 	{ flag: '--script-timeout <time>', description: 'Stop the script after this long, e.g. 2m.' },
 	{
 		flag: '--gate <command>',

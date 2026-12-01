@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.7.0
+
+### Minor Changes
+
+- f67678d: A setting you turned on is no longer ignored because a run is in the background. `computerUse.enabled: true` now mounts the computer tool in `namzu exec`, `namzu -p`, `exec --json`, `namzu drain`, scheduled runs and a plain `namzu acp` client, as the terminal and Desktop already did. With the setting off (the default) nothing changes: no tool, no tokens. A run with nobody to ask never waits and never approves by itself: the permission mode and your rules decide each call, a screen question is refused at once with a plain reason that says it needs a person and to run it in the terminal app, and browser windows stay look-only. A scheduled run still obeys its job's own tool policy on top. With nobody to ask, the first look at your screen is refused in every mode, `auto` and `bypass` included, so a background run never clicks or types on your real screen unreviewed. A scheduled job never gets the computer tool from a preset or from `unmatched: allow`: its own rules must name `computer_use`. A refused screen question is remembered for that app within the turn, so a retry returns at once. `--bare` leaves computer use and `--browser` out.
+
+  `namzu drain` and scheduled runs now run your saved hooks (drain did not before; scheduled runs already did) and take the settings they used to drop: `workflow`, `effort`, `outputStyle`, `closingSummary`, `attribution`, `decision`, `codeAnalysis`, `permissionSettings`, `toolResultScreens`, `disableMcpSkills`, `disableSkillShellExecution`, `additionalDirectories` (drain) and the computer-use app list. To keep the old behaviour of the hooks, set `disableAllHooks` (or `hooksManagedOnly`); to keep any other setting out of those runs, unset it in the file they read. A scheduled run keeps its job's own `limits`, `sandbox`, `web` and `additionalDirectories`; `drain` keeps `handBack` off, and neither records learning observations.
+
+  New flag `--browser` for `namzu exec`, `namzu -p` and `exec --json`: it mounts the browser tools for that one run, headless, behind your `browser.sites` rules; a sign-in page is not put to anyone and a site the rules would ask about is refused. It is off otherwise: the saved `browser` setting is not read as a reason to start a browser in a script.
+
+  The start line says what computer use really is: `computer-use off`, `on`, `unavailable (<reason>)` or `not in this run (<why>)`, where it used to say `no` for all of them. Anything that reads that line by the word `no` should read `off` or `not in this run`. The Desktop host now reads browser windows and the image-generation switch on every turn, so a change in Settings applies at once, not at the next conversation.
+
+  `@namzu/computer-use`: a foreground approver may answer `{ kind: 'refused', reason }`, which stops the burst at once with that reason instead of parking; the new answer is additive, an approver that returns the old three strings behaves as before.
+
+## 4.6.0
+
+### Minor Changes
+
+- e853b37: The native Windows helper is renamed from `namzu-win` to `namzu-native`: the program is `namzu-native.exe`, the protocol is `namzu-native/1`, and the variable that names it is `NAMZU_NATIVE_HELPER`. Nothing breaks in this release. `NAMZU_WIN_HELPER` is still read when `NAMZU_NATIVE_HELPER` is absent or blank, a helper built before the rename is still greeted (the client says `namzu-native/1`, and once `namzu-win/1` if the helper refuses it), and a helper path is run whatever its file name. `WIN_HELPER_ENV` keeps its value, `NAMZU_WIN_HELPER`, and is deprecated; it is no longer the name the package prefers, so code that reads the variable itself should check `NAMZU_NATIVE_HELPER` first and fall back to `NAMZU_WIN_HELPER`. If you set `NAMZU_WIN_HELPER`, you need do nothing now; switch to `NAMZU_NATIVE_HELPER` before the next major release, which stops reading the old variable and the old protocol name.
+- 68af504: `NativeWatch` is now exported, with `NativeWatchOptions`, `NativeWatchStart`, `NativeWatching`, `NativeWatchEvent`, `NativeWatchKind`, `NativeWatchPollReply` and `NATIVE_WATCH_KINDS`. It watches which controls a person invokes, focuses or selects, and which windows and menus open, through read-only UI Automation subscriptions in the native Windows helper. It reads no key and no mouse button; a password field reports `secure` and never its text. Nothing existing changes: a program that does not import it is unaffected.
+- f445ca6: The native Windows helper can now tell which control a person used, without any input hook: new `watch.start`, `watch.poll` and `watch.stop` ops (and a `watch` entry in `hello`'s `caps`) report invokes, focus and selection changes, menus and windows opening and closing, the text of ordinary edit fields and the program in front, from read-only UI Automation subscriptions. No key, typed character, mouse button or pointer position is ever reported; a password field says `secure: true` and its text is never read. Nothing changes for existing callers: a helper without the `watch` cap is refused by the new `NativeWatch` client, and every existing op behaves as before.
+
 ## 4.5.0
 
 ### Minor Changes

@@ -35,7 +35,7 @@ import {
 	readCommonLayout,
 } from '@namzu/sdk'
 
-import { ArchiveError, type ArchiveLimits, openArchive } from '../archive/zip.js'
+import { ArchiveError, type ArchiveLimits, eachArchiveFile } from '../archive/zip.js'
 import { FetchError, type FetchOptions } from './fetch/git.js'
 import { type FetchedPlugin, fetchPlugin } from './fetch/index.js'
 import type { RemoteEntrySource } from './fetch/source.js'
@@ -168,23 +168,23 @@ export function unpackPluginArchive(file: string, dest: string): void {
 			REFUSED,
 			`The archive is larger than ${PLUGIN_ARCHIVE_MAX_BYTES / (1024 * 1024)} MiB.`,
 		)
-	let files: ReturnType<typeof openArchive>
+	// One inflated file at a time: the archive is held once and each file only while it is written.
+	let count = 0
 	try {
-		files = openArchive(readFileSync(file), PLUGIN_ARCHIVE_LIMITS)
+		eachArchiveFile(readFileSync(file), PLUGIN_ARCHIVE_LIMITS, (name, entry) => {
+			if (name.split('/').some((part) => SKIPPED_NAMES.has(part))) return
+			if (++count > PLUGIN_COPY_MAX_FILES)
+				throw new PlanRefusal(REFUSED, `The archive has more than ${PLUGIN_COPY_MAX_FILES} files.`)
+			const target = join(dest, ...name.split('/'))
+			if (!within(dest, target))
+				throw new PlanRefusal(REFUSED, `${name} climbs out of the archive.`)
+			mkdirSync(dirname(target), { recursive: true, mode: 0o755 })
+			writeFileSync(target, entry.bytes, { mode: entry.executable ? 0o755 : 0o644 })
+			chmodSync(target, entry.executable ? 0o755 : 0o644)
+		})
 	} catch (error) {
 		if (error instanceof ArchiveError) throw new PlanRefusal(REFUSED, error.message)
 		throw error
-	}
-	let count = 0
-	for (const [name, entry] of files) {
-		if (name.split('/').some((part) => SKIPPED_NAMES.has(part))) continue
-		if (++count > PLUGIN_COPY_MAX_FILES)
-			throw new PlanRefusal(REFUSED, `The archive has more than ${PLUGIN_COPY_MAX_FILES} files.`)
-		const target = join(dest, ...name.split('/'))
-		if (!within(dest, target)) throw new PlanRefusal(REFUSED, `${name} climbs out of the archive.`)
-		mkdirSync(dirname(target), { recursive: true, mode: 0o755 })
-		writeFileSync(target, entry.bytes, { mode: entry.executable ? 0o755 : 0o644 })
-		chmodSync(target, entry.executable ? 0o755 : 0o644)
 	}
 }
 

@@ -1,9 +1,8 @@
-import { stripVTControlCharacters } from 'node:util'
-
 import type { ToolFacts, ToolTextWindow } from '@namzu/sdk'
 
 import { displayPath } from './display-path.js'
 import { formatSize, plural } from './person-terms.js'
+import { colourLines, plainOf } from './sgr-colour.js'
 import type { ShellOutput } from './shell-cell.js'
 import { clipText, hiddenLinesHint } from './truncation.js'
 
@@ -38,9 +37,9 @@ export function looksBinary(text: string): boolean {
  *
  * The kernel's bash result carries bookkeeping lines meant for the model: a
  * note about withheld credentials and an `Error: Command exited with code N`
- * trailer. Neither belongs in the transcript. ANSI colour is stripped (the
- * terminal that drew it is not the one drawing it now) and binary output is
- * named rather than dumped. Long output is not cut here: the transcript already
+ * trailer. Neither belongs in the transcript. Colour is kept as written (see
+ * `sgr-colour.ts`); every other terminal control is dropped or made visible,
+ * and binary output is named rather than dumped. Long output is not cut here: the transcript already
  * collapses it to its first and last lines with a count, and Ctrl+O expands the
  * whole text, which must stay complete.
  *
@@ -58,17 +57,18 @@ export function tidyTerminalOutput(raw: string): TidyOutput {
 	}
 	let failure: string | undefined
 	const kept: string[] = []
-	for (const line of stripVTControlCharacters(raw).split('\n')) {
-		if (/^NOTE: \d+ credential-shaped environment variable/.test(line)) continue
-		const exit = /^Error: Command exited with code (\d+)\s*$/.exec(line)
+	for (const line of colourLines(raw)) {
+		const plain = plainOf(line)
+		if (/^NOTE: \d+ credential-shaped environment variable/.test(plain)) continue
+		const exit = /^Error: Command exited with code (\d+)\s*$/.exec(plain)
 		if (exit) {
 			failure = `Exited with code ${exit[1]}`
 			continue
 		}
 		kept.push(line)
 	}
-	while (kept.length > 0 && kept[kept.length - 1]?.trim() === '') kept.pop()
-	const output = kept.join('\n')
+	while (kept.length > 0 && plainOf(kept[kept.length - 1] ?? '').trim() === '') kept.pop()
+	const output = kept.map(plainOf).join('\n')
 	const background = /^Started background job /.test(output)
 	const code = failure ? /\d+/.exec(failure)?.[0] : undefined
 	const shell: ShellOutput = {
@@ -117,11 +117,11 @@ export const NOT_SHOWN_LINE = /^… \+([\d,]+) lines?$/
 
 /** One stream's window as lines: the first lines, a gap line, the last lines. */
 function windowLines(window: ToolTextWindow): string[] {
-	const lines = window.head.length > 0 ? window.head.split('\n') : []
+	const lines = window.head.length > 0 ? colourLines(window.head) : []
 	if (window.omittedLines) {
 		lines.push(hiddenLinesHint(window.omittedLines, { canExpand: false }))
 	}
-	if (window.tail) lines.push(...window.tail.split('\n'))
+	if (window.tail) lines.push(...colourLines(window.tail))
 	return lines
 }
 
@@ -160,6 +160,7 @@ export function tidyCommandOutput(facts: CommandFacts, raw: string): TidyOutput 
 		stderr,
 		failed: how !== undefined,
 		...(facts.background ? { background: true as const } : {}),
+		...(facts.background && facts.jobId !== undefined ? { jobId: facts.jobId } : {}),
 		...(status && (stdout.length > 0 || stderr.length > 0) ? { status } : {}),
 		...(status ? { note: status } : note ? { note } : {}),
 	})
@@ -173,13 +174,11 @@ export function tidyCommandOutput(facts: CommandFacts, raw: string): TidyOutput 
 		return withFailure(sentence, cell([], [], sentence))
 	}
 	const clean = (window: ToolTextWindow | undefined): string[] =>
-		window && window.totalBytes > 0
-			? windowLines(window).map((line) => stripVTControlCharacters(line))
-			: []
+		window && window.totalBytes > 0 ? windowLines(window) : []
 	const stdout = clean(facts.stdout)
 	const stderr = clean(facts.stderr)
 	if (stdout.length > 0 || stderr.length > 0) {
-		return withFailure([...stdout, ...stderr].join('\n'), cell(stdout, stderr))
+		return withFailure([...stdout, ...stderr].map(plainOf).join('\n'), cell(stdout, stderr))
 	}
 	// Nothing was printed, or the call was handed to a background job: the
 	// kernel's own sentence is the answer. Only its bookkeeping is removed.

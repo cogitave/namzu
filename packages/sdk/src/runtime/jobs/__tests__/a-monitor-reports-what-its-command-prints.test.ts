@@ -420,4 +420,21 @@ describe('a monitor around a real command', () => {
 		expect(events.at(-1)?.text).toBe(expiryNotice(1000, output.length))
 		expect(events.at(-1)?.kind).toBe('notice')
 	}, 30_000)
+
+	it('says on expiry that the command wrote to stderr and where to read it', async () => {
+		const registry = new BackgroundJobRegistry()
+		const { events } = collect(registry)
+		const job = registry.start({
+			owner: 'turn-1',
+			command: 'echo boom >&2; sleep 30',
+			workingDirectory: process.cwd(),
+			monitor: { description: 'a failing command', timeoutMs: 1000 },
+		})
+
+		await registry.waitForExit(job.id)
+
+		expect(events.filter((e) => e.kind === 'output')).toEqual([])
+		expect(events.at(-1)?.text).toBe(expiryNotice(1000, 0, { stderrJobId: job.id }))
+		expect(events.at(-1)?.text).toContain('wrote to stderr')
+	}, 30_000)
 })

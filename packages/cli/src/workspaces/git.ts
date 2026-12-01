@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { hostGitEnv } from '@namzu/sdk'
 
 /** What a workspace's second line says about its folder. */
 export interface GitStatus {
@@ -27,7 +28,7 @@ function run(cwd: string, args: readonly string[]): Promise<string | undefined> 
 					maxBuffer: 64 * 1024,
 					windowsHide: true,
 					// Reading must never take the index lock a person's own git command wants.
-					env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+					env: hostGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: '0' }),
 				},
 				(error, stdout) => resolve(error ? undefined : String(stdout).trim()),
 			)

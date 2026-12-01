@@ -712,6 +712,7 @@ export type {
 	DescribeScheduleOptions,
 	OccurrenceCount,
 	ParseScheduleOptions,
+	ParseWatchOptions,
 	ScheduleAtSpec,
 	ScheduleCronSpec,
 	ScheduleDecision,
@@ -725,6 +726,7 @@ export type {
 	ScheduleObservedGap,
 	ScheduleSkipReason,
 	ScheduleSpec,
+	ScheduleWatchSpec,
 } from './schedules/index.js'
 export type {
 	ScheduleBrowserGrant,
@@ -764,7 +766,7 @@ export type {
 	PeerRuntimeDir,
 	ResolvePeerRuntimeDirOptions,
 } from './peers/dir.js'
-export type { PeerExchange, PeerRecord } from './peers/record.js'
+export type { PeerAgentNode, PeerExchange, PeerRecord } from './peers/record.js'
 export type { RemoteOrigin } from './peers/protocol.js'
 export type { RoleContextInput } from './peers/envelope.js'
 export type {

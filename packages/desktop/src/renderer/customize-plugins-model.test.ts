@@ -18,6 +18,7 @@ import {
 	previewLine,
 	recordScope,
 	removeMarketplaceBody,
+	reviewLines,
 	shortDigest,
 	updateState,
 	updateWords,
@@ -196,6 +197,7 @@ describe('the consent sections', () => {
 				modules: [
 					{ path: 'm1.js', isolated: true, declares: ['network'] },
 					{ path: 'm2.js' },
+					{ path: 'm4.js', tool: true },
 					{ path: 'm3.js', refused: 'no manifest' },
 				],
 			}),
@@ -205,9 +207,12 @@ describe('the consent sections', () => {
 		const runs = sections.find((s) => s.id === 'runs')?.lines.join('\n') ?? ''
 		expect(runs).toContain('Prompt hook: When a conversation starts: say hi')
 		expect(runs).toContain('needs setup: not started until its variables are set')
-		expect(runs).toContain('Module (runs in an isolated worker; network): m1.js')
+		expect(runs).toContain('Module (runs in a worker with your permissions; network): m1.js')
 		expect(runs).toContain('Module (JavaScript that runs inside the session')
 		expect(runs).toContain('Module (not run: no manifest): m3.js')
+		expect(runs).toContain(
+			'Tools module (JavaScript that runs inside the session when the plugin is turned on): m4.js',
+		)
 		expect(sections.find((s) => s.id === 'left')?.lines).toEqual([
 			'hooks.json entry 2 was left out.',
 		])
@@ -247,5 +252,30 @@ describe('small helpers', () => {
 	})
 	it('shortens a digest to its two ends', () => {
 		expect(shortDigest('a'.repeat(8) + 'm'.repeat(48) + 'z'.repeat(8))).toBe('aaaaaaaa…zzzzzzzz')
+	})
+})
+
+describe('reviewLines', () => {
+	it('says who owns the marketplace, how many plugins it lists and the commit', () => {
+		expect(
+			reviewLines({
+				name: 'team-tools',
+				owner: 'Acme Tools',
+				plugins: 3,
+				notInstallable: 1,
+				commit: 'abcdef0123456789',
+				ref: 'main',
+				warnings: ['a note'],
+			}),
+		).toEqual([
+			'Name: team-tools',
+			'Owner: Acme Tools',
+			'Plugins: 3 (1 cannot be installed here)',
+			'Commit: abcdef0 (main)',
+			'a note',
+		])
+		expect(reviewLines({ name: 'm', plugins: 1, notInstallable: 0, warnings: [] })).toContain(
+			'Owner: not stated',
+		)
 	})
 })

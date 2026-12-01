@@ -298,7 +298,9 @@ When the user stays busy for 15 s the ladder asks once, through the turn's
 question card: "Let *app* use the screen for a moment?", "Yes, this session" or
 "Not now". The subject is the application (display name and executable), not the
 screen. A yes is remembered for the session; a no is remembered for the turn. A
-turn with nobody to answer gets `unavailable` and parks instead. Text inside the
+turn with nobody to answer right now gets `unavailable` and parks instead. A run that has nobody to ask for
+its whole length (`exec`, a scheduled run, `drain`) answers `{ kind: 'refused', reason }` instead: the ladder
+stops at once with a `declined` block carrying that reason, and does not park. Text inside the
 target application never answers the question.
 
 ## Escape and the end of the turn

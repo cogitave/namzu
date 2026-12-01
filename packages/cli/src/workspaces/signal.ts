@@ -8,9 +8,12 @@
  */
 
 /** What a hosted session can ask of its host. */
-export type SignalName = 'zoom-out'
+export type SignalName = 'zoom-out' | 'agents-tasks' | 'agents-workflows' | 'agents-team'
 
-const NAMES: readonly string[] = ['zoom-out']
+/** Which kind of row the agents screen focuses when a session's `/tasks`, `/workflows` or `/team` opens it. */
+export type AgentsFocus = 'tasks' | 'workflows' | 'team'
+
+const NAMES: readonly string[] = ['zoom-out', 'agents-tasks', 'agents-workflows', 'agents-team']
 
 export function isSignalName(name: string): name is SignalName {
 	return NAMES.includes(name)

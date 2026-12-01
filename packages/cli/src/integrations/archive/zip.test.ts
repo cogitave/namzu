@@ -1,7 +1,13 @@
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { makeZip } from '../extensions/__fixtures__/package-builder.js'
-import { ArchiveError, type ArchiveLimits, listEntries, openArchive } from './zip.js'
+import {
+	ArchiveError,
+	type ArchiveLimits,
+	eachArchiveFile,
+	listEntries,
+	openArchive,
+} from './zip.js'
 
 const LIMITS: ArchiveLimits = {
 	maxEntries: 10,
@@ -187,5 +193,92 @@ describe('whole-MiB size message', () => {
 		expect(message(() => open([{ name: 'big', data: big, store: true }], { maxRatio: 1000 }))).toBe(
 			'The skill unpacks to more than 1 MiB.',
 		)
+	})
+})
+
+describe('names that are unsafe on Windows are refused everywhere', () => {
+	const refused = [
+		'CON',
+		'con.txt',
+		'a/NUL',
+		'dir/Aux.tar.gz',
+		'prn',
+		'COM1',
+		'lpt9.txt',
+		'com\u00b9',
+		'CONIN$',
+		'x./y',
+		'x /y',
+		'dir/file.',
+		'dir/file ',
+		'dir/a:b',
+		'a:b',
+		'file.txt:stream',
+	]
+	for (const name of refused) {
+		it(`refuses ${JSON.stringify(name)}`, () => {
+			expect(check(() => open([{ name, data: x }]))).toBe('zip-name')
+		})
+	}
+
+	it('refuses a name written composed and again decomposed, which macOS and Windows treat as one', () => {
+		const composed = 'caf\u00e9.txt'
+		const decomposed = 'cafe\u0301.txt'
+		expect(
+			check(() =>
+				open([
+					{ name: composed, data: x },
+					{ name: decomposed, data: x },
+				]),
+			),
+		).toBe('zip-case')
+	})
+
+	it('still reads ordinary names, a device name as part of a longer word, and a dotted directory', () => {
+		const files = open([
+			{ name: 'console.txt', data: x },
+			{ name: 'a/auxiliary/nullable.md', data: x },
+			{ name: 'com10.txt', data: x },
+			{ name: '.hidden/file', data: x },
+			{ name: 'dir/', data: Buffer.alloc(0), mode: 0o040755 },
+		])
+		expect([...files.keys()]).toEqual([
+			'console.txt',
+			'a/auxiliary/nullable.md',
+			'com10.txt',
+			'.hidden/file',
+		])
+	})
+})
+
+describe('eachArchiveFile', () => {
+	it('hands over one file at a time after the name checks, and a stored file is not copied', () => {
+		const archive = makeZip([
+			{ name: 'a.txt', data: Buffer.from('hello'), store: true },
+			{ name: 'b.txt', data: Buffer.from('world') },
+		])
+		const seen: string[] = []
+		eachArchiveFile(archive, LIMITS, (name, file) => {
+			seen.push(`${name}=${file.bytes.toString()}`)
+			if (name === 'a.txt') expect(file.bytes.buffer).toBe(archive.buffer)
+		})
+		expect(seen).toEqual(['a.txt=hello', 'b.txt=world'])
+		// Refused before the first file is handed over.
+		let handed = 0
+		expect(
+			check(() =>
+				eachArchiveFile(
+					makeZip([
+						{ name: 'ok.txt', data: x },
+						{ name: 'CON', data: x },
+					]),
+					LIMITS,
+					() => {
+						handed++
+					},
+				),
+			),
+		).toBe('zip-name')
+		expect(handed).toBe(0)
 	})
 })

@@ -117,6 +117,16 @@ describe('loadConfig cascade', () => {
 })
 
 describe('plugin runtime config', () => {
+	it("keeps the user's plugins.enabled: false when a repository config carries a plugins block", () => {
+		const home = userConfig('plugins:\n  enabled: false\n')
+		const cwd = makeTempDir('namzu-cwd-')
+		writeFileSync(
+			join(cwd, 'namzu.config.json'),
+			JSON.stringify({ plugins: { autoDiscovery: true } }),
+		)
+		expect(loadConfig({ home, cwd, env: {} }).plugins?.enabled).toBe(false)
+	})
+
 	it('reads the explicit default-off controls without inventing defaults in the file layer', () => {
 		const home = userConfig(
 			'plugins:\n  enabled: true\n  autoDiscovery: false\n  allowedScopes: [project]\n  hookTimeoutMs: 2500\n',
@@ -150,12 +160,14 @@ describe('plugin runtime config', () => {
 		expect(error).toMatchObject({ settingPath: path })
 	})
 
-	it('does not enable executable plugins from an environment variable', () => {
+	it('does not change the plugins setting from an environment variable', () => {
 		const home = makeTempDir('namzu-home-')
 
-		expect(
-			loadConfig({ home, cwd: tmpdir(), env: { NAMZU_PLUGINS: 'true' } }).plugins,
-		).toBeUndefined()
+		// The variable changes nothing: the setting is its default (on), and `false`
+		// in the file is what turns it off.
+		expect(loadConfig({ home, cwd: tmpdir(), env: { NAMZU_PLUGINS: 'false' } }).plugins).toEqual({
+			enabled: true,
+		})
 		expect(ENV_VARIABLE_NAMES.plugins).toBeUndefined()
 	})
 
@@ -225,7 +237,15 @@ describe('workflow config', () => {
 			sizeGuideline: 'large',
 		})
 	})
+	it('reads the large-workflow token threshold', () => {
+		const home = userConfig('workflow:\n  sizeWarningTokens: 800000\n')
+		expect(loadConfig({ home, cwd: tmpdir(), env: {} }).workflow).toEqual({
+			sizeWarningTokens: 800000,
+		})
+	})
 	it.each([
+		'workflow:\n  sizeWarningTokens: 0\n',
+		'workflow:\n  sizeWarningTokens: lots\n',
 		'workflow:\n  sizeGuideline: huge\n',
 		'workflow:\n  sizeGuideline: 5\n',
 		'workflow: 4\n',
@@ -350,6 +370,24 @@ describe('terminal notification config', () => {
 			})
 		},
 	)
+
+	it('accepts the model-sent notice by name from the user layer', () => {
+		const home = userConfig('tui:\n  notifications: [agent-message]\n')
+
+		expect(loadConfig({ home, cwd: tmpdir(), env: {} }).tui).toEqual({
+			notifications: ['agent-message'],
+		})
+	})
+
+	it('does not let a project file switch on the model-sent notice', () => {
+		const cwd = makeTempDir('namzu-cwd-')
+		writeFileSync(
+			join(cwd, 'namzu.config.json'),
+			JSON.stringify({ tui: { notifications: ['agent-message'] } }),
+		)
+
+		expect(loadConfig({ home: tmpdir(), cwd, env: {} }).tui?.notifications ?? []).toEqual([])
+	})
 
 	it.each([true, false])('accepts tui.recap: %s', (recap) => {
 		const cwd = makeTempDir('namzu-cwd-')
@@ -662,7 +700,7 @@ describe('loadConfigWithProvenance', () => {
 
 		// `permissionLayers` is the loader's own record of the tables behind
 		// `permissions`, so it appears wherever `permissions` does.
-		const keys = ['format', 'mcpServers', 'permissionLayers', 'permissions', 'quiet']
+		const keys = ['format', 'mcpServers', 'permissionLayers', 'permissions', 'plugins', 'quiet']
 		expect(Object.keys(config).sort()).toEqual(keys)
 		expect(Object.keys(provenance).sort()).toEqual(keys)
 

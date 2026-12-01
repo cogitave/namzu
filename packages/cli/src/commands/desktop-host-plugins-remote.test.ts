@@ -8,6 +8,7 @@
 
 import { spawn } from 'node:child_process'
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -32,6 +33,7 @@ import {
 } from '../__fixtures__/plugin-source.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 import { type FetchOptions, createGitRunner } from '../integrations/plugins/fetch/git.js'
+import type { PolicyEntry } from '../integrations/plugins/fetch/policy.js'
 import { knownMarketplacesPath } from '../integrations/plugins/records.js'
 import {
 	DOWNLOAD_BLOCKED,
@@ -50,7 +52,7 @@ let cwd: string
 let addresses: Map<string, string>
 let rewrites: string[]
 let notes: { method: string; params: Record<string, unknown> }[]
-let blocked: string[]
+let blocked: PolicyEntry[]
 let runner: FetchOptions['runner']
 let server: Server
 let base: string
@@ -178,6 +180,14 @@ describe('namzu/marketplaces/preview, for an address', () => {
 			blocked = list
 			expect(view('acme/tools').blocked, list.join()).toBe(MARKETPLACE_BLOCKED)
 		}
+		// A ref entry covers the ref asked for, and a host pattern the host.
+		blocked = [{ address: 'acme/tools', ref: 'main' }]
+		expect(view('acme/tools#main').blocked).toBe(MARKETPLACE_BLOCKED)
+		expect(view('acme/tools#dev').blocked).toBeUndefined()
+		expect(view('acme/tools').blocked).toBeUndefined()
+		blocked = [{ hostPattern: '^github\\.com$' }]
+		expect(view('acme/tools').blocked).toBe(MARKETPLACE_BLOCKED)
+		expect(view('https://example.test/m.json').blocked).toBeUndefined()
 		// A folder on this computer is its own consent and is never in the list.
 		blocked = ['*']
 		expect(view(root).blocked).toBeUndefined()
@@ -286,6 +296,65 @@ describe('namzu/marketplaces/add, for an address', () => {
 		expect(() => process.kill(pid as number, 0)).toThrow()
 		expect(stagingLeft()).toBe(0)
 		expect(() => knownJson()).toThrow()
+	})
+})
+
+describe('namzu/marketplaces/review, before an address is added', () => {
+	const review = (m: Host, source: string) =>
+		m.methods['namzu/marketplaces/review']({ source }) as Promise<Record<string, any>>
+
+	it('shows the owner, the plugin count and the commit, and keeps nothing', async () => {
+		const repo = teamRepo()
+		addresses.set(TEAM, repo.url)
+		const m = actions()
+		const seen = await review(m, 'acme/team-tools')
+		expect(seen).toMatchObject({ name: 'team-tools', owner: 'Acme Tools', plugins: 3 })
+		expect(seen.commit).toMatch(/^[0-9a-f]{40}$/)
+		expect(seen.notInstallable).toBe(1)
+		expect(seen.existing).toBeUndefined()
+		// Nothing was placed: no record, no staging folder.
+		expect(existsSync(knownMarketplacesPath(join(home, '.namzu')))).toBe(false)
+		expect(stagingLeft()).toBe(0)
+		// The same marketplace once added is said to be there already.
+		await add(m, 'acme/team-tools', { commit: seen.commit })
+		expect((await review(m, 'acme/team-tools')).existing).toBe('same')
+	})
+
+	it('refuses a blocked address before anything is fetched', async () => {
+		blocked = ['acme/*']
+		await expect(review(actions(), 'acme/team-tools')).rejects.toThrow(MARKETPLACE_BLOCKED)
+		expect(rewrites).toEqual([])
+	})
+
+	it('pins an https address by a digest of what was reviewed, and refuses a pin it cannot match', async () => {
+		const m = actions()
+		// A commit the source cannot have is refused rather than passed.
+		const repo = teamRepo()
+		addresses.set(TEAM, repo.url)
+		const seen = await review(m, 'acme/team-tools')
+		expect(seen.digest).toMatch(/^[0-9a-f]{64}$/)
+		await expect(add(m, 'acme/team-tools', { digest: '0'.repeat(64) })).rejects.toThrow(
+			'changed since you looked at it',
+		)
+		expect(existsSync(knownMarketplacesPath(join(home, '.namzu')))).toBe(false)
+		expect((await add(m, 'acme/team-tools', { digest: seen.digest })).outcome).toBe('added')
+	})
+
+	it('makes the add refuse a repository that moved on after it was reviewed', async () => {
+		const repo = teamRepo()
+		addresses.set(TEAM, repo.url)
+		const m = actions()
+		const seen = await review(m, 'acme/team-tools')
+		repo.commit({ 'NOTES.md': 'a later change' })
+		await expect(add(m, 'acme/team-tools', { commit: seen.commit })).rejects.toThrow(
+			'changed since you looked at it',
+		)
+		expect(existsSync(knownMarketplacesPath(join(home, '.namzu')))).toBe(false)
+		expect(stagingLeft()).toBe(0)
+		// Reviewed again, it is added.
+		const again = await review(m, 'acme/team-tools')
+		expect(again.commit).not.toBe(seen.commit)
+		expect((await add(m, 'acme/team-tools', { commit: again.commit })).outcome).toBe('added')
 	})
 })
 

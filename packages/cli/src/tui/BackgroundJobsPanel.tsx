@@ -3,6 +3,7 @@ import { Box, Text } from 'ink'
 import type React from 'react'
 import { formatSize } from './person-terms.js'
 
+import { ColouredText } from './ColouredText.js'
 import {
 	BACKGROUND_SECTION_TITLES,
 	type BackgroundRow,
@@ -15,6 +16,7 @@ import {
 	rowTail,
 } from './background-view.js'
 import { permissionReviewRows } from './permission-review.js'
+import { colourLines, wrapColoured } from './sgr-colour.js'
 import { SYSTEM_ROW_GLYPH, endOutcome } from './system-rows.js'
 import { choiceDisplayWidth, truncateChoiceText } from './terminal-choice-text.js'
 import { terminalDisplayText } from './terminal-display.js'
@@ -92,19 +94,23 @@ export function backgroundJobOutputRows(
 	if (!output) return ['No output available']
 	const bytes = Buffer.from(output.chunk, 'utf8')
 	const omittedHere = Math.max(0, bytes.length - MAX_VISIBLE_OUTPUT_BYTES)
-	const latest = bytes.subarray(omittedHere).toString('utf8').replace(/\n$/u, '')
+	// Colour from a test runner or a forced-colour tool is kept; cursor and
+	// screen codes are dropped, and any other control character is shown, not obeyed.
+	const latest = colourLines(bytes.subarray(omittedHere).toString('utf8').replace(/\n$/u, ''))
 	const lines = [
 		...(output.droppedBytes > 0
 			? [`Earlier output was dropped (${formatSize(output.droppedBytes)}).`]
 			: []),
 		...(omittedHere > 0 ? [`Showing the latest ${formatSize(MAX_VISIBLE_OUTPUT_BYTES)}.`] : []),
-		latest.length > 0 ? latest : 'No output available',
+		...(latest.some((line) => line.length > 0) ? latest : ['No output available']),
 	]
 	// This wrapper preserves shell spacing and splits long lines before Ink can
 	// wrap them below the panel's row budget. It also makes terminal controls
 	// visible instead of letting process output move the cursor.
-	return permissionReviewRows(lines.join('\n').replace(/\t/gu, '    '), columns).map(
-		(row) => row.text,
+	return lines.flatMap((line) =>
+		wrapColoured(line.replace(/\t/gu, '    '), (plain) =>
+			permissionReviewRows(plain, columns).map((row) => row.text),
+		),
 	)
 }
 
@@ -387,9 +393,12 @@ export function BackgroundJobsPanel({
 				)}
 			</Text>
 			{shownOutput.map((row) => (
-				<Text key={row.index} color={theme.text.secondary} wrap="truncate-end">
-					{row.text || ' '}
-				</Text>
+				<ColouredText
+					key={row.index}
+					text={row.text || ' '}
+					color={theme.text.secondary}
+					wrap="truncate-end"
+				/>
 			))}
 			{notice ? (
 				<Text color={theme.status.warn} wrap="truncate-end">

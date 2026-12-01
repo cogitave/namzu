@@ -313,9 +313,21 @@ async function mountReady(tui?: TuiContext['tui']) {
 	return harness
 }
 
-it('stays silent when notifications are not configured', async () => {
+it('sends the settled notice with no notification setting at all', async () => {
 	scripts.push({ outcome: 'completed' })
 	const harness = await mountReady()
+
+	await submit(harness, 'go')
+	await waitUntil(() => requests.length === 1)
+
+	expect(requests).toEqual([
+		{ notification: { kind: 'turn-settled', outcome: 'completed' }, method: 'osc9' },
+	])
+})
+
+it('stays silent when notifications are set to false', async () => {
+	scripts.push({ outcome: 'completed' })
+	const harness = await mountReady({ notifications: false })
 
 	await submit(harness, 'go')
 	await waitUntil(() => sendCalls === 1)

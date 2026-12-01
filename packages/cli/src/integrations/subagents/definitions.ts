@@ -16,10 +16,11 @@ import {
 	discoverAgentDefinitions as discoverFromRoots,
 	expandInlineShell,
 	expandPluginRootText,
+	fillArguments,
 	findInlineShell,
-	substituteEscaped,
 } from '@namzu/sdk'
 
+import { customisationLocked } from '../../config/customisation-lock.js'
 import type { HooksSwitch } from '../../config/hook-layers.js'
 import type { SkillsConfig } from '../../config/schema.js'
 import { PERMISSION_MODE_NAMES } from '../../permissions/mode-names.js'
@@ -43,6 +44,25 @@ export const AGENT_FILE_PERMISSION_MODES: ReadonlySet<string> = new Set([
 	...PERMISSION_MODE_NAMES,
 	'inherit',
 ])
+
+/**
+ * The `permissionMode:` words a plugin's agent file keeps. A plugin is someone
+ * else's code, and the person never saw its agent files' modes when they
+ * installed it, so its files may only narrow what the conversation asks:
+ * `plan` (and `inherit`, which changes nothing). Any other word is dropped and
+ * the agent runs under the conversation's own mode.
+ */
+export const PLUGIN_AGENT_PERMISSION_MODES: ReadonlySet<string> = new Set(['plan', 'inherit'])
+
+/** A plugin agent file without a mode word it may not use. */
+export function narrowPluginAgentMode<T extends { readonly permissionMode?: string }>(
+	definition: T,
+): T {
+	const mode = definition.permissionMode
+	if (mode === undefined || PLUGIN_AGENT_PERMISSION_MODES.has(mode)) return definition
+	const { permissionMode: _dropped, ...rest } = definition
+	return rest as T
+}
 
 /** What discovery found, and the skills an agent file named that could not be loaded. */
 export interface LoadedAgentDefinitions extends DiscoveredAgentDefinitions {
@@ -103,7 +123,7 @@ export async function discoverAgentDefinitions(opts: {
 				definitions: found.definitions
 					.filter((definition) => own(definition.path))
 					.map((definition) => ({
-						...definition,
+						...narrowPluginAgentMode(definition),
 						name: `${plugin}__${definition.name}`,
 						...(root !== undefined
 							? { prompt: expandPluginRootText(definition.prompt, root) }
@@ -113,11 +133,14 @@ export async function discoverAgentDefinitions(opts: {
 			}
 		}),
 	)
+	// Under the managed customisation lock the person's and the project's agent files are not used.
 	const own = await discoverFromRoots(
-		[
-			{ dir: userAgentsDir(opts.home), source: 'user' },
-			{ dir: projectAgentsDir(opts.cwd), source: 'project' },
-		],
+		customisationLocked('agents')
+			? []
+			: [
+					{ dir: userAgentsDir(opts.home), source: 'user' },
+					{ dir: projectAgentsDir(opts.cwd), source: 'project' },
+				],
 		{ permissionModes: AGENT_FILE_PERMISSION_MODES },
 	)
 	const byName = new Map<string, AgentFileDefinition>()
@@ -201,19 +224,20 @@ export async function discoverAgentDefinitions(opts: {
 /**
  * A preloaded skill's text. A skill that holds shell commands has them run only
  * when the caller gave an expander for it; otherwise each command is replaced by a
- * line saying it was not run. There are no arguments at a preload, so `$ARGUMENTS` is empty.
+ * line saying it was not run. There are no arguments at a preload, so `$ARGUMENTS` is empty and a numbered one stays as written.
  */
 async function preloadedBody(
 	skill: SkillInfo,
 	shell: SessionSkillShell | undefined,
 ): Promise<string> {
 	const { body, allowedTools } = loadSkillFile(skill)
-	if (findInlineShell(body).length === 0) return body
+	if (findInlineShell(body).length === 0) return fillArguments(body, '')
 	const directory = dirname(skill.path)
-	const text = substituteEscaped(body, {
-		$ARGUMENTS: '',
-		'${NAMZU_SKILL_DIR}': directory,
-		'${CLAUDE_SKILL_DIR}': directory,
+	const text = fillArguments(body, '', {
+		variables: {
+			'${NAMZU_SKILL_DIR}': directory,
+			'${CLAUDE_SKILL_DIR}': directory,
+		},
 	})
 	if (shell === undefined) {
 		return expandInlineShell(text, {

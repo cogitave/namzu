@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import {
+	SCHEDULE_REVIEW_QUESTION_ID,
+	pickedScheduleAnswer,
+	scheduleReviewCard,
+} from '../schedule/review-card.js'
+import {
 	SKILL_SAVE_OPTIONS,
 	SKILL_SAVE_QUESTION_ID,
 	skillSaveCardPayload,
 } from '../skills/save-card.js'
 import type { SaveSkillAnswer, SaveSkillHost } from '../skills/save.js'
+import type { ScheduleReviewAnswer, ScheduleReviewRequest } from '../tui/ScheduleReviewOverlay.js'
 import type { QuestionAnswer, QuestionFn, UserQuestion } from '../tui/agent.js'
 import { browserWindowQuestionApp, screenQuestionApp } from '../tui/computer-use-screen-approval.js'
 
@@ -51,6 +57,20 @@ export interface QuestionRelay {
 	 * closed stream) is a cancel.
 	 */
 	skillSaveConfirm(sessionId: string, cwd: () => string): SaveSkillHost['confirm']
+	/**
+	 * The `schedule` tool's review of one conversation, drawn as the schedule card. Like the skill
+	 * card it is not a permission request and no permission mode (or earlier yes in the
+	 * conversation) answers it: only the person's own Confirm creates or changes a job, and every
+	 * other outcome is a cancel.
+	 */
+	scheduleReview(
+		sessionId: string,
+	): (request: ScheduleReviewRequest, signal?: AbortSignal) => Promise<ScheduleReviewAnswer>
+	/**
+	 * A question the host asks on its own account (not the model's, not a turn's): "Delete this
+	 * job?". It is drawn as an ordinary question card; the caller's signal closes it.
+	 */
+	hostQuestion(sessionId: string): QuestionFn
 }
 
 const ids = (value: unknown): string[] | undefined => {
@@ -155,7 +175,7 @@ export function createQuestionRelay(notify: Notify): QuestionRelay {
 			/* A closed stream cannot show a question; the turn's own stop ends the wait. */
 		}
 	}
-	return {
+	const relay: QuestionRelay = {
 		forTurn(sessionId, turnSignal) {
 			return (question: UserQuestion, signal?: AbortSignal) =>
 				new Promise<QuestionAnswer>((resolve) => {
@@ -230,6 +250,54 @@ export function createQuestionRelay(notify: Notify): QuestionRelay {
 					})
 				})
 		},
+		scheduleReview(sessionId) {
+			return (request, signal) =>
+				new Promise<ScheduleReviewAnswer>((resolve) => {
+					if (signal?.aborted) return resolve('cancel')
+					const requestId = randomUUID()
+					const confirming = request.action === 'update' ? 'save' : 'create'
+					let done = false
+					const finish = (answer: ScheduleReviewAnswer, tell: boolean) => {
+						if (done) return
+						done = true
+						open.delete(requestId)
+						signal?.removeEventListener('abort', onAbort)
+						if (tell) say(QUESTION_CLOSED_NOTIFICATION, { sessionId, requestId })
+						resolve(answer)
+					}
+					const onAbort = () => finish('cancel', true)
+					open.set(requestId, {
+						sessionId,
+						single: false,
+						settle: (answer) => finish(pickedScheduleAnswer(answer, request.action), false),
+					})
+					signal?.addEventListener('abort', onAbort, { once: true })
+					const card = scheduleReviewCard(request)
+					say(QUESTION_NOTIFICATION, {
+						sessionId,
+						requestId,
+						question: {
+							questions: [
+								{
+									id: SCHEDULE_REVIEW_QUESTION_ID,
+									header: 'Scheduled task',
+									question: `${confirming === 'save' ? 'Save the change to' : 'Create'} the scheduled task "${card.name}"?`,
+									options: [
+										{ id: 'cancel', label: 'Cancel' },
+										{ id: confirming, label: 'Confirm' },
+									],
+									multiSelect: false,
+									allowFreeText: false,
+								},
+							],
+						},
+						scheduleReview: card,
+					})
+				})
+		},
+		hostQuestion(sessionId) {
+			return relay.forTurn(sessionId, new AbortController().signal)
+		},
 		answer(sessionId, requestId, answer) {
 			const pending = open.get(requestId)
 			if (!pending || pending.sessionId !== sessionId) return false
@@ -239,6 +307,7 @@ export function createQuestionRelay(notify: Notify): QuestionRelay {
 			return true
 		},
 	}
+	return relay
 }
 
 /**

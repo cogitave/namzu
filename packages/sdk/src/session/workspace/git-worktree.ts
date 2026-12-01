@@ -17,6 +17,7 @@ import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { NAMZU } from '../../constants/telemetry/index.js'
+import { hostGitEnv } from '../../tools/git-config-env.js'
 import type { GitWorktreeBackendMeta, WorkspaceRef } from '../../types/workspace/ref.js'
 import { generateWorkspaceId } from '../../utils/id.js'
 import { SCOPE_ATTRIBUTE } from '../../utils/log/types.js'
@@ -55,7 +56,8 @@ export interface ExecFileResult {
  */
 export type ExecFile = (file: string, args: readonly string[]) => Promise<ExecFileResult>
 
-const defaultExecFile: ExecFile = async (file, args) => execFileAsync(file, [...args])
+const defaultExecFile: ExecFile = async (file, args) =>
+	execFileAsync(file, [...args], file === 'git' ? { env: hostGitEnv() } : {})
 
 /**
  * Configuration for {@link GitWorktreeDriver}.

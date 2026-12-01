@@ -151,3 +151,11 @@ it('refuses the print-only options without -p, in one line', async () => {
 		expect(execHandler).not.toHaveBeenCalled()
 	}
 })
+
+it('carries a root --add-dir written before exec into the exec run', async () => {
+	await expect(runCli({ argv: argv('--add-dir', '/nowhere', 'exec', 'hi') })).resolves.toBe(0)
+	const raw = execHandler.mock.calls[0]?.[0].rawArgs
+	expect(raw).toContain('--add-dir')
+	expect(raw).toContain('/nowhere')
+	expect(raw).toContain('hi')
+})

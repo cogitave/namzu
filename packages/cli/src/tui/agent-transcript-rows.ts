@@ -21,11 +21,12 @@
 
 import { wrapUntrusted } from '@namzu/sdk'
 import { WORKFLOW_BACKGROUND_NOTE } from '../integrations/workflows/offering.js'
-import { wroteBy, wroteLineParts, wroteOf } from './agent-tokens.js'
-import { SYSTEM_ROW_GLYPH, endWord } from './system-rows.js'
+import { spentText, wroteBy, wroteLineParts, wroteOf } from './agent-tokens.js'
+import { END_WORDS, SYSTEM_ROW_GLYPH, endWord } from './system-rows.js'
 import { EXPAND_HINT } from './truncation.js'
 
 import { DEFAULT_SHOW_TURN_DURATION } from '../config/turn-duration-default.js'
+import { configuredTimeZone, promptSettings } from '../context/prompt-settings.js'
 import {
 	DEFAULT_AGENT_PHASE,
 	DEFAULT_AGENT_WORKFLOW,
@@ -378,17 +379,21 @@ const WORKFLOW_NAME_CELLS = 48
 
 /**
  * The one line a workflow leaves in the conversation when its last agent
- * settles: `Workflow Release audit finished · 4m02s · 7 agents · 112k tokens`.
+ * settles: `Workflow Release audit completed · 4m02s · 7 agents · 112k tokens`.
  * Written once per settled workflow, below the last agent's own row.
  */
 export function workflowNotice(workflow: RailWorkflow, now = Date.now()): WorkflowNotice {
-	const word = endWord(workflow.status)
+	// A run that ended well says `completed`; a failed or stopped one keeps its own word.
+	const ended = endWord(workflow.status)
+	const word = ended === END_WORDS.finished ? 'completed' : ended
 	const elapsed = formatElapsed(Math.max(0, (workflow.endedAt ?? now) - workflow.startedAt))
 	const parts = [
 		`Workflow ${scriptText(workflow.name, { maxCells: WORKFLOW_NAME_CELLS })} ${word}`,
 		elapsed,
 		...(workflow.total > 0 ? [workflowAgentTotal(workflow.total)] : []),
-		...wroteLineParts(workflow.outputTokens),
+		...(spentText(workflow.tokens) !== undefined
+			? [spentText(workflow.tokens) as string]
+			: wroteLineParts(workflow.outputTokens)),
 	]
 	return {
 		content: parts.join(' · '),
@@ -405,7 +410,15 @@ export const SETTLE_LINE_MIN_MS = 3_000
 
 /** The clock time a closing line was written at, `3:45 PM` in the person's own locale. */
 export function doneClock(at: Date): string {
-	return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+	const settings = promptSettings()
+	const timeZone = configuredTimeZone(settings)
+	const format = settings.timeFormat
+	return at.toLocaleTimeString(undefined, {
+		hour: 'numeric',
+		minute: '2-digit',
+		...(timeZone ? { timeZone } : {}),
+		...(format === '12-hour' ? { hour12: true } : format === '24-hour' ? { hour12: false } : {}),
+	})
 }
 
 /**
@@ -418,6 +431,10 @@ export function doneClock(at: Date): string {
  * Phases never appear here: they show only inside a workflow's detail view.
  * The tokens appear only when a child reported spend, and `· 1 failed` only
  * when one did.
+ *
+ * `Worked for` is the time the agent spent working: `elapsedMs` is the clock
+ * from the turn's start to its end less the time spent waiting on the person,
+ * and the line does not name that wait.
  *
  * With `showDuration` false the `Worked for … · done …` part is left out. A
  * turn that delegated still says what its agents came to (`3 agents · 27.0k

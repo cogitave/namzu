@@ -211,6 +211,11 @@ export interface OpenSessionIndexOptions {
 	readonly path?: string
 	/** `auto` (the default) uses SQLite when `node:sqlite` loads, the scan index otherwise. */
 	readonly backend?: 'auto' | 'sqlite' | 'scan'
+	/**
+	 * SQLite only: return once the index is open and current in version, and
+	 * catch up with the logs in the background; every read waits for it.
+	 */
+	readonly syncInBackground?: boolean
 }
 
 /**
@@ -225,7 +230,11 @@ export async function openSessionIndex(
 	if (backend === 'scan' || (backend === 'auto' && !sqliteAvailable())) {
 		return ScanSessionIndex.load(home)
 	}
-	return SqliteSessionIndex.open({ home, path: options.path ?? join(home, 'index.sqlite') })
+	return SqliteSessionIndex.open({
+		home,
+		path: options.path ?? join(home, 'index.sqlite'),
+		...(options.syncInBackground === true ? { syncInBackground: true } : {}),
+	})
 }
 
 export { EvidenceQueryError, evidenceMatcher, evidenceTexts, ftsMatchExpression } from './fts.js'

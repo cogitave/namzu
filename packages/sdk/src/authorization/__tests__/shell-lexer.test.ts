@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { decomposeCommandLine } from '../command-line.js'
+
 import {
 	type ShellCommand,
 	type ShellLexResult,
@@ -526,5 +528,118 @@ describe('the sh dialect', () => {
 
 	it('keeps the dialect inside a backtick substitution', () => {
 		expect(sh("a `b $'c'`").reasons).toContain("not POSIX sh: $'…'")
+	})
+})
+
+describe('arithmetic evaluated by a builtin runs a command hidden in a word', () => {
+	it.each([
+		"let 'a[$(touch M)]=1'",
+		'let a[$(touch M)]=1',
+		'let "a[`touch M`]=1"',
+		"let i=1 'a[$(id)]=2'",
+		'let x=y',
+		"declare -i x='a[$(touch M)]'",
+		"typeset -i x='a[$(touch M)]'",
+		"local -i x='a[$(touch M)]'",
+		"declare -ia x='a[$(touch M)]'",
+		"declare -ri x='a[$(touch M)]'",
+		"declare -i -- x='a[$(touch M)]'",
+		'declare -i x=y',
+		"builtin declare -i x='a[$(touch M)]'",
+		"command let 'a[$(touch M)]=1'",
+		"declare $flags x='a[$(touch M)]'",
+		'(( a[$(touch M)] ))',
+		'echo $(( a[$(touch M)] ))',
+		'(( i++ ))',
+		"command -- let 'a[$(touch M)]=1'",
+		"command -p let 'a[$(touch M)]=1'",
+		"builtin -- declare -i x='a[$(touch M)]'",
+		'command -x let i=1',
+		"declare 'a[$(touch M)]=1'",
+		"declare -a 'a[$(touch M)]=1'",
+		"typeset 'a[$(touch M)]=1'",
+		"printf -v 'a[$(touch M)]' x",
+		"read 'a[$(touch M)]' <<< x",
+		"read -r -p 'go: ' 'a[$(touch M)]' <<< x",
+		"[ -v 'a[$(touch M)]' ]",
+		"test -v 'a[$(touch M)]'",
+		"declare -i x; x='a[$(touch M)]'",
+		"x='a[$(touch M)]'; declare -i x",
+		"declare -i x=1; x+='a[$(touch M)]'",
+		"declare -n x='a[$(touch M)]'; x=1",
+		// A name held in a variable reaches the subscript sinks.
+		'x=\'a[$(touch M)]\'; printf -v "$x" y',
+		'x=\'a[$(touch M)]\'; [ -v "$x" ]',
+		'set -- \'a[$(touch M)]\'; read "$1" <<< x',
+		'set -- \'a[$(touch M)]\'; declare "$1"=1',
+		'set -- \'a[$(touch M)]\'; printf -v "$1" y',
+		"printf -v x -v 'a[$(touch M)]' z",
+		"printf -vx -v'a[$(touch M)]' z",
+		// An integer name written by something other than a literal assignment.
+		"declare -i x; read x <<< 'a[$(touch M)]'",
+		"declare -i x; printf -v x '%s' 'a[$(touch M)]'",
+		"declare -i x; mapfile x <<< 'a[$(touch M)]'",
+		"declare -i x; readarray x <<< 'a[$(touch M)]'",
+		"declare -i x; for x in 'a[$(touch M)]'; do :; done",
+		"declare -i x; select x in 'a[$(touch M)]'; do break; done <<< 1",
+		"declare -i x; set -- 'a[$(touch M)]'; x=$1",
+		"declare -i x; set -- 'a[$(touch M)]'; x=$@",
+		'declare -i x; set -- \'a[$(touch M)]\'; x="$*"',
+		"declare -i x; echo 'a[$(touch M)]' | { read x; }",
+		"read x <<< 'a[$(touch M)]'; declare -i x",
+		"declare -n x; getopts a x 'a[$(touch M)]'",
+		"unset 'a[$(id)]'",
+		"unset -v 'a[$(id)]'",
+		"unset -n -- 'a[$(id)]'",
+		"unset -fv 'a[$(id)]'",
+		"unset -v'a[$(id)]'",
+		'unset "$name"',
+		'unset -v "$name"',
+		"unset FOO 'a[$(id)]'",
+		'declare -n r=x; read r',
+		'a=(1); eval "unset \'a[\\$(id)]\'"',
+		"x=unset; $x 'a[$(id)]'",
+	])('reads %j as opaque', (line) => {
+		expect(lexShellCommandLine(line).opaque).toBe(true)
+	})
+
+	it.each([
+		'let i=1',
+		'let 1+2',
+		'let "i=1" j=2',
+		'declare -i n=5',
+		'declare -i n',
+		'typeset -i a=1 b=-2',
+		'local -ir n=3',
+		"declare x='a[$(touch M)]'",
+		'declare -a arr',
+		'echo $(( 1 + 2 ))',
+		'(( 1 + 2 ))',
+		'command -v let',
+		'command -p ls',
+		'command -- echo hi',
+		'declare -A m',
+		'declare -i x; x=5',
+		"read -r -p '[y/n] ' ans",
+		'printf -v out %s hi',
+		'[ -v NAME ]',
+		"x='a[1]'",
+		'printf -v x -v out %s hi',
+		'read -r line < /dev/null',
+		'for x in a b; do echo $x; done',
+		'x=$1',
+		'unset FOO',
+		'unset -f fn',
+		'unset -v FOO BAR',
+		"unset -f 'a[1]'",
+		'eval "echo hi"',
+		"$x 'a[1]'",
+	])('reads %j as plain', (line) => {
+		expect(lexShellCommandLine(line).opaque).toBe(false)
+	})
+
+	it('shows the line to a deny rule as opaque, so the hidden command cannot slip past it', () => {
+		const line = "let 'a[$(touch M)]=1'"
+		expect(decomposeCommandLine(line).opaque).toBe(true)
 	})
 })

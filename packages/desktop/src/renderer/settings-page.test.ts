@@ -766,8 +766,8 @@ describe('the code rows', () => {
 		expect([...order].sort((a, b) => a - b)).toEqual(order)
 		expect(markup).toContain('>Default · Banner</option>')
 		expect(markup).toContain('>Badge only</option>')
-		expect(markup).toContain('>Default · None</option>')
-		expect(markup).toContain('>System sound</option>')
+		expect(markup).toContain('>Default · System sound</option>')
+		expect(markup).toContain('>None</option>')
 		expect(markup).toContain('placeholder="30"')
 		expect(markup).not.toContain('Default:')
 		// A conversation here can ask a question with choices, so that row is drawn.
@@ -979,13 +979,17 @@ describe('the rows the system applies', () => {
 	})
 
 	it('keeps awake on battery under the working switch, off until that is on', () => {
-		const off = renderToStaticMarkup(createElement(AgentSleepRows, { settings: controls() }))
+		const off = renderToStaticMarkup(
+			createElement(AgentSleepRows, {
+				settings: controls(undefined, { keepAwakeWhileWorking: false }),
+			}),
+		)
 		expect(off).toContain('Keep computer awake while Namzu works')
 		expect(off).toMatch(/aria-label="Keep awake on battery power"[^>]*disabled/)
 		expect(off).toContain('data-child="true"')
 		const on = renderToStaticMarkup(
 			createElement(AgentSleepRows, {
-				settings: controls(undefined, { keepAwakeWhileWorking: true }),
+				settings: controls(),
 			}),
 		)
 		expect(on).not.toMatch(/aria-label="Keep awake on battery power"[^>]*disabled/)

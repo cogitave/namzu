@@ -9,11 +9,13 @@ import { render } from 'ink'
 import React from 'react'
 
 import { holdSessionCheckout } from '../integrations/worktrees/managed.js'
+import { startupMark } from '../startup-record.js'
 import { type TerminationSignal, handleTerminationSignals } from '../termination.js'
 import { mouseOn, resolveMouseMode, writeLaunchMouseReset } from '../workspaces/mouse.js'
-import { hostedByHost, workspacesSignal } from '../workspaces/signal.js'
+import { type AgentsFocus, hostedByHost, workspacesSignal } from '../workspaces/signal.js'
 import { App } from './App.js'
 import { openConsoleInput } from './console-input.js'
+import { installEnterSplit, installReplayGuard, startupInputIsOpen } from './early-input.js'
 import {
 	type TuiExitSummary,
 	type TuiResumeInvocation,
@@ -42,6 +44,7 @@ import { installPasteMarkerGuard } from './paste-marker-guard.js'
 import { createPointerRegions } from './pointer/regions.js'
 import { liveRenderOption } from './render-mode.js'
 import { terminalFocus } from './terminal-focus.js'
+import { installTerminalReplyFilter } from './terminal-reply-filter.js'
 import { applyLaunchTheme } from './theme-launch.js'
 import { fileTipHistory } from './tip-history.js'
 import type { TuiContext } from './types.js'
@@ -116,6 +119,8 @@ export async function launchTui(
 				: startOnCleanScreen(process.stdout.rows ?? 24),
 		)
 	}
+	// The first bytes are on the terminal (the start-up record's `first_byte`).
+	startupMark('first_byte')
 	// SIGTERM, SIGHUP and SIGINT give the conversation back and leave cleanly
 	// (`termination.ts`): the turn's lease is released first, so the next
 	// process can /resume or /abandon at once, then the App leaves as `/exit`
@@ -139,12 +144,22 @@ export async function launchTui(
 	const inputStream = consoleInput?.stream ?? process.stdin
 	// A paste marker split across two reads is held until it is whole, innermost so every
 	// later filter and Ink see it as the terminal sent it (see `paste-marker-guard.ts`).
+	// Innermost, so it sees the bytes the stream itself returns: Ink puts the keys of its first 200 ms
+	// back after its keyboard check, and they must not reach the composer twice (see `early-input.ts`).
+	const stopReplayGuard = installReplayGuard(inputStream)
 	const stopPasteMarkerGuard = installPasteMarkerGuard(inputStream)
+	// The terminal's answers to the questions Namzu and Ink ask it (the keyboard check, the background
+	// colour) are dropped however late they come, so they are never typed into the message box
+	// (see `terminal-reply-filter.ts`).
+	const stopTerminalReplyFilter = installTerminalReplyFilter(inputStream)
 	// Keypad keys (a code of their own under the kitty protocol) are read as the keys they stand for.
 	const stopKeypadKeys = installKeypadKeys(inputStream)
 	const stopFocusReporting = installFocusReporting(inputStream, process.stdout, (focused) =>
 		terminalFocus.set(focused),
 	)
+	// Outermost: while the start is not finished, typed text and the Enter after it that were read together
+	// are handed over as two keys, so the Enter sends the message and is not typed into it.
+	const stopEnterSplit = installEnterSplit(inputStream, startupInputIsOpen)
 	// A session the workspaces host started has no workspaces screen of its own: its `←` asks the host
 	// to leave it (see `workspaces/signal.ts`). Any other session at a terminal on a POSIX system has
 	// Ink mounted on a pair of pass-through streams, so the workspaces screen can be put up on demand
@@ -176,6 +191,9 @@ export async function launchTui(
 				prefixSetting: ctx.tui?.workspacesPrefix ?? ctx.tui?.spacesPrefix,
 				...(ctx.tui?.mouse !== undefined ? { mouseSetting: ctx.tui.mouse } : {}),
 				...(ctx.tui?.copyOnSelect !== undefined ? { copyOnSelect: ctx.tui.copyOnSelect } : {}),
+				...(ctx.tui?.workspacesScreen !== undefined
+					? { workspacesScreen: ctx.tui.workspacesScreen }
+					: {}),
 				requestExit: () =>
 					terminationExit.current ? terminationExit.current() : instance.unmount(),
 				repaint: () => repaint.current?.(),
@@ -191,15 +209,15 @@ export async function launchTui(
 		)
 		return workspaces.current
 	}
-	const onOpenWorkspaces: (() => Promise<boolean>) | undefined = hosted
-		? () => {
-				process.stdout.write(workspacesSignal('zoom-out'))
+	const onOpenWorkspaces: ((focus?: AgentsFocus) => Promise<boolean>) | undefined = hosted
+		? (focus) => {
+				process.stdout.write(workspacesSignal(focus ? `agents-${focus}` : 'zoom-out'))
 				return Promise.resolve(true)
 			}
 		: proxy !== null
-			? async () => {
+			? async (focus) => {
 					try {
-						return await (await workspacesEntry()).open()
+						return await (await workspacesEntry()).open(focus)
 					} catch {
 						return false
 					}
@@ -400,10 +418,13 @@ export async function launchTui(
 			}
 		}
 		stopSizeWatch?.()
+		stopEnterSplit()
 		stopFocusReporting()
 		stopWheel?.()
 		stopKeypadKeys()
 		stopPasteMarkerGuard()
+		stopTerminalReplyFilter()
+		stopReplayGuard()
 		if (panicReset) process.off('exit', panicReset)
 		consoleInput?.release()
 		logs.close()

@@ -8,6 +8,7 @@
 import type { TuiConfig } from '../config/schema.js'
 import { setSyntaxHighlight } from './code-highlight.js'
 import { setReducedMotion } from './motion.js'
+import { setMaxProseWidth } from './prose-width.js'
 import {
 	type BackgroundQueryStreams,
 	backgroundFromColorFgBg,
@@ -23,12 +24,13 @@ export const BACKGROUND_QUERY_WAIT_MS = 250
  * ordinary start does not yield before the UI mounts.
  */
 export function applyLaunchTheme(
-	tui: Pick<TuiConfig, 'theme' | 'reducedMotion' | 'syntaxHighlight'> | undefined,
+	tui: Pick<TuiConfig, 'theme' | 'reducedMotion' | 'syntaxHighlight' | 'maxProseWidth'> | undefined,
 	streams: BackgroundQueryStreams | undefined,
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> | undefined {
 	setReducedMotion(tui?.reducedMotion === true)
 	setSyntaxHighlight(tui?.syntaxHighlight !== false)
+	setMaxProseWidth(tui?.maxProseWidth)
 	const setting = tui?.theme ?? 'dark'
 	if (setting !== 'auto') {
 		setThemeSetting(setting, { env })
