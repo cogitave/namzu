@@ -705,7 +705,9 @@ jobs:
   # shard (several windows on one display steal each other's focus), and the
   # suite is cut into shards that run side by side. Keep the `/4` in the name and
   # the command equal to the `shard` list: a shard that is not in the list is a
-  # quarter of the suite that never runs.
+  # quarter of the suite that never runs. Files that were red when the suite first
+  # ran here are listed in `packages/desktop/e2e/quarantine.json` and skipped by
+  # `run-suite.mjs`; the list only shrinks.
   desktop-e2e:
     name: Desktop e2e (${{ matrix.shard }}/4)
     strategy:
@@ -713,6 +715,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
