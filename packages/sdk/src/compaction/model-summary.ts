@@ -222,16 +222,23 @@ const ANALYSIS_OPEN = /<analysis>/i
 const ANALYSIS_CLOSE = '</analysis>'
 
 /**
- * A reasoning block a reply puts before its summary, removed. The block runs to
- * the last `</analysis>` that precedes the summary, so a `</analysis>` the block
- * itself quotes does not leave the rest of its reasoning in the reply, where a
- * `<summary>` mentioned inside it would be mistaken for the reply's own. Text
- * from the summary on is left alone: markup quoted inside a summary is its
- * content, not a reasoning block.
+ * A reasoning block a reply puts before its summary, removed. The block ends at
+ * the `</analysis>` that is followed straight away by the summary's opening tag,
+ * so neither a `</analysis>` nor a `<summary>` the block itself quotes leaves
+ * the rest of its reasoning in the reply. Without such a pair it runs to the
+ * last `</analysis>` that precedes the first `<summary>`. Text from the summary
+ * on is left alone: markup quoted inside a summary is its content, not a
+ * reasoning block.
  */
 function withoutAnalysis(reply: string): string {
 	const open = ANALYSIS_OPEN.exec(reply)
 	if (!open) return reply
+	const handover = /<\/analysis>\s*<summary>/i.exec(reply.slice(open.index))
+	if (handover) {
+		return (
+			reply.slice(0, open.index) + reply.slice(open.index + handover.index + ANALYSIS_CLOSE.length)
+		)
+	}
 	const summaryAt = reply.search(SUMMARY_OPEN)
 	const limit = summaryAt >= 0 ? summaryAt : reply.length
 	const closing = /<\/analysis>/gi

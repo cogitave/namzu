@@ -89,7 +89,7 @@ The summary is written by the small model (see [The small model for side jobs](s
 and every automatic pass. It reads the part being replaced, with each tool result cut to its start and
 end, and writes your requests in your own words, what was being done, and the next step. A model that is
 not set aside, one that cannot be reached, a call that fails or runs too long, or a reply that has no
-summary in it, all fall back to the summary Namzu extracts without a model, and the pass goes on. The
+summary in it, all fall back to the summary Namzu extracts without a model, and the pass goes on. A summary that quotes its own closing `</summary>` tag, because the conversation it describes showed that markup, is read whole: it runs from its opening tag to the last closing tag of the reply. The
 call's tokens are counted on the turn it belongs to (a `/compact` between turns is counted on the latest
 turn). Set `compaction.modelSummary: false` to always use the extracted summary and make no model call
 unless `/compact` was given text.

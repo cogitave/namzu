@@ -278,4 +278,10 @@ describe('a summary that quotes the markup it describes', () => {
 			'<analysis>thinking</analysis>\n<summary>the result showed <analysis> and </analysis> markup</summary>'
 		expect(extractSummary(reply)).toBe('the result showed <analysis> and </analysis> markup')
 	})
+
+	it('drops a reasoning block that mentions the summary tag it is about to write', () => {
+		const reply =
+			'<analysis>I will put it in <summary> tags, then stop.</analysis>\n<summary>kept whole</summary>'
+		expect(extractSummary(reply)).toBe('kept whole')
+	})
 })
