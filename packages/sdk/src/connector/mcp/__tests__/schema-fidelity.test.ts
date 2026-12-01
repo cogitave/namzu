@@ -7,6 +7,8 @@ import type { MCPJsonSchema } from '../../../types/connector/index.js'
 import { flattenRootUnion, mcpJsonSchemaToZod, mcpToolToToolDefinition } from '../adapter.js'
 import { inlineSchemaRefs } from '../schema-refs.js'
 
+type JsonRecordForTest = { properties: Record<string, unknown>; required?: string[] }
+
 /**
  * A bridged tool's schema makes a round trip — server JSON Schema → Zod →
  * JSON Schema on the wire — so whatever the conversion drops is dropped
@@ -349,6 +351,67 @@ describe('root unions', () => {
 		expect(
 			flattenRootUnion(asSchema({ type: 'object', properties: { a: { type: 'string' } } })),
 		).toBeUndefined()
+	})
+
+	it('lets the model pick any member when members define a property differently', () => {
+		const tagged = flattenRootUnion(
+			asSchema({
+				oneOf: [
+					{
+						type: 'object',
+						properties: { kind: { type: 'string', const: 'a' }, x: { type: 'string' } },
+						required: ['kind', 'x'],
+					},
+					{
+						type: 'object',
+						properties: { kind: { type: 'string', enum: ['b', 'c'] }, y: { type: 'string' } },
+						required: ['kind', 'y'],
+					},
+				],
+			}),
+		) as JsonRecordForTest
+		expect(tagged.properties.kind).toEqual({ type: 'string', enum: ['a', 'b', 'c'] })
+		expect(tagged.required).toEqual(['kind'])
+		expect(findPortableSchemaViolations(tagged as never)).toEqual([])
+
+		const mixed = flattenRootUnion(
+			asSchema({
+				anyOf: [
+					{ type: 'object', properties: { size: { type: 'integer' } } },
+					{ type: 'object', properties: { size: { type: 'string', pattern: '^[0-9]+k$' } } },
+				],
+			}),
+		) as JsonRecordForTest
+		expect(mixed.properties.size).toEqual({
+			anyOf: [{ type: 'integer' }, { type: 'string', pattern: '^[0-9]+k$' }],
+		})
+
+		const def = mcpToolToToolDefinition(
+			{
+				name: 't',
+				inputSchema: asSchema({
+					oneOf: [
+						{
+							type: 'object',
+							properties: { kind: { const: 'a' }, x: { type: 'string' } },
+							required: ['kind', 'x'],
+						},
+						{
+							type: 'object',
+							properties: { kind: { const: 'b' }, y: { type: 'string' } },
+							required: ['kind', 'y'],
+						},
+					],
+				}),
+			},
+			{} as never,
+			'srv',
+		)
+		expect((def.modelInputSchema as JsonRecordForTest).properties.kind).toEqual({
+			enum: ['a', 'b'],
+		})
+		expect(def.inputSchema.safeParse({ kind: 'b', y: 'v' }).success).toBe(true)
+		expect(def.inputSchema.safeParse({ kind: 'a', y: 'v' }).success).toBe(false)
 	})
 
 	it('a bridged tool with a root union carries the flat model schema', () => {

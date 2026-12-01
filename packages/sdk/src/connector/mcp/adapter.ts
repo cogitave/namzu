@@ -527,7 +527,7 @@ export function flattenRootUnion(schema: MCPJsonSchema): JsonRecord | undefined 
 	const members = (inlined.anyOf ?? inlined.oneOf) as unknown[] | undefined
 	if (!Array.isArray(members) || members.length === 0) return undefined
 
-	const properties: JsonRecord = {}
+	const seen = new Map<string, unknown[]>()
 	let required: string[] | undefined
 	for (const raw of members) {
 		if (typeof raw !== 'object' || raw === null) continue
@@ -537,16 +537,55 @@ export function flattenRootUnion(schema: MCPJsonSchema): JsonRecord | undefined 
 		for (const [key, value] of Object.entries(
 			(member.properties as JsonRecord | undefined) ?? {},
 		)) {
-			if (!(key in properties)) properties[key] = value
+			const definitions = seen.get(key) ?? []
+			if (!definitions.some((d) => JSON.stringify(d) === JSON.stringify(value)))
+				definitions.push(value)
+			seen.set(key, definitions)
 		}
 		const req = (member.required as string[] | undefined) ?? []
 		required = required === undefined ? [...req] : required.filter((key) => req.includes(key))
 	}
+	const properties: JsonRecord = {}
+	for (const [key, definitions] of seen) properties[key] = mergePropertyDefinitions(definitions)
 	return {
 		type: 'object',
 		properties,
 		...(required && required.length > 0 ? { required } : {}),
 	}
+}
+
+/**
+ * One definition for a property that several members of a root union declare.
+ * The model must be able to pick any member, so a discriminator spelled as a
+ * `const` or an `enum` in each member becomes one `enum` of every value, and
+ * definitions that differ in any other way become an `anyOf` of them. The
+ * arguments are still checked against the original union.
+ */
+function mergePropertyDefinitions(definitions: readonly unknown[]): unknown {
+	if (definitions.length === 1) return definitions[0]
+	const records = definitions.filter(
+		(d): d is JsonRecord => typeof d === 'object' && d !== null && !Array.isArray(d),
+	)
+	if (records.length === definitions.length) {
+		const valuesOf = (d: JsonRecord): unknown[] | undefined =>
+			'const' in d ? [d.const] : Array.isArray(d.enum) ? (d.enum as unknown[]) : undefined
+		const sets = records.map(valuesOf)
+		const plain = (d: JsonRecord) =>
+			Object.keys(d).every((k) => ['const', 'enum', 'type', 'description', 'title'].includes(k))
+		const types = new Set(records.map((d) => JSON.stringify(d.type)))
+		if (sets.every((v) => v !== undefined) && records.every(plain) && types.size === 1) {
+			const values: unknown[] = []
+			for (const v of sets.flat())
+				if (!values.some((x) => JSON.stringify(x) === JSON.stringify(v))) values.push(v)
+			const first = records[0] as JsonRecord
+			return {
+				...(first.type !== undefined ? { type: first.type } : {}),
+				...(first.description !== undefined ? { description: first.description } : {}),
+				enum: values,
+			}
+		}
+	}
+	return { anyOf: [...definitions] }
 }
 
 /** What `z.literal` takes. */

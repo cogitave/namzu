@@ -92,7 +92,10 @@ described as taking no arguments. A branch written without an explicit
 `type: 'object'` is read as the object its `properties` describe. Providers
 refuse a root without `type: "object"`, so the model is shown one flat object
 holding every branch's properties (requiring only what every branch requires)
-while the union stays the validator.
+while the union stays the validator. A property that branches define
+differently keeps every branch's choice: a discriminator written as `const` or
+`enum` in each branch becomes one `enum` of all the values, and any other
+difference becomes an `anyOf` of the definitions.
 
 ## Tool call progress
 
