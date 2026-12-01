@@ -192,7 +192,26 @@ interface CopyOperand {
  * on what a source costs: `mv` removes it, `cp` only reads it.
  */
 function copyOperands(args: Args): CopyOperand[] {
+	return readCopyArguments(args).operands
+}
+
+/** True when `name` is a spelling GNU accepts for `full`: `minimum` or more of its leading characters. */
+function isLongOption(name: string, full: string, minimum: number): boolean {
+	return name.length >= minimum && full.startsWith(name)
+}
+
+/**
+ * The operands of `cp`, `mv` or `install`, and whether the flags make the
+ * "copy" a link to its source (`cp -l`, `--link`, `-s`, `--symbolic-link`,
+ * alone or in a cluster such as `-al`, `-rs`): a later edit through the link
+ * changes the source. GNU takes any unique prefix of a long option, so the
+ * prefixes below are the shortest that no other option of `cp`, `mv` or
+ * `install` shares: `--t` for `--target-directory`, `--su` for `--suffix`,
+ * `--l` for `--link`, `--sy` for `--symbolic-link`. `--reflink` is a copy.
+ */
+function readCopyArguments(args: Args): { operands: CopyOperand[]; links: boolean } {
 	const out: CopyOperand[] = []
+	let links = false
 	let target: ShellWord | undefined
 	let afterDashes = false
 	for (let i = 0; i < args.length; i += 1) {
@@ -209,17 +228,20 @@ function copyOperands(args: Args): CopyOperand[] {
 		if (text.startsWith('--')) {
 			const eq = text.indexOf('=')
 			const name = eq >= 0 ? text.slice(0, eq) : text
-			if (name === '--target-directory') {
+			if (isLongOption(name, '--target-directory', 3)) {
 				if (eq >= 0) target = derived(arg, text.slice(eq + 1))
 				else if (args[i + 1] !== undefined) {
 					target = args[i + 1] as ShellWord
 					i += 1
 				}
-			} else if (name === '--suffix' && eq < 0) i += 1
+			} else if (isLongOption(name, '--suffix', 4) && eq < 0) i += 1
+			else if (isLongOption(name, '--link', 3) || isLongOption(name, '--symbolic-link', 4))
+				links = true
 			continue
 		}
 		for (let j = 1; j < text.length; j += 1) {
 			const letter = text[j] as string
+			if (letter === 'l' || letter === 's') links = true
 			if (letter !== 't' && letter !== 'S') continue
 			const rest = text.slice(j + 1)
 			if (letter === 't') {
@@ -234,11 +256,11 @@ function copyOperands(args: Args): CopyOperand[] {
 	}
 	if (target !== undefined) {
 		out.push({ word: target, destination: true })
-		return out
+		return { operands: out, links }
 	}
 	const last = out[out.length - 1]
 	if (last !== undefined) out[out.length - 1] = { word: last.word, destination: true }
-	return out
+	return { operands: out, links }
 }
 
 /**
@@ -1468,12 +1490,16 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 		}
 		if (program === 'mv' || program === 'cp') {
 			// `mv` removes its sources, so each is a write; `cp` leaves its sources
-			// alone, so only the destination is.
-			for (const operand of copyOperands(args)) {
+			// alone, so only the destination is, unless it links to them (`-l`,
+			// `-s`): an edit through the link changes the source, so a source is
+			// a write then as well.
+			const copy = readCopyArguments(args)
+			const sourcesChange = program === 'mv' || copy.links
+			for (const operand of copy.operands) {
 				if (operand.word.value === '' || isHarmlessTarget(operand.word.value)) continue
 				uses.push({
 					path: operand.word.value,
-					access: program === 'mv' || operand.destination ? 'write' : 'read',
+					access: sourcesChange || operand.destination ? 'write' : 'read',
 					via: program,
 					unresolved: expandsAtRuntime(operand.word),
 					...(directory !== undefined ? { directory } : {}),

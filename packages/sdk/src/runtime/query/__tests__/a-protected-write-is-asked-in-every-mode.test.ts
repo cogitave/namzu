@@ -292,6 +292,9 @@ describe('a shell line that writes a protected path', () => {
 		['an append to a shell rc file in the home directory', 'echo alias >> ~/.bashrc'],
 		['tee into the project config', 'echo {} | tee namzu.config.json'],
 		['cp onto a protected file', 'cp payload .envrc'],
+		['cp -l of a protected file, which links to it', 'cp -l .envrc plain-name'],
+		['cp -s of a protected file, which links to it', 'cp -s .envrc plain-name'],
+		['cp -al of a protected file, which links to it', 'cp -al .envrc plain-name'],
 		['sed -i on a protected file', "sed -i 's/a/b/' .gitconfig"],
 		['touch under .vscode', 'touch .vscode/tasks.json'],
 	])('is asked about under auto: %s', async (_name, command) => {

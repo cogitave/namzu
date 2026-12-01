@@ -60,6 +60,24 @@ describe('the paths a shell line names', () => {
 		expect(uses('cp --target-directory=out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
 		expect(uses('cp -rt out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
 		expect(uses('mv a.txt --target-directory=out')).toEqual(['write:mv:a.txt', 'write:mv:out'])
+		// Every spelling GNU accepts for the target directory puts the destination there.
+		for (const flag of ['--t=out', '--ta=out', '--target=out', '--target-dir=out']) {
+			expect(uses(`cp ${flag} a.txt`), flag).toEqual(['read:cp:a.txt', 'write:cp:out'])
+		}
+		for (const flag of ['--t', '--target', '--target-dir']) {
+			expect(uses(`cp ${flag} out a.txt`), flag).toEqual(['read:cp:a.txt', 'write:cp:out'])
+		}
+		expect(uses('cp a.txt -tout')).toEqual(['read:cp:a.txt', 'write:cp:out'])
+		expect(uses('cp -at out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
+		expect(uses('mv --target-dir out a.txt')).toEqual(['write:mv:a.txt', 'write:mv:out'])
+		// A copy that links to its source lets a later edit change the source,
+		// so the source stays a write; --reflink is an ordinary copy.
+		for (const flags of ['-l', '-s', '-al', '-rs', '--link', '--l', '--symbolic-link', '--sy']) {
+			expect(uses(`cp ${flags} a.txt b.txt`), flags).toEqual(['write:cp:a.txt', 'write:cp:b.txt'])
+		}
+		expect(uses('cp -s --target=out a.txt')).toEqual(['write:cp:a.txt', 'write:cp:out'])
+		expect(uses('cp --reflink=auto a.txt b.txt')).toEqual(['read:cp:a.txt', 'write:cp:b.txt'])
+		expect(uses('cp --reflink a.txt b.txt')).toEqual(['read:cp:a.txt', 'write:cp:b.txt'])
 		// A source it cannot read is still a source.
 		expect(uses('cp "$SRC" out.txt')).toEqual(['read:cp:$SRC?', 'write:cp:out.txt'])
 	})
