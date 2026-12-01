@@ -1,5 +1,87 @@
 # @namzu/desktop
 
+## 0.8.15
+
+### Patch Changes
+
+- Updated dependencies [d358124]
+  - @namzu/sdk@71.0.1
+
+## 0.8.14
+
+### Patch Changes
+
+- 6cdede3: Conversations in the app can search the project's code and open a page in your browser when you ask.
+- 49ea26b: The top of Namzu Desktop's sidebar is quieter. Its first row now shows the word Namzu in a plain serif (Geist Serif, in the text colour, on the same left edge as the rows below) with the search button at the right, instead of the green pixel lettering over a dotted band with a Beta pill, a chevron and a one-item workspace menu, which are gone (New conversation is the row right under it). The menu, sidebar toggle, back and forward stay at the left of the main header, where they were. Nothing you could do before is gone, and no setting moved; "Your device's" for the interface font draws the word in the machine's own serif. The same serif now sets the title of Customize and the headings of a document page, in place of whatever serif the machine had ("Your device's" keeps the machine's serif for all three). Geist Serif is under the SIL Open Font License; its notice is in the app's third-party notices.
+- 91fff73: The app can now read the person's scheduled jobs, their recent runs and whether a schedule service is running, through four read-only reads in the main process. Nothing new is drawn yet, so there is nothing to change on your side.
+- 49ea26b: Ask Namzu in a conversation to schedule something and it shows the whole task on a card above the message box: name, when, folder, what it will do (prompt or script), permissions, budget and expiry. Nothing is saved until you press Confirm, and after that the conversation shows a link to the task in Scheduled. A task's schedule line no longer has a gap when it has no time zone.
+- 6fdd9ed: Desktop has a Scheduled page: a Scheduled row right under New conversation in the sidebar, and a clock button in the collapsed rail (each with a dot when a run waits for you or a task failed), a list of your scheduled tasks with search, filter and sort, a page for each task, and Run now, a switch to pause or resume, and delete. Making or editing a task from the page shows the terminal command for now. The entry appears only when the installed engine can answer, so nothing changes for an older engine.
+- 6cdede3: Desktop's keep-awake, sound and Changes pane start on, and `@namzu/cli` reports the new defaults in the agent's list of Desktop settings. Old and new values: `keepAwakeWhileWorking` false -> true, `keepAwakeOnBattery` false -> true, `notificationSound` 'none' -> 'system', Changes pane Show files false -> true, Changes pane Side by side false -> true (side by side still needs 560 px of room). Only fresh profiles, and settings files that do not yet hold these keys, change; a choice already saved is kept. To keep the old behaviour, turn each off in Settings (Agent and Notifications) or in the Changes pane's "..." menu. A caller that reads these defaults from the agent's settings list and compares them to the old values must expect the new ones; the major on `@namzu/cli` is for that reported default change only, nothing else in the CLI changes.
+- a6b9e66: A packaged Desktop would have failed to start with "Cannot find package '@namzu/computer-use'". The screen recorder loads that package when the app starts, and the installer did not carry it. The installer now ships it, and the build refuses to produce an app that lacks it. No installer with the fault was released, so there is nothing to change on your side. The app now also ships `@namzu/sdk`, which its main process imports for the safe git settings of its own git calls.
+- 861c1f9: Command output no longer shows terminal escape codes in Desktop or to an AG-UI client. Since the kernel started passing a command's output on as it was printed, Desktop's live tool row and the adapter's `TOOL_CALL_RESULT` (and `fromNamzuMessages` for stored results) carried colour, cursor and link codes as text, and a progress bar as every one of its redraws. Both now show plain text with a bar at its last frame. `@namzu/sdk` adds the export `plainTerminalText(text)` they use; a host of your own that shows output can call it too. Only the results of `bash`, `job`, `wait_for_job` and `run_code` are read as terminal output; any other tool's result is sent as it is. `@namzu/ag-ui` now needs `@namzu/sdk` 70.1.0 or later (its peer range is `>=70.1.0`), because it imports this export: with an older SDK the adapter fails to load, so update both together. A bash progress line cut to its last 160 characters no longer starts inside an escape sequence.
+- a6b9e66: A folder written to look like a bare git repository (`HEAD`, `objects/`, `refs/` and a `config`) can no longer make git run a program. Before, a model that was allowed to write files could write one, then run `cd` and `git status` as two read-only looking calls and git would run the program the folder's `config` names (`core.fsmonitor`); git that Namzu starts itself, such as the workspace change check, ran it with no model call at all.
+
+  What changes for you: a `git` or `gh` line is no longer approved as read-only when the folder it starts in, or one above it, looks like a bare repository, so you are asked. Every command the model starts (`bash`, background jobs, `monitor`, and commands in the local sandbox) now carries `safe.bareRepository=explicit` and an empty `core.fsmonitor` through `GIT_CONFIG_COUNT`, appended after any entries you already set. Your own commit hooks still run for a commit the model makes. Git that Namzu starts itself also turns hooks off for that call. If you rely on running git from inside a real bare repository (`cd repo.git && git log`), name the repository now: `git --git-dir=. log`. A normal checkout, a subfolder, a linked worktree and a submodule are unchanged. git older than 2.38 ignores these settings.
+
+  For hosts: new exports `withSafeGitConfig`, `withHostGitConfig`, `withGitConfig`, `hostGitEnv`, `hostGitConfig`, `SAFE_GIT_CONFIG` and `isGitProgram` for code that starts git itself, a third argument to `isReadOnlyCommandLine` (`{ directory }`), and a `directory` argument on `withShellSession`.
+
+  Also: the remaining places Namzu starts git itself (the remember-this-rule ignore check, the project-state move, the Desktop commit and header reads, project compare, and a plugin hook's own git commands, and the history lookup behind the example text in an empty prompt, which ran at start-up with no model call) now carry the same settings; a `GIT_CONFIG_COUNT` such as `+1` no longer makes the helper overwrite your own `GIT_CONFIG_*` entries; and edits through the Windows spellings of `.git` (`.git.`, `GIT~1`, `.git::$INDEX_ALLOCATION`) now ask like `.git` does. A subfolder of a real checkout that itself looks like a bare repository also refuses git from inside it; use `git -C <checkout root>`.
+
+- Updated dependencies [b4d9ffb]
+- Updated dependencies [866823c]
+- Updated dependencies [861c1f9]
+- Updated dependencies [861c1f9]
+- Updated dependencies [861c1f9]
+- Updated dependencies [4356391]
+- Updated dependencies [75883a2]
+- Updated dependencies [a091417]
+- Updated dependencies [861c1f9]
+- Updated dependencies [9d3fe18]
+- Updated dependencies [5fc3a4f]
+- Updated dependencies [49ea26b]
+- Updated dependencies [49ea26b]
+- Updated dependencies [49ea26b]
+- Updated dependencies [a6b9e66]
+- Updated dependencies [866823c]
+- Updated dependencies [9d85c30]
+- Updated dependencies [a6b9e66]
+- Updated dependencies [a650622]
+- Updated dependencies [a6b9e66]
+- Updated dependencies [262b865]
+- Updated dependencies [2dc890e]
+- Updated dependencies [2dc890e]
+- Updated dependencies [864d2da]
+- Updated dependencies [f6e125a]
+- Updated dependencies [5fc3a4f]
+- Updated dependencies [a3a2626]
+- Updated dependencies [affe54e]
+- Updated dependencies [a6b9e66]
+- Updated dependencies [2dc890e]
+- Updated dependencies [a6b9e66]
+  - @namzu/sdk@71.0.0
+  - @namzu/computer-use@4.7.0
+
+## 0.8.13
+
+### Patch Changes
+
+- d3b240e: A plugin update now asks for a yes again when its manifest changes in a way that matters, where it used to apply silently. Before, an update that edited only `plugin.json` (for example adding `tools: ["lib/x.js"]`, a file that is then imported into your session when the plugin is turned on, or new `instructions`) went through with no question, and so did a changed `plugin.json` in any subfolder. Now only a change to version, description or author in the plugin's own manifest is silent; any other manifest change shows `the plugin manifest changed` and asks. A plugin installed before this release asks once on its next update, because the manifest digest was not recorded then. A manifest's `tools` files now appear in the install and update preview as modules that run inside the session, and the preview lists every script instead of stopping after twelve. The Customize plugin list now shows the skills of a plugin in the common layout. In Desktop, adding a marketplace first reads it and shows its owner, how many plugins it lists and the commit, and only then adds it at that commit (a repository that moved on in between is refused and shown again); a Namzu engine without this step leaves marketplace adding in the app unavailable until it is updated. The new host method is `namzu/marketplaces/review`. There is no switch to keep the old silent update for a manifest-only change: review it and answer yes.
+- 7026889: Plugin hooks modules and `pre_tool_use` hooks now refuse where they used to let a call through. A hooks module that fails to load (its `register()` throws, or it does not finish loading) used to answer every event with "continue", so a guard that never loaded waved tool calls through; a `PreToolUse` call is now refused with the reason, a skill's shell command is skipped, and a permission request is left to the person. The same holds for a module the scan refuses (a name it does not allow, say): the scan may not have seen which events it hooks, so all three guarding events are answered as a failed guard, not passed, and every tool call of that plugin is refused until the module is fixed or the plugin turned off. A hooks module the CLI cannot start (two modules named, or a data folder overlapping the plugin) is now said as a warning. The host answers a module's `$` calls only for the calls its own scan declared. The trust screen, `namzu plugin validate` and the Desktop plugin view now say a module that hooks `PreToolUse`, `PermissionRequest` or `PreSkillShellCommand` "can approve, deny or change tool calls without asking you", and describe the worker as running "with your permissions" instead of "isolated". The exported `hookModuleConsentLines` and the saved `HookGrant.runs` text are reworded. A module with a top-level `let x;` no longer stops the plugin runtime from starting. Nothing to change on your side; a plugin that relied on a failed module letting calls through now sees the refusal. A hooks module's context now has no `Error.captureStackTrace`, a fixed `Error.prepareStackTrace` and `stackTraceLimit`, none of `WebAssembly`, `WeakRef`, `FinalizationRegistry`, `Atomics`, `SharedArrayBuffer` or `queueMicrotask`, frozen intrinsics, and a failed call on `$` now throws a frozen object with no prototype (`name`, `message`, `stack`, `toString`) instead of an `Error`, so a module that tests `error instanceof Error` on a `$` failure reads `error.message` instead. Every refusal message of a module says to update or fix the plugin, start a new session, or run `namzu plugin disable <name>`. A module can no longer extend built-in prototypes (`Array.prototype.last = ...` throws), and `new Error(...).stack` is an empty string; define helpers as plain functions instead. A failed hook now says "Fix the hook, or turn the plugin off with `namzu plugin disable <name>`" because the module stays loaded.
+
+## 0.8.12
+
+### Patch Changes
+
+- 2132667: Desktop has one Customize page for skills, connectors and plugins, in place of the Plugins page: a Customize button beside Extensions and Settings, a skill's detail with a switch, Try in chat and its files, a plugin's detail, and a table of tool servers with their approval. `/plugins`, `/mcp` and the saved-skill card's link open it on the matching tab. Nothing needs doing; the switch writes the same `skills.disabled` setting Settings does.
+- 96ac423: The app's main process learns the plugin and marketplace methods of the engine (a `pluginsManage` capability group), reads their answers through checked readers, and opens a plugin file dialog (`.zip` or `.plugin`, up to 200 MB, checked for the zip signature) and a folder dialog through the same path registry as skills.
+- 96ac423: Customize, Plugins: **Add** offers Add marketplace, Upload plugin and Create with Namzu; once a marketplace is added, Yours and Discover show the installed plugins by marketplace or a card grid of what the marketplaces offer; adding a plugin shows what it adds and runs and asks for a yes to that digest; each plugin can be turned off or on, checked for updates, updated and removed. The desktop host's `namzu/plugins/list` now also lists the plugins installed for this folder or for the person that the plugin folders do not hold, so a plugin installed from a marketplace or an upload shows with no conversation open. Nothing changes for an app that does not call the new methods. Add marketplace now accepts `owner/repo`, a Git address or an https address, says what it will add (`Will add github.com/acme/tools (default branch)`), and Update now on such a marketplace says when it is already current or pinned.
+- 96ac423: The plugin consent card shows what a plugin runs in full, with the same details as the command line (hook type, module isolation, script sizes, needs setup, what was left out), and keeps Install in view for a long plugin. Cancel now reaches a project's own host, a plugin read stops when its place changes or the page closes, a pending update has an Update button, and Create with Namzu reuses an empty conversation.
+- da59f91: The Connectors table lists the remote servers of installed plugins with the source `Plugin <name>`, an Approve button while one waits and a Needs setup status (with the missing variable in its tooltip) when it names a variable that is not set. Approve starts the server in the conversations that are open.
+- 68af504: Record your screen: on Windows, Customize, Skills, Add has a "Record your screen" item (only where the native helper is present and the computer is not a remote session). A chooser says what is recorded, then a small pill shows the time, with Pause, Done and Discard, while Namzu takes pictures of the display you chose, notes the controls you press, keeps text left in ordinary fields and, if you turn it on and listening is downloaded, your voice as text. Every Namzu window is hidden from the pictures, a password field pauses the recording, nothing is written to disk, and nothing goes anywhere until you read the recording on the review sheet and press Send. Namzu then asks the model to turn it into a skill through the usual save card. No key is ever recorded. Settings, Privacy has a switch to remove the menu item.
+- c8e781b: Adding skills from the Customize page is steadier. Adding a second file, removing a card or retrying after a partly failed add no longer asks you to choose the files again. The skill and connector dialogs say why Create or Save is off, and Escape, the backdrop and the X wait while a request runs. The trust tick applies only to the file it was given to. An engine that cannot add skills no longer shows Upload skill, Create a skill or Remove.
+- c8e781b: The app's main process can open a file or folder dialog for skills, take a dropped file, and ask the engine to stage, install, make or remove a skill. Only paths the person chose or dropped, and that passed a file check, are sent to the engine. Nothing visible changes yet.
+- c8e781b: The Customize page can now add and remove things. On Skills, Add holds Upload skill (choose, drop or pick a folder, read what each skill would do and what it can run, then add them) and Create a skill; a skill of your own or the project's has Remove in its menu, which keeps a copy in the backups. On Connectors, Add custom connector opens a dialog for a name, an https address and an optional header written as an environment reference. A notice raised on the Customize page now shows over it instead of being hidden.
+
 ## 0.8.11
 
 ### Patch Changes

@@ -46,6 +46,7 @@ import {
 import {
 	branchPrefixProblem,
 	sparseFolderProblem,
+	symlinkDirectoryProblem,
 	worktreeLocationProblem,
 } from './worktree-settings.js'
 
@@ -520,6 +521,12 @@ const VALUE_CHECKS: Readonly<Record<string, (value: unknown) => void>> = {
 	'worktrees.sparseFolders': (value) => {
 		for (const item of Array.isArray(value) ? value : []) {
 			const problem = sparseFolderProblem(String(item))
+			if (problem) throw new Error(problem)
+		}
+	},
+	'worktrees.symlinkDirectories': (value) => {
+		for (const item of Array.isArray(value) ? value : []) {
+			const problem = symlinkDirectoryProblem(String(item))
 			if (problem) throw new Error(problem)
 		}
 	},

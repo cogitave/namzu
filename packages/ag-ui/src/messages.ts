@@ -7,8 +7,10 @@ import {
 	type ToolResultBlock,
 	type ToolResultContent,
 	type UserMessage,
+	plainTerminalText,
 	toolResultToText,
 } from '@namzu/sdk'
+import { isCommandTool } from './command-tools.js'
 import { AGUIRequestError } from './errors.js'
 
 /**
@@ -277,6 +279,8 @@ export function fromNamzuMessages(
 ): AGUIMessage[] {
 	const prefix = options.idPrefix ?? 'namzu-message-'
 	const result: AGUIMessage[] = []
+	// Calls to a command tool: only their results are terminal output.
+	const commandCalls = new Set<string>()
 	for (const [index, message] of messages.entries()) {
 		const id = message.id ?? `${prefix}${index}`
 		switch (message.role) {
@@ -286,6 +290,9 @@ export function fromNamzuMessages(
 				result.push({ id, role: 'user', content: message.content })
 				break
 			case 'assistant':
+				for (const c of message.toolCalls ?? []) {
+					if (isCommandTool(c.function.name)) commandCalls.add(c.id)
+				}
 				result.push({
 					id,
 					role: 'assistant',
@@ -306,7 +313,9 @@ export function fromNamzuMessages(
 					id,
 					role: 'tool',
 					toolCallId: message.toolCallId,
-					content: toolResultToText(message.content),
+					content: commandCalls.has(message.toolCallId)
+						? plainTerminalText(toolResultToText(message.content))
+						: toolResultToText(message.content),
 					...(message.isError === true ? { metadata: { namzu: { isError: true } } } : {}),
 				})
 				break

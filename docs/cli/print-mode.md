@@ -33,14 +33,20 @@ Without `-p` the prompt is the first message of the interactive session, sent on
 | `--input-format text\|stream-json` | how piped input is read |
 | `--max-budget-usd <n>` | stop when the priced spend reaches n dollars |
 | `--mcp-config <file>` | add tool servers for this run |
+| `--add-dir <path>` | another folder the file tools may reach for this run, repeatable ([Adding a directory](add-dir.md#headless-runs)) |
 | `-c`, `--continue`; `-r`, `--resume <id>` | carry on an earlier conversation |
 | `--model`, `--provider`, `--effort`, `--fallback-model` | what answers |
 | `--permission-mode`, `--allowed-tools`, `--disallowed-tools` | what may run |
 | `--append-system-prompt`, `--system-prompt`, `--tools`, `--max-output-tokens`, `--no-session-persistence` | per-run settings ([Launch flags](launch-flags.md#shaping-one-launch)) |
 | `-n`, `--name`; `--mcp-config`, `--strict-mcp-config` | name the conversation; choose tool servers |
+| `--browser` | offer the browser tools for this run only (off otherwise; nobody is at the window, see [The browser](browser.md#in-a-one-command-run)) |
 | `--bare`, `--settings`, `--debug-file` | minimal run, one more settings layer, a debug log file (read by the root, so they work before or after the prompt) |
 
-Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--add-dir`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. `namzu exec` is unchanged and is what scheduled jobs, workflow files and Desktop call.
+Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. `namzu exec` is unchanged and is what scheduled jobs, workflow files and Desktop call.
+
+### Background work after the last turn
+
+If the model started a background command or a monitor and its last turn ends while it still runs, `-p`, `exec` and `exec --json` stay open: each exit notice or monitor event starts one more turn, and the last answer is the result. The wait has one ceiling for the whole run, 10 minutes by default. `NAMZU_PRINT_BG_WAIT_CEILING_MS` sets it in milliseconds; `0` waits with no ceiling, and a value that is not a whole non-negative number is ignored. At the ceiling the jobs still running are stopped and one line on stderr says how long it waited and how many commands and monitors it stopped. A job you stopped does not hold the run. The JSON result and the last `--json` line carry `backgroundWait` (`finished`, `ceiling` or `interrupted`) when the run waited. See [Background jobs](background-jobs.md#learning-that-it-ended).
 
 ## Print-only options without `-p`
 

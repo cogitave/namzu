@@ -38,3 +38,14 @@ describe('a hook filter on a file tool reads paths as the permission rules do', 
 		expect(matches('Bash(git push *)', 'bash', { command: 'ls' })).toBe(false)
 	})
 })
+
+describe('a hook filter on Edit reads the notebook a notebook_edit call names', () => {
+	it('runs for a notebook under the glob and not for another', () => {
+		expect(matches('Edit(private/**)', 'notebook_edit', { notebook_path: 'private/a.ipynb' })).toBe(
+			true,
+		)
+		expect(matches('Edit(private/**)', 'notebook_edit', { notebook_path: 'ok/a.ipynb' })).toBe(
+			false,
+		)
+	})
+})

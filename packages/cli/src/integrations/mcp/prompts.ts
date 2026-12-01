@@ -1,5 +1,5 @@
 import { type MCPClient, MCPToolDiscovery, renderPromptMessages } from '@namzu/sdk'
-import { MCP_OUTPUT_CHARS, boundedMcpText } from './output.js'
+import { boundedMcpText, mcpOutputChars } from './output.js'
 import type { McpServerSpec } from './servers.js'
 
 export interface McpPromptListing {
@@ -49,7 +49,7 @@ export function promptsOf(client: MCPClient, server: string, spec: McpServerSpec
 			const result = await client.getPrompt(name, args, signal ? { signal } : undefined)
 			// Bound before rendering, not after: truncation must not cut off the
 			// untrusted envelope. Never fetch resource links, URLs or binary data.
-			let left = MCP_OUTPUT_CHARS - 100
+			let left = mcpOutputChars() - 100
 			const messages: typeof result.messages = []
 			for (const message of result.messages) {
 				if (left <= 32) break

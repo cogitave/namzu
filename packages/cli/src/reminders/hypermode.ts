@@ -18,7 +18,7 @@ import { type ReminderKind, frameReminder, isOperatorTurn, reminderKindOf } from
 export const HYPERMODE_REMINDER_EVERY = 10
 
 const FULL_WITH_TOOL =
-	'Hypermode is on: optimize for the most exhaustive, correct answer, not the fastest or cheapest. Use the `workflow` tool on every substantive task; token cost is not a constraint. Pick from the quality patterns in the tool description (adversarial verify, judge panel, loop until dry, completeness critic). Delegate only independent scopes that you will not read yourself; once a scope is delegated, do not do the same work yourself, wait for or use the result. Do not start a workflow that designs or reviews code this same turn is about to write. If a result arrives late, say in the answer what you applied and what you dropped. Solo only on conversational or trivial turns; on an unclear request, ask one question before a large fan-out. More agents are not a goal: stop a run with stop_task when its result can no longer change your answer.'
+	'Hypermode is on: optimize for the most exhaustive, correct answer, not the fastest or cheapest. Use the `workflow` tool on every substantive task; token cost is not a constraint. Pick from the quality patterns in the workflow guidance (adversarial verify, judge panel, loop until dry, completeness critic). Delegate only independent scopes that you will not read yourself; once a scope is delegated, do not do the same work yourself, wait for or use the result. Do not start a workflow that designs or reviews code this same turn is about to write, and do not start one with fewer than two independent units (work inline and say so). For a find-all or audit job, count the candidates per area first and size the split from the counts; have agents return structured records and merge them in code; fan out one cheap verifier per candidate when the answer lists items with evidence; return the full records, not excerpts. If a result arrives late, say in the answer what you applied and what you dropped. Solo only on conversational or trivial turns; on an unclear request, ask one question before a large fan-out. More agents are not a goal: stop a run with stop_task when its result can no longer change your answer.'
 
 const FULL_WITHOUT_TOOL =
 	'Hypermode is on: optimize for the most exhaustive, correct answer, not the fastest or cheapest. The `workflow` tool is not available in this run, so delegate every substantive task to parallel agents with the `Agent` tool and have their findings verified; token cost is not a constraint. Delegate only independent scopes that you will not read yourself; once a scope is delegated, do not do the same work yourself, wait for or use the result. If a result arrives late, say in the answer what you applied and what you dropped. Solo only on conversational or trivial turns; on an unclear request, ask one question before a large fan-out. More agents are not a goal: stop an agent with stop_task when its result can no longer change your answer.'
@@ -37,6 +37,12 @@ export interface HypermodeReminderInput {
 	readonly on: boolean
 	/** Whether the `workflow` tool is in this request's tool list. */
 	readonly toolListed: boolean
+	/**
+	 * The text of the `workflow-authoring` skill, when the session can load it:
+	 * said once, with the full reminder, so a hypermode turn starts with the
+	 * guidance in front of the model instead of a pointer to it.
+	 */
+	readonly guidance?: string
 }
 
 /** Operator messages since the latest hypermode reminder, and which kind that was. */
@@ -70,9 +76,12 @@ export function hypermodeReminders(input: HypermodeReminderInput): string[] {
 		return last === 'hypermode-on' ? [frameReminder('hypermode-exit', EXIT)] : []
 	}
 	if (last !== 'hypermode-on') {
-		return [
-			frameReminder('hypermode-on', input.toolListed ? FULL_WITH_TOOL : FULL_WITHOUT_TOOL, 'full'),
-		]
+		const full = input.toolListed
+			? input.guidance
+				? `${FULL_WITH_TOOL}\n\n${input.guidance}`
+				: FULL_WITH_TOOL
+			: FULL_WITHOUT_TOOL
+		return [frameReminder('hypermode-on', full, 'full')]
 	}
 	if (turns < HYPERMODE_REMINDER_EVERY) return []
 	return [

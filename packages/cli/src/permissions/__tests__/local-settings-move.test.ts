@@ -36,6 +36,7 @@ import {
 	legacyLocalConfigPath,
 	localSettingsBackupDir,
 	localSettingsPath,
+	lockIsStale,
 	moveLegacyLocalConfig,
 	removeStaleStagingFiles,
 	settleLocalSettings,
@@ -460,6 +461,15 @@ describe('the lock', () => {
 		},
 	)
 
+	it('does not call a lock stale, or ask for it to be removed, when it is already gone', () => {
+		// Released between another writer's failed create and its look at the lock. Judging it
+		// stale made that writer unlink the path, which by then could be a fresh lock of a third
+		// writer: two writers held the lock and one saw "changed while this was being saved".
+		const { cwd } = project()
+		const lock = `${localSettingsPath(cwd)}.lock`
+		expect(lockIsStale(lock)).toEqual({ stale: false, gone: true })
+	})
+
 	it('takes over a lock left by a process that is gone, or one too old to be a write', () => {
 		const { cwd } = project()
 		writeNew(cwd, '{}\n')
@@ -493,15 +503,22 @@ describe('the lock', () => {
 				new Promise<string>((resolve, reject) => {
 					const child = spawn(process.execPath, ['--import', 'tsx', script, cwd, name, '12'], {
 						env: { ...process.env },
-						stdio: ['ignore', 'pipe', 'inherit'],
+						stdio: ['ignore', 'pipe', 'pipe'],
 					})
 					let out = ''
+					let err = ''
 					child.stdout?.on('data', (chunk) => {
 						out += chunk
 					})
+					child.stderr?.on('data', (chunk) => {
+						err += chunk
+					})
 					child.on('error', reject)
+					// The writer reports a failed save in its output; say what it was.
 					child.on('close', (code) =>
-						code === 0 ? resolve(out) : reject(new Error(`writer ${name} exited ${code}`)),
+						code === 0
+							? resolve(out)
+							: reject(new Error(`writer ${name} exited ${code}: ${out} ${err}`.trim())),
 					)
 				})
 

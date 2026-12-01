@@ -24,6 +24,8 @@
 import { relative, resolve } from 'node:path'
 import { withModelLaunchEnvironment } from '../config/model-environment.js'
 import {
+	HOSTS,
+	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	sessionOptionsFromConfig,
 	turnOptionsFromConfig,
@@ -39,6 +41,7 @@ import {
 } from '@namzu/sdk'
 import type { Message, StopReason, StructuredOutputConfig } from '@namzu/sdk'
 import type { AgentEvent } from '../tui/agent.js'
+import { execResultSubtype } from './exec-result-subtype.js'
 
 import { pendingProjectMcpServers, takeConfigWarnings } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
@@ -72,6 +75,13 @@ import { resolveProgressNudge } from '../reminders/progress-nudge.js'
 import { refusedByLayers } from '../schedule/policy.js'
 import { useSkillHooksByName } from '../skills/use-hooks.js'
 import {
+	beginStartupRecord,
+	startupNow,
+	startupReady,
+	startupSpan,
+	startupTime,
+} from '../startup-record.js'
+import {
 	type TerminationHandling,
 	type TerminationSignal,
 	withTerminationHandling,
@@ -81,6 +91,8 @@ import { handedBackLines } from '../tui/outcome-line.js'
 import { hostCommandNames } from '../tui/slashCommands.js'
 import { describeTurnInterruption, retryAfterMs } from '../tui/turn-interruption.js'
 import { expandHeadlessCommand } from '../user-commands/store.js'
+import { CLI_VERSION } from '../version.js'
+import { headlessBrowser } from './exec-browser.js'
 import {
 	type ExecFlags,
 	applyLaunchFlags,
@@ -88,11 +100,17 @@ import {
 	launchMcpServers,
 	loadSkillsContext,
 	parseExecFlags,
+	resolveAddDirs,
 	resolveWorkingDirectory,
 	unknownOptionMessage,
 } from './exec-flags.js'
 import { execJson, writeJsonLine } from './exec-json.js'
-import { EXEC_MONITOR_CAP_MS, monitorReportMessage, watchMonitors } from './exec-monitors.js'
+import {
+	EXEC_BACKGROUND_WAIT_CEILING_MS,
+	backgroundWaitCeilingMs,
+	monitorReportMessage,
+	watchMonitors,
+} from './exec-monitors.js'
 import { MAX_REPORT_TURNS, commandSpend, reportMessage, watchWorkflows } from './exec-workflows.js'
 import { duration, pauseWait } from './provider-wait.js'
 import { resolveResume } from './resume.js'
@@ -268,11 +286,17 @@ async function execPrint(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
+	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	if ('error' in addDirs) {
+		ctx.formatter.error({ message: addDirs.error })
+		return EXIT_USAGE
+	}
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
 	const mcpServers = launchMcpServers(
 		ctx.config.mcpServers,
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
+		ctx.config.plugins?.disableLaunchSources === true,
 	)
 	if ('error' in mcpServers) {
 		ctx.formatter.error({ message: mcpServers.error })
@@ -311,7 +335,11 @@ async function execPrint(
 	// reasons that have nothing to do with what those tests are about.
 	const logging = contextLogging(ctx)
 	installCliLogging(createStderrSink(logging.format), logging.level)
-	const { probeAgentSession, createAgentSession } = await import('../tui/agent.js')
+	beginStartupRecord('exec', CLI_VERSION)
+	const { probeAgentSession, createAgentSession } = await startupTime(
+		'exec_setup.agent_import',
+		() => import('../tui/agent.js'),
+	)
 	const probe = await probeAgentSession()
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
@@ -478,6 +506,13 @@ async function execPrint(
 	const release = async (): Promise<void> => {
 		if (sessions) closeSessions(sessions)
 	}
+	// `--browser`: the browser tools for this run, behind the same site rules the terminal uses.
+	const browserRun =
+		flags.browser && !ctx.bare
+			? headlessBrowser(ctx.config, permissions.rules, sessions?.root)
+			: undefined
+	for (const message of browserRun?.diagnostics ?? []) ctx.formatter.error({ message })
+	const buildStartedAt = startupNow()
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
@@ -493,8 +528,10 @@ async function execPrint(
 					conversationSessions: sessions,
 				}
 			: { sessionId, ephemeral: true }),
-		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
-		rules: permissions.rules,
+		monitorTimeoutCapMs: EXEC_BACKGROUND_WAIT_CEILING_MS,
+		jobExitsInInbox: true,
+		rules: browserRun ? browserRun.rules : permissions.rules,
+		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(refusedTools.length > 0 ? { withheldTools: refusedTools } : {}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
@@ -517,7 +554,12 @@ async function execPrint(
 			limitsFromFlags,
 			handBackFlag: flags.handBack,
 			mcpServers: mcpServers.servers,
+			additionalDirectories: addDirs.dirs,
 		}),
+		// What the person's settings turn on that a host decides: computer use when they turned
+		// it on (anything that needs a person is refused at once, nobody is here to answer),
+		// browser windows, the image-generation switch. `--bare` is the minimal run: none of it.
+		...(ctx.bare ? {} : capabilityOptionsFromConfig(ctx.config, HOSTS.exec)),
 		folderTrusted: true,
 		// Nobody is known to watch an exec run: the nudge only with `progressNudge.mode: on`.
 		...(() => {
@@ -525,6 +567,8 @@ async function execPrint(
 			return nudge ? { progressNudge: nudge } : {}
 		})(),
 	})
+	startupSpan('session_build', buildStartedAt)
+	startupReady()
 	if (!session.hasProvider) {
 		await session.close()
 		await release()
@@ -641,7 +685,12 @@ async function execPrint(
 		goalEnding?: Extract<AgentEvent, { kind: 'done' }>['goalEnding']
 		/** The model handed the task back to a person in the command's turns. */
 		handedBack?: Extract<AgentEvent, { kind: 'done' }>['handedBack']
+		/** Model calls made by the command's turns, summed. */
+		iterations?: number
+		/** The failure that ended the command came from the provider. */
+		providerFailure?: boolean
 	} = {}
+	const startedAt = Date.now()
 	// The budgets of the turns before the last one: a workflow the model started
 	// is reported on in a turn of its own, and the command spent both.
 	const earlierBudgets: NonNullable<typeof measured.budget>[] = []
@@ -653,6 +702,15 @@ async function execPrint(
 	const spend = () => commandSpend(earlierBudgets, measured.budget, session.workflows)
 	const jsonResult = (value: string) => ({
 		text: value,
+		sessionId: String(sessionId),
+		subtype: execResultSubtype({
+			stopReason,
+			failed: stop.failed !== null,
+			paused: stop.paused !== null,
+			providerFailure: measured.providerFailure === true,
+		}),
+		...(measured.iterations !== undefined ? { numTurns: measured.iterations } : {}),
+		durationMs: Date.now() - startedAt,
 		...(measured.usage
 			? {
 					usage: {
@@ -666,6 +724,7 @@ async function execPrint(
 		...(measured.claimMismatch ? { claimMismatch: measured.claimMismatch } : {}),
 		...(measured.goalEnding ? { goalEnding: measured.goalEnding } : {}),
 		...(measured.handedBack ? { handedBack: measured.handedBack } : {}),
+		...(monitorWatch?.outcome ? { backgroundWait: monitorWatch.outcome } : {}),
 	})
 	let stopReason: StopReason | undefined
 	// Written from inside `consume`, so held on an object: a `let` assigned
@@ -728,6 +787,7 @@ async function execPrint(
 				ctx.formatter.info(describeModelRefusal(event))
 			else if (event.kind === 'error' || event.kind === 'paused') {
 				if (event.budget) measured.budget = event.budget
+				measured.providerFailure = event.providerError !== undefined
 				stop.failed = describeTurnInterruption(event)
 				if (event.kind === 'error' && event.turnInProgress) {
 					stop.busy = true
@@ -744,6 +804,8 @@ async function execPrint(
 				// an explicit empty result must also replace earlier text.
 				if (event.text !== undefined) text = event.text
 				stopReason = event.stopReason
+				if (event.iterations !== undefined)
+					measured.iterations = (measured.iterations ?? 0) + event.iterations
 				if (event.budget) measured.budget = event.budget
 				if (event.goalEnding) measured.goalEnding = event.goalEnding
 				if (event.handedBack) measured.handedBack = event.handedBack
@@ -792,7 +854,10 @@ async function execPrint(
 	// the model started is reported on in a turn of its own.
 	let history: readonly Message[] | undefined
 	const watch = watchWorkflows(session.workflows)
-	const monitorWatch = watchMonitors(session.monitors)
+	const monitorWatch = watchMonitors(session.monitors, {
+		ceilingMs: backgroundWaitCeilingMs(),
+		onCeiling: (line) => ctx.formatter.info(line),
+	})
 	/** Auto mode got no verdict three times in a row and the kernel ended the turn. */
 	let autoModeStopped = false
 	const turnOptions = {
@@ -915,7 +980,9 @@ async function execPrint(
 				[
 					...(history ?? [...prior, firstMessage, createAssistantMessage(before)]),
 					...(workflowReport !== undefined ? [reportMessage(workflowReport)] : []),
-					...(monitorReport !== undefined ? [monitorReportMessage(monitorReport)] : []),
+					...(monitorReport !== undefined
+						? [monitorReportMessage(monitorReport, monitorWatch?.lastOrigins)]
+						: []),
 				],
 				spendLimitUsd > 0
 					? { ...turnOptions, limits: { costLimitUsd: spendLimitUsd - closedTurnsUsd } }
@@ -1052,6 +1119,8 @@ export const execCommand: CommandDef = {
 		'  --settings <f|json>   One more settings layer for this run, above your files',
 		'  --debug-file <path>   Write every log record, debug level included, to this file',
 		'  --cwd <path>          Directory the agent works in (default: this one)',
+		'  --add-dir <path>      Another folder the file tools may reach this run; repeatable.',
+		'                        It must exist and be a folder; permissions still apply in it',
 		'  --provider <id>       Provider to answer with',
 		'  --model <id>          Model to answer with',
 		'  --account <label>     Account to run under: a label from /auth, or provider:label',
@@ -1063,6 +1132,10 @@ export const execCommand: CommandDef = {
 		'  --hand-back           Let the model hand the task back to a person when it cannot be',
 		'                        done as specified (config: handBack.enabled). The command then',
 		'                        exits 3, and the result carries a handedBack key with --output-format json',
+		'  --browser             Offer the browser tools in this run (off otherwise: the saved browser',
+		'                        setting is for the terminal app and Desktop). Nobody is at the window:',
+		'                        it runs headless where it can, a sign-in page is not put to anyone, and a',
+		'                        site the rules would ask about is refused',
 		'  --no-session-persistence',
 		'                        Keep no record of this run; a resumed conversation is',
 		'                        worked on in memory and the original is not written to.',

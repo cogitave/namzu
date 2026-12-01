@@ -69,7 +69,7 @@ describe('the Add marketplace dialog body', () => {
 				onAdded: none,
 			}),
 		)
-	it('shows the notice, the URL field with its placeholder and help, and Add off until an address is read', () => {
+	it('shows the notice, the URL field with its placeholder and help, and Review off until an address is read', () => {
 		const markup = form({ choosePluginFolder: async () => [] })
 		expect(markup).toContain(
 			'Only add marketplaces you trust. Namzu does not control their plugins, and their owners can change them later.',
@@ -80,7 +80,7 @@ describe('the Add marketplace dialog body', () => {
 			'A GitHub owner/repo, a Git repository address, a marketplace.json address, or a folder on this computer.',
 		)
 		expect(markup).toContain('Choose a folder')
-		expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Add<\/button>/)
+		expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Review<\/button>/)
 		expect(markup).toContain('>Cancel<')
 	})
 	it('has no folder link where the app cannot open the dialog', () => {

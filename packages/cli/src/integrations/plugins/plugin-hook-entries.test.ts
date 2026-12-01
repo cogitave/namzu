@@ -12,6 +12,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { turnPluginOn } from '../../__fixtures__/plugin-turned-on.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { resetHookConfigProblems } from '../../config/load.js'
 import {
@@ -330,6 +331,7 @@ describe('the plugin runtime', () => {
 			await writeFile(join(dir, rel), text)
 			await chmod(join(dir, rel), 0o755)
 		}
+		turnPluginOn(home, dir, 'demo-plugin')
 		return { home, cwd }
 	}
 

@@ -107,7 +107,8 @@ describe('the runtime wiring', () => {
 		const send = vi.fn((_messages: unknown, options: SendOptions) =>
 			(async function* () {
 				hadQuestion = options.onQuestion !== undefined
-				if (options.onQuestion) verdict = await screenApprover(() => options.onQuestion)(subject)
+				if (options.onQuestion)
+					verdict = String(await screenApprover(() => options.onQuestion)(subject))
 				yield { kind: 'done', stopReason: 'end_turn' } as const
 			})(),
 		) as unknown as AgentSession['send']

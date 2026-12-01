@@ -38,6 +38,7 @@ const closeOld = vi.fn(async () => {})
 const closeCandidate = vi.fn(async () => {})
 const screens: Screen[] = []
 let home: string
+let listingDown = false
 let candidateLevels: AgentSession['reasoningEffortLevels']
 let sendOld: AgentSession['send']
 let activate: (model: string) => Promise<AgentSession>
@@ -56,6 +57,8 @@ function makeSession(model: string): AgentSession {
 		modelSummary: model,
 		// The model listing carries no effort metadata. Only session construction
 		// reveals this menu, which deliberately differs from the old session.
+		providerId: 'codex',
+		speedTiersFor: () => ['fast', 'ultrafast'],
 		reasoningEffortLevels: model === OLD ? ['low', 'high'] : candidateLevels,
 		close: model === OLD ? closeOld : closeCandidate,
 		send: async function* (messages, options) {
@@ -92,10 +95,13 @@ vi.mock('../agent.js', async (importOriginal) => {
 	return {
 		...actual,
 		probeAgentSession: async () => ({ preferences: original, detected, needsRepickReason: null }),
-		describeProviderModels: async () => ({
-			kind: 'ok',
-			models: [OLD, NEXT].map((id) => ({ id, name: id })),
-		}),
+		describeProviderModels: async () =>
+			listingDown
+				? { kind: 'timeout' }
+				: {
+						kind: 'ok',
+						models: [OLD, NEXT].map((id) => ({ id, name: id })),
+					},
 		createAgentSession: async (
 			prefs: Preferences,
 			_detected: readonly DetectedProvider[],
@@ -111,6 +117,7 @@ const { App } = await import('../App.js')
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), 'namzu-model-effort-'))
 	writePreferences(original, home)
+	listingDown = false
 	constructed.length = 0
 	sent.length = 0
 	closeOld.mockClear()
@@ -200,7 +207,7 @@ function caretStop(screen: Screen): string | undefined {
 it('offers exactly the hydrated model levels and sends the chosen effort on the replacement', async () => {
 	const screen = await open()
 	await submit(screen, '/effort high')
-	await shows(screen, 'Reasoning: high (this conversation).')
+	await shows(screen, 'Set effort level to high (this conversation)')
 	await chooseNextModel(screen)
 	await shows(screen, `Select Reasoning Level for ${NEXT}`)
 	// The hypermode stop always trails the model's own levels, after a `┆` —
@@ -217,7 +224,7 @@ it('offers exactly the hydrated model levels and sends the chosen effort on the 
 	// Select the exact published level by number rather than End, which now
 	// lands on the trailing hypermode stop instead of the highest level.
 	await press(screen, '3')
-	await shows(screen, 'Reasoning: xhigh (this conversation).')
+	await shows(screen, 'Set effort level to xhigh (this conversation)')
 	await submit(screen, 'Continue this task')
 	await until(screen, () => sent.length === 1, 'Prompt did not reach replacement')
 	expect(sent[0]?.model).toBe(NEXT)
@@ -227,7 +234,7 @@ it('offers exactly the hydrated model levels and sends the chosen effort on the 
 	await shows(screen, `Select Reasoning Level for ${NEXT}`)
 	expect(choices(screen)).toEqual(['default', 'medium', 'xhigh', 'hypermode (workflows)'])
 	await press(screen, '1')
-	await shows(screen, 'Reasoning: provider default.')
+	await shows(screen, 'Effort level set to default (this conversation)')
 	await submit(screen, 'Use the provider default now')
 	await until(screen, () => sent.length === 2, 'Separate effort command did not resume composer')
 	expect(sent[1]?.model).toBe(NEXT)
@@ -255,29 +262,35 @@ it('moves the slider with ←/→, clamps at both ends, and applies hypermode as
 	await shows(screen, 'Type a message')
 	const viewport = screen.viewport()
 	expect(viewport.find((row) => /^\s*─+ hypermode ─\s*$/u.test(row))).toBeDefined()
-	// The mode is named once, on the frame's rule; the status line does not repeat it.
+	// The frame's rule names the mode; the status line does not repeat it.
 	expect(viewport.find((row) => row.includes('shift+tab'))).not.toContain('hypermode')
 })
 
 it('flips hypermode with Tab from any stop and leaves the effort alone', async () => {
 	const screen = await open()
 	await submit(screen, '/effort high')
-	await shows(screen, 'Reasoning: high (this conversation).')
+	await shows(screen, 'Set effort level to high (this conversation)')
 	await submit(screen, '/effort')
 	await shows(screen, 'Select Reasoning Level')
 	expect(screen.viewport().join('\n')).toContain('tab hypermode')
 	await press(screen, '\t')
+	// Tab only flips the pending state: the picker stays open and nothing is written.
+	await shows(screen, 'On · workflows on every substantial task')
+	expect(screen.viewport().join('\n')).toContain('Select Reasoning Level')
+	expect(screen.viewport().join('\n')).not.toContain('Hypermode on (this conversation)')
+	await press(screen, '\r')
 	await shows(screen, 'Type a message')
 	const text = screen.viewport().join('\n').replace(/\s+/g, ' ')
-	expect(text).toContain('Hypermode is on for this conversation')
-	expect(text).toContain('Effort stays high.')
+	expect(text).toContain(
+		'Set effort level to high (this conversation): Deeper reasoning for complex problems · Hypermode on',
+	)
 	expect(screen.viewport().find((row) => /^\s*─+ hypermode ─\s*$/u.test(row))).toBeDefined()
 })
 
 it('opens the effort chooser after a model pick even while hypermode is on', async () => {
 	const screen = await open()
 	await submit(screen, '/hypermode on')
-	await shows(screen, 'Hypermode is on for this conversation')
+	await shows(screen, 'Hypermode on (this conversation)')
 	await chooseNextModel(screen)
 	await shows(screen, `Select Reasoning Level for ${NEXT}`)
 	expect(choices(screen)).toEqual(['default', 'medium', 'xhigh', 'hypermode (workflows)'])
@@ -311,7 +324,7 @@ it('keeps the vertical list on a terminal too narrow for the slider', async () =
 it('keeps the selected model with provider-default effort when the effort menu is cancelled', async () => {
 	const screen = await open()
 	await submit(screen, '/effort high')
-	await shows(screen, 'Reasoning: high (this conversation).')
+	await shows(screen, 'Set effort level to high (this conversation)')
 	await chooseNextModel(screen)
 	await shows(screen, `Select Reasoning Level for ${NEXT}`)
 	await press(screen, '\x1b')
@@ -369,7 +382,7 @@ it.each([
 		}
 		const screen = await open()
 		await submit(screen, '/effort high')
-		await shows(screen, 'Reasoning: high (this conversation).')
+		await shows(screen, 'Set effort level to high (this conversation)')
 		await submit(screen, 'Initial task')
 		await until(screen, () => sent.length === 1, 'Old turn did not start')
 		await submit(screen, 'Dependent queued task')
@@ -389,3 +402,49 @@ it.each([
 		})
 	},
 )
+
+it('turns ultrafast on with the first /ultrafast typed after the model and reasoning pickers', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	await press(screen, '1')
+	await shows(screen, 'Effort level set to default (this conversation)')
+	await submit(screen, '/ultrafast')
+	await shows(screen, 'Ultrafast on')
+	await submit(screen, '/ultrafast')
+	await shows(screen, 'Ultrafast off')
+})
+
+it('hands a command typed over the post-model reasoning picker to the composer instead of dropping it', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	// No pick first: the person types the next command while the picker is still up.
+	await submit(screen, '/ultrafast')
+	await shows(screen, 'Ultrafast on')
+	expect(screen.viewport().join('\n')).not.toContain('Select Reasoning Level')
+	expect(screen.viewport().join('\n')).not.toContain(
+		'Effort level set to default (this conversation)',
+	)
+})
+
+it('keeps a command typed one key at a time over the post-model reasoning picker', async () => {
+	const screen = await open()
+	await chooseNextModel(screen)
+	await shows(screen, `Select Reasoning Level for ${NEXT}`)
+	for (const ch of '/ultrafast') await press(screen, ch)
+	await press(screen, '\r')
+	await shows(screen, 'Ultrafast on')
+	expect(screen.viewport().join('\n')).not.toContain(
+		'Effort level set to default (this conversation)',
+	)
+})
+
+it('refuses a typed model name when the live list cannot be read, and changes nothing', async () => {
+	const screen = await open()
+	listingDown = true
+	await submit(screen, '/model gpt-5.6-luna')
+	await shows(screen, 'Couldn’t check "gpt-5.6-luna"')
+	await shows(screen, 'the model was not changed')
+	expect(constructed).toHaveLength(1)
+})

@@ -10,6 +10,14 @@ export {
 } from './loader.js'
 export { SkillCollisionError, SkillRegistry, resolveSkillChain } from './registry.js'
 export {
+	SKILL_ARGUMENTS_LINE_LABEL,
+	SKILL_ARGUMENTS_SHELL_READ_MAX_CHARS,
+	fillArguments,
+	splitSkillArguments,
+	takesSkillArguments,
+} from './arguments.js'
+export type { FillArgumentsOptions } from './arguments.js'
+export {
 	INLINE_SHELL_COMMAND_SHOWN_CHARS,
 	INLINE_SHELL_MAX_COMMANDS,
 	INLINE_SHELL_MAX_COMMAND_CHARS,
@@ -36,6 +44,8 @@ export type {
 	InlineShellMarker,
 	InlineShellOptions,
 	InlineShellOutcome,
+	PlaceholderRead,
+	PlaceholderReader,
 } from './inline-shell.js'
 export {
 	PRE_SKILL_SHELL_COMMAND_EVENT,

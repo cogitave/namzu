@@ -242,7 +242,7 @@ function describePluginModule(folder: string, label: string): HookGrant | undefi
 		}
 		return {
 			event: `hooks module (plugin ${label})`,
-			runs: `${located.entry} runs in an isolated worker: ${entry.lines.join('; ')}`,
+			runs: `${located.entry} runs in a worker with your permissions: ${entry.lines.join('; ')}`,
 		}
 	} catch {
 		return undefined

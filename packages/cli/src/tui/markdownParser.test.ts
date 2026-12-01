@@ -349,3 +349,14 @@ describe('parseInline nesting', () => {
 		])
 	})
 })
+
+describe('HTML tags in a reply', () => {
+	it('stay as the text that was written: a terminal cannot fold a section, and a tag is not hidden', () => {
+		const blocks = parseMarkdown('<details>\n<summary>More</summary>\n\nBody\n\n</details>')
+		expect(blocks.map((b) => (b.type === 'paragraph' ? b.text : b.type))).toEqual([
+			'<details> <summary>More</summary>',
+			'Body',
+			'</details>',
+		])
+	})
+})

@@ -38,6 +38,9 @@ pnpm build        # Build all packages
 
 Use `pnpm --filter <pkg>` to scope commands to a single package. SDK tests run
 through `pnpm --filter @namzu/sdk test -- <file>`, never bare `vitest`.
+CLI tests run from `packages/cli` with `pnpm exec vitest run <file>`; `pnpm
+--filter @namzu/cli test -- <file> -t x` does not narrow anything and runs the
+whole suite.
 
 **A test must not decide its outcome by racing real time.** `Promise.race`
 against a real `setTimeout`, a labelled sentinel like `'hung'`/`'timed out'`,
@@ -159,7 +162,7 @@ Conventional Commits: `<type>(<scope>): <subject>`, types `feat|fix|refactor|doc
 <releases>
 Releases are driven by [Changesets](https://github.com/changesets/changesets). Every PR that touches a publishable package adds a `.changeset/<slug>.md` declaring bump intent; on merge to `main`, `changesets/action@v1` opens a "chore(release): version packages" PR; merging that PR publishes every bumped package to npm via `pnpm changeset publish` under `.github/workflows/release.yml`. Never hand-edit `package.json#version`, never `npm unpublish`, and never run `npm publish` yourself: releases go through changesets. When GitHub Actions cannot run, `pnpm release local` (npm) and `pnpm release desktop` (the installer) are the only allowed manual path. They run the same checks as the workflows and refuse on the first that fails; run them only with the owner's go for that specific release. See `docs/cli/releasing.md`.
 
-**Bump intent is a claim about the consumer, not about effort.** [SemVer rule 8](https://semver.org/) admits no exception: `major` for *any* backward-incompatible change to the public API — a removed or renamed export, a narrowed union, a changed default, a widened peer range. Rewriting the whole kernel without touching the public surface is `patch`.
+**Bump intent is a claim about the consumer, not about effort.** [SemVer rule 8](https://semver.org/) admits no exception: `major` for *any* backward-incompatible change to the public API — a removed or renamed export, a narrowed union, a changed default, a widened peer range. Rewriting the whole kernel without touching the public surface is `patch`. An additive public field or export is `minor`; a changed default or a removed export is `major`.
 
 **Deprecate before you remove.** Renaming an exported identifier ⇒ ship the new name plus the old one marked `@deprecated` in a `minor`, remove the old name in a later `major`. Removing a declaration that provably does nothing may go straight to `major`; say so in the changeset. Changing a default ⇒ `major`, naming the value that changed and what a caller does to keep the old behaviour.
 

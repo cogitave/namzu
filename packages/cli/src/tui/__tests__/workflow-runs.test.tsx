@@ -218,7 +218,7 @@ describe('the rail', () => {
 			.viewport()
 			.filter((r) => r.trim())
 			.join('\n')
-		expect(text).toMatch(/◯ audit\s+▰+▱+\s+1\/3 · 20s · ↓ 1\.5k tokens/)
+		expect(text).toMatch(/◯ audit\s+▰+▱+\s+1\/3 · 20s · 1\.5k tokens/)
 		expect(text).not.toContain('main')
 		// The phase that has an agent running is named beside the counter.
 		expect(text).toContain('· Scan')

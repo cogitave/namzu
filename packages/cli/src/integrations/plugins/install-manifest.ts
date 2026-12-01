@@ -31,6 +31,11 @@ export interface InstallManifest {
 	readonly files: Readonly<Record<string, string>>
 	readonly surface: Readonly<Record<string, unknown>>
 	readonly surfaceSha256: string
+	/**
+	 * Digest of the manifest as it was agreed to, apart from the fields that say nothing about what the
+	 * plugin does ({@link manifestDigest}). Absent in an install made before it was recorded.
+	 */
+	readonly manifestSha256?: string
 	readonly consent?: Readonly<Record<string, unknown>>
 }
 
@@ -48,6 +53,20 @@ export function canonicalJson(value: unknown): string {
 			.join(',')}}`
 	}
 	return JSON.stringify(value) ?? 'null'
+}
+
+/** Version, description and author: what a manifest says about itself and not about what it loads. */
+const MANIFEST_METADATA = ['version', 'description', 'author'] as const
+
+/**
+ * A digest of what a manifest makes the plugin load or say to the model (tools, hooks, servers, skill
+ * folders, instructions and the rest), so an update that changes only that is told apart from one
+ * that changes only the version.
+ */
+export function manifestDigest(manifest: object): string {
+	const rest: Record<string, unknown> = { ...manifest }
+	for (const key of MANIFEST_METADATA) delete rest[key]
+	return sha256Hex(canonicalJson(rest))
 }
 
 export function sha256Hex(data: string | Buffer): string {
@@ -100,6 +119,7 @@ export function readInstallManifest(home: string, id: string): InstallManifestRe
 			files: raw.files as Record<string, string>,
 			surface: raw.surface,
 			surfaceSha256: raw.surfaceSha256,
+			...(typeof raw.manifestSha256 === 'string' ? { manifestSha256: raw.manifestSha256 } : {}),
 			...(isRecord(raw.installedFrom) ? { installedFrom: raw.installedFrom } : {}),
 			...(isRecord(raw.consent) ? { consent: raw.consent } : {}),
 		},

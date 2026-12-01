@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { plainOf } from './sgr-colour.js'
 import { type ShellOutput, shellResultRows } from './shell-cell.js'
 
 import {
@@ -21,8 +22,12 @@ describe('command output in the transcript', () => {
 		expect(tidy.failure).toBe('Exited with code 2')
 	})
 
-	it('renders ANSI as plain text', () => {
-		expect(tidyTerminalOutput('\u001b[31mred\u001b[0m ok').output).toBe('red ok')
+	it('keeps colour on the rows it draws and reads as plain text elsewhere', () => {
+		const tidy = tidyTerminalOutput('\u001b[31mred\u001b[0m ok\u001b[2K')
+		expect(tidy.output).toBe('red ok')
+		expect(tidy.shell?.stdout.map(plainOf)).toEqual(['red ok'])
+		expect(tidy.shell?.stdout[0]).toContain('\u001b[0;31m')
+		expect(tidy.shell?.stdout[0]).not.toContain('2K')
 	})
 
 	it('does not dump binary output', () => {

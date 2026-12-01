@@ -18,6 +18,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 import { wrapUntrusted } from '@namzu/sdk'
 import { readMentionFile } from './mention-file.js'
 
@@ -141,6 +142,7 @@ export async function listMentionableFiles(
 				signal,
 				timeout: FILE_LIST_TIMEOUT_MS,
 				maxBuffer: 2 * 1024 * 1024,
+				env: hostGitEnv(),
 			})
 			return stdout.split('\0')
 		} catch (error) {

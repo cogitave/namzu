@@ -54,9 +54,35 @@ conversation reads what was already said from its history and does not hear the
 full text again), to use the tool for every
 substantial task and to work alone only on conversational or trivial turns. A
 scheduled run has no one to review a script and no `workflow` tool; with the
-`hypermode` config key on it is told to delegate to parallel agents instead. The tool text carries the quality patterns
-(adversarial verify, judge panel, loop until dry, completeness critic) and
-keeps `Agent` calls with a `workflow` label for small fan-outs.
+`hypermode` config key on it is told to delegate to parallel agents instead. The authoring
+guidance (how to design a script that is worth running) is a built-in skill,
+`workflow-authoring`, not part of every turn's tool list. The tool description
+carries a short pointer, "Before writing a script, load the `workflow-authoring` skill",
+when the session has the `skill` tool and the skill; only when it has not
+(`skills.builtin` off, or the skill tool absent) is the whole text inlined into the description.
+On a turn that carries the `hypermode` or `workflow` keyword the skill's text is
+added to that turn's requests as request-only context, and with the standing hypermode it is
+said once, after the full reminder. The skill is offered, like the tool, only on a turn that lists
+the `workflow` tool, and the model can load it by name at any time.
+
+The guidance covers: scale to what was asked (a few finders and one check for
+"find any bugs", a larger pool and three to five refuters for "audit thoroughly");
+fewer than two independent units is done inline, with a sentence saying so (Namzu
+does not refuse a script that runs one agent; the advice is all there is); scout
+inline first when the work-list is unknown, then pipeline over the discovered
+list; the common single-phase shapes (understand, design, review, research,
+migrate) and running several in sequence, reading each result before the next;
+`pipeline` by default, with a barrier right only to dedup across all results, to
+exit early on none, or to compare items to each other, and a smell test for the
+rest; a schema per agent with merging in code and the full records returned;
+adversarial verify (independent refuters, the majority decides, `refuted` when
+unsure), perspective-diverse verify, a judge panel with a synthesis that grafts
+the runners-up, loop until dry (K empty rounds in a row, dedup against everything
+seen), a multi-modal sweep and a completeness critic whose findings feed the next
+round; no silent caps (`log()` what was dropped); `model` left out unless sure and
+`effort` low for mechanical stages; the concurrency, agent and per-call item
+limits; resume; plain JavaScript (type annotations fail to parse) and
+determinism. The tool text keeps `Agent` calls with a `workflow` label for small fan-outs.
 
 Hypermode stays a mode for substantial work, and its reminder adds three rules
 for delegating: hand over only independent scopes that the main agent will not
@@ -251,13 +277,15 @@ id, how it will hear back) is never shown:
 
 ```text
 ● Workflow(Paketleri tara, sonra duzelt)
-⎿ Running in the background (↓ to manage)
+⎿ Running in the background · /workflows to monitor
 ```
+
+When you set `workflow.sizeGuideline` yourself, the second line also names it: `· medium size (/config)`. Nothing is added for the default or for `unrestricted`.
 
 The agents rail gets **one row** for the run, after any subagent rows:
 
 ```text
-  ◯ denetim  ▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱  3/6 · 12s · ↓ 30 tokens
+  ◯ denetim  ▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱  3/6 · 12s · 30 tokens
 ```
 
 The count is the agents that **completed** over every agent the script has asked
@@ -270,22 +298,22 @@ With room to spare the row also names the phases that have an agent running now:
 at most two titles, then how many more (`· Scan, Check +1 more`; a title longer
 than 18 cells is cut with `…`). As the terminal narrows the row gives up space in
 this order: the phase names, then the bar (20 cells, then 12, 8 and 4), then the
-token count, then `Large workflow`, then the name, which is cut with `…`. The
+token count, then `⚠ Large workflow` (down to the bare `⚠` on the narrowest rows), then the name, which is cut with `…`. The
 `done/total` count and the elapsed time stay for as long as any of the bar does.
 The bar's width at a given terminal width depends on the length of the name,
 because the name keeps its cells first. For a workflow named `Release audit`
-(13 cells), with 3 of 7 agents done, 2m 14s in and 48.2k tokens written by its agents together, the row is
+(13 cells), with 3 of 7 agents done, 2m 14s in and 48.2k tokens used by its agents together (sent and written, the figure the run's own total reports), the row is
 whole at 100 columns, with a 20-cell bar:
 
 ```text
-  ◯ Release audit  ▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱  3/7 · 2m 14s · ↓ 48.2k tokens
+  ◯ Release audit  ▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱  3/7 · 2m 14s · 48.2k tokens
 ```
 
 and at 60 columns the bar is 8 cells and the count, the clock and the tokens are
 all still there:
 
 ```text
-  ◯ Release audit  ▰▰▰▱▱▱▱▱  3/7 · 2m 14s · ↓ 48.2k tokens
+  ◯ Release audit  ▰▰▰▱▱▱▱▱  3/7 · 2m 14s · 48.2k tokens
 ```
 
 A shorter name leaves more room, a longer one less. On a terminal so narrow that even the shortest bar leaves
@@ -353,12 +381,15 @@ The conversation gets one line when the **run** ends, whatever the model is
 doing, not when a turn ends:
 
 ```text
-● Workflow denetim finished · 13s · 6 agents · 75 tokens written
+● Workflow denetim completed · 13s · 6 agents · 75 tokens
 ● Workflow denetim failed · 4s · 3 agents
 ● Workflow denetim stopped · 8s · 5 agents
 ```
 
-It is one glyph and one of the words `finished`, `failed` or `stopped`; the
+The token figure is the total of every agent of the run, prompts sent again
+included, the same number the model's completion message reports; only before
+any agent has reported usage does it fall back to what the agents wrote
+(`N tokens written`). It is one glyph and one of the words `finished`, `failed` or `stopped`; the
 colour (green, red, amber) is what tells them apart. A name over 48 cells is cut
 with an ellipsis here; the journal keeps it whole.
 
@@ -557,11 +588,11 @@ so (the `workflow` tool's description does not carry it, so changing the setting
 rewrites the tool definitions); it is advice, never a limit, and the paragraph is fixed
 when the session starts. A
 running workflow that schedules more agents than the session's guideline (the
-count above for the configured `sizeGuideline`, 10 when none is set; 25 for
-`unrestricted`), spends more than 1.5 million tokens, or is on course to (the
+count above for a `sizeGuideline` you configured; 25 when none is set or for
+`unrestricted`, so the default `medium` shown in the settings does not move it), spends more than 1.5 million tokens (`workflow.sizeWarningTokens` changes the figure; `NAMZU_WORKFLOW_SIZE_WARNING_TOKENS` wins when both are set), or is on course to (the
 average of the agents that started, or 70 000 each before any has, times the
-agents scheduled) gets `Large workflow` on its rail row, and the conversation
-gets one quiet line, once per run, saying why and how to stop it:
+agents scheduled) gets `⚠ Large workflow` on its rail row, and the conversation
+gets one quiet line, once per run, saying why and how to stop it. For as long as any run is large the status area also keeps `⚠ Large workflow · /workflows to stop`:
 
 ```text
 ● Workflow big-sweep has asked for 14 agents, more than the 10 this session

@@ -7,7 +7,15 @@
  * compaction.
  */
 
-import { closeSync, openSync, readFileSync, renameSync, statSync, writeSync } from 'node:fs'
+import {
+	closeSync,
+	openSync,
+	readFileSync,
+	readSync,
+	renameSync,
+	statSync,
+	writeSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
 import type { SchedulePaths } from '../paths.js'
 import {
@@ -65,6 +73,48 @@ export function readHistory(paths: SchedulePaths, jobId: string): ScheduleHistor
 	} catch {
 		return []
 	}
+	return parseHistory(text)
+}
+
+/**
+ * The newest records only: reads at most `maxBytes` from the end of the file and drops the first
+ * (possibly cut) line when it starts mid-file. For readers that must not stall on a huge file.
+ */
+export function readHistoryTail(
+	paths: SchedulePaths,
+	jobId: string,
+	maxBytes: number,
+): ScheduleHistoryRecord[] {
+	let fd: number
+	try {
+		fd = openSync(paths.historyOf(jobId), 'r')
+	} catch {
+		return []
+	}
+	try {
+		const size = statSync(paths.historyOf(jobId)).size
+		const start = Math.max(0, size - maxBytes)
+		const buffer = Buffer.alloc(size - start)
+		let got = 0
+		while (got < buffer.length) {
+			const n = readSync(fd, buffer, got, buffer.length - got, start + got)
+			if (n <= 0) break
+			got += n
+		}
+		let text = buffer.subarray(0, got).toString('utf8')
+		if (start > 0) {
+			const cut = text.indexOf('\n')
+			text = cut < 0 ? '' : text.slice(cut + 1)
+		}
+		return parseHistory(text)
+	} catch {
+		return []
+	} finally {
+		closeSync(fd)
+	}
+}
+
+function parseHistory(text: string): ScheduleHistoryRecord[] {
 	const out: ScheduleHistoryRecord[] = []
 	for (const line of text.split('\n')) {
 		if (!line.trim()) continue

@@ -84,6 +84,7 @@ describe('shellHookMatches on a tool event', () => {
 			'Write',
 			'Edit',
 			'MultiEdit',
+			'NotebookEdit',
 			'Bash',
 			'Grep',
 			'Glob',

@@ -212,6 +212,16 @@ export const ARCHIVE_ACTIONS: readonly ActionHelp[] = [
 
 export const PLUGIN_ACTIONS: readonly ActionHelp[] = [
 	{
+		path: ['init'],
+		operands: '<name>',
+		summary: 'Write a new plugin folder with a manifest, an example skill and a README.',
+		flags: [
+			{ flag: '--description <text>', description: "The manifest's description." },
+			{ flag: '--dir <folder>', description: 'Where to create it (default: the current folder).' },
+		],
+		example: 'namzu plugin init my-plugin',
+	},
+	{
 		path: ['validate'],
 		operands: '[path]',
 		summary: 'Check a plugin folder and every part it carries, running nothing from it.',

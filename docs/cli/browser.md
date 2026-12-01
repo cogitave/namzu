@@ -14,7 +14,7 @@ In the interactive terminal the model has two browser tools: `browser`, which op
 
 The tools are the SDK's [browser tools](../sdk/browser-tools.md) over the [`@namzu/browser` host](../sdk/browser-host.md), which the CLI installs as a regular dependency. Nothing starts when namzu starts: the browser launches on the model's first browser call, and closes when the session ends (unless `browser.keepOpen`). When no browser engine can run here (for example `browser.headless: never` with no display), the two tools are mounted but not sent to the model, because every call would only be refused; they are sent once a profile switch finds a usable engine.
 
-`namzu exec`, `exec --json` and `drain` never get the browser: nobody is at a window there to sign in or to answer a review. `namzu acp` gets it only when the Namzu Desktop application starts it (`acp --desktop`), with the same lifecycle as the terminal: the host is built when the conversation opens, the browser launches on the model's first browser call, and it closes with the conversation. The same `browser` settings apply (`enabled`, `defaultProfile`, `engine`, `headless`, `sites`, `keepOpen`, `signInDetection`, `signInWatch`), and the site rules sit in front of the permission table as they do in the terminal. A bare ACP client, and a Pal conversation (which has its own computer), do not get it. A scheduled job gets one only through its own grant: see [Scheduled jobs](#scheduled-jobs).
+`namzu exec`, `namzu -p` and `exec --json` get the browser only when `--browser` asks for it (see [In a one-command run](#in-a-one-command-run)); `drain` never does. Nobody is at a window there to sign in or to answer a review. `namzu acp` gets it only when the Namzu Desktop application starts it (`acp --desktop`), with the same lifecycle as the terminal: the host is built when the conversation opens, the browser launches on the model's first browser call, and it closes with the conversation. The same `browser` settings apply (`enabled`, `defaultProfile`, `engine`, `headless`, `sites`, `keepOpen`, `signInDetection`, `signInWatch`), and the site rules sit in front of the permission table as they do in the terminal. A bare ACP client, and a Pal conversation (which has its own computer), do not get it. A scheduled job gets one only through its own grant: see [Scheduled jobs](#scheduled-jobs).
 
 ## Which browser runs where
 
@@ -29,6 +29,16 @@ The tools are the SDK's [browser tools](../sdk/browser-tools.md) over the [`@nam
 | macOS, Windows | Chrome (or Edge on Windows), else Playwright's Chromium | yes |
 
 `browser.engine: windows` forces the Windows browser from WSL and `local` forces a browser this process launches. `browser.headless: always` never shows a window and `never` always does; `auto` shows one when there is a display. Playwright's Chromium is downloaded by `namzu browser install` (`--dry-run` shows what it would fetch); with Chrome installed, or Windows Chrome from WSL, there is nothing to install.
+
+## In a one-command run
+
+`namzu exec --browser "..."` (and `namzu -p "..." --browser`, `exec --json --browser`) mounts the browser tools for
+that one run. It is off otherwise, and the saved `browser` settings are not read as a reason to start a browser in
+a script: the saved "on" belongs to the terminal app and Desktop. The profile, engine, headless setting and `sites`
+rules are the ones the terminal uses. Two things differ because nobody is there: the browser runs unattended (headless
+where no display answers, no window left open), and a sign-in page is never put to a person, so the tool tells the
+model to do the steps that do not need it and names `namzu browser login`. A site the rules would ask about is refused
+by the permission mode (`auto` refuses what would have been a question), and `--bare` leaves it out as it does every extra.
 
 ## Profiles and signing in
 

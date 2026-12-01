@@ -57,7 +57,9 @@ import type { SchedulePermissionSet } from './types.js'
 export type PresetName = 'read-only' | 'edit-in-folder'
 
 // generate_image sends the prompt and any referenced image to the person's plan, so it is network too.
-const NETWORK_TOOLS = ['web_fetch', 'web_search', 'generate_image'] as const
+// computer_use drives the person's real screen and sends what is on it to the model provider: a job
+// gets it only when its own rules name it, never from a preset or from the mode alone.
+const NETWORK_TOOLS = ['web_fetch', 'web_search', 'generate_image', 'computer_use'] as const
 /** The browser tools: reached only through a job's browser grant, never through its rules. */
 const BROWSER_TOOLS = [BROWSER_TOOL_NAME, BROWSER_ACT_TOOL_NAME] as const
 const GRANT_LEVELS: readonly ScheduleBrowserSiteLevel[] = ['read', 'ask', 'act']

@@ -36,6 +36,7 @@ import {
 	INSTALL_MANIFEST_VERSION,
 	installManifestPath,
 	isInsidePluginCache,
+	manifestDigest,
 	readInstallManifest,
 } from './install-manifest.js'
 import { type InstallPlan, recordFields, stagingFolder } from './install-plan.js'
@@ -150,6 +151,7 @@ function manifestFile(plan: InstallPlan, where: InstallWhere): Record<string, un
 		files: plan.files,
 		surface: plan.surface,
 		surfaceSha256: plan.digest,
+		manifestSha256: manifestDigest(plan.manifest),
 		consent: {
 			at: where.now.toISOString(),
 			scope: where.scope,

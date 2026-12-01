@@ -15,7 +15,7 @@ rosters and do not inherit executable plugins.
 
 ## Enable loading
 
-Plugin loading is off by default. Set this in the user configuration
+Plugin loading is on by default. A plugin folder that a repository carries (`.namzu/plugins/` in a project) is the exception: it stays off until you turn that plugin on, and its code, tool modules, hooks and MCP servers do not run before then. To switch loading off, or to set the other keys, use the user configuration
 `$NAMZU_HOME/config.yaml` (`~/.namzu/config.yaml` by default), or in the trusted
 project's `.namzu/config.yaml`:
 
@@ -27,7 +27,7 @@ plugins:
   hookTimeoutMs: 30000
 ```
 
-Only the boolean `true` enables loading. These are file settings; environment
+Loading is on unless `enabled: false` is set. These are file settings; environment
 variables do not enable executable plugins. `allowedScopes` defaults to both
 scopes, `autoDiscovery` defaults to true after enablement, and `hookTimeoutMs`
 defaults to the SDK hook timeout. An empty scope list admits neither location.
@@ -104,13 +104,13 @@ the folder yourself, or install it from a folder, an archive or a marketplace
 
 A plugin in the common layout may name one hooks module in `hooks/hooks.json`
 (`"modules": ["./mod.js"]`, the path relative to the hooks file). Namzu runs it
-in an isolated worker while the plugin is on and stops it the moment the plugin
+in a worker with your permissions while the plugin is on and stops it the moment the plugin
 is turned off or the session ends; the SDK page [hooks modules](../sdk/common-plugin-layout.md#hooks-modules)
 has the API, the limits and what is refused. What you see before it runs:
 
 - **The trust screen** for a project folder lists it among the hooks the folder
-  runs without asking, as `hooks module (plugin <name>): hooks/mod.js runs in an
-  isolated worker: hooks PreToolUse, Stop; runs commands; uses the network`, or
+  runs without asking, as `hooks module (plugin <name>): hooks/mod.js runs in a
+  worker with your permissions: hooks PreToolUse, Stop; runs commands; uses the network`, or
   says the module is not run and why.
 - **`namzu plugin validate`** prints the same lines, each pattern and each call
   ([a hooks module](plugin-validate.md#a-hooks-module)).
@@ -258,6 +258,15 @@ and `data` under `plugins/` are Namzu's own state and are never scanned for
 hand-placed plugins. Everything about the records, the settings keys, who may
 turn a plugin on and the four commands is on [Installed plugins](plugin-records.md).
 
+## Start a plugin
+
+`namzu plugin init <name> [--description <text>] [--dir <folder>]` writes a new
+folder `<name>` (in `--dir`, default the current folder) holding a `plugin.json`,
+one example skill under `skills/hello` and a README. The name is lowercase
+letters, digits and dashes. A folder of that name that already exists is
+refused (exit `1`) and left untouched; a bad name or option exits `64`. The
+result passes `namzu plugin validate` with no problems.
+
 ## Check a plugin before you share it
 
 `namzu plugin validate [path] [--json]` checks a plugin folder and every part it
@@ -385,7 +394,7 @@ the setting; moving it or changing its name gives it a separate identity.
 
 Each record is replaced atomically. Concurrent saves for separate plugins do
 not overwrite one another; for the same plugin the last complete save wins.
-An absent setting uses normal enabled-at-startup behavior. An unreadable or
+An absent setting means on for a user plugin and off for a plugin a project carries. An unreadable or
 invalid setting stops plugin startup rather than silently re-enabling code.
 The error includes the exact record path for repair or removal.
 

@@ -75,6 +75,30 @@ describe('chatStreamForSideRequest', () => {
 		expect(seen[2]?.thinking).toBeUndefined()
 	})
 
+	it('treats a driver that refuses disabled reasoning beside a real effort as a refusal of the controls', async () => {
+		const seen: ChatCompletionParams[] = []
+		const provider: LLMProvider = {
+			id: 'f',
+			name: 'f',
+			async *chatStream(params) {
+				seen.push(params)
+				if (params.thinking?.type === 'disabled' && params.effort !== 'none')
+					throw new Error(
+						'CodexProvider: disabling reasoning requires `effort: "none"`; omitting that level would not prove reasoning was disabled.',
+					)
+				yield { id: '1', delta: { content: 'ok' }, finishReason: 'stop' } as StreamChunk
+			},
+		}
+		for await (const _ of chatStreamForSideRequest(provider, {
+			model: 'm',
+			messages: [],
+			maxTokens: 60,
+		}))
+			void _
+		expect(seen).toHaveLength(2)
+		expect(seen[1]?.thinking).toBeUndefined()
+	})
+
 	it('does not retry a failure that is not about the controls', async () => {
 		const provider: LLMProvider = {
 			id: 'f',

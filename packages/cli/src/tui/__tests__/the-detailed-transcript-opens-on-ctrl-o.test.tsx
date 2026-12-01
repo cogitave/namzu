@@ -165,14 +165,18 @@ describe('the detailed transcript', () => {
 		stdin.write(CTRL_O)
 		await frameShows(lastFrame, 'Showing detailed transcript')
 
-		const frame = lastFrame() ?? ''
-		expect(frame).toContain('body-line-9')
-		expect(frame).toContain('body-line-12')
-		expect(frame).toContain('ctrl+o to toggle')
-		// A short conversation is shown whole from the start; ctrl+e then offers the short window.
-		expect(frame).toContain('ctrl+e to collapse')
-		expect(frame).toContain('verbose')
-		expect(frame, 'a hint points at the screen it is on').not.toContain('(ctrl+o to expand)')
+		// The header can land a frame before the rows below it are drawn again, so the
+		// whole screen is awaited as one: a slow machine must not catch the half-drawn frame.
+		await vi.waitFor(() => {
+			const frame = lastFrame() ?? ''
+			expect(frame).toContain('body-line-9')
+			expect(frame).toContain('body-line-12')
+			expect(frame).toContain('ctrl+o to toggle')
+			// A short conversation is shown whole from the start; ctrl+e then offers the short window.
+			expect(frame).toContain('ctrl+e to collapse')
+			expect(frame).toContain('verbose')
+			expect(frame, 'a hint points at the screen it is on').not.toContain('(ctrl+o to expand)')
+		})
 		// The window is as tall as the terminal; `g` goes to its first row, where
 		// the thinking is drawn above the reply it led to.
 		stdin.write('g')

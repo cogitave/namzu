@@ -481,6 +481,48 @@ export function readMarketplacePreview(value: unknown): MarketplacePreviewView |
 	}
 }
 
+/** What a marketplace is, read from the marketplace itself before it is added. */
+export interface MarketplaceReviewView {
+	name: string
+	owner?: string
+	plugins: number
+	/** How many of its plugins cannot be installed here. */
+	notInstallable: number
+	/** The commit a repository would be added at; the add is given it back. */
+	commit?: string
+	/** A fingerprint of the catalog the review read; the add is given it back when there is no commit. */
+	digest?: string
+	ref?: string
+	/** `same` when this address is already added, `other` when the name is taken from another place. */
+	existing?: 'same' | 'other'
+	warnings: string[]
+}
+
+export function readMarketplaceReview(value: unknown): MarketplaceReviewView | null {
+	const row = record(value)
+	const name = short(row?.name, 64)
+	const plugins = count(row?.plugins, 10_000)
+	const notInstallable = count(row?.notInstallable, 10_000)
+	if (!row || !name || plugins === undefined || notInstallable === undefined) return null
+	const owner = line(row.owner)
+	const commit =
+		typeof row.commit === 'string' && /^[0-9a-f]{7,64}$/i.test(row.commit) ? row.commit : undefined
+	const ref = line(row.ref)
+	return {
+		name,
+		plugins,
+		notInstallable,
+		...(owner ? { owner } : {}),
+		...(commit ? { commit } : {}),
+		...(typeof row.digest === 'string' && /^[0-9a-f]{64}$/.test(row.digest)
+			? { digest: row.digest }
+			: {}),
+		...(ref ? { ref } : {}),
+		...(row.existing === 'same' || row.existing === 'other' ? { existing: row.existing } : {}),
+		warnings: textList(row.warnings, PLUGIN_FINDINGS_MAX),
+	}
+}
+
 export interface MarketplaceAddView {
 	name: string
 	plugins: number
@@ -681,7 +723,13 @@ export interface PluginSurfaceView {
 		headers: string[]
 		needsSetup?: true
 	}[]
-	modules: { path: string; declares?: string[]; isolated?: boolean; refused?: string }[]
+	modules: {
+		path: string
+		tool?: true
+		declares?: string[]
+		isolated?: boolean
+		refused?: string
+	}[]
 	allowedTools: { kind: string; name: string; tools: string[] }[]
 	scripts: { path: string; bytes: number; exec: boolean }[]
 	scriptsTotal: number
@@ -761,6 +809,7 @@ export function readPluginSurface(value: unknown): PluginSurfaceView | null {
 			const refused = runLine(item.refused)
 			return {
 				path,
+				...(item.tool === true ? { tool: true as const } : {}),
 				...(Array.isArray(item.declares) ? { declares: runList(item.declares) } : {}),
 				...(typeof item.isolated === 'boolean' ? { isolated: item.isolated } : {}),
 				...(refused ? { refused } : {}),

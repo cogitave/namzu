@@ -7,6 +7,7 @@
 
 import { Box, Text, useAnimation, useIsScreenReaderEnabled, useStdout } from 'ink'
 import { useEffect, useRef, useState } from 'react'
+import { ColouredText } from './ColouredText.js'
 
 import { TaskList, type TaskListItem } from './TaskList.js'
 import { backgroundHintText } from './foreground-handoff.js'
@@ -444,9 +445,11 @@ export function LiveActivity({
 										<Box width={RESULT_GUTTER_WIDTH} flexShrink={0}>
 											<Text color={theme.text.muted}>{i === 0 ? '⎿' : ' '}</Text>
 										</Box>
-										<Text color={shellToneColor(row.tone)} wrap="truncate-end">
-											{terminalDisplayText(row.text)}
-										</Text>
+										<ColouredText
+											text={row.text.includes('\u001b') ? row.text : terminalDisplayText(row.text)}
+											color={shellToneColor(row.tone)}
+											wrap="truncate-end"
+										/>
 									</Box>
 								))}
 							</Box>

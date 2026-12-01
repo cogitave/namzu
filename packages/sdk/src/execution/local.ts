@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { killTree } from '../process/kill-tree.js'
 import { withSessionChildMarker } from '../process/session-child.js'
+import { isGitProgram, withHostGitConfig, withSafeGitConfig } from '../tools/git-config-env.js'
 import type { LocalExecutionContextConfig } from '../types/connector/index.js'
 import type {
 	CommandExecutor,
@@ -162,7 +163,11 @@ export class LocalExecutionContext extends BaseExecutionContext implements Comma
 		}
 
 		const cwd = options?.cwd ? resolve(this.cwd, options.cwd) : this.cwd
-		const env = withSessionChildMarker({ ...process.env, ...this.envVars, ...options?.env })
+		// Git the host starts itself gets the full hardening; any other command only
+		// the part that keeps a git it starts from reading a folder that merely looks
+		// like a repository. Applied last so a caller's own entries are appended to.
+		const merged = withSessionChildMarker({ ...process.env, ...this.envVars, ...options?.env })
+		const env = isGitProgram(command) ? withHostGitConfig(merged) : withSafeGitConfig(merged)
 		const timeoutMs = options?.timeoutMs ?? LOCAL_COMMAND_DEFAULT_TIMEOUT_MS
 		if (!Number.isInteger(timeoutMs) || timeoutMs < 0) {
 			throw new RangeError(

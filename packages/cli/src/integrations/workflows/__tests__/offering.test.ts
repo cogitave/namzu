@@ -1,7 +1,16 @@
 import { parseWorkflowMeta } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
-import { WORKFLOW_TOOL_DESCRIPTION, workflowRefusal } from '../offering.js'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { WORKFLOW_AUTHORING_GUIDANCE, WORKFLOW_AUTHORING_SKILL } from '../guidance.js'
+import {
+	WORKFLOW_GUIDANCE_POINTER,
+	WORKFLOW_TOOL_DESCRIPTION,
+	workflowRefusal,
+	workflowToolDescription,
+} from '../offering.js'
 
 describe('who may start one', () => {
 	it('lets a turn with someone to review it start one', () => {
@@ -85,12 +94,12 @@ describe('the opt-in rule the model reads', () => {
 		)
 	})
 
-	it('points to the quality patterns', () => {
+	it('carries the quality patterns without a skill tool, through the inlined guidance', () => {
 		for (const pattern of [
-			'adversarial verify',
-			'judge panel',
-			'loop until dry',
-			'completeness critic',
+			'Adversarial verify',
+			'Judge panel',
+			'Loop until dry',
+			'Completeness critic',
 		])
 			expect(WORKFLOW_TOOL_DESCRIPTION).toContain(pattern)
 	})
@@ -154,5 +163,89 @@ describe('the wording rules the model reads', () => {
 		const used = exampleScript.match(/label: "([^"]*)"/)
 		expect(used?.[1]).toMatch(/^[a-z]+:$/)
 		expect(exampleScript).toContain('phase: "Scan"')
+	})
+})
+
+describe('how the model is handed the authoring guidance', () => {
+	const withSkill = workflowToolDescription({ skillAvailable: true })
+	const without = workflowToolDescription({ skillAvailable: false })
+
+	it('points at the skill when the model can load it, and does not inline the reference', () => {
+		expect(withSkill).toContain(WORKFLOW_GUIDANCE_POINTER)
+		expect(withSkill).toContain('Before writing a script, load the `workflow-authoring` skill')
+		expect(withSkill).not.toContain(WORKFLOW_AUTHORING_GUIDANCE)
+		expect(withSkill).not.toContain('Adversarial verify')
+		expect(withSkill.length).toBeLessThan(without.length - 3_000)
+	})
+
+	it('inlines the whole reference, and no pointer, when there is no skill tool', () => {
+		expect(without).toContain(WORKFLOW_AUTHORING_GUIDANCE)
+		expect(without).not.toContain(WORKFLOW_GUIDANCE_POINTER)
+		expect(WORKFLOW_TOOL_DESCRIPTION).toBe(without)
+	})
+
+	it('keeps what the description itself says either way', () => {
+		for (const text of [withSkill, without]) {
+			for (const needle of [
+				'Return the full merged records',
+				'stop_task',
+				'label of the form kind:target',
+				'do the work yourself',
+				'fewer than two independent units',
+			])
+				expect(text).toContain(needle)
+		}
+	})
+
+	it('has no refusal for a one-agent script', () => {
+		expect(withSkill).not.toContain('is refused')
+		expect(without).not.toContain('is refused')
+	})
+
+	it('is the same text as the built-in skill body', () => {
+		const file = readFileSync(
+			fileURLToPath(
+				new URL(`../../../../skills/${WORKFLOW_AUTHORING_SKILL}/SKILL.md`, import.meta.url),
+			),
+			'utf8',
+		)
+		expect(file.endsWith(`${WORKFLOW_AUTHORING_GUIDANCE}\n`)).toBe(true)
+	})
+
+	it('covers every authoring point', () => {
+		for (const needle of [
+			'Hybrid: scout inline first',
+			'Understand',
+			'Migrate',
+			'Several in sequence',
+			'Pipeline by default',
+			'Compare items to each other',
+			'Smell test',
+			'opts.schema',
+			'dedupe, sort and',
+			'Adversarial verify',
+			'refuted',
+			'majority decides',
+			'Perspective-diverse verify',
+			'Judge panel',
+			'graft the best ideas',
+			'Loop until dry',
+			'K rounds in a row',
+			'not only',
+			'Multi-modal sweep',
+			'Completeness critic',
+			'next round of work',
+			'No silent caps',
+			'Model and effort per agent',
+			'effort: "low"',
+			'1000',
+			'resumeFromRunId',
+			'Plain JavaScript, not TypeScript',
+			'Deterministic',
+			'Scale to what was asked',
+		])
+			expect(WORKFLOW_AUTHORING_GUIDANCE.replace(/\n\s+/g, ' ')).toContain(
+				needle.replace(/\n/g, ' '),
+			)
 	})
 })

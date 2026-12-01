@@ -15,6 +15,7 @@ function tryParseJson(raw: string): Record<string, unknown> | null {
 function extractFilePath(args: Record<string, unknown>): string | null {
 	if (typeof args.path === 'string') return args.path
 	if (typeof args.file_path === 'string') return args.file_path
+	if (typeof args.notebook_path === 'string') return args.notebook_path
 	if (typeof args.filePath === 'string') return args.filePath
 	return null
 }

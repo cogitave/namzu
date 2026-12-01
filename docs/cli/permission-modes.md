@@ -25,6 +25,8 @@ Choosing "Yes, and auto-accept edits" when a plan is approved leaves for this mo
 
 `strict` is for a run where nobody can be asked and every call must be pre-decided.
 
+The camel-case spellings are accepted as well, in the flag, `/permissions` and `permissions.defaultMode`: `default` is `prompt`, `acceptEdits` is `accept-edits`, `bypassPermissions` is `bypass` and `dontAsk` is `strict` (it refuses what would have prompted). A project file's `bypassPermissions` is ignored like its `bypass`.
+
 ## Auto is the terminal's default
 
 An interactive terminal (`namzu`, `namzu -c`, `namzu resume`) starts in `auto` when nothing chose a mode for it: no `--permission-mode`, no bypass flag, and no `permissions.defaultMode` in any file Namzu reads (your user file, the managed file, or the project's file once the folder is trusted). A `defaultMode` in your user file or the managed file is the mode the terminal starts in. One in the project's file only keeps the terminal out of auto: the terminal then starts in `prompt`, not in the mode the project names. It does not start in auto when `permissions.disableAutoMode: true` is set in any of them, and it starts in `prompt`, without a word, when the session's classifier cannot reach a model: the same test Shift+Tab uses, so a named `permissions.autoMode.model` with no credential on this machine, or `smallModel` with no side model, starts by asking. A session with no model yet starts in `prompt` and takes `auto` once a model is chosen, as long as nothing else chose a mode in between.
@@ -52,7 +54,7 @@ Under `strict`, `auto` and the unattended mode a refused call is not followed by
 
 | How | Mode |
 | --- | --- |
-| `--permission-mode prompt\|accept-edits\|plan\|bypass\|auto\|strict` | that mode, for this launch only |
+| `--permission-mode prompt\|accept-edits\|plan\|bypass\|auto\|strict` (or `default`, `acceptEdits`, `bypassPermissions`, `dontAsk`) | that mode, for this launch only |
 | `--dangerously-skip-permissions` | `bypass` (a `--permission-mode` given as well wins) |
 | `--allow-dangerously-skip-permissions` | keeps the launch mode, but lets Shift+Tab and `/permissions` reach `bypass` |
 | `/permissions` | a menu of every mode; only `strict` and the rules are under "More options" |
@@ -141,9 +143,9 @@ The kernel owns the mechanism ([The auto-review classifier](../sdk/auto-review.m
 
 ## When auto mode cannot decide
 
-When the classifier cannot answer (no credential, the provider errors, an unreadable reply, retries used up) the call is never allowed on the strength of that. The reason names the class of failure in a few words, never the provider's own text: *no credential for the check model*, *provider returned 400*, *timed out after 60 s*, *could not reach the provider*. The cause itself (the error's own message) is written to the log, not to the transcript or to the model.
+When the classifier cannot answer (no credential, the provider errors, an unreadable reply, retries used up) the call is never allowed on the strength of that. The reason names the class of failure in a few words: *no credential for the check model*, *timed out after 60 s*, *could not reach the provider*, and, when the class alone says nothing, the status, the model and a short piece of the provider's own wording with anything shaped like a credential replaced: *provider returned 400 (gpt-6.2-sol): Unsupported parameter ...*. The whole message, the status, the provider's code and the model are written to the log (`namzu.auto_review.error`, `error_status`, `error_code`, `model`, at `warn`).
 
-**With you in front of the terminal**, the check being down is not a refusal: Namzu says *Auto mode asks you instead: the safety check could not be completed (provider returned 400).* and puts the same question to you that `prompt` mode would. Your yes runs the call, your no refuses it like any no, and nothing about the mode changes. This does not count toward the stop below. **With nobody to ask** (`namzu exec`, a scheduled run, an unattended host) the call is held back, never allowed: The model is told `Auto mode could not check this action: <reason>. Nothing was run. This is not a judgement on the action: if it is still needed, it may be tried again, and if the check keeps failing, tell the user.`
+**With you in front of the terminal**, the check being down is not a refusal: Namzu says *Auto mode asks you instead: the safety check could not be completed (provider returned 400).* and puts the same question to you that `prompt` mode would, about the calls nothing else settled: a read or a read-only shell command that the rules already allow runs without a question, in the main conversation and in a workflow's agents alike, and is not listed beside the call that asks. Your yes runs the call, your no refuses it like any no, and nothing about the mode changes. This does not count toward the stop below. **With nobody to ask** (`namzu exec`, a scheduled run, an unattended host) the call is held back, never allowed: The model is told `Auto mode could not check this action: <reason>. Nothing was run. This is not a judgement on the action: if it is still needed, it may be tried again, and if the check keeps failing, tell the user.`
 
 An action too long for the check to read in full (over 8000 characters) is held back the same way, without asking a model, and the model is told to split it into smaller steps, since sending it again is refused the same way; it does not count towards the stop below.
 

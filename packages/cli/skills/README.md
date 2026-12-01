@@ -10,6 +10,11 @@ name in `~/.agents/skills`, `~/.namzu/skills` or the project shadows it.
 - `browser-automation` — the procedure for the `browser` and `browser_act`
   tools; offered only when they exist.
 - `schedule-task` — proposing a scheduled job with the `schedule` tool.
+- `workflow-authoring` — the full guidance for writing a `workflow` script;
+  offered only on a turn that lists the `workflow` tool. Its text is also
+  `WORKFLOW_AUTHORING_GUIDANCE` in `src/integrations/workflows/guidance.ts`
+  (inlined into the tool description when there is no `skill` tool); a test
+  keeps the two identical.
 - `run` — launching the project's app and using it to see a change work: the
   project's own run skill first, else a pattern for the kind of project, a
   probe beside the change, the project's check run plainly so the turn's

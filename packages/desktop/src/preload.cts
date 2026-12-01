@@ -154,6 +154,8 @@ const api: DesktopApi = {
 		),
 	stagePlugin: (path, opId, projectId) => invoke('stagePlugin', path, opId, projectId),
 	previewMarketplace: (source, projectId) => invoke('previewMarketplace', source, projectId),
+	reviewMarketplace: (source, opId, projectId) =>
+		invoke('reviewMarketplace', source, opId, projectId),
 	addMarketplace: (change, projectId) => invoke('addMarketplace', change, projectId),
 	marketplaces: (projectId) => invoke('marketplaces', projectId),
 	removeMarketplace: (change, projectId) => invoke('removeMarketplace', change, projectId),
@@ -263,6 +265,11 @@ const api: DesktopApi = {
 	commit: (id, request) => invoke('commit', id, request),
 	mcpServers: (id) => invoke('mcpServers', id),
 	hooksView: (id) => invoke('hooksView', id),
+	scheduleJobs: () => invoke('scheduleJobs'),
+	scheduleJob: (id) => invoke('scheduleJob', id),
+	scheduleHistory: (id, limit) => invoke('scheduleHistory', id, limit),
+	scheduleService: () => invoke('scheduleService'),
+	scheduleAction: (action, id) => invoke('scheduleAction', action, id),
 	extensionsCall: (method, params) => invoke('extensionsCall', method, params),
 	extensionsAddFromFile: (locale) => invoke('extensionsAddFromFile', locale),
 	extensionPageShow: (extensionId, pageId, bounds) =>

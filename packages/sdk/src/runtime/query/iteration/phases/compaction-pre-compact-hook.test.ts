@@ -89,7 +89,7 @@ describe('a pre_compact hook that refuses', () => {
 		const before = estimateMessagesTokens(messages)
 		await runCompactionCheck(ctx, { force: true })
 		expect(estimateMessagesTokens(messages)).toBeLessThan(before)
-		expect(hooks).toEqual(['pre_compact', 'post_compact'])
+		expect(hooks).toEqual(['pre_compact', 'post_compact', 'session_start'])
 	})
 
 	it('lets a pass run when the hook says continue', async () => {
@@ -97,6 +97,6 @@ describe('a pre_compact hook that refuses', () => {
 		const before = estimateMessagesTokens(messages)
 		await runCompactionCheck(ctx)
 		expect(estimateMessagesTokens(messages)).toBeLessThan(before)
-		expect(hooks).toEqual(['pre_compact', 'post_compact'])
+		expect(hooks).toEqual(['pre_compact', 'post_compact', 'session_start'])
 	})
 })
