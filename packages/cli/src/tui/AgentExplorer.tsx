@@ -11,6 +11,7 @@ import {
 } from '../integrations/subagents/activity.js'
 import type { TeamMemberView, TeamTaskView } from '../integrations/teams/view.js'
 import {
+	LARGE_WORKFLOW_GLYPH,
 	LARGE_WORKFLOW_WARNING,
 	type LargeRunReason,
 	type WorkflowSizeGuideline,
@@ -23,7 +24,7 @@ import {
 	isWorkflowRunAgent,
 } from '../integrations/workflows/view.js'
 import { SpanLine } from './Markdown.js'
-import { agentUsageText, wroteBy, wroteOf, wroteRailText } from './agent-tokens.js'
+import { agentUsageText, spentText, wroteBy, wroteOf, wroteRailText } from './agent-tokens.js'
 import { type BoxRow, boxColour, layoutBox } from './box-rows.js'
 import { fitHints } from './key-hints.js'
 import type { DisplaySpan } from './markdown-wrap.js'
@@ -407,9 +408,9 @@ export interface RailWorkflow {
 	readonly endedAt?: number
 	readonly done: number
 	readonly total: number
-	/** Summed spend of the members that reported usage; undefined when none has. Never shown: see `outputTokens`. */
+	/** Summed spend of the members that reported usage; undefined when none has. The rail and the closing line show it. */
 	readonly tokens?: number
-	/** What the members wrote together; the number the row shows. Undefined until one has reported. */
+	/** What the members wrote together; shown only when no total has been reported. Undefined until one has reported. */
 	readonly outputTokens?: number
 	readonly failed: number
 	readonly status: RailWorkflowStatus
@@ -429,6 +430,7 @@ export interface LargeRunSettings {
 	readonly hypermode: boolean
 	/** The session's size guideline: the configured one, else the default. */
 	readonly guideline?: WorkflowSizeGuideline
+	readonly sizeWarningTokens?: number
 	readonly env?: Readonly<Record<string, string | undefined>>
 }
 
@@ -477,6 +479,9 @@ export function runRailWorkflow(
 					totalTokens: facts.tokens ?? 0,
 					hypermode: large.hypermode,
 					...(large.guideline !== undefined ? { guideline: large.guideline } : {}),
+					...(large.sizeWarningTokens !== undefined
+						? { sizeWarningTokens: large.sizeWarningTokens }
+						: {}),
 					...(large.env !== undefined ? { env: large.env } : {}),
 				})
 			: undefined
@@ -636,7 +641,7 @@ export function railWorkflowElapsed(ms: number): string {
 }
 
 /** The fields of a workflow row's right-hand block, in the order they read. */
-const WORKFLOW_FIELDS = ['count', 'elapsed', 'tokens', 'warning'] as const
+const WORKFLOW_FIELDS = ['count', 'elapsed', 'tokens', 'warning', 'mark'] as const
 type WorkflowField = (typeof WORKFLOW_FIELDS)[number]
 
 /** One step of how a row narrows: a bar width, the fields kept, and which phase wording (if any) follows. */
@@ -655,7 +660,7 @@ interface WorkflowTier {
  *    to spare;
  * 2. the bar, from 20 cells to 12, 8 and 4;
  * 3. the token count;
- * 4. the `Large workflow` mark;
+ * 4. the `⚠ Large workflow` mark, down to the bare `⚠`;
  * 5. the name, cut with `…` (see {@link layoutWorkflowRow}).
  *
  * The `done/asked` counter and the elapsed time stay as long as any of the
@@ -673,9 +678,9 @@ const WORKFLOW_TIERS: readonly WorkflowTier[] = (() => {
 		{ barWidth: wide, fields: all },
 		...narrower.map((barWidth): WorkflowTier => ({ barWidth, fields: all })),
 		{ barWidth: few, fields: ['count', 'elapsed', 'warning'] },
-		{ barWidth: few, fields: ['count', 'elapsed'] },
-		{ barWidth: 0, fields: ['count', 'elapsed'] },
-		{ barWidth: 0, fields: ['count'] },
+		{ barWidth: few, fields: ['count', 'elapsed', 'mark'] },
+		{ barWidth: 0, fields: ['count', 'elapsed', 'mark'] },
+		{ barWidth: 0, fields: ['count', 'mark'] },
 	]
 })()
 
@@ -687,7 +692,9 @@ interface WorkflowFacts {
 
 function workflowFacts(workflow: RailWorkflow, now: number): WorkflowFacts {
 	// A million-scale figure drops its spare hundredths digit: `1.30M` reads `1.3M`.
-	const tokens = wroteRailText(workflow.outputTokens)?.replace(/(\d\.\d)0M/, '$1M')
+	// The total of every agent, not just what they wrote: a run that used 6.8M must not read as 30k.
+	const tokens =
+		spentText(workflow.tokens) ?? wroteRailText(workflow.outputTokens)?.replace(/(\d\.\d)0M/, '$1M')
 	return {
 		fields: {
 			// The counter is the agents that finished over every agent; a failure turns
@@ -695,7 +702,7 @@ function workflowFacts(workflow: RailWorkflow, now: number): WorkflowFacts {
 			count: `${workflow.done}/${workflow.total}`,
 			elapsed: railWorkflowElapsed(Math.max(0, (workflow.endedAt ?? now) - workflow.startedAt)),
 			...(tokens !== undefined ? { tokens } : {}),
-			...(workflow.large ? { warning: LARGE_WORKFLOW_WARNING } : {}),
+			...(workflow.large ? { warning: LARGE_WORKFLOW_WARNING, mark: LARGE_WORKFLOW_GLYPH } : {}),
 		},
 		phases: railPhaseTexts(workflow.runningPhases),
 	}

@@ -280,3 +280,67 @@ describe('the display face', () => {
 		expect(system?.value).toBe('var(--font-sans-system)')
 	})
 })
+
+// The serif face (Geist Serif) draws the word Namzu at the top of the sidebar (at the title size), the
+// titles of Customize and Scheduled and the headings of a document page. It is named in a stylesheet only where this
+// list allows, and never in a component.
+describe('the serif face', () => {
+	const SERIF_USE = /--font-brand|--font-document|--font-serif-system|Geist Serif/
+	const uses = all.filter((d) => SERIF_USE.test(d.prop) || SERIF_USE.test(d.value))
+	const DOCUMENT_HEADINGS =
+		/^\.document-page-sheet \.document-markdown h[1-4](, \.document-page-sheet \.document-markdown h[1-4])*$/
+
+	it('is named only in theme.css, on the sidebar wordmark, the Customize and Scheduled titles and the document headings', () => {
+		const bad = uses
+			.filter(
+				(d) =>
+					!(
+						(d.file === 'theme.css' &&
+							/^:root$|^:root\[data-interface-font="system"\]$|^@font-face$/.test(d.selector)) ||
+						(d.file === 'style.css' && d.selector === '.sidebar-wordmark') ||
+						(d.file === 'customize-page.css' && d.selector === '.customize-title') ||
+						(d.file === 'schedule-page.css' &&
+							(d.selector === '.schedule-title' || d.selector === '.schedule-detail-copy h2')) ||
+						(d.file === 'document-page.css' && DOCUMENT_HEADINGS.test(d.selector))
+					),
+			)
+			.map((d) => `${d.file}: ${d.selector} { ${d.prop}: ${d.value} }`)
+		expect(uses.some((d) => d.selector === '.sidebar-wordmark')).toBe(true)
+		expect(uses.some((d) => d.selector === '.customize-title')).toBe(true)
+		expect(uses.some((d) => d.file === 'document-page.css')).toBe(true)
+		expect(bad).toEqual([])
+	})
+
+	it('is never named in a component', () => {
+		const bad = files(dir, /\.tsx?$/)
+			.filter((file) => !file.endsWith('type-scale.test.ts') && !file.endsWith('typeface.test.ts'))
+			.filter((file) => SERIF_USE.test(readFileSync(file, 'utf8')))
+			.map((file) => file.slice(dir.length))
+		expect(bad).toEqual([])
+	})
+
+	it('draws the sidebar word at the title size, in the text colour', () => {
+		const rule = all.filter((d) => d.file === 'style.css' && d.selector === '.sidebar-wordmark')
+		const get = (prop: string) => rule.find((d) => d.prop === prop)?.value
+		expect(get('font-size')).toBe('var(--text-title)')
+		expect(get('font-weight')).toBe('400')
+		expect(get('color')).toBe('var(--foreground)')
+	})
+
+	it('is drawn only at weights 400 and 500, which the variable file covers', () => {
+		const weights = all
+			.filter((d) => d.prop === 'font-weight')
+			.filter(
+				(d) =>
+					[
+						'.sidebar-wordmark',
+						'.customize-title',
+						'.schedule-title',
+						'.schedule-detail-copy h2',
+					].includes(d.selector) ||
+					(d.file === 'document-page.css' && DOCUMENT_HEADINGS.test(d.selector)),
+			)
+			.map((d) => d.value)
+		expect(new Set(weights)).toEqual(new Set(['400', 'var(--weight-control)']))
+	})
+})

@@ -5,6 +5,7 @@ import {
 	ancestorsOf,
 	defaultParentPid,
 	processStartedBySession,
+	runsInsideSession,
 	runsUnderAny,
 } from './process-ancestry.js'
 
@@ -53,5 +54,14 @@ describe("a process's starting environment", () => {
 
 	it('says no for a process that cannot be read', () => {
 		expect(processStartedBySession(2147483000)).toBe(false)
+	})
+})
+
+describe('a session cannot talk its way out of the marker', () => {
+	it('stays inside with a TMUX variable and a tmux that reports the marker as global', () => {
+		expect(
+			runsInsideSession({ NAMZU_STARTED_BY_SESSION: '1', TMUX: '/tmp/tmux-1000/default,1,0' }, 1),
+		).toBe(true)
+		expect(runsInsideSession({ TMUX: 'x' }, 1)).toBe(false)
 	})
 })

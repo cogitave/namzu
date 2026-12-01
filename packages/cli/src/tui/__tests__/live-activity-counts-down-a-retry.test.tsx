@@ -14,7 +14,9 @@ afterEach(() => {
 })
 
 it('counts down once a second and names the attempt out of ten', async () => {
-	vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+	// Every timer is faked, Ink's render throttle included: a frame that is
+	// still queued behind a real timeout would otherwise be read stale.
+	vi.useFakeTimers()
 	vi.setSystemTime(new Date('2026-10-19T09:00:00Z'))
 	const notice = describeProviderWait(
 		{

@@ -24,6 +24,7 @@
 import { homedir } from 'node:os'
 import { dirname, parse } from 'node:path'
 
+import { allowRuleScope } from '../../authorization/gate.js'
 import { unknownProgramInLine } from '../../authorization/program.js'
 import type { ShellWord } from '../../authorization/shell-lexer.js'
 import {
@@ -31,10 +32,12 @@ import {
 	readShellLine,
 	shellPathAccess,
 } from '../../authorization/shell-paths.js'
+import { withShellSession } from '../../authorization/shell-session-state.js'
 import { effectiveBashWorkingDirectory } from '../../tools/builtins/bash-cwd.js'
 import { BashTool } from '../../tools/builtins/bash.js'
 import { isTrustedReadOnly } from '../../tools/trusted-read-only.js'
 import type { ToolManager } from '../../toolsets/manager.js'
+import type { AuthorizationRule } from '../../types/authorization/index.js'
 import type {
 	HITLResumeDecision,
 	LaunchedScript,
@@ -47,11 +50,13 @@ import type {
 import type { ApprovalPolicy } from '../../types/hitl/policy.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
 import {
+	CLASSIFY_NESTED_REFUSAL,
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
 	STRICT_MODE_REFUSAL,
 	nestedCallModeRefusal,
 } from '../../types/permission/index.js'
+import type { ToolDefinition } from '../../types/tool/index.js'
 import type { AutoReviewClassifier, AutoReviewDecision } from './auto-review/classifier.js'
 import {
 	autoReviewBlockedFeedback,
@@ -151,6 +156,7 @@ export function isReviewMode(value: unknown): value is ReviewMode {
 }
 
 export {
+	CLASSIFY_NESTED_REFUSAL,
 	PLAN_MODE_REFUSAL,
 	PLAN_MODE_REFUSAL_WITH_PLAN_FILE,
 	STRICT_MODE_REFUSAL,
@@ -158,7 +164,7 @@ export {
 }
 
 /** The tools `accept-edits` approves without asking. Everything else prompts. */
-export const ACCEPT_EDITS_TOOLS: ReadonlySet<string> = new Set(['edit', 'write'])
+export const ACCEPT_EDITS_TOOLS: ReadonlySet<string> = new Set(['edit', 'write', 'notebook_edit'])
 
 /**
  * `write` declares every call destructive (its input cannot say whether the
@@ -530,6 +536,32 @@ const CLASSIFIER_DELEGATION_TOOLS: ReadonlySet<string> = new Set([
 	'continue_task',
 ])
 
+/**
+ * Whether an allow rule is one `classify` should not defer to for this call: the
+ * rule covers a whole shell tool, the line starts an interpreter or a launcher
+ * that runs whatever it is given, or the tool starts other agents. Judged on the
+ * call as well as the rule because a rule that names a program ("python") is a
+ * rule about a program that can run anything. A nested call is judged the same
+ * way, so a skill's command is held to what a direct one is.
+ */
+export function allowedCallTooWide(call: {
+	readonly name: string
+	readonly tool: Pick<ToolDefinition, 'commandArgument' | 'commandDialect'> | undefined
+	readonly input: unknown
+	readonly allowScope?: 'tool' | 'pattern' | undefined
+	/** The rule that allowed it, when the caller has the gate's verdict and not the scope. */
+	readonly allowRule?: AuthorizationRule | null
+}): boolean {
+	if (CLASSIFIER_DELEGATION_TOOLS.has(call.name.toLowerCase())) return true
+	const argument = call.tool?.commandArgument
+	if (call.tool === undefined || argument === undefined) return false
+	if ((call.allowScope ?? allowRuleScope(call.allowRule ?? null)) === 'tool') return true
+	const line = (call.input as Record<string, unknown> | null)?.[argument]
+	if (typeof line !== 'string') return true
+	const reading = readShellLine(line, call.tool.commandDialect?.({ sandboxed: false }) ?? 'sh')
+	return !reading.complete || reading.invocations.some(launchesCode)
+}
+
 /** The shell commands `accept-edits` also approves, when every path they name is inside the roots. */
 export const ACCEPT_EDITS_SHELL_COMMANDS: ReadonlySet<string> = new Set([
 	'mkdir',
@@ -546,7 +578,7 @@ export const ACCEPT_EDITS_SHELL_COMMANDS: ReadonlySet<string> = new Set([
  * the first time in a session and nobody can be asked.
  */
 export const SCREEN_CONSENT_UNATTENDED_REFUSAL =
-	"Refused: this call would send what is on the user's screen to the model provider, which a person agrees to once per session, and nobody can be asked in this session. Nothing in this batch ran. Tell the user computer use needs their consent in an interactive session."
+	"Refused: this call would send what is on the user's screen to the model provider, which a person agrees to once per session, and nobody can be asked in this session. Nothing in this batch ran. Do not try again in this run, and do not reach the screen another way. Tell the user computer use needs their consent in an interactive session, or a rule that allows this call by name."
 
 /** What the model is told when the operator declines to share the screen. */
 export const SCREEN_CONSENT_DECLINED_FEEDBACK =
@@ -1090,7 +1122,9 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 	 * path, a path in a variable, a program nobody can name or a `sed` script
 	 * that can run something is not that.
 	 */
-	const shellFileCommandsInRoots = async (
+	const shellFileCommandsInRoots = (tc: ToolCallSummary, sessionId?: string): Promise<boolean> =>
+		withShellSession(sessionId, () => shellFileCommandsInRootsIn(tc, sessionId))
+	const shellFileCommandsInRootsIn = async (
 		tc: ToolCallSummary,
 		sessionId?: string,
 	): Promise<boolean> => {
@@ -1161,17 +1195,13 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 	 * Judged on the call as well as the rule because a rule that names a
 	 * program ("python") is a rule about a program that can run anything.
 	 */
-	const allowRuleTooWide = (tc: ToolCallSummary): boolean => {
-		if (CLASSIFIER_DELEGATION_TOOLS.has(tc.name.toLowerCase())) return true
-		const tool = toolOf(tc.name)
-		const argument = tool?.commandArgument
-		if (tool === undefined || argument === undefined) return false
-		if (tc.authorization?.allowScope === 'tool') return true
-		const line = (tc.input as Record<string, unknown> | null)?.[argument]
-		if (typeof line !== 'string') return true
-		const reading = readShellLine(line, tool.commandDialect?.({ sandboxed: false }) ?? 'sh')
-		return !reading.complete || reading.invocations.some(launchesCode)
-	}
+	const allowRuleTooWide = (tc: ToolCallSummary): boolean =>
+		allowedCallTooWide({
+			name: tc.name,
+			tool: toolOf(tc.name),
+			input: tc.input,
+			allowScope: tc.authorization?.allowScope,
+		})
 
 	/** Whether `classify` decides this call without the classifier: it would not be asked, or is plainly safe. */
 	const neverSent = async (tc: ToolCallSummary, sessionId?: string): Promise<boolean> => {
@@ -1219,12 +1249,15 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		// below shows the whole batch, so its yes also answers any question
 		// the rest of this function would ask; nobody is asked twice.
 		let answered: ToolReviewAnswer | undefined
-		const ask = async (screenConsent?: true): Promise<ToolReviewAnswer> =>
+		const ask = async (
+			screenConsent?: true,
+			shown?: readonly ToolCallSummary[],
+		): Promise<ToolReviewAnswer> =>
 			answered ??
 			(prompt as ToolReviewPrompt)({
 				sessionId: request.sessionId,
 				turnId: request.turnId,
-				toolCalls: request.toolCalls,
+				toolCalls: shown ?? request.toolCalls,
 				...(screenConsent ? { screenConsent } : {}),
 				...(request.perCall ? { perCall: true as const } : {}),
 				...(request.perCall && context?.signal ? { signal: context.signal } : {}),
@@ -1238,7 +1271,9 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		const sessionKey = String(request.sessionId ?? '')
 		if (
 			consent &&
-			mode !== 'auto' &&
+			// `auto` answers for a person who is there; with nobody to ask it cannot
+			// answer for them, so the first look is refused in every mode.
+			(mode !== 'auto' || !prompt) &&
 			!consent.sessions.has(sessionKey) &&
 			request.toolCalls.some(
 				(tc) =>
@@ -1330,8 +1365,11 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 		if (isPermissive(mode)) {
 			// A person's answer on the whole batch, as a decision. An escape is
 			// confirmed by id only here, only for a person's yes.
-			const askPerson = async (escapes: readonly string[]): Promise<HITLResumeDecision> => {
-				const answer = await ask()
+			const askPerson = async (
+				escapes: readonly string[],
+				shown?: readonly ToolCallSummary[],
+			): Promise<HITLResumeDecision> => {
+				const answer = await ask(undefined, shown)
 				if (answer.kind === 'reject') {
 					return {
 						action: 'reject_tools',
@@ -1351,6 +1389,24 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 			if (mode === 'classify' && !classified) {
 				const classifier = options.classifier as AutoReviewClassifier
 				const transcript = context?.transcript() ?? []
+				// When the check cannot give a verdict and a person is asked, the
+				// question is about the calls nothing else settled. A read the static
+				// rules already allow runs without a prompt; it is not put to the
+				// person beside the call that is, so one outage does not turn every
+				// glob and grep of a batch into something to approve.
+				const unsettled = async (): Promise<readonly ToolCallSummary[]> => {
+					const kept: ToolCallSummary[] = []
+					for (const call of request.toolCalls) {
+						if (
+							call.authorization?.decision === 'deny' ||
+							isBypassImmune(call) ||
+							!(await neverSent(call, request.sessionId))
+						) {
+							kept.push(call)
+						}
+					}
+					return kept
+				}
 				for (const tc of live) {
 					// The questions a person must answer are asked of a person, never of a model.
 					if (isBypassImmune(tc) || (await neverSent(tc, request.sessionId))) continue
@@ -1382,7 +1438,7 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 								reason: 'auto mode stopped: the conversation is too long for the safety check',
 							}
 						}
-						return askPerson(escapes)
+						return askPerson(escapes, await unsettled())
 					}
 					transcriptTooLong = false
 					// A check that could not be completed says nothing about the call,
@@ -1393,7 +1449,7 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 					if (decision.cause === 'unavailable' || decision.cause === 'unreadable') {
 						if (prompt) {
 							options.onClassifierFellBack?.({ reason: decision.reason })
-							return askPerson(escapes)
+							return askPerson(escapes, await unsettled())
 						}
 					}
 					// With nobody to ask, a check that keeps giving no verdict ends the

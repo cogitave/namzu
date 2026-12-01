@@ -60,9 +60,13 @@ folder.
 
 ## Adding, and what you are asked
 
-1. **The block list.** `plugins.blockedMarketplaces` is checked before anything
-   is fetched. A match exits 77 with `Adding this marketplace is turned off in
-   your settings.` See [The block list](#the-block-list).
+1. **The block list and the allow list.** `plugins.blockedMarketplaces` and
+   `plugins.allowedMarketplaces` are checked before anything is fetched. A
+   match on the block list exits 77 with `Adding this marketplace is turned off
+   in your settings.`; a source the allow list does not name exits 77 with
+   `Adding this marketplace is not allowed…`. A folder or file on this computer
+   is a source too. See [The block list](#the-block-list) and
+   [The allow list](#the-allow-list).
 2. `--dry-run` stops here: it prints the normalised source and the notice and
    does no I/O.
 3. With no terminal and no `--yes` the command exits 75 with `A marketplace can
@@ -181,11 +185,15 @@ One module, `integrations/plugins/fetch/`, makes every download.
 
 **Git** is the system `git`, started with an argument list and never a shell.
 Its environment is the one you have, with every `GIT_*` variable removed, and
-then: `GIT_TERMINAL_PROMPT=0` and an empty `GIT_ASKPASS`, so a credential prompt
-cannot appear (your own Git setup, a credential helper or an ssh key, still
-works); `GIT_SSH_COMMAND` in batch mode with host keys checked;
+then: `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` at the null device, so no
+system, global or XDG Git configuration is read (an `insteadOf` rule, a
+credential helper or a filter driver of yours cannot change a fetch);
+`GIT_TERMINAL_PROMPT=0` and an empty `GIT_ASKPASS`, so a credential prompt
+cannot appear (an ssh address still uses your own ssh keys and agent; an https
+address is fetched without sign-in); `GIT_SSH_COMMAND` in batch mode with host
+keys checked;
 `GIT_ALLOW_PROTOCOL=https:ssh`; and `GIT_LFS_SKIP_SMUDGE=1`. The command line adds
-`core.hooksPath` pointed at the null device, `core.fsmonitor=false`,
+an empty `credential.helper`, `core.hooksPath` pointed at the null device, `core.fsmonitor=false`,
 `core.symlinks=false` (a link in the repository arrives as a plain file holding
 its target), `protocol.ext.allow=never`, `protocol.file.allow=never` and
 `transfer.fsckObjects=true`, so an object that fails Git's integrity checks
@@ -193,9 +201,24 @@ its target), `protocol.ext.allow=never`, `protocol.file.allow=never` and
 `--depth 1 --no-tags --single-branch --no-recurse-submodules`, with `--branch`
 for a branch or tag, a fetch by id for a commit, and a blob-less partial clone
 with a sparse checkout for `--sparse` and `git-subdir`. The address is always
-after `--`.
+after `--`. The clone runs with its working folder inside the staging folder,
+never the folder Namzu was started in. Git is always run with
+`http.followRedirects=false`, since a redirect Git follows by itself cannot be
+checked: a repository that has moved (GitHub answers a renamed one with a
+redirect) fails with an error until its catalog entry names the new address. The
+configuration switch-off needs Git 2.32 or later (`GIT_CONFIG_GLOBAL`); an older
+Git still reads the global files, so keep Git current on a managed machine.
 
-Only https and ssh addresses are accepted. A run is stopped after 120 seconds
+Only https and ssh addresses are accepted, and an address whose host is
+`localhost`, a `*.localhost` name or an IP address inside this computer's own
+network (loopback, private, link-local, in any spelling) is refused before Git
+starts. The host is also resolved (an ssh host and the scp form included) and the
+clone is refused (exit 77) when it resolves to such an address or cannot be
+resolved; behind an HTTPS proxy (`HTTPS_PROXY` or `HTTP_PROXY` holding an http or https address, and the host not named by `NO_PROXY`) a name
+only the proxy can resolve is let through for https, since this computer's lookup
+says nothing about where the proxy connects. Between that lookup and Git's own
+connection the name could be answered differently (DNS rebinding); the check
+narrows what a catalog can reach, it does not pin the address. A run is stopped after 120 seconds
 (`NAMZU_PLUGIN_GIT_TIMEOUT_MS` changes it, at most 600 000) by killing its whole
 process group, or its process tree on Windows, and its result is given once Git
 has ended (or five seconds after the kill). The folder it writes into is
@@ -208,10 +231,20 @@ is refused.
 
 **https** downloads (a hosted catalog, an archive) send a plain request with no
 cookies or sign-in; follow at most five redirects, none to an address that is
-not https; stop at 10 MiB for a catalog (30 seconds) and 200 MiB for an archive
+not https; refuse the first address and every hop that the block list names (a
+GitHub content host such as `codeload.github.com` counts as `github.com`) or
+that is inside this computer's own network, after the name is resolved (a
+loopback, private, link-local, shared-address or cloud metadata address, or a
+name that cannot be resolved; behind an HTTPS proxy a name only the proxy can
+resolve is allowed, a literal address never), so a catalog cannot point a download at an
+internal service; stop at 10 MiB for a catalog (30 seconds) and 200 MiB for an archive
 (120 seconds); and take a catalog only if it is JSON or plain text. An archive
 goes through the shared zip reader with the plugin limits (5 000 entries, 256 MiB
-unpacked, a ratio of 100, no path that climbs out).
+unpacked, a ratio of 100, no path that climbs out, and on every platform no name
+that is unsafe on Windows: a device name such as `CON`, `NUL` or `COM1`, a part
+ending in a dot or a space, a colon). An archive is written to a file as it
+arrives and its files are written out one at a time, so it is not held in
+memory twice.
 
 Everything before your yes is written only under `plugins/.staging/`, and what
 is fetched is never run. A plugin is copied from a clone with its own limits
@@ -233,24 +266,177 @@ is fetched is never run. A plugin is copied from a clone with its own limits
 ## The block list
 
 `plugins.blockedMarketplaces` lists addresses that `marketplace add`,
-`marketplace update` and every download from a marketplace refuse (exit 77). An
-entry is `owner/repo`, `owner/*` (GitHub), `host/path`, `host/*` or a bare host
-(`example.com`); it is compared with the marketplace's normalised address
-(lowercase, no scheme, sign-in details, port or `.git`, no trailing dot on the
-host, no `www.` on github.com, gitlab.com and bitbucket.org, repeated slashes
-collapsed; `ssh://git@host/x`, `host:443/x` and `git@host:x` read as
-`https://host/x`). It also applies to the address of a plugin
-entry, so a blocked repository cannot be reached through an allowed marketplace.
-A folder or a file on this computer is never blocked. The key is read from your
-user config and the managed file only: a project or local file that carries it is
-ignored. The lists of the user and managed layers are joined: a layer can add
-to what is blocked and none can remove an entry another layer set.
+`marketplace update`, every download from a marketplace and every install from one
+refuse (exit 77). An entry is one of:
+
+| Entry | Names |
+|---|---|
+| `*` | every source, a folder or file on this computer included |
+| `owner/repo`, `host/path` | that address |
+| `owner/*`, `host/path/*` | everything under it |
+| `example.com` | that host and every subdomain of it |
+| `*.example.com` | every subdomain of that host, not the host itself |
+| `/work/market`, `file:/work/market` | that folder or file and what is under it (`/` names every local source) |
+| `{ address: "owner/repo", ref: "v1" }` | that repository at that branch, tag or commit id (see [Entries bound to a ref](#entries-bound-to-a-ref)) |
+| `{ hostPattern: "^git\\.corp\\.example$" }` | every source whose host the regular expression matches (see [Pattern entries](#pattern-entries)) |
+| `{ pathPattern: "^/work/" }` | every folder or file source whose path the regular expression matches |
+
+An entry is compared with the source's normalised address (lowercase, no scheme,
+sign-in details, port or `.git`, no trailing dot on the host, no `www.` on
+github.com, gitlab.com and bitbucket.org, repeated slashes collapsed;
+`ssh://git@host/x`, `host:443/x` and `git@host:x` read as `https://host/x`). Every
+address that belongs to one GitHub repository (`codeload.github.com`,
+`raw.githubusercontent.com`, `api.github.com/repos/…`, `ssh.github.com`, and a
+page, archive or release asset under `github.com/owner/repo/…`) reads as that
+repository. The list also applies to the address of a plugin entry, so a blocked
+repository cannot be reached through an allowed marketplace, and to **every
+redirect hop** of a download.
+
+A git address is refused when it holds a backslash or a control character, or when the host the
+URL parser reads differs from the host Git reads (the text after the last `@` of the authority),
+so a spelling cannot hide the host that is contacted from the checks.
+
+A plugin installed straight from a folder or file (`plugin install <folder>`) is a local
+source too: the install is refused when the block list names its path or `*`, or when an
+allow list is set and does not name it. Such a plugin is judged again at every load by the path
+its install manifest records, so a list set later turns it off like any other.
+
+It applies to what is already installed too: a plugin whose marketplace's recorded
+source is blocked now is not loaded (it is reported as skipped) and `plugin enable` refuses to turn it on; `plugin disable` still works.
+The key is read from your user config and the managed file only: a project or local
+file that carries it is ignored. The lists of the user and managed layers are
+joined: a layer can add to what is blocked and none can remove an entry another
+layer set.
 
 ```yaml
 plugins:
   blockedMarketplaces:
     - acme/*
     - example.com
+```
+
+### Entries bound to a ref
+
+An `{ address, ref }` entry names a repository (`owner/repo`, `owner/*` or `host/path`, never `*`, a
+bare host or a path) and a branch, tag or commit id.
+
+- **In the block list** it covers a source asked for at exactly that ref. It also covers a source
+  pinned to a commit id when the entry names a branch or tag, because a commit cannot be shown to lie
+  outside a branch without asking the host; an entry that names a commit id covers only that commit.
+  A catalog entry's `sha` counts as a pin. A source with no ref reads the default branch and is not
+  covered by an entry that names a ref: to refuse the repository, write the entry without `ref`.
+  An entry with no `ref` covers every ref, as the string form does.
+- **In the allow list** the ref is compared strictly, both ways. An entry with a ref admits only a
+  source at that ref. An entry with no ref (`owner/repo`, `owner/*`, `host/path`, as a string or as
+  `{ address }`) admits only a source with no ref: a source pinned to a branch, tag or commit id is not
+  admitted by it. To admit a pinned source, list each ref with its own `{ address, ref }` entry.
+  Entries that name no repository (`*`, a bare host, `*.host`, a path, a pattern), in either spelling, look at no ref.
+
+The ref is a branch, tag or commit id Namzu would pass to Git; anything else is refused when the
+settings load.
+
+```yaml
+plugins:
+  blockedMarketplaces:
+    - address: acme/tools
+      ref: main
+```
+
+### Pattern entries
+
+`{ hostPattern }` is a regular expression over the host of a remote source (`github.com` for a GitHub
+repository, the host a git or https address contacts), and `{ pathPattern }` one over the path of a
+folder or file source. A host pattern never matches a folder, and a path pattern never matches a remote
+source. Host matching ignores letter case; path matching follows the file system (see below).
+
+A block pattern is tried against both the host a download contacts and the repository host Namzu
+folds it into, so `^raw\.githubusercontent\.com$` blocks a raw catalogue link and `^github\.com$`
+blocks it too. An allow pattern is tried against the host actually contacted, so an address on
+`raw.githubusercontent.com` needs a pattern that admits that host.
+
+- **In the allow list** the pattern must match the **whole** host or path (it is anchored at both
+  ends), so `git\.corp\.example` does not admit `git.corp.example.evil.net`.
+- **In the block list** it matches **anywhere** in the host or path, so an unanchored pattern blocks
+  more, not less. Write `^` and `$` when you mean the whole.
+
+A pattern is refused when the settings load, and Namzu does not start with it, if it does not compile
+or is longer than 200 characters. Namzu does not try to judge from the text whether a pattern can
+backtrack for very long (`(a|a)+$`, `a*a*a*b`); it limits the match instead. Each match is cut off after
+50 milliseconds, and a host or path longer than 1,024 characters is not matched at all. In either case
+the pattern counts as unusable for that source: the block list refuses it and the allow list does not
+admit it. A pattern that reaches the check regardless of this (a settings bug) does the same.
+
+On macOS and Windows, where paths are compared without regard to letter case, `pathPattern` is too:
+`^/Users/Shared/Approved/` matches `/users/shared/approved/x` in a block list. On Linux it keeps its case.
+
+In an allow list the whole path must match, so write `^/Users/Shared/Approved/.*` (a pattern that
+ends at the folder, such as `^/work/`, admits nothing). A path is tested as Namzu resolves it
+(absolute, with `/` separators and links followed), never as typed, so a Windows pattern is written
+over `c:/approved/.*`, not `C:\\Approved\\`.
+
+Both new forms apply on every route the string forms do: adding, refreshing, installing from and
+updating a marketplace, every catalog entry's own address, a folder or file install, and an installed
+plugin at load. They are read from the user and managed files only, as the lists are.
+
+## The allow list
+
+`plugins.allowedMarketplaces` is the managed file's list of the only marketplace
+sources that may be added, refreshed or installed from. It takes the same entries
+as the block list. When it is set, a source it does not name is refused (exit 77,
+`… is not allowed`), a folder or file on this computer included unless a path entry
+or `*` names it, and an empty list admits nothing. The block list still wins over
+it. It names marketplaces: the plugins an allowed marketplace lists are not held
+to it one by one (the block list still applies to each), and a download's redirect
+hops are checked against the block list only, since a host legitimately hands a
+download to a content host. A plugin installed from a marketplace the list no
+longer names is not loaded and cannot be turned on. It is read from the managed
+file only: a user, project or local file that carries it has it dropped.
+
+`plugins.disableLaunchSources: true`, also managed-only, makes the launch flags that
+add plugins or tool servers for one run exit 64: `--plugin-dir` and `--mcp-config`
+(`--plugin-dir is turned off by your organization settings.`), so nothing can be
+added around the two lists. `--strict-mcp-config` alone only removes servers and
+stays allowed. A `--settings` layer that carries `mcpServers` is refused the
+same way (it names `--settings`, and the run does not start); other `--settings`
+values are unaffected.
+
+With either list set, an installed plugin whose marketplace is not recorded on this
+computer, or whose record cannot be read, is not loaded and the plugin says its
+source cannot be checked: with a list active, a source nobody can read is not
+assumed to be allowed. A plugin installed from a folder or file is still judged by
+the path its install manifest records. With no list set nothing changes.
+
+```json
+{ "plugins": { "allowedMarketplaces": ["acme/*", "git.corp.example"], "disableLaunchSources": true } }
+```
+
+## The customisation lock
+
+`plugins.lockCustomization`, managed-only like the two above, limits what a session customises itself
+from to **plugin, managed and built-in sources**. It is `true` (every surface below), `false`, or a
+list of the surfaces to lock:
+
+| Surface | What a locked session stops using |
+|---|---|
+| `skills` | skills and custom commands from `~/.namzu`, `~/.agents` and the project's `.namzu/skills`, `.namzu/commands`, `.agents/skills` and `skills/` |
+| `agents` | agent files from `~/.namzu/agents` and the project's `.namzu/agents` |
+| `hooks` | hook entries from the user, project and local files, a profile and a launch layer (`--settings`), and the hooks of a skill or agent file of the person's or the project's |
+| `servers` | `mcpServers` from the user, project and local files, the project's `.mcp.json`, a profile and a launch layer (`--settings`); `--mcp-config` is refused (exit 64) while it is locked |
+
+What stays: the managed file's own entries and servers, what plugins ship (their skills, commands,
+agents, hook entries and servers, judged by the marketplace lists above) and the built-in skills. A
+name that is not one of the four surfaces is refused when the settings load: it would lock nothing.
+A list that names some surfaces leaves the others as they were. The setting is dropped from the user,
+project and local files, so none of them can unset it. `--plugin-dir` is not part of the lock: a launch folder is judged by no list, so a person can still
+carry their own skills, agents, hooks and servers in with it. Set `plugins.disableLaunchSources: true`
+as well to close that. It composes with the marketplace lists: they
+decide which plugins may exist, this decides that nothing else customises the session.
+
+`namzu skills list`, `namzu mcp list`, `namzu hooks` and `/status` say which surfaces are locked, so a
+missing skill or server is not a mystery.
+
+```json
+{ "plugins": { "allowedMarketplaces": ["acme/*"], "lockCustomization": ["skills", "hooks", "servers"] } }
 ```
 
 ## Tests

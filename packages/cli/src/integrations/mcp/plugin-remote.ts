@@ -20,11 +20,13 @@ import type { PluginManifest, PluginRemoteMCPServerConfig, Toolset } from '@namz
 import { deferred } from '@namzu/sdk'
 
 import type { PluginConfig, PluginScope } from '../../config/schema.js'
+import type { SourcePolicy } from '../plugins/fetch/policy.js'
 import {
 	type InstalledCandidate,
 	loadInstalledManifest,
 	planInstalledPlugins,
 	readInstalledManifest,
+	sourcePolicyOf,
 } from '../plugins/installed-source.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { isTrusted } from '../trust/store.js'
@@ -152,6 +154,7 @@ export async function readInstalledRemoteServers(options: {
 	readonly cwd: string
 	readonly projectTrusted: boolean
 	readonly allowedScopes: readonly PluginScope[]
+	readonly policy?: SourcePolicy
 }): Promise<InstalledRemoteRead> {
 	const plan = planInstalledPlugins(options)
 	const servers: PluginRemoteServer[] = []
@@ -220,13 +223,22 @@ export async function readFolderRemoteServers(options: {
 		cwd: options.cwd,
 		projectTrusted: trusted,
 		allowedScopes: options.plugins.allowedScopes ?? ['project', 'user'],
+		policy: sourcePolicyOf(options.plugins),
 	})
 }
 
 /** The names of the environment variables a server's headers read, for the approval screen. */
 export function headerVariablesOf(server: PluginRemoteServer): readonly string[] {
+	return variablesInHeaders(server.spec?.headers)
+}
+
+/** The environment variable names the header values of a remote server read, sorted. */
+export function variablesInHeaders(
+	headers: Readonly<Record<string, unknown>> | undefined,
+): readonly string[] {
 	const found = new Set<string>()
-	for (const value of Object.values(server.spec?.headers ?? {})) {
+	for (const value of Object.values(headers ?? {})) {
+		if (typeof value !== 'string') continue
 		for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
 			if (match[1]) found.add(match[1])
 		}

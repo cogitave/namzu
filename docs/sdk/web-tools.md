@@ -56,6 +56,31 @@ it is one of the above (a public one passes: that is what the prefixes are
 for), plus the local-use NAT64 prefix `64:ff9b:1::/48`, which is refused whole
 because its embedded address has no fixed position.
 
+`privateAddressProblem(hostname, { resolve?, signal?, proxied? })` is the same check for a caller
+that does its own fetching (a plugin download, a hooks module's `$.http.fetch`): it
+resolves the name, returns the sentence for the first private answer, and fails
+closed for a name that cannot be resolved or resolves to nothing. Such a caller
+calls it for the first address and for every redirect hop. Behind a proxy (`proxied: true`,
+which `proxyConfigured(env, host)` reads from `HTTPS_PROXY` or `HTTP_PROXY` holding an http or https address, unless `NO_PROXY` names `host`; `ALL_PROXY` and socks addresses do not count) a name
+this machine cannot resolve is not refused, since the proxy resolves it; a literal address,
+and a name that does resolve here to a private address, still are.
+
+## What `web_search` takes
+
+| Field | |
+| --- | --- |
+| `query` | What to search for. |
+| `limit` | Optional. How many results to return (1 to 25). |
+| `allowed_domains` | Optional. Only results from these domains. A domain also covers its subdomains; `www.`, a scheme, a path and case are ignored. |
+| `blocked_domains` | Optional. Never results from these domains, same matching. |
+
+A call that sets both lists (each non-empty) is refused before any search with `Error: Cannot specify both allowed_domains and blocked_domains in the same request`; each works alone. The tool filters the
+hits by their URL host itself, so any backend works; it asks for up to three
+times `limit` (at most 50) when a filter is set so `limit` is still met, and it
+passes `allowedDomains` and `blockedDomains` on the `WebSearchRequest` for a
+backend that can filter natively. A filtered search can still return fewer than
+`limit` results. A hit whose URL cannot be read is dropped when a filter is set.
+
 ## What it returns
 
 1. The request asks for `Accept: text/markdown, text/html, */*`.

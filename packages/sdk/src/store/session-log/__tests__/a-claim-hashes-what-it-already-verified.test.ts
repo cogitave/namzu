@@ -108,6 +108,8 @@ async function outcome(open: () => DiskSessionLog, file: string, holder: string)
 	}
 }
 
+const REAL_LOG_IO_MS = 30_000
+
 describe('a claim in a process that already verified the log', () => {
 	it('parses only what was appended since, however long the log is', async () => {
 		const counts: { first: number; again: number; afterAppend: number }[] = []
@@ -351,46 +353,57 @@ describe('a claim in a process that already verified the log', () => {
 		expect(remembered).toEqual(forgotten)
 	})
 
-	it('hashes every byte: a same-length change anywhere is refused at a claim, at every position tried', async () => {
-		const { file, open } = await written(24)
-		await claimAndRelease(open())
-		const original = await readFile(file)
-		const lineStarts: number[] = [0]
-		for (let i = 0; i < original.length - 1; i++) if (original[i] === 0x0a) lineStarts.push(i + 1)
-		// The last line has no successor to vouch for it; every other line does.
-		for (const start of lineStarts.slice(0, -1).filter((_, i) => i % 3 === 0)) {
-			const altered = Buffer.from(original)
-			// A digit of the record's own `ts` year, which keeps the line valid JSON of the same length.
-			const at = altered.indexOf('"ts":"20', start) + 7
-			altered[at] = altered[at] === 0x32 ? 0x31 : 0x32
-			await writeFile(file, altered)
-			await expect(open().claim({ holder: 'x', ttlMs: 10 })).rejects.toBeInstanceOf(
-				SessionLogIntegrityError,
-			)
-			await writeFile(file, original)
-			expect(await claimAndRelease(open(), 'again')).toBeLessThanOrEqual(30)
-		}
-	})
+	// The next two write and re-read real log files on disk (about 5 MiB and many claims), which take
+	// well under a second on an idle machine but have gone past 5 s on a loaded one with nothing
+	// wrong, so they get a longer budget. A hang still fails, at 30 s.
+	it(
+		'hashes every byte: a same-length change anywhere is refused at a claim, at every position tried',
+		{ timeout: REAL_LOG_IO_MS },
+		async () => {
+			const { file, open } = await written(24)
+			await claimAndRelease(open())
+			const original = await readFile(file)
+			const lineStarts: number[] = [0]
+			for (let i = 0; i < original.length - 1; i++) if (original[i] === 0x0a) lineStarts.push(i + 1)
+			// The last line has no successor to vouch for it; every other line does.
+			for (const start of lineStarts.slice(0, -1).filter((_, i) => i % 3 === 0)) {
+				const altered = Buffer.from(original)
+				// A digit of the record's own `ts` year, which keeps the line valid JSON of the same length.
+				const at = altered.indexOf('"ts":"20', start) + 7
+				altered[at] = altered[at] === 0x32 ? 0x31 : 0x32
+				await writeFile(file, altered)
+				await expect(open().claim({ holder: 'x', ttlMs: 10 })).rejects.toBeInstanceOf(
+					SessionLogIntegrityError,
+				)
+				await writeFile(file, original)
+				expect(await claimAndRelease(open(), 'again')).toBeLessThanOrEqual(30)
+			}
+		},
+	)
 
-	it('re-checks a log longer than one read chunk, records spanning chunk boundaries included', async () => {
-		// About 5 MiB in lines of about 2.5 KiB: several 1 MiB reads, lines straddling each boundary.
-		const body = 'x'.repeat(2400)
-		const { file, open } = await written(2000, `${body}-`)
-		expect((await stat(file)).size).toBeGreaterThan(4 * 1024 * 1024)
-		await claimAndRelease(open())
-		expect(await claimAndRelease(open())).toBeLessThanOrEqual(2)
-		const text = await readFile(file, 'utf8')
-		for (const index of [1, 420, 421, 1000, 1700]) {
-			const marker = `"title":"${body}-${index}"`
-			expect(text.includes(marker)).toBe(true)
-			await writeFile(file, text.replace(marker, `"title":"${body}_${index}"`))
-			await expect(open().claim({ holder: 'x', ttlMs: 10 })).rejects.toBeInstanceOf(
-				SessionLogIntegrityError,
-			)
-			await writeFile(file, text)
-			expect(await claimAndRelease(open(), 'ok')).toBeLessThanOrEqual(2000)
-		}
-	})
+	it(
+		're-checks a log longer than one read chunk, records spanning chunk boundaries included',
+		{ timeout: REAL_LOG_IO_MS },
+		async () => {
+			// About 5 MiB in lines of about 2.5 KiB: several 1 MiB reads, lines straddling each boundary.
+			const body = 'x'.repeat(2400)
+			const { file, open } = await written(2000, `${body}-`)
+			expect((await stat(file)).size).toBeGreaterThan(4 * 1024 * 1024)
+			await claimAndRelease(open())
+			expect(await claimAndRelease(open())).toBeLessThanOrEqual(2)
+			const text = await readFile(file, 'utf8')
+			for (const index of [1, 420, 421, 1000, 1700]) {
+				const marker = `"title":"${body}-${index}"`
+				expect(text.includes(marker)).toBe(true)
+				await writeFile(file, text.replace(marker, `"title":"${body}_${index}"`))
+				await expect(open().claim({ holder: 'x', ttlMs: 10 })).rejects.toBeInstanceOf(
+					SessionLogIntegrityError,
+				)
+				await writeFile(file, text)
+				expect(await claimAndRelease(open(), 'ok')).toBeLessThanOrEqual(2000)
+			}
+		},
+	)
 
 	it('re-checks through a medium that cannot scan, with the same answers', async () => {
 		const { file, open } = await written(60)

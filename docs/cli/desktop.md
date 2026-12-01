@@ -94,6 +94,13 @@ builds that must not touch a real profile start with `--user-data-dir=<folder>`.
 
 The installed app is self-contained under `resources/`:
 
+- `app.asar` carries the main process's runtime dependencies as `dependencies` of the staged
+  `package.json`, listed in `RUNTIME_DEPENDENCIES` in `scripts/stage-installer.mjs`. tsc emits bare
+  imports and nothing bundles main, so a package imported as a value from `src/main` (such as
+  `@namzu/computer-use`) must be in that list and under `dependencies` in `package.json`; a test
+  fails otherwise. A `workspace:*` range is written as the sibling package's own version, and staging
+  stops unless `node_modules/@namzu/computer-use/dist/index.js` is in the staged app.
+
 - `cli/` is `@namzu/cli` with its workspace and npm dependencies as a flat, link-free
   `node_modules`. `app.isPackaged` makes the app run `resources/cli/dist/bin.js` on
   Electron's own Node (`ELECTRON_RUN_AS_NODE`), exactly as before; an explicit
@@ -342,7 +349,7 @@ install; restrict who has `contents: write`, and sign the installer before wide 
 
 ### Computer use on this PC
 
-Desktop starts the engine as `namzu acp --desktop`, and that path mounts the host `computer_use` tool, so an agent in a Desktop conversation can look at and drive this PC the way the terminal can (`packages/cli/src/commands/acp.ts`, `CliAcpRuntimeOptions.computerUse`). A plain `namzu acp` client does not get it. Nothing about the approvals changes: the first look at the screen in a conversation is asked about, every action still follows the conversation's permission mode, and the host's `Escape` stops it. A conversation with a Pal keeps the Pal's own computer behind the same tool name and does not also get the PC's. When this device cannot offer computer use (the helper did not start, or the provider cannot return images), the tool is listed with the reason and the agent says so when it is asked. When an application needs the real keyboard and mouse for a moment while you are using them, Desktop shows a card, "Let <app> use your keyboard and mouse for a moment?", with two answers, "Allow this app" and "Not now". It travels as the permission request `namzu acp` already sends (a call named `screen_moment`, marked `alwaysAsk`; `packages/cli/src/commands/acp-screen-question.ts`), so "Allow for this conversation" never answers it and the card offers no such choice: Desktop never answers it for you. A yes is remembered by the foreground ladder for that application until the conversation ends (`packages/computer-use/src/foreground/ladder.ts`), so the same application is not asked again, and another application is. Enter and Esc both say "not now" (you are probably typing), and only Ctrl+Enter or the button allows it. As in the terminal, the question has no timeout of its own: it stays until you answer or the reply stops; when nobody can answer (the connection fails) Namzu waits for a still moment instead, and a stopped reply counts as no. The retry of a paused reply does not carry this channel. This is separate from the Pal computer below.
+Desktop starts the engine as `namzu acp --desktop`; that mode answers consent questions (plugin install, marketplace add, MCP approval, settings writes) from what its stdio says, so it refuses to start in a process a running session started (the session-child marker), such as a model's own shell, and a session's shell command that runs it is refused before it starts by the command-line floor (a guard, not a sandbox: a detached process with a cleared environment is not seen, and on Windows and macOS clearing the marker alone is enough; see [Permission layers](permission-layers.md)). That path mounts the host `computer_use` tool, so an agent in a Desktop conversation can look at and drive this PC the way the terminal can (`packages/cli/src/commands/acp.ts`, `CliAcpRuntimeOptions.computerUse`). A plain `namzu acp` client gets it too when the person turned computer use on, with nobody to ask: anything that needs a person is refused at once (see [Computer use settings](computer-use-settings.md#every-entry-point-reads-it)). Nothing about the approvals changes: the first look at the screen in a conversation is asked about, every action still follows the conversation's permission mode, and the host's `Escape` stops it. A conversation with a Pal keeps the Pal's own computer behind the same tool name and does not also get the PC's. When this device cannot offer computer use (the helper did not start, or the provider cannot return images), the tool is listed with the reason and the agent says so when it is asked. When an application needs the real keyboard and mouse for a moment while you are using them, Desktop shows a card, "Let <app> use your keyboard and mouse for a moment?", with two answers, "Allow this app" and "Not now". It travels as the permission request `namzu acp` already sends (a call named `screen_moment`, marked `alwaysAsk`; `packages/cli/src/commands/acp-screen-question.ts`), so "Allow for this conversation" never answers it and the card offers no such choice: Desktop never answers it for you. A yes is remembered by the foreground ladder for that application until the conversation ends (`packages/computer-use/src/foreground/ladder.ts`), so the same application is not asked again, and another application is. Enter and Esc both say "not now" (you are probably typing), and only Ctrl+Enter or the button allows it. As in the terminal, the question has no timeout of its own: it stays until you answer or the reply stops; when nobody can answer (the connection fails) Namzu waits for a still moment instead, and a stopped reply counts as no. The retry of a paused reply does not carry this channel. This is separate from the Pal computer below.
 
 #### One question per application, the working pill, and what the model saw
 
@@ -979,9 +986,9 @@ A notification holds the project's name as its title and one fixed sentence as i
 | *Task complete* | `notifyTaskComplete` | Off, Banner (Banner) |
 | *Long response time* (under Task complete) | `notifyLongReplySeconds` | whole seconds, 5 to 3600 (30; shown as the placeholder, an empty box is the default) |
 | *Response errors* | `notifyError` | Off, Banner (Banner) |
-| *Notification sound* | `notificationSound` | System sound, None (None) |
+| *Notification sound* | `notificationSound` | System sound, None (System sound) |
 
-*Questions* is drawn (`DESKTOP_ASKS_QUESTIONS` in `renderer/settings-model.ts` is on): a conversation in this app asks with [a question card](#a-question-the-agent-asks-you). *Badge only* is the count on the icon without a system notification; *Banner* is the system notification and, as before, the count too; *Off* is neither. A banner needs no Draw attention; the count does, so the page greys *Badge only* in the Permission requests and Questions lists while Draw attention is off (a value already saved stays shown). A banner shows only the project's name, your system's do-not-disturb setting applies to it, and the terminal app has its own sound switch under Terminal. Task complete has no *Badge only* because the icon count means "needs you", and a finished reply does not; the finished-but-unread mark is the separate sidebar marker. *Response errors* keeps its own row rather than joining Task complete: an error is not "finished and waiting for you", it is announced at any length, and joining them would turn errors off for a person who only wanted fewer long-reply banners. *Long response time* is the old fixed 30 seconds as a setting: a reply that finishes in fewer seconds never notifies; one that ran exactly that long does. It is greyed while Task complete is Off. The old row names stay as search words (*Permission requests and questions*, *Finished long responses*). The default of *Notification sound* stays None, as the old switch was off, though the system sound is the usual default elsewhere.
+*Questions* is drawn (`DESKTOP_ASKS_QUESTIONS` in `renderer/settings-model.ts` is on): a conversation in this app asks with [a question card](#a-question-the-agent-asks-you). *Badge only* is the count on the icon without a system notification; *Banner* is the system notification and, as before, the count too; *Off* is neither. A banner needs no Draw attention; the count does, so the page greys *Badge only* in the Permission requests and Questions lists while Draw attention is off (a value already saved stays shown). A banner shows only the project's name, your system's do-not-disturb setting applies to it, and the terminal app has its own sound switch under Terminal. Task complete has no *Badge only* because the icon count means "needs you", and a finished reply does not; the finished-but-unread mark is the separate sidebar marker. *Response errors* keeps its own row rather than joining Task complete: an error is not "finished and waiting for you", it is announced at any length, and joining them would turn errors off for a person who only wanted fewer long-reply banners. *Long response time* is the old fixed 30 seconds as a setting: a reply that finishes in fewer seconds never notifies; one that ran exactly that long does. It is greyed while Task complete is Off. The old row names stay as search words (*Permission requests and questions*, *Finished long responses*). The default of *Notification sound* is System sound, the same as the other desktop app; a file that already saved None keeps it, and a file written by the old on-or-off switch keeps what that switch said.
 
 Saved before these rows: `storedDesktopSettings` reads the four old switches (`notifyNeedsYou`, `notifyFailed`, `notifyFinished`, `notifySound`) when the new key is missing. On becomes Banner and off becomes Off, except that a permission request or question switched off keeps *Badge only* while the icon count was still on, since the old banner switch never touched the count (it reads Off when the count was off too). A sound switch on becomes System sound. A file with none of these keys loads the old defaults exactly; a saved new key wins over an old switch, and the old keys are dropped at the next write. `SystemNotices.needsYou(permission, question)` takes the two waiting sets and raises a banner for each only at its Banner level; the 30-second constant (`FINISHED_NOTICE_AFTER_SECONDS`) is now only the default, and main passes the saved seconds to `finishedAfterMs`.
 
@@ -2044,7 +2051,8 @@ does not yet run an autonomous background loop, Pal Team or external channel ada
 
 The app opens in its dark appearance. **Settings ▸ Appearance** offers light,
 system and dark, and the interface font; the local choices survive window reload. The
-two-row wordmark and phosphor-green accents match the operator CLI. Menu,
+phosphor-green accents match the operator CLI; the sidebar's own word Namzu is plain serif text
+(see [One band at the top](#one-band-at-the-top)). Menu,
 panel and message transitions respect the system reduced-motion preference.
 In the project and engine pickers the arrow keys only move the highlight; Enter,
 Space or a click chooses and closes. Dark-theme muted text, placeholders, control
@@ -2104,7 +2112,7 @@ focus when the rail and the foot swap keeps it. Opening or closing the sidebar m
 exactly the width that changes (288 px open, 48 px collapsed). In a window of 767 px or less the sidebar is an
 overlay beside the rail (its left edge is the rail's right edge, 48 px from the window's, and it is placed over the whole grid so it never starts a rail's width further in) that starts under the 36 px header band, so the band's menu, toggle, back, forward and title stay in view and reachable while it is open (the scrim leaves the band undimmed), and the foot is not drawn. The sidebar's header and the top bar's hairline end on
 one line: both are 36 px, with the strip of tabs and without it, and in Settings (see
-[The frame's numbers](#the-frames-numbers)). The wordmark keeps its size (two rows, 22 px high, inside the 36 with 7 above and below), and the menu button around it is 28 px high. Home
+[The frame's numbers](#the-frames-numbers)). The sidebar's band holds the word Namzu at its left and the search at its right (see [One band at the top](#one-band-at-the-top)). Home
 owns the chat and blank composer. Spaces, Scheduled and Plugins are not on the rail:
 a destination that cannot open is not drawn (no disabled button, no "coming soon"), and
 each returns when it exists. Plugins is still reached from the composer's + menu. When
@@ -2172,15 +2180,12 @@ shown as an error (no frame carries the banner, `e2e/sidebar-startup-stability.t
 made again when the start settles, where a real failure is shown. Rows carry a
 `data-sidebar-key` (`project:`, `conversation:`, `pal:` and `heading:` plus the id) so a test can follow
 them frame by frame (`e2e/sidebar-startup-stability.test.mjs`). There is no Scheduled destination on the rail yet.
-The sidebar brand (the wordmark with a small green "Beta" badge after it) opens its
-workspace menu. The labelled New conversation row is the primary
-creation action, rather than duplicating it across icon groups.
+The sidebar has no brand button, no "Beta" badge and no workspace menu: the labelled New conversation row is the
+primary creation action, rather than duplicating it across icon groups.
 The rail has the sidebar's own surface (`--chrome` is `--sidebar`), so the sidebar, the rail and the menu
 row are one fill, one step darker than the conversation page in the dark theme (`#121212` against `#181818`; in the light theme `#fbfbfb` against `#ffffff`), and a 1px line (`--sidebar-border`) on the right edge of the sidebar, or of the rail
 while the sidebar is collapsed, separates them from the conversation. No corner is rounded and nothing
-casts a shadow; the Plugins destination follows the same layout. A smaller sidebar wordmark
-sits over an ordered pixel accent that fades across the full sidebar header
-width. The accent stays inside that header and does not receive pointer input.
+casts a shadow; the Plugins destination follows the same layout. The sidebar header carries no pixel accent.
 The selected destination uses a filled icon and a neutral rounded background.
 Hover, press and selection transitions are brief and respect reduced motion.
 Navigation uses rounded stock outline icons and filled selected variants;
@@ -2479,7 +2484,7 @@ tabular set, so the places listed here really do draw every digit at one width.
 ## Typefaces
 
 The app draws with its own typefaces, so every platform shows the same letters at the same weights.
-Three variable files and one static file ship in `packages/desktop/public/fonts/` (built to
+Four variable files and one static file ship in `packages/desktop/public/fonts/` (built to
 `dist/renderer/fonts/`, inside the application's own files):
 
 | File | Face | Used for |
@@ -2488,6 +2493,7 @@ Three variable files and one static file ship in `packages/desktop/public/fonts/
 | `Geist-Italic-wght.woff2` | Geist italic, weight 100 to 900 | emphasis in replies |
 | `GeistMono-wght.woff2` | Geist Mono, weight 100 to 900 | code, tool output, diffs and the terminal |
 | `GeistPixel-Square.woff2` | Geist Pixel, shape Square, weight 400 | the display voice: the project's name in the home heading (see [The display face](#the-display-face)) |
+| `GeistSerifVF.woff2` | Geist Serif, weight 100 to 900 | the document serif: the word Namzu at the top of the sidebar, the title of Customize and the headings of a document page (see [The brand face](#the-brand-face)) |
 
 They are release v1.9.2 of the type project's own files, unmodified. `theme.css` loads them with
 `@font-face` and `font-display: block`, so text is held back for the few milliseconds a local file takes
@@ -2596,8 +2602,8 @@ window gets the focus.
 | Run on startup | `runOnStartup`: off | Desktop app; Windows and macOS, installed app only | `app.setLoginItemSettings`, then reads `app.getLoginItemSettings` back. The switch shows the system's answer. A refused change puts the saved wish back and says so under the row; a startup entry changed outside Namzu is adopted as the wish the next time it is read. Linux has no installer and no autostart file, so the row is not drawn there. An app run from source never registers itself (it would register the development runtime). |
 | System tray (Menu bar on macOS) | `systemTray`: on | Desktop app | A tray icon with **Open Namzu** and **Quit Namzu**; a click opens a window (`tray-controller.ts`). While the icon is up, closing the last window leaves Namzu running, no longer asks about a running reply (it keeps going) and a closed window comes back from the saved layout, as on macOS. Off, or when the icon could not be drawn (the row says so), closing the last window quits as before. The icon is Namzu's own mark (`tray-icons.ts`) in a dark or a light tile chosen from the system's theme, with a picture for each screen scale (16, 20, 24 and 32 pixels on Windows), and it is drawn again when the system theme changes; when it cannot be made the executable's icon is used. Neither the icon nor its menu ever carries extension state: no dot and no extension rows. An instance started with its own `--user-data-dir` (a test copy) is a test profile (`test-profile.ts`): its tooltip and window title read `Namzu (test: <folder name>)`, its tray icon has a small orange dot (`tray-mark.ts`); the flag naming the usual folder changes nothing. A second launch of the normal profile still focuses the window already open (the single-instance lock is per user-data folder). |
 | Keep computer awake | `keepAwakeAppOpen`: off | Desktop app | `powerSaveBlocker` `prevent-app-suspension` for as long as Namzu runs: the computer does not sleep on its own, the screen still can. The per-conversation *Keep computer awake* in a conversation (display sleep) is separate and unchanged. |
-| Keep computer awake while Namzu works | `keepAwakeWhileWorking`: off | Agent | The same blocker, held while at least one conversation has a reply running or waiting for an answer (`operator.runningReplies()`, looked at on every conversation state change and again right after it, because a conversation reports its end while it still counts as running), released when none has. Its own blocker, so it never lets go of the one above. It sits in Agent because it follows the work, not the window. |
-| Keep awake on battery power | `keepAwakeOnBattery`: off | Agent, indented under the one above, disabled while that is off | While working and on battery (`powerMonitor.isOnBatteryPower`, and the `on-battery` and `on-ac` events), no block unless this is on. |
+| Keep computer awake while Namzu works | `keepAwakeWhileWorking`: on | Agent | The same blocker, held while at least one conversation has a reply running or waiting for an answer (`operator.runningReplies()`, looked at on every conversation state change and again right after it, because a conversation reports its end while it still counts as running), released when none has. Its own blocker, so it never lets go of the one above. It sits in Agent because it follows the work, not the window. |
+| Keep awake on battery power | `keepAwakeOnBattery`: on | Agent, indented under the one above, disabled while that is off | While working and on battery (`powerMonitor.isOnBatteryPower`, and the `on-battery` and `on-ac` events), no block unless this is on. |
 | Pause downloads on metered connections | `pauseOnMetered`: on | Desktop app; Windows only | Windows PowerShell asks for the internet connection's cost (`NetworkCostType`; `Fixed` and `Variable` are metered), at start and every five minutes (`metered-network.ts`). While metered the app does not start a download by itself: updates are found but not downloaded (the **Download** button still works) and the engine feed is not asked. A failed question reads as unknown and nothing waits on a guess. The row says what the system answered. The query was written from the Windows Runtime's documented API and has not been run on Windows in this lane. |
 | Quick Entry keyboard shortcut | `quickEntryShortcut`: `Ctrl+Alt+N` (empty is off; not Ctrl+Alt+Space, which another desktop assistant often holds on Windows) | Desktop app; every system | A global shortcut (`globalShortcut`, held by `shortcut-controller.ts`). Pressing it opens a small frameless box near the top of the screen with one line to type in (`quick-entry-page.ts`, a page with its own two-call preload, `quick-entry-preload.cts`). Enter keeps the line and brings an app window forward; the window starts a new conversation with it in the project the last conversation used, or on Home, and sends it. Escape, losing focus or pressing the shortcut again closes the box. If no window is open (the tray keeps Namzu running) one is opened and asks for the waiting line when it is up (`takePendingEntries`). Keys another program holds are not registered and the row says so; clearing removes the shortcut at once. A new conversation reads its saved choices for a moment, so the line waits for them (up to 10 seconds). If the message cannot be sent by then (no model connected), the line stays in the message box. |
 | Dictation shortcut | `dictationShortcut`: `ctrl-d` (`ctrl-shift-d` or `off`) | Desktop app | A key handler in the window, only while typing in the message box: it starts and stops voice input the way the microphone button does, and only when that button would work (voice input set up, a conversation open). The composer had no voice key before, so Ctrl+D is the default for lack of an existing key. |
@@ -2623,9 +2629,11 @@ off, then the graceful shutdown.
   shares and which `NAMZU_HOME` sets for both; there is no artifacts store. Moving it from Desktop alone
   would split the app from the command line's conversations, trust list and schedules. The place is shown
   and can be opened and copied under About, Data folders.
-- *Only on this computer* (`SET-243`): Desktop has no scheduled-task feature and starts no scheduler. The
-  scheduler is the command line's (`schedule service install` makes an operating system service that runs without
-  any window), so a switch here would describe nothing the app does. No row, no read-only line.
+- *Only on this computer* (`SET-243`): Desktop starts no scheduler. The scheduler is the command line's
+  (`schedule service install` makes an operating system service that runs without any window), so a switch
+  here would describe nothing the app does. No row, no read-only line. The app reads scheduled jobs and pauses,
+  resumes, runs and deletes them through the command line's own rules (see [Scheduled jobs, read only](#scheduled-jobs-read-only)
+  and [Scheduled jobs, four actions](#scheduled-jobs-four-actions)); its screen is [Scheduled tasks in Desktop](desktop-scheduled.md).
 
 **Data folders** (About, `SET-170`). Open and Copy path were already there; what was wrong were the notes.
 The Namzu home note now names `trust.json` (the engine's trust list) and scheduled tasks, and the app data
@@ -2639,8 +2647,8 @@ Shortcuts are stored as `Ctrl+Alt+Space` text: modifiers in the order Ctrl, Alt,
 
 The family has a face made of pixels, in five shapes. The app ships one, **Square**, as the display
 voice for a few large words. It is never used for a sentence, for text a person or a model wrote, or at
-a size below the title size. The serif face is not used. The app's own pixel wordmark is its own
-artwork and is unchanged.
+a size below the title size. The serif cut of the family is a separate, single-purpose face (see
+[The brand face](#the-brand-face)). The harness picker's pixel wordmark is its own artwork and is unchanged.
 
 Where it is used: the **project's name inside the home heading** ("What should we work on in
 *harbor-api*?"). The rest of the sentence stays in Geist. The app's own name is not written as large
@@ -2677,11 +2685,25 @@ and from the release archive `geist-font-v1.9.2.zip`, and both gave 28 540 bytes
 "Copyright 2026 The Geist Pixel Project Authors", which differs from the release's licence file, so
 both lines are in `fonts/OFL.txt` and the notices.
 
-Licence: Geist, Geist Mono and Geist Pixel are under the SIL Open Font License 1.1 (Copyright 2026 The
+Licence: Geist, Geist Mono, Geist Pixel and Geist Serif are under the SIL Open Font License 1.1 (Copyright 2026 The
 Geist Project Authors; Geist Pixel's file also names The Geist Pixel Project Authors). The copyright
 notice and the licence text travel with the files in `fonts/OFL.txt`, in
 `licenses/fonts-geist-OFL.txt` (copied to `dist/licenses/` by `scripts/retain-notices.mjs`) and in item 15
 of `THIRD-PARTY-NOTICES.txt`.
+
+### The brand face
+
+The document serif is **Geist Serif** (`GeistSerifVF.woff2`, 49 KB, one variable file, weight 100 to 900, from the
+same v1.9.2 release as the other faces). It sets three things: the word **Namzu** at the top of the sidebar (400),
+the title of **Customize** (400) and the headings of a **document page** (h1 to h4, weight 500, the Files pane's
+rendered Markdown). Body text, tables and code stay in the interface face. The medium weight of the headings is why
+the variable file ships and not the Regular file. `--font-document-app` is `"Geist Serif"` followed by
+`--font-serif-system` (Georgia, Iowan Old Style, Palatino Linotype, Times New Roman, serif); `--font-document` and
+`--font-brand` are that token. **Settings ▸ Appearance ▸ Interface font ▸ Your device's** points both at
+`--font-serif-system`, so no Geist Serif letter is drawn then. `src/renderer/type-scale.test.ts` names the only
+places that may use it (`.sidebar-wordmark`, `.customize-title`, the document headings), allows only weights 400 and
+500, and refuses it in any component; `index.html` draws one hidden letter in it so the file loads before the first
+paint.
 
 ## Conversation panes and windows
 
@@ -3280,16 +3302,16 @@ Right). Selecting a row scrolls the stack to that file.
 
 **The "…" menu** (the checks keep it open; it opens below or above the button, whichever has room, keeps 8 px from the
 window edge and scrolls inside itself when neither fits; in a pane under 400 px the file list rows are left out and a
-muted first line says the list needs a pane that wide): **Show files** (Ctrl+Shift+Y), **File list position**, **Group files by folder**
+muted first line says the list needs a pane that wide): **Show files** (on; Ctrl+Shift+Y), **File list position**, **Group files by folder**
 (off by default: the tree view), **Separate test, build, and generated files** (off: files are listed source first,
 then "Test files", "Build files", "Generated files"; the rules are `changes-review/file-kind.ts`, and a path
 that matches several takes generated, then build, then test), **Collapse all files**, **Expand all files** (disabled
 with "This diff is too large to expand at once. Select a file to expand it." when more than 200 files or a loaded file trips the
-rich-diff gate), **Side by side** (off; disabled with "Needs a wider pane" under 560 px of diff width, and the
+rich-diff gate), **Side by side** (on; disabled with "Needs a wider pane" under 560 px of diff width, and the
 pane then reads unified without changing the saved choice), **Word wrap** (on), **Highlight changed words** (on),
 **Hide whitespace changes** (off; only where git reads the files: the counts then ignore whitespace and a file with
 nothing else shows "Whitespace only" in place of its diff), **Refresh**, and the pane's own rows after a rule. The switches are kept in this window's local
-storage (`namzu.changes.display`); without storage they hold for the session.
+storage (`namzu.changes.display`); without storage they hold for the session. A window that already stored its switches keeps them; only a window with nothing stored starts with Show files and Side by side on.
 
 **The stack.** Each file is a section: a sticky 32 px row (chevron, file icon, path cut from the left, a note, `+N −M`,
 the viewed mark, Open file, "…") over its diff. Notes: "New file", "Deleted file", "Binary file", "Renamed from
@@ -3882,14 +3904,19 @@ A finished reply's activity line is one quiet sentence at 14 px, muted, with the
 ## One band at the top
 
 The window starts with the 36 px header band, on every platform: no strip sits above it. The sidebar's
-header (the wordmark on its dither band) is at the top left and the main header beside it, both from y 0
-to y 36. The numbers are `--frame-cluster-*` tokens in `theme.css`; `e2e/ux-one-band.test.mjs` measures
+header (the word Namzu at the left, the search at the right) is at the top left and the main header beside
+it, both from y 0 to y 36. The numbers are `--frame-cluster-*` tokens in `theme.css`; `e2e/ux-one-band.test.mjs` measures
 them in the running app at 1280 by 820.
 
 - **The left cluster** is at the main header's left, 12 px in from the sidebar's edge (from the rail's edge
   when the sidebar is collapsed): a **Menu** button, the sidebar toggle, **Back** and **Forward**, each
   28 by 28, 4 apart and centred in the band. Back and Forward are at half strength while there is nowhere
   to go. The title, or the strip of tabs, starts 12 px after the cluster.
+- **The word Namzu** is plain text, not a control, in the sidebar's band: Geist Serif at 20/28, in the
+  text colour (no green), letter-spacing -0.01em, its left edge on the rows' icon slot (x 18), with the
+  search button at the band's right end. The pixel lettering, its dither band, the Beta pill, the chevron
+  and the one-item workspace menu are gone from the sidebar. In the narrow overlay the word is in the same
+  band, in the place the brand was.
 - **The Menu button** opens one menu with **File**, **Edit**, **View** and **Window** as rows with a chevron;
   a row opens its commands to the side, its top on the row's top and 4 px from the menu. File holds
   New conversation, Start from scratch and Use an existing folder. Edit, View and Window are the items of
@@ -3900,7 +3927,7 @@ them in the running app at 1280 by 820.
   focus returns to the button (to the field that had it before, when a command ran, so Copy and Paste
   reach it). The accelerators work with the menu closed. The native menu bar stays hidden.
 - **macOS** keeps the system menu bar as the menu, so the cluster has no Menu button (three controls). The
-  traffic lights keep an 80 px inset at the sidebar header's left; with the sidebar collapsed the cluster
+  traffic lights keep an 80 px inset at the sidebar header's left (the word Namzu starts after it); with the sidebar collapsed the cluster
   starts after them and Home sits in the first row under the band the lights cover.
 - **A side panel** starts at the band's bottom edge and ends at the window's right edge, so the band runs
   the whole width of the main area over it and nothing of the panel sits under the window's own buttons.
@@ -4195,9 +4222,8 @@ by 820. The sidebar is 288 px wide including its 1 px edge line; x positions bel
 
 - **One header band, 36 px**, on the sidebar side and on the main side, with the strip of tabs or the
   conversation bar, in Settings and on every other page, and above the collapsed rail. Controls in the band
-  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The wordmark (22 px high), the
-  Beta chip and the dither band fit inside the 36 uncut; the dither squares are drawn at the band's own
-  height so they stay square.
+  are 28 high, 4 from its top and bottom; a tab is 28 high, 4 from the top. The word Namzu (20/28) fits the
+  sidebar's 36 band uncut, beside the search.
 - **The line under the header** is the main header's only: the sidebar's header draws none. The main
   header draws its 1 px line on every screen except the home screen (a new conversation with nothing in
   it, where there is nothing to separate); Settings, Plugins and Pals, which have no top bar of their own,
@@ -5363,6 +5389,55 @@ address can be removed here and edited in the file. The host methods are the opt
 `namzu/mcp/save-user-server` (`mode` add or edit, `name`, then `command` and `args` or `url`, optional `headers` for an address, and `dryRun`; a header is a name and a value written as an environment reference, `${EXAMPLE_TOKEN}` or `Bearer ${EXAMPLE_TOKEN}`, at most 20, a literal value is refused so no secret is stored, and a header never goes with a command or over `http` to another computer; on an edit, omitted `headers` keep the ones in the file, `headers: {}` clears them, and switching to a command removes them) and
 `namzu/mcp/remove-user-server`; each refuses a Pal. A host without them shows the list with no buttons.
 
+### Scheduled jobs, read only
+
+The app can read the jobs the command line's scheduler keeps, for the [Scheduled screen](desktop-scheduled.md).
+Four host methods in the optional group `scheduleView` do it, and a host that
+lists fewer than all four turns the whole group off (the app's bridge answers `null`):
+
+| Method | Takes | Answers |
+|---|---|---|
+| `namzu/schedule/jobs` | nothing | every job: id, name, state (`pending-confirmation`, `active`, `held` when its file changed outside Namzu, `paused` with who paused it, `completed`, `expired`), the schedule in words and its time zone, the folder, kind (`script`, `script+agent`), whether it has a gate, the next run, the last run and a run that is going or waiting for a person; a file that cannot be read is listed as a problem, not dropped (500 jobs and 20 problems at most) |
+| `namzu/schedule/job` | `{ id }` | one job with its prompt (8,000 characters at most), script and gate, permissions in counts and the sites a browser may reach, budget, model, who is told, the pause-after-failures limit, when it was confirmed and its counters. The confirmation digest, the folder trust record and the project config pin are not sent |
+| `namzu/schedule/history` | `{ id, limit? }` | the job's runs and changes, newest first, a run folded to its last record (`limit` is a whole number from 1 to 200, 50 by default; `more` counts what was left out) |
+| `namzu/schedule/service` | nothing | `running` (the daemon wrote its heartbeat within 90 seconds), `installed` (a service was installed and no heartbeat is fresh) or `not-installed`, with the platform and name |
+
+The reads are `commands/desktop-host-schedule.ts` over the scheduler's own store readers (`listJobs`,
+`readJob`, `readState`, `readHistory`, `readManifest`). They write nothing, take no lease, do not call the
+daemon, run no supervisor command and start no scheduler. A request names a job by id and nothing else: the id
+has to be a lowercase UUID, an unknown key is refused, and no path ever comes from the app, so the files read
+are the ones the scheduler derives from the Namzu home. A Pal's host refuses all four ("Pals do not read the host
+schedule."). Text that a run or a model wrote (a summary, a reason, a hand-off) has its control characters
+removed before it is sent and again before the app keeps it. The app side is `main/operator.ts`
+(`scheduleJobs`, `scheduleJob`, `scheduleHistory`, `scheduleService`: they check the id and limit before
+anything is sent and refuse an answer about another job than the one asked for), the typed readers are in
+`shared/schedule-protocol.ts` (mirrored from the engine's types and pinned by digest in the desktop contract),
+and the window reaches them as `scheduleJobs`, `scheduleJob`, `scheduleHistory` and `scheduleService`.
+
+### Scheduled jobs, four actions
+
+The Scheduled screen can pause, resume, run now and delete a job. Four more host methods, the optional group
+`scheduleActions`, do it; a host that lists fewer than all four turns the group off (the app's bridge answers
+`null` and the screen draws no action):
+
+| Method | Takes | What it does |
+|---|---|---|
+| `namzu/schedule/pause` | `{ id }` | `pauseJob`: an active job (or one still waiting for its first confirmation) becomes paused by the operator, and the history says so |
+| `namzu/schedule/resume` | `{ id }` | `pauseJob` with resume: only a paused job whose confirmation still holds becomes active again; one that changed since it was confirmed is refused with the line "confirm it with `namzu schedule confirm <name>`" |
+| `namzu/schedule/run` | `{ id }` | `queueRunNow`: asks a running scheduler to start the job. The job must be active and confirmed and have no run going or waiting; with no scheduler answering the answer says "run it from a terminal: `namzu schedule run <name>`" and nothing is started here |
+| `namzu/schedule/delete` | `{ id }` | `performRemove`, the part of `schedule remove` after its checks and question. A job with a run going, a run waiting for an answer or a result still being delivered is left to the terminal, where `--force` says what it throws away |
+
+They are `commands/desktop-host-schedule-actions.ts` over three functions in `schedule/commands/lifecycle.ts`
+(`pauseJob`, `queueRunNow`, `performRemove`) that the terminal commands call too, so the claim on a job, the
+confirmation digest and the permission floor mean what they mean in the terminal. Each method takes exactly
+`{ id }`: another key, a missing id or an id that is not a lowercase UUID is refused before any file is read, an
+id that names no job file is "No such job.", and a Pal's host refuses all four ("Pals do not change the host
+schedule."). The answer is one fixed shape, `{ v: 1, ok, message, state? }`: a refusal for a reason the person can
+act on is `ok: false` with one plain line, and only a request that was never valid throws. Nothing here starts a
+scheduler, confirms a job or edits one. The app side is `main/operator.ts` `scheduleAction(action, id)`, which
+checks the name against the four and the id against the UUID rule before anything is sent; the answer's shape
+is read back by `readScheduleAction` and pinned by digest in the desktop contract.
+
 ### Hooks in Settings and the trust dialog
 
 **Settings ▸ Tools** has two rows after **Tool servers**, both read from the engine's answer to "what runs by itself
@@ -5455,7 +5530,8 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/skills/create` | `name` (64), `description` (1,024), `instructions` (64 KiB), `scope`, `replace?` | `{ outcome: created, exists or failed, path?, error?, note? }`: the same checks and writer as `namzu skills create`; `exists` when the name is taken and `replace` is not true. Optional group `skillsManage` |
 | `namzu/skills/remove` | `name`, `tier` (`user` or `project`) | `{ outcome, backup?, error? }`: moves the skill's folder to `$NAMZU_HOME/backups/skills/` as `namzu skills remove` does; `outcome` is `removed` or the reason in `error` (`not-found`, `refused` for a built-in or plugin skill, `unsafe` for a link). Optional group `skillsManage` |
 | `namzu/marketplaces/preview` | `source` | `{ source, kind, remote, description?, notice, blocked? }` or `{ error }`: what an address would be, read from its text alone by the parser `namzu plugin marketplace add` uses (no network, nothing written). `remote` is true for `owner/repo[#ref]`, an `https://` repository or `marketplace.json` address or a Git address (`user@host:path`); `description` is a plain sentence (`Will add github.com/acme/tools (default branch)`); `blocked` is set only when `plugins.blockedMarketplaces` matches the address, with the same normalisation as the command. Optional group `pluginsManage`; a Pal is refused |
-| `namzu/marketplaces/add` | `source`, `scope` (`user`, `project` or `local`), `accepted` (`marketplace-v1`, the notice the person read), optional `opId` | `{ name, plugins, outcome (added, declared or already-added), warnings }`: the same checks and records as the command, through the same functions (`integrations/plugins/remote-marketplace.ts`): a folder or a `.json` file on this computer, or a repository or https address, which is fetched aside through the fetch module (phases `checking`, `downloading`, `reading` on `namzu/ops/progress`; `namzu/ops/cancel` kills Git or drops the download and removes the staging folder), read, and only then moved into place with the desktop's consent record (`by: desktop`, `marketplace-v1`, the pinned commit). A blocked address is refused before any fetch; the name rules, a changed place and a repository that is not a marketplace are refused with the command's sentences; `warnings` also carry Git LFS pointers, submodules and plugins that cannot be installed here. There is no `--ref` or `--sparse`: put a ref in the address (`owner/repo#v1`). `project` and `local` need a trusted folder. Group `pluginsManage` |
+| `namzu/marketplaces/review` | `source`, optional `opId` | `{ name, owner?, plugins, notInstallable, commit?, digest? (sha256 of the catalog file, the pin for an https address), ref?, existing? (same or other), warnings }`: reads a marketplace the way `add` does (fetched aside for a repository or an https address, a blocked address refused first) and keeps nothing, so the person sees the owner, the plugin count and the commit before anything is placed. Its own optional group `marketplaceReview`, so an engine without it leaves the app unable to add and plugin management otherwise intact. |
+| `namzu/marketplaces/add` | `source`, `scope` (`user`, `project` or `local`), `accepted` (`marketplace-v1`, the notice the person read), optional `commit` (the commit the review showed: a repository that fetches at another one, or at none, is refused), optional `digest` (the review's catalog digest: a changed catalog is refused), optional `opId` | `{ name, plugins, outcome (added, declared or already-added), warnings }`: the same checks and records as the command, through the same functions (`integrations/plugins/remote-marketplace.ts`): a folder or a `.json` file on this computer, or a repository or https address, which is fetched aside through the fetch module (phases `checking`, `downloading`, `reading` on `namzu/ops/progress`; `namzu/ops/cancel` kills Git or drops the download and removes the staging folder), read, and only then moved into place with the desktop's consent record (`by: desktop`, `marketplace-v1`, the pinned commit). A blocked address is refused before any fetch; the name rules, a changed place and a repository that is not a marketplace are refused with the command's sentences; `warnings` also carry Git LFS pointers, submodules and plugins that cannot be installed here. There is no `--ref` or `--sparse`: put a ref in the address (`owner/repo#v1`). `project` and `local` need a trusted folder. Group `pluginsManage` |
 | `namzu/marketplaces/list`, `/available`, `/update`, `/remove` | none; `marketplace`; optional `name` and `opId`; `name` and `confirm: true` | `{ marketplaces: [{ name, source, kind, lastUpdated?, autoUpdate, plugins, installed, problem? }], declaredByProject, problems }`; `{ marketplace, plugins: [{ name, id, description?, version?, author?, installable, reason?, installedAt }], warnings }` (at most 500, with why one cannot be installed here); `{ results: [{ name, outcome (updated, up-to-date, pinned or failed), plugins?, error?, message? }] }` (a repository or https marketplace is fetched aside and replaced, a marketplace pinned to a commit is not fetched, a blocked one is `failed`, and a newer plugin version it names marks that plugin `updateKnown`; a folder or file is read again); `{ outcome: removed, name, removedPlugins }`: removing a marketplace uninstalls its plugins (their data is kept) and never touches the marketplace's own folder |
 | `namzu/plugins/stage` | `path` (absolute: a folder, `.zip` or `.plugin`, from the app's dialog or a drop), optional `opId` | `{ stageId, name, version, expiresAt }`: copies the plugin aside into the engine's staging folder and reads it there, so what is shown is the copy that would run. A link, a missing path or an archive the safety checks refuse is an error. At most four stages, ten minutes each; an expired or dropped stage's copy is removed. Group `pluginsManage` |
 | `namzu/plugins/plan` | `id` (`name@marketplace`) or `stageId`, `scope`, optional `opId` | `{ planId, digest, id, name, version, layout, scope, components: { skills, commands, agents }, surface, findings, warnings, preview, installed?, loadingOn, expiresAt }`: the consent surface of the command line's install preview and its digest. `surface` lists every kind of thing the plugin runs: `hooks`, `fileHooks`, `mcpLocal` (the names of its environment variables, never their values), `mcpRemote` (origin, transport, `sendsEnv`, the header names), `modules` (a hook module, with what it declares or why it is refused), `allowedTools`, `scripts` (the first 100, with `scriptsTotal`) and `unpinnedDownload`. Runnable text is sent whole; a plugin with a runnable string over 2000 characters or a list over 100 rows is refused instead of cut. `preview` is the command's own text, ending `Surface: sha256:<digest>`. A name clash or a refusal is an error with the command's sentence. Nothing is installed. At most four plans, ten minutes each. A catalog entry that names a repository or an https archive is fetched into the staging folder first (phase `downloading`), after the block list is checked; the digest flow is the same, and `namzu/plugins/update` refuses a plugin that kept its version while its files changed |
@@ -5643,3 +5719,15 @@ red, waiting for review amber, merged purple, draft muted. The pull request is r
 (`namzu/project/pr`, the same `lookupPr` the terminal's footer uses) when the project opens, when a reply ends
 and every 90 seconds while the window is visible; `gh` missing, signed out, no pull request or a folder that
 is not a repository show nothing. Clicking it opens the pull request in the browser.
+
+## Tools in Desktop conversations
+
+A conversation in the desktop app (`namzu acp --desktop`) offers the same tools the terminal does wherever the app can show what the tool needs. `code_analysis` is on with no setting: the index is built on the model's first call, so a conversation that never asks pays nothing. `codeAnalysis.enabled: false` removes it, here as in the terminal. `open_url` is offered too, because the person is at this machine's screen. Any other ACP client gets the code index and nothing that opens a page.
+
+What the app leaves out, and why:
+
+* the schedule tool waits for the schedule card, which is a separate Desktop change;
+* plan approval, the model switch and the command tool each need a card or a composer to answer on (the app's "Plan only" mode already reads and plans);
+* goals are set in the terminal, and only the terminal drives their rounds.
+
+Both hosts read one function, `toolOptionsFromConfig` in `packages/cli/src/config/session-options.ts`, and its table `HOST_TOOL_OFFERS` lists every tool for every entry point, offered or with the reason it is not. A guard test fails when a host or a tool is missing from the table.

@@ -23,6 +23,8 @@ export interface ScheduleReviewRequest {
 	/** The entire host-computed confirmation, with invisible characters exposed. */
 	readonly fullText: string
 	readonly permissionsChange?: boolean
+	/** For a change: the `-`/`+` lines saying what differs from the job as it stands. */
+	readonly changes?: readonly string[]
 	/** The scheduler service whose home holds the job, when it is not this home. */
 	readonly service?: string
 }

@@ -26,6 +26,7 @@ import {
 	type TurnOutcomeVerdict,
 } from '../../../types/session/outcome.js'
 import type { ToolFacts } from '../../../types/tool/index.js'
+import { laterRunCovers } from './check-scope.js'
 import { WRITING_TOOLS, isVerificationCommand } from './completion-audit.js'
 
 /** A finished tool call as the ledger sees it. */
@@ -611,6 +612,13 @@ export class OutcomeLedger {
 		// Latest run of each distinct command, ordered by when it last ran.
 		this.checks.delete(key)
 		this.checks.set(key, state)
+		// A pass of a run that includes what an earlier failed run ran settles that
+		// failure: the line must not name it beside a final state that passes.
+		if (state.result === 'passed') {
+			for (const [held, check] of this.checks) {
+				if (check.result === 'failed' && laterRunCovers(key, held)) this.checks.delete(held)
+			}
+		}
 		if (this.checks.size > MAX_REMEMBERED_CHECKS) {
 			// A failing check is never the one forgotten.
 			for (const [candidate, held] of this.checks) {
@@ -639,6 +647,9 @@ export class OutcomeLedger {
 		if (facts.background === true || facts.continued === true || facts.timedOut === true) {
 			return { result: 'unsettled', ...withCode }
 		}
+		// Stopped by a signal (a job the operator or the model killed): it was cut
+		// short, not found wanting, so it neither passes nor fails.
+		if (facts.signal !== undefined && exitCode === undefined) return { result: 'unsettled' }
 		if (exitCode === undefined) {
 			return { result: call.isError === true ? 'failed' : 'unsettled' }
 		}

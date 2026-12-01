@@ -71,9 +71,13 @@ function refusesReasoningControls(error: unknown): boolean {
 	// request nor switch the controls off for the model.
 	if (/rate.?limit|too many requests|overloaded|timed? ?out|\b(429|5\d\d)\b/i.test(text))
 		return false
+	// A driver that checks the request itself before sending it (the Codex
+	// subscription driver refuses `thinking: disabled` beside any effort but
+	// `none`) refuses with a plain error that says "requires" or "would not
+	// prove"; it is a refusal of the controls all the same.
 	const names = /\b(thinking|reasoning|effort)\b/i.test(text)
 	const rejects =
-		/unsupported|not supported|unsupport|invalid|unknown|unrecogni[sz]ed|unexpected|not allowed|not permitted|does not (?:accept|support|allow)|not accept|extra inputs|bad request|\b400\b|\b422\b/i.test(
+		/unsupported|not supported|unsupport|invalid|unknown|unrecogni[sz]ed|unexpected|not allowed|not permitted|does not (?:accept|support|allow)|not accept|extra inputs|bad request|\b400\b|\b422\b|\brequires\b|would not prove/i.test(
 			text,
 		)
 	return names && rejects

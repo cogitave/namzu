@@ -499,7 +499,7 @@ rows, so the clocks of a row at `1h58m` and one at `16m08s` stay under each
 other. The clock has one fixed shape per range (`45s`, `16m08s`, `1h58m`,
 `1d02h`). As the line narrows the rows give up, together and in order, the
 phase names, then the bar shrinks from 20 to 12 to 8 to 4 cells, then the
-token number, the `Large workflow` mark, the bar, the elapsed time and last the
+token number, the `⚠ Large workflow` mark (shrinking to the bare `⚠`), the bar, the elapsed time and last the
 counter; the name is squeezed after the tokens, never below eight cells. No row
 wraps or runs past the width.
 
@@ -559,7 +559,7 @@ the declared order, a phase nothing has started in shown dim with no count and
 level 2 skips the one agent (`x to skip`), and a skipped agent does not fail its
 phase. The header adds the run's purpose after its name and, once it has ended,
 `· completed`, `· failed` or `· stopped`. At launch the conversation shows
-`● Workflow(<purpose>)` over `⎿ Running in the background · follow it with ↓ or /tasks`, and
+`● Workflow(<purpose>)` over `⎿ Running in the background · /workflows to monitor` (with `· medium size (/config)` appended when the person set a size guideline), and
 when the run ends, whatever the model is doing, `✓ Workflow <name> completed ·
 <time> · <N> agents · <tokens>` (`✗ … failed`, `■ … stopped`). See
 [Workflows in the CLI](workflows.md).
@@ -734,7 +734,8 @@ live state belongs to the rail.
   when one did. A turn that delegated nothing closes with its time alone,
   `✻ Worked for 46s · done 3:45 PM`, when it finished normally and took three seconds or more
   (time spent waiting for a permission or a question to be answered is left
-  out);
+  out of the time worked, and the line does not name the wait: `✻ Worked for
+  6m 42s · done 4:23 PM`);
   a quicker answer, or a turn that was stopped or cancelled (which already says
   how it ended), adds no line. Durations never pad the smaller unit: `1m 5s`,
   `1h 2m 3s`.
@@ -916,6 +917,15 @@ Level one          (underlined)
 │ │ a quote inside the quote
 ────────────────────────────────────────
 ```
+
+## Colour codes in command output
+
+A program that colours its output through a pipe prints SGR codes (`ESC[32m`) anyway. The model reads them as they were printed; the screen draws the colour. The live tail under a running shell command, the rows of a finished command and the `/tasks` detail view keep the foreground and background colour, bold, dim, italic, inverse and strikethrough a command set, wrap a coloured line with each row keeping the colour of its words, and carry a colour opened on one line to the lines after it. Underline is dropped, so output does not look like a link. Cursor and screen controls (clear line, cursor movement), titles and links are removed, a code cut off at the end of a line is dropped, and any other control character is shown as `\u{…}` text, never obeyed. Copying, searching and the plain screens read the text without the colour.
+
+## HTML a reply carries
+
+HTML in a reply is shown as written. A `<details>` or `<summary>` tag is ordinary text: a terminal cannot fold a section, and the tags are neither hidden nor drawn as bold. Inside a code block they stay as written, as everywhere.
+
 
 ## Tables
 
@@ -1810,6 +1820,19 @@ The terminal app speaks in the person's terms. `--json`, `namzu exec`, scheduled
 - **Launch flags**: `--provider` with a name Namzu does not know says so above the picker; `--model` with a name the provider does not list warns once the session starts; `/model` with a name it cannot find reads "No model called ... is available to you, so the model was not changed." and leaves only that line in the transcript.
 - **One glossary** (`person-terms.ts`) names the concepts: "reply" where the kernel says turn, "conversation" for session, "summarising the conversation" for compaction, "on this computer" for host. Sizes are `1.2 MB`, spans `20s`, counts are pluralised.
 
+## Prose width and the terminal progress bar
+
+Two opt-in display settings, both in your own config files (a project file cannot set them):
+
+```yaml
+tui:
+  maxProseWidth: 80        # whole number, at least 40; absent means the whole window
+  terminalProgressBar: false # on by default; false turns it off, true also turns it on under tmux, screen and a dumb terminal
+```
+
+- `tui.maxProseWidth` wraps paragraphs, headings, list items and quotes to at most that many columns on a wide terminal. Tables, code blocks and rules keep the full width. The normal transcript and the fullscreen view wrap alike. A value under 40 or one that is not a whole number is refused when the config is read.
+- `tui.terminalProgressBar` asks the terminal for its own progress indicator (OSC 9;4, as Windows Terminal, ConEmu and iTerm2 draw it): indeterminate while a reply runs, cleared when it settles and on exit. It is on in every interactive terminal (a terminal without the indicator ignores the sequence) except under tmux or screen and on a `dumb` terminal, and nothing is written when output is not a terminal; `false` turns it off, `true` turns it on in those places too. Both are also rows in `/config` (Maximum prose width, Terminal progress bar).
+
 ## The terminal title
 
 The terminal's own title (the tab or window name) says what the conversation is. It is set with
@@ -2057,9 +2080,9 @@ silently replace an installation identity.
 
 ## Terminal notifications
 
-Off by default. `tui.notifications` in a config file turns on notices written to the terminal itself (`packages/cli/src/integrations/notifications/terminal.ts`): `true` means `turn-settled` (a reply ended) and `approval-required`; a list names the events wanted, and `[]` switches all off. A third event, `idle-prompt`, is asked for by name and is not part of `true`: it says "waiting for your input" once, a minute after a turn ended, and only if nobody has pressed a key since, no permission prompt or picker is open, nothing queued or looping will start a turn by itself, and that turn's end was not announced already. Background agents, shells or workflows still running hold the notice until they finish, then it counts again (`idle.ts`; 60 000 ms). The `approval-required` notice (and the `approval_required` notification hook) goes out only when the dialog has been open for 6 s with no key pressed since it opened, retried until the person has been quiet that long, and not at all when it is answered first (`approval.ts`), so someone at the screen is never pinged. Nothing in a notice carries conversation text.
+On by default. With `tui.notifications` unset, Namzu writes notices to the terminal itself (`packages/cli/src/integrations/notifications/terminal.ts`) for `turn-settled` (a reply ended), `approval-required` and `idle-prompt`; `false` or `[]` switches all off, `true` means only `turn-settled` and `approval-required`, and a list names exactly the events wanted. An unset setting never reports a terminal that cannot show a notice; a setting you wrote does, once. `idle-prompt` says "waiting for your input" once, a minute after a turn ended, and only if nobody has pressed a key since, no permission prompt or picker is open, nothing queued or looping will start a turn by itself, and that turn's end was not announced already. Background agents, shells or workflows still running hold the notice until they finish, then it counts again (`idle.ts`; 60 000 ms). The `approval-required` notice (and the `approval_required` notification hook) goes out only when the dialog has been open for 6 s with no key pressed since it opened, retried until the person has been quiet that long, and not at all when it is answered first (`approval.ts`), so someone at the screen is never pinged. A fourth, `agent-message`, is never on unless the list names it (Settings: *Sent by Namzu*): it allows the model's `push_notification` tool to send its own one-line notice (see [The notification tool](../sdk/push-notification.md)). Apart from that one, nothing in a notice carries conversation text.
 
-`tui.notificationMethod` picks the escape sequence: `osc9` (the default; iTerm2's form, `Namzu: <text>`), `kitty` (OSC 99 in three writes: title, body, focus request), `ghostty` (OSC 777 `notify`) or `bel`. There is no automatic choice from `TERM_PROGRAM` and no iTerm2-with-bell variant; none of these is acknowledged by the terminal, so "sent" means written, not shown. The sequences end in BEL.
+`tui.notificationMethod` picks the escape sequence: `osc9` (the default; iTerm2's form, `Namzu: <text>`), `kitty` (OSC 99 in three writes: title, body, focus request), `ghostty` (OSC 777 `notify`) or `bel`. `tui.notificationMethod` stays `osc9` when unset. There is no automatic choice from `TERM_PROGRAM` and no iTerm2-with-bell variant; none of these is acknowledged by the terminal, so "sent" means written, not shown. The sequences end in BEL.
 
 ### The turn chime
 
@@ -2068,6 +2091,8 @@ On by default, and separate from the notices above: it needs no `tui.notificatio
 ## Keypad keys
 
 The message box asks the terminal for the kitty keyboard protocol (`disambiguateEscapeCodes`). The input is made raw before the question is written (`tui/index.tsx`), so a terminal that answers within a few milliseconds has its answer read as input and not echoed as `^[[?0u` onto the first screen. Under it a terminal reports each keypad key as a code of its own (`ESC [ 57414 u` for the keypad Enter), which the input library names `kpenter`, `kp0` and so on and does not treat as the main key. The stream is therefore read first (`tui/keypad-keys.ts`, installed beside the paste-marker guard) and every keypad key is rewritten into what the main key sends, so the message box, the dialogs, the pickers, the question and permission prompts and the full-screen view all see the keys they already handle.
+
+**Terminal answers are never typed.** Two things ask the terminal a question and read the answer from standard input: the kitty keyboard check at start-up (`ESC [ ? u`, answered `ESC [ ? <flags> u`) and the `auto` theme's background colour query (`ESC ] 11 ; ?`, answered `ESC ] 11 ; rgb:... BEL`). Each listens only briefly (the keyboard check for 200 ms), and a busy start can outlast that; the answer would then reach the key parser and `[?0u` would be typed into the message box. The stream is read first by `tui/terminal-reply-filter.ts`, which drops both answer shapes whenever they arrive, including an answer split across two reads (an `ESC` at the end of a read is held for 30 ms, the rest of an answer for up to 2 s, then released unchanged). While something is waiting for its answer (a `data` listener on the stream) the bytes pass untouched. Only these two shapes are dropped: `ESC [ ? <digits> u` and `ESC ] 11 ; ...` are never keys, while `ESC [ 1 ; 5 R` and the other modified function keys are left alone.
 
 - The keypad Enter is Enter and sends the message; with Shift it is Shift+Enter.
 - The keypad digits, `.`, `/`, `*`, `-`, `+`, `=` and `,` type that character.

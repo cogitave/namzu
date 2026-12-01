@@ -297,7 +297,7 @@ export function hooksCheck(config: NamzuCliConfig): DoctorCheck {
 						allowedScopes: config.plugins.allowedScopes ?? ['project', 'user'],
 						autoDiscovery: config.plugins.autoDiscovery ?? true,
 						trusted,
-						enabled: (plugin) => settings.read(plugin),
+						enabled: (plugin) => settings.read(plugin, plugin.scope !== 'project'),
 					})
 				} catch {
 					plugins = undefined

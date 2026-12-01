@@ -64,7 +64,7 @@ function topLevelCommandExists(name: string): boolean {
 }
 
 describe('the built-in skills', () => {
-	it('ships the seventeen built-in skills, and not the retired verify-change', () => {
+	it('ships the eighteen built-in skills, and not the retired verify-change', () => {
 		expect(builtinSkillDirs()).toEqual([
 			'batch',
 			'browser-automation',
@@ -83,6 +83,7 @@ describe('the built-in skills', () => {
 			'simplify',
 			'skill-creator',
 			'update-config',
+			'workflow-authoring',
 		])
 		for (const retired of Object.keys(RETIRED_BUILTIN_SKILLS))
 			expect(builtinSkillDirs()).not.toContain(retired)
@@ -288,6 +289,7 @@ describe('the built-in skills', () => {
 			'web_fetch',
 			'wait_for_task',
 			'present_file',
+			'workflow',
 		])
 		const problems: string[] = []
 		for (const dir of builtinSkillDirs()) {
@@ -315,8 +317,9 @@ describe('the built-in skills', () => {
 			)
 			if (!isInvocableBy(skill, 'model')) continue
 			// Offered only where Agent and both web tools exist; where the manifest is
-			// over budget it is named, not described, and stays loadable.
-			if (dir === 'deep-research') continue
+			// over budget it is named, not described, and stays loadable. The same for
+			// workflow-authoring, which needs the `workflow` tool listed on the turn.
+			if (dir === 'deep-research' || dir === 'workflow-authoring') continue
 			offered++
 			spent += manifestEntryChars({ ...skill, dirPath: installedPath })
 		}
@@ -370,7 +373,7 @@ describe('the built-in skills', () => {
 		expect(research.skill.body ?? '').toMatch(/Markdown file/)
 	})
 
-	it('with deep-research offered too, the eight descriptions overflow at 32k and name which ones are only named', async () => {
+	it('with deep-research and workflow-authoring offered too, the nine descriptions overflow at 32k and name which ones are only named', async () => {
 		const installedPath = `/usr/local/lib/node_modules/@namzu/cli/skills/${'x'.repeat(20)}`
 		const budget = skillManifestBudget(32_768)
 		let spent = 0
@@ -387,8 +390,8 @@ describe('the built-in skills', () => {
 		}
 		// Overflow is a documented outcome, not a silent one: the listing keeps
 		// the earlier entries and names the rest, and every one stays loadable.
-		expect(described.length + named.length).toBe(8)
-		expect(named.length).toBeLessThanOrEqual(2)
+		expect(described.length + named.length).toBe(9)
+		expect(named.length).toBeLessThanOrEqual(3)
 	})
 
 	it('declares the invocation and gating the design gives each', async () => {

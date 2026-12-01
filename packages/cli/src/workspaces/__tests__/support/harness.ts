@@ -47,6 +47,8 @@ export function setup(
 		}),
 		folder: { cwd: '/work/namzu', name: 'namzu' },
 		prefix: DEFAULT_PREFIX,
+		// Most tests are about the sidebar and the panes; the agents screen's own tests turn it on.
+		agentsScreen: false,
 		colors: 'truecolor',
 		// No test reads a real repository; the ones about branches pass their own lookup.
 		git: () => Promise.resolve(undefined),

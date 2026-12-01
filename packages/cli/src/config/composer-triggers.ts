@@ -36,7 +36,8 @@ export const COMPOSER_TRIGGER_LANGUAGES: readonly ComposerTriggerLanguage[] = ['
  * How each built-in arms when nothing says otherwise. A strict match of
  * `hypermode`, `workflow` or a save-as-skill phrase arms; schedule phrases, which
  * usually describe the code being written, are only offered; the
- * max-effort phrase is off until the operator turns it on.
+ * `ultrathink` and its phrases arm too: typing one is the person's explicit request for maximum
+ * effort on that message. `composerTriggers.builtin.max-effort: off` turns it off.
  */
 export const COMPOSER_TRIGGER_DEFAULTS: Readonly<Record<ComposerTriggerId, ComposerTriggerArming>> =
 	{
@@ -44,7 +45,7 @@ export const COMPOSER_TRIGGER_DEFAULTS: Readonly<Record<ComposerTriggerId, Compo
 		workflow: 'arm',
 		'save-skill': 'arm',
 		schedule: 'suggest',
-		'max-effort': 'off',
+		'max-effort': 'arm',
 	}
 
 const RANK: Readonly<Record<ComposerTriggerArming, number>> = { off: 0, suggest: 1, arm: 2 }

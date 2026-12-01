@@ -29,12 +29,13 @@ Every numbered line is a right-aligned line number (width 6), an arrow, then the
 A window is `readRange` or `limit`. A caller that names one has chosen its size, so the 256 KiB rule
 does not apply; the token rule does.
 
-- A window the caller named (`readRange`, or `limit`) that leaves lines out ends with `[Lines 2-3 of 4, as asked.]`, not a partial-view marker: the model got what it asked for. Only a cut the kernel imposed is marked as a partial view: the 2,000-line default (`[PARTIAL view - lines 1-2000 of N. Continue with read({ offset: 2000, limit: N }) ...]`) and the token cap below. The result is still reported as not whole (`truncated`), so it earns no full-read credit either way.
+- `offset` is a line number counted from 1, as `grep` reports lines and as `readRange` counts them: `offset: 100` starts at line 100. A missing `offset` and `0` both mean line 1.
+- A window the caller named (`readRange`, or `limit`) that leaves lines out ends with `[Lines 2-3 of 4, as asked.]`, not a partial-view marker: the model got what it asked for. Only a cut the kernel imposed is marked as a partial view: the 2,000-line default (`[PARTIAL view - lines 1-2000 of N. Continue with read({ offset: 2001, limit: N }) ...]`) and the token cap below. The result is still reported as not whole (`truncated`), so it earns no full-read credit either way.
 - A file over 256 KiB with no window is refused before it is loaded. The error says to use `offset` and
   `limit`, or to search, and names `allow_large`.
 - A result over 25,000 tokens, on the first page of an unwindowed read, is cut to the leading lines that fit.
   The page ends with `[Truncated: PARTIAL view ...]` naming how many lines were shown and the exact next
-  call (`offset=N limit=N`, 0-indexed like this tool's `offset`). A file whose lines are too long to page
+  call (`offset=N limit=N`; `offset` is a line number counted from 1, so the next page starts one past the last line shown). A file whose lines are too long to page
   gets a character excerpt and says it cannot be paged by line.
 - Any other read over 25,000 tokens (a window, or an `offset` past the start) is refused with the count.
 - `allow_large: true` lifts both caps for that one call to four times their size. The kernel does not track the room left in the context, so the factor is
@@ -54,7 +55,7 @@ does not apply; the token rule does.
 
 ### Pictures, PDFs and notebooks
 
-`read` tells these apart by their bytes (a notebook, which is JSON, by its `.ipynb` name), never by the file name alone, so a text file named `.png` is still read as text. None of them is numbered, none is put on the read ledger, and the 256 KiB and token caps above do not apply; each has its own limit.
+`read` tells these apart by their bytes (a notebook, which is JSON, by its `.ipynb` name), never by the file name alone, so a text file named `.png` is still read as text. None of them is numbered, and the 256 KiB and token caps above do not apply; each has its own limit.
 
 | File | What comes back | Limit |
 | --- | --- | --- |
@@ -65,6 +66,7 @@ does not apply; the token rule does.
 PDF page files are themselves read with bounded IO before base64 encoding. The output budget counts base64 expansion, not just decoded image bytes; a result over budget is refused with a request for fewer pages. Notebook output is budgeted across all cells (UTF-8 bytes, not character counts), and image base64 must be valid and canonical. A notebook over the aggregate budget is refused with guidance to extract selected cells using `jq`. These are hard safety ceilings and `allow_large` does not lift them. Poppler runs out of process with deadlines and a render-size ceiling; this is not an operating-system memory or disk quota for Poppler.
 
 - **PDF pages.** `pages` is one page (`"3"`) or one range (`"1-5"`), at most 20 pages per request; a list, a backwards range or a range of more than 20 pages is refused with a sentence saying so. Without `pages`, a PDF of up to 10 pages is rendered whole; a longer one is refused with its page count and `pages: "1-5"` as the example. A result that stops short says how many pages the file has and the range to ask for next. A range that starts past the end names the document's length. Rendering uses `pdftoppm` and the count `pdfinfo`, both from poppler; if `pdftoppm` is not installed the result says to install poppler-utils. When `pdfinfo` cannot give a count, the first 10 pages are rendered and the result says the count is unknown. A password-protected or damaged PDF is reported in one line. A model that cannot read images gets the usual note in place of each page ([text-only models](text-only-models-and-images.md)).
+- **A notebook is on the read ledger.** Reading one whole counts as reading it, so `notebook_edit` (and `edit` and `write`) see it as read and notice when it changed on disk afterwards. Pictures and PDFs are not on the ledger. A notebook saved with a byte-order mark is read like any other.
 - **Notebook cells.** A cell without an `id` is named `cell-<index>`. A non-code cell names its type (`<cell_type>markdown</cell_type>`), a code cell in a language other than Python names the language (`<language>R</language>`). Printed text, results and error names follow the cell; a picture a cell produced is returned as a picture. A cell whose output is over 10,000 characters (pictures count by their encoded size) keeps only a note with the `jq` command that reads it. `execution_count` and the notebook's other metadata are not shown.
 - `view_image` is unchanged. It remains the way to look at an image in a host that mounts it; `read` now gives the same picture.
 
@@ -177,8 +179,38 @@ on disk already failed the check, `edit` says so instead (`... a notebook that a
 cannot be mended one string at a time, only by one change that leaves a whole valid notebook or by a `write` of the
 corrected file. The check runs on every write path, single `edit`, `edits` batches, `write`, and the sandboxed branch
 of each, and the dry-run preview of `edit` reports the same refusal. `write` checks the file a symlink points at, not
-the name typed. Other files are not checked. There is no notebook editing tool; the check only stops a write that
-would corrupt one.
+the name typed. Other files are not checked. A body that begins with a byte-order mark is checked without it.
+
+### notebook_edit
+
+It is not in `getBuiltinTools()`; a host that wants it takes `getNotebookTools()`. The CLI mounts it on demand: with the default (deferred) tool loading its schema is not sent on every request, and the model finds it through `search_tools` from the first line of its description, which names Jupyter notebooks and `.ipynb` cells. With `toolLoading: 'eager'` it is sent like every other tool.
+
+`notebook_edit` changes one cell of a notebook, so the model never edits escaped JSON. It takes `notebook_path`
+(relative to the working folder, or absolute inside it), `cell_id`, `new_source`, `cell_type` (`code` or `markdown`)
+and `edit_mode` (`replace`, the default, `insert` or `delete`). `cell_id` is the id shown in the `<cell id="...">`
+rows of a `read`; a cell with no id is named `cell-<index>` there and is accepted under that name.
+
+- **replace** sets the cell's source. A code cell's output and run count are cleared, because they belonged to the old
+  code. `cell_type` changes the cell's type; a code cell takes no attachments, so changing a cell that has some to
+  `code` is refused. A markdown or raw cell has no output or run count.
+- **insert** adds a cell after `cell_id`, or at the top when it is left out; `cell_type` is required. In a notebook of
+  format 4.5 or later the cell gets a fresh eight-digit hex id that no other cell has; in an older one it gets none.
+- **delete** removes the cell and needs no `new_source`.
+
+The rest of the notebook is kept as it was: other cells, metadata, `nbformat`, the indentation, line endings, a
+byte-order mark and the final newline. Source is stored as a list of lines, the way notebook programs write it. Only
+formats 4 and later are changed; the result must still pass the check above.
+
+The notebook must have been read in this conversation, and must not have changed on disk since; otherwise the call is
+refused with the reason and nothing is written (a host with no read ledger skips both checks, as for `edit`). A cell
+id the notebook does not have, a missing `cell_type` on insert, a missing id on replace or delete, a file that is not
+`.ipynb` and a notebook that is not valid are each refused in a sentence and leave the file unchanged. The tool is an
+edit tool for permissions: `accept-edits` approves it, a path rule written under `edit` covers it through
+`notebook_path`, and a call that would be refused is refused before a person is asked.
+
+Two more refusals protect what the rewrite cannot give back. A notebook is saved through a parse and a serialise, so one indented with more than ten characters (the serialiser cuts it to ten, which would change every line) or holding an integer beyond 2^53 (it would be rounded) is refused and left untouched; use `edit` for it. Number spellings such as `1.0` may be written as `1`.
+
+In the CLI the tool is checkpointed like `edit` and `write`: the notebook as it was is kept before the call, so `/restore` and a turn undo bring it back ([File checkpoints](../cli/file-checkpoints.md)). After a compaction, the notebook text a `read` showed is dropped from the restored context once a `notebook_edit` of that notebook succeeds, as it is after an `edit`, because that text is behind the file now. A hook `if` such as `Edit(private/**)` narrows it by its `notebook_path`.
 
 ## grep
 
@@ -189,14 +221,13 @@ The `grep` description says to use `glob` for file names and the `glob` descript
 | Mode | Returns |
 | --- | --- |
 | `files_with_matches` | `Found N files`, then the paths, newest modification time first, ties by path |
-| `content` | `path:line:text` (`path-line-text` for context lines, `--` between groups) |
-| `count` | `path:N` per file, then the total across files |
+| `content` | `path:line:text` (`path-line-text` for context lines, `--` between groups), files in path order |
+| `count` | `path:N` per file in path order, then the total across files |
 
 `head_limit` (default 250, `0` for none) bounds the entries, which are paths, output lines or count rows
 depending on the mode. `offset` skips entries first, to page. A page that cut results off reports
 `limit: N` and `offset: N` and ends with `[More results are available: pass offset: N to continue ...]`;
-it is a successful result, not an error. In `content` mode the search stops when the page is full,
-rather than reading another file to prove there is more. A matching or context line over 500 characters is
+it is a successful result, not an error. In `content` mode the files are ordered by path, so the search reads up to `offset + max(head_limit * 4, 1000)` matching files before it sorts and pages (a single file stops adding lines once it alone could fill the page). A matching or context line over 500 characters is
 printed as `[Omitted long matching line]` or `[Omitted long context line]`. `max_results` is deprecated and
 means `head_limit` when that is absent.
 
@@ -221,7 +252,9 @@ host binary does not exist: files over 5 MB, binaries and symlinks are skipped, 
 (see [Bounded file discovery](file-discovery.md#ignore-files-and-the-entry-bound)). A sandbox reports no
 modification times, so its file list is in path order. Host file-list results are sorted newest first before offset/limit are applied; ties use path order. File reads use the same bounded IO as `read` with a 5 MiB ceiling even if a file grows after discovery. A read that cannot complete within that ceiling marks the search incomplete rather than claiming an exhaustive no-match result.
 
-`glob` retains its independent 500-path cap and reports it as a note on a successful result. It preserves bounded traversal order, not modification-time order; it does not promise that a capped preview is the globally newest 500 files.
+`glob` keeps its independent 500-path cap and reports it as a note on a successful result. On the host it collects every match (up to 10,000 matches), sorts newest modification first (ties by path) and then caps, so the 500 shown are the newest; the note says how many matched (`data.total` carries the count). A sandbox reports no modification times, so its `glob` keeps the walk's order and stops at 500.
+
+The search time budget is 12 seconds and the tool deadline 3 seconds past it. `NAMZU_SEARCH_TIMEOUT_SECONDS` (a positive whole number of seconds, read once when the SDK loads) sets the budget for `glob` and `grep`; a bad value, or one above 600, falls back to 12.
 
 ## The combined result budget
 

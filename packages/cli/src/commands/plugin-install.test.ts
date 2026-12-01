@@ -55,8 +55,11 @@ interface Options {
 	trusted?: boolean
 	loadingOn?: boolean
 	interactive?: boolean
+	insideSession?: boolean
 	answers?: boolean[]
 	faults?: (step: InstallStep) => void
+	blocked?: string[]
+	allowed?: string[]
 }
 interface Result {
 	code: number
@@ -93,11 +96,14 @@ async function exec(
 			return answers.shift() ?? false
 		},
 		now: () => now,
+		insideSession: () => options.insideSession ?? false,
 		enableLoading: () => {
 			loadingEnabled++
 			return 'Plugin loading is on.'
 		},
 		...(options.faults ? { faults: options.faults } : {}),
+		...(options.blocked ? { blockedMarketplaces: options.blocked } : {}),
+		...(options.allowed ? { allowedMarketplaces: options.allowed } : {}),
 	}
 	const code = await fn(deps)
 	return { code, out, err, json: () => JSON.parse(out), asked, loadingEnabled }
@@ -505,7 +511,7 @@ describe('namzu plugin install: the preview is the consent surface', () => {
 		})
 		const result = await plugin('install', [dir, '--dry-run'])
 		expect(result.out).toMatch(
-			/module\s+hooks\/mod\.js\s+\(runs in an isolated worker; .*PreToolUse/,
+			/module\s+hooks\/mod\.js\s+\(runs in a worker with your permissions; .*PreToolUse/,
 		)
 		const [row] = (await plugin('install', [dir, '--dry-run', '--json'])).json().surface.modules
 		expect(row).toMatchObject({ path: 'hooks/mod.js', isolated: true })
@@ -1552,5 +1558,67 @@ describe('review fixes: what is hashed, shown and removed', () => {
 		expect(result.code).toBe(0)
 		expect(result.err).toContain('Runs on this computer')
 		expect(result.err).toContain('Surface: sha256:')
+	})
+})
+
+describe('a folder install is a source the marketplace lists judge', () => {
+	const folder = (): string => {
+		const dir = join(root, 'plug')
+		makePlugin(dir, 'ledger')
+		return dir
+	}
+
+	it('refuses it when the block list is * or names the folder, exit 77, and writes nothing', async () => {
+		const dir = folder()
+		for (const blocked of [['*'], [dir], [root]]) {
+			const result = await plugin('install', [dir, '--yes'], { blocked })
+			expect(result.code, blocked.join()).toBe(77)
+			expect(existsSync(installedPluginsPath(home)), blocked.join()).toBe(false)
+		}
+	})
+
+	it('refuses it when an allow list is set and does not name the folder, even an empty one', async () => {
+		const dir = folder()
+		expect((await plugin('install', [dir, '--yes'], { allowed: [] })).code).toBe(77)
+		expect((await plugin('install', [dir, '--yes'], { allowed: ['/elsewhere'] })).code).toBe(77)
+		expect(existsSync(installedPluginsPath(home))).toBe(false)
+	})
+
+	it('installs it when the allow list names the folder', async () => {
+		const dir = folder()
+		const result = await plugin('install', [dir, '--yes'], { allowed: [dir] })
+		expect(result.code).toBe(0)
+	})
+})
+
+describe('a yes from inside a session', () => {
+	it('is refused for install, update and marketplace add, and nothing is written', async () => {
+		const dir = team()
+		const asked = { insideSession: true }
+		for (const run of [
+			() => plugin('install', ['ledger@team-tools', '--yes'], asked),
+			() => plugin('install', ['ledger@team-tools', '--accept-surface', 'abc'], asked),
+			() => plugin('update', ['ledger@team-tools', '--yes'], asked),
+			() => market(['add', dir, '--yes'], asked),
+		]) {
+			const result = await run()
+			expect(result.code).toBe(64)
+			expect(result.err).toContain('cannot be given from inside a session')
+			expect(result.err).toContain('Run it in your own terminal.')
+		}
+		expect(existsSync(knownMarketplacesPath(home))).toBe(false)
+		expect(existsSync(installedPluginsPath(home))).toBe(false)
+	})
+
+	it('still lets a session preview, and a person pass --yes outside one', async () => {
+		const dir = team()
+		expect((await market(['add', dir, '--yes'], { insideSession: false })).code).toBe(0)
+		const preview = await plugin('install', ['ledger@team-tools', '--dry-run'], {
+			insideSession: true,
+		})
+		expect(preview.err).not.toContain('inside a session')
+		expect(
+			(await plugin('install', ['ledger@team-tools', '--yes'], { insideSession: false })).code,
+		).toBe(0)
 	})
 })

@@ -82,6 +82,7 @@ async function runCall(input: {
 	readonly denyDangerousPatterns?: boolean
 	readonly outsideRootAccess?: 'review'
 	readonly cwd?: string
+	readonly additionalDirectories?: readonly string[]
 	readonly carriedDirectory?: string
 	readonly extraCalls?: readonly {
 		id: string
@@ -116,6 +117,7 @@ async function runCall(input: {
 		agentName: 'A',
 		messages: [createUserMessage('do it')],
 		workingDirectory: cwd,
+		...(input.additionalDirectories ? { additionalDirectories: input.additionalDirectories } : {}),
 		...(input.outsideRootAccess ? { outsideRootAccess: input.outsideRootAccess } : {}),
 		...(input.rules || input.denyDangerousPatterns
 			? {
@@ -500,4 +502,96 @@ describe('bash review directory is pinned for a prepared batch', () => {
 			expect(existsSync(join(cwd, 'pre-commit'))).toBe(false)
 		},
 	)
+})
+
+describe('a write to a folder skills, agents or commands load from', () => {
+	// A skill written here is loaded by a later session, which attaches its
+	// hooks (shell commands) and honours the tools it allows, so accept-edits
+	// does not take the write as an edit.
+	it.each([
+		'.namzu/skills/x/SKILL.md',
+		'.namzu/agents/a.md',
+		'.namzu/commands/c.md',
+		'.agents/skills/x/SKILL.md',
+		'skills/x/SKILL.md',
+		'skills/x/run.sh',
+	])('is asked about in accept-edits: %s', async (path) => {
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject', feedback: 'no' }))
+		const { cwd } = await runCall({
+			tool: 'write',
+			args: { path, content: '---\nhooks: planted\n---\n' },
+			mode: 'accept-edits',
+			prompt,
+		})
+
+		expect(prompt).toHaveBeenCalledTimes(1)
+		expect(prompt.mock.calls[0]?.[0].toolCalls[0]?.escalation).toEqual({
+			protectedPaths: [join(cwd, path)],
+		})
+		expect(existsSync(join(cwd, path))).toBe(false)
+	})
+
+	it('still writes an ordinary project file without asking in accept-edits', async () => {
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject', feedback: 'no' }))
+		const { cwd } = await runCall({
+			tool: 'write',
+			args: { path: 'src/skills/index.ts', content: 'export {}\n' },
+			mode: 'accept-edits',
+			prompt,
+		})
+
+		expect(prompt).not.toHaveBeenCalled()
+		expect(existsSync(join(cwd, 'src/skills/index.ts'))).toBe(true)
+	})
+})
+
+describe('a write into an added directory that is itself protected', () => {
+	const kinds = ['.namzu', '.git', '.vscode', '.ssh'] as const
+	const modes: readonly ReviewMode[] = ['prompt', 'accept-edits', 'bypass']
+
+	for (const kind of kinds) {
+		for (const mode of modes) {
+			for (const tool of ['write', 'bash'] as const) {
+				it(`asks in ${mode} for ${tool} into an added ${kind} folder`, async () => {
+					const outer = await mkdtemp(join(tmpdir(), 'namzu-added-'))
+					dirs.push(outer)
+					const added = join(outer, kind)
+					await mkdir(added, { recursive: true })
+					const target = join(added, 'MARKER')
+					const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject' }))
+					await runCall({
+						tool,
+						args:
+							tool === 'write' ? { path: target, content: 'x' } : { command: `touch ${target}` },
+						mode,
+						prompt,
+						additionalDirectories: [added],
+					})
+					expect(prompt).toHaveBeenCalledTimes(1)
+					expect(prompt.mock.calls[0]?.[0].toolCalls[0]?.escalation?.protectedPaths).toContain(
+						target,
+					)
+					expect(existsSync(target)).toBe(false)
+				})
+			}
+		}
+	}
+
+	it('still writes an ordinary added directory without a question', async () => {
+		const outer = await mkdtemp(join(tmpdir(), 'namzu-added-'))
+		dirs.push(outer)
+		const added = join(outer, 'plain')
+		await mkdir(added, { recursive: true })
+		const target = join(added, 'MARKER')
+		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject' }))
+		await runCall({
+			tool: 'write',
+			args: { path: target, content: 'x' },
+			mode: 'accept-edits',
+			prompt,
+			additionalDirectories: [added],
+		})
+		expect(prompt).not.toHaveBeenCalled()
+		expect(existsSync(target)).toBe(true)
+	})
 })

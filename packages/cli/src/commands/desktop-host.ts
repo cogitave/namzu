@@ -112,6 +112,8 @@ import { type ProjectGitState, capMarkdown, createProjectGit } from './desktop-h
 import { createMemoryHost } from './desktop-host-memory.js'
 import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
+import { createDesktopScheduleActions } from './desktop-host-schedule-actions.js'
+import { createDesktopScheduleMethods } from './desktop-host-schedule.js'
 import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
@@ -938,6 +940,8 @@ export function createDesktopHostExtensions(
 ) {
 	const cwd = canonicalProjectPath(directory)
 	const pal = () => palAtWorkspace(cwd)
+	const scheduleView = createDesktopScheduleMethods({ pal: () => Boolean(pal()) })
+	const scheduleActions = createDesktopScheduleActions({ pal: () => Boolean(pal()) })
 	const pluginActions = createDesktopPluginActions({
 		cwd,
 		pal: () => Boolean(pal()),
@@ -945,6 +949,7 @@ export function createDesktopHostExtensions(
 		...(notify ? { notify } : {}),
 		// A settings file that cannot be read stops the step: a block list nobody could read is not "empty".
 		blockedMarketplaces: () => loadConfig({ cwd }).plugins?.blockedMarketplaces ?? [],
+		allowedMarketplaces: () => loadConfig({ cwd }).plugins?.allowedMarketplaces,
 		loadingOn: () => {
 			try {
 				return loadConfig({ cwd }).plugins?.enabled === true
@@ -1833,6 +1838,10 @@ export function createDesktopHostExtensions(
 		},
 		/** Stage, install, create and remove skills for the Customize page. */
 		...skillActions.methods,
+		/** Scheduled jobs for the Scheduled screen: the list, one job, its history, the service. Reads only. */
+		...scheduleView.methods,
+		/** Pause, resume, run now and delete for the Scheduled screen, through the terminal's own lifecycle functions. */
+		...scheduleActions.methods,
 		/** Marketplaces and plugins for the Customize page: read, show, install, update, remove. */
 		...pluginActions.methods,
 		/** The skills this folder's engine finds, names and tiers only; reads files, runs nothing. */

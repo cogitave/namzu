@@ -11,7 +11,7 @@ import type { PluginConfig, PluginScope } from '../../config/schema.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { isTrusted } from '../trust/store.js'
 import { CHECK_HINT, checkHint } from './check-hint.js'
-import { loadInstalledManifest, planInstalledPlugins } from './installed-source.js'
+import { loadInstalledManifest, planInstalledPlugins, sourcePolicyOf } from './installed-source.js'
 import { isReservedPluginDir } from './records.js'
 import { PluginSettingsStore } from './settings.js'
 
@@ -153,7 +153,7 @@ export async function readPluginFileSources(options: {
 	const launchDirs = config?.launchDirs ?? []
 	if (config?.enabled !== true && launchDirs.length === 0) return EMPTY_PLUGIN_FILE_SOURCES
 
-	const found: { dir: string; authority: string }[] = []
+	const found: { dir: string; authority: string; scope: PluginScope }[] = []
 	const launched: string[] = []
 	if (config?.enabled === true) {
 		const allowedScopes: readonly PluginScope[] = config.allowedScopes ?? ['project', 'user']
@@ -166,7 +166,7 @@ export async function readPluginFileSources(options: {
 		for (const scope of allowedScopes) {
 			for (const dir of [...discovered[scope]].sort((a, b) => a.localeCompare(b))) {
 				if (scope === 'user' && isReservedPluginDir(userRoot, dir)) continue
-				found.push({ dir, authority: scope === 'project' ? cwd : userRoot })
+				found.push({ dir, authority: scope === 'project' ? cwd : userRoot, scope })
 			}
 		}
 	}
@@ -185,13 +185,13 @@ export async function readPluginFileSources(options: {
 		agents.push(...a.dirs)
 		problems.push(...c.problems, ...a.problems)
 	}
-	const fromFolder = async (dir: string, authority: string): Promise<void> => {
+	const fromFolder = async (dir: string, authority: string, missing = true): Promise<void> => {
 		try {
 			const rootDir = await resolveWithinReal(authority, dir)
 			const manifest = await loadPluginManifest(rootDir, { skillsSupported: true })
 			// A disabled plugin still holds its name, as it does in the runtime.
 			names.add(manifest.name)
-			if (!settings.read({ rootDir, name: manifest.name })) return
+			if (!settings.read({ rootDir, name: manifest.name }, missing)) return
 			take(manifest, rootDir)
 		} catch (error) {
 			// The runtime reports a broken plugin when it starts. Here it only
@@ -201,7 +201,8 @@ export async function readPluginFileSources(options: {
 			)
 		}
 	}
-	for (const { dir, authority } of found) await fromFolder(dir, authority)
+	for (const { dir, authority, scope } of found)
+		await fromFolder(dir, authority, scope !== 'project')
 	// Installed plugins: the same ones the runtime admits, and a name a
 	// hand-placed or `--plugin-dir` plugin already holds is not theirs.
 	if (config?.enabled === true) {
@@ -218,6 +219,7 @@ export async function readPluginFileSources(options: {
 			cwd,
 			projectTrusted: options.projectTrusted ?? isTrustedFolder(cwd),
 			allowedScopes: config.allowedScopes ?? ['project', 'user'],
+			policy: sourcePolicyOf(config),
 		})
 		for (const candidate of plan.candidates) {
 			if (!candidate.answer.on || names.has(candidate.name) || launchNames.has(candidate.name))

@@ -43,7 +43,7 @@ describe('composerTriggers shape', () => {
 				workflow: 'arm',
 				'save-skill': 'arm',
 				schedule: 'suggest',
-				'max-effort': 'off',
+				'max-effort': 'arm',
 			},
 		})
 	})
@@ -52,14 +52,14 @@ describe('composerTriggers shape', () => {
 		expect(
 			loadConfig(
 				layers({
-					user: 'composerTriggers:\n  enabled: false\n  suggest: false\n  languages: [tr]\n  builtin:\n    max-effort: arm\n',
+					user: 'composerTriggers:\n  enabled: false\n  suggest: false\n  languages: [tr]\n  builtin:\n    max-effort: off\n',
 				}),
 			).composerTriggers,
 		).toEqual({
 			enabled: false,
 			suggest: false,
 			languages: ['tr'],
-			builtin: { 'max-effort': 'arm' },
+			builtin: { 'max-effort': 'off' },
 		})
 	})
 
@@ -117,7 +117,7 @@ describe('a repository turns triggers down, never up', () => {
 			composerTriggers: { builtin: { schedule: 'arm', 'max-effort': 'arm', hypermode: 'arm' } },
 		}
 		const arming = resolved({
-			user: 'composerTriggers:\n  builtin:\n    hypermode: suggest\n',
+			user: 'composerTriggers:\n  builtin:\n    hypermode: suggest\n    max-effort: off\n',
 			project,
 		}).arming
 		expect(arming.schedule).toBe('suggest')
@@ -139,16 +139,22 @@ describe('a repository turns triggers down, never up', () => {
 			composerTriggers: {},
 			profiles: { loud: { composerTriggers: { enabled: true, builtin: { 'max-effort': 'arm' } } } },
 		}
-		const settings = resolved({ user: 'composerTriggers:\n  enabled: false\n', project }, 'loud')
+		const settings = resolved(
+			{
+				user: 'composerTriggers:\n  enabled: false\n  builtin:\n    max-effort: off\n',
+				project,
+			},
+			'loud',
+		)
 		expect(settings.enabled).toBe(false)
 		expect(settings.arming['max-effort']).toBe('off')
 	})
 
 	it('lets the user file raise a default, and a user profile change one key without resetting the rest', () => {
 		const user =
-			'composerTriggers:\n  builtin:\n    max-effort: arm\n    hypermode: suggest\nprofiles:\n  quiet:\n    composerTriggers:\n      suggest: false\n'
+			'composerTriggers:\n  builtin:\n    max-effort: off\n    hypermode: suggest\nprofiles:\n  quiet:\n    composerTriggers:\n      suggest: false\n'
 		const settings = resolved({ user }, 'quiet')
-		expect(settings.arming['max-effort']).toBe('arm')
+		expect(settings.arming['max-effort']).toBe('off')
 		expect(settings.arming.hypermode).toBe('suggest')
 		expect(settings.suggest).toBe(false)
 	})

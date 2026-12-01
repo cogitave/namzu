@@ -142,3 +142,7 @@ node scripts/benchmarks/memory-recall.mjs /tmp/namzu-grounding-scores-new ground
 This control enforces an exact lexical requirement when the host wants it. It
 is not a general solution to recall relevance: aliases and renamed entities
 need separate evaluation, and direct tool search still returns broad matches.
+
+## Default in the Namzu CLI
+
+The 24-run comparison above kept identifier grounding off after higher token use and no factual gain. The Namzu CLI now turns `memory.identifierGrounding` on by default regardless of those numbers, so that the check is exercised in everyday use; the SDK default is unchanged. Set `memory.identifierGrounding: false` to go back to the earlier behaviour.

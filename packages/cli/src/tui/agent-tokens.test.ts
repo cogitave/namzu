@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentUsageText, wroteBy, wroteLineText, wroteOf, wroteRailText } from './agent-tokens.js'
+import {
+	agentUsageText,
+	spentText,
+	wroteBy,
+	wroteLineText,
+	wroteOf,
+	wroteRailText,
+} from './agent-tokens.js'
 
 describe('what an agent wrote', () => {
 	it('is nothing until some usage arrives, and zero is the same as nothing', () => {
@@ -39,5 +46,17 @@ describe('the full picture of one agent', () => {
 
 	it('says nothing when no usage has arrived', () => {
 		expect(agentUsageText({})).toBeUndefined()
+	})
+})
+
+describe('spentText', () => {
+	it('shows the whole run, so a 6.8M run does not read as the 30k it wrote', () => {
+		expect(spentText(6_821_505)).toBe('6.82M tokens')
+		expect(spentText(6_800_000)).toBe('6.8M tokens')
+		expect(spentText(112_400)).toBe('112.4k tokens')
+	})
+	it('says nothing before any agent reports', () => {
+		expect(spentText(undefined)).toBeUndefined()
+		expect(spentText(0)).toBeUndefined()
 	})
 })

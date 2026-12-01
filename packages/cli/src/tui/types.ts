@@ -282,6 +282,12 @@ export interface TuiContext {
 	readonly hypermode?: boolean
 	/** See `NamzuCliConfig.refusalFallback`; absent means `'auto'`. */
 	readonly refusalFallback?: 'auto' | 'off'
+	/**
+	 * What the saved settings decide about the session, from the one resolver every host
+	 * reads (`sessionOptionsFromConfig`), with this launch's flags layered in. The App
+	 * passes it to `createAgentSession` as it is. Absent in a hand-built context.
+	 */
+	readonly sessionOptions?: import('../config/session-options.js').ConfigSessionOptions
 	/** See `NamzuCliConfig.learningObservations`; anything but `false` keeps them. */
 	readonly learningObservations?: boolean
 	/** See `NamzuCliConfig.learningGenerator`; absent means learning by itself is on. */

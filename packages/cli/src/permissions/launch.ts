@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 
+import { canonicalPermissionModeName } from './mode-names.js'
 import {
 	type PermissionMode,
 	autoAvailable,
@@ -138,7 +139,7 @@ export function planLaunchMode(opts: {
 	const flagged =
 		opts.skipPermissions === true ||
 		opts.allowBypassFlag === true ||
-		opts.permissionModeFlag === 'bypass'
+		canonicalPermissionModeName(opts.permissionModeFlag) === 'bypass'
 	return {
 		plan: {
 			mode: chosen,

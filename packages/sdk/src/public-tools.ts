@@ -50,7 +50,7 @@ export type { UntrustedEnvelope, WrapUntrustedOptions } from './tools/untrusted-
 export { UnsafeWritePathError, atomicWriteFile } from './tools/builtins/atomic-write-file.js'
 export type { AtomicWriteOptions } from './tools/builtins/atomic-write-file.js'
 
-export { getBuiltinTools } from './tools/builtins/index.js'
+export { getBuiltinTools, getNotebookTools } from './tools/builtins/index.js'
 // A host compiling operator permissions has a tool name and needs an argument
 // to attach a pattern to. Without one it can only match against the serialised
 // input, which is how an `allow` for `git status*` came to approve
@@ -63,11 +63,19 @@ export { builtinCommandArguments, commandArgumentOf } from './tools/command-argu
 export {
 	type CommandShell,
 	type CommandShellProbe,
+	type ScriptShellName,
 	WINDOWS_BASH_GUIDANCE,
 	WINDOWS_CMD_FALLBACK_NOTICE,
 	findCommandShell,
 	findCommandShellForDialect,
 	findGitBash,
+	findScriptShell,
+	defaultScriptShellName,
+	hostDefaultScriptShellName,
+	installedScriptShell,
+	powershellArgs,
+	POWERSHELL_MAX_SCRIPT_CHARS,
+	windowsShellOverrideProblem,
 	hostCommandShell,
 	isWindowsBash,
 	rewriteWindowsNullRedirect,
@@ -78,9 +86,21 @@ export {
 	spawnHostShell,
 	withoutBashStartup,
 } from './tools/command-shell.js'
+// The settings every git a session starts carries, so a host that runs git itself uses the same ones.
+export {
+	type GitConfigEntry,
+	SAFE_GIT_CONFIG,
+	hostGitConfig,
+	hostGitEnv,
+	isGitProgram,
+	withGitConfig,
+	withHostGitConfig,
+	withSafeGitConfig,
+} from './tools/git-config-env.js'
 export { ReadFileTool } from './tools/builtins/read-file.js'
 export { WriteFileTool } from './tools/builtins/write-file.js'
 export { EditTool, dryRunEdit } from './tools/builtins/edit.js'
+export { NotebookEditTool } from './tools/builtins/notebook-edit.js'
 export {
 	BashTool,
 	type ExecHostShellProgress,
@@ -89,7 +109,10 @@ export {
 	execHostShell,
 } from './tools/builtins/bash.js'
 // Authorization and execution must agree after a session carries its shell cwd.
-export { effectiveBashWorkingDirectory } from './tools/builtins/bash-cwd.js'
+export {
+	effectiveBashWorkingDirectory,
+	pinBashWorkingDirectory,
+} from './tools/builtins/bash-cwd.js'
 // The same reach questions the executor asks of a nested shell call, for a host that runs one without a turn.
 export {
 	type ShellLineEscalationContext,
@@ -180,6 +203,17 @@ export type { RunCodeToolOptions } from './tools/builtins/run-code.js'
 export { LsTool } from './tools/builtins/ls.js'
 export { SearchToolsTool } from './tools/builtins/search-tools.js'
 export { PresentFileTool } from './tools/builtins/present-file.js'
+export {
+	createPushNotificationTool,
+	PUSH_NOTIFICATION_MAX_CHARS,
+	PUSH_NOTIFICATION_MIN_INTERVAL_MS,
+	PUSH_NOTIFICATION_TOOL_NAME,
+	pushNotificationLine,
+} from './tools/builtins/push-notification.js'
+export type {
+	PushNotificationOutcome,
+	PushNotificationToolOptions,
+} from './tools/builtins/push-notification.js'
 export { VerifyOutputsTool } from './tools/builtins/verify-outputs.js'
 export {
 	ViewImageTool,

@@ -70,7 +70,13 @@ import {
 	generateSessionId,
 	jsonLinesSink,
 } from '@namzu/sdk'
-import { sessionOptionsFromConfig, turnOptionsFromConfig } from '../config/session-options.js'
+import {
+	HOSTS,
+	capabilityOptionsFromConfig,
+	sessionOptionsFromConfig,
+	turnOptionsFromConfig,
+} from '../config/session-options.js'
+import { headlessBrowser } from './exec-browser.js'
 
 /** EX_TEMPFAIL: the conversation already has an active turn; try again later. */
 const EXIT_TURN_IN_PROGRESS = 75
@@ -98,20 +104,34 @@ import {
 	warnLegacyMcpPermissionNames,
 } from '../permissions/rules.js'
 import { useSkillHooksByName } from '../skills/use-hooks.js'
+import {
+	beginStartupRecord,
+	startupNow,
+	startupReady,
+	startupSpan,
+	startupTime,
+} from '../startup-record.js'
 import type { TerminationHandling } from '../termination.js'
 import type { AgentEvent } from '../tui/agent.js'
 import { hostCommandNames } from '../tui/slashCommands.js'
 import { expandHeadlessCommand } from '../user-commands/store.js'
+import { CLI_VERSION } from '../version.js'
 import {
 	type ExecFlags,
 	applyLaunchFlags,
 	buildGate,
 	launchMcpServers,
 	loadSkillsContext,
+	resolveAddDirs,
 	resolveWorkingDirectory,
 	unknownOptionMessage,
 } from './exec-flags.js'
-import { EXEC_MONITOR_CAP_MS, monitorReportMessage, watchMonitors } from './exec-monitors.js'
+import {
+	EXEC_BACKGROUND_WAIT_CEILING_MS,
+	backgroundWaitCeilingMs,
+	monitorReportMessage,
+	watchMonitors,
+} from './exec-monitors.js'
 import { MAX_REPORT_TURNS, commandSpend, reportMessage, watchWorkflows } from './exec-workflows.js'
 import { parsePriorMessages } from './prior-messages.js'
 import { describeSpendStop, resolveRunFlags } from './run-flags.js'
@@ -295,11 +315,14 @@ export async function execJson(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
+	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	if ('error' in addDirs) return fail(addDirs.error)
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
 	const mcpServers = launchMcpServers(
 		ctx.config.mcpServers,
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
+		ctx.config.plugins?.disableLaunchSources === true,
 	)
 	if ('error' in mcpServers) return fail(mcpServers.error)
 	// See exec.ts: nobody can be asked here, so say once that project servers are waiting.
@@ -395,7 +418,11 @@ export async function execJson(
 	// true }`: see `exec.ts`'s identical comment.
 	const logging = contextLogging(ctx)
 	installCliLogging(jsonLinesSink(process.stderr), logging.level)
-	const { probeAgentSession, createAgentSession } = await import('../tui/agent.js')
+	beginStartupRecord('exec', CLI_VERSION)
+	const { probeAgentSession, createAgentSession } = await startupTime(
+		'exec_setup.agent_import',
+		() => import('../tui/agent.js'),
+	)
 	const probe = await probeAgentSession()
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
@@ -450,10 +477,18 @@ export async function execJson(
 	// where the session store lives — a turn told to work in another checkout
 	// has to glob, read and edit files there.
 	const gate = buildGate(flags, cwd)
+	// `--browser`: the browser tools for this run, behind the same site rules the terminal uses.
+	const browserRun =
+		flags.browser && !ctx.bare
+			? headlessBrowser(ctx.config, permissions.rules, cli?.root)
+			: undefined
+	for (const message of browserRun?.diagnostics ?? []) write({ kind: 'error', message })
+	const buildStartedAt = startupNow()
 	const session = await createAgentSession(prefs, probe.detected, {
 		cwd,
 		...(structuredOutput ? { structuredOutput } : {}),
-		monitorTimeoutCapMs: EXEC_MONITOR_CAP_MS,
+		monitorTimeoutCapMs: EXEC_BACKGROUND_WAIT_CEILING_MS,
+		jobExitsInInbox: true,
 		...(cli && conversationId
 			? {
 					scope: {
@@ -466,7 +501,8 @@ export async function execJson(
 					conversationSessions: cli,
 				}
 			: { sessionId: generateSessionId(), ephemeral: true }),
-		rules: permissions.rules,
+		rules: browserRun ? browserRun.rules : permissions.rules,
+		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
 		...(run.onlyTools ? { onlyTools: run.onlyTools } : {}),
@@ -484,10 +520,17 @@ export async function execJson(
 			limitsFromFlags,
 			handBackFlag: flags.handBack,
 			mcpServers: mcpServers.servers,
+			additionalDirectories: addDirs.dirs,
 		}),
+		// What the person's settings turn on that a host decides: computer use when they turned
+		// it on (anything that needs a person is refused at once, nobody is here to answer),
+		// browser windows, the image-generation switch. `--bare` is the minimal run: none of it.
+		...(ctx.bare ? {} : capabilityOptionsFromConfig(ctx.config, HOSTS.execJson)),
 		folderTrusted: true,
 		...(ctx.config.model === 'auto' && ctx.config.routing ? { routing: ctx.config.routing } : {}),
 	})
+	startupSpan('session_build', buildStartedAt)
+	startupReady()
 	if (!session.hasProvider) {
 		await session.close()
 		// The one branch here that is genuinely BOTH. `createAgentSession`
@@ -649,7 +692,10 @@ export async function execJson(
 	// workflow the model started is waited for and reported on before exit.
 	let history: readonly Message[] | undefined
 	const watch = watchWorkflows(session.workflows)
-	const monitorWatch = watchMonitors(session.monitors)
+	const monitorWatch = watchMonitors(session.monitors, {
+		ceilingMs: backgroundWaitCeilingMs(),
+		onCeiling: (message) => write({ kind: 'notice', message }),
+	})
 	const turnOptions = {
 		signal: turnAbort.signal,
 		...(extraSystem ? { extraSystem } : {}),
@@ -728,7 +774,9 @@ export async function execJson(
 					[
 						...(history ?? inputMessages),
 						...(workflowReport !== undefined ? [reportMessage(workflowReport)] : []),
-						...(monitorReport !== undefined ? [monitorReportMessage(monitorReport)] : []),
+						...(monitorReport !== undefined
+							? [monitorReportMessage(monitorReport, monitorWatch?.lastOrigins)]
+							: []),
 					],
 					undefined,
 					spendLimitUsd > 0 ? { costLimitUsd: spendLimitUsd - closedTurnsUsd } : undefined,
@@ -738,6 +786,7 @@ export async function execJson(
 			reportMcpDiscoveries()
 			writeRun({
 				...(terminalEvent ?? { kind: 'done' }),
+				...(monitorWatch?.outcome ? { backgroundWait: monitorWatch.outcome } : {}),
 				...(commandSpend(earlierBudgets, budget, session.workflows)
 					? { budget: commandSpend(earlierBudgets, budget, session.workflows) }
 					: {}),
@@ -839,6 +888,7 @@ export async function execJson(
 						kind: 'done' as const,
 						...(conversationId ? { sessionId: conversationId } : {}),
 					}),
+					...(monitorWatch?.outcome ? { backgroundWait: monitorWatch.outcome } : {}),
 					...(commandSpend(earlierBudgets, budget, session.workflows)
 						? { budget: commandSpend(earlierBudgets, budget, session.workflows) }
 						: {}),

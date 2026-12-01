@@ -86,7 +86,7 @@ describe('← on the composer', () => {
 		vi.setSystemTime(Date.now() + REPEAT_MS + 1)
 		await press(app, LEFT)
 		expect(calls.workspaces).toBe(0)
-		expect(calls.notices.at(-1)?.text).toBe('Press ← again to open workspaces')
+		expect(calls.notices.at(-1)?.text).toBe('Press ← again to open agents')
 		vi.setSystemTime(Date.now() + COOLDOWN_MS + 1)
 		await press(app, LEFT)
 		expect(calls.workspaces).toBe(1)

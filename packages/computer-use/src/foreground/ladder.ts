@@ -235,6 +235,8 @@ export class ForegroundLadder {
 	private readonly denied = new Set<string>()
 	/** Programs the user could not be asked about this turn; they are not asked again. */
 	private readonly unanswered = new Set<string>()
+	/** Apps whose question the approver refused at once: later calls get the same words without waiting. */
+	private readonly refused = new Map<string, string>()
 	/** Why the helper could not be started twice in a row; answered until the turn ends. */
 	private startFailure: string | undefined
 
@@ -266,6 +268,7 @@ export class ForegroundLadder {
 		if (turnId === undefined || turnId !== this.turn) {
 			this.denied.clear()
 			this.unanswered.clear()
+			this.refused.clear()
 			this.startFailure = undefined
 			this.parkedMs = 0
 		}
@@ -349,6 +352,7 @@ export class ForegroundLadder {
 	async endTurn(): Promise<void> {
 		this.denied.clear()
 		this.unanswered.clear()
+		this.refused.clear()
 		// A burst in flight puts its window and cursor back through the monitor
 		// when it ends; dropping the monitor first would restore under it.
 		await this.queue
@@ -652,6 +656,10 @@ export class ForegroundLadder {
 				asked = true
 			}
 			first = false
+			if (phase === 'gate' && state.userIdleMs < this.timing.idleMs) {
+				const reason = this.refused.get(key)
+				if (reason !== undefined) return { block: { code: 'declined', detail: reason } }
+			}
 			const needed = phase === 'approved' ? this.timing.approvedIdleMs : this.timing.idleMs
 			if (state.userIdleMs >= needed) return { state, needed }
 			const now = this.clock.now()
@@ -669,9 +677,15 @@ export class ForegroundLadder {
 				if (phase === 'gate' && !signal?.aborted) {
 					if (this.denied.has(key)) return { block: BLOCKS.declined(who.app) }
 					// A run repeated with a fresh helper does not put the question again.
-					const answer = this.unanswered.has(key)
+					const given = this.unanswered.has(key)
 						? 'unavailable'
 						: ((await this.options.approve?.(who, signal)) ?? 'unavailable')
+					// Nobody can answer in this run: say so at once, with the approver's own words.
+					if (typeof given === 'object') {
+						this.refused.set(key, given.reason)
+						return { block: { code: 'declined', detail: given.reason } }
+					}
+					const answer = given
 					if (answer === 'unavailable') this.unanswered.add(key)
 					if (answer === 'deny') {
 						this.denied.add(key)
