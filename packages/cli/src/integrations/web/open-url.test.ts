@@ -147,12 +147,12 @@ describe('open_url', () => {
 })
 
 describe('where open_url is mounted', () => {
-	it('only the TUI and exec ask for it', () => {
+	it('only the TUI, exec and the host resolver (for the desktop app) ask for it', () => {
 		const mounting = sources(SRC)
 			.filter((file) => /openUrl:\s*true/.test(readFileSync(file, 'utf8')))
 			.map((file) => relative(SRC, file).replaceAll('\\', '/'))
 			.sort()
-		expect(mounting).toEqual(['commands/exec.ts', 'tui/App.tsx'])
+		expect(mounting).toEqual(['commands/exec.ts', 'config/session-options.ts', 'tui/App.tsx'])
 		for (const surface of [
 			'commands/exec-json.ts',
 			'commands/drain.ts',

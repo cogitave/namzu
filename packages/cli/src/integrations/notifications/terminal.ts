@@ -1,4 +1,5 @@
 import type { TerminalNotificationEvent, TerminalNotificationMethod } from '../../config/schema.js'
+import { sanitizeLine } from './desktop/sanitize.js'
 
 /** A semantic TUI moment, before it is rendered for a terminal protocol. */
 export type TerminalNotification =
@@ -20,16 +21,35 @@ export type TerminalNotificationResult =
 	| { readonly kind: 'unavailable'; readonly detail: string }
 	| { readonly kind: 'write-failed'; readonly detail: string }
 
+/**
+ * What an unset `tui.notifications` sends: the notices that bring you back to
+ * Namzu. `agent-message` (the model's own `push_notification`) is never in it.
+ */
+export const DEFAULT_TERMINAL_NOTIFICATIONS: readonly TerminalNotificationEvent[] = [
+	'turn-settled',
+	'approval-required',
+	'idle-prompt',
+]
+
 /** Whether one configured setting includes this semantic event. */
 export function terminalNotificationEnabled(
 	setting: boolean | readonly TerminalNotificationEvent[] | undefined,
 	notification: TerminalNotification,
 ): boolean {
-	// `true` keeps meaning the two moments it always meant. The idle notice is
-	// new and is asked for by name: `['idle-prompt']`.
+	// Unset means the three notices that bring you back; `false` is none.
+	// `true` keeps meaning the two moments it always meant, without the idle
+	// notice, which a list asks for by name: `['idle-prompt']`.
+	if (setting === undefined) return DEFAULT_TERMINAL_NOTIFICATIONS.includes(notification.kind)
 	if (setting === true) return notification.kind !== 'idle-prompt'
 	if (!Array.isArray(setting)) return false
 	return setting.includes(notification.kind)
+}
+
+/** Whether the setting lets the model raise a notification (`agent-message`, by name). */
+export function agentNotificationEnabled(
+	setting: boolean | readonly TerminalNotificationEvent[] | undefined,
+): boolean {
+	return Array.isArray(setting) && setting.includes('agent-message')
 }
 
 /**
@@ -48,8 +68,33 @@ export function writeTerminalNotification(
 		return { kind: 'unavailable', detail: 'stdout is not an interactive terminal' }
 	}
 
+	return emitTerminalNotification(notificationText(notification), method, output)
+}
+
+/**
+ * Send one line the model wrote (the `push_notification` tool) through the same
+ * protocols. The line is made safe first: an escape or bell inside it would end
+ * the request early and let the rest run as terminal input.
+ */
+export function writeAgentTerminalNotification(
+	message: string,
+	method: TerminalNotificationMethod,
+	output: TerminalNotificationOutput,
+): TerminalNotificationResult {
+	if (!output.isTTY) {
+		return { kind: 'unavailable', detail: 'stdout is not an interactive terminal' }
+	}
+	const text = sanitizeLine(message, 200)
+	if (text === '') return { kind: 'unavailable', detail: 'the message is empty' }
+	return emitTerminalNotification(text, method, output)
+}
+
+function emitTerminalNotification(
+	text: string,
+	method: TerminalNotificationMethod,
+	output: TerminalNotificationOutput,
+): TerminalNotificationResult {
 	try {
-		const text = notificationText(notification)
 		if (method === 'bel') output.write('\x07')
 		else if (method === 'kitty') {
 			// Kitty's notification protocol (OSC 99): title, body, then a request

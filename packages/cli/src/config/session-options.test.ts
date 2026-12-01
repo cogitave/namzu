@@ -7,6 +7,7 @@ import {
 	CAPABILITY_DEFAULTS_NOT_UNIFIED,
 	DRAIN_EXCLUSIONS,
 	HOSTS,
+	HOST_TOOL_OFFERS,
 	HYPERMODE_NEEDS_WORKFLOWS,
 	SCHEDULED_EXCLUSIONS,
 	SESSION_KEY_MAP,
@@ -16,6 +17,7 @@ import {
 	hypermodeRefusal,
 	oneTurnSessionOptions,
 	sessionOptionsFromConfig,
+	toolOptionsFromConfig,
 	turnOptionsFromConfig,
 } from './session-options.js'
 
@@ -63,6 +65,11 @@ const FULL = {
 	closingSummary: false,
 	outputStyle: 'plain sentences',
 	attribution: 'Signed-off-by: A Person',
+	instructionExcludes: ['**/legacy/AGENTS.md'],
+	includeGitInstructions: false,
+	language: 'Turkish',
+	timeZone: 'Europe/Istanbul',
+	timeFormat: '24-hour',
 	sandbox: { enabled: true },
 	decision: { enabled: true },
 	codeAnalysis: { enabled: true },
@@ -105,6 +112,21 @@ describe('every configuration key reaches a session, or says why not', () => {
 		expect(options.hooksSwitch).toBe('disabled')
 		expect(options.handBack).toBe(true)
 		expect(options.additionalDirectories).toEqual(['/work/extra'])
+		expect(options).toMatchObject({
+			instructionExcludes: ['**/legacy/AGENTS.md'],
+			includeGitInstructions: false,
+			language: 'Turkish',
+			timeZone: 'Europe/Istanbul',
+			timeFormat: '24-hour',
+		})
+	})
+
+	it('joins the configured folders and the --add-dir ones, configured first, without repeats', () => {
+		const options = sessionOptionsFromConfig(FULL, {
+			cwd: '/work',
+			additionalDirectories: ['/other', '/work/extra', 'rel'],
+		})
+		expect(options.additionalDirectories).toEqual(['/work/extra', '/other', '/work/rel'])
 	})
 
 	it('hands a turn the keys that are decided per turn', () => {
@@ -169,6 +191,7 @@ describe('flag precedence', () => {
 	it('builds nothing but the learning default for an empty configuration', () => {
 		expect(sessionOptionsFromConfig({}, { cwd: '/w' })).toEqual({
 			learningObservations: true,
+			handBack: true,
 		})
 	})
 })
@@ -374,5 +397,79 @@ describe('a one-turn unattended host cannot drop a key silently', () => {
 				/\.\.\.\((?:ctx\.)?config\.(?:hooks|plugins|skills|memory)\b/,
 			)
 		}
+	})
+})
+
+describe('the tools each host offers, listed once', () => {
+	const toolNames = [
+		'code_analysis',
+		'schedule',
+		'skill',
+		'goals',
+		'model_switch',
+		'command',
+		'open_url',
+		'plan_mode',
+	]
+
+	it('lists every tool for every host, each either offered or with a reason', () => {
+		for (const name of Object.keys(HOSTS)) {
+			const offers = HOST_TOOL_OFFERS[name as keyof typeof HOSTS]
+			expect(Object.keys(offers).sort(), name).toEqual([...toolNames].sort())
+			for (const [tool, value] of Object.entries(offers))
+				expect(value === true || value.length > 5, `${name} ${tool}`).toBe(true)
+		}
+	})
+
+	it.each([
+		// host, code index with no setting, open_url
+		['terminal', true, true],
+		['acpDesktop', true, true],
+		['acpBare', true, false],
+		['pal', false, false],
+		['exec', false, false],
+		['execJson', false, false],
+		['drain', false, false],
+		['scheduled', false, false],
+	] as const)('%s offers what the table says', (name, index, opens) => {
+		const options = toolOptionsFromConfig({}, HOSTS[name])
+		expect('codeAnalysis' in options, 'code index').toBe(index)
+		expect(options.openUrl === true, 'open_url').toBe(opens)
+		const offers = HOST_TOOL_OFFERS[name]
+		expect(offers.code_analysis === true).toBe(index)
+		// exec opens pages through its own option, which the table names.
+		expect(offers.open_url === true).toBe(opens)
+	})
+
+	it('lets the setting switch the index off in every host, and a configured one reach the same', () => {
+		for (const host of Object.values(HOSTS))
+			expect(toolOptionsFromConfig({ codeAnalysis: { enabled: false } }, host)).not.toHaveProperty(
+				'codeAnalysis',
+			)
+		expect(toolOptionsFromConfig({ codeAnalysis: { enabled: true } }, HOSTS.acpDesktop)).toEqual({
+			codeAnalysis: { enabled: true },
+			openUrl: true,
+		})
+	})
+
+	it('gives open_url no setting: only the host decides', () => {
+		expect(toolOptionsFromConfig({ codeAnalysis: { enabled: false } }, HOSTS.acpDesktop)).toEqual({
+			openUrl: true,
+		})
+	})
+
+	it('keeps the desktop table tied to what the ACP host mounts', () => {
+		const acp = read('../commands/acp.ts')
+		// offered: the save-skill tool is mounted by the host itself
+		expect(HOST_TOOL_OFFERS.acpDesktop.skill).toEqual(expect.any(String))
+		expect(acp).toContain('buildSaveSkillTool')
+		// withheld: no schedule or plan-approval mount in the host
+		for (const withheld of ['scheduleTool', 'exit_plan_mode', 'model_switch'])
+			expect(acp, withheld).not.toContain(withheld)
+	})
+
+	it('has the desktop host and the terminal read the resolver, not their own spelling', () => {
+		for (const file of ['../commands/acp.ts', '../tui/App.tsx'])
+			expect(read(file), file).toContain('toolOptionsFromConfig(')
 	})
 })

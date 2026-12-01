@@ -28,6 +28,7 @@ import { ChangeWaiter } from '../integrations/sessions/watch-wait.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { readIdentity } from '../integrations/state/identity.js'
 import { setSyntaxHighlight } from '../tui/code-highlight.js'
+import { setMaxProseWidth } from '../tui/prose-width.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { CLI_VERSION } from '../version.js'
 import { DEFAULT_SEND_WAIT_SECONDS, renderSendReceipt } from './send.js'
@@ -286,6 +287,7 @@ export const watchCommand: CommandDef = {
 			return EXIT_USAGE
 		}
 		setSyntaxHighlight(ctx.config.tui?.syntaxHighlight !== false)
+		setMaxProseWidth(ctx.config.tui?.maxProseWidth)
 		const root = resolveNamzuHome()
 		const identity = readIdentity(root)
 		if (!identity) {

@@ -29,6 +29,8 @@ export type InputAction =
 	| { readonly type: 'mode'; readonly mode: InputMode }
 	| { readonly type: 'nav'; readonly key: NavKey; readonly from: KeyContext }
 	| { readonly type: 'mouse'; readonly mouse: MouseEvent }
+	/** A bracketed paste while the agents screen has the keyboard: one block of text, never keys. */
+	| { readonly type: 'paste'; readonly text: string }
 
 /** A pointer event in screen cells, counted from 0. */
 export interface MouseEvent {
@@ -67,8 +69,13 @@ const MODE_KEYS: Readonly<Record<string, InputMode>> = {
 export class InputRouter {
 	private mode: InputMode = 'terminal'
 	private pasting = false
+	/** What a paste onto the agents screen has gathered so far. */
+	private screenPaste = ''
+	private screenPasting = false
 	private carry = ''
 	private capturing = false
+	/** The agents screen has the keyboard: Esc and Enter reach the host as keys, and the keyboard never goes to a session. */
+	private screenKeys = false
 
 	constructor(private readonly prefix: Prefix) {}
 
@@ -84,6 +91,16 @@ export class InputRouter {
 	/** Puts the keyboard on the sidebar: arrows move through the sessions. */
 	enterNavigate(): void {
 		this.mode = 'navigate'
+	}
+
+	/** On while the agents screen is up: every key is the host's, the prefix's command included. */
+	setScreenKeys(on: boolean): void {
+		this.screenKeys = on
+		if (!on) {
+			this.screenPasting = false
+			this.screenPaste = ''
+		}
+		if (on && this.mode === 'terminal') this.mode = 'navigate'
 	}
 
 	/**
@@ -136,6 +153,28 @@ export class InputRouter {
 					continue
 				}
 			}
+			if (this.screenKeys && !this.capturing) {
+				if (this.screenPasting) {
+					const end = chunk.indexOf(PASTE_END, i)
+					if (end < 0) {
+						this.screenPaste += chunk.slice(i)
+						i = chunk.length
+					} else {
+						this.screenPaste += chunk.slice(i, end)
+						i = end + PASTE_END.length
+						this.screenPasting = false
+						flush()
+						actions.push({ type: 'paste', text: this.screenPaste })
+						this.screenPaste = ''
+					}
+					continue
+				}
+				if (chunk.startsWith(PASTE_BEGIN, i)) {
+					this.screenPasting = true
+					i += PASTE_BEGIN.length
+					continue
+				}
+			}
 			const mouse = readMouse(chunk, i)
 			if (mouse) {
 				flush()
@@ -170,24 +209,26 @@ export class InputRouter {
 				enter('prefix')
 				continue
 			}
+			// The agents screen is the host's own: nothing is sent to a session, so the keyboard rests on it.
+			const home: InputMode = this.screenKeys ? 'navigate' : 'terminal'
 			if (key.text === this.prefix.byte) {
 				const literal = this.mode === 'prefix'
-				enter('terminal')
-				if (literal) actions.push({ type: 'write', data: this.prefix.byte })
+				enter(home)
+				if (literal && !this.screenKeys) actions.push({ type: 'write', data: this.prefix.byte })
 				continue
 			}
-			if (key.nav.kind === 'escape') {
-				enter('terminal')
+			if (key.nav.kind === 'escape' && !(this.screenKeys && this.mode === 'navigate')) {
+				enter(home)
 				continue
 			}
 			if (this.mode === 'prefix') {
 				const started = key.nav.kind === 'char' ? MODE_KEYS[key.nav.char] : undefined
-				enter(started ?? 'terminal')
+				enter(started ?? home)
 				actions.push({ type: 'nav', key: key.nav, from: 'prefix' })
 				continue
 			}
-			if (key.nav.kind === 'enter') {
-				enter('terminal')
+			if (key.nav.kind === 'enter' && !(this.screenKeys && this.mode === 'navigate')) {
+				enter(home)
 				continue
 			}
 			actions.push({

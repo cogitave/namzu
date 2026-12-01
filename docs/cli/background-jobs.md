@@ -12,7 +12,7 @@ generated: { by: human:bahadirarda, at: 2026-09-02T00:00:00Z }
 
 # Starting one
 
-The model passes `run_in_background: true` to `bash` for work that legitimately outlasts a tool call: a dev server, a watcher, a long build. The call returns the job's id at once and the turn goes on. The `job` tool reads a job's output (`action: read`, with the previous call's `next_offset` to see only what is new), lists them, or stops one. A foreground command that runs past its `timeout` becomes such a job too instead of being killed (see [Timeouts and output](../sdk/bash-tool.md#timeouts-and-output)); `/tasks` and the `N shells` pill show it like any other, and Desktop lists it in [its Background tasks pane](desktop.md#the-background-tasks-pane). To find out whether a job has finished, use `wait_for_job` (below) rather than calling `job` with `action: read` in a loop — `job`'s own description says so.
+The model passes `run_in_background: true` to `bash` for work that legitimately outlasts a tool call: a dev server, a watcher, a long build. The call returns the job's id at once and the turn goes on. The `job` tool reads a job's output (`action: read`, with the previous call's `next_offset` to see only what is new), lists them, or stops one. A foreground command that runs past its `timeout` becomes such a job too instead of being killed (see [Timeouts and output](../sdk/bash-tool.md#timeouts-and-output)); `/tasks` and the `N shells` pill show it like any other, and Desktop lists it in [its Background tasks pane](desktop.md#the-background-tasks-pane). A job's exit is announced to the model, so it does not poll; `wait_for_job` (below) is for a result needed inside the current step, and `job` with `action: read` in a loop is never the way — `job`'s own description says so.
 
 # What a job is called
 
@@ -26,7 +26,7 @@ written to a file, `<scratch folder>/jobs/<job id>.log`, in the session's
 private (mode 0700, the file 0600) and the file stops at 256 MiB with a line
 saying so while the job runs on. The model is told the path in the result that
 starts the job ("Its output is saved to <path>; do not redirect it into a file of your
-own", and that `wait_for_job` is the way to wait) and in every `job read` and
+own", and that it is told when the job exits) and in every `job read` and
 `wait_for_job` result ("the whole output is in <path>"). Before this the
 output lived only in the registry's 1 MiB tail, so a model that ran a long
 build in the background redirected it into a log in the working directory,
@@ -77,7 +77,7 @@ An exit that arrives while no model turn is open appears in the transcript and i
 
 # Watching a command
 
-`bash` with `run_in_background` and `wait_for_job` answers "tell me when it finishes". To be told about each line a command prints while it runs, the model uses the `monitor` tool; see [Monitors in the CLI](monitor.md). A monitor is a job of the session, so `/tasks` lists it and the job tool can read or stop it, but the footer counts it apart from shells.
+`bash` with `run_in_background` answers "tell me when it finishes": the model is told when the job exits, so it ends its turn or keeps working and does not poll or wait. A step that waits for a person (a command printing a sign-in URL) is run this way with no `timeout` wrapper, and the model tells the person what to do. `wait_for_job` is only for a result needed inside the current step, never for a person. A leading long `sleep`, a chain of short sleeps or a short `timeout` wrapped round a sign-in or an until-loop is refused with a pointer to a background until-loop or a monitor. To be told about each line a command prints while it runs, the model uses the `monitor` tool; see [Monitors in the CLI](monitor.md). A monitor is a job of the session, so `/tasks` lists it and the job tool can read or stop it, but the footer counts it apart from shells.
 
 # Watching the session itself
 
@@ -140,6 +140,14 @@ The session keeps each exit until the kernel acknowledges that its notice became
 If the process cannot start, its job still finishes and announces one exit when the child closes. It has no process exit code: the spawn error is not a command's exit status. An error from a process that already started does not by itself end the job; the registry waits for that process to close.
 
 A job whose exit a tool result has already handed the model is not announced again. `wait_for_job` returning a job's exit, and `job` read of a stopped job, withdraw the notice that would repeat the same exit and tell the session it was delivered, so an idle session does not wake the model for it either. A job that is still running, or a wait that gave up at its bound, withdraws nothing.
+
+A notice names the job, the command, how it ended (exit code, signal or stop), when, how long it ran (`after 14s`) and, when the job saves its output to a file, where (`Its output is saved to <path>`); the job id is what the `job` tool reads. The same words are used by every host. The terminal's wake for a command that ended on its own carries this notice too, with its output when the whole of it is short; a stop you asked for keeps the one-line form. In `exec`, `exec --json` and `-p` a command still running when the model ends its turn is waited for, as the tool result says (see *Waiting in a one-shot run* below); ACP starts no turn of its own, so there an end rides with the next prompt.
+
+**Which hosts keep an exit between turns.** The interactive terminal keeps exits in its own ledger and wakes an idle session for each one, as above. `exec`, `exec --json` and ACP have no such ledger, so they pass `jobExitsInInbox` and the session's inbox (the one that holds a monitor's events, `session.monitors`) keeps the end of every background command too, once, in the same notice. In `exec`, `exec --json` and `-p` the run waits for a command that is still running (see below), and a command that has already ended when the turn finishes is reported in one more turn; a stop the operator asked for is not. ACP starts no turn of its own, so the exit rides with the next prompt.
+
+**Waiting in a one-shot run.** After the last turn, if any background command or monitor this run started is still running, `exec`, `exec --json` and `-p` stay open. Each exit notice or monitor event that arrives starts one more turn (at most eight reporting turns in a run, workflow reports included), and the last turn's answer is the result. The run exits when nothing is left running. A job the person stopped does not hold it, and does not start a turn by itself. The wait has one ceiling for the whole run: 10 minutes by default, set in milliseconds with `NAMZU_PRINT_BG_WAIT_CEILING_MS` (`0` waits with no ceiling; a value that is not a whole non-negative number is ignored and the default applies). It is the same number that limits one `monitor` in such a run. At the ceiling the jobs still running are stopped and one line goes to stderr (in `exec --json`, a `notice` event): `Background work still running <duration> after the last turn (<n> commands, <m> monitors); stopping it. Set NAMZU_PRINT_BG_WAIT_CEILING_MS=0 to wait with no limit.` The result says how the wait ended in `backgroundWait` (`finished`, `ceiling` or `interrupted`), present only when the run waited. A job the model already read to its end with `wait_for_job` or `job` is acknowledged by the kernel with the same job id, whichever of the two happens first, so it is neither kept nor woken for: the model has already seen it, and the screen already drew its row.
+
+**The record.** A message the kernel or a host records for a job's end or a monitor's output carries, beside its text tag, a typed `origins` list on its `runtime-context` source: `[{ kind: 'job-exit', jobIds: ['b1'] }]` for the end of a job, `[{ kind: 'job-event', jobIds: ['b2'] }]` for a monitor's output, notices and end. One message may name both kinds. The field is additive: older records have none, and a reader that ignores it loses nothing. `isRuntimeContextMessageSource` accepts it and refuses a malformed one (an unknown kind, a non-string id, more than 64 ids).
 
 A notice carries the job's output when the whole of it is at most 2048 bytes and the retention cap dropped none of it; it rides in an untrusted frame, since the command wrote it. A larger output is read with the `job` tool, as before.
 

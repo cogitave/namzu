@@ -3,6 +3,7 @@ import type { NavKey } from './input.js'
 /** Everything the key after the prefix can ask for. */
 export type ActionId =
 	| 'help'
+	| 'agents'
 	| 'menu'
 	| 'quit'
 	| 'goto'
@@ -54,6 +55,7 @@ const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
  */
 export const BINDINGS: readonly Binding[] = [
 	{ keys: ['?'], action: 'help', group: 'General', label: 'keybinds' },
+	{ keys: ['a'], action: 'agents', group: 'General', label: 'the agents list' },
 	{ keys: ['g'], action: 'goto', group: 'General', label: 'go to a workspace, tab or pane' },
 	{ keys: ['s'], action: 'menu', group: 'General', label: 'menu' },
 	{ keys: ['q'], action: 'quit', group: 'General', label: 'quit' },

@@ -292,7 +292,7 @@ describe('a script job, fired', () => {
 		},
 	)
 
-	it('refuses to run on native Windows at fire time, even though the job was confirmed elsewhere (WSL/Linux)', async () => {
+	it('never runs a job recorded with sh under another shell when native Windows has no Git Bash', async () => {
 		// The job was confirmed with an installed POSIX shell. Native Windows
 		// must refuse before interpreter lookup or the script's static check:
 		// Node's cmd.exe cannot be verified with either POSIX dialect.
@@ -309,7 +309,9 @@ describe('a script job, fired', () => {
 		try {
 			const { result } = await fire(job)
 			expect(result?.status).toBe('blocked-config')
-			expect(result?.reason).toMatch(/native Windows/)
+			expect(result?.reason).toMatch(/Git Bash is not installed/)
+			expect(result?.reason).toMatch(/will not run under another shell/)
+			expect(result?.scriptOutput).toBeUndefined()
 		} finally {
 			Object.defineProperty(process, 'platform', { value: real })
 		}

@@ -22,7 +22,7 @@ A restore is refused while a turn is running.
 
 ## What is and is not covered
 
-- **Covered**: files under the working directory changed by the session's own `edit` and `write` tools on the host. A restore writes through a temporary file and a rename, so an interrupted restore leaves the old file or the restored one, and the file's permission bits come back with its content. A checkpoint of an edit that failed without changing the file is dropped, so it never lists a file the turn did not touch.
+- **Covered**: files under the working directory changed by the session's own `edit`, `write` and `notebook_edit` tools on the host (a rewind restores the notebook as it was; the checkpoint is filed under the call's `notebook_path`). A restore writes through a temporary file and a rename, so an interrupted restore leaves the old file or the restored one, and the file's permission bits come back with its content. A checkpoint of an edit that failed without changing the file is dropped, so it never lists a file the turn did not touch.
 - **Not covered**: a shell command's writes (`bash`, a `!` line), a sub-agent's writes, files outside the working directory (a symlink is followed first, so a link that leads out of the project is outside; one that stays inside is restored through, and the link is kept), files over 8 MB, and edits made inside a sandbox (the path there is not the host file of the same name, so nothing is recorded and a restore never touches the host). `/restore` with no number lists what it can put back, then names each path that is not covered and why; a tree that also changed through a shell is restored for the tool writes only.
 
 ## Rewind

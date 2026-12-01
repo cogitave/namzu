@@ -3,8 +3,12 @@ import type { PermissionMode } from './mode.js'
 /**
  * The mode a delegated agent runs under when its agent file names one.
  *
- * A file may only narrow. The modes that already ask less than the file's, or
- * that the operator chose on purpose for this conversation, win over it:
+ * The person's own agent files (their own folder or the project's) may move a
+ * child of an asking parent to accept-edits or plan; a plugin's agent file may
+ * only narrow to plan, because its `accept-edits` is dropped when the file is
+ * loaded (`narrowPluginAgentMode`). The modes that already ask less than the
+ * file's, or that the operator chose on purpose for this conversation, win
+ * over any file:
  *
  * - a parent in accept-edits, plan, auto or bypass keeps its own mode in the
  *   child, so a file cannot pull a child out of plan mode or back to asking;

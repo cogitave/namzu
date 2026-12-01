@@ -28,7 +28,7 @@ const CONTEXT: TriggerContext = {
 	scheduleTool: true,
 }
 const REGISTRY = compileRegistry()
-/** Every built-in on: `max-effort` ships off, and its phrases are tested too. */
+/** Every built-in on, `max-effort` included. */
 const ALL_ON = compileRegistry(undefined, { arming: { 'max-effort': 'arm' } })
 
 function stateOf(text: string, id: TriggerId, registry = REGISTRY): TriggerState | 'none' {
@@ -166,8 +166,10 @@ describe('placement', () => {
 		expect(stateOf('bunu her sabah çalıştır', 'schedule')).toBe('suggested')
 		expect(stateOf('think as hard as you can', 'max-effort', ALL_ON)).toBe('armed')
 		expect(stateOf('en yüksek eforla düşün', 'max-effort', ALL_ON)).toBe('armed')
-		// Off by default: not matched at all.
-		expect(stateOf('think as hard as you can', 'max-effort')).toBe('none')
+		// On by default, and `off` stops the match altogether.
+		expect(stateOf('think as hard as you can', 'max-effort')).toBe('armed')
+		const off = compileRegistry(undefined, { arming: { 'max-effort': 'off' } })
+		expect(stateOf('think as hard as you can', 'max-effort', off)).toBe('none')
 	})
 
 	it('ignores anything in code, quotes, URLs, paths, mentions and quoted lines', () => {

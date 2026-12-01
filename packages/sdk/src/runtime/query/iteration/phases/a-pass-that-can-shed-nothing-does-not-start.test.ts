@@ -106,7 +106,7 @@ describe('a salience pass between the soft target and the trigger', () => {
 		const { ctx, messages, events, hooks } = turn({ measured: 1_200, extra: OLD_RESULT })
 		const before = estimateMessagesTokens(messages)
 		await runCompactionCheck(ctx)
-		expect(hooks).toEqual(['pre_compact', 'post_compact'])
+		expect(hooks).toEqual(['pre_compact', 'post_compact', 'session_start'])
 		expect(events.map((e) => e.type)).toContain('compaction_started')
 		expect(events.map((e) => e.type)).toContain('compaction_tool_results_cleared')
 		expect(estimateMessagesTokens(messages)).toBeLessThan(before)

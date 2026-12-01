@@ -26,6 +26,7 @@ import {
 } from '../command-shell.js'
 import { defineTool } from '../defineTool.js'
 import { scrubInheritedEnv, withheldEnvNoticeText } from '../env-scrub.js'
+import { withSafeGitConfig } from '../git-config-env.js'
 import { createHostOutputDecoder } from '../host-output.js'
 import { looksBinary, windowText } from '../text-window.js'
 import {
@@ -34,10 +35,16 @@ import {
 	recordDirectory,
 	withCwdCapture,
 } from './bash-cwd.js'
-import { commandNotFoundHint, judgeExit } from './exit-semantics.js'
+import { bareRepositoryHint, commandNotFoundHint, judgeExit } from './exit-semantics.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { creditShellReads } from './shell-read-credit.js'
-import { leadingLongSleep, longSleepRefusal } from './sleep-guard.js'
+import {
+	cappedSignIn,
+	cappedSignInRefusal,
+	chainedSleeps,
+	leadingLongSleep,
+	longSleepRefusal,
+} from './sleep-guard.js'
 
 // Namzu owns its own bash timeout knob — `NAMZU_BASH_TIMEOUT_MS` — and
 // reads no consumer's env name. A consumer that wants one knob aliases
@@ -154,7 +161,7 @@ const inputSchema = z.object({
 				.transform((ms) => Math.min(ms, MAX_BASH_TIMEOUT_MS)),
 		)
 		.describe(
-			`Command timeout in milliseconds. Default: ${DEFAULT_BASH_TIMEOUT_MS}, maximum: ${MAX_BASH_TIMEOUT_MS}. For work that legitimately runs longer than the maximum, set run_in_background and await it with \`wait_for_job\`, rather than holding the turn open. A foreground command still running when the timeout elapses is moved to a background job (and reported as such) instead of being stopped, where the host has background jobs.`,
+			`Command timeout in milliseconds. Default: ${DEFAULT_BASH_TIMEOUT_MS}, maximum: ${MAX_BASH_TIMEOUT_MS}. For work that legitimately runs longer than the maximum, set run_in_background and end your turn; you are told when it exits. A foreground command still running when the timeout elapses is moved to a background job (and reported as such) instead of being stopped, where the host has background jobs.`,
 		),
 	description: z
 		.string()
@@ -167,7 +174,7 @@ const inputSchema = z.object({
 		.boolean()
 		.optional()
 		.describe(
-			'Start the command as a background job and return its id immediately. For a finite build, await completion with `wait_for_job`. For a persistent server, use `wait_for_job` with output_contains and optional output_stream to observe its literal readiness marker without waiting for exit; verify health separately. Use `job` action "read" for incremental output or after a wait times out. Background a command with this parameter, since `cmd &` is not a registered job: strict execution ownership can retire the allocation when the launcher exits with live descendants. An interactive application may belong to a dedicated computer only when that computer explicitly supports application lifetime; its launch result is not a registered job or proof the application has finished.',
+			'Start the command as a background job and return its id at once. You are told when it exits: end your turn or keep working, and do not poll or wait for it. A command that waits for a person (it prints a sign-in URL) goes here too, with no `timeout` wrapper: tell them the step and end your turn. For a persistent server, `wait_for_job` with output_contains observes its readiness marker; verify health separately. Use `job` action "read" for output. Background a command with this parameter, since `cmd &` is not a registered job: strict execution ownership can retire the allocation when the launcher exits with live descendants. An interactive application may belong to a dedicated computer only when that computer explicitly supports application lifetime; its launch result is not a registered job or proof the application has finished.',
 		),
 	dangerously_disable_sandbox: z
 		.boolean()
@@ -196,10 +203,49 @@ function bashInputIsReadOnly(input: BashInput | undefined): boolean {
 
 const MAX_SHELL_PROGRESS_CHARS = 160
 
+/**
+ * The last `max` characters of `text`, moved back to the start of an escape
+ * sequence the cut would land inside: a progress line is shown as text, and the
+ * tail of `ESC [ 38;2;255;106;0 m` is not a colour but `;2;255;106;0m`.
+ */
+function tailWhole(text: string, max: number): string {
+	if (text.length <= max) return text
+	let from = text.length - max
+	const esc = text.lastIndexOf('\u001b', from)
+	if (esc >= 0 && from - esc <= 64) {
+		const kind = text.charCodeAt(esc + 1)
+		let open = false
+		if (kind === 0x5b) {
+			// CSI: parameter and intermediate bytes (0x20-0x3f), then a final byte.
+			open = true
+			for (let i = esc + 2; i < from; i++) {
+				const code = text.charCodeAt(i)
+				if (code < 0x20 || code > 0x3f) {
+					open = false
+					break
+				}
+			}
+		} else if (kind === 0x5d) {
+			// OSC: open until BEL or ST.
+			open = true
+			for (let i = esc + 2; i < from; i++) {
+				const code = text.charCodeAt(i)
+				if (code === 0x07 || code === 0x9c || (code === 0x1b && text.charCodeAt(i + 1) === 0x5c)) {
+					open = false
+					break
+				}
+			}
+		}
+		if (open) from = esc
+	}
+	return text.slice(from)
+}
+
 /** Keep a bounded tail even when a process never writes a newline. */
 function appendProgressTail(previous: string, chunk: string, start: number, end: number): string {
-	return (previous + chunk.slice(Math.max(start, end - MAX_SHELL_PROGRESS_CHARS), end)).slice(
-		-MAX_SHELL_PROGRESS_CHARS,
+	return tailWhole(
+		previous + tailWhole(chunk.slice(start, end), MAX_SHELL_PROGRESS_CHARS),
+		MAX_SHELL_PROGRESS_CHARS,
 	)
 }
 
@@ -602,11 +648,15 @@ const BashToolBase = defineTool({
 	// ways to wait. The same answer is given here, before a person is asked to
 	// approve a command that would be blocked the moment they said yes.
 	refuseBeforeReview: async (input: BashInput, context) => {
-		if (input.run_in_background || !context.backgroundJobs || backgroundTasksDisabled()) {
-			return undefined
+		if (!context.backgroundJobs || backgroundTasksDisabled()) return undefined
+		if (input.run_in_background) {
+			const cappedBg = cappedSignIn(input.command)
+			return cappedBg === null ? undefined : { error: cappedSignInRefusal(cappedBg, true) }
 		}
-		const longSleep = leadingLongSleep(input.command)
-		return longSleep === null ? undefined : { error: longSleepRefusal(longSleep) }
+		const longSleep = leadingLongSleep(input.command) ?? chainedSleeps(input.command)
+		if (longSleep !== null) return { error: longSleepRefusal(longSleep) }
+		const capped = cappedSignIn(input.command)
+		return capped === null ? undefined : { error: cappedSignInRefusal(capped) }
 	},
 	permissions: ['shell_execute'],
 	// A line made only of vetted read-only commands (`ls`, `cat`, `git status`,
@@ -656,12 +706,23 @@ const BashToolBase = defineTool({
 			}
 		}
 
+		if (input.run_in_background && context.backgroundJobs && !backgroundTasksDisabled()) {
+			const cappedBg = cappedSignIn(input.command)
+			if (cappedBg !== null) {
+				return { success: false, output: '', error: cappedSignInRefusal(cappedBg, true) }
+			}
+		}
+
 		// Where a job registry exists to wait on, a long leading sleep only
 		// holds the turn; it is refused with the better ways to wait.
 		if (!input.run_in_background && context.backgroundJobs && !backgroundTasksDisabled()) {
-			const longSleep = leadingLongSleep(input.command)
+			const longSleep = leadingLongSleep(input.command) ?? chainedSleeps(input.command)
 			if (longSleep !== null) {
 				return { success: false, output: '', error: longSleepRefusal(longSleep) }
+			}
+			const capped = cappedSignIn(input.command)
+			if (capped !== null) {
+				return { success: false, output: '', error: cappedSignInRefusal(capped) }
 			}
 		}
 
@@ -747,7 +808,7 @@ const BashToolBase = defineTool({
 					output: `Started background job ${job.id}; state: running.${
 						job.outputFile === undefined
 							? ''
-							: ` Its output is saved to ${job.outputFile}; do not redirect it into a file of your own. Use wait_for_job to wait for it to finish and job to read it.`
+							: ` Its output is saved to ${job.outputFile}; do not redirect it into a file of your own. You will be notified when it exits: end your turn or keep working, do not poll or wait for it. Read it with job.`
 					}`,
 					data: {
 						jobId: job.id,
@@ -755,6 +816,8 @@ const BashToolBase = defineTool({
 						...(job.outputFile === undefined ? {} : { outputFile: job.outputFile }),
 					},
 					facts: { kind: 'command', command: input.command, background: true, jobId: job.id },
+					// Only started: what the job does is told by its own exit notice.
+					launched: true,
 				}
 			} catch (err) {
 				// The per-owner cap, most likely. A refusal that names the limit
@@ -822,6 +885,7 @@ const BashToolBase = defineTool({
 					: '',
 				result.attribution ? `[${result.attribution.message}]` : '',
 				commandNotFoundHint(result.exitCode, result.stderr) ?? '',
+				bareRepositoryHint(result.stderr) ?? '',
 			]
 				.filter(Boolean)
 				.join('\n\n')
@@ -919,9 +983,13 @@ const BashToolBase = defineTool({
 					{
 						cwd: startDirectory,
 						timeout: input.timeout,
-						env: appendDirsToPath(
-							withNodeOnPath({ ...inherited.env, ...context.env }),
-							context.pluginBinDirs?.() ?? [],
+						// Last: a folder the model wrote that looks like a repository must not
+						// get git to run the program its config names (see git-config-env.ts).
+						env: withSafeGitConfig(
+							appendDirsToPath(
+								withNodeOnPath({ ...inherited.env, ...context.env }),
+								context.pluginBinDirs?.() ?? [],
+							),
 						),
 						maxBuffer: DEFAULT_BASH_MAX_BUFFER_BYTES,
 						signal: context.abortSignal,
@@ -1038,6 +1106,7 @@ const BashToolBase = defineTool({
 					? `[${clipped.join(' and ')} ${clipped.length === 1 ? 'was' : 'were'} truncated by the host output cap. The omitted output is unavailable in this result.]`
 					: '',
 				commandNotFoundHint(exitCode, failure.stderr ?? '') ?? '',
+				bareRepositoryHint(failure.stderr ?? '') ?? '',
 			]
 				.filter(Boolean)
 				.join('\n\n')

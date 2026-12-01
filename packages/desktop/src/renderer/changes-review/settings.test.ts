@@ -9,16 +9,16 @@ import {
 } from './settings.js'
 
 describe('display settings', () => {
-	it('defaults to wrap and changed words on, and everything else off', () => {
+	it('defaults to wrap, changed words, the file list and side by side on, and the rest off', () => {
 		expect(parseDisplay(null)).toEqual(DISPLAY_DEFAULTS)
 		expect(DISPLAY_DEFAULTS).toMatchObject({
 			wordWrap: true,
 			highlightWords: true,
-			showFiles: false,
+			showFiles: true,
 			groupByFolder: false,
 			separateKinds: false,
 			hideWhitespace: false,
-			sideBySide: false,
+			sideBySide: true,
 			listPosition: 'auto',
 		})
 	})

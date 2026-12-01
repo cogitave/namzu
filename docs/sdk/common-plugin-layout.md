@@ -204,7 +204,11 @@ whose event name is not a string literal or whose hook is not a function declare
 at the top of its file (or imported from one), an unknown event name, a glob that
 selects no event, a repeat of one pattern with no matcher, `on` or `$` used other
 than as `on("<event>", hook)` and `$.noun.event(...)`, `$.env.get` with a computed
-name, a syntax error and a missing `register`. A refused module does not run; the
+name, a syntax error, a missing `register`, and any text where `<!--` or a line-start
+`-->` is a comment to the runtime but not to the scan (both read the exact text the
+runtime compiles, and a difference in what they see is refused; `<!--` inside a
+string, template, regex or comment, and `while (n --> 0)`, are fine). The worker
+also freezes the shared prototypes its own errors inherit from. A refused module does not run; the
 plugin's plain hook entries and its other parts still load.
 
 **Events.** `on(pattern, [matcher], hook)` takes `classic.<Event>` for every

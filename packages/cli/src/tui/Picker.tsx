@@ -2444,6 +2444,8 @@ function describeSource(d: DetectedProvider): string {
 			return 'saved Gemini API key · this device'
 		case 'stored-api-key':
 			return 'saved API key · this device'
+		case 'helper':
+			return 'API key helper command'
 		case 'codex-file':
 			return 'Codex sign-in · this computer'
 		case 'stored':

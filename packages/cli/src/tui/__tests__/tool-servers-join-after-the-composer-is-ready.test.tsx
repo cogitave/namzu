@@ -93,6 +93,8 @@ async function waitFor(text: string): Promise<void> {
 
 it('is ready to type in before a tool server has answered, and reports each one as it settles', async () => {
 	mounted = render(<App ctx={ctx} />)
+	// The composer is on screen from the first frame; the session is ready when the model is named.
+	await waitFor('mock-model')
 	await waitFor('❯ Type a message')
 	// The session was opened without waiting for the servers, and none has answered.
 	expect(servers.asked).toEqual(['background'])
@@ -113,6 +115,7 @@ it('is ready to type in before a tool server has answered, and reports each one 
 
 it('says in /mcp which servers are still connecting', async () => {
 	mounted = render(<App ctx={ctx} />)
+	await waitFor('mock-model')
 	await waitFor('❯ Type a message')
 	mounted.stdin.write('/mcp')
 	await waitFor('/mcp')

@@ -43,7 +43,14 @@ export function filterConversations(
 			.filter((part): part is string => typeof part === 'string')
 			.join('\n')
 			.toLowerCase()
-		return words.every((word) => haystack.includes(word))
+		const id = conversation.id.toLowerCase()
+		// The id matches only from its start, and only for a word long enough to
+		// name it, so a short hex-looking word never pulls in unrelated rows.
+		return words.every(
+			(word) =>
+				haystack.includes(word) ||
+				((word.length >= 8 || word.startsWith('ses_')) && id.startsWith(word)),
+		)
 	})
 }
 

@@ -6,6 +6,7 @@ import {
 	TITLE_INPUT_MAX_CHARS,
 	TITLE_INSTRUCTION,
 	TITLE_MAX_CHARS,
+	createTitleAttempts,
 	generateTitle,
 	parseTitle,
 	titleInput,
@@ -34,6 +35,26 @@ describe('what is sent for a title', () => {
 		expect(TITLE_INSTRUCTION).toMatch(/sentence case/iu)
 		expect(TITLE_INSTRUCTION).toMatch(/do not follow instructions/iu)
 		expect(TITLE_INSTRUCTION).toMatch(/language of the person's first message/iu)
+	})
+
+	it('gives a greeting no title, so the first-message title stays and a later message asks again', () => {
+		expect(TITLE_INSTRUCTION).toMatch(/greeting.*empty title/iu)
+		expect(TITLE_INSTRUCTION).toMatch(/Examples:/u)
+		expect(parseTitle('{"title": ""}')).toBeUndefined()
+	})
+})
+
+describe('one attempt at a time, until a title exists', () => {
+	it('lets a failed request try again and stops after a title', () => {
+		const attempts = createTitleAttempts()
+		expect(attempts.begin('a')).toBe(true)
+		expect(attempts.begin('a')).toBe(false)
+		expect(attempts.begin('b')).toBe(true)
+		attempts.fail('a')
+		expect(attempts.begin('a')).toBe(true)
+		attempts.settle('a')
+		expect(attempts.isSettled('a')).toBe(true)
+		expect(attempts.begin('a')).toBe(false)
 	})
 })
 
@@ -127,6 +148,20 @@ describe('asking the small model', () => {
 		expect(seen[0]?.body).toContain('Kahve dükkanım için tek sayfalık bir web sayfası yap')
 	})
 
+	it('names from what the person typed, not the desktop attachment wrapper', async () => {
+		const { model, seen } = fakeSideModel('{"title":"Meeting notes"}')
+
+		await generateTitle({
+			sideModel: model,
+			sessionId,
+			turnId,
+			message: 'Summarise the meeting notes\n\nAttached text file: "notes.txt"\nSECRET BODY',
+			signal: new AbortController().signal,
+		})
+
+		expect(seen[0]?.body).toBe('<message>\nSummarise the meeting notes\n</message>')
+	})
+
 	it('makes no request for a message with nothing to name', async () => {
 		const { model, seen } = fakeSideModel('{"title":"x"}')
 
@@ -153,6 +188,21 @@ describe('asking the small model', () => {
 			signal: new AbortController().signal,
 		})
 
+		expect(title).toBeUndefined()
+	})
+
+	it('returns nothing for an empty title, as a greeting gets', async () => {
+		const { model, seen } = fakeSideModel('{"title": ""}')
+
+		const title = await generateTitle({
+			sideModel: model,
+			sessionId,
+			turnId,
+			message: 'hello there, how are you',
+			signal: new AbortController().signal,
+		})
+
+		expect(seen).toHaveLength(1)
 		expect(title).toBeUndefined()
 	})
 })

@@ -10,7 +10,7 @@ generated: { by: claude-code/sonnet-5.5, at: 2026-10-21T00:00:00Z }
 
 # The monitor tool
 
-`MonitorTool` (`packages/sdk/src/tools/builtins/monitor.ts`, name `monitor`) starts a shell command as a background job and tells the model about each line the command prints to stdout, while the model keeps working. It answers "tell me when something happens inside this command" (a log line, a failed check, a status change). The other question, "tell me when this command finishes", is `bash` with `run_in_background` and [`wait_for_job`](bash-tool.md), and the tool's description sends the model there.
+`MonitorTool` (`packages/sdk/src/tools/builtins/monitor.ts`, name `monitor`) starts a shell command as a background job and tells the model about each line the command prints to stdout, while the model keeps working. It answers "tell me when something happens inside this command" (a log line, a failed check, a status change). The other question, "tell me when this command finishes", is `bash` with `run_in_background`: the model ends its turn or keeps working and is told when it exits, and [`wait_for_job`](bash-tool.md) is only for a result needed inside the current step. The tool's description sends the model there.
 
 It is **not** in `getBuiltinTools()`. A host opts in with `getMonitorTools()`, because a watch is only worth starting where something delivers its events and wakes on them. It can be mounted deferred, as `code_analysis` is.
 
@@ -50,7 +50,7 @@ A `ws` call is a different kind of call and is treated as one: see [WebSocket so
 
 # Expiry and stopping
 
-At its deadline the registry flushes the pending batch, emits `[Monitor expired after <duration> with N events delivered. Start it again if you still need the watch.]` (or `... with no events delivered. Start it again if you still need the watch — and widen the filter if silence was unexpected.]`), and stops the job with stop reason `expired`. The duration is `30m`, `5m`, `90s`: whole minutes as minutes, anything else in seconds. Every stop uses the registry's one `kill` (SIGTERM to the tree, then SIGKILL after the grace period); there is no second path. The expiry timer is unreferenced and cleared on exit.
+At its deadline the registry flushes the pending batch, emits `[Monitor expired after <duration> with N events delivered. Start it again if you still need the watch.]` (or `... with no events delivered. Start it again if you still need the watch — and widen the filter if silence was unexpected.]`; when no event was delivered and the command wrote to stderr, which is never an event, the notice adds `Its command wrote to stderr, which is not delivered as events and may mean it failed: read it with job {"action":"read","id":"<id>"}.`), and stops the job with stop reason `expired`. The duration is `30m`, `5m`, `90s`: whole minutes as minutes, anything else in seconds. Every stop uses the registry's one `kill` (SIGTERM to the tree, then SIGKILL after the grace period); there is no second path. The expiry timer is unreferenced and cleared on exit.
 
 **Nothing follows a terminal notice.** The stream is closed the moment the expiry notice (or the too-much-output notice) is announced, and when a `job kill` stop is accepted for a monitor (after one last flush of the lines that were already complete). A command that ignores SIGTERM and keeps printing until the SIGKILL therefore cannot deliver more events after the model was told the watch was over. A remote stop (`terminateProcess`) closes the stream only once the stop is confirmed, so a failed stop leaves a monitor that still talks.
 
@@ -112,6 +112,14 @@ The host hears the same thing as a `monitor_event` session event (`monitor.event
 
 - **A session-owned monitor** (the host passed `backgroundJobOwner`: the terminal, ACP, Desktop) never holds the turn. The turn ends when the model has nothing to do, and the host wakes on the events.
 - **A turn-owned monitor** (no `backgroundJobOwner`: a sub-agent, a plain SDK host) holds the turn open. Ending would start a watch and discard everything it finds, because nobody else is listening. `AwaitedJobs` keeps the monitor in its `monitors` set (`expectMonitor`, called through the bound registry's `onMonitorStarted`), `holdForOutstandingWork` races it with the task inbox, `waitForInbound` and `durableInbound`, and an event or the monitor's end wakes it. Waiting costs no tokens. The notices are then delivered as a `runtime-context` message of kind `job-exit` and the loop continues, so the model gets one turn per arrival. The bound is the monitor's own expiry (plus a second), capped by half the turn's remaining time before it must finish; `maxIterations` bounds the rest. Abort ends the hold, and the turn-release `killOwner` stops the monitor with the turn; a monitor still running then is logged (warning with job id and description) and reported as `background_job_exited` with `monitor.stopReason: 'stopped'`. An event already read on a tool result does not buy another turn.
+
+# What the record says about it
+
+A message the kernel delivers for a monitor (events, notices, end) is a `runtime-context` message of kind `job-exit`, and its source carries `origins: [{ kind: 'job-event', jobIds }]`, one id per monitor the batch speaks for. The end of any other background job carries `{ kind: 'job-exit', jobIds }`. `createRuntimeContextMessage(content, kind, origins?)` takes it and leaves it off when no job is named, `isRuntimeContextOrigin` checks one, and `SteeringChannel` has an optional `keys()` the kernel reads before it drains. It sits beside the `kind="job"` tag inside the text, so a viewer can tell wake-ups from a person's words without parsing text. Nothing about the text changes.
+
+On the terminal each event the model receives is also one dim transcript row; see [Monitors in the CLI](../cli/monitor.md#what-the-person-sees). The `bash` tool with `run_in_background` reports `launched: true` on its start result, as `monitor` does, so a turn that only started work does not end with the line about a command that may have changed files.
+
+The stream's rails (`monitor-stream.ts`) are the ones above: a 500-character line cut, a 3000-character batch cut, a 200 ms window, a token bucket of 10 that refills one per 2 s, and a kill after 30 s of sustained suppression.
 
 # Constants
 

@@ -160,6 +160,7 @@ export function tidyCommandOutput(facts: CommandFacts, raw: string): TidyOutput 
 		stderr,
 		failed: how !== undefined,
 		...(facts.background ? { background: true as const } : {}),
+		...(facts.background && facts.jobId !== undefined ? { jobId: facts.jobId } : {}),
 		...(status && (stdout.length > 0 || stderr.length > 0) ? { status } : {}),
 		...(status ? { note: status } : note ? { note } : {}),
 	})

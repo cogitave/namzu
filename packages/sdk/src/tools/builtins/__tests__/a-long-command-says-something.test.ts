@@ -135,6 +135,31 @@ describe('a command running in a sandbox', () => {
 		await pending
 	})
 
+	it('does not cut a long coloured line inside an escape sequence', async () => {
+		const report = vi.fn()
+		const words = Array.from(
+			{ length: 40 },
+			(_, n) => `\u001b[38;2;255;106;0mword${n}\u001b[0m`,
+		).join(' ')
+		expect(words.length).toBeGreaterThan(300)
+		const { sandbox, settle } = streamingSandbox([{ stream: 'stdout', data: words }])
+
+		const pending = BashTool.execute(
+			{ command: 'ls --color', timeout: 1000 },
+			contextWith(sandbox, report),
+		)
+		await Promise.resolve()
+
+		const message = report.mock.calls[0]?.[0] as string
+		// What is left starts at a whole sequence or at plain text, never at the
+		// tail of a colour code (";2;255;106;0m").
+		expect(message.startsWith('\u001b[') || /^[A-Za-z]/.test(message)).toBe(true)
+		expect(message.endsWith('word39\u001b[0m')).toBe(true)
+
+		settle()
+		await pending
+	})
+
 	it('says nothing for a chunk that is only whitespace', async () => {
 		// Progress that says nothing still repaints the slot, so a build
 		// emitting blank lines would flicker while conveying nothing.

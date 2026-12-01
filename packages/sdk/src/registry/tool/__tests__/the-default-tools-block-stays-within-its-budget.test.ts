@@ -24,7 +24,7 @@ import { ToolManager } from '../../../toolsets/manager.js'
  * Deterministic: the schemas are rendered from the source, nothing here reads
  * a clock, a network or the host.
  */
-const CEILING_BYTES = 19_300
+const CEILING_BYTES = 19_500
 
 const REASONS: readonly string[] = [
 	'Initial ceiling: 16498 bytes measured when this gate landed (nine tools), plus about 3% headroom for wording fixes.',
@@ -33,6 +33,7 @@ const REASONS: readonly string[] = [
 	'Raised to 18500 at 18332 bytes. bash says its command has no input (stdin closed, no terminal) and what to do instead, so the model does not wait on, or loop around, a prompt nobody can answer (+176). About 1% headroom kept.',
 	'Raised to 18800 at 18575 bytes. bash takes an optional description, a short label in plain words that the person sees for a background job in place of the command line (+243). About 1% headroom kept.',
 	'Raised to 19300 at 19065 bytes. read says what its numbered lines look like (a number, an arrow, then the line as it is) and edit says to copy old_string after the arrow, keeping the tabs and spaces, and that an indentation-only miss on one place is applied and reported (+265). The cost of a tab-indented file edited one level short is a whole refused batch. About 1.2% headroom kept.',
+	'Raised to 19500 at 19358 bytes. read says its offset counts lines from 1 (+73 on main), glob says it returns the newest files first and how many matched, and grep says content and count rows are in path order, so a paged search is stable (+81). About 0.7% headroom kept.',
 ]
 
 function defaultToolsBlock() {

@@ -165,7 +165,7 @@ describe('a limit is a normal result', () => {
 		const result = await GlobTool.execute({ pattern: '**/*.ts' }, hostContext(parent))
 		expect(result.success).toBe(true)
 		expect(result.error).toBeUndefined()
-		expect(result.output).toContain('Showing the first 500 matching files')
+		expect(result.output).toContain('Showing the 500 newest matching files of 520 that matched')
 		expect(result.facts).toMatchObject({ kind: 'list', limited: true })
 	})
 

@@ -1,5 +1,5 @@
 import { wrapUntrusted } from '@namzu/sdk'
-import { MCP_OUTPUT_CHARS, boundedMcpText } from './output.js'
+import { boundedMcpText, mcpOutputChars } from './output.js'
 import { validatePromptArguments } from './prompts.js'
 import type { McpConnection } from './servers.js'
 
@@ -123,7 +123,7 @@ export async function mcpPersonCommand(
 					provenance:
 						'User-selected resource; its text came from the named server, not the person.',
 				},
-				boundedMcpText(text, MCP_OUTPUT_CHARS),
+				boundedMcpText(text, mcpOutputChars()),
 			),
 		}
 	} catch {

@@ -32,11 +32,22 @@ export const PROTECTED_DIRECTORIES: readonly string[] = [
 	'.devcontainer',
 	'.yarn',
 	'.mvn',
+	// Credential homes: a key, token or kubeconfig written here is used later
+	// by every command that signs in with it.
+	'.ssh',
+	'.aws',
+	'.azure',
+	'.gnupg',
+	'.kube',
+	'.docker',
 ]
 
 /** Directory sequences; the segments must be adjacent. */
 export const PROTECTED_NESTED_DIRECTORIES: readonly (readonly string[])[] = [
 	['.config', 'git'],
+	['.config', 'gh'],
+	['.config', 'glab-cli'],
+	['.config', 'gcloud'],
 	// A skill, agent or command folder is read back as instructions, and a
 	// skill's hooks run commands. `.agents/skills` is one of the folders Namzu
 	// loads skills from, at every level from the checkout root down.
@@ -124,10 +135,43 @@ const PROJECT_DIRECTORY = '.namzu'
 const SKILL_FILE = 'skill.md'
 
 /** Lower case, with the two letters that fold into ASCII on some file systems. */
-function fold(name: string): string {
+function lower(name: string): string {
 	return name.toLowerCase().replace(/ı/g, 'i').replace(/ſ/g, 's')
 }
 
+/** The six letters an 8.3 short name keeps of a long one: no dots, no spaces. */
+function shortStem(name: string): string {
+	return name.replace(/[^a-z0-9]/g, '').slice(0, 6)
+}
+
+// Protected names by the stem their NTFS short alias (`GIT~1` for `.git`) starts with.
+const SHORT_STEMS = new Map<string, string>()
+function rememberShortNames(names: readonly string[]): void {
+	for (const raw of names) {
+		const name = lower(raw)
+		const stem = shortStem(name)
+		if (stem !== '' && !SHORT_STEMS.has(stem)) SHORT_STEMS.set(stem, name)
+	}
+}
+
+/**
+ * A path segment as the file system names it: lower case, with the two letters
+ * that fold into ASCII, a stream suffix (`:$INDEX_ALLOCATION`) dropped, the
+ * trailing dots and spaces Windows ignores removed, and an 8.3 alias read as
+ * the long name it stands for.
+ */
+function fold(name: string): string {
+	let out = lower(name)
+	const colon = out.indexOf(':')
+	if (colon > 0) out = out.slice(0, colon)
+	const trimmed = out.replace(/[. ]+$/, '')
+	if (trimmed !== '') out = trimmed
+	const alias = /^([a-z0-9]{1,6})~\d+$/.exec(out)
+	if (alias !== null) return SHORT_STEMS.get(alias[1] as string) ?? out
+	return out
+}
+
+rememberShortNames([...PROTECTED_DIRECTORIES, ...PROTECTED_FILE_NAMES])
 const AUTHORED = new Set(PROJECT_DIRECTORY_AUTHORED_FOLDERS.map(fold))
 const DIRECTORIES = new Set(PROTECTED_DIRECTORIES.map(fold))
 const FILE_NAMES = new Set(PROTECTED_FILE_NAMES.map(fold))

@@ -125,12 +125,14 @@ describe('the command manifest', () => {
 		expect(lazies.map((def) => def.name).sort()).toEqual(
 			[
 				'acp',
+				'agents',
 				'archive',
 				'auth',
 				'browser',
 				'computer',
 				'config',
 				'cost',
+				'debug',
 				'doctor',
 				'drain',
 				'eval',
