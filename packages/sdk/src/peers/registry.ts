@@ -68,6 +68,21 @@ export function writePeerRecord(sessionsDir: string, record: PeerRecord): void {
 	}
 }
 
+/** A record is a few KiB; a file far beyond that is not one, and is not read. */
+const RECORD_MAX_BYTES = 256 * 1024
+
+/**
+ * The text of a record file, or `undefined` when the path is not a regular file this user owns
+ * (a link, a device, another user's file) or is over the size cap. A missing file throws ENOENT.
+ */
+function readRecordFile(path: string): string | undefined {
+	const info = lstatSync(path)
+	if (!info.isFile() || info.size > RECORD_MAX_BYTES) return undefined
+	const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
+	if (uid !== undefined && info.uid !== uid) return undefined
+	return readFileSync(path, 'utf8')
+}
+
 function parseRecordText(text: string): PeerRecord | undefined {
 	let parsed: unknown
 	try {
@@ -81,14 +96,14 @@ function parseRecordText(text: string): PeerRecord | undefined {
 
 /** One session's record, or `undefined` if it has none or its file does not parse. */
 export function readPeerRecord(sessionsDir: string, sessionId: string): PeerRecord | undefined {
-	let text: string
+	let text: string | undefined
 	try {
-		text = readFileSync(recordPath(sessionsDir, sessionId), 'utf8')
+		text = readRecordFile(recordPath(sessionsDir, sessionId))
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
 		throw error
 	}
-	return parseRecordText(text)
+	return text === undefined ? undefined : parseRecordText(text)
 }
 
 /**
@@ -109,12 +124,13 @@ export function readPeerRecords(sessionsDir: string): PeerRecord[] {
 	const records: PeerRecord[] = []
 	for (const entry of entries) {
 		if (!entry.endsWith('.json')) continue
-		let text: string
+		let text: string | undefined
 		try {
-			text = readFileSync(join(sessionsDir, entry), 'utf8')
+			text = readRecordFile(join(sessionsDir, entry))
 		} catch {
 			continue // Vanished between readdir and read; not this reader's concern.
 		}
+		if (text === undefined) continue
 		const record = parseRecordText(text)
 		if (record) records.push(record)
 	}

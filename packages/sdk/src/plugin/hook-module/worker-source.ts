@@ -603,6 +603,54 @@ for (const key of ['prepareStackTrace', 'stackTraceLimit']) {
 	}
 }
 
+// A rejected import() hands the module an error the engine made in the worker's realm. The scan refuses
+// import() in a module, so it is a second line of defence: freeze that realm's shared prototypes, so
+// nothing set on an error's chain reaches the next dispatch.
+{
+	const shared = [
+		Object,
+		Function,
+		Array,
+		Error,
+		TypeError,
+		RangeError,
+		SyntaxError,
+		ReferenceError,
+		EvalError,
+		URIError,
+		Promise,
+		Symbol,
+		Object.getPrototypeOf(Uint8Array),
+	]
+	for (const item of shared) {
+		for (const target of [item, item.prototype]) {
+			try {
+				if (target !== undefined && target !== null) Object.freeze(target)
+			} catch (error) {
+				// Already fixed, or not ours to fix: nothing more to do.
+			}
+		}
+	}
+}
+
+// The error the engine makes for a refused import() has a class prototype of its own, below the ones above.
+// Make one in a throwaway context and freeze its whole chain; the rejection settles before any message.
+{
+	const scratch = vm.createContext(Object.create(null))
+	new vm.Script('import("node:fs")').runInContext(scratch).then(
+		() => {},
+		(error) => {
+			for (let at = error; at !== null && at !== undefined; at = Object.getPrototypeOf(at)) {
+				try {
+					Object.freeze(at)
+				} catch (inner) {
+					// Not ours to fix: nothing more to do.
+				}
+			}
+		},
+	)
+}
+
 const send = (json) => {
 	try {
 		parentPort.postMessage(JSON.parse(json))
@@ -618,10 +666,13 @@ const messageOf = (error) =>
 
 // Source text in, a function of the context out; a failure comes back as its message, never as an object.
 let context
+let refuseImport
 const evaluate = (rel, source) => {
 	try {
 		const script = new vm.Script('(function (__exports, __import) {"use strict";' + source + '\n})', {
 			filename: 'plugin:' + rel,
+			// Made inside the context, so what an import() would call is not a worker-realm function.
+			importModuleDynamically: refuseImport,
 		})
 		return script.runInContext(context)
 	} catch (error) {
@@ -648,6 +699,11 @@ function start() {
 		codeGeneration: { strings: false, wasm: false },
 	})
 	prepareContext()
+	refuseImport = vm.runInContext(
+		"'use strict'; (function () { throw new Error('import() is not available in a hooks module') })",
+		context,
+		{ filename: 'plugin:import' },
+	)
 	receive = vm.runInContext(BOOTSTRAP, context, { filename: 'plugin:bootstrap' })(send, evaluate)
 	freezeIntrinsics()
 }

@@ -69,7 +69,7 @@ describe('a pass a person asked for', () => {
 			hooks: { manager, sessionId: SESSION },
 		})
 		expect(result).not.toBeNull()
-		expect(calls.map((c) => c.event)).toEqual(['pre_compact', 'post_compact'])
+		expect(calls.map((c) => c.event)).toEqual(['pre_compact', 'post_compact', 'session_start'])
 		expect(calls[0]?.context.compaction).toMatchObject({
 			reason: 'manual',
 			trigger: 'manual',
@@ -131,7 +131,7 @@ describe('a pass a person asked for', () => {
 			hooks: { manager, sessionId: SESSION },
 		})
 		expect(result).not.toBeNull()
-		expect(calls.map((c) => c.event)).toEqual(['pre_compact', 'post_compact'])
+		expect(calls.map((c) => c.event)).toEqual(['pre_compact', 'post_compact', 'session_start'])
 		expect(calls[0]?.context.compaction?.trigger).toBe('manual')
 	})
 
@@ -139,6 +139,61 @@ describe('a pass a person asked for', () => {
 		const manager: CompactionHookHost = {
 			executeHooks: async (event) => {
 				if (event === 'post_compact') throw new Error('hook crashed')
+				return []
+			},
+		}
+		const result = await compactNow({
+			messages: history(8),
+			config: config(),
+			provider: provider(),
+			hooks: { manager, sessionId: SESSION },
+		})
+		expect(result).not.toBeNull()
+	})
+})
+
+describe('session_start after a pass', () => {
+	it('runs with source compact and keeps what the hooks said for the next turn', async () => {
+		const { manager, calls } = host((event) =>
+			event === 'session_start' ? [{ action: 'annotate', text: 'branch: main' }] : [],
+		)
+		const kept: string[] = []
+		await compactNow({
+			messages: history(8),
+			config: config(),
+			provider: provider(),
+			hooks: {
+				manager: { ...manager, noteCompactionContext: (_id, text) => kept.push(text) },
+				sessionId: SESSION,
+			},
+		})
+		const start = calls.find((c) => c.event === 'session_start')
+		expect(start?.context.source).toBe('compact')
+		expect(kept).toEqual(['branch: main'])
+	})
+
+	it('bounds a very large answer', async () => {
+		const { manager } = host((event) =>
+			event === 'session_start' ? [{ action: 'annotate', text: 'x'.repeat(200_000) }] : [],
+		)
+		const kept: string[] = []
+		await compactNow({
+			messages: history(8),
+			config: config(),
+			provider: provider(),
+			hooks: {
+				manager: { ...manager, noteCompactionContext: (_id, text) => kept.push(text) },
+				sessionId: SESSION,
+			},
+		})
+		expect(kept).toHaveLength(1)
+		expect(kept[0]?.length).toBeLessThan(60_000)
+	})
+
+	it('keeps the pass when the session_start hook fails', async () => {
+		const manager: CompactionHookHost = {
+			executeHooks: async (event) => {
+				if (event === 'session_start') throw new Error('hook crashed')
 				return []
 			},
 		}

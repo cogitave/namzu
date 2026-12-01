@@ -18,7 +18,7 @@
  *     must not run them unguarded and pre-approved.
  */
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { resolve, sep } from 'node:path'
 import {
 	type HookAttachment,
 	type PluginHookContext,
@@ -44,6 +44,11 @@ import {
 	withoutSessionStart,
 } from '../config/skill-hooks-reader.js'
 import { systemSkillsDir } from './store.js'
+
+/** Whether `path` is `folder` or inside it: a sibling that only shares its name's start is not. */
+function isInside(path: string, folder: string): boolean {
+	return path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep)
+}
 
 /** What a skill's hook commands see of the skill: its own folder. One place, so a rule beside it can add to it. */
 export function skillHookEnv(skillRoot: string): Record<string, string> {
@@ -174,7 +179,7 @@ export function createSkillHooksHost(options: SkillHooksHostOptions): SkillHooks
 	// attaches none, and only a built-in skill (shipped in this package) does.
 	const lockedOut = (dirPath: string | undefined): boolean =>
 		customisationLocked('hooks') &&
-		!(dirPath !== undefined && resolve(dirPath).startsWith(resolve(systemSkillsDir())))
+		!(dirPath !== undefined && isInside(resolve(dirPath), resolve(systemSkillsDir())))
 
 	const prepare = (
 		skill: { readonly name: string; readonly dirPath?: string; readonly hooksSource: string },

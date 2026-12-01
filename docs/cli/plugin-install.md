@@ -130,7 +130,7 @@ is also imported as one), and the hooks module a
 common-layout plugin names in its hooks file, which runs in a worker with your permissions;
 **scripts**, meaning every file
 with an execute bit, a program extension (`.js .mjs .cjs .sh .ps1 .bat .cmd .py
-.rb .pl`) or a place under `bin/` or `hooks/`; and the **tools a skill or command
+.rb .pl`) or a place under `bin/` (its programs go on the shell's PATH while the plugin is on, after the programs already there) or `hooks/`; and the **tools a skill or command
 pre-approves**. What Namzu has no place for, and what it left out of a hooks
 file or a skill, is listed too, so nobody assumes it runs. A name or command
 from the plugin is shown without its control characters. Every script and module is listed, one line

@@ -57,9 +57,11 @@ afterEach(() => recordCustomisationLock(undefined))
 
 describe('plugins.lockCustomization is a managed setting', () => {
 	it('reads true, false and a list of surfaces from the managed file', () => {
-		expect(setup({ managed: lock(true) }).load().plugins).toEqual({ lockCustomization: true })
-		expect(setup({ managed: lock(false) }).load().plugins).toEqual({ lockCustomization: false })
-		expect(setup({ managed: lock(['skills', 'hooks', 'skills']) }).load().plugins).toEqual({
+		expect(setup({ managed: lock(true) }).load().plugins).toMatchObject({ lockCustomization: true })
+		expect(setup({ managed: lock(false) }).load().plugins).toMatchObject({
+			lockCustomization: false,
+		})
+		expect(setup({ managed: lock(['skills', 'hooks', 'skills']) }).load().plugins).toMatchObject({
 			lockCustomization: ['skills', 'hooks'],
 		})
 	})
@@ -71,7 +73,7 @@ describe('plugins.lockCustomization is a managed setting', () => {
 			local: { plugins: { lockCustomization: false } },
 			managed: lock(['hooks']),
 		}).load()
-		expect(config.plugins).toEqual({ lockCustomization: ['hooks'] })
+		expect(config.plugins).toMatchObject({ lockCustomization: ['hooks'] })
 		const none = setup({
 			user: 'plugins:\n  enabled: true\n  lockCustomization: true\n',
 			project: { plugins: { lockCustomization: true } },

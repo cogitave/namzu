@@ -407,6 +407,13 @@ export interface MCPPromptMessage {
 	content: MCPContentBlock
 }
 
+/** One folder a client offers a server through `roots/list`. */
+export interface MCPRoot {
+	/** A `file://` address. */
+	uri: string
+	name?: string
+}
+
 export interface MCPClientCapabilities {
 	roots?: { listChanged?: boolean }
 	sampling?: Record<string, never>
@@ -550,6 +557,24 @@ export interface MCPClientConfig {
 	 * forever — no error, no failure, just a turn that stopped.
 	 */
 	requestTimeoutMs?: number
+	/**
+	 * Deadline for one `tools/call` that is not being extended by progress.
+	 * Unset, a tool call has the same {@link requestTimeoutMs} every other
+	 * request has. Set, it replaces that deadline for tool calls only (a tool
+	 * legitimately runs far longer than a listing) and
+	 * `getToolCallWindowMs()` reports it, so an executor deadline wrapped around
+	 * the call can follow it. A caller's abort signal still ends the call at
+	 * once. An integer from 1 to Node's maximum timer delay.
+	 */
+	toolCallTimeoutMs?: number
+	/**
+	 * The folders this client works in, offered to a server that asks with
+	 * `roots/list`. Setting it declares the `roots` capability (with
+	 * `listChanged`) on a legacy-era handshake; call `notifyRootsChanged()` when
+	 * the answer changes. Left out, nothing is declared and the request is
+	 * refused as an unknown method, as before.
+	 */
+	roots?: () => readonly MCPRoot[]
 	/**
 	 * Treat the deadline as an idle deadline for a tool call that reports
 	 * progress: each accepted `notifications/progress` (one whose value rose)

@@ -1,6 +1,10 @@
 import { type ReviewMode, isReviewMode } from '@namzu/sdk'
 
-import { PERMISSION_MODE_NAMES, type PermissionModeName } from './mode-names.js'
+import {
+	PERMISSION_MODE_WORDS,
+	type PermissionModeName,
+	canonicalPermissionModeName,
+} from './mode-names.js'
 
 /**
  * How a turn resolves the calls no rule decided.
@@ -60,9 +64,8 @@ const NAME_TO_MODE: Readonly<Record<PermissionModeName, PermissionMode>> = {
 
 /** The mode a typed name means, or undefined for a word that is not one. */
 export function permissionModeFromName(name: unknown): PermissionMode | undefined {
-	return typeof name === 'string' && Object.hasOwn(NAME_TO_MODE, name)
-		? NAME_TO_MODE[name as PermissionModeName]
-		: undefined
+	const canonical = canonicalPermissionModeName(name)
+	return canonical === undefined ? undefined : NAME_TO_MODE[canonical]
 }
 
 /** Whether a typed word names a mode a person can choose. */
@@ -202,7 +205,7 @@ export function permissionModeDescription(
 
 /** The reason a typed name is not a mode, naming the ones that are. */
 export function unknownPermissionModeMessage(flag: string): string {
-	return `--permission-mode must be one of: ${PERMISSION_MODE_NAMES.join(', ')} (got "${flag}")`
+	return `--permission-mode must be one of: ${PERMISSION_MODE_WORDS.join(', ')} (got "${flag}")`
 }
 
 /**

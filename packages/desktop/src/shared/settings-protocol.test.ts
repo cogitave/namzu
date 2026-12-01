@@ -59,7 +59,7 @@ it('reads a stored file entry by entry and ignores what it does not know', () =>
 		notifyTaskComplete: 'banner',
 		notifyError: 'banner',
 		notifyLongReplySeconds: 30,
-		notificationSound: 'none',
+		notificationSound: 'system',
 		showConversationTabs: false,
 		responseFont: 'match',
 		transcriptTextSize: 'medium',
@@ -74,8 +74,8 @@ it('reads a stored file entry by entry and ignores what it does not know', () =>
 		runOnStartup: false,
 		systemTray: true,
 		keepAwakeAppOpen: false,
-		keepAwakeWhileWorking: false,
-		keepAwakeOnBattery: false,
+		keepAwakeWhileWorking: true,
+		keepAwakeOnBattery: true,
 		pauseOnMetered: true,
 		quickEntryShortcut: 'Ctrl+Alt+N',
 		dictationShortcut: 'ctrl-d',
@@ -106,7 +106,7 @@ it('documents the defaults the spec names', () => {
 		notifyTaskComplete: 'banner',
 		notifyError: 'banner',
 		notifyLongReplySeconds: 30,
-		notificationSound: 'none',
+		notificationSound: 'system',
 		showConversationTabs: false,
 		responseFont: 'match',
 		transcriptTextSize: 'medium',
@@ -121,8 +121,8 @@ it('documents the defaults the spec names', () => {
 		runOnStartup: false,
 		systemTray: true,
 		keepAwakeAppOpen: false,
-		keepAwakeWhileWorking: false,
-		keepAwakeOnBattery: false,
+		keepAwakeWhileWorking: true,
+		keepAwakeOnBattery: true,
 		pauseOnMetered: true,
 		quickEntryShortcut: 'Ctrl+Alt+N',
 		dictationShortcut: 'ctrl-d',
@@ -173,7 +173,7 @@ it('names the notification defaults: every level a banner, 30 seconds, sound non
 		notifyTaskComplete: 'banner',
 		notifyError: 'banner',
 		notifyLongReplySeconds: 30,
-		notificationSound: 'none',
+		notificationSound: 'system',
 		showConversationTabs: false,
 	})
 	expect(desktopSettingsPatch({ notificationSound: 'system' })).toEqual({
@@ -182,7 +182,7 @@ it('names the notification defaults: every level a banner, 30 seconds, sound non
 	expect(() => desktopSettingsPatch({ notifyTaskComplete: 'yes' })).toThrow()
 	expect(() => desktopSettingsPatch({ notifyFinished: true })).toThrow('Unknown setting.')
 	expect(storedDesktopSettings({ notificationSound: 'x', notifyError: 'off' })).toMatchObject({
-		notificationSound: 'none',
+		notificationSound: 'system',
 		showConversationTabs: false,
 		notifyError: 'off',
 	})
@@ -209,8 +209,8 @@ it('the system rows default as documented and load as the default from a file sa
 		runOnStartup: false,
 		systemTray: true,
 		keepAwakeAppOpen: false,
-		keepAwakeWhileWorking: false,
-		keepAwakeOnBattery: false,
+		keepAwakeWhileWorking: true,
+		keepAwakeOnBattery: true,
 		pauseOnMetered: true,
 		quickEntryShortcut: 'Ctrl+Alt+N',
 		dictationShortcut: 'ctrl-d',
@@ -254,7 +254,7 @@ describe('notifications saved as four switches', () => {
 			notifyTaskComplete: 'banner',
 			notifyError: 'banner',
 			notifyLongReplySeconds: 30,
-			notificationSound: 'none',
+			notificationSound: 'system',
 		})
 	})
 

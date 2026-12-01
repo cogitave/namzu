@@ -43,6 +43,7 @@ import { COMPUTER_HELP, runComputerCommand } from './computer/run.js'
 import { DESKTOP_CONTRACT } from './desktop-contract.js'
 import { createPalInboxStarter } from './pals/inbox-start.js'
 import { PERMISSION_MODE_NAMES } from './permissions/mode-names.js'
+import { SCHEDULE_CARD_CAPABILITY } from './schedule/review-card.js'
 import { TERMINAL_METHODS, TERMINAL_NOTIFICATIONS } from './terminal/protocol.js'
 import { CLI_VERSION } from './version.js'
 
@@ -307,7 +308,10 @@ describe('every recorded name still exists in what the host offers', () => {
 	})
 
 	it('serves the Browser pane group whole, and names the capability the app announces for it', () => {
-		expect(inventory.initialize.client.optionalCapabilities).toEqual([BROWSER_PANE_CAPABILITY])
+		expect(inventory.initialize.client.optionalCapabilities).toEqual([
+			BROWSER_PANE_CAPABILITY,
+			SCHEDULE_CARD_CAPABILITY,
+		])
 		expect(inventory.optionalGroups.agentBrowserPane?.sort()).toEqual(
 			[BROWSER_PANE_METHODS.event, BROWSER_PANE_METHODS.state].sort(),
 		)

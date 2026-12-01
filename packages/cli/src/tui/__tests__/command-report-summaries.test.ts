@@ -91,7 +91,7 @@ describe('command summaries and details', () => {
 		expect(renderStatus(context())).not.toContain('Spend: Tokens:')
 		const details = report('/cost details')
 		expect(details).toContain('excluding delegated work and earlier replies')
-		expect(details).toContain('not conversation totals')
+		expect(details).toContain('The conversation figures add up the replies finished')
 		expect(details).not.toContain('only ever grows')
 	})
 

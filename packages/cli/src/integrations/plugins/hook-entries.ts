@@ -396,7 +396,11 @@ export async function readPluginHookSources(options: {
 	readonly autoDiscovery: boolean
 	readonly trusted: boolean
 	readonly includeUntrusted?: boolean
-	readonly enabled: (plugin: { readonly rootDir: string; readonly name: string }) => boolean
+	readonly enabled: (plugin: {
+		readonly rootDir: string
+		readonly name: string
+		readonly scope: PluginScope
+	}) => boolean
 }): Promise<PluginHookSource[]> {
 	const scopes = options.allowedScopes.filter(
 		(scope) => scope !== 'project' || options.trusted || options.includeUntrusted === true,
@@ -418,7 +422,7 @@ export async function readPluginHookSources(options: {
 			const read = readPluginHookEntriesOf({ rootDir: dir, manifest })
 			let enabled = true
 			try {
-				enabled = options.enabled({ rootDir: realpathSync(dir), name: manifest.name })
+				enabled = options.enabled({ rootDir: realpathSync(dir), name: manifest.name, scope })
 			} catch {
 				enabled = false
 			}
@@ -464,7 +468,11 @@ export async function summarizePluginHooks(options: {
 	readonly allowedScopes: readonly PluginScope[]
 	readonly autoDiscovery: boolean
 	readonly trusted: boolean
-	readonly enabled: (plugin: { readonly rootDir: string; readonly name: string }) => boolean
+	readonly enabled: (plugin: {
+		readonly rootDir: string
+		readonly name: string
+		readonly scope: PluginScope
+	}) => boolean
 }): Promise<PluginHookSummary> {
 	const read = await readPluginHookSources({
 		cwd: options.cwd,

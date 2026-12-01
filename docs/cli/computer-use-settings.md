@@ -72,6 +72,11 @@ ignored because a run happens to be in the background. Each entry point states o
 (`HostDescriptor`: whether a question can be put to a person, whether a person sits at its screen, whether it runs a
 Pal, whether it is one turn):
 
+The terminal app takes the rest of what the saved settings decide about a session (`sessionOptionsFromConfig`) from the same
+place: the launch runs the resolver once, with `--max-output-tokens`, `--no-done-gate`, `--add-dir` and the tool servers the
+launch flags resolved layered in, and the screen hands the result to the session as it is. What it adds on top is its own: the live
+switches above, the browser profile, and the code index, which stays on unless `codeAnalysis.enabled` is false.
+
 | Entry point | Computer use when `enabled` is true |
 | --- | --- |
 | `namzu`, `namzu resume` (terminal app) | Offered. Questions are asked on the screen. |
@@ -121,11 +126,26 @@ The *Share your screen* box and the confirmation when you turn the switch on are
 
 In a surface that offers the tool, the environment block carries one fixed line: computer use is a switch
 the person controls, the tool is absent when it is off, the person turns it on with
-`/config computerUse.enabled on` (or Settings, Tools), and the model never turns it on itself but says so
-in one line when it needs it. The line is the same whether the switch is on or off, so a flip never
+`/config computerUse.enabled on` (or Settings, Tools), and the model never turns it on itself. Where a
+person can answer, the model also has one tool, `request_computer_use` (see below), for asking. The line is the same whether the switch is on or off, so a flip never
 rewrites the cached prompt prefix. It is left out of Pal conversations, sub-agents, `--bare` runs, when
 `@namzu/computer-use` is not installed and when the model's driver cannot carry an image. The agent
 settings tools stay read-only for this key.
+
+### Asking to turn it on
+
+While the switch is off, a session where somebody can answer (the terminal app and Desktop, never `exec`,
+a scheduled run or `drain`, a Pal, or a model that cannot read images) gives the model one extra tool,
+`request_computer_use(reason)`. Calling it shows one question card, *Turn on computer use?*, with *Turn on*
+(the reason, what it allows, and that it changes only your own settings file) and *Not now*. Nothing turns
+on by itself:
+
+- Only *Turn on* writes `computerUse.enabled: true`, and only into your own user file. The whole config is then read back; if a project, profile or managed layer sets it itself and keeps it off, the model is told which one.
+- A managed file that holds the switch off wins before anything is asked: no card, nothing written, and the model tells you it is your organisation's setting.
+- *Not now* (or skipping the card) is kept for the conversation; asking again is refused.
+- After a yes the `computer_use` tool appears from your next message, as for any flip of the switch, and the request tool leaves the list.
+
+It does not count against the tool-description budget of the built-in tools, which measures only the default builtin block.
 
 ### The start line
 

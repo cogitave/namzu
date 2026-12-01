@@ -169,7 +169,7 @@ test("every control in the title band takes the click and empty space still drag
 		await everyState(w, "home");
 		// A conversation.
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await card.getByRole("button", { name: "Accept", exact: true }).click();
 		await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
@@ -179,10 +179,7 @@ test("every control in the title band takes the click and empty space still drag
 		await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 		await settled(w);
 		await everyState(w, "conversation with the Changes pane open");
-		// Settings, which has no top bar of its own.
-		await w.page.getByRole("button", { name: "Settings", exact: true }).first().click();
-		await expect(w.page.getByRole("region", { name: "Settings", exact: true })).toBeVisible({ timeout: T });
-		await everyState(w, "settings");
+		// Settings is a modal dialog over the whole window now (it has no band of its own to replay), so it is not a state here.
 		// Fullscreen.
 		await w.app.evaluate(({ BrowserWindow }) => {
 			for (const win of BrowserWindow.getAllWindows()) win.setFullScreen(true);
@@ -209,7 +206,7 @@ test("the conversation tab strip and split panes take the click and empty strip 
 		await expect(w.page.locator(".conversation-tab").first()).toBeVisible({ timeout: T });
 		await everyState(w, "tabs on, home", true);
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await card.getByRole("button", { name: "Accept", exact: true }).click();
 		await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });

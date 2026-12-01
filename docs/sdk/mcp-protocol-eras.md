@@ -922,6 +922,21 @@ sets the tool's `timeoutMs` to the total cap plus 5 seconds
 (`MCP_TOOL_DEADLINE_SLACK_MS`) when `resetTimeoutOnProgress` is on, read from
 `MCPClient.getToolCallWindowMs()`; with it off no `timeoutMs` is set.
 
+`toolCallTimeoutMs` gives a `tools/call` that is not being extended a deadline
+of its own, in place of `requestTimeoutMs` (an integer from 1 to 2,147,483,647;
+every other method keeps `requestTimeoutMs`). Left out, nothing changes.
+`getToolCallWindowMs()` then reports it (the larger of it and the total cap
+when `resetTimeoutOnProgress` is also on), so `mcpToolToToolDefinition` sets
+the tool's `timeoutMs` to it plus the same slack and the executor does not cut
+the call first. A caller's abort signal still ends the call at once.
+
+`MCPClientConfig.roots` is a function returning the folders the client offers
+(`{ uri, name? }`, `file://` addresses). Given, the legacy handshake declares
+`roots: { listChanged: true }` and a server's `roots/list` is answered with the
+current list; `MCPClient.notifyRootsChanged()` sends
+`notifications/roots/list_changed` after the list changes. Left out, nothing
+is declared and `roots/list` is refused as an unknown method.
+
 Both outcomes behave as a timeout does without the option: the pending entry
 is settled once, the progress registration removed, the correlated
 `notifications/cancelled` sent, and a caller's abort still wins. The error is a

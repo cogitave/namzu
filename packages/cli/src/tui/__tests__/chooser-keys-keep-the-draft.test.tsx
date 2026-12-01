@@ -235,7 +235,7 @@ it('switches thinking off and back on with a footer note and no transcript line'
 it('puts back the effort level that was set before thinking was switched off', async () => {
 	const screen = await open()
 	await submit(screen, '/effort high')
-	await shows(screen, 'Reasoning: high (this conversation).')
+	await shows(screen, 'Set effort level to high (this conversation)')
 	await press(screen, ALT_T)
 	await shows(screen, 'Thinking off')
 	await press(screen, ALT_T)

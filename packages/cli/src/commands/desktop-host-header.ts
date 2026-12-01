@@ -1,5 +1,6 @@
 /** Read-only helpers behind the Desktop conversation header: project git and capped Markdown. */
 import { execFile } from 'node:child_process'
+import { hostGitEnv } from '@namzu/sdk'
 
 export interface ProjectGitState {
 	readonly branch: string | null
@@ -38,7 +39,7 @@ export const runGit: GitRun = (args, cwd) =>
 				cwd,
 				timeout: GIT_TIMEOUT_MS,
 				maxBuffer: GIT_OUTPUT_CAP,
-				env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+				env: hostGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: '0' }),
 				windowsHide: true,
 			},
 			(error, stdout) => (error ? reject(error) : resolve(stdout)),
@@ -55,7 +56,7 @@ export const runGitBytes: GitRunBytes = (args, cwd, limits) =>
 				timeout: limits.timeoutMs,
 				maxBuffer: limits.maxBytes,
 				encoding: 'buffer',
-				env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+				env: hostGitEnv({ ...process.env, GIT_OPTIONAL_LOCKS: '0' }),
 				windowsHide: true,
 			},
 			(error, stdout) => {

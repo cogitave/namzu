@@ -429,6 +429,80 @@ describe('what git says, in plain words', () => {
 	})
 })
 
+describe('which failure git names, from its own words', () => {
+	const url = 'https://example.com/x.git'
+	const kindOf = (stderr: string): string =>
+		explainGitFailure({ code: 128, stdout: '', stderr, timedOut: false, missing: false }, url, 1000)
+			.kind
+	const fsckLine =
+		'error: object 3687a6ec914bf3ea2ca104ba4e35b6fdbfed5001: gitmodulesUpdate: disallowed submodule update setting: !touch /tmp/RAN'
+	const table: ReadonlyArray<readonly [string, string, string]> = [
+		// A failed integrity check wins over every wording that can sit next to it.
+		['fsck', 'an integrity failure', `${fsckLine}\nfatal: fsck error in packed object`],
+		[
+			'fsck',
+			'an object id spelling 404',
+			`error: object 1a404b7c0d${'0'.repeat(30)}: bad tree\nfatal: fsck error in packed object`,
+		],
+		['fsck', 'a path spelling 404', 'error: object abc: fsck error in /tmp/namzu-404x/repo'],
+		[
+			'fsck',
+			'a clean-up line: no such file',
+			`${fsckLine}\nfatal: fsck error in packed object\nwarning: unable to unlink '/tmp/o/.git/objects/pack/tmp_pack_x': No such file or directory`,
+		],
+		[
+			'fsck',
+			'a clean-up line: not found',
+			`${fsckLine}\nfatal: fsck error in packed object\nfatal: ref refs/heads/main not found`,
+		],
+		[
+			'fsck',
+			'a clean-up line: does not exist',
+			`${fsckLine}\nfatal: fsck error in packed object\nfatal: path /tmp/o does not exist`,
+		],
+		// Git's real not-found wordings.
+		[
+			'not-found',
+			'a host saying so',
+			"remote: Repository not found.\nfatal: repository 'https://example.com/x.git/' not found",
+		],
+		['not-found', 'a missing local path', "fatal: repository '/tmp/nowhere' does not exist"],
+		['not-found', 'not a repository', "fatal: '/tmp/x' does not appear to be a git repository"],
+		[
+			'not-found',
+			'an HTTP 404',
+			"fatal: unable to access 'https://example.com/x.git/': The requested URL returned error: 404",
+		],
+		['not-found', 'an HTTP status line', 'HTTP/1.1 404 Not Found'],
+		// Text that only looks like not-found.
+		['git', 'a path or an id with 404 in it', 'fatal: something odd in /tmp/a404b/x 0404ab'],
+		// Unchanged classes.
+		[
+			'auth',
+			'a refused sign-in',
+			"fatal: could not read Username for 'https://example.com': terminal prompts disabled",
+		],
+		['auth', 'a refused key', 'git@h: Permission denied (publickey).'],
+		['ref', 'a missing branch', 'fatal: Remote branch nope not found in upstream origin'],
+		['ref', 'a missing ref', "fatal: couldn't find remote ref nope"],
+		[
+			'network',
+			'an unresolved host',
+			"fatal: unable to access 'https://example.com/x.git/': Could not resolve host: example.com",
+		],
+		[
+			'network',
+			'a refused connection',
+			'fatal: Failed to connect to example.com port 443: Connection refused',
+		],
+		['protocol', 'a refused transport', "fatal: transport 'ext' not allowed"],
+		['git', 'anything else', 'fatal: something odd'],
+	]
+	it.each(table)('is %s for %s', (kind, _what, stderr) => {
+		expect(kindOf(stderr)).toBe(kind)
+	})
+})
+
 describe('the host of a remote address is resolved before Git runs', () => {
 	const refused = {
 		code: 1,
