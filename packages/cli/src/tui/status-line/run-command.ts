@@ -6,7 +6,11 @@
  * screen that is being drawn.
  *
  * A status line gets the hook default deadline, ten minutes,
- * and relies on the next run aborting a stuck one; so do we.
+ * and relies on the next run aborting a stuck one; so do we. Output is the
+ * one thing that does not wait for the deadline: a command that has printed
+ * more than the cap is stopped where it stands, and the line is drawn from
+ * what it had already written, so a runaway script costs neither the row nor
+ * a process that outlives it.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -14,6 +18,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { sanitiseStatusLineOutput } from './output.js'
 
 export const STATUS_LINE_TIMEOUT_MS = 600_000
+/** What a status line may print before it is stopped; far more than a row can show. */
 const MAX_OUTPUT_BYTES = 64 * 1024
 
 export interface RunStatusLineOptions {
@@ -73,7 +78,14 @@ export function runStatusLineCommand(options: RunStatusLineOptions): Promise<str
 		options.signal.addEventListener('abort', onAbort, { once: true })
 		child.stdout?.setEncoding('utf8')
 		child.stdout?.on('data', (chunk: string) => {
-			if (out.length < MAX_OUTPUT_BYTES) out += chunk
+			if (settled) return
+			if (out.length + chunk.length <= MAX_OUTPUT_BYTES) {
+				out += chunk
+				return
+			}
+			out += chunk.slice(0, MAX_OUTPUT_BYTES - out.length)
+			kill()
+			finish(sanitiseStatusLineOutput(out))
 		})
 		child.stdin?.on('error', () => undefined)
 		child.on('error', () => finish(undefined))

@@ -45,8 +45,9 @@ const root = process.argv[3]
 const ids = JSON.parse(process.argv[4])
 const paths = new sdk.SessionPaths({ home: join(root, 'home'), slug: 'killed' })
 const log = sdk.DiskSessionLog.at(paths, { sessionId: ids.sessionId })
-// A short lease: the next process may take the session soon after the kill.
-const lease = await log.claim({ holder: 'doomed:' + process.pid, ttlMs: 400 })
+// A lease that cannot run out before the kill, however slow the machine: the
+// test lets it go after the kill, as a host that saw the process die would.
+const lease = await log.claim({ holder: 'doomed:' + process.pid, ttlMs: 10 * 60_000 })
 const toolsets = [sdk.toolset('worker', [{ name: 'fast', description: 'returns', inputSchema: z.object({}), execute: async () => ({ success: true, output: 'fast done' }) }, { name: 'block', description: 'never returns', inputSchema: z.object({}), execute: async () => {
   await writeFile(join(root, 'blocked'), 'yes')
   await new Promise(() => {})
@@ -112,9 +113,12 @@ async function killedTurn(): Promise<Killed> {
 	}
 	child.kill('SIGKILL')
 	await exited
-	// Past the dead holder's lease.
-	await new Promise((resolve) => setTimeout(resolve, 500))
-	return { root, paths: new SessionPaths({ home: join(root, 'home'), slug: 'killed' }), ids }
+	// The dead holder's lease is let go, so the next process may take the session.
+	const paths = new SessionPaths({ home: join(root, 'home'), slug: 'killed' })
+	const log = DiskSessionLog.at(paths, { sessionId: ids.sessionId })
+	const held = await log.lease()
+	if (held !== null) await log.release(held)
+	return { root, paths, ids }
 }
 
 /** Everything a turn on the killed session needs, except which turn. */
