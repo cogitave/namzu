@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import type { Message } from '../../../types/message/index.js'
 import {
+	JOB_NOTICE_COMMAND_MAX_CHARS,
 	SteeringBinding,
 	attachSteering,
+	formatJobExitNotice,
 	formatSteeringNote,
 	takeSteeringMessage,
 } from '../steering.js'
@@ -127,6 +129,42 @@ describe('steering a running turn', () => {
 	it('formats a note that names who is speaking', () => {
 		expect(formatSteeringNote('hello')).toContain('operator')
 		expect(formatSteeringNote('hello')).toContain('hello')
+	})
+})
+
+describe('the command a job-exit notice quotes', () => {
+	const job = (command: string) =>
+		({ id: 'b00000001', command, status: 'exited', exitCode: 0 }) as const
+
+	it('is quoted whole when it fits', () => {
+		expect(formatJobExitNotice(job('pnpm -r build'))).toContain('(pnpm -r build)')
+	})
+
+	it('is bounded to its first and last stretch, with the count left out', () => {
+		const command = `for i in $(seq 1 500); do ${'x'.repeat(200)}UNIQUEMIDDLE${'y'.repeat(200)} done # tail-marker`
+		expect(command.length).toBeGreaterThan(JOB_NOTICE_COMMAND_MAX_CHARS)
+
+		const text = formatJobExitNotice(job(command))
+
+		// The head says what the job was; the tail says how it ended. The middle
+		// is the part a reader can best do without.
+		expect(text).toContain('for i in $(seq 1 500)')
+		expect(text).toContain('# tail-marker')
+		expect(text).toMatch(/…\[\d+ characters omitted\]…/)
+		expect(text).not.toContain('UNIQUEMIDDLE')
+	})
+
+	it('costs a bounded notice however long the command is', () => {
+		// A heredoc pipeline several thousand characters long would otherwise be
+		// pasted into every later session that learns the job ended. The whole
+		// line is not lost, only unquoted here.
+		const command = `cat > /tmp/x <<'EOF'\n${'y'.repeat(4000)}\nEOF`
+
+		const text = formatJobExitNotice(job(command))
+
+		expect(text.length).toBeLessThanOrEqual(JOB_NOTICE_COMMAND_MAX_CHARS + 200)
+		expect(text).toContain('Background job b00000001')
+		expect(text).toContain('exited with code 0')
 	})
 })
 
