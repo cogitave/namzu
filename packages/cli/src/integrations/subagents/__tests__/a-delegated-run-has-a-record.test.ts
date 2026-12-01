@@ -1,13 +1,15 @@
 /**
  * What the Agent tool hands the parent about a child: the child's own words in
  * their marked block, and, outside it with the other facts that are Namzu's,
- * one line from the kernel's record of what the child did.
+ * one line from the kernel's record of what the child did. A child whose own
+ * turn stopped short is asked once more for a short whole answer, and the
+ * partial tail is reported only when that second attempt stops short too.
  */
 
 import { type TaskHandle, type TurnOutcome, untrustedEnvelopeBody } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
-import { completedAgentResult } from '../runtime.js'
+import { completedAgentResult, completedAgentResultAfterBriefAsk } from '../runtime.js'
 
 const taskId = '58ac7bbb-f72f-4550-ae65-0c968c08971d'
 
@@ -65,6 +67,72 @@ describe('a delegated agent’s result', () => {
 		expect(untrustedEnvelopeBody(out.output.slice(out.output.indexOf('<namzu-untrusted')))).toBe(
 			'All done.',
 		)
+	})
+
+	it('asks a child that stopped short once more', async () => {
+		const cutOff = child({
+			status: 'completed',
+			stopReason: 'output_limit',
+			messages: [{ role: 'assistant', content: 'half a sentence that' }],
+		})
+		const asked: string[] = []
+		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async (id) => {
+			asked.push(String(id))
+			return child({ status: 'completed', result: 'The whole answer, briefly.' })
+		})
+		expect(asked).toEqual([taskId])
+		expect(out.success).toBe(true)
+		expect(untrustedEnvelopeBody(out.output.slice(out.output.indexOf('<namzu-untrusted')))).toBe(
+			'The whole answer, briefly.',
+		)
+		expect(out.output).not.toContain('half a sentence that')
+	})
+
+	it('falls back to the partial tail when the second attempt stops short too', async () => {
+		const cutOff = child({
+			status: 'completed',
+			stopReason: 'max_iterations',
+			messages: [{ role: 'assistant', content: 'the last words it managed' }],
+		})
+		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async () =>
+			child({
+				status: 'completed',
+				stopReason: 'output_limit',
+				messages: [{ role: 'assistant', content: 'still cut off' }],
+			}),
+		)
+		expect(out.output).toContain('still cut off')
+		expect(out.output).toContain('after one more ask for a short complete answer')
+	})
+
+	it('asks nothing of an answer that arrived or of a child the person stopped', async () => {
+		let asked = 0
+		const ask = async (): Promise<TaskHandle> => {
+			asked++
+			return child({ status: 'completed', result: 'second' })
+		}
+		await completedAgentResultAfterBriefAsk(
+			child({ status: 'completed', stopReason: 'end_turn', result: 'All done.' }),
+			taskId,
+			ask,
+		)
+		await completedAgentResultAfterBriefAsk(
+			child({ status: 'cancelled', stopReason: 'cancelled' }),
+			taskId,
+			ask,
+		)
+		expect(asked).toBe(0)
+	})
+
+	it('reports what it already has when the child cannot be asked again', async () => {
+		const cutOff = child({
+			status: 'completed',
+			stopReason: 'token_budget',
+			messages: [{ role: 'assistant', content: 'what it wrote before the stop' }],
+		})
+		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async () => undefined)
+		expect(out.output).toContain('what it wrote before the stop')
+		expect(out.output).not.toContain('after one more ask')
 	})
 
 	it('still reports the record of a child that failed', () => {
