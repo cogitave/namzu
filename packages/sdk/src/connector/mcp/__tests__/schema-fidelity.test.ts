@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { zodToJsonSchema } from '../../../registry/tool/json-schema.js'
+import { findPortableSchemaViolations } from '../../../registry/tool/portable.js'
+import { renderToolSchema } from '../../../registry/tool/schema.js'
 
 import type { MCPJsonSchema } from '../../../types/connector/index.js'
-import { mcpJsonSchemaToZod } from '../adapter.js'
+import { flattenRootUnion, mcpJsonSchemaToZod, mcpToolToToolDefinition } from '../adapter.js'
 import { inlineSchemaRefs } from '../schema-refs.js'
+
+type JsonRecordForTest = { properties: Record<string, unknown>; required?: string[] }
 
 /**
  * A bridged tool's schema makes a round trip — server JSON Schema → Zod →
@@ -234,6 +238,212 @@ describe('allOf', () => {
 			$defs: { Base: { type: 'object', properties: { id: { type: 'string' } } } },
 		})
 		expect(rendered.properties.id.type).toBe('string')
+	})
+})
+
+describe('root unions', () => {
+	it('shows the model every branch of a root anyOf', () => {
+		const rendered = render({
+			anyOf: [
+				{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+				{ type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+			],
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members).toHaveLength(2)
+		expect(members[0].properties.query.type).toBe('string')
+		expect(members[1].properties.url.type).toBe('string')
+	})
+
+	it('shows every branch of a root oneOf too', () => {
+		const rendered = render({
+			oneOf: [
+				{ type: 'object', properties: { text: { type: 'string' } } },
+				{ type: 'object', properties: { n: { type: 'integer' } } },
+			],
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members).toHaveLength(2)
+		expect(members[0].properties.text.type).toBe('string')
+		expect(members[1].properties.n.type).toBe('integer')
+	})
+
+	it('reads a branch written without an explicit object type', () => {
+		// The common spelling in the wild: the branch carries `properties`
+		// and `required` and no `type`, which the property-level converter
+		// reads as "anything".
+		const rendered = render({
+			anyOf: [
+				{ properties: { a: { type: 'string' } }, required: ['a'] },
+				{ type: 'object', properties: { b: { type: 'string' } } },
+			],
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members[0].properties.a.type).toBe('string')
+		expect(members[0].required).toEqual(['a'])
+		expect(members[1].properties.b.type).toBe('string')
+	})
+
+	it('accepts a call matching either branch and refuses one matching neither', () => {
+		// The real damage: the whole union was dropped, so the tool was
+		// registered as taking no arguments and every declared field was
+		// rejected by the server a round trip later.
+		const zod = mcpJsonSchemaToZod(
+			asSchema({
+				anyOf: [
+					{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+					{ type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+				],
+			}),
+		)
+
+		expect(zod.safeParse({ query: 'x' }).success).toBe(true)
+		expect(zod.safeParse({ url: 'https://example.test' }).success).toBe(true)
+		expect(zod.safeParse({}).success).toBe(false)
+	})
+
+	it('reaches the provider wire as a union, not an empty object', () => {
+		// The rendering boundary reads draft-07 and hands the result to
+		// wires namzu has not measured, so the union has to survive that
+		// pass and clear the portability check rather than being refused.
+		const wire = renderToolSchema(
+			mcpJsonSchemaToZod(
+				asSchema({
+					anyOf: [
+						{ type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+						{ type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+					],
+				}),
+			),
+		)
+
+		const members = wire.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members).toHaveLength(2)
+		expect(members[0].properties.query.type).toBe('string')
+		expect(members[1].properties.url.type).toBe('string')
+		expect(findPortableSchemaViolations(wire)).toEqual([])
+	})
+
+	it('shows the model one flat object, because a wire refuses a typeless root', () => {
+		const flat = flattenRootUnion(
+			asSchema({
+				anyOf: [
+					{
+						type: 'object',
+						properties: { query: { type: 'string' }, limit: { type: 'integer' } },
+						required: ['query', 'limit'],
+					},
+					{
+						properties: { url: { type: 'string' }, limit: { type: 'integer' } },
+						required: ['url', 'limit'],
+					},
+				],
+			}),
+		) as RenderedSchema
+		expect(flat.type).toBe('object')
+		expect(Object.keys(flat.properties).sort()).toEqual(['limit', 'query', 'url'])
+		expect(flat.required).toEqual(['limit'])
+		expect(flat.anyOf).toBeUndefined()
+		expect(findPortableSchemaViolations(flat)).toEqual([])
+		expect(
+			flattenRootUnion(asSchema({ type: 'object', properties: { a: { type: 'string' } } })),
+		).toBeUndefined()
+	})
+
+	it('lets the model pick any member when members define a property differently', () => {
+		const tagged = flattenRootUnion(
+			asSchema({
+				oneOf: [
+					{
+						type: 'object',
+						properties: { kind: { type: 'string', const: 'a' }, x: { type: 'string' } },
+						required: ['kind', 'x'],
+					},
+					{
+						type: 'object',
+						properties: { kind: { type: 'string', enum: ['b', 'c'] }, y: { type: 'string' } },
+						required: ['kind', 'y'],
+					},
+				],
+			}),
+		) as JsonRecordForTest
+		expect(tagged.properties.kind).toEqual({ type: 'string', enum: ['a', 'b', 'c'] })
+		expect(tagged.required).toEqual(['kind'])
+		expect(findPortableSchemaViolations(tagged as never)).toEqual([])
+
+		const mixed = flattenRootUnion(
+			asSchema({
+				anyOf: [
+					{ type: 'object', properties: { size: { type: 'integer' } } },
+					{ type: 'object', properties: { size: { type: 'string', pattern: '^[0-9]+k$' } } },
+				],
+			}),
+		) as JsonRecordForTest
+		expect(mixed.properties.size).toEqual({
+			anyOf: [{ type: 'integer' }, { type: 'string', pattern: '^[0-9]+k$' }],
+		})
+
+		const def = mcpToolToToolDefinition(
+			{
+				name: 't',
+				inputSchema: asSchema({
+					oneOf: [
+						{
+							type: 'object',
+							properties: { kind: { const: 'a' }, x: { type: 'string' } },
+							required: ['kind', 'x'],
+						},
+						{
+							type: 'object',
+							properties: { kind: { const: 'b' }, y: { type: 'string' } },
+							required: ['kind', 'y'],
+						},
+					],
+				}),
+			},
+			{} as never,
+			'srv',
+		)
+		expect((def.modelInputSchema as JsonRecordForTest).properties.kind).toEqual({
+			enum: ['a', 'b'],
+		})
+		expect(def.inputSchema.safeParse({ kind: 'b', y: 'v' }).success).toBe(true)
+		expect(def.inputSchema.safeParse({ kind: 'a', y: 'v' }).success).toBe(false)
+	})
+
+	it('a bridged tool with a root union carries the flat model schema', () => {
+		const def = mcpToolToToolDefinition(
+			{
+				name: 't',
+				inputSchema: asSchema({
+					anyOf: [
+						{ type: 'object', properties: { query: { type: 'string' } } },
+						{ type: 'object', properties: { url: { type: 'string' } } },
+					],
+				}),
+			},
+			{} as never,
+			'srv',
+		)
+		expect(def.modelInputSchema?.type).toBe('object')
+		expect(def.inputSchema.safeParse({ url: 'x' }).success).toBe(true)
+	})
+
+	it('resolves refs inside a branch', () => {
+		const rendered = render({
+			anyOf: [
+				{ $ref: '#/$defs/ByQuery' },
+				{ type: 'object', properties: { n: { type: 'integer' } } },
+			],
+			$defs: { ByQuery: { type: 'object', properties: { query: { type: 'string' } } } },
+		})
+
+		const members = rendered.anyOf as [RenderedSchema, RenderedSchema]
+		expect(members[0].properties.query.type).toBe('string')
+		expect(members[1].properties.n.type).toBe('integer')
 	})
 })
 
