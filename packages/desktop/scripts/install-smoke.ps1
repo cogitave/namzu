@@ -65,6 +65,7 @@ public static class SmokeWin {
 	[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
 	[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 	[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+	[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
 	[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc p, IntPtr l);
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, int wparam, StringBuilder lparam);
 	// The text of every control in a window, such as the message of an error dialog.
@@ -176,6 +177,7 @@ function Read-Events([string]$Path) {
 			$events += [pscustomobject]@{
 				Name = ([string]$o.eventName) -replace '^namzu\.desktop\.', ''
 				Severity = [string]$o.severityText
+				Operation = [string]$o.attributes.'namzu.desktop.operation'
 				Reason = [string]$o.attributes.'namzu.desktop.failure.reason'
 				Code = [string]$o.attributes.'namzu.desktop.failure.code'
 				ElapsedMs = $o.attributes.'namzu.desktop.elapsedMs'
@@ -191,8 +193,17 @@ $FailureEvents = @(
 	'startup_failed', 'unhandled_error', 'ipc_failed', 'cli_closed', 'cli_transport_failed',
 	'renderer_load_failed', 'renderer_process_gone', 'renderer_failed', 'project_restore_failed'
 )
+# A clean machine has no account and the network is off, so the Pal list is refused with
+# authentication-failed. That is the app working as designed, not an install fault.
+function Get-Failures($Events) {
+	return @($Events | Where-Object {
+		($FailureEvents -contains $_.Name) -and -not ($_.Name -eq 'ipc_failed' -and $_.Operation -eq 'pals' -and $_.Reason -eq 'authentication-failed')
+	})
+}
 $ShutdownFailureEvents = @('unhandled_error', 'shutdown_failed')
 
+# A picture of the app's window. A session that owns the display copies it from the screen; a session
+# with none of its own (a scheduled task) cannot, so the window paints itself into a bitmap instead.
 function Save-Screenshot([int]$MainId) {
 	$result = [ordered]@{ window = $false; desktop = $false; note = '' }
 	try {
@@ -202,26 +213,43 @@ function Save-Screenshot([int]$MainId) {
 		foreach ($w in [SmokeWin]::All()) {
 			if ($w.Pid -eq $MainId -and $w.Visible -and $w.Title -and ($w.Right - $w.Left) -gt 200 -and ($w.Bottom - $w.Top) -gt 150) { $main = $w; break }
 		}
-		if ($main) { [void][SmokeWin]::SetForegroundWindow([IntPtr]$main.Handle); Start-Sleep -Milliseconds 500 }
-		$screen = [Windows.Forms.SystemInformation]::VirtualScreen
-		$shot = New-Object Drawing.Bitmap($screen.Width, $screen.Height)
-		$g = [Drawing.Graphics]::FromImage($shot)
-		$g.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $shot.Size)
-		$g.Dispose()
-		$shot.Save((Join-Path $Out 'desktop.png'), [Drawing.Imaging.ImageFormat]::Png)
-		$result.desktop = $true
-		if ($main) {
+		if (-not $main) { $result.note = 'no visible window of the app was found'; return $result }
+		$width = $main.Right - $main.Left; $height = $main.Bottom - $main.Top
+		$label = ('window "{0}" {1}x{2}' -f $main.Title, $width, $height)
+		[void][SmokeWin]::SetForegroundWindow([IntPtr]$main.Handle)
+		Start-Sleep -Milliseconds 500
+		try {
+			$screen = [Windows.Forms.SystemInformation]::VirtualScreen
+			$shot = New-Object Drawing.Bitmap($screen.Width, $screen.Height)
+			$g = [Drawing.Graphics]::FromImage($shot)
+			$g.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $shot.Size)
+			$g.Dispose()
+			$shot.Save((Join-Path $Out 'desktop.png'), [Drawing.Imaging.ImageFormat]::Png)
+			$result.desktop = $true
 			$left = [Math]::Max($main.Left, $screen.Left); $top = [Math]::Max($main.Top, $screen.Top)
-			$width = [Math]::Min($main.Right, $screen.Right) - $left; $height = [Math]::Min($main.Bottom, $screen.Bottom) - $top
-			if ($width -gt 0 -and $height -gt 0) {
-				$crop = $shot.Clone((New-Object Drawing.Rectangle(($left - $screen.Left), ($top - $screen.Top), $width, $height)), $shot.PixelFormat)
+			$cropWidth = [Math]::Min($main.Right, $screen.Right) - $left; $cropHeight = [Math]::Min($main.Bottom, $screen.Bottom) - $top
+			if ($cropWidth -gt 0 -and $cropHeight -gt 0) {
+				$crop = $shot.Clone((New-Object Drawing.Rectangle(($left - $screen.Left), ($top - $screen.Top), $cropWidth, $cropHeight)), $shot.PixelFormat)
 				$crop.Save((Join-Path $Out 'window.png'), [Drawing.Imaging.ImageFormat]::Png)
 				$crop.Dispose()
 				$result.window = $true
+				$result.note = $label + ', copied from the screen'
 			}
-			$result.note = ('window "{0}" {1}x{2}' -f $main.Title, ($main.Right - $main.Left), ($main.Bottom - $main.Top))
-		} else { $result.note = 'no visible window of the app was found to crop' }
-		$shot.Dispose()
+			$shot.Dispose()
+		} catch {
+			$why = $_.Exception.Message
+			$shot = New-Object Drawing.Bitmap($width, $height)
+			$g = [Drawing.Graphics]::FromImage($shot)
+			$dc = $g.GetHdc()
+			$ok = [SmokeWin]::PrintWindow([IntPtr]$main.Handle, $dc, 2)
+			$g.ReleaseHdc($dc); $g.Dispose()
+			if ($ok) {
+				$shot.Save((Join-Path $Out 'window.png'), [Drawing.Imaging.ImageFormat]::Png)
+				$result.window = $true
+				$result.note = $label + ', painted by the window itself (the screen was not available: ' + $why + ')'
+			} else { $result.note = $label + ': the screen was not available (' + $why + ') and the window could not paint itself' }
+			$shot.Dispose()
+		}
 	} catch { $result.note = 'screenshot failed: ' + $_.Exception.Message }
 	return $result
 }
@@ -295,8 +323,8 @@ try {
 	while ($true) {
 		$events = @(Read-Events $logPath)
 		$names = @($events | ForEach-Object { $_.Name })
-		$bad = @($events | Where-Object { $FailureEvents -contains $_.Name })
-		if ($bad.Count -gt 0) { throw ('the app logged {0}' -f (($bad | ForEach-Object { $_.Name + ' ' + $_.Reason + ' ' + $_.Code }) -join '; ')) }
+		$bad = Get-Failures $events
+		if ($bad.Count -gt 0) { throw ('the app logged {0}' -f (($bad | ForEach-Object { $_.Name + ' ' + $_.Operation + ' ' + $_.Reason + ' ' + $_.Code }) -join '; ')) }
 		$app.Refresh()
 		if ($app.HasExited) { throw ('the app exited (code {0}) before it was ready; it logged: {1}' -f $app.ExitCode, ($names -join ', ')) }
 		$problems = @(Get-Problems (Get-ProcessTree $appId))
@@ -314,6 +342,10 @@ try {
 	$receipt.screenshot = $shot
 	Log ('screenshot: window={0} desktop={1} {2}' -f $shot.window, $shot.desktop, $shot.note)
 	if ($RequireScreenshot -and -not $shot.window) { [void]$failures.Add('no screenshot of the window could be taken: ' + $shot.note) }
+
+	# Whatever else arrived while the screenshot was taken counts too.
+	$bad = Get-Failures @(Read-Events $logPath)
+	if ($bad.Count -gt 0) { [void]$failures.Add('the app logged ' + (($bad | ForEach-Object { $_.Name + ' ' + $_.Operation + ' ' + $_.Reason + ' ' + $_.Code }) -join '; ') + ' after it was ready') }
 
 	# --- stop by process id -----------------------------------------------------------------------
 	$tree = Get-ProcessTree $appId
