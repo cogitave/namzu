@@ -1,5 +1,5 @@
 import type { PermissionModeName } from './mode-names.js'
-import { PERMISSION_MODE_NAMES } from './mode-names.js'
+import { PERMISSION_MODE_WORDS, canonicalPermissionModeName } from './mode-names.js'
 
 /**
  * The settings that live beside the tool rules in the `permissions` table.
@@ -98,10 +98,10 @@ export function permissionSettingsProblem(
 	table: Readonly<Record<string, unknown>>,
 ): { readonly path: readonly string[]; readonly message: string } | undefined {
 	const mode = table.defaultMode
-	if (mode !== undefined && !PERMISSION_MODE_NAMES.includes(mode as PermissionModeName)) {
+	if (mode !== undefined && canonicalPermissionModeName(mode) === undefined) {
 		return {
 			path: ['defaultMode'],
-			message: `must be one of: ${PERMISSION_MODE_NAMES.join(', ')}`,
+			message: `must be one of: ${PERMISSION_MODE_WORDS.join(', ')}`,
 		}
 	}
 	for (const key of ['disableBypassMode', 'allowBypassMode', 'disableAutoMode'] as const) {
@@ -166,8 +166,9 @@ export function splitPermissionsTable<T>(
 	const raw = table as Readonly<Record<string, unknown>>
 	const ignored: string[] = []
 	let defaultMode: PermissionModeName | undefined
-	if (typeof raw.defaultMode === 'string') {
-		const mode = raw.defaultMode as PermissionModeName
+	const typedMode = canonicalPermissionModeName(raw.defaultMode)
+	if (typedMode !== undefined) {
+		const mode = typedMode
 		if (authority === 'workspace' && OPERATOR_ONLY_DEFAULTS.includes(mode)) {
 			ignored.push(
 				`permissions.defaultMode: "${mode}" in ${where} is ignored; a mode that stops asking is set in your own config file (~/.namzu/config.yaml).`,

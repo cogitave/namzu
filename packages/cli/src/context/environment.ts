@@ -43,6 +43,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { type as osType, release } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { hostGitEnv } from '@namzu/sdk'
 import {
 	type CommandShell,
 	hostCommandShell,
@@ -51,6 +52,8 @@ import {
 } from '@namzu/sdk'
 
 import type { PermissionMode } from '../permissions/mode.js'
+import { namedZone } from './message-time.js'
+import { configuredTimeZone, promptSettings } from './prompt-settings.js'
 
 const run = promisify(execFile)
 
@@ -239,6 +242,10 @@ export interface EnvironmentFacts {
 	readonly isRepository: boolean
 	/** Known only when both git administration directories could be read. */
 	readonly linkedWorktree?: boolean
+	/** `includeGitInstructions` is off: the repository facts are left out of what the model is told. */
+	readonly gitOmitted?: boolean
+	/** `language`: the language replies are written in. */
+	readonly language?: string
 	/** Host OS name and release, not a guessed distribution or sandbox guest. */
 	readonly osVersion?: string
 	/** The resolver used by host command execution, never the login `$SHELL`. */
@@ -258,6 +265,10 @@ export interface EnvironmentFacts {
 	 * tools (the interactive terminal and the desktop app), false for a run nobody confirms in.
 	 */
 	readonly skills?: { readonly save: boolean }
+	/** True for a run that is one turn and closes: no `monitor` tool is offered, so nothing can wake it later. */
+	readonly monitorOff?: boolean
+	/** True for a run that is one turn and waits for its monitors before it exits (`exec`): a background command's exit starts no new turn. */
+	readonly singleShot?: boolean
 	/** The switch is on but the desktop did not start: why, in one line. */
 	readonly computerUseFailure?: string
 }
@@ -269,14 +280,24 @@ export interface EnvironmentFacts {
  * that writes tomorrow's date into a changelog because the machine is eight
  * hours behind UTC has made exactly the mistake this exists to prevent.
  */
-export function localIsoDate(now: Date): string {
+export function localIsoDate(now: Date, zoneName?: string): string {
 	const pad = (n: number): string => String(n).padStart(2, '0')
+	// The person's chosen zone (`timeZone`): the calendar date on that wall.
+	const zone = zoneName ? namedZone(now, zoneName) : undefined
+	if (zone) {
+		const local = new Date(now.getTime() + zone.offsetMinutes * 60_000)
+		return `${local.getUTCFullYear()}-${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())}`
+	}
 	return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
 async function git(cwd: string, args: readonly string[]): Promise<string | null> {
 	try {
-		const { stdout } = await run('git', [...args], { cwd, timeout: GIT_TIMEOUT_MS })
+		const { stdout } = await run('git', [...args], {
+			cwd,
+			timeout: GIT_TIMEOUT_MS,
+			env: hostGitEnv(),
+		})
 		const out = stdout.trim()
 		return out.length > 0 ? out : null
 	} catch {
@@ -314,7 +335,9 @@ export async function readEnvironmentFacts(
 	])
 	const isRepository = insideWorkTree === 'true'
 	return {
-		today: localIsoDate(now),
+		today: localIsoDate(now, configuredTimeZone()),
+		...(promptSettings().includeGitInstructions === false ? { gitOmitted: true } : {}),
+		...(promptSettings().language ? { language: promptSettings().language } : {}),
 		// A repository with no symbolic HEAD is on a detached one. Distinguishing
 		// that from "not a repository" matters: on a detached HEAD a commit goes
 		// nowhere reachable, and an agent about to commit should know.
@@ -354,11 +377,13 @@ export interface EnvironmentPromptOptions {
 export function environmentFactLines(
 	facts: Pick<
 		EnvironmentFacts,
-		'today' | 'branch' | 'isRepository' | 'linkedWorktree' | 'scratchpadDirectory'
+		'today' | 'branch' | 'isRepository' | 'linkedWorktree' | 'scratchpadDirectory' | 'gitOmitted'
 	>,
 ): string[] {
 	const lines = [`Today's date is ${facts.today}.`]
-	if (!facts.isRepository) {
+	if (facts.gitOmitted) {
+		// The person turned the repository facts off: say nothing about branches or worktrees.
+	} else if (!facts.isRepository) {
 		lines.push('The working directory is not a git repository.')
 	} else if (facts.branch === 'detached') {
 		lines.push(
@@ -367,7 +392,7 @@ export function environmentFactLines(
 	} else {
 		lines.push(`The working directory is a git repository on branch \`${facts.branch}\`.`)
 	}
-	if (facts.isRepository && facts.linkedWorktree) {
+	if (!facts.gitOmitted && facts.isRepository && facts.linkedWorktree) {
 		lines.push(
 			'This is a linked git worktree: it has its own working files and HEAD, but shares repository history with other worktrees.',
 		)
@@ -392,7 +417,15 @@ const FACTS_FRAMING =
  * offered and while it is not, so a flip never changes the prompt.
  */
 export const COMPUTER_USE_OFFER_FACT =
-	'Computer use (seeing the screen, the mouse and the keyboard) is a switch the person controls. When no computer_use tool is in your tool list it is off, or it is on and could not start (a reason is given to you when that is so). The person turns it on with /config computerUse.enabled on (or Settings, Tools), and the tool appears from their next message. You never turn it on yourself; if you need it, say so in one line and tell them that.'
+	'Computer use (seeing the screen, the mouse and the keyboard) is a switch the person controls. When no computer_use tool is in your tool list it is off, or it is on and could not start (a reason is given to you when that is so). You never turn it on yourself. If you need it and you have request_computer_use, call it: the person sees one question and only their yes turns it on, and computer_use appears from their next message. Without that tool, say in one line that you need it and that they turn it on with /config computerUse.enabled on (or Settings, Tools).'
+
+/** Said to a run that ends with its turn: no event can start another one. */
+export const MONITOR_OFF_FACT =
+	'Waiting: this run ends with its turn, so no monitor is offered and nothing can wake it later. Do not end your turn on a background command; wait for it inside the turn with `wait_for_job`, or finish what you can and say what is left.'
+
+/** Said to a one-turn run that still offers `monitor`: only a monitor event is waited for. */
+export const SINGLE_SHOT_WAIT_FACT =
+	"Waiting: this run ends with its turn. A background command's exit does not start another one, so wait for a result you need inside the turn with `wait_for_job`; a `monitor` you started is waited for before the run ends."
 
 /** What a session knows about creating skills, so a question about it is answered without a search. */
 export function skillFactLines(save: boolean): string[] {
@@ -423,6 +456,11 @@ export function composeEnvironmentPrompt(
 			'This session has a private scratch folder, named in the environment facts and available to shell commands as `$NAMZU_SCRATCH`, which the file tools can write to without asking. Keep temporary files there rather than in the shared temporary folder.',
 		)
 	}
+	if (facts.language) {
+		lines.push(
+			`Write your replies, explanations and questions to the person in ${facts.language}. Code, commands, file names and quoted tool output stay as they are.`,
+		)
+	}
 	if (facts.osVersion) lines.push(`Host OS version: ${facts.osVersion}.`)
 	if (facts.executionShell) {
 		const shell = facts.executionShell
@@ -449,6 +487,8 @@ export function composeEnvironmentPrompt(
 	if (facts.wsl) lines.push(...wslLines(facts.wsl, facts.boundary))
 	if (facts.host === 'desktop') lines.push(DESKTOP_PREVIEW_FACT)
 	if (facts.skills) lines.push(...skillFactLines(facts.skills.save))
+	if (facts.monitorOff) lines.push(MONITOR_OFF_FACT)
+	else if (facts.singleShot) lines.push(SINGLE_SHOT_WAIT_FACT)
 	if (facts.computerUseOffer) lines.push(COMPUTER_USE_OFFER_FACT)
 	if (facts.computerUseOffer && facts.computerUseFailure)
 		lines.push(

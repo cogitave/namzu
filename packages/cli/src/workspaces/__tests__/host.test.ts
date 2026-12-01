@@ -182,6 +182,7 @@ describe('WorkspacesHost', () => {
 			spec: () => ({ file: 'node', args: [], cwd: '/x', env: {} }),
 			folder: { cwd: '/x', name: 'x' },
 			prefix: DEFAULT_PREFIX,
+			agentsScreen: false,
 			schedule: () => () => undefined,
 		})
 		host.start()

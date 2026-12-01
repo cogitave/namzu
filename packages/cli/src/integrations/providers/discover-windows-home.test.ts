@@ -7,9 +7,9 @@ const asked = vi.hoisted(() => ({ windowsHome: '' as string, calls: 0 }))
 
 // The real lookup starts a Windows process on WSL; the test counts how often
 // discovery asks, and answers from a fixture directory.
-vi.mock('./harness-credentials.js', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./harness-credentials.js')>()),
-	wslWindowsHome: () => {
+vi.mock('./windows-home.js', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./windows-home.js')>()),
+	windowsHomeForDiscovery: async () => {
 		asked.calls += 1
 		return asked.windowsHome
 	},

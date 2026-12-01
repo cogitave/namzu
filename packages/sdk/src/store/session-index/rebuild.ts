@@ -204,7 +204,46 @@ export async function discoverSessionLogs(home: string): Promise<SessionLogLocat
 		await collectLogs(join(projects, entry.name), entry.name, found, 0)
 	}
 	found.sort((a, b) => (a.logPath < b.logPath ? -1 : a.logPath > b.logPath ? 1 : 0))
-	return found
+	return await onePerSession(found)
+}
+
+/**
+ * The index keys a row by session id, so two logs with one id (a session
+ * folder copied into another project) would each overwrite the other's row on
+ * every sync and never settle. One log speaks for an id: the one written last,
+ * the first by path on a tie. A pure function of the files, so a rebuild and an
+ * incremental sync agree and a second sync of an unchanged home reads nothing;
+ * the copy that is written to next becomes the one listed.
+ */
+async function onePerSession(found: SessionLogLocation[]): Promise<SessionLogLocation[]> {
+	const byId = new Map<string, SessionLogLocation[]>()
+	for (const log of found) {
+		const group = byId.get(log.sessionId)
+		if (group === undefined) byId.set(log.sessionId, [log])
+		else group.push(log)
+	}
+	if (byId.size === found.length) return found
+	const chosen = new Set<SessionLogLocation>()
+	for (const group of byId.values()) {
+		let best = group[0] as SessionLogLocation
+		if (group.length > 1) {
+			let bestWritten = -1
+			for (const log of group) {
+				let written = -1
+				try {
+					written = (await stat(log.logPath)).mtimeMs
+				} catch {
+					// Gone since the walk; it loses to any log that is still there.
+				}
+				if (written > bestWritten) {
+					best = log
+					bestWritten = written
+				}
+			}
+		}
+		chosen.add(best)
+	}
+	return found.filter((log) => chosen.has(log))
 }
 
 // ─── rows ──────────────────────────────────────────────────────────────────
@@ -701,12 +740,37 @@ export abstract class SessionIndexBase implements SessionIndex {
 	abstract searchEvidence(options: EvidenceSearchOptions): Promise<EvidenceHit[]>
 	abstract close(): void
 
+	/** Resolves once the index reflects the logs. A backend that syncs after opening overrides it. */
+	protected settled(): Promise<void> {
+		return Promise.resolve()
+	}
+
 	async getSession(sessionId: SessionId): Promise<IndexedSession | undefined> {
+		await this.settled()
+		return this.sessionNow(sessionId)
+	}
+
+	/**
+	 * {@link getSession} without waiting for the catch-up. Anything the catch-up
+	 * itself calls must read this way: waiting there would wait on itself.
+	 */
+	protected sessionNow(sessionId: SessionId): IndexedSession | undefined {
 		const row = this.readSession(sessionId)
 		return row === undefined ? undefined : sessionView(row)
 	}
 
+	/**
+	 * Writes wait for a background catch-up as reads do: a catch-up that reads a
+	 * log while its first record is being written finds no intact record and
+	 * clears the row, so a write that ran beside it could be undone.
+	 */
 	async indexSession(input: SessionLogInput): Promise<IndexedSession | undefined> {
+		await this.settled()
+		return this.indexSessionNow(input)
+	}
+
+	/** {@link indexSession} without waiting for the catch-up; the catch-up's own path. */
+	protected async indexSessionNow(input: SessionLogInput): Promise<IndexedSession | undefined> {
 		const location = { slug: input.slug, logPath: input.logPath }
 		let batch: IndexableRecord[] = []
 		let first = true
@@ -789,12 +853,12 @@ export abstract class SessionIndexBase implements SessionIndex {
 			batch.push(item)
 			if (batch.length >= RECORDS_PER_TRANSACTION && !flush()) {
 				// Another writer advanced this session past us; its rows are the same records'.
-				return this.getSession(sessionId)
+				return this.sessionNow(sessionId)
 			}
 		}
 		// A final batch that stands down leaves the other writer's rows, which are the answer.
 		flush()
-		return sessionId === undefined ? undefined : this.getSession(sessionId)
+		return sessionId === undefined ? undefined : this.sessionNow(sessionId)
 	}
 
 	async staleness(location: SessionLogLocation): Promise<SessionStaleness> {
@@ -818,6 +882,12 @@ export abstract class SessionIndexBase implements SessionIndex {
 	}
 
 	async refresh(location: SessionLogLocation): Promise<SessionStaleness> {
+		await this.settled()
+		return this.refreshNow(location)
+	}
+
+	/** {@link refresh} without waiting for the catch-up; the catch-up's own path. */
+	protected async refreshNow(location: SessionLogLocation): Promise<SessionStaleness> {
 		const state = await this.staleness(location)
 		if (state === 'fresh') return state
 		if (state === 'missing') {
@@ -829,7 +899,7 @@ export abstract class SessionIndexBase implements SessionIndex {
 			row === undefined
 				? undefined
 				: { offset: row.logBytes, seq: row.headSeq, sha256: row.headSha256 }
-		const indexed = await this.indexSession({
+		const indexed = await this.indexSessionNow({
 			slug: location.slug,
 			logPath: location.logPath,
 			records: readIndexableRecords(location.logPath, from),
@@ -842,11 +912,17 @@ export abstract class SessionIndexBase implements SessionIndex {
 	}
 
 	async sync(home: string): Promise<void> {
+		await this.settled()
+		return this.syncNow(home)
+	}
+
+	/** {@link sync} without waiting for the catch-up; the catch-up itself. */
+	protected async syncNow(home: string): Promise<void> {
 		const logs = await discoverSessionLogs(home)
 		const present = new Set<string>()
 		for (const log of logs) {
 			present.add(log.sessionId)
-			await this.refresh(log)
+			await this.refreshNow(log)
 		}
 		const gone = this.indexedSessionIds().filter((id) => !present.has(id))
 		if (gone.length > 0) {

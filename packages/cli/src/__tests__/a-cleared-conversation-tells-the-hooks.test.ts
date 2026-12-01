@@ -142,6 +142,24 @@ async function sessionWith(extra: HooksConfig = {}) {
 	return { session, told, scope }
 }
 
+describe('/fork', () => {
+	it('begins the copy with the fork source', async () => {
+		const { session, told, scope } = await sessionWith()
+		const first = scope.sessionId
+		await drain(session, [user('one')])
+		const copy = '019a0000-0000-7000-8000-0000000000c3' as SessionId
+		scope.sessionId = copy
+		await session.changeConversation?.({ from: first, reason: 'replaced', starting: 'fork' })
+		await drain(session, [user('one'), assistant('ok'), user('two')])
+
+		expect(told().map((t) => [t.event, t.session_id, t.source ?? t.reason])).toEqual([
+			['session_start', first, 'startup'],
+			['session_end', first, 'replaced'],
+			['session_start', copy, 'fork'],
+		])
+	})
+})
+
 describe('/clear and /new', () => {
 	it('end the old conversation with the clear reason and begin the new one with the clear source', async () => {
 		const { session, told, scope } = await sessionWith()

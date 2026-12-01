@@ -150,7 +150,10 @@ import { RecordingQuitGuard } from './recording/quit-guard.js'
 import { readRecordingStart } from './recording/start-options.js'
 import { recoveryCardPage, recoveryCardUrl } from './recovery-card.js'
 import { selectRendererPage } from './renderer-page.js'
-import { DESKTOP_BROWSER_PANE_CAPABILITY } from './required-extensions.js'
+import {
+	DESKTOP_BROWSER_PANE_CAPABILITY,
+	DESKTOP_SCHEDULE_CARD_CAPABILITY,
+} from './required-extensions.js'
 import { restoreProjects } from './restore-projects.js'
 import type { RuntimeCommand } from './rpc-client.js'
 import { RunningReplyGuard } from './running-reply-guard.js'
@@ -565,14 +568,17 @@ const command: RuntimeCommand = {
 	extraEnv: { NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json') },
 	clientVersion: app.getVersion(),
 	// Told to each engine as it starts: it may ask for a tab of the Browser pane to work in.
-	capabilities: () =>
-		offersAgentPane({
+	capabilities: () => [
+		...(offersAgentPane({
 			setting: settingsStore.get().agentBrowser,
 			windows: browserPanes.size,
 			display: hasDisplay(process.platform, process.env),
 		})
 			? [DESKTOP_BROWSER_PANE_CAPABILITY]
-			: [],
+			: []),
+		// This app draws the card for a job the model proposes.
+		DESKTOP_SCHEDULE_CARD_CAPABILITY,
+	],
 	...(engineDelivery ? { launcher: engineDelivery.launcher() } : {}),
 }
 const palComputerSettings = palComputerSetupSettings(
@@ -1477,6 +1483,7 @@ function register(): void {
 	])
 	const globalWrites = new Set([
 		'setSettings',
+		'scheduleAction',
 		'removeProject',
 		'renameProject',
 		'locateProject',
@@ -2189,6 +2196,12 @@ function register(): void {
 	handle('commit', (id: string, request: CommitRequestView) => operator.commit(id, request))
 	handle('mcpServers', (id: string) => operator.mcpServers(id))
 	handle('hooksView', (id?: string) => operator.hooksView(id))
+	// Scheduled jobs, read only: the renderer names a job by id and never a path.
+	handle('scheduleJobs', () => operator.scheduleJobs())
+	handle('scheduleJob', (id: unknown) => operator.scheduleJob(id))
+	handle('scheduleHistory', (id: unknown, limit?: unknown) => operator.scheduleHistory(id, limit))
+	handle('scheduleService', () => operator.scheduleService())
+	handle('scheduleAction', (action: unknown, id: unknown) => operator.scheduleAction(action, id))
 	// The Extensions page: only the methods the page uses go through, and adding a package is only ever
 	// the file the person picked in the native dialog, never a path the page names.
 	handle('extensionsCall', (method: string, params?: Record<string, unknown>) => {

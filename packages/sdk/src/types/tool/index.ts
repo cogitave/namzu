@@ -733,6 +733,12 @@ export interface ToolContext {
 	sandboxEscapeApproved?: boolean
 	abortSignal: AbortSignal
 	env: Record<string, string>
+	/**
+	 * Folders added to the END of a host shell command's PATH: the `bin/`
+	 * folders of the plugins enabled right now. Read per command. A sandboxed
+	 * command does not get them (the folders are not inside the sandbox).
+	 */
+	pluginBinDirs?: () => readonly string[]
 	log: (level: 'info' | 'warn' | 'error', message: string) => void
 	permissionContext?: {
 		mode: PermissionMode

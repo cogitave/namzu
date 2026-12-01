@@ -99,8 +99,8 @@ choose, set `smallModel`.
 ## Conversation titles
 
 `/resume` lists conversations by title. A title taken from the first thing a
-person typed reads as a sentence that was never meant to name anything, so after
-the first message of a conversation the small model is asked for a name:
+person typed reads as a sentence that was never meant to name anything, so the
+small model is asked for a name on each message until the conversation has one:
 
 - a noun phrase of two to five words in sentence case, led by the most specific
   thing the message names (a file, component, issue number or error), keeping
@@ -109,18 +109,29 @@ the first message of a conversation the small model is asked for a name:
 - written in the language of the message;
 - the message is sent as data inside tags, with an instruction not to follow it;
   a message under 10 characters is not named, and one over 2000 is cut to its
-  first 1500 characters, a marker, and its end.
+  first 1500 characters, a marker, and its end;
+- the words are the person's own: the Desktop attachment wrapper and pasted text
+  are left out (a message of only attachments is named from the first file's name);
+- a greeting, thanks or a message with no subject gets an empty title, so the
+  first words stay as the name and a later message with a subject names it. A
+  short label such as "Greeting" would stick, since a conversation with a title is
+  not asked again.
 
-Only the first message of a conversation is named, once per launch, and a failed
-request lets the next message try again. The title appears at once in the
+Terminal and Desktop follow one rule through the same code: one request at a time
+per conversation, a request that fails or names nothing lets the next message try
+again, and a conversation that has a title is not asked again. The title appears at once in the
 [terminal title](terminal-design.md#the-terminal-title) and is saved to the
 conversation when no turn is holding its log (at the end of the turn, or when the
 queue is empty): a `session_updated` record with `titleSource: derived`.
 
 A name a person chose is never replaced. `/rename` writes a named title, which
 wins over the generated one whenever it was written; removing the name falls
-back to the first message. Desktop lists the same stored title. A conversation
-started in Desktop is not named by the model yet.
+back to the first message. `/rename` with no name asks the small model to name
+the conversation from what was said so far and saves the result as a name (the
+editor opens when there is no small model or nothing to name yet). Desktop lists
+the same stored title and shows the generated one through the `namzu/session/title`
+notification; its rename to an empty name restores the title from the first
+message and does not ask the model.
 
 ## The compaction summary
 

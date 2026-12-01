@@ -10,7 +10,7 @@ generated: { by: human:bahadirarda, at: 2026-10-07T00:00:00Z }
 
 # Turn undo
 
-The file history that [`/restore`](file-checkpoints.md) uses is a durable record, keyed by the journal's `TurnId`, of every file the `edit` and `write` tools changed: the file as it was before the call and as it was after. This page describes the record and the plan that reads it. `/restore N` runs this plan for turn N and every later turn, newest first, and applies it without a conflict resolution, so every conflict is left as it is; the Desktop host reaches the same plan through the [ACP methods](#acp-methods) below.
+The file history that [`/restore`](file-checkpoints.md) uses is a durable record, keyed by the journal's `TurnId`, of every file the `edit`, `write` and `notebook_edit` tools changed: the file as it was before the call and as it was after. This page describes the record and the plan that reads it. `/restore N` runs this plan for turn N and every later turn, newest first, and applies it without a conflict resolution, so every conflict is left as it is; the Desktop host reaches the same plan through the [ACP methods](#acp-methods) below.
 
 ## What is stored
 
@@ -77,7 +77,7 @@ Desktop's reply card offers Undo from `undo-status` and confirms from `undo-prev
 
 ## Not covered
 
-Shell commands (`bash`, jobs, `run_code`) change files the history cannot see; a turn that ran one says so. Sub-agent edits, files over 8 MiB, files outside the project and edits made inside a sandbox are recorded as skipped, with the path and the reason. Fork support exists in the store (a fork adopts its parent's manifests up to the fork point and hard-links the bodies) and is not yet wired to the fork commands.
+Shell commands (`bash`, jobs, `run_code`) change files the history cannot see. The terminal says so once, on the rewind screen (`/rewind`, `/undo`): `Changes made by shell commands or by hand are not tracked and cannot be undone.` It no longer says it under every turn. Sub-agent edits, files over 8 MiB, files outside the project and edits made inside a sandbox are recorded as skipped, with the path and the reason. Fork support exists in the store (a fork adopts its parent's manifests up to the fork point and hard-links the bodies) and is not yet wired to the fork commands.
 
 ## Limits worth knowing
 

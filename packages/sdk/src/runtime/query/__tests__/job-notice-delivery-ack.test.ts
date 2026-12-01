@@ -159,7 +159,11 @@ describe('background job notice acknowledgement', () => {
 		expect(messages).toHaveLength(1)
 		const delivered = messages[0]
 		if (delivered?.role !== 'user') throw new Error('job exit context was not recorded')
-		expect(delivered.source).toEqual({ type: 'runtime-context', kind: 'job-exit' })
+		expect(delivered.source).toEqual({
+			type: 'runtime-context',
+			kind: 'job-exit',
+			origins: [{ kind: 'job-exit', jobIds: ['b00000001'] }],
+		})
 		expect(acknowledgedAfter).toEqual([delivered.content])
 		expect(acknowledgedAfter[0]).toContain('b00000001 exited with code 0')
 	})

@@ -117,6 +117,9 @@ export function nextFireTime(spec: ScheduleSpec, afterExclusive: Date): Date | n
 			const at = Date.parse(spec.at)
 			return Number.isFinite(at) && at > after ? new Date(at) : null
 		}
+		// A watch has no times: the host's subscription starts its runs.
+		case 'watch':
+			return null
 		case 'every': {
 			const anchor = validEvery(spec)
 			const k = after < anchor ? 1 : Math.floor((after - anchor) / spec.everyMs) + 1
@@ -147,6 +150,8 @@ export function previousFireTime(spec: ScheduleSpec, atOrBefore: Date): Date | n
 			const at = Date.parse(spec.at)
 			return Number.isFinite(at) && at <= before ? new Date(at) : null
 		}
+		case 'watch':
+			return null
 		case 'every': {
 			const anchor = validEvery(spec)
 			const k = Math.floor((before - anchor) / spec.everyMs)
@@ -189,6 +194,8 @@ export function countOccurrences(
 				? { count: 1, capped: false, first: new Date(at), latest: new Date(at) }
 				: { count: 0, capped: false }
 		}
+		case 'watch':
+			return { count: 0, capped: false }
 		case 'every': {
 			const anchor = validEvery(spec)
 			const firstK = from < anchor ? 1 : Math.floor((from - anchor) / spec.everyMs) + 1
@@ -242,6 +249,8 @@ export function countOccurrences(
 
 /** Validate a spec as a whole: its zone, its expression, and that it can ever fire after `now`. */
 export function assertSpecFires(spec: ScheduleSpec, now: Date): void {
+	// A watch fires on an event, not on a time; its fields are checked by `parseWatchSpec`.
+	if (spec.kind === 'watch') return
 	if (spec.kind === 'cron') {
 		validateTimeZone(spec.tz)
 		cronOf(spec.expr)

@@ -7,6 +7,7 @@
  * ├── state/<job-id>.json           daemon-owned mutable state
  * ├── claims/<job-id>/<key>.json    one per occurrence ever started, published with link
  * ├── history/<job-id>.jsonl        append-only run, skip, missed and job records
+ * ├── watch/<job-id>/<key>.json     the update a watch's run was started for (quoted, capped)
  * ├── runs/<job-id>/<run-id>.json   result a fire child writes
  * ├── runs/<job-id>/<run-id>.log    the fire child's stdout and stderr
  * ├── daemon/lease.<fence>.json     single-owner lease (link-published); lease.json is a view
@@ -32,6 +33,7 @@ export interface SchedulePaths {
 	readonly claims: string
 	readonly history: string
 	readonly runs: string
+	readonly watch: string
 	readonly daemon: string
 	readonly daemonLog: string
 	readonly endpoint: string
@@ -45,6 +47,8 @@ export interface SchedulePaths {
 	claim(id: string, key: string): string
 	historyOf(id: string): string
 	runsOf(id: string): string
+	watchEventsOf(id: string): string
+	watchEvent(id: string, key: string): string
 	runResult(id: string, runId: string): string
 	runLog(id: string, runId: string): string
 }
@@ -60,6 +64,7 @@ export function schedulePaths(home: string): SchedulePaths {
 		claims: join(root, 'claims'),
 		history: join(root, 'history'),
 		runs: join(root, 'runs'),
+		watch: join(root, 'watch'),
 		daemon,
 		daemonLog: join(daemon, 'log'),
 		endpoint: join(daemon, 'endpoint.json'),
@@ -73,6 +78,8 @@ export function schedulePaths(home: string): SchedulePaths {
 		claim: (id, key) => join(root, 'claims', id, `${key}.json`),
 		historyOf: (id) => join(root, 'history', `${id}.jsonl`),
 		runsOf: (id) => join(root, 'runs', id),
+		watchEventsOf: (id) => join(root, 'watch', id),
+		watchEvent: (id, key) => join(root, 'watch', id, `${key}.json`),
 		runResult: (id, runId) => join(root, 'runs', id, `${runId}.json`),
 		runLog: (id, runId) => join(root, 'runs', id, `${runId}.log`),
 	}

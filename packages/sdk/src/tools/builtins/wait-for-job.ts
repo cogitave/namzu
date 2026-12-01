@@ -97,7 +97,7 @@ type WaitForJobInput = z.infer<typeof inputSchema>
 export const WaitForJobTool = defineTool({
 	name: 'wait_for_job',
 	description:
-		'Wait for an owned background job to exit, or set output_contains to observe an exact output marker while it stays running. Use one wait instead of polling job read. Output markers do not prove service health or completion and never express intent to wait until exit. A bounded wait returns output and next_offset without stopping the job; pass that cursor as from_offset to exclude earlier output.',
+		'Wait for an owned background job to exit, or set output_contains to observe an exact output marker while it stays running. Only for when the result is needed inside this step. Otherwise end your turn: you are told when a job exits. Never use it, or a short timeout_ms, for something that waits for a person. Output markers do not prove service health or completion and never express intent to wait until exit. A bounded wait returns output and next_offset without stopping the job; pass that cursor as from_offset to exclude earlier output.',
 	inputSchema,
 	category: 'shell',
 	permissions: ['shell_execute'],

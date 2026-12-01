@@ -3,9 +3,11 @@ import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 
 import { SANDBOX_KILL_GRACE_MS } from '../../constants/sandbox/index.js'
+import { appendDirsToPath } from '../../plugin/bin-path.js'
 import { isSignalablePid, killTree } from '../../process/kill-tree.js'
 import { describeSpawnFailure, spawnHostShell } from '../../tools/command-shell.js'
 import { scrubInheritedEnv } from '../../tools/env-scrub.js'
+import { withSafeGitConfig } from '../../tools/git-config-env.js'
 import { createHostOutputDecoder } from '../../tools/host-output.js'
 import type {
 	BackgroundJobOutputWaitOptions,
@@ -222,6 +224,8 @@ export interface StartJobParams {
 	readonly description?: string
 	readonly workingDirectory: string
 	readonly env?: Readonly<Record<string, string>>
+	/** Folders added to the END of the host shell's PATH (a plugin's `bin/`). Ignored when `spawn` is given. */
+	readonly pathDirs?: readonly string[]
 	/**
 	 * Start the process yourself — a sandbox does, so the job runs inside
 	 * its boundary. Absent, the registry runs it on the
@@ -370,6 +374,8 @@ interface MonitorState {
 	readonly description: string
 	readonly timeoutMs: number
 	seq: number
+	/** The command wrote to stderr, which is never an event. */
+	stderrWrote?: boolean
 	expiryTimer?: ReturnType<typeof setTimeout>
 	/** A terminal notice went out: nothing more is delivered, from the source or from anywhere. */
 	sealed?: boolean
@@ -732,7 +738,14 @@ export class BackgroundJobRegistry {
 			: {
 					child: spawnHostShell(params.command, {
 						cwd: params.workingDirectory,
-						env: withNodeOnPath({ ...inherited.env, ...params.env }),
+						// A background job and a monitor are git-capable shells like `bash`: the
+						// same settings, so a planted folder cannot get git to run its program.
+						env: withSafeGitConfig(
+							appendDirsToPath(
+								withNodeOnPath({ ...inherited.env, ...params.env }),
+								params.pathDirs ?? [],
+							),
+						),
 						// `detached` makes the child the leader of its own process group
 						// off Windows, which is what `killTree` needs to reach the command
 						// and everything it forks rather than only the wrapping shell. See
@@ -953,6 +966,7 @@ export class BackgroundJobRegistry {
 			// where a watcher's diagnostics belong: a model told about every
 			// warning line would stop reading the events that matter.
 			if (stream === 'stdout') entry.monitor?.stream.push(text)
+			else if (entry.monitor) entry.monitor.stderrWrote = true
 			const retainedStart = entry.produced - Buffer.byteLength(entry.buffer)
 			while (
 				entry.outputChunks.length > MAX_CHANNEL_CHUNKS ||
@@ -1003,7 +1017,10 @@ export class BackgroundJobRegistry {
 		this.announceMonitorEvent(
 			entry,
 			'notice',
-			expiryNotice(monitor.timeoutMs, monitor.stream.stats().eventsDelivered),
+			expiryNotice(monitor.timeoutMs, monitor.stream.stats().eventsDelivered, {
+				...(monitor.stderrWrote ? { stderrJobId: entry.record.id } : {}),
+				...(entry.record.outputFile !== undefined ? { outputFile: entry.record.outputFile } : {}),
+			}),
 		)
 		// Nothing follows a terminal notice. A command that ignores SIGTERM keeps
 		// printing until the SIGKILL, and those lines would reach the model after
@@ -1403,6 +1420,8 @@ export function bindOwner(
 	defaults: {
 		readonly workingDirectory?: string
 		readonly env?: Record<string, string>
+		/** Read per job start; see `StartJobParams.pathDirs`. */
+		readonly pathDirs?: () => readonly string[]
 		/** See `StartJobParams.spawn`; given the resolved command, directory and env. */
 		readonly spawn?: (params: {
 			readonly command: string
@@ -1469,6 +1488,7 @@ export function bindOwner(
 			...(!monitor && params.description !== undefined ? { description: params.description } : {}),
 			...(jobsFolder !== undefined ? { outputDirectory: jobsFolder } : {}),
 			...(defaults.env ? { env: defaults.env } : {}),
+			...(!spawnHost && defaults.pathDirs ? { pathDirs: defaults.pathDirs() } : {}),
 			...(spawnHost
 				? {
 						spawn: () =>

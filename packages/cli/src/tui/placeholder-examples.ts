@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { hostGitEnv } from '@namzu/sdk'
 
 /**
  * Example prompts shown in an empty first prompt, as `Try "..."`. Ones that
@@ -46,7 +47,7 @@ export function frequentlyModifiedFile(
 		execFile(
 			'git',
 			['log', '--name-only', '--pretty=format:', '-n', '200'],
-			{ cwd, signal, maxBuffer: 4 * 1024 * 1024, timeout: 5000 },
+			{ cwd, signal, env: hostGitEnv(), maxBuffer: 4 * 1024 * 1024, timeout: 5000 },
 			(error, stdout) => {
 				if (error) return resolve(undefined)
 				const counts = new Map<string, number>()

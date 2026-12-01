@@ -300,6 +300,12 @@ importers:
       '@headless-tree/react':
         specifier: 1.7.0
         version: 1.7.0(@headless-tree/core@1.7.0)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@namzu/computer-use':
+        specifier: workspace:*
+        version: link:../computer-use
+      '@namzu/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       '@novnc/novnc':
         specifier: 1.7.0
         version: 1.7.0
@@ -379,12 +385,6 @@ importers:
       '@biomejs/biome':
         specifier: ^1.9.4
         version: 1.9.4
-      '@namzu/computer-use':
-        specifier: workspace:*
-        version: link:../computer-use
-      '@namzu/sdk':
-        specifier: workspace:*
-        version: link:../sdk
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0

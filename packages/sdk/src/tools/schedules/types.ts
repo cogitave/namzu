@@ -31,7 +31,7 @@ export interface ScheduleJobDraft {
 	/** Required when `runKind` is `'script'` or `'script+agent'` (the wake-gate). */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: 'bash' | 'sh' | 'powershell'
 		readonly timeoutMs?: number
 		/** Pure scripts only: one JSON v1 report line on stdout per run. */
 		readonly report?: 'json-v1'
@@ -44,6 +44,18 @@ export interface ScheduleJobDraft {
 	readonly workspace?: 'none'
 	/** IANA zone for a cron expression or a local time. Absent: the host's. */
 	readonly tz?: string
+	/**
+	 * A time box, as words (`in 7d`, `at 2026-12-31 17:00`): the job never runs
+	 * at or after it and ends as expired. Must be after the first run. The host
+	 * turns it into one absolute instant at creation and shows it.
+	 */
+	readonly expires?: string
+	/**
+	 * The name or ref of a live session in the job's folder that should receive each run's result
+	 * instead of this conversation. The host resolves it when the job is made and shows it; a session
+	 * that is gone or in another folder is refused.
+	 */
+	readonly deliverTo?: string
 	/** Enable routine completion notices. Absent: the host's usual setting. */
 	readonly notifyOnFinish?: boolean
 	readonly permissions: {
@@ -105,13 +117,20 @@ export interface ScheduleJobPreview {
 	/** The private scheduler workspace is used instead of a project folder. */
 	readonly workspace?: 'none'
 	/** Host-bound source conversation that receives results; absent for older hosts. */
-	readonly delivery?: {
-		readonly kind: 'source-conversation'
-		readonly sessionId: string
-		readonly projectSlug: string
-		readonly projectId: string
-		readonly tenantId: string
-	}
+	readonly delivery?:
+		| {
+				readonly kind: 'source-conversation'
+				readonly sessionId: string
+				readonly projectSlug: string
+				readonly projectId: string
+				readonly tenantId: string
+		  }
+		| {
+				/** One live session in the job's folder that receives each run's result as a queued message. */
+				readonly kind: 'session'
+				readonly ref: string
+				readonly title: string
+		  }
 	/** True when `folder` is outside the session's working directory and added directories. */
 	readonly outsideSessionRoots: boolean
 	/** Empty for a pure `'script'` job, whose prompt is unused. */
@@ -121,7 +140,7 @@ export interface ScheduleJobPreview {
 	/** Present for `runKind: 'script'`/`'script+agent'`: the exact confirmed text. */
 	readonly script?: {
 		readonly body: string
-		readonly shell: 'bash' | 'sh'
+		readonly shell: 'bash' | 'sh' | 'powershell'
 		readonly timeoutMs: number
 		readonly report?: 'json-v1'
 	}
@@ -137,6 +156,8 @@ export interface ScheduleJobPreview {
 	}
 	/** The schedule in words, with its zone. */
 	readonly schedule: string
+	/** When the job ends, ISO-8601 UTC; absent for a job with no time box. */
+	readonly expiresAt?: string
 	/** Whether a completed run sends a Namzu desktop notice; absent for older hosts. */
 	readonly notifyOnFinish?: boolean
 	/** The next fire times, ISO-8601 UTC. */
@@ -174,7 +195,19 @@ export interface ScheduleJobSummary {
 	readonly state: string
 	readonly schedule: string
 	readonly nextFireAt?: string
+	/** The job's time box, ISO-8601 UTC; absent when it has none. */
+	readonly expiresAt?: string
 	readonly lastStatus?: string
+	/** When the latest run ended, ISO-8601 UTC. Absent before the first run. */
+	readonly lastRunAt?: string
+	/** How many runs the job has had, skipped ones included. Absent when the host does not count. */
+	readonly runCount?: number
+	/**
+	 * One line of what the latest run said. The host caps it; the tool
+	 * strips and caps it again, and shows it quoted as the run's own words,
+	 * never as an instruction.
+	 */
+	readonly lastOutputPreview?: string
 	/** Present only for jobs in the session's own folder. */
 	readonly prompt?: string
 	/**
@@ -198,6 +231,11 @@ export interface ScheduleJobChanges {
 	/** Switch a pure script to a private scheduler workspace; omit `folder` when set. */
 	readonly workspace?: 'none'
 	readonly tz?: string
+	/**
+	 * A new time box in words, or `'never'` to remove the one the job has.
+	 * Absent: keeps the job's current one.
+	 */
+	readonly expires?: string
 	/** Whether routine Namzu desktop completion notices are enabled. */
 	readonly notifyOnFinish?: boolean
 	readonly permissions?: ScheduleJobDraft['permissions']

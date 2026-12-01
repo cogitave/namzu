@@ -539,7 +539,7 @@ export async function describeFolderHooks(
 			autoDiscovery: effective.config.plugins?.autoDiscovery ?? true,
 			trusted,
 			includeUntrusted: true,
-			enabled: (plugin) => settings.read(plugin),
+			enabled: (plugin) => settings.read(plugin, plugin.scope !== 'project'),
 		})
 		for (const plugin of plugins) {
 			const origin: HookOrigin = {

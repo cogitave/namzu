@@ -106,8 +106,9 @@ export function recordRestorable(
 		manager.recordFileText(resolveAgainst(path, call.workingDirectory), call.output)
 		return
 	}
-	if (call.toolName === 'write' || call.toolName === 'edit') {
-		const path = typeof input.path === 'string' ? input.path : undefined
+	if (call.toolName === 'write' || call.toolName === 'edit' || call.toolName === 'notebook_edit') {
+		const named = call.toolName === 'notebook_edit' ? input.notebook_path : input.path
+		const path = typeof named === 'string' ? named : undefined
 		// The body a read showed is behind the file now.
 		if (path && call.success) manager.forgetFileText(resolveAgainst(path, call.workingDirectory))
 	}

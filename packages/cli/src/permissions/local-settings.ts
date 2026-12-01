@@ -51,6 +51,7 @@ import {
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { hostGitEnv } from '@namzu/sdk'
 
 import { slugForCwd } from '@namzu/sdk'
 
@@ -242,13 +243,20 @@ function writeAll(fd: number, data: Buffer): void {
  * or from another machine or container (where the id means nothing here), is
  * judged by its age alone.
  */
-function lockIsStale(path: string): { readonly stale: boolean; readonly mtimeMs?: number } {
+export function lockIsStale(path: string): {
+	readonly stale: boolean
+	readonly gone?: boolean
+	readonly mtimeMs?: number
+} {
 	let text: string
 	let mtimeMs: number
 	try {
 		mtimeMs = statSync(path).mtimeMs
 		text = readFileSync(path, 'utf8')
-	} catch {
+	} catch (cause) {
+		// Released between the failed create and this look: nothing to remove. Removing "the lock"
+		// now would take a fresh one another writer has just made.
+		if (errorCode(cause) === 'ENOENT') return { stale: false, gone: true }
 		return { stale: true }
 	}
 	let body: { pid?: unknown; host?: unknown } = {}
@@ -332,6 +340,7 @@ function takeLock(path: string, waitMs: number): Lock {
 			}
 		}
 		const judged = lockIsStale(path)
+		if (judged.gone) continue
 		if (judged.stale) {
 			// Removed only if it is still the lock that was judged, not a fresh one.
 			let cleared = true
@@ -539,7 +548,7 @@ type Tracked = 'tracked' | 'untracked' | 'unknown'
 function gitTracks(cwd: string, name: string): Tracked {
 	const result = spawnSync('git', ['ls-files', '--error-unmatch', '--', name], {
 		cwd,
-		env: { ...process.env, LC_ALL: 'C' },
+		env: hostGitEnv({ ...process.env, LC_ALL: 'C' }),
 		encoding: 'utf8',
 		stdio: ['ignore', 'ignore', 'pipe'],
 		timeout: GIT_TIMEOUT_MS,
@@ -1042,7 +1051,7 @@ function git(
 		execFile(
 			'git',
 			[...args],
-			{ cwd, env, timeout: 15_000, windowsHide: true },
+			{ cwd, env: hostGitEnv(env), timeout: 15_000, windowsHide: true },
 			(error, stdout) => {
 				const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
 				done({ code, stdout: String(stdout ?? '') })

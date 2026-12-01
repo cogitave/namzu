@@ -26,7 +26,7 @@ describe('plugins.blockedMarketplaces', () => {
 		expect(
 			load({ user: 'plugins:\n  blockedMarketplaces:\n    - acme/tools\n    - example.com/*\n' })
 				.plugins,
-		).toEqual({
+		).toMatchObject({
 			blockedMarketplaces: ['acme/tools', 'example.com/*'],
 		})
 		expect(
@@ -40,7 +40,7 @@ describe('plugins.blockedMarketplaces', () => {
 			user: 'plugins:\n  enabled: true\n  blockedMarketplaces: [acme/tools, shared/one]\n',
 			managed: { plugins: { hookTimeoutMs: 5000, blockedMarketplaces: ['evil/*', 'shared/one'] } },
 		})
-		expect(config.plugins).toEqual({
+		expect(config.plugins).toMatchObject({
 			hookTimeoutMs: 5000,
 			blockedMarketplaces: ['acme/tools', 'shared/one', 'evil/*'],
 		})
@@ -70,11 +70,11 @@ describe('plugins.allowedMarketplaces and plugins.disableLaunchSources are manag
 	it('reads them from the managed file, an empty allow list included', () => {
 		expect(
 			load({ managed: { plugins: { allowedMarketplaces: ['acme/*', '*.corp.example'] } } }).plugins,
-		).toEqual({ allowedMarketplaces: ['acme/*', '*.corp.example'] })
-		expect(load({ managed: { plugins: { allowedMarketplaces: [] } } }).plugins).toEqual({
+		).toMatchObject({ allowedMarketplaces: ['acme/*', '*.corp.example'] })
+		expect(load({ managed: { plugins: { allowedMarketplaces: [] } } }).plugins).toMatchObject({
 			allowedMarketplaces: [],
 		})
-		expect(load({ managed: { plugins: { disableLaunchSources: true } } }).plugins).toEqual({
+		expect(load({ managed: { plugins: { disableLaunchSources: true } } }).plugins).toMatchObject({
 			disableLaunchSources: true,
 		})
 	})
@@ -95,7 +95,10 @@ describe('plugins.allowedMarketplaces and plugins.disableLaunchSources are manag
 			user: 'plugins:\n  enabled: true\n',
 			managed: { plugins: { allowedMarketplaces: ['acme/*'], disableLaunchSources: true } },
 		})
-		expect(config.plugins).toEqual({ allowedMarketplaces: ['acme/*'], disableLaunchSources: true })
+		expect(config.plugins).toMatchObject({
+			allowedMarketplaces: ['acme/*'],
+			disableLaunchSources: true,
+		})
 	})
 
 	it('refuses values of the wrong kind', () => {
@@ -139,5 +142,76 @@ describe('plugins.disableLaunchSources and a --settings layer', () => {
 			ok: { command: 'node' },
 		})
 		expect(() => loadWithLayer({ quiet: true }, true)).not.toThrow()
+	})
+})
+
+describe('ref and pattern entries in the marketplace lists', () => {
+	it('reads each form from the user file and the managed file, as written', () => {
+		const entries = [
+			'acme/old',
+			{ address: ' acme/tools ', ref: 'v1' },
+			{ address: 'acme/*' },
+			{ hostPattern: '^git\\.corp\\.example$' },
+			{ pathPattern: '^/work/' },
+		]
+		const expected = [
+			'acme/old',
+			{ address: 'acme/tools', ref: 'v1' },
+			{ address: 'acme/*' },
+			{ hostPattern: '^git\\.corp\\.example$' },
+			{ pathPattern: '^/work/' },
+		]
+		expect(load({ managed: { plugins: { blockedMarketplaces: entries } } }).plugins).toMatchObject({
+			blockedMarketplaces: expected,
+		})
+		expect(load({ managed: { plugins: { allowedMarketplaces: entries } } }).plugins).toMatchObject({
+			allowedMarketplaces: expected,
+		})
+		expect(
+			load({
+				user: 'plugins:\n  blockedMarketplaces:\n    - address: acme/tools\n      ref: main\n    - hostPattern: evil\\.example\n',
+			}).plugins?.blockedMarketplaces,
+		).toEqual([{ address: 'acme/tools', ref: 'main' }, { hostPattern: 'evil\\.example' }])
+	})
+
+	it('joins object entries across layers once each, and drops them from a project file like the strings', () => {
+		const config = load({
+			user: 'plugins:\n  blockedMarketplaces:\n    - address: acme/tools\n      ref: main\n',
+			project: { plugins: { blockedMarketplaces: [{ hostPattern: '.*' }] } },
+			managed: {
+				plugins: {
+					blockedMarketplaces: [{ address: 'acme/tools', ref: 'main' }, { pathPattern: '^/x' }],
+				},
+			},
+		})
+		expect(config.plugins?.blockedMarketplaces).toEqual([
+			{ address: 'acme/tools', ref: 'main' },
+			{ pathPattern: '^/x' },
+		])
+	})
+
+	it('refuses, at load, an entry that is malformed, a pattern that does not compile, or is too long', () => {
+		const bad: unknown[] = [
+			{},
+			{ address: 'acme/x', hostPattern: 'x' },
+			{ address: 'acme/x', ref: '-x' },
+			{ address: '*', ref: 'main' },
+			{ hostPattern: '(' },
+			{ hostPattern: 'a'.repeat(201) },
+			{ pathPattern: '[' },
+			{ hostPattern: 'x', extra: true },
+			42,
+		]
+		for (const entry of bad) {
+			for (const key of ['blockedMarketplaces', 'allowedMarketplaces']) {
+				expect(
+					() => load({ managed: { plugins: { [key]: [entry] } } }),
+					`${key} ${JSON.stringify(entry)}`,
+				).toThrow(ConfigValueError)
+			}
+		}
+		expect(() =>
+			load({ user: 'plugins:\n  blockedMarketplaces:\n    - hostPattern: "("\n' }),
+		).toThrow(/hostPattern/)
 	})
 })

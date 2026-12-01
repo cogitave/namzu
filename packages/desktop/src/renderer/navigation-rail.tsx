@@ -5,6 +5,7 @@ import { engineAnnouncement, engineBadge } from './engine-updates-model.js'
 import { pageEntries } from './extensions-model.js'
 import { openExtensionPage, openExtensionsPage, useExtensionsSnapshot } from './extensions-store.js'
 import {
+	ClockIcon,
 	CustomizeIcon,
 	DownloadIcon,
 	HomeFilledIcon,
@@ -13,28 +14,33 @@ import {
 	SearchIcon,
 	SettingsIcon,
 } from './icons.js'
+import { scheduleMark, useSchedule } from './schedule-store.js'
 import { Button } from './ui/button.js'
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip.js'
 import { updateAnnouncement, updateBadge } from './update-model.js'
 import { useEngineUpdates } from './use-engine-updates.js'
 import './extension-page-pane.css'
 import './navigation-rail.css'
+import './schedule-mark.css'
 
 export function NavigationRail({
 	section,
 	onHome,
 	onSearch,
 	onCustomize,
+	onScheduled,
 	onSettings,
 	update,
 	onOpenUpdates,
 }: {
-	section: 'home' | 'spaces' | 'customize' | 'settings'
+	section: 'home' | 'spaces' | 'customize' | 'scheduled' | 'settings'
 	onHome: () => void
 	/** Opens the search the sidebar's magnifier opens; the collapsed rail keeps it one click away. */
 	onSearch?: () => void
 	/** Opens the Customize page: skills, connectors and plugins. */
 	onCustomize?: () => void
+	/** Opens the Scheduled page; drawn only where the engine answers the schedule reads. */
+	onScheduled?: () => void
 	onSettings: () => void
 	/** Absent in a window that has no updater. */
 	update?: { state: UpdateState; onOpen: () => void; onCheck: () => void }
@@ -73,6 +79,9 @@ export function NavigationRail({
 					/>
 				)}
 				<ExtensionsRailButton />
+				{onScheduled && (
+					<ScheduledRailButton active={section === 'scheduled'} onClick={onScheduled} />
+				)}
 				{onCustomize && (
 					<RailButton
 						control="customize"
@@ -133,6 +142,60 @@ function ExtensionsRailButton({ side }: { side?: 'right' | 'top' }) {
 	)
 }
 
+/**
+ * Opens the Scheduled page. It is drawn only once the engine has answered the schedule reads (an older
+ * engine or a Pal host never shows it), and a dot says a run waits for the person or a task failed.
+ */
+function ScheduledRailButton({
+	side,
+	active,
+	onClick,
+}: { side?: 'right' | 'top'; active: boolean; onClick: () => void }) {
+	const schedule = useSchedule(typeof window === 'undefined' ? undefined : window.namzu)
+	if (schedule.supported !== true) return null
+	const mark = scheduleMark(schedule)
+	return (
+		<RailButton
+			control="scheduled"
+			label="Scheduled"
+			tooltip={mark ? 'Scheduled (needs you)' : 'Scheduled'}
+			{...(side ? { side } : {})}
+			active={active}
+			showLabel={side === 'top'}
+			onClick={onClick}
+		>
+			<span className="scheduled-glyph">
+				<ClockIcon />
+				{mark && <span className="scheduled-attention" data-schedule-mark aria-hidden="true" />}
+			</span>
+		</RailButton>
+	)
+}
+
+/**
+ * The Scheduled entry of the open sidebar: a full-width row under New conversation, the clock and its name on
+ * the left and the attention dot on the right. Drawn only once the engine has answered the schedule reads.
+ */
+export function ScheduledSidebarRow({ active, onClick }: { active: boolean; onClick: () => void }) {
+	const schedule = useSchedule(typeof window === 'undefined' ? undefined : window.namzu)
+	if (schedule.supported !== true) return null
+	const mark = scheduleMark(schedule)
+	return (
+		<button
+			type="button"
+			className="sidebar-scheduled-row"
+			data-control="scheduled"
+			aria-label={mark ? 'Scheduled, needs you' : 'Scheduled'}
+			aria-current={active ? 'page' : undefined}
+			onClick={onClick}
+		>
+			<ClockIcon aria-hidden="true" />
+			<span className="sidebar-scheduled-name">Scheduled</span>
+			{mark && <span className="scheduled-attention-dot" data-schedule-mark aria-hidden="true" />}
+		</button>
+	)
+}
+
 function settingsTooltip(): string {
 	return `Settings (${typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘,' : 'Ctrl+,'})`
 }
@@ -151,7 +214,7 @@ export function SidebarFoot({
 	update,
 	onOpenUpdates,
 }: {
-	section: 'home' | 'spaces' | 'customize' | 'settings'
+	section: 'home' | 'spaces' | 'customize' | 'scheduled' | 'settings'
 	onHome?: () => void
 	onCustomize?: () => void
 	onSettings: () => void
@@ -269,15 +332,25 @@ function RailButton({
 	tooltip = label,
 	side = 'right',
 	active,
+	showLabel,
 	onClick,
 	children,
 }: {
 	/** Names the control for the hand-over of focus when the rail and the foot swap places. */
-	control: 'home' | 'search' | 'settings' | 'extensions' | 'extension-page' | 'customize'
+	control:
+		| 'home'
+		| 'search'
+		| 'settings'
+		| 'extensions'
+		| 'extension-page'
+		| 'customize'
+		| 'scheduled'
 	label: string
 	tooltip?: string
 	side?: 'right' | 'top'
 	active?: boolean
+	/** Draws the label beside the icon (the open sidebar's Scheduled row), not only as the name. */
+	showLabel?: boolean
 	onClick?: () => void
 	children: ReactNode
 }) {
@@ -293,11 +366,13 @@ function RailButton({
 						aria-label={label}
 						aria-current={active ? 'page' : undefined}
 						data-active={active || undefined}
+						data-labelled={showLabel || undefined}
 						onClick={onClick}
 					/>
 				}
 			>
 				{children}
+				{showLabel && <span className="rail-button-label">{label}</span>}
 			</TooltipTrigger>
 			<TooltipPopup side={side}>{tooltip}</TooltipPopup>
 		</Tooltip>

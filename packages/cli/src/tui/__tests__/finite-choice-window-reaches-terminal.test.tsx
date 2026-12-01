@@ -158,7 +158,9 @@ it('pages to model boundaries while keeping the absolute id visible and selectab
 	screen.press('\x1b[H')
 	screen.press('\x1b[F')
 	screen.press('\x1b[5~')
-	await screen.waitForRender()
+	// Six keys can take more than one frame to reach the screen on a busy
+	// machine: wait for the frame that shows where they land, not the next one.
+	await waitUntil(screen, () => viewport(screen).includes('❯ 24. Model 23'))
 
 	const output = viewport(screen)
 	expect(output).toContain('❯ 24. Model 23')

@@ -97,6 +97,26 @@ describe('toNamzuMessages', () => {
 		])
 	})
 
+	it('shows a stored command result as plain text, and any other result as it is', () => {
+		const shown = fromNamzuMessages([
+			{
+				role: 'assistant',
+				content: null,
+				toolCalls: [
+					{ id: 'call:1', type: 'function', function: { name: 'bash', arguments: '{}' } },
+					{ id: 'call:2', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+				],
+			},
+			{ role: 'tool', toolCallId: 'call:1', content: '\u001b[31mfail\u001b[0m\n 50%\r100%' },
+			{ role: 'tool', toolCallId: 'call:2', content: 'a,b\rc,d' },
+		])
+		expect(shown).toEqual([
+			expect.objectContaining({ role: 'assistant' }),
+			expect.objectContaining({ role: 'tool', toolCallId: 'call:1', content: 'fail\n100%' }),
+			expect.objectContaining({ role: 'tool', toolCallId: 'call:2', content: 'a,b\rc,d' }),
+		])
+	})
+
 	it('preserves tool error verdicts and absent assistant text', () => {
 		expect(
 			toNamzuMessages([
