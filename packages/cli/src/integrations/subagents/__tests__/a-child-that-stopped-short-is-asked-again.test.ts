@@ -131,6 +131,7 @@ it('asks a child that stopped short once more and hands its second answer to the
 		const turn = await t.run()
 		// The child's own turn ended at its step limit, with no answer assembled.
 		const tasks = t.gateway.listTasks()
+		console.log('TASKS', JSON.stringify(tasks))
 		expect(tasks.map((task) => task.result?.stopReason)).toContain('max_iterations')
 		// One more run of the same child, in its own conversation.
 		expect(tasks).toHaveLength(2)

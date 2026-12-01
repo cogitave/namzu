@@ -3531,7 +3531,9 @@ export async function createSubagentRuntime(
 				onSettled: (task) => {
 					owned.task = task
 				},
-				onFailed: () => {},
+				onFailed: (error) => {
+					console.error('RETRY FAILED', error)
+				},
 				onFinished: () => {},
 				create: {
 					agentId: owned.agentId,
@@ -4577,7 +4579,7 @@ export async function completedAgentResultAfterBriefAsk(
 	askAgain: (taskId: TaskId) => Promise<TaskHandle | undefined>,
 ): Promise<ToolResult> {
 	if (!childStoppedShort(completed)) return completedAgentResult(completed, shownTaskId)
-	const again = await askAgain(completed.taskId).catch(() => undefined)
+	const again = await askAgain(completed.taskId)
 	if (!again) return completedAgentResult(completed, shownTaskId)
 	return completedAgentResult(again, shownTaskId, { askedAgain: true })
 }
