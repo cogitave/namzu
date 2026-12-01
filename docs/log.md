@@ -1,9 +1,8 @@
 # Documentation update log
 
 ## 2026-12-01
-- **Update** [SQLite sessions](sdk/sqlite-sessions.md): a session id found under several project folders is indexed from one log (the largest), so an unchanged home no longer re-reads those logs on every open; `openSessionIndex` takes `syncInBackground`, and the terminal uses it so starting a session no longer waits for the whole-home catch-up. `.changeset/session-index-settles.md`.
+- **Update** [SQLite sessions](sdk/sqlite-sessions.md): a session id found under several project folders is indexed from one log (the one written last), so an unchanged home no longer re-reads those logs on every open; `openSessionIndex` takes `syncInBackground`, and the terminal uses it so starting a session no longer waits for the whole-home catch-up. `.changeset/session-index-settles.md`.
 - **Update** [Terminal design](cli/terminal-design.md): the terminal's answers to the keyboard check and the background colour query are dropped before the key parser reads them, however late they come, so `[?0u` is no longer typed into the message box on a busy start. `.changeset/terminal-replies-not-typed.md`.
-
 - **Update** [Terminal design](cli/terminal-design.md): hypermode is named once, on the message box's upper rule; the footer no longer repeats it, as this page already said. `.changeset/hypermode-named-once.md`.
 - **Update** Test runs never write into the Namzu home of the person running them: every SDK test worker now points an unset `NAMZU_HOME` at a folder inside its owned test root and refuses one that names a folder outside it (`packages/sdk/src/__fixtures__/sdk-test-home.ts`, with a guard test), and the desktop package's tests get a scratch home like the other packages. No published behaviour changes, so there is no changeset.
 
