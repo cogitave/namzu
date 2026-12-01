@@ -318,12 +318,12 @@ interface LiveInputReceipt {
 	options?: Omit<DesktopSendOptions, 'attachmentIds'>
 	draftRevision: number
 }
-interface LiveInputStatus {
+export interface LiveInputStatus {
 	available: boolean
 	scopeId?: string
 	inputs: { id: string; status: 'pending' | 'delivered' }[]
 }
-function readLiveInputStatus(value: unknown): LiveInputStatus {
+export function readLiveInputStatus(value: unknown): LiveInputStatus {
 	if (!value || typeof value !== 'object' || Array.isArray(value))
 		throw new Error('Namzu returned an invalid live input status.')
 	const row = value as Record<string, unknown>
@@ -332,19 +332,29 @@ function readLiveInputStatus(value: unknown): LiveInputStatus {
 		(row.scopeId !== undefined &&
 			(typeof row.scopeId !== 'string' || !row.scopeId || row.scopeId.length > 400)) ||
 		!Array.isArray(row.inputs) ||
-		row.inputs.length > 20 ||
-		row.inputs.some(
-			(item) =>
-				!item ||
-				typeof item !== 'object' ||
-				typeof item.id !== 'string' ||
-				!item.id ||
-				item.id.length > 400 ||
-				!['pending', 'delivered'].includes(item.status),
-		)
+		row.inputs.length > 20
 	)
 		throw new Error('Namzu returned an invalid live input status.')
-	return row as unknown as LiveInputStatus
+	// An input this reader cannot use, or one in a state a newer engine added, is left out. A
+	// message that is not listed is treated as not confirmed, never as delivered.
+	const inputs: LiveInputStatus['inputs'] = []
+	for (const item of row.inputs) {
+		if (
+			!item ||
+			typeof item !== 'object' ||
+			typeof item.id !== 'string' ||
+			!item.id ||
+			item.id.length > 400 ||
+			(item.status !== 'pending' && item.status !== 'delivered')
+		)
+			continue
+		inputs.push({ id: item.id, status: item.status })
+	}
+	return {
+		available: row.available,
+		...(typeof row.scopeId === 'string' ? { scopeId: row.scopeId } : {}),
+		inputs,
+	}
 }
 interface OwnedAttachment extends AdmittedAttachment {
 	ownerId: string

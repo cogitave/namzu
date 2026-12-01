@@ -103,7 +103,7 @@ it('accepts only the matching active session’s typed notifications and reconci
 	await client().request('test/task', { sessionId: 'other-session', task: row('idle-foreign') })
 	await client().request('test/task', {
 		sessionId: 'cold-session',
-		task: { ...row('malformed'), status: 'done' },
+		task: { ...row('malformed'), blockedBy: [4] },
 	})
 	await client().request('test/task', {
 		sessionId: 'cold-session',
@@ -132,12 +132,10 @@ it('accepts only the matching active session’s typed notifications and reconci
 	const stopped = wait(settled)
 	await owner.cancel('cold-session')
 	await stopped
-	// The fixture stored a malformed row; an invalid full read keeps the
-	// streamed states and reports unavailability, without partially accepting it.
-	expect((await owner.openConversation(project.id, 'cold-session')).thread).toMatchObject({
-		tasks: [row('first', 'failed')],
-		tasksNotice: expect.stringContaining('unavailable'),
-	})
+	// The fixture stored a malformed row; the full read drops that one row and keeps the rest.
+	const afterwards = (await owner.openConversation(project.id, 'cold-session')).thread
+	expect(afterwards?.tasks).toEqual([row('first', 'failed')])
+	expect(afterwards?.tasksNotice).toBeUndefined()
 	expect(owner.draft('cold-session')).toBe('Keep draft')
 })
 it('does not let a delayed cold snapshot resurrect a deleted task and performs a fresh authoritative read after settlement', async () => {
