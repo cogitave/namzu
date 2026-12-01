@@ -40,7 +40,24 @@ export function collectLogs(world) {
 		else if (type === "warning") add("renderer", "warning", message.text());
 	});
 	let pending = "";
-	world.app.process().stderr?.on("data", (chunk) => {
+	const stderr = world.app.process().stderr;
+	const flush = () => {
+		if (pending.trim()) add("main", classifyLine(pending), pending);
+		pending = "";
+	};
+	// Settled when the pipe has closed, so a trailing line without a newline and the last writes of a
+	// shutdown are in world.logs before the flow is judged.
+	world.logsSettled ??= [];
+	world.logsSettled.push(
+		new Promise((resolve) => {
+			if (!stderr || stderr.destroyed) return resolve();
+			stderr.once("close", () => {
+				flush();
+				resolve();
+			});
+		}),
+	);
+	stderr?.on("data", (chunk) => {
 		pending += chunk.toString("utf8");
 		const lines = pending.split("\n");
 		pending = lines.pop() ?? "";

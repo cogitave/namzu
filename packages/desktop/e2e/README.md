@@ -55,7 +55,7 @@ A flow fails when the app logs an error, not only on an uncaught renderer except
 collects, by event and with no clock involved:
 
 - renderer `console.error` (and `console.warn`, which is printed but never fails), for every window;
-- the app process's own stderr;
+- the app process's own stderr, read until its pipe closes so a last line with no newline and the writes of a shutdown count;
 - the engine host's stderr: `cli-entry.mjs` appends every stderr write to `engine-stderr.log` in the world
   directory, and the check reads that file when the flow ends. A flow with `noCli: true` runs the engine the app
   fetched, not `cli-entry.mjs`, so its engine stderr is not collected.

@@ -134,6 +134,8 @@ export async function launch(world) {
 		NAMZU_HOME: world.home,
 		NAMZU_DESKTOP_CLI: join(here, "cli-entry.mjs"),
 		NAMZU_E2E_MODEL_URL: world.model.url,
+		// The engine host appends its stderr here (cli-entry.mjs); log-check.mjs reads it when the flow ends.
+		NAMZU_E2E_STDERR_FILE: engineStderrFile(world),
 		...(world.messages
 			? {
 					NAMZU_E2E_MESSAGES_URL: world.messages.url,
@@ -226,6 +228,8 @@ export async function dispose(world, { failed = false, allow } = {}) {
 	const opts = { allow };
 	if (failed) await shoot(world, "failure");
 	await world.app?.close().catch(() => undefined);
+	// The app's stderr is complete only once its pipe has closed; judge after that, not after the close call returns.
+	await Promise.all(world.logsSettled ?? []);
 	await world.model?.close().catch(() => undefined);
 	await world.messages?.close().catch(() => undefined);
 	// Judged after the app has closed, so everything it wrote on the way out is in. A flow that already

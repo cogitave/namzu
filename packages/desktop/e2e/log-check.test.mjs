@@ -1,11 +1,15 @@
 // The log check itself: a line the app logs fails a flow, an allow-listed one does not, a warning is only reported.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { classifyLine, checkLogs, engineStderrFile, reviewLogs } from "./log-check.mjs";
 import { createWorld, dispose, launch, openProject } from "./harness.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
 
 test("engine and main stderr lines are sorted by their own level", () => {
 	assert.equal(classifyLine('{"severityText":"error","severityNumber":17}'), "error");
@@ -52,6 +56,43 @@ test("a console.error in the real renderer is caught when the flow ends", async 
 		assert.ok(failures.some((e) => e.text.includes("planted renderer error")), "the planted error was collected");
 		assert.ok(warnings.some((e) => e.text.includes("planted renderer warning")), "the planted warning was reported");
 		await assert.rejects(() => dispose(world, { failed: false }), /planted renderer error/);
+		failed = false;
+	} finally {
+		if (failed) await dispose(world, { failed: true }).catch(() => undefined);
+	}
+});
+
+test("the app's own stderr is caught, including a last line with no newline", async () => {
+	const world = await createWorld({});
+	let failed = true;
+	try {
+		await launch(world);
+		await openProject(world);
+		await world.app.evaluate(() => {
+			process.stderr.write("ZodError: planted main error without a newline");
+		});
+		await assert.rejects(() => dispose(world, { failed: false }), /planted main error without a newline/);
+		failed = false;
+	} finally {
+		if (failed) await dispose(world, { failed: true }).catch(() => undefined);
+	}
+});
+
+test("the engine host's stderr reaches the world's log file through the real entry point", async () => {
+	const world = await createWorld({});
+	let failed = true;
+	try {
+		await launch(world);
+		await openProject(world);
+		// The app hands the engine host the file the world reads; the real cli-entry tees into it.
+		const file = await world.app.evaluate(() => process.env.NAMZU_E2E_STDERR_FILE);
+		assert.equal(file, engineStderrFile(world));
+		const run = spawnSync(process.execPath, [join(here, "cli-entry.mjs"), "exec"], {
+			env: { ...process.env, HOME: world.osHome, NAMZU_HOME: world.home, NAMZU_NETWORK: "off", NAMZU_E2E_STDERR_FILE: file, NAMZU_E2E_MODEL_URL: world.model.url },
+			encoding: "utf8",
+		});
+		assert.ok(existsSync(file), `the entry point wrote nothing to the stderr file (exit ${run.status}): ${run.stderr}`);
+		await assert.rejects(() => dispose(world, { failed: false }), /no prompt/);
 		failed = false;
 	} finally {
 		if (failed) await dispose(world, { failed: true }).catch(() => undefined);
