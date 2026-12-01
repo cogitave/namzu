@@ -470,6 +470,13 @@ export interface SqliteSessionIndexOptions {
 	readonly path: string
 	/** The home whose logs the index describes. */
 	readonly home: string
+	/**
+	 * Return once the index is open and its version is current, and catch up
+	 * with the logs in the background. Every read waits for that catch-up, so
+	 * a listing, a search or a lookup still sees the synced index; opening no
+	 * longer waits on a home with thousands of logs.
+	 */
+	readonly syncInBackground?: boolean
 }
 
 export interface RebuildSqliteSessionIndexOptions extends SqliteSessionIndexOptions {
@@ -513,6 +520,19 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	readonly #sink: IndexSink
 	readonly #statements = new Map<string, StatementSync>()
 	#open = true
+	/** The catch-up started by `syncInBackground`; reads wait on it. */
+	#catchUp: Promise<void> | undefined
+
+	#startBackgroundSync(home: string): void {
+		this.#catchUp = this.sync(home).catch(() => {
+			// A failed catch-up (the index closed, a log vanished mid-read) leaves the
+			// rows the last sync wrote; the next open syncs again.
+		})
+	}
+
+	protected override async settled(): Promise<void> {
+		await this.#catchUp
+	}
 
 	/** Wraps an open database whose schema is current. Use {@link SqliteSessionIndex.open}. */
 	private constructor(db: DatabaseSync, path?: string) {
@@ -760,7 +780,8 @@ export class SqliteSessionIndex extends SessionIndexBase {
 			throw error
 		}
 		const index = new SqliteSessionIndex(db, options.path)
-		await index.sync(options.home)
+		if (options.syncInBackground === true) index.#startBackgroundSync(options.home)
+		else await index.sync(options.home)
 		return index
 	}
 
@@ -848,6 +869,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listSessions(options: ListSessionsOptions = {}): Promise<IndexedSession[]> {
+		await this.settled()
 		const where: string[] = []
 		const values: SQLInputValue[] = []
 		if (options.slug !== undefined) {
@@ -863,6 +885,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listTurns(sessionId: SessionId): Promise<IndexedTurn[]> {
+		await this.settled()
 		return this.#all(
 			'SELECT * FROM turns WHERE session_id = ? ORDER BY started_at, id',
 			sessionId,
@@ -870,6 +893,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listChildren(sessionId: SessionId): Promise<ChildSessionSummary[]> {
+		await this.settled()
 		return this.#all(
 			'SELECT * FROM children WHERE session_id = ? ORDER BY spawned_at, child_id',
 			sessionId,
@@ -882,6 +906,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	async listPendingDecisions(
 		options: { sessionId?: SessionId } = {},
 	): Promise<IndexedPendingDecision[]> {
+		await this.settled()
 		const rows =
 			options.sessionId === undefined
 				? this.#all('SELECT * FROM pending_decisions ORDER BY session_id, decision_id')
@@ -897,6 +922,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 		kind: ExternalRefKind,
 		externalId: string,
 	): Promise<ExternalRefTarget | undefined> {
+		await this.settled()
 		this.#reopenIfReplaced()
 		const row = this.#db
 			.prepare(
@@ -908,6 +934,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listExternalRefs(sessionId: SessionId): Promise<ExternalRefTarget[]> {
+		await this.settled()
 		return this.#all(
 			'SELECT * FROM external_refs WHERE session_id = ? ORDER BY protocol, kind, external_id',
 			sessionId,
@@ -915,6 +942,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async batches(options: { sessionId?: SessionId } = {}): Promise<IndexedBatch[]> {
+		await this.settled()
 		const rows =
 			options.sessionId === undefined
 				? this.#all('SELECT * FROM batches ORDER BY session_id, batch_id')
@@ -926,6 +954,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async searchEvidence(options: EvidenceSearchOptions): Promise<EvidenceHit[]> {
+		await this.settled()
 		const match = evidenceMatcher(options)
 		const narrowing = ftsMatchExpression(options)
 		const limit = options.limit ?? 100

@@ -33,11 +33,22 @@ const recent = await index.listSessions({ rootsOnly: true })
 index.close()
 ```
 
-`openSessionIndex({ home?, path?, backend? })` picks the backend. With the
+`openSessionIndex({ home?, path?, backend?, syncInBackground? })` picks the backend. With the
 default `backend: 'auto'` it opens `SqliteSessionIndex` when `node:sqlite`
 loads (Node.js 22.13 or newer; `sqliteAvailable()` says whether it does), and
 otherwise `ScanSessionIndex`, which reads the logs into memory and gives the
-same answers. The SDK's own floor is Node.js 20, and importing it never loads
+same answers.
+
+With `syncInBackground: true` (SQLite only) the call returns once the file is open
+and at the current version, and the catch-up with the logs runs behind it; every
+read (`getSession`, listings, searches, external names) waits for that catch-up,
+so none sees a half-synced index. The terminal opens its index this way, so
+readiness no longer scales with the number of logs.
+
+One session id speaks through one log. When the same id exists under several
+project folders (a session folder copied around), discovery keeps the largest
+log, the first by path on a tie, so an unchanged home is fresh on every later
+open instead of two logs overwriting each other's row each time. The SDK's own floor is Node.js 20, and importing it never loads
 SQLite.
 
 ## What it answers

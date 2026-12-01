@@ -7158,7 +7158,7 @@ function AppBody({
 		if (scopeRef.current) return scopeRef.current
 		const requestedConversationId = initialConversationIdRef.current
 		const owner = tuiPalOwner(ctxRef.current.cwd, ctxRef.current.palId)
-		const sessions = await openSessions(ctxRef.current.cwd)
+		const sessions = await openSessions(ctxRef.current.cwd, { syncInBackground: true })
 		let sessionId: SessionId
 		if (requestedConversationId) {
 			palDefinitionRef.current = await tuiPalDefinition(
