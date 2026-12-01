@@ -258,9 +258,63 @@ jobs:
           retention-days: ${{ inputs.dry_run && 7 || 1 }}
           if-no-files-found: error
 
+  # The installer about to be published is installed and started on clean machines first, as
+  # the runner's own account and as a new account whose name has a space and Turkish letters
+  # (packages/desktop/scripts/install-smoke.ps1, the same checks desktop-install-smoke.yml runs on
+  # pull requests). Nothing is published unless both pass, dry run or not.
+  install-smoke:
+    name: Install and start the release installer (${{ matrix.account }})
+    needs: [stage, package]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        account: [plain, turkish]
+    env:
+      VERSION: ${{ needs.stage.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: packages/desktop/scripts
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: desktop-installer
+          path: ${{ runner.temp }}/installer
+
+      - name: The runner's own account installs and starts the app
+        if: matrix.account == 'plain'
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packages\desktop\scripts\install-smoke.ps1 `
+            -Installer "$env:RUNNER_TEMP\installer\Namzu-Setup-$env:VERSION.exe" `
+            -Out C:\smoke\out -Label plain -RequireScreenshot
+          if ($LASTEXITCODE -ne 0) { throw "the install smoke failed ($LASTEXITCODE)" }
+
+      - name: A new account with a space and Turkish letters installs and starts the app
+        if: matrix.account == 'turkish'
+        shell: pwsh
+        run: |
+          .\packages\desktop\scripts\install-smoke-as-user.ps1 `
+            -Installer "$env:RUNNER_TEMP\installer\Namzu-Setup-$env:VERSION.exe" `
+            -SmokeScript "$PWD\packages\desktop\scripts\install-smoke.ps1" `
+            -Out C:\smoke\out
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-install-smoke-${{ matrix.account }}
+          path: C:\smoke\out
+          retention-days: 7
+          if-no-files-found: warn
+
   publish:
     name: Publish to the rolling release
-    needs: [stage, package]
+    needs: [stage, package, install-smoke]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
