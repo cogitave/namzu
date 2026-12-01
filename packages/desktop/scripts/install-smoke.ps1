@@ -31,11 +31,18 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Write-Host ('start: whoami={0} USERPROFILE={1} APPDATA={2} LOCALAPPDATA={3} TEMP={4} folder(LocalApplicationData)={5}' -f (& whoami.exe), $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, $env:TEMP, [Environment]::GetFolderPath('LocalApplicationData'))
+# The shell's answer for the account, else the environment the account was started with.
+function Get-Folder([string]$Special, [string]$Variable) {
+	$value = [Environment]::GetFolderPath($Special)
+	if (-not $value) { $value = [Environment]::GetEnvironmentVariable($Variable) }
+	return $value
+}
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $LogFile = Join-Path $Out 'smoke.log'
 $ResultFile = Join-Path $Out 'result.json'
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
-if (-not $Work) { $Work = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\namzu-install-smoke' }
+if (-not $Work) { $Work = Join-Path $env:TEMP 'namzu-install-smoke' }
 
 function Log([string]$Message) {
 	$line = '[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $Message
@@ -118,12 +125,26 @@ function Stop-Tree([int]$RootId) {
 	& taskkill.exe /PID $RootId /T /F 2>&1 | Out-Null
 }
 
+# The words of a dialog, read through UI Automation (a task dialog's text is not a window of its own).
+function Get-DialogText([long]$Handle) {
+	try {
+		Add-Type -AssemblyName UIAutomationClient
+		$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Handle)
+		$all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+		$names = @()
+		foreach ($el in $all) { $n = $el.Current.Name; if ($n) { $names += $n } }
+		return (($names -join ' | ') -replace '\s+', ' ')
+	} catch { return 'text unavailable: ' + $_.Exception.Message }
+}
+
 # What on screen says the app is in trouble: an error dialog of the app, or Windows Error Reporting.
 function Get-Problems([int[]]$Tree) {
 	$found = @()
 	foreach ($w in [SmokeWin]::All()) {
 		if ($w.Visible -and $w.Class -eq '#32770' -and ($Tree -contains [int]$w.Pid)) {
 			$text = ([SmokeWin]::ChildText($w.Handle) -replace '\s+', ' ')
+			$ui = Get-DialogText $w.Handle
+			if ($ui) { $text = $text + ' / ' + $ui }
 			if ($text.Length -gt 1500) { $text = $text.Substring(0, 1500) }
 			$found += ('a dialog "{0}" of process {1} is on screen: {2}' -f $w.Title, $w.Pid, $text)
 		}
@@ -211,9 +232,9 @@ $installDir = ''
 $userData = ''
 
 try {
-	$localAppData = [Environment]::GetFolderPath('LocalApplicationData')
-	$appData = [Environment]::GetFolderPath('ApplicationData')
-	$profileDir = [Environment]::GetFolderPath('UserProfile')
+	$localAppData = Get-Folder 'LocalApplicationData' 'LOCALAPPDATA'
+	$appData = Get-Folder 'ApplicationData' 'APPDATA'
+	$profileDir = Get-Folder 'UserProfile' 'USERPROFILE'
 	Log ('user {0}, profile {1}' -f [Environment]::UserName, $profileDir)
 	Log ('environment says APPDATA={0} LOCALAPPDATA={1}' -f $env:APPDATA, $env:LOCALAPPDATA)
 	# A process started under another account may carry the starter's variables; the profile is the truth.
