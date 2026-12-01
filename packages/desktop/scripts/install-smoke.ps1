@@ -58,6 +58,19 @@ public static class SmokeWin {
 	[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
 	[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 	[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+	[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc p, IntPtr l);
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, int wparam, StringBuilder lparam);
+	// The text of every control in a window, such as the message of an error dialog.
+	public static string ChildText(long handle) {
+		List<string> parts = new List<string>();
+		EnumChildWindows(new IntPtr(handle), delegate (IntPtr c, IntPtr l) {
+			StringBuilder t = new StringBuilder(4096);
+			SendMessage(c, 0x000D, t.Capacity, t);
+			if (t.Length > 0) parts.Add(t.ToString());
+			return true;
+		}, IntPtr.Zero);
+		return string.Join(" | ", parts.ToArray());
+	}
 	[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 	public class Info {
 		public long Handle; public uint Pid; public string Class; public string Title; public bool Visible;
@@ -110,7 +123,9 @@ function Get-Problems([int[]]$Tree) {
 	$found = @()
 	foreach ($w in [SmokeWin]::All()) {
 		if ($w.Visible -and $w.Class -eq '#32770' -and ($Tree -contains [int]$w.Pid)) {
-			$found += ('a dialog "{0}" of process {1} is on screen' -f $w.Title, $w.Pid)
+			$text = ([SmokeWin]::ChildText($w.Handle) -replace '\s+', ' ')
+			if ($text.Length -gt 1500) { $text = $text.Substring(0, 1500) }
+			$found += ('a dialog "{0}" of process {1} is on screen: {2}' -f $w.Title, $w.Pid, $text)
 		}
 	}
 	foreach ($p in @(Get-Process -Name 'WerFault', 'WerFaultSecure' -ErrorAction SilentlyContinue)) {

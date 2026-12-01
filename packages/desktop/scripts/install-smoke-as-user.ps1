@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force -Path $inbox, $Out | Out-Null
 Copy-Item -LiteralPath $Installer -Destination (Join-Path $inbox 'Namzu-Setup.exe') -Force
 Copy-Item -LiteralPath $SmokeScript -Destination (Join-Path $inbox 'install-smoke.ps1') -Force
 # The new account reads the inputs and writes its receipts.
-& icacls.exe $root /grant 'Users:(OI)(CI)M' | Out-Null
+& icacls.exe $root /grant 'Users:(OI)(CI)M' /T | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
 
 if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $name }
@@ -41,7 +41,7 @@ $credential = New-Object System.Management.Automation.PSCredential(('{0}\{1}' -f
 $process = $null
 try {
 	$arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Installer "{1}" -Out "{2}" -Label turkish-user -RequireScreenshot' -f (Join-Path $inbox 'install-smoke.ps1'), (Join-Path $inbox 'Namzu-Setup.exe'), $Out
-	$process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $inbox -PassThru
+	$process = Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $inbox -PassThru -RedirectStandardOutput (Join-Path $Out 'stdout.txt') -RedirectStandardError (Join-Path $Out 'stderr.txt')
 	Write-Host ('started the smoke as process {0}' -f $process.Id)
 	if (-not $process.WaitForExit($TotalTimeoutSec * 1000)) {
 		& taskkill.exe /PID $process.Id /T /F | Out-Null
@@ -52,6 +52,10 @@ try {
 	if (-not (Test-Path -LiteralPath $resultFile)) { throw 'the smoke wrote no result.json' }
 	if ($process.ExitCode -ne 0) { throw ('the smoke failed: ' + (Get-Content -Raw -LiteralPath $resultFile)) }
 } finally {
+	foreach ($captured in 'stdout.txt', 'stderr.txt') {
+		$file = Join-Path $Out $captured
+		if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0) { Write-Host ('--- ' + $captured); Get-Content -LiteralPath $file | ForEach-Object { Write-Host "  | $_" } }
+	}
 	if (Test-Path -LiteralPath (Join-Path $Out 'smoke.log')) { Get-Content -LiteralPath (Join-Path $Out 'smoke.log') | ForEach-Object { Write-Host "  | $_" } }
 	Remove-LocalUser -Name $name -ErrorAction SilentlyContinue
 }
