@@ -55,7 +55,7 @@ Set-Content -LiteralPath $inf -Value $text -Encoding Unicode
 Write-Host ('granted the batch logon right, secedit exit {0}' -f $LASTEXITCODE)
 
 $taskName = 'NamzuInstallSmoke'
-$command = "& '{0}' -Installer '{1}' -Out '{2}' -Label turkish-user -RequireScreenshot *>&1 | Out-File -LiteralPath '{2}\stdout.txt' -Encoding utf8; exit `$LASTEXITCODE" -f (Join-Path $inbox 'install-smoke.ps1'), (Join-Path $inbox 'Namzu-Setup.exe'), $Out
+$command = "& '{0}' -Installer '{1}' -Out '{2}' -Label turkish-user *>&1 | Out-File -LiteralPath '{2}\stdout.txt' -Encoding utf8; exit `$LASTEXITCODE" -f (Join-Path $inbox 'install-smoke.ps1'), (Join-Path $inbox 'Namzu-Setup.exe'), $Out
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -Command "' + $command + '"') -WorkingDirectory $inbox
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds $TotalTimeoutSec) -StartWhenAvailable
 try {

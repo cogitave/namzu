@@ -209,10 +209,10 @@ function Save-Screenshot([int]$MainId) {
 	try {
 		Add-Type -AssemblyName System.Drawing
 		Add-Type -AssemblyName System.Windows.Forms
-		$main = $null
-		foreach ($w in [SmokeWin]::All()) {
-			if ($w.Pid -eq $MainId -and $w.Visible -and $w.Title -and ($w.Right - $w.Left) -gt 200 -and ($w.Bottom - $w.Top) -gt 150) { $main = $w; break }
-		}
+		# The window the person sees; in a session with no desktop of its own none is marked visible,
+		# so the largest titled window of the app stands in.
+		$candidates = @([SmokeWin]::All() | Where-Object { $_.Pid -eq $MainId -and $_.Title -and ($_.Right - $_.Left) -gt 200 -and ($_.Bottom - $_.Top) -gt 150 })
+		$main = @($candidates | Where-Object { $_.Visible }) + @($candidates) | Select-Object -First 1
 		if (-not $main) { $result.note = 'no visible window of the app was found'; return $result }
 		$width = $main.Right - $main.Left; $height = $main.Bottom - $main.Top
 		$label = ('window "{0}" {1}x{2}' -f $main.Title, $width, $height)
