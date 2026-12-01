@@ -37,7 +37,7 @@ export { isExecutablePath }
 export interface SurfaceHook {
 	readonly event: string
 	readonly matcher?: string
-	readonly type: 'command' | 'http' | 'prompt'
+	readonly type: 'command' | 'http' | 'prompt' | 'mcp_tool'
 	/** The command line, the address a request goes to, or the start of the prompt. */
 	readonly run: string
 	/** The file inside the plugin the entry came from. */
@@ -48,7 +48,7 @@ export interface SurfaceFileHook {
 	readonly kind: 'skill' | 'command' | 'agent'
 	readonly name: string
 	readonly event: string
-	readonly type: 'command' | 'http' | 'prompt'
+	readonly type: 'command' | 'http' | 'prompt' | 'mcp_tool'
 	readonly run: string
 }
 
@@ -238,13 +238,16 @@ function readText(path: string): string | undefined {
 	}
 }
 
-function hookRows(
-	hooks: ReturnType<typeof readSkillHooks>['hooks'],
-): { event: string; matcher?: string; type: 'command' | 'http' | 'prompt'; run: string }[] {
+function hookRows(hooks: ReturnType<typeof readSkillHooks>['hooks']): {
+	event: string
+	matcher?: string
+	type: 'command' | 'http' | 'prompt' | 'mcp_tool'
+	run: string
+}[] {
 	const rows: {
 		event: string
 		matcher?: string
-		type: 'command' | 'http' | 'prompt'
+		type: 'command' | 'http' | 'prompt' | 'mcp_tool'
 		run: string
 	}[] = []
 	for (const [event, entries] of Object.entries(hooks)) {
@@ -258,7 +261,12 @@ function hookRows(
 function entryRow(
 	event: string,
 	entry: Record<string, unknown>,
-): { event: string; matcher?: string; type: 'command' | 'http' | 'prompt'; run: string } {
+): {
+	event: string
+	matcher?: string
+	type: 'command' | 'http' | 'prompt' | 'mcp_tool'
+	run: string
+} {
 	const matcher =
 		typeof entry.matcher === 'string' && entry.matcher !== '' ? entry.matcher : undefined
 	const base = matcher !== undefined ? { event, matcher } : { event }
@@ -270,6 +278,12 @@ function entryRow(
 			run: String(entry.prompt ?? '')
 				.replace(/\s+/g, ' ')
 				.slice(0, 200),
+		}
+	if (entry.type === 'mcp_tool')
+		return {
+			...base,
+			type: 'mcp_tool',
+			run: `${String(entry.server ?? '')}/${String(entry.tool ?? '')}`,
 		}
 	const args = Array.isArray(entry.args) ? entry.args.map(String) : []
 	return { ...base, type: 'command', run: [String(entry.command ?? ''), ...args].join(' ') }
