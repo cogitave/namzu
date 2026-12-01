@@ -1189,7 +1189,10 @@ function outputTargets(program: string, args: Args): ShellWord[] {
 		case 'dd':
 			return args.filter((a) => a.value.startsWith('of=')).map((a) => derived(a, a.value.slice(3)))
 		case 'install':
-			return [...copyOperands(args).map((operand) => operand.word), ...(hasShort(args, 'd') ? operands(args) : [])]
+			return [
+				...copyOperands(args).map((operand) => operand.word),
+				...(hasShort(args, 'd') ? operands(args) : []),
+			]
 		case 'rsync': {
 			const rest = operandsSkippingValues(args, RSYNC_VALUED, 'eTBMfgp'.replace(/[gp]/g, ''))
 			return rest.length > 1 ? [rest[rest.length - 1] as ShellWord] : []
