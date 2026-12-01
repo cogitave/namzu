@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-11-30
+- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines): a read-only line may spell its path with the start directory, `$PWD` or `${PWD}`, alone or as the leading part of a longer word, and is decided like the same path typed out; the outside-root floor reads the variable as that directory only for a line the read-only recogniser accepts, and an unquoted use from a start directory with a space, a glob character or a backslash is asked about (`$PWDfoo` and `${PWD:-.}` still ask). `.changeset/sdk-readonly-pwd-path.md`.
+
 ## 2026-12-01
 - **Update** [Context and compaction](cli/context-and-compaction.md#who-writes-the-summary): a model-written summary that quotes its own closing `</summary>` tag, as it does when the earlier conversation it describes showed that markup, is read whole. The summary is taken from its opening tag to the closing tag that ends the reply, so text after a quoted tag is no longer dropped and a session no longer resumes from half a summary; the reasoning block before it is stripped to its last closing tag for the same reason. `.changeset/sdk-compaction-summary-quoted-closing-tag.md`.
 - **Update** [File tools](sdk/file-tool-limits.md#grep): an empty `grep` result now names a pattern written to match across a line break and points at `multiline: true`, instead of leaving the empty result to read as if the text were absent. `.changeset/sdk-grep-line-break-hint.md`.
