@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -9,12 +9,14 @@ import { SLUG, homeWithFixtures } from './support.js'
 let root: string
 let home: string
 let path: string
+let copiedIds: string[]
 
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), 'namzu-session-index-dup-'))
 	home = join(root, 'home')
 	path = join(home, 'index.sqlite')
 	const copied = homeWithFixtures(home)
+	copiedIds = [...copied.keys()]
 	// Every session folder copied into a second project, as a test fixture copied around does.
 	for (const id of copied.keys()) {
 		const other = join(home, 'projects', '-work-copy')
@@ -31,6 +33,26 @@ describe('one session id under two projects', () => {
 	it('discovers one log per id', async () => {
 		const logs = await discoverSessionLogs(home)
 		expect(new Set(logs.map((log) => log.sessionId)).size).toBe(logs.length)
+	})
+
+	it('lists the copy written last', async () => {
+		const touch = (slug: string, seconds: number) => {
+			for (const id of copiedIds) {
+				const at = new Date(Date.UTC(2026, 0, 1, 0, 0, seconds))
+				utimesSync(join(home, 'projects', slug, `${id}.jsonl`), at, at)
+			}
+		}
+		const slugsOfCopied = async () =>
+			new Set(
+				(await discoverSessionLogs(home))
+					.filter((log) => copiedIds.includes(log.sessionId))
+					.map((log) => log.slug),
+			)
+		touch(SLUG, 1)
+		touch('-work-copy', 2)
+		expect(await slugsOfCopied()).toEqual(new Set(['-work-copy']))
+		touch(SLUG, 3)
+		expect(await slugsOfCopied()).toEqual(new Set([SLUG]))
 	})
 
 	it('is fresh on a second open: nothing is re-read from the start', async () => {

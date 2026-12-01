@@ -46,9 +46,10 @@ so none sees a half-synced index. The terminal opens its index this way, so
 readiness no longer scales with the number of logs.
 
 One session id speaks through one log. When the same id exists under several
-project folders (a session folder copied around), discovery keeps the largest
-log, the first by path on a tie, so an unchanged home is fresh on every later
-open instead of two logs overwriting each other's row each time.
+project folders (a session folder copied around), discovery keeps the log written
+last, the first by path on a tie, so an unchanged home is fresh on every later
+open instead of two logs overwriting each other's row each time. The copy that
+is written to next becomes the one listed.
 
 The SDK's own floor is Node.js 20, and importing it never loads
 SQLite.

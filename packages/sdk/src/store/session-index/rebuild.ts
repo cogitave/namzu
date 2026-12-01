@@ -210,9 +210,10 @@ export async function discoverSessionLogs(home: string): Promise<SessionLogLocat
 /**
  * The index keys a row by session id, so two logs with one id (a session
  * folder copied into another project) would each overwrite the other's row on
- * every sync and never settle. One log speaks for an id: the largest, the
- * first by path on a tie. A pure function of the files, so a rebuild and an
- * incremental sync agree and a second sync of an unchanged home reads nothing.
+ * every sync and never settle. One log speaks for an id: the one written last,
+ * the first by path on a tie. A pure function of the files, so a rebuild and an
+ * incremental sync agree and a second sync of an unchanged home reads nothing;
+ * the copy that is written to next becomes the one listed.
  */
 async function onePerSession(found: SessionLogLocation[]): Promise<SessionLogLocation[]> {
 	const byId = new Map<string, SessionLogLocation[]>()
@@ -226,17 +227,17 @@ async function onePerSession(found: SessionLogLocation[]): Promise<SessionLogLoc
 	for (const group of byId.values()) {
 		let best = group[0] as SessionLogLocation
 		if (group.length > 1) {
-			let bestSize = -1
+			let bestWritten = -1
 			for (const log of group) {
-				let size = 0
+				let written = -1
 				try {
-					size = (await stat(log.logPath)).size
+					written = (await stat(log.logPath)).mtimeMs
 				} catch {
 					// Gone since the walk; it loses to any log that is still there.
 				}
-				if (size > bestSize) {
+				if (written > bestWritten) {
 					best = log
-					bestSize = size
+					bestWritten = written
 				}
 			}
 		}
