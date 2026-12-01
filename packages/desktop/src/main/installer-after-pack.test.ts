@@ -14,10 +14,23 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bakedFeedDeclared } from './updater.js'
 
-const { stripNodePty, writeAppUpdateYml, verifyPacked, packedExecutable } = createRequire(
-	import.meta.url,
-)('../../scripts/installer-after-pack.cjs') as {
+const {
+	stripNodePty,
+	writeAppUpdateYml,
+	verifyPacked,
+	verifyComplete,
+	resourcesFolder,
+	packedExecutable,
+} = createRequire(import.meta.url)('../../scripts/installer-after-pack.cjs') as {
 	packedExecutable(appOutDir: string, platform: string, productFilename: string): string
+	resourcesFolder(appOutDir: string, platform: string, productFilename: string): string
+	verifyComplete(
+		context: unknown,
+		deps?: {
+			check?: { checkPackedResources(resources: string): unknown }
+			log?: (line: string) => void
+		},
+	): Promise<{ failures: string[] }>
 	verifyPacked(
 		context: unknown,
 		target: Target,
@@ -495,5 +508,56 @@ describe('the hook around it', () => {
 		expect(
 			(await verifyPacked(context(tree, project), WIN, { host: LINUX, log: vi.fn() })).skipped,
 		).toBe(true)
+	})
+})
+
+describe('the completeness check in the hook', () => {
+	const context = (appOutDir: string, platform = 'win32') => ({
+		appOutDir,
+		electronPlatformName: platform,
+		packager: { projectDir: appOutDir, appInfo: { productFilename: 'Namzu' } },
+	})
+
+	it('looks for the resources folder of each platform', () => {
+		expect(resourcesFolder('/o', 'win32', 'Namzu')).toBe(join('/o', 'resources'))
+		expect(resourcesFolder('/o', 'linux', 'Namzu')).toBe(join('/o', 'resources'))
+		expect(resourcesFolder('/o', 'darwin', 'Namzu')).toBe(
+			join('/o', 'Namzu.app', 'Contents', 'Resources'),
+		)
+	})
+
+	it('fails the packaging with every missing thing named, and passes a complete app', async () => {
+		const failing = { checkPackedResources: () => ({ failures: ['no zod', 'no ws'], report: {} }) }
+		await expect(verifyComplete(context('/o'), { check: failing, log: vi.fn() })).rejects.toThrow(
+			/missing something it needs[\s\S]*no zod[\s\S]*no ws/,
+		)
+		const log = vi.fn()
+		const passing = {
+			checkPackedResources: (resources: string) => {
+				expect(resources).toBe(join('/o', 'resources'))
+				return {
+					failures: [],
+					report: { app: { scanned: 10, packages: 3 }, engine: { scanned: 20 } },
+				}
+			},
+		}
+		await verifyComplete(context('/o'), { check: passing, log })
+		expect(log.mock.calls[0][0]).toMatch(
+			/completeness check passed: .*10 files, 3 packages.*20 files/,
+		)
+	})
+
+	it('runs the real check on a packed folder and refuses one with no archive', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-complete-'))
+		roots.push(dir)
+		mkdirSync(join(dir, 'resources'), { recursive: true })
+		await expect(verifyComplete(context(dir))).rejects.toThrow(/app\.asar does not exist/)
+		const { writeAsar } = (await import(
+			/* @vite-ignore */ new URL('../../scripts/__tests__/asar-fixture.mjs', import.meta.url).href
+		)) as { writeAsar(resources: string, files: Record<string, string>): void }
+		writeAsar(join(dir, 'resources'), {
+			'dist/main/index.js': "import 'zod'\n",
+		})
+		await expect(verifyComplete(context(dir))).rejects.toThrow(/the package "zod" is not packed/)
 	})
 })

@@ -221,3 +221,23 @@ describe('what a folder’s own agent files run', () => {
 		])
 	})
 })
+
+describe('a hook that calls a tool', () => {
+	it('is named before the folder is trusted', () => {
+		const root = folder({
+			'namzu.config.json': JSON.stringify({
+				hooks: {
+					pre_tool_use: [
+						{ hooks: [{ type: 'mcp_tool', server: 'policy', tool: 'check_command' }] },
+						{ type: 'mcp_tool', server: 'audit', tool: 'log' },
+					],
+				},
+			}),
+		})
+		const runs = readFolderGrants(root).hooks.map((hook) => hook.runs)
+		expect(runs).toEqual([
+			'calls the tool check_command on the server policy',
+			'calls the tool log on the server audit',
+		])
+	})
+})

@@ -77,6 +77,34 @@ function packedExecutable(appOutDir, platform, productFilename) {
 }
 exports.packedExecutable = packedExecutable
 
+/** The folder that holds app.asar and the extra resources, for any platform's unpacked app. */
+function resourcesFolder(appOutDir, platform, productFilename) {
+	if (platform === 'darwin') return join(appOutDir, `${productFilename}.app`, 'Contents', 'Resources')
+	return join(appOutDir, 'resources')
+}
+exports.resourcesFolder = resourcesFolder
+
+/**
+ * Fail the packaging, in plain words, when the packed app imports something it does not carry: a
+ * package the main process, the preload, a worker or the engine needs but the archive lacks, a worker
+ * or native file that is not unpacked, or a native file that names a Visual C++ runtime DLL that is
+ * not beside it. The check reads the files and runs nothing, so it holds on every machine and for
+ * every platform the installer is built for (scripts/check-packed.mjs says how).
+ */
+async function verifyComplete(context, { check, log = console.log } = {}) {
+	const lib = check ?? (await import(pathToFileURL(join(__dirname, 'check-packed.mjs')).href))
+	const resources = resourcesFolder(context.appOutDir, context.electronPlatformName, context.packager.appInfo.productFilename)
+	const result = lib.checkPackedResources(resources)
+	if (result.failures.length > 0)
+		throw new Error(`The packed app is missing something it needs, so it was not produced:\n  ${result.failures.join('\n  ')}`)
+	const { app, engine } = result.report
+	log(
+		`Packed app completeness check passed: the app archive (${app.scanned} files, ${app.packages} packages) and the engine (${engine?.scanned ?? 0} files) import nothing they do not carry.`,
+	)
+	return result
+}
+exports.verifyComplete = verifyComplete
+
 /**
  * Start the packed engine for the platform the installer is built for and fail the packaging, with a
  * plain message, when it does not work (packed-smoke.mjs says what is checked). On any other machine
@@ -131,5 +159,6 @@ exports.default = async function afterPack(context) {
 		throw new Error(`The staged CLI has no node-pty at ${join(to, 'node-pty')}; terminals would be unavailable.`)
 	rmSync(join(to, 'node-addon-api'), { recursive: true, force: true })
 	writeAppUpdateYml(join(context.appOutDir, 'resources', 'app-update.yml'))
+	await verifyComplete(context)
 	await verifyPacked(context, { platform: context.electronPlatformName, arch })
 }

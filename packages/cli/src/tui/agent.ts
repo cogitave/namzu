@@ -6044,6 +6044,11 @@ export async function createAgentSession(
 								signal: request.signal,
 								timing: 'beside-turn',
 							}),
+				// An `mcp_tool` hook calls a tool on one of this session's own
+				// servers; the server's allow and deny lists still decide what
+				// may be called, and a server that asks for approval is not called.
+				mcpToolCall: (request) =>
+					mcp.callTool(request.server, request.tool, { ...request.arguments }, request.signal),
 			},
 			{
 				// The same switch plugin entries obey; none of the hooks attach under it.

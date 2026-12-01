@@ -207,3 +207,42 @@ describe('agentSettings', () => {
 		expect(config.agentSettings).toBe(false)
 	})
 })
+
+describe('a hook entry that calls a tool', () => {
+	it('loads from a config file as a flat entry', () => {
+		const config = loadConfig(
+			folder({
+				project: {
+					hooks: {
+						pre_tool_use: [
+							{
+								type: 'mcp_tool',
+								server: 'policy',
+								tool: 'check_command',
+								arguments: { strict: true },
+								onFailure: 'block',
+							},
+						],
+					},
+				},
+			}),
+		)
+		expect(config.hooks?.pre_tool_use).toMatchObject([
+			{
+				type: 'mcp_tool',
+				server: 'policy',
+				tool: 'check_command',
+				arguments: { strict: true },
+				onFailure: 'block',
+			},
+		])
+	})
+
+	it('refuses an entry that names no tool', () => {
+		expect(() =>
+			loadConfig(
+				folder({ project: { hooks: { pre_tool_use: [{ type: 'mcp_tool', server: 'p' }] } } }),
+			),
+		).toThrow(/tool/)
+	})
+})
