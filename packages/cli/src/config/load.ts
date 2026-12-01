@@ -1072,6 +1072,7 @@ const HOOK_KIND_KEYS = {
 	command: ['command', 'args', 'async', 'env'],
 	http: ['url', 'headers', 'allowedEnvVars'],
 	prompt: ['prompt'],
+	mcp_tool: ['server', 'tool', 'arguments'],
 } as const satisfies Record<string, readonly string[]>
 
 const HOOK_ENTRY_KEYS: readonly string[] = [...HOOK_COMMON_KEYS, ...HOOK_KIND_KEYS.command]
@@ -1840,11 +1841,11 @@ const CONFIG_READERS: ConfigReaders = {
 				}
 				const raw = entry as Record<string, unknown>
 				const kind = raw.type === undefined ? 'command' : raw.type
-				if (kind !== 'command' && kind !== 'http' && kind !== 'prompt') {
+				if (kind !== 'command' && kind !== 'http' && kind !== 'prompt' && kind !== 'mcp_tool') {
 					return invalidConfigValue(
 						context,
 						[event, index, 'type'],
-						'must be "command", "http" or "prompt"',
+						'must be "command", "http", "prompt" or "mcp_tool"',
 					)
 				}
 				const allowedKeys = [...HOOK_COMMON_KEYS, ...HOOK_KIND_KEYS[kind]]
@@ -1875,6 +1876,25 @@ const CONFIG_READERS: ConfigReaders = {
 				}
 				if (kind === 'prompt' && text('prompt') === undefined) {
 					return invalidConfigValue(context, [event, index, 'prompt'], 'must be a non-empty string')
+				}
+				if (kind === 'mcp_tool') {
+					if (text('server') === undefined) {
+						return invalidConfigValue(
+							context,
+							[event, index, 'server'],
+							'must be a non-empty string',
+						)
+					}
+					if (text('tool') === undefined) {
+						return invalidConfigValue(context, [event, index, 'tool'], 'must be a non-empty string')
+					}
+					if (raw.arguments !== undefined && !isConfigMapping(raw.arguments)) {
+						return invalidConfigValue(
+							context,
+							[event, index, 'arguments'],
+							'must be a mapping of argument names to values',
+						)
+					}
 				}
 				if (raw.matcher !== undefined && typeof raw.matcher !== 'string') {
 					return invalidConfigValue(context, [event, index, 'matcher'], 'must be a string')
@@ -2008,6 +2028,16 @@ const CONFIG_READERS: ConfigReaders = {
 					})
 				} else if (kind === 'prompt') {
 					parsed.push({ type: 'prompt', prompt: raw.prompt as string, ...shared })
+				} else if (kind === 'mcp_tool') {
+					parsed.push({
+						type: 'mcp_tool',
+						server: raw.server as string,
+						tool: raw.tool as string,
+						...(raw.arguments !== undefined
+							? { arguments: raw.arguments as Record<string, unknown> }
+							: {}),
+						...shared,
+					})
 				} else {
 					parsed.push({
 						command: raw.command as string,

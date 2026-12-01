@@ -127,6 +127,10 @@ function describeHooks(config: Record<string, unknown>): HookGrant[] {
 				if (typeof spec.url === 'string') runs = `POST ${plainAddress(spec.url)}`
 			} else if (spec.type === 'prompt') {
 				if (typeof spec.prompt === 'string') runs = `asks the model: ${spec.prompt}`
+			} else if (spec.type === 'mcp_tool') {
+				if (typeof spec.server === 'string' && typeof spec.tool === 'string') {
+					runs = `calls the tool ${spec.tool} on the server ${spec.server}`
+				}
 			} else if (typeof spec.command === 'string') {
 				const args = Array.isArray(spec.args)
 					? spec.args.filter((arg): arg is string => typeof arg === 'string')
