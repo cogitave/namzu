@@ -470,6 +470,17 @@ it('classifies the sentences the project open path throws', () => {
 	})
 })
 
+it('never reads a storage or permission fault of the engine as a sign-in failure', () => {
+	for (const message of [
+		'C:\\Users\\a\\.namzu\\pals grants access to an account other than yours (the local Administrator account (LA)) \u2014 refusing to keep a credential there.',
+		'icacls.exe could not secure C:\\x. namzu will not keep a credential in a file it cannot prove is private.',
+		'credential directory must be a real directory: C:\\x',
+		'C:\\x still inherits permissions from its parent folder, so accounts other than yours may read it.',
+	])
+		expect(desktopFailure(message, 'pals').reason).toBe('storage-permission-denied')
+	expect(desktopFailure('401 Unauthorized', 'pals').reason).toBe('authentication-failed')
+})
+
 it('records the open and quit timeline as events with the milliseconds since the process started', () => {
 	const { sink } = create()
 	for (const event of [

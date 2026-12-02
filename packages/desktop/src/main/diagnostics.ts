@@ -378,6 +378,14 @@ export function desktopFailure(
 			/catalogue.*could not be loaded|catalogue.*unavailable|catalogue.*failed/i.test(message)
 		)
 			reason = 'model-catalogue-unavailable'
+		// A fault of the engine's own folders (an access list it will not keep, a path that is not a real
+		// folder) is a storage fault, never a sign-in problem, even when it says "credential".
+		else if (
+			/credential (?:directory|file|store)|icacls|cannot prove is private|could not secure|grants access to an account other than yours|real directory|access-control list|inherits permissions/i.test(
+				message,
+			)
+		)
+			reason = 'storage-permission-denied'
 		else if (/credential|unauthorized|authentication|invalid api key|\b401\b/i.test(message))
 			reason = 'authentication-failed'
 		else if (/did not answer|timeout|timed out/i.test(message)) reason = 'request-timeout'

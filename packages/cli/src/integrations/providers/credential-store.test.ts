@@ -449,6 +449,32 @@ describe('assertSoleOwnerSddl', () => {
 		expect(() => assertSoleOwnerSddl(`D:PAI(A;;FA;;;${US.toLowerCase()})`, US, 'p')).not.toThrow()
 	})
 
+	it('accepts the built-in Administrator account written as LA when that account is the current one', () => {
+		const ADMIN = 'S-1-5-21-111-222-333-500'
+		expect(() =>
+			assertSoleOwnerSddl('D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;LA)', ADMIN, 'p'),
+		).not.toThrow()
+		expect(() =>
+			assertSoleOwnerSddl('D:PAI(A;OICI;FA;;;LA)', ADMIN.toLowerCase(), 'p'),
+		).not.toThrow()
+	})
+
+	it('still refuses LA when the current account is another one', () => {
+		expect(() =>
+			assertSoleOwnerSddl(`D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;${US})(A;OICI;FA;;;LA)`, US, 'p'),
+		).toThrow(/local Administrator account/)
+		// a relative id that only ends in 500 is not the built-in Administrator
+		expect(() => assertSoleOwnerSddl('D:P(A;;FA;;;LA)', 'S-1-5-21-111-222-333-1500', 'p')).toThrow(
+			CredentialStoreError,
+		)
+	})
+
+	it('accepts the built-in Guest written as LG when that account is the current one', () => {
+		expect(() =>
+			assertSoleOwnerSddl('D:P(A;;FA;;;LG)', 'S-1-5-21-111-222-333-501', 'p'),
+		).not.toThrow()
+	})
+
 	it.each(['SY', 'sy', 'S-1-5-18'])(
 		'accepts LocalSystem (%s) beside the current account',
 		(system) => {
