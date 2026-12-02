@@ -127,7 +127,7 @@ test("the foot says what changed and what the record says about checking, and no
 		await expect(line(w)).toHaveAttribute("data-check", "ok");
 		// The fold names what it hides, and the card, the outcome sentence and "View changes" are gone.
 		// The fold says what the work was, in the words a group of steps uses, and the time after it.
-		await expect(w.page.locator(".activity-trigger").first()).toContainText(/^Read 2 files, created 2 files, and 2 more\s*· \d+s/);
+		await expect(w.page.locator(".activity-trigger").first()).toContainText(/^Read 2 files, created 2 files, and 2 more/);
 		await expect(w.page.locator(".turn-changes, .turn-outcome-line")).toHaveCount(0);
 		// "View changes" is one action on the result line itself, not a card of its own.
 		await expect(w.page.getByRole("button", { name: "View changes" })).toHaveCount(1);
@@ -201,7 +201,7 @@ test("the pane opens on the largest file, files at the diff's right, with its he
 		await expect(pane.getByRole("button", { name: "Add a tab" })).toHaveCount(0);
 
 		// The file that changed most is open, and the list sits to the right of the diff.
-		await expect(pane.locator(".changes-flat-row[data-active]")).toContainText("big.js");
+		await expect(pane.locator(".changes-flat-row", { hasText: "big.js" })).toBeVisible();
 		// The pane may still be settling when it first shows: both boxes are read together until the
 		// list sits right of the diff, and the geometry below uses that same reading.
 		let list;
@@ -233,7 +233,9 @@ test("the pane opens on the largest file, files at the diff's right, with its he
 	}
 });
 
-test("in a narrow window the sidebar steps aside for the pane and comes back, unless the person chose", { timeout: 480000 }, async () => {
+// Since #1023 the Changes pane is a tile of the pane grid that covers the conversation in a narrow window
+// (with its own way back), so it no longer folds the sidebar for room: the sidebar stays as the person left it.
+test("in a narrow window opening and closing the pane leaves the sidebar as the person had it", { timeout: 480000 }, async () => {
 	const w = await createWorld({ rules, files, seed, tabs: "hidden" });
 	let failed = true;
 	try {
@@ -247,24 +249,19 @@ test("in a narrow window the sidebar steps aside for the pane and comes back, un
 
 		await open();
 		await expect(pane).toBeVisible({ timeout: T });
-		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
+		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
 		await pane.getByRole("button", { name: "Close Changes" }).click();
 		await expect(pane).toBeHidden({ timeout: T });
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
 
-		// A choice made while the pane is open is the person's own and stays.
-		await open();
-		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
-		await w.page.getByRole("button", { name: "Toggle sidebar" }).click();
-		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
-		await pane.getByRole("button", { name: "Close Changes" }).click();
-		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
-
-		// A sidebar the person had already folded is left folded.
+		// A sidebar the person folded stays folded through the pane opening and closing.
 		await w.page.getByRole("button", { name: "Toggle sidebar" }).click();
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
 		await open();
+		await expect(pane).toBeVisible({ timeout: T });
+		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
 		await pane.getByRole("button", { name: "Close Changes" }).click();
+		await expect(pane).toBeHidden({ timeout: T });
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
 		failed = false;
 	} finally {

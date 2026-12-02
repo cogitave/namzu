@@ -22,7 +22,7 @@
 	box-sizing: border-box;
 	width: calc(100% - var(--frame-row-inset) - var(--frame-row-inset-end));
 	height: var(--frame-row-height);
-	margin: 0 var(--frame-row-inset-end) var(--frame-row-space) var(--frame-row-inset);
+	margin: 0 var(--frame-row-inset-end) 0 var(--frame-row-inset);
 	padding: 0 var(--frame-row-padding);
 	border: 0;
 	border-radius: var(--frame-row-radius);

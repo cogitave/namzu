@@ -141,6 +141,8 @@ test("Pals have no group up to three, a foldable one at four, and Recents never 
 		rules.push({
 			match: /ask the pal/i,
 			steps: [
+				// The tool is deferred until it is asked for by name, so the model loads it first.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: "Please summarise the README." } },
 				{ text: "I sent your Pal the request." },
 			],

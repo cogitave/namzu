@@ -183,9 +183,10 @@ for (const tabs of ["shown", "hidden"]) {
 				assert.equal(r.radius, "10px", `${tag}: ${name} row's corners are 10`);
 			}
 			assert.equal(m.newConversation.y - m.chrome.bottom, 8, `${tag}: the first row starts 8 under the header band`);
-			// Scheduled is the second row of the top group (since #1222): rows there are 2 apart too.
+			// Scheduled is the second row of the top group (since #1222): the two rows of that group touch (32 apart),
+			// and the list under them starts 2 further down.
 			assert.ok(m.scheduled, `${tag}: the Scheduled row is under New conversation`);
-			assert.equal(m.scheduled.y - m.newConversation.y, 34, `${tag}: two neighbouring rows' tops are 34 apart (navigation)`);
+			assert.equal(m.scheduled.y - m.newConversation.y, 32, `${tag}: the navigation rows' tops are 32 apart`);
 			assert.equal(m.pal.y - m.scheduled.y, 34, `${tag}: and the first Pal row is 34 under Scheduled`);
 			assert.equal(m.conversation.y - m.project.y, 33, `${tag}: a conversation's top is 33 under its project's top (32 high and 1 apart)`);
 			assert.equal(m.pal.label, 44, `${tag}: a Pal row's label starts at x 44`);
