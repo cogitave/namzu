@@ -265,6 +265,7 @@ there is no default permission set.
 | `--script-report json-v1` | Pure scripts only: interpret one bounded JSON stdout line as a quiet or changed report, with optional scheduler-owned state |
 | `--gate <command>` / `--gate-file <file>` | Agent jobs only: a command that runs first and decides whether the model is called at all ([A gate](#a-gate-run-only-when-there-is-something-to-do)). Edit-only: `--no-gate` removes it |
 | `--gate-shell bash\|sh`, `--gate-timeout 30s` | The gate's shell (default `sh`) and its own time limit (default 30 seconds, at most 5 minutes) |
+| `--child-provider <id>` | Agent jobs only, repeatable: another provider the run's helpers may use beside the job's own ([Helpers on other providers](#helpers-on-other-providers)). Edit: adds one; `none` clears the list |
 | `--when <spec>` | `every 30m`, `every 2h`, `0 9 * * 1-5` (cron), `@daily`, `at 2026-09-24 09:00`, `at 09:00`, `in 2h` |
 | `--permissions <preset \| file.json>` | `read-only`, `edit-in-folder`, or a JSON file (below). Required |
 | `--folder <dir>` | Project folder where the run works. Default: this directory unless `--workspace none` is set |
@@ -891,6 +892,24 @@ shell tool inherits. A run that used another program's sign-in (another coding
 tool's OAuth file or keychain entry) records a warning: refreshing that sign-in from the
 scheduler can race the other program's own refresh, so an unattended job is
 better served by a credential of its own.
+
+### Helpers on other providers
+
+A run can open helpers with the `Agent` tool when the job allows `Agent`, `wait_for_task` and `stop_task` by name; under `unmatched: deny` a run whose rules name none of them is not offered them. A helper runs under the job's own rules and the scheduled-run floor. Teammates (a named `Agent` call) start in a scheduled run only when they are turned on in the job's home (`teams.enabled`, or `NAMZU_TEAMS=1` in the scheduler's environment file) and the job also allows `Agent`, `send_message` and `wait_for_task` by name; each can have a checkout of its own, see [Teammates with nobody at the run](teams.md#teammates-with-nobody-at-the-run).
+
+By default a helper can use only the job's own provider. `--child-provider <id>` (repeatable) names others, for example a reviewer on another provider than the developers:
+
+```text
+namzu schedule edit autodev --child-provider codex --child-provider openrouter
+```
+
+Their credentials are found exactly as the job's own are (above); no other provider in the home reaches the run, so a helper can neither use nor read it. A teammate is a helper too, so the same list applies to it. A helper that asks for a provider the job does not name fails to start with one sentence that names the provider and the command that allows it. A provider that is named but has no credential does not stop the run (the run records a warning); a helper that asks for it fails with a sentence naming the provider and where to put the key. A helper is never moved onto another model. `--child-provider none` clears the list on an edit. The list is part of what a confirmation vouches for: `schedule show` and the confirmation screen list it, and a change shows as a `Helpers` line in the edit's diff and needs a confirmation again. A pure `script` job has no helpers.
+
+### A run's helpers save before the time limit
+
+A run that opens helpers ends them in two steps. When the run's turn is stopping (its time limit, or its token budget), each helper still working is told to commit or write what it has and then end, and gets a grace to do it; only after the grace, or as soon as every helper has finished, are the rest cancelled, together with every command they started. `--save-grace <time>` sets the grace on `schedule add` and `edit` (`--save-grace 45s`; `0` cancels helpers at once; at most 10 minutes). Without it the grace is 30 seconds, and never more than a quarter of `--timeout`, so a short job keeps most of its time.
+
+The grace sits inside the job's time limit, not after it: the run's turn is stopped one grace before `--timeout`, so with `--timeout 3h` and the default grace the lead's turn ends at 2 h 59 min 30 s, the helpers use the last 30 seconds, and the whole run ends within the three hours. Give the helpers rules that save often (a commit after each passing test) rather than relying on the grace: the notice reaches a helper only between tool calls. The scheduler's own watchdog one minute past `--timeout` remains the backstop: it cancels the run's helpers at once, without a grace, and the commands they started, before it ends the process. `schedule show` lists a grace the job set.
 
 ### A `script`/`script+agent` run
 

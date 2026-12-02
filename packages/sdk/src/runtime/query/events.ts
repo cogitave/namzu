@@ -13,6 +13,7 @@ import { type SessionEvent, isEphemeralEvent } from '../../types/session/events.
 import type { SessionRecord } from '../../types/session/records.js'
 import type { TaskEvent, TaskStore } from '../../types/task/index.js'
 import { awaitWithAbort } from '../../utils/await-with-abort.js'
+import { toErrorMessage } from '../../utils/error.js'
 import { SCOPE_ATTRIBUTE } from '../../utils/log/types.js'
 import { type Logger, resolveLogger } from '../../utils/logger.js'
 
@@ -82,7 +83,7 @@ export class EventTranslator {
 		recorder.onLogWriteHealth((change) => {
 			// Live only: the log is what cannot be written. The listener runs inside
 			// a log write, so it must not wait on one.
-			void this.emitEvent(
+			void this.emitFromStore(
 				change.state === 'degraded'
 					? {
 							type: 'session_log_degraded',
@@ -262,18 +263,35 @@ export class EventTranslator {
 		}
 	}
 
+	/**
+	 * Emit an event a store's listener raised. The stores call their listeners
+	 * and do not wait on them, so a rejection here would reach no one and stop
+	 * the process as an unhandled rejection. A failed log write has already been
+	 * delivered live (see `emitEvent`); the failure itself is reported on the log.
+	 */
+	private async emitFromStore(draft: SessionEventDraft): Promise<void> {
+		try {
+			await this.emitEvent(draft)
+		} catch (error) {
+			this.log.warn('Could not record a session event raised by a store', {
+				'namzu.event.type': draft.type,
+				'exception.message': toErrorMessage(error),
+			})
+		}
+	}
+
 	wireActivityStore(activityStore: ActivityStore): void {
 		activityStore.on(async (event: ActivityEvent) => {
 			const activity = event.activity
 			if (event.type === 'activity.created') {
-				await this.emitEvent({
+				await this.emitFromStore({
 					type: 'activity_created',
 					activityId: activity.id,
 					activityType: activity.type,
 					description: activity.description,
 				})
 			} else {
-				await this.emitEvent({
+				await this.emitFromStore({
 					type: 'activity_updated',
 					activityId: activity.id,
 					status: activity.status,
@@ -296,7 +314,7 @@ export class EventTranslator {
 			if (task.sessionId !== sessionId) return
 			switch (event.type) {
 				case 'task.created':
-					await this.emitEvent({
+					await this.emitFromStore({
 						type: 'task_created',
 						taskId: task.id,
 						subject: task.subject,
@@ -311,7 +329,7 @@ export class EventTranslator {
 				case 'task.updated':
 				case 'task.claimed':
 				case 'task.deleted':
-					await this.emitEvent({
+					await this.emitFromStore({
 						type: 'task_updated',
 						taskId: task.id,
 						subject: task.subject,
@@ -336,7 +354,7 @@ export class EventTranslator {
 			const plan = event.plan
 			switch (event.type) {
 				case 'plan.ready':
-					await this.emitEvent({
+					await this.emitFromStore({
 						type: 'plan_ready',
 						planId: plan.id,
 						title: plan.title,
@@ -345,10 +363,10 @@ export class EventTranslator {
 					})
 					break
 				case 'plan.approved':
-					await this.emitEvent({ type: 'plan_approved', planId: plan.id })
+					await this.emitFromStore({ type: 'plan_approved', planId: plan.id })
 					break
 				case 'plan.rejected':
-					await this.emitEvent({
+					await this.emitFromStore({
 						type: 'plan_rejected',
 						planId: plan.id,
 						reason: plan.rejectionReason,
@@ -356,7 +374,7 @@ export class EventTranslator {
 					break
 				case 'plan.step_updated':
 					if (event.step) {
-						await this.emitEvent({
+						await this.emitFromStore({
 							type: 'plan_step_updated',
 							planId: plan.id,
 							stepId: event.step.id,
@@ -365,10 +383,10 @@ export class EventTranslator {
 					}
 					break
 				case 'plan.completed':
-					await this.emitEvent({ type: 'plan_completed', planId: plan.id })
+					await this.emitFromStore({ type: 'plan_completed', planId: plan.id })
 					break
 				case 'plan.failed':
-					await this.emitEvent({
+					await this.emitFromStore({
 						type: 'plan_failed',
 						planId: plan.id,
 						...(plan.failureReason ? { reason: plan.failureReason } : {}),

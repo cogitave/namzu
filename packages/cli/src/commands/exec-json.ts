@@ -76,6 +76,8 @@ import {
 	sessionOptionsFromConfig,
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
+import { unattendedTeams } from '../integrations/teams/unattended.js'
+import { refusedByName } from '../schedule/policy.js'
 import { headlessBrowser } from './exec-browser.js'
 
 /** EX_TEMPFAIL: the conversation already has an active turn; try again later. */
@@ -503,6 +505,17 @@ export async function execJson(
 			: { sessionId: generateSessionId(), ephemeral: true }),
 		rules: browserRun ? browserRun.rules : permissions.rules,
 		...(browserRun ? { browser: browserRun.browser } : {}),
+		// Teammates, as in `exec`: asked of this run's permission mode and rules, not of a person.
+		...(ctx.bare
+			? {}
+			: {
+					teams: unattendedTeams({
+						config: () => ctx.config.teams,
+						withheld: refusedByName(permissions.rules),
+						who: 'This run',
+						howToAllow: 'Remove the rule that refuses them to use teammates.',
+					}),
+				}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
 		...(run.onlyTools ? { onlyTools: run.onlyTools } : {}),

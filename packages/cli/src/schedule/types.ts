@@ -50,6 +50,13 @@ export interface ScheduleBudget {
 	/** Required above zero: an unattended run always has a wall clock. */
 	readonly timeoutMs: number
 	readonly waitForProviderMs: number
+	/**
+	 * How long the run's helpers still working get to save their work once the run's turn is
+	 * stopping (its time limit, its token budget) before they are cancelled, in milliseconds. The
+	 * turn is stopped this much before `timeoutMs`, so the grace sits inside it. Absent: 30 seconds
+	 * (or a quarter of `timeoutMs` for a short job); 0: helpers are cancelled at once.
+	 */
+	readonly saveGraceMs?: number
 }
 
 /** A digest of the project config that executes code, pinned at confirmation. */
@@ -185,6 +192,14 @@ export interface ScheduleJob {
 		readonly model?: string
 		readonly effort?: string
 	}
+	/**
+	 * Agent jobs only: other providers the run's helpers (subagents, teammates)
+	 * may use beside the job's own `model.provider`, by provider id. Their
+	 * credentials come from the job's own home exactly as the main provider's
+	 * do; a provider not listed here is not available to a helper. Bound by
+	 * the confirmation digest.
+	 */
+	readonly childProviders?: readonly string[]
 	readonly catchUp: { readonly windowMs: number }
 	/**
 	 * The job's time box, ISO-8601 UTC: it never runs at or after this instant
@@ -253,6 +268,7 @@ export function jobFormatVersion(job: {
 	readonly script?: { readonly report?: 'json-v1' }
 	readonly workspace?: 'none'
 	readonly gate?: ScheduleJob['gate']
+	readonly childProviders?: ScheduleJob['childProviders']
 	readonly delivery?: ScheduleJob['delivery']
 	readonly deliveryWaiverRunIds?: readonly string[]
 	readonly expiresAt?: string
@@ -263,6 +279,7 @@ export function jobFormatVersion(job: {
 		job.watch ||
 		job.expiresAt ||
 		job.gate ||
+		job.childProviders?.length ||
 		job.workspace ||
 		job.delivery ||
 		job.deliveryWaiverRunIds?.length
