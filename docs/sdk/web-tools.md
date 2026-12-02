@@ -78,8 +78,10 @@ is the `lookup` itself. `GuardedFetchProvider` (`web_fetch`), the hooks module's
 pins in its own client or accepts the gap. Two cases are not pinned: a request that goes
 through a proxy (`HTTPS_PROXY`, `HTTP_PROXY`, unless `NO_PROXY` names the host) is
 resolved by the proxy and keeps the platform `fetch`, with its proxy and client-certificate
-setup; and `git clone` of a plugin source, which resolves the name in its own process
-and is checked once before it starts. The pinned transport does not use the
+setup. `git clone` of a plugin source is pinned through Git itself: https remotes get
+`http.curloptResolve=<host>:<port>:<checked addresses>` (Git 2.37 or newer; an older Git ignores
+it and resolves the name again), and ssh remotes get `-o HostName=<first checked address>` with
+`-o HostKeyAlias` keeping the known-hosts lookup on the name. The pinned transport does not use the
 client certificate setting (`NAMZU_CLIENT_CERT`), which the platform `fetch` presents.
 
 ## What `web_search` takes
