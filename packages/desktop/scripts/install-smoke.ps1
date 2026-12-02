@@ -299,6 +299,37 @@ try {
 	if ($entry.Count -ne 1) { throw ('expected one per-user uninstall entry named Namzu, found {0}' -f $entry.Count) }
 	Log ('installed to {0}' -f $installDir)
 
+	# TEMP-DIAG-PALS (remove before merge): run the installed engine's Pal store the way pals/list does.
+	try {
+		$diagHome = Join-Path $Work 'diag-home'
+		New-Item -ItemType Directory -Force -Path $diagHome | Out-Null
+		$diagJs = Join-Path $Work 'diag-pals.mjs'
+		$diagSrc = @'
+import { pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+const cli = process.argv[2]
+try {
+  const m = await import(pathToFileURL(join(cli, 'dist', 'pals', 'store.js')).href)
+  const r = m.listPals(process.env.NAMZU_HOME)
+  console.log('DIAG-PALS ok', JSON.stringify(r))
+} catch (e) {
+  console.log('DIAG-PALS ERROR name=' + (e && e.name) + ' code=' + (e && e.code) + ' message=' + (e && e.message))
+  console.log('DIAG-PALS STACK ' + (e && e.stack))
+}
+'@
+		[IO.File]::WriteAllText($diagJs, $diagSrc, (New-Object Text.UTF8Encoding($false)))
+		$env:ELECTRON_RUN_AS_NODE = '1'
+		$env:NAMZU_HOME = $diagHome
+		$env:NAMZU_NETWORK = 'off'
+		$diagOut = & $exe $diagJs (Join-Path $installDir 'resources\cli') 2>&1 | Out-String
+		Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+		Log ('DIAG user=' + [Environment]::UserName + ' home=' + $diagHome)
+		Log $diagOut
+		& (Join-Path $env:SystemRoot 'System32\whoami.exe') /user /groups 2>&1 | ForEach-Object { Log ('DIAG whoami ' + $_) }
+		& (Join-Path $env:SystemRoot 'System32\icacls.exe') $diagHome 2>&1 | ForEach-Object { Log ('DIAG icacls ' + $_) }
+		Get-ChildItem -Recurse -Force $diagHome, ($diagHome + '-workspaces') -ErrorAction SilentlyContinue | ForEach-Object { Log ('DIAG file ' + $_.FullName) }
+	} catch { Log ('DIAG failed: ' + $_.Exception.Message) }
+
 	# --- b. start -------------------------------------------------------------------------------
 	New-Item -ItemType Directory -Force -Path $Work | Out-Null
 	$namzuHome = Join-Path $Work 'namzu-home'
