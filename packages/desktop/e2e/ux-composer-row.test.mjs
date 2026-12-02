@@ -30,8 +30,16 @@ const rect = (locator) => locator.evaluate((el) => {
 });
 /** The popup is wholly inside the window, whatever the window size is. */
 const insideWindow = async (w, locator, label) => {
-	const box = await rect(locator);
-	const win = await w.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+	const read = async () => {
+		const box = await rect(locator);
+		const win = await w.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+		return { box, win };
+	};
+	const fits = ({ box, win }) =>
+		box.left >= 0 && box.top >= 0 && box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5;
+	// A popup is placed again once the window has taken its size or zoom: wait for it to be inside, then judge that picture.
+	await expect.poll(async () => fits(await read()), { timeout: T }).toBe(true);
+	const { box, win } = await read();
 	assert.ok(box.left >= 0 && box.top >= 0, `${label}: starts inside the window (${box.left}, ${box.top})`);
 	assert.ok(box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5, `${label}: ends inside the window (box ${JSON.stringify(box)} in ${win.width}x${win.height})`);
 };

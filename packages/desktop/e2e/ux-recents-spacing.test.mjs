@@ -109,7 +109,7 @@ test("the Recents list is compact: day headings close to their rows, rows 28 hig
 		await launch(w);
 		await openProject(w);
 		for (let i = 0; i < UI_MADE; i++) {
-			if (i > 0) await w.page.getByRole("button", { name: "New conversation" }).first().click();
+			if (i > 0) await w.page.getByRole("button", { name: "New conversation tab" }).click();
 			await send(w, `chat number ${i + 1}`);
 			await expect(w.page.getByText("Noted.", { exact: true }).first()).toBeVisible({ timeout: T });
 			await expect(w.page.locator("li[data-thread-item]")).toHaveCount(i + 1, { timeout: T });
@@ -151,11 +151,7 @@ test("the Recents list is compact: day headings close to their rows, rows 28 hig
 		writeFileSync(file, JSON.stringify(saved));
 		await launch(w);
 		// Fold the second project: its conversations are all Recents, each with its project's name.
-		// The project's button reads "Collapse" while its rows are listed and "Expand" once they are folded.
-		const fold = w.page.getByRole("button", { name: /^(Collapse|Expand) other conversations$/ });
-		await expect(fold).toBeVisible({ timeout: T });
-		if ((await fold.getAttribute("aria-label")).startsWith("Collapse")) await fold.click();
-		await expect(w.page.getByRole("button", { name: "Expand other conversations" })).toBeVisible({ timeout: T });
+		await w.page.getByRole("button", { name: "Collapse other conversations" }).click();
 		await expect(w.page.locator(".sidebar-project-list li[data-thread-item]:visible")).toHaveCount(OPEN_ROWS, { timeout: T });
 		const recents = w.page.locator(".sidebar-recents");
 		await expect(recents.locator("li[data-thread-item]")).toHaveCount(RECENTS, { timeout: T });

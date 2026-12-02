@@ -89,4 +89,10 @@ export const ALLOWED = [
 		reason:
 			"A flow that moves between a Pal and a project conversation leaves the page's last model-list reads in flight for the conversation it just left; the host answers that the conversation belongs to another project, which is what it must say, and the page discards the answer.",
 	},
+	{
+		source: "main",
+		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.WidgetHost/,
+		reason:
+			"A renderer that was ended on purpose by the recovery flows can still have one message in flight to its widget host; Chromium refuses it and says so. Environment of the crash flows, not the app.",
+	},
 ];

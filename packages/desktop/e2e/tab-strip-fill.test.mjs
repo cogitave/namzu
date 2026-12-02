@@ -98,7 +98,7 @@ const measure = (w) =>
 					.toEqual([]);
 			};
 			const side = w.page.getByRole("region", { name: "Changes", exact: true });
-			const paneButton = w.page.getByRole("toolbar", { name: "Panes" }).getByRole("button", { name: /^Changes/ });
+			const paneButton = w.page.locator('button[data-pane-button="changes"]');
 			// The Changes panel closes by itself when the window gets narrow, so each combination sets it.
 			const setPanel = async (wanted) => {
 				if (wanted && !(await side.isVisible())) {

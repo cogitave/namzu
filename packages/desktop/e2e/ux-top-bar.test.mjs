@@ -120,6 +120,9 @@ test("column is 768 px at most, and the bar holds at 960 px with a long title", 
 					wrapped: header.getBoundingClientRect().height,
 					clipped: header.scrollWidth > header.clientWidth + 1,
 					outside: buttons.filter((b) => b.getBoundingClientRect().right > limit || b.getBoundingClientRect().left < 0).length,
+					outsideNames: buttons
+						.filter((b) => b.getBoundingClientRect().right > limit || b.getBoundingClientRect().left < 0)
+						.map((b) => `${b.getAttribute("aria-label")} ${Math.round(b.getBoundingClientRect().left)}..${Math.round(b.getBoundingClientRect().right)} of ${Math.round(limit)}`),
 					count: buttons.length,
 					// The title ends before the first button begins: it is the one that gives way.
 					titleEnd: document.querySelector(".conversation-bar-title").getBoundingClientRect().right,
@@ -128,7 +131,7 @@ test("column is 768 px at most, and the bar holds at 960 px with a long title", 
 			});
 			assert.equal(fit.wrapped, 36, `bar stays 36 px at ${width}`);
 			assert.equal(fit.clipped, false, `nothing clipped at ${width}`);
-			assert.equal(fit.outside, 0, `buttons reachable at ${width}`);
+			assert.equal(fit.outside, 0, `buttons reachable at ${width}: ${fit.outsideNames.join("; ")}`);
 			assert.ok(fit.count >= 5, `five buttons at ${width}`);
 			assert.ok(fit.titleEnd <= fit.buttonsStart, `the title gives way to the buttons at ${width}`);
 		}
@@ -212,7 +215,7 @@ test("with terminals open in their pane the chords still step to the conversatio
 		await bar(w).getByRole("button", { name: "Terminal", exact: true }).click();
 		await expect(w.page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible({ timeout: T });
 		await w.page.keyboard.press("Control+Shift+`");
-		await expect(w.page.locator("[data-terminal-tab-id]")).toHaveCount(2, { timeout: T });
+		await expect(w.page.getByRole("tablist", { name: "Terminals" }).getByRole("tab")).toHaveCount(2, { timeout: T });
 		// Every chord leaves the conversation in front with its title and its reply.
 		for (const chord of ["Control+Tab", "Control+1", "Control+Shift+Tab"]) {
 			await w.page.keyboard.press(chord);
