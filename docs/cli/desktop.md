@@ -404,7 +404,9 @@ unsigned NSIS installer, without the Pal computer image. Then `install-smoke` ru
    (bounded) and checks the install folder, `resources/app.asar`, `resources/cli`, the uninstaller and the
    per-user uninstall entry;
 2. starts the installed `Namzu.exe` with a throwaway `NAMZU_HOME`, `NAMZU_NETWORK=off` and one saved
-   project folder in `projects.json`, so the engine starts with no click and no key;
+   project folder in `projects.json`, so the engine starts with no click and no key. Before that it asks
+   the installed engine for the Pal list directly (`acp --desktop`, `namzu/pals/list`, another throwaway
+   home) and fails with the engine's own message if the answer is an error instead of an empty list;
 3. polls the app's own log, `%APPDATA%\Namzu\logs\desktop.ndjson`, up to 240 seconds, until it holds
    `window_shown`, `cli_started` and `engine_ready`. Each poll fails the run at once if the process has
    exited, if the log holds `startup_failed`, `unhandled_error`, `ipc_failed`, `cli_closed`,

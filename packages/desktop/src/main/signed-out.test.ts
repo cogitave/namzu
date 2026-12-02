@@ -24,6 +24,7 @@ it('keeps a credential storage or permission fault a fault', () => {
 		'icacls.exe could not secure C:\\Users\\a\\.namzu: namzu will not keep a credential in a file it cannot prove is private',
 		'Credential store is locked',
 		'unauthorized credential directory access',
+		'C:\\h\\pals grants access to an account other than yours (the local Administrator account (LA)) \u2014 refusing to keep a credential there.',
 	])
 		expect(isSignedOutRefusal(new Error(message), 'pals')).toBe(false)
 })

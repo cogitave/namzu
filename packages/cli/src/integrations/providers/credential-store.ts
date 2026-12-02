@@ -1200,6 +1200,11 @@ function describeTrustee(trustee: string): string {
 	return `${trustee}`
 }
 
+/** True when `sid` is a machine or domain account identifier ending in the relative id `rid`. */
+function isRelativeId(sid: string, rid: number): boolean {
+	return new RegExp(`^S-1-5-21(?:-\\d+){3}-${rid}$`, 'iu').test(sid.trim())
+}
+
 /**
  * Require a protected SDDL discretionary ACL that grants the current account
  * access, with no other allowed principal except Windows LocalSystem.
@@ -1248,6 +1253,12 @@ export function assertSoleOwnerSddl(
 		const upper = value.toUpperCase()
 		if (upper === 'SY') return 'S-1-5-18'
 		if (upper === 'BA') return 'S-1-5-32-544'
+		// The built-in Administrator account (relative id 500) is written as `LA` in SDDL, the
+		// built-in Guest (501) as `LG`. When that account is the one running namzu, `LA` names the
+		// current account itself, not another one: the machine's first account is this one on a
+		// fresh install, and a runner or a single-user machine runs as it.
+		if (upper === 'LA' && isRelativeId(sid, 500)) return sid.toUpperCase()
+		if (upper === 'LG' && isRelativeId(sid, 501)) return sid.toUpperCase()
 		return upper
 	}
 	for (const ace of aces) {

@@ -299,43 +299,43 @@ try {
 	if ($entry.Count -ne 1) { throw ('expected one per-user uninstall entry named Namzu, found {0}' -f $entry.Count) }
 	Log ('installed to {0}' -f $installDir)
 
-	# TEMP-DIAG-PALS (remove before merge): run the installed engine's Pal store the way pals/list does.
+	# The installed engine answers the Pal list for this account, with a throwaway Namzu home. The app asks
+	# the same question at launch, but when it asks is not ours to time, so this asks it directly: it is
+	# the first thing that touches the Pal folders, and a refusal names its cause in the reply.
 	try {
-		$diagHome = Join-Path $Work 'diag-home'
-		New-Item -ItemType Directory -Force -Path $diagHome | Out-Null
-		$diagJs = Join-Path $Work 'diag-pals.mjs'
-		$diagSrc = @'
+		$palHome = Join-Path $Work 'pal-check-home'
+		New-Item -ItemType Directory -Force -Path $palHome | Out-Null
+		$palJs = Join-Path $Work 'pal-check.mjs'
+		$palSrc = @'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 const [exe, cli, project] = process.argv.slice(2)
 const child = spawn(exe, [join(cli, 'dist', 'bin.js'), 'acp', '--desktop'], { cwd: project, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
-let err = ''
-child.stderr.on('data', (c) => { err += c })
 let buf = ''
+let answered = false
 child.stdout.on('data', (c) => {
   buf += c
   for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
     const line = buf.slice(0, i); buf = buf.slice(i + 1)
     let m; try { m = JSON.parse(line) } catch { continue }
     if (m.id === 1) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'namzu/pals/list', params: {} }) + '\n')
-    if (m.id === 2) { console.log('DIAG-PALS REPLY ' + JSON.stringify(m)); child.kill() }
+    if (m.id === 2) { answered = true; console.log('PAL-LIST ' + JSON.stringify(m)); child.kill() }
   }
 })
-child.on('close', (code) => { console.log('DIAG-PALS closed ' + code + ' stderr=' + err.slice(-3000)) })
+child.on('close', () => { if (!answered) console.log('PAL-LIST no answer') })
 child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, capabilities: ['permission', 'namzu/tasks'], clientInfo: { name: 'namzu-desktop', version: '0.0.0' } } }) + '\n')
 '@
-		[IO.File]::WriteAllText($diagJs, $diagSrc, (New-Object Text.UTF8Encoding($false)))
+		[IO.File]::WriteAllText($palJs, $palSrc, (New-Object Text.UTF8Encoding($false)))
 		$env:ELECTRON_RUN_AS_NODE = '1'
-		$env:NAMZU_HOME = $diagHome
+		$env:NAMZU_HOME = $palHome
 		$env:NAMZU_NETWORK = 'off'
-		$diagOut = & $exe $diagJs $exe (Join-Path $installDir 'resources\cli') $Work 2>&1 | Out-String
-		Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-		Log ('DIAG user=' + [Environment]::UserName + ' home=' + $diagHome)
-		Log $diagOut
-		& (Join-Path $env:SystemRoot 'System32\whoami.exe') /user /groups 2>&1 | ForEach-Object { Log ('DIAG whoami ' + $_) }
-		& (Join-Path $env:SystemRoot 'System32\icacls.exe') $diagHome 2>&1 | ForEach-Object { Log ('DIAG icacls ' + $_) }
-		Get-ChildItem -Recurse -Force $diagHome, ($diagHome + '-workspaces') -ErrorAction SilentlyContinue | ForEach-Object { Log ('DIAG file ' + $_.FullName) }
-	} catch { Log ('DIAG failed: ' + $_.Exception.Message) }
+		try { $palOut = (& $exe $palJs $exe (Join-Path $installDir 'resources\cli') $Work 2>&1 | Out-String) } finally { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+		$palLine = @($palOut -split "`r?`n" | Where-Object { $_ -like 'PAL-LIST *' })
+		if ($palLine.Count -ne 1) { throw ('the installed engine did not answer the Pal list: ' + $palOut) }
+		$palReply = $palLine[0].Substring('PAL-LIST '.Length)
+		Log ('Pal list reply: ' + $palReply)
+		if ($palReply -notmatch '"result":\[\]') { throw ('the installed engine refused the Pal list: ' + $palReply) }
+	} catch { throw ('Pal list: ' + $_.Exception.Message) }
 
 	# --- b. start -------------------------------------------------------------------------------
 	New-Item -ItemType Directory -Force -Path $Work | Out-Null
