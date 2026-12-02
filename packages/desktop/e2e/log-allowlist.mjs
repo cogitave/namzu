@@ -71,4 +71,10 @@ export const ALLOWED = [
 		reason:
 			"Switching between a Pal's tab and a project conversation, the page's model read for the tab it just left can be asked with the other tab's project; the host refuses a project and conversation that do not belong together, and the page shows that error only while the read is still the current one, so a read of a tab it has already left is dropped.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:resizeTerminal': Error: (That terminal has ended\.|This conversation moved to another window\. Open it there to continue\.)/,
+		reason:
+			"A flow that closes or detaches a terminal tab leaves the pane's last size change in flight; the host answers that the terminal has ended or moved, and the pane that sent it is gone.",
+	},
 ];

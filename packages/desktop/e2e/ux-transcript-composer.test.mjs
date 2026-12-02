@@ -625,7 +625,7 @@ flow(
 			"red green und",
 			"the output is the words, with no escape text left",
 		);
-		await expect(toolRow(w, "Ran head -c 3000")).toContainText("Binary output, 3 KB");
+		await expect(toolRow(w, "Ran head -c 3000")).toContainText("Not text, 3 KB. Not shown.");
 		const seq = toolRow(w, "Ran seq 1 600");
 		await expect(seq.locator(".shell-cell-line")).toHaveCount(3);
 		const more = seq.getByRole("button", { name: /^\+\d+ lines$/ });

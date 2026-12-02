@@ -3131,6 +3131,7 @@ export function App({
 		},
 		[api, onAction],
 	)
+	const draftFlights = useRef(new Map<string, Promise<string>>())
 	const createProjectDraft = useCallback(
 		async (item: ProjectView) => {
 			if (!item.trusted || item.status !== 'ready') return ''
@@ -3151,11 +3152,23 @@ export function App({
 				await bringDraftToFront(reused)
 				return reused
 			}
-			const view = await api.newConversation(item.id)
-			projectDrafts.current.set(item.id, view.id)
-			setConversations((all) => [view, ...all.filter((row) => row.id !== view.id)])
-			setThreads((all) => ({ ...all, [view.id]: emptyThread() }))
-			return view.id
+			// Clicks that come while the project's conversation is still being made share that one, so a
+			// double click does not leave a second empty conversation behind.
+			const making = draftFlights.current.get(item.id)
+			if (making) return making
+			const flight = (async () => {
+				const view = await api.newConversation(item.id)
+				projectDrafts.current.set(item.id, view.id)
+				setConversations((all) => [view, ...all.filter((row) => row.id !== view.id)])
+				setThreads((all) => ({ ...all, [view.id]: emptyThread() }))
+				return view.id
+			})()
+			draftFlights.current.set(item.id, flight)
+			try {
+				return await flight
+			} finally {
+				if (draftFlights.current.get(item.id) === flight) draftFlights.current.delete(item.id)
+			}
 		},
 		[api, bringDraftToFront],
 	)

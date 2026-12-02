@@ -95,6 +95,7 @@ it('reuses an indexed Recent’s display metadata while requiring fresh strict h
 	expect(owner.attachments('cold-session')).toEqual([])
 	await expect(owner.madeSessionFiles('cold-session')).resolves.toEqual([])
 	await expect(owner.describeSessionOutputs('cold-session', ['a.txt'])).resolves.toEqual([])
+	await expect(owner.palInbox('cold-session', 'a-pal')).resolves.toEqual([])
 	denied = false
 	expect((await owner.openConversation(project.id, 'cold-session')).messages).toEqual([
 		{ role: 'user', text: 'Existing plan' },

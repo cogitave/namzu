@@ -223,9 +223,9 @@ test("the pane opens on the largest file, files at the diff's right, with its he
 		}, { timeout: T }).toBe(true);
 		assert.ok(diff.height > 400, `the diff has the height: ${diff.height}`);
 
-		// The options menu holds the file list's place, collapse and expand, and refresh.
+		// The options menu holds how files are grouped, collapse and expand, wrapping, and refresh.
 		await bar.getByRole("button", { name: "More options" }).click();
-		for (const name of ["File list position", "Collapse all files", "Expand all files", "Refresh"])
+		for (const name of ["Group files by folder", "Collapse all files", "Expand all files", "Word wrap", "Refresh"])
 			await expect(w.page.getByRole("menu", { name: "Changes options" }).getByText(name).first()).toBeVisible();
 		await w.page.keyboard.press("Escape");
 

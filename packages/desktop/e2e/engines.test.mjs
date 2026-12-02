@@ -431,9 +431,9 @@ updateFlow(
 		await expect(w.page.locator("html")).toHaveClass(/dark/);
 		// The model list is asked of the new build: the old build's stored list is gone, so the picker
 		// shows what the updated program lists.
+		// Closing Settings returns to the conversation the flow chose Codex in, which is still on Codex.
 		await closeSettings(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
-		await chooseCodex(w);
 		await expect(trigger(w)).toHaveAccessibleName(/Fake Sol/, { timeout: T });
 		await trigger(w).click();
 		await expect(w.page.getByRole("radio", { name: /Fake Nova/ })).toBeVisible({ timeout: T });

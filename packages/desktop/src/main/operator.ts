@@ -629,6 +629,12 @@ export class Operator {
 		return this.communication.read(sessionId, palId)
 	}
 	palInbox(sessionId: string, palId: string) {
+		// A conversation the host has not opened (or has let go of) has no messages to show; the window asks
+		// again when it is open, so this is an empty list, not a failure in the app's log.
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) {
+			this.assertConversationAvailable(sessionId)
+			return Promise.resolve([])
+		}
 		return this.communication.inbox(sessionId, palId)
 	}
 	updatePalPermission(sessionId: string, palId: string, change: PalPermissionChange) {

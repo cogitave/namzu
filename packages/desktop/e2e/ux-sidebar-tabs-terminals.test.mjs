@@ -3,7 +3,7 @@
 // Pictures go to research/ux-20261009/sidebar-tabs-terminals/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
 	createWorld,
@@ -740,17 +740,23 @@ flow(
 		const farFromEnd = () =>
 			scroller().evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop > 1500);
 		await expect.poll(farFromEnd).toBe(true);
-		// The position is kept with the conversation's view as soon as the reader stops: what is saved is where the view rests.
+		// The position is kept with the conversation's view as soon as the reader stops. The view state is kept by
+		// the app's main process in view-state.json, so that file is what is read: it must hold where the view rests.
+		const savedTops = () => {
+			try {
+				const entries = JSON.parse(readFileSync(join(w.userData, "view-state.json"), "utf8")).entries ?? {};
+				return Object.entries(entries)
+					.filter(([key]) => key.startsWith("namzu.workspace.presentation:"))
+					.map(([, entry]) => Number(JSON.parse(entry.v ?? "{}").scrollTop));
+			} catch {
+				return [];
+			}
+		};
 		await expect
-			.poll(() =>
-				w.page.evaluate(() => {
-					const top = document.querySelector(".transcript, [data-transcript]").scrollTop;
-					// The saved position may be fractional; the reader's position is the same to the pixel.
-					return Object.keys(localStorage)
-						.filter((key) => key.startsWith("namzu.workspace.presentation:"))
-						.some((key) => Math.abs(Number(JSON.parse(localStorage.getItem(key) ?? "{}").scrollTop) - top) < 2);
-				}),
-			)
+			.poll(async () => {
+				const top = await scroller().evaluate((node) => node.scrollTop);
+				return savedTops().some((saved) => Math.abs(saved - top) < 2);
+			})
 			.toBe(true);
 		const left = await scroller().evaluate((node) => Math.round(node.scrollTop));
 		await relaunch(w);
