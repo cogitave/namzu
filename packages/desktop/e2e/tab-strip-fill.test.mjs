@@ -67,8 +67,9 @@ const measure = (w) =>
 			await expect(card).toBeVisible({ timeout: T });
 			await card.getByRole("button", { name: "Accept", exact: true }).click();
 			await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
+			// Changes is a pane tile (a labelled region) that the result line and the Panes toolbar open.
 			await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
-			await expect(w.page.getByRole("complementary", { name: "Changes" })).toBeVisible({ timeout: T });
+			await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 			const count = 7;
 			for (let index = 0; index < count; index++) {
 				await w.page.getByRole("button", { name: "New terminal tab" }).click();
@@ -96,16 +97,16 @@ const measure = (w) =>
 					}, { timeout: T })
 					.toEqual([]);
 			};
-			const side = w.page.getByRole("complementary", { name: "Changes" });
+			const side = w.page.getByRole("region", { name: "Changes", exact: true });
+			const paneButton = w.page.getByRole("toolbar", { name: "Panes" }).getByRole("button", { name: /^Changes/ });
 			// The Changes panel closes by itself when the window gets narrow, so each combination sets it.
 			const setPanel = async (wanted) => {
 				if (wanted && !(await side.isVisible())) {
-					await w.page.keyboard.press("Control+1");
-					await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
+					await paneButton.click();
 					await expect(side).toBeVisible({ timeout: T });
 				}
 				if (!wanted && (await side.isVisible())) {
-					await side.getByRole("button", { name: /^(Hide panel|Close changes|Back to conversation)/ }).first().click();
+					await side.getByRole("button", { name: "Close Changes" }).click();
 					await expect(side).toBeHidden({ timeout: T });
 				}
 			};

@@ -67,7 +67,7 @@ test("the box holds the text, the plus, and Send once there is something to send
 		assert.equal(await page.locator('[data-slot="composer-host"]').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), "12px");
 		await expect(box.getByRole("textbox", { name: "Message Namzu" })).toBeVisible();
 		const inside = await box.getByRole("button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
-		assert.deepEqual(inside, ["Attachments and message settings"]);
+		assert.deepEqual(inside, ["Add"]);
 		await expect(box.getByRole("button", { name: /^Permissions:/ })).toHaveCount(0);
 		await expect(box.getByRole("button", { name: /^Model:/ })).toHaveCount(0);
 		await expect(box.getByText("This computer")).toHaveCount(0);
@@ -155,7 +155,7 @@ test("after the first message the project line is gone from the row, the context
 		await expect(row.locator(".composer-project-control")).toHaveCount(0, { timeout: T });
 		const permission = row.getByRole("button", { name: /^Permissions:/ });
 		const model = row.getByRole("button", { name: /^Model:/ });
-		const context = row.getByRole("button", { name: /^Context \d+% full/ });
+		const context = row.getByRole("button", { name: /^\d+% of this conversation’s memory used/ });
 		await expect(context).toBeVisible({ timeout: T });
 		await expect(context.locator(".context-readout-text")).toHaveText(/^\d+%/);
 		// Not in the top bar any more; the bar keeps its other buttons.
@@ -300,7 +300,7 @@ test("an approval is one card directly above the box: one ring, the preview a fr
 		assert.ok(bb.height >= 38 && bb.height <= 46, `the waiting box is one row (${bb.height})`);
 		assert.ok(bb.top - c.bottom >= 6 && bb.top - c.bottom <= 10, `the box is about 8px under the card (${bb.top - c.bottom})`);
 		await expect(bar.getByRole("button", { name: "Stop reply" })).toBeVisible();
-		await expect(bar.getByRole("button", { name: "Attachments and message settings" })).toBeVisible();
+		await expect(bar.getByRole("button", { name: "Add", exact: true })).toBeVisible();
 		const row = page.locator("[data-composer-row]");
 		await expect(row.getByRole("button", { name: /^Permissions: Ask first/ })).toBeVisible();
 		assert.ok((await rect(row)).top >= bb.bottom, "the row is under the box");

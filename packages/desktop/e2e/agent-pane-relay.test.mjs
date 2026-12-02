@@ -108,6 +108,9 @@ test("opens an agent tab, drives it while hidden and reads the page", { timeout:
 		assert.equal((await cdp("c1", tab, method)).ok, true, method);
 	await go("c1", tab, `${base}/`);
 	assert.equal(await evaluate("c1", tab, "document.title"), "Fixture");
+});
+
+test("the picture of a page that is not on screen comes back as a PNG", { timeout: 30000 }, async () => {
 	// (Playwright starts Electron with a debugging port of its own, so "the app opens none" is checked by
 	// the source: nothing under src/main adds the switch.)
 	// The picture of a page that is not on screen. Chromium takes about four seconds over the first one of a

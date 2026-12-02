@@ -41,6 +41,8 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await launch(w);
 		await openProject(w);
 		await converse(w, ONE);
+		// A short title leaves room for the project beside it.
+		await expect(bar(w).locator(".conversation-bar-project")).toBeVisible();
 		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		await converse(w, TWO);
@@ -49,16 +51,18 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await expect(w.page.locator(".conversation-tab-list")).toHaveCount(0);
 		await expect(bar(w)).toBeVisible();
 		await expect(frontTitle(w)).toContainText("Explain the second thing");
-		await expect(bar(w).locator(".conversation-bar-project")).toBeVisible();
+		// This title is long: the project label is the one that gives way to it, so it stays in the bar
+		// (it is named for the folder) without being asked to keep room.
+		await expect(bar(w).locator(".conversation-bar-project")).toHaveAttribute("title", /./);
 		assert.equal(await barHeight(w), 36);
 
-		// Every button is 28 px and has a name.
-		const names = ["Changes", "New terminal", "Project files", "Conversation details", "Conversation actions"];
+		// Every pane button is 24 px and has a name.
+		const names = ["Session", "Terminal", "Changes", "Browser", "Files", "View options"];
 		for (const name of names) {
 			const button = bar(w).getByRole("button", { name: new RegExp(`^${name}`) });
 			await expect(button).toBeVisible();
 			const box = await button.boundingBox();
-			assert.ok(box && Math.abs(box.width - 28) < 1 && Math.abs(box.height - 28) < 1, `${name} is 28 px: ${JSON.stringify(box)}`);
+			assert.ok(box && Math.abs(box.width - 24) < 1 && Math.abs(box.height - 24) < 1, `${name} is 24 px: ${JSON.stringify(box)}`);
 		}
 
 		// A click on a sidebar row shows that conversation in place of this one, with no second tab.
@@ -146,7 +150,8 @@ test("Show conversation tabs brings the strip back as it was, and the choice is 
 		const sections = w.page.getByRole("navigation", { name: "Settings sections" });
 		await sections.getByRole("button", { name: "Appearance", exact: true }).click();
 		await w.page.getByRole("switch", { name: "Show conversation tabs" }).check();
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		// Settings is a dialog over the window: closing it leaves the conversation with the strip back.
+		await w.page.getByRole("button", { name: "Close settings" }).click();
 		await expect(w.page.locator(".conversation-tab-list")).toBeVisible({ timeout: T });
 		await expect(w.page.locator(".conversation-bar")).toHaveCount(0);
 		assert.equal(await barHeight(w), 36);
@@ -203,10 +208,11 @@ test("with a terminal in front the chords can return to the conversation", { tim
 		await launch(w);
 		await openProject(w);
 		await converse(w, ONE);
-		await bar(w).getByRole("button", { name: "New terminal" }).click();
+		// Terminal is a pane button in the bar; its pane opens a shell and brings it to the front.
+		await bar(w).getByRole("button", { name: "Terminal", exact: true }).click();
 		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
 		await w.page.keyboard.press("Control+Shift+`");
-		await expect(bar(w).getByRole("button", { name: "Terminals, 2 open" })).toBeVisible({ timeout: T });
+		await expect(w.page.locator("[data-terminal-tab-id]")).toHaveCount(2, { timeout: T });
 		const second = await frontTitle(w).innerText();
 		// Order is conversation, terminal, terminal: next from the last one wraps to the conversation.
 		await w.page.keyboard.press("Control+Tab");

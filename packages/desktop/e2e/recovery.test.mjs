@@ -284,12 +284,13 @@ flow("the graphics setting is a switch, saved on change and applied at the next 
 	// (A headless display has no graphics card, so the switch Electron sets is what shows the setting.)
 	const accelerationOff = () => w.app.evaluate(({ app }) => app.commandLine.hasSwitch("disable-gpu"));
 	assert.equal(await accelerationOff(), false);
+	// The switch is "Use hardware acceleration" in the "Desktop app" section (the old words "Use the graphics card" stay as search words).
 	const openGeneral = async () => {
 		await w.page.getByRole("button", { name: "Settings", exact: true }).click();
 		const nav = w.page.getByRole("navigation", { name: "Settings sections" });
 		await expect(nav).toBeVisible({ timeout: T });
-		await nav.getByRole("button", { name: "General", exact: true }).click();
-		return w.page.getByRole("switch", { name: "Use the graphics card" });
+		await nav.getByRole("button", { name: "Desktop app", exact: true }).click();
+		return w.page.getByRole("switch", { name: "Use hardware acceleration" });
 	};
 	const toggle = await openGeneral();
 	await expect(toggle).toBeChecked({ timeout: T });

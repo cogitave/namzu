@@ -296,7 +296,10 @@ flow(
 		await run.click();
 		await expect(run).not.toBeChecked({ timeout: T });
 		assert.match(readFileSync(join(w.home, "config.yaml"), "utf8"), /disableHooks: true/);
-		await w.page.getByRole("button", { name: "New conversation tab" }).click();
+		// Settings is a dialog over the window: close it, then start a conversation from the sidebar.
+		await w.page.getByRole("button", { name: "Close settings" }).click();
+		await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0, { timeout: T });
+		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		await send(w, "hello two");
 		// The hook fires before the model is asked, so once the second request is in it has had its chance.

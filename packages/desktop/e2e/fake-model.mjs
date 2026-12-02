@@ -152,7 +152,8 @@ function refuse(messages) {
 /** Whether the newest message is the kernel's once-only reminder that changed files were not checked. */
 function isAudit(messages) {
 	const last = messages[messages.length - 1];
-	return last?.role === "user" && textOf(last.content).startsWith("Files were changed in this turn and nothing was run afterwards");
+	// The host may wrap its reminder in a block of its own, so the words are looked for, not the start.
+	return last?.role === "user" && textOf(last.content).includes("Files were changed in this turn and nothing was run afterwards");
 }
 
 /** Which side request this is, by the instruction it carries; `undefined` for the person's own turn. */
@@ -187,11 +188,13 @@ function pick(rules, messages) {
 	// context messages after the person's prompt, so the very last one is not enough.
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role !== "user") continue;
-		const prompt = textOf(messages[i].content);
+		const raw = textOf(messages[i].content);
 		// The host's own reminders (model, environment) are user messages too. The environment one
 		// names the scratch folder, which carries the project's name, so a rule on that name would
 		// claim it instead of the person's prompt.
-		if (prompt.startsWith("<system-reminder")) continue;
+		// A reminder the host puts inside the person's own message is not part of what they wrote.
+		const prompt = raw.replace(/<system-reminder[^>]*>[\s\S]*?<\/system-reminder>/g, "").trim();
+		if (prompt === "" || raw.startsWith("<system-reminder") && prompt === raw) continue;
 		const toolResults = messages
 			.slice(i + 1)
 			.filter((m) => m.role === "tool").length;

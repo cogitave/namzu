@@ -1,11 +1,15 @@
 .composer-permission-menu {
 	width: min(var(--menu-max-width), var(--available-width));
 	max-width: calc(100vw - 16px);
+	/* A window zoomed in far enough that the whole menu does not fit scrolls it rather than leaving the window. */
+	max-height: var(--available-height);
 }
 .composer-permission-panel {
 	display: flex;
 	flex-direction: column;
 	width: 100%;
+	max-height: var(--available-height);
+	overflow-y: auto;
 	padding: var(--menu-padding);
 	overscroll-behavior: contain;
 }

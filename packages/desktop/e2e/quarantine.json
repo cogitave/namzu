@@ -48,6 +48,7 @@
   "ux-toasts-projects-pals.test.mjs": "1 flow(s) red on the 2026-12-02 first run on GitHub: after the app is restarted with a project folder renamed, waiting 60 s for [data-project-missing] found nothing (the sibling missing-folder flows in ux-projects-trust.test.mjs do show it); cause not found yet",
   "ux-transcript-composer.test.mjs": "8 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for  locator('.working:not(.transcript-status-only)')",
   "ux-turn-measures.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: Expected values to be strictly equal:",
-  "ux-usage-limits.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByTestId('usage-limits').locator('[data-row=\"none\"]')"
+  "ux-usage-limits.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByTestId('usage-limits').locator('[data-row=\"none\"]')",
+  "ux-settings-measures.test.mjs": "2 flow(s) measure the full-page Settings (.settings-page, .settings-page-search, a 768 px column, rows of 52 and 68) that the Settings dialog replaced (#1023, #1033): the first reads a null element for the old page's search box, the second finds no General section with one switch on and one off. The measures need a rewrite against the dialog's own sizes, not a selector change"
  }
 }

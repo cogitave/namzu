@@ -146,8 +146,10 @@ test(
 						{ timeout: T },
 					)
 					.toBe(true);
-				const { cols, lines } = snapshot;
-				const longest = Math.max(...lines.map((line) => [...line].length));
+				const { cols, lines, screen } = snapshot;
+				// What the person sees: lines the emulator kept in its scrollback from a wider size are its own
+				// reflow and are not what the program drew for this width.
+				const longest = Math.max(...screen.map((line) => [...line].length));
 				assert.ok(longest <= cols, `${width}px window, ${cols} columns: a line is ${longest} wide`);
 				const rules = lines.filter(isRule).slice(-2);
 				assert.equal(
@@ -207,8 +209,8 @@ test(
 				);
 			}
 			{
-				const { cols, lines } = split;
-				const longest = Math.max(...lines.map((line) => [...line].length));
+				const { cols, screen } = split;
+				const longest = Math.max(...screen.map((line) => [...line].length));
 				assert.ok(longest <= cols, `split, ${cols} columns: a line is ${longest} wide`);
 				assert.ok(cols < Math.min(...seen), `the split pane is narrower than any whole-window width: ${cols}`);
 				seen.push(cols);

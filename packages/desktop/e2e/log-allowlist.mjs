@@ -53,4 +53,34 @@ export const ALLOWED = [
 		reason:
 			"A flow that removes a project leaves the page's last reads (model list, jobs, draft settings) in flight for a conversation of that project, which the host has just let go. It answers that nothing is open for it, and the page, which has moved on, discards the answer.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(pals|configSettings)': Error: Update Namzu to a version that (supports Pals|can connect providers)\./,
+		reason:
+			"The engine delivery flows run a stand-in engine that declares only the project and conversation methods. The host answers a Pals or provider read with its own plain \"Update Namzu\" refusal, which is what it must say to an engine without those methods; the flows test the delivery, not those pages.",
+	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(pals|extensionsCall|configSettings|scheduleJobs|scheduleService)': Error: spawn namzu ENOENT/,
+		reason:
+			"The flow that gives an unpackaged app no feed address and no engine on the path checks that nothing is fetched or started for delivery; the page's own reads then find no program to start and the host reports that.",
+	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:palScreen': Error: The e2e guest has no display\./,
+		reason:
+			"The flow's stand-in Pal computer has no screen on purpose; asking it for one is refused with this text and the row shows its status without a picture.",
+	},
+	{
+		source: "main",
+		pattern: /FATAL:content\/child\/child_thread_impl\.cc:\d+\] Crashing because hung/,
+		reason:
+			"The recovery flows hang or crash the window's renderer on purpose; Chromium's watchdog ends a process that stopped answering and says so with this line. The behaviour under test is what the app does next (reload, then the card).",
+	},
+	{
+		source: "main",
+		pattern: /ERROR:gpu\/command_buffer\/service\/shared_image\/shared_image_manager\.cc:\d+\] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox\./,
+		reason:
+			"A window whose renderer was just ended on purpose leaves one picture request of its last frame with nothing to answer it; the GPU process reports the missing buffer once. Environment of the crash flows, not the app.",
+	},
 ];
