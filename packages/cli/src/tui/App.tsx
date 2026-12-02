@@ -7158,7 +7158,7 @@ function AppBody({
 		if (scopeRef.current) return scopeRef.current
 		const requestedConversationId = initialConversationIdRef.current
 		const owner = tuiPalOwner(ctxRef.current.cwd, ctxRef.current.palId)
-		const sessions = await openSessions(ctxRef.current.cwd, { syncInBackground: true })
+		const sessions = await openSessions(ctxRef.current.cwd)
 		let sessionId: SessionId
 		if (requestedConversationId) {
 			palDefinitionRef.current = await tuiPalDefinition(
@@ -9117,6 +9117,14 @@ function AppBody({
 				return
 			}
 			if (await resumeActiveTurn()) return
+			// The list is read from the session logs the first time anything asks for it;
+			// say so while a person waits, and take the line away when it is read.
+			const loadingId = !palDefinitionRef.current && sessions.index.syncPending
+				? pushMessage('system', 'Loading sessions…')
+				: null
+			const clearLoading = () => {
+				if (loadingId !== null) setMessages((rows) => rows.filter((row) => row.id !== loadingId))
+			}
 			try {
 				const owner = palDefinitionRef.current
 				const recent = owner
@@ -9125,6 +9133,7 @@ function AppBody({
 							id: asSessionId(row.id),
 						}))
 					: await listRecent(sessions, 50)
+				clearLoading()
 				// Don't offer the active (empty/just-started) conversation.
 				const needle = query?.trim() ?? ''
 				const everyone = recent.filter((c) => c.id !== scopeRef.current?.sessionId)
@@ -9167,6 +9176,7 @@ function AppBody({
 				setSelectedResume(0)
 				setPhase('resume')
 			} catch (err) {
+				clearLoading()
 				pushSystem('error', explainFailure(err, 'Could not list conversations.'))
 			}
 		},

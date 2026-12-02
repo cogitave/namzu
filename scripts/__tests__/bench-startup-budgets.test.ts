@@ -24,15 +24,22 @@ const MEASURED = [
 	'help',
 	'exec-request-stdin-pipe',
 	'exec-request-stdin-null',
+	'exec-request-many-logs',
 	'tui-ready',
 	'tui-first-frame',
 	'tui-discovery',
 	'tui-session-ready',
+	'tui-session-ready-many-logs',
 	'resume-request',
 ]
 
 /** Read from the build's start-up record, so they have a wall time and no CPU clock behind them. */
-const PHASES = ['tui-first-frame', 'tui-discovery', 'tui-session-ready']
+const PHASES = [
+	'tui-first-frame',
+	'tui-discovery',
+	'tui-session-ready',
+	'tui-session-ready-many-logs',
+]
 
 test('every measured metric has a positive wall and CPU reference, and nothing else is listed', () => {
 	assert.deepEqual(Object.keys(budgets.metrics).sort(), [...MEASURED].sort())
@@ -45,6 +52,13 @@ test('every measured metric has a positive wall and CPU reference, and nothing e
 			assert.ok(typeof ref === 'number' && ref > 0, `${name}.${key} must be a positive number`)
 		}
 	}
+})
+
+test('a start with thousands of session logs is budgeted no higher than the plain start', () => {
+	const m = budgets.metrics
+	assert.ok(m['exec-request-many-logs'].wallMs <= m['exec-request-stdin-null'].wallMs)
+	assert.ok(m['exec-request-many-logs'].cpuMs <= m['exec-request-stdin-null'].cpuMs)
+	assert.ok(m['tui-session-ready-many-logs'].wallMs <= m['tui-session-ready'].wallMs)
 })
 
 test('a phase of the first frame or of discovery is never budgeted above the session being ready', () => {
