@@ -35,4 +35,16 @@ export const ALLOWED = [
 		reason:
 			"The flows that sign in to a page of the Browser pane serve a /login page that answers 401 on purpose; Chromium reports the status of that load as a console error. The behaviour under test is what the app does with it.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: Namzu is not connected to this project\. Reconnect it, then try again\./,
+		reason:
+			"The flows that remove a project or move its folder leave the page asking for the model list of a project that is no longer connected; the host answers that it is not connected, which is what it must say, and the page shows the project as missing instead.",
+	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:openPal': Error: The Pal's host did not start\./,
+		reason:
+			"The flow makes the Pal's host fail to start on purpose (a start that fails) and checks the page says so and retries; the refusal reaches the page as this rejection.",
+	},
 ];

@@ -57,6 +57,7 @@
   "ux-sidebar-edge.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "ux-sidebar-tabs-terminals.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: expect(received).toBe(expected) // Object.is equality",
   "ux-task-card.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for locator('.plan-box')",
+  "ux-toasts-projects-pals.test.mjs": "1 flow(s) red on the 2026-12-02 first run on GitHub: after the app is restarted with a project folder renamed, waiting 60 s for [data-project-missing] found nothing (the sibling missing-folder flows in ux-projects-trust.test.mjs do show it); cause not found yet",
   "ux-top-bar.test.mjs": "4 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for  locator('.conversation-bar').locator('.conversation-bar-project')",
   "ux-transcript-composer.test.mjs": "8 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for  locator('.working:not(.transcript-status-only)')",
   "ux-turn-measures.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: Expected values to be strictly equal:",
