@@ -113,8 +113,10 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await expect(panel(w).locator('[data-state="running"]')).toHaveCount(0, { timeout: T });
 		await expect(panel(w).locator('[aria-label="Background tasks"]')).toContainText("1 finished", { timeout: T });
 		await panel(w).getByRole("button", { name: /1 finished/ }).click();
-		await expect(panel(w).locator('[data-state="finished"]')).toHaveCount(1);
-		await expect(panel(w).locator('[data-state="finished"]')).toContainText("Stopped");
+		// The finished count opens the Background tasks pane, which lists what ended and how.
+		const tasks = w.page.getByTestId("tasks-pane");
+		await expect(tasks).toBeVisible({ timeout: T });
+		await expect(tasks.locator('[data-section="finished"]')).toContainText("Stopped", { timeout: T });
 		await shot(w, "panel-finished-open");
 
 		// Collapsed and remembered across a reload; narrow windows give the room back.
