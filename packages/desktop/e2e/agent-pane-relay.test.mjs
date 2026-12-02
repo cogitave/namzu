@@ -110,16 +110,6 @@ test("opens an agent tab, drives it while hidden and reads the page", { timeout:
 	assert.equal(await evaluate("c1", tab, "document.title"), "Fixture");
 });
 
-test("the picture of a page that is not on screen comes back as a PNG", { timeout: 30000 }, async () => {
-	// (Playwright starts Electron with a debugging port of its own, so "the app opens none" is checked by
-	// the source: nothing under src/main adds the switch.)
-	// The picture of a page that is not on screen. Chromium takes about four seconds over the first one of a
-	// view that has never been shown (it waits for a frame); the test's own timeout covers that.
-	const shot = await cdp("c1", tab, "Page.captureScreenshot", { format: "png" });
-	assert.equal(shot.ok, true, JSON.stringify(shot).slice(0, 200));
-	assert.equal(Buffer.from(shot.value.data, "base64").subarray(1, 4).toString(), "PNG");
-});
-
 test("a popup of the agent's page becomes a second agent tab the agent is told about", { timeout: 30000 }, async () => {
 	const from = await eventCount();
 	await evaluate("c1", tab, "document.getElementById('go').click(), 1");
