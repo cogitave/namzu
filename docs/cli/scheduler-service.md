@@ -235,6 +235,38 @@ folder when the wait began, is queued on disk and started by the daemon that
 takes over. The wait
 lasts as long as the longest run in progress.
 
+### Installing from a new copy of the CLI
+
+A versioned install, or a different node version manager folder, puts the CLI
+in a new place. Run `namzu schedule service install` from the new copy and the
+daemon that is already running moves over by itself: besides the installed CLI,
+each tick compares the entry point and node recorded in `schedule/service.json`
+(`binPath`, `nodePath`) with the ones the daemon runs. When they differ it
+drains exactly as above and exits 0, and the supervisor starts the new pinned
+command. After that restart the two are equal, so it does not drain again.
+
+The check stays quiet, and the daemon keeps running, when there is no manifest
+(a daemon started by hand), when the manifest is for another home, when it
+cannot be read or parsed (logged once, with the reason, until it reads again),
+and when the entry point or node it names does not exist.
+
+What `install` does to the running daemon depends on the supervisor:
+
+- **systemd**: rewrites the unit and runs `daemon-reload` and `enable --now`;
+  a unit that is already active is not restarted, so the daemon finishes its
+  runs, exits 0 and `Restart=always` starts the new `ExecStart`.
+- **Windows task and the WSL Windows task**: `schtasks /Create /F` replaces the
+  task definition and `/Run` is a no-op while an instance runs
+  (`MultipleInstancesPolicy` is `IgnoreNew`). The daemon exits 0 after its
+  runs and the five-minute repetition starts the new command.
+- **launchd**: a loaded agent keeps the command it was loaded with, so `install`
+  boots it out and loads the new plist. That stops the daemon at once, but its
+  runs are separate processes that survive (`AbandonProcessGroup`) and the new
+  daemon adopts them; nothing drains.
+
+The manifest is written last, after the supervisor's own definition, so a
+daemon never exits before the supervisor knows what to start.
+
 ## Named services
 
 Every `schedule` command acts on the scheduler of the current `NAMZU_HOME`. To stop,
