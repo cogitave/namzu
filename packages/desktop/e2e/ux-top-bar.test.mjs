@@ -84,6 +84,8 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await expect(frontTitle(w)).toContainText("Explain the second thing");
 		// The chord is dropped while a conversation loads: wait for its reply to be on the page.
 		await expect(w.page.getByText("Second answer.")).toBeVisible({ timeout: T });
+		// The bar's pane buttons are disabled while a conversation loads, and so is every chord: wait for them.
+		await expect(bar(w).getByRole("button", { name: "Terminal", exact: true })).toBeEnabled({ timeout: T });
 		await w.page.keyboard.press("Control+w");
 		await expect(w.page.getByText("Second answer.")).toHaveCount(0, { timeout: T });
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });

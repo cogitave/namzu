@@ -68,7 +68,7 @@ const measure = (w) =>
 			await card.getByRole("button", { name: "Accept", exact: true }).click();
 			await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
 			// Changes is a pane tile (a labelled region) that the result line and the Panes toolbar open.
-			await w.page.locator('button[data-pane-button="changes"]').click();
+			await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
 			await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 			const count = 7;
 			for (let index = 0; index < count; index++) {
