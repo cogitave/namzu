@@ -99,9 +99,13 @@ const pillVisible = async (w) => (await pillWindow(w))?.visible === true;
 const screenCard = (w) => w.page.getByRole("region", { name: "Permission to act" });
 const appCard = (w) => w.page.getByRole("region", { name: "Use of an app" });
 
+// The computer tool loads on demand: the model asks for it by name before the first call.
+const LOAD_COMPUTER = { tool: "search_tools", args: { query: "select:computer_use" } };
+
 const LOOK_AND_CLICK = {
 	match: /use the screen/i,
 	steps: [
+		LOAD_COMPUTER,
 		{ tool: "computer_use", args: { type: "screenshot" } },
 		{ tool: "computer_use", args: { type: "mouse_click", at: { x: 100, y: 60 } } },
 		{ tool: "computer_use", args: { type: "mouse_click", at: { x: 110, y: 70 } } },
@@ -194,6 +198,7 @@ flow("Stop in the pill stops the turn like the stop button", { rules: [LOOK_AND_
 const MANY_CLICKS = {
 	match: /click a lot/i,
 	steps: [
+		LOAD_COMPUTER,
 		{ tool: "computer_use", args: { type: "screenshot" } },
 		...Array.from({ length: 11 }, (_, i) => ({
 			tool: "computer_use",
@@ -292,6 +297,7 @@ const ASKS_A_QUESTION = {
 const USES_SCREEN_THEN_ASKS = {
 	match: /use the screen and ask/i,
 	steps: [
+		LOAD_COMPUTER,
 		{ tool: "computer_use", args: { type: "screenshot" } },
 		{ text: "Which window should I use?" },
 	],

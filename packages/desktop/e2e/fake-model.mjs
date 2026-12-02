@@ -83,6 +83,9 @@ export async function startFakeModel(rules = [], options = {}) {
 			}
 			const step = pick(rules, parsed.messages ?? []);
 			const emit = () => respond(res, parsed, step);
+			// A step may take real time to answer (`delayMs`), so a flow that needs the turn to have run for a while
+			// before a step begins gets it from the model, and the wait is the same on a slow machine or a fast one.
+			if (step.delayMs && !step.hold) return void setTimeout(emit, step.delayMs);
 			if (step.hold) {
 				const entry = holds.get(step.hold) ?? { released: false, waiters: [] };
 				holds.set(step.hold, entry);

@@ -396,9 +396,9 @@ flow(
 				match: /five steps/i,
 				steps: [
 					{ tool: "read", args: { path: "a.txt" } },
-					// The model's second answer is parked until the flow has moved the page's clock on, so the turn's
-					// total is already ahead of the step that follows (the step's own seconds show only when they differ).
-					{ tool: "read", args: { path: "b.txt" }, hold: "gap" },
+					// The model takes 2.5 s over this answer, so the turn is more than two seconds old when the last step
+					// begins: the step's own seconds show only when they differ from the turn's.
+					{ tool: "read", args: { path: "b.txt" }, delayMs: 2500 },
 					{ tool: "read", args: { path: "c.txt" } },
 					{ tool: "read", args: { path: "d.txt" } },
 					{
@@ -445,11 +445,7 @@ flow(
 
 		// 2. A running step has its own seconds beside the total, and the last two steps stay in view.
 		await w.page.getByRole("button", { name: "New conversation" }).first().click();
-		const asked = w.model.requests.length;
 		await ask(w, "do the five steps now");
-		await expect.poll(() => w.model.requests.length, { timeout: T }).toBeGreaterThanOrEqual(asked + 2);
-		await w.page.clock.fastForward(5_000);
-		w.model.release("gap");
 		await card(w).waitFor({ timeout: T });
 		await card(w).getByRole("button", { name: "Accept", exact: true }).click();
 		await only(async () => {
