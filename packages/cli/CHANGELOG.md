@@ -1,5 +1,67 @@
 # @namzu/cli
 
+## 62.1.0
+
+### Minor Changes
+
+- 1da3f30: A hook entry may name a tool on a connected tool server.
+
+  ```json
+  {
+    "type": "mcp_tool",
+    "server": "policy",
+    "tool": "check_command",
+    "arguments": { "strict": true },
+    "onFailure": "block"
+  }
+  ```
+
+  `server` is the server's name in the tool-server config and `tool` is the name that server itself reports (no `mcp__` prefix); `arguments` is the one JSON object the tool is called with, and absent means none. The text of the tool's answer is read as the hook's answer exactly as a command's stdout is, so a JSON object the tool returns can refuse the action, or carry `additionalContext`, `systemMessage` and the other fields a hook may answer with.
+
+  A hook that consults a tool no longer has to shell out to a separate client, and a tool that cannot be called is the hook failing: with `onFailure: block` the action the event guards is refused. The call is made through the caller a host supplies as `mcpToolCall` in the options of `attachShellHooks` (`ShellHookMcpToolCaller`); the CLI wires it to the session's own tool servers, so each server's `allow` and `deny` lists still decide what may be called and a server that asks for approval before use is not called. A host that supplies no caller counts the entry as a failure rather than passing the action through.
+
+  Reading the common hook contract's `hooks` block in the CLI now accepts this kind too, and a kind it does not have says so naming `mcp_tool` among the ones it does.
+
+- 9642d5d: A managed Git worktree is kept when another running session or subagent is
+  working in it, instead of being removed with `worktree remove --force` and
+  taking that session's uncommitted files with it.
+
+  `GitWorktreeDriver.dispose` asks who is working in the checkout before it
+  removes anything, and throws `WorkspaceInUseError`, naming the checkout and the
+  folder the other session works in, when a live holder remains. A path nothing
+  holds is removed exactly as before. The answer comes from a new
+  `WorkspaceHoldStore` (`DiskWorkspaceHoldStore`, records under
+  `<NAMZU_HOME>/workspace-holds`, a holder whose process is gone is not counted),
+  and the driver takes one through the new `GitWorktreeDriverConfig.holds`
+  option.
+
+  The CLI records a holding when a session starts inside a managed checkout, when
+  a one-shot `namzu exec` run works in one, and while a delegated child works in
+  one, so the child's own cleanup and any other removal see it. A child lets go
+  of its holding when it ends, whether or not its checkout is kept, so a kept
+  checkout is not refused later for a session that is no longer running.
+  `ManagedWorktrees` gains `checkoutAt`, `hold` and `holders`,
+  and `holdSessionCheckout` is exported for a launch that wants the same record.
+
+### Patch Changes
+
+- 9642d5d: `namzu eval --out` now refuses an empty or whitespace-only path with a message that names the flag and an exit code of 3, instead of resolving it against the working directory and then failing in `writeFile` with a bare filesystem error. Nothing to change on your side unless a script relied on the empty value being ignored, which now reports a usage error.
+- 9642d5d: Stop a status line command that prints past the output cap. The cap was only a limit on what was kept in memory: a command that kept printing was left running until the ten-minute deadline or until the next run aborted it, so a broken `statusLine.command` held a stale row and a live process for minutes. The command is now stopped as soon as its output passes 64 KiB, and the line is drawn from what it had already written.
+- 1da3f30: `/status` names each marketplace whose catalogue no update ever fetches — a source `plugins.blockedMarketplaces` or `plugins.allowedMarketplaces` refuses, or one pinned at a commit — with the sentence `namzu plugin marketplace update` prints for it, so an operator can see which catalogues go stale without trying an update. The row is absent when every marketplace is one a refresh would update, and nothing to change on your side.
+- 91de568: A saved setting or project file that no longer fits what this version expects no longer stops Namzu: the config registry keeps the keys that are still valid, drops the one that is not and warns once with the file and key, and a project file the session store cannot read is skipped instead of failing the lookup. Desktop reads engine replies it does not fully know without failing the list: an unknown status or state shows as unknown, one unreadable row is dropped, and an engine validation error is shown as one plain sentence. Nothing to change on your side.
+- Updated dependencies [9642d5d]
+- Updated dependencies [9642d5d]
+- Updated dependencies [9642d5d]
+- Updated dependencies [1da3f30]
+- Updated dependencies [9642d5d]
+- Updated dependencies [1da3f30]
+- Updated dependencies [9642d5d]
+- Updated dependencies [1da3f30]
+- Updated dependencies [1da3f30]
+- Updated dependencies [91de568]
+- Updated dependencies [9642d5d]
+  - @namzu/sdk@71.1.0
+
 ## 62.0.1
 
 ### Patch Changes

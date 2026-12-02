@@ -80,6 +80,7 @@ const DIRECT_PUSH_EXEMPT = new Map([
 	['Process-level regression tests', 'spawns real processes one at a time, deliberately unparallelised'],
 	['Pre-publish consumer install check', 'already runs in release.yml, gated to the version commit'],
 	['Build the Windows helper', 'needs a windows-latest runner and builds two targets; release.yml is one ubuntu job, and the Rust format, lint and test gates above do run on both paths'],
+	['Desktop end-to-end flows', 'drives the real Electron app on a virtual display in four shards, about the cost of the CLI suite; a push the validated-tree record does not cover still runs the unit suites and every other gate here'],
 	['Test the Windows helper', 'runs the helper on a windows-latest runner; same reason as the build'],
 ])
 

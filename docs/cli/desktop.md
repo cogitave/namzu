@@ -98,8 +98,11 @@ The installed app is self-contained under `resources/`:
   `package.json`, listed in `RUNTIME_DEPENDENCIES` in `scripts/stage-installer.mjs`. tsc emits bare
   imports and nothing bundles main, so a package imported as a value from `src/main` (such as
   `@namzu/computer-use`) must be in that list and under `dependencies` in `package.json`; a test
-  fails otherwise. A `workspace:*` range is written as the sibling package's own version, and staging
-  stops unless `node_modules/@namzu/computer-use/dist/index.js` is in the staged app.
+  fails otherwise. A `workspace:*` sibling is packed from this workspace with `pnpm pack` into
+  `siblings/` and installed from that archive (`file:siblings/<name>.tgz`), never from the registry, so
+  the app carries the code it was built with even when that version is not published yet (a version
+  bump before its publish, a dry run of an unreleased change). Staging stops unless
+  `node_modules/@namzu/computer-use/dist/index.js` is in the staged app.
 
 - `cli/` is `@namzu/cli` with its workspace and npm dependencies as a flat, link-free
   `node_modules`. `app.isPackaged` makes the app run `resources/cli/dist/bin.js` on

@@ -1,7 +1,7 @@
 // NAMZU_DESKTOP_CLI for the e2e world: patch fetch so the chat-completions driver talks to
 // the scripted local server, then hand over to the real CLI. Electron strips
 // NODE_OPTIONS from its own environment, so a --require preload cannot be used.
-import { existsSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, watch, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -20,6 +20,16 @@ if (process.argv[2] === "hooks" && process.env.NAMZU_E2E_NO_HOOKS_COMMAND) {
 	process.exit(2);
 }
 createRequire(import.meta.url)("./redirect-fetch.cjs");
+// The world reads what the engine host wrote to stderr after the flow, to fail on an error line (log-check.mjs).
+if (process.env.NAMZU_E2E_STDERR_FILE) {
+	const write = process.stderr.write.bind(process.stderr);
+	process.stderr.write = (chunk, ...rest) => {
+		try {
+			appendFileSync(process.env.NAMZU_E2E_STDERR_FILE, typeof chunk === "string" ? chunk : Buffer.from(chunk));
+		} catch {}
+		return write(chunk, ...rest);
+	};
+}
 // A flow about the sign-in card for a page in the Browser pane: the engine that would say so is not under
 // test here, so the one answer that carries a handoff is rewritten to name the pane. Nothing else changes.
 if (process.env.NAMZU_E2E_HANDOFF_WINDOW === "pane") {

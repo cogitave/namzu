@@ -28,6 +28,7 @@ const EXEMPT = [
 	'Process-level regression tests',
 	'Build the Windows helper',
 	'Test the Windows helper',
+	'Desktop end-to-end flows',
 ]
 
 function workflow(stepList, { preamble = '', jobKeys = '', trailer = '' } = {}) {

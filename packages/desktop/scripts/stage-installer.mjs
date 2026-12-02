@@ -21,6 +21,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -67,19 +68,20 @@ export const STAGED_SIBLING_FILES = [
 ]
 
 /**
- * The version each runtime dependency is installed at. A `workspace:*` range means nothing to npm,
- * which installs the staged app, so it becomes the sibling package's own version (read through
- * `siblingVersion(name)`), the one published to the registry.
+ * What each runtime dependency is installed from. A `workspace:*` range means nothing to npm, which
+ * installs the staged app, so it becomes what `sibling(name)` names: an archive packed from this
+ * workspace (`file:siblings/<name>.tgz`, see packSibling). The app then carries the code it was built
+ * with, whether or not that version is on the registry yet, as a version bump before the publish is not.
  */
-export function runtimeDependencyVersions(desktop, siblingVersion) {
+export function runtimeDependencyVersions(desktop, sibling) {
 	return Object.fromEntries(
 		RUNTIME_DEPENDENCIES.map((name) => {
 			const range = desktop.dependencies?.[name]
 			if (!range) throw new Error(`${name} is not a dependency of @namzu/desktop.`)
 			if (!range.startsWith('workspace:')) return [name, range]
-			const version = siblingVersion(name)
-			if (!version) throw new Error(`${name} is a workspace package with no version.`)
-			return [name, version]
+			const spec = sibling(name)
+			if (!spec) throw new Error(`${name} is a workspace package with no version.`)
+			return [name, spec]
 		}),
 	)
 }
@@ -177,6 +179,24 @@ function workspaceVersion(name) {
 		if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8')).version
 	}
 	return undefined
+}
+
+/**
+ * Pack a sibling package from this workspace into <dest> with `pnpm pack`, which writes the archive npm
+ * would publish (its `files`, and `workspace:` ranges turned into versions), and return the archive's
+ * file name. `pack(folder, dest)` is the packing step; tests pass their own.
+ */
+export function packSibling(folder, dest, pack = defaultPack) {
+	const before = new Set(readdirSync(dest))
+	pack(folder, dest)
+	const made = readdirSync(dest).filter((file) => file.endsWith('.tgz') && !before.has(file))
+	if (made.length !== 1)
+		throw new Error(`Packing ${folder} made ${made.length} archives in ${dest}; expected one.`)
+	return made[0]
+}
+
+function defaultPack(folder, dest) {
+	execFileSync('pnpm', ['pack', '--pack-destination', dest], { cwd: folder, stdio: ['ignore', 'ignore', 'inherit'] })
 }
 
 /** Throws when the staged app at <out> lacks a sibling package's entry file. */
@@ -314,10 +334,12 @@ async function main() {
 	mkdirSync(out, { recursive: true })
 
 	// 1. The app project: package.json is generated, so its version is the package's own.
-	const dependencies = runtimeDependencyVersions(desktop, (name) => {
-		const folder = join(repoRoot, 'packages', name.replace(/^@namzu\//, ''))
-		return JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).version
-	})
+	const siblings = join(out, 'siblings')
+	mkdirSync(siblings, { recursive: true })
+	const dependencies = runtimeDependencyVersions(
+		desktop,
+		(name) => `file:siblings/${packSibling(join(repoRoot, 'packages', name.replace(/^@namzu\//, '')), siblings)}`,
+	)
 	writeFileSync(
 		join(out, 'package.json'),
 		`${JSON.stringify(
