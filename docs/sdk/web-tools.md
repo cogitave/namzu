@@ -65,6 +65,23 @@ which `proxyConfigured(env, host)` reads from `HTTPS_PROXY` or `HTTP_PROXY` hold
 this machine cannot resolve is not refused, since the proxy resolves it; a literal address,
 and a name that does resolve here to a private address, still are.
 
+**The connection goes to the address that was checked.** A name is resolved once per hop, the
+first address and each redirect, and the request connects to those addresses: a name that
+answers with a public address to the check and a private one to a second lookup (DNS
+rebinding) has no second answer to give. `checkedAddresses(hostname, options)` is
+`privateAddressProblem` that also returns the addresses it looked at; `pinnedFetch(url, init, addresses)`
+sends one request to them with a `lookup` that never asks DNS, keeping the URL's name for the
+`Host` header and TLS (SNI and the certificate check stay on the name), and `pinnedLookup`
+is the `lookup` itself. `GuardedFetchProvider` (`web_fetch`), the hooks module's
+`$.http.fetch` and a plugin or catalog download all use them; a host that passes its own
+`fetch` is handed the checked addresses as `pinnedAddresses` in the request init, and
+pins in its own client or accepts the gap. Two cases are not pinned: a request that goes
+through a proxy (`HTTPS_PROXY`, `HTTP_PROXY`, unless `NO_PROXY` names the host) is
+resolved by the proxy and keeps the platform `fetch`, with its proxy and client-certificate
+setup; and `git clone` of a plugin source, which resolves the name in its own process
+and is checked once before it starts. The pinned transport does not use the
+client certificate setting (`NAMZU_CLIENT_CERT`), which the platform `fetch` presents.
+
 ## What `web_search` takes
 
 | Field | |

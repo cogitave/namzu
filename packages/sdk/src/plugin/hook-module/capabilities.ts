@@ -14,7 +14,11 @@ import {
 } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
-import { privateAddressProblem, proxyConfigured } from '../../connector/web/guarded-fetch.js'
+import {
+	checkedAddresses,
+	pinnedFetch,
+	proxyConfigured,
+} from '../../connector/web/guarded-fetch.js'
 import type { Logger } from '../../utils/logger.js'
 
 /** The most one read, one output stream or one answer body may hold. */
@@ -457,14 +461,25 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		// not be followed there.
 		let response: Response
 		for (let hop = 0; ; hop++) {
-			await assertReachable(parsed, deadline)
-			response = await fetchImpl(parsed, {
-				method,
-				headers,
-				...(body !== undefined ? { body } : {}),
-				redirect: 'manual',
-				signal: deadline,
-			})
+			const pinned = await assertReachable(parsed, deadline)
+			// The connection goes to the addresses that were checked, with the name kept for
+			// `Host` and TLS, so a name that answers differently the second time has no second
+			// answer to give. A host that supplies its own `fetch` is handed them as `pinnedAddresses`.
+			response =
+				pinned !== undefined && options.fetch === undefined
+					? await pinnedFetch(
+							parsed,
+							{ method, headers, ...(body !== undefined ? { body } : {}), signal: deadline },
+							pinned,
+						)
+					: await fetchImpl(parsed, {
+							method,
+							headers,
+							...(body !== undefined ? { body } : {}),
+							redirect: 'manual',
+							signal: deadline,
+							...(pinned !== undefined ? { pinnedAddresses: pinned } : {}),
+						} as RequestInit)
 			const location = response.headers.get('location')
 			if (response.status < 300 || response.status >= 400 || location === null) break
 			await response.body?.cancel().catch(() => undefined)
@@ -504,7 +519,10 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 	}
 
 	/** Refuse an address a module may not reach: not https, or inside this machine's own network. */
-	const assertReachable = async (target: URL, signal: AbortSignal): Promise<void> => {
+	const assertReachable = async (
+		target: URL,
+		signal: AbortSignal,
+	): Promise<readonly string[] | undefined> => {
 		if (target.protocol !== 'https:' && target.protocol !== 'http:') {
 			throw new Error(`${target.protocol} is not http or https`)
 		}
@@ -512,13 +530,16 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		if (target.protocol === 'http:' && !(options.allowLoopbackHttp === true && loopback)) {
 			throw new Error(`${target.hostname}: only https addresses are fetched`)
 		}
-		if (options.allowLoopbackHttp === true && loopback) return
-		const problem = await privateAddressProblem(target.hostname, {
+		if (options.allowLoopbackHttp === true && loopback) return undefined
+		const proxied = options.proxied ?? proxyConfigured(process.env, target.hostname)
+		const { problem, addresses } = await checkedAddresses(target.hostname, {
 			...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
-			proxied: options.proxied ?? proxyConfigured(process.env, target.hostname),
+			proxied,
 			signal,
 		})
 		if (problem !== undefined) throw new Error(`${target.hostname} was not fetched: ${problem}`)
+		// Behind a proxy the proxy resolves the name and there is nothing to pin.
+		return proxied || addresses.length === 0 ? undefined : addresses
 	}
 	const allowedCalls =
 		options.allowedCalls === undefined ? undefined : new Set(options.allowedCalls)
