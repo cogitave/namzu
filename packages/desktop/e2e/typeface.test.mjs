@@ -236,7 +236,7 @@ flow(
 		assert.doesNotMatch(stacks.mono, /Geist/);
 		assert.match(stacks.terminal, /^"Geist Mono"/);
 		assert.doesNotMatch(stacks.body, /Geist/);
-		assert.equal(await w.page.evaluate(() => localStorage.getItem("namzu.interface-font")), "system");
+		// The choice is kept by the app (its view state), not in the page's own storage: the reload below shows it held.
 
 		// Back to the conversation: the same nodes are now drawn in the platform's fonts.
 		await w.page.getByRole("button", { name: "Close settings" }).click();

@@ -76,10 +76,17 @@ flow("the navigation controls offer only places that exist, open and collapsed",
 	await expect(w.page.locator(".navigation-rail")).toBeVisible({ timeout: T });
 	await expect(nav.getByRole("button", { name: "Home" })).toBeVisible({ timeout: T });
 	await expect(nav.getByRole("button", { name: "Settings" })).toBeVisible();
-	for (const gone of ["Spaces", "Scheduled", "Plugins"])
+	await expect(nav.getByRole("button", { name: "Extensions" })).toBeVisible({ timeout: T });
+	for (const gone of ["Spaces", "Plugins"])
 		assert.equal(await nav.getByRole("button", { name: gone }).count(), 0, `${gone} is not offered`);
-	await expect(nav.getByRole("button", { name: "Extensions" })).toBeVisible();
-	assert.equal(await nav.getByRole("button").count(), 4, "Home, Extensions, Customize and Settings only");
+	// Scheduled is a page of its own now (Scheduled page, run now, pause, resume, delete), so the rail offers it.
+	// Everything the rail offers is a place that exists: search, Extensions, Scheduled, Customize and Settings.
+	const offered = await nav.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()));
+	assert.deepEqual(
+		offered.sort(),
+		["Customize", "Extensions", "Home", "Scheduled", "Search conversations", "Settings"].sort(),
+		"the rail offers Home, search, Extensions, Scheduled, Customize and Settings only",
+	);
 	await shot(w, "rail");
 });
 

@@ -75,13 +75,7 @@ async function messageKiro(world) {
 	const approval = page.getByRole("region", { name: "Permission to act" });
 	await expect(approval).toBeVisible({ timeout: 60000 });
 	await approval.getByRole("button", { name: /Accept/ }).click();
-	const receipts = page.getByRole("list", { name: "Messages sent to Pals" });
-	// DIAG (temporary): say what is on screen when the receipts never come.
-	await receipts.waitFor({ timeout: 45000 }).catch(async () => {
-		console.error("DIAG body:", (await page.locator("body").innerText()).slice(0, 3000));
-		console.error("DIAG requests:", world.model.requests.length, JSON.stringify(world.model.requests.at(-1)?.messages ?? []).slice(-1500));
-	});
-	return receipts;
+	return page.getByRole("list", { name: "Messages sent to Pals" });
 }
 
 function rules(palId) {
@@ -89,6 +83,8 @@ function rules(palId) {
 		{
 			match: /ask kiro to check the note/i,
 			steps: [
+				// The Pal tools load on demand: the model asks for the tool by name, then calls it.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: BODY } },
 				{ text: "I sent Kiro your request." },
 			],

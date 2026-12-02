@@ -1,15 +1,3 @@
-		await w.page.evaluate(() => {
-			window.__headingShifts = 0;
-			const count = (entries) => {
-				const heading = document.querySelector("[data-composer-heading]");
-				for (const entry of entries) {
-					if (entry.sources?.some((source) => source.node && heading?.contains(source.node))) window.__headingShifts += 1;
-				}
-			};
-			window.__headingObserver = new PerformanceObserver((list) => count(list.getEntries()));
-			window.__headingObserver.observe({ type: "layout-shift", buffered: false });
-			window.__flushHeadingShifts = () => count(window.__headingObserver.takeRecords());
-		});
 // The input box and the home screen obey the layout numbers, measured in the real app: the empty box is
 // one row 44 high with 12 corners, the send control exists only when there is something to send, the row
 // is 24 high, sits 8 under the box and ends 8 above the window's edge with its first and last content 10
@@ -299,12 +287,15 @@ test("the home heading does not move when the box grows", { timeout: 280000 }, a
 		// frame: the browser reports a layout shift of the heading if any frame drew it elsewhere.
 		await w.page.evaluate(() => {
 			window.__headingShifts = 0;
-			new PerformanceObserver((list) => {
+			const count = (entries) => {
 				const heading = document.querySelector("[data-composer-heading]");
-				for (const entry of list.getEntries()) {
+				for (const entry of entries) {
 					if (entry.sources?.some((source) => source.node && heading?.contains(source.node))) window.__headingShifts += 1;
 				}
-			}).observe({ type: "layout-shift", buffered: false });
+			};
+			window.__headingObserver = new PerformanceObserver((list) => count(list.getEntries()));
+			window.__headingObserver.observe({ type: "layout-shift", buffered: false });
+			window.__flushHeadingShifts = () => count(window.__headingObserver.takeRecords());
 		});
 		await input.fill("one\ntwo\nthree\nfour");
 		await expect.poll(() => w.page.evaluate(() => document.querySelector('[data-slot="composer-host"]').getBoundingClientRect().height), { timeout: T }).toBeGreaterThan(100);
