@@ -521,7 +521,9 @@ flow(
 		await openProject(w);
 		await enableTerminalDebug(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
-		await resize(w, 900, 720);
+		// 900 px leaves the strip about 60 px beside the 288 px sidebar and the header buttons, less than one tab;
+		// 1280 px gives it room for a few tabs, and eight terminals still do not fit.
+		await resize(w, 1280, 720);
 		for (let index = 0; index < 8; index++) {
 			await newTerminal(w);
 			await expect(terminalTabs(w)).toHaveCount(index + 1, { timeout: T });
@@ -731,24 +733,29 @@ flow(
 		await send(w, "long answer please");
 		await expect(w.page.getByText("Line 160 of a long answer.")).toBeVisible({ timeout: T });
 		const scroller = () => w.page.locator(".transcript, [data-transcript]").first();
-		await scroller().evaluate((node) => {
-			node.scrollTop = 1200;
-		});
-		await expect.poll(() => scroller().evaluate((node) => Math.round(node.scrollTop))).toBe(1200);
-		// The position is kept with the conversation's view as soon as the reader stops.
+		// A reader scrolling up leaves the end of the reply; setting scrollTop from a script does not count as one
+		// (the transcript keeps following), so the wheel is used.
+		await scroller().hover();
+		await w.page.mouse.wheel(0, -3000);
+		const farFromEnd = () =>
+			scroller().evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop > 1500);
+		await expect.poll(farFromEnd).toBe(true);
+		// The position is kept with the conversation's view as soon as the reader stops: what is saved is where the view rests.
 		await expect
 			.poll(() =>
-				w.page.evaluate(() =>
-					Object.values(localStorage).some((value) => /"scrollTop":1200\b/.test(value)),
-				),
+				w.page.evaluate(() => {
+					const top = Math.round(document.querySelector(".transcript, [data-transcript]").scrollTop);
+					return Object.values(localStorage).some((value) => value.includes(`"scrollTop":${top}`));
+				}),
 			)
 			.toBe(true);
+		const left = await scroller().evaluate((node) => Math.round(node.scrollTop));
 		await relaunch(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		try {
 			await expect
-				.poll(() => scroller().evaluate((node) => Math.round(node.scrollTop)), { timeout: 15000 })
-				.toBeGreaterThan(1000);
+				.poll(() => scroller().evaluate((node) => Math.abs(Math.round(node.scrollTop) - left) < 50), { timeout: 15000 })
+				.toBe(true);
 		} catch (error) {
 			console.log(
 				"DEBUG",

@@ -613,7 +613,7 @@ flow(
 			toolRow(w, "Couldn’t read missing.txt: file not found"),
 		).toBeVisible();
 		await expect(
-			toolRow(w, "Namzu tried a tool it doesn’t have (ls)"),
+			toolRow(w, "Namzu couldn’t use that tool (ls)"),
 		).toBeVisible();
 		await expect(toolRow(w, "Edited a.ts")).toBeVisible();
 		await expect(toolRow(w, "Edited a.ts")).toContainText("+2");
