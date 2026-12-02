@@ -1,5 +1,5 @@
 // With a terminal in front of a conversation (hidden tab strip), the tab chords can return to the conversation.
-// Split from ux-top-bar.test.mjs, whose other flows follow the one-bar UI and run; this one is in quarantine.json.
+// Split from ux-top-bar.test.mjs.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test e2e/ux-top-bar-terminal.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -19,11 +19,13 @@ test("with a terminal in front the chords can return to the conversation", { tim
 		await openProject(w);
 		await send(w, ONE);
 		await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
-		// The Terminal pane button opens a shell, which comes to the front with its own title.
+		// The Terminal pane button opens a shell in the pane; the conversation stays in front.
 		await bar(w).getByRole("button", { name: "Terminal", exact: true }).click();
-		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
+		await expect(w.page.getByRole("tablist", { name: "Terminals" }).getByRole("tab")).toHaveCount(1, { timeout: T });
+		await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
+		// A second shell (Ctrl+Shift+`) opens in front of the conversation with its own title.
 		await w.page.keyboard.press("Control+Shift+`");
-		await expect(w.page.getByRole("tablist", { name: "Terminals" }).getByRole("tab")).toHaveCount(2, { timeout: T });
+		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
 		const second = await frontTitle(w).innerText();
 		// Order is conversation, terminal, terminal: next from the last one wraps to the conversation.
 		await w.page.keyboard.press("Control+Tab");
