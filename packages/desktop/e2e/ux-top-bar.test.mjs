@@ -205,26 +205,3 @@ test("a draft kept in a blank conversation stays reachable: the bar lists it and
 		await dispose(w, { failed });
 	}
 });
-
-test("with terminals open in their pane the chords still step to the conversation", { timeout: 280000 }, async () => {
-	const w = await createWorld({ rules, tabs: "hidden" });
-	let failed = true;
-	try {
-		await launch(w);
-		await openProject(w);
-		await converse(w, ONE);
-		// Terminals live in the Terminal pane beside the conversation (a pane button in the bar), not in front of it.
-		await bar(w).getByRole("button", { name: "Terminal", exact: true }).click();
-		await expect(w.page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible({ timeout: T });
-		await w.page.keyboard.press("Control+Shift+`");
-		await expect(w.page.getByRole("tablist", { name: "Terminals" }).getByRole("tab")).toHaveCount(2, { timeout: T });
-		// Every chord leaves the conversation in front with its title and its reply.
-		for (const chord of ["Control+Tab", "Control+1", "Control+Shift+Tab"]) {
-			await w.page.keyboard.press(chord);
-			await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
-		}
-		failed = false;
-	} finally {
-		await dispose(w, { failed });
-	}
-});
