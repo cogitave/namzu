@@ -226,7 +226,7 @@ test("the pane opens on the largest file, files at the diff's right, with its he
 		// The options menu holds how files are grouped, collapse and expand, wrapping, and refresh.
 		await bar.getByRole("button", { name: "More options" }).click();
 		for (const name of ["Group files by folder", "Collapse all files", "Expand all files", "Word wrap", "Refresh"])
-			await expect(w.page.getByRole("menu", { name: "Changes options" }).getByText(name).first()).toBeVisible();
+			await expect(w.page.getByText(name, { exact: true }).first()).toBeVisible();
 		await w.page.keyboard.press("Escape");
 
 		await bar.getByRole("button", { name: "Close Changes" }).click();

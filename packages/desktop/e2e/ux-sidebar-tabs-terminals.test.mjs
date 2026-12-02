@@ -763,7 +763,7 @@ flow(
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		try {
 			await expect
-				.poll(() => scroller().evaluate((node) => Math.abs(Math.round(node.scrollTop) - left) < 50), { timeout: 15000 })
+				.poll(() => scroller().evaluate((node, expected) => Math.abs(Math.round(node.scrollTop) - expected) < 50, left), { timeout: 15000 })
 				.toBe(true);
 		} catch (error) {
 			console.log(

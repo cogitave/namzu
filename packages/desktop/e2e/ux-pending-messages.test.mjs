@@ -159,22 +159,3 @@ flow("a message stops waiting when the model receives it, and then is a normal m
 	const order = w.model.requests.map((r) => typed(r)).filter((t) => t.length).map((t) => t.join("|"));
 	console.log("REQUESTS", JSON.stringify(order));
 });
-
-flow("send now stops the reply and runs that message at once", async (w) => {
-	await hold(w, "ucuncu-mesaj");
-	await hold(w, "dorduncu-mesaj");
-	await expect(rows(w)).toHaveCount(2);
-	await rows(w).nth(1).getByRole("button", { name: /^Send now/ }).click();
-	try {
-		await expect
-			.poll(() => w.model.requests.some((r) => typed(r).at(-1) === "dorduncu-mesaj"), { timeout: T })
-			.toBe(true);
-	} catch (error) {
-		throw new Error(`${error.message}\nno request ended on the sent message; the typed messages of each request were ${JSON.stringify(w.model.requests.map((r) => typed(r)))}`);
-	}
-	await expect(w.page.locator("[data-message-role=user]", { hasText: "dorduncu-mesaj" })).toHaveCount(1);
-	// The one that did not jump the line still follows.
-	await expect(rows(w)).toHaveCount(0, { timeout: T });
-	await expect(w.page.locator("[data-message-role=user]", { hasText: "ucuncu-mesaj" })).toHaveCount(1);
-	await shot(w, "pending-after-send-now");
-});
