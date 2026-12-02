@@ -510,7 +510,7 @@ flow(
 	async (w) => {
 		await openProject(w);
 		await sendText(w, "write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await expect(card.getByText("This replaces out.txt, which already exists.")).toBeVisible();
 		assert.equal(await card.getByText("This action changes or removes data.").count(), 0);

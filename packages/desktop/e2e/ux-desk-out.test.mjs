@@ -51,7 +51,7 @@ function flow(name, options, body) {
 /** "3m 10s" and "12s" as a number of seconds. */
 const seconds = (text) =>
 	(/(\d+)h/.exec(text)?.[1] ?? 0) * 3600 + (/(\d+)m/.exec(text)?.[1] ?? 0) * 60 + Number(/(\d+)s/.exec(text)?.[1] ?? 0);
-const card = (w) => w.page.getByRole("region", { name: "Tool approval" });
+const card = (w) => w.page.getByRole("region", { name: "Permission to act" });
 /** Answers every approval card that appears until `done` is on the screen. */
 async function acceptUntil(w, done) {
 	for (;;) {
