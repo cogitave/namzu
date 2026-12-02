@@ -7,6 +7,14 @@ function uses(line: string) {
 	return access.uses.map((u) => `${u.access}:${u.via}:${u.path}${u.unresolved ? '?' : ''}`)
 }
 
+/** The candidate paths the reading derived: the file a copy into a directory writes. */
+function candidates(line: string) {
+	const access = shellPathAccess(readShellLine(line, 'bash'))
+	return access.uses
+		.filter((u) => u.candidate === true)
+		.map((u) => `${u.access}:${u.via}:${u.path}${u.unresolved ? '?' : ''}`)
+}
+
 describe('the paths a shell line names', () => {
 	it('reads the operands of the read commands', () => {
 		expect(uses('cat /etc/passwd')).toEqual(['read:cat:/etc/passwd'])
@@ -56,30 +64,80 @@ describe('the paths a shell line names', () => {
 			'read:cp:a.txt',
 			'read:cp:b.txt',
 			'write:cp:out',
+			'write:cp:out/a.txt',
+			'write:cp:out/b.txt',
 		])
-		expect(uses('cp --target-directory=out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
-		expect(uses('cp -rt out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
-		expect(uses('mv a.txt --target-directory=out')).toEqual(['write:mv:a.txt', 'write:mv:out'])
+		expect(uses('cp --target-directory=out a.txt')).toEqual([
+			'read:cp:a.txt',
+			'write:cp:out',
+			'write:cp:out/a.txt',
+		])
+		expect(uses('cp -rt out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out', 'write:cp:out/a.txt'])
+		expect(uses('mv a.txt --target-directory=out')).toEqual([
+			'write:mv:a.txt',
+			'write:mv:out',
+			'write:mv:out/a.txt',
+		])
 		// Every spelling GNU accepts for the target directory puts the destination there.
 		for (const flag of ['--t=out', '--ta=out', '--target=out', '--target-dir=out']) {
-			expect(uses(`cp ${flag} a.txt`), flag).toEqual(['read:cp:a.txt', 'write:cp:out'])
+			expect(uses(`cp ${flag} a.txt`), flag).toEqual([
+				'read:cp:a.txt',
+				'write:cp:out',
+				'write:cp:out/a.txt',
+			])
 		}
 		for (const flag of ['--t', '--target', '--target-dir']) {
-			expect(uses(`cp ${flag} out a.txt`), flag).toEqual(['read:cp:a.txt', 'write:cp:out'])
+			expect(uses(`cp ${flag} out a.txt`), flag).toEqual([
+				'read:cp:a.txt',
+				'write:cp:out',
+				'write:cp:out/a.txt',
+			])
 		}
-		expect(uses('cp a.txt -tout')).toEqual(['read:cp:a.txt', 'write:cp:out'])
-		expect(uses('cp -at out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out'])
-		expect(uses('mv --target-dir out a.txt')).toEqual(['write:mv:a.txt', 'write:mv:out'])
+		expect(uses('cp a.txt -tout')).toEqual(['read:cp:a.txt', 'write:cp:out', 'write:cp:out/a.txt'])
+		expect(uses('cp -at out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out', 'write:cp:out/a.txt'])
+		expect(uses('mv --target-dir out a.txt')).toEqual([
+			'write:mv:a.txt',
+			'write:mv:out',
+			'write:mv:out/a.txt',
+		])
 		// A copy that links to its source lets a later edit change the source,
 		// so the source stays a write; --reflink is an ordinary copy.
 		for (const flags of ['-l', '-s', '-al', '-rs', '--link', '--l', '--symbolic-link', '--sy']) {
 			expect(uses(`cp ${flags} a.txt b.txt`), flags).toEqual(['write:cp:a.txt', 'write:cp:b.txt'])
 		}
-		expect(uses('cp -s --target=out a.txt')).toEqual(['write:cp:a.txt', 'write:cp:out'])
+		expect(uses('cp -s --target=out a.txt')).toEqual([
+			'write:cp:a.txt',
+			'write:cp:out',
+			'write:cp:out/a.txt',
+		])
 		expect(uses('cp --reflink=auto a.txt b.txt')).toEqual(['read:cp:a.txt', 'write:cp:b.txt'])
 		expect(uses('cp --reflink a.txt b.txt')).toEqual(['read:cp:a.txt', 'write:cp:b.txt'])
 		// A source it cannot read is still a source.
 		expect(uses('cp "$SRC" out.txt')).toEqual(['read:cp:$SRC?', 'write:cp:out.txt'])
+	})
+
+	it('names the file a copy or move into a directory would create there', () => {
+		// The line names only the directory, but the file it writes inside is
+		// named too, as a candidate: a deny rule or a protected name that
+		// matches that file must not be bypassed by naming the directory.
+		expect(candidates('cp secrets.txt /guarded/')).toEqual(['write:cp:/guarded/secrets.txt'])
+		expect(candidates('mv secrets.txt guarded/')).toEqual(['write:mv:guarded/secrets.txt'])
+		expect(candidates('cp a.txt b.txt out/')).toEqual([
+			'write:cp:out/a.txt',
+			'write:cp:out/b.txt',
+		])
+		expect(candidates('cp src/deep.txt out/.')).toEqual(['write:cp:out/deep.txt'])
+		expect(candidates('cp a.txt .')).toEqual(['write:cp:./a.txt'])
+		expect(candidates('cp a.txt b.txt -t out')).toEqual([
+			'write:cp:out/a.txt',
+			'write:cp:out/b.txt',
+		])
+		expect(candidates('cp --target-directory=out a.txt')).toEqual(['write:cp:out/a.txt'])
+		// A destination that names a file, not a directory, derives nothing.
+		expect(candidates('cp a.txt out')).toEqual([])
+		expect(candidates('cp a.txt b.txt')).toEqual([])
+		// A source whose name is decided at run time names no file.
+		expect(candidates('cp "$SRC" out/')).toEqual([])
 	})
 
 	it('reads sed as a write only when it edits in place', () => {

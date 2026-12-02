@@ -117,6 +117,14 @@ export interface ShellPathUse {
 	 * literal relative directory is followed; anything else is `unknown`.
 	 */
 	readonly directory?: ShellDirectory
+	/**
+	 * True for a path the reading derived rather than read: the file a copy or
+	 * move into a directory would create there, which the line names only by its
+	 * directory. The caller checks it the same way as any other write, but
+	 * without treating its absence as proof that nothing was written at that
+	 * name, because the reading never looked at the disk.
+	 */
+	readonly candidate?: true
 }
 
 /** Where a `cd` earlier in the line left the shell, relative to where the line began. */
@@ -208,8 +216,16 @@ function isLongOption(name: string, full: string, minimum: number): boolean {
  * prefixes below are the shortest that no other option of `cp`, `mv` or
  * `install` shares: `--t` for `--target-directory`, `--su` for `--suffix`,
  * `--l` for `--link`, `--sy` for `--symbolic-link`. `--reflink` is a copy.
+ *
+ * `targetDirectory` is the value of `-t`/`--target-directory` when the line
+ * gave one: that word is a directory by definition, which the destination
+ * operand alone does not say.
  */
-function readCopyArguments(args: Args): { operands: CopyOperand[]; links: boolean } {
+function readCopyArguments(args: Args): {
+	operands: CopyOperand[]
+	links: boolean
+	targetDirectory?: ShellWord
+} {
 	const out: CopyOperand[] = []
 	let links = false
 	let target: ShellWord | undefined
@@ -256,11 +272,55 @@ function readCopyArguments(args: Args): { operands: CopyOperand[]; links: boolea
 	}
 	if (target !== undefined) {
 		out.push({ word: target, destination: true })
-		return { operands: out, links }
+		return { operands: out, links, targetDirectory: target }
 	}
 	const last = out[out.length - 1]
 	if (last !== undefined) out[out.length - 1] = { word: last.word, destination: true }
 	return { operands: out, links }
+}
+
+/**
+ * Whether a word's spelling alone says it is a directory, with no look at the
+ * disk: a trailing slash, or a final `.`/`..` segment.
+ */
+function spelledAsDirectory(value: string): boolean {
+	return /[/\\]$/.test(value) || /(?:^|[/\\])\.\.?$/.test(value)
+}
+
+/**
+ * The files a copy or move into a directory would create there: the target
+ * directory joined to each source's base name.
+ *
+ * Whether the destination is a directory cannot be read from the line alone —
+ * `cp a b` may put a file at `b` or copy `a` into a directory `b` — so only the
+ * spellings that say it on their own are followed: the value of
+ * `-t`/`--target-directory`, which is a directory by definition, and a
+ * destination written with a trailing slash or a final `.`/`..`. Each file is
+ * derived, not read: the caller gets it as a candidate and checks the name
+ * without treating its absence as proof. A source whose base name is decided at
+ * run time names no file, so it contributes none.
+ */
+function copyDestinationFiles(
+	operands: readonly CopyOperand[],
+	targetDirectory: ShellWord | undefined,
+): ShellWord[] {
+	const destination = operands.find((operand) => operand.destination)?.word
+	const directory = targetDirectory ?? destination
+	if (directory === undefined) return []
+	if (targetDirectory === undefined && !spelledAsDirectory(directory.value)) return []
+	// A trailing `/` or `/.` is how a word says "directory" and nothing else;
+	// `..` is a segment of its own and stays.
+	const base = directory.value.replace(/[/\\]+$/, '').replace(/[/\\]\.$/, '')
+	const out: ShellWord[] = []
+	for (const operand of operands) {
+		if (operand.destination) continue
+		const source = operand.word
+		if (source.value === '' || expandsAtRuntime(source)) continue
+		const name = basename(source.value.replace(/[/\\]+$/, ''))
+		if (name === '' || name === '.' || name === '..') continue
+		out.push(derived(directory, `${base}/${name}`))
+	}
+	return out
 }
 
 /**
@@ -1502,6 +1562,21 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 					access: sourcesChange || operand.destination ? 'write' : 'read',
 					via: program,
 					unresolved: expandsAtRuntime(operand.word),
+					...(directory !== undefined ? { directory } : {}),
+				})
+			}
+			// A copy into a directory writes a file inside it that the line names
+			// only by its directory: report that file beside the directory, as a
+			// candidate, so a deny rule or a protected name that matches the file
+			// is not bypassed by naming the directory instead.
+			for (const file of copyDestinationFiles(copy.operands, copy.targetDirectory)) {
+				if (file.value === '' || isHarmlessTarget(file.value)) continue
+				uses.push({
+					path: file.value,
+					access: 'write',
+					via: program,
+					unresolved: expandsAtRuntime(file),
+					candidate: true,
 					...(directory !== undefined ? { directory } : {}),
 				})
 			}
