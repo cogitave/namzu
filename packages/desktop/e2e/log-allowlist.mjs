@@ -92,7 +92,7 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
-		files: ["ux-pals.test.mjs", "ux-pal-computer-row.test.mjs", "ux-pal-computer-setup-recovery.test.mjs"],
+		files: ["ux-pals.test.mjs", "ux-pal-computer-row.test.mjs", "ux-pal-computer-setup-recovery.test.mjs", "sidebar-sections.test.mjs"],
 		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
 		reason:
 			"A flow that moves between a Pal and a project conversation leaves the page's last model-list reads in flight for the conversation it just left; the host answers that the conversation belongs to another project, which is what it must say, and the page discards the answer.",
@@ -120,7 +120,7 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
-		files: ["terminals.test.mjs", "ux-sidebar-tabs-terminals.test.mjs"],
+		files: ["terminals.test.mjs", "ux-sidebar-tabs-terminals.test.mjs", "engines.test.mjs"],
 		pattern: /Error occurred in handler for 'namzu:resizeTerminal': Error: (That terminal has ended\.|This conversation moved to another window\. Open it there to continue\.)/,
 		reason:
 			"A flow that closes or detaches a terminal tab leaves the pane's last size change in flight; the host answers that the terminal has ended or moved, and the pane that sent it is gone.",
