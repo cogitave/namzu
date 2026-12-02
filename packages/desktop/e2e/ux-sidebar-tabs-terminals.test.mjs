@@ -744,8 +744,11 @@ flow(
 		await expect
 			.poll(() =>
 				w.page.evaluate(() => {
-					const top = Math.round(document.querySelector(".transcript, [data-transcript]").scrollTop);
-					return Object.values(localStorage).some((value) => value.includes(`"scrollTop":${top}`));
+					const top = document.querySelector(".transcript, [data-transcript]").scrollTop;
+					// The saved position may be fractional; the reader's position is the same to the pixel.
+					return Object.keys(localStorage)
+						.filter((key) => key.startsWith("namzu.workspace.presentation:"))
+						.some((key) => Math.abs(Number(JSON.parse(localStorage.getItem(key) ?? "{}").scrollTop) - top) < 2);
 				}),
 			)
 			.toBe(true);

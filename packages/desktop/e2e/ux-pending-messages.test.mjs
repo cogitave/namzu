@@ -165,7 +165,12 @@ flow("send now stops the reply and runs that message at once", async (w) => {
 	await hold(w, "dorduncu-mesaj");
 	await expect(rows(w)).toHaveCount(2);
 	await rows(w).nth(1).getByRole("button", { name: /^Send now/ }).click();
-	await expect.poll(() => w.model.requests.some((r) => typed(r).at(-1) === "dorduncu-mesaj"), { timeout: T }).toBe(true);
+	await expect
+		.poll(() => w.model.requests.some((r) => typed(r).at(-1) === "dorduncu-mesaj"), {
+			timeout: T,
+			message: () => `no request ended on the sent message; the typed messages of each request were ${JSON.stringify(w.model.requests.map((r) => typed(r)))}`,
+		})
+		.toBe(true);
 	await expect(w.page.locator("[data-message-role=user]", { hasText: "dorduncu-mesaj" })).toHaveCount(1);
 	// The one that did not jump the line still follows.
 	await expect(rows(w)).toHaveCount(0, { timeout: T });

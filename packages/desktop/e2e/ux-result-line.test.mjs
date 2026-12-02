@@ -216,7 +216,7 @@ test("the pane opens on the largest file, files at the diff's right, with its he
 					const r = el.querySelector(selector)?.getBoundingClientRect();
 					return r && { x: r.x, width: r.width, height: r.height };
 				};
-				return { list: box(".changes-files"), diff: box(".changes-diff-body") };
+				return { list: box(".changes-files"), diff: box(".changes-stack") };
 			});
 			({ list, diff } = both);
 			return Boolean(list && diff && diff.x + diff.width <= list.x + 1 && diff.height > 400);

@@ -621,7 +621,7 @@ flow(
 		await expect(toolRow(w, "Ran printf")).toBeVisible();
 		await expect(toolRow(w, "Ran head -c 3000 /dev/urandom")).toBeVisible();
 		await expect(toolRow(w, "Ran seq 1 600")).toBeVisible();
-		await expect(toolRow(w, `Ran ${FAILING}`)).toContainText("Exit code 3");
+		await expect(toolRow(w, `Ran ${FAILING}`)).toContainText("Didn’t finish (code 3)");
 		const transcript = await page.locator(".normal-transcript").innerText();
 		for (const forbidden of [
 			"STDOUT",
@@ -675,7 +675,7 @@ flow(
 		// Output first, then how it ended: said once, in the error colour, never beside the headline.
 		await expect(failing).toContainText("partial");
 		await expect(failing.locator(".shell-cell-err").first()).toContainText("oops");
-		assert.equal((await failing.innerText()).match(/Exit code 3/g)?.length, 1);
+		assert.equal((await failing.innerText()).match(/Didn’t finish \(code 3\)/g)?.length, 1);
 		await expect(failing).not.toContainText("failed (exit 3)");
 		await shootTool(w, "tour-open", failing);
 
