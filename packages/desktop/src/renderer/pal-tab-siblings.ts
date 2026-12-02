@@ -19,19 +19,33 @@ export function stalePalTabs(
 export interface UnsentReader {
 	draft(id: string): Promise<string>
 	attachments(id: string): Promise<readonly unknown[]>
+	/**
+	 * The host's own answer for a tab this window is about to close: `gone` when it no longer has
+	 * the tab. Preferred over `draft` and `attachments`, which the host refuses for such a tab: the
+	 * page's copy of the layout lags the host's, so no check on the page is early enough.
+	 */
+	unsent?(id: string): Promise<'gone' | 'empty' | 'unsent'>
 }
 
 /**
  * The stale tabs that are safe to close. A tab with an unsent draft or attachments stays open,
  * and so does one that cannot be read: closing it could lose what the person wrote.
+ *
+ * `holds` says whether the pane still has the tab, as far as the page knows. It spares the reads
+ * for a tab another flow has already closed. It cannot be exact, since the page's layout lags the
+ * host's; when the reader has `unsent`, the host answers `gone` for a tab it no longer has, and
+ * that is what makes the reads safe.
  */
 export async function closableStaleTabs(
 	stale: readonly string[],
 	reader: UnsentReader,
+	holds: (id: string) => boolean = () => true,
 ): Promise<string[]> {
 	const empty = await Promise.all(
 		stale.map(async (id) => {
+			if (!holds(id)) return false
 			try {
+				if (reader.unsent) return (await reader.unsent(id)) === 'empty'
 				const [draft, files] = await Promise.all([reader.draft(id), reader.attachments(id)])
 				return draft.trim().length === 0 && files.length === 0
 			} catch {
@@ -39,5 +53,34 @@ export async function closableStaleTabs(
 			}
 		}),
 	)
-	return stale.filter((_, index) => empty[index])
+	return stale.filter((id, index) => empty[index] && holds(id))
+}
+
+/**
+ * Closes the stale tabs that hold nothing unsent. Several flows can name the same tab (a new
+ * conversation and a sidebar click in quick succession); `retiring` is the set of tabs a flow is
+ * already reading or closing, so a second flow leaves them to the first instead of reading a tab
+ * the first has just closed, which the host would refuse. The closes are started, not awaited: the
+ * caller goes on while the pane settles, and a tab leaves `retiring` once its close has settled.
+ */
+export async function retireStaleTabs(options: {
+	stale: readonly string[]
+	reader: UnsentReader
+	retiring: Set<string>
+	holds: (id: string) => boolean
+	close: (id: string) => Promise<unknown>
+}): Promise<void> {
+	const mine = options.stale.filter((id) => !options.retiring.has(id) && options.holds(id))
+	for (const id of mine) options.retiring.add(id)
+	let closable: string[] = []
+	try {
+		closable = await closableStaleTabs(mine, options.reader, options.holds)
+	} finally {
+		for (const id of mine) if (!closable.includes(id)) options.retiring.delete(id)
+	}
+	for (const id of closable)
+		void options
+			.close(id)
+			.catch(() => undefined)
+			.finally(() => options.retiring.delete(id))
 }

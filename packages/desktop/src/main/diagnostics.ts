@@ -218,6 +218,7 @@ const OPERATIONS = new Set([
 	'pickAttachments',
 	'addAttachments',
 	'attachments',
+	'unsentOfTab',
 	'removeAttachment',
 	'moveAttachments',
 	'send',

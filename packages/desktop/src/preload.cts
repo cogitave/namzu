@@ -315,6 +315,7 @@ const api: DesktopApi = {
 	pickAttachments: (owner) => invoke('pickAttachments', owner),
 	addAttachments: (owner, files) => invoke('addAttachments', owner, files),
 	attachments: (owner) => invoke('attachments', owner),
+	unsentOfTab: (tabId) => invoke('unsentOfTab', tabId),
 	removeAttachment: (owner, id) => invoke('removeAttachment', owner, id),
 	moveAttachments: (owner, target) => invoke('moveAttachments', owner, target),
 	send: (id, prompt, options) => invoke('send', id, prompt, options),

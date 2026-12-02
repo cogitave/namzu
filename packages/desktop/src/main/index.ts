@@ -194,6 +194,7 @@ import { trayRepresentations, trayTheme } from './tray-icons.js'
 import { paintTestMark } from './tray-mark.js'
 import { EngineTrustList } from './trust-list.js'
 import { TrustedFolderStore, createFolderTrustGuard } from './trusted-folders.js'
+import { unsentOfTab } from './unsent-tab.js'
 import { clearInstalledPending } from './updater-cache.js'
 import {
 	type AutoUpdaterLike,
@@ -2657,6 +2658,21 @@ function register(): void {
 			operator.undoTurn(id, turnId, planToken, options),
 	)
 	handle('draft', (id: string) => operator.draft(id))
+	// Not in `readOwners`: a tab this window no longer has is answered `gone`, not refused.
+	handleWindow('unsentOfTab', ({ id: windowId }, tabId: unknown) =>
+		unsentOfTab(tabId, {
+			holds: (id) => {
+				try {
+					workspace.assertReadable(windowId, id)
+					return true
+				} catch {
+					return false
+				}
+			},
+			draft: async (id) => operator.draft(id),
+			attachments: async (id) => operator.attachments(id),
+		}),
+	)
 	handle('saveDraft', (id: string, draft: string) => operator.saveDraft(id, draft))
 	handle('draftSettings', (owner: string) => operator.draftSettings(owner))
 	handle('saveDraftSettings', (owner: string, value: DraftSettings) =>
