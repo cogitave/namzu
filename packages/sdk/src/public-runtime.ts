@@ -1896,10 +1896,14 @@ export {
 export {
 	GuardedFetchProvider,
 	WebFetchRefusedError,
+	checkedAddresses,
 	isPrivateAddress,
+	pinnedFetch,
+	pinnedLookup,
 	privateAddressProblem,
 	proxyConfigured,
 } from './connector/web/index.js'
+export type { AddressCheckOptions, PinnedRequest } from './connector/web/index.js'
 
 // Where an attachment's bytes live when the message does not carry them.
 // Inline base64 lands in the transcript, in every checkpoint, and on the
