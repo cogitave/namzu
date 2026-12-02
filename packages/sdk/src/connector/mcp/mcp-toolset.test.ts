@@ -465,6 +465,49 @@ describe('mcpToolset', () => {
 			})
 			await ts[0].close?.()
 		})
+		it('does not let a throwing give-up callback suppress the policy callback', async () => {
+			// The report goes out on three channels: the log, this toolset's
+			// callback, and the reconnect policy's own `onGaveUp`. A host
+			// callback that throws must not take the policy callback down with
+			// it, and must not escape the supervisor's fire-and-forget recovery
+			// as an unhandled rejection.
+			const server = scriptedMcpServer({ serverName: 'demo', tools: [echoTool] })
+			await server.client.connect()
+			const logger = stubLogger()
+			const policyGaveUp = vi.fn()
+			let resolveGaveUp: (() => void) | undefined
+			const reported = new Promise<void>((resolve) => {
+				resolveGaveUp = resolve
+			})
+			const ts = await mcpToolset(server.client, {
+				reconnect: {
+					initialDelayMs: 1,
+					maxDelayMs: 1,
+					maxAttempts: 1,
+					onGaveUp: policyGaveUp,
+				},
+				onReconnectGaveUp: () => {
+					resolveGaveUp?.()
+					throw new Error('host callback failed')
+				},
+				logger,
+			})
+
+			server.setDown(true)
+			server.dropConnection()
+			await reported
+
+			expect(policyGaveUp).toHaveBeenCalledWith(1)
+			const failure = logger.errors.find((args) =>
+				String(args[0]).includes('give-up callback failed'),
+			)
+			expect(failure?.[1]).toMatchObject({
+				'namzu.connector.server.name': 'demo',
+				'namzu.connector.server.id': 'mcp:demo',
+				'exception.message': 'host callback failed',
+			})
+			await ts[0].close?.()
+		})
 	})
 
 	describe('resources', () => {

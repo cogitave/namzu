@@ -542,8 +542,28 @@ export async function mcpToolset(
 					[NAMZU.RECONNECT_ATTEMPTS]: attempts,
 				},
 			)
-			options.onReconnectGaveUp?.({ serverName, sourceId: source.id, attempts })
-			readReconnectOptions().onGaveUp?.(attempts)
+			// A host callback must not decide whether the report reaches the
+			// other channel, and a throw from either must not escape into the
+			// supervisor's fire-and-forget recovery as an unhandled rejection.
+			// Each is isolated, and a failure is logged rather than lost.
+			try {
+				options.onReconnectGaveUp?.({ serverName, sourceId: source.id, attempts })
+			} catch (err) {
+				log.error('MCP reconnect give-up callback failed', {
+					[NAMZU.SERVER_NAME]: serverName,
+					[NAMZU.SERVER_ID]: source.id,
+					'exception.message': toErrorMessage(err),
+				})
+			}
+			try {
+				readReconnectOptions().onGaveUp?.(attempts)
+			} catch (err) {
+				log.error('MCP reconnect policy callback failed', {
+					[NAMZU.SERVER_NAME]: serverName,
+					[NAMZU.SERVER_ID]: source.id,
+					'exception.message': toErrorMessage(err),
+				})
+			}
 		},
 	}))
 	supervisor.start()

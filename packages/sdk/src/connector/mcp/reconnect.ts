@@ -110,6 +110,18 @@ export class MCPReconnectSupervisor {
 	private unsubscribe?: () => void
 	private stopped = false
 	private inFlight = false
+	/**
+	 * Attempts the deadline cut off that are still running.
+	 *
+	 * `connect()` takes no signal, so an attempt that outlasts the window
+	 * cannot be cancelled: it keeps running after the supervisor has already
+	 * reported the server gone. The lifecycle events it may emit when it
+	 * finally settles describe that abandoned attempt, not a fresh outage —
+	 * the client is not connected while it is out — so the listener leaves
+	 * them alone rather than opening a second window on the strength of the
+	 * first one's late failure.
+	 */
+	private abandoned = 0
 	private timer?: ReturnType<typeof setTimeout>
 	private finishWait?: () => void
 
@@ -138,6 +150,9 @@ export class MCPReconnectSupervisor {
 		if (this.stopped || this.unsubscribe || !this.policy().enabled) return
 		this.unsubscribe = this.client.onLifecycle((event) => {
 			if (event.type !== 'mcp_client_disconnected' && event.type !== 'mcp_client_error') return
+			// An abandoned attempt is not connected, so an event from it is
+			// that attempt settling, not a transport that dropped again.
+			if (this.abandoned > 0) return
 			void this.recover()
 		})
 	}
@@ -210,30 +225,38 @@ export class MCPReconnectSupervisor {
 				// the host is told when the retry gives up is what happened,
 				// not what the backoff planned.
 				attempts++
-				try {
-					await this.client.connect()
+				// The window bounds the ATTEMPT as well as the wait before it:
+				// a connect that is still in flight when the deadline passes
+				// is abandoned there rather than awaited, so a server that
+				// never answers cannot hold the report behind it.
+				const outcome = await this.connectWithin(startedAt + this.policy().maxElapsedMs)
+				if (this.stopped) {
 					// A host may stop the supervisor and dispose its live policy
-					// while connect() is still settling. Do not read that policy or
-					// publish a reconnect callback after teardown. A successful
-					// late connect also needs a second close: the host may have
-					// finished its own disconnect before this connect settled.
-					if (this.stopped) {
-						this.closeLateConnection()
-						return
-					}
-					await this.policy().onReconnected?.()
+					// while connect() is still settling. Do not read that policy
+					// or publish a reconnect callback after teardown. A failed
+					// handshake can leave an opened transport too, and a
+					// successful late connect needs a second close: the host may
+					// have finished its own disconnect before this connect
+					// settled. An expired attempt is still out and is closed by
+					// `connectWithin` if it succeeds after the stop.
+					if (outcome !== 'expired') this.closeLateConnection()
 					return
-				} catch {
-					if (this.stopped) {
-						this.closeLateConnection()
-						return
-					}
+				}
+				if (outcome === 'expired') break
+				if (outcome === 'failed') {
 					// Deliberately swallowed: a failed attempt is the normal
 					// case here and the client has already logged and emitted
 					// its own error. Re-raising would surface a routine retry
 					// as an unhandled rejection from a timer.
 					delay = Math.min(delay * 2, this.policy().maxDelayMs)
+					continue
 				}
+				// A completion that lands after the deadline never reaches
+				// this line: the race below resolves `expired` and the loop
+				// gives up, so no reconnect is published over a server the
+				// host has been told is gone.
+				await this.policy().onReconnected?.()
+				return
 			}
 			if (this.stopped) return
 			// A host may have reconnected the client by hand while the last
@@ -248,6 +271,47 @@ export class MCPReconnectSupervisor {
 		} finally {
 			this.inFlight = false
 		}
+	}
+
+	/**
+	 * Run one connection attempt against the end of the window.
+	 *
+	 * A handshake can HANG rather than fail: a server behind a VPN that is
+	 * still down, or a socket that accepts and never answers, leaves
+	 * `connect()` pending with nothing to time it out. Awaiting it directly
+	 * would put the deadline behind the attempt, and the host would never be
+	 * told the window ended. The timer below ends the wait at `deadlineAt`;
+	 * the attempt itself cannot be cancelled, so it is left to settle behind
+	 * the report and `abandoned` keeps its lifecycle event from being read as
+	 * a new outage.
+	 */
+	private connectWithin(deadlineAt: number): Promise<'connected' | 'failed' | 'expired'> {
+		const attempt = this.client.connect().then(
+			() => 'connected' as const,
+			() => 'failed' as const,
+		)
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const deadline = new Promise<'expired'>((resolve) => {
+			timer = setTimeout(
+				() => {
+					this.abandoned++
+					void attempt.then((outcome) => {
+						this.abandoned--
+						// Teardown still owns the transport. A success that
+						// lands after the stop gets the same second close the
+						// direct path gives it; without that, the attempt the
+						// deadline abandoned would leave the client connected
+						// after the host closed it.
+						if (outcome === 'connected' && this.stopped) this.closeLateConnection()
+					})
+					resolve('expired')
+				},
+				Math.max(0, deadlineAt - Date.now()),
+			)
+		})
+		return Promise.race([attempt, deadline]).finally(() => {
+			if (timer) clearTimeout(timer)
+		})
 	}
 
 	private closeLateConnection(): void {

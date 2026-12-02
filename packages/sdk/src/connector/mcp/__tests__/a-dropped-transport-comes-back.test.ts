@@ -362,6 +362,51 @@ describe('a transport that drops is reconnected', () => {
 		expect(gaveUp).toHaveBeenCalledWith(1)
 	})
 
+	it('ends a connection attempt still in flight at the deadline', async () => {
+		// A handshake to a server whose network is still down does not
+		// necessarily fail — it waits. Awaiting it unconditionally puts the
+		// deadline behind the attempt and withholds the report for as long as
+		// the socket holds, which is forever when nothing ever answers. The
+		// window has to end the attempt, and a completion that lands after it
+		// must not read as a reconnect over a server the host was told is gone.
+		let finishConnect: (() => void) | undefined
+		const connect = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					finishConnect = resolve
+				}),
+		)
+		const onReconnected = vi.fn()
+		const gaveUp = vi.fn()
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onReconnected,
+			onGaveUp: gaveUp,
+		}).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(10)
+		expect(connect).toHaveBeenCalledTimes(1)
+
+		// The attempt is still out at the cutoff. Against a supervisor that
+		// awaits it, nothing is reported here or ever.
+		await vi.advanceTimersByTimeAsync(14)
+		expect(gaveUp, 'the window ended before the attempt did').not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+		expect(gaveUp).toHaveBeenCalledWith(1)
+
+		// The abandoned attempt completes late. It cannot publish a reconnect,
+		// and its settlement does not open a second window.
+		finishConnect?.()
+		await vi.advanceTimersByTimeAsync(60_000)
+		expect(onReconnected).not.toHaveBeenCalled()
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+		expect(connect).toHaveBeenCalledTimes(1)
+	})
+
 	it('re-reads the attempt ceiling after the wait, not only before it', async () => {
 		// `maxAttempts` is a live policy. An operator who lowers it during a
 		// backoff is talking about the attempt about to start, not the one
