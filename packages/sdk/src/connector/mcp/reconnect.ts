@@ -178,17 +178,32 @@ export class MCPReconnectSupervisor {
 				if (this.stopped) return
 				if (attempts >= this.policy().maxAttempts) break
 				// The first attempt always runs, so a window shorter than one
-				// backoff still reaches the server once.
-				if (attempts > 0 && Date.now() - startedAt >= this.policy().maxElapsedMs) break
-				attempts++
-				await this.wait(delay)
+				// backoff still reaches the server once. Every later attempt
+				// has to start inside what is left of the window.
+				const firstAttempt = attempts === 0
+				const elapsed = Date.now() - startedAt
+				if (!firstAttempt && elapsed >= this.policy().maxElapsedMs) break
+				// A wait never runs past the deadline: it is capped by what is
+				// left of the window, so the attempt after it wakes at the
+				// cutoff rather than a full backoff later.
+				await this.wait(
+					firstAttempt ? delay : Math.min(delay, this.policy().maxElapsedMs - elapsed),
+				)
 				if (this.stopped) return
+				// A real wait can still outlast the window — a laptop that
+				// slept through it wakes to a timer that already fired — so
+				// the live deadline is checked again before any connect.
+				if (!firstAttempt && Date.now() - startedAt >= this.policy().maxElapsedMs) break
 				// Something else may have reconnected it while this waited —
 				// a host retrying by hand, or a previous loop that had not yet
 				// been observed. `connect()` throws when already connected, so
 				// this asks rather than finding out by exception.
 				if (this.client.isConnected()) return
 
+				// Counted only once `connect()` is actually called: the number
+				// the host is told when the retry gives up is what happened,
+				// not what the backoff planned.
+				attempts++
 				try {
 					await this.client.connect()
 					// A host may stop the supervisor and dispose its live policy

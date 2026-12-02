@@ -535,6 +535,10 @@ export async function mcpToolset(
 				'MCP server gave up reconnecting; its tools are unavailable until it connects again',
 				{
 					[NAMZU.SERVER_NAME]: serverName,
+					// The remote's self-reported name is not unique: two
+					// toolsets can share it, so the operator's own id for the
+					// source goes in too, the same value the callback carries.
+					[NAMZU.SERVER_ID]: source.id,
 					[NAMZU.RECONNECT_ATTEMPTS]: attempts,
 				},
 			)

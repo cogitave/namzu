@@ -451,8 +451,18 @@ describe('mcpToolset', () => {
 			const event = await reported
 
 			expect(event).toEqual({ serverName: 'demo', sourceId: 'mcp:demo', attempts: 1 })
-			// The same report reaches a host that supplied a logger but no callback.
-			expect(logger.warnings.flat().join(' ')).toContain('gave up reconnecting')
+			// The same report reaches a host that supplied a logger but no
+			// callback, and it carries the operator's own source id too: two
+			// toolsets can share the remote's self-reported name, so a host
+			// reading only the log needs the id to tell them apart.
+			const warning = logger.warnings.find((args) =>
+				String(args[0]).includes('gave up reconnecting'),
+			)
+			expect(warning?.[1]).toEqual({
+				'namzu.connector.server.name': 'demo',
+				'namzu.connector.server.id': 'mcp:demo',
+				'namzu.connector.reconnect.attempts': 1,
+			})
 			await ts[0].close?.()
 		})
 	})

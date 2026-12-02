@@ -330,6 +330,32 @@ describe('a transport that drops is reconnected', () => {
 		expect(connect).toHaveBeenCalledTimes(1)
 	})
 
+	it('starts no attempt past the end of the window', async () => {
+		// The window has to bound the ATTEMPT, not only the sleep before it.
+		// The first attempt always runs, at t = 10ms, and fails; the wait
+		// after it is the 15ms left of the 25ms window, not the full 20ms
+		// backoff, so it wakes exactly at the cutoff and nothing connects
+		// after it. Against a bound checked only before the sleep this is two
+		// attempts, the second at t = 30ms — past the deadline.
+		const connect = vi.fn(async () => {
+			throw new Error('still down')
+		})
+		const gaveUp = vi.fn()
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 10,
+			maxDelayMs: 30,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+		}).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(200)
+
+		expect(connect).toHaveBeenCalledTimes(1)
+		expect(gaveUp).toHaveBeenCalledWith(1)
+	})
+
 	it('honours an attempt ceiling the caller sets, window or not', async () => {
 		const connect = vi.fn(async () => {
 			throw new Error('still down')
