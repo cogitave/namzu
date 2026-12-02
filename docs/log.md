@@ -1,5 +1,7 @@
 # Documentation update log
 
+## 2026-12-02
+- **Update** [Namzu Desktop](cli/desktop.md): a request that was still in flight when the app began to quit no longer ends as a logged handler error (the runtime's closed-connection refusal and the operator's `Namzu is closing.` resolve quietly once the app is quitting), and detaching a view from a terminal that is already gone resolves instead of failing. `.changeset/desktop-quiet-quit-and-detach.md`.
 ## 2026-12-01
 - **Update** [Desktop](cli/desktop.md#the-install-smoke): the release workflow installs and starts the installer it is about to publish on clean Windows machines, as the runner's account and as an account named with a space and Turkish letters, and publishes only when both pass; a dry run runs the same checks. No published package changes, so there is no changeset.
 - **Creation** [The install smoke](cli/desktop.md#the-install-smoke): `desktop-install-smoke.yml` builds the unsigned installer as the release does, installs it silently on fresh Windows machines (a plain account and an account named with a space and Turkish letters), starts the installed app with a throwaway home and the network off, waits on `window_shown`, `cli_started` and `engine_ready` in `desktop.ndjson`, screenshots it, stops it by process id and uninstalls. SmartScreen and antivirus on a person's PC stay outside it. No published package changes, so there is no changeset.

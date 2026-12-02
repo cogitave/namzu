@@ -60,6 +60,7 @@ before(async () => {
 		env: {
 			PATH: process.env.PATH ?? "",
 			DISPLAY: process.env.DISPLAY ?? "",
+			XAUTHORITY: process.env.XAUTHORITY ?? "",
 			HOME: home,
 			USERPROFILE: home,
 			LAB_DIST: join(appDir, "dist"),

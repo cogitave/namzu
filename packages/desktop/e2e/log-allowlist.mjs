@@ -13,8 +13,26 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
-		pattern: /Error occurred in handler for '[^']+': Error: Namzu is closing\./,
+		pattern: /ERROR:gpu\/command_buffer\/service\/context_group\.cc.*WebGL2 blocklisted/,
 		reason:
-			"A request that was in flight when the flow closed the app is refused with the closing error. Only seen after close; the person never sees it.",
+			"A bare Xvfb has no GPU, so Chromium refuses a WebGL2 context and says so. The Pal character falls back to its SVG when WebGL is unavailable, which is what the flow then sees. Environment, not the app.",
+	},
+	{
+		source: "renderer",
+		pattern: /^THREE\.WebGLRenderer: (A WebGL context could not be created|THREE\.WebGLRenderer: Error creating WebGL context)/,
+		reason:
+			"The same missing GPU, reported by the 3D library when the Pal character asks for a context. The character catches it and shows the SVG; the flow does not need the 3D scene.",
+	},
+	{
+		source: "main",
+		pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_WM_STATE_MODAL/,
+		reason:
+			"A bare Xvfb runs no window manager, so a modal window's state atom is unknown to the X server and the toolkit says so once. Environment, not the app.",
+	},
+	{
+		source: "renderer",
+		pattern: /^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/,
+		reason:
+			"The flows that sign in to a page of the Browser pane serve a /login page that answers 401 on purpose; Chromium reports the status of that load as a console error. The behaviour under test is what the app does with it.",
 	},
 ];
