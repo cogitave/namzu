@@ -5,6 +5,7 @@ import {
 	runScheduleAction,
 	scheduleMark,
 } from './schedule-store.js'
+import { viewState } from './view-state.js'
 
 afterEach(() => resetScheduleStore())
 
@@ -17,17 +18,8 @@ const jobs = (state: string, extra: object = {}) => ({
 
 describe('the schedule store', () => {
 	it('keeps for the next start that the engine answered, so the sidebar row is on the first frame', async () => {
-		const kept = new Map<string, string>()
-		vi.stubGlobal('localStorage', {
-			getItem: (key: string) => kept.get(key) ?? null,
-			setItem: (key: string, value: string) => void kept.set(key, value),
-		})
-		try {
-			await refreshSchedule({ scheduleJobs: async () => jobs('active') as never })
-			expect([...kept.values()]).toEqual(['true'])
-		} finally {
-			vi.unstubAllGlobals()
-		}
+		await refreshSchedule({ scheduleJobs: async () => jobs('active') as never })
+		expect(viewState.getItem('namzu.schedule-supported')).toBe('true')
 	})
 
 	it('draws no mark where the engine cannot answer', () => {

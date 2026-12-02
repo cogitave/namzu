@@ -95,7 +95,9 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await send(w, "edit the notes");
 		const accept = w.page.getByRole("region", { name: "Permission to act" }).getByRole("button", { name: "Accept", exact: true });
 		await accept.click({ timeout: T }).catch(() => {});
-		await expect(w.page.getByText(AUDIT).first()).toBeVisible({ timeout: T });
+		await expect(w.page.getByText("Edited the notes.").first()).toBeVisible({ timeout: T });
+		// The kernel may ask once whether the files were checked; the turn is over when its stop button is gone.
+		await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
 		await expect(panel(w).locator(".session-added")).toHaveText(/^\+(Added )?2$/, { timeout: T });
 		await expect(panel(w).locator(".session-removed")).toContainText(/0/);
 

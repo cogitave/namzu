@@ -75,7 +75,7 @@ test("commands show their output, how they ended once, and background ones say s
 		assert.ok(!(await bad.innerText()).includes("failed (exit"), "the headline does not repeat the failure");
 		await expect(row(w, "Ran true")).toContainText("(No output)");
 		const background = row(w, "sleep 300");
-		await expect(background).toContainText("Running in the background");
+		await expect(background).toContainText("Running in background");
 		await background.getByRole("button", { name: "See it" }).click();
 		await expect(w.page.getByTestId("tasks-pane")).toBeVisible({ timeout: T });
 		await shot(w, "shell-background-panel");

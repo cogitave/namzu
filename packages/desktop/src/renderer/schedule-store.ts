@@ -7,6 +7,7 @@ import type {
 } from '../shared/schedule-protocol.js'
 import { plainErrorText } from './plain-error.js'
 import { railMark } from './schedule-model.js'
+import { viewState } from './view-state.js'
 
 /**
  * The renderer's one view of the schedule: the job list and the service state. The sidebar's mark and
@@ -30,10 +31,10 @@ export interface ScheduleSnapshot {
  * Whether the engine answered last time, kept for the next start. The sidebar draws its Scheduled row on the
  * first frame from this, so the rows under it do not move down when the first answer arrives.
  */
-const REMEMBERED_KEY = 'namzu:schedule-supported'
+const REMEMBERED_KEY = 'namzu.schedule-supported'
 function rememberedSupport(): boolean | undefined {
 	try {
-		const value = globalThis.localStorage?.getItem(REMEMBERED_KEY)
+		const value = viewState.getItem(REMEMBERED_KEY)
 		return value === 'true' ? true : value === 'false' ? false : undefined
 	} catch {
 		return undefined
@@ -42,7 +43,7 @@ function rememberedSupport(): boolean | undefined {
 function remember(supported: boolean | undefined): void {
 	if (supported === undefined) return
 	try {
-		globalThis.localStorage?.setItem(REMEMBERED_KEY, String(supported))
+		viewState.setItem(REMEMBERED_KEY, String(supported))
 	} catch {}
 }
 
