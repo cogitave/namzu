@@ -95,4 +95,10 @@ export const ALLOWED = [
 		reason:
 			"A renderer that was ended on purpose by the recovery flows can still have one message in flight to its widget host; Chromium refuses it and says so. Environment of the crash flows, not the app.",
 	},
+	{
+		source: "main",
+		pattern: /electron: Failed to load URL: .* with error: ERR_(UNEXPECTED|CONNECTION_REFUSED|FILE_NOT_FOUND)/,
+		reason:
+			"The recovery flows take the page's file away, or point the window at a server that is not running, to see the card and Reload; Electron reports the failed load on stderr. The behaviour under test is the card that follows.",
+	},
 ];

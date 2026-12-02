@@ -45,6 +45,8 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await expect(bar(w).locator(".conversation-bar-project")).toBeVisible();
 		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
+		// The box belongs to the new conversation once the first one's reply has left the page.
+		await expect(w.page.getByText("First answer.")).toHaveCount(0, { timeout: T });
 		await converse(w, TWO);
 
 		// The strip is gone; the bar names the conversation in front and the project.
