@@ -104,10 +104,25 @@ and a chain of hashes: signed description, archive, file list, files.
 6. **`kernel.json`** inside the archive must say what the description says.
 7. **A self-check.** The unpacked engine is run once as the app's own program in node mode, in a
    clean environment (a short list of names; none of the person's variables or keys), with a
-   temporary home that is removed afterwards and a time limit. `--version` must equal the
+   temporary home and a time limit. Each step answers only after its child has really exited (a child the
+   check stops is killed and waited for), and only then is the home removed, retrying where a platform
+   still holds its files; a home that cannot be removed is written once to the log
+   (`self-check-home-left`). `--version` must equal the
    description's, and the `initialize` exchange of `acp --desktop` must answer as namzu, list every
    method the app requires (the same list the connection to a host checks), and carry facts equal to
    the description's.
+   Then the same run loads the engine folder's native parts: each of `sharp`, `oxc-parser`,
+   `@lydell/node-pty` and `node-pty` that the folder carries under `node_modules` is imported by the app's
+   own program in node mode, started inside the folder, and put through one cheap operation (a 1x1 image, a
+   parse of `let a = 1`, reading the terminal binding's type; no terminal is started). This is the check the
+   installer's packed check makes on the bundled engine, and both read it from one file,
+   `src/main/kernel/native-probe.mts` (`scripts/packed-smoke.mjs` imports its compiled copy), so what "loads"
+   cannot differ between them. A folder that carries none of them skips it. An engine whose native part does
+   not load on this computer (a missing Visual C++ runtime, a blocked `.node` file, a prebuilt binary for
+   another processor) fails the self-check like any other: the app keeps the engine it has, the version is
+   given up with the reason in `state.json` and the log (`self-check`, naming the package and the loader's
+   first line), and the person sees nothing: the engine row reads as it does for any engine that did not
+   pass its check. A probe that runs out of time is not held against the engine.
 8. Only then it is kept as `pending`. Any failure cleans `tmp/` and leaves the engine in use alone.
 
 At every start of a host the engine in use is checked again: the stored signed pair still

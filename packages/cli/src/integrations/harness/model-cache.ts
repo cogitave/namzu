@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 import { codexRecord } from './codex-protocol.js'
 import type { HarnessCatalogueModel } from './codex-protocol.js'
 
@@ -95,7 +96,7 @@ export function createEngineModelCache(file: string): EngineModelCache {
 			const kept = Object.entries(entries)
 				.sort((a, b) => a[1].at - b[1].at)
 				.slice(-MAX_ENTRIES)
-			const temporary = `${file}.${process.pid}.tmp`
+			const temporary = temporaryNameFor(file)
 			try {
 				await mkdir(dirname(file), { recursive: true })
 				await writeFile(

@@ -10,6 +10,7 @@ export type PalComputerSetupStep =
 	| 'turn-on-features'
 	| 'install'
 	| 'restart'
+	| 'download-image'
 	| 'load-image'
 
 /** Why Namzu cannot set this PC up by itself. */

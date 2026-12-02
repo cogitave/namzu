@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { SessionId } from '../../../types/ids/index.js'
 import { discoverSessionLogs } from '../rebuild.js'
 import { SqliteSessionIndex } from '../sqlite.js'
 import { SLUG, homeWithFixtures, syntheticLog } from './support.js'
@@ -98,6 +99,60 @@ describe('one session id under two projects', () => {
 		const index = await SqliteSessionIndex.open({ home, path, syncInBackground: true })
 		try {
 			expect((await index.listSessions()).map((s) => s.id)).toEqual(expected)
+		} finally {
+			index.close()
+		}
+	})
+
+	it('an index opened on demand reads no log until the first read, and that read sees them all', async () => {
+		const seed = await SqliteSessionIndex.open({ home, path })
+		const expected = (await seed.listSessions()).map((s) => s.id)
+		seed.close()
+		rmSync(path)
+		const index = await SqliteSessionIndex.open({ home, path, syncOnDemand: true })
+		try {
+			expect(index.syncPending).toBe(true)
+			expect(index.syncing).toBe(false)
+			expect((await index.listSessions()).map((s) => s.id)).toEqual(expected)
+			expect(index.syncPending).toBe(false)
+		} finally {
+			index.close()
+		}
+	})
+
+	it('a write on an index opened on demand does not start the catch-up', async () => {
+		const seed = await SqliteSessionIndex.open({ home, path })
+		seed.close()
+		const index = await SqliteSessionIndex.open({ home, path, syncOnDemand: true })
+		try {
+			const { sessionId, text } = syntheticLog('written-before-any-read', 2)
+			const logPath = join(home, 'projects', SLUG, `${sessionId}.jsonl`)
+			writeFileSync(logPath, text)
+			await index.refresh({ sessionId, slug: SLUG, logPath })
+			expect(index.syncPending).toBe(true)
+			expect((await index.getSession(sessionId))?.id).toBe(sessionId)
+			expect((await index.listSessions()).map((row) => row.id)).toContain(sessionId)
+			expect(index.syncPending).toBe(false)
+		} finally {
+			index.close()
+		}
+	})
+
+	it('a read about one indexed session on an index opened on demand reads only that log', async () => {
+		const seed = await SqliteSessionIndex.open({ home, path })
+		const [known] = await seed.listSessions()
+		seed.close()
+		const index = await SqliteSessionIndex.open({ home, path, syncOnDemand: true })
+		try {
+			expect(known).toBeDefined()
+			const id = known?.id as SessionId
+			expect((await index.getSession(id))?.id).toBe(id)
+			await index.listChildren(id)
+			await index.listTurns(id)
+			expect(index.syncPending).toBe(true)
+			// A listing is not about one session: it reads every log first.
+			await index.listSessions()
+			expect(index.syncPending).toBe(false)
 		} finally {
 			index.close()
 		}

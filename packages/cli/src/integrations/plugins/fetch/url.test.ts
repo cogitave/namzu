@@ -416,6 +416,30 @@ describe('where a download may go', () => {
 		expect(asked).toEqual([])
 	})
 
+	it('resolves the name once per address and hands the fetch the address it checked', async () => {
+		const asked: string[] = []
+		const connected: { url: string; pinned: unknown }[] = []
+		const fetchImpl = (async (url: string, init: { pinnedAddresses?: readonly string[] }) => {
+			connected.push({ url, pinned: init.pinnedAddresses })
+			return url.includes('first.test')
+				? new Response(null, { status: 302, headers: { location: 'https://second.test/b' } })
+				: new Response('{"name":"x"}', { headers: { 'content-type': 'application/json' } })
+		}) as unknown as typeof fetch
+		// A name that answers publicly once and privately after: the fetch must never ask again.
+		const resolve = async (name: string): Promise<readonly string[]> => {
+			asked.push(name)
+			return asked.filter((n) => n === name).length === 1 ? ['93.184.216.34'] : ['127.0.0.1']
+		}
+		expect(await fetchCatalogText('https://first.test/a', { fetchImpl, resolve })).toBe(
+			'{"name":"x"}',
+		)
+		expect(asked).toEqual(['first.test', 'second.test'])
+		expect(connected).toEqual([
+			{ url: 'https://first.test/a', pinned: ['93.184.216.34'] },
+			{ url: 'https://second.test/b', pinned: ['93.184.216.34'] },
+		])
+	})
+
 	it("still reaches the test option's own loopback server", async () => {
 		handler = (_request, response) =>
 			response.writeHead(200, { 'content-type': 'application/json' }).end('{"name":"x"}')

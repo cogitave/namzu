@@ -6,9 +6,9 @@
  * costs only what it was for.
  */
 
-import { utimes } from 'node:fs/promises'
+import { readdir, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { SessionId } from '@namzu/sdk'
+import { type SessionId, isEntityId } from '@namzu/sdk'
 import {
 	cleanupOldConversations,
 	markCleanupNoticeShown,
@@ -56,6 +56,24 @@ export function keepsPromptHistory(sessions: CliSessions): boolean {
 	return answer
 }
 
+/** The ids of the project folder's session logs, newest first, read from the folder alone. */
+export async function newestLogsOnDisk(sessions: CliSessions): Promise<SessionId[]> {
+	const dir = sessions.paths.projectDir()
+	const names = await readdir(dir).catch(() => [] as string[])
+	const found: { id: string; at: number }[] = []
+	for (const name of names) {
+		if (!name.endsWith('.jsonl')) continue
+		const id = name.slice(0, -'.jsonl'.length)
+		if (!isEntityId(id, 'session')) continue
+		const at = await stat(join(dir, name)).then(
+			(st) => st.mtimeMs,
+			() => 0,
+		)
+		found.push({ id, at })
+	}
+	return found.sort((a, b) => b.at - a.at).map((f) => f.id as SessionId)
+}
+
 /**
  * The project's earlier prompts for the box, oldest first. The first start in
  * a project from before the file existed seeds it from that project's newest
@@ -69,8 +87,15 @@ export async function loadEarlierPrompts(start: CrossSessionStart): Promise<stri
 			home: sessions.root,
 			project: sessions.projectRoot,
 			projectDir: sessions.paths.projectDir(),
-			conversations: async () =>
-				(await sessions.index.listSessions({ slug: sessions.slug, rootsOnly: true }))
+			conversations: async () => {
+				// While the index has not read the logs, the seed must not be what makes it:
+				// take the project's own newest logs from its folder instead.
+				if (sessions.index.syncPending) {
+					return (await newestLogsOnDisk(sessions)).filter(
+						(id) => id !== start.sessionId && id !== start.resumed,
+					)
+				}
+				return (await sessions.index.listSessions({ slug: sessions.slug, rootsOnly: true }))
 					.filter(
 						(row) =>
 							row.projectId === sessions.projectId &&
@@ -78,11 +103,13 @@ export async function loadEarlierPrompts(start: CrossSessionStart): Promise<stri
 							row.id !== start.resumed,
 					)
 					.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-					.map((row) => row.id),
+					.map((row) => row.id)
+			},
 			promptsOf: async (id) => {
 				// The desktop app keeps its own conversations and does not use this file.
 				const facts = await readConversationFacts(sessions, id, 'tolerant').catch(() => null)
 				if (!facts || facts.started.origin?.protocol === 'desktop') return []
+				if (facts.started.projectId !== sessions.projectId) return []
 				return loggedPromptsOf(sessions, id)
 			},
 		})

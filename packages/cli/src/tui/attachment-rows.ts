@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import type { MessageAttachment, SessionId } from '@namzu/sdk'
 /**
  * What a sent message shows for the files that went with it: one row per
  * attachment (its marker, its name, its size), and a copy of the file on disk
@@ -8,10 +12,7 @@
  * twice is one file, and deleting the conversation deletes them. Nothing here
  * writes anywhere else.
  */
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { extname, join } from 'node:path'
-import type { MessageAttachment, SessionId } from '@namzu/sdk'
+import { temporaryNameFor } from '../temp-name.js'
 
 import type { CliSessions } from '../integrations/sessions/store.js'
 import { attachmentChip, givenAttachmentNumber, numberAttachments } from './paste-chips.js'
@@ -114,7 +115,7 @@ export function ensureAttachmentFile(
 	try {
 		if (existsSync(path)) return path
 		mkdirSync(directory, { recursive: true, mode: 0o700 })
-		const temporary = `${path}.${process.pid}.tmp`
+		const temporary = temporaryNameFor(path)
 		writeFileSync(temporary, Buffer.from(attachment.data, 'base64'), { mode: 0o600 })
 		renameSync(temporary, path)
 		return path

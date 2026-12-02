@@ -494,6 +494,7 @@ test('compareVersions orders like sort -V', () => {
 // ---- desktop -------------------------------------------------------------------------------
 
 const EXE = 'Namzu-Setup-0.9.0.exe'
+const IMG = '/img/namzu-local-computer-2-abababababab.tar.zst'
 function desktopWorld(over = {}) {
 	const w = world(over)
 	w.files.set(
@@ -504,6 +505,7 @@ function desktopWorld(over = {}) {
 		}),
 	)
 	w.files.set('/r/packages/desktop/CHANGELOG.md', '# d\n\n## 0.9.0\n\n- x\n\n## 0.8.4\n')
+	w.files.set(IMG, 'archive')
 	w.files.set('/inst/latest.yml', `version: 0.9.0\npath: ${EXE}\nsha512: SUM\n`)
 	w.dirs = { '/inst': ['latest.yml', EXE, `${EXE}.blockmap`] }
 	w.feed = 'feed' in over ? over.feed : ['Namzu-Setup-0.8.4.exe', 'Namzu-Setup-0.8.4.exe.blockmap', 'Namzu-Setup-0.8.3.exe', 'Namzu-Setup-0.8.3.exe.blockmap', 'latest.yml']
@@ -530,40 +532,50 @@ test('desktop stage stages, checks the image and prints the Windows instructions
 	await run(['desktop', '--pal-computer-image', '/i.zst', '--pal-computer-manifest', '/m.json'], w)
 	const cmds = w.calls.map((c) => c.join(' '))
 	assert.ok(cmds.some((c) => c.includes('stage-installer.mjs') && c.includes('--pal-computer-manifest /m.json')))
-	assert.ok(cmds.some((c) => c.includes('check-pal-image.mjs archive')))
+	assert.ok(cmds.some((c) => c.includes('check-pal-image.mjs manifest')))
 	assert.ok(w.logs.join('\n').includes('electron-builder@26.17.0'))
 })
 test('desktop publish refuses a wrong sha512, a wrong file set and a version already on the feed', async () => {
 	const a = desktopWorld()
 	a.files.set('/inst/latest.yml', `version: 0.9.0\npath: ${EXE}\nsha512: OTHER\n`)
-	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst'], a), /sha512/)
+	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG], a), /sha512/)
 	const b = desktopWorld()
 	b.dirs['/inst'] = ['latest.yml', EXE]
-	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst'], b), /must hold exactly/)
+	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG], b), /must hold exactly/)
 	const c = desktopWorld({ feed: [EXE, 'Namzu-Setup-0.8.4.exe'] })
-	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst'], c), /already on desktop-latest/)
+	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG], c), /already on desktop-latest/)
 	for (const w of [a, b, c]) assert.ok(!ghCalls(w).some((g) => g.startsWith('gh release upload')))
 })
 test('desktop publish --dry-run checks everything and uploads nothing', async () => {
 	const w = desktopWorld()
-	const r = await run(['desktop', 'publish', '--installer', '/inst', '--dry-run'], w)
+	const r = await run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG, '--dry-run'], w)
 	assert.equal(r.previous, '0.8.4')
 	assert.ok(w.calls.some((c) => c.join(' ').includes('feed-release-notes.mjs') && c.includes('0.8.4')))
 	assert.ok(!ghCalls(w).some((g) => /release (upload|edit|create|delete-asset)/.test(g)))
 })
 test('desktop publish uploads installer, then latest.yml, then edits, then prunes', async () => {
 	const w = desktopWorld()
-	await run(['desktop', 'publish', '--installer', '/inst'], w)
+	await run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG], w)
 	const g = ghCalls(w).filter((c) => /release (upload|edit|delete-asset)/.test(c))
-	assert.match(g[0], /release upload desktop-latest \/inst\/Namzu-Setup-0\.9\.0\.exe .*blockmap/)
-	assert.match(g[1], /release upload desktop-latest --clobber \/inst\/latest\.yml/)
-	assert.match(g[2], /release edit desktop-latest --title Namzu Desktop 0\.9\.0 --notes-file/)
-	assert.match(g[3], /delete-asset desktop-latest Namzu-Setup-0\.8\.3\.exe --yes/)
-	assert.equal(g.length, 5)
+	assert.equal(g[0], `gh release upload desktop-latest ${IMG}`)
+	assert.match(g[1], /release upload desktop-latest \/inst\/Namzu-Setup-0\.9\.0\.exe .*blockmap/)
+	assert.match(g[2], /release upload desktop-latest --clobber \/inst\/latest\.yml/)
+	assert.match(g[3], /release edit desktop-latest --title Namzu Desktop 0\.9\.0 --notes-file/)
+	assert.match(g[4], /delete-asset desktop-latest Namzu-Setup-0\.8\.3\.exe --yes/)
+	assert.equal(g.length, 6)
+})
+test('desktop publish leaves an archive that is already on the feed alone, and needs one named for the release', async () => {
+	const w = desktopWorld({ feed: ['Namzu-Setup-0.8.4.exe', 'namzu-local-computer-2-abababababab.tar.zst', 'latest.yml'] })
+	await run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG], w)
+	assert.ok(!ghCalls(w).some((c) => c === `gh release upload desktop-latest ${IMG}`))
+	const bad = desktopWorld()
+	bad.files.set('/img/namzu-local-computer-2.tar.zst', 'x')
+	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', '/img/namzu-local-computer-2.tar.zst'], bad), /not a release-named/)
+	await assert.rejects(run(['desktop', 'publish', '--installer', '/inst'], desktopWorld()), /--pal-computer-image <archive> is required/)
 })
 test('desktop publish creates the release when the feed has none', async () => {
 	const w = desktopWorld({ feed: null })
-	await run(['desktop', 'publish', '--installer', '/inst'], w)
+	await run(['desktop', 'publish', '--installer', '/inst', '--pal-computer-image', IMG], w)
 	assert.ok(ghCalls(w).some((c) => c.startsWith('gh release create desktop-latest --prerelease --latest=false')))
 })
 
