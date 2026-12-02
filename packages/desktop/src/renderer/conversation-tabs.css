@@ -2,7 +2,9 @@
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	min-width: 0;
+	/* The tab list gives way to nothing, but the strip keeps room for its New tab and New terminal buttons:
+	   squeezed to zero they stay at full size, spill out of the strip and sit under the pane buttons beside it. */
+	min-width: 72px;
 	flex: 1;
 }
 .conversation-tab-list {
