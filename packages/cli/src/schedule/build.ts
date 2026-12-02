@@ -204,6 +204,14 @@ export function resolveChildProviders(
 	return out
 }
 
+function saveGrace(value: number): number {
+	if (!Number.isSafeInteger(value) || value < 0 || value > 600_000)
+		throw new JobRequestError(
+			'the save grace must be a whole number of milliseconds from 0 to 10 minutes (0 cancels helpers at once)',
+		)
+	return value
+}
+
 /** The model a job pins: `provider[/model]`, or the configured primary. */
 export function resolveJobModel(
 	spec: string | undefined,
@@ -474,6 +482,9 @@ export function buildJob(
 		),
 		waitForProviderMs:
 			request.budget?.waitForProviderMs ?? limits.waitForProviderMs ?? DEFAULT_WAIT_FOR_PROVIDER_MS,
+		...(request.budget?.saveGraceMs !== undefined
+			? { saveGraceMs: saveGrace(request.budget.saveGraceMs) }
+			: {}),
 	}
 	if (budget.timeoutMs > 2_147_483_647 - 60_000)
 		throw new JobRequestError('the timeout is too long')

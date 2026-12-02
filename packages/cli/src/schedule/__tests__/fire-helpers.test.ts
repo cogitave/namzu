@@ -275,3 +275,44 @@ describe('a helper under the scheduled-run floor', () => {
 		expect(w.toolResults.join('\n')).toMatch(/Blocked by the authorization gate/)
 	})
 })
+
+describe('the save grace a run’s helpers get before they are cancelled', () => {
+	const limits = (seen: Seen) => seen.options.limits as { timeoutMs: number }
+
+	it('stops the turn one grace before the job’s time limit, so the grace sits inside it', async () => {
+		wire()
+		const seen = await fire({
+			permissions: ALLOW_AGENT,
+			budget: { timeoutMs: 600_000 },
+		})
+		expect(seen.options.saveGraceMs).toBe(30_000)
+		expect(limits(seen).timeoutMs).toBe(570_000)
+	})
+
+	it('uses the job’s own grace', async () => {
+		wire()
+		const own = await fire({
+			permissions: ALLOW_AGENT,
+			budget: { timeoutMs: 600_000, saveGraceMs: 45_000 },
+		})
+		expect(own.options.saveGraceMs).toBe(45_000)
+		expect(limits(own).timeoutMs).toBe(555_000)
+	})
+
+	it('gives no grace, and the whole time limit to the turn, when the job says 0', async () => {
+		wire()
+		const none = await fire({
+			permissions: ALLOW_AGENT,
+			budget: { timeoutMs: 600_000, saveGraceMs: 0 },
+		})
+		expect(none.options.saveGraceMs).toBeUndefined()
+		expect(limits(none).timeoutMs).toBe(600_000)
+	})
+
+	it('never takes more than a quarter of a short job’s time', async () => {
+		wire()
+		const seen = await fire({ permissions: ALLOW_AGENT, budget: { timeoutMs: 40_000 } })
+		expect(seen.options.saveGraceMs).toBe(10_000)
+		expect(limits(seen).timeoutMs).toBe(30_000)
+	})
+})

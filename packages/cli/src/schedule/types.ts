@@ -50,6 +50,13 @@ export interface ScheduleBudget {
 	/** Required above zero: an unattended run always has a wall clock. */
 	readonly timeoutMs: number
 	readonly waitForProviderMs: number
+	/**
+	 * How long the run's helpers still working get to save their work once the run's turn is
+	 * stopping (its time limit, its token budget) before they are cancelled, in milliseconds. The
+	 * turn is stopped this much before `timeoutMs`, so the grace sits inside it. Absent: 30 seconds
+	 * (or a quarter of `timeoutMs` for a short job); 0: helpers are cancelled at once.
+	 */
+	readonly saveGraceMs?: number
 }
 
 /** A digest of the project config that executes code, pinned at confirmation. */

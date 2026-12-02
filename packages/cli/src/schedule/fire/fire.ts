@@ -97,6 +97,21 @@ import { parseWakeGateOutput } from './wake-gate.js'
 export const HOLD_REASON = 'Scheduled run: waiting for the operator to approve'
 /** How long past the turn's own timeout the child waits before it stops itself. */
 export const WATCHDOG_GRACE_MS = 60_000
+/** How long a run's helpers get to save their work once the run's turn closes, unless the job says otherwise. */
+export const DEFAULT_SAVE_GRACE_MS = 30_000
+
+/**
+ * The save grace a run uses: the job's own, or the default, never more than a quarter of the
+ * job's time limit (a short job keeps most of its time). The turn is stopped by this much
+ * sooner, so the grace runs inside the job's own `timeoutMs`, not after it.
+ */
+export function saveGraceFor(budget: {
+	readonly timeoutMs: number
+	readonly saveGraceMs?: number
+}): number {
+	const asked = budget.saveGraceMs ?? DEFAULT_SAVE_GRACE_MS
+	return Math.max(0, Math.min(asked, Math.floor(budget.timeoutMs / 4)))
+}
 
 export interface FireArgs {
 	readonly jobId: string
@@ -616,6 +631,7 @@ export async function runFire(
 	writeRunResult(paths, { ...base(), status: 'running', exitCode: 0 })
 
 	const config = projectCtx.config
+	const saveGraceMs = saveGraceFor(job.budget)
 	const session = await agent.createAgentSession(prefs, [detected, ...helperProviders], {
 		cwd: folder.canonical,
 		// Which providers a helper may ask for, so a helper that asks for another one
@@ -674,10 +690,14 @@ export async function runFire(
 					},
 				}
 			: {}),
+		// The turn stops this much before the job's time limit; helpers still running then are
+		// told to save and get the difference before they are cancelled, so the whole run, grace
+		// included, ends inside the job's `timeoutMs`.
+		...(saveGraceMs > 0 ? { saveGraceMs } : {}),
 		limits: {
 			maxIterations: job.budget.maxIterations,
 			tokenBudget: job.budget.tokenBudget,
-			timeoutMs: job.budget.timeoutMs,
+			timeoutMs: job.budget.timeoutMs - saveGraceMs,
 		},
 	})
 	const closeAll = async (): Promise<void> => {

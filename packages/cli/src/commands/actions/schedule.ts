@@ -51,6 +51,11 @@ const JOB_OPTIONS: readonly ActionFlag[] = [
 		flag: '--wait-for-provider <time>',
 		description: 'How long to wait for the provider to answer.',
 	},
+	{
+		flag: '--save-grace <time>',
+		description:
+			'How long the run’s helpers get to save their work before they are stopped, e.g. 30s (0 stops them at once).',
+	},
 	{ flag: '--approval-ttl <time>', description: 'How long a parked call waits for you, e.g. 7d.' },
 	{ flag: '--keep-sessions <n>', description: 'How many run conversations to keep.' },
 	{

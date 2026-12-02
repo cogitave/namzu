@@ -362,6 +362,11 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 							]
 						: [
 								`Budget      ${job.budget.tokenBudget} tokens, ${job.budget.maxIterations} iterations, ${Math.round(job.budget.timeoutMs / 60_000)} min`,
+								...(job.budget.saveGraceMs !== undefined
+									? [
+											`Save grace  ${job.budget.saveGraceMs / 1000} s for helpers to save before they are stopped`,
+										]
+									: []),
 							]),
 					`Confirmed   ${job.confirmation ? `${when(job.confirmation.at, tz)} (${job.confirmation.surface})` : 'not yet'}`,
 					...(state.deliveryPending?.length

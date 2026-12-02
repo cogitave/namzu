@@ -86,6 +86,7 @@ export const ADD_FLAGS = [
 	'token-budget',
 	'timeout',
 	'wait-for-provider',
+	'save-grace',
 	'approval-ttl',
 	'keep-sessions',
 	'pause-after-failures',
@@ -510,6 +511,11 @@ function requestFrom(
 			: base
 				? { waitForProviderMs: base.budget.waitForProviderMs }
 				: {}),
+		...(parseMs('--save-grace', flag(args, 'save-grace')) !== undefined
+			? { saveGraceMs: parseMs('--save-grace', flag(args, 'save-grace')) as number }
+			: base?.budget.saveGraceMs !== undefined
+				? { saveGraceMs: base.budget.saveGraceMs }
+				: {}),
 	}
 	const approval = parseMs('--approval-ttl', flag(args, 'approval-ttl'))
 	const keep = parseCount('--keep-sessions', flag(args, 'keep-sessions'))
@@ -555,6 +561,7 @@ function requestFrom(
 			'token-budget',
 			'timeout',
 			'wait-for-provider',
+			'save-grace',
 			'approval-ttl',
 			'keep-sessions',
 		] as const

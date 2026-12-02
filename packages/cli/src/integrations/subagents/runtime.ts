@@ -279,6 +279,10 @@ export interface DelegatedModel {
 	readonly effort?: ReasoningEffort
 }
 
+/** What a child is told when its turn is closing: save, then stop. */
+export const SAVE_NOTICE =
+	'This run is about to end and you will be stopped shortly. Save your work now: commit what you have in your working directory (a work-in-progress commit is fine) or write it to a file, then end your turn with a one-line report of what is saved and what is not. Start nothing new.'
+
 /** The fields the `Agent` tool accepts, as the runtime reads them. */
 interface AgentCallInput {
 	description: string
@@ -295,6 +299,10 @@ interface AgentCallInput {
 	phase_detail?: string
 	run_in_background?: boolean
 	workspace?: 'shared' | 'worktree'
+	/** A cap on what this child may spend, in tokens; never more than the parent has left. */
+	token_budget?: number
+	/** A cap on how long this child may run, in milliseconds; never more than the parent has left. */
+	timeout_ms?: number
 }
 
 /** What a launch needs from the call that asked for it: the `Agent` tool's context, or a workflow run's. */
@@ -414,6 +422,13 @@ export interface SubagentRuntimeOptions {
 	readonly maxResponseTokens?: number
 	/** Turn duration for children in milliseconds. Omitted or 0 is unlimited. */
 	readonly timeoutMs?: number
+	/**
+	 * How long, in milliseconds, children still running get to save their work once the turn that
+	 * owns them has closed (its time limit, its token budget, or the run ending) before they are
+	 * cancelled. Each is told to save at once and the wait ends early when every one has finished.
+	 * Omitted or 0: they are cancelled at once.
+	 */
+	readonly saveGraceMs?: number
 	/**
 	 * The project layout child sessions are filed in. Children log under their
 	 * parent's `<session-id>/subagents/`, and the root turn's token ledger is
@@ -781,6 +796,26 @@ class ParentTaskScheduler extends LocalTaskScheduler {
 		await this.validateContinuation()
 		await super.continueTask(taskId, message)
 	}
+
+	/**
+	 * Say one thing to every child still running, as the turn closes. The turn no longer answers
+	 * for the delegation, so the usual check of the invoking turn is not made: these children are
+	 * this scheduler's own, and the message only asks them to save. A child that has just ended
+	 * is skipped.
+	 */
+	async notifyRunning(message: string): Promise<void> {
+		await Promise.all(
+			super
+				.listTasks()
+				.filter((task) => !isTerminalAgentTaskState(task.state) && !this.told.has(task.taskId))
+				.map((task) => {
+					// Once each: the turn's abort and its release both ask.
+					this.told.add(task.taskId)
+					return super.continueTask(task.taskId, message).catch(() => undefined)
+				}),
+		)
+	}
+	private readonly told = new Set<TaskId>()
 }
 
 /** A delegated child may never inherit the SDK's headless auto-approval fallback. */
@@ -904,8 +939,14 @@ export async function createSubagentRuntime(
 		readonly budget: SessionTokenBudget
 		readonly parentSessionId: string
 		readonly parentKey: string
+		/** When this turn's delegation began; the turn's own clock for a child's time limit. */
+		readonly startedAt: number
+		/** The turn's own time limit in milliseconds; 0 is unlimited. */
+		readonly timeoutMs: number
 		/** Set when the turn ended with background agents still running; they outlive it. */
 		retired: boolean
+		/** Tell every child of this turn still running to save its work now; resolves when each has the notice. */
+		notifyRunning(message: string): Promise<void>
 		close(): void
 	}
 	interface SessionRuntime {
@@ -1205,6 +1246,7 @@ export async function createSubagentRuntime(
 					gatewayMessage,
 					opts.childTaskStore?.(),
 				)
+				const turnLimits = resolveTurnGuards(opts, opts.resolveLimits?.(turnId))
 				const completionInbox = new CompletionInbox(undefined, {
 					holdsTurnOpen: opts.backgroundByDefault !== true,
 				})
@@ -1215,7 +1257,10 @@ export async function createSubagentRuntime(
 					budget,
 					parentSessionId: String(parent.sessionId),
 					parentKey: sessionKey(parent),
+					startedAt: Date.now(),
+					timeoutMs: turnLimits.timeoutMs,
 					retired: false,
+					notifyRunning: (message) => gateway.notifyRunning(message),
 					close() {
 						if (released) return
 						released = true
@@ -1333,6 +1378,9 @@ export async function createSubagentRuntime(
 		const runtime = await pending.catch(() => undefined)
 		if (runtime === undefined) return
 		if (runtime.retired) {
+			// Retired only because it outlived its turn; a host that is closing for good still asks
+			// what it still runs to save first.
+			if (closed) await saveBeforeCancel(runtime)
 			parents.set(turnId, pending)
 			return
 		}
@@ -1340,7 +1388,32 @@ export async function createSubagentRuntime(
 			parents.set(turnId, pending)
 			return
 		}
+		await saveBeforeCancel(runtime)
 		runtime.close()
+	}
+	/**
+	 * The turn that owns these children has closed and they are about to be cancelled. Tell each
+	 * one still running to save what it has, then give them `saveGraceMs`, ending at once when
+	 * every one has finished, before the cancel that follows. The notice reaches a child at its
+	 * next tool round, so a child in a long command sees it when the command returns.
+	 */
+	const saveBeforeCancel = async (runtime: ParentRuntime): Promise<void> => {
+		const grace = opts.saveGraceMs ?? 0
+		if (grace <= 0) return
+		const running = runtime.gateway
+			.listTasks()
+			.filter((task) => !isTerminalAgentTaskState(task.state))
+		if (running.length === 0) return
+		await runtime.notifyRunning(SAVE_NOTICE)
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(resolve, grace)
+			void Promise.allSettled(running.map((task) => runtime.gateway.waitForTask(task.taskId))).then(
+				() => {
+					clearTimeout(timer)
+					resolve()
+				},
+			)
+		})
 	}
 	/**
 	 * Keep a released turn's gateway alive while background agents it launched
@@ -1621,6 +1694,71 @@ export async function createSubagentRuntime(
 		}
 	}
 
+	/**
+	 * The limits a call asked for its child, checked against what the invoking turn has left.
+	 * Returns the config fields to hand the child, or one plain sentence saying why it cannot
+	 * start. A child never gets more than its parent has: the turn's token ledger is the parent's
+	 * and the child's spend counts in it, and the turn's own clock bounds the child's time.
+	 */
+	const childLimitsFor = (
+		input: AgentCallInput,
+		runtime: ParentRuntime,
+	): { readonly tokenBudget?: number; readonly timeoutMs?: number } | string => {
+		const out: { tokenBudget?: number; timeoutMs?: number } = {}
+		if (input.token_budget !== undefined) {
+			const asked = input.token_budget
+			if (!Number.isSafeInteger(asked) || asked <= 0)
+				return 'token_budget must be a whole number of tokens above zero.'
+			const left = runtime.budget.remaining
+			if (Number.isFinite(left) && asked > left)
+				return `This helper cannot get ${asked} tokens: you have ${Math.max(0, Math.floor(left))} left. Ask for ${Math.max(0, Math.floor(left))} or fewer, or do the work yourself.`
+			out.tokenBudget = asked
+		}
+		if (input.timeout_ms !== undefined) {
+			const asked = input.timeout_ms
+			if (!Number.isSafeInteger(asked) || asked <= 0 || asked > 2_147_483_647)
+				return 'timeout_ms must be a whole number of milliseconds above zero.'
+			if (runtime.timeoutMs > 0) {
+				const left = runtime.timeoutMs - (Date.now() - runtime.startedAt)
+				if (asked > left)
+					return `This helper cannot run for ${asked} ms: your turn has ${Math.max(0, Math.floor(left))} ms left. Ask for less, or do the work yourself.`
+			}
+			out.timeoutMs = asked
+		}
+		return out
+	}
+
+	/**
+	 * The signal a blocking child is stopped by: the call's own, held back by the save grace.
+	 * When the call is aborted (the turn's time limit, its budget, the run ending) the children
+	 * of the turn are told to save first, and only `saveGraceMs` later is the child cancelled,
+	 * or sooner if it finishes. With no grace the call's signal is used as it is.
+	 */
+	const saveGraceSignal = (
+		source: AbortSignal,
+		runtime: ParentRuntime | undefined,
+	): { readonly signal: AbortSignal; readonly dispose: () => void } => {
+		const grace = opts.saveGraceMs ?? 0
+		if (grace <= 0 || runtime === undefined) return { signal: source, dispose: () => {} }
+		const held = new AbortController()
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const onAbort = (): void => {
+			void runtime.notifyRunning(SAVE_NOTICE).finally(() => {
+				if (held.signal.aborted) return
+				timer = setTimeout(() => held.abort(source.reason), grace)
+			})
+		}
+		if (source.aborted) onAbort()
+		else source.addEventListener('abort', onAbort, { once: true })
+		return {
+			signal: held.signal,
+			dispose: () => {
+				source.removeEventListener('abort', onAbort)
+				if (timer !== undefined) clearTimeout(timer)
+			},
+		}
+	}
+
 	const launchChild = async (
 		input: AgentCallInput,
 		context: ChildLaunchContext,
@@ -1790,6 +1928,7 @@ export async function createSubagentRuntime(
 			...(review.reviewAllowedCalls ? { reviewAllowedCalls: review.reviewAllowedCalls } : {}),
 		}
 		let taskOwnsCleanup = false
+		let cleanupSignal: (() => void) | undefined
 		let retained: OwnedConversation | undefined
 		const cleanupDefinition = (): void => {
 			if (dynamic && !retained) registry.unregister(agentId)
@@ -1799,14 +1938,23 @@ export async function createSubagentRuntime(
 			const gatewayTurn = hooks.teammate?.turnId ?? context.turnId
 			const parentKey = sessionKey(await resolveParent(gatewayTurn))
 			const gateway = await gatewayForTurn(gatewayTurn)
+			const gatewayPending = parents.get(gatewayTurn)
+			const gatewayRuntime = gatewayPending ? readyParents.get(gatewayPending) : undefined
+			const childLimits =
+				gatewayRuntime && (input.token_budget !== undefined || input.timeout_ms !== undefined)
+					? childLimitsFor(input, gatewayRuntime)
+					: {}
+			if (typeof childLimits === 'string') throw new Error(childLimits)
 			const completionInbox = await completionInboxForTurn(gatewayTurn)
+			const childSignal = saveGraceSignal(context.abortSignal, gatewayRuntime)
+			cleanupSignal = childSignal.dispose
 			const subdirectory =
 				workspace === 'worktree' ? await worktreeDriver.selectedSubdirectory() : undefined
 			// Nothing is saved here: the SDK records the child's spawn and its
 			// ending in the parent's log, and the child's own log beside it.
 			const outcome = await runBlockingAgentTask({
 				gateway,
-				signal: context.abortSignal,
+				signal: childSignal.signal,
 				waitForInbound: opts.resolveWaitForInbound?.(context.turnId),
 				background: run_in_background === true,
 				...(hooks.cancelCause ? { cancelCause: hooks.cancelCause } : {}),
@@ -1921,7 +2069,7 @@ export async function createSubagentRuntime(
 					// a delegation trace exists to record — who dispatched whom
 					// — is the thing that goes missing.
 					...(context.parentSpan ? { parentSpan: context.parentSpan } : {}),
-					configOverrides,
+					configOverrides: { ...configOverrides, ...childLimits },
 					onEvent: hooks.onEvent
 						? (event) => {
 								tracker.onEvent(event)
@@ -1943,6 +2091,7 @@ export async function createSubagentRuntime(
 			// A yielded task retains its definition until its actual completion.
 			// Before creation succeeds, this invocation owns that cleanup.
 			if (!taskOwnsCleanup) cleanupDefinition()
+			cleanupSignal?.()
 		}
 	}
 
@@ -2084,6 +2233,18 @@ export async function createSubagentRuntime(
 							? ` Not available (their files cannot be loaded; starting one is refused): ${refusedTypeIds.join(', ')}.`
 							: ''
 					}`,
+				},
+				token_budget: {
+					type: 'integer',
+					minimum: 1,
+					description:
+						'Optional cap on the tokens this child may spend. It cannot be more than your own remaining token budget, and a call that asks for more is refused. Its spend still counts in yours. The child never gets more than its fair share of what is left, so with several helpers running the cap can be lower than asked. Omit to give it that share.',
+				},
+				timeout_ms: {
+					type: 'integer',
+					minimum: 1,
+					description:
+						"Optional cap on how long this child may run, in milliseconds. It cannot be longer than the time your own turn has left, and a call that asks for more is refused. Omit to give it your turn's limit.",
 				},
 				model: {
 					type: 'string',

@@ -3340,6 +3340,12 @@ export interface AgentSessionOptions {
 	 */
 	readonly helperProviders?: HelperProviderPolicy
 	/**
+	 * An unattended run's save grace in milliseconds: when the turn closes (its time limit, its
+	 * token budget, the run ending) children still running are told to save their work and get
+	 * this long before they are cancelled. Absent or 0: cancelled at once, as in an interactive session.
+	 */
+	readonly saveGraceMs?: number
+	/**
 	 * Tools this session's rules refuse whatever their input, left out of its
 	 * registry so their schemas are not sent with every model call. A
 	 * scheduled run passes the tools its job can never use
@@ -5092,6 +5098,7 @@ export async function createAgentSession(
 			resolveLimits: (turnId) => delegationLimits.get(turnId),
 			resolveTurnModel: (turnId) => delegationModels.get(turnId),
 			timeoutMs: options.limits?.timeoutMs,
+			...(options.saveGraceMs ? { saveGraceMs: options.saveGraceMs } : {}),
 			definitions: discovered.definitions,
 			agentHooks,
 			refusedDefinitions: discovered.refused,

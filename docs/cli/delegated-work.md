@@ -711,6 +711,14 @@ File-defined agents keep their own iteration settings and remain subject to the
 shared token ledger. Disabling a local token cap cannot remove a finite ancestor
 allowance.
 
+### A helper's own limits
+
+`Agent` accepts optional `token_budget` (whole tokens) and `timeout_ms` (whole milliseconds) for the one helper it starts, and a teammate started by a named `Agent` call takes the same two fields. A helper's limit can never exceed what its parent has left: a `token_budget` above the parent turn's remaining token budget, or a `timeout_ms` longer than the parent turn's remaining time, is refused before anything starts, with one sentence that gives the amount left (`This helper cannot get 50000 tokens: you have 10000 left. Ask for 10000 or fewer, or do the work yourself.`). A parent turn with no limit (`0`) imposes none. What the helper spends is taken from the parent turn's token ledger, so it counts in the parent's run record and in the turn's total. The helper never receives more than its fair share of what is left, so with several helpers running its cap can be lower than the one asked for; with neither field the helper gets that share and the parent turn's own time limit, as before.
+
+### Saving before a stop
+
+When the turn that owns running helpers closes (its time limit, a token-budget stop, or the run ending) they are not cancelled at once if the host sets a save grace. Each helper still running is sent a message at its next tool round that says the run is ending and asks it to commit what it has or write it to a file, start nothing new and report; then the helpers get the grace, ending early as soon as every one has finished, and are cancelled only after it. A blocking `Agent` call whose turn is aborted is held back the same way. Cancelling stops each helper's shell commands and everything they started. The notice reaches a helper only between tool calls, so a helper inside one long command sees it when the command returns, and one that is cancelled first loses at most what it had not saved. A scheduled run sets the grace; interactive sessions do not, and cancel at once. See [Scheduled tasks](scheduled-tasks.md#a-runs-helpers-save-before-the-time-limit).
+
 ## Nesting depth
 
 Agents may delegate to agents up to three levels deep (`AgentManagerConfig.maxDepth`). A launch past that is refused to the model with `Max task depth 3 exceeded (current: 3). Do this task yourself with your own tools instead of delegating it to another agent.`, so it finishes the work directly instead of retrying the launch. There is no environment override; the limit is set by the host that builds the manager.
