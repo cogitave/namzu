@@ -502,6 +502,7 @@ import { discoverAgentDefinitions } from '../integrations/subagents/definitions.
 import {
 	type HelperProviderPolicy,
 	helperProviderRefusal,
+	pinHelperProvider,
 } from '../integrations/subagents/helper-providers.js'
 import { prepareDelegatedEffort } from '../integrations/subagents/model-effort.js'
 import {
@@ -5182,12 +5183,18 @@ export async function createAgentSession(
 					? helperProviderRefusal(options.helperProviders, primary.id, request.provider)
 					: undefined
 				if (refusal) throw new Error(refusal)
-				const resolution = await resolveModelSwitch(request, {
-					currentProvider: primary.id,
-					detected,
-					describeModels: describeProviderModels,
-					signal,
-				})
+				// A scheduled job's helper reaches a named provider only by naming it:
+				// a model with no provider stays on the job's own, so an outage or a
+				// gap in its listing cannot move the child onto another provider.
+				const resolution = await resolveModelSwitch(
+					options.helperProviders ? pinHelperProvider(request, primary.id) : request,
+					{
+						currentProvider: primary.id,
+						detected,
+						describeModels: describeProviderModels,
+						signal,
+					},
+				)
 				if (resolution.kind === 'rejected')
 					throw new Error(`${resolution.reason} ${JSON.stringify(resolution.choices ?? [])}`)
 				const selection = resolution.selection

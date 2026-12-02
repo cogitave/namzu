@@ -5,6 +5,8 @@
  * that names the provider and the fix. It is never moved onto another model.
  */
 
+import type { ModelSwitchRequest } from '../../tui/model-switch.js'
+
 export interface HelperProviderPolicy {
 	readonly jobName: string
 	/** The providers the job names for its helpers, signed in or not. */
@@ -29,4 +31,16 @@ export function helperProviderRefusal(
 	if (policy.named.includes(id)) return undefined
 	const allowed = [ownProvider, ...policy.named].join(', ')
 	return `A helper of the job "${policy.jobName}" asked for the provider ${id}, which the job does not name. Its helpers can use ${allowed}. To allow ${id}, run namzu schedule edit ${policy.jobName} --child-provider ${id}.`
+}
+
+/**
+ * A helper that names a model but no provider stays on the job's own provider. Left open, the
+ * catalogue search would try every named provider when the own listing fails or omits the model,
+ * and move the helper onto one the operator never chose for that call.
+ */
+export function pinHelperProvider(
+	request: ModelSwitchRequest,
+	ownProvider: string,
+): ModelSwitchRequest {
+	return request.provider?.trim() ? request : { ...request, provider: ownProvider }
 }
