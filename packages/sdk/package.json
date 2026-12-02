@@ -105,10 +105,10 @@
 		"brace-expansion": "^2.1.7",
 		"diff": "9.0.0",
 		"fast-png": "^8.0.0",
-		"minimatch": "^11.0.1",
+		"minimatch": "^11.0.8",
 		"pica": "^10.0.3",
 		"quickjs-emscripten-core": "0.32.0",
 		"turndown": "^7.2.4",
-		"ws": "8.21.3"
+		"ws": "8.23.1"
 	}
 }

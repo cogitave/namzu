@@ -60,7 +60,7 @@
   },
   "dependencies": {
     "playwright-core": "1.63.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "peerDependencies": {
     "@namzu/sdk": ">=44.4.0"
