@@ -3550,9 +3550,7 @@ export async function createSubagentRuntime(
 						resumeHandler: owned.teammate
 							? memberReview(owned.teammate, review.resumeHandler)
 							: review.resumeHandler,
-						...(review.reviewAllowedCalls
-							? { reviewAllowedCalls: review.reviewAllowedCalls }
-							: {}),
+						...(review.reviewAllowedCalls ? { reviewAllowedCalls: review.reviewAllowedCalls } : {}),
 					},
 				},
 			})
@@ -4544,7 +4542,8 @@ export const BRIEF_WHOLE_ANSWER_MESSAGE =
 /** The child's words in one string: its structured answer, its final text, or nothing. */
 function childAnswerText(turn: BaseAgentResult | undefined): string {
 	const value = turn?.structuredOutput ?? turn?.result
-	return typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)
+	if (typeof value === 'string') return value
+	return value === undefined ? '' : JSON.stringify(value)
 }
 
 /**
@@ -4558,12 +4557,8 @@ function childAnswerText(turn: BaseAgentResult | undefined): string {
  */
 export function childStoppedShort(task: TaskHandle): boolean {
 	const stop = task.result?.stopReason
-	return (
-		childAnswerText(task.result) === '' &&
-		stop !== undefined &&
-		stop !== 'end_turn' &&
-		stop !== 'cancelled'
-	)
+	const answered = childAnswerText(task.result) !== ''
+	return !answered && stop !== undefined && stop !== 'end_turn' && stop !== 'cancelled'
 }
 
 /**
@@ -4579,7 +4574,7 @@ export function childStoppedShort(task: TaskHandle): boolean {
  */
 export async function completedAgentResultAfterBriefAsk(
 	completed: TaskHandle,
-	shownTaskId: string = completed.taskId,
+	shownTaskId: string,
 	askAgain: (taskId: TaskId) => Promise<TaskHandle | undefined>,
 ): Promise<ToolResult> {
 	if (!childStoppedShort(completed)) return completedAgentResult(completed, shownTaskId)
@@ -4611,9 +4606,10 @@ export function completedAgentResult(
 			)?.content
 		if (typeof partial === 'string') resultText = partial
 	}
+	const asked = options.askedAgain ? 'again, after one more ask for a short complete answer, ' : ''
 	const stopNote =
 		turn?.stopReason && turn.stopReason !== 'end_turn'
-			? `Sub-agent turn ended ${options.askedAgain ? 'again, after one more ask for a short complete answer, ' : ''}with stop reason "${turn.stopReason}". Output may be partial; this does not establish task completion.\n\n`
+			? `Sub-agent turn ended ${asked}with stop reason "${turn.stopReason}". Output may be partial; this does not establish task completion.\n\n`
 			: ''
 	// ToolResult.data is host metadata, not necessarily model-visible content.
 	// Keep the handle and terminal status separate from arbitrary child output
