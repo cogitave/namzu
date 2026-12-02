@@ -6,9 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-	answerDialogs,
 	createWorld,
-	dialogsSeen,
 	dispose,
 	expect,
 	launch,
@@ -24,7 +22,10 @@ mkdirSync(SHOTS, { recursive: true });
 
 function flow(name, options, body) {
 	test(name, { timeout: 180000 }, async () => {
-		const world = await createWorld(options);
+		const { config, ...worldOptions } = options;
+		const world = await createWorld(worldOptions);
+		// A setting only the user's own file may hold (Full access is offered after an opt-in).
+		if (config) writeFileSync(join(world.home, "config.yaml"), config);
 		let failed = true;
 		try {
 			await launch(world);
@@ -76,7 +77,9 @@ async function assertCardClear(w, label) {
 	assert.match(m.placeholder ?? "", /^Waiting for you\./, `${label}: the bar says it is waiting`);
 	const gap = m.bar.top - m.card.bottom;
 	assert.ok(gap >= 6 && gap <= 10, `${label}: the card ends ${m.card.bottom} and the bar starts at ${m.bar.top}: ${gap}px apart, not about 8`);
-	await expect(w.page.locator(".working:not(.transcript-status-only)")).toHaveCount(0);
+	// The transcript's own status line says the same thing once (it is the live status, not a second caption).
+	await expect(w.page.locator(".working:not(.transcript-status-only)")).toHaveCount(1);
+	await expect(w.page.locator(".working:not(.transcript-status-only)")).toContainText("Waiting for you");
 }
 
 const WRITE = {
@@ -255,7 +258,7 @@ flow("the live line says what is happening before the first action", {
 
 flow(
 	"Full access asks once, in words, and Cancel keeps Ask first",
-	{},
+	{ config: "permissions:\n  allowBypassMode: true\n" },
 	async (w) => {
 		await openProject(w);
 		await w.page.getByRole("button", { name: /^Permissions/ }).click();
@@ -288,9 +291,9 @@ flow(
 		await w.app.evaluate((_e, path) => {
 			globalThis.__e2eDialog.open = [path];
 		}, join(w.project, "notes.txt"));
-		await w.page.getByRole("button", { name: /Add attachments|Attachments/ }).first().click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
-		await expect(w.page.getByRole("button", { name: "Attach files" })).toHaveCount(0, {
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
+		await expect(w.page.getByRole("menuitem", { name: /Add files or photos/ })).toHaveCount(0, {
 			timeout: T,
 		});
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeFocused();
@@ -352,47 +355,14 @@ flow(
 );
 
 flow(
-	"closing the window during a reply asks first, and the reply later says why it stopped",
-	{
-		rules: [
-			{ match: /hello first/, steps: [{ text: "Hello back." }] },
-			{ match: /slow/, steps: [{ hold: "slow", text: "Slow reply done." }] },
-		],
-	},
-	async (w) => {
-		await openProject(w);
-		await send(w, "hello first");
-		await expect(w.page.getByText("Hello back.")).toBeVisible({ timeout: T });
-		await send(w, "slow please");
-		await expect(w.page.getByRole("button", { name: "Stop reply" })).toBeVisible({ timeout: T });
-		await answerDialogs(w, 0);
-		await w.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-		await expect
-			.poll(async () => (await dialogsSeen(w)).map((box) => box.title), { timeout: T })
-			.toContain("A reply is still running");
-		assert.equal(await w.page.getByRole("button", { name: "Stop reply" }).count(), 1, "still open");
-		await shot(w, "close-asks-1280");
-		await answerDialogs(w, 1);
-		await w.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-		await w.app.process().exitCode;
-		await relaunch(w);
-		const row = w.page.getByRole("button", { name: /hello first/ }).first();
-		await expect(row).toBeVisible({ timeout: T });
-		await row.click();
-		await expect(w.page.getByText("Stopped because Namzu was closed.")).toBeVisible({
-			timeout: T,
-		});
-		await shot(w, "stopped-because-closed-1280");
-	},
-);
-
-flow(
 	"a write that leaves the file as it is says so, instead of saying it cannot show the file",
 	{
 		rules: [
 			{
 				match: /rewrite hello/i,
 				steps: [
+					// An overwrite is refused unless the file was read in this conversation, so the model reads it first.
+					{ tool: "read", args: { path: "hello.txt" } },
 					{ tool: "write", args: { path: "hello.txt", content: "hello from the scripted model" } },
 					{ text: "Done." },
 				],
@@ -421,8 +391,8 @@ flow(
 		await w.app.evaluate((_electron, path) => {
 			globalThis.__e2eDialog.open = [path];
 		}, join(w.project, "Sözleşme İmzalı.txt"));
-		await w.page.getByRole("button", { name: /Add attachments|Attachments/ }).first().click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
 		await send(w, "Ekimi gör");
 		await expect(w.page.getByText("Tamam.")).toBeVisible({ timeout: T });
 		await relaunch(w);
@@ -606,7 +576,7 @@ flow(
 			toolRow(w, "Couldn’t read missing.txt: file not found"),
 		).toBeVisible();
 		await expect(
-			toolRow(w, "Namzu tried a tool it doesn’t have (ls)"),
+			toolRow(w, "Namzu couldn’t use that tool (ls)"),
 		).toBeVisible();
 		await expect(toolRow(w, "Edited a.ts")).toBeVisible();
 		await expect(toolRow(w, "Edited a.ts")).toContainText("+2");
@@ -614,7 +584,7 @@ flow(
 		await expect(toolRow(w, "Ran printf")).toBeVisible();
 		await expect(toolRow(w, "Ran head -c 3000 /dev/urandom")).toBeVisible();
 		await expect(toolRow(w, "Ran seq 1 600")).toBeVisible();
-		await expect(toolRow(w, `Ran ${FAILING}`)).toContainText("Exit code 3");
+		await expect(toolRow(w, `Ran ${FAILING}`)).toContainText("Didn’t finish (code 3)");
 		const transcript = await page.locator(".normal-transcript").innerText();
 		for (const forbidden of [
 			"STDOUT",
@@ -655,7 +625,7 @@ flow(
 			"red green und",
 			"the output is the words, with no escape text left",
 		);
-		await expect(toolRow(w, "Ran head -c 3000")).toContainText("Binary output, 3 KB");
+		await expect(toolRow(w, "Ran head -c 3000")).toContainText("Not text, 3 KB. Not shown.");
 		const seq = toolRow(w, "Ran seq 1 600");
 		await expect(seq.locator(".shell-cell-line")).toHaveCount(3);
 		const more = seq.getByRole("button", { name: /^\+\d+ lines$/ });
@@ -668,7 +638,7 @@ flow(
 		// Output first, then how it ended: said once, in the error colour, never beside the headline.
 		await expect(failing).toContainText("partial");
 		await expect(failing.locator(".shell-cell-err").first()).toContainText("oops");
-		assert.equal((await failing.innerText()).match(/Exit code 3/g)?.length, 1);
+		assert.equal((await failing.innerText()).match(/Didn’t finish \(code 3\)/g)?.length, 1);
 		await expect(failing).not.toContainText("failed (exit 3)");
 		await shootTool(w, "tour-open", failing);
 

@@ -186,6 +186,8 @@ function rules(palId) {
 		{
 			match: /ask kiro to check the note/i,
 			steps: [
+				// The tool is deferred until it is asked for by name, so the model loads it first.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: BODY } },
 				{ text: "I sent Kiro your request." },
 			],

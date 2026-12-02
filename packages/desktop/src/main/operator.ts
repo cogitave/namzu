@@ -4517,6 +4517,12 @@ export class Operator {
 		return (this.madeScans.get(sessionId)?.made ?? []).map(({ path, turn }) => ({ path, turn }))
 	}
 	async describeSessionOutputs(sessionId: string, paths: string[]): Promise<OutputDetail[]> {
+		// The sizes are a tooltip: a conversation the host has not opened (or has let go of) has none to
+		// give, and the window asks again when its list changes, so this is an empty answer, not a failure.
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) {
+			this.assertConversationAvailable(sessionId)
+			return []
+		}
 		return describeOutputs(this.outputAccess(sessionId), paths, {
 			stat: async (path) => {
 				try {
