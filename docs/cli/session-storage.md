@@ -249,7 +249,10 @@ one row, the one written last. An install with thousands of conversations
 therefore starts as fast as an empty one; the wait moves to the first list.
 The first start in a project from before `history.jsonl` existed still seeds
 it from that project's newest conversations, once, beside the start rather
-than in front of it.
+than in front of it. While the session index has not read the logs, the seed
+takes those conversations from the project's own folder (newest file first)
+instead of listing through the index, so it never starts the catch-up over
+every log in the home.
 
 ## Why one log per session
 

@@ -401,6 +401,20 @@ function composerRow(terminal) {
 	return ''
 }
 
+/** How many sessions the index file holds right now; 0 when there is no file or no table yet. */
+function indexedSessionCount(file) {
+	if (!existsSync(file)) return 0
+	const { DatabaseSync } = requireFromCli('node:sqlite')
+	const db = new DatabaseSync(file, { readOnly: true })
+	try {
+		return db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n
+	} catch {
+		return 0
+	} finally {
+		db.close()
+	}
+}
+
 async function tuiRun({ loadLog, typeKey = false, logsFrom }) {
 	const model = await startFakeModel()
 	const { home, project } = freshHome('tui', { logsFrom })
@@ -449,6 +463,15 @@ async function tuiRun({ loadLog, typeKey = false, logsFrom }) {
 			}
 		}
 		await new Promise((r) => setTimeout(r, 200))
+		// The first start in a project seeds the box's history beside the start. Once it has,
+		// whatever it read has been read: the index must still hold no session from the logs.
+		if (logsFrom) {
+			const seeded = () =>
+				existsSync(join(home, '.namzu', 'projects')) &&
+				readdirSync(join(home, '.namzu', 'projects'), { recursive: true, encoding: 'utf8' }).some((f) => f.endsWith('.history-seeded'))
+			await until(seeded, 'the prompt history seeded', 60000)
+			seen.indexedSessions = indexedSessionCount(join(home, '.namzu', 'index.sqlite'))
+		}
 	} finally {
 		rss.stop()
 		const kb = peakRssKb(term.pid) ?? rss.state.kb
@@ -747,6 +770,10 @@ async function runCheck() {
 	const tuiMany = []
 	for (let i = 0; i < opts.runs; i++) tuiMany.push(await tuiRun({ logsFrom }))
 	measured['tui-session-ready-many-logs'] = { wallMs: med(tuiMany.map((r) => r.sessionReadyMs)) }
+	// Not a time: the first start's history seed must not have caught the session index up with the logs.
+	const readByStart = tuiMany.map((r) => r.indexedSessions ?? -1)
+	// A conversation the run itself writes is indexed as it is written; the thousands in the home are not.
+	if (readByStart.some((n) => n > 10)) throw new Error(`the terminal's start read session logs into the index (rows per run: ${readByStart.join(', ')}); the list must stay unread until something asks for it`)
 	// Not a time: a key typed at the first frame has to be in the composer once the session is ready.
 	const typedKey = await tuiRun({ typeKey: true })
 
