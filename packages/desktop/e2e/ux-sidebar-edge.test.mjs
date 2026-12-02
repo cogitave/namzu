@@ -271,8 +271,14 @@ test(
 				.getByRole("button", { name: /settings/i })
 				.first()
 				.click();
-			await closed("settings");
+			// Settings is a dialog over the window, which hides the toggle from the accessibility tree: the
+			// sidebar's own state is read first, and the toggle once the dialog is closed.
+			await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toBeVisible({ timeout: 60000 });
+			check("settings: closed", await read(w), false);
 			await shot(w, "600-settings");
+			await w.page.getByRole("button", { name: "Close settings" }).click();
+			await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0, { timeout: 60000 });
+			await closed("settings");
 			failed = false;
 		} finally {
 			await dispose(w, { failed });

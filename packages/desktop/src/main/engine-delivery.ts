@@ -142,6 +142,7 @@ function buildEngineDelivery(options: EngineDeliveryOptions): EngineDelivery | u
 		requiredExtensions: REQUIRED_EXTENSIONS,
 		after: options.clock.after,
 		clientVersion: options.clientVersion,
+		log,
 	})
 	const manager = new KernelManager({
 		store,
@@ -189,6 +190,7 @@ function buildEngineDelivery(options: EngineDeliveryOptions): EngineDelivery | u
 			requiredExtensions: REQUIRED_EXTENSIONS,
 			after: options.clock.after,
 			clientVersion: options.clientVersion,
+			log,
 		}),
 		clock: options.clock,
 		...(options.firstCheckDelayMs !== undefined

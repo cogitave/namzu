@@ -3,7 +3,7 @@
 // Pictures go to research/ux-20261009/sidebar-tabs-terminals/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
 	createWorld,
@@ -199,7 +199,10 @@ flow(
 		await expect(terminalTabs(w)).toHaveCount(1, { timeout: T });
 		await newTerminal(w);
 		await expect(terminalTabs(w)).toHaveCount(2, { timeout: T });
-		const titles = await terminalTabs(w).locator(".conversation-tab-label .fitted-title").allTextContents();
+		// The shown text is fitted to the room the tab has; the full title is the tooltip.
+		const titles = await terminalTabs(w)
+			.locator(".conversation-tab-label .fitted-title")
+			.evaluateAll((items) => items.map((item) => item.getAttribute("title") ?? ""));
 		assert.equal(new Set(titles).size, 2, `two different names, got ${titles}`);
 		assert.match(titles[0], /^sh · project$/);
 		assert.match(titles[1], /^sh 2 · project$/);
@@ -426,9 +429,13 @@ flow(
 		await newTerminal(w);
 		await newTerminal(w);
 		await expect(terminalTabs(w)).toHaveCount(2, { timeout: T });
-		const names = async () => w.page.locator(".conversation-tab-label .fitted-title").allTextContents();
+		// The shown text is fitted to the room the tab has ("alpha…"); the full title is the tooltip.
+		const names = async () =>
+			w.page
+				.locator(".conversation-tab-label .fitted-title")
+				.evaluateAll((items) => items.map((item) => item.getAttribute("title") ?? ""));
 		assert.equal((await names()).length, 3);
-		const front = async () => (await activeTab(w).locator(".conversation-tab-label .fitted-title").textContent()) ?? "";
+		const front = async () => (await activeTab(w).locator(".conversation-tab-label .fitted-title").getAttribute("title")) ?? "";
 		// The second terminal is in front. Ctrl+Tab wraps to the first tab; Ctrl+Shift+Tab goes back.
 		await w.page.locator("section.terminal-pane .xterm-helper-textarea").focus();
 		await w.page.keyboard.press("Control+Tab");
@@ -514,7 +521,9 @@ flow(
 		await openProject(w);
 		await enableTerminalDebug(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
-		await resize(w, 900, 720);
+		// 900 px leaves the strip about 60 px beside the 288 px sidebar and the header buttons, less than one tab;
+		// 1280 px gives it room for a few tabs, and eight terminals still do not fit.
+		await resize(w, 1280, 720);
 		for (let index = 0; index < 8; index++) {
 			await newTerminal(w);
 			await expect(terminalTabs(w)).toHaveCount(index + 1, { timeout: T });
@@ -724,24 +733,38 @@ flow(
 		await send(w, "long answer please");
 		await expect(w.page.getByText("Line 160 of a long answer.")).toBeVisible({ timeout: T });
 		const scroller = () => w.page.locator(".transcript, [data-transcript]").first();
-		await scroller().evaluate((node) => {
-			node.scrollTop = 1200;
-		});
-		await expect.poll(() => scroller().evaluate((node) => Math.round(node.scrollTop))).toBe(1200);
-		// The position is kept with the conversation's view as soon as the reader stops.
+		// A reader scrolling up leaves the end of the reply; setting scrollTop from a script does not count as one
+		// (the transcript keeps following), so the wheel is used.
+		await scroller().hover();
+		await w.page.mouse.wheel(0, -3000);
+		const farFromEnd = () =>
+			scroller().evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop > 1500);
+		await expect.poll(farFromEnd).toBe(true);
+		// The position is kept with the conversation's view as soon as the reader stops. The view state is kept by
+		// the app's main process in view-state.json, so that file is what is read: it must hold where the view rests.
+		const savedTops = () => {
+			try {
+				const entries = JSON.parse(readFileSync(join(w.userData, "view-state.json"), "utf8")).entries ?? {};
+				return Object.entries(entries)
+					.filter(([key]) => key.startsWith("namzu.workspace.presentation:"))
+					.map(([, entry]) => Number(JSON.parse(entry.v ?? "{}").scrollTop));
+			} catch {
+				return [];
+			}
+		};
 		await expect
-			.poll(() =>
-				w.page.evaluate(() =>
-					Object.values(localStorage).some((value) => /"scrollTop":1200\b/.test(value)),
-				),
-			)
+			.poll(async () => {
+				const top = await scroller().evaluate((node) => node.scrollTop);
+				return savedTops().some((saved) => Math.abs(saved - top) < 2);
+			})
 			.toBe(true);
+		const left = await scroller().evaluate((node) => Math.round(node.scrollTop));
 		await relaunch(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		try {
 			await expect
-				.poll(() => scroller().evaluate((node) => Math.round(node.scrollTop)), { timeout: 15000 })
-				.toBeGreaterThan(1000);
+				.poll(() => scroller().evaluate((node, expected) => Math.abs(Math.round(node.scrollTop) - expected) < 50, left), { timeout: 15000 })
+				.toBe(true);
 		} catch (error) {
 			console.log(
 				"DEBUG",

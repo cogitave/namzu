@@ -1,5 +1,5 @@
 // The skill-save card and the saved card, in the real app: the model drafts a skill with save_skill, the card shows the
-// file and the two places, a pick writes it, a saved card follows, and Settings > Skills lists it with a Create skill button.
+// file and the two places, a pick writes it, a saved card follows, and its link opens Customize, where the Skills list holds it.
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/skill-save-card.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
@@ -77,22 +77,23 @@ test("the skill-save card, the saved card and the Skills list", { timeout: 30000
 			report[`saved-${width}`] = await audit(w);
 		}
 		await resize(w, 1280, 820);
-		await w.page.getByRole("link", { name: /Skills in Settings|Open Skills/ }).or(w.page.getByRole("button", { name: /Skills in Settings|Open Skills/ })).first().click();
-		await expect(w.page.getByText("morning-mail-summary").first()).toBeVisible({ timeout: T });
-		await expect(w.page.getByRole("button", { name: /Create skill/ })).toBeVisible();
-		report.newSkillInViewportAfterLink = await w.page.getByRole("button", { name: /Create skill/ }).evaluate((n) => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; });
-		await shot(w, "settings-after-link");
+		// The saved card's link opens Customize on its Skills list (it was Settings, Skills before the Customize page).
+		await w.page.getByRole("button", { name: "Open in Customize" }).click();
+		const customize = w.page.locator(".customize-page");
+		await expect(customize.getByRole("heading", { level: 1, name: "Customize" })).toBeVisible({ timeout: T });
+		await expect(customize.getByRole("button", { name: "Open morning-mail-summary" })).toBeVisible({ timeout: T });
+		await expect(customize.getByRole("button", { name: "Add" })).toBeVisible();
+		report.newSkillInViewportAfterLink = await customize.getByRole("button", { name: "Open morning-mail-summary" }).evaluate((n) => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; });
+		await shot(w, "customize-after-link");
 		for (const [width, height] of [[1280, 820], [720, 760]]) {
 			await resize(w, width, height);
-			await w.page.getByRole("button", { name: /Create skill/ }).scrollIntoViewIfNeeded();
-			await shot(w, `settings-skills-${width}`);
-			report[`settings-skills-${width}`] = await audit(w);
-			// The rows name where each skill lives in plain words.
-			const rows = w.page.getByRole("list", { name: /skills/i }).first();
-			await rows.locator("li", { hasText: "morning-mail-summary" }).evaluate((n) => n.scrollIntoView({ block: "center" }));
-			await expect(rows.locator("li", { hasText: "morning-mail-summary" }).getByText("user", { exact: true })).toBeVisible();
-			await expect(rows.locator("li", { hasText: "release-notes" }).getByText("project", { exact: true })).toBeVisible();
-			await shot(w, `settings-skills-rows-${width}`);
+			await customize.getByRole("button", { name: "Open morning-mail-summary" }).scrollIntoViewIfNeeded();
+			await shot(w, `customize-skills-${width}`);
+			report[`customize-skills-${width}`] = await audit(w);
+			// The groups name where each skill lives in plain words: the new skill is the person's own, the other is the project's.
+			await expect(customize.getByRole("region", { name: "Yours" }).getByRole("button", { name: "Open morning-mail-summary" })).toBeVisible();
+			await expect(customize.getByRole("region", { name: "This project" }).getByRole("button", { name: "Open release-notes" })).toBeVisible();
+			await shot(w, `customize-skills-rows-${width}`);
 		}
 		console.log("AUDIT " + JSON.stringify(report));
 		assert.deepEqual(world.faults ?? [], []);

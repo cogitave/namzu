@@ -136,7 +136,12 @@ flow(
 		rules: [
 			{
 				match: /replace the file/i,
-				steps: [{ tool: "write", args: { path: "out.txt", content: "new\n" } }, { text: "Replaced." }],
+				// An overwrite is refused unless the file was read in this conversation, so the model reads it first.
+				steps: [
+					{ tool: "read", args: { path: "out.txt" } },
+					{ tool: "write", args: { path: "out.txt", content: "new\n" } },
+					{ text: "Replaced." },
+				],
 			},
 		],
 		files: { "out.txt": "old\n" },
@@ -384,9 +389,8 @@ flow(
 		await expect(w.page.getByText("Wrote both files.").first()).toBeVisible({ timeout: T });
 		assert.equal(readFileSync(join(w.project, "a.txt"), "utf8"), "first\n");
 		assert.equal(readFileSync(join(w.project, "b.txt"), "utf8"), "second\n");
-		// The request, each write's result and the reply, then the engine's own check on files written and never run:
-		// nothing a stray click sent.
-		assert.equal(w.model.requests.length, 4);
-		assert.match(JSON.stringify(w.model.requests[3].messages.at(-1)), /nothing was run afterwards/);
+		// The request, each write's result and the reply: nothing a stray click sent. (The engine's own check on
+		// files written and never run is off by default since #1011, so there is no fourth request.)
+		assert.equal(w.model.requests.length, 3);
 	},
 );

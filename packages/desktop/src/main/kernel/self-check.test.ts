@@ -1,6 +1,7 @@
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -39,6 +40,15 @@ if (process.argv[2] === '--version') {
 	process.exit(MODE === 'version-fails' ? 4 : 0)
 }
 if (MODE === 'dies') process.exit(5)
+if (MODE === 'writes-after-initialize') {
+	// Keeps filling its own home after it has answered, until it is killed.
+	const fs = require('node:fs')
+	const path = require('node:path')
+	const dir = path.join(process.env.NAMZU_HOME, 'late')
+	fs.mkdirSync(dir, { recursive: true })
+	let n = 0
+	setInterval(() => { for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(dir, 'f' + n++), 'x') }, 1)
+}
 let buffer = ''
 process.stdin.on('data', (chunk) => {
 	buffer += chunk
@@ -203,6 +213,8 @@ function silentChild() {
 		killed: [] as (string | undefined)[],
 		kill(signal?: string) {
 			child.killed.push(signal)
+			// A killed process exits; the check waits for that.
+			setImmediate(() => child.emit('exit', null))
 			return true
 		},
 	})
@@ -343,14 +355,95 @@ describe('the self-check environment and time limit', () => {
 	})
 })
 
+/** Runs the real `spawn`, and remembers the home each child was given. */
+function recordingSpawn(homes: string[]): SpawnChild {
+	return (program, args, options) => {
+		const home = options.env.NAMZU_HOME
+		if (home && !homes.includes(home)) homes.push(home)
+		return spawn(program, args, options)
+	}
+}
+
 it('leaves no temporary home behind after a real run', async () => {
-	const before = (await readdir(tmpdir())).filter((name) => name.startsWith('namzu-engine-check-'))
+	const homes: string[] = []
 	const entry = await stubEngine('ok')
-	await realCheck()({ folder: '', entry, expected })
-	const after = (await readdir(tmpdir())).filter((name) => name.startsWith('namzu-engine-check-'))
-	expect(after.sort()).toEqual(before.sort())
+	expect(
+		await realCheck(manualTimers(), { spawn: recordingSpawn(homes) })({
+			folder: '',
+			entry,
+			expected,
+		}),
+	).toBeUndefined()
+	expect(homes).toHaveLength(1)
+	// Only the home this run made is looked at: the shared temp folder may hold the homes of other
+	// test files running at the same time.
+	expect(existsSync(dirname(homes[0] ?? ''))).toBe(false)
 	// A real child process starts and stops here: on a loaded machine that alone can take past the
 	// default 5 s, with nothing wrong. A real hang still fails, just later.
+}, 30_000)
+
+it('removes the home only after a killed engine has exited, even when it keeps writing', async () => {
+	const homes: string[] = []
+	const entry = await stubEngine('writes-after-initialize')
+	const check = realCheck(manualTimers(), { spawn: recordingSpawn(homes) })
+	expect(await check({ folder: '', entry, expected })).toBeUndefined()
+	expect(homes).toHaveLength(1)
+	expect(existsSync(dirname(homes[0] ?? ''))).toBe(false)
+}, 30_000)
+
+it('answers a step only when its killed child has exited', async () => {
+	const order: string[] = []
+	const spawnFake: SpawnChild = (_program, args) => {
+		const stdout = new PassThrough()
+		const child = Object.assign(new EventEmitter(), {
+			stdout,
+			stderr: new PassThrough(),
+			stdin: new PassThrough(),
+			kill: () => {
+				order.push('kill')
+				setImmediate(() => {
+					order.push('exit')
+					;(child as unknown as EventEmitter).emit('exit', null)
+				})
+			},
+		}) as unknown as CheckedChild
+		setImmediate(() => {
+			if (args.includes('--version')) {
+				stdout.write('52.0.0\n')
+				;(child as unknown as EventEmitter).emit('close', 0)
+			} else stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, result: INIT_OK })}\n`)
+		})
+		return child
+	}
+	const probe = createProbe({
+		program: 'node',
+		env: {},
+		requiredExtensions: REQUIRED_EXTENSIONS,
+		after: () => () => undefined,
+		spawn: spawnFake,
+		removeHome: async () => {
+			order.push('remove')
+		},
+	})
+	expect(await probe('/x/bin.js')).toMatchObject({ ok: true })
+	expect(order).toEqual(['kill', 'exit', 'kill', 'exit', 'remove'])
+})
+
+it('says once, through the log, when the home cannot be removed', async () => {
+	const seen: string[] = []
+	const entry = await stubEngine('ok')
+	const probe = createProbe({
+		program: process.execPath,
+		env: { PATH: process.env.PATH },
+		requiredExtensions: REQUIRED_EXTENSIONS,
+		after: manualTimers().after,
+		removeHome: async () => {
+			throw new Error('ENOTEMPTY')
+		},
+		log: (event) => seen.push(event),
+	})
+	expect(await probe(entry)).toMatchObject({ ok: true })
+	expect(seen).toEqual(['self-check-home-left'])
 }, 30_000)
 
 describe('the temporary home of the self-check', () => {
@@ -364,7 +457,10 @@ describe('the temporary home of the self-check', () => {
 				stdout,
 				stderr: new PassThrough(),
 				stdin: new PassThrough(),
-				kill: () => undefined,
+				// A killed process exits; the check waits for that.
+				kill: () => {
+					setImmediate(() => (child as unknown as EventEmitter).emit('exit', null))
+				},
 			}) as unknown as CheckedChild
 			setImmediate(() => {
 				if (args.includes('--version')) {

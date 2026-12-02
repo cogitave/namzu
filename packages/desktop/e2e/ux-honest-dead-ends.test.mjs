@@ -28,7 +28,16 @@ const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) }
 
 function flow(name, options, body) {
 	test(name, { timeout: 180000 }, async () => {
-		const world = await createWorld(options);
+		// With the tray on (the default) closing the last window leaves Namzu running, so the flows that close Namzu
+		// to cut a reply off would wait for an exit that never comes. They turn the tray off, as a person who quits does.
+		const world = await createWorld({
+			seed: (w) =>
+				writeFileSync(
+					join(w.userData, "desktop-settings.json"),
+					JSON.stringify({ version: 1, showConversationTabs: true, systemTray: false }),
+				),
+			...options,
+		});
 		let failed = true;
 		try {
 			await launch(world);
@@ -57,7 +66,9 @@ flow("the navigation controls offer only places that exist, open and collapsed",
 	const nav = w.page.getByRole("navigation", { name: "Main navigation" });
 	await expect(nav.getByRole("button", { name: "Settings" })).toBeVisible({ timeout: T });
 	assert.equal(await w.page.locator(".navigation-rail").count(), 0, "no rail while the sidebar is open");
-	assert.equal(await nav.getByRole("button").count(), 2, "Customize and Settings: Home is the New conversation row");
+	// The Extensions button joins once the engine has said it offers extensions (navigation-rail.tsx).
+	await expect(nav.getByRole("button", { name: "Extensions" })).toBeVisible({ timeout: T });
+	assert.equal(await nav.getByRole("button").count(), 3, "Extensions, Customize and Settings: Home is the New conversation row");
 	await expect(w.page.locator("aside.sidebar").getByRole("button", { name: "New conversation" }).first()).toBeVisible();
 	await shot(w, "foot");
 	// Collapsed, the rail is drawn as it always was.
@@ -65,9 +76,17 @@ flow("the navigation controls offer only places that exist, open and collapsed",
 	await expect(w.page.locator(".navigation-rail")).toBeVisible({ timeout: T });
 	await expect(nav.getByRole("button", { name: "Home" })).toBeVisible({ timeout: T });
 	await expect(nav.getByRole("button", { name: "Settings" })).toBeVisible();
-	for (const gone of ["Spaces", "Scheduled", "Plugins"])
+	await expect(nav.getByRole("button", { name: "Extensions" })).toBeVisible({ timeout: T });
+	for (const gone of ["Spaces", "Plugins"])
 		assert.equal(await nav.getByRole("button", { name: gone }).count(), 0, `${gone} is not offered`);
-	assert.equal(await nav.getByRole("button").count(), 3, "Home, Customize and Settings only");
+	// Scheduled is a page of its own now (Scheduled page, run now, pause, resume, delete), so the rail offers it.
+	// Everything the rail offers is a place that exists: search, Extensions, Scheduled, Customize and Settings.
+	const offered = await nav.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()));
+	assert.deepEqual(
+		offered.sort(),
+		["Customize", "Extensions", "Home", "Scheduled", "Search conversations", "Settings"].sort(),
+		"the rail offers Home, search, Extensions, Scheduled, Customize and Settings only",
+	);
 	await shot(w, "rail");
 });
 
@@ -294,7 +313,7 @@ flow(
 		await expect(list.getByText("Not connected right now")).toBeVisible({ timeout: T });
 		assert.equal(await w.page.getByRole("button", { name: "Approve this server" }).count(), 0);
 		await shot(w, "servers-approved");
-		await w.page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Home", exact: true }).click();
+		await w.page.getByRole("button", { name: "Close settings" }).click();
 		await send(w, "say hi");
 		await expect(w.page.getByText("Hi there.")).toBeVisible({ timeout: T });
 		await open();

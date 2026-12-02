@@ -280,7 +280,7 @@ there is no default permission set.
 | `--wait-for-provider 10m` | How long a model run waits out a provider pause before giving up; refused for a pure `script` job |
 | `--approval-ttl 7d` | How long a parked model run waits for you before it is abandoned; refused for a pure `script` job |
 | `--keep-sessions 20` | Completed-run sessions kept visible before older ones are archived; refused for a pure `script` job, which opens no session |
-| `--pause-after-failures 5` | Failed runs in a row before the job pauses itself (0: never); `check-failed` counts as a failure, a `skipped` run does not |
+| `--pause-after-failures 5` | Failed runs in a row before the job pauses itself (0: never); the count starts over when you resume, edit or confirm the job; `check-failed` counts as a failure, a `skipped` run does not |
 | `--add-dir <dir>` | Another directory the file tools may reach. On `edit` it joins the job's stored list; a `--permissions` that names no list (a preset, or a file without `additionalDirectories`) keeps the stored list, and a file that names one replaces it |
 | `--notify-summary` | Put the run's one-line summary in its notification |
 | `--notify-finished true\|false` | Send Namzu's generic notice after a successful run. Default `true`; use `false` for a polling script that sends its own change notification. Failure and approval notices stay on. |
@@ -1135,7 +1135,11 @@ again at its next time.
 - A provider that asks to be left alone for longer than `--wait-for-provider`
   puts the job on a quota hold until then (`skipped: quota-hold`).
 - After `--pause-after-failures` (default 5) failed runs in a row the job pauses
-  itself and tells you. `namzu schedule resume <name>` starts it again. A run a
+  itself and tells you. `namzu schedule resume <name>` starts it again. The
+  count starts over from zero when you resume, edit or confirm the job (in the
+  terminal, the TUI or the Desktop app), so a resumed job needs a whole new
+  streak of failures to pause again; the failures counted before are still in
+  its history and its lifetime total. A run a
   [gate](#a-gate-run-only-when-there-is-something-to-do) skipped is not a
   failure and never counts; only a gate that cannot start three runs in a row
   is told to you.

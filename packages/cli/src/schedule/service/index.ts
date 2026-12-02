@@ -100,6 +100,21 @@ export async function installService(
 	refuseUnsafeProgram(request.program)
 	const { paths, run } = ctx
 	const notes: string[] = []
+	let prior: ServiceManifest | undefined
+	try {
+		prior = readManifest(paths)
+	} catch {
+		prior = undefined
+	}
+	/**
+	 * A daemon already running follows whatever pin the manifest holds, so a
+	 * failed install, which leaves the supervisor's own definition as it was,
+	 * must not move the pin: it keeps the one the supervisor still starts.
+	 */
+	const pinAfter = (problems: readonly string[]) =>
+		problems.length > 0 && prior
+			? { nodePath: prior.nodePath, binPath: prior.binPath }
+			: { nodePath: request.program.node, binPath: request.program.bin }
 	const base = {
 		v: 1 as const,
 		kind: 'schedule-service' as const,
@@ -107,8 +122,6 @@ export async function installService(
 		name: request.name,
 		installedAt: new Date().toISOString(),
 		cliVersion: ctx.version,
-		nodePath: request.program.node,
-		binPath: request.program.bin,
 		namzuHome: request.program.namzuHome,
 	}
 	switch (request.platform) {
@@ -133,6 +146,7 @@ export async function installService(
 			}
 			const manifest: ServiceManifest = {
 				...base,
+				...pinAfter(problems),
 				enabledLinger,
 				artifacts: [
 					{ type: 'file', path: unit },
@@ -156,6 +170,7 @@ export async function installService(
 			)
 			const manifest: ServiceManifest = {
 				...base,
+				...pinAfter(problems),
 				artifacts: [
 					{ type: 'file', path: plist },
 					{ type: 'launchd-agent', label, domain },
@@ -202,6 +217,7 @@ export async function installService(
 			}
 			const manifest: ServiceManifest = {
 				...base,
+				...pinAfter(problems),
 				artifacts: [{ type: 'windows-task', taskPath: path }],
 				windows: { taskPath: path, schtasks },
 			}
@@ -268,6 +284,7 @@ export async function installService(
 			}
 			const manifest: ServiceManifest = {
 				...base,
+				...pinAfter(problems),
 				artifacts: [{ type: 'windows-task', taskPath: path }],
 				windows: {
 					taskPath: path,

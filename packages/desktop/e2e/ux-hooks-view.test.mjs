@@ -296,12 +296,16 @@ flow(
 		await run.click();
 		await expect(run).not.toBeChecked({ timeout: T });
 		assert.match(readFileSync(join(w.home, "config.yaml"), "utf8"), /disableHooks: true/);
-		await w.page.getByRole("button", { name: "New conversation tab" }).click();
+		// Settings is a dialog over the window: close it, then start a conversation from the sidebar.
+		await w.page.getByRole("button", { name: "Close settings" }).click();
+		await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0, { timeout: T });
+		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		await send(w, "hello two");
 		// The hook fires before the model is asked, so once the second request is in it has had its chance.
 		await expect.poll(() => w.model.requests.length, { timeout: T }).toBeGreaterThanOrEqual(2);
-		await expect(w.page.getByText("Scripted hello back.")).toHaveCount(2, { timeout: T });
+		// One conversation is on screen at a time: the new one holds its own single reply.
+		await expect(w.page.getByText("Scripted hello back.")).toHaveCount(1, { timeout: T });
 		assert.equal(marks(), 1, "no hook ran in a new conversation after the switch was off");
 		console.log(`fake model requests: ${w.model.requests.length}`);
 	},
