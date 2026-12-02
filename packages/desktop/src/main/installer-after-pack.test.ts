@@ -183,13 +183,27 @@ function packedTree() {
 	}
 	writeFileSync(join(cli, 'package.json'), JSON.stringify({ version: VERSION }))
 	writeFileSync(join(dir, 'Namzu.exe'), '')
-	return { dir, cli, exe: join(dir, 'Namzu.exe') }
+	const toolchain = join(dir, 'resources', 'toolchain')
+	for (const file of [
+		'bin/node.cmd',
+		'bin/npm.cmd',
+		'bin/npx.cmd',
+		'npm/bin/npm-cli.js',
+		'npm/bin/npx-cli.js',
+		'git/cmd/git.exe',
+	]) {
+		mkdirSync(join(toolchain, file, '..'), { recursive: true })
+		writeFileSync(join(toolchain, file), '')
+	}
+	writeFileSync(join(toolchain, 'npm', 'package.json'), JSON.stringify({ version: '11.21.3' }))
+	return { dir, cli, exe: join(dir, 'Namzu.exe'), toolchain }
 }
 
 type Mode = {
 	version?: 'ok' | 'wrong' | 'crash' | 'hang'
 	init?: 'ok' | 'error' | 'exit' | 'silent' | 'stays'
 	probe?: 'ok' | 'bad' | 'mute'
+	toolchain?: 'ok' | 'wrong'
 }
 function fakeSpawn(mode: Mode = {}) {
 	const calls: {
@@ -210,7 +224,22 @@ function fakeSpawn(mode: Mode = {}) {
 		calls.push(call)
 		const close = (code: number) => queueMicrotask(() => child.emit('close', code))
 		if (program === 'taskkill') return child
-		if (args.includes('--version')) {
+		const line = [program, ...args].join(' ')
+		if (line.includes('toolchain') && line.includes('--version')) {
+			const name = /(?:node|npm|npx|git)(?=\.(?:cmd|exe))/.exec(line)?.[0]
+			const text =
+				name === 'node'
+					? 'v24.1.0'
+					: name === 'git'
+						? 'git version 2.56.1.windows.2'
+						: mode.toolchain === 'wrong'
+							? '1.0.0'
+							: '11.21.3'
+			queueMicrotask(() => {
+				child.stdout.emit('data', `${text}\n`)
+				child.emit('close', 0)
+			})
+		} else if (args.includes('--version')) {
 			const m = mode.version ?? 'ok'
 			if (m === 'hang') return child
 			queueMicrotask(() => {
@@ -496,6 +525,41 @@ describe('the hook around it', () => {
 		expect(log.mock.calls[0][0]).toMatch(
 			/passed: --version namzu 1\.2\.3.*1 native packages loaded \(sharp\)/,
 		)
+	})
+
+	it('runs node, npm, npx and git through the packed shims and names a wrong answer', async () => {
+		const tree = packedTree()
+		const project = mkdtempSync(join(tmpdir(), 'namzu-project-'))
+		roots.push(project)
+		writeFileSync(join(project, 'packed-smoke.json'), manifest)
+		const log = vi.fn()
+		const { spawn, calls } = fakeSpawn()
+		await verifyPacked(context(tree, project), WIN, { spawn, host: WIN, log })
+		expect(log.mock.calls[0][0]).toMatch(
+			/toolchain: node v24\.1\.0, npm 11\.21\.3, npx 11\.21\.3, git git version 2\.56/,
+		)
+		const shim = calls.find((call) => call.args.join(' ').includes('npx.cmd'))
+		expect(shim?.program.toLowerCase()).toContain('cmd')
+		expect(shim?.options.env.ELECTRON_RUN_AS_NODE).toBeUndefined()
+		const wrong = fakeSpawn({ toolchain: 'wrong' })
+		await expect(
+			verifyPacked(context(tree, project), WIN, { spawn: wrong.spawn, host: WIN, log: vi.fn() }),
+		).rejects.toThrow(/npm --version through the packed toolchain exited 0 and printed "1\.0\.0"/)
+	})
+
+	it('fails the packaging when the toolchain is not packed', async () => {
+		const tree = packedTree()
+		rmSync(tree.toolchain, { recursive: true, force: true })
+		const project = mkdtempSync(join(tmpdir(), 'namzu-project-'))
+		roots.push(project)
+		writeFileSync(join(project, 'packed-smoke.json'), manifest)
+		await expect(
+			verifyPacked(context(tree, project), WIN, {
+				spawn: fakeSpawn().spawn,
+				host: WIN,
+				log: vi.fn(),
+			}),
+		).rejects.toThrow(/the packed toolchain is missing bin/)
 	})
 
 	it('fails when the staged folder has no list to check against, on the target host only', async () => {

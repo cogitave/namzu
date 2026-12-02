@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-02
+- **Creation** [Desktop toolchain](cli/desktop-toolchain.md): the programs the engine starts on a person's computer (git, node, npx, npm) and what happens when one is missing; the installed app carries node, npm and npx shims over its own Node, a pinned npm and, on Windows, a pinned MinGit used only when the computer has none; the setting **Use Namzu's own Node**; macOS and Linux git behaviour; measured sizes.
+- **Update** [Desktop](cli/desktop.md#installing-and-updating), [Tool servers](cli/mcp-servers.md#when-a-server-does-not-work): the installed app lists `resources/toolchain`, the setting `alwaysUseBundledNode` is in the Desktop rows, and a stdio server written as `node`, `npx` or `npm` starts without Node installed (on Windows `npx` and `npm` no longer need a shell).
+
 ## 2026-12-01
 - **Update** [Desktop](cli/desktop.md#errors-that-reach-the-screen) and [Registries](sdk/registries.md): a saved setting that no longer fits its schema is dropped with one plain warning naming the file and key while the other settings still load (the config registry, and a project file the session store cannot read is skipped), Desktop readers of engine replies read an unknown member as `unknown` and drop one bad row instead of the list (tasks, providers, Pal inbox, undo, live input), and an engine validation error reaches the screen as one plain sentence. `.changeset/tolerant-readers-plain-engine-errors.md`.
 - **Update** [Desktop](cli/desktop.md#the-install-smoke): the release workflow installs and starts the installer it is about to publish on clean Windows machines, as the runner's account and as an account named with a space and Turkish letters, and publishes only when both pass; a dry run runs the same checks. No published package changes, so there is no changeset.
