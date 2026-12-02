@@ -21,6 +21,8 @@ export interface ConfigOverrideStore {
 	load(): Record<string, unknown>
 	/** Persist one namespace's accumulated override. */
 	save(namespace: string, override: unknown): void
+	/** Where the overrides live, for a message that names the file. Absent for memory. */
+	location?(): string
 }
 
 /** The default: nothing survives the process, and it says so by its name. */
@@ -49,6 +51,10 @@ export class DiskConfigOverrideStore implements ConfigOverrideStore {
 	private cache: Record<string, unknown> | undefined
 
 	constructor(private readonly path: string) {}
+
+	location(): string {
+		return this.path
+	}
 
 	load(): Record<string, unknown> {
 		if (this.cache) return { ...this.cache }

@@ -48,13 +48,10 @@ describe('undo wire guards', () => {
 		])
 	})
 	it('refuses a status or plan that is out of range or the wrong shape', () => {
-		expect(readUndoStatus({ turns: [{ ...status, status: 'weird' }] })).toBeUndefined()
-		expect(readUndoStatus({ turns: [{ ...status, files: -1 }] })).toBeUndefined()
+		expect(readUndoStatus({ turns: [{ ...status, status: 'weird' }] })).toEqual([])
+		expect(readUndoStatus({ turns: [{ ...status, files: -1 }] })).toEqual([])
 		expect(readUndoStatus({ turns: 'none' })).toBeUndefined()
 		expect(readUndoPreview({ ...preview, planToken: '' })).toBeUndefined()
-		expect(
-			readUndoPreview({ ...preview, files: [{ ...preview.files[0], action: 'overwrite' }] }),
-		).toBeUndefined()
 	})
 	it('requires a plan-changed result to carry the plan it wants shown', () => {
 		expect(readUndoResult({ turnId: 'turn-1', status: 'plan-changed', files: {} })).toBeUndefined()
@@ -95,5 +92,36 @@ describe('undo state in the projection', () => {
 			turns: [{ ...rows[0], status: 'partially_undone' }],
 		})
 		expect(thread.undo?.['turn-1']?.undoneAt).toBeUndefined()
+	})
+})
+
+describe('a reply from a newer engine', () => {
+	it('drops one unreadable turn and keeps the others', () => {
+		const read = readUndoStatus({
+			turns: [
+				status,
+				{ turnId: 'turn-9', status: 'archived', files: 1 },
+				{ ...status, turnId: 't3' },
+			],
+		})
+		expect(read?.map((t) => t.turnId)).toEqual(['turn-1', 't3'])
+	})
+
+	it('shows a file action it does not know as a conflict, which is never touched', () => {
+		const read = readUndoPreview({
+			...preview,
+			files: [{ turnId: 'turn-1', path: '/w/a.ts', rel: 'a.ts', action: 'merge', extra: 1 }],
+		})
+		expect(read?.files[0]).toMatchObject({ action: 'conflict', reason: 'unavailable' })
+	})
+
+	it('reads a file result it does not know as skipped, claiming nothing changed', () => {
+		const read = readUndoResult({
+			turnId: 'turn-1',
+			status: 'undone',
+			files: { '/w/a.ts': 'merged', '/w/b.ts': 'restored' },
+		})
+		expect(read?.files['/w/a.ts']).toBe('skipped')
+		expect(read?.files['/w/b.ts']).toBe('restored')
 	})
 })

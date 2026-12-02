@@ -167,3 +167,9 @@ it('reports a failed read as unknown and does not turn it into zero running jobs
 	expect(events.at(-1)?.status).toEqual({ state: 'unknown' })
 	expect(tracker.snapshot().a).toEqual({ state: 'unknown' })
 })
+
+it('reads a job state from a newer engine as an unknown status instead of counting it', () => {
+	expect(
+		summarizeBackgroundWork([{ id: 'a', status: 'suspended', startedAt: 1, future: true }], 1_000),
+	).toEqual({ state: 'unknown' })
+})
