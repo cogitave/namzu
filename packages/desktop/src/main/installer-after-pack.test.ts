@@ -19,6 +19,7 @@ const {
 	writeAppUpdateYml,
 	verifyPacked,
 	verifyComplete,
+	copyToolchainModules,
 	resourcesFolder,
 	packedExecutable,
 } = createRequire(import.meta.url)('../../scripts/installer-after-pack.cjs') as {
@@ -37,6 +38,7 @@ const {
 		deps?: { spawn?: Spawn; host?: Target; log?: (line: string) => void },
 	): Promise<{ skipped?: boolean }>
 	writeAppUpdateYml(file: string): void
+	copyToolchainModules(projectDir: string, appOutDir: string): string
 	stripNodePty(dir: string, target: { platform: string; arch: string }): boolean
 }
 type Target = { platform: string; arch: string }
@@ -623,5 +625,22 @@ describe('the completeness check in the hook', () => {
 			'dist/main/index.js': "import 'zod'\n",
 		})
 		await expect(verifyComplete(context(dir))).rejects.toThrow(/the package "zod" is not packed/)
+	})
+})
+
+describe('the pinned npm dependencies', () => {
+	it('are copied beside the packed toolchain, nested ones included, and a missing set fails', () => {
+		const project = mkdtempSync(join(tmpdir(), 'namzu-project-'))
+		const out = mkdtempSync(join(tmpdir(), 'namzu-out-'))
+		roots.push(project, out)
+		expect(() => copyToolchainModules(project, out)).toThrow(/no npm\/node_modules/)
+		for (const file of ['semver/package.json', 'a/node_modules/b/package.json']) {
+			const full = join(project, 'extra/toolchain/npm/node_modules', file)
+			mkdirSync(join(full, '..'), { recursive: true })
+			writeFileSync(full, '{}')
+		}
+		const to = copyToolchainModules(project, out)
+		expect(to).toBe(join(out, 'resources/toolchain/npm/node_modules'))
+		expect(tree(to).sort()).toEqual(['a/node_modules/b/package.json', 'semver/package.json'])
 	})
 })

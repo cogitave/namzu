@@ -148,6 +148,20 @@ async function verifyPacked(context, target, { smoke, spawn, host = process, log
 }
 exports.verifyPacked = verifyPacked
 
+/**
+ * The pinned npm bundles its dependencies in npm/node_modules, and electron-builder drops every
+ * node_modules folder it copies through extraResources, so the staged ones are copied here, beside
+ * the rest of the packed toolchain. Without them npm and npx fail on a clean machine.
+ */
+function copyToolchainModules(projectDir, appOutDir) {
+	const staged = join(projectDir, 'extra', 'toolchain', 'npm', 'node_modules')
+	if (!existsSync(staged)) throw new Error(`The staged toolchain has no npm/node_modules at ${staged}.`)
+	const to = join(appOutDir, 'resources', 'toolchain', 'npm', 'node_modules')
+	cpSync(staged, to, { recursive: true, dereference: false, verbatimSymlinks: true })
+	return to
+}
+exports.copyToolchainModules = copyToolchainModules
+
 exports.default = async function afterPack(context) {
 	const from = join(context.packager.projectDir, 'extra', 'cli', 'node_modules')
 	const to = join(context.appOutDir, 'resources', 'cli', 'node_modules')
@@ -159,6 +173,7 @@ exports.default = async function afterPack(context) {
 	if (!stripNodePty(join(to, 'node-pty'), { platform: context.electronPlatformName, arch }))
 		throw new Error(`The staged CLI has no node-pty at ${join(to, 'node-pty')}; terminals would be unavailable.`)
 	rmSync(join(to, 'node-addon-api'), { recursive: true, force: true })
+	copyToolchainModules(context.packager.projectDir, context.appOutDir)
 	writeAppUpdateYml(join(context.appOutDir, 'resources', 'app-update.yml'))
 	await verifyComplete(context)
 	await verifyPacked(context, { platform: context.electronPlatformName, arch })
