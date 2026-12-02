@@ -60,7 +60,7 @@ import {
 	listJobs,
 	updateJob,
 } from '../../schedule/store/jobs.js'
-import { nextFireOf, readState } from '../../schedule/store/state.js'
+import { nextFireOf, readState, restartFailureStreak } from '../../schedule/store/state.js'
 import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
 import type { ScheduleReviewAnswer, ScheduleReviewRequest } from '../ScheduleReviewOverlay.js'
@@ -457,6 +457,7 @@ export async function runScheduleCommand(
 				const next = updateJob(paths, job.id, job.revision, (j) =>
 					confirmJob(j, 'tui', now, { paused: answer === 'create-paused', paths }),
 				)
+				restartFailureStreak(paths, job.id)
 				appendHistory(paths, job.id, {
 					v: 1,
 					kind: 'job',
@@ -483,6 +484,7 @@ export async function runScheduleCommand(
 						? { ...j, state: 'paused', pausedAt: now.toISOString(), pausedBy: 'operator' }
 						: { ...j, state: 'active', pausedAt: undefined, pausedBy: undefined },
 				)
+				if (verb === 'resume') restartFailureStreak(paths, job.id)
 				appendHistory(paths, job.id, {
 					v: 1,
 					kind: 'job',
