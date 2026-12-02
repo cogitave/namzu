@@ -1176,6 +1176,7 @@ export type {
 	McpHeaderAnnotationVerdict,
 	McpParamHeaderBinding,
 	MCPDecodedResult,
+	MCPReconnectGaveUpEvent,
 	MCPToolDiscoveryOptions,
 	MCPToolDrift,
 	MCPToolPolicy,

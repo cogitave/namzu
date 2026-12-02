@@ -17,6 +17,22 @@ import type { MCPClient } from './client.js'
  * burying an unbounded retry in it would turn a fast, actionable failure at
  * startup into a hang. Recovery after a connection that once succeeded is a
  * different question, and it belongs to a different object.
+ *
+ * ## What bounds the retry
+ *
+ * A WINDOW, not a handful of attempts. `maxElapsedMs` (ten minutes by
+ * default) is how long the supervisor keeps trying; the delay between
+ * attempts doubles to `maxDelayMs` and stays there. An outage that a fixed
+ * six attempts covered was over in about half a minute — the span of a
+ * network blip, not of a VPN drop, a laptop that slept, or a server
+ * restarting — and a process that had stopped trying while still reporting
+ * the server as enabled had lost that server's tools for the rest of its
+ * life. `maxAttempts` remains available as an optional ceiling for a caller
+ * that wants one; it is absent by default, so the window alone bounds the
+ * retry.
+ *
+ * Giving up is a report, not a silence: `onGaveUp` is called with the number
+ * of attempts made when the window runs out.
  */
 
 /** How the supervisor backs off. Every field has a default. */
@@ -27,7 +43,15 @@ export interface MCPReconnectOptions {
 	readonly initialDelayMs?: number
 	/** Ceiling for the exponential wait, in ms. Defaults to 30_000. */
 	readonly maxDelayMs?: number
-	/** Attempts before giving up. Defaults to 6. */
+	/**
+	 * How long, in ms, the supervisor keeps retrying before it gives up.
+	 * Defaults to 600_000 (ten minutes).
+	 */
+	readonly maxElapsedMs?: number
+	/**
+	 * A ceiling on the number of attempts, if the window has not already run
+	 * out. Absent by default: the window bounds the retry.
+	 */
 	readonly maxAttempts?: number
 	/**
 	 * Called after a reconnect succeeds.
@@ -47,7 +71,11 @@ const DEFAULTS = {
 	enabled: true,
 	initialDelayMs: 500,
 	maxDelayMs: 30_000,
-	maxAttempts: 6,
+	maxElapsedMs: 600_000,
+	// Not a finite default on purpose. A finite one is what made a dropped
+	// server's tools disappear for good about half a minute after the drop;
+	// see the module doc above.
+	maxAttempts: Number.POSITIVE_INFINITY,
 } as const
 
 /**
@@ -140,12 +168,19 @@ export class MCPReconnectSupervisor {
 
 		try {
 			let delay = this.policy().initialDelayMs
-			// The bound is re-read on EVERY iteration, not captured once. An
-			// operator raising `maxAttempts` mid-outage is doing it because the
-			// attempts in flight are about to run out, and a loop that had
-			// already fixed its ceiling would give up anyway.
-			for (let attempt = 1; attempt <= this.policy().maxAttempts; attempt++) {
+			const startedAt = Date.now()
+			let attempts = 0
+			// Both bounds are re-read on EVERY iteration, not captured once. An
+			// operator raising `maxAttempts` or `maxElapsedMs` mid-outage is
+			// doing it because the attempts in flight are about to run out, and
+			// a loop that had already fixed its ceiling would give up anyway.
+			for (;;) {
 				if (this.stopped) return
+				if (attempts >= this.policy().maxAttempts) break
+				// The first attempt always runs, so a window shorter than one
+				// backoff still reaches the server once.
+				if (attempts > 0 && Date.now() - startedAt >= this.policy().maxElapsedMs) break
+				attempts++
 				await this.wait(delay)
 				if (this.stopped) return
 				// Something else may have reconnected it while this waited —
@@ -180,7 +215,10 @@ export class MCPReconnectSupervisor {
 				}
 			}
 			if (this.stopped) return
-			this.policy().onGaveUp?.(this.policy().maxAttempts)
+			// The attempts actually made, not the configured ceiling: with the
+			// window as the bound the two are different numbers, and the host
+			// reading this wants to know what happened, not what was allowed.
+			this.policy().onGaveUp?.(attempts)
 		} finally {
 			this.inFlight = false
 		}
@@ -215,10 +253,16 @@ export class MCPReconnectSupervisor {
  * `onGaveUp` are functions a host wires up in code, and neither survives
  * JSON or belongs in a file an operator edits. What is here is exactly the
  * part that is a NUMBER somebody wants to change during an outage.
+ *
+ * `maxAttempts` is the one key without a default. The supervisor's own
+ * default for it is not a finite number, and a schema default has to be
+ * one; a finite default here would silently put the short bound back that
+ * `maxElapsedMs` exists to remove.
  */
 export const MCPReconnectOptionsSchema = z.object({
 	enabled: z.boolean().default(true),
 	initialDelayMs: z.number().int().positive().default(DEFAULTS.initialDelayMs),
 	maxDelayMs: z.number().int().positive().default(DEFAULTS.maxDelayMs),
-	maxAttempts: z.number().int().positive().default(DEFAULTS.maxAttempts),
+	maxElapsedMs: z.number().int().positive().default(DEFAULTS.maxElapsedMs),
+	maxAttempts: z.number().int().positive().optional(),
 })

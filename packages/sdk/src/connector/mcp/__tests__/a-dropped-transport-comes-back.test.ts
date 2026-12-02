@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MCPClient } from '../client.js'
-import { MCPReconnectSupervisor } from '../reconnect.js'
+import { MCPReconnectOptionsSchema, MCPReconnectSupervisor } from '../reconnect.js'
 
 /**
  * `MCPClient.connect()` was called exactly once, by whoever built the client.
@@ -20,6 +20,12 @@ import { MCPReconnectSupervisor } from '../reconnect.js'
  * Stop settles a pending backoff, then the loop observes `stopped`. A connect
  * already in progress may settle later; neither success nor failure may read
  * a policy scope the host has since disposed or report a late reconnect.
+ *
+ * The other half of the story is how LONG it keeps trying. A fixed handful of
+ * attempts with a capped delay is over in about half a minute, which is the
+ * span of a blip rather than of the outages a remote server actually has, so
+ * the bound is a window (`maxElapsedMs`) and giving up at its end is
+ * reported.
  */
 
 type Listener = (event: { type: string; clientId?: string; error?: string }) => void
@@ -258,5 +264,97 @@ describe('a transport that drops is reconnected', () => {
 		expect(listenerCount()).toBe(1)
 		on.stop()
 		expect(listenerCount(), 'stop left its listener behind').toBe(0)
+	})
+
+	it('keeps retrying across an outage that outlasts a handful of attempts', async () => {
+		// Six attempts capped at 30s is over in about 31 seconds. A VPN drop, a
+		// laptop that slept and a server restarting for a minute all outlast
+		// that, and the server then stayed disconnected for the rest of the
+		// process while still reporting as enabled. The retry has to still be
+		// running minutes later.
+		const connect = vi.fn(async () => {
+			throw new Error('still down')
+		})
+		const gaveUp = vi.fn()
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 1_000,
+			maxDelayMs: 30_000,
+			onGaveUp: gaveUp,
+		}).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+		// Against a bound of six attempts this is six, and the sixth is at 31s.
+		expect(connect.mock.calls.length).toBeGreaterThan(6)
+		expect(gaveUp, 'the window ended before five minutes were up').not.toHaveBeenCalled()
+	})
+
+	it('gives up at the end of the window and reports how many attempts it made', async () => {
+		const connect = vi.fn(async () => {
+			throw new Error('still down')
+		})
+		const gaveUp = vi.fn()
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 1_000,
+			maxDelayMs: 5_000,
+			maxElapsedMs: 60_000,
+			onGaveUp: gaveUp,
+		}).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+		// The number reported is what happened, not the configured ceiling: the
+		// host reading it is deciding what to say about a server that is down.
+		const attempts = connect.mock.calls.length
+		expect(attempts).toBeGreaterThan(6)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+		expect(gaveUp).toHaveBeenCalledWith(attempts)
+
+		// Bounded, not merely long: nothing further is scheduled after it gives up.
+		await vi.advanceTimersByTimeAsync(60_000)
+		expect(connect.mock.calls.length).toBe(attempts)
+	})
+
+	it('still reaches the server once when the window is shorter than one backoff', async () => {
+		const connect = vi.fn(async () => {})
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, { initialDelayMs: 10, maxElapsedMs: 1 }).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(50)
+
+		expect(connect).toHaveBeenCalledTimes(1)
+	})
+
+	it('honours an attempt ceiling the caller sets, window or not', async () => {
+		const connect = vi.fn(async () => {
+			throw new Error('still down')
+		})
+		const gaveUp = vi.fn()
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 10,
+			maxAttempts: 2,
+			onGaveUp: gaveUp,
+		}).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(60_000)
+
+		expect(connect).toHaveBeenCalledTimes(2)
+		expect(gaveUp).toHaveBeenCalledWith(2)
+	})
+
+	it('leaves the attempt ceiling to the window in the policy an operator edits', () => {
+		const parsed = MCPReconnectOptionsSchema.parse({})
+
+		expect(parsed.maxElapsedMs).toBe(600_000)
+		// A finite default here would put the short bound back that the window
+		// exists to remove, so the key is absent until an operator sets it.
+		expect(parsed.maxAttempts).toBeUndefined()
 	})
 })

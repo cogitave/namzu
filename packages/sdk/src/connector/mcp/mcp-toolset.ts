@@ -123,7 +123,30 @@ export interface MCPToolsetOptions {
 	 * end up with two supervisors racing to reconnect it.
 	 */
 	readonly reconnect?: MCPReconnectOptions | MCPReconnectPolicySource
+	/**
+	 * Called when the reconnect window runs out and this server stops being
+	 * retried.
+	 *
+	 * The retry now runs for a long window rather than a handful of seconds,
+	 * so reaching this point means the server has been unreachable for
+	 * minutes: its tools are gone until something connects it again, and a
+	 * host that reports it says so instead of leaving a server that still
+	 * looks enabled contributing nothing. The same event is logged through
+	 * `options.logger`, so a host with a logger is told even when it supplies
+	 * no callback here.
+	 */
+	readonly onReconnectGaveUp?: (event: MCPReconnectGaveUpEvent) => void
 	readonly logger?: Logger
+}
+
+/** What `onReconnectGaveUp` reports. */
+export interface MCPReconnectGaveUpEvent {
+	/** The server's own self-reported name, as every other toolset event names it. */
+	readonly serverName: string
+	/** The toolset source id, so a host with several servers keeps them apart. */
+	readonly sourceId: string
+	/** Attempts made before the window ran out. */
+	readonly attempts: number
 }
 
 /** Mount both entries: server tools use the configured availability; resource tools stay deferred. */
@@ -501,6 +524,19 @@ export async function mcpToolset(
 			if (closed) return
 			notify()
 			await readReconnectOptions().onReconnected?.()
+		},
+		// Reaching here means the server has been unreachable for the whole
+		// retry window, so its tools are gone for as long as nothing else
+		// connects it. The silence this closes is a server that still reports
+		// as enabled while contributing nothing, so it goes out on both
+		// channels a host has: its logger, and the callback it wired up.
+		onGaveUp: (attempts: number) => {
+			log.warn('MCP server gave up reconnecting; its tools are unavailable until it connects again', {
+				[NAMZU.SERVER_NAME]: serverName,
+				[NAMZU.RECONNECT_ATTEMPTS]: attempts,
+			})
+			options.onReconnectGaveUp?.({ serverName, sourceId: source.id, attempts })
+			readReconnectOptions().onGaveUp?.(attempts)
 		},
 	}))
 	supervisor.start()

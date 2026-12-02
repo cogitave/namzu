@@ -116,6 +116,10 @@ export const NAMZU = {
 	// the two CREDENTIAL_* keys above.
 	SERVER_ID: 'namzu.connector.server.id',
 	SERVER_NAME: 'namzu.connector.server.name',
+	// MCPReconnectSupervisor (connector/mcp/reconnect.ts). How many attempts
+	// were made before the retry window ran out; the number the host is told
+	// when a dropped server stops being retried.
+	RECONNECT_ATTEMPTS: 'namzu.connector.reconnect.attempts',
 
 	// The MCP server this process HOSTS (connector/mcp/server/server.ts), not
 	// one it dials. Deliberately not SERVER_ID above: that key is the client

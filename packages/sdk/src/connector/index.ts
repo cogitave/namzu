@@ -131,6 +131,7 @@ export type {
 	MCPServerPromptProvider,
 	MCPServerResourceProvider,
 	MCPServerToolProvider,
+	MCPReconnectGaveUpEvent,
 	MCPToolDiscoveryOptions,
 	MCPToolDrift,
 	MCPToolPolicy,
