@@ -103,6 +103,80 @@ function killChild(spawn, child, platform) {
 
 const tail = (text, n = 400) => String(text).trim().slice(-n)
 
+/**
+ * The commands of the toolchain (`<resources>/toolchain`) and what each must print, for `platform`:
+ * node, npm and npx run through their shims and git through the bundled folder when it is there.
+ * Pure, so a test reads the list without starting anything.
+ */
+export function toolchainCommands(toolchainDir, platform) {
+	const win = platform === 'win32'
+	const shim = (name) => join(toolchainDir, 'bin', win ? `${name}.cmd` : name)
+	let npmVersion
+	try {
+		npmVersion = JSON.parse(readFileSync(join(toolchainDir, 'npm', 'package.json'), 'utf8')).version
+	} catch {}
+	const commands = [
+		{ name: 'node', path: shim('node'), expect: /^v\d+\.\d+\.\d+/ },
+		{ name: 'npm', path: shim('npm'), expect: npmVersion ? new RegExp(`^${npmVersion.replace(/\./g, '\\.')}$`) : /^\d+\.\d+\.\d+/ },
+		{ name: 'npx', path: shim('npx'), expect: npmVersion ? new RegExp(`^${npmVersion.replace(/\./g, '\\.')}$`) : /^\d+\.\d+\.\d+/ },
+	]
+	const git = join(toolchainDir, 'git', 'cmd', 'git.exe')
+	if (existsSync(git)) commands.push({ name: 'git', path: git, expect: /^git version \d+\.\d+/, direct: true })
+	return commands
+}
+
+/** Start one toolchain command with `--version`. A `.cmd` shim goes through Command Prompt on one fixed line. */
+function runShim(ctx, command, timeoutMs) {
+	const { spawn, platform } = ctx
+	const win = platform === 'win32' && !command.direct
+	const env = { ...ctx.env }
+	// The shim sets it itself; leaving it in would hide a shim that forgot.
+	delete env.ELECTRON_RUN_AS_NODE
+	const folders = [join(ctx.toolchainDir, 'bin'), join(ctx.toolchainDir, 'git', 'cmd')]
+	const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+	env[key] = [...folders, env[key] ?? ''].join(platform === 'win32' ? ';' : ':')
+	return new Promise((resolve) => {
+		let stdout = ''
+		let stderr = ''
+		let done = false
+		let child
+		let timer
+		const finish = (result) => {
+			if (done) return
+			done = true
+			clearTimeout(timer)
+			resolve({ stdout, stderr, ...result })
+		}
+		try {
+			child = win
+				? spawn(env.ComSpec ?? env.COMSPEC ?? 'cmd.exe', ['/d', '/s', '/c', `""${command.path}" --version"`], {
+						env,
+						stdio: ['ignore', 'pipe', 'pipe'],
+						windowsHide: true,
+						windowsVerbatimArguments: true,
+					})
+				: spawn(command.path, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+		} catch (error) {
+			return finish({ code: null, error: error.message })
+		}
+		child.stdout?.on('data', (chunk) => {
+			stdout += String(chunk)
+		})
+		child.stderr?.on('data', (chunk) => {
+			stderr += String(chunk)
+		})
+		child.on('error', (error) => {
+			killChild(spawn, child, platform)
+			finish({ code: null, error: error.message })
+		})
+		child.on('close', (code) => finish({ code }))
+		timer = setTimeout(() => {
+			killChild(spawn, child, platform)
+			finish({ code: null, timedOut: true })
+		}, timeoutMs)
+	})
+}
+
 function runToEnd(ctx, args, timeoutMs) {
 	const { spawn, exe, env, cwd, platform } = ctx
 	return new Promise((resolve) => {
@@ -239,6 +313,7 @@ export async function runPackedSmoke({
 	host = { platform: process.platform, arch: process.arch },
 	exe,
 	cliDir,
+	toolchainDir,
 	natives = [],
 	requiredFiles = [],
 	scratchRoot = tmpdir(),
@@ -313,6 +388,24 @@ export async function runPackedSmoke({
 			else
 				for (const bad of JSON.parse(line.slice(MARK.length)))
 					failures.push(`the native package ${bad.name} does not work from the packed runtime: ${bad.message}`)
+		}
+
+		// (5) node, npm, npx and git answer --version through the toolchain shims.
+		if (toolchainDir) {
+			const missing = ['bin', 'npm/bin/npm-cli.js', 'npm/bin/npx-cli.js'].filter((f) => !existsSync(join(toolchainDir, f)))
+			for (const file of missing) failures.push(`the packed toolchain is missing ${file}`)
+			if (missing.length === 0) {
+				report.toolchain = []
+				for (const command of toolchainCommands(toolchainDir, host.platform)) {
+					const ran = await runShim({ ...ctx, toolchainDir }, command, limits.versionMs)
+					const text = ran.stdout.trim().split(/\r?\n/)[0] ?? ''
+					if (ran.timedOut) failures.push(`${command.name} --version through the packed toolchain did not finish within ${Math.round(limits.versionMs / 1000)} s`)
+					else if (ran.error) failures.push(`${command.name} could not be started from the packed toolchain: ${ran.error}`)
+					else if (ran.code !== 0 || !command.expect.test(text))
+						failures.push(`${command.name} --version through the packed toolchain exited ${ran.code} and printed "${tail(ran.stdout)}" (${tail(ran.stderr)})`)
+					else report.toolchain.push(`${command.name} ${text}`)
+				}
+			}
 		}
 	} finally {
 		try {
