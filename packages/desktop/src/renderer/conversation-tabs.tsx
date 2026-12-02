@@ -699,97 +699,99 @@ export function ConversationTabs({
 					),
 				)}
 			</Tabs.List>
-			{overflowing && (
-				<Menu.Root>
-					<Menu.Trigger
-						render={
-							<Button
-								variant="ghost-muted"
-								size="icon-sm"
-								className="conversation-tab-overflow"
-								aria-label={showAllTabsLabel(hiddenTabs)}
-								title={showAllTabsLabel(hiddenTabs)}
-							/>
-						}
-					>
-						{hiddenTabs > 0 && (
-							<span className="conversation-tab-hidden-count" aria-hidden="true">
-								{hiddenTabs}
-							</span>
-						)}
-						<ChevronDownIcon aria-hidden="true" />
-					</Menu.Trigger>
-					<Menu.Portal>
-						<Menu.Positioner
-							className="conversation-actions-positioner"
-							align="end"
-							sideOffset={MENU_OFFSET}
-						>
-							<Menu.Popup className="conversation-actions-popup" aria-label="All tabs">
-								{strip.map((item) => {
-									const id = item.kind === 'terminal' ? item.tab.id : item.view.id
-									return (
-										<Menu.Item
-											key={id}
-											className="conversation-actions-item"
-											data-overflow-tab={id}
-											aria-current={id === selected ? 'true' : undefined}
-											onClick={() => selectTab(id)}
-										>
-											<span className="conversation-actions-icon-slot" aria-hidden="true">
-												{id === selected && <CheckIcon />}
-											</span>
-											<span className="conversation-actions-label" title={stripLabel(item)}>
-												{shortenTitle(stripLabel(item), 40)}
-											</span>
-										</Menu.Item>
-									)
-								})}
-							</Menu.Popup>
-						</Menu.Positioner>
-					</Menu.Portal>
-				</Menu.Root>
-			)}
-			{(() => {
-				const withMenu = (button: ReactElement) =>
-					newMenu ? (
-						<NewTabContextMenu menu={newMenu} busy={busy}>
-							{button}
-						</NewTabContextMenu>
-					) : (
-						button
-					)
-				return (
-					<>
-						{withMenu(
-							<Button
-								variant="ghost-muted"
-								size="icon-sm"
-								aria-label="New conversation tab"
-								disabled={busy}
-								onClick={onNew}
-							>
-								<PlusIcon />
-							</Button>,
-						)}
-						{newMenu && <NewTabMenuButton menu={newMenu} busy={busy} />}
-						{terminals?.onNew &&
-							withMenu(
+			<div className="conversation-tab-controls">
+				{overflowing && (
+					<Menu.Root>
+						<Menu.Trigger
+							render={
 								<Button
 									variant="ghost-muted"
 									size="icon-sm"
-									aria-label="New terminal tab"
-									title="New terminal (Ctrl+Shift+`)"
+									className="conversation-tab-overflow"
+									aria-label={showAllTabsLabel(hiddenTabs)}
+									title={showAllTabsLabel(hiddenTabs)}
+								/>
+							}
+						>
+							{hiddenTabs > 0 && (
+								<span className="conversation-tab-hidden-count" aria-hidden="true">
+									{hiddenTabs}
+								</span>
+							)}
+							<ChevronDownIcon aria-hidden="true" />
+						</Menu.Trigger>
+						<Menu.Portal>
+							<Menu.Positioner
+								className="conversation-actions-positioner"
+								align="end"
+								sideOffset={MENU_OFFSET}
+							>
+								<Menu.Popup className="conversation-actions-popup" aria-label="All tabs">
+									{strip.map((item) => {
+										const id = item.kind === 'terminal' ? item.tab.id : item.view.id
+										return (
+											<Menu.Item
+												key={id}
+												className="conversation-actions-item"
+												data-overflow-tab={id}
+												aria-current={id === selected ? 'true' : undefined}
+												onClick={() => selectTab(id)}
+											>
+												<span className="conversation-actions-icon-slot" aria-hidden="true">
+													{id === selected && <CheckIcon />}
+												</span>
+												<span className="conversation-actions-label" title={stripLabel(item)}>
+													{shortenTitle(stripLabel(item), 40)}
+												</span>
+											</Menu.Item>
+										)
+									})}
+								</Menu.Popup>
+							</Menu.Positioner>
+						</Menu.Portal>
+					</Menu.Root>
+				)}
+				{(() => {
+					const withMenu = (button: ReactElement) =>
+						newMenu ? (
+							<NewTabContextMenu menu={newMenu} busy={busy}>
+								{button}
+							</NewTabContextMenu>
+						) : (
+							button
+						)
+					return (
+						<>
+							{withMenu(
+								<Button
+									variant="ghost-muted"
+									size="icon-sm"
+									aria-label="New conversation tab"
 									disabled={busy}
-									onClick={terminals.onNew}
+									onClick={onNew}
 								>
-									<TerminalIcon />
+									<PlusIcon />
 								</Button>,
 							)}
-					</>
-				)
-			})()}
-			{currentPal && <ComputerWorkspaceControls {...currentPal} disabled={busy} />}
+							{newMenu && <NewTabMenuButton menu={newMenu} busy={busy} />}
+							{terminals?.onNew &&
+								withMenu(
+									<Button
+										variant="ghost-muted"
+										size="icon-sm"
+										aria-label="New terminal tab"
+										title="New terminal (Ctrl+Shift+`)"
+										disabled={busy}
+										onClick={terminals.onNew}
+									>
+										<TerminalIcon />
+									</Button>,
+								)}
+						</>
+					)
+				})()}
+				{currentPal && <ComputerWorkspaceControls {...currentPal} disabled={busy} />}
+			</div>
 		</Tabs.Root>
 	)
 }

@@ -1,9 +1,19 @@
 .conversation-tabs {
+	/* Two columns: the tab list, which gives way, and the controls beside it, which do not. The strip
+	   never gets narrower than its controls (min-content skips the list, whose track may shrink to
+	   nothing), so none of them spill out of the strip and sit under the pane buttons beside it. */
+	display: grid;
+	grid-template-columns: minmax(0, max-content) 1fr;
+	align-items: center;
+	column-gap: 4px;
+	min-width: min-content;
+	flex: 1;
+}
+.conversation-tab-controls {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	min-width: 0;
-	flex: 1;
+	flex: none;
 }
 .conversation-tab-list {
 	display: flex;

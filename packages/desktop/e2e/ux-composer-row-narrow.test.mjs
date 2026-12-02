@@ -1,5 +1,5 @@
 // The composer's settings row in a narrow window, at high zoom: the percentage goes first, the model name is cut, the permission mode is never cut,
-// and the permission menu stays inside the window. Split from ux-composer-row.test.mjs, whose other flows run; this one is in quarantine.json.
+// and the permission menu stays inside the window. Split from ux-composer-row.test.mjs, whose other flows run.
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/ux-composer-row-narrow.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";

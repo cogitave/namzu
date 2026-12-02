@@ -229,6 +229,22 @@ async function assertContained(w, label) {
 		}),
 	);
 	assert.ok(!intersects(first, second), `${label}: the panes do not overlap`);
+	// Every button of a tab strip (new tab, more, terminal, overflow) lies inside its strip, so none of
+	// them is drawn under the pane buttons that follow the strip.
+	const spilled = await w.page.evaluate(() => {
+		const out = [];
+		for (const strip of document.querySelectorAll(".workspace-canvas-pane .conversation-tabs")) {
+			const box = strip.getBoundingClientRect();
+			for (const button of strip.querySelectorAll(".conversation-tab-controls button")) {
+				const r = button.getBoundingClientRect();
+				if (!r.width || !r.height) continue;
+				if (r.left < box.left - 0.5 || r.right > box.right + 0.5)
+					out.push(`${button.getAttribute("aria-label")} ${Math.round(r.left)}-${Math.round(r.right)} outside the strip ${Math.round(box.left)}-${Math.round(box.right)}`);
+			}
+		}
+		return out;
+	});
+	assert.deepEqual(spilled, [], `${label}: every strip button is inside its strip`);
 }
 
 flow("split panes share the width, or stack, and never push the window sideways", {}, async (w) => {
