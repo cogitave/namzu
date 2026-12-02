@@ -312,6 +312,17 @@ function isHeaderMismatch(error: unknown): boolean {
 	return verdict.kind === 'modern' && isHeaderMismatchError(verdict.error)
 }
 
+/**
+ * Symbol key for `MCPClient`'s retirement hook.
+ *
+ * A symbol rather than a method name so the hook is not part of the
+ * published surface: the reconnect supervisor and the client share a module,
+ * and a host has no way to name this key.
+ *
+ * @internal
+ */
+export const MCP_RETIRE_CONNECTING_ATTEMPT = Symbol('namzu.connector.mcp.retire-connecting-attempt')
+
 export class MCPClient {
 	readonly id: MCPClientId
 	private transport: MCPTransport
@@ -572,9 +583,10 @@ export class MCPClient {
 	 * It says nothing about a client that is already connected, and the next
 	 * `connect()` starts an attempt of its own.
 	 *
-	 * @internal For the reconnect supervisor. Not part of the host surface.
+	 * @internal Reached through {@link MCP_RETIRE_CONNECTING_ATTEMPT}, so it
+	 * is not part of the host surface.
 	 */
-	abandonConnectingAttempt(): void {
+	[MCP_RETIRE_CONNECTING_ATTEMPT](): void {
 		this.connectAttempt++
 	}
 

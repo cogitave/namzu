@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import type { MCPClient } from './client.js'
+import { type MCPClient, MCP_RETIRE_CONNECTING_ATTEMPT } from './client.js'
 
 /**
  * Keeps an MCP connection alive across a transport that drops.
@@ -329,17 +329,15 @@ export class MCPReconnectSupervisor {
 						// connection rather than hand the host a server it has
 						// been told is gone. A newer attempt has retired this
 						// one already and owns whatever the client is doing.
-						if (attempt === this.latestAttempt) this.client.abandonConnectingAttempt()
+						if (attempt === this.latestAttempt) {
+							this.client[MCP_RETIRE_CONNECTING_ATTEMPT]?.()
+						}
 						// Retire the transport the attempt opened, so a handshake
 						// still waiting cannot publish a connection later. A client
 						// some other connection already restored by hand is not
 						// this attempt's to close, and a stopped supervisor leaves
 						// the teardown to its host.
-						if (
-							!this.stopped &&
-							attempt === this.latestAttempt &&
-							!this.client.isConnected()
-						) {
+						if (!this.stopped && attempt === this.latestAttempt && !this.client.isConnected()) {
 							await this.client.disconnect().catch(() => {})
 						}
 						const outcome = await connecting

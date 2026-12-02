@@ -57,11 +57,6 @@ function fakeClient(connect: () => Promise<unknown>) {
 				emit('mcp_client_connected')
 			},
 			disconnect,
-			// This fake keeps publishing a connection after it is retired, on
-			// purpose: the supervisor's own close is what the tests here
-			// exercise. The real client refuses the commit; see the
-			// `heldLegacyClient` cases below.
-			abandonConnectingAttempt: () => {},
 			onLifecycle: (l: Listener) => {
 				listeners.push(l)
 				return () => {
@@ -570,10 +565,9 @@ describe('a transport that drops is reconnected', () => {
 		await vi.advanceTimersByTimeAsync(0)
 
 		expect(server.client.isConnected(), 'the retired attempt published a connection').toBe(false)
-		expect(
-			server.lifecycle,
-			'a retired attempt published a connection',
-		).not.toContain('mcp_client_connected')
+		expect(server.lifecycle, 'a retired attempt published a connection').not.toContain(
+			'mcp_client_connected',
+		)
 		expect(onReconnected).not.toHaveBeenCalled()
 		expect(gaveUp).toHaveBeenCalledTimes(1)
 	})
@@ -649,7 +643,6 @@ describe('a transport that drops is reconnected', () => {
 					}
 				})
 			},
-			abandonConnectingAttempt: () => {},
 			onLifecycle: (l: Listener) => {
 				listeners.push(l)
 				return () => {
