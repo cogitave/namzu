@@ -3,6 +3,7 @@
  "files": {
   "agent-pane-relay.test.mjs": "8 flow(s): the first flow timed out after 30 s on the 2026-12-02 CI run (after the launch was fixed to pass XAUTHORITY) and the rest depend on its tab; the step that did not finish is not known (the test notes the first Page.captureScreenshot of a never-shown view is slow; under a software-rendered Xvfb it did not finish in 30 s)",
   "approval-card.test.mjs": "2 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('region', { name: 'Permission to act' })",
+  "browser-window-ask.test.mjs": "1 flow flaky in CI on 2026-12-02: 'the question names the browser and Allow for this conversation lets the click through' timed out after 30 s waiting for getByRole('region', { name: 'A question about a browser window' }) on the version PR (run 46836910135) and on #1241 (run 46840380682), after passing on #1239's runs; the cause is not known yet",
   "composer-keys.test.mjs": "7 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "composer-popups.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "engines.test.mjs": "4 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('button', { name: /^Updates available\\. Open Settings to update/ })",
@@ -18,6 +19,7 @@
   "skill-save-card.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "tab-strip-fill.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('complementary', { name: 'Changes' })",
   "terminals.test.mjs": "5 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('radiogroup', { name: 'Where this engine runs' })",
+  "transcript-follow.test.mjs": "1 flow flaky in CI on 2026-12-02: 'a message sent after a turn with tool calls is followed to the end' asserted 'pinned while the step is held' and found the view 119px from the end on #1241 (run 46842702501); it passed on #1239's runs and on the version PR; the scroll is checked before the last layout settles",
   "typeface.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: code drew some text",
   "ux-commit.test.mjs": "2 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByText('I did not run a check: it is a plain text file.').first()",
   "ux-composer-chin.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for locator('.model-picker-popup').getByRole('radio', { name: /gpt-e2e-1/ })",
