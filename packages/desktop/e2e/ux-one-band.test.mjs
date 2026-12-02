@@ -440,8 +440,13 @@ test("a side panel starts under the band, so the band runs the whole width and n
 		// Over the whole pane (a narrow window) it still starts under the band, so the cluster is clear.
 		await size(w, 900, 800);
 		await settled(w);
-		const narrow = await read();
-		assert.equal(narrow.aside.top - narrow.topbar.bottom, 0, "the panel starts at the band's bottom in a narrow window");
+		// The panes are laid out again after the window takes its width: wait for the panel to reach the band, then judge it.
+		await expect
+			.poll(async () => {
+				const narrow = await read();
+				return narrow.aside.top - narrow.topbar.bottom;
+			}, { timeout: T, message: "the panel starts at the band's bottom in a narrow window" })
+			.toBe(0);
 		failed = false;
 	} finally {
 		await dispose(w, { failed });
