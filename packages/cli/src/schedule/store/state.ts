@@ -31,6 +31,17 @@ export function writeState(paths: SchedulePaths, state: ScheduleJobState): void 
 }
 
 /**
+ * A person who resumes, edits or confirms a job is saying "try again", so the
+ * run of failures that paused it (or was heading there) starts over. Only the
+ * streak is cleared; the lifetime failure count stays as history.
+ */
+export function restartFailureStreak(paths: SchedulePaths, jobId: string): void {
+	const kept = readState(paths, jobId)
+	if (kept.counters.failureStreak === 0) return
+	writeState(paths, { ...kept, counters: { ...kept.counters, failureStreak: 0 } })
+}
+
+/**
  * When an active job fires next: what the scheduler last computed, or — before
  * it has looked at the job — the spec's own next time. Undefined for a job
  * that is not active, or whose next time is at or after its expiry.
