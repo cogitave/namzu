@@ -350,10 +350,82 @@ describe('a transport that drops is reconnected', () => {
 		}).start()
 
 		drop()
+		// At t = 24ms the first attempt is done and the wait after it is
+		// still running, so the window has not ended and nothing is reported.
+		await vi.advanceTimersByTimeAsync(24)
+		expect(connect).toHaveBeenCalledTimes(1)
+		expect(gaveUp, 'the window was cut short').not.toHaveBeenCalled()
+
+		// At the 25ms cutoff the wait ends and the report happens, once.
+		await vi.advanceTimersByTimeAsync(1)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+		expect(gaveUp).toHaveBeenCalledWith(1)
+	})
+
+	it('re-reads the attempt ceiling after the wait, not only before it', async () => {
+		// `maxAttempts` is a live policy. An operator who lowers it during a
+		// backoff is talking about the attempt about to start, not the one
+		// after it; read only at the top of the loop, that attempt runs on a
+		// ceiling that no longer allows it and the report counts it.
+		const connect = vi.fn(async () => {
+			throw new Error('still down')
+		})
+		const gaveUp = vi.fn()
+		let maxAttempts = 2
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, () => ({
+			initialDelayMs: 10,
+			maxDelayMs: 30,
+			maxAttempts,
+			onGaveUp: gaveUp,
+		})).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(10)
+		expect(connect).toHaveBeenCalledTimes(1)
+
+		// Mid-backoff, past the top-of-loop check for the next attempt.
+		maxAttempts = 1
 		await vi.advanceTimersByTimeAsync(200)
 
+		// Without the second check this is two attempts and a report of 2.
 		expect(connect).toHaveBeenCalledTimes(1)
 		expect(gaveUp).toHaveBeenCalledWith(1)
+	})
+
+	it('does not report exhaustion over a connection the host restored by hand', async () => {
+		// The timer wakes at the deadline, not at the moment the transport
+		// came back. A host that retried by hand while the supervisor was
+		// still waiting would otherwise be told its tools were gone although
+		// the connection is live again.
+		let attempt = 0
+		const connect = vi.fn(async () => {
+			attempt++
+			if (attempt === 1) throw new Error('still down')
+		})
+		const gaveUp = vi.fn()
+		const { client, drop } = fakeClient(connect)
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 10,
+			maxDelayMs: 30,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+		}).start()
+
+		drop()
+		await vi.advanceTimersByTimeAsync(10)
+		expect(connect).toHaveBeenCalledTimes(1)
+
+		// Mid-backoff, with the deadline still ahead: the host reconnects.
+		await vi.advanceTimersByTimeAsync(10)
+		await client.connect()
+		expect(client.isConnected()).toBe(true)
+
+		await vi.advanceTimersByTimeAsync(5)
+		expect(
+			gaveUp,
+			'the host was told its tools were gone while the connection was live',
+		).not.toHaveBeenCalled()
 	})
 
 	it('honours an attempt ceiling the caller sets, window or not', async () => {

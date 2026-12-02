@@ -194,6 +194,12 @@ export class MCPReconnectSupervisor {
 				// slept through it wakes to a timer that already fired — so
 				// the live deadline is checked again before any connect.
 				if (!firstAttempt && Date.now() - startedAt >= this.policy().maxElapsedMs) break
+				// The ceiling is read again HERE, after the wait, because the wait
+				// is where a live policy changes: an operator lowering
+				// `maxAttempts` during a backoff means the attempt about to start,
+				// and checking it only at the top of the loop would let that
+				// attempt run on a ceiling that no longer allows it.
+				if (attempts >= this.policy().maxAttempts) break
 				// Something else may have reconnected it while this waited —
 				// a host retrying by hand, or a previous loop that had not yet
 				// been observed. `connect()` throws when already connected, so
@@ -230,6 +236,11 @@ export class MCPReconnectSupervisor {
 				}
 			}
 			if (this.stopped) return
+			// A host may have reconnected the client by hand while the last
+			// backoff ran. The timer wakes at the deadline, not at the moment
+			// the transport came back, so reporting exhaustion here would tell
+			// the host its tools are gone over a connection that is live.
+			if (this.client.isConnected()) return
 			// The attempts actually made, not the configured ceiling: with the
 			// window as the bound the two are different numbers, and the host
 			// reading this wants to know what happened, not what was allowed.
