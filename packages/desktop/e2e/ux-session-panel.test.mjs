@@ -119,12 +119,17 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await expect(tasks.locator('[data-section="finished"]')).toContainText("Stopped", { timeout: T });
 		await shot(w, "panel-finished-open");
 
-		// Collapsed and remembered across a reload; narrow windows give the room back.
+		// Remembered across a reload; in a narrow window the panel folds in and the conversation keeps its room.
 		await w.page.reload();
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await size(w, 820);
-		await expect(panel(w)).toBeHidden();
-		await shot(w, "panel-narrow-hidden");
+		const room = await w.page.evaluate(() => ({
+			conversation: document.querySelector(".transcript")?.getBoundingClientRect().width ?? 0,
+			overflow: document.documentElement.scrollWidth - window.innerWidth,
+		}));
+		assert.ok(room.conversation >= 360, `the conversation keeps its minimum width, has ${room.conversation}`);
+		assert.ok(room.overflow <= 0, `the page does not scroll sideways, by ${room.overflow}`);
+		await shot(w, "panel-narrow-folded");
 		await size(w, 1280);
 		await expect(panel(w)).toBeVisible();
 		await panel(w).getByRole("button", { name: "Close the session panel" }).click();
