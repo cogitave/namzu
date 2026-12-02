@@ -542,28 +542,39 @@ export async function mcpToolset(
 					[NAMZU.RECONNECT_ATTEMPTS]: attempts,
 				},
 			)
-			// A host callback must not decide whether the report reaches the
-			// other channel, and a throw from either must not escape into the
+			// The report goes out on three channels: the warning above, this
+			// toolset's callback, and the reconnect policy's own `onGaveUp`. A
+			// host callback must not decide whether the rest arrive, so each is
+			// isolated: a throw from one would skip the other and escape the
 			// supervisor's fire-and-forget recovery as an unhandled rejection.
-			// Each is isolated, and a failure is logged rather than lost.
-			try {
-				options.onReconnectGaveUp?.({ serverName, sourceId: source.id, attempts })
-			} catch (err) {
-				log.error('MCP reconnect give-up callback failed', {
+			// A `void` callback type still accepts an async function, so a
+			// returned promise is watched too — a rejection nobody awaits is
+			// unhandled for exactly the same reason.
+			const reportCallbackFailure = (message: string, err: unknown): void => {
+				log.error(message, {
 					[NAMZU.SERVER_NAME]: serverName,
 					[NAMZU.SERVER_ID]: source.id,
 					'exception.message': toErrorMessage(err),
 				})
 			}
-			try {
-				readReconnectOptions().onGaveUp?.(attempts)
-			} catch (err) {
-				log.error('MCP reconnect policy callback failed', {
-					[NAMZU.SERVER_NAME]: serverName,
-					[NAMZU.SERVER_ID]: source.id,
-					'exception.message': toErrorMessage(err),
-				})
+			const notifySafely = (message: string, notify: () => unknown): void => {
+				try {
+					const result: unknown = notify()
+					if (typeof (result as PromiseLike<unknown> | undefined)?.then === 'function') {
+						void Promise.resolve(result).catch((err: unknown) =>
+							reportCallbackFailure(message, err),
+						)
+					}
+				} catch (err) {
+					reportCallbackFailure(message, err)
+				}
 			}
+			notifySafely('MCP reconnect give-up callback failed', () =>
+				options.onReconnectGaveUp?.({ serverName, sourceId: source.id, attempts }),
+			)
+			notifySafely('MCP reconnect policy callback failed', () =>
+				readReconnectOptions().onGaveUp?.(attempts),
+			)
 		},
 	}))
 	supervisor.start()

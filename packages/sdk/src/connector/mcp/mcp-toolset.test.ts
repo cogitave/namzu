@@ -508,6 +508,50 @@ describe('mcpToolset', () => {
 			})
 			await ts[0].close?.()
 		})
+		it('does not let a rejecting async give-up callback suppress the policy callback', async () => {
+			// A `void` callback type still accepts an async function, and the
+			// supervisor's recovery is fire-and-forget: a rejection from the
+			// returned promise is unhandled unless the report watches it, and
+			// the policy callback would never run.
+			const server = scriptedMcpServer({ serverName: 'demo', tools: [echoTool] })
+			await server.client.connect()
+			const logger = stubLogger()
+			let resolvePolicy: (() => void) | undefined
+			const policyCalled = new Promise<void>((resolve) => {
+				resolvePolicy = resolve
+			})
+			const policyGaveUp = vi.fn(() => {
+				resolvePolicy?.()
+			})
+			const ts = await mcpToolset(server.client, {
+				reconnect: {
+					initialDelayMs: 1,
+					maxDelayMs: 1,
+					maxAttempts: 1,
+					onGaveUp: policyGaveUp,
+				},
+				onReconnectGaveUp: async () => {
+					throw new Error('async host callback failed')
+				},
+				logger,
+			})
+
+			server.setDown(true)
+			server.dropConnection()
+			await policyCalled
+			await flush()
+
+			expect(policyGaveUp).toHaveBeenCalledWith(1)
+			const failure = logger.errors.find((args) =>
+				String(args[0]).includes('give-up callback failed'),
+			)
+			expect(failure?.[1]).toMatchObject({
+				'namzu.connector.server.name': 'demo',
+				'namzu.connector.server.id': 'mcp:demo',
+				'exception.message': 'async host callback failed',
+			})
+			await ts[0].close?.()
+		})
 	})
 
 	describe('resources', () => {
