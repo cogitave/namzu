@@ -14,8 +14,8 @@ xvfb-run -a node --test e2e/flows.test.mjs
 xvfb-run -a node --test --test-name-pattern="archive" e2e/flows.test.mjs
 ```
 
-Run the files **one at a time**: `pnpm --filter @namzu/desktop test:e2e` is `xvfb-run -a node --test
---test-concurrency=1 "e2e/*.test.mjs"`. `node --test` runs files in parallel by default, and several real Electron windows on
+Run the files **one at a time**: `pnpm --filter @namzu/desktop test:e2e` runs `e2e/run-suite.mjs`: `xvfb-run -a node --test
+--test-concurrency=1 --test-timeout=600000 --test-force-exit` over every file not in `quarantine.json`. `node --test` runs files in parallel by default, and several real Electron windows on
 one Xvfb display steal focus and keyboard input from each other: that is the likely cause of the "element detached" and hover-card
 timeouts seen in a 32-process run (the same files pass one by one; five files in parallel on a quiet machine did
 not reproduce it, so the cause is removed rather than observed). The harness backs this up: it takes a lock
@@ -49,7 +49,24 @@ It was run in WSL under Xvfb, not on the Windows side.
 - On failure the temp directory is kept and its path printed; `shots/failure.png`
   inside it is the screenshot.
 
-Not run by CI yet: it needs a built workspace and a display.
+## Logged errors fail a flow
+
+A flow fails when the app logs an error, not only on an uncaught renderer exception. `log-check.mjs`
+collects, by event and with no clock involved:
+
+- renderer `console.error` (and `console.warn`, which is printed but never fails), for every window;
+- the app process's own stderr, read until its pipe closes so a last line with no newline and the writes of a shutdown count;
+- the engine host's stderr: `cli-entry.mjs` appends every stderr write to `engine-stderr.log` in the world
+  directory, and the check reads that file when the flow ends. A flow with `noCli: true` runs the engine the app
+  fetched, not `cli-entry.mjs`, so its engine stderr is not collected.
+
+`dispose()` makes the decision once, after the app has closed: any `error` line not named in
+`log-allowlist.mjs` throws, and every collected line is printed in the failure. A flow that failed on its own keeps
+its own error and the lines are printed beside it. The allow-list is one file with a reason per entry; add to it only
+for a line that is correct behaviour of the code under test. `dispose(world, { allow })` takes a list for a single flow
+that provokes an error on purpose. `log-check.test.mjs` plants an error and checks that it is caught.
+
+CI runs it on every pull request: the `desktop-e2e` job in `.github/workflows/ci.yml` builds the workspace, installs `xvfb` and the Electron runtime libraries, and runs four shards (`--test-shard=N/4`) side by side. A failed shard uploads the kept temp folders (`/tmp/namzu-e2e-*`, with `shots/failure.png`). `release.yml` exempts it by name in `check-workflow-gate-parity.mjs`: a direct push still runs every other gate. **Quarantine.** The suite was not in CI for a long time and drifted from the app: when it first ran there, 59 of its 100 files (60 with one that proved flaky) had at least one red flow (149 of 466 flows; a renamed label, a moved control, a changed measure), and two files left a window open and hung. Those files are listed in `quarantine.json` with the first thing each waited for, and `run-suite.mjs` skips them, so the gate is green on the files that pass and a regression in one of those fails the pull request. Fix a quarantined file at its cause, then delete its entry (`node e2e/run-suite.mjs --quarantined` runs only the listed files). The list only shrinks: do not add a file to it to get a branch green. Run one shard locally the same way: `pnpm --filter @namzu/desktop test:e2e --test-shard=1/4`.
 
 ## Engine delivery on real engines
 

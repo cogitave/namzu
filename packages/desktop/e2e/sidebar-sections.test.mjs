@@ -147,7 +147,7 @@ test("Pals have no group up to three, a foldable one at four, and Recents never 
 		});
 		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await send(w, "Ask the Pal to summarise the README");
-		const approval = w.page.getByRole("region", { name: "Tool approval" });
+		const approval = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(approval).toBeVisible({ timeout: T });
 		await approval.getByRole("button", { name: /Accept/ }).click();
 		const dot = section(w, "Pals").locator("[data-attention]");

@@ -151,7 +151,7 @@ flow("Ctrl+Enter holds a message for after the reply and Enter steers it into th
 flow("Ctrl+Enter in the message box never answers an approval card", { access: false }, async (w) => {
 	await box(w).fill("onay-mesaj");
 	await w.page.getByRole("button", { name: "Send message" }).click();
-	const card = w.page.getByRole("region", { name: "Tool approval" });
+	const card = w.page.getByRole("region", { name: "Permission to act" });
 	await expect(card).toBeVisible({ timeout: T });
 	// The person goes back to the box and types; Ctrl+Enter there means "hold this", not "accept".
 	await box(w).click();

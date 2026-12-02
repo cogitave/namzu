@@ -91,6 +91,9 @@ it('reuses an indexed Recent’s display metadata while requiring fresh strict h
 	)
 	expect(count('namzu/conversations/list')).toBe(1)
 	expect(() => owner.draft('cold-session')).toThrow('Open this conversation first')
+	// The window may ask for the files of a conversation that is listed but not open yet: none, not a failure.
+	expect(owner.attachments('cold-session')).toEqual([])
+	await expect(owner.madeSessionFiles('cold-session')).resolves.toEqual([])
 	denied = false
 	expect((await owner.openConversation(project.id, 'cold-session')).messages).toEqual([
 		{ role: 'user', text: 'Existing plan' },
