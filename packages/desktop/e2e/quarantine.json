@@ -19,6 +19,7 @@
   "skill-save-card.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "tab-strip-fill.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('complementary', { name: 'Changes' })",
   "terminals.test.mjs": "5 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('radiogroup', { name: 'Where this engine runs' })",
+  "transcript-follow.test.mjs": "1 flow flaky in CI on 2026-12-02: 'a message sent after a turn with tool calls is followed to the end' asserted 'pinned while the step is held' and found the view 119px from the end on #1241 (run 46842702501); it passed on #1239's runs and on the version PR; the scroll is checked before the last layout settles",
   "typeface.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: code drew some text",
   "ux-commit.test.mjs": "2 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByText('I did not run a check: it is a plain text file.').first()",
   "ux-composer-chin.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for locator('.model-picker-popup').getByRole('radio', { name: /gpt-e2e-1/ })",
