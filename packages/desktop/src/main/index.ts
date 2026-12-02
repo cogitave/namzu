@@ -96,6 +96,7 @@ import {
 } from './engine-updates-system.js'
 import { EngineUpdates } from './engine-updates.js'
 import { existingFolders } from './existing-folders.js'
+import { isQuitRefusal } from './expected-close.js'
 import { closePageAfter } from './extension-page-close.js'
 import { ExtensionUiService, registerExtensionScheme } from './extension-ui/electron.js'
 import { externalSourceUrl } from './external-url.js'
@@ -1569,7 +1570,12 @@ function register(): void {
 					return action(context, args)
 				},
 				++sequence,
-			),
+			).catch((error: unknown) => {
+				// A request still in flight when the app begins to quit is refused by the layer below;
+				// nobody is left to read the refusal, and Electron would print it as a handler error.
+				if (quitting && isQuitRefusal(error)) return undefined
+				throw error
+			}),
 		)
 	}
 	const handle = (name: string, action: (...args: never[]) => unknown) =>

@@ -63,7 +63,7 @@ const measure = (w) =>
 			await resize(w, 1440, 800);
 			// A change to review gives the right-hand Changes panel something to show.
 			await send(w, "Please write the file");
-			const card = w.page.getByRole("region", { name: "Tool approval" });
+			const card = w.page.getByRole("region", { name: "Permission to act" });
 			await expect(card).toBeVisible({ timeout: T });
 			await card.getByRole("button", { name: "Accept", exact: true }).click();
 			await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });

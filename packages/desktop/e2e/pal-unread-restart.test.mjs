@@ -66,7 +66,7 @@ test("a Pal's New message marker survives a restart until its conversation is op
 		});
 		await page.getByRole("button", { name: "New conversation" }).first().click();
 		await send(w, "Ask the Pal to summarise the README");
-		const approval = page.getByRole("region", { name: "Tool approval" });
+		const approval = page.getByRole("region", { name: "Permission to act" });
 		await expect(approval).toBeVisible({ timeout: T });
 		await approval.getByRole("button", { name: /Accept/ }).click();
 		await expect(page.getByRole("list", { name: "Messages sent to Pals" })).toContainText(

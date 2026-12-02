@@ -463,7 +463,10 @@ export class TerminalHub {
 	}
 
 	async detach(tabId: string, viewerId: string, windowId: string): Promise<void> {
-		const entry = this.get(tabId)
+		// A view that lets go of a terminal that is already gone has nothing left to detach from.
+		terminalHostId(tabId)
+		const entry = this.entries.get(tabId)
+		if (!entry) return
 		const id = viewer(viewerId)
 		if (entry.viewers.get(id) !== windowId) return
 		entry.viewers.delete(id)

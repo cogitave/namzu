@@ -45,7 +45,7 @@ const size = (w, width, height) =>
 		},
 		[width, height],
 	);
-const approvalCard = (w) => w.page.getByRole("region", { name: "Tool approval" });
+const approvalCard = (w) => w.page.getByRole("region", { name: "Permission to act" });
 /** Enter on the card once its short click guard has ended (the button says so), never on how fast the machine is. */
 const answerYes = async (w) => {
 	await expect(approvalCard(w).getByRole("button", { name: "Accept", exact: true })).not.toHaveAttribute(
@@ -63,7 +63,7 @@ const answerYes = async (w) => {
 async function assertCardClear(w, label) {
 	const m = await w.page.evaluate(() => {
 		const box = (el) => (el ? el.getBoundingClientRect() : null);
-		const card = box(document.querySelector('[aria-label="Tool approval"] .approval-card'));
+		const card = box(document.querySelector('[aria-label="Permission to act"] .approval-card'));
 		const caption = document.querySelector(".approval-waiting");
 		const composer = box(document.querySelector("[data-chat-composer-body]"));
 		const bar = box(document.querySelector(".composer-waiting"));
@@ -182,7 +182,7 @@ flow(
 		await expect(approvalCard(w).getByRole("button", { name: "Reject" })).toHaveAttribute("title", "Reject · Enter or Esc");
 		await expect(approvalCard(w).getByRole("button", { name: "Reject" })).toBeFocused();
 		const gap = await w.page.evaluate(() => {
-			const buttons = document.querySelector('[aria-label="Tool approval"] .approval-footer');
+			const buttons = document.querySelector('[aria-label="Permission to act"] .approval-footer');
 			const box = document.querySelector('textarea[aria-label="Message Namzu"], [role="textbox"][aria-label="Message Namzu"]');
 			if (!buttons || !box) return null;
 			return box.getBoundingClientRect().top - buttons.getBoundingClientRect().bottom;

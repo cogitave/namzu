@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { holdDisplayForThisProcess } from "./display-lock.mjs";
 import { startFakeMessages } from "./fake-messages.mjs";
 import { startFakeModel } from "./fake-model.mjs";
+import { checkLogs, collectLogs, engineStderrFile } from "./log-check.mjs";
 
 // Parallel test files share one display; only one of them drives Electron at a time (see display-lock.mjs).
 await holdDisplayForThisProcess();
@@ -133,6 +134,8 @@ export async function launch(world) {
 		NAMZU_HOME: world.home,
 		NAMZU_DESKTOP_CLI: join(here, "cli-entry.mjs"),
 		NAMZU_E2E_MODEL_URL: world.model.url,
+		// The engine host appends its stderr here (cli-entry.mjs); log-check.mjs reads it when the flow ends.
+		NAMZU_E2E_STDERR_FILE: engineStderrFile(world),
 		...(world.messages
 			? {
 					NAMZU_E2E_MESSAGES_URL: world.messages.url,
@@ -156,6 +159,7 @@ export async function launch(world) {
 		env,
 	});
 	world.app = app;
+	collectLogs(world);
 	await app.evaluate(({ dialog }, project) => {
 		globalThis.__e2eDialog = { open: [project], box: 1, boxes: [] };
 		dialog.showOpenDialog = async () => ({
@@ -219,13 +223,28 @@ export async function shoot(world, name) {
 	} catch {}
 }
 
-export async function dispose(world, { failed = false } = {}) {
+export async function dispose(world, { failed = false, allow } = {}) {
+	const wasFailed = failed;
+	const opts = { allow };
 	if (failed) await shoot(world, "failure");
 	await world.app?.close().catch(() => undefined);
+	// The app's stderr is complete only once its pipe has closed; judge after that, not after the close call returns.
+	await Promise.all(world.logsSettled ?? []);
 	await world.model?.close().catch(() => undefined);
 	await world.messages?.close().catch(() => undefined);
+	// Judged after the app has closed, so everything it wrote on the way out is in. A flow that already
+	// failed keeps its own error; the lines are still printed.
+	let logError;
+	try {
+		if (world.logs) checkLogs(world, opts?.allow);
+	} catch (error) {
+		logError = error;
+		failed = true;
+	}
 	if (failed) console.error(`e2e artifacts kept: ${world.root}`);
 	else rmSync(world.root, { recursive: true, force: true });
+	if (logError && !wasFailed) throw logError;
+	if (logError) console.error(logError.message);
 }
 
 /** Open the stubbed project through the real "Add new project" menu. */

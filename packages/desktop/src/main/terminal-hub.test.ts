@@ -368,6 +368,11 @@ describe('views of a terminal', () => {
 		expect(t.sent.filter((item) => item.windowId === 'w2')).toHaveLength(1)
 	})
 
+	it('lets go of a terminal that is already gone without an error', async () => {
+		const t = setup()
+		await expect(t.hub.detach(TAB_B, 'view-1', 'w1')).resolves.toBeUndefined()
+	})
+
 	it('registers the view before the answer so nothing that follows it is missed', async () => {
 		const t = setup()
 		await t.hub.open(shell)

@@ -270,7 +270,7 @@ test("an approval is one card directly above the box: one ring, the preview a fr
 	await inWorld({ rules: [WRITE] }, async (w) => {
 		const page = w.page;
 		await send(w, "Please write the file");
-		const card = page.getByRole("region", { name: "Tool approval" });
+		const card = page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await expect(card.getByRole("button", { name: /^Show all 14 lines/ })).toBeVisible({ timeout: T });
 		const surface = card.locator(".approval-card");
