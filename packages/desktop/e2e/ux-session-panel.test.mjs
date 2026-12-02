@@ -9,9 +9,17 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { ALLOWED } from "./log-allowlist.mjs";
 import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
+const OPEN_FIRST = [
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:describeSessionOutputs': Error: Open this conversation first\./,
+		reason: "The page is reloaded while its outputs read is in flight; the host says nothing is open for it and the new page asks again.",
+	},
+];
 /** What the model says when the kernel reminds it, once, that the files it wrote were not checked. */
 const AUDIT = "I did not run a check: it is a plain text file.";
 const SHOTS = resolve(repoRoot, "research/sess-panel-20261117");
@@ -139,7 +147,7 @@ test("the session panel says where, how full, which servers, what changed and wh
 		assert.deepEqual(world.faults ?? [], [], "the renderer raised no uncaught errors");
 		failed = false;
 	} finally {
-		await dispose(world, { failed });
+		await dispose(world, { failed, allow: [...ALLOWED, ...OPEN_FIRST] });
 	}
 });
 
@@ -168,6 +176,6 @@ test("the panel reads in the dark theme too", { timeout: 200000 }, async () => {
 		await shot(w, "panel-dark");
 		failed = false;
 	} finally {
-		await dispose(world, { failed });
+		await dispose(world, { failed, allow: [...ALLOWED, ...OPEN_FIRST] });
 	}
 });
