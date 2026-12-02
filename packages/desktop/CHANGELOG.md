@@ -1,5 +1,26 @@
 # @namzu/desktop
 
+## 0.8.16
+
+### Patch Changes
+
+- 565bd14: The installed app starts: its archive now carries `zod` and `@opentelemetry/api`, the peer dependencies of `@namzu/sdk` that the packer used to leave out, so the main process no longer fails with a missing module. Packaging also fails, naming each missing package, when the packed app, its workers or its engine import something it does not carry.
+- 400a942: Quitting Desktop no longer prints a handler error for each request that was still in flight, and a window that lets go of a terminal that has already ended no longer gets an error back. Nothing to change on your side.
+- fa5c317: The app carries the engine library it was built with: the installer packs `@namzu/sdk` and `@namzu/computer-use` from the source tree instead of downloading their published versions, so an installer built before those versions are published no longer fails, and one built from an unreleased fix carries it.
+- 91de568: A saved setting or project file that no longer fits what this version expects no longer stops Namzu: the config registry keeps the keys that are still valid, drops the one that is not and warns once with the file and key, and a project file the session store cannot read is skipped instead of failing the lookup. Desktop reads engine replies it does not fully know without failing the list: an unknown status or state shows as unknown, one unreadable row is dropped, and an engine validation error is shown as one plain sentence. Nothing to change on your side.
+- Updated dependencies [9642d5d]
+- Updated dependencies [9642d5d]
+- Updated dependencies [9642d5d]
+- Updated dependencies [1da3f30]
+- Updated dependencies [9642d5d]
+- Updated dependencies [1da3f30]
+- Updated dependencies [9642d5d]
+- Updated dependencies [1da3f30]
+- Updated dependencies [1da3f30]
+- Updated dependencies [91de568]
+- Updated dependencies [9642d5d]
+  - @namzu/sdk@71.1.0
+
 ## 0.8.15
 
 ### Patch Changes

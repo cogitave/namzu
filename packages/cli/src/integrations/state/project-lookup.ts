@@ -32,7 +32,16 @@ export async function findProject(
 			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
 			throw error
 		}
-		const document = ProjectDocumentSchema.parse(JSON.parse(raw))
+		let json: unknown
+		try {
+			json = JSON.parse(raw)
+		} catch {
+			continue
+		}
+		// A project file this version cannot read is skipped, not fatal to the lookup.
+		const read = ProjectDocumentSchema.safeParse(json)
+		if (!read.success) continue
+		const document = read.data
 		if (document.cwd === projectRoot) return { slug, projectId: document.projectId as ProjectId }
 	}
 	return null

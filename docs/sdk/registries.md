@@ -81,6 +81,15 @@ scope refuses `get`, `update` and `watch`, and disposing it again cannot remove
 a later owner's registration under the same name. A live registration still
 throws `ConfigNamespaceCollisionError` on a second owner.
 
+A persisted override is whatever an earlier or later version left on disk, so
+`register` does not let one invalid key fail the load. It keeps every key that
+still fits the schema, drops the one that does not (the value falls back to the
+base or the schema default), and logs one warning that names the namespace, the
+key, the file when the store is a `DiskConfigOverrideStore`, and what the key
+should have been, in plain words. The file is not rewritten. A `base` that is
+itself invalid is the plugin's own bug and still throws, and `update` still
+refuses an invalid patch.
+
 ## `warn-skip`
 
 The third policy, `'warn-skip'`, logs and keeps the existing item, discarding

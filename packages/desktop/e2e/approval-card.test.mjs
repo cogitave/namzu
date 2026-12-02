@@ -34,7 +34,7 @@ function flow(name, options, body) {
 	});
 }
 
-const card = (w) => w.page.getByRole("region", { name: "Tool approval" });
+const card = (w) => w.page.getByRole("region", { name: "Permission to act" });
 const accept = (w) => card(w).getByRole("button", { name: "Accept", exact: true });
 const reject = (w) => card(w).getByRole("button", { name: "Reject", exact: true });
 const standing = (w) => card(w).getByRole("button", { name: "Allow for this conversation" });

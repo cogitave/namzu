@@ -38,13 +38,8 @@ it('admits only the exact participant and public metadata, defensively copying p
 	)
 	expect(JSON.stringify(messages)).not.toContain('PRIVATE')
 })
-it('rejects a complete list on one malformed row rather than treating it as empty or successful delivery', () => {
-	expect(() =>
-		readPalInbox(
-			{ v: 1, palId: 'one', messages: [{ id: 'message', status: 'completed', sourceKind: 'pal' }] },
-			'one',
-		),
-	).toThrow('phase')
+it('refuses a list that is not a list, and a subscription that belongs to someone else', () => {
+	expect(() => readPalInbox({ v: 1, palId: 'one', messages: 'none' }, 'one')).toThrow('list')
 	expect(() =>
 		readPalSubscriptions(
 			{
@@ -106,4 +101,23 @@ it('keeps what the owner wrote and when, but never the text of a Pal or channel 
 		text: 'Please summarise the README.',
 	})
 	expect(JSON.stringify(messages.slice(1))).not.toContain('PRIVATE')
+})
+
+it('lists a message from a newer engine as unknown and drops only the row it cannot read', () => {
+	const messages = readPalInbox(
+		{
+			v: 1,
+			palId: 'one',
+			messages: [
+				{ id: 'a', status: 'archived', sourceKind: 'bridge', extra: true },
+				{ status: 'pending', sourceKind: 'pal' },
+				{ id: 'b', status: 'pending', sourceKind: 'pal' },
+			],
+		},
+		'one',
+	)
+	expect(messages.map((m) => [m.id, m.status, m.sourceKind])).toEqual([
+		['a', 'unknown', 'unknown'],
+		['b', 'pending', 'pal'],
+	])
 })

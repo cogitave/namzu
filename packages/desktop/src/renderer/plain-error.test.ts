@@ -169,3 +169,35 @@ describe('engine codes', () => {
 		expect(text).toBe('Couldn’t send. Try again.')
 	})
 })
+
+describe('plainError on a validation error from the engine', () => {
+	const issueList =
+		'[\n  {\n    "expected": "number",\n    "code": "invalid_type",\n    "path": [\n      "compaction",\n      "threshold"\n    ],\n    "message": "Invalid input: expected number, received string"\n  }\n]'
+	const SHAPES = [
+		`ZodError: ${issueList}`,
+		`Error invoking remote method 'namzu:getSettings': ZodError: ${issueList}`,
+		'Invalid input: expected string, received undefined',
+		'Expected boolean, received string',
+	]
+
+	it('shows one plain sentence and keeps the raw text for Details', () => {
+		for (const raw of SHAPES) {
+			const out = plainError(new Error(raw), 'read your settings')
+			expect(out.text).not.toMatch(/expected|received|Zod|invalid_type|\[|\{/i)
+			expect(out.text).toMatch(/^Namzu /)
+			expect(out.details).toContain('received')
+			expect(isPlainMessage(out.text)).toBe(true)
+		}
+	})
+
+	it('names the setting when the issue path says which', () => {
+		expect(plainError(new Error(SHAPES[0] as string)).text).toBe(
+			'Namzu couldn’t use the value for “compaction.threshold”. Check that setting, then try again.',
+		)
+	})
+
+	it('rebuilds a sentence that arrives already built with the raw text in it', () => {
+		const out = ensurePlain(SHAPES[2] as string, 'load settings')
+		expect(out.text).not.toMatch(/received/)
+	})
+})

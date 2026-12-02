@@ -98,8 +98,11 @@ The installed app is self-contained under `resources/`:
   `package.json`, listed in `RUNTIME_DEPENDENCIES` in `scripts/stage-installer.mjs`. tsc emits bare
   imports and nothing bundles main, so a package imported as a value from `src/main` (such as
   `@namzu/computer-use`) must be in that list and under `dependencies` in `package.json`; a test
-  fails otherwise. A `workspace:*` range is written as the sibling package's own version, and staging
-  stops unless `node_modules/@namzu/computer-use/dist/index.js` is in the staged app.
+  fails otherwise. A `workspace:*` sibling is packed from this workspace with `pnpm pack` into
+  `siblings/` and installed from that archive (`file:siblings/<name>.tgz`), never from the registry, so
+  the app carries the code it was built with even when that version is not published yet (a version
+  bump before its publish, a dry run of an unreleased change). Staging stops unless
+  `node_modules/@namzu/computer-use/dist/index.js` is in the staged app.
 
 - `cli/` is `@namzu/cli` with its workspace and npm dependencies as a flat, link-free
   `node_modules`. `app.isPackaged` makes the app run `resources/cli/dist/bin.js` on
@@ -210,33 +213,46 @@ The installed app is self-contained under `resources/`:
   copies its DLLs into torch's own `lib` folder (the wheel alone is not enough, because the
   venv's `python.exe` is a launcher for the bundled interpreter).
 
-- `pal-computer/` is the light Pal computer image (the `base` stage of
-  `packages/sandbox/local-computer/Dockerfile`, see [Local Pal computers](../sdk/local-pal-computer.md#image-stages-and-the-bundled-light-image)):
-  `namzu-local-computer-2.tar.zst` (323 MB, loads directly with `wslc load -i`) and its
-  `manifest.json` (`revision`, `stage`, `imageRef`, `imageId`, `protocol`, `file`, `sha256`,
-  `tarSha256`, `sizeBytes`, `compressedBytes`, `format`; the stager requires `file`). `stage-installer.mjs --pal-computer-image <archive>` checks the manifest
-  against the archive and stages both; without the flag a `README.txt` stands there. The installer is
-  503 MB with it (180 MB without). The archive is already compressed, so the installer stores it
-  as given, and an update downloads only the changed blocks: 1.4 MB measured between two
-  image-carrying installers that differ only in version (an update with a real app change is not
-  measured yet), the update feed must keep the previous version's blockmap, and a new image revision
-  downloads the whole 323 MB once. `stage-installer.mjs` refuses a
-  manifest whose `imageRef` is not `namzu-local-computer:<revision>`, so a test-tagged build is never
-  bundled. The release workflow (`.github/workflows/desktop-release.yml`) carries the image:
+- `pal-computer/` holds the manifest of the light Pal computer image (the `base` stage of
+  `packages/sandbox/local-computer/Dockerfile`, see [Local Pal computers](../sdk/local-pal-computer.md#image-stages-and-the-bundled-light-image))
+  and nothing else. The 323 MB archive is not in the installer: it is a release asset of its own on
+  `desktop-latest` that the app downloads the first time a Pal's computer is needed (see
+  [Pal computer on Windows](#pal-computer-on-windows)). The manifest is `manifest.json` with `revision`, `stage`,
+  `imageRef`, `imageId`, `protocol`, `file`, `sha256`, `tarSha256`, `sizeBytes`, `compressedBytes` and `format`;
+  it is the part that came with the installer, so the app trusts its digest and size, not what a host sends.
+  `file` is the archive's release name, `namzu-local-computer-<revision>-<first 12 digits of sha256>.tar.zst`, so
+  an archive with other bytes never has the name of one already published (installed apps name the archive they
+  will download, and a release asset is never replaced).
+  `stage-installer.mjs --pal-computer-image <archive>` checks the manifest against the archive (name, size,
+  SHA-256, release name, `imageRef` of `namzu-local-computer:<revision>` so a test-tagged build is never carried) and
+  stages the manifest only; without the flag a `README.txt` stands there and a Pal's computer cannot be set up.
+  The installer is the size of the app without the image. Measured on 2026-12-02 for version 0.8.15 on Linux,
+  staged without an image: 315 MB (`extra/cli` 152 MB, `extra/python` 65 MB), and packed with
+  `electron-builder --win --dir` (`signAndEditExecutable=false`) it unpacked to 623 MB, of which `resources/` holds
+  the app archive 47 MB, the CLI 122 MB, Python 65 MB and `pal-computer/` under 1 MB. The compressed installer was not
+  built on that machine (the NSIS step runs on Windows), so its download size is not measured here; an installer
+  that carried the archive was 503 MB against about 180 MB without it when 0.1.0 was measured. An older installer that still carries the archive beside its manifest works as before: the app loads
+  that file and downloads nothing. The release workflow (`.github/workflows/desktop-release.yml`) handles the image
+  in four places:
   - Its `image` job selects Docker's classic image store (proving it from `docker info`), runs
-    `build-image.mjs --engine docker --stage base --tag namzu-local-computer:2 --format zst`, and then reads the saved
-    archive back with `packages/desktop/scripts/check-pal-image.mjs archive`. That check fails unless the archive is an
+    `build-image.mjs --engine docker --stage base --tag namzu-local-computer:2 --format zst`, names the archive for
+    the release (`scripts/name-pal-image.mjs`), and then reads the saved archive back with
+    `packages/desktop/scripts/check-pal-image.mjs archive`. That check fails unless the archive is an
     OCI layout (`oci-layout`, `index.json` with one manifest, Docker `manifest.json`) tagged `namzu-local-computer:2`,
     the digest of its config blob equals `manifest.imageId`, and the config carries `manifest.protocol`. The app refuses
     a loaded image whose id differs from `manifest.imageId`, and Docker's containerd image store reports a manifest or
     index digest as the id, so without this a published installer could be rejected on every PC.
-  - The `stage` job passes the archive and manifest to `stage-installer.mjs --pal-computer-image`, then repeats the
-    archive check on `extra/pal-computer`, which must hold exactly the manifest and the archive.
-  - The `package` job runs the file check (size and SHA-256, no stray files) on `out/win-unpacked/resources/pal-computer`
-    before the installer is uploaded, so an installer without the image is never published. That path is derived from
-    `electron-builder.yml` and has not been seen on a runner; the job lists `resources/` first so the log shows the
-    real layout.
-  - A dispatch with `dry_run` builds and checks everything, keeps the installer as a seven-day artifact and skips
+  - The `stage` job passes the archive and manifest to `stage-installer.mjs --pal-computer-image`, then runs
+    `check-pal-image.mjs manifest` on `extra/pal-computer`, which must hold exactly the manifest.
+  - The `package` job runs the same manifest check on `out/win-unpacked/resources/pal-computer` before the installer
+    is uploaded, so an installer that names no archive, or that still carries one, is never published. That path is
+    derived from `electron-builder.yml` and has not been seen on a runner; the job lists `resources/` first so the
+    log shows the real layout.
+  - The `publish` job uploads the archive, and a copy of the manifest beside it, to `desktop-latest` before the
+    installer, so the feed never holds an installer that names an archive that is not there. An asset with the
+    same name must have the same size or the job stops; an asset is never replaced. It keeps the two newest
+    archives, one for each installer the feed keeps, and removes older ones.
+    A dispatch with `dry_run` builds and checks everything, keeps the installer as a seven-day artifact and skips
     `publish`. Dispatch a dry run first and install that installer on a Windows PC before the first real release.
   - Each release rebuilds the image from the moving `node:22-bookworm-slim` tag and unpinned `apt` packages, so its
     id changes every time and no two releases are byte-identical. The checks prove an archive matches its own
@@ -245,7 +261,8 @@ The installed app is self-contained under `resources/`:
   - The first dry run has to show what reasoning cannot: that `wslc load -i` accepts a Docker-saved archive (the
     format matches `wslc save` output, which the check enforces, but no run has loaded one), that the loaded image
     id equals `manifest.imageId` and its protocol label equals `manifest.protocol`, that the runner's Docker really
-    used the classic store, and that `win-unpacked/resources/pal-computer` is where the check looks. See the
+    used the classic store, that `win-unpacked/resources/pal-computer` is where the check looks, and that GitHub's
+    asset host answers the app's resumable download. See the
     [Local Pal computers](../sdk/local-pal-computer.md#image-stages-and-the-bundled-light-image) notes. A cold-store
     load (not only the warm 2.4 to 6.6 s) must still be measured before a first-run time is promised.
 
@@ -274,7 +291,7 @@ staged tree (`--version`, and `acp --desktop` answering `initialize`) to check i
 `--config.extraMetadata.version=<n>` builds a test version for update tests; never edit the
 version by hand. electron-builder drops a `node_modules` folder given to `extraResources`,
 so `scripts/installer-after-pack.cjs` copies the CLI's after packing. The result for 0.1.0 is
-`Namzu-Setup-0.1.0.exe` (about 179 MB, 503 MB with the Pal computer image) with its blockmap.
+`Namzu-Setup-0.1.0.exe` (about 179 MB; it was 503 MB while the installer carried the Pal computer image) with its blockmap.
 
 ### App updates
 
@@ -394,19 +411,20 @@ test and still stop at start on a clean PC: Desktop 0.8.14 did, with `ERR_MODULE
 from `app.asar`, since nothing installed the installer or started the packed app.
 
 `stage` (Linux) and `package` (`windows-latest`) repeat the release workflow's steps and build the same
-unsigned NSIS installer, without the Pal computer image. Then `install-smoke` runs on one fresh
+unsigned NSIS installer, without the Pal computer image manifest (the installer carries no archive, and the smoke never reaches the first-use download). Then `install-smoke` runs on one fresh
 `windows-latest` machine per account, with `packages/desktop/scripts/install-smoke.ps1`:
 
 1. installs with `Namzu-Setup-<version>.exe /S` for the account, waits for the installer process to exit
    (bounded) and checks the install folder, `resources/app.asar`, `resources/cli`, the uninstaller and the
    per-user uninstall entry;
 2. starts the installed `Namzu.exe` with a throwaway `NAMZU_HOME`, `NAMZU_NETWORK=off` and one saved
-   project folder in `projects.json`, so the engine starts with no click and no key;
+   project folder in `projects.json`, so the engine starts with no click and no key. Before that it asks
+   the installed engine for the Pal list directly (`acp --desktop`, `namzu/pals/list`, another throwaway
+   home) and fails with the engine's own message if the answer is an error instead of an empty list;
 3. polls the app's own log, `%APPDATA%\Namzu\logs\desktop.ndjson`, up to 240 seconds, until it holds
    `window_shown`, `cli_started` and `engine_ready`. Each poll fails the run at once if the process has
    exited, if the log holds `startup_failed`, `unhandled_error`, `ipc_failed`, `cli_closed`,
-   `cli_transport_failed` (an `ipc_failed` for the Pal list refused with `authentication-failed` is the signed-out
-   app working as designed and is let through), `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
+   `cli_transport_failed`, `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
    `project_restore_failed`, or if an error dialog of the app or Windows Error Reporting is on screen;
 4. takes a screenshot of the window, closes the window, stops the app by its process id if it does not
    exit by itself, and checks the log has no `unhandled_error` or `shutdown_failed`;
@@ -429,7 +447,7 @@ It proves that a freshly installed app starts, shows its window and starts its e
 machine, for a standard account and one whose path is not plain ASCII.
 
 The release workflow (`desktop-release.yml`) runs the same two checks as its `install-smoke` job on the
-very installer it is about to publish, the one that carries the Pal computer image, and `publish` needs
+very installer it is about to publish, the one that carries the Pal computer image manifest, and `publish` needs
 both to pass. A dry run runs them as well, so a dry run proves the installer it keeps.
 
 ### Computer use on this PC
@@ -459,6 +477,23 @@ sets `NAMZU_PAL_COMPUTER_ENGINE=wslc` unless the person already chose an engine,
 `resources/pal-computer/manifest.json` exists, `NAMZU_PAL_COMPUTER_BUNDLE` to that folder, so the
 runtime takes the image from the manifest (`packages/desktop/src/main/pal-computer-env.ts`). Off
 Windows nothing is set: Docker stays the default and the Docker help stays as it was.
+
+**The image is downloaded the first time it is needed.** The installer carries the manifest only, so a PC that has
+not loaded the image yet has a plan with a `download-image` step before `load-image`. The Pal row shows it like the
+rest of setup: the consent sentence names the size ("download and prepare Kiro's computer (323 MB to download, ...)",
+no Windows permission), pressing the action starts it, the row shows "Downloading Kiro's computer · 120 MB of 323 MB",
+and then "Preparing Kiro's computer...". Setup downloads `namzu-local-computer-<revision>-<digest>.tar.zst` from
+`https://github.com/cogitave/namzu/releases/download/desktop-latest/` into `%LOCALAPPDATA%\Namzu\setup\image\`
+with the same resumable downloader that fetches Microsoft's WSL package (`packages/sandbox/src/local-virtual-computer/setup/download.ts`):
+an interrupted download continues from the bytes already on disk with a single `Range` request, accepted only when
+the answer starts at the byte asked for; network trouble and 5xx answers retry with growing waits; a 4xx answer
+stops at once. The size and SHA-256 are the manifest's, so a file that is the wrong length or has the wrong digest is
+deleted and fetched once more from the start, and a second failure ends setup with a plain sentence ("The
+downloaded Pal computer did not check out. Try again.") and the row's *Try again* action. The loaded image's id is
+checked against `manifest.imageId` as before, and the archive is deleted once the image is in the engine's own store,
+so the 323 MB is on disk twice for a few seconds, not for good. A PC that already loaded the image (the record
+`image.json` and the engine agree) has no such step and downloads nothing; an installer that still carries the
+archive beside its manifest loads that file and downloads nothing.
 
 Main drives the same CLI as the runtime (`ELECTRON_RUN_AS_NODE`, as its own short process) with
 [`namzu computer status | setup | stop idle --json`](computer.md), parses the JSON lines (partial lines,
@@ -504,7 +539,7 @@ is what setup waits for. Before a run that may restart, Desktop passes
 `--resume-command "<Namzu.exe>" --continue-pal-computer-setup` to the CLI, which registers it to run
 once at the next sign-in. A launch with `--continue-pal-computer-setup` (also through the single
 instance path) opens the window, checks the PC and continues without asking again only when every
-step of the new plan is in the consent record and none of them is elevated or downloads; anything else
+step of the new plan is in the consent record and none of them is elevated or downloads (the Pal computer image's download, whose size was on the plan the person agreed to, is the one exception); anything else
 shows the ordinary row states. The row reads "Continuing setup…" meanwhile.
 
 If the Pal computer was added to Linux support before Desktop kept a record of it (a reinstall, or a wiped profile folder), pressing Start does not stall: the setup run notices the PC is already ready,
@@ -1000,6 +1035,10 @@ A restored tab whose project folder is gone shows that project's own page (its n
 Every error a person reads goes through one function, `plainError(error, context)` in `shared/plain-error.ts` (`renderer/plain-error.ts` re-exports it, so the main process uses the same mapper): Electron's "Error invoking remote method '…':" prefix, class names such as `TypeError:`, stack lines and operating-system codes never appear. A sentence the product wrote for a person passes through; a known failure becomes one plain sentence with a next step ("That file or folder no longer exists. Choose another one."); anything else becomes "Couldn’t *the action that failed*. Try again." and the cleaned original is reachable only behind **Details** in the banner. The banner (`ChatErrorBanner`) applies the same cleaning to any message it is handed, so a raw error cannot reach it by mistake. Developer sentences thrown in the main process (the runtime connection, terminals, voice installation and cleanup) are written for a person at their source.
 
 **Engine failures carry a code.** The engine words its own refusals in plain sentences and attaches a stable code as the JSON-RPC error's `data.code` (`no-provider`, `connection-closed`, `folder-not-trusted`, `conversation-in-other-folder`, `conversation-opening`, `message-not-sent`, `too-many-messages`, `permission-mode-needed`). `RuntimeClient` keeps it on the error (`engineCode`), and `engineFailureText` words the failure by the code first; an older engine that sends only its old sentence is matched by that sentence and reads the same. A code this Desktop does not know falls back to the engine's sentence. The native boxes for a failed start or stop (`main/native-failure.ts`) say "Namzu couldn’t start" or "Namzu couldn’t close cleanly" with a sentence first and the original under "Details:", and the support-folder box says "Couldn’t open the support folder". A static test (`shared/plain-words.test.ts`) fails when a sentence in the files that own on-screen wording carries a word a person should not read (session, ACP, protocol, LLM, credential, exit code, token, MCP, admitted, mailbox).
+
+**A validation error becomes one sentence.** An engine error that carries validation detail (an issue list with `"code": "invalid_type"` and a `"path"`, "Invalid input: expected …, received …", `ZodError`) never reaches the screen as written. `plainError` shows "Namzu couldn’t use the value for “compaction.threshold”. Check that setting, then try again." when the issue path names the setting, and "Namzu got a value it couldn’t read. Check your settings, then try again." when it does not; the raw text stays behind Details. `ensurePlain` applies the same rule to a sentence that arrives already built.
+
+**A reply from a newer engine is read, not refused.** Each reader of an engine reply ignores keys it does not know and drops one row it cannot read instead of failing the list: the task list (`shared/task-protocol.ts`), the provider list, the Pal inbox, the undo status. A closed set that gained a member reads it as the explicit `unknown`: a task status draws as a step that has not started, a provider state says "Status not known", a Pal message phase or source says it is not known. Undo is the careful case, because it changes files: a turn that cannot be fully read offers no undo, a file action it does not know is shown as a conflict (never touched), and a file result it does not know is read as skipped (nothing claimed changed). A live input in a state it does not know is left out of the status, so the message counts as not confirmed, never as delivered; a background job in a state it does not know makes the whole count `unknown` rather than understating it. A reply that is not the expected shape at all (a list that is not a list) still fails, in a plain sentence.
 
 Picking a folder that is gone says "That folder no longer exists. Choose another folder." and opens no tab; a folder Namzu cannot read says so with the next step.
 
