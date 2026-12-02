@@ -72,7 +72,11 @@ describe('the paths a shell line names', () => {
 			'write:cp:out',
 			'write:cp:out/a.txt',
 		])
-		expect(uses('cp -rt out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out', 'write:cp:out/a.txt'])
+		expect(uses('cp -rt out a.txt')).toEqual([
+			'read:cp:a.txt',
+			'write:cp:out',
+			'write:cp:out/a.txt',
+		])
 		expect(uses('mv a.txt --target-directory=out')).toEqual([
 			'write:mv:a.txt',
 			'write:mv:out',
@@ -94,7 +98,11 @@ describe('the paths a shell line names', () => {
 			])
 		}
 		expect(uses('cp a.txt -tout')).toEqual(['read:cp:a.txt', 'write:cp:out', 'write:cp:out/a.txt'])
-		expect(uses('cp -at out a.txt')).toEqual(['read:cp:a.txt', 'write:cp:out', 'write:cp:out/a.txt'])
+		expect(uses('cp -at out a.txt')).toEqual([
+			'read:cp:a.txt',
+			'write:cp:out',
+			'write:cp:out/a.txt',
+		])
 		expect(uses('mv --target-dir out a.txt')).toEqual([
 			'write:mv:a.txt',
 			'write:mv:out',
@@ -122,10 +130,7 @@ describe('the paths a shell line names', () => {
 		// matches that file must not be bypassed by naming the directory.
 		expect(candidates('cp secrets.txt /guarded/')).toEqual(['write:cp:/guarded/secrets.txt'])
 		expect(candidates('mv secrets.txt guarded/')).toEqual(['write:mv:guarded/secrets.txt'])
-		expect(candidates('cp a.txt b.txt out/')).toEqual([
-			'write:cp:out/a.txt',
-			'write:cp:out/b.txt',
-		])
+		expect(candidates('cp a.txt b.txt out/')).toEqual(['write:cp:out/a.txt', 'write:cp:out/b.txt'])
 		expect(candidates('cp src/deep.txt out/.')).toEqual(['write:cp:out/deep.txt'])
 		expect(candidates('cp a.txt .')).toEqual(['write:cp:./a.txt'])
 		expect(candidates('cp a.txt b.txt -t out')).toEqual([
