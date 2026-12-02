@@ -278,7 +278,9 @@ test("a description signed with another key changes nothing and says nothing ala
 		await expect.poll(() => feed.requests.length, { timeout: T }).toBeGreaterThanOrEqual(2);
 		assert.ok(!feed.requests.some((r) => r.name.endsWith(".tar.gz")), "the archive is never fetched");
 		await expect(page.getByText("Not checked yet.")).toBeVisible({ timeout: T });
-		await expect(page.getByRole("alert")).toHaveCount(0);
+		// The stand-in engine has no provider methods, so the page may carry its own "Update Namzu" line
+		// (class settings-error); what must stay silent is anything the engine delivery says.
+		await expect(page.locator('[role="alert"]:not(.settings-error)')).toHaveCount(0);
 		await expect(page.getByText(/ready|Could not|went back/)).toHaveCount(0);
 		await shot(world, "updates-foreign-key");
 		const state = JSON.parse(readFileSync(join(kernelDir(world), "state.json"), "utf8"));

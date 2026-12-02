@@ -41,24 +41,30 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await launch(w);
 		await openProject(w);
 		await converse(w, ONE);
+		// A short title leaves room for the project beside it.
+		await expect(bar(w).locator(".conversation-bar-project")).toBeVisible();
 		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
+		// The box belongs to the new conversation once the first one's reply has left the page.
+		await expect(w.page.getByText("First answer.")).toHaveCount(0, { timeout: T });
 		await converse(w, TWO);
 
 		// The strip is gone; the bar names the conversation in front and the project.
 		await expect(w.page.locator(".conversation-tab-list")).toHaveCount(0);
 		await expect(bar(w)).toBeVisible();
 		await expect(frontTitle(w)).toContainText("Explain the second thing");
-		await expect(bar(w).locator(".conversation-bar-project")).toBeVisible();
+		// This title is long: the project label is the one that gives way to it, so it stays in the bar
+		// (it is named for the folder) without being asked to keep room.
+		await expect(bar(w).locator(".conversation-bar-project")).toHaveAttribute("title", /./);
 		assert.equal(await barHeight(w), 36);
 
-		// Every button is 28 px and has a name.
-		const names = ["Changes", "New terminal", "Project files", "Conversation details", "Conversation actions"];
+		// Every pane button is 24 px and has a name.
+		const names = ["Session", "Terminal", "Changes", "Browser", "Files", "View options"];
 		for (const name of names) {
 			const button = bar(w).getByRole("button", { name: new RegExp(`^${name}`) });
 			await expect(button).toBeVisible();
 			const box = await button.boundingBox();
-			assert.ok(box && Math.abs(box.width - 28) < 1 && Math.abs(box.height - 28) < 1, `${name} is 28 px: ${JSON.stringify(box)}`);
+			assert.ok(box && Math.abs(box.width - 24) < 1 && Math.abs(box.height - 24) < 1, `${name} is 24 px: ${JSON.stringify(box)}`);
 		}
 
 		// A click on a sidebar row shows that conversation in place of this one, with no second tab.
@@ -80,6 +86,8 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await expect(frontTitle(w)).toContainText("Explain the second thing");
 		// The chord is dropped while a conversation loads: wait for its reply to be on the page.
 		await expect(w.page.getByText("Second answer.")).toBeVisible({ timeout: T });
+		// The bar's pane buttons are disabled while a conversation loads, and so is every chord: wait for them.
+		await expect(bar(w).getByRole("button", { name: "Terminal", exact: true })).toBeEnabled({ timeout: T });
 		await w.page.keyboard.press("Control+w");
 		await expect(w.page.getByText("Second answer.")).toHaveCount(0, { timeout: T });
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
@@ -116,6 +124,9 @@ test("column is 768 px at most, and the bar holds at 960 px with a long title", 
 					wrapped: header.getBoundingClientRect().height,
 					clipped: header.scrollWidth > header.clientWidth + 1,
 					outside: buttons.filter((b) => b.getBoundingClientRect().right > limit || b.getBoundingClientRect().left < 0).length,
+					outsideNames: buttons
+						.filter((b) => b.getBoundingClientRect().right > limit || b.getBoundingClientRect().left < 0)
+						.map((b) => `${b.getAttribute("aria-label")} ${Math.round(b.getBoundingClientRect().left)}..${Math.round(b.getBoundingClientRect().right)} of ${Math.round(limit)}`),
 					count: buttons.length,
 					// The title ends before the first button begins: it is the one that gives way.
 					titleEnd: document.querySelector(".conversation-bar-title").getBoundingClientRect().right,
@@ -124,7 +135,7 @@ test("column is 768 px at most, and the bar holds at 960 px with a long title", 
 			});
 			assert.equal(fit.wrapped, 36, `bar stays 36 px at ${width}`);
 			assert.equal(fit.clipped, false, `nothing clipped at ${width}`);
-			assert.equal(fit.outside, 0, `buttons reachable at ${width}`);
+			assert.equal(fit.outside, 0, `buttons reachable at ${width}: ${fit.outsideNames.join("; ")}`);
 			assert.ok(fit.count >= 5, `five buttons at ${width}`);
 			assert.ok(fit.titleEnd <= fit.buttonsStart, `the title gives way to the buttons at ${width}`);
 		}
@@ -146,7 +157,8 @@ test("Show conversation tabs brings the strip back as it was, and the choice is 
 		const sections = w.page.getByRole("navigation", { name: "Settings sections" });
 		await sections.getByRole("button", { name: "Appearance", exact: true }).click();
 		await w.page.getByRole("switch", { name: "Show conversation tabs" }).check();
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		// Settings is a dialog over the window: closing it leaves the conversation with the strip back.
+		await w.page.getByRole("button", { name: "Close settings" }).click();
 		await expect(w.page.locator(".conversation-tab-list")).toBeVisible({ timeout: T });
 		await expect(w.page.locator(".conversation-bar")).toHaveCount(0);
 		assert.equal(await barHeight(w), 36);
@@ -190,33 +202,6 @@ test("a draft kept in a blank conversation stays reachable: the bar lists it and
 		await drafts.click();
 		await w.page.locator("[data-kept-draft]").click();
 		await expect(box).toHaveValue("keep this draft", { timeout: T });
-		failed = false;
-	} finally {
-		await dispose(w, { failed });
-	}
-});
-
-test("with a terminal in front the chords can return to the conversation", { timeout: 280000 }, async () => {
-	const w = await createWorld({ rules, tabs: "hidden" });
-	let failed = true;
-	try {
-		await launch(w);
-		await openProject(w);
-		await converse(w, ONE);
-		await bar(w).getByRole("button", { name: "New terminal" }).click();
-		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
-		await w.page.keyboard.press("Control+Shift+`");
-		await expect(bar(w).getByRole("button", { name: "Terminals, 2 open" })).toBeVisible({ timeout: T });
-		const second = await frontTitle(w).innerText();
-		// Order is conversation, terminal, terminal: next from the last one wraps to the conversation.
-		await w.page.keyboard.press("Control+Tab");
-		await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
-		// Ctrl+1 from a terminal reaches the conversation as well.
-		await w.page.keyboard.press("Control+Tab");
-		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
-		await w.page.keyboard.press("Control+1");
-		await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
-		assert.ok(second.length > 0);
 		failed = false;
 	} finally {
 		await dispose(w, { failed });
