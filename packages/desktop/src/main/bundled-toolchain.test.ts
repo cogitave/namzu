@@ -165,6 +165,26 @@ describe('createToolchain', () => {
 		expect(toolchain.lastPlan()?.node).toBe('bundled')
 	})
 
+	it('does not read the setting when the app carries no toolchain', () => {
+		// The app builds its commands while its module loads, before the settings store exists: the read
+		// then throws (a temporal dead zone) and the main process dies before any window opens.
+		const refuse = () => {
+			throw new Error('the setting was read')
+		}
+		for (const options of [
+			{ isPackaged: false, exists: () => true },
+			{ isPackaged: true, exists: () => false },
+		]) {
+			const toolchain = createToolchain({
+				platform: 'linux',
+				resourcesPath: '/app/resources',
+				alwaysBundledNode: refuse,
+				...options,
+			})
+			expect(() => toolchain.env({ PATH: '/x' })).not.toThrow()
+		}
+	})
+
 	it('is inert for an unpackaged app or a build without the folder', () => {
 		for (const options of [
 			{ isPackaged: false, exists: () => true },

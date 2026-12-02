@@ -192,7 +192,8 @@ export function createToolchain(options: {
 				platform: options.platform,
 				layout: present,
 				env: base,
-				alwaysBundledNode: options.alwaysBundledNode(),
+				// Only asked when the app carries a toolchain: an unpacked app never reads the setting.
+				alwaysBundledNode: present ? options.alwaysBundledNode() : false,
 			})
 			last = plan
 			return applyToolchain(base, plan, present, options.platform)

@@ -613,7 +613,10 @@ const cliCommand: ComputerCliCommand | (() => Promise<ComputerCliLease>) = engin
 		? {
 				program: process.execPath,
 				prefix: desktopCliPrefix(cliEntry),
-				env: toolchain.env({ ...process.env, ELECTRON_RUN_AS_NODE: '1' }),
+				// Read at each use, not when this module loads: it reads `settingsStore`, made further down.
+				get env() {
+					return toolchain.env({ ...process.env, ELECTRON_RUN_AS_NODE: '1' })
+				},
 			}
 		: process.platform === 'win32'
 			? {
