@@ -316,6 +316,18 @@ export class MCPClient {
 	readonly id: MCPClientId
 	private transport: MCPTransport
 	private status: MCPConnectionStatus = 'disconnected'
+	/**
+	 * Which connection attempt is the current one.
+	 *
+	 * `connect()` cannot be cancelled from outside, so a caller that has
+	 * stopped waiting for an attempt — a reconnect window that ran out —
+	 * needs a way to say that a late answer is not a connection to publish.
+	 * Bumping this number retires every attempt started before it: an
+	 * attempt checks it once more just before it commits, and one that lost
+	 * its place rejects instead, leaving the state of whatever connection
+	 * came after it untouched.
+	 */
+	private connectAttempt = 0
 	private serverInfo?: { name: string; version?: string }
 	private serverCapabilities?: MCPServerCapabilities
 	private serverInstructions?: string
@@ -466,6 +478,7 @@ export class MCPClient {
 			throw new Error(`MCPClient already connected to "${this.config.serverName}"`)
 		}
 
+		const attempt = ++this.connectAttempt
 		this.stopModernSubscription(false)
 		this.clearResultCache()
 		this.status = 'connecting'
@@ -503,11 +516,17 @@ export class MCPClient {
 			await this.transport.connect()
 
 			const resolution = await this.resolveEra()
+			if (this.isSuperseded(attempt)) throw this.supersededAttemptError()
 			if (resolution.era.kind === 'modern') {
 				return this.completeModernConnection(resolution)
 			}
 
 			const result = await this.performLegacyInitializeHandshake()
+			// Checked again, and for the same reason: the handshake may have
+			// outlasted the window by arbitrarily long — a send that finishes
+			// only after the transport was closed — and the last step before
+			// committing is the one where that matters.
+			if (this.isSuperseded(attempt)) throw this.supersededAttemptError()
 
 			this.status = 'connected'
 			this.connectedAt = Date.now()
@@ -523,6 +542,11 @@ export class MCPClient {
 
 			return result
 		} catch (err) {
+			// A retired attempt does not get to write the client's state: by
+			// the time it lands, a newer attempt (or an explicit retirement)
+			// owns the status and the lifecycle. Reporting a failure here
+			// would overwrite that connection with this attempt's error.
+			if (this.isSuperseded(attempt)) throw err
 			// A remembered era that cannot complete a handshake is a memory
 			// worth forgetting: the next connect re-probes from scratch rather
 			// than inheriting the assumption that just failed.
@@ -533,6 +557,42 @@ export class MCPClient {
 			this.emitLifecycle({ type: 'mcp_client_error', clientId: this.id, error: this.error })
 			throw err
 		}
+	}
+
+	/**
+	 * Retire whatever connection attempt is in flight.
+	 *
+	 * `connect()` takes no signal: once started, a handshake cannot be
+	 * cancelled from outside. A caller that has stopped waiting for one — a
+	 * reconnect window that ended — has to be able to say that a late answer
+	 * is not a connection to publish, and this is that statement. The attempt
+	 * rechecks this number just before it commits and rejects instead,
+	 * without touching the client's state.
+	 *
+	 * It says nothing about a client that is already connected, and the next
+	 * `connect()` starts an attempt of its own.
+	 *
+	 * @internal For the reconnect supervisor. Not part of the host surface.
+	 */
+	abandonConnectingAttempt(): void {
+		this.connectAttempt++
+	}
+
+	/** Whether a newer attempt, or an explicit retirement, has taken this one's place. */
+	private isSuperseded(attempt: number): boolean {
+		return attempt !== this.connectAttempt
+	}
+
+	/**
+	 * The rejection an attempt gets when it answers after it was retired.
+	 *
+	 * Deliberately not reported as a connection failure: it is not one, and
+	 * the client's state belongs to whatever came after the retirement.
+	 */
+	private supersededAttemptError(): Error {
+		return new Error(
+			`MCP connection attempt to "${this.config.serverName}" was retired before it completed`,
+		)
 	}
 
 	/**

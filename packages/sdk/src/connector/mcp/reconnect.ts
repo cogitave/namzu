@@ -293,15 +293,16 @@ export class MCPReconnectSupervisor {
 	 *
 	 * The deadline RETIRES the attempt, it does not merely stop waiting for
 	 * it. `connect()` takes no signal, so the transport it opened keeps
-	 * going: closing the client at the deadline rejects a handshake that is
-	 * still waiting, and a completion that answers past the cutoff anyway is
-	 * closed once more. Without that, the abandoned handshake would publish a
-	 * connection (`mcp_client_connected`, a client that answers tool calls)
-	 * over a server the host has just been told is gone — carrying the tool
-	 * snapshot of the connection that dropped, because the recovery never ran
-	 * the discovery a reconnect needs. `abandoned` keeps either close from
-	 * reading as a fresh outage, and `latestAttempt` keeps this attempt from
-	 * closing a client a newer one has taken over.
+	 * going: the deadline retires the attempt on the client so a handshake
+	 * that answers past the cutoff cannot commit, then closes what the
+	 * attempt opened, and a client that committed anyway is closed once more.
+	 * Without that, the abandoned handshake would publish a connection
+	 * (`mcp_client_connected`, a client that answers tool calls) over a
+	 * server the host has just been told is gone — carrying the tool snapshot
+	 * of the connection that dropped, because the recovery never ran the
+	 * discovery a reconnect needs. `abandoned` keeps that retirement's
+	 * lifecycle events from reading as a fresh outage, and `latestAttempt`
+	 * keeps this attempt from touching a client a newer one has taken over.
 	 */
 	private connectWithin(deadlineAt: number): Promise<'connected' | 'failed' | 'expired'> {
 		const attempt = ++this.latestAttempt
@@ -313,36 +314,56 @@ export class MCPReconnectSupervisor {
 		const deadline = new Promise<'expired'>((resolve) => {
 			timer = setTimeout(
 				() => {
+					// Held until BOTH the handshake and the close it triggers
+					// have settled. A close rejects the pending handshake at
+					// once and finishes on the transport later, so a release
+					// tied to the handshake alone would drop `abandoned`
+					// before the close's lifecycle event arrives: that event
+					// would be read as a fresh outage and start a second
+					// window behind a report that already said the server was
+					// gone.
 					this.abandoned++
-					void connecting.then(async (outcome) => {
-						try {
-							// A newer attempt owns the client by now; whatever
-							// connected there is not this attempt's to close.
-							if (outcome !== 'connected' || attempt !== this.latestAttempt) return
-							// Teardown still owns the transport: a success that
-							// lands after the stop gets the same second close the
-							// direct path gives it.
-							if (this.stopped) {
-								this.closeLateConnection()
-								return
-							}
-							// The transport answered past the cutoff, so the
-							// deadline's close did not stop it. Close it again:
-							// the host was told this server is gone and the
-							// recovery never refreshed the tool snapshot.
+					const retire = async () => {
+						// Retire the attempt BEFORE closing it: a handshake
+						// that answers past the close must refuse to publish a
+						// connection rather than hand the host a server it has
+						// been told is gone. A newer attempt has retired this
+						// one already and owns whatever the client is doing.
+						if (attempt === this.latestAttempt) this.client.abandonConnectingAttempt()
+						// Retire the transport the attempt opened, so a handshake
+						// still waiting cannot publish a connection later. A client
+						// some other connection already restored by hand is not
+						// this attempt's to close, and a stopped supervisor leaves
+						// the teardown to its host.
+						if (
+							!this.stopped &&
+							attempt === this.latestAttempt &&
+							!this.client.isConnected()
+						) {
 							await this.client.disconnect().catch(() => {})
-						} finally {
-							this.abandoned--
 						}
-					})
-					// Retire the transport the attempt opened, so a handshake
-					// still waiting cannot publish a connection later. A client
-					// some other connection already restored by hand is not
-					// this attempt's to close, and a stopped supervisor leaves
-					// the teardown to its host.
-					if (!this.stopped && attempt === this.latestAttempt && !this.client.isConnected()) {
-						void this.client.disconnect().catch(() => {})
+						const outcome = await connecting
+						// A newer attempt owns the client by now; whatever
+						// connected there is not this attempt's to close.
+						if (outcome !== 'connected' || attempt !== this.latestAttempt) return
+						// Teardown still owns the transport: a success that
+						// lands after the stop gets the same second close the
+						// direct path gives it.
+						if (this.stopped) {
+							this.closeLateConnection()
+							return
+						}
+						// Unreachable through a client that honours the retirement
+						// above, and kept for one that does not: a transport that
+						// answered past the cutoff is closed again rather than
+						// left live.
+						await this.client.disconnect().catch(() => {})
 					}
+					void retire()
+						.catch(() => {})
+						.finally(() => {
+							this.abandoned--
+						})
 					resolve('expired')
 				},
 				Math.max(0, deadlineAt - Date.now()),

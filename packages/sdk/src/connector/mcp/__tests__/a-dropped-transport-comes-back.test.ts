@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { MCPClient } from '../client.js'
+import type { MCPJsonRpcMessage, MCPTransport } from '../../../types/connector/index.js'
+import { MCPClient } from '../client.js'
+import { createMcpEraCache } from '../era.js'
 import { MCPReconnectOptionsSchema, MCPReconnectSupervisor } from '../reconnect.js'
 
 /**
@@ -55,6 +57,11 @@ function fakeClient(connect: () => Promise<unknown>) {
 				emit('mcp_client_connected')
 			},
 			disconnect,
+			// This fake keeps publishing a connection after it is retired, on
+			// purpose: the supervisor's own close is what the tests here
+			// exercise. The real client refuses the commit; see the
+			// `heldLegacyClient` cases below.
+			abandonConnectingAttempt: () => {},
 			onLifecycle: (l: Listener) => {
 				listeners.push(l)
 				return () => {
@@ -71,6 +78,91 @@ function fakeClient(connect: () => Promise<unknown>) {
 		lifecycle,
 		listenerCount: () => listeners.length,
 		disconnect,
+	}
+}
+
+/**
+ * A real `MCPClient` over a transport whose last legacy handshake step can be
+ * held, then finished after the client has already been closed.
+ *
+ * `notifications/initialized` is the send a legacy connection makes once
+ * `initialize` has answered and before it commits. A socket close does not
+ * necessarily stop a send that is already on its way, so a transport can
+ * complete it after the close returned — the exact window in which a
+ * handshake the supervisor has retired answers anyway.
+ */
+function heldLegacyClient() {
+	let onMessage: ((message: MCPJsonRpcMessage) => void) | undefined
+	let onClose: (() => void) | undefined
+	let connected = false
+	/** Whether the NEXT `notifications/initialized` send waits for `release`. */
+	let hold = false
+	let release: (() => void) | undefined
+	const lifecycle: string[] = []
+
+	const transport: MCPTransport = {
+		connect: async () => {
+			connected = true
+		},
+		close: async () => {
+			connected = false
+		},
+		send: async (message) => {
+			if (message.method === 'notifications/initialized') {
+				if (hold) {
+					hold = false
+					await new Promise<void>((resolve) => {
+						release = resolve
+					})
+				}
+				return
+			}
+			const result =
+				message.method === 'initialize'
+					? { serverInfo: { name: 'srv', version: '1' }, capabilities: {} }
+					: {}
+			// A real transport answers asynchronously; a same-tick reply would
+			// make "sent" and "answered" one atomic step.
+			queueMicrotask(() => onMessage?.({ jsonrpc: '2.0', id: message.id, result }))
+		},
+		onMessage: (handler) => {
+			onMessage = handler
+		},
+		onClose: (handler) => {
+			onClose = handler
+		},
+		onError: () => undefined,
+		isConnected: () => connected,
+	}
+
+	const client = new MCPClient({
+		serverName: 'srv',
+		// Never dialled: `transport` is swapped in below before `connect()`
+		// runs, the same way the other MCP fixtures do it. `command` still has
+		// to satisfy the config type.
+		transport: { type: 'stdio', command: 'unused' },
+		eraCache: createMcpEraCache(),
+	})
+	;(client as unknown as { transport: MCPTransport }).transport = transport
+	client.onLifecycle((event) => {
+		lifecycle.push(event.type)
+	})
+
+	return {
+		client,
+		lifecycle,
+		/** Hold the next connection's last handshake send until `release`. */
+		hold: () => {
+			hold = true
+		},
+		release: () => {
+			release?.()
+		},
+		/** The transport dying, as an outage does. */
+		drop: () => {
+			connected = false
+			onClose?.()
+		},
 	}
 }
 
@@ -437,6 +529,160 @@ describe('a transport that drops is reconnected', () => {
 		expect(onReconnected).not.toHaveBeenCalled()
 		expect(gaveUp).toHaveBeenCalledTimes(1)
 		expect(connect).toHaveBeenCalledTimes(1)
+	})
+
+	it('refuses to publish a connection the deadline retired', async () => {
+		// The commit is where a connection becomes real, and the real client
+		// is what has to refuse it: closing the transport at the deadline is
+		// not enough, because a send already on its way can finish after the
+		// close and reach the commit. The host would then have a live client
+		// answering tool calls with the snapshot of the connection that
+		// dropped, though it was just told the server is gone.
+		const server = heldLegacyClient()
+		await server.client.connect()
+		expect(server.client.isConnected()).toBe(true)
+
+		const gaveUp = vi.fn()
+		const onReconnected = vi.fn()
+		new MCPReconnectSupervisor(server.client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+			onReconnected,
+		}).start()
+
+		// The outage starts, and the reconnect is the handshake whose last
+		// send will be held.
+		server.hold()
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+		expect(server.client.isConnected(), 'the attempt is in flight').toBe(false)
+
+		await vi.advanceTimersByTimeAsync(14)
+		expect(gaveUp, 'the window ended before the attempt did').not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+		expect(gaveUp).toHaveBeenCalledWith(1)
+
+		server.lifecycle.length = 0
+		// The held send finishes anyway, past the close.
+		server.release()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(server.client.isConnected(), 'the retired attempt published a connection').toBe(false)
+		expect(
+			server.lifecycle,
+			'a retired attempt published a connection',
+		).not.toContain('mcp_client_connected')
+		expect(onReconnected).not.toHaveBeenCalled()
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+	})
+
+	it('does not let a retired attempt change the connection that replaced it', async () => {
+		// The same late answer, but the host reconnected by hand in between.
+		// The retired attempt owns neither the status nor the lifecycle any
+		// more: committing would replace a live connection, and reporting its
+		// own failure would mark that connection broken.
+		const server = heldLegacyClient()
+		await server.client.connect()
+
+		const gaveUp = vi.fn()
+		new MCPReconnectSupervisor(server.client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+		}).start()
+
+		server.hold()
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+		await vi.advanceTimersByTimeAsync(15)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+
+		// The host retries by hand while the retired handshake is still out.
+		await server.client.connect()
+		expect(server.client.isConnected()).toBe(true)
+		server.lifecycle.length = 0
+
+		server.release()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(
+			server.client.isConnected(),
+			'the retired attempt closed the connection that replaced it',
+		).toBe(true)
+		expect(server.lifecycle, 'the retired attempt published a lifecycle event').toEqual([])
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+	})
+
+	it('does not start another window from the close that ends an abandoned attempt', async () => {
+		// A transport close rejects the waiting handshake immediately and
+		// finishes later, as a socket close does. The handshake settling first
+		// used to release the `abandoned` guard, so the close's own lifecycle
+		// event arrived looking like a fresh outage and opened a whole second
+		// window behind the report that had just been made.
+		let connected = false
+		let rejectHandshake: ((err: Error) => void) | undefined
+		let finishClose: (() => void) | undefined
+		const listeners: Listener[] = []
+		const emit = (type: string): void => {
+			for (const l of [...listeners]) l({ type })
+		}
+		const connect = vi.fn(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					rejectHandshake = reject
+				}),
+		)
+		const client = {
+			isConnected: () => connected,
+			connect,
+			disconnect: () => {
+				// The pending handshake is rejected at once; the transport
+				// finishes closing later.
+				rejectHandshake?.(new Error('MCPClient disconnecting'))
+				return new Promise<void>((resolve) => {
+					finishClose = () => {
+						connected = false
+						emit('mcp_client_disconnected')
+						resolve()
+					}
+				})
+			},
+			abandonConnectingAttempt: () => {},
+			onLifecycle: (l: Listener) => {
+				listeners.push(l)
+				return () => {
+					const i = listeners.indexOf(l)
+					if (i >= 0) listeners.splice(i, 1)
+				}
+			},
+		} as unknown as MCPClient
+		const gaveUp = vi.fn()
+		new MCPReconnectSupervisor(client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+		}).start()
+
+		emit('mcp_client_disconnected')
+		await vi.advanceTimersByTimeAsync(10)
+		expect(connect).toHaveBeenCalledTimes(1)
+
+		await vi.advanceTimersByTimeAsync(15)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+
+		// The handshake rejection has landed; the close finishes now, and its
+		// lifecycle event arrives after the report.
+		await vi.advanceTimersByTimeAsync(0)
+		finishClose?.()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(500)
+
+		expect(connect, 'the close of an abandoned attempt opened a new window').toHaveBeenCalledTimes(
+			1,
+		)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
 	})
 
 	it('re-reads the attempt ceiling after the wait, not only before it', async () => {
