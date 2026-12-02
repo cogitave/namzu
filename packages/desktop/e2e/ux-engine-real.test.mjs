@@ -322,10 +322,13 @@ async function openSettings(w, section) {
 		await expect(w.page.getByRole("heading", { level: 1, name: section, exact: true })).toBeVisible({ timeout: 5000 });
 	}).toPass({ timeout: T });
 }
-/** Leaves Settings for the start of the app, where a project is opened. */
+/** Leaves Settings for the start of the app, where a project is opened. Settings is a dialog over the app, so closing it is the way out. */
 async function goHome(w) {
-	if ((await w.page.getByRole("navigation", { name: "Settings sections" }).count()) > 0)
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+	const sections = w.page.getByRole("navigation", { name: "Settings sections" });
+	if ((await sections.count()) > 0) {
+		await w.page.getByRole("button", { name: "Close settings", exact: true }).click();
+		await expect(sections).toHaveCount(0, { timeout: T });
+	}
 }
 const settingsPage = (w) => w.page.locator("#settings-content");
 

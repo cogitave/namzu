@@ -433,13 +433,13 @@ flow(
 		// It printed and then stopped: it is waiting for the person.
 		await expect(tab.getByRole("img", { name: "Waiting for input" })).toBeVisible({ timeout: T });
 		await shot(w, "engine-tab-waiting-dark");
-		// Answering it ends the program with a failure code.
+		// Answering it ends the program with a failure code; the words say it closed with an error, not the number.
 		await type(w, "go");
-		await expect(tab.getByRole("img", { name: "Exited with code 3" })).toBeVisible({ timeout: T });
-		await expect(w.page.getByText("Codex CLI · project exited with code 3.")).toBeVisible({
+		await expect(tab.getByRole("img", { name: "Closed with an error" })).toBeVisible({ timeout: T });
+		await expect(w.page.getByText("Codex CLI · project closed with an error.")).toBeVisible({
 			timeout: T,
 		});
-		await expect(pane(w).getByText("This terminal has ended with code 3.")).toBeVisible();
+		await expect(pane(w).getByText("This terminal closed with an error.")).toBeVisible();
 		// The screen it left is still there to read.
 		assert.match(await screen(w), /got:go/);
 		await shot(w, "engine-tab-exited-dark");

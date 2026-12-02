@@ -53,4 +53,16 @@ export const ALLOWED = [
 		reason:
 			"A flow that removes a project leaves the page's last reads (model list, jobs, draft settings) in flight for a conversation of that project, which the host has just let go. It answers that nothing is open for it, and the page, which has moved on, discards the answer.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:palScreen': Error: The e2e guest has no display\./,
+		reason:
+			"The Pal computer stand-in (computer-stand-in.mjs) is a guest with no display, so a read of its screen is refused with exactly this sentence; the Pal view shows a refused screen read as the screen's own error line. Test double, not the app.",
+	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:startPalComputer': Error: The computer exited with code 125\./,
+		reason:
+			"The flow that starts a computer which cannot start (NAMZU_E2E_PAL_COMPUTER=fake-fails) checks the row says so with Details and Try again; the refusal reaches the page as this rejection, which is what it must do.",
+	},
 ];

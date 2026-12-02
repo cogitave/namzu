@@ -398,6 +398,8 @@ flow(
 			{
 				match: /rewrite hello/i,
 				steps: [
+					// An overwrite is refused unless the file was read in this conversation, so the model reads it first.
+					{ tool: "read", args: { path: "hello.txt" } },
 					{ tool: "write", args: { path: "hello.txt", content: "hello from the scripted model" } },
 					{ text: "Done." },
 				],
