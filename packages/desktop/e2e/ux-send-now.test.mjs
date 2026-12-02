@@ -1,5 +1,6 @@
-// Send now on a waiting message stops the reply and runs that message at once. Split out of
-// ux-pending-messages.test.mjs, whose other flows run in the gate.
+// Send now on a waiting message hands it, and every message held ahead of it, to the running reply at its next
+// step; it does not stop the reply (docs/cli/desktop.md, "While a reply is running"). Split out of
+// ux-pending-messages.test.mjs.
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/ux-send-now.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
@@ -70,11 +71,15 @@ async function hold(w, text) {
 	await box(w).press("Tab");
 }
 
-flow("send now stops the reply and runs that message at once", async (w) => {
+flow("send now hands the message to the running reply at its next step", async (w) => {
 	await hold(w, "ucuncu-mesaj");
 	await hold(w, "dorduncu-mesaj");
 	await expect(rows(w)).toHaveCount(2);
 	await rows(w).nth(1).getByRole("button", { name: /^Send now/ }).click();
+	// The model is still answering with its first step, so the reply is not stopped and the engine has not
+	// taken either message yet: no second request exists until the held step is let go.
+	assert.equal(w.model.requests.length, 1);
+	w.model.release("h");
 	try {
 		await expect
 			.poll(() => w.model.requests.some((r) => typed(r).at(-1) === "dorduncu-mesaj"), { timeout: T })
@@ -82,9 +87,11 @@ flow("send now stops the reply and runs that message at once", async (w) => {
 	} catch (error) {
 		throw new Error(`${error.message}\nno request ended on the sent message; the typed messages of each request were ${JSON.stringify(w.model.requests.map((r) => typed(r)))}`);
 	}
-	await expect(w.page.locator("[data-message-role=user]", { hasText: "dorduncu-mesaj" })).toHaveCount(1);
-	// The one that did not jump the line still follows.
+	// The one held ahead of it went along, in order, in the same request.
+	const carried = typed(w.model.requests.find((r) => typed(r).at(-1) === "dorduncu-mesaj"));
+	assert.deepEqual(carried.slice(-2), ["ucuncu-mesaj", "dorduncu-mesaj"]);
 	await expect(rows(w)).toHaveCount(0, { timeout: T });
+	await expect(w.page.locator("[data-message-role=user]", { hasText: "dorduncu-mesaj" })).toHaveCount(1);
 	await expect(w.page.locator("[data-message-role=user]", { hasText: "ucuncu-mesaj" })).toHaveCount(1);
 	await shot(w, "pending-after-send-now");
 });
