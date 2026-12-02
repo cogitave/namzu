@@ -1,6 +1,7 @@
 {
  "_comment": "Files whose flows were red when the suite first ran in CI. They do not run in the gate; each is fixed at its cause and removed from this list. See e2e/README.md.",
  "files": {
+  "agent-pane-relay.test.mjs": "8 flow(s): the first flow timed out after 30 s on the 2026-12-02 CI run (after the launch was fixed to pass XAUTHORITY) and the rest depend on its tab; the step that did not finish is not known (the test notes the first Page.captureScreenshot of a never-shown view is slow; under a software-rendered Xvfb it did not finish in 30 s)",
   "approval-card.test.mjs": "2 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByRole('region', { name: 'Permission to act' })",
   "composer-keys.test.mjs": "7 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "composer-popups.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",

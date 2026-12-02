@@ -47,4 +47,10 @@ export const ALLOWED = [
 		reason:
 			"The flow makes the Pal's host fail to start on purpose (a start that fails) and checks the page says so and retries; the refusal reaches the page as this rejection.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(providers|jobs|draftSettings)': Error: Open this conversation first\./,
+		reason:
+			"A flow that removes a project leaves the page's last reads (model list, jobs, draft settings) in flight for a conversation of that project, which the host has just let go. It answers that nothing is open for it, and the page, which has moved on, discards the answer.",
+	},
 ];
