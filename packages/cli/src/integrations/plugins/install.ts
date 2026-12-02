@@ -25,6 +25,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { temporaryNameFor } from '../../temp-name.js'
 import { unreadableStateFile, withStateFileLock } from '../state/state-file.js'
 import {
 	type RecordLayer,
@@ -98,7 +99,7 @@ function readRecords(home: string): ReadonlyMap<string, readonly InstallRecord[]
 
 function writeJsonAtomic(path: string, value: unknown): void {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-	const tmp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+	const tmp = temporaryNameFor(path)
 	writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
 	renameSync(tmp, path)
 }

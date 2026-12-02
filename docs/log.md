@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-02
+- **Update** [State files](sdk/state-files.md): `temporaryPathFor(path)` is exported from the SDK and is the one scratch name for a write-then-rename (pid, counter, random bytes, same folder); hook-module stores, Desktop's model-list and engine-update caches, the sandbox restart marker and image record, and six CLI stores use it, so two writes of one file in one process no longer share a scratch file. `.changeset/one-temp-name-everywhere.md`.
 - **Update** [Desktop](cli/desktop.md#installing-and-updating): the installer stages `@namzu/sdk` and `@namzu/computer-use` from archives packed from this workspace instead of their registry versions, so an installer built after a version bump and before its publish has the code it was built from and no longer fails to stage. `.changeset/desktop-stages-workspace-siblings.md`.
 
 - **Update** [Namzu Desktop](cli/desktop.md): a request that was still in flight when the app began to quit no longer ends as a logged handler error (the runtime's closed-connection refusal and the operator's `Namzu is closing.` resolve quietly once the app is quitting), and detaching a view from a terminal that is already gone resolves instead of failing. `.changeset/desktop-quiet-quit-and-detach.md`.

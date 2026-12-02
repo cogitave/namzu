@@ -15,6 +15,7 @@ import {
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { privateAddressProblem, proxyConfigured } from '../../connector/web/guarded-fetch.js'
+import { temporaryPathFor } from '../../utils/atomic-write.js'
 import type { Logger } from '../../utils/logger.js'
 
 /** The most one read, one output stream or one answer body may hold. */
@@ -278,7 +279,7 @@ export function createCapabilityBridge(options: CapabilityBridgeOptions): Capabi
 		}
 		const path = storePath()
 		mkdirSync(options.dataDir as string, { recursive: true, mode: 0o700 })
-		const temporary = `${path}.${process.pid}.tmp`
+		const temporary = temporaryPathFor(path)
 		writeFileSync(temporary, text, { mode: 0o600 })
 		renameSync(temporary, path)
 	}

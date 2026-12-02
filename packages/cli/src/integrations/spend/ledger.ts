@@ -15,10 +15,10 @@
  * old file or the new one.
  */
 
-import { randomUUID } from 'node:crypto'
 import { open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { temporaryNameFor } from '../../temp-name.js'
 import { LogFolder, type ModelKey, ModelTable, type SpendRow } from './fold.js'
 
 /** Raise when the file's shape changes; an older or newer file is then rebuilt, never migrated. */
@@ -195,7 +195,7 @@ async function saveLedger(home: string, ledger: Ledger): Promise<void> {
 		sessions: Object.fromEntries(ledger.sessions),
 	}
 	const target = join(home, SPEND_LEDGER_FILE)
-	const temp = `${target}.${process.pid}.${randomUUID()}.tmp`
+	const temp = temporaryNameFor(target)
 	try {
 		await writeFile(temp, JSON.stringify(file), { mode: 0o600 })
 		await rename(temp, target)

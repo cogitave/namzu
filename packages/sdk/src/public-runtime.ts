@@ -344,6 +344,7 @@ export {
 	withFileLock,
 	withFileLockSync,
 } from './utils/file-lock.js'
+export { temporaryPathFor } from './utils/atomic-write.js'
 export {
 	STATE_BACKUPS_DIR,
 	STATE_BACKUP_KEEP,
