@@ -48,7 +48,7 @@ const dialog = (w) => w.page.locator("[data-commit-dialog]");
 
 async function makeTheFile(w) {
 	await send(w, "make the file");
-	const accept = w.page.getByRole("region", { name: "Tool approval" }).getByRole("button", { name: "Accept", exact: true });
+	const accept = w.page.getByRole("region", { name: "Permission to act" }).getByRole("button", { name: "Accept", exact: true });
 	await accept.click({ timeout: T }).catch(() => {});
 	await expect(w.page.getByText(AUDIT).first()).toBeVisible({ timeout: T });
 	await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });

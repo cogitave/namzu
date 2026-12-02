@@ -95,7 +95,7 @@ const pillWindow = (w) =>
 
 const pillVisible = async (w) => (await pillWindow(w))?.visible === true;
 
-const screenCard = (w) => w.page.getByRole("region", { name: "Tool approval" });
+const screenCard = (w) => w.page.getByRole("region", { name: "Permission to act" });
 const appCard = (w) => w.page.getByRole("region", { name: "Application access" });
 
 const LOOK_AND_CLICK = {

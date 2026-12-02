@@ -204,7 +204,7 @@ test(
 			await send(w, "merhaba");
 			await expect(w.page.getByText("Merhaba, buradayım.")).toBeVisible({ timeout: T });
 			await send(w, "Please write the file");
-			const card = w.page.getByRole("region", { name: "Tool approval" });
+			const card = w.page.getByRole("region", { name: "Permission to act" });
 			await expect(card).toBeVisible({ timeout: T });
 
 			await w.page.getByRole("button", { name: "Turn on voice input", exact: true }).click();
