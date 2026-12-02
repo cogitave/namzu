@@ -131,12 +131,16 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await w.page.reload();
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await size(w, 820);
-		const room = await w.page.evaluate(() => ({
-			conversation: document.querySelector(".transcript")?.getBoundingClientRect().width ?? 0,
-			overflow: document.documentElement.scrollWidth - window.innerWidth,
-		}));
-		assert.ok(room.conversation >= 360, `the conversation keeps its minimum width, has ${room.conversation}`);
-		assert.ok(room.overflow <= 0, `the page does not scroll sideways, by ${room.overflow}`);
+		// Below the width where the panel docks as a column it floats as a card, and the conversation keeps its room.
+		const room = () =>
+			w.page.evaluate(() => ({
+				conversation: document.querySelector(".transcript")?.getBoundingClientRect().width ?? 0,
+				overflow: document.documentElement.scrollWidth - window.innerWidth,
+			}));
+		await expect
+			.poll(async () => (await room()).conversation, { timeout: T, message: "the conversation keeps its minimum width" })
+			.toBeGreaterThanOrEqual(360);
+		assert.ok((await room()).overflow <= 0, "the page does not scroll sideways");
 		await shot(w, "panel-narrow-folded");
 		await size(w, 1280);
 		await expect(panel(w)).toBeVisible();
