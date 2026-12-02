@@ -34,6 +34,7 @@ import {
 import { callEndpoint, readEndpoint } from '../daemon/endpoint.js'
 import { EXIT_STOP_REQUESTED } from '../daemon/exit.js'
 import { daemonLogPath, daemonLogSink } from '../daemon/log.js'
+import { pinnedEntryMoved } from '../daemon/pinned.js'
 import { type FireArgs, parseFireArgs, runFire } from '../fire/fire.js'
 import { isFinal, readRunResult, writeRunResult } from '../fire/result.js'
 import { type SchedulePaths, schedulePaths } from '../paths.js'
@@ -625,6 +626,7 @@ export async function daemonCommand(ctx: CommandContext, argv: readonly string[]
 			}
 		},
 		fingerprint: installedFingerprint(bin),
+		repinned: pinnedEntryMoved({ paths, bin, node: realpathSync(process.execPath), log }),
 		onceOrExit: has(args, 'once-or-exit'),
 		watchConnector: mcpWatchConnector(),
 	})
