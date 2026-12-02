@@ -481,24 +481,36 @@ export class ManagedWorktrees {
 	 * Without the network the last fetched copy stands, and without one HEAD does (`fromHead`), each
 	 * said in a notice.
 	 */
-	async defaultStartingPoint(): Promise<{ readonly commit: string; readonly fromHead: boolean }> {
+	async defaultStartingPoint(
+		options: { readonly offline?: boolean } = {},
+	): Promise<{ readonly commit: string; readonly fromHead: boolean }> {
 		const head = (await git(this.sourceRoot, 'rev-parse', 'HEAD')).trim()
 		const notice = (line: string): void => this.options.onNotice?.(line)
-		const branch = await this.remoteDefaultBranch()
+		const offline = options.offline === true
+		const branch = await this.remoteDefaultBranch(offline)
 		if (branch === undefined) {
 			notice('This repository has no default branch on origin, so the worktree starts from HEAD.')
 			return { commit: head, fromHead: true }
 		}
 		const tracking = `refs/remotes/origin/${branch}`
-		try {
-			await runFile(
-				'git',
-				['-C', this.sourceRoot, 'fetch', '--quiet', 'origin', `+refs/heads/${branch}:${tracking}`],
-				{ timeout: 30_000, env: hostGitEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0' }) },
-			)
-		} catch {
-			notice(`Could not fetch origin/${branch}; using the copy fetched last time.`)
-		}
+		// Offline: only the copy fetched last time is read; nothing here contacts the remote.
+		if (!offline)
+			try {
+				await runFile(
+					'git',
+					[
+						'-C',
+						this.sourceRoot,
+						'fetch',
+						'--quiet',
+						'origin',
+						`+refs/heads/${branch}:${tracking}`,
+					],
+					{ timeout: 30_000, env: hostGitEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0' }) },
+				)
+			} catch {
+				notice(`Could not fetch origin/${branch}; using the copy fetched last time.`)
+			}
 		try {
 			return {
 				commit: (
@@ -513,7 +525,7 @@ export class ManagedWorktrees {
 	}
 
 	/** The branch origin calls its default, from the local record or, failing that, a usual name. */
-	private async remoteDefaultBranch(): Promise<string | undefined> {
+	private async remoteDefaultBranch(offline = false): Promise<string | undefined> {
 		try {
 			const named = (
 				await git(this.sourceRoot, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
@@ -523,17 +535,18 @@ export class ManagedWorktrees {
 		} catch {
 			// No local record; ask the remote below.
 		}
-		try {
-			const listing = await runFile(
-				'git',
-				['-C', this.sourceRoot, 'ls-remote', '--symref', 'origin', 'HEAD'],
-				{ timeout: 30_000, env: hostGitEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0' }) },
-			)
-			const match = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listing.stdout)
-			if (match?.[1]) return match[1]
-		} catch {
-			// Unreachable remote: a usual name that exists locally is the last resort.
-		}
+		if (!offline)
+			try {
+				const listing = await runFile(
+					'git',
+					['-C', this.sourceRoot, 'ls-remote', '--symref', 'origin', 'HEAD'],
+					{ timeout: 30_000, env: hostGitEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0' }) },
+				)
+				const match = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listing.stdout)
+				if (match?.[1]) return match[1]
+			} catch {
+				// Unreachable remote: a usual name that exists locally is the last resort.
+			}
 		for (const name of ['main', 'master']) {
 			try {
 				await git(

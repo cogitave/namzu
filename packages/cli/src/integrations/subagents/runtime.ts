@@ -1990,6 +1990,8 @@ export async function createSubagentRuntime(
 					? await worktreeDriver.resolveStart({
 							...(input.base_ref !== undefined ? { baseRef: input.base_ref } : {}),
 							defaultBranch: hooks.teammate !== undefined,
+							// A run with nobody at it never reaches the remote on its own: the job's rules do not cover git.
+							...(opts.unattendedTeams ? { offline: true } : {}),
 						})
 					: undefined
 			const worktreeLabel = input.branch?.trim() || undefined
@@ -4129,8 +4131,17 @@ export async function createSubagentRuntime(
 				notifyTeam()
 			}
 			const allowed = decision.action === 'approve_tools' || decision.action === 'modify_tools'
-			// Held for later by an unattended run's permission set: neither a yes nor a no yet.
-			if (decision.action === 'pause') return decision
+			// Held by an unattended run's permission set. A teammate has no parked checkpoint a person could
+			// answer later (ending its turn would fail it and drop its checkout), so a hold is a refusal here.
+			if (decision.action === 'pause') {
+				const refusal: Awaited<ReturnType<ResumeHandler>> = {
+					action: 'reject_tools',
+					feedback:
+						'This call needs approval and cannot be approved in this run, so it was not made. Do not retry it; do the rest of your work another way, or report that it was held.',
+				}
+				teamRunner?.noteAnswer(target.team, target.name, { callIds, allow: false })
+				return refusal
+			}
 			teamRunner?.noteAnswer(target.team, target.name, {
 				callIds,
 				allow: allowed,

@@ -133,6 +133,8 @@ interface Teammates {
 	/** What a teammate whose brief holds `HOLD` waits for before its next step. */
 	hold?: Promise<void>
 	extraTools?: ReturnType<typeof tool>[]
+	/** The run's answer to every ask, in place of the permission set (a set that holds its asks). */
+	reviewAnswer?: ReturnType<typeof makeResumeHandler>
 }
 
 async function setup(options: Teammates = {}) {
@@ -235,6 +237,7 @@ async function setup(options: Teammates = {}) {
 			: {}),
 		// The run's permission set: no prompt behind it, so a call that needs a yes is decided at once.
 		resolveResumeHandler: () =>
+			options.reviewAnswer ??
 			makeResumeHandler({ all: false }, undefined, options.mode ?? 'auto', (name) =>
 				['search_tools', 'task_update', 'task_create', 'commit', 'hold'].includes(name),
 			),
@@ -532,6 +535,53 @@ it('tells a working teammate to save when the run ends, and waits for it within 
 		expect(git(meta.worktreePath, 'log', '-1', '--format=%s')).toBe('saved before the stop')
 	} finally {
 		release.resolve()
+		await t.close()
+	}
+})
+
+it('turns a held ask into a refusal for the teammate, and keeps nothing parked', async () => {
+	const t = await setup({
+		reviewAnswer: async () => ({ action: 'pause', reason: 'held for a person' }),
+	})
+	try {
+		const ended = await t.finish(await t.spawn('ops', 'Work DEPLOY', { branch: 'ops-held' }))
+		// The teammate was told no and carried on; it did not end in a paused turn that drops its checkout.
+		expect(ended.done.state).toBe('completed')
+		const toldNo = t.requests
+			.flatMap((r) => r.messages)
+			.some((m) => m.role === 'tool' && /cannot be approved in this run/.test(String(m.content)))
+		expect(toldNo).toBe(true)
+		if (ended.meta) expect(existsSync(join(ended.meta.worktreePath, 'deployed.txt'))).toBe(false)
+	} finally {
+		await t.close()
+	}
+})
+
+it('starts a teammate from the copy of the default branch fetched last time, never contacting origin', async () => {
+	const t = await setup()
+	try {
+		// Origin moves on after the lead's last fetch; an unattended run must not go and get it.
+		const other = join(t.root, 'later')
+		execFileSync('git', ['clone', '--quiet', join(t.root, 'origin.git'), other])
+		writeFileSync(join(other, 'later.txt'), 'later\n')
+		git(other, 'add', 'later.txt')
+		git(
+			other,
+			'-c',
+			'user.name=t',
+			'-c',
+			'user.email=t@example.com',
+			'commit',
+			'--quiet',
+			'-m',
+			'later',
+		)
+		git(other, 'push', '--quiet', 'origin', 'HEAD:main')
+		const ended = await t.finish(await t.spawn('alice', 'Work A', { branch: 'dev-offline' }))
+		if (!ended.meta) throw new Error('a teammate in a worktree has a workspace')
+		expect(git(ended.meta.worktreePath, 'rev-parse', 'HEAD~1')).toBe(t.mainCommit)
+		expect(existsSync(join(ended.meta.worktreePath, 'later.txt'))).toBe(false)
+	} finally {
 		await t.close()
 	}
 })

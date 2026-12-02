@@ -24,6 +24,8 @@ export interface WorktreeStart {
 	readonly baseRef?: string
 	/** With no `baseRef`: start from the remote's default branch, not the folder's HEAD. */
 	readonly defaultBranch: boolean
+	/** Never contact the remote: read the default branch from the local record and the copy fetched last time. */
+	readonly offline?: boolean
 }
 
 /** Who made a worktree, written beside it so no checkout is left without an owner. */
@@ -145,10 +147,10 @@ export class DelegatedWorktreeDriver {
 			}
 		}
 		if (named === 'default' || start.defaultBranch) {
-			const point = await managed.defaultStartingPoint()
+			const point = await managed.defaultStartingPoint({ offline: start.offline === true })
 			if (point.fromHead)
 				throw new Error(
-					'This repository has no default branch to start from (no origin, or its default branch could not be read). Name base_ref to say what the worktree starts from.',
+					'This repository has no default branch to start from (no origin, or its default branch could not be read here). Name base_ref to say what the worktree starts from.',
 				)
 			return point.commit
 		}
