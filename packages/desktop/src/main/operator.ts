@@ -264,6 +264,7 @@ import {
 	resolveOutput,
 	saveOutputCopy,
 } from './session-output.js'
+import { isSignedOutRefusal } from './signed-out.js'
 import {
 	ConversationHostChangedError,
 	SupersededConversationSettingsError,
@@ -1105,7 +1106,15 @@ export class Operator {
 	}
 	async listPals(): Promise<PalView[]> {
 		const client = await this.registry()
-		const pals = (await client.request('namzu/pals/list')) as PalView[]
+		let pals: PalView[]
+		try {
+			pals = (await client.request('namzu/pals/list')) as PalView[]
+		} catch (error) {
+			// Nobody signed in is where a fresh install starts: there are no Pals to show, and that is
+			// not a failure. A real fault (engine down, network) still throws.
+			if (isSignedOutRefusal(error, 'pals')) return []
+			throw error
+		}
 		if (!Array.isArray(pals)) throw new Error('Namzu returned an invalid Pal list.')
 		const available = pals.filter((pal) => !this.deletedPals.has(pal.id))
 		for (const pal of available) this.palRecords.set(pal.id, pal)
@@ -4166,7 +4175,15 @@ export class Operator {
 	async scheduleJobs(): Promise<ScheduleJobsView | null> {
 		const client = await this.scheduleClient()
 		if (!client) return null
-		const answer = readScheduleJobs(await client.request(SCHEDULE_METHODS.jobs, {}))
+		let reply: unknown
+		try {
+			reply = await client.request(SCHEDULE_METHODS.jobs, {})
+		} catch (error) {
+			// Signed out: no jobs to list yet, which the page already shows as an empty schedule.
+			if (isSignedOutRefusal(error, 'schedule')) return { v: 1, jobs: [], problems: [] }
+			throw error
+		}
+		const answer = readScheduleJobs(reply)
 		if (!answer)
 			throw new Error('Namzu answered the scheduled jobs question in a way this app cannot read.')
 		return answer

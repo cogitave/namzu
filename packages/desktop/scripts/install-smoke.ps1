@@ -193,12 +193,10 @@ $FailureEvents = @(
 	'startup_failed', 'unhandled_error', 'ipc_failed', 'cli_closed', 'cli_transport_failed',
 	'renderer_load_failed', 'renderer_process_gone', 'renderer_failed', 'project_restore_failed'
 )
-# A clean machine has no account and the network is off, so the Pal list is refused with
-# authentication-failed. That is the app working as designed, not an install fault.
+# A clean machine has no account and the network is off. The app treats that as its normal first state
+# (an empty Pal list, an empty schedule), so any failure event here is a real fault.
 function Get-Failures($Events) {
-	return @($Events | Where-Object {
-		($FailureEvents -contains $_.Name) -and -not ($_.Name -eq 'ipc_failed' -and $_.Operation -eq 'pals' -and $_.Reason -eq 'authentication-failed')
-	})
+	return @($Events | Where-Object { $FailureEvents -contains $_.Name })
 }
 $ShutdownFailureEvents = @('unhandled_error', 'shutdown_failed')
 

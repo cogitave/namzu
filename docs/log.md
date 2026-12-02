@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-02
+- **Update** [Desktop](cli/desktop.md#the-install-smoke): a fresh install with nobody signed in shows no error. The engine's refusal of the Pal list (and of the scheduled job list) for want of a sign-in is read as the state the person is in, so the sidebar shows the empty Pals row instead of "Couldn’t load your Pals" and nothing is recorded as an `ipc_failed`; a network or engine fault still shows as before. The install smoke no longer lets a Pal-list `ipc_failed` through. `.changeset/desktop-signed-out-is-calm.md`.
+
 ## 2026-12-01
 - **Update** [Desktop](cli/desktop.md#errors-that-reach-the-screen) and [Registries](sdk/registries.md): a saved setting that no longer fits its schema is dropped with one plain warning naming the file and key while the other settings still load (the config registry, and a project file the session store cannot read is skipped), Desktop readers of engine replies read an unknown member as `unknown` and drop one bad row instead of the list (tasks, providers, Pal inbox, undo, live input), and an engine validation error reaches the screen as one plain sentence. `.changeset/tolerant-readers-plain-engine-errors.md`.
 - **Update** [Desktop](cli/desktop.md#the-install-smoke): the release workflow installs and starts the installer it is about to publish on clean Windows machines, as the runner's account and as an account named with a space and Turkish letters, and publishes only when both pass; a dry run runs the same checks. No published package changes, so there is no changeset.

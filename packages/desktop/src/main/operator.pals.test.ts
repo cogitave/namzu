@@ -327,6 +327,20 @@ it('shares metadata startup and routes computer access through the Pal workspace
 	await owner.close()
 	expect(transport.clients.every((client) => client.closed)).toBe(true)
 })
+it('answers an empty Pal list, not an error, while nobody is signed in', async () => {
+	const { owner } = fixture()
+	transport.requestHook = async (_cwd, method) => {
+		if (method === 'namzu/pals/list') throw new Error('Authentication failed: sign in first.')
+	}
+	expect(await owner.listPals()).toEqual([])
+})
+it('still fails the Pal list for a fault that is not the signed-out state', async () => {
+	const { owner } = fixture()
+	transport.requestHook = async (_cwd, method) => {
+		if (method === 'namzu/pals/list') throw new Error('The Namzu connection was closed.')
+	}
+	await expect(owner.listPals()).rejects.toThrow('connection was closed')
+})
 it('loads onboarding and saved Pal catalogues without starting a computer or conversation', async () => {
 	const { owner, workspace, pal } = fixture()
 	const provider = {
