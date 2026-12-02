@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
 	RUNTIME_DEPENDENCIES,
 	checkStagedSiblings,
+	packSibling,
 	runtimeDependencyVersions,
 } from '../stage-installer.mjs'
 
@@ -50,13 +51,27 @@ test('every value import from @namzu/* in the main process is a runtime dependen
 	}
 })
 
-test('workspace ranges become the sibling package version', () => {
-	const sibling = { '@namzu/computer-use': '9.8.7', '@namzu/sdk': '70.1.0' }
+test('workspace ranges become what the sibling step names, an archive packed from this workspace', () => {
+	const sibling = {
+		'@namzu/computer-use': 'file:siblings/namzu-computer-use-9.8.7.tgz',
+		'@namzu/sdk': 'file:siblings/namzu-sdk-70.1.0.tgz',
+	}
 	const versions = runtimeDependencyVersions(desktop, (name) => sibling[name])
-	assert.equal(versions['@namzu/computer-use'], '9.8.7')
-	assert.equal(versions['@namzu/sdk'], '70.1.0')
+	assert.equal(versions['@namzu/computer-use'], sibling['@namzu/computer-use'])
+	assert.equal(versions['@namzu/sdk'], sibling['@namzu/sdk'])
 	for (const version of Object.values(versions)) assert.doesNotMatch(version, /workspace:/)
 	assert.throws(() => runtimeDependencyVersions(desktop, () => undefined), /no version/)
+})
+
+test('a sibling is packed from the workspace, so a version not yet on the registry still stages', () => {
+	const dest = mkdtempSync(join(tmpdir(), 'siblings-'))
+	writeFileSync(join(dest, 'older.tgz'), '')
+	const name = packSibling('/workspace/packages/sdk', dest, (folder, into) => {
+		assert.equal(folder, '/workspace/packages/sdk')
+		writeFileSync(join(into, 'namzu-sdk-99.0.0.tgz'), '')
+	})
+	assert.equal(name, 'namzu-sdk-99.0.0.tgz')
+	assert.throws(() => packSibling('/workspace/packages/sdk', dest, () => {}), /made 0 archives/)
 })
 
 test('the staged app must carry the entry file of each sibling package it imports', () => {
