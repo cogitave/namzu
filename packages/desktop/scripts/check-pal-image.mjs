@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Checks a Pal computer image folder (manifest.json beside its archive) before it is shipped.
 //
+//   node check-pal-image.mjs manifest <dir> the folder holds exactly the manifest, which names the
+//                                            archive by its release asset name (the installer carries
+//                                            the manifest only; the archive is downloaded on first use)
 //   node check-pal-image.mjs files   <dir>   the folder holds exactly the manifest and the archive,
 //                                            and the archive matches the manifest's size and SHA-256
 //   node check-pal-image.mjs archive <dir>   the above, plus the archive's own contents: a single
@@ -25,6 +28,27 @@ const KEEP_LIMIT = 4 * 1024 * 1024
 
 export class ImageCheckError extends Error {}
 
+/**
+ * The name the archive has as a release asset: the revision and the first digits of its digest, so
+ * a different archive never has the name of one already published (and installed apps already name).
+ */
+export function palImageAssetName(manifest) {
+	const extension = manifest.format === 'tar' ? 'tar' : `tar.${manifest.format}`
+	return `namzu-local-computer-${manifest.revision}-${String(manifest.sha256).slice(0, 12)}.${extension}`
+}
+
+const MANIFEST_FIELDS = [
+	'revision',
+	'imageRef',
+	'imageId',
+	'protocol',
+	'sha256',
+	'sizeBytes',
+	'compressedBytes',
+	'format',
+	'file',
+]
+
 const fail = (message) => {
 	throw new ImageCheckError(message)
 }
@@ -33,6 +57,29 @@ async function sha256File(path) {
 	const hash = createHash('sha256')
 	for await (const chunk of createReadStream(path)) hash.update(chunk)
 	return hash.digest('hex')
+}
+
+/**
+ * Folder holds exactly manifest.json, with every field the app checks the download against, and the
+ * archive it names has the asset name its digest gives. Nothing here reads an archive.
+ */
+export async function checkManifestOnly(dir, imageRef = IMAGE_REF) {
+	let manifest
+	try {
+		manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+	} catch {
+		fail(`There is no readable pal-computer/manifest.json in ${dir}.`)
+	}
+	if (manifest.imageRef !== imageRef)
+		fail(`The image is ${manifest.imageRef}, the app expects ${imageRef}.`)
+	for (const key of MANIFEST_FIELDS)
+		if (manifest[key] === undefined) fail(`The manifest has no "${key}".`)
+	if (!/^[0-9a-f]{64}$/.test(manifest.sha256)) fail('The manifest sha256 is not 64 hex characters.')
+	if (manifest.file !== palImageAssetName(manifest))
+		fail(`The manifest names ${manifest.file}; its release asset name is ${palImageAssetName(manifest)}.`)
+	const files = (await readdir(dir)).join(',')
+	if (files !== 'manifest.json') fail(`Unexpected files in ${dir}: ${files}; the installer carries the manifest only.`)
+	return { manifest, size: manifest.compressedBytes, sha256: manifest.sha256 }
 }
 
 /** Folder holds exactly manifest.json and the archive it names, and the archive matches. */
@@ -195,14 +242,14 @@ export async function checkArchive(dir, imageRef = IMAGE_REF) {
 
 async function main(argv) {
 	const [mode, dir] = argv
-	if ((mode !== 'files' && mode !== 'archive') || !dir) {
-		process.stderr.write('Usage: check-pal-image.mjs <files|archive> <dir>\n')
+	if ((mode !== 'files' && mode !== 'archive' && mode !== 'manifest') || !dir) {
+		process.stderr.write('Usage: check-pal-image.mjs <manifest|files|archive> <dir>\n')
 		return 2
 	}
 	try {
-		const result = await (mode === 'files' ? checkFiles : checkArchive)(resolve(dir))
+		const result = await (mode === 'manifest' ? checkManifestOnly : mode === 'files' ? checkFiles : checkArchive)(resolve(dir))
 		const extra = result.configDigest ? ` image ${result.configDigest} (${result.layers} layers)` : ''
-		process.stdout.write(`Pal computer image ok: ${result.manifest.file} ${result.size} bytes sha256 ${result.sha256}${extra}\n`)
+		process.stdout.write(`Pal computer image ${mode === 'manifest' ? 'manifest' : ''} ok: ${result.manifest.file} ${result.size} bytes sha256 ${result.sha256}${extra}\n`)
 		return 0
 	} catch (error) {
 		if (!(error instanceof ImageCheckError)) throw error

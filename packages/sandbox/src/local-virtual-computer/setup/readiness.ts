@@ -161,13 +161,19 @@ async function windowsWantsRestart(host: WslcSetupHost): Promise<boolean | 'unkn
 
 async function bundledOf(
 	manifestPath: string | undefined,
-): Promise<{ manifestPath: string; archivePath: string; imageId: string } | undefined> {
+): Promise<
+	| { manifestPath: string; archivePath: string; archivePresent: boolean; imageId: string }
+	| undefined
+> {
 	if (manifestPath === undefined) return undefined
 	try {
 		const manifest = await readManifest(manifestPath)
 		const archivePath = archivePathOf(manifestPath, manifest)
-		await stat(archivePath)
-		return { manifestPath, archivePath, imageId: manifest.imageId }
+		const archivePresent = await stat(archivePath).then(
+			() => true,
+			() => false,
+		)
+		return { manifestPath, archivePath, archivePresent, imageId: manifest.imageId }
 	} catch {
 		return undefined
 	}
@@ -230,7 +236,11 @@ export const inspectWslcReadiness: InspectWslcReadiness = async (options) => {
 	const checkedAt = host.now().toISOString()
 	const bundled = await bundledOf(options.bundledManifestPath)
 	const bundledPaths = bundled
-		? { manifestPath: bundled.manifestPath, archivePath: bundled.archivePath }
+		? {
+				manifestPath: bundled.manifestPath,
+				archivePath: bundled.archivePath,
+				archivePresent: bundled.archivePresent,
+			}
 		: undefined
 	const base = {
 		policy: { allowWsl: true, allowWslContainer: true },

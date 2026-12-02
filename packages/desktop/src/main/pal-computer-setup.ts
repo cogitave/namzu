@@ -39,6 +39,7 @@ const STEPS: Record<string, PalComputerSetupStep> = {
 	'enable-windows-features': 'turn-on-features',
 	'install-wsl': 'install',
 	restart: 'restart',
+	'download-image': 'download-image',
 	'load-image': 'load-image',
 }
 
@@ -57,7 +58,10 @@ const FAILURES: Record<string, string> = {
 	'elevation-failed': 'Windows did not let setup continue.',
 	'feature-enable-failed': 'Windows could not turn on a feature that Linux support needs.',
 	'wsl-install-failed': 'Windows could not install Linux support.',
-	'image-corrupt': 'The Pal computer that came with Namzu is damaged. Reinstall Namzu.',
+	'image-download-failed':
+		'The Pal computer could not be downloaded. Check the internet connection and try again.',
+	'image-download-corrupt': 'The Pal computer that was downloaded did not check out. Try again.',
+	'image-corrupt': 'The Pal computer files are damaged. Try again, or reinstall Namzu.',
 	'image-load-failed': 'The Pal computer could not be added.',
 	'image-mismatch':
 		'The Pal computer does not match this version of Namzu. Update or reinstall Namzu.',

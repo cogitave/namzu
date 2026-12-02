@@ -110,6 +110,7 @@ const STEP_LABEL: Record<WslcSetupStepKind, string> = {
 	'enable-windows-features': 'Turning on Windows features for Linux support',
 	'install-wsl': 'Installing Linux support',
 	restart: 'Waiting for a restart',
+	'download-image': 'Downloading the Pal computer',
 	'load-image': 'Adding the Pal computer',
 }
 
@@ -122,6 +123,7 @@ const STEP_CLAUSE: Record<WslcSetupStepKind, string> = {
 	'enable-windows-features': 'turn on the Windows features it needs',
 	'install-wsl': 'install Linux support',
 	restart: 'ask for a restart',
+	'download-image': 'download the Pal computer',
 	'load-image': 'add the Pal computer',
 }
 
@@ -163,7 +165,10 @@ const FAILURE_SENTENCE: Record<WslcSetupFailureCode, string> = {
 	'elevation-failed': 'Windows did not let setup continue.',
 	'feature-enable-failed': 'Windows could not turn on a feature that Linux support needs.',
 	'wsl-install-failed': 'Windows could not install Linux support.',
-	'image-corrupt': 'The Pal computer that came with Namzu is damaged. Reinstall Namzu.',
+	'image-download-failed':
+		'Could not download the Pal computer. Check the internet connection and try again.',
+	'image-download-corrupt': 'The downloaded Pal computer did not check out. Try again.',
+	'image-corrupt': 'The Pal computer files are damaged. Try again, or reinstall Namzu.',
 	'image-load-failed': 'Could not add the Pal computer.',
 	'image-mismatch':
 		'The Pal computer does not match this version of Namzu. Update or reinstall Namzu.',
@@ -177,6 +182,8 @@ const FAILURE_DETAIL: Record<WslcSetupFailureCode, string> = {
 	'elevation-failed': 'Windows did not start the step that needs your permission.',
 	'feature-enable-failed': 'Windows reported a problem while turning on a feature.',
 	'wsl-install-failed': 'Windows reported a problem while installing Linux support.',
+	'image-download-failed': 'The download of the Pal computer did not finish.',
+	'image-download-corrupt': 'The downloaded file is not the one Namzu expects.',
 	'image-corrupt': 'The Pal computer file is missing or damaged.',
 	'image-load-failed': 'Windows could not load the Pal computer file.',
 	'image-mismatch': 'The Pal computer that loaded is not the one this version of Namzu expects.',

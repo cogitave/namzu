@@ -90,6 +90,81 @@ function make(cli: ComputerCli, consent?: ConsentStore) {
 	}
 }
 
+describe('classifyStatus when the Pal computer is downloaded on first use', () => {
+	const DOWNLOAD = plan(
+		'dl',
+		[step('download-image', { downloadBytes: 323 * MB }), step('load-image')],
+		{ state: 'image-missing' },
+	)
+
+	it('asks first, with the size of the download in the plan the person sees', () => {
+		const view = classifyStatus({ state: 'image-missing' }, DOWNLOAD)
+		expect(view.phase).toBe('needs-setup')
+		expect(view.plan).toMatchObject({
+			steps: ['download-image', 'load-image'],
+			downloadBytes: 323 * MB,
+			elevationPrompts: 0,
+			mayRestart: false,
+		})
+	})
+
+	it('shows the download as the running step with its bytes, then the load', async () => {
+		const { cli } = scripted({
+			status: () => [statusLine('image-missing', DOWNLOAD)],
+			setup: () => [
+				{ kind: 'progress', progress: { step: 'download-image', phase: 'started' } },
+				{
+					kind: 'progress',
+					progress: {
+						step: 'download-image',
+						phase: 'progress',
+						done: 100 * MB,
+						total: 323 * MB,
+						unit: 'bytes',
+					},
+				},
+				{ kind: 'progress', progress: { step: 'load-image', phase: 'started' } },
+				{ kind: 'result', result: { outcome: 'ready' } },
+			],
+		})
+		const { service, published } = make(cli)
+		await service.view(true)
+		await service.run('dl')
+		expect(published.map((state) => state.running?.step).filter(Boolean)).toEqual([
+			'checking',
+			'download-image',
+			'download-image',
+			'load-image',
+		])
+		expect(published.find((state) => state.running?.done)?.running).toEqual({
+			step: 'download-image',
+			done: 100 * MB,
+			total: 323 * MB,
+		})
+		expect(service.current().phase).toBe('ready')
+	})
+
+	it('says in plain words that the download failed and that a retry is possible', async () => {
+		const { cli } = scripted({
+			status: () => [statusLine('image-missing', DOWNLOAD)],
+			setup: () => [
+				{
+					kind: 'result',
+					result: { outcome: 'failed', step: 'download-image', code: 'image-download-failed' },
+				},
+			],
+		})
+		const { service } = make(cli)
+		await service.view(true)
+		const state = await service.run('dl')
+		expect(state.outcome).toEqual({
+			kind: 'failed',
+			sentence:
+				'The Pal computer could not be downloaded. Check the internet connection and try again.',
+		})
+	})
+})
+
 describe('classifyStatus', () => {
 	it('tells ready, image only, setup, restart and blocked apart', () => {
 		expect(classifyStatus({ state: 'ready' }, plan('r', [])).phase).toBe('ready')
