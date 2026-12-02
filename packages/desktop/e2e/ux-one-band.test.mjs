@@ -306,7 +306,8 @@ test("Escape closes the menu with focus back on its button; the keyboard reaches
 		await expect(popup).toBeVisible({ timeout: T });
 		await w.page.keyboard.press("Escape");
 		await expect(popup).toHaveCount(0, { timeout: T });
-		assert.equal(await onButton(), true, "focus is back on the button");
+		// Base UI hands focus back a frame after the popup leaves the DOM, so wait for it instead of reading once.
+		await expect.poll(onButton, { timeout: T, message: "focus is back on the button" }).toBe(true);
 
 		// Alt on its own opens it.
 		await w.page.keyboard.down("Alt");
@@ -326,7 +327,7 @@ test("Escape closes the menu with focus back on its button; the keyboard reaches
 		await expect(popup).toBeVisible();
 		await w.page.keyboard.press("Escape");
 		await expect(popup).toHaveCount(0, { timeout: T });
-		assert.equal(await onButton(), true, "focus is back on the button after the submenu and the menu close");
+		await expect.poll(onButton, { timeout: T, message: "focus is back on the button after the submenu and the menu close" }).toBe(true);
 
 		// Enter runs a command from the keyboard alone: View, then "Show conversation tabs".
 		assert.equal(await nativeChecked(w), false);
