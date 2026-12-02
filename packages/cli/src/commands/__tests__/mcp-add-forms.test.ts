@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough, Readable } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
@@ -9,11 +10,37 @@ import { loadConfig } from '../../config/load.js'
 
 const roots: string[] = []
 const initialCwd = process.cwd()
+const realStdin = Object.getOwnPropertyDescriptor(process, 'stdin')
+const pipes: Readable[] = []
+
+/** Run the next command with this text as standard input, ending the pipe so the read finishes. */
+function piped(text: string): void {
+	const pipe = Object.assign(new PassThrough(), { isTTY: false })
+	pipes.push(pipe)
+	Object.defineProperty(process, 'stdin', { configurable: true, get: () => pipe })
+	pipe.end(text)
+}
+
+/** Run the next command with a standard input that fails, so the read itself is refused. */
+function brokenStdin(): void {
+	const pipe = Object.assign(
+		new Readable({
+			read() {
+				this.destroy(new Error('the pipe broke'))
+			},
+		}),
+		{ isTTY: false },
+	)
+	pipes.push(pipe)
+	Object.defineProperty(process, 'stdin', { configurable: true, get: () => pipe })
+}
 
 afterEach(() => {
 	process.chdir(initialCwd)
 	vi.restoreAllMocks()
 	vi.unstubAllEnvs()
+	if (realStdin) Object.defineProperty(process, 'stdin', realStdin)
+	for (const pipe of pipes.splice(0)) pipe.destroy()
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
 
@@ -159,4 +186,81 @@ it('prints one line for a retired --env or --header spelling and changes nothing
 	expect(header.stderr.trim().split('\n')).toHaveLength(1)
 	expect(header.stderr).toContain("--header 'NAME: VALUE'")
 	expect(existsSync(join(home, 'config.yaml'))).toBe(false)
+})
+
+it('adds a server from one JSON object read from standard input', async () => {
+	const { home, project, invoke } = setup()
+	piped('{"command":"node","args":["stdin.js"],"env":{"A":"1"}}')
+	expect((await invoke('add', 'json', 'piped', '-')).code).toBe(0)
+	piped(
+		'{"type":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer ${T}"}}',
+	)
+	expect((await invoke('add', 'json', 'search', '-')).code).toBe(0)
+	// the same object with a project scope goes to .mcp.json, waiting for approval
+	piped('{"command":"node","args":["shared.js"]}')
+	expect((await invoke('add', 'json', 'shared', '-', '-s', 'project')).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
+		piped: { command: 'node', args: ['stdin.js'], env: { A: '1' } },
+		search: { url: 'https://example.test/mcp', headers: { Authorization: 'Bearer ${T}' } },
+	})
+	expect(readFileSync(join(home, 'config.yaml'), 'utf8')).not.toContain('type:')
+	expect(JSON.parse(readFileSync(join(project, '.mcp.json'), 'utf8'))).toEqual({
+		mcpServers: { shared: { command: 'node', args: ['shared.js'] } },
+	})
+})
+
+it('refuses standard input that is not one JSON object, changing nothing', async () => {
+	const { home, invoke } = setup()
+	for (const text of ['', '   ', '{', '{"command":"node"} trailing', '[{"command":"node"}]']) {
+		piped(text)
+		const result = await invoke('add', 'json', 'bad', '-')
+		expect(result.code, JSON.stringify(text)).toBe(64)
+		expect(result.stderr, JSON.stringify(text)).toContain('one JSON object')
+	}
+	piped('{}')
+	expect((await invoke('add', 'json', 'bad', '-')).code).toBe(64)
+	expect(existsSync(join(home, 'config.yaml'))).toBe(false)
+})
+
+it('checks JSON from standard input with the messages the inline form gives', async () => {
+	const { invoke } = setup()
+	const json = '{"command":"node","url":"https://example.test/mcp"}'
+	const inline = await invoke('add', 'json', 'bad', json)
+	piped(json)
+	const streamed = await invoke('add', 'json', 'bad', '-')
+	expect(inline.code).toBe(64)
+	expect(streamed.code).toBe(64)
+	expect(inline.stderr).toContain('declares both a command and a url')
+	expect(streamed.stderr.trim()).toBe(inline.stderr.trim())
+})
+
+it('refuses an unreadable standard input', async () => {
+	const { home, invoke } = setup()
+	brokenStdin()
+	const result = await invoke('add', 'json', 'bad', '-')
+	expect(result.code).toBe(66)
+	expect(result.stderr).toContain('Could not read standard input')
+	expect(existsSync(join(home, 'config.yaml'))).toBe(false)
+})
+
+it('keeps a server called json reachable with -- when its command ends in -', async () => {
+	const { home, invoke } = setup()
+	// the command after -- belongs to a server named json, and its last argument is a literal -
+	expect((await invoke('add', 'json', '--', 'node', '-')).code).toBe(0)
+	// the same words in the JSON slot read the object from standard input for a server named node
+	piped('{"command":"node","args":["stdin.js"]}')
+	expect((await invoke('add', 'json', 'node', '-')).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
+		json: { command: 'node', args: ['-'] },
+		node: { command: 'node', args: ['stdin.js'] },
+	})
+})
+
+it('treats an explicit -- as the delimiter before the stdin marker', async () => {
+	const { home, invoke } = setup()
+	// `-` after -- is a command for a server called json, not the standard-input marker
+	expect((await invoke('add', 'json', '--', '-')).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
+		json: { command: '-' },
+	})
 })

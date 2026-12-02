@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ALLOWED } from "./log-allowlist.mjs";
 import {
 	createWorld,
 	dispose,
@@ -34,6 +35,17 @@ const ENGINE = "Claude Code";
 const PROVIDER = "openai";
 const PROVIDER_NAME = "OpenAI";
 
+/**
+ * Lines the app logs when the flow breaks something on purpose and the page asks for a read the host
+ * must refuse: it answers that the provider is not set up, the folder is gone, the host is not connected, or
+ * the engine's connection closed, which is what it must say; the page shows the same thing in plain words.
+ */
+const allowing = (...patterns) => [
+	...ALLOWED,
+	...patterns.map((pattern) => ({ source: "main", pattern })),
+];
+const NOT_CONFIGURED = /Error occurred in handler for 'namzu:modelSettings': Error: This provider is not configured\./;
+
 function flow(name, options, body) {
 	test(name, { timeout: 240000 }, async () => {
 		const world = await createWorld(options);
@@ -44,7 +56,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: options.allow });
 			if (options.cleanup) options.cleanup();
 		}
 	});
@@ -85,11 +97,18 @@ async function openModels(w) {
 		timeout: T,
 	});
 }
+/** Settings is a dialog over the frame; closing it shows the box again. */
+const closeSettings = (w) => w.page.getByRole("button", { name: "Close settings" }).click();
 const JARGON = /HTTP|\b[45]\d\d\b|receipt|retained|usage receipt|<html|\{"error"/i;
 
 flow(
 	"a first-timer is told to connect a provider, pastes a key in Settings and can then send",
-	{ noKey: true, noPrefs: true, rules: [{ match: /hello/i, steps: [{ text: "Scripted hello back." }] }] },
+	{
+		noKey: true,
+		noPrefs: true,
+		rules: [{ match: /hello/i, steps: [{ text: "Scripted hello back." }] }],
+		allow: allowing(NOT_CONFIGURED),
+	},
 	async (w) => {
 		await openProject(w);
 		// With nothing connected Namzu starts on the free Zen models, so the box is ready at once:
@@ -144,7 +163,7 @@ flow(
 		assert.deepEqual(leaks, [], "the pasted key is not left anywhere in the window");
 
 		// Back at the project the empty state is gone and a message is answered.
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		await closeSettings(w);
 		await expect(box(w)).toBeVisible({ timeout: T });
 		await expect(
 			w.page.getByRole("heading", { name: "Add an API key or sign in to start" }),
@@ -162,7 +181,7 @@ flow(
 		await w.page.getByRole("button", { name: "Remove the saved API key for OpenAI" }).click();
 		await expect(w.page.getByText("The saved key was removed.")).toBeVisible({ timeout: T });
 		assert.equal(existsSync(stored), false, "the last key leaves no file behind");
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		await closeSettings(w);
 		// The free models are still there, so the box stays ready.
 		await expect(
 			w.page.getByRole("heading", { name: "Add an API key or sign in to start" }),
@@ -172,7 +191,7 @@ flow(
 
 flow(
 	"a malformed paste is caught before it is sent, and Escape puts focus back on the button",
-	{ noKey: true, rules: [] },
+	{ noKey: true, rules: [], allow: allowing(NOT_CONFIGURED) },
 	async (w) => {
 		await openProject(w);
 		await openModels(w);
@@ -392,7 +411,12 @@ flow(
 	},
 );
 
-flow("a project folder deleted while open says so, with the two ways forward", {}, async (w) => {
+flow("a project folder deleted while open says so, with the two ways forward", {
+	allow: allowing(
+		/Error occurred in handler for 'namzu:selectProvider': Error: This folder no longer exists: /,
+		/Error occurred in handler for 'namzu:(readyConversation|madeSessionFiles)': Error: Namzu is not connected to this project\./,
+	),
+}, async (w) => {
 	await openProject(w);
 	await expect(box(w)).toBeVisible({ timeout: T });
 	// The text is typed before the folder goes, and sent with the key the box already has focus
@@ -424,7 +448,10 @@ function projectHostPid(w) {
 
 flow(
 	"a crashed host keeps the conversation on screen, reconnects by itself and clears the error",
-	{ rules: [{ match: /hello/i, steps: [{ text: "Scripted hello back." }] }] },
+	{
+		rules: [{ match: /hello/i, steps: [{ text: "Scripted hello back." }] }],
+		allow: allowing(/Error occurred in handler for 'namzu:(madeSessionFiles|projectPr)': Error: Namzu is not connected to this project\./),
+	},
 	async (w) => {
 		await openProject(w);
 		await sendText(w, "hello there");
@@ -465,7 +492,11 @@ process.exit(1);
 	chmodSync(join(bin, "claude"), 0o755);
 	flow(
 		"an engine that cannot start is named, says what to do, and its button does not stay a skeleton",
-		{ pathPrefix: bin, cleanup: () => rmSync(bin, { recursive: true, force: true }) },
+		{
+			pathPrefix: bin,
+			cleanup: () => rmSync(bin, { recursive: true, force: true }),
+			allow: allowing(/Error occurred in handler for 'namzu:providers': Error: The native engine connection closed\./),
+		},
 		async (w) => {
 			await openProject(w);
 			await expect(box(w)).toBeVisible({ timeout: T });
@@ -500,7 +531,9 @@ flow(
 		rules: [
 			{
 				match: /write the file/i,
+				// A file the conversation has not read is refused before anything asks, so the model reads it first.
 				steps: [
+					{ tool: "read", args: { path: "out.txt" } },
 					{ tool: "write", args: { path: "out.txt", content: "new contents\n" } },
 					{ text: "Wrote out.txt." },
 				],
@@ -510,7 +543,7 @@ flow(
 	async (w) => {
 		await openProject(w);
 		await sendText(w, "write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await expect(card.getByText("This replaces out.txt, which already exists.")).toBeVisible();
 		assert.equal(await card.getByText("This action changes or removes data.").count(), 0);

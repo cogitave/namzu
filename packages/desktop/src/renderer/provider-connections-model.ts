@@ -2,6 +2,7 @@ import type { ProviderConnectionView, ProviderTestResult } from '../shared/proto
 
 /** Plain words for how a provider is connected. Never carries a key. */
 export function connectionStatus(row: ProviderConnectionView): string {
+	if (row.state === 'unknown') return 'Status not known'
 	if (row.state === 'not-connected') return 'Not connected'
 	if (row.state === 'free') return 'Free models, experimental. Zen may refuse them.'
 	switch (row.how) {

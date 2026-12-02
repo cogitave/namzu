@@ -4,7 +4,7 @@
 // the column and is 34 above whatever follows; a reply's paragraphs are 12 apart, a list is a small square
 // 13 in with its text 37 in and 4 between items, inline code is a chip 17 high; the folded row is 28 high
 // with its chevron 7 after the last letter, 12 above the answer; the open block is 8 under it, has a
-// hairline edge, rows 35 high and 20 above the answer; the working row is 28 high with a mark of four
+// hairline edge, rows 36 high and 20 above the answer; the working row is 28 high with a mark of four
 // dots; the plan is one box in the flow under the message; the result line's counts are 13 px; the jump
 // button is a 36 px circle 20 above the dock. Every vertical position is relative to a neighbour (the
 // message's bottom, the row above), never to the window's top. Scripted model, no paid call.
@@ -248,7 +248,7 @@ flow(
 );
 
 flow(
-	"the folded row is 28 high with its chevron 7 after the text and the answer 12 under it; opened, the block is 8 under it with a hairline edge, rows 35 high and the answer 20 under it",
+	"the folded row is 28 high with its chevron 7 after the text and the answer 12 under it; opened, the block is 8 under it with a hairline edge, rows 36 high and the answer 20 under it",
 	{ tabs: "hidden", files: { "notes.txt": "some notes\n", "src/a.ts": "x\n" }, rules: RULES },
 	async (w) => {
 		await openProject(w);
@@ -258,8 +258,9 @@ flow(
 		await settled(w);
 		let m = await measure(w);
 		near(m.trigger.h, 28, "the folded row is 28 high");
-		assert.equal(m.triggerStyle.fs, "15px");
-		assert.equal(m.triggerStyle.lh, "22px");
+		// A finished turn's line is a short label in the interface size, not the reply's reading size.
+		assert.equal(m.triggerStyle.fs, "14px");
+		assert.equal(m.triggerStyle.lh, "20px");
 		assert.equal(m.triggerStyle.color, m.muted, "the sentence is muted");
 		assert.ok(m.chevron.x > m.triggerText.x, "the chevron comes after the text");
 		near(m.chevron.x - m.triggerTextRight, 7, "the chevron starts 7 after the last letter");
@@ -290,7 +291,7 @@ flow(
 		const channels = m.blockStyle.edge.match(/[\d.]+/g).map(Number);
 		near(channels[3], 0.06, "the edge's strength", 0.01);
 		assert.equal(m.rows.length, 2);
-		for (const row of m.rows) near(row.h, 35, "a row is 35 high");
+		for (const row of m.rows) near(row.h, 36, "a row is 36 high");
 		near(m.rows[1].y - m.rows[0].bottom, 1, "rows are divided by a 1 px line");
 		near(m.rowText[0].x - m.block.x, 1 + 12, "the text starts 12 in from the block's edge");
 		assert.equal(m.rowText[0].verb, m.muted, "the verb is muted");
@@ -310,6 +311,8 @@ flow(
 			{
 				match: /withplan/,
 				steps: [
+					// The task tools are loaded on demand: the model asks for them by name before it uses them.
+					{ tool: "search_tools", args: { query: "select:task_create,task_update" } },
 					{ tool: "task_create", args: { subject: "Write the parser", activeForm: "Writing the parser" } },
 					{ tool: "task_create", args: { subject: "Add the tests", activeForm: "Adding the tests" } },
 					{ hold: "withplan", text: "Plan done." },
@@ -444,7 +447,7 @@ flow(
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		await size(w, 1280, 820);
 		await send(w, "Make a change please");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		const accept = card.getByRole("button", { name: "Accept", exact: true });
 		await expect(accept).toBeVisible({ timeout: T });
 		await expect(accept).not.toHaveAttribute("aria-disabled", "true", { timeout: T });
@@ -460,9 +463,11 @@ flow(
 		await newConversation(w);
 		await send(w, "longone");
 		await expect(w.page.getByText("Paragraph 30 of").last()).toBeVisible({ timeout: T });
-		await w.page.locator(".transcript").evaluate((e) => {
-			e.scrollTop = 0;
-		});
+		// The reader scrolls up with the wheel: a scroll the code did not make and no reader asked for is
+		// taken for the browser's own shift and pinned back to the end, so it is not a way to leave it.
+		const at = await w.page.locator(".transcript").boundingBox();
+		await w.page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+		await w.page.mouse.wheel(0, -5000);
 		await expect(w.page.locator(".transcript-latest")).toBeVisible({ timeout: T });
 		await settled(w);
 		m = await measure(w);

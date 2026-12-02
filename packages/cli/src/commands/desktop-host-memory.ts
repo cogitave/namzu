@@ -31,6 +31,7 @@ import {
 	readMemoryBody,
 	updateManagedMemory,
 } from '../memory/manage.js'
+import { temporaryNameFor } from '../temp-name.js'
 
 /** What a saved memory's text may hold when it is edited here. */
 export const MEMORY_TEXT_MAX = 8_000
@@ -99,7 +100,7 @@ export function writeStandingInstructions(
 	// The Namzu home is owner-only when Namzu is the one creating it.
 	mkdirSync(resolveNamzuHome(), { recursive: true, mode: 0o700 })
 	// Written beside the file and moved into place, so a reader never sees half of it.
-	const staging = `${file}.${process.pid}.tmp`
+	const staging = temporaryNameFor(file)
 	try {
 		writeFileSync(staging, text, { encoding: 'utf8', mode: 0o600 })
 		renameSync(staging, file)

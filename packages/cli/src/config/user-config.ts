@@ -13,7 +13,6 @@
  * is copied to `backups/config.yaml.backup.<ms>` first.
  */
 
-import { randomUUID } from 'node:crypto'
 import {
 	closeSync,
 	existsSync,
@@ -38,6 +37,7 @@ import {
 	recoveryCopySentence,
 	withStateFileLock,
 } from '../integrations/state/state-file.js'
+import { temporaryNameFor } from '../temp-name.js'
 
 export interface UserConfigWriteOptions {
 	/** Override the user's home dir (testing). */
@@ -181,7 +181,7 @@ function writePrivateUserConfig(file: string, doc: Document): void {
 	}
 	// The settings as they were, kept in backups/ before they are replaced.
 	backupStateFile(file, { home: parent })
-	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
+	const temp = temporaryNameFor(file)
 	let fd: number | undefined
 	try {
 		fd = openSync(temp, 'wx', 0o600)

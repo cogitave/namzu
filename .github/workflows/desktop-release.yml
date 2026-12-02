@@ -57,6 +57,10 @@ jobs:
   # so the job selects the classic store, proves it, and then reads the saved archive back
   # (check-pal-image.mjs archive) instead of trusting the engine. That an archive of this shape
   # loads in wslc is expected, not yet observed: see "Installing and updating" in docs/cli/desktop.md.
+  #
+  # The installer does not carry the archive. It is renamed here to a name that includes the start of
+  # its digest, published as a release asset of its own by the publish job, and downloaded by the
+  # app the first time a Pal's computer is needed; the installer carries only the manifest.
   image:
     name: Build the Pal computer image
     if: github.ref == 'refs/heads/main'
@@ -98,6 +102,13 @@ jobs:
           node packages/sandbox/local-computer/build-image.mjs --engine docker --stage base \
             --tag namzu-local-computer:2 --format zst --out "$RUNNER_TEMP/pal-computer"
           ls -l "$RUNNER_TEMP/pal-computer"
+
+      # A different archive must never have the name of one already published: installed apps name
+      # the archive they will download, and a release asset is never replaced.
+      - name: Name the archive for the release
+        run: |
+          node packages/desktop/scripts/name-pal-image.mjs "$RUNNER_TEMP/pal-computer"
+          ls -l "$RUNNER_TEMP/pal-computer"
           cat "$RUNNER_TEMP/pal-computer/manifest.json"
 
       # Read the archive back: one image, its config digest is manifest.imageId, its config carries
@@ -111,7 +122,7 @@ jobs:
           name: pal-computer-image
           path: |
             ${{ runner.temp }}/pal-computer/manifest.json
-            ${{ runner.temp }}/pal-computer/namzu-local-computer-2.tar.zst
+            ${{ runner.temp }}/pal-computer/namzu-local-computer-*.tar.zst
           retention-days: 1
           if-no-files-found: error
           # The archive is already compressed.
@@ -165,14 +176,14 @@ jobs:
       - name: Stage the installer project
         run: |
           node packages/desktop/scripts/stage-installer.mjs "$RUNNER_TEMP/stage" \
-            --pal-computer-image "$RUNNER_TEMP/pal-computer/namzu-local-computer-2.tar.zst" \
+            --pal-computer-image "$(ls "$RUNNER_TEMP"/pal-computer/namzu-local-computer-*.tar.zst)" \
             --pal-computer-manifest "$RUNNER_TEMP/pal-computer/manifest.json"
 
       # stage-installer.mjs checks the manifest against the archive; this proves the staged folder
-      # that goes into the installer holds both, byte for byte, no README placeholder, and that the
-      # archive is the image the manifest describes.
-      - name: The staged project carries the Pal computer image
-        run: node packages/desktop/scripts/check-pal-image.mjs archive "$RUNNER_TEMP/stage/extra/pal-computer"
+      # that goes into the installer holds the manifest and nothing else (no archive, no README
+      # placeholder), with the fields the app checks its download against.
+      - name: The staged project carries the Pal computer image manifest only
+        run: node packages/desktop/scripts/check-pal-image.mjs manifest "$RUNNER_TEMP/stage/extra/pal-computer"
 
       - name: Pack the staged project
         run: |
@@ -238,14 +249,14 @@ jobs:
           }
 
       # electron-builder copies extra/pal-computer to resources/pal-computer. The installer is
-      # compressed, so the unpacked build is what proves the image went in. The path is derived from
-      # electron-builder.yml and not yet observed on a runner, so the log lists the real layout first.
-      - name: The unpacked build carries the Pal computer image
+      # compressed, so the unpacked build is what proves what went in: the manifest, and no archive.
+      # The path is derived from electron-builder.yml, so the log lists the real layout first.
+      - name: The unpacked build carries the Pal computer image manifest only
         shell: bash
         working-directory: ${{ runner.temp }}/stage
         run: |
           find out/win-unpacked/resources -maxdepth 3 | head -50
-          node "$GITHUB_WORKSPACE/packages/desktop/scripts/check-pal-image.mjs" files out/win-unpacked/resources/pal-computer
+          node "$GITHUB_WORKSPACE/packages/desktop/scripts/check-pal-image.mjs" manifest out/win-unpacked/resources/pal-computer
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -258,9 +269,63 @@ jobs:
           retention-days: ${{ inputs.dry_run && 7 || 1 }}
           if-no-files-found: error
 
+  # The installer about to be published is installed and started on clean machines first, as
+  # the runner's own account and as a new account whose name has a space and Turkish letters
+  # (packages/desktop/scripts/install-smoke.ps1, the same checks desktop-install-smoke.yml runs on
+  # pull requests). Nothing is published unless both pass, dry run or not.
+  install-smoke:
+    name: Install and start the release installer (${{ matrix.account }})
+    needs: [stage, package]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        account: [plain, turkish]
+    env:
+      VERSION: ${{ needs.stage.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: packages/desktop/scripts
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: desktop-installer
+          path: ${{ runner.temp }}/installer
+
+      - name: The runner's own account installs and starts the app
+        if: matrix.account == 'plain'
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packages\desktop\scripts\install-smoke.ps1 `
+            -Installer "$env:RUNNER_TEMP\installer\Namzu-Setup-$env:VERSION.exe" `
+            -Out C:\smoke\out -Label plain -RequireScreenshot
+          if ($LASTEXITCODE -ne 0) { throw "the install smoke failed ($LASTEXITCODE)" }
+
+      - name: A new account with a space and Turkish letters installs and starts the app
+        if: matrix.account == 'turkish'
+        shell: pwsh
+        run: |
+          .\packages\desktop\scripts\install-smoke-as-user.ps1 `
+            -Installer "$env:RUNNER_TEMP\installer\Namzu-Setup-$env:VERSION.exe" `
+            -SmokeScript "$PWD\packages\desktop\scripts\install-smoke.ps1" `
+            -Out C:\smoke\out
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-install-smoke-${{ matrix.account }}
+          path: C:\smoke\out
+          retention-days: 7
+          if-no-files-found: warn
+
   publish:
     name: Publish to the rolling release
-    needs: [stage, package]
+    needs: [image, stage, package, install-smoke]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -282,6 +347,11 @@ jobs:
         with:
           name: desktop-installer
           path: installer
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pal-computer-image
+          path: pal-computer
 
       # latest.yml is what every install trusts, and its sha512 is the only integrity check, so the
       # files are proven to agree before anything is uploaded.
@@ -343,6 +413,27 @@ jobs:
             --installer "installer/Namzu-Setup-$VERSION.exe" \
             --out "$RUNNER_TEMP/release-notes.md"
 
+      # The Pal computer image goes first of all: an installer on the feed names an archive that must
+      # already be there. A name is never reused for different bytes (it includes the start of the
+      # archive's digest), so an asset that is already there must be the same size or the job stops.
+      - name: Upload the Pal computer image, never over another one
+        working-directory: pal-computer
+        run: |
+          archive="$(ls namzu-local-computer-*.tar.zst)"
+          size="$(stat -c %s "$archive")"
+          onfeed="$(gh release view "$FEED_TAG" --json assets --jq ".assets[] | select(.name == \"$archive\") | .size")"
+          if [ -n "$onfeed" ]; then
+            if [ "$onfeed" != "$size" ]; then
+              echo "$archive is on $FEED_TAG with $onfeed bytes, this one has $size; refusing to continue." >&2
+              exit 1
+            fi
+            echo "$archive is already on $FEED_TAG."
+          else
+            gh release upload "$FEED_TAG" "$archive"
+          fi
+          cp manifest.json "${archive%.tar.zst}.manifest.json"
+          gh release upload "$FEED_TAG" --clobber "${archive%.tar.zst}.manifest.json"
+
       # The installer and its blockmap go first and latest.yml last, so the feed never names a file
       # that is not there yet. Older blockmaps stay on the release for differential updates.
       - name: Upload the installer, then the feed file
@@ -366,4 +457,16 @@ jobs:
                 echo "Removing $old"
                 gh release delete-asset "$FEED_TAG" "Namzu-Setup-$old.exe" --yes
                 gh release delete-asset "$FEED_TAG" "Namzu-Setup-$old.exe.blockmap" --yes || true
+              done
+
+      # An installer on the feed names one image archive. The previous installer is kept, so the two
+      # newest archives are kept with it; older ones (and their manifests) are removed.
+      - name: Remove Pal computer images no kept installer names
+        run: |
+          gh release view "$FEED_TAG" --json assets \
+            --jq '[.assets[] | select(.name | test("^namzu-local-computer-.*\\.tar\\.zst$"))] | sort_by(.createdAt) | reverse | .[2:][] | .name' \
+            | while read -r old; do
+                echo "Removing $old"
+                gh release delete-asset "$FEED_TAG" "$old" --yes
+                gh release delete-asset "$FEED_TAG" "${old%.tar.zst}.manifest.json" --yes || true
               done

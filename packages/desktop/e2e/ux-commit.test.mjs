@@ -32,6 +32,8 @@ function repoWorld(options = {}) {
 		files: { "b.txt": "one\n", "notes.txt": "one\n" },
 		rules: [{ match: /make the file/i, steps: [{ tool: "write", args: { path: "added.txt", content: "one\ntwo\n" } }, { text: "Made the file." }] }],
 		seed: (w) => {
+			// The check before a turn may end is off unless the project asks for it; this flow is about that check.
+			writeFileSync(join(w.project, "namzu.config.json"), JSON.stringify({ sandbox: { enabled: false }, limits: { doneGate: true } }));
 			git(w.project, "init", "-q", "-b", "trunk");
 			git(w.project, "config", "user.name", "Fixture");
 			git(w.project, "config", "user.email", "fixture@example.invalid");
@@ -48,7 +50,7 @@ const dialog = (w) => w.page.locator("[data-commit-dialog]");
 
 async function makeTheFile(w) {
 	await send(w, "make the file");
-	const accept = w.page.getByRole("region", { name: "Tool approval" }).getByRole("button", { name: "Accept", exact: true });
+	const accept = w.page.getByRole("region", { name: "Permission to act" }).getByRole("button", { name: "Accept", exact: true });
 	await accept.click({ timeout: T }).catch(() => {});
 	await expect(w.page.getByText(AUDIT).first()).toBeVisible({ timeout: T });
 	await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });

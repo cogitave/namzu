@@ -144,6 +144,9 @@ interface Entry {
 	release?: () => void
 }
 
+/** What the host says to a write or resize for a terminal whose program has ended. */
+const ENDED_TERMINAL = 'That terminal has ended.'
+
 /** How much of a watched terminal's output is kept for its owner. */
 const TAIL_CHARS = 4_000
 
@@ -463,7 +466,10 @@ export class TerminalHub {
 	}
 
 	async detach(tabId: string, viewerId: string, windowId: string): Promise<void> {
-		const entry = this.get(tabId)
+		// A view that lets go of a terminal that is already gone has nothing left to detach from.
+		terminalHostId(tabId)
+		const entry = this.entries.get(tabId)
+		if (!entry) return
 		const id = viewer(viewerId)
 		if (entry.viewers.get(id) !== windowId) return
 		entry.viewers.delete(id)
@@ -479,7 +485,7 @@ export class TerminalHub {
 			data.length > TERMINAL_VIEW_LIMITS.maxWrite
 		)
 			throw new Error('Invalid terminal input.')
-		if (!entry.client || !entry.hostId) throw new Error('That terminal has ended.')
+		if (!entry.client || !entry.hostId) throw new Error(ENDED_TERMINAL)
 		entry.lastInputAt = this.options.clock.now()
 		await entry.client.write(entry.hostId, id, data)
 	}
@@ -491,7 +497,8 @@ export class TerminalHub {
 		cols: number,
 		rows: number,
 	): Promise<void> {
-		const { entry, id } = this.view(tabId, viewerId, windowId)
+		terminalHostId(tabId)
+		const id = viewer(viewerId)
 		const width = integer(cols, TERMINAL_VIEW_LIMITS.minCols, TERMINAL_VIEW_LIMITS.maxCols, 'width')
 		const height = integer(
 			rows,
@@ -499,9 +506,20 @@ export class TerminalHub {
 			TERMINAL_VIEW_LIMITS.maxRows,
 			'height',
 		)
-		if (!entry.client || !entry.hostId) return
+		// A size change is the last thing a view sends before it goes: when the terminal has been
+		// closed, has ended, or was handed to another window while it was in flight, there is nothing
+		// left to resize and nobody to tell, so it is answered with nothing rather than refused.
+		const entry = this.entries.get(tabId)
+		if (!entry || entry.viewers.get(id) !== windowId) return
+		if (!entry.client || !entry.hostId || entry.view.status !== 'running') return
 		entry.lastInputAt = this.options.clock.now()
-		await entry.client.resize(entry.hostId, id, width, height)
+		try {
+			await entry.client.resize(entry.hostId, id, width, height)
+		} catch (error) {
+			// The program ended between the check above and the host's answer.
+			if (error instanceof Error && error.message === ENDED_TERMINAL) return
+			throw error
+		}
 	}
 
 	private view(tabId: string, viewerId: string, windowId: string) {

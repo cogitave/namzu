@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TLSSocket, type Server as TlsServer, createServer as createTlsServer } from 'node:tls'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { type FirecrackerTransportTiming, VsockAgentTransport, __framing } from '../transport.js'
 
@@ -64,9 +64,33 @@ let sockPath: string
 let server: Server | undefined
 let agent: AgentModule
 
+/**
+ * Every socket a test server accepted and has not seen close. `net.Server.close`
+ * waits for each open connection, so a test that fails (or just returns) with a
+ * connection still up would leave the next `afterEach` hanging until its hook
+ * timeout, and every test behind it would fail with it. Teardown destroys these
+ * first.
+ */
+const liveSockets = new Set<Socket>()
+
+function trackConnections<T extends Server | TlsServer>(s: T): T {
+	s.on('connection', (socket: Socket) => {
+		liveSockets.add(socket)
+		socket.once('close', () => liveSockets.delete(socket))
+	})
+	return s
+}
+
+/** Destroy every tracked connection, then close the server. */
+function closeServer(s: Server | TlsServer): Promise<void> {
+	for (const socket of liveSockets) socket.destroy()
+	liveSockets.clear()
+	return new Promise<void>((resolve) => s.close(() => resolve()))
+}
+
 function startAgentServer(connHandler: (s: Socket) => void): Promise<Server> {
 	return new Promise((resolve, reject) => {
-		const s = createServer(connHandler)
+		const s = trackConnections(createServer(connHandler))
 		s.on('error', reject)
 		s.listen(sockPath, () => resolve(s))
 	})
@@ -128,7 +152,7 @@ beforeEach(() => {
 
 afterEach(async () => {
 	if (server) {
-		await new Promise<void>((r) => server?.close(() => r()))
+		await closeServer(server)
 		server = undefined
 	}
 	rmSync(workDir, { recursive: true, force: true })
@@ -353,16 +377,19 @@ describe.skipIf(IS_WINDOWS)('VsockAgentTransport over a unix-socket loopback age
 	})
 
 	it('fits a connected peer that never replies inside the readiness deadline', async () => {
-		let peerClosed = false
-		server = createServer((socket) => {
-			// Accept and read the framed health request, but never answer it.
-			// The readiness owner must destroy this socket at its own deadline,
-			// rather than inheriting the transport's 60-second idle default.
-			socket.resume()
-			socket.once('close', () => {
-				peerClosed = true
-			})
+		let resolvePeerClosed: (() => void) | undefined
+		const peerClosedEvent = new Promise<void>((resolve) => {
+			resolvePeerClosed = resolve
 		})
+		server = trackConnections(
+			createServer((socket) => {
+				// Accept and read the framed health request, but never answer it.
+				// The readiness owner must destroy this socket at its own deadline,
+				// rather than inheriting the transport's 60-second idle default.
+				socket.resume()
+				socket.once('close', () => resolvePeerClosed?.())
+			}),
+		)
 		await new Promise<void>((resolve, reject) => {
 			server?.once('error', reject)
 			server?.listen(sockPath, resolve)
@@ -373,7 +400,8 @@ describe.skipIf(IS_WINDOWS)('VsockAgentTransport over a unix-socket loopback age
 		)
 
 		await expect(transport.waitForReady(30, 5)).rejects.toThrow(/did not become ready/)
-		await vi.waitFor(() => expect(peerClosed).toBe(true))
+		// The server's own close event, not a poll: a genuine hang is caught by the test timeout.
+		await peerClosedEvent
 	})
 
 	it('surfaces an exec error event as a thrown error', async () => {
@@ -545,7 +573,7 @@ describe.skipIf(IS_WINDOWS)('VsockAgentTransport over a unix-socket loopback age
 		// 2. Simulate a resume: the FC vsock driver closes all connections
 		//    and the listener is gone until the agent re-LISTENs. Tear the
 		//    server down entirely.
-		await new Promise<void>((r) => server?.close(() => r()))
+		await closeServer(server)
 		server = undefined
 
 		// 3. Kick off an exec WHILE the agent is still down. The dialer's
@@ -788,22 +816,49 @@ describe.skipIf(process.platform !== 'linux')(
 				size: { cols: 101, rows: 31 },
 			})
 			let output = ''
+			// Waiters resolve from the data event itself; nothing here races a
+			// clock, so a loaded host only makes the test slower, and a real
+			// hang is left to the per-test timeout.
+			const waiters = new Set<() => void>()
 			const unsubscribe = terminal.onData((chunk) => {
 				output += chunk
+				for (const check of [...waiters]) check()
 			})
+			const until = (pattern: RegExp): Promise<void> =>
+				new Promise<void>((resolve) => {
+					const check = (): void => {
+						if (!pattern.test(output)) return
+						waiters.delete(check)
+						resolve()
+					}
+					waiters.add(check)
+					check()
+				})
 
-			terminal.write(
-				'if [ -t 0 ] && [ -t 1 ]; then echo __REAL_PTY__; else echo __NOT_A_PTY__; fi; stty size\n',
-			)
-			await vi.waitFor(() => expect(output).toContain('__REAL_PTY__'))
-			await vi.waitFor(() => expect(output).toContain('31 101'))
+			try {
+				// The terminal echoes what is typed, so a marker written out in
+				// the command line would match the echo and prove nothing. Each
+				// marker is typed split by an empty quote pair and only the
+				// shell's own output joins it.
+				terminal.write(
+					"if [ -t 0 ] && [ -t 1 ]; then echo __REAL_''PTY__; else echo __NOT_A_''PTY__; fi; stty size; echo __SIZED_''ONE__\n",
+				)
+				await until(/__SIZED_ONE__/)
+				expect(output).toMatch(/__REAL_PTY__/)
+				expect(output).not.toContain('__NOT_A_PTY__')
+				expect(output).toMatch(/\b31 101\b/)
 
-			terminal.resize({ cols: 120, rows: 40 })
-			terminal.write('sleep 0.1; stty size; echo __RESIZED__; exit 7\n')
-			await vi.waitFor(() => expect(output).toContain('__RESIZED__'))
-			await vi.waitFor(() => expect(output).toContain('40 120'))
-			await expect(terminal.exited).resolves.toMatchObject({ exitCode: 7 })
-			unsubscribe()
+				terminal.resize({ cols: 120, rows: 40 })
+				terminal.write("sleep 0.1; stty size; echo __RESIZED_''ONE__; exit 7\n")
+				await until(/__RESIZED_ONE__/)
+				expect(output).toMatch(/\b40 120\b/)
+				await expect(terminal.exited).resolves.toMatchObject({ exitCode: 7 })
+			} finally {
+				unsubscribe()
+				// Stop the shell even when an assertion above threw, so the agent
+				// connection does not outlive the test (a no-op once it exited).
+				terminal.kill()
+			}
 		})
 	},
 )
@@ -928,50 +983,52 @@ function startMtlsRelay(agentSockPath: string, listenPort = 0): Promise<RelayHan
 	})
 
 	return new Promise<RelayHandle>((resolve, reject) => {
-		const server = createTlsServer(
-			{
-				requestCert: true,
-				rejectUnauthorized: true,
-				ca: CA_CRT,
-				cert: SERVER_CRT,
-				key: SERVER_KEY,
-				minVersion: 'TLSv1.3',
-			},
-			(tlsSock: TLSSocket) => {
-				// Read exactly the `SANDBOX <id>\n` preamble line, then bridge.
-				let pre = Buffer.alloc(0)
-				const onPreambleData = (chunk: Buffer) => {
-					pre = Buffer.concat([pre, chunk])
-					const nl = pre.indexOf(0x0a)
-					if (nl < 0) return
-					tlsSock.removeListener('data', onPreambleData)
-					// Pause + unshift any post-preamble bytes so flowing-mode
-					// data is not dropped between removing this listener and
-					// attaching the pipe (the framed request can arrive in the
-					// same OR a later chunk). `pipe` resumes the stream.
-					tlsSock.pause()
-					const line = pre.subarray(0, nl).toString('utf8')
-					const rest = pre.subarray(nl + 1)
-					if (rest.length > 0) tlsSock.unshift(rest)
-					const m = /^SANDBOX (.+)$/.exec(line)
-					const id = m?.[1]
-					if (id === undefined) {
-						tlsSock.destroy()
-						return
+		const server = trackConnections(
+			createTlsServer(
+				{
+					requestCert: true,
+					rejectUnauthorized: true,
+					ca: CA_CRT,
+					cert: SERVER_CRT,
+					key: SERVER_KEY,
+					minVersion: 'TLSv1.3',
+				},
+				(tlsSock: TLSSocket) => {
+					// Read exactly the `SANDBOX <id>\n` preamble line, then bridge.
+					let pre = Buffer.alloc(0)
+					const onPreambleData = (chunk: Buffer) => {
+						pre = Buffer.concat([pre, chunk])
+						const nl = pre.indexOf(0x0a)
+						if (nl < 0) return
+						tlsSock.removeListener('data', onPreambleData)
+						// Pause + unshift any post-preamble bytes so flowing-mode
+						// data is not dropped between removing this listener and
+						// attaching the pipe (the framed request can arrive in the
+						// same OR a later chunk). `pipe` resumes the stream.
+						tlsSock.pause()
+						const line = pre.subarray(0, nl).toString('utf8')
+						const rest = pre.subarray(nl + 1)
+						if (rest.length > 0) tlsSock.unshift(rest)
+						const m = /^SANDBOX (.+)$/.exec(line)
+						const id = m?.[1]
+						if (id === undefined) {
+							tlsSock.destroy()
+							return
+						}
+						resolvePreamble(id)
+						// 1 inbound mTLS conn -> 1 FRESH local agent connect (the
+						// resume-survival invariant the relay must preserve).
+						const upstream = netConnect({ path: agentSockPath })
+						upstream.on('error', () => tlsSock.destroy())
+						tlsSock.on('error', () => upstream.destroy())
+						upstream.once('connect', () => {
+							tlsSock.pipe(upstream)
+							upstream.pipe(tlsSock)
+						})
 					}
-					resolvePreamble(id)
-					// 1 inbound mTLS conn -> 1 FRESH local agent connect (the
-					// resume-survival invariant the relay must preserve).
-					const upstream = netConnect({ path: agentSockPath })
-					upstream.on('error', () => tlsSock.destroy())
-					tlsSock.on('error', () => upstream.destroy())
-					upstream.once('connect', () => {
-						tlsSock.pipe(upstream)
-						upstream.pipe(tlsSock)
-					})
-				}
-				tlsSock.on('data', onPreambleData)
-			},
+					tlsSock.on('data', onPreambleData)
+				},
+			),
 		)
 		server.on('error', reject)
 		server.listen(listenPort, '127.0.0.1', () => {
@@ -995,12 +1052,14 @@ describe.skipIf(IS_WINDOWS)('VsockAgentTransport mtls arm over a TLS loopback re
 	let relay: RelayHandle | undefined
 
 	afterEach(async () => {
+		// closeServer destroys every tracked connection first, so a test that
+		// failed with a connection open cannot make these closes wait forever.
 		if (relay) {
-			await new Promise<void>((r) => relay?.server.close(() => r()))
+			await closeServer(relay.server)
 			relay = undefined
 		}
 		if (agentServer) {
-			await new Promise<void>((r) => agentServer?.close(() => r()))
+			await closeServer(agentServer)
 			agentServer = undefined
 		}
 	})

@@ -84,7 +84,7 @@ await import(${JSON.stringify(`file://${BIN}`)})
 })
 afterAll(async () => {
 	await new Promise((done) => models.close(done))
-	rmSync(root, { recursive: true, force: true })
+	rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 class Screen {
@@ -108,6 +108,9 @@ class Screen {
 		return rows
 	}
 
+	/** Resolves once the terminal's process has exited, so its files are no longer being written. */
+	exited: Promise<void> = Promise.resolve()
+
 	start(): void {
 		const pty = spawn(process.execPath, [entry], {
 			name: 'xterm-256color',
@@ -129,6 +132,7 @@ class Screen {
 			},
 		})
 		this.pty = pty
+		this.exited = new Promise<void>((resolve) => pty.onExit(() => resolve()))
 		pty.onData((data) => {
 			this.raw += data
 			this.term.write(data, () => {
@@ -144,18 +148,22 @@ class Screen {
 		}
 	}
 
-	kill(): void {
+	/** Stop the terminal and wait for its process to exit before anything removes its home. */
+	async kill(): Promise<void> {
 		try {
 			this.pty?.kill()
 		} catch {
 			// already gone
 		}
+		await this.exited
 	}
 }
 
 describe('a terminal answer that comes after Ink stopped waiting for it', () => {
 	let t: Screen | undefined
-	afterEach(() => t?.kill())
+	afterEach(async () => {
+		await t?.kill()
+	})
 
 	it(
 		'is not typed into the message box, and typing after it is not disturbed',

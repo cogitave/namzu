@@ -264,6 +264,7 @@ import {
 	resolveOutput,
 	saveOutputCopy,
 } from './session-output.js'
+import { isSignedOutRefusal } from './signed-out.js'
 import {
 	ConversationHostChangedError,
 	SupersededConversationSettingsError,
@@ -318,12 +319,12 @@ interface LiveInputReceipt {
 	options?: Omit<DesktopSendOptions, 'attachmentIds'>
 	draftRevision: number
 }
-interface LiveInputStatus {
+export interface LiveInputStatus {
 	available: boolean
 	scopeId?: string
 	inputs: { id: string; status: 'pending' | 'delivered' }[]
 }
-function readLiveInputStatus(value: unknown): LiveInputStatus {
+export function readLiveInputStatus(value: unknown): LiveInputStatus {
 	if (!value || typeof value !== 'object' || Array.isArray(value))
 		throw new Error('Namzu returned an invalid live input status.')
 	const row = value as Record<string, unknown>
@@ -332,19 +333,29 @@ function readLiveInputStatus(value: unknown): LiveInputStatus {
 		(row.scopeId !== undefined &&
 			(typeof row.scopeId !== 'string' || !row.scopeId || row.scopeId.length > 400)) ||
 		!Array.isArray(row.inputs) ||
-		row.inputs.length > 20 ||
-		row.inputs.some(
-			(item) =>
-				!item ||
-				typeof item !== 'object' ||
-				typeof item.id !== 'string' ||
-				!item.id ||
-				item.id.length > 400 ||
-				!['pending', 'delivered'].includes(item.status),
-		)
+		row.inputs.length > 20
 	)
 		throw new Error('Namzu returned an invalid live input status.')
-	return row as unknown as LiveInputStatus
+	// An input this reader cannot use, or one in a state a newer engine added, is left out. A
+	// message that is not listed is treated as not confirmed, never as delivered.
+	const inputs: LiveInputStatus['inputs'] = []
+	for (const item of row.inputs) {
+		if (
+			!item ||
+			typeof item !== 'object' ||
+			typeof item.id !== 'string' ||
+			!item.id ||
+			item.id.length > 400 ||
+			(item.status !== 'pending' && item.status !== 'delivered')
+		)
+			continue
+		inputs.push({ id: item.id, status: item.status })
+	}
+	return {
+		available: row.available,
+		...(typeof row.scopeId === 'string' ? { scopeId: row.scopeId } : {}),
+		inputs,
+	}
 }
 interface OwnedAttachment extends AdmittedAttachment {
 	ownerId: string
@@ -617,7 +628,14 @@ export class Operator {
 	palCommunication(sessionId: string, palId: string) {
 		return this.communication.read(sessionId, palId)
 	}
-	palInbox(sessionId: string, palId: string) {
+	/**
+	 * The renderer asks as soon as it shows a Pal conversation, which can be before main has finished
+	 * opening it (or after it closed). Nothing has been sent from a conversation that is not open, so
+	 * the answer is an empty inbox, not an error that the handler would log; the renderer asks again
+	 * when a turn starts or ends.
+	 */
+	async palInbox(sessionId: string, palId: string) {
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) return []
 		return this.communication.inbox(sessionId, palId)
 	}
 	updatePalPermission(sessionId: string, palId: string, change: PalPermissionChange) {
@@ -1095,7 +1113,15 @@ export class Operator {
 	}
 	async listPals(): Promise<PalView[]> {
 		const client = await this.registry()
-		const pals = (await client.request('namzu/pals/list')) as PalView[]
+		let pals: PalView[]
+		try {
+			pals = (await client.request('namzu/pals/list')) as PalView[]
+		} catch (error) {
+			// Nobody signed in is where a fresh install starts: there are no Pals to show, and that is
+			// not a failure. A real fault (engine down, network) still throws.
+			if (isSignedOutRefusal(error, 'pals')) return []
+			throw error
+		}
 		if (!Array.isArray(pals)) throw new Error('Namzu returned an invalid Pal list.')
 		const available = pals.filter((pal) => !this.deletedPals.has(pal.id))
 		for (const pal of available) this.palRecords.set(pal.id, pal)
@@ -4156,7 +4182,15 @@ export class Operator {
 	async scheduleJobs(): Promise<ScheduleJobsView | null> {
 		const client = await this.scheduleClient()
 		if (!client) return null
-		const answer = readScheduleJobs(await client.request(SCHEDULE_METHODS.jobs, {}))
+		let reply: unknown
+		try {
+			reply = await client.request(SCHEDULE_METHODS.jobs, {})
+		} catch (error) {
+			// Signed out: no jobs to list yet, which the page already shows as an empty schedule.
+			if (isSignedOutRefusal(error, 'schedule')) return { v: 1, jobs: [], problems: [] }
+			throw error
+		}
+		const answer = readScheduleJobs(reply)
 		if (!answer)
 			throw new Error('Namzu answered the scheduled jobs question in a way this app cannot read.')
 		return answer
@@ -4472,12 +4506,23 @@ export class Operator {
 	}
 	/** Result files the conversation's turns made by running something, with the turn that made each. */
 	async madeSessionFiles(sessionId: string): Promise<{ path: string; turn: number }[]> {
+		// A conversation the host has not opened yet has made nothing; the window asks again once it is.
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) {
+			this.assertConversationAvailable(sessionId)
+			return []
+		}
 		this.outputAccess(sessionId)
 		// A turn still ending has its scan under way; wait for it, so a pull right after sees it.
 		await this.madeScans.get(sessionId)?.settled
 		return (this.madeScans.get(sessionId)?.made ?? []).map(({ path, turn }) => ({ path, turn }))
 	}
 	async describeSessionOutputs(sessionId: string, paths: string[]): Promise<OutputDetail[]> {
+		// The sizes are a tooltip: a conversation the host has not opened (or has let go of) has none to
+		// give, and the window asks again when its list changes, so this is an empty answer, not a failure.
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) {
+			this.assertConversationAvailable(sessionId)
+			return []
+		}
 		return describeOutputs(this.outputAccess(sessionId), paths, {
 			stat: async (path) => {
 				try {
@@ -5656,6 +5701,15 @@ export class Operator {
 		return projectDraftOwner(ownerId)?.projectId ?? this.draftSession(ownerId).view.projectId
 	}
 	attachments(ownerId: string): AttachmentView[] {
+		// A conversation the host has not opened yet has no draft files to list.
+		if (
+			typeof ownerId === 'string' &&
+			!projectDraftOwner(ownerId) &&
+			!this.conversations.has(ownerId)
+		) {
+			this.assertConversationAvailable(ownerId)
+			return []
+		}
 		this.attachmentProject(ownerId)
 		return [...this.attachmentFiles.values()]
 			.filter((file) => file.ownerId === ownerId && file.draft)

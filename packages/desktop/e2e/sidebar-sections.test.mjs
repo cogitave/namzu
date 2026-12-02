@@ -141,13 +141,15 @@ test("Pals have no group up to three, a foldable one at four, and Recents never 
 		rules.push({
 			match: /ask the pal/i,
 			steps: [
+				// The tool is deferred until it is asked for by name, so the model loads it first.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: "Please summarise the README." } },
 				{ text: "I sent your Pal the request." },
 			],
 		});
 		await w.page.getByRole("button", { name: "New conversation" }).first().click();
 		await send(w, "Ask the Pal to summarise the README");
-		const approval = w.page.getByRole("region", { name: "Tool approval" });
+		const approval = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(approval).toBeVisible({ timeout: T });
 		await approval.getByRole("button", { name: /Accept/ }).click();
 		const dot = section(w, "Pals").locator("[data-attention]");

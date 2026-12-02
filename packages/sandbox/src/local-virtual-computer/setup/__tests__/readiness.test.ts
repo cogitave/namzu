@@ -187,15 +187,23 @@ describe('inspectWslcReadiness without probe', () => {
 		expect(readiness.image.bundled).toEqual({
 			manifestPath: bundle.manifestPath,
 			archivePath: bundle.archivePath,
+			archivePresent: true,
 		})
 	})
 
-	it('offers no bundled image when the archive is missing or the manifest is invalid', async () => {
+	it('keeps the manifest when the archive is missing, and says the archive is absent', async () => {
 		const bundle = await writeBundle(directory, Buffer.from('x'), 'f'.repeat(64))
 		await rm(bundle.archivePath)
 		expect(
 			(await inspect({}, { manifestPath: bundle.manifestPath })).readiness.image.bundled,
-		).toBeUndefined()
+		).toEqual({
+			manifestPath: bundle.manifestPath,
+			archivePath: bundle.archivePath,
+			archivePresent: false,
+		})
+	})
+
+	it('offers no bundled image when the manifest is missing or invalid', async () => {
 		expect(
 			(await inspect({}, { manifestPath: `${directory}/nope.json` })).readiness.image.bundled,
 		).toBeUndefined()

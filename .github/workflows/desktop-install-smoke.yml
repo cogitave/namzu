@@ -1,0 +1,201 @@
+# Proves that the Windows installer of Namzu Desktop installs and starts on a clean Windows machine.
+# Nothing else in CI installs the NSIS installer or starts the packed app, which is how Desktop 0.8.14
+# shipped an app that stopped at start with ERR_MODULE_NOT_FOUND ('zod' from app.asar).
+#
+#   stage          (Linux)    builds the workspace and stages the installer project, with no Pal image manifest
+#   package        (Windows)  runs electron-builder on it: the same unsigned NSIS build desktop-release.yml makes
+#   install-smoke  (Windows, one fresh machine per account)
+#                             installs per user with /S, starts the installed Namzu.exe with a throwaway
+#                             Namzu home and the network off, waits on the app's own log events, takes a
+#                             screenshot, stops the app by its process id, uninstalls
+#     plain     the runner's own account
+#     turkish   a new standard local account named "Test Kullan<dotless i>c<dotless i> <S cedilla>", run with
+#               its profile loaded, so the install folder and app data path hold a space and Turkish letters
+#
+# The stage and package steps repeat desktop-release.yml's on purpose and must follow it: the installer
+# the gate installs has to be the one a release would publish. The only difference is the Pal computer
+# image manifest, which is left out (the image job is a docker build the install does not depend on;
+# the installer carries the manifest only, and the app downloads the archive on first use, which
+# this smoke never reaches). It publishes
+# nothing and has a read-only token. The checks themselves are in packages/desktop/scripts/install-smoke.ps1.
+# Not part of the ci.yml/release.yml gate parity. Actions are pinned to the same commit SHAs as
+# desktop-release.yml.
+name: Desktop install smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/desktop/**'
+      - 'packages/sdk/**'
+      - 'packages/cli/**'
+      - 'packages/computer-use/**'
+      - 'pnpm-lock.yaml'
+      - 'scripts/kernel/**'
+      - '.github/workflows/desktop-install-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/desktop/**'
+      - 'packages/sdk/**'
+      - 'packages/cli/**'
+      - 'packages/computer-use/**'
+      - 'pnpm-lock.yaml'
+      - 'scripts/kernel/**'
+      - '.github/workflows/desktop-install-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-install-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep equal to desktop-release.yml.
+  ELECTRON_BUILDER_VERSION: 26.17.0
+
+jobs:
+  stage:
+    name: Stage the installer project
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      electron: ${{ steps.version.outputs.electron }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        run: |
+          echo "version=$(node -p "require('./packages/desktop/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "electron=$(node -p "require('./packages/desktop/package.json').devDependencies.electron")" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm -r build
+
+      - name: Stage the installer project
+        run: node packages/desktop/scripts/stage-installer.mjs "$RUNNER_TEMP/stage"
+
+      - name: Pack the staged project
+        run: tar -czf "$RUNNER_TEMP/stage.tgz" -C "$RUNNER_TEMP/stage" .
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: smoke-stage
+          path: ${{ runner.temp }}/stage.tgz
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  package:
+    name: Windows installer
+    needs: stage
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      VERSION: ${{ needs.stage.outputs.version }}
+      ELECTRON: ${{ needs.stage.outputs.electron }}
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: smoke-stage
+          path: ${{ runner.temp }}
+
+      - name: Unpack the staged project and install electron-builder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\stage" | Out-Null
+          tar -xzf "$env:RUNNER_TEMP\stage.tgz" -C "$env:RUNNER_TEMP\stage"
+          if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\tools" | Out-Null
+          Push-Location "$env:RUNNER_TEMP\tools"
+          npm install --save-exact --ignore-scripts --no-audit --no-fund "electron-builder@$env:ELECTRON_BUILDER_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          Pop-Location
+
+      - name: Build the NSIS installer (unsigned)
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/stage
+        run: |
+          node "$env:RUNNER_TEMP\tools\node_modules\electron-builder\cli.js" --win nsis --x64 --publish never --config electron-builder.yml "--config.electronVersion=$env:ELECTRON"
+          if ($LASTEXITCODE -ne 0) { throw 'electron-builder failed' }
+          Get-ChildItem out
+          if (-not (Test-Path "out\Namzu-Setup-$env:VERSION.exe")) { throw "missing out\Namzu-Setup-$env:VERSION.exe" }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: smoke-installer
+          path: ${{ runner.temp }}/stage/out/Namzu-Setup-${{ needs.stage.outputs.version }}.exe
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  install-smoke:
+    name: Install and start (${{ matrix.account }})
+    needs: [stage, package]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        account: [plain, turkish]
+    env:
+      VERSION: ${{ needs.stage.outputs.version }}
+    steps:
+      # Only the smoke scripts; the machine has nothing of the repository's build.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: packages/desktop/scripts
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: smoke-installer
+          path: ${{ runner.temp }}/installer
+
+      - name: The runner's own account installs and starts the app
+        if: matrix.account == 'plain'
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File packages\desktop\scripts\install-smoke.ps1 `
+            -Installer "$env:RUNNER_TEMP\installer\Namzu-Setup-$env:VERSION.exe" `
+            -Out C:\smoke\out -Label plain -RequireScreenshot
+          if ($LASTEXITCODE -ne 0) { throw "the install smoke failed ($LASTEXITCODE)" }
+
+      - name: A new account with a space and Turkish letters installs and starts the app
+        if: matrix.account == 'turkish'
+        shell: pwsh
+        run: |
+          .\packages\desktop\scripts\install-smoke-as-user.ps1 `
+            -Installer "$env:RUNNER_TEMP\installer\Namzu-Setup-$env:VERSION.exe" `
+            -SmokeScript "$PWD\packages\desktop\scripts\install-smoke.ps1" `
+            -Out C:\smoke\out
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: install-smoke-${{ matrix.account }}
+          path: C:\smoke\out
+          retention-days: 7
+          if-no-files-found: warn

@@ -9,9 +9,17 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { ALLOWED } from "./log-allowlist.mjs";
 import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
+const OPEN_FIRST = [
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:describeSessionOutputs': Error: Open this conversation first\./,
+		reason: "The page is reloaded while its outputs read is in flight; the host says nothing is open for it and the new page asks again.",
+	},
+];
 /** What the model says when the kernel reminds it, once, that the files it wrote were not checked. */
 const AUDIT = "I did not run a check: it is a plain text file.";
 const SHOTS = resolve(repoRoot, "research/sess-panel-20261117");
@@ -75,14 +83,14 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await toggle.click();
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await expect(toggle).toHaveAttribute("aria-pressed", "true");
-		assert.deepEqual(await sections(w), ["Environment", "Context", "Tool servers", "Changes", "Background tasks"]);
+		assert.deepEqual(await sections(w), ["Environment", "Context", "Tool servers", "Sources", "Changes", "Background tasks"]);
 		// Environment: the host, the folder, the branch.
 		const env = panel(w).locator('[aria-label="Environment"]');
 		await expect(env).toContainText("This computer");
 		await expect(env).toContainText("project");
 		await expect(env).toContainText("trunk", { timeout: T });
 		// Context is never a made-up zero.
-		await expect(w.page.getByTestId("session-context")).toContainText(/Not measured yet|\d+%/);
+		await expect(panel(w).locator('[aria-label="Context"]')).toContainText(/hasn’t counted this conversation yet|\d+% used/);
 		// Tool servers: the heading carries the word and a count line.
 		await expect(panel(w).locator('[aria-label="Tool servers"]')).toContainText(/None|connected|Checking|Trust/, { timeout: T });
 		// Changes: none yet.
@@ -93,9 +101,11 @@ test("the session panel says where, how full, which servers, what changed and wh
 
 		// A scripted edit shows in the totals.
 		await send(w, "edit the notes");
-		const accept = w.page.getByRole("region", { name: "Tool approval" }).getByRole("button", { name: "Accept", exact: true });
+		const accept = w.page.getByRole("region", { name: "Permission to act" }).getByRole("button", { name: "Accept", exact: true });
 		await accept.click({ timeout: T }).catch(() => {});
-		await expect(w.page.getByText(AUDIT).first()).toBeVisible({ timeout: T });
+		await expect(w.page.getByText("Edited the notes.").first()).toBeVisible({ timeout: T });
+		// The kernel may ask once whether the files were checked; the turn is over when its stop button is gone.
+		await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
 		await expect(panel(w).locator(".session-added")).toHaveText(/^\+(Added )?2$/, { timeout: T });
 		await expect(panel(w).locator(".session-removed")).toContainText(/0/);
 
@@ -111,16 +121,27 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await expect(panel(w).locator('[data-state="running"]')).toHaveCount(0, { timeout: T });
 		await expect(panel(w).locator('[aria-label="Background tasks"]')).toContainText("1 finished", { timeout: T });
 		await panel(w).getByRole("button", { name: /1 finished/ }).click();
-		await expect(panel(w).locator('[data-state="finished"]')).toHaveCount(1);
-		await expect(panel(w).locator('[data-state="finished"]')).toContainText("Stopped");
+		// The finished count opens the Background tasks pane, which lists what ended and how.
+		const tasks = w.page.getByTestId("tasks-pane");
+		await expect(tasks).toBeVisible({ timeout: T });
+		await expect(tasks.locator('[data-section="finished"]')).toContainText("Stopped", { timeout: T });
 		await shot(w, "panel-finished-open");
 
-		// Collapsed and remembered across a reload; narrow windows give the room back.
+		// Remembered across a reload; in a narrow window the panel folds in and the conversation keeps its room.
 		await w.page.reload();
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await size(w, 820);
-		await expect(panel(w)).toBeHidden();
-		await shot(w, "panel-narrow-hidden");
+		// Below the width where the panel docks as a column it floats as a card, and the conversation keeps its room.
+		const room = () =>
+			w.page.evaluate(() => ({
+				conversation: document.querySelector(".transcript")?.getBoundingClientRect().width ?? 0,
+				overflow: document.documentElement.scrollWidth - window.innerWidth,
+			}));
+		await expect
+			.poll(async () => (await room()).conversation, { timeout: T, message: "the conversation keeps its minimum width" })
+			.toBeGreaterThanOrEqual(360);
+		assert.ok((await room()).overflow <= 0, "the page does not scroll sideways");
+		await shot(w, "panel-narrow-folded");
 		await size(w, 1280);
 		await expect(panel(w)).toBeVisible();
 		await panel(w).getByRole("button", { name: "Close the session panel" }).click();
@@ -130,7 +151,7 @@ test("the session panel says where, how full, which servers, what changed and wh
 		assert.deepEqual(world.faults ?? [], [], "the renderer raised no uncaught errors");
 		failed = false;
 	} finally {
-		await dispose(world, { failed });
+		await dispose(world, { failed, allow: [...ALLOWED, ...OPEN_FIRST] });
 	}
 });
 
@@ -148,13 +169,17 @@ test("the panel reads in the dark theme too", { timeout: 200000 }, async () => {
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await w.page.evaluate(() => document.documentElement.classList.add("dark"));
 		const colours = await w.page.evaluate(() => {
-			const el = document.querySelector(".session-panel-aside");
-			return { bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(document.querySelector(".session-panel")).color };
+			const panel = document.querySelector('[data-testid="session-panel"]');
+			// The surface is the nearest fill at or above the panel; the panel itself may draw none.
+			let surface = panel;
+			while (surface && /^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(surface).backgroundColor))
+				surface = surface.parentElement;
+			return { bg: getComputedStyle(surface ?? document.body).backgroundColor, fg: getComputedStyle(panel).color };
 		});
 		assert.notEqual(colours.bg, colours.fg, "text and surface differ in the dark theme");
 		await shot(w, "panel-dark");
 		failed = false;
 	} finally {
-		await dispose(world, { failed });
+		await dispose(world, { failed, allow: [...ALLOWED, ...OPEN_FIRST] });
 	}
 });

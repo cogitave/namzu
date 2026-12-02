@@ -711,6 +711,14 @@ function BuiltInBrowserRows({ settings }: SectionProps) {
 					onChange={(value) => void settings.change({ openLinksInBrowser: value })}
 				/>
 			</CatalogueRow>
+			<CatalogueRow id="always-use-bundled-node">
+				<Switch
+					label={labelOf('always-use-bundled-node')}
+					checked={saved?.alwaysUseBundledNode ?? false}
+					disabled={!saved}
+					onChange={(value) => void settings.change({ alwaysUseBundledNode: value })}
+				/>
+			</CatalogueRow>
 			<ConnectedBrowsersRow bridge={bridge} />
 		</>
 	)

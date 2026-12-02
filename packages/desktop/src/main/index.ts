@@ -73,6 +73,7 @@ import { AttentionSignals } from './attention-signals.js'
 import { BringBack } from './bring-back.js'
 import { AGENT_PERSISTENT_PARTITION, BrowserPaneHost, partitionOf } from './browser-pane.js'
 import { bundledCliEntry } from './bundled-runtime.js'
+import { createToolchain } from './bundled-toolchain.js'
 import { ClipboardTextWriter } from './clipboard-text.js'
 import { ConfigSettings } from './config-settings.js'
 import {
@@ -95,6 +96,7 @@ import {
 } from './engine-updates-system.js'
 import { EngineUpdates } from './engine-updates.js'
 import { existingFolders } from './existing-folders.js'
+import { isQuitRefusal } from './expected-close.js'
 import { closePageAfter } from './extension-page-close.js'
 import { ExtensionUiService, registerExtensionScheme } from './extension-ui/electron.js'
 import { externalSourceUrl } from './external-url.js'
@@ -505,6 +507,14 @@ app.on('second-instance', (_event, argv) => {
 const cliEntry =
 	process.env.NAMZU_DESKTOP_CLI ??
 	bundledCliEntry({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath })
+// The app's own Node, npm and (on Windows) Git for what the engine starts when the machine has none.
+// `settingsStore` is made further down; the closures run only when an engine starts.
+const toolchain = createToolchain({
+	platform: process.platform,
+	resourcesPath: process.resourcesPath,
+	isPackaged: app.isPackaged,
+	alwaysBundledNode: () => settingsStore.get().alwaysUseBundledNode,
+})
 const hostCommand = cliEntry
 	? {
 			program: process.execPath,
@@ -563,6 +573,7 @@ const engineDelivery = createEngineDelivery({
 // The host is told which app it serves; the number is the app's own, read at run time.
 const command: RuntimeCommand = {
 	...hostCommand,
+	transformEnv: (env) => toolchain.env(env),
 	// Where the engine can read the app's own preferences, for the settings tools. Read only: a
 	// change is asked of the app by notification.
 	extraEnv: { NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json') },
@@ -594,7 +605,7 @@ const cliCommand: ComputerCliCommand | (() => Promise<ComputerCliLease>) = engin
 			return {
 				program: process.execPath,
 				prefix: desktopCliPrefix(lease.entry),
-				env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+				env: toolchain.env({ ...process.env, ELECTRON_RUN_AS_NODE: '1' }),
 				release: lease.release,
 			}
 		}
@@ -602,7 +613,10 @@ const cliCommand: ComputerCliCommand | (() => Promise<ComputerCliLease>) = engin
 		? {
 				program: process.execPath,
 				prefix: desktopCliPrefix(cliEntry),
-				env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+				// Read at each use, not when this module loads: it reads `settingsStore`, made further down.
+				get env() {
+					return toolchain.env({ ...process.env, ELECTRON_RUN_AS_NODE: '1' })
+				},
 			}
 		: process.platform === 'win32'
 			? {
@@ -1473,7 +1487,6 @@ function register(): void {
 		['setConversationPinned', 0],
 		['forkConversation', 0],
 		['writeTerminal', 0],
-		['resizeTerminal', 0],
 	])
 	const catalogueActions = new Set([
 		'renameConversation',
@@ -1559,7 +1572,12 @@ function register(): void {
 					return action(context, args)
 				},
 				++sequence,
-			),
+			).catch((error: unknown) => {
+				// A request still in flight when the app begins to quit is refused by the layer below;
+				// nobody is left to read the refusal, and Electron would print it as a handler error.
+				if (quitting && isQuitRefusal(error)) return undefined
+				throw error
+			}),
 		)
 	}
 	const handle = (name: string, action: (...args: never[]) => unknown) =>
@@ -1747,7 +1765,9 @@ function register(): void {
 		workspace.assertProjectDraft(windowId, request.groupId)
 		const result = await terminals.open(request)
 		try {
-			workspace.open(windowId, result.terminal.id, request.groupId)
+			workspace.open(windowId, result.terminal.id, request.groupId, {
+				keepFront: request.kind === 'shell' && request.background === true,
+			})
 		} catch (error) {
 			await terminals.close(result.terminal.id)
 			throw error

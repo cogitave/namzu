@@ -29,7 +29,11 @@ export type TerminalOpenRequest = {
 	cols: number
 	rows: number
 } & (
-	| { kind: 'shell' }
+	| {
+			kind: 'shell'
+			/** Join the pane without coming to the front: the tab in front stays in front. */
+			background?: boolean
+	  }
 	| {
 			kind: 'engine'
 			engine: TerminalEngine
@@ -127,7 +131,7 @@ export function readTerminalOpenRequest(value: unknown): TerminalOpenRequest {
 	only(
 		input,
 		kind === 'shell'
-			? ['projectId', 'groupId', 'cols', 'rows', 'kind']
+			? ['projectId', 'groupId', 'cols', 'rows', 'kind', 'background']
 			: [
 					'projectId',
 					'groupId',
@@ -149,7 +153,11 @@ export function readTerminalOpenRequest(value: unknown): TerminalOpenRequest {
 		cols: input.cols as number,
 		rows: input.rows as number,
 	}
-	if (kind === 'shell') return { ...base, kind }
+	if (kind === 'shell') {
+		if (input.background !== undefined && typeof input.background !== 'boolean')
+			throw new Error('Invalid terminal request.')
+		return { ...base, kind, ...(input.background ? { background: true } : {}) }
+	}
 	const engine = (ENGINE_IDS as readonly unknown[]).includes(input.engine)
 		? (input.engine as TerminalEngine)
 		: undefined

@@ -63,6 +63,7 @@ describe('lines that only read', () => {
 		'git grep -n foo',
 		'git ls-remote --tags',
 		'grep -rn foo src',
+		'grep -r foo "$PWD/src"',
 		'grep -A5 foo file',
 		'rg -n --hidden foo',
 		'tree -L 2',
@@ -285,6 +286,57 @@ describe('the line is read as the shell reads it', () => {
 
 	it('refuses the cmd dialect', () => {
 		expect(isReadOnlyCommandLine('dir', 'cmd')).toBe(false)
+	})
+})
+
+describe('the working-directory variable names the start directory', () => {
+	it('allows a path that starts with it', () => {
+		expect(allowed('grep -r foo "$PWD/src"')).toBe(true)
+	})
+
+	it.each([
+		['grep -r foo "$PWD/src"', 'grep -r foo /the/start/dir/src'],
+		['grep -rn foo $PWD/src', 'grep -rn foo /the/start/dir/src'],
+		['cat ${PWD}/README.md', 'cat /the/start/dir/README.md'],
+		['ls "$PWD"', 'ls /the/start/dir'],
+		['git diff -- "$PWD/src/a.ts"', 'git diff -- /the/start/dir/src/a.ts'],
+		['find "$PWD" -name "*.ts"', 'find /the/start/dir -name "*.ts"'],
+		['echo "built in $PWD" 2>&1', 'echo "built in /the/start/dir" 2>&1'],
+	])('%s is decided like %s', (variable, spelled) => {
+		expect(allowed(variable)).toBe(allowed(spelled))
+		expect(allowed(variable)).toBe(true)
+	})
+
+	it.each([
+		['another variable beside it', 'cat $PWDfoo'],
+		['a braced variable of another name', 'cat ${PWDfoo}/x'],
+		['a default value', 'cat "${PWD:-.}/x"'],
+		['a command substitution after it', 'cat "$PWD/$(id)"'],
+		['a write through it', 'ls > "$PWD/out"'],
+		['git beside a cd into it', 'cd "$PWD" && git status'],
+		['the variable as the program', '"$PWD/x"'],
+		['a cd before it, which moves what the variable names', 'cd sub && cat "$PWD/x"'],
+		['a rider after it', 'cat "$PWD/x"; rm -rf y'],
+		['an assignment of it', 'PWD=/etc cat "$PWD/x"'],
+		['an assignment before it', 'PWD=/etc; cat "$PWD/x"'],
+		['an export of it', 'export PWD=/etc && cat "$PWD/x"'],
+		['a quoted export of it', 'export "PWD=/etc" && cat "$PWD/x"'],
+		['a read into it', 'read PWD; cat "$PWD/x"'],
+		['a loop over it', 'for PWD in /etc; do cat $PWD/hosts; done'],
+		['a declaration of it', 'declare PWD=/etc; cat "$PWD/x"'],
+		['an eval before it', 'eval "PWD=/etc"; cat "$PWD/x"'],
+		['a source before it', 'source ./env.sh; cat "$PWD/x"'],
+		['a printf into it', 'printf -v PWD /etc; cat "$PWD/x"'],
+		['a function around it', 'f() { PWD=/etc; }; f; cat "$PWD/x"'],
+		['a pushd before it', 'pushd /etc && cat "$PWD/x"'],
+		['a popd before it', 'popd && cat "$PWD/x"'],
+		['a cd before it', 'cd /etc; cat "$PWD/x"'],
+	])('refuses %s', (_why, line) => {
+		expect(allowed(line)).toBe(false)
+	})
+
+	it('takes a single-quoted one as the text it is', () => {
+		expect(allowed("echo '$PWD'")).toBe(allowed("echo '/the/start/dir'"))
 	})
 })
 

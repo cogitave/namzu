@@ -7,10 +7,26 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { ALLOWED } from "./log-allowlist.mjs";
 import { createWorld, dispose, enableTerminalDebug, expect, launch, openProject, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261010/layout-geometry");
+
+// The first two flows open a project whose folder is gone, on purpose: the host refuses with these lines and the
+// page shows the notice under test.
+const MISSING_FOLDER = [
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:openProject': Error: That folder no longer exists\. Choose another folder\./,
+		reason: "The flow opens a project whose folder was removed; the host refuses with this sentence, which the notice shows.",
+	},
+	{
+		source: "engine",
+		pattern: /--cwd does not exist: .*no-such-folder/,
+		reason: "The engine host is started for the missing folder and says so once before the app marks the project missing.",
+	},
+];
 
 function flow(name, options, body) {
 	test(name, { timeout: 240000 }, async () => {
@@ -22,7 +38,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: [...ALLOWED, ...MISSING_FOLDER] });
 		}
 	});
 }

@@ -139,7 +139,7 @@ flow(
 		await expect(row(w, /Board/).getByText("Recommended", { exact: true })).toBeVisible();
 		// The conversation reads as waiting on a question, not on an approval.
 		await expect(w.page.getByText("Question waiting").first()).toBeAttached();
-		assert.equal(await w.page.getByRole("region", { name: "Tool approval" }).count(), 0);
+		assert.equal(await w.page.getByRole("region", { name: "Permission to act" }).count(), 0);
 		// The card is directly above the message box, in the same column.
 		const above = await w.page.evaluate(() => {
 			const c = document.querySelector(".question-card").getBoundingClientRect();

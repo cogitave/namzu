@@ -73,6 +73,7 @@ Those four are a **subset**. `ci.yml` runs the gates below, split across jobs th
 - `check` (`Build & Test (22)` and `(24)`): everything not named below. Its `Test` step is `pnpm -r --no-sort` with `@namzu/sdk` and `@namzu/cli` filtered out, because those two have jobs of their own.
 - `sdk-coverage`: the three SDK coverage and test-presence gates and the process-level regression tests. The SDK unit suite runs once here on node 24, instrumented; `test-sdk` runs it on node 22.
 - `test-cli` (`Test CLI (<node>, <n>/3)`): the CLI suite in three vitest shards on each of node 22 and 24.
+- `desktop-e2e` (`Desktop e2e (<n>/4)`): the Desktop end-to-end suite (`packages/desktop/e2e`, real Electron through Playwright under `xvfb-run`) in four shards on node 24. A pull-request gate only: `release.yml` exempts it by name (see below).
 - `publish-shape`: publish-metadata, signature types, publint. `publish-install`: the pre-publish consumer install check.
 - `rust` (`Rust (Linux)`): `cargo fmt`, `clippy`, `cargo test` over the Cargo workspace. `windows-helper` (`Windows helper (<target>)`, `windows-latest`): builds `namzu-native` for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, runs the x64 build's tests, uploads the unsigned executables and a SHA-256 as run artifacts. Both are in `Record the validated tree`'s `needs`. The Windows build and test steps are exempt from the direct-push path by name (they need a Windows runner); the Rust format, lint and test steps run on both paths.
 - `docs`: the two docs gates below.
@@ -105,6 +106,7 @@ Each of those jobs installs and builds on its own, and `Record the validated tre
 | SDK coverage floor gate | `node .github/scripts/check-sdk-module-coverage.mjs` |
 | SDK test-presence gate | `node .github/scripts/check-sdk-test-presence.mjs` |
 | Publish-metadata gate | `node .github/scripts/check-publish-metadata.mjs` |
+| Desktop end-to-end flows (one shard; needs `xvfb-run`, a built workspace and the Electron runtime libraries) | `pnpm -r build && pnpm --filter @namzu/desktop test:e2e --test-shard=1/4` |
 | Pre-publish consumer install check | `node --import tsx --test scripts/__tests__/verify-consumer-install-snapshot.test.ts && bash .github/scripts/verify-consumer-install.sh` |
 | Signature types are exported | `node .github/scripts/check-signature-types-exported.mjs` |
 | publint (package.json shape) | `npx -y publint@latest packages/<pkg>` |
@@ -123,6 +125,12 @@ A **second job**, `Docs`, runs two gates:
 | Docs fence gate | `pnpm -r build && node tools/check-doc-fences.mjs` |
 
 The fence gate compiles the ```ts in `docs/` and the package READMEs against the built packages. A fence opts out by declaring itself: ```ts sketch is not compiled and is counted out loud; ```ts verbatim is asserted to appear byte-for-byte in the file its `// from:` marker names.
+
+A **separate workflow**, `desktop-install-smoke.yml` (`Desktop install smoke`), runs when `packages/desktop`, `sdk`, `cli`, `computer-use`, `pnpm-lock.yaml` or `scripts/kernel` change. It builds the unsigned installer the way `desktop-release.yml` does, installs it silently on fresh Windows machines (a plain account and a local account named with a space and Turkish letters) and starts the installed app. It is not in `ci.yml`, so it is outside the gate parity and the validated-tree record; a change to the packed app is not done until it is green.
+
+| Install smoke step | Run it locally |
+|---|---|
+| Installer installs, the app starts and logs `window_shown`, `cli_started` and `engine_ready`, uninstall is clean | Windows only: `powershell.exe -File packages/desktop/scripts/install-smoke.ps1 -Installer <Namzu-Setup-x.exe> -Out <dir>` in a throwaway Windows user or Sandbox; otherwise dispatch the workflow |
 
 **Why the short list is not enough.** A job stops at its first failing step, and every step after it is reported `skipped`, not `failure`. Green on lint, typecheck, build and test establishes four steps and nothing about the rest.
 

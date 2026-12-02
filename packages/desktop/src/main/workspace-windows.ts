@@ -222,7 +222,8 @@ export class WorkspaceWindows {
 		if (windowIds.some((windowId) => this.closing.has(windowId)))
 			throw new Error('This window is preparing to close.')
 	}
-	open(windowId: string, tabId: string, groupId?: string): void {
+	/** `keepFront`: a new tab joins its pane behind the tab that is in front, in the same change. */
+	open(windowId: string, tabId: string, groupId?: string, options?: { keepFront?: boolean }): void {
 		this.assertWindowWritable(windowId)
 		this.assertNotClosing(windowId)
 		if (groupId) this.assertProjectDraft(windowId, groupId)
@@ -233,8 +234,23 @@ export class WorkspaceWindows {
 			this.commit(activateWorkspaceTab(this.layout, { windowId, tabId, groupId: owner.groupId }))
 			return
 		}
+		const opened = openWorkspaceTab(this.layout, {
+			windowId,
+			tabId,
+			groupId,
+			newGroupId: `home-${windowId}`,
+		})
+		const placed = opened && locateWorkspaceTab(opened, tabId)
+		const window = this.layout.windows.find((item) => item.id === windowId)
+		const before =
+			options?.keepFront && placed && window?.root
+				? findWorkspaceGroup(window.root, placed.groupId)?.activeTabId
+				: undefined
 		this.commit(
-			openWorkspaceTab(this.layout, { windowId, tabId, groupId, newGroupId: `home-${windowId}` }),
+			opened && before && placed
+				? (activateWorkspaceTab(opened, { windowId, tabId: before, groupId: placed.groupId }) ??
+						opened)
+				: opened,
 		)
 	}
 	/** Confirmed profile/session retirement removes every view without changing runtime authority. */

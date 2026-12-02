@@ -1,5 +1,99 @@
 # Changelog
 
+## 71.1.0
+
+### Minor Changes
+
+- 9642d5d: An `lsp` call now takes the turn's abort signal, so stopping a turn ends a
+  language-server request instead of leaving the turn waiting on it.
+
+  The four `CodeNavigationProvider` methods take an optional last argument,
+  `CodeNavigationRequestOptions` (`{ signal }`). Aborting it drops that request
+  from the pending table, sends the server `$/cancelRequest`, and answers with a
+  new `interrupted` arm, `{ kind: 'interrupted', reason }`, on
+  `CodeNavigationResult`, `HoverResult` and `SymbolSearchResult`.
+
+  That arm is added to the result unions, so a consumer that switches over all
+  three existing arms exhaustively needs one more. `interrupted` is deliberately
+  not `failed`: the server did nothing wrong, the next call still uses it, and
+  the answer is unknown only because nobody finished asking. It is deliberately
+  not an empty `locations`/`symbols` list either — that reads as "nothing uses
+  this", which is what a deletion is made on.
+
+  The `lsp` builtin passes `ToolContext.abortSignal` and returns a stopped turn
+  before starting a server at all; it reports an interrupted call as interrupted
+  and unknown rather than empty.
+
+  `StdioCodeNavigationProvider` also bounds a handshake against each caller's
+  signal. The start stays shared, so one caller's abort stops that caller
+  waiting and leaves the `initialize` to finish under its own startup timeout,
+  which still fails with the binary named and the timeout stated.
+
+- 1da3f30: A hook entry may name a tool on a connected tool server.
+
+  ```json
+  {
+    "type": "mcp_tool",
+    "server": "policy",
+    "tool": "check_command",
+    "arguments": { "strict": true },
+    "onFailure": "block"
+  }
+  ```
+
+  `server` is the server's name in the tool-server config and `tool` is the name that server itself reports (no `mcp__` prefix); `arguments` is the one JSON object the tool is called with, and absent means none. The text of the tool's answer is read as the hook's answer exactly as a command's stdout is, so a JSON object the tool returns can refuse the action, or carry `additionalContext`, `systemMessage` and the other fields a hook may answer with.
+
+  A hook that consults a tool no longer has to shell out to a separate client, and a tool that cannot be called is the hook failing: with `onFailure: block` the action the event guards is refused. The call is made through the caller a host supplies as `mcpToolCall` in the options of `attachShellHooks` (`ShellHookMcpToolCaller`); the CLI wires it to the session's own tool servers, so each server's `allow` and `deny` lists still decide what may be called and a server that asks for approval before use is not called. A host that supplies no caller counts the entry as a failure rather than passing the action through.
+
+  Reading the common hook contract's `hooks` block in the CLI now accepts this kind too, and a kind it does not have says so naming `mcp_tool` among the ones it does.
+
+- 9642d5d: A managed Git worktree is kept when another running session or subagent is
+  working in it, instead of being removed with `worktree remove --force` and
+  taking that session's uncommitted files with it.
+
+  `GitWorktreeDriver.dispose` asks who is working in the checkout before it
+  removes anything, and throws `WorkspaceInUseError`, naming the checkout and the
+  folder the other session works in, when a live holder remains. A path nothing
+  holds is removed exactly as before. The answer comes from a new
+  `WorkspaceHoldStore` (`DiskWorkspaceHoldStore`, records under
+  `<NAMZU_HOME>/workspace-holds`, a holder whose process is gone is not counted),
+  and the driver takes one through the new `GitWorktreeDriverConfig.holds`
+  option.
+
+  The CLI records a holding when a session starts inside a managed checkout, when
+  a one-shot `namzu exec` run works in one, and while a delegated child works in
+  one, so the child's own cleanup and any other removal see it. A child lets go
+  of its holding when it ends, whether or not its checkout is kept, so a kept
+  checkout is not refused later for a session that is no longer running.
+  `ManagedWorktrees` gains `checkoutAt`, `hold` and `holders`,
+  and `holdSessionCheckout` is exported for a launch that wants the same record.
+
+### Patch Changes
+
+- 9642d5d: A background job's exit notice quotes the job's command bounded to its first and last stretch, 300 characters in all with the number left out between them, instead of pasting however long it is. A 5000-character pipeline or heredoc no longer rides into every later session that learns the job ended. The whole line is unchanged in the job's record, which the `job` tool lists.
+- 9642d5d: A model-written compaction summary that quotes its own closing `</summary>` tag in its text, which happens when the earlier conversation it summarises showed that markup in a tool result or a file, is now read whole. The summary is taken from its opening tag to the last closing tag of the reply, so the quoted tag no longer cuts it short and the session no longer resumes from half a summary. The reasoning block before the summary is removed up to the closing tag that hands over to the summary, so a tag the reasoning quotes does not leak into it, and a reply cut off before its closing tag still reads from its opening tag.
+- 1da3f30: `shellPathAccess` now reports the file `cp` copies as a read and only the place it puts the copy as a write. A `deny` or protected-path rule that covers the source — an edit rule on `notes.txt`, say — no longer refuses `cp notes.txt backup.txt`, because nothing about `notes.txt` changes; the destination is still a write, whether it is the last operand, the value of `-t`/`--target-directory`, or attached to them (`-tDIR`). `mv` is unchanged: it removes its sources, so every operand stays a write. A `cp` that links to its source (`-l`, `--link`, `-s`, `--symbolic-link`, alone or in a cluster such as `-al`) keeps the source a write, as before, because an edit through the link changes the source; `--reflink` is an ordinary copy. The target directory is read in every spelling GNU accepts, including unique abbreviations such as `--target=DIR` and `--target-dir DIR`.
+- 9642d5d: `grep` now says why an empty result is not evidence that the text is absent: a
+  pattern written to match across a line break (`\n`, `\r`) is tested one line at
+  a time while `multiline` is off, so the result names the pattern and points at
+  `multiline: true` instead of only reporting no matches. A pattern written
+  `\\n`, which searches for a backslash and an `n`, is left alone.
+- 1da3f30: An MCP server whose tool declares its input as a top-level `anyOf` or `oneOf` now has that choice converted to a union: each branch and its properties reach the model, and a call matching any one branch passes validation. Before, the root union was dropped, the tool was bridged as taking no arguments, and its calls came back rejected for fields the model was never shown.
+- 9642d5d: A stdio tool server can no longer grow the session with its output. The
+  transport held every stdout read and kept the part after the last newline as
+  the pending line, with nothing bounding that tail: a server that wrote one
+  very long line, or only ever wrote, grew the session's memory for as long as
+  it kept writing and reported nothing while it did. The pending line now has a
+  stated ceiling (8 MiB, generous enough for a frame carrying an inline image);
+  a line that passes it is dropped and reported once, and the bytes up to its
+  terminator are skipped rather than re-measured per read, so the frame after it
+  is still read. A teardown in that state still reaps the child. Each stderr
+  record the transport logs now carries the head of the read and its full
+  length, so a server that floods its error stream cannot put a whole read into
+  one log record.
+- 1da3f30: A read-only shell line that spelled its path with the start directory no longer asks for permission: `isReadOnlyCommandLine` reads `$PWD` and `${PWD}`, alone or as the leading part of a longer word, as that directory written out, so `grep -r foo "$PWD/src"` is decided like the same line with the path typed out, and for such a line the outside-root floor reads the same variable the same way, so `cat "$PWD/../secret"` is asked about exactly as `cat ../secret` is. Every other line keeps `$PWD` as a word decided at run time, so a write through it is still asked about, and an unquoted `$PWD` from a start directory with a space, a glob character or a backslash is asked about. Only that exact spelling: `$PWDfoo` is another variable and `${PWD:-.}` is decided at run time, so both still ask, a line that also runs `cd` still asks (the variable then names another directory), and every other `$` refuses the line as before. No configuration to change.
+- 91de568: A saved setting or project file that no longer fits what this version expects no longer stops Namzu: the config registry keeps the keys that are still valid, drops the one that is not and warns once with the file and key, and a project file the session store cannot read is skipped instead of failing the lookup. Desktop reads engine replies it does not fully know without failing the list: an unknown status or state shows as unknown, one unreadable row is dropped, and an engine validation error is shown as one plain sentence. Nothing to change on your side.
+
 ## 71.0.1
 
 ### Patch Changes

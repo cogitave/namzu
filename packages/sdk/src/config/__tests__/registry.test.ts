@@ -238,14 +238,14 @@ describe('scoping', () => {
 })
 
 describe('a persisted override written against an older shape', () => {
-	it('is refused at registration rather than at the first read', () => {
+	it('is settled at registration: the value handed out is never one the schema forbids', () => {
 		const store = new InMemoryConfigOverrideStore()
 		store.save('legacy', { attempts: 'seven' })
 
-		// A registry that deferred validation would hand out a value the
-		// schema forbids, and the failure would surface wherever it happened
-		// to be consumed rather than where it was loaded.
-		expect(() => new ConfigRegistry({ store }).register('legacy', Schema)).toThrow()
+		// Validation is not deferred to the first read, and the bad key does not
+		// fail the load: it falls back to the default.
+		const scope = new ConfigRegistry({ store }).register('legacy', Schema)
+		expect(scope.get().attempts).toBe(3)
 	})
 })
 
@@ -325,5 +325,29 @@ describe('the driver: an MCP reconnect policy retuned mid-outage', () => {
 		// declaration nothing drives.
 		expect(attempts).toBe(4)
 		expect(gaveUpAfter).toBe(4)
+	})
+})
+
+describe('a persisted override that no longer fits the schema', () => {
+	it('keeps the valid keys, drops the invalid one and warns once, naming the file and key', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-registry-'))
+		try {
+			const store = new DiskConfigOverrideStore(join(dir, 'config.json'))
+			store.save('older', { attempts: 'many', label: 'kept' })
+			const warn = vi.fn()
+			const log = { warn, child: () => log } as never
+			const scope = new ConfigRegistry({ store, log }).register('older', Schema)
+
+			expect(scope.get()).toEqual({ enabled: true, attempts: 3, label: 'kept' })
+			expect(warn).toHaveBeenCalledTimes(1)
+			const [, attributes] = warn.mock.calls[0] as [string, Record<string, string>]
+			const message = attributes['namzu.config.sentence'] as string
+			expect(message).toContain('older.attempts')
+			expect(message).toContain('config.json')
+			expect(message).toContain('a number')
+			expect(message).not.toMatch(/Expected|received|ZodError/u)
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
 	})
 })

@@ -8,7 +8,11 @@
  * - every command of the line is on the list, the line parses completely, and
  *   nothing in it is read at run time: no `$var` outside single quotes, no
  *   substitution, no subshell or group, no background `&`, no here-document,
- *   no unquoted glob except for a short set of commands that only list or show;
+ *   no unquoted glob except for a short set of commands that only list or show.
+ *   `$PWD` and `${PWD}` are the one expansion the line may carry, because the
+ *   directory the line starts in is fixed before it runs: they are read as the
+ *   start directory spelled out, so `grep -r foo "$PWD/src"` is decided like
+ *   `grep -r foo /the/start/dir/src`;
  * - a redirection is allowed only to `/dev/null`, as a descriptor copy, or as
  *   an input from a plain file; a `~user` path and a UNC path are refused;
  * - a leading assignment is allowed only for a variable that cannot change
@@ -31,6 +35,10 @@
  *   `--repo`, `GH_HOST=` and `GH_REPO=` assignments, an extension or an alias
  *   are in no table, so they are refused; a repository argument naming a
  *   host, a URL or `user@host` is refused.
+ *
+ * The expansion may not name another variable: `$PWDfoo` is a variable of its
+ * own, `${PWD:-.}` decides its value at run time, and a `~` or a brace list
+ * beside it is refused with every other expansion.
  *
  * Not ported, and so never read-only here: `ps`, `lsof`, `ss`, `date`,
  * `man`, `xargs`, `fd`, `docker logs|inspect`, `printf`, `[[`, `test`
@@ -278,6 +286,62 @@ function hasDynamicSyntax(line: string): boolean {
 		}
 	}
 	return false
+}
+
+/**
+ * The working-directory variable: `$PWD`, or `${PWD}` written out. It is the
+ * directory the line starts in, which the shell fixes before the line runs,
+ * so a word carrying it is as literal as the same word with the path typed
+ * out. Only this exact spelling matches: `$PWDfoo` is another variable and
+ * `${PWD:-x}` decides its own value.
+ */
+const WORKING_DIRECTORY_VARIABLE = /^(?:\$PWD(?![A-Za-z0-9_])|\$\{PWD\})/
+
+/** The directory a `$PWD` word is read as, so that both spellings match. */
+const WORKING_DIRECTORY_PATH = '/namzu-start-directory'
+
+/**
+ * The line with every `$PWD`/`${PWD}` the shell would expand replaced by the
+ * literal start directory, so the rest of the check sees the spelling with the
+ * path typed out. A `$` inside single quotes is text the shell passes on, and
+ * an escaped `\$PWD` is likewise passed on, so neither is touched.
+ */
+function spellOutWorkingDirectory(line: string): string {
+	let out = ''
+	let single = false
+	let double = false
+	for (let i = 0; i < line.length; i += 1) {
+		const c = line[i] as string
+		if (c === '\\' && !single) {
+			out += c
+			const escaped = line[i + 1]
+			if (escaped !== undefined) {
+				out += escaped
+				i += 1
+			}
+			continue
+		}
+		if (c === "'" && !double) {
+			single = !single
+			out += c
+			continue
+		}
+		if (c === '"' && !single) {
+			double = !double
+			out += c
+			continue
+		}
+		if (!single && c === '$') {
+			const match = WORKING_DIRECTORY_VARIABLE.exec(line.slice(i))
+			if (match !== null) {
+				out += WORKING_DIRECTORY_PATH
+				i += match[0].length - 1
+				continue
+			}
+		}
+		out += c
+	}
+	return out
 }
 
 /** An unquoted `*`, `?` or `[` in a word's source text. */
@@ -850,10 +914,11 @@ export function isReadOnlyCommandLine(
 ): boolean {
 	if (dialect === 'cmd') return false
 	if (line.trim() === '' || line.length > MAX_LINE_LENGTH) return false
-	if (hasDynamicSyntax(line)) return false
-	if (looksLikeNetworkPath(line.trim())) return false
+	const spelled = spellOutWorkingDirectory(line)
+	if (hasDynamicSyntax(spelled)) return false
+	if (looksLikeNetworkPath(spelled.trim())) return false
 
-	const lexed = lexShellCommandLine(line, { dialect })
+	const lexed = lexShellCommandLine(spelled, { dialect })
 	if (!lexed.complete || lexed.opaque || lexed.commands.length === 0) return false
 	if (lexed.compoundWords.length > 0) return false
 	if (!redirectionsAreHarmless(lexed.redirections)) return false
@@ -890,6 +955,9 @@ export function isReadOnlyCommandLine(
 		if (head.value === 'cd') changesDirectory = true
 	}
 	if (runsGit && changesDirectory) return false
+	// `$PWD` is read as the directory the line starts in; after a `cd` the shell
+	// holds another one, so the two spellings no longer name the same path.
+	if (spelled !== line && changesDirectory) return false
 	// Git trusts the folder it starts in. The directory of the session carries
 	// over between calls, so `cd vendor/cache` and `git status` are two lines
 	// that are only dangerous together. A folder that looks like a bare

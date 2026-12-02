@@ -53,6 +53,13 @@ export const STATE_KEYS: readonly StateKeyDef[] = [
 		restore: 'always',
 	},
 	{
+		id: 'ui.schedule.supported',
+		scope: 'app',
+		match: { exact: 'namzu.schedule-supported' },
+		maxBytes: 8,
+		restore: 'always',
+	},
+	{
 		id: 'ui.surface',
 		scope: 'app',
 		match: { exact: 'namzu.surface' },

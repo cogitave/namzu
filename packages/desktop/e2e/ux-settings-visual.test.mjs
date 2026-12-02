@@ -82,11 +82,13 @@ const pageText = (w) => w.page.locator("#settings-content").innerText();
  * Welcome
  * ---------------------------------------------------------------------------------------------- */
 
+// The sidebar band holds the plain word Namzu (a text span since #1222), not the pixel lettering.
 flow("the welcome screen has one wordmark, in the sidebar", {}, async (w) => {
 	await expect(w.page.getByRole("heading", { level: 1, name: "What would you like to work on?" })).toBeVisible({
 		timeout: T,
 	});
-	await expect(w.page.getByRole("img", { name: "Namzu", exact: true })).toHaveCount(1);
+	await expect(w.page.locator("[data-sidebar-wordmark]")).toHaveText("Namzu");
+	await expect(w.page.getByRole("img", { name: "Namzu", exact: true })).toHaveCount(0);
 	await shootBoth(w, "welcome");
 });
 
@@ -97,19 +99,22 @@ flow("the welcome screen has one wordmark, in the sidebar", {}, async (w) => {
 flow("Settings has one heading per page, no control-less shell row, and a search that reads Turkish capitals", {}, async (w) => {
 	await openProject(w);
 	await openSettings(w, "General");
-	// The column title is the only "Settings"; the page heading is the section.
-	await expect(w.page.getByRole("heading", { name: "Settings", exact: true })).toHaveCount(0);
-	// On this system there is one shell, so the row would have nothing to click and is not drawn.
-	await expect(w.page.getByText("Default terminal shell")).toHaveCount(0);
-	await expect(w.page.getByText("Bring terminal tabs back").first()).toBeVisible();
+	// The dialog's own title is the only "Settings"; the page heading is the section.
+	await expect(w.page.getByRole("heading", { name: "Settings", exact: true })).toHaveCount(1);
+	await expect(w.page.getByRole("heading", { level: 1, name: "General", exact: true })).toBeVisible();
 	await shootBoth(w, "settings-general");
+	// The terminal rows live in the Terminal section. On this system there is one shell, so that row would
+	// have nothing to click and is not drawn.
+	await openSettings(w, "Terminal");
+	await expect(w.page.getByText("Default terminal shell")).toHaveCount(0);
+	await expect(w.page.getByText("Restore terminal tabs").first()).toBeVisible();
 
 	const search = w.page.getByRole("searchbox", { name: "Search settings" });
 	await search.fill("TERMİNAL");
-	await expect(w.page.getByRole("button", { name: /^Bring terminal tabs back/ })).toBeVisible();
+	await expect(w.page.getByRole("button", { name: /^Restore terminal tabs/ })).toBeVisible();
 	await expect(w.page.getByText(/^No setting matches/)).toHaveCount(0);
 	await search.fill("termınal");
-	await expect(w.page.getByRole("button", { name: /^Bring terminal tabs back/ })).toBeVisible();
+	await expect(w.page.getByRole("button", { name: /^Restore terminal tabs/ })).toBeVisible();
 	// The shell row is hidden, so search does not lead to it either.
 	await search.fill("shell");
 	await expect(w.page.getByRole("button", { name: /^Default terminal shell/ })).toHaveCount(0);
@@ -146,7 +151,7 @@ flow("About says versions and system in plain words, with paths only under Data 
 	assert.match(beforeFolders, /Namzu command line \(bundled with this app\)\s+\d+\.\d+\.\d+/);
 	// Which folders are safe to clear, and which hold the person's work, is said in the page.
 	assert.match(text, /safe to delete/i);
-	await expect(w.page.getByText(/Your conversations, Pals and projects\. Keep this folder\./)).toBeVisible();
+	await expect(w.page.getByText(/Your conversations, Pals, scheduled tasks and trust\.json \(the folders you trusted\)\. Keep this folder\./)).toBeVisible();
 	await expect(w.page.getByRole("button", { name: "Copy version details" })).toBeVisible();
 	await expect(w.page.getByRole("button", { name: /^Open / }).first()).toBeVisible();
 	await shootBoth(w, "settings-about");
@@ -169,7 +174,7 @@ flow("Speech before the download says what it does and offers one Download voice
 flow("turning the re-ask check off says project, and one concrete consequence", {}, async (w) => {
 	await openProject(w);
 	await openSettings(w, "Projects");
-	const ask = w.page.getByRole("switch", { name: "Ask again when a project’s automatic settings change" });
+	const ask = w.page.getByRole("switch", { name: "Ask again when a trusted project changes" });
 	await expect(ask).toBeEnabled({ timeout: T });
 	// The switch stays on until the confirmation is accepted, so a plain click is the action, not uncheck().
 	await ask.click();
@@ -287,7 +292,7 @@ updateFlow(
 		const text = await pageText(w);
 		// This build has no updater: nothing contradicts that, and no switch controls what cannot happen.
 		await expect(w.page.getByRole("switch", { name: "Download updates automatically" })).toHaveCount(0);
-		await expect(w.page.getByText("Namzu Desktop version")).toBeVisible();
+		await expect(w.page.getByText("Desktop app version", { exact: true })).toBeVisible();
 		await expect(w.page.getByRole("button", { name: "Check for updates" })).toBeVisible();
 		await expect(w.page.getByRole("button", { name: "Check the programs" })).toHaveCount(0);
 		// This copy cannot update itself, so it claims no check of its own.
@@ -385,21 +390,21 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 	const label = await w.page.locator(".message-time").first().getAttribute("aria-label");
 	assert.match(label ?? "", /^(Sent at|Received at) /);
 
-	// A long reply never shows through under the composer.
+	// A long reply never shows through under the composer: the dock's own edge is a 24px fade into the page colour.
 	await send(w, "long please");
 	await expect(w.page.getByText("Paragraph 30:")).toBeAttached({ timeout: T });
 	await resize(w, 1440, 900);
-	const edge = await w.page.locator('[data-chat-composer-overlay]').evaluate((el) => {
-		const after = getComputedStyle(el, "::after");
-		return { height: after.height, background: after.backgroundColor, content: after.content };
+	const edge = await w.page.locator("[data-composer-dock]").first().evaluate((el) => {
+		const before = getComputedStyle(el, "::before");
+		return { top: before.top, image: before.backgroundImage, content: before.content };
 	});
-	assert.equal(edge.height, "24px");
-	assert.notEqual(edge.background, "rgba(0, 0, 0, 0)");
+	assert.equal(edge.top, "-24px");
+	assert.match(edge.image, /linear-gradient/);
 	await shootBoth(w, "long-conversation");
 
 	// The Changes panel at 900px: the transcript stays readable and the composer stays reachable.
 	await send(w, "Please write the file");
-	const card = w.page.getByRole("region", { name: "Tool approval" });
+	const card = w.page.getByRole("region", { name: "Permission to act" });
 	await expect(card).toBeVisible({ timeout: T });
 	await expect(card.getByRole("button", { name: "Accept", exact: true })).not.toHaveAttribute("aria-disabled", "true", { timeout: T });
 	await card.getByRole("button", { name: "Accept", exact: true }).click();
@@ -407,7 +412,7 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 	await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
 	await resize(w, 900, 720);
 	await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
-	const panel = w.page.getByRole("complementary", { name: "Changes" });
+	const panel = w.page.getByRole("region", { name: "Changes", exact: true });
 	await expect(panel).toBeVisible({ timeout: T });
 	const lane = await box(w.page.locator(".chat-stage").first());
 	// The panel slides in; look at it once it has stopped.
@@ -421,7 +426,7 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 	const covers = side.left <= lane.left + 1;
 	assert.ok(visibleChat >= 420 || covers, `the chat keeps ${visibleChat}px beside the panel, or the panel covers it`);
 	if (covers) {
-		await panel.getByRole("button", { name: "Back to conversation" }).click();
+		await w.page.getByRole("toolbar", { name: "Panes" }).getByRole("button", { name: "Back to conversation" }).click();
 		await expect(panel).toBeHidden();
 		await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible();

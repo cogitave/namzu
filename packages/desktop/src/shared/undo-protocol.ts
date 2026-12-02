@@ -38,7 +38,9 @@ export function readUndoStatus(value: unknown): DesktopTurnUndo[] | undefined {
 	if (!record(value) || !Array.isArray(value.turns) || value.turns.length > 5_000) return undefined
 	const out: DesktopTurnUndo[] = []
 	for (const item of value.turns) {
-		if (!record(item)) return undefined
+		// Undo changes files, so a turn this reader cannot fully read offers nothing: it is
+		// dropped and the other turns still show.
+		if (!record(item)) continue
 		const skipped = readSkipped(item.skipped)
 		// An earlier CLI named these `added` and `removed`, which read as line counts.
 		const created = item.created ?? item.added
@@ -52,7 +54,7 @@ export function readUndoStatus(value: unknown): DesktopTurnUndo[] | undefined {
 			typeof item.uncoveredShell !== 'boolean' ||
 			!skipped
 		)
-			return undefined
+			continue
 		out.push({
 			turnId: item.turnId,
 			status: item.status as DesktopTurnUndo['status'],
@@ -90,20 +92,24 @@ export function readUndoPreview(value: unknown): DesktopUndoPreview | undefined 
 			!text(file.path) ||
 			typeof file.rel !== 'string' ||
 			file.rel.length > 4096 ||
-			!ACTIONS.includes(file.action as string) ||
-			(file.reason !== undefined && !REASONS.includes(file.reason as string)) ||
 			(file.blockedBy !== undefined &&
 				(!Array.isArray(file.blockedBy) ||
 					file.blockedBy.length > 500 ||
 					file.blockedBy.some((id) => !text(id, 200))))
 		)
 			return undefined
+		// An action from a newer engine is shown as a conflict, which Namzu never touches.
+		const known = ACTIONS.includes(file.action as string)
 		files.push({
 			turnId: file.turnId,
 			path: file.path,
 			rel: file.rel || file.path,
-			action: file.action as DesktopUndoFile['action'],
-			...(file.reason ? { reason: file.reason as DesktopUndoFile['reason'] } : {}),
+			action: (known ? file.action : 'conflict') as DesktopUndoFile['action'],
+			...(!known
+				? { reason: 'unavailable' as const }
+				: file.reason && REASONS.includes(file.reason as string)
+					? { reason: file.reason as DesktopUndoFile['reason'] }
+					: {}),
 			...(file.blockedBy ? { blockedBy: file.blockedBy as string[] } : {}),
 		})
 	}
@@ -125,8 +131,9 @@ function readResults(value: unknown): Record<string, DesktopUndoFileResult> | un
 	// A null prototype, so a path named `__proto__` stays a path.
 	const out = Object.create(null) as Record<string, DesktopUndoFileResult>
 	for (const [path, result] of entries) {
-		if (!text(path) || !RESULTS.includes(result as string)) return undefined
-		out[path] = result as DesktopUndoFileResult
+		if (!text(path)) return undefined
+		// A result from a newer engine is read as skipped: nothing is claimed to have changed.
+		out[path] = (RESULTS.includes(result as string) ? result : 'skipped') as DesktopUndoFileResult
 	}
 	return out
 }

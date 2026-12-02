@@ -27,7 +27,7 @@ import { type Server, type Socket, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { buildFirecrackerBackend } from '../index.js'
 import { localIpcPath } from './fixtures/ipc-path.js'
@@ -102,10 +102,13 @@ function startMtlsOrchestrator(
 	server: HttpsServer
 	port: number
 	calls: Array<{ method: string; url: string }>
-	deleteClosed: () => boolean
+	deleteClosed: Promise<void>
 }> {
 	const calls: Array<{ method: string; url: string }> = []
-	let heldDeleteClosed = false
+	let resolveDeleteClosed: () => void = () => {}
+	const deleteClosed = new Promise<void>((resolve) => {
+		resolveDeleteClosed = resolve
+	})
 	return new Promise((resolve, reject) => {
 		const server = createHttpsServer(
 			{
@@ -137,9 +140,7 @@ function startMtlsOrchestrator(
 					}
 					if (method === 'DELETE' && url.includes(':delete')) {
 						if (options.holdDelete) {
-							req.socket.once('close', () => {
-								heldDeleteClosed = true
-							})
+							req.socket.once('close', () => resolveDeleteClosed())
 							return
 						}
 						res.statusCode = 204
@@ -158,7 +159,7 @@ function startMtlsOrchestrator(
 				reject(new Error('orchestrator: no TCP port'))
 				return
 			}
-			resolve({ server, port: addr.port, calls, deleteClosed: () => heldDeleteClosed })
+			resolve({ server, port: addr.port, calls, deleteClosed })
 		})
 	})
 }
@@ -248,7 +249,8 @@ describe.skipIf(IS_WINDOWS)('buildFirecrackerBackend (control-plane mTLS dial)',
 			/did not become ready/,
 		)
 		expect(orch.calls.filter((call) => call.method === 'DELETE')).toHaveLength(1)
-		await vi.waitFor(() => expect(orch.deleteClosed()).toBe(true))
+		// The socket's own close event; a hang is caught by the test timeout.
+		await orch.deleteClosed
 		expect(performance.now() - startedAt).toBeLessThan(1_750)
 	})
 

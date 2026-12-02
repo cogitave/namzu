@@ -44,6 +44,16 @@ export function engineTerminalRequest(choices: ComposerTerminalChoices): Termina
 	}
 }
 
-export function shellTerminalRequest(projectId: string, groupId: string): TerminalOpenRequest {
-	return { kind: 'shell', projectId, groupId, ...INITIAL_TERMINAL_SIZE }
+export function shellTerminalRequest(
+	projectId: string,
+	groupId: string,
+	options: { background?: boolean } = {},
+): TerminalOpenRequest {
+	return {
+		kind: 'shell',
+		projectId,
+		groupId,
+		...INITIAL_TERMINAL_SIZE,
+		...(options.background ? { background: true } : {}),
+	}
 }

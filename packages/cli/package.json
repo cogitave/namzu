@@ -1,6 +1,6 @@
 {
 	"name": "@namzu/cli",
-	"version": "62.0.1",
+	"version": "62.1.0",
 	"description": "Interactive and headless terminal agent for Namzu, with provider discovery, durable sessions, tools and diagnostics.",
 	"keywords": [
 		"namzu",
@@ -72,7 +72,7 @@
 		"diff": "9.0.0",
 		"highlight.js": "11.11.1",
 		"ink": "7.0.3",
-		"minimatch": "^11.0.1",
+		"minimatch": "^11.0.8",
 		"oxc-parser": "0.155.0",
 		"quickjs-emscripten-core": "0.32.0",
 		"react": "19.2.6",

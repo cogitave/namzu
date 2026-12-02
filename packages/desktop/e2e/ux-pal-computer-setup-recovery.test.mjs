@@ -186,6 +186,8 @@ function rules(palId) {
 		{
 			match: /ask kiro to check the note/i,
 			steps: [
+				// The tool is deferred until it is asked for by name, so the model loads it first.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: BODY } },
 				{ text: "I sent Kiro your request." },
 			],
@@ -197,7 +199,7 @@ async function messageKiro(flow) {
 	const page = flow.page;
 	await page.getByRole("button", { name: "New conversation" }).first().click();
 	await send(flow.world, "Ask Kiro to check the note");
-	const approval = page.getByRole("region", { name: "Tool approval" });
+	const approval = page.getByRole("region", { name: "Permission to act" });
 	await expect(approval).toBeVisible({ timeout: 60000 });
 	await approval.getByRole("button", { name: /Accept/ }).click();
 	return page.getByRole("list", { name: "Messages sent to Pals" });

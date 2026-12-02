@@ -42,4 +42,14 @@ describe('findProject', () => {
 			slug: hashedSlugForCwd(canonical),
 		})
 	})
+
+	it('skips a project file this version cannot read instead of failing the lookup', async () => {
+		const canonical = realpathSync(workspace)
+		const plain = join(stateRoot, 'projects', slugForCwd(canonical))
+		mkdirSync(plain, { recursive: true })
+		writeFileSync(join(plain, 'project.json'), JSON.stringify({ v: 99, kind: 'project-future' }))
+		expect(await findProject(stateRoot, canonical)).toBeNull()
+		writeFileSync(join(plain, 'project.json'), '{ not json')
+		expect(await findProject(stateRoot, canonical)).toBeNull()
+	})
 })

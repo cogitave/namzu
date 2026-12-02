@@ -33,14 +33,18 @@
     ],
     "overrides": {
       "js-yaml@3": "^3.15.2",
-      "app-builder-lib>minimatch": "^11.0.1",
-      "@electron/universal>minimatch": "^11.0.1",
+      "app-builder-lib>minimatch": "^11.0.8",
+      "@electron/universal>minimatch": "^11.0.8",
       "js-yaml@4": "^4.3.2",
       "undici@<7": "^6.29.1",
       "fast-uri": "^3.1.9",
       "smol-toml": "^1.9.0",
       "source-map-js": "^1.2.2",
-      "@lmstudio/sdk>zod": "4.6.7"
+      "@lmstudio/sdk>zod": "4.6.7",
+      "cross-spawn@7": "^7.1.0",
+      "fast-xml-parser@5": "^5.12.1",
+      "app-builder-lib>tar": "^8.0.5",
+      "node-gyp>tar": "^7.5.24"
     },
     "patchedDependencies": {
       "@lmstudio/sdk@1.5.0": "patches/@lmstudio__sdk@1.5.0.patch"

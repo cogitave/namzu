@@ -299,3 +299,26 @@ it('keys a list by the engine build when one is named, and leaves other keys as 
 		modelListKey({ engine: 'zen', id: 'zen', label: 'Zen', identity: undefined }),
 	)
 })
+
+it('writes each save to a scratch file no other save of the same list shares', async () => {
+	const path = await dir()
+	const scratch: string[] = []
+	const store = new ModelListStore(path, {
+		fs: {
+			mkdirSync: () => {},
+			readFileSync: () => {
+				throw new Error('missing')
+			},
+			statSync: () => {
+				throw new Error('missing')
+			},
+			writeFileSync: (file) => void scratch.push(file),
+			renameSync: () => {},
+			unlinkSync: () => {},
+		},
+	})
+	store.put(key('one', 'One'), rows('a'))
+	store.put(key('two', 'Two'), rows('b'))
+	expect(scratch).toHaveLength(2)
+	expect(new Set(scratch).size).toBe(2)
+})

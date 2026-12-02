@@ -492,7 +492,7 @@ export interface ProviderConnectionView {
 	id: string
 	label: string
 	/** `free` is the keyless free tier: offered, not a connection. */
-	state: 'connected' | 'free' | 'not-connected'
+	state: 'connected' | 'free' | 'not-connected' | 'unknown'
 	how?:
 		| 'environment'
 		| 'saved-key'

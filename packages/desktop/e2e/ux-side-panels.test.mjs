@@ -54,7 +54,7 @@ const PANEL = { ws: ".workspace", panel: ".jobs-panel", band: ".topbar", chat: "
 async function writeFiles(w) {
 	await openProject(w);
 	await send(w, "Please write the files");
-	const accept = w.page.getByRole("region", { name: "Tool approval" }).getByRole("button", { name: "Accept", exact: true });
+	const accept = w.page.getByRole("region", { name: "Permission to act" }).getByRole("button", { name: "Accept", exact: true });
 	// Both writes ask; answer each as it comes, and finish when the reply is on screen.
 	await expect
 		.poll(

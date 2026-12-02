@@ -368,6 +368,11 @@ describe('views of a terminal', () => {
 		expect(t.sent.filter((item) => item.windowId === 'w2')).toHaveLength(1)
 	})
 
+	it('lets go of a terminal that is already gone without an error', async () => {
+		const t = setup()
+		await expect(t.hub.detach(TAB_B, 'view-1', 'w1')).resolves.toBeUndefined()
+	})
+
 	it('registers the view before the answer so nothing that follows it is missed', async () => {
 		const t = setup()
 		await t.hub.open(shell)
@@ -409,6 +414,31 @@ describe('views of a terminal', () => {
 		await expect(t.hub.resize(TAB_A, 'v', 'w1', 1.5, 3)).rejects.toThrow(/width/)
 		await expect(t.hub.write('conversation-1', 'v', 'w1', 'x')).rejects.toThrow()
 		await expect(t.hub.attach(TAB_B, 'v', 'w1')).rejects.toThrow(/not open/)
+	})
+
+	it('answers a size change for a terminal that is gone, ended or in another window with nothing', async () => {
+		const t = setup()
+		await t.hub.open(shell)
+		await t.hub.attach(TAB_A, 'v', 'w1', { writer: true })
+		const before = t.client.calls.length
+		// Another window, an unknown view and a terminal the hub does not hold: nothing to resize.
+		await expect(t.hub.resize(TAB_A, 'v', 'w2', 100, 30)).resolves.toBeUndefined()
+		await expect(t.hub.resize(TAB_A, 'other', 'w1', 100, 30)).resolves.toBeUndefined()
+		await expect(t.hub.resize(TAB_B, 'v', 'w1', 100, 30)).resolves.toBeUndefined()
+		expect(t.client.calls.length).toBe(before)
+		// The host's answer for a program that ended while the change was in flight is quiet too.
+		const original = t.client.resize
+		t.client.resize = async () => {
+			throw new Error('That terminal has ended.')
+		}
+		await expect(t.hub.resize(TAB_A, 'v', 'w1', 100, 30)).resolves.toBeUndefined()
+		// Any other failure and a size that makes no sense are still errors.
+		t.client.resize = async () => {
+			throw new Error('The host stopped answering.')
+		}
+		await expect(t.hub.resize(TAB_A, 'v', 'w1', 100, 30)).rejects.toThrow(/stopped answering/)
+		t.client.resize = original
+		await expect(t.hub.resize(TAB_A, 'v', 'w1', 1.5, 3)).rejects.toThrow(/width/)
 	})
 
 	it('answers an attach to an ended session with its saved screen and no host call', async () => {

@@ -71,8 +71,8 @@ test("the composer chin is quiet, one line holds project and computer, starters 
 		const popup = page.locator(".model-picker-popup");
 		const free = popup.getByRole("radio", { name: /gpt-e2e-1/ });
 		await expect(free).toBeVisible({ timeout: T });
-		await expect(free).toContainText("128k window · Free");
-		await expect(popup.getByRole("radio", { name: /gpt-e2e-0/ })).toContainText("32k window · $3 in · $15 out per 1M");
+		await expect(free).toContainText("Reads up to 128k at once · Free");
+		await expect(popup.getByRole("radio", { name: /gpt-e2e-0/ })).toContainText("Reads up to 32k at once · $3 in · $15 out per 1M");
 		assert.ok((await free.boundingBox()).height >= 40, "a row is at least 40px");
 		await expect(popup.locator(".engine-chip, .surface-switch, [role=tablist]")).toHaveCount(0);
 		await expect(popup.locator(".model-picker-more")).toHaveCount(1);

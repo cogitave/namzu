@@ -84,7 +84,24 @@ function objectToZod(rawSchema: Record<string, unknown>, depth: number): z.ZodTy
 	const schema = Array.isArray(allOf) && allOf.length > 0 ? mergeAllOf(allOf, rawSchema) : rawSchema
 
 	const properties = schema.properties as Record<string, unknown> | undefined
-	if (!properties || Object.keys(properties).length === 0) {
+	const hasProperties = properties !== undefined && Object.keys(properties).length > 0
+
+	// A root union says "one of these argument shapes", and it used to
+	// vanish here for the same reason a root `allOf` did: `properties` is
+	// undefined on `{ anyOf: [...] }`, so the schema fell to the empty-object
+	// branch below and the tool was bridged to the model as taking no
+	// arguments at all. A server that spelled out two alternative payloads
+	// had every field of both dropped from the description, and its calls
+	// came back rejected for fields the model was never shown. Only taken
+	// when the root declares no properties of its own: `properties` beside a
+	// union is an intersection of the two, which the object reading below
+	// already covers.
+	const composite = (schema.anyOf ?? schema.oneOf) as unknown[] | undefined
+	if (!hasProperties && Array.isArray(composite) && composite.length > 0) {
+		return rootUnionToZod(composite, depth)
+	}
+
+	if (!hasProperties) {
 		return closeOrOpen(z.object({}), schema, depth)
 	}
 	if (depth >= MAX_CONVERSION_DEPTH) return z.record(z.string(), z.unknown())
@@ -98,6 +115,47 @@ function objectToZod(rawSchema: Record<string, unknown>, depth: number): z.ZodTy
 	}
 
 	return closeOrOpen(z.object(shape), schema, depth)
+}
+
+/**
+ * Convert a root `anyOf`/`oneOf` into a union of the argument shapes it
+ * declares.
+ *
+ * The wire reads `anyOf` in both dialects namzu emits — `registry/tool/
+ * portable.ts` recommends it as the replacement for the `type: [...]` list
+ * some wires refuse — so the union survives the round trip and the members
+ * and their properties reach the model, instead of the empty object a root
+ * union used to collapse to.
+ *
+ * A single-member union is returned unwrapped, matching the property-level
+ * conversion in `baseTypeToZod`: an `anyOf` of one would only cost prompt
+ * bytes.
+ */
+function rootUnionToZod(members: readonly unknown[], depth: number): z.ZodType {
+	if (depth >= MAX_CONVERSION_DEPTH) return z.record(z.string(), z.unknown())
+	const converted = members.map((member) => unionMemberToZod(member, depth + 1))
+	return converted.length === 1
+		? (converted[0] as z.ZodType)
+		: z.union(converted as [z.ZodType, z.ZodType, ...z.ZodType[]])
+}
+
+/**
+ * Convert one member of a root union.
+ *
+ * The branches of a tool's root union are argument OBJECTS, and a server
+ * commonly writes each one without repeating `type: 'object'` — the
+ * `properties` and `required` keys alone carry the shape. Routing those
+ * through `jsonSchemaPropertyToZod` would read the missing type as
+ * "anything", so an object-shaped member is converted as an object; every
+ * other member (a bare `{ type: 'string' }`, say) takes the ordinary
+ * property path.
+ */
+function unionMemberToZod(member: unknown, depth: number): z.ZodType {
+	if (typeof member !== 'object' || member === null) return z.unknown()
+	const schema = member as Record<string, unknown>
+	const objectShaped =
+		schema.type === 'object' || schema.properties !== undefined || Array.isArray(schema.allOf)
+	return objectShaped ? objectToZod(schema, depth) : jsonSchemaPropertyToZod(schema, depth)
 }
 
 /**
@@ -457,6 +515,79 @@ function mergeAllOf(members: readonly unknown[], parent: Record<string, unknown>
 
 type JsonRecord = Record<string, unknown>
 
+/**
+ * The model-facing form of a root `anyOf`/`oneOf`: one object holding every
+ * member's properties, requiring only what every member requires. The union
+ * itself stays the validator. Returns undefined when the root is no union.
+ */
+export function flattenRootUnion(schema: MCPJsonSchema): JsonRecord | undefined {
+	const inlined = inlineSchemaRefs(schema as unknown as Record<string, unknown>)
+	const own = inlined.properties as JsonRecord | undefined
+	if (own !== undefined && Object.keys(own).length > 0) return undefined
+	const members = (inlined.anyOf ?? inlined.oneOf) as unknown[] | undefined
+	if (!Array.isArray(members) || members.length === 0) return undefined
+
+	const seen = new Map<string, unknown[]>()
+	let required: string[] | undefined
+	for (const raw of members) {
+		if (typeof raw !== 'object' || raw === null) continue
+		const member = Array.isArray((raw as JsonRecord).allOf)
+			? mergeAllOf((raw as JsonRecord).allOf as unknown[], raw as JsonRecord)
+			: (raw as JsonRecord)
+		for (const [key, value] of Object.entries(
+			(member.properties as JsonRecord | undefined) ?? {},
+		)) {
+			const definitions = seen.get(key) ?? []
+			if (!definitions.some((d) => JSON.stringify(d) === JSON.stringify(value)))
+				definitions.push(value)
+			seen.set(key, definitions)
+		}
+		const req = (member.required as string[] | undefined) ?? []
+		required = required === undefined ? [...req] : required.filter((key) => req.includes(key))
+	}
+	const properties: JsonRecord = {}
+	for (const [key, definitions] of seen) properties[key] = mergePropertyDefinitions(definitions)
+	return {
+		type: 'object',
+		properties,
+		...(required && required.length > 0 ? { required } : {}),
+	}
+}
+
+/**
+ * One definition for a property that several members of a root union declare.
+ * The model must be able to pick any member, so a discriminator spelled as a
+ * `const` or an `enum` in each member becomes one `enum` of every value, and
+ * definitions that differ in any other way become an `anyOf` of them. The
+ * arguments are still checked against the original union.
+ */
+function mergePropertyDefinitions(definitions: readonly unknown[]): unknown {
+	if (definitions.length === 1) return definitions[0]
+	const records = definitions.filter(
+		(d): d is JsonRecord => typeof d === 'object' && d !== null && !Array.isArray(d),
+	)
+	if (records.length === definitions.length) {
+		const valuesOf = (d: JsonRecord): unknown[] | undefined =>
+			'const' in d ? [d.const] : Array.isArray(d.enum) ? (d.enum as unknown[]) : undefined
+		const sets = records.map(valuesOf)
+		const plain = (d: JsonRecord) =>
+			Object.keys(d).every((k) => ['const', 'enum', 'type', 'description', 'title'].includes(k))
+		const types = new Set(records.map((d) => JSON.stringify(d.type)))
+		if (sets.every((v) => v !== undefined) && records.every(plain) && types.size === 1) {
+			const values: unknown[] = []
+			for (const v of sets.flat())
+				if (!values.some((x) => JSON.stringify(x) === JSON.stringify(v))) values.push(v)
+			const first = records[0] as JsonRecord
+			return {
+				...(first.type !== undefined ? { type: first.type } : {}),
+				...(first.description !== undefined ? { description: first.description } : {}),
+				enum: values,
+			}
+		}
+	}
+	return { anyOf: [...definitions] }
+}
+
 /** What `z.literal` takes. */
 type LiteralValue = string | number | bigint | boolean | null | undefined
 
@@ -505,6 +636,7 @@ export function mcpToolToToolDefinition(
 	maxRetries?: number,
 ): ToolDefinition {
 	const inputSchema = mcpJsonSchemaToZod(tool.inputSchema)
+	const flatModelSchema = flattenRootUnion(tool.inputSchema)
 	// A call the client keeps alive on progress must not be cut by the
 	// executor's own per-tool deadline (120 s unless the host says otherwise)
 	// first. Only with `resetTimeoutOnProgress`; otherwise no `timeoutMs`, so
@@ -542,6 +674,10 @@ export function mcpToolToToolDefinition(
 			? `[MCP:${serverName}] ${tool.description}`
 			: `[MCP:${serverName}] ${tool.name}`,
 		inputSchema,
+		// A root union is validated through `inputSchema` (the union), but the
+		// model is shown one flat object: providers refuse a root without
+		// `type: "object"`, and one such tool would fail every turn.
+		...(flatModelSchema ? { modelInputSchema: flatModelSchema } : {}),
 		// Carried as the server wrote it. It is shown to the model, never
 		// validated here, so rebuilding it would only lose fidelity.
 		...(tool.outputSchema
