@@ -453,6 +453,32 @@ The release workflow (`desktop-release.yml`) runs the same two checks as its `in
 very installer it is about to publish, the one that carries the Pal computer image manifest, and `publish` needs
 both to pass. A dry run runs them as well, so a dry run proves the installer it keeps.
 
+### The same check in a Windows Sandbox
+
+The CI smoke runs on a machine nobody uses. For a check on a real desktop, `packages/desktop/scripts/windows-sandbox/`
+holds a one-command run in Windows Sandbox (Windows 10/11 Pro, Enterprise or Education with the "Windows Sandbox"
+feature on). From a PowerShell prompt on that PC:
+
+```powershell
+powershell -File packages\desktop\scripts\windows-sandbox\start-sandbox.ps1
+```
+
+`start-sandbox.ps1` writes a configuration from `namzu-smoke.wsb` (the scripts folder read-only, an output folder
+writable, networking on, clipboard, printers, audio and video off), opens a fresh sandbox, and waits for
+`result.json`. Inside, `sandbox-smoke.ps1` downloads the current installer named by `latest.yml` on the
+`desktop-latest` release (checking its sha512), or uses one you pass with `-Installer C:\path\Namzu-Setup-<version>.exe`
+(copied in, never run from your folders), and runs `install-smoke.ps1` on it with the screenshot required: the
+same install, start, `window_shown` / `cli_started` / `engine_ready` log events, failure events, stop and
+uninstall as the CI smoke. `result.json`, `smoke.log`, `sandbox.log`, `window.png` and the app's logs are
+left in the output folder, printed at the end; the sandbox itself is thrown away when its window closes.
+
+What it proves beyond the CI smoke: the installer is judged by SmartScreen and Windows Defender as on a new
+computer (an unsigned installer's "unknown publisher" page, or a quarantined file, shows in the log and the
+screenshot), on a real desktop session with a screen, a GPU-composed window and a network, with the download
+itself part of the run. It does not prove an upgrade over an existing install, a different region or a
+redirected profile, a managed computer's policies, or what a person does once the window is open. Nothing in CI
+runs it.
+
 ### Computer use on this PC
 
 Desktop starts the engine as `namzu acp --desktop`; that mode answers consent questions (plugin install, marketplace add, MCP approval, settings writes) from what its stdio says, so it refuses to start in a process a running session started (the session-child marker), such as a model's own shell, and a session's shell command that runs it is refused before it starts by the command-line floor (a guard, not a sandbox: a detached process with a cleared environment is not seen, and on Windows and macOS clearing the marker alone is enough; see [Permission layers](permission-layers.md)). That path mounts the host `computer_use` tool, so an agent in a Desktop conversation can look at and drive this PC the way the terminal can (`packages/cli/src/commands/acp.ts`, `CliAcpRuntimeOptions.computerUse`). A plain `namzu acp` client gets it too when the person turned computer use on, with nobody to ask: anything that needs a person is refused at once (see [Computer use settings](computer-use-settings.md#every-entry-point-reads-it)). Nothing about the approvals changes: the first look at the screen in a conversation is asked about, every action still follows the conversation's permission mode, and the host's `Escape` stops it. A conversation with a Pal keeps the Pal's own computer behind the same tool name and does not also get the PC's. When this device cannot offer computer use (the helper did not start, or the provider cannot return images), the tool is listed with the reason and the agent says so when it is asked. When an application needs the real keyboard and mouse for a moment while you are using them, Desktop shows a card, "Let <app> use your keyboard and mouse for a moment?", with two answers, "Allow this app" and "Not now". It travels as the permission request `namzu acp` already sends (a call named `screen_moment`, marked `alwaysAsk`; `packages/cli/src/commands/acp-screen-question.ts`), so "Allow for this conversation" never answers it and the card offers no such choice: Desktop never answers it for you. A yes is remembered by the foreground ladder for that application until the conversation ends (`packages/computer-use/src/foreground/ladder.ts`), so the same application is not asked again, and another application is. Enter and Esc both say "not now" (you are probably typing), and only Ctrl+Enter or the button allows it. As in the terminal, the question has no timeout of its own: it stays until you answer or the reply stops; when nobody can answer (the connection fails) Namzu waits for a still moment instead, and a stopped reply counts as no. The retry of a paused reply does not carry this channel. This is separate from the Pal computer below.

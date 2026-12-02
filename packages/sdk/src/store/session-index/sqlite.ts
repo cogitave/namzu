@@ -477,6 +477,13 @@ export interface SqliteSessionIndexOptions {
 	 * longer waits on a home with thousands of logs.
 	 */
 	readonly syncInBackground?: boolean
+	/**
+	 * Return once the index is open and current in version, and read the logs
+	 * only when something first asks for a list, a search or a lookup. Opening
+	 * does no session work; that first read waits for the catch-up, later reads
+	 * find it done, and a write never starts it.
+	 */
+	readonly syncOnDemand?: boolean
 }
 
 export interface RebuildSqliteSessionIndexOptions extends SqliteSessionIndexOptions {
@@ -485,6 +492,8 @@ export interface RebuildSqliteSessionIndexOptions extends SqliteSessionIndexOpti
 	 * index already in place (another process finished first) discards its own.
 	 */
 	readonly force?: boolean
+	/** Build the schema only and index no log; a later sync fills it. Opening on demand uses it. */
+	readonly empty?: boolean
 }
 
 /**
@@ -520,17 +529,52 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	readonly #sink: IndexSink
 	readonly #statements = new Map<string, StatementSync>()
 	#open = true
-	/** The catch-up started by `syncInBackground`; reads wait on it. */
+	/** The catch-up started by `syncInBackground`, or on the first read under `syncOnDemand`; reads wait on it. */
 	#catchUp: Promise<void> | undefined
+	/** The home a first read catches up with, kept only while the catch-up has not started. */
+	#pendingHome: string | undefined
+
+	/** True while opening promised a catch-up that no read has started yet. */
+	get syncPending(): boolean {
+		return this.#pendingHome !== undefined
+	}
+
+	/** True while a catch-up is reading the logs. */
+	get syncing(): boolean {
+		return this.#catchUp !== undefined && !this.#caughtUp
+	}
+	#caughtUp = false
 
 	#startBackgroundSync(home: string): void {
-		this.#catchUp = this.syncNow(home).catch(() => {
-			// A failed catch-up (the index closed, a log vanished mid-read) leaves the
-			// rows the last sync wrote; the next open syncs again.
-		})
+		this.#pendingHome = undefined
+		this.#catchUp = this.syncNow(home)
+			.catch(() => {
+				// A failed catch-up (the index closed, a log vanished mid-read) leaves the
+				// rows the last sync wrote; the next open syncs again.
+			})
+			.then(() => {
+				this.#caughtUp = true
+			})
 	}
 
 	protected override async settled(): Promise<void> {
+		if (this.#pendingHome !== undefined) this.#startBackgroundSync(this.#pendingHome)
+		await this.#catchUp
+	}
+
+	/**
+	 * A read about one session before any catch-up has started: bring that session's
+	 * rows current from its own log and leave the other logs unread. A session with
+	 * no row yet has no known log, so that read waits for the whole catch-up.
+	 */
+	protected override async settledFor(sessionId: SessionId | undefined): Promise<void> {
+		if (this.#pendingHome === undefined || sessionId === undefined) return this.settled()
+		const row = this.readSession(sessionId)
+		if (row === undefined) return this.settled()
+		await this.refreshNow({ sessionId, slug: row.slug, logPath: row.logPath })
+	}
+
+	protected override async settledForWrite(): Promise<void> {
 		await this.#catchUp
 	}
 
@@ -740,7 +784,9 @@ export class SqliteSessionIndex extends SessionIndexBase {
 			try {
 				configure(db)
 				db.exec(`BEGIN IMMEDIATE; ${SCHEMA} COMMIT;`)
-				for (const log of await discoverSessionLogs(options.home)) await index.refresh(log)
+				if (options.empty !== true) {
+					for (const log of await discoverSessionLogs(options.home)) await index.refresh(log)
+				}
 			} finally {
 				index.close()
 			}
@@ -764,7 +810,9 @@ export class SqliteSessionIndex extends SessionIndexBase {
 		if (indexVersion(options.path) !== SESSION_INDEX_VERSION) {
 			// Not forced: if another process renames a current index into place
 			// first, this one discards its own and opens that one.
-			await SqliteSessionIndex.rebuild(options)
+			await SqliteSessionIndex.rebuild(
+				options.syncOnDemand === true ? { ...options, empty: true } : options,
+			)
 		} else {
 			await sweepAbandonedRebuilds(options.path)
 		}
@@ -780,7 +828,8 @@ export class SqliteSessionIndex extends SessionIndexBase {
 			throw error
 		}
 		const index = new SqliteSessionIndex(db, options.path)
-		if (options.syncInBackground === true) index.#startBackgroundSync(options.home)
+		if (options.syncOnDemand === true) index.#pendingHome = options.home
+		else if (options.syncInBackground === true) index.#startBackgroundSync(options.home)
 		else await index.sync(options.home)
 		return index
 	}
@@ -885,7 +934,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listTurns(sessionId: SessionId): Promise<IndexedTurn[]> {
-		await this.settled()
+		await this.settledFor(sessionId)
 		return this.#all(
 			'SELECT * FROM turns WHERE session_id = ? ORDER BY started_at, id',
 			sessionId,
@@ -893,7 +942,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listChildren(sessionId: SessionId): Promise<ChildSessionSummary[]> {
-		await this.settled()
+		await this.settledFor(sessionId)
 		return this.#all(
 			'SELECT * FROM children WHERE session_id = ? ORDER BY spawned_at, child_id',
 			sessionId,
@@ -906,7 +955,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	async listPendingDecisions(
 		options: { sessionId?: SessionId } = {},
 	): Promise<IndexedPendingDecision[]> {
-		await this.settled()
+		await this.settledFor(options.sessionId)
 		const rows =
 			options.sessionId === undefined
 				? this.#all('SELECT * FROM pending_decisions ORDER BY session_id, decision_id')
@@ -934,7 +983,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async listExternalRefs(sessionId: SessionId): Promise<ExternalRefTarget[]> {
-		await this.settled()
+		await this.settledFor(sessionId)
 		return this.#all(
 			'SELECT * FROM external_refs WHERE session_id = ? ORDER BY protocol, kind, external_id',
 			sessionId,
@@ -942,7 +991,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async batches(options: { sessionId?: SessionId } = {}): Promise<IndexedBatch[]> {
-		await this.settled()
+		await this.settledFor(options.sessionId)
 		const rows =
 			options.sessionId === undefined
 				? this.#all('SELECT * FROM batches ORDER BY session_id, batch_id')
@@ -954,7 +1003,7 @@ export class SqliteSessionIndex extends SessionIndexBase {
 	}
 
 	async searchEvidence(options: EvidenceSearchOptions): Promise<EvidenceHit[]> {
-		await this.settled()
+		await this.settledFor(options.sessionId)
 		const match = evidenceMatcher(options)
 		const narrowing = ftsMatchExpression(options)
 		const limit = options.limit ?? 100

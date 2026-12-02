@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { temporaryPathFor } from '@namzu/sdk'
 import type {
 	ClearRestartMarker,
 	ReadRestartMarker,
@@ -50,7 +51,7 @@ export const readRestartMarker: ReadRestartMarker = async (host) => {
 export const writeRestartMarker: WriteRestartMarker = async (host, marker) => {
 	await mkdir(host.stateDirectory, { recursive: true })
 	const target = markerPath(host.stateDirectory)
-	const temp = `${target}.${process.pid}.tmp`
+	const temp = temporaryPathFor(target)
 	await writeFile(temp, `${JSON.stringify(marker)}\n`, 'utf8')
 	try {
 		await rename(temp, target)

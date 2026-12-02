@@ -114,7 +114,7 @@ vi.mock('../../integrations/updates.js', () => ({
 vi.mock('../../integrations/sessions/store.js', () => ({
 	// The /resume and /abandon paths ask for the parked turn first; none here.
 	activeConversationTurn: async () => undefined,
-	openSessions: async () => ({ tenantId: 't', root: '/tmp/.namzu' }),
+	openSessions: async () => ({ tenantId: 't', index: { syncPending: false }, root: '/tmp/.namzu' }),
 	startConversation: async () => 'current',
 	requireWritableConversation: async () => {},
 	listRecent: async () => recentConversations,

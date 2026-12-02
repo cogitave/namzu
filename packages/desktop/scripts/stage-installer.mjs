@@ -366,6 +366,7 @@ async function main() {
 	cpSync(join(pkgRoot, 'electron-builder.yml'), join(out, 'electron-builder.yml'))
 	cpSync(join(pkgRoot, 'scripts/installer-after-pack.cjs'), join(out, 'installer-after-pack.cjs'))
 	cpSync(join(pkgRoot, 'scripts/packed-smoke.mjs'), join(out, 'packed-smoke.mjs'))
+	cpSync(join(pkgRoot, 'dist/main/kernel/native-probe.mjs'), join(out, 'native-probe.mjs'))
 	cpSync(join(pkgRoot, 'scripts/check-packed.mjs'), join(out, 'check-packed.mjs'))
 	// The installer is for --target (Windows x64 by default) whatever machine stages it, so the
 	// platform-specific optional packages (the speech engine's native addon) are chosen for it, not

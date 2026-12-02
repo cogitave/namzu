@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 
 /**
  * What the generator remembers between cycles: how far into the observations it
@@ -64,7 +65,7 @@ export function readGeneratorState(dir: string): GeneratorState {
 export function writeGeneratorState(dir: string, state: GeneratorState): void {
 	mkdirSync(dir, { recursive: true, mode: 0o700 })
 	const target = join(dir, 'generator.json')
-	const temporary = `${target}.${process.pid}.tmp`
+	const temporary = temporaryNameFor(target)
 	writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
 	renameSync(temporary, target)
 }

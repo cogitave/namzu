@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 
 import {
 	type ChildSessionSummary,
@@ -102,10 +102,21 @@ export async function readSavedChildrenPage(
 	limit: number,
 ): Promise<{ readonly children: readonly SavedChild[]; readonly total: number }> {
 	const sessionId = asSessionId(scope.session.sessionId)
+	const logPath = scope.paths.sessionLog(scope.session)
+	// A conversation with no log yet has spawned nothing. Asking the index would make it
+	// read every log in the home to learn that, so the start of a new conversation
+	// would pay for the whole history.
+	if (
+		await access(logPath).then(
+			() => false,
+			() => true,
+		)
+	)
+		return { children: [], total: 0 }
 	try {
 		await scope.index.refresh({
 			slug: scope.paths.slug,
-			logPath: scope.paths.sessionLog(scope.session),
+			logPath,
 			sessionId,
 		})
 	} catch (error) {

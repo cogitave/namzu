@@ -27,6 +27,7 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 
 export function updatesDir(home: string): string {
 	return join(home, 'updates')
@@ -232,7 +233,7 @@ function generations(dir: string): number[] {
  * the lock empty or half written.
  */
 function createExclusive(path: string, body: string): void {
-	const temp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+	const temp = temporaryNameFor(path)
 	writeFileSync(temp, body)
 	try {
 		linkSync(temp, path)

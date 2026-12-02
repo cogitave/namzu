@@ -13,10 +13,12 @@ import {
 	GIT_OUTPUT_CAP,
 	GIT_WATCH_MS,
 	type GitRun,
+	type GitRunner,
 	cloneRepository,
 	createGitRunner,
 	explainGitFailure,
 	gitEnvironment,
+	gitPinFor,
 	gitSettings,
 	gitTimeoutMs,
 	measureFolder,
@@ -553,6 +555,71 @@ describe('the host of a remote address is resolved before Git runs', () => {
 				{ runner, resolve: gone, proxied: true },
 			),
 		).rejects.toMatchObject({ kind: 'private-address' })
+	})
+})
+
+describe('Git connects to the addresses that were checked', () => {
+	const ok = { code: 0, stdout: 'a'.repeat(40), stderr: '', timedOut: false, missing: false }
+	const dest = (): string => join(mkdtempSync(join(tmpdir(), 'git-pin-')), 'd')
+	type Call = { args: readonly string[]; env: NodeJS.ProcessEnv }
+	const record = (): { calls: Call[]; runner: GitRunner } => {
+		const calls: Call[] = []
+		const runner: GitRunner = async (args, options) => {
+			calls.push({ args, env: options.env })
+			return ok
+		}
+		return { calls, runner }
+	}
+
+	it('pins an https host with the checked addresses and the URL port', async () => {
+		const { calls, runner } = record()
+		await cloneRepository(
+			{ url: 'https://repo.example:8443/a.git', dest: dest() },
+			{ runner, resolve: async () => ['93.184.216.34', '93.184.216.35'], proxied: false },
+		).catch(() => undefined)
+		const first = calls[0]?.args ?? []
+		expect(first).toContain('http.curloptResolve=repo.example:8443:93.184.216.34,93.184.216.35')
+	})
+
+	it('pins ssh to the first checked address and keeps the host key on the name', async () => {
+		const { calls, runner } = record()
+		await cloneRepository(
+			{ url: 'git@repo.example:a/b.git', dest: dest() },
+			{ runner, resolve: async () => ['93.184.216.34'] },
+		).catch(() => undefined)
+		const command = calls[0]?.env.GIT_SSH_COMMAND ?? ''
+		expect(command).toContain('-o HostName=93.184.216.34')
+		expect(command).toContain('-o HostKeyAlias=repo.example')
+		expect(command).toContain('BatchMode=yes')
+	})
+
+	it('does not pin a host written as an address or one a proxy resolves', async () => {
+		const { calls, runner } = record()
+		await cloneRepository(
+			{ url: 'https://93.184.216.34/a.git', dest: dest() },
+			{ runner, resolve: async () => [] },
+		).catch(() => undefined)
+		await cloneRepository(
+			{ url: 'https://repo.example/a.git', dest: dest() },
+			{
+				runner,
+				resolve: async () => {
+					throw new Error('ENOTFOUND')
+				},
+				proxied: true,
+			},
+		).catch(() => undefined)
+		for (const call of calls)
+			expect(call.args.some((a) => a.startsWith('http.curloptResolve='))).toBe(false)
+	})
+
+	it('names a non-default ssh port in the host key alias', () => {
+		expect(
+			gitPinFor('ssh://git@repo.example:2222/a.git', 'repo.example', ['93.184.216.34']),
+		).toEqual({
+			settings: [],
+			sshOptions: ' -o HostName=93.184.216.34 -o HostKeyAlias=[repo.example]:2222',
+		})
 	})
 })
 
