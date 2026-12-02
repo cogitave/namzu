@@ -9,6 +9,8 @@
 // Scripted model, no paid call, no owner data.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test --test-concurrency=1 e2e/ux-menu-measures.test.mjs
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
 
@@ -184,7 +186,8 @@ for (const [width, height] of SIZES) {
 					assert.ok(row.lines >= 1, `${label("permission")}: "${row.text}" has a description`);
 					near(row.h, 46 + 18 * (row.lines - 1), `${label("permission")}: "${row.text}" height for ${row.lines} description line(s)`);
 				}
-				// The title is a 25 px block and the chosen row's check is 9 from its right edge.
+				// The title is a 25 px block and the chosen row's check is 27 from its right edge: 9 for the row's inset and
+				// 18 for the shortcut number that now sits at the edge, after the check (composer-settings.css).
 				const caption = await w.page.evaluate(() => document.querySelector(".composer-permission-title").getBoundingClientRect().height);
 				near(caption, 25, `${label("permission")}: the caption block`);
 				const check = await w.page.evaluate(() => {
@@ -196,7 +199,7 @@ for (const [width, height] of SIZES) {
 					return { fromEdge: row.getBoundingClientRect().right - c.right, line: c.top >= l.top - 2 && c.bottom <= l.bottom + 2 };
 				});
 				assert.ok(check, "the chosen row carries a check");
-				near(check.fromEdge, 9, `${label("permission")}: the check from the row's right edge`);
+				near(check.fromEdge, 27, `${label("permission")}: the check from the row's right edge`);
 				assert.ok(check.line, `${label("permission")}: the check sits on the title's line`);
 				// While the menu is open the control carries a fill (8 percent of the text colour).
 				assert.match(permission.trigger.fill, /0\.08\)?$/, `${label("permission")}: the open control carries an 8 percent fill`);
@@ -311,7 +314,11 @@ for (const [width, height] of SIZES) {
 }
 
 test("a confirm dialog is 400 wide with padding 16, a 15 title, a 14 body, buttons 28 and 50 percent black behind it", { timeout: 280000 }, async () => {
-	const w = await createWorld({ rules: [{ match: /hello/, steps: [{ text: "Hello there." }] }] });
+	// Full access is on offer only after the person opts in, in their own config file.
+	const w = await createWorld({
+		rules: [{ match: /hello/, steps: [{ text: "Hello there." }] }],
+		seed: (world) => writeFileSync(join(world.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n"),
+	});
 	let failed = true;
 	try {
 		await launch(w);

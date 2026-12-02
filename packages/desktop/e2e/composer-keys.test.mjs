@@ -6,7 +6,7 @@
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/composer-keys.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject } from "./harness.mjs";
@@ -51,7 +51,11 @@ async function fullAccess(w) {
 
 function flow(name, { access = true } = {}, body) {
 	test(name, { timeout: 280000 }, async () => {
-		const world = await createWorld({ rules: RULES });
+		// Full access is on offer only after the person opts in, in their own config file.
+		const world = await createWorld({
+			rules: RULES,
+			seed: (w) => writeFileSync(join(w.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n"),
+		});
 		let failed = true;
 		try {
 			await launch(world);

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { computerStub } from "./computer-stub.mjs";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
+import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 60000;
 const SHOTS = process.env.NAMZU_E2E_SHOTS;
@@ -51,7 +52,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults ?? [], [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: options.allow });
 			rmSync(bin, { recursive: true, force: true });
 		}
 	});
@@ -96,7 +97,7 @@ const pillWindow = (w) =>
 const pillVisible = async (w) => (await pillWindow(w))?.visible === true;
 
 const screenCard = (w) => w.page.getByRole("region", { name: "Permission to act" });
-const appCard = (w) => w.page.getByRole("region", { name: "Application access" });
+const appCard = (w) => w.page.getByRole("region", { name: "Use of an app" });
 
 const LOOK_AND_CLICK = {
 	match: /use the screen/i,
@@ -316,7 +317,15 @@ async function watchRaise(w) {
 
 flow(
 	"a window covered by an application the agent drove is brought forward once when the turn ends on a question",
-	{ rules: [USES_SCREEN_THEN_ASKS] },
+	{
+		rules: [USES_SCREEN_THEN_ASKS],
+		// Raising a window asks the X server to restack it; a bare Xvfb runs no window manager, so the toolkit
+		// reports the unknown atom once. Environment, not the app (as for the modal window state atom).
+		allow: [
+			...ALLOWED,
+			{ source: "main", pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_RESTACK_WINDOW/ },
+		],
+	},
 	async (w) => {
 		await watchRaise(w);
 		await send(w, "Please use the screen and ask");

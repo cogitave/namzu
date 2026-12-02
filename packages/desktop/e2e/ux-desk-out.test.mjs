@@ -35,7 +35,14 @@ const MENU = "# Menu\n\nSmall roasts, slow mornings.\n\n- Espresso 85\n- Filter 
 
 function flow(name, options, body) {
 	test(name, { timeout: 300000 }, async () => {
-		const world = await createWorld({ answerHistory: true, answerAudit: AUDIT_REPLY, tabs: "hidden", ...options });
+		// The check before a turn ends (the done gate) is off until the person turns it on in their own config.
+		const world = await createWorld({
+			answerHistory: true,
+			answerAudit: AUDIT_REPLY,
+			tabs: "hidden",
+			seed: (w) => writeFileSync(join(w.home, "config.yaml"), "limits:\n  doneGate: true\n"),
+			...options,
+		});
 		let failed = true;
 		try {
 			await launch(world);

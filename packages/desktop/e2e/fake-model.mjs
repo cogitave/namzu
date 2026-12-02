@@ -187,7 +187,8 @@ function pick(rules, messages) {
 	// context messages after the person's prompt, so the very last one is not enough.
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role !== "user") continue;
-		const prompt = textOf(messages[i].content);
+		// The first message of a conversation carries the time it was sent, as its own first line.
+		const prompt = textOf(messages[i].content).replace(/^\[Sent at [^\]\n]*\]\n/, "");
 		// The host's own reminders (model, environment) are user messages too. The environment one
 		// names the scratch folder, which carries the project's name, so a rule on that name would
 		// claim it instead of the person's prompt.

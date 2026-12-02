@@ -46,6 +46,19 @@ function flow(name, options, body) {
 
 /** The platform fonts the engine really used for the first node of a selector. */
 async function usedFonts(w, selector) {
+	// The protocol answers for a node's own text, and a highlighted code block keeps its words in coloured
+	// spans below the `code` element. Mark the first element at or under the selector that holds text of its own.
+	const marked = await w.page.evaluate((sel) => {
+		const host = document.querySelector(sel);
+		if (!host) return false;
+		const own = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== "");
+		const leaf = own(host) ? host : [...host.querySelectorAll("*")].find(own);
+		if (!leaf) return false;
+		leaf.setAttribute("data-e2e-text-leaf", "");
+		return true;
+	}, selector);
+	assert.ok(marked, `${selector} holds some text`);
+	selector = "[data-e2e-text-leaf]";
 	const cdp = await w.page.context().newCDPSession(w.page);
 	try {
 		await cdp.send("DOM.enable");
@@ -57,6 +70,7 @@ async function usedFonts(w, selector) {
 		return fonts.map((f) => ({ family: f.familyName, custom: f.isCustomFont }));
 	} finally {
 		await cdp.detach();
+		await w.page.evaluate(() => document.querySelector("[data-e2e-text-leaf]")?.removeAttribute("data-e2e-text-leaf"));
 	}
 }
 
@@ -208,10 +222,11 @@ flow(
 
 		// The setting: Appearance has "Interface font", and the system's fonts apply at once.
 		await openAppearance(w);
-		const group = w.page.getByRole("group", { name: "Interface font" });
-		await expect(group).toBeVisible({ timeout: T });
-		await expect(group.getByRole("radio", { name: /Namzu’s own/ })).toBeChecked();
-		await group.getByRole("radio", { name: /Your device’s/ }).check();
+		// The setting is a select (Namzu's own is the default); its values are "app" and "system".
+		const font = w.page.getByRole("combobox", { name: "Interface font" });
+		await expect(font).toBeVisible({ timeout: T });
+		await expect(font).toHaveValue("app");
+		await font.selectOption("system");
 		await expect(w.page.locator("html")).toHaveAttribute("data-interface-font", "system");
 		const stacks = await w.page.evaluate(() => {
 			const root = getComputedStyle(document.documentElement);
@@ -224,7 +239,7 @@ flow(
 		assert.equal(await w.page.evaluate(() => localStorage.getItem("namzu.interface-font")), "system");
 
 		// Back to the conversation: the same nodes are now drawn in the platform's fonts.
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		await w.page.getByRole("button", { name: "Close settings" }).click();
 		await w.page.locator("li[data-thread-item]").first().click();
 		await expect(w.page.locator(SELECTORS.paragraph).first()).toBeVisible({ timeout: T });
 		for (const label of ["paragraph", "code", "sidebarRow"]) {
@@ -242,7 +257,7 @@ flow(
 
 		// And back to the app's own, again without a restart.
 		await openAppearance(w);
-		await w.page.getByRole("group", { name: "Interface font" }).getByRole("radio", { name: /Namzu’s own/ }).check();
+		await w.page.getByRole("combobox", { name: "Interface font" }).selectOption("app");
 		await expect(w.page.locator("html")).not.toHaveAttribute("data-interface-font", /.+/);
 		assert.equal(
 			await w.page.evaluate(() => getComputedStyle(document.body).fontFamily.startsWith('Geist')),
@@ -297,7 +312,7 @@ flow("a terminal opens in the shipped mono, and the interface font setting leave
 	// The interface font setting does not touch the terminal.
 	await w.page.getByRole("button", { name: "Settings", exact: true }).click();
 	await w.page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Appearance", exact: true }).click();
-	await w.page.getByRole("group", { name: "Interface font" }).getByRole("radio", { name: /Your device’s/ }).check();
+	await w.page.getByRole("combobox", { name: "Interface font" }).selectOption("system");
 	await expect(w.page.locator("html")).toHaveAttribute("data-interface-font", "system");
 	const during = await w.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-terminal").trim());
 	assert.match(during, /^"Geist Mono"/);
@@ -378,11 +393,11 @@ flow("the home heading draws the project's name in the display face, and the set
 
 	// "Your device's": the token resolves to the interface font of the device, no pixel letters.
 	await openAppearance(w);
-	await w.page.getByRole("group", { name: "Interface font" }).getByRole("radio", { name: /Your device’s/ }).check();
+	await w.page.getByRole("combobox", { name: "Interface font" }).selectOption("system");
 	await expect(w.page.locator("html")).toHaveAttribute("data-interface-font", "system");
 	const token = await w.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-display").trim());
 	assert.doesNotMatch(token, /Geist/);
-	await w.page.getByRole("button", { name: "Home", exact: true }).click();
+	await w.page.getByRole("button", { name: "Close settings" }).click();
 	await expect(w.page.locator(NAME)).toBeVisible({ timeout: T });
 	const system = await headingLayout(w);
 	assert.doesNotMatch(system.family, /Geist/);
