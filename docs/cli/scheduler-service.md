@@ -245,10 +245,20 @@ each tick compares the entry point and node recorded in `schedule/service.json`
 drains exactly as above and exits 0, and the supervisor starts the new pinned
 command. After that restart the two are equal, so it does not drain again.
 
-The check stays quiet, and the daemon keeps running, when there is no manifest
-(a daemon started by hand), when the manifest is for another home, when it
-cannot be read or parsed (logged once, with the reason, until it reads again),
-and when the entry point or node it names does not exist.
+Only a daemon the service started follows the manifest: when the daemon starts,
+the manifest's pin must be its own entry point and node. A daemon you start by
+hand from another copy, or one the supervisor starts from an older pin after a
+failed re-install, never drains for the manifest, so it cannot stop with no
+supervisor to restart it, or restart in a loop against one.
+
+The daemon also keeps running when there is no manifest, when the manifest is
+for another home, when it cannot be read or parsed (logged once, with the
+reason, until it reads again), and when the entry point or node it names does
+not exist. Before it drains it runs `<node> <bin> --version` (10 seconds at
+most); if the new command does not start, it keeps running, says so once, and
+tries again a minute later, so a half-installed copy does not replace a healthy
+scheduler with a crash loop. A re-install that fails at the supervisor leaves
+the manifest's pin on the command the supervisor still starts.
 
 What `install` does to the running daemon depends on the supervisor:
 
@@ -264,8 +274,9 @@ What `install` does to the running daemon depends on the supervisor:
   runs are separate processes that survive (`AbandonProcessGroup`) and the new
   daemon adopts them; nothing drains.
 
-The manifest is written last, after the supervisor's own definition, so a
-daemon never exits before the supervisor knows what to start.
+The manifest is written last, after the supervisor's own definition, and moves
+its pin only when the supervisor accepted the new definition, so a daemon never
+exits before the supervisor knows what to start.
 
 ## Named services
 

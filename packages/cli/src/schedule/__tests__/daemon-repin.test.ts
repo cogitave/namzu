@@ -76,7 +76,7 @@ function fakeSpawn(req: FireSpawnRequest): SpawnedRun {
 	return { exited, terminate: () => {} }
 }
 
-function daemon(warn = vi.fn()) {
+function daemon(warn = vi.fn(), probe: (node: string, bin: string) => boolean = () => true) {
 	return new ScheduleDaemon({
 		paths: sb.paths,
 		log: { ...NOOP_LOGGER, warn },
@@ -92,6 +92,8 @@ function daemon(warn = vi.fn()) {
 			bin: bins.old,
 			node: bins.node,
 			log: { ...NOOP_LOGGER, warn },
+			probe,
+			now: () => clock,
 		}),
 		now: () => clock,
 		monotonic: () => clock,
@@ -229,8 +231,65 @@ describe('a service re-installed from another copy of the CLI', () => {
 			bin: bins.next,
 			node: bins.node,
 			log: NOOP_LOGGER,
+			probe: () => true,
 		})
 		expect(successor()).toBe(false)
 		expect(successor()).toBe(false)
+	})
+
+	it('a daemon started by hand from another copy never follows the manifest', async () => {
+		// The service pins another copy than the one this daemon runs.
+		writeManifest(sb.paths, manifest({ binPath: bins.next }))
+		const { d } = await withRun()
+		await d.tick()
+		expect(d.status().draining).toBe(false)
+		writeManifest(sb.paths, manifest({ binPath: bins.next, nodePath: bins.next }))
+		await d.tick()
+		expect(d.status().draining).toBe(false)
+		for (const release of releases.splice(0)) release()
+		await d.settled()
+		await d.releaseOwnership()
+	})
+
+	it('an old daemon the supervisor restarted after a failed re-install stays up', async () => {
+		// The manifest still names the new copy, the supervisor started the old one.
+		writeManifest(sb.paths, manifest({ binPath: bins.next }))
+		const probe = vi.fn(() => true)
+		const move = pinnedEntryMoved({
+			paths: sb.paths,
+			bin: bins.old,
+			node: bins.node,
+			log: NOOP_LOGGER,
+			probe,
+		})
+		expect(move()).toBe(false)
+		expect(move()).toBe(false)
+		expect(probe).not.toHaveBeenCalled()
+	})
+
+	it('keeps running, and says so once, while the new entry point does not start', async () => {
+		writeManifest(sb.paths, manifest())
+		const probe = vi.fn(() => false)
+		const warn = vi.fn()
+		confirmedJob(sb, {}, new Date(clock - 60_000))
+		clock = Date.parse('2026-09-23T03:00:01Z')
+		const d = daemon(warn, probe)
+		await d.claimOwnership()
+		await d.tick()
+		writeManifest(sb.paths, manifest({ binPath: bins.next }))
+		await d.tick()
+		await d.tick()
+		expect(d.status().draining).toBe(false)
+		expect(probe).toHaveBeenCalledTimes(1)
+		expect(warn).toHaveBeenCalledTimes(1)
+		// A minute later it is tried again, and once it starts the daemon drains.
+		clock += 61_000
+		probe.mockReturnValue(true)
+		await d.tick()
+		expect(probe).toHaveBeenCalledTimes(2)
+		expect(d.status().draining).toBe(true)
+		for (const release of releases.splice(0)) release()
+		await d.settled()
+		await d.releaseOwnership()
 	})
 })
