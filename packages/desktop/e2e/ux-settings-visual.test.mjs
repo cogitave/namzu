@@ -104,15 +104,15 @@ flow("Settings has one heading per page, no control-less shell row, and a search
 	await expect(w.page.getByRole("heading", { level: 1, name: "General", exact: true })).toBeVisible();
 	// On this system there is one shell, so the row would have nothing to click and is not drawn.
 	await expect(w.page.getByText("Default terminal shell")).toHaveCount(0);
-	await expect(w.page.getByText("Bring terminal tabs back").first()).toBeVisible();
+	await expect(w.page.getByText("Restore terminal tabs").first()).toBeVisible();
 	await shootBoth(w, "settings-general");
 
 	const search = w.page.getByRole("searchbox", { name: "Search settings" });
 	await search.fill("TERMİNAL");
-	await expect(w.page.getByRole("button", { name: /^Bring terminal tabs back/ })).toBeVisible();
+	await expect(w.page.getByRole("button", { name: /^Restore terminal tabs/ })).toBeVisible();
 	await expect(w.page.getByText(/^No setting matches/)).toHaveCount(0);
 	await search.fill("termınal");
-	await expect(w.page.getByRole("button", { name: /^Bring terminal tabs back/ })).toBeVisible();
+	await expect(w.page.getByRole("button", { name: /^Restore terminal tabs/ })).toBeVisible();
 	// The shell row is hidden, so search does not lead to it either.
 	await search.fill("shell");
 	await expect(w.page.getByRole("button", { name: /^Default terminal shell/ })).toHaveCount(0);
@@ -410,7 +410,7 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 	await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
 	await resize(w, 900, 720);
 	await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
-	const panel = w.page.getByRole("complementary", { name: "Changes" });
+	const panel = w.page.getByRole("region", { name: "Changes" });
 	await expect(panel).toBeVisible({ timeout: T });
 	const lane = await box(w.page.locator(".chat-stage").first());
 	// The panel slides in; look at it once it has stopped.
@@ -424,7 +424,7 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 	const covers = side.left <= lane.left + 1;
 	assert.ok(visibleChat >= 420 || covers, `the chat keeps ${visibleChat}px beside the panel, or the panel covers it`);
 	if (covers) {
-		await panel.getByRole("button", { name: "Back to conversation" }).click();
+		await w.page.getByRole("toolbar", { name: "Panes" }).getByRole("button", { name: "Back to conversation" }).click();
 		await expect(panel).toBeHidden();
 		await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible();
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible();

@@ -472,6 +472,9 @@ test("1-3: the app finds B, checks it for real, runs the next project on it, and
 		await shotBoth(w, "2-updates-current");
 		// A terminal tab of the Namzu command line runs on B too.
 		await goHome(w);
+		// The CLI side of the engine switch is offered only in a conversation with nothing said yet.
+		await w.page.getByRole("button", { name: "New conversation" }).first().click();
+		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		const before = w.startsOn(release.v.B, "any").length;
 		await w.page.getByRole("button", { name: /gpt-e2e-1|gpt-e2e-0/ }).first().click();
 		await expect(w.page.getByRole("dialog", { name: "Model picker" })).toBeVisible({ timeout: T });
@@ -548,7 +551,7 @@ test("4: C passes the self-check, fails the next project, and the app goes back 
 		// C was only given up for what it could not do. A running host is never swapped, so it stays until the app quits.
 		console.log("hosts still on C:", JSON.stringify(hostsOn(w, release.v.C).map((p) => p.cwd.replace(w.root, "<root>"))));
 		await openSettings(w, "Updates");
-		await expect(settingsPage(w).getByText(new RegExp(`Could not use engine ${release.v.C}.*went back to ${release.v.B}`))).toBeVisible({ timeout: T });
+		await expect(settingsPage(w).getByText(new RegExp(`Couldn’t use the newer version ${release.v.C}.*Namzu went back to ${release.v.B}`))).toBeVisible({ timeout: T });
 		await expect(w.page.getByRole("alert")).toHaveCount(0);
 		await shotBoth(w, "4-went-back");
 		const state = readState(w);
