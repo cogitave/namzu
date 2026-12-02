@@ -37,11 +37,11 @@ test("engine settings: save a number, confirm a risky switch, never show a secre
 		const page = w.page.locator("#settings-content");
 
 		await openSettings(w, "Agent");
-		const steps = page.getByRole("spinbutton", { name: "Most steps per turn" });
+		const steps = page.getByRole("spinbutton", { name: "Most steps per reply" });
 		await expect(steps).toBeVisible({ timeout: T });
 		await steps.fill("9");
 		await steps.press("Enter");
-		await expect(page.getByRole("button", { name: "Use the default for Most steps per turn" })).toBeVisible({ timeout: T });
+		await expect(page.getByRole("button", { name: "Use the default for Most steps per reply" })).toBeVisible({ timeout: T });
 		const file = readFileSync(join(w.home, "config.yaml"), "utf8");
 		assert.match(file, /maxIterations: 9/);
 
@@ -61,12 +61,12 @@ test("engine settings: save a number, confirm a risky switch, never show a secre
 		await shot(w, "tools");
 
 		await openSettings(w, "Projects");
-		const escape = page.getByRole("switch", { name: "Allow leaving the sandbox" });
+		const escape = page.getByRole("switch", { name: "Let Namzu ask to leave the sandbox" });
 		const dialog = w.page.locator("[data-settings-confirm-dialog=setting]");
 		// It is on by default. Turning it off tightens the sandbox, so nothing asks.
 		await escape.click();
 		await expect(
-			page.getByRole("button", { name: "Use the default for Allow leaving the sandbox" }),
+			page.getByRole("button", { name: "Use the default for Let Namzu ask to leave the sandbox" }),
 		).toBeVisible({ timeout: T });
 		await expect(dialog).toHaveCount(0);
 		assert.match(readFileSync(join(w.home, "config.yaml"), "utf8"), /allowEscape: false/);

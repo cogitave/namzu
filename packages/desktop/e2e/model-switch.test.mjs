@@ -110,6 +110,8 @@ const typed = (request) =>
 				? m.content
 				: (m.content ?? []).map((part) => part.text ?? "").join(""),
 		)
+		// The first message of a conversation carries the time it was sent, as its own first line.
+		.map((text) => text.replace(/^\[Sent at [^\]\n]*\]\n/, ""))
 		.filter(
 			(text) => text && !text.startsWith("Current step context") && !text.startsWith("<system-reminder"),
 		);
