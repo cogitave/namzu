@@ -214,7 +214,7 @@ flow(
 		await appCard(w).getByRole("button", { name: "Allow", exact: true }).click();
 		await expect(w.page.getByText("Clicked a lot.").first()).toBeVisible({ timeout: T });
 		// The finished turn folds its work away; the pictures are in the rows it holds.
-		await w.page.getByRole("button", { name: /used 11 tools/i }).click();
+		await w.page.locator(".activity-trigger").last().click();
 		const thumbs = w.page.getByTestId("computer-frame-thumb");
 		// Twelve calls returned a picture; the window keeps the newest eight.
 		await expect(thumbs).toHaveCount(8, { timeout: T });

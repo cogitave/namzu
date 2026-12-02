@@ -132,28 +132,17 @@ flow(
 		// kernel's once-only reminder, a request of its own, and it says something different.
 		assert.equal(await w.page.getByText(/I wrote ada-kahve\/index\.html/).count(), 1, "the reply is drawn once");
 		assert.equal(w.model.auditRequests.length, 1, "the reminder made exactly one more request");
-		const card = w.page.locator('[data-output-card$="ada-kahve/index.html"]');
-		if (after) await expect(card).toBeVisible({ timeout: T });
+		// A page is no card under the reply (cards are for documents and handed-over files): it opens by itself in
+		// the Browser pane, beside the conversation, and the Session pane lists it among the conversation's outputs.
+		if (after) await expect(w.page.getByRole("region", { name: "Browser", exact: true })).toBeVisible({ timeout: T });
 		else await new Promise((resolve) => setTimeout(resolve, 1500));
 		await shot(w, "page");
 
 		await only(async () => {
-			// The page is a card under the reply and opens by itself in the Browser pane, beside the conversation.
-			await expect(w.page.getByRole("region", { name: "Browser" })).toBeVisible({ timeout: T });
-			assert.equal(await w.page.locator("[data-output-card]").count(), 1, "one card for the one file");
-
-			// Open in browser and Show in folder go through the host, for this file.
-			await card.getByRole("button", { name: /in the browser$/ }).click();
-			await card.getByRole("button", { name: /in its folder$/ }).click();
-			await expect.poll(() => w.app.evaluate(() => globalThis.__opened.length), { timeout: T }).toBe(2);
-			const opened = await w.app.evaluate(() => globalThis.__opened);
-			assert.equal(opened[0][0], "open");
-			assert.match(opened[0][1], /ada-kahve[\\/]index\.html$/);
-			assert.equal(opened[1][0], "folder");
-
-			// The Session pane lists the files of the conversation.
+			assert.equal(await w.page.locator("[data-output-card]").count(), 0, "a page is not drawn as a card");
 			await w.page.getByRole("button", { name: "Session", exact: true }).click();
 			await expect(w.page.locator("[data-output-row]")).toHaveCount(1, { timeout: T });
+			await expect(w.page.locator("[data-output-row]").first()).toContainText("index.html");
 
 			// The host's own note of what Desktop shows reached the model, once, in its environment facts.
 			const first = w.model.requests.find((request) => !JSON.stringify(request.messages).includes("Resolve a conversation-history"));
@@ -271,10 +260,11 @@ flow(
 		await ask(w, "write a small script that adds three numbers");
 		await acceptUntil(w, /I wrote tools\/count\.js/);
 		await only(async () => {
-			// A script does not open by itself; its card under the reply opens it in the Files pane.
+			// A script does not open by itself; its row in the Session pane's outputs opens it in the Files pane.
 			await expect(w.page.locator('[data-output-preview]')).toHaveCount(0);
-			await w.page.locator('[data-output-card$="tools/count.js"] .output-card-main').click();
-			const code = w.page.getByRole("region", { name: "Files" }).locator(".file-source");
+			await w.page.getByRole("button", { name: "Session", exact: true }).click();
+			await w.page.locator('[data-output-row$="tools/count.js"]').click();
+			const code = w.page.getByRole("region", { name: "Files", exact: true }).locator(".file-source");
 			await expect(code).toBeVisible({ timeout: T });
 			await expect(code.getByRole("button", { name: "Copy file contents" })).toBeVisible();
 			await expect(code).toContainText("console.log(n)");
@@ -366,7 +356,7 @@ flow(
 		await only(async () => {
 			// View changes opens the Changes panel on this turn; Undo opens the existing confirmation.
 			await line.getByRole("button", { name: "View changes" }).click();
-			await expect(w.page.getByRole("region", { name: "Changes" })).toBeVisible({ timeout: T });
+			await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 			await line.hover();
 			await line.getByRole("button", { name: "Undo", exact: true }).click();
 			const dialog = w.page.getByRole("dialog");
@@ -374,8 +364,9 @@ flow(
 			await shot(w, "edit-turn-undo");
 			await w.page.keyboard.press("Escape");
 			await expect(dialog).toBeHidden({ timeout: T });
-			// Both files are outputs, and the same two files the line counts: a card for each under the reply.
-			await expect(w.page.locator("[data-output-card]")).toHaveCount(2);
+			// Both files are outputs, and the same two files the line counts: the Session pane lists them.
+			await w.page.getByRole("button", { name: "Session", exact: true }).click();
+			await expect(w.page.locator("[data-output-row]")).toHaveCount(2);
 		});
 	},
 );

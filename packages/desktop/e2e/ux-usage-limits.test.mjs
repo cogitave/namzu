@@ -96,10 +96,10 @@ test("the usage limits popover shows each row shape, turns the ring, and never d
 		await expect(popup(w)).toHaveCount(0, { timeout: T });
 		const usage = w.page.locator("#setting-usage-limits");
 		await expect(usage).toBeVisible({ timeout: T });
-		const openai = usage.getByRole("region", { name: "OpenAI" });
-		await openai.getByRole("textbox", { name: "Spending budget in US dollars" }).fill("4");
-		await openai.getByRole("button", { name: "Save" }).click();
-		await expect(openai.locator('[data-row="spend"]')).toContainText("of $4.00 budget", { timeout: T });
+		const spend = usage.getByRole("region", { name: "OpenAI" });
+		await spend.getByRole("textbox", { name: "Spending budget in US dollars" }).fill("4");
+		await spend.getByRole("button", { name: "Save" }).click();
+		await expect(spend.locator('[data-row="spend"]')).toContainText("of $4.00 budget", { timeout: T });
 		await shot(w, "limits-budget");
 		await w.page.keyboard.press("Escape");
 		await expect(usage).toHaveCount(0, { timeout: T });

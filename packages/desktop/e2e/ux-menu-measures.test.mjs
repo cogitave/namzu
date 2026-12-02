@@ -91,12 +91,12 @@ const MENUS = {
 		surface: ".model-lineup",
 		open: (p) => p.getByRole("button", { name: /^Model:/ }).click(),
 	},
+	// The plus beside the box opens the Add menu: a menu of items with icons, not the Pal composer's popover.
 	plus: {
-		popup: ".pal-composer-tools",
-		rows: ".pal-composer-attach",
-		trigger: "[aria-label='Attachments and message settings']",
-		surface: ".pal-composer-tools [data-slot=popover-viewport]",
-		open: (p) => p.getByRole("button", { name: "Attachments and message settings" }).click(),
+		popup: ".composer-add-popup",
+		rows: ".composer-add-popup > .menu-item",
+		trigger: "[aria-label='Add']",
+		open: (p) => p.getByRole("button", { name: "Add", exact: true }).click(),
 	},
 	project: {
 		popup: ".conversation-actions-popup",
@@ -139,7 +139,7 @@ async function open(w, name) {
 
 async function close(w) {
 	await w.page.keyboard.press("Escape");
-	await expect(w.page.locator("[role=menu], .composer-permission-menu, .model-picker-popup, .pal-composer-tools, .composer-project-popup")).toHaveCount(0, { timeout: T });
+	await expect(w.page.locator("[role=menu], .composer-permission-menu, .model-picker-popup, .composer-add-popup, .composer-project-popup")).toHaveCount(0, { timeout: T });
 }
 
 const near = (actual, want, label) => assert.ok(Math.abs(actual - want) <= 0.5, `${label}: ${actual} is not ${want}`);
@@ -233,12 +233,10 @@ for (const [width, height] of SIZES) {
 				const plus = await open(w, "plus");
 				checkSurface(plus, label("plus"));
 				checkOffset(plus, label("plus"));
-				near(plus.rows[0].h, 28, `${label("plus")}: the attach row`);
+				near(plus.rows[0].h, 28, `${label("plus")}: the first row (Add files or photos)`);
 				const labelStart = await w.page.evaluate(() => {
-					const row = document.querySelector(".pal-composer-attach");
-					const range = document.createRange();
-					range.selectNodeContents([...row.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim()));
-					return range.getBoundingClientRect().left - row.getBoundingClientRect().left;
+					const row = document.querySelector(".composer-add-popup > .menu-item");
+					return row.querySelector(".menu-label").getBoundingClientRect().left - row.getBoundingClientRect().left;
 				});
 				near(labelStart, 38, `${label("plus")}: a row with an icon starts its label 38 in`);
 				await close(w);
