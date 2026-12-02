@@ -18,7 +18,7 @@ const typed = (request) =>
 	(request.messages ?? [])
 		.filter((m) => m.role === "user")
 		.map((m) => flat(m.content))
-		.filter((t) => /^(ilk|ikinci|ucuncu|dorduncu|besinci|altinci)/.test(t));
+		.filter((t) => /(^|\n)(ilk|ikinci|ucuncu|dorduncu|besinci|altinci)/.test(t));
 
 async function shot(w, name) {
 	if (!SHOTS) return;
@@ -30,7 +30,8 @@ function flow(name, body) {
 	test(name, { timeout: 280000 }, async () => {
 		const world = await createWorld({
 			rules: [
-				{ match: /^ilk/, steps: [{ tool: "bash", args: { command: "echo birinci" }, hold: "h" }, { text: "Ilk cevap." }] },
+				// The first message of a conversation carries a "[Sent at ...]" line before it, so this rule is not anchored.
+				{ match: /ilk-mesaj/, steps: [{ tool: "bash", args: { command: "echo birinci" }, hold: "h" }, { text: "Ilk cevap." }] },
 				{ match: /^ikinci/, steps: [{ text: "Ikinci cevap." }] },
 				{ match: /^ucuncu/, steps: [{ text: "Ucuncu cevap." }] },
 				{ match: /^dorduncu/, steps: [{ text: "Dorduncu cevap." }] },
