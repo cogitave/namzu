@@ -38,7 +38,13 @@ const insideWindow = async (w, locator, label) => {
 	const fits = ({ box, win }) =>
 		box.left >= 0 && box.top >= 0 && box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5;
 	// A popup is placed again once the window has taken its size or zoom: wait for it to be inside, then judge that picture.
-	await expect.poll(async () => fits(await read()), { timeout: T }).toBe(true);
+	let last;
+	await expect
+		.poll(async () => fits((last = await read())), { timeout: T, message: `${label}: never inside the window` })
+		.toBe(true)
+		.catch((error) => {
+			throw new Error(`${label}: never inside the window; last seen ${JSON.stringify(last)}`, { cause: error });
+		});
 	const { box, win } = await read();
 	assert.ok(box.left >= 0 && box.top >= 0, `${label}: starts inside the window (${box.left}, ${box.top})`);
 	assert.ok(box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5, `${label}: ends inside the window (box ${JSON.stringify(box)} in ${win.width}x${win.height})`);

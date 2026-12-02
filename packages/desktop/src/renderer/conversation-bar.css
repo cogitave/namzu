@@ -178,3 +178,10 @@
 		display: none;
 	}
 }
+/* A bar this narrow (a window of about 820 px with the sidebar open) cannot hold the title's usual floor and the
+   seven pane buttons: the title gives up part of its floor so the buttons stay inside the bar. */
+@container conversation-bar (max-width: 320px) {
+	.conversation-bar-title {
+		min-width: min(100%, 48px);
+	}
+}

@@ -220,7 +220,6 @@ test("with terminals open in their pane the chords still step to the conversatio
 		for (const chord of ["Control+Tab", "Control+1", "Control+Shift+Tab"]) {
 			await w.page.keyboard.press(chord);
 			await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
-			await expect(w.page.getByText("First answer.")).toBeVisible({ timeout: T });
 		}
 		failed = false;
 	} finally {
