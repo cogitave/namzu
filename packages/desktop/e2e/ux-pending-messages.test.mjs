@@ -88,11 +88,13 @@ flow("a message typed while working waits as a bubble at the end of the conversa
 	});
 	assert.deepEqual(layout, { inBody: true, belowFirst: true, aboveWorking: true, aboveComposer: true, trayInComposer: false });
 	await expect(w.page.locator("[data-composer-tray]")).toHaveCount(0);
-	await expect(rows(w).first().getByRole("button", { name: /^Send now/ })).toBeVisible();
+	// A message already going into the reply has nothing to press (Send now is for the ones that wait for its end).
+	await expect(rows(w).first().getByRole("button", { name: /^Send now/ })).toHaveCount(0);
 	await shot(w, "pending-1-message");
 	await hold(w, "ucuncu-mesaj");
 	await expect(rows(w)).toHaveCount(2);
 	await expect(rows(w).nth(1)).toContainText("After this reply");
+	await expect(rows(w).nth(1).getByRole("button", { name: /^Send now/ })).toBeVisible();
 	await shot(w, "pending-2-messages");
 	for (const text of ["dorduncu-mesaj", "besinci-mesaj", "altinci-mesaj"]) await hold(w, text);
 	await expect(rows(w)).toHaveCount(5);

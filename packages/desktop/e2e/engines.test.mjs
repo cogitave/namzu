@@ -363,7 +363,7 @@ updateFlow(
 		// The engine view of the model popup carries a quiet note for the programs that are behind, and not for Namzu itself.
 		await closeSettings(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
-		await w.page.getByRole("button", { name: /gpt-e2e-1|gpt-e2e-0/ }).first().click();
+		await trigger(w).click();
 		await openEngineView(w.page);
 		await expect(w.page.getByRole("radio", { name: /Codex CLI/ })).toContainText("Update available (0.162.0)");
 		await expect(w.page.getByRole("radio", { name: "Claude Code" })).toContainText("Update available (2.1.295)");
@@ -454,9 +454,9 @@ async function showUpdateOutput(w) {
 async function checkNow(w) {
 	await openUpdates(w);
 	await w.page.getByRole("button", { name: /^Check (for updates|the programs)$/ }).click();
-	// The rows have read the registry; the rail's badge sits behind the Settings dialog, so it is counted, not looked at.
+	// The rows have read the registry: that is the signal. (The rail's badge is for what the person has not seen yet,
+	// and the Updates page is where they are looking.)
 	await expect(row(w, "codex-cli")).toContainText("Update available", { timeout: T });
-	await expect(railBadge(w)).toHaveCount(1);
 }
 
 /** An engine's own terminal, as the composer's CLI switch opens it. */

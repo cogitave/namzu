@@ -191,7 +191,7 @@ test("the pane opens on the largest file, files at the diff's right, with its he
 		await size(w, 1440, 820);
 		await converse(w, "Make a change and the check passes", /Passing run finished/);
 		await line(w).getByRole("button", { name: /Open changes$/ }).click();
-		const pane = w.page.getByRole("region", { name: "Changes" });
+		const pane = w.page.getByRole("region", { name: "Changes", exact: true });
 		await expect(pane).toBeVisible({ timeout: T });
 		const bar = pane.locator(".pane-header");
 		await expect(bar.getByRole("button", { name: "More options" })).toBeVisible();
@@ -244,7 +244,7 @@ test("in a narrow window opening and closing the pane leaves the sidebar as the 
 		await size(w, 1100, 760);
 		await converse(w, "Make a change and the check passes", /Passing run finished/);
 		const open = () => line(w).getByRole("button", { name: /Open changes$/ }).click();
-		const pane = w.page.getByRole("region", { name: "Changes" });
+		const pane = w.page.getByRole("region", { name: "Changes", exact: true });
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
 
 		await open();
@@ -392,7 +392,7 @@ test("two long names that differ at the end stay told apart in the flat list", {
 		await size(w, 1280, 820);
 		await converse(w, "Write the long names", /Names run finished/);
 		await line(w).getByRole("button", { name: /Open changes$/ }).click();
-		const pane = w.page.getByRole("region", { name: "Changes" });
+		const pane = w.page.getByRole("region", { name: "Changes", exact: true });
 		await expect(pane.locator(".changes-flat-name")).toHaveCount(2, { timeout: T });
 		const cut = await pane.locator(".changes-flat-name").evaluateAll((els) => els.map((el) => ({ over: el.scrollWidth > el.clientWidth, dir: getComputedStyle(el).direction })));
 		assert.ok(cut.every((c) => c.over && c.dir === "rtl"), JSON.stringify(cut));

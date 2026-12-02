@@ -102,10 +102,12 @@ flow("Settings has one heading per page, no control-less shell row, and a search
 	// The dialog's own title is the only "Settings"; the page heading is the section.
 	await expect(w.page.getByRole("heading", { name: "Settings", exact: true })).toHaveCount(1);
 	await expect(w.page.getByRole("heading", { level: 1, name: "General", exact: true })).toBeVisible();
-	// On this system there is one shell, so the row would have nothing to click and is not drawn.
+	await shootBoth(w, "settings-general");
+	// The terminal rows live in the Terminal section. On this system there is one shell, so that row would
+	// have nothing to click and is not drawn.
+	await openSettings(w, "Terminal");
 	await expect(w.page.getByText("Default terminal shell")).toHaveCount(0);
 	await expect(w.page.getByText("Restore terminal tabs").first()).toBeVisible();
-	await shootBoth(w, "settings-general");
 
 	const search = w.page.getByRole("searchbox", { name: "Search settings" });
 	await search.fill("TERMİNAL");
@@ -410,7 +412,7 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 	await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
 	await resize(w, 900, 720);
 	await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
-	const panel = w.page.getByRole("region", { name: "Changes" });
+	const panel = w.page.getByRole("region", { name: "Changes", exact: true });
 	await expect(panel).toBeVisible({ timeout: T });
 	const lane = await box(w.page.locator(".chat-stage").first());
 	// The panel slides in; look at it once it has stopped.
