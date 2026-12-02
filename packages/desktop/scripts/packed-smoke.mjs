@@ -10,7 +10,16 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+// The shared native-package probe. Staged next to this file on the build machine; in the repository it
+// is the compiled output of src/main/kernel/native-probe.mts.
+const here = dirname(fileURLToPath(import.meta.url))
+const sibling = join(here, 'native-probe.mjs')
+export const { NATIVE_OPERATIONS, probeScript, readProbeReport } = await import(
+	pathToFileURL(existsSync(sibling) ? sibling : join(here, '..', 'dist', 'main', 'kernel', 'native-probe.mjs')).href
+)
 
 export const DEFAULT_TIMEOUTS = {
 	versionMs: 60_000,
@@ -29,43 +38,6 @@ export function missingFiles(cliDir, files) {
 		if (!existsSync(path)) return true
 		return file.endsWith('/') && readdirSync(path).length === 0
 	})
-}
-
-/**
- * What to do with each native package once it is imported: one real, cheap operation with no side
- * effect. A package that is not listed is only imported. `m` is the imported module namespace.
- */
-export const NATIVE_OPERATIONS = {
-	sharp: `const sharp = m.default ?? m
-const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000000' } }).png().toBuffer()
-const meta = await sharp(png).metadata()
-if (meta.width !== 1 || meta.height !== 1) throw new Error('a 1x1 image read back as ' + meta.width + 'x' + meta.height)`,
-	'oxc-parser': `const result = m.parseSync('probe.js', 'let a = 1')
-if (!result || (result.errors && result.errors.length > 0)) throw new Error('parsing "let a = 1" reported errors')`,
-	// Terminals: load the binding and read its type; a terminal is never spawned.
-	'@lydell/node-pty': `const pty = m.default ?? m
-if (typeof pty.spawn !== 'function') throw new Error('the binding exports no spawn function')`,
-	'node-pty': `const pty = m.default ?? m
-if (typeof pty.spawn !== 'function') throw new Error('the binding exports no spawn function')`,
-}
-
-const MARK = 'NAMZU_SMOKE '
-
-/** The script run from the packed CLI folder: imports each package, runs its operation, reports. */
-export function probeScript(names) {
-	const steps = names
-		.map(
-			(name) =>
-				`await step(${JSON.stringify(name)}, async () => {\n const m = await import(${JSON.stringify(name)})\n${NATIVE_OPERATIONS[name] ?? ''}\n})`,
-		)
-		.join('\n')
-	return `const failures = []
-const step = async (name, run) => {
-	try { await run() } catch (error) { failures.push({ name, message: String((error && error.message) || error).split('\\n')[0] }) }
-}
-${steps}
-console.log(${JSON.stringify(MARK)} + JSON.stringify(failures))
-`
 }
 
 /** The environment of every child: the build's own, minus what could point at other code, with scratch homes. */
@@ -305,13 +277,13 @@ export async function runPackedSmoke({
 		// (3) the native packages load and do one trivial thing.
 		if (natives.length > 0) {
 			const probe = await runToEnd(ctx, ['--input-type=module', '-e', probeScript(natives)], limits.probeMs)
-			const line = probe.stdout.split('\n').reverse().find((l) => l.startsWith(MARK))
+			const reported = readProbeReport(probe.stdout)
 			if (probe.timedOut) failures.push(`the native-binding probe did not finish within ${Math.round(limits.probeMs / 1000)} s`)
 			else if (probe.error) failures.push(`the native-binding probe could not be started: ${probe.error}`)
-			else if (!line)
+			else if (!reported)
 				failures.push(`the native-binding probe did not report (exit ${probe.code}): ${tail(probe.stderr)}`)
 			else
-				for (const bad of JSON.parse(line.slice(MARK.length)))
+				for (const bad of reported)
 					failures.push(`the native package ${bad.name} does not work from the packed runtime: ${bad.message}`)
 		}
 	} finally {
