@@ -163,6 +163,8 @@ test(
 			rules.push({
 				match: /ask the pal/i,
 				steps: [
+					// send_pal_message is a deferred tool: the model loads it by name before it can call it.
+					{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 					{
 						tool: "send_pal_message",
 						args: { palId, body: "Please summarise the README and tell me what is missing." },

@@ -1418,7 +1418,9 @@ export function App({
 	const outputsSeen = useRef(new Map<string, Map<string, number>>())
 	// Opens a pane for the kind of file a turn wrote: a page in the Browser, a document in Files.
 	const openPaneRef = useRef<(kind: GridKind) => void>(() => undefined)
+	// A document a turn wrote opens as a tab of the Files pane (the ref was declared but never pointed at it).
 	const openChangedFileRef = useRef<(path: string) => void>(() => undefined)
+	openChangedFileRef.current = openOutputBeside
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only a change to the outputs or a turn starting or ending decides.
 	useEffect(() => {
 		if (!sessionId || historyPending) return
@@ -3131,6 +3133,7 @@ export function App({
 		},
 		[api, onAction],
 	)
+	const draftFlights = useRef(new Map<string, Promise<string>>())
 	const createProjectDraft = useCallback(
 		async (item: ProjectView) => {
 			if (!item.trusted || item.status !== 'ready') return ''
@@ -3151,11 +3154,23 @@ export function App({
 				await bringDraftToFront(reused)
 				return reused
 			}
-			const view = await api.newConversation(item.id)
-			projectDrafts.current.set(item.id, view.id)
-			setConversations((all) => [view, ...all.filter((row) => row.id !== view.id)])
-			setThreads((all) => ({ ...all, [view.id]: emptyThread() }))
-			return view.id
+			// Clicks that come while the project's conversation is still being made share that one, so a
+			// double click does not leave a second empty conversation behind.
+			const making = draftFlights.current.get(item.id)
+			if (making) return making
+			const flight = (async () => {
+				const view = await api.newConversation(item.id)
+				projectDrafts.current.set(item.id, view.id)
+				setConversations((all) => [view, ...all.filter((row) => row.id !== view.id)])
+				setThreads((all) => ({ ...all, [view.id]: emptyThread() }))
+				return view.id
+			})()
+			draftFlights.current.set(item.id, flight)
+			try {
+				return await flight
+			} finally {
+				if (draftFlights.current.get(item.id) === flight) draftFlights.current.delete(item.id)
+			}
 		},
 		[api, bringDraftToFront],
 	)

@@ -133,8 +133,8 @@ const SCENES = {
 		await w.app.evaluate((_e, path) => {
 			globalThis.__e2eDialog.open = [path];
 		}, join(w.project, "notes.txt"));
-		await w.page.getByRole("button", { name: /Attachments and message settings/ }).click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /^Add files or photos/ }).click();
 		await expect(w.page.getByText("notes.txt")).toBeVisible({ timeout: T });
 	},
 };

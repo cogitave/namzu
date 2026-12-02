@@ -114,12 +114,20 @@ async function acceptUntil(w, target) {
 	await expect
 		.poll(
 			async () => {
-				for (const card of [access, browser, act]) {
-					if (await card.count()) {
-						const title = (await card.getByRole("heading").first().textContent()) ?? "";
-						if (/Brave/i.test(title) && !braveCards(w).includes(title + (card === browser ? "|browser" : "|app")))
-							braveCards(w).push(title + (card === browser ? "|browser" : "|app"));
-					}
+				// Each card's title is read in one step with finding it: a card that goes away between "is there
+				// one" and "what does it say" is read as absent, not waited for.
+				for (const [name, kind] of [
+					["Use of an app", "|app"],
+					["A question about a browser window", "|browser"],
+					["Permission to act", "|app"],
+				]) {
+					const title = await w.page.evaluate(
+						(label) =>
+							document.querySelector(`section[aria-label="${label}"] .approval-title`)?.textContent ?? null,
+						name,
+					);
+					if (title && /Brave/i.test(title) && !braveCards(w).includes(title + kind))
+						braveCards(w).push(title + kind);
 				}
 				if (await target.first().isVisible()) return true;
 				// The browser question is the person's: a test answers it itself, so it is left showing.
