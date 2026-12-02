@@ -143,6 +143,13 @@ describe('the paths a shell line names', () => {
 		expect(candidates('cp a.txt b.txt')).toEqual([])
 		// A source whose name is decided at run time names no file.
 		expect(candidates('cp "$SRC" out/')).toEqual([])
+		// A backslash is an ordinary character in a POSIX name, not a
+		// separator: a source called `report\` keeps its backslash in the
+		// derived name, and a destination that ends in one still spells a
+		// file, so nothing is derived from it without `-t`.
+		expect(candidates("cp 'report\\' out/")).toEqual(['write:cp:out/report\\'])
+		expect(candidates("cp 'report\\' 'out\\'")).toEqual([])
+		expect(candidates("cp -t 'out\\' 'report\\'")).toEqual(['write:cp:out\\/report\\'])
 	})
 
 	it('reads sed as a write only when it edits in place', () => {

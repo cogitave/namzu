@@ -282,9 +282,22 @@ function readCopyArguments(args: Args): {
 /**
  * Whether a word's spelling alone says it is a directory, with no look at the
  * disk: a trailing slash, or a final `.`/`..` segment.
+ *
+ * Only `/` separates, because only POSIX shell text reaches this: the reader
+ * reads `bash` or `sh`, where a backslash is an ordinary character of a name,
+ * so `dir\` is a file called `dir\` and not a directory. The `cmd` dialect
+ * names no operands here.
  */
 function spelledAsDirectory(value: string): boolean {
-	return /[/\\]$/.test(value) || /(?:^|[/\\])\.\.?$/.test(value)
+	if (value.endsWith('/')) return true
+	return /(?:^|\/)\.\.?$/.test(value)
+}
+
+/** `value` without its trailing slashes: a word ending in `/` names the directory before it. */
+function withoutTrailingSlashes(value: string): string {
+	let end = value.length
+	while (end > 0 && value[end - 1] === '/') end -= 1
+	return value.slice(0, end)
 }
 
 /**
@@ -299,6 +312,10 @@ function spelledAsDirectory(value: string): boolean {
  * derived, not read: the caller gets it as a candidate and checks the name
  * without treating its absence as proof. A source whose base name is decided at
  * run time names no file, so it contributes none.
+ *
+ * The names are POSIX: only `/` separates, and a backslash is an ordinary
+ * character of one, so a trailing backslash neither says "directory" nor is
+ * dropped from a name.
  */
 function copyDestinationFiles(
 	operands: readonly CopyOperand[],
@@ -310,13 +327,14 @@ function copyDestinationFiles(
 	if (targetDirectory === undefined && !spelledAsDirectory(directory.value)) return []
 	// A trailing `/` or `/.` is how a word says "directory" and nothing else;
 	// `..` is a segment of its own and stays.
-	const base = directory.value.replace(/[/\\]+$/, '').replace(/[/\\]\.$/, '')
+	const trimmed = withoutTrailingSlashes(directory.value)
+	const base = trimmed.endsWith('/.') ? trimmed.slice(0, -2) : trimmed
 	const out: ShellWord[] = []
 	for (const operand of operands) {
 		if (operand.destination) continue
 		const source = operand.word
 		if (source.value === '' || expandsAtRuntime(source)) continue
-		const name = basename(source.value.replace(/[/\\]+$/, ''))
+		const name = basename(withoutTrailingSlashes(source.value))
 		if (name === '' || name === '.' || name === '..') continue
 		out.push(derived(directory, `${base}/${name}`))
 	}
