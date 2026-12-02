@@ -155,7 +155,7 @@ import {
 } from './activity.js'
 import type { AgentHooksHost, RefusedAgent } from './agent-hooks.js'
 import { AgentNames, agentNameProblem, normalizeAgentName } from './agent-names.js'
-import { isHardStop } from './hard-stop.js'
+import { hardStopWasRaised, isHardStop } from './hard-stop.js'
 import { chargeLabelRequest } from './label-ledger.js'
 import { CLI_INTERACTIVE_TURN_TIMEOUT_MS } from './policy.js'
 import { SAVED_AGENTS_GUIDANCE, type SavedAgentHistory } from './saved-agents.js'
@@ -1414,6 +1414,8 @@ export async function createSubagentRuntime(
 	const saveBeforeCancel = async (runtime: ParentRuntime): Promise<void> => {
 		const grace = opts.saveGraceMs ?? 0
 		if (grace <= 0) return
+		// A hard stop leaves no time to wait: the process exits right after it.
+		if (hardStopWasRaised()) return
 		const running = runtime.gateway
 			.listTasks()
 			.filter((task) => !isTerminalAgentTaskState(task.state))

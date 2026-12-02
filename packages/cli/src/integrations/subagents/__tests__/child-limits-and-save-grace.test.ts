@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../__fixtures__/parent.js'
 import { childTurnRecords } from '../__fixtures__/session-logs.js'
-import { hardStopReason } from '../hard-stop.js'
+import { hardStopReason, resetHardStopForTests } from '../hard-stop.js'
 import { SAVE_NOTICE, createSubagentRuntime } from '../runtime.js'
 
 /**
@@ -39,6 +39,7 @@ function deferred<T = void>() {
 
 const workdirs: string[] = []
 afterEach(() => {
+	resetHardStopForTests()
 	vi.useRealTimers()
 	vi.restoreAllMocks()
 	for (const cwd of workdirs.splice(0)) removeTempDir(cwd)
@@ -497,6 +498,80 @@ describe('helpers still working when the turn closes are told to save, then canc
 				expect(alive(pid)).toBe(true)
 				await vi.advanceTimersByTimeAsync(GRACE_MS)
 				await released
+				expect(gateway.listTasks()[0]?.state).toBe('canceled')
+				await untilTrue(() => !alive(pid))
+				expect(alive(pid)).toBe(false)
+			} finally {
+				if (pid > 1 && alive(pid)) process.kill(pid, 'SIGKILL')
+				await runtime.close()
+			}
+		},
+	)
+
+	it.skipIf(process.platform === 'win32')(
+		'a hard stop cancels a background child at once on release: no notice, no grace, its command is gone',
+		async () => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+			const cwd = scratch()
+			const parent = await subagentParentFixture(cwd)
+			const bash = getBuiltinTools().find((tool) => tool.name === 'bash')
+			if (!bash) throw new Error('bash tool fixture is missing')
+			const script = new MockLLMProvider({
+				turns: [
+					{
+						toolCalls: [
+							{
+								id: 'b1',
+								name: 'bash',
+								// A grandchild of the child: the shell's own background process.
+								args: { command: 'sleep 600 & echo $! > grandchild.pid; wait' },
+							},
+						],
+					},
+					{ text: 'unreachable' },
+				],
+			})
+			const requests: ChatCompletionParams[] = []
+			const provider: LLMProvider = {
+				id: 'shell-child',
+				name: 'Shell child',
+				chatStream(params) {
+					requests.push(params)
+					return script.chatStream(params)
+				},
+			}
+			const runtime = await runtimeWith(cwd, parent, provider, {
+				saveGraceMs: GRACE_MS,
+				tools: [toolset('test', [bash])],
+			})
+			const { noticed } = watchNotice()
+			void noticed
+			// An event-driven wait with no deadline: the file appears when the shell has started
+			// its process, and a run where it never does fails on Vitest's own timeout.
+			const untilTrue = async (predicate: () => boolean) => {
+				while (!predicate()) await new Promise<void>((resolve) => setImmediate(resolve))
+			}
+			const alive = (pid: number): boolean => {
+				try {
+					process.kill(pid, 0)
+					return true
+				} catch {
+					return false
+				}
+			}
+			let pid = 0
+			try {
+				const gateway = await runtime.gatewayForTurn(parent.scope.turnId)
+				await agentCall(runtime, parent, cwd, { run_in_background: true })
+				const pidFile = join(cwd, 'grandchild.pid')
+				await untilTrue(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '')
+				pid = Number(readFileSync(pidFile, 'utf8').trim())
+				expect(alive(pid)).toBe(true)
+
+				// The watchdog's abort: raised, then the turn is released. No timer is advanced, so a
+				// release that waited for the grace would never come back.
+				hardStopReason()
+				await runtime.releaseTurn(parent.scope.turnId)
 				expect(gateway.listTasks()[0]?.state).toBe('canceled')
 				await untilTrue(() => !alive(pid))
 				expect(alive(pid)).toBe(false)

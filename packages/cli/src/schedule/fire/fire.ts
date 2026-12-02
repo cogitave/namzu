@@ -97,6 +97,7 @@ import { parseWakeGateOutput } from './wake-gate.js'
 
 export const HOLD_REASON = 'Scheduled run: waiting for the operator to approve'
 /** How long past the turn's own timeout the child waits before it stops itself. */
+const WATCHDOG_CLOSE_MS = 5_000
 export const WATCHDOG_GRACE_MS = 60_000
 /** How long a run's helpers get to save their work once the run's turn closes, unless the job says otherwise. */
 export const DEFAULT_SAVE_GRACE_MS = 30_000
@@ -737,6 +738,18 @@ export async function runFire(
 				})
 				settledByWatchdog = true
 				await releaseHeldSessionLeases().catch(() => undefined)
+				// Stop what the turn started (teammates, background agents, their commands) before the
+				// process goes: the hard stop skips the save grace, so this is quick; a close that still
+				// hangs does not hold the exit past WATCHDOG_CLOSE_MS.
+				let closeTimer: ReturnType<typeof setTimeout> | undefined
+				await Promise.race([
+					closeAll(),
+					new Promise<void>((resolve) => {
+						closeTimer = setTimeout(resolve, WATCHDOG_CLOSE_MS)
+						;(closeTimer as { unref?: () => void }).unref?.()
+					}),
+				])
+				if (closeTimer !== undefined) clearTimeout(closeTimer)
 				exit(1)
 			})()
 		},
