@@ -27,6 +27,12 @@ const KIRO_TAB = [
 		source: "main",
 		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
 	},
+	// The Pal's inbox is read for a conversation of the Pal's project that is not the open one yet: the host
+	// answers that nothing is open for it, and the page asks again once it is.
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:palInbox': Error: Open this conversation first\./,
+	},
 ];
 const SHOTS = join(repoRoot, "research/pal-wake-20261009");
 mkdirSync(SHOTS, { recursive: true });

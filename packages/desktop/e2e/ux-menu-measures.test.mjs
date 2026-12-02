@@ -95,7 +95,8 @@ const MENUS = {
 	plus: {
 		popup: ".composer-add-popup",
 		rows: ".composer-add-popup > .menu-item",
-		trigger: "[aria-label='Add']",
+		// The menu hangs 6 above the whole box (its anchor), not above the plus inside it.
+		trigger: "[data-slot=composer-host]",
 		open: (p) => p.getByRole("button", { name: "Add", exact: true }).click(),
 	},
 	project: {

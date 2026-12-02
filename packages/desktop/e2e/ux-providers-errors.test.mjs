@@ -450,7 +450,7 @@ flow(
 	"a crashed host keeps the conversation on screen, reconnects by itself and clears the error",
 	{
 		rules: [{ match: /hello/i, steps: [{ text: "Scripted hello back." }] }],
-		allow: allowing(/Error occurred in handler for 'namzu:madeSessionFiles': Error: Namzu is not connected to this project\./),
+		allow: allowing(/Error occurred in handler for 'namzu:(madeSessionFiles|projectPr)': Error: Namzu is not connected to this project\./),
 	},
 	async (w) => {
 		await openProject(w);

@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 90000;
 const SIDE = process.env.DESK_OUT_SIDE === "before" ? "before" : "after";
@@ -50,7 +51,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: options.allow });
 		}
 	});
 }
@@ -240,9 +241,16 @@ flow(
 	},
 );
 
+// The flow asks the host to read files it must refuse (outside the folder, or not written by this conversation):
+// each refusal is the answer under test and is logged as the host's own error.
+const REFUSED_READS = [
+	...ALLOWED,
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:readSessionOutput': ProjectPathError: That file (was not found|is not one this conversation wrote)\./ },
+];
 flow(
 	"code shows with line numbers and copy, and an outside file is never read",
 	{
+		allow: REFUSED_READS,
 		title: "Script notes",
 		files: { "secret-note.txt": "private\n" },
 		rules: [
