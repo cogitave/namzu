@@ -895,7 +895,7 @@ better served by a credential of its own.
 
 ### Helpers on other providers
 
-A run can open helpers with the `Agent` tool when the job allows `Agent`, `wait_for_task` and `stop_task` by name; under `unmatched: deny` a run whose rules name none of them is not offered them. A helper runs under the job's own rules and the scheduled-run floor, and teammates (a named `Agent` call) are off in every scheduled run.
+A run can open helpers with the `Agent` tool when the job allows `Agent`, `wait_for_task` and `stop_task` by name; under `unmatched: deny` a run whose rules name none of them is not offered them. A helper runs under the job's own rules and the scheduled-run floor. Teammates (a named `Agent` call) start in a scheduled run only when they are turned on in the job's home (`teams.enabled`, or `NAMZU_TEAMS=1` in the scheduler's environment file) and the job also allows `Agent`, `send_message` and `wait_for_task` by name; each can have a checkout of its own, see [Teammates with nobody at the run](teams.md#teammates-with-nobody-at-the-run).
 
 By default a helper can use only the job's own provider. `--child-provider <id>` (repeatable) names others, for example a reviewer on another provider than the developers:
 
@@ -903,7 +903,7 @@ By default a helper can use only the job's own provider. `--child-provider <id>`
 namzu schedule edit autodev --child-provider codex --child-provider openrouter
 ```
 
-Their credentials are found exactly as the job's own are (above); no other provider in the home reaches the run, so a helper can neither use nor read it. A helper that asks for a provider the job does not name fails to start with one sentence that names the provider and the command that allows it. A provider that is named but has no credential does not stop the run (the run records a warning); a helper that asks for it fails with a sentence naming the provider and where to put the key. A helper is never moved onto another model. `--child-provider none` clears the list on an edit. The list is part of what a confirmation vouches for: `schedule show` and the confirmation screen list it, and a change shows as a `Helpers` line in the edit's diff and needs a confirmation again. A pure `script` job has no helpers.
+Their credentials are found exactly as the job's own are (above); no other provider in the home reaches the run, so a helper can neither use nor read it. A teammate is a helper too, so the same list applies to it. A helper that asks for a provider the job does not name fails to start with one sentence that names the provider and the command that allows it. A provider that is named but has no credential does not stop the run (the run records a warning); a helper that asks for it fails with a sentence naming the provider and where to put the key. A helper is never moved onto another model. `--child-provider none` clears the list on an edit. The list is part of what a confirmation vouches for: `schedule show` and the confirmation screen list it, and a change shows as a `Helpers` line in the edit's diff and needs a confirmation again. A pure `script` job has no helpers.
 
 ### A run's helpers save before the time limit
 

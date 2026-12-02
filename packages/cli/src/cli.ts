@@ -185,7 +185,7 @@ function addLaunchOptions(command: Command): Command {
 		)
 		.option(
 			'--teams',
-			'Let the Agent tool start named teammates for this launch only (the same as the teams.enabled setting or NAMZU_TEAMS=1). Off in one-shot runs. NAMZU_TEAMS=0 still stops them.',
+			'Let the Agent tool start named teammates for this launch only (the same as the teams.enabled setting or NAMZU_TEAMS=1). In exec and print mode they run when the permission rules of the run allow the team tools; nobody is asked, the rules decide. NAMZU_TEAMS=0 still stops them.',
 		)
 		.option(
 			'--debug-file <path>',

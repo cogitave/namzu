@@ -124,6 +124,11 @@ interface Tracked {
 	stopFired: boolean
 	/** What the member last told the lead in this turn (its summary, else the first words), or undefined. */
 	lastMessage: string | undefined
+	/**
+	 * Does one piece of work and leaves the team when its turn ends: it works in a checkout of its own
+	 * that is kept or removed when the work ends, so it cannot be woken for more. Its name is given back.
+	 */
+	oneShot: boolean
 }
 
 export class TeamError extends Error {
@@ -167,13 +172,21 @@ export function teamNameFor(leadSessionId: string): string {
 }
 
 /** What a teammate is told besides its brief. */
-export function teammateAppendix(name: string, team: string): string {
+export function teammateAppendix(
+	name: string,
+	team: string,
+	where: { readonly unattended?: boolean; readonly worktree?: boolean } = {},
+): string {
 	return [
 		`You are "${name}", a teammate in the team ${team}. The main conversation (the "lead") and the other teammates work beside you, each in their own context.`,
 		'What you write as plain text is not seen by anyone else in the team and not by the person. To tell someone something, call send_message with to set to their name, or to "lead" for the main conversation, and a short summary. The person talks mainly to the lead.',
 		'The team shares one task list. Use task_list to see it and task_get to read a task before you change it. Take a task that is pending, has no owner and is not blocked, preferring the lowest id, by moving it to in_progress with task_update; mark it completed when it is done, then look for the next one. Do not edit another member’s task.',
-		"You never ask the person yourself: when a call needs a yes, the person is asked in the lead's conversation with your name on it, and you wait for the answer. To have a plan approved before you change anything, call exit_plan_mode with the plan; the person reads it and answers, and you wait.",
-		'When your work is done, answer in a few lines and stop; you will be woken when there is mail or a task for you.',
+		where.unattended
+			? 'Nobody is at this run to answer you. When a call needs a yes, the job\u2019s permission set decides it at once: allowed, refused, or held for later. A refusal is final: do not try the same call again by another route, do something that is allowed or say what you could not do. There is no plan to send for approval.'
+			: "You never ask the person yourself: when a call needs a yes, the person is asked in the lead's conversation with your name on it, and you wait for the answer. To have a plan approved before you change anything, call exit_plan_mode with the plan; the person reads it and answers, and you wait.",
+		where.worktree
+			? 'You work in a checkout of your own, on a branch of your own, and nobody else writes there. Commit what you finish (a work-in-progress commit is fine) before you stop: the checkout is removed when you end if you changed nothing, and kept for the lead if you did. This is one piece of work: when you stop you leave the team and are not woken again.'
+			: 'When your work is done, answer in a few lines and stop; you will be woken when there is mail or a task for you.',
 	].join('\n\n')
 }
 
@@ -337,6 +350,8 @@ export class TeamRunner {
 		readonly cwd?: string
 		readonly project?: string
 		readonly model?: string
+		/** See `Tracked.oneShot`. */
+		readonly oneShot?: boolean
 	}): Promise<{ readonly team: string; readonly member: TeamMember }> {
 		if (this.closed) throw new TeamError('team_gone', 'This conversation has ended its team.')
 		const problem = teammateNameProblem(input.name)
@@ -356,6 +371,7 @@ export class TeamRunner {
 				async (reserved) => {
 					// Tracked before the child starts: its first turn may end before `start` returns.
 					tracked = this.track(input.leadSessionId, team, reserved)
+					tracked.oneShot = input.oneShot === true
 					await this.backend.start({
 						team,
 						member: reserved,
@@ -430,6 +446,7 @@ export class TeamRunner {
 			hookKept: 0,
 			stopFired: false,
 			lastMessage: undefined,
+			oneShot: false,
 		}
 		let byName = this.members.get(team)
 		if (!byName) {
@@ -498,6 +515,12 @@ export class TeamRunner {
 			// A teammate that approved a shutdown leaves the team and gives its name back; a stop keeps the seat.
 			if (tracked.shutdown) this.retire(tracked)
 			else this.finish(tracked, 'stopped')
+			return
+		}
+		// A teammate in a checkout of its own does its one piece of work and leaves: the lead hears of it
+		// like any background agent finishing, and the name is free for the next one.
+		if (tracked.oneShot) {
+			this.retire(tracked)
 			return
 		}
 		// A hook on `teammate_idle` may send the member back to work, so the lead hears of an idle member

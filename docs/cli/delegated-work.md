@@ -174,7 +174,7 @@ Set `workspace: "worktree"` on an `Agent` call to give that child a separate
 Git checkout. The default, `workspace: "shared"`, uses the parent's working
 directory. Namzu creates the child checkout from the **committed HEAD of the
 checkout running the parent**, including when the parent is already in a linked
-worktree. Uncommitted parent files are absent. The child's file tools and
+worktree, unless `base_ref` names another branch, tag or commit (or `default`, the remote's default branch). `branch` names the checkout and its branch (1 to 64 lowercase letters, digits and hyphens, below the configured branch prefix); a name already in use is refused. Each checkout gets a record of who made it, `namzu-owner.json` in the worktree's own Git folder, see [Teammates](teams.md#a-teammate-in-its-own-worktree). Uncommitted parent files are absent. The child's file tools and
 commands run from the matching directory inside the new checkout when the
 parent started below the Git root (for example, `packages/foo`). Its environment
 and project instructions are read from that directory. The reported worktree

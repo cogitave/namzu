@@ -5,8 +5,9 @@ import type { TeamsConfig } from '../../config/schema.js'
  *
  * Off unless a person turned them on: the `teams.enabled` setting, `NAMZU_TEAMS=1` or the `--teams` flag
  * (which the launcher carries as a settings layer, so it reads here as the setting). `NAMZU_TEAMS=0` (or
- * `off`, `false`) is a hard stop that wins over both. A headless run (one-shot `exec`, print, a schedule,
- * `serve`, a Pal) never starts teammates, whatever is set.
+ * `off`, `false`) is a hard stop that wins over both. A headless run starts teammates only when its host
+ * says how a teammate's ask is decided with nobody there (`unattended`): one-shot `exec`, print and a
+ * scheduled run do, from the run's permission set; `serve` and a Pal do not, so they never start one.
  *
  * Callers pass functions, not values, and ask again at every named `Agent` call, so a change to the
  * setting or the environment takes effect on the next call without a restart. Teammates already running
@@ -18,7 +19,7 @@ export const DEFAULT_MAX_TEAMMATES = 5
 export const DEFAULT_IDLE_EXIT_MINUTES = 30
 export const DEFAULT_SHUTDOWN_GRACE_SECONDS = 20
 
-export type TeamsOffReason = 'disabled' | 'env-off' | 'headless'
+export type TeamsOffReason = 'disabled' | 'env-off' | 'headless' | 'not-allowed'
 
 export type TeamsDecision =
 	| { readonly enabled: true; readonly source: 'setting' | 'env' }
@@ -30,6 +31,12 @@ export interface TeamsGateInput {
 	readonly env: () => NodeJS.ProcessEnv
 	/** True for a terminal or Desktop session with a person at it; false for every headless run. */
 	readonly interactive: boolean
+	/**
+	 * For a headless host that decides a teammate's asks itself, by the run's permission set. Absent in
+	 * a headless host that does not, which starts no teammate. `refusal` is the one sentence saying why
+	 * this run's permission set does not allow teammates, when it does not.
+	 */
+	readonly unattended?: { readonly refusal?: string }
 }
 
 const OFF_WORDS = new Set(['0', 'off', 'false', 'no'])
@@ -43,12 +50,16 @@ export function decideTeams(input: TeamsGateInput): TeamsDecision {
 			reason: 'env-off',
 			text: `Teammates are off: ${TEAMS_ENV} is set to ${word}.`,
 		}
-	if (!input.interactive)
-		return {
-			enabled: false,
-			reason: 'headless',
-			text: 'Teammates run only in a conversation with a person at it, not in a one-shot or scheduled run.',
-		}
+	if (!input.interactive) {
+		if (input.unattended === undefined)
+			return {
+				enabled: false,
+				reason: 'headless',
+				text: 'Teammates run only in a conversation with a person at it, or in a run whose permission set decides their asks (exec, print mode, a scheduled job). Not here.',
+			}
+		if (input.unattended.refusal !== undefined)
+			return { enabled: false, reason: 'not-allowed', text: input.unattended.refusal }
+	}
 	if (word !== undefined && ON_WORDS.has(word)) return { enabled: true, source: 'env' }
 	if (input.config()?.enabled === true) return { enabled: true, source: 'setting' }
 	return {

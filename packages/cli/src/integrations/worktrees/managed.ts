@@ -281,6 +281,11 @@ export class ManagedWorktrees {
 		private readonly holds: WorkspaceHoldStore = new DiskWorkspaceHoldStore(),
 	) {}
 
+	/** The branch a worktree of this name carries: the configured prefix and the name. */
+	branchName(label: string): string {
+		return `${this.settings.branchPrefix ?? DEFAULT_BRANCH_PREFIX}/${checkedLabel(label)}`
+	}
+
 	/**
 	 * The managed checkout `folder` sits in, when it sits in one. Used to tell a
 	 * session started in a checkout from one started in the main tree.
@@ -465,13 +470,24 @@ export class ManagedWorktrees {
 	 * the network the last fetched copy stands, and without one HEAD does, each said in a notice.
 	 */
 	private async startingPoint(): Promise<string> {
+		if (this.settings.baseRef !== 'default')
+			return (await git(this.sourceRoot, 'rev-parse', 'HEAD')).trim()
+		return (await this.defaultStartingPoint()).commit
+	}
+
+	/**
+	 * The commit of the remote's default branch, fetched first, whatever the `worktree.baseRef`
+	 * setting says: for a worktree that must not start from the folder someone happens to be in.
+	 * Without the network the last fetched copy stands, and without one HEAD does (`fromHead`), each
+	 * said in a notice.
+	 */
+	async defaultStartingPoint(): Promise<{ readonly commit: string; readonly fromHead: boolean }> {
 		const head = (await git(this.sourceRoot, 'rev-parse', 'HEAD')).trim()
-		if (this.settings.baseRef !== 'default') return head
 		const notice = (line: string): void => this.options.onNotice?.(line)
 		const branch = await this.remoteDefaultBranch()
 		if (branch === undefined) {
 			notice('This repository has no default branch on origin, so the worktree starts from HEAD.')
-			return head
+			return { commit: head, fromHead: true }
 		}
 		const tracking = `refs/remotes/origin/${branch}`
 		try {
@@ -484,10 +500,15 @@ export class ManagedWorktrees {
 			notice(`Could not fetch origin/${branch}; using the copy fetched last time.`)
 		}
 		try {
-			return (await git(this.sourceRoot, 'rev-parse', '--verify', `${tracking}^{commit}`)).trim()
+			return {
+				commit: (
+					await git(this.sourceRoot, 'rev-parse', '--verify', `${tracking}^{commit}`)
+				).trim(),
+				fromHead: false,
+			}
 		} catch {
 			notice(`origin/${branch} is not available here, so the worktree starts from HEAD.`)
-			return head
+			return { commit: head, fromHead: true }
 		}
 	}
 

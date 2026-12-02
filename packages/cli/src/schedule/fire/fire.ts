@@ -40,7 +40,6 @@ import {
 import { pauseWait } from '../../commands/provider-wait.js'
 import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
-import { hardStopReason } from '../../integrations/subagents/hard-stop.js'
 import {
 	HOSTS,
 	SCHEDULED_EXCLUSIONS,
@@ -56,6 +55,8 @@ import {
 	setTitle,
 	startConversation,
 } from '../../integrations/sessions/store.js'
+import { hardStopReason } from '../../integrations/subagents/hard-stop.js'
+import { unattendedTeams } from '../../integrations/teams/unattended.js'
 import { cliLogger, createStderrSink, installCliLogging } from '../../logging.js'
 import type { AgentEvent } from '../../tui/agent.js'
 import { describeTurnInterruption, retryAfterMs } from '../../tui/turn-interruption.js'
@@ -655,6 +656,15 @@ export async function runFire(
 		rules: policy.rules,
 		permissionMode: policy.mode,
 		withheldTools: withheld,
+		// Teammates, when the person turned them on and the job's permission set lets the run start and
+		// wait for them. Their asks are decided by that same set, never by a person.
+		teams: unattendedTeams({
+			config: () => config.teams,
+			env: () => discoveryEnv,
+			withheld,
+			who: `The job "${job.name}"`,
+			howToAllow: `Allow them by name in the job's permissions (namzu schedule edit ${job.name}) to use teammates.`,
+		}),
 		// Every key the saved configuration sets (the person's hooks included), less the ones
 		// `SCHEDULED_EXCLUSIONS` names with a reason: the job's own grant and budget decide those.
 		...oneTurnSessionOptions(config, { cwd: folder.canonical }, SCHEDULED_EXCLUSIONS),

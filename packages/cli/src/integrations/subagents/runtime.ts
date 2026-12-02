@@ -128,7 +128,6 @@ import { NAMZU_CHILD_WORKING_DOCTRINE } from '../../context/doctrine.js'
 import { composeMemoryGuidance } from '../../memory/typed.js'
 import { EXIT_PLAN_MODE_TOOL_NAME } from '../../plan/approval.js'
 import { changeDetectorFor } from '../outcome/change-detector.js'
-import { isHardStop } from './hard-stop.js'
 import { teammateIdle, teammateStart, teammateStop } from '../plugins/lifecycle-events.js'
 import type { SideLedger } from '../small-model/side-model.js'
 import { CLI_CHECKPOINT_RETENTION } from '../state/retention.js'
@@ -156,11 +155,12 @@ import {
 } from './activity.js'
 import type { AgentHooksHost, RefusedAgent } from './agent-hooks.js'
 import { AgentNames, agentNameProblem, normalizeAgentName } from './agent-names.js'
+import { isHardStop } from './hard-stop.js'
 import { chargeLabelRequest } from './label-ledger.js'
 import { CLI_INTERACTIVE_TURN_TIMEOUT_MS } from './policy.js'
 import { SAVED_AGENTS_GUIDANCE, type SavedAgentHistory } from './saved-agents.js'
 import { taskActivityOutput } from './task-observation.js'
-import { DelegatedWorktreeDriver } from './worktree-driver.js'
+import { DelegatedWorktreeDriver, worktreeNameProblem } from './worktree-driver.js'
 
 /**
  * The parent's narration tool, named once.
@@ -304,6 +304,10 @@ interface AgentCallInput {
 	token_budget?: number
 	/** A cap on how long this child may run, in milliseconds; never more than the parent has left. */
 	timeout_ms?: number
+	/** With `workspace: "worktree"`: what the checkout starts from (a ref, or `default`). */
+	base_ref?: string
+	/** With `workspace: "worktree"`: the checkout's name, and its branch's below the configured prefix. */
+	branch?: string
 }
 
 /** What a launch needs from the call that asked for it: the `Agent` tool's context, or a workflow run's. */
@@ -344,6 +348,13 @@ export interface SubagentRuntimeOptions {
 	 * call). Absent, a named agent is always a plain sub-agent.
 	 */
 	readonly teams?: TeamsHost
+	/**
+	 * Nobody is at this run (exec, print mode, a scheduled job) and its teammates are on. A team then
+	 * runs under the lead's own turn, so the run's token budget, its time limit and its save grace
+	 * reach every teammate; a teammate's asks go to the run's permission set, not to a person; and no
+	 * plan is sent for approval.
+	 */
+	readonly unattendedTeams?: boolean
 	/**
 	 * The task list each child of a turn works from, called when the turn's first child is launched.
 	 * Absent, or answering undefined, a child has no task tools and no view of the parent's list. Left
@@ -1797,6 +1808,18 @@ export async function createSubagentRuntime(
 				? refusedAgents.get(subagent_type)
 				: undefined
 		if (refusedFile) throw new Error(refusedFile.line)
+		if (
+			(input.base_ref !== undefined || input.branch !== undefined) &&
+			(input.workspace ??
+				(fileAgents.get(subagent_type ?? '')?.isolation === 'worktree'
+					? 'worktree'
+					: undefined)) !== 'worktree'
+		)
+			throw new Error('base_ref and branch go with workspace "worktree"; leave them out otherwise.')
+		if (input.branch !== undefined) {
+			const problem = worktreeNameProblem(input.branch.trim())
+			if (problem) throw new Error(problem)
+		}
 		const agentName = typeof input.name === 'string' ? input.name.trim() : ''
 		if (agentName.length > 0) {
 			const problem = agentNameProblem(agentName, { team: hooks.teammate !== undefined })
@@ -1937,6 +1960,7 @@ export async function createSubagentRuntime(
 		}
 		let taskOwnsCleanup = false
 		let cleanupSignal: (() => void) | undefined
+		let ownerWritten: Promise<unknown> | undefined
 		let retained: OwnedConversation | undefined
 		const cleanupDefinition = (): void => {
 			if (dynamic && !retained) registry.unregister(agentId)
@@ -1958,6 +1982,17 @@ export async function createSubagentRuntime(
 			cleanupSignal = childSignal.dispose
 			const subdirectory =
 				workspace === 'worktree' ? await worktreeDriver.selectedSubdirectory() : undefined
+			// Where an isolated child starts and what its checkout is called, checked before anything is made.
+			const worktreeBase =
+				workspace === 'worktree'
+					? await worktreeDriver.resolveStart({
+							...(input.base_ref !== undefined ? { baseRef: input.base_ref } : {}),
+							defaultBranch: hooks.teammate !== undefined,
+						})
+					: undefined
+			const worktreeLabel = input.branch?.trim() || undefined
+			if (workspace === 'worktree' && worktreeLabel !== undefined)
+				await worktreeDriver.assertNameFree(worktreeLabel)
 			// Nothing is saved here: the SDK records the child's spawn and its
 			// ending in the parent's log, and the child's own log beside it.
 			const outcome = await runBlockingAgentTask({
@@ -1993,6 +2028,17 @@ export async function createSubagentRuntime(
 						...(hooks.teammate ? { teammate: hooks.teammate } : {}),
 					}
 					conversations.set(tracker.viewId, retained)
+					// Whoever made a checkout is written beside it, so none is left without an owner.
+					if (task.workspace && gatewayRuntime)
+						ownerWritten = worktreeDriver.recordOwner(task.workspace, {
+							kind: hooks.teammate ? 'teammate' : 'subagent',
+							leadSessionId: gatewayRuntime.parentSessionId,
+							turnId: String(gatewayTurn),
+							taskId: String(task.taskId),
+							agentId,
+							...(hooks.teammate ? { name: hooks.teammate.name, team: hooks.teammate.team } : {}),
+							...(task.workspace.meta.baseCommit ? { base: task.workspace.meta.baseCommit } : {}),
+						})
 					taskViews.set(String(task.taskId), tracker.viewId)
 					if (agentName.length > 0) agentNames.register(agentName, String(task.taskId), parentKey)
 					const visible = new Set(activity.getSnapshot().map((value) => value.viewId))
@@ -2058,6 +2104,8 @@ export async function createSubagentRuntime(
 									mode: 'isolated',
 									backend: 'git-worktree',
 									retention: 'retain-changed',
+									...(worktreeBase !== undefined ? { baseRef: worktreeBase } : {}),
+									...(worktreeLabel !== undefined ? { label: worktreeLabel } : {}),
 									...(subdirectory ? { subdirectory } : {}),
 								}
 							: { mode: 'shared' },
@@ -2091,6 +2139,7 @@ export async function createSubagentRuntime(
 			// the wait has already handed its result back to the parent.
 			if (outcome.kind === 'yielded' && run_in_background !== true)
 				activity.markReleased(tracker.viewId)
+			await ownerWritten
 			return { outcome, agentId }
 		} catch (error) {
 			tracker.fail(error)
@@ -2127,7 +2176,13 @@ export async function createSubagentRuntime(
 	const teammateOpts: SubagentRuntimeOptions = {
 		...opts,
 		childExtraTools: () => [
-			toolset('team:message', [teammateMessageTool, teammateShutdownTool, teammatePlanTool]),
+			toolset(
+				'team:message',
+				// Nobody at an unattended run could approve a plan, so a teammate there is not offered one.
+				opts.unattendedTeams
+					? [teammateMessageTool, teammateShutdownTool]
+					: [teammateMessageTool, teammateShutdownTool, teammatePlanTool],
+			),
 		],
 	}
 	const registerSpecialist = (input: {
@@ -2182,7 +2237,7 @@ export async function createSubagentRuntime(
 			'Pick `subagent_type: "plan"` when you need a design before changing code — it reads the code the same way and returns a step plan with the files to change and the risks, and cannot edit anything.',
 			'Use the default "general-purpose" when the task must change files or run commands.',
 			'Pick `subagent_type: "fork"` for a side task whose intermediate output you will not need again, such as an open-ended survey or a long search. A fork starts from this conversation, runs on your model with your instructions and the sub-agent tools, and returns one report like any other child, so its `prompt` is only the directive: what to do and where its scope ends. Do not re-explain the background, do not pass model, provider, effort or role, and never write or guess what a fork will find before its report arrives. A fork cannot start forks of its own.',
-			'Set `workspace: "worktree"` when the child needs its own Git checkout. It starts from this checkout\'s committed HEAD; uncommitted parent changes are absent. A checkout where the child changed nothing is removed when it ends; one with changes or commits stays, and its path and branch come back in the result, so report them to the operator.',
+			'Set `workspace: "worktree"` when the child needs its own Git checkout. A plain sub-agent starts from this checkout\'s committed HEAD (or `base_ref`); uncommitted parent changes are absent. A checkout where the child changed nothing is removed when it ends; one with changes or commits stays, and its path and branch come back in the result, so report them to the operator.',
 			'Define a specialist inline with `role` — a system prompt describing who the sub-agent is and how to behave (e.g.',
 			'"You are a security auditor; flag vulnerabilities and rate severity"); with `subagent_type: "explore"` or `"plan"` the role keeps the read-only roster.',
 			'Omit `role` for the plain sub-agent.',
@@ -2194,6 +2249,9 @@ export async function createSubagentRuntime(
 			// Said only to a session that started with teammates on; the call itself is decided at each call.
 			opts.teams?.enabled().enabled === true
 				? 'Teammates are on: a call that gives `name` starts a teammate, not a one-shot sub-agent. A teammate is a long-lived helper with its own conversation that shares a task list with you and the other teammates, goes idle between pieces of work and is woken by send_message or a task; use it for parallel work that needs several turns and talking to each other, and a plain unnamed sub-agent for a single self-contained job. A team has a small cap, so start only what the work needs.'
+				: '',
+			opts.teams?.enabled().enabled === true && opts.unattendedTeams === true
+				? "Nobody is at this run: a teammate's ask for a yes is decided by the run's permission set (allowed, refused, or held), never by a person, and no plan is sent for approval. Give each teammate that writes files its own checkout with workspace \"worktree\" (it starts from the repository's default branch unless base_ref says otherwise, on a branch named by branch or generated): it does one piece of work, commits it, and leaves the team. Wait for each with wait_for_task, then read its branch and path from the result. Your token budget and time limit are the teammates' too: pass token_budget and timeout_ms to give each its own share, and stop spawning when your own time is short."
 				: '',
 		]
 			.filter((part) => part.length > 0)
@@ -2228,6 +2286,17 @@ export async function createSubagentRuntime(
 					enum: ['shared', 'worktree'],
 					description:
 						'Use a separate Git worktree for this child; defaults to shared. It is removed when the child ends with no changes and kept otherwise.',
+				},
+				base_ref: {
+					type: 'string',
+					description:
+						'Only with workspace "worktree": what the checkout starts from, a branch, tag or commit of this repository, or "default" for the remote\'s default branch. Omit it and a plain sub-agent starts from this checkout\'s committed HEAD, while a teammate (a call with name, when teammates are on) starts from the default branch.',
+				},
+				branch: {
+					type: 'string',
+					maxLength: 64,
+					description:
+						'Only with workspace "worktree": a name for the checkout and its branch, 1 to 64 lowercase letters, digits or hyphens. The branch is that name below the configured branch prefix (namzu/<name> unless the worktree.branchPrefix setting says otherwise). Omit it for a generated name. A name already in use is refused.',
 				},
 				subagent_type: {
 					type: 'string',
@@ -3661,6 +3730,13 @@ export async function createSubagentRuntime(
 	/** The turn a lead's team runs under; made on the first teammate, answering for the same conversation. */
 	const teamTurnFor = async (context: Pick<ToolContext, 'turnId'>): Promise<TurnId> => {
 		const parent = await resolveParent(context.turnId)
+		// A run with nobody at it keeps its team under the lead's own turn: the turn's token budget,
+		// time limit and save grace are then the teammates' too, and the run's permission set answers
+		// for them. There is no later turn to outlive it.
+		if (opts.unattendedTeams) {
+			teamTurnByLead.set(String(parent.sessionId), context.turnId)
+			return context.turnId
+		}
 		const key = sessionKey(parent)
 		let turn = teamTurnIds.get(key)
 		if (turn === undefined) {
@@ -3771,7 +3847,10 @@ export async function createSubagentRuntime(
 				{
 					...pending.call,
 					name: spec.member.name,
-					prompt: `${spec.prompt}\n\n${teammateAppendix(spec.member.name, spec.team)}`,
+					prompt: `${spec.prompt}\n\n${teammateAppendix(spec.member.name, spec.team, {
+						...(opts.unattendedTeams ? { unattended: true } : {}),
+						...(pending.call.workspace === 'worktree' ? { worktree: true } : {}),
+					})}`,
 					run_in_background: true,
 				},
 				pending.context,
@@ -4048,6 +4127,8 @@ export async function createSubagentRuntime(
 				notifyTeam()
 			}
 			const allowed = decision.action === 'approve_tools' || decision.action === 'modify_tools'
+			// Held for later by an unattended run's permission set: neither a yes nor a no yet.
+			if (decision.action === 'pause') return decision
 			teamRunner?.noteAnswer(target.team, target.name, {
 				callIds,
 				allow: allowed,
@@ -4087,10 +4168,9 @@ export async function createSubagentRuntime(
 			return fail(
 				'A teammate keeps a conversation of its own, so it cannot be a fork of this one. Pick another subagent_type, or leave it out and put what it needs in the prompt.',
 			)
-		if (call.workspace === 'worktree')
-			return fail(
-				'A teammate works in the same checkout as you for now, so that it can be woken for more work. Leave out workspace, and give teammates files that do not overlap.',
-			)
+		// A teammate in a checkout of its own does one piece of work and leaves the team: its checkout is
+		// kept or removed when the work ends, so it has nowhere to be woken into.
+		const inWorktree = call.workspace === 'worktree'
 		const problem = agentNameProblem(name, { team: true })
 		if (problem) return fail(problem)
 		const parent = await resolveParent(context.turnId)
@@ -4105,11 +4185,14 @@ export async function createSubagentRuntime(
 				cwd: opts.cwd,
 				...(call.subagent_type !== undefined ? { agentType: call.subagent_type } : {}),
 				...(call.model !== undefined ? { model: call.model } : {}),
+				...(inWorktree ? { oneShot: true } : {}),
 			})
 			const started = handover.started
 			return {
 				success: true,
-				output: `Teammate ${JSON.stringify(name)} started in team ${team} and is working in the background. It keeps its own conversation, shares the team's task list with you, and goes idle between pieces of work. Give it more with send_message (to ${JSON.stringify(name)}); what it says and when it goes idle reach you as notifications. Teammates share your checkout: give them files that do not overlap.`,
+				output: inWorktree
+					? `Teammate ${JSON.stringify(name)} started in team ${team} and is working in the background, in a Git checkout of its own. It shares the team's task list with you. This is one piece of work: when it finishes it leaves the team, and the checkout is removed if it changed nothing and kept (path and branch come back when it ends) if it did. Wait for it with wait_for_task (to ${JSON.stringify(name)}); what it says reaches you as notifications.`
+					: `Teammate ${JSON.stringify(name)} started in team ${team} and is working in the background. It keeps its own conversation, shares the team's task list with you, and goes idle between pieces of work. Give it more with send_message (to ${JSON.stringify(name)}); what it says and when it goes idle reach you as notifications. Teammates share your checkout: give them files that do not overlap, or start one with workspace "worktree" for a checkout of its own.`,
 				data: {
 					teammate: member.name,
 					team,
@@ -4311,11 +4394,29 @@ export async function createSubagentRuntime(
 		},
 	})
 
+	/** Tell every teammate still working to save, and give them the grace, before the team is stopped. */
+	const saveTeammatesBeforeStop = async (): Promise<void> => {
+		if ((opts.saveGraceMs ?? 0) <= 0) return
+		const gateways = new Set<ParentRuntime>()
+		for (const owned of conversations.values()) {
+			if (!owned.teammate) continue
+			const current = owned.gateway.getTask(owned.task.taskId) ?? owned.task
+			if (isTerminalAgentTaskState(current.state)) continue
+			const pending = parents.get(owned.teammate.turnId)
+			const runtime = pending ? readyParents.get(pending) : undefined
+			if (runtime) gateways.add(runtime)
+		}
+		await Promise.all([...gateways].map((runtime) => saveBeforeCancel(runtime)))
+	}
+
 	let closePromise: Promise<void> | undefined
 	const close = (): Promise<void> => {
 		if (closePromise) return closePromise
 		closed = true
 		closePromise = (async () => {
+			// The team's end stops every teammate at once; a host that closes for good still lets them
+			// save what they have first, as it does for any other child.
+			await saveTeammatesBeforeStop()
 			teamRunner?.close()
 			for (const off of hookedLists.values()) off()
 			hookedLists.clear()

@@ -3079,6 +3079,12 @@ export interface AgentSessionOptions {
 	readonly teams?: {
 		readonly config: () => TeamsConfig | undefined
 		readonly env?: () => NodeJS.ProcessEnv
+		/**
+		 * A headless host (exec, print mode, a scheduled run) says here that it decides a teammate's asks by
+		 * the run's permission set, which lets teammates start without `askUser`. `refusal` is the one
+		 * sentence saying why this run's permission set does not allow them, when it does not.
+		 */
+		readonly unattended?: { readonly refusal?: string }
 	}
 	/**
 	 * Mount `ask_user_question`, its prompt guidance and the answerer for a tool
@@ -4997,12 +5003,16 @@ export async function createAgentSession(
 	)
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
 	let subagentRuntime: SubagentRuntime | undefined
-	// Teammates: only a session with a person at it can start them.
+	// Teammates: a session with a person at it, or a headless host that decides their asks by the
+	// run's permission set (`unattended`).
 	const teamsHost =
-		options.teams && options.askUser
+		options.teams && (options.askUser || options.teams.unattended !== undefined)
 			? createTeamsHost({
 					config: options.teams.config,
 					...(options.teams.env ? { env: options.teams.env } : {}),
+					...(!options.askUser && options.teams.unattended
+						? { unattended: options.teams.unattended }
+						: {}),
 				})
 			: undefined
 	// Stays empty when the runtime below throws, which is the honest answer: the
@@ -5071,6 +5081,9 @@ export async function createAgentSession(
 			},
 			...(options.ephemeral ? { ephemeral: true } : {}),
 			...(teamsHost ? { teams: teamsHost } : {}),
+			...(teamsHost && !options.askUser && options.teams?.unattended
+				? { unattendedTeams: true }
+				: {}),
 			// An operator is watching: agents run in the background by default and
 			// the turn ends without waiting for them.
 			...(options.askUser ? { backgroundByDefault: true } : {}),

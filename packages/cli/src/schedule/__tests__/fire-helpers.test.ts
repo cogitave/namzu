@@ -94,6 +94,7 @@ interface Seen {
 async function fire(
 	over: Parameters<typeof confirmedJob>[1],
 	detected: (typeof DEEPSEEK)[] = [DEEPSEEK],
+	extraEnv: Record<string, string> = {},
 ): Promise<Seen & { status: string | undefined }> {
 	const seen: Seen = { detectedIds: [], options: {} }
 	const job = confirmedJob(sb, over)
@@ -133,7 +134,7 @@ async function fire(
 				}) as typeof createAgentSession,
 			},
 			keepLogging: true,
-			env: { HOME: sb.osHome },
+			env: { HOME: sb.osHome, ...extraEnv },
 		},
 	)
 	return { ...seen, status: readRunResult(sb.paths, job.id, runId)?.status }
@@ -160,7 +161,7 @@ describe('what a scheduled run offers for delegation', () => {
 		for (const name of DELEGATION) expect(w.toolNames[0]).toContain(name)
 	})
 
-	it('never offers teammate tools: teams are off in every headless run', async () => {
+	it('offers no teammates unless the person turned them on', async () => {
 		const w = wire()
 		await fire({
 			permissions: { rules: { Agent: 'allow' }, unmatched: 'deny' },
@@ -168,7 +169,42 @@ describe('what a scheduled run offers for delegation', () => {
 		expect(w.agentDescriptions[0]).toBeDefined()
 		expect(w.agentDescriptions[0]).not.toContain('Teammates are on')
 	})
+
+	it('offers teammates when they are on and the job allows the team tools by name', async () => {
+		const w = wire()
+		await fire({ permissions: TEAM_RULES }, [DEEPSEEK], { NAMZU_TEAMS: '1' })
+		expect(w.agentDescriptions[0]).toContain('Teammates are on')
+		expect(w.agentDescriptions[0]).toContain('Nobody is at this run')
+	})
+
+	it('offers none when the job leaves a team tool out, even with teams on', async () => {
+		const w = wire()
+		await fire(
+			{ permissions: { rules: { Agent: 'allow', wait_for_task: 'allow' }, unmatched: 'deny' } },
+			[DEEPSEEK],
+			{ NAMZU_TEAMS: '1' },
+		)
+		expect(w.agentDescriptions[0]).toBeDefined()
+		expect(w.agentDescriptions[0]).not.toContain('Teammates are on')
+	})
+
+	it('keeps NAMZU_TEAMS=0 as a hard stop', async () => {
+		const w = wire()
+		await fire({ permissions: TEAM_RULES }, [DEEPSEEK], { NAMZU_TEAMS: '0' })
+		expect(w.agentDescriptions[0]).not.toContain('Teammates are on')
+	})
 })
+
+const TEAM_RULES = {
+	rules: {
+		read: 'allow',
+		Agent: 'allow',
+		send_message: 'allow',
+		wait_for_task: 'allow',
+		stop_task: 'allow',
+	},
+	unmatched: 'deny',
+} as const
 
 /** The parent asks for one helper; the helper's own first request carries CHILD-TASK. */
 function delegating(
@@ -243,6 +279,38 @@ describe('the providers a run’s helpers may use', () => {
 		const w = wire(delegating({ provider: 'codex', model: 'gpt-6.2-sol' }))
 		await fire({ permissions: ALLOW_AGENT, childProviders: ['codex'] }, [DEEPSEEK, CODEX])
 		const result = w.toolResults.join('\n')
+		expect(result.length).toBeGreaterThan(0)
+		expect(result).not.toContain('does not name')
+		expect(result).not.toContain('no credential for codex')
+	})
+})
+
+describe('the model and provider of a teammate in a scheduled run', () => {
+	const team = (input: Record<string, unknown>) =>
+		delegating({ name: 'dev', workspace: undefined, ...input })
+
+	it('refuses a teammate on a provider the job does not name, and names the fix', async () => {
+		const w = wire(team({ provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1017' }))
+		await fire(
+			{ permissions: TEAM_RULES, childProviders: ['codex'] },
+			[DEEPSEEK, CODEX, OPENROUTER],
+			{
+				NAMZU_TEAMS: '1',
+			},
+		)
+		const refusal = w.toolResults.join('\n')
+		expect(refusal).toContain('asked for the provider openrouter, which the job does not name')
+		expect(refusal).toContain('--child-provider openrouter')
+		expect(refusal).not.toContain(OPENROUTER.apiKey)
+	})
+
+	it('lets a teammate past the provider check for a named provider that is signed in', async () => {
+		const w = wire(team({ provider: 'codex', model: 'gpt-6.2-sol' }))
+		await fire({ permissions: TEAM_RULES, childProviders: ['codex'] }, [DEEPSEEK, CODEX], {
+			NAMZU_TEAMS: '1',
+		})
+		const result = w.toolResults.join('\n')
+		// Past the provider check: what is left to refuse is a model the fake catalogue does not list.
 		expect(result.length).toBeGreaterThan(0)
 		expect(result).not.toContain('does not name')
 		expect(result).not.toContain('no credential for codex')
