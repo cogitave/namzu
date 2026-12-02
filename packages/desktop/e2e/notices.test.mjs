@@ -44,7 +44,7 @@ const setFocus = (w, focused) =>
 	}, focused);
 const notices = (w) => w.app.evaluate(() => [...(globalThis.__namzuNotices ?? [])]);
 const click = (w, index) => w.app.evaluate((_e, i) => globalThis.__namzuNoticeClick(i), index);
-const card = (w) => w.page.getByRole("region", { name: "Tool approval" });
+const card = (w) => w.page.getByRole("region", { name: "Permission to act" });
 
 test(
 	"each event shows one payload with the project name and a fixed sentence, only while unfocused, and a click opens the conversation",

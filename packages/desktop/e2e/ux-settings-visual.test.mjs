@@ -399,7 +399,7 @@ flow("times read one way, the composer's edge is solid, and the Changes panel do
 
 	// The Changes panel at 900px: the transcript stays readable and the composer stays reachable.
 	await send(w, "Please write the file");
-	const card = w.page.getByRole("region", { name: "Tool approval" });
+	const card = w.page.getByRole("region", { name: "Permission to act" });
 	await expect(card).toBeVisible({ timeout: T });
 	await expect(card.getByRole("button", { name: "Accept", exact: true })).not.toHaveAttribute("aria-disabled", "true", { timeout: T });
 	await card.getByRole("button", { name: "Accept", exact: true }).click();

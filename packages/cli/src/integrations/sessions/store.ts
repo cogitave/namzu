@@ -259,6 +259,14 @@ export async function openSessionScope(
 	return { ...partial, store }
 }
 
+function parseJsonOrUndefined(raw: string): unknown {
+	try {
+		return JSON.parse(raw)
+	} catch {
+		return undefined
+	}
+}
+
 /** Read project ownership without ensureProject's mkdir/publish side effects. */
 async function readExistingProject(home: string, directory: string) {
 	const cwd = await realpath(directory)
@@ -270,7 +278,10 @@ async function readExistingProject(home: string, directory: string) {
 			if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
 			throw error
 		}
-		const project = ProjectDocumentSchema.parse(JSON.parse(raw))
+		// A project file this version cannot read is not an owner: skip it rather than failing the resume.
+		const read = ProjectDocumentSchema.safeParse(parseJsonOrUndefined(raw))
+		if (!read.success) continue
+		const project = read.data
 		if (project.cwd === cwd) return { ...project, slug }
 	}
 	throw Object.assign(new Error('No existing project history to resume.'), { code: 'ENOENT' })
