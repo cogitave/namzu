@@ -628,7 +628,14 @@ export class Operator {
 	palCommunication(sessionId: string, palId: string) {
 		return this.communication.read(sessionId, palId)
 	}
-	palInbox(sessionId: string, palId: string) {
+	/**
+	 * The renderer asks as soon as it shows a Pal conversation, which can be before main has finished
+	 * opening it (or after it closed). Nothing has been sent from a conversation that is not open, so
+	 * the answer is an empty inbox, not an error that the handler would log; the renderer asks again
+	 * when a turn starts or ends.
+	 */
+	async palInbox(sessionId: string, palId: string) {
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) return []
 		return this.communication.inbox(sessionId, palId)
 	}
 	updatePalPermission(sessionId: string, palId: string, change: PalPermissionChange) {
