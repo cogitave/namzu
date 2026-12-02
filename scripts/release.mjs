@@ -10,7 +10,7 @@
  *                                             .release/checks and skipped on a re-run, --recheck runs them again
  *   pnpm release record-gates --summary <f>   write the local gate record for this tree
  *   pnpm release desktop  --pal-computer-image <f> --pal-computer-manifest <f>
- *   pnpm release desktop publish --installer <dir> [--dry-run]
+ *   pnpm release desktop publish --installer <dir> --pal-computer-image <archive> [--dry-run]
  *
  * It runs the same checks the workflows run and refuses on the first that fails. It never
  * unpublishes, never publishes a version the registry already has, and never signs in for you.
@@ -22,7 +22,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decidePending } from '../.github/scripts/pending-changesets.mjs'
 
@@ -579,7 +579,7 @@ export function desktopStage(flags, deps) {
 		'stage-installer',
 		{ inherit: true },
 	)
-	must(deps, 'node', ['packages/desktop/scripts/check-pal-image.mjs', 'archive', join(out, 'extra/pal-computer')], 'check-pal-image', { inherit: true })
+	must(deps, 'node', ['packages/desktop/scripts/check-pal-image.mjs', 'manifest', join(out, 'extra/pal-computer')], 'check-pal-image', { inherit: true })
 	const tgz = `${out}.tgz`
 	must(deps, 'tar', ['-czf', tgz, '-C', out, '.'], 'packing the staged project')
 	deps.log(`
@@ -597,8 +597,11 @@ installer here). On the Windows machine, in PowerShell:
 Check that out\\ holds Namzu-Setup-${version}.exe, Namzu-Setup-${version}.exe.blockmap and latest.yml. Copy exactly
 those three files into one folder on this machine, then:
 
-  pnpm release desktop publish --installer <that folder> --dry-run
-  pnpm release desktop publish --installer <that folder>
+  pnpm release desktop publish --installer <that folder> --pal-computer-image ${flags['pal-computer-image']} --dry-run
+  pnpm release desktop publish --installer <that folder> --pal-computer-image ${flags['pal-computer-image']}
+
+The installer carries the image's manifest only; the archive is a release asset of its own that the app
+downloads the first time a Pal's computer is needed, so publish uploads it first.
 `)
 	return { out, tgz }
 }
@@ -633,6 +636,12 @@ export function desktopPublish(flags, deps) {
 	requireCleanMain(deps)
 	requireChangelog(version, deps)
 	if (!flags.installer) fail('--installer <folder with the three files from the Windows step> is required.')
+	const imageFile = flags['pal-computer-image']
+	if (!imageFile) fail('--pal-computer-image <archive> is required: the installer names an archive that must be on the feed before it.')
+	const imageName = basename(imageFile)
+	if (!/^namzu-local-computer-\d+-[0-9a-f]{12}\.tar(\.[a-z0-9]+)?$/.test(imageName))
+		fail(`${imageName} is not a release-named Pal computer archive (namzu-local-computer-<revision>-<digest start>.tar.zst).`)
+	if (!deps.exists(imageFile)) fail(`--pal-computer-image ${imageFile} does not exist.`)
 	const dir = resolve(flags.installer)
 	const exe = `Namzu-Setup-${version}.exe`
 	const expected = ['latest.yml', exe, `${exe}.blockmap`].sort().join(',')
@@ -694,7 +703,11 @@ export function desktopPublish(flags, deps) {
 	)
 	deps.log(`release notes: ${notes}`)
 
+	// The archive goes first: an installer on the feed names an archive that must already be there.
+	// A name is never reused for different bytes, so one already there is left alone.
+	const imageOnFeed = assets.includes(imageName)
 	const steps = [
+		...(imageOnFeed ? [] : [['upload', FEED_TAG, imageFile]]),
 		['upload', FEED_TAG, join(dir, exe), join(dir, `${exe}.blockmap`)],
 		['upload', FEED_TAG, '--clobber', join(dir, 'latest.yml')],
 		['edit', FEED_TAG, '--title', `Namzu Desktop ${version}`, '--notes-file', notes],

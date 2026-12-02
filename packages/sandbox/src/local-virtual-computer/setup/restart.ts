@@ -13,6 +13,7 @@ const STEP_KINDS: readonly WslcSetupStepKind[] = [
 	'enable-windows-features',
 	'install-wsl',
 	'restart',
+	'download-image',
 	'load-image',
 ]
 

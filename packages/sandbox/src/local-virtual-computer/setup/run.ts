@@ -1,3 +1,5 @@
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type {
 	RunWslcSetup,
 	WslcImageManifest,
@@ -8,6 +10,7 @@ import type {
 } from './contract.js'
 import { runElevatedWslcSteps } from './elevated.js'
 import { createWslcSetupHost } from './host.js'
+import { downloadPalImage } from './image-download.js'
 import { loadWslcImage } from './image.js'
 import { planWslcSetup } from './plan.js'
 import { inspectWslcReadiness } from './readiness.js'
@@ -98,6 +101,7 @@ export const runWslcSetup: RunWslcSetup = async (consent, options) => {
 
 	const kinds = plan.steps.map((step) => step.kind)
 	let packagePath: string | undefined
+	let downloadedImage: string | undefined
 	let elevatedOk = false
 
 	for (const step of plan.steps) {
@@ -182,16 +186,34 @@ export const runWslcSetup: RunWslcSetup = async (consent, options) => {
 					break
 			}
 		}
+		if (step.kind === 'download-image') {
+			if (!manifest) return { outcome: 'blocked', blocked: 'image-unavailable' }
+			started('download-image')
+			const downloaded = await downloadPalImage({
+				manifest,
+				directory: join(host.stateDirectory, 'image'),
+				...(options.imageSource ? { source: options.imageSource } : {}),
+				onProgress: emit,
+				signal,
+			})
+			if (downloaded.outcome === 'failed')
+				return failed('download-image', downloaded.code, downloaded.detail)
+			downloadedImage = downloaded.path
+			finished('download-image', 'ok')
+		}
 		if (step.kind === 'load-image') {
 			if (!readiness.image.bundled) return { outcome: 'blocked', blocked: 'image-unavailable' }
 			started('load-image')
 			const loaded = await loadWslcImage({
 				manifestPath: readiness.image.bundled.manifestPath,
+				...(downloadedImage ? { archivePath: downloadedImage } : {}),
 				host,
 				onProgress: emit,
 				signal,
 			})
 			if (loaded.outcome === 'failed') return failed('load-image', loaded.code, loaded.detail)
+			// The image is in the engine's own store now; the downloaded copy is only in the way.
+			if (downloadedImage) await rm(downloadedImage, { force: true })
 			finished('load-image', 'ok')
 		}
 	}

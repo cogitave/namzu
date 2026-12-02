@@ -178,23 +178,16 @@ program on the build machine). A caller loads `file` from `manifest.json` with
 ### In the Windows installer
 
 `packages/desktop/scripts/stage-installer.mjs --pal-computer-image <archive>` (the manifest defaults
-to `manifest.json` beside it) copies both into `resources/pal-computer/` of the installed app. The
-archive is stored as built. With the base image the installer grows from 180 MB to 503 MB. An
-update that changes only the version downloads about 1.4 MB: electron-updater's differential download
-compares the installer's content-defined blocks, the default `nsis.differentialPackage` compresses
-each file on its own (non-solid), and an unchanged image compresses to identical bytes, so its blocks
-are all reused. Measured on two real image-carrying installers built from the same stage, 0.1.0 and
-0.1.1 (the version is the only app change, `--config.extraMetadata.version=0.1.1`): 68 of 24,128
-blocks differ, 1.36 MB (0.27 percent of 502.6 MB; electron-updater merges neighbouring ranges, so
-expect a little more). The blockmaps are 525,711 and 525,797 bytes and the installers 502,554,887
-and 502,554,874 bytes. An update with a real app change (a new `app.asar` or CLI) touches more
-blocks and has not been measured yet, and whether the image's blocks stay reused when a large file
-before it changes is unproven until it is. A new image revision downloads the whole archive once
-(323 MB). Every figure needs the previous version's blockmap in the update feed. `stage-installer.mjs` refuses a
-manifest whose `imageRef` is not `namzu-local-computer:<revision>`. The release workflow does not pass
-`--pal-computer-image` yet, so CI-built installers carry only a `README.txt` in `pal-computer/` until
-the image is wired into the pipeline. Nothing loads the image at run time yet.
-
+to `manifest.json` beside it) checks the manifest against the archive and copies the manifest alone into
+`resources/pal-computer/` of the installed app. The 323 MB archive is not in the installer, which stays about
+180 MB instead of 503 MB: it is published as its own release asset
+(`namzu-local-computer-<revision>-<first 12 digits of sha256>.tar.zst`, so another archive never has the same name)
+and setup downloads it the first time the image is needed (see [the download step](#setting-up-a-windows-pc)).
+`stage-installer.mjs` refuses a manifest whose `imageRef` is not `namzu-local-computer:<revision>`. An installer
+built before this change carries the archive beside its manifest; setup loads that file and downloads nothing.
+The differential-update figures measured while the installer carried the archive (1.4 MB between two builds that
+differ only in version) no longer apply to the image, which is not in the installer; a new image revision is one
+323 MB download from the release, once.
 
 ## Ownership and lifecycle
 
@@ -723,23 +716,30 @@ Namzu Desktop does it from the Pal computer row; the CLI from
   restart after the elevated steps, an image that is not loaded gives
   `load-image` last. A pending restart gives `restart` first, then what is
   left. A state Namzu cannot change (`unsupported`, `blocked-by-policy`,
-  `virtualization-off`, `sdk-mismatch`) and a missing image with no bundled
-  archive (`image-unavailable`) give no steps and say why in `blocked`. Every
+  `virtualization-off`, `sdk-mismatch`) and a missing image with no manifest
+  (`image-unavailable`) give no steps and say why in `blocked`. Every
   elevated step of a plan runs in one elevated process, so a plan causes at
   most one Windows permission prompt. The plan `id` is a SHA-256 of the state,
   the steps, the pinned WSL version and the manifest digest, not of the time.
-- **The image ships with Namzu.** The application carries
-  `resources/pal-computer/manifest.json` and the archive named in it
-  (`local-computer/build-image.mjs` writes both); nothing is downloaded for
-  the image. `loadWslcImage` validates the manifest (an `imageRef` of
+- **The image is downloaded on first use.** The application carries
+  `resources/pal-computer/manifest.json` (`local-computer/build-image.mjs` writes it);
+  the archive it names is a release asset that setup downloads when the image is needed.
+  A plan for a PC without the image has a `download-image` step (not elevated, `downloadBytes`
+  the manifest's `compressedBytes`) before `load-image`; when the archive already lies beside the manifest
+  (an older installer) there is no such step. `downloadPalImage` fetches it from
+  `PAL_IMAGE_RELEASE_URL` (the `desktop-latest` release) plus the manifest's `file` into
+  `<state>/image/`, resumes a partial `.part` file with a `Range` request, checks the manifest's size and
+  SHA-256, and on a mismatch deletes the file and fetches it once more before failing with
+  `image-download-corrupt` (a connection that never completes is `image-download-failed`). The source can be
+  replaced for tests through `imageSource` (`baseUrl`, `fetch`). `loadWslcImage` validates the manifest (an `imageRef` of
   `namzu-local-computer:<revision>`, a file name with no path), skips
   everything when the engine already holds the image, checks the archive's size
   and SHA-256 (reporting bytes as it reads), runs `wslc load -i`, then checks
   that the loaded image's id and its `org.namzu.local-computer.protocol` label
   are the manifest's and records `{ imageRef, imageId, loadedAt }` in
-  `image.json`. On the verified PC loading the 323 MB archive into an empty
+  `image.json`; the downloaded archive is deleted after a successful load. On the verified PC loading the 323 MB archive into an empty
   store took 3.2 seconds including the checks, so the plan's estimate is about
-  5 seconds plus the archive at 150 MB/s. The size is compared with the
+  5 seconds plus the archive at 150 MB/s, and the download is estimated at 8 MB/s. The size is compared with the
   manifest before a byte is hashed, so a short file fails at once. There is a
   gap between the hash and `wslc load`: a process of the same user could swap
   the archive in between. The check after the load (the loaded image's id and

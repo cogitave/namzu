@@ -36,6 +36,14 @@ const image: PalComputerSetupPlanView = {
 	elevationPrompts: 0,
 	mayRestart: false,
 }
+const download: PalComputerSetupPlanView = {
+	id: 'd',
+	steps: ['download-image', 'load-image'],
+	downloadBytes: 323 * MB,
+	seconds: 60,
+	elevationPrompts: 0,
+	mayRestart: false,
+}
 const state = (extra: Partial<PalComputerSetupState>): PalComputerSetupState => ({
 	available: true,
 	phase: 'needs-setup',
@@ -411,5 +419,25 @@ describe('setupRowVisible', () => {
 		expect(
 			setupRowVisible({ ...computer, computerChat: 'floating', floatingChatMinimized: true }),
 		).toBe(false)
+	})
+})
+
+describe('the Pal computer downloaded on first use', () => {
+	it('shows the size before anything starts, and no Windows permission', () => {
+		const sentence = consentSentence(download, 'Kiro')
+		expect(sentence).toContain('download and prepare Kiro’s computer')
+		expect(sentence).toContain(humanSize(323 * MB))
+		expect(sentence).toContain('Windows will not ask for permission')
+		const view = row(state({ plan: download }), true)
+		expect(view?.consent?.sentence).toBe(sentence)
+	})
+
+	it('shows progress with the bytes done, then without them while the size is unknown', () => {
+		expect(
+			progressLabel({ step: 'download-image', done: 100 * MB, total: 323 * MB }, 'Kiro', download),
+		).toBe(`Downloading Kiro’s computer · ${humanSize(100 * MB)} of ${humanSize(323 * MB)}`)
+		expect(progressLabel({ step: 'download-image' }, 'Kiro', download)).toBe(
+			'Downloading Kiro’s computer…',
+		)
 	})
 })

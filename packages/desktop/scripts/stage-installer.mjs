@@ -8,8 +8,10 @@
 // desktop), node_modules/ (the main process's runtime dependencies), electron-builder.yml,
 // extra/cli (the CLI and its dependencies as a flat, real-file node_modules: no links, no absolute
 // paths), extra/python (a standalone CPython with venv and pip, for local speech) and
-// extra/pal-computer (the Pal computer image archive and its manifest, from
-// packages/sandbox/local-computer/build-image.mjs; the archive is stored as given, never recompressed).
+// extra/pal-computer (the Pal computer image's manifest only, from
+// packages/sandbox/local-computer/build-image.mjs; the archive is checked against it here but is not
+// staged: it is a release asset of its own that the app downloads the first time a Pal's computer is
+// needed).
 // Nothing is written inside the repository. Run `pnpm -r build` first.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -26,6 +28,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { palImageAssetName } from './check-pal-image.mjs'
 import { STAGED_CLI_FILES } from './check-staged-cli.mjs'
 import { kernelJsonText, readKernelFacts } from './kernel/facts.mjs'
 import { isDeadWeight, prune, pruneDeadWeight, stageCliFolder } from './kernel/stage-cli.mjs'
@@ -276,10 +279,10 @@ const MANIFEST_KEYS = [
 ]
 
 /**
- * Copy the Pal computer image archive and its manifest into <out>/extra/pal-computer, after
- * checking the manifest describes this very archive (name, size and SHA-256). The archive is
- * already compressed and is copied byte for byte; the installer carries the image so a Pal's
- * computer never needs a download.
+ * Copy the Pal computer image's manifest into <out>/extra/pal-computer, after checking it describes
+ * the archive given (name, size and SHA-256) and names it by its release asset name. The archive
+ * itself stays out of the installer; the app downloads it on first use and trusts the digest in
+ * this manifest, which came with the installer.
  */
 export function stagePalComputer(out, imageFile, manifestFile) {
 	const target = join(out, 'extra/pal-computer')
@@ -287,7 +290,7 @@ export function stagePalComputer(out, imageFile, manifestFile) {
 	if (!imageFile) {
 		writeFileSync(
 			join(target, 'README.txt'),
-			'This build carries no Pal computer image (stage-installer ran without --pal-computer-image).\n',
+			'This build carries no Pal computer image manifest (stage-installer ran without --pal-computer-image).\n',
 		)
 		return undefined
 	}
@@ -306,7 +309,10 @@ export function stagePalComputer(out, imageFile, manifestFile) {
 		throw new Error(`${basename(imageFile)} is not ${manifest.compressedBytes} bytes, as its manifest says.`)
 	if (sha256(imageFile) !== manifest.sha256)
 		throw new Error(`${basename(imageFile)} does not match the manifest sha256 ${manifest.sha256}.`)
-	copyFileSync(imageFile, join(target, manifest.file))
+	if (manifest.file !== palImageAssetName(manifest))
+		throw new Error(
+			`The manifest names ${manifest.file}; the archive is published as ${palImageAssetName(manifest)}, so a different archive never has the same name.`,
+		)
 	copyFileSync(manifestFile, join(target, 'manifest.json'))
 	return manifest
 }
@@ -420,7 +426,7 @@ async function main() {
 	rmSync(scratch, { recursive: true, force: true })
 
 	const imageMb = palComputer
-		? `; pal computer image ${(palComputer.compressedBytes / 1e6).toFixed(1)} MB`
+		? `; pal computer image ${(palComputer.compressedBytes / 1e6).toFixed(1)} MB (downloaded on first use, not in the installer)`
 		: ''
 	console.log(`Staged ${out} (version ${desktop.version}); python archive ${archiveMb} MB${imageMb}`)
 }

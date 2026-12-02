@@ -33,7 +33,9 @@ export function consentSentence(plan: PalComputerSetupPlanView, palName: string)
 	if (plan.steps.includes('turn-on-features')) doing.push('turn on the Windows features it needs')
 	if (plan.steps.includes('download') || plan.steps.includes('install'))
 		doing.push('add Linux support to Windows')
-	if (plan.steps.includes('load-image')) doing.push(`prepare ${palName}’s computer`)
+	if (plan.steps.includes('download-image'))
+		doing.push(`download and prepare ${palName}’s computer`)
+	else if (plan.steps.includes('load-image')) doing.push(`prepare ${palName}’s computer`)
 	const cost = [
 		plan.downloadBytes > 0 ? `${humanSize(plan.downloadBytes)} to download` : '',
 		humanTime(plan.seconds),
@@ -69,6 +71,10 @@ export function progressLabel(
 			return 'Installing Linux support…'
 		case 'restart':
 			return 'Waiting for a restart…'
+		case 'download-image':
+			return running.total !== undefined && running.done !== undefined
+				? `Downloading ${palName}’s computer · ${humanSize(running.done)} of ${humanSize(running.total)}`
+				: `Downloading ${palName}’s computer…`
 		case 'load-image':
 			return `Preparing ${palName}’s computer…`
 	}
@@ -83,7 +89,7 @@ const BLOCK_SENTENCE: Record<PalComputerBlock, (palName: string) => string> = {
 	processor: (name) => `This PC’s processor type cannot run ${name}’s computer yet.`,
 	'update-needed': () => 'Namzu needs an update to work with this version of Windows.',
 	'image-missing': (name) =>
-		`${name}’s computer should come with Namzu, but it is missing from this copy. Reinstall Namzu to get it.`,
+		`${name}’s computer could not be found for this copy of Namzu. Update or reinstall Namzu to get it.`,
 }
 
 /** The text of "How to set up" on Windows: what Namzu does and how to recover, collapsed by default. */
@@ -92,7 +98,7 @@ export function windowsHelp(
 	blocked: PalComputerBlock | undefined,
 ): { paragraphs: string[] } {
 	const paragraphs = [
-		`${palName}’s computer is a small Linux machine that Namzu runs on this PC. Namzu adds Linux support to Windows once, then prepares the computer from the copy that came with Namzu.`,
+		`${palName}’s computer is a small Linux machine that Namzu runs on this PC. Namzu adds Linux support to Windows once, then downloads the computer the first time it is needed and prepares it.`,
 		'Windows asks for your permission once while Namzu finishes setting up. Some PCs need a restart; Namzu continues by itself after you sign in again.',
 		'The machine shuts itself down after a while when no Pal is using it.',
 	]
