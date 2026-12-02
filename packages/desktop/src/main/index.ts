@@ -1487,7 +1487,6 @@ function register(): void {
 		['setConversationPinned', 0],
 		['forkConversation', 0],
 		['writeTerminal', 0],
-		['resizeTerminal', 0],
 	])
 	const catalogueActions = new Set([
 		'renameConversation',
@@ -1766,7 +1765,9 @@ function register(): void {
 		workspace.assertProjectDraft(windowId, request.groupId)
 		const result = await terminals.open(request)
 		try {
-			workspace.open(windowId, result.terminal.id, request.groupId)
+			workspace.open(windowId, result.terminal.id, request.groupId, {
+				keepFront: request.kind === 'shell' && request.background === true,
+			})
 		} catch (error) {
 			await terminals.close(result.terminal.id)
 			throw error
