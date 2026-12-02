@@ -5,7 +5,7 @@
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/ux-pending-messages.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
@@ -38,6 +38,9 @@ function flow(name, body) {
 				{ match: /^altinci/, steps: [{ text: "Altinci cevap." }] },
 			],
 		});
+		// Full access is offered only after the person opts in (Allow bypass permissions mode), and only the
+		// user's own file can say so.
+		writeFileSync(join(world.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n");
 		let failed = true;
 		try {
 			await launch(world);

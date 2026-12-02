@@ -90,6 +90,7 @@ const MEASURE = () => {
 		search: rect(q(".sidebar-chrome .sidebar-search")),
 		gone: document.querySelectorAll(".beta-badge, .brand-dither, .sidebar-workspace-menu, .sidebar .namzu-wordmark").length,
 		newConversation: row(q(".sidebar-new-conversation"), q(".sidebar-new-conversation")),
+		scheduled: q(".sidebar-scheduled-row") ? row(q(".sidebar-scheduled-row"), q(".sidebar-scheduled-name")) : null,
 		pal: pal ? row(pal, pal.querySelector("span:not(.pal-character):not(.pal-avatar)")) : null,
 		project: heading ? { ...row(heading, heading.querySelector(".sidebar-project-name")), icon: rect(heading.querySelector(".sidebar-project-folder")) } : null,
 		conversation: conv ? row(conv, conv.querySelector(".conversation-row-title")) : null,
@@ -182,7 +183,10 @@ for (const tabs of ["shown", "hidden"]) {
 				assert.equal(r.radius, "10px", `${tag}: ${name} row's corners are 10`);
 			}
 			assert.equal(m.newConversation.y - m.chrome.bottom, 8, `${tag}: the first row starts 8 under the header band`);
-			assert.equal(m.pal.y - m.newConversation.y, 34, `${tag}: two neighbouring rows' tops are 34 apart (navigation)`);
+			// Scheduled is the second row of the top group (since #1222): rows there are 2 apart too.
+			assert.ok(m.scheduled, `${tag}: the Scheduled row is under New conversation`);
+			assert.equal(m.scheduled.y - m.newConversation.y, 34, `${tag}: two neighbouring rows' tops are 34 apart (navigation)`);
+			assert.equal(m.pal.y - m.scheduled.y, 34, `${tag}: and the first Pal row is 34 under Scheduled`);
 			assert.equal(m.conversation.y - m.project.y, 33, `${tag}: a conversation's top is 33 under its project's top (32 high and 1 apart)`);
 			assert.equal(m.pal.label, 44, `${tag}: a Pal row's label starts at x 44`);
 			assert.equal(m.mark.x, 39, `${tag}: the state mark's slot starts at x 39, 10 in from its inset row`);

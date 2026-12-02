@@ -237,7 +237,7 @@ async function openPicker(w) {
 /** The Desktop | CLI switch sits behind More since the popup opens on the models. */
 async function pickCli(w) {
 	await openModelMore(w.page);
-	await expect(w.page.getByRole("radiogroup", { name: "Where this engine runs" })).toBeVisible({
+	await expect(w.page.getByRole("radiogroup", { name: "Where it runs" })).toBeVisible({
 		timeout: T,
 	});
 	await w.page.getByRole("radio", { name: "CLI", exact: true }).click();

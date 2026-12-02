@@ -24,7 +24,10 @@ mkdirSync(SHOTS, { recursive: true });
 
 function flow(name, options, body) {
 	test(name, { timeout: 180000 }, async () => {
-		const world = await createWorld(options);
+		const { config, ...worldOptions } = options;
+		const world = await createWorld(worldOptions);
+		// A setting only the user's own file may hold (Full access is offered after an opt-in).
+		if (config) writeFileSync(join(world.home, "config.yaml"), config);
 		let failed = true;
 		try {
 			await launch(world);
@@ -76,7 +79,9 @@ async function assertCardClear(w, label) {
 	assert.match(m.placeholder ?? "", /^Waiting for you\./, `${label}: the bar says it is waiting`);
 	const gap = m.bar.top - m.card.bottom;
 	assert.ok(gap >= 6 && gap <= 10, `${label}: the card ends ${m.card.bottom} and the bar starts at ${m.bar.top}: ${gap}px apart, not about 8`);
-	await expect(w.page.locator(".working:not(.transcript-status-only)")).toHaveCount(0);
+	// The transcript's own status line says the same thing once (it is the live status, not a second caption).
+	await expect(w.page.locator(".working:not(.transcript-status-only)")).toHaveCount(1);
+	await expect(w.page.locator(".working:not(.transcript-status-only)")).toContainText("Waiting for you");
 }
 
 const WRITE = {
@@ -255,7 +260,7 @@ flow("the live line says what is happening before the first action", {
 
 flow(
 	"Full access asks once, in words, and Cancel keeps Ask first",
-	{},
+	{ config: "permissions:\n  allowBypassMode: true\n" },
 	async (w) => {
 		await openProject(w);
 		await w.page.getByRole("button", { name: /^Permissions/ }).click();
@@ -288,9 +293,9 @@ flow(
 		await w.app.evaluate((_e, path) => {
 			globalThis.__e2eDialog.open = [path];
 		}, join(w.project, "notes.txt"));
-		await w.page.getByRole("button", { name: /Add attachments|Attachments/ }).first().click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
-		await expect(w.page.getByRole("button", { name: "Attach files" })).toHaveCount(0, {
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
+		await expect(w.page.getByRole("menuitem", { name: /Add files or photos/ })).toHaveCount(0, {
 			timeout: T,
 		});
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeFocused();
@@ -421,8 +426,8 @@ flow(
 		await w.app.evaluate((_electron, path) => {
 			globalThis.__e2eDialog.open = [path];
 		}, join(w.project, "Sözleşme İmzalı.txt"));
-		await w.page.getByRole("button", { name: /Add attachments|Attachments/ }).first().click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
 		await send(w, "Ekimi gör");
 		await expect(w.page.getByText("Tamam.")).toBeVisible({ timeout: T });
 		await relaunch(w);

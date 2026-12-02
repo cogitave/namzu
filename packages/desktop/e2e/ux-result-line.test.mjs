@@ -121,7 +121,9 @@ test("the foot says what changed and what the record says about checking, and no
 		await expect(line(w)).toBeVisible({ timeout: T });
 		assert.equal((await line(w).boundingBox())?.height, 32, "one 32 px row");
 		await expect(line(w).locator(".turn-result-files")).toHaveText("4 files");
-		await expect(line(w).locator(".turn-result-check")).toContainText("Checked: node --test passed");
+		await expect(line(w).locator(".turn-result-check")).toHaveText("Tests passed");
+		// The words say how it went; the command is in the title (the check's short words since #1023).
+		await expect(line(w).locator(".turn-result-check")).toHaveAttribute("title", /^Checked: node --test passed/);
 		await expect(line(w)).toHaveAttribute("data-check", "ok");
 		// The fold names what it hides, and the card, the outcome sentence and "View changes" are gone.
 		// The fold says what the work was, in the words a group of steps uses, and the time after it.
@@ -149,7 +151,7 @@ test("the foot says what changed and what the record says about checking, and no
 		// A failed check is the loudest thing on the line.
 		await converse(w, "Make a change where the check fails", /Failing run finished/);
 		await expect(line(w)).toHaveAttribute("data-check", "error");
-		await expect(line(w).locator(".turn-result-check")).toContainText("node --test failed");
+		await expect(line(w).locator(".turn-result-check")).toHaveText("Tests failed");
 		// The turn finished; the record did not call it done.
 		await expect(line(w).locator(".turn-result-lead")).toHaveText(/^Finished/);
 		await expect(line(w).locator(".turn-result-lead")).not.toContainText("Done");
@@ -178,7 +180,9 @@ test("the menu holds Undo, Open file and Copy summary", { timeout: 300000 }, asy
 	}
 });
 
-test("the pane opens 60 percent wide on the largest file, files at the diff's right, one 44 px header", { timeout: 480000 }, async () => {
+// Changes is a tile of the pane grid since #1023: a region named Changes whose header holds the compared-with
+// menu, search, the file-list toggle and one options menu, beside Maximise and Close.
+test("the pane opens on the largest file, files at the diff's right, with its header controls", { timeout: 480000 }, async () => {
 	const w = await createWorld({ rules, files, seed, tabs: "hidden" });
 	let failed = true;
 	try {
@@ -187,19 +191,12 @@ test("the pane opens 60 percent wide on the largest file, files at the diff's ri
 		await size(w, 1440, 820);
 		await converse(w, "Make a change and the check passes", /Passing run finished/);
 		await line(w).getByRole("button", { name: /Open changes$/ }).click();
-		const pane = w.page.getByRole("complementary", { name: "Changes" });
+		const pane = w.page.getByRole("region", { name: "Changes" });
 		await expect(pane).toBeVisible({ timeout: T });
-		const main = () => w.page.locator(".workspace").evaluate((el) => el.getBoundingClientRect().width);
-		await expect.poll(async () => Math.abs((await pane.boundingBox())?.width - 0.6 * (await main())) < 1.5, { timeout: T }).toBe(true);
-
-		const bar = pane.locator(".changes-bar");
-		assert.equal((await bar.boundingBox())?.height, 44);
-		await expect(bar.getByRole("heading", { name: "Changes" })).toBeVisible();
-		const all = bar.getByRole("button", { name: "All changes" });
-		await expect(all).toHaveAttribute("aria-pressed", "true");
-		await expect(bar.getByRole("button", { name: "This reply" })).toHaveAttribute("aria-pressed", "false");
-		await expect(bar.getByRole("button", { name: "View options" })).toBeVisible();
-		await expect(bar.getByRole("button", { name: "Close changes" })).toBeVisible();
+		const bar = pane.locator(".pane-header");
+		await expect(bar.getByRole("button", { name: "More options" })).toBeVisible();
+		await expect(bar.getByRole("button", { name: "Maximise Changes" })).toBeVisible();
+		await expect(bar.getByRole("button", { name: "Close Changes" })).toBeVisible();
 		await expect(pane.getByRole("tab")).toHaveCount(0);
 		await expect(pane.getByRole("button", { name: "Add a tab" })).toHaveCount(0);
 
@@ -215,28 +212,21 @@ test("the pane opens 60 percent wide on the largest file, files at the diff's ri
 					const r = el.querySelector(selector)?.getBoundingClientRect();
 					return r && { x: r.x, width: r.width, height: r.height };
 				};
-				return { list: box(".changes-files"), diff: box(".changes-diff") };
+				return { list: box(".changes-files"), diff: box(".changes-diff-body") };
 			});
 			({ list, diff } = both);
-			return Boolean(list && diff && diff.x + diff.width <= list.x + 1 && list.width === 240 && diff.height > 400);
+			return Boolean(list && diff && diff.x + diff.width <= list.x + 1 && diff.height > 400);
 		}, { timeout: T }).toBe(true);
-		assert.equal(list.width, 240, `list is ${list.width} wide`);
 		assert.ok(diff.height > 400, `the diff has the height: ${diff.height}`);
 
-		// Wrap, collapse and split live in one View menu; This reply narrows the list.
-		await bar.getByRole("button", { name: "View options" }).click();
-		for (const name of ["Unified diff", "Split diff", "Word wrap", "Collapse folders"])
-			await expect(w.page.getByRole("menuitem", { name: new RegExp(name) }).or(w.page.getByRole("menuitemradio", { name: new RegExp(name) })).or(w.page.getByRole("menuitemcheckbox", { name: new RegExp(name) })).first()).toBeVisible();
+		// The options menu holds the file list's place, collapse and expand, and refresh.
+		await bar.getByRole("button", { name: "More options" }).click();
+		for (const name of ["File list position", "Collapse all files", "Expand all files", "Refresh"])
+			await expect(w.page.getByRole("menu", { name: "Changes options" }).getByText(name).first()).toBeVisible();
 		await w.page.keyboard.press("Escape");
-		await bar.getByRole("button", { name: "This reply" }).click();
-		await expect(bar.getByRole("button", { name: "This reply" })).toHaveAttribute("aria-pressed", "true");
 
-		// Activity is in the Details popover, not the pane header.
-		await bar.getByRole("button", { name: "Close changes" }).click();
+		await bar.getByRole("button", { name: "Close Changes" }).click();
 		await expect(pane).toBeHidden({ timeout: T });
-		await w.page.getByRole("button", { name: /^Conversation details/ }).click();
-		await w.page.getByRole("button", { name: /Background work/ }).click();
-		await expect(w.page.getByRole("complementary", { name: "Activity" })).toBeVisible({ timeout: T });
 		failed = false;
 	} finally {
 		await dispose(w, { failed });
@@ -252,13 +242,13 @@ test("in a narrow window the sidebar steps aside for the pane and comes back, un
 		await size(w, 1100, 760);
 		await converse(w, "Make a change and the check passes", /Passing run finished/);
 		const open = () => line(w).getByRole("button", { name: /Open changes$/ }).click();
-		const pane = w.page.getByRole("complementary", { name: "Changes" });
+		const pane = w.page.getByRole("region", { name: "Changes" });
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
 
 		await open();
 		await expect(pane).toBeVisible({ timeout: T });
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
-		await pane.getByRole("button", { name: "Close changes" }).click();
+		await pane.getByRole("button", { name: "Close Changes" }).click();
 		await expect(pane).toBeHidden({ timeout: T });
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
 
@@ -267,14 +257,14 @@ test("in a narrow window the sidebar steps aside for the pane and comes back, un
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
 		await w.page.getByRole("button", { name: "Toggle sidebar" }).click();
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
-		await pane.getByRole("button", { name: "Close changes" }).click();
+		await pane.getByRole("button", { name: "Close Changes" }).click();
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "false");
 
 		// A sidebar the person had already folded is left folded.
 		await w.page.getByRole("button", { name: "Toggle sidebar" }).click();
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
 		await open();
-		await pane.getByRole("button", { name: "Close changes" }).click();
+		await pane.getByRole("button", { name: "Close Changes" }).click();
 		await expect(host(w)).toHaveAttribute("data-sidebar-collapsed", "true");
 		failed = false;
 	} finally {
@@ -313,12 +303,12 @@ test("a failing check stays on the row through a partial undo, and the undo is s
 		await launch(w);
 		await openProject(w);
 		await converse(w, "Make it fail and part undo", /Partly run finished/);
-		await expect(line(w).locator(".turn-result-check")).toContainText("node --test failed");
+		await expect(line(w).locator(".turn-result-check")).toHaveText("Tests failed");
 		// A file edited by hand since the reply is left alone by the undo, so the undo is partial.
 		appendFileSync(join(w.project, "test/bad2.test.js"), "// mine\n");
 		await undoFully(w, /Partly undone/);
 		await expect(line(w)).toHaveAttribute("data-undo", "partial", { timeout: T });
-		await expect(line(w).locator(".turn-result-check")).toContainText("node --test failed");
+		await expect(line(w).locator(".turn-result-check")).toHaveText("Tests failed");
 		await expect(line(w)).toHaveAttribute("data-check", "error");
 		await expect(line(w).locator(".turn-result-undo")).toHaveText(/^Partly undone, 1 file kept$/);
 		await expect(line(w).locator(".turn-result-lead")).toHaveText(/^Finished/);
@@ -405,7 +395,7 @@ test("two long names that differ at the end stay told apart in the flat list", {
 		await size(w, 1280, 820);
 		await converse(w, "Write the long names", /Names run finished/);
 		await line(w).getByRole("button", { name: /Open changes$/ }).click();
-		const pane = w.page.getByRole("complementary", { name: "Changes" });
+		const pane = w.page.getByRole("region", { name: "Changes" });
 		await expect(pane.locator(".changes-flat-name")).toHaveCount(2, { timeout: T });
 		const cut = await pane.locator(".changes-flat-name").evaluateAll((els) => els.map((el) => ({ over: el.scrollWidth > el.clientWidth, dir: getComputedStyle(el).direction })));
 		assert.ok(cut.every((c) => c.over && c.dir === "rtl"), JSON.stringify(cut));

@@ -301,7 +301,7 @@ const termScreen = (w) =>
 		return id ? (window.__namzuTerminals?.text(id) ?? "") : "";
 	});
 const row = (w, id) => w.page.locator(`#setting-engine-${id}`);
-const railBadge = (w) => w.page.getByRole("button", { name: /^Updates available\. Open Settings to update/ });
+const railBadge = (w) => w.page.getByRole("button", { name: /^Updates available for .*\. Open Settings to update\.$/ });
 const openUpdates = async (w) => {
 	await w.page.getByRole("button", { name: "Settings", exact: true }).click();
 	await w.page.getByRole("button", { name: "Updates", exact: true }).click();
@@ -343,7 +343,7 @@ updateFlow(
 		w.registry.status = 200;
 		await w.page.getByRole("button", { name: /^Check (for updates|the programs)$/ }).click();
 		await expect(railBadge(w)).toHaveAccessibleName(
-			"Updates available. Open Settings to update Codex CLI and Claude Code",
+			"Updates available for Codex CLI and Claude Code. Open Settings to update.",
 			{ timeout: T },
 		);
 		// The launch toast names each new version once, with an action that opens Settings ▸ Updates.
@@ -409,7 +409,7 @@ updateFlow(
 		await expect(row(w, "codex-cli")).toContainText("Installed with npm · Open conversations use the new version after they restart.");
 		await expect(row(w, "codex-cli").getByRole("button")).toHaveCount(0);
 		await expect(railBadge(w)).toHaveAccessibleName(
-			"Updates available. Open Settings to update Claude Code",
+			"Updates available for Claude Code. Open Settings to update.",
 		);
 		await shot(w, "updates-settings-after");
 		// The same page in the light theme.

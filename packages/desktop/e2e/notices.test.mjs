@@ -2,7 +2,8 @@
 // error and a reply that finished, in the real Electron app with the real CLI host and a scripted
 // model. Electron's Notification is not drawn here: with NAMZU_E2E_NOTICES=1 main records what it
 // would have shown in globalThis.__namzuNotices and lets a test click one, so the test asserts on the
-// payload fields, never on a screen capture. A window's focus is set with BrowserWindow.blur/focus.
+// payload fields, never on a screen capture. The notification sound setting defaults to the system
+// sound, so a notification is not silent. A window's focus is set with BrowserWindow.blur/focus.
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/notices.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
@@ -80,7 +81,7 @@ test(
 			await send(world, "Please write the secret file");
 			await expect(card(world)).toBeVisible({ timeout: T });
 			let seen = await settled(1);
-			assert.deepEqual(seen[0], { title: project, body: sentences[0], silent: true });
+			assert.deepEqual(seen[0], { title: project, body: sentences[0], silent: false });
 			await shot(world, "needs-you-waiting");
 
 			// 2. A click focuses the window and opens that conversation, even from another tab.
@@ -111,14 +112,14 @@ test(
 			await setFocus(world, false);
 			await send(world, "please go wrong");
 			seen = await settled(2);
-			assert.deepEqual(seen[1], { title: project, body: sentences[2], silent: true });
+			assert.deepEqual(seen[1], { title: project, body: sentences[2], silent: false });
 
 			// 5. A turn that ran for a while and finished.
 			await send(world, "this will take a while");
 			await expect(world.page.getByText("this will take a while").first()).toBeVisible({ timeout: T });
 			world.model.release("slow");
 			seen = await settled(3);
-			assert.deepEqual(seen[2], { title: project, body: sentences[1], silent: true });
+			assert.deepEqual(seen[2], { title: project, body: sentences[1], silent: false });
 
 			// Whatever the payloads hold, none of it came from the conversation.
 			const text = JSON.stringify(seen);
