@@ -121,6 +121,11 @@ export interface JobRequest {
 	/** `provider` or `provider/model`; absent: the operator's configured primary. */
 	readonly model?: string
 	readonly effort?: string
+	/**
+	 * Provider ids the run's helpers may use beside the job's own provider.
+	 * Agent and script+agent jobs only.
+	 */
+	readonly childProviders?: readonly string[]
 	/** Enable routine Namzu desktop completion notices; defaults to true. */
 	readonly notifyOnFinish?: boolean
 	readonly includeSummary?: boolean
@@ -173,6 +178,30 @@ function tokenBudget(value: number | undefined, fallback: number): number {
 			'the token budget must be a nonnegative whole number (0 means unlimited)',
 		)
 	return budget
+}
+
+/**
+ * The extra providers a job's helpers may use: known ids, each once, without
+ * the job's own provider (it is always available). Throws a plain sentence for
+ * an id that is not a provider.
+ */
+export function resolveChildProviders(
+	ids: readonly string[] | undefined,
+	own: string | undefined,
+): string[] {
+	const out: string[] = []
+	for (const raw of ids ?? []) {
+		const id = raw.trim()
+		if (!id) throw new JobRequestError('--child-provider needs a provider id, e.g. codex')
+		if (!(id in PROVIDER_REGISTRY)) {
+			throw new JobRequestError(
+				`unknown provider "${id}" for --child-provider (known: ${Object.keys(PROVIDER_REGISTRY).join(', ')})`,
+			)
+		}
+		if (id === own || out.includes(id)) continue
+		out.push(id)
+	}
+	return out
 }
 
 /** The model a job pins: `provider[/model]`, or the configured primary. */
@@ -234,6 +263,11 @@ export function buildJob(
 	if (runKind === 'script' && (request.model !== undefined || request.effort !== undefined)) {
 		throw new JobRequestError(
 			'a pure script job has no model or effort; remove --model and --effort',
+		)
+	}
+	if (runKind === 'script' && request.childProviders?.length) {
+		throw new JobRequestError(
+			'a pure script job has no helpers; remove --child-provider, or make it an agent job',
 		)
 	}
 	if (runKind === 'script' && request.prompt.trim())
@@ -455,12 +489,16 @@ export function buildJob(
 		)
 	}
 	const at = context.now.toISOString()
+	const jobModel =
+		runKind === 'script' ? undefined : resolveJobModel(request.model, context.paths.home)
+	const childProviders = resolveChildProviders(request.childProviders, jobModel?.provider)
 	return {
 		v: jobFormatVersion({
 			runKind,
 			script: request.script,
 			workspace: request.workspace,
 			...(request.gate ? { gate: request.gate as NonNullable<ScheduleJob['gate']> } : {}),
+			...(childProviders.length > 0 ? { childProviders } : {}),
 			delivery: request.delivery,
 			deliveryWaiverRunIds: request.deliveryWaiverRunIds,
 			...(expiresAt ? { expiresAt } : {}),
@@ -531,14 +569,15 @@ export function buildJob(
 			...(extra.length > 0 ? { additionalDirectories: extra } : {}),
 		},
 		budget,
-		...(runKind === 'script'
-			? {}
-			: {
+		...(jobModel
+			? {
 					model: {
-						...resolveJobModel(request.model, context.paths.home),
+						...jobModel,
 						...(request.effort ? { effort: request.effort } : {}),
 					},
-				}),
+				}
+			: {}),
+		...(childProviders.length > 0 ? { childProviders } : {}),
 		catchUp: { windowMs: SCHEDULE_CATCH_UP_WINDOW_MS },
 		...(expiresAt ? { expiresAt } : {}),
 		notify: {
@@ -628,6 +667,7 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 		script: rebuilt.script,
 		wakeGate: rebuilt.wakeGate,
 		gate: rebuilt.gate,
+		childProviders: rebuilt.childProviders,
 		workspace: rebuilt.workspace,
 		delivery: rebuilt.delivery,
 		deliveryWaiverRunIds: rebuilt.deliveryWaiverRunIds,
@@ -765,6 +805,11 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 					]),
 		`Runs on     ${job.permissions.execution === 'host' ? 'this machine (host)' : 'the sandbox'}`,
 		...(job.gate ? gateLines(job.gate) : []),
+		...(job.childProviders?.length && job.runKind !== 'script'
+			? [
+					`Helpers     the run's helpers may also use ${job.childProviders.join(', ')}, signed in from this job's own home; no other provider`,
+				]
+			: []),
 		...(networkCapable ? ['Network     THIS RUN CAN REACH THE NETWORK'] : []),
 		...(job.permissions.browser && job.runKind !== 'script'
 			? [

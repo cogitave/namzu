@@ -499,6 +499,10 @@ import {
 	createAgentHooksHost,
 } from '../integrations/subagents/agent-hooks.js'
 import { discoverAgentDefinitions } from '../integrations/subagents/definitions.js'
+import {
+	type HelperProviderPolicy,
+	helperProviderRefusal,
+} from '../integrations/subagents/helper-providers.js'
 import { prepareDelegatedEffort } from '../integrations/subagents/model-effort.js'
 import {
 	acknowledgeChildOperatorNotices,
@@ -3328,6 +3332,13 @@ export interface AgentSessionOptions {
 	 */
 	readonly settingsTools?: import('../config/agent-settings.js').AgentSettingsContext
 	/**
+	 * An unattended run's helper providers. Present only for a scheduled run: `detected` then
+	 * holds the job's own provider and the `named` ones that were signed in, nothing else. A
+	 * helper that asks for a provider outside that is refused in one plain sentence that names
+	 * it and the fix; it is never moved onto another model.
+	 */
+	readonly helperProviders?: HelperProviderPolicy
+	/**
 	 * Tools this session's rules refuse whatever their input, left out of its
 	 * registry so their schemas are not sent with every model call. A
 	 * scheduled run passes the tools its job can never use
@@ -5167,6 +5178,10 @@ export async function createAgentSession(
 				}),
 			// Each child has its own provider instance, never the parent's fallback cursor.
 			resolveModel: async (request, signal) => {
+				const refusal = options.helperProviders
+					? helperProviderRefusal(options.helperProviders, primary.id, request.provider)
+					: undefined
+				if (refusal) throw new Error(refusal)
 				const resolution = await resolveModelSwitch(request, {
 					currentProvider: primary.id,
 					detected,

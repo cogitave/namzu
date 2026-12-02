@@ -382,6 +382,9 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 								...job.script.body.split('\n').map((l) => `  ${l}`),
 							]
 						: []),
+					...(job.childProviders?.length
+						? [`Helpers     may also use ${job.childProviders.join(', ')}`]
+						: []),
 					...(job.gate
 						? [
 								...gateLines(job.gate),

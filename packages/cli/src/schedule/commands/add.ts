@@ -110,6 +110,7 @@ export const ADD_FLAGS = [
 	'gate-shell',
 	'gate-timeout',
 	'no-gate!',
+	'child-provider',
 	'delivery',
 	'deliver-to',
 	'watch',
@@ -198,6 +199,35 @@ function gateInput(
 		...(shell ? { shell } : {}),
 		...(timeoutMs !== undefined ? { timeoutMs } : {}),
 	}
+}
+
+/**
+ * `--child-provider <id>` (repeatable): the providers beside the job's own that
+ * its helpers may use. On an edit an id is added to the job's list; `none`
+ * clears the list. A pure script job has none.
+ */
+export function childProviderInput(
+	args: ParsedArgs,
+	runKind: ScheduleRunKind,
+	base?: ScheduleJob,
+): string[] | undefined {
+	const given = args.flags.get('child-provider') ?? []
+	if (runKind === 'script') {
+		if (given.length > 0)
+			throw new JobRequestError(
+				'a pure script job has no helpers; remove --child-provider, or make it an agent job',
+			)
+		return undefined
+	}
+	const kept = [...(base?.childProviders ?? [])]
+	if (given.includes('none')) {
+		if (given.length > 1)
+			throw new JobRequestError('--child-provider none cannot be combined with provider ids')
+		return undefined
+	}
+	const all = [...kept]
+	for (const id of given) if (!all.includes(id.trim())) all.push(id.trim())
+	return all.length > 0 ? all : undefined
 }
 
 /**
@@ -608,10 +638,12 @@ function requestFrom(
 	}
 	const gate = gateInput(args, runKind, base)
 	const watch = watchFrom(args, base, runKind)
+	const childProviders = childProviderInput(args, runKind, base)
 	return {
 		name,
 		prompt,
 		...(gate ? { gate } : {}),
+		...(childProviders ? { childProviders } : {}),
 		...(runKind !== 'agent'
 			? {
 					runKind,

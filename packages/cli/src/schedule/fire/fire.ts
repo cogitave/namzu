@@ -557,6 +557,28 @@ export async function runFire(
 	const source = credentialSource(detected.source as { kind: string })
 	found.credential = source.text
 	if (source.borrowed) warnings.push(BORROWED_CREDENTIAL_WARNING)
+	// ── the providers the run's helpers may use beside the job's own: each one
+	// read from the same place the main provider's credential was, and no other.
+	// A named one with no credential is not a reason to stop the run: a helper
+	// that asks for it says so; the rest of the job may not need it. ──
+	const namedHelperProviders = (job.childProviders ?? []).filter((id) => id !== model.provider)
+	const helperProviders = namedHelperProviders.flatMap((id) => {
+		const found = probe.detected.find((d) => d.entry.id === id)
+		return found ? [found] : []
+	})
+	const unsignedHelperProviders = namedHelperProviders.filter(
+		(id) => !helperProviders.some((d) => d.entry.id === id),
+	)
+	for (const extra of helperProviders) {
+		if (credentialSource(extra.source as { kind: string }).borrowed) {
+			warnings.push(`${extra.entry.id}: ${BORROWED_CREDENTIAL_WARNING}`)
+		}
+	}
+	for (const id of unsignedHelperProviders) {
+		warnings.push(
+			`helpers may use ${id}, but no credential for it was found in the scheduler’s environment`,
+		)
+	}
 	const prefs: Preferences = {
 		version: 3,
 		providers: [
@@ -594,8 +616,16 @@ export async function runFire(
 	writeRunResult(paths, { ...base(), status: 'running', exitCode: 0 })
 
 	const config = projectCtx.config
-	const session = await agent.createAgentSession(prefs, [detected], {
+	const session = await agent.createAgentSession(prefs, [detected, ...helperProviders], {
 		cwd: folder.canonical,
+		// Which providers a helper may ask for, so a helper that asks for another one
+		// is refused in a sentence that says why, never moved onto the job's own model.
+		helperProviders: {
+			jobName: job.name,
+			named: namedHelperProviders,
+			unsigned: unsignedHelperProviders,
+			credentialFile: paths.daemonEnv,
+		},
 		// One turn, then the session closes: a monitor would be killed unreported.
 		monitorTool: false,
 		stateRoot: paths.home,

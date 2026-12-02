@@ -387,6 +387,8 @@ export function updateRequest(
 		// through unchanged, so an update that touches nothing else keeps it
 		// (and `buildJob` refuses a kind change that would strand it).
 		...(current.gate ? { gate: current.gate } : {}),
+		// Same for the helpers' extra providers: only the operator's flag or job file sets them.
+		...(current.childProviders?.length ? { childProviders: current.childProviders } : {}),
 		permissions,
 		budget: { ...current.budget, ...(changes.budget ?? {}) },
 		...(runKind === 'script'

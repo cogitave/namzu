@@ -29,6 +29,11 @@ const JOB_OPTIONS: readonly ActionFlag[] = [
 	{ flag: '--gate-file <file>', description: 'Read the gate command from a file.' },
 	{ flag: '--gate-shell <bash|sh>', description: 'The shell for the gate.' },
 	{ flag: '--gate-timeout <time>', description: 'Stop the gate after this long, e.g. 30s.' },
+	{
+		flag: '--child-provider <id>',
+		description:
+			'Let the run’s helpers use this provider too (repeatable; none clears the list on an edit).',
+	},
 	{ flag: '--workspace <none|project>', description: 'none runs the job with no project folder.' },
 	{ flag: '--effort <level>', description: 'The reasoning effort the job uses.' },
 	{ flag: '--script-report <json-v1|none>', description: 'How a pure script job reports back.' },
