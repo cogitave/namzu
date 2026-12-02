@@ -467,6 +467,21 @@ describe('starting through a launcher that chooses the engine', () => {
 		return { runtime, record, closed }
 	}
 
+	it('lays the command’s environment transform over whatever engine the launcher chose', async () => {
+		const { launcher } = launching([good])
+		const runtime = new RuntimeClient(process.cwd(), {
+			program: 'unused',
+			args: [],
+			launcher,
+			extraEnv: { FROM_EXTRA: '1' },
+			transformEnv: (env) => ({ ...env, FROM_TRANSFORM: env.FROM_EXTRA ?? 'missing' }),
+		})
+		clients.push(runtime)
+		await runtime.start()
+		const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env
+		expect(env?.FROM_TRANSFORM).toBe('1')
+	})
+
 	it('starts on the specification the launcher gives, not on the command’s own', async () => {
 		const { runtime, record, closed } = launched([good])
 		await runtime.start()

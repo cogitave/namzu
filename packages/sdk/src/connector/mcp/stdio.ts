@@ -19,6 +19,7 @@ import {
 	readEnvironmentEntry,
 	setEnvironmentEntry,
 } from '../../utils/process-environment.js'
+import { resolveStdioProgram } from './stdio-program.js'
 
 /**
  * How long a child gets to honour SIGTERM before SIGKILL. Two seconds is
@@ -134,8 +135,10 @@ export class StdioTransport implements MCPTransport {
 		this.retired = false
 		this.resetLineBuffer()
 
-		const child = spawn(this.config.command, this.config.args ?? [], {
-			env: buildChildEnv(this.config),
+		// `npx` and `node` run on the app's own tools when the app declares them (stdio-program.ts).
+		const program = resolveStdioProgram(this.config.command, this.config.args ?? [])
+		const child = spawn(program.command, program.args, {
+			env: { ...buildChildEnv(this.config), ...program.env },
 			cwd: this.config.cwd,
 			stdio: ['pipe', 'pipe', 'pipe'],
 		})

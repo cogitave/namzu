@@ -980,6 +980,19 @@ export const SETTINGS_CATALOGUE: readonly CatalogueEntry[] = [
 		keywords: ['links', 'urls', 'default browser', 'system browser', 'external', 'web address'],
 	},
 	{
+		id: 'always-use-bundled-node',
+		key: 'alwaysUseBundledNode',
+		owner: 'desktop',
+		section: 'tools',
+		label: "Use Namzu's own Node",
+		description:
+			"Tool servers, plugins and hooks run on the Node that comes with Namzu, even when this computer has one. Off, this computer's Node is used when it is new enough; with none, Namzu's own is used either way.",
+		control: toggle,
+		default: false,
+		appliesWhen: 'next-conversation',
+		keywords: ['node', 'npx', 'npm', 'git', 'tool servers', 'mcp', 'runtime', 'bundled', 'install'],
+	},
+	{
 		id: 'connected-browsers',
 		owner: 'view',
 		section: 'tools',

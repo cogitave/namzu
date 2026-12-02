@@ -160,6 +160,12 @@ export interface OpenSessionsOptions {
 	readonly readOnly?: boolean
 	/** Open the index without waiting for it to catch up with every log; reads wait for it. */
 	readonly syncInBackground?: boolean
+	/**
+	 * Open the index without reading any log; the first list, search or lookup catches
+	 * it up, and a write never does. On unless set to false, so no caller pays for the
+	 * whole history just to open the store.
+	 */
+	readonly syncOnDemand?: boolean
 }
 
 /** Who created a conversation, as its `session_started.agent` records it. */
@@ -301,6 +307,7 @@ export async function openSessions(
 				? { backend: options.indexBackend }
 				: {}),
 		...(options.syncInBackground ? { syncInBackground: true } : {}),
+		...(options.syncOnDemand !== false ? { syncOnDemand: true } : {}),
 	})
 	return {
 		...scope,
@@ -995,6 +1002,8 @@ async function listConversations(
 	)
 		.filter((row) => row.projectId === s.projectId && row.archived === archived)
 		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+		// A session id the index holds twice (a log copied between folders) is one row: the newest.
+		.filter((row, at, all) => all.findIndex((other) => other.id === row.id) === at)
 		.slice(boundedOffset, boundedOffset + Math.max(100, boundedLimit * 5))
 	const out: RecentConversation[] = []
 	for (const row of rows) {

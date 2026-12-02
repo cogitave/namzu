@@ -1,5 +1,9 @@
 import { lookup } from 'node:dns/promises'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
+import { Readable } from 'node:stream'
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 
 import {
 	ConnectorHttpOperation,
@@ -174,17 +178,37 @@ export function isPrivateAddress(address: string): boolean {
  */
 export async function privateAddressProblem(
 	hostname: string,
-	options: {
-		readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
-		readonly signal?: AbortSignal
-		/**
-		 * The request goes out through a proxy, which resolves the name itself: this machine failing
-		 * to resolve it says nothing about where it points, so that failure is not a refusal. A name
-		 * that does resolve here is still checked, and a literal address always is.
-		 */
-		readonly proxied?: boolean
-	} = {},
+	options: AddressCheckOptions = {},
 ): Promise<string | undefined> {
+	return (await checkedAddresses(hostname, options)).problem
+}
+
+export interface AddressCheckOptions {
+	readonly resolve?: (hostname: string, signal?: AbortSignal) => Promise<readonly string[]>
+	readonly signal?: AbortSignal
+	/**
+	 * The request goes out through a proxy, which resolves the name itself: this machine failing
+	 * to resolve it says nothing about where it points, so that failure is not a refusal. A name
+	 * that does resolve here is still checked, and a literal address always is.
+	 */
+	readonly proxied?: boolean
+}
+
+/**
+ * The same check as {@link privateAddressProblem}, with the addresses it looked at.
+ *
+ * A caller that connects itself passes `addresses` to {@link pinnedFetch} (or
+ * {@link pinnedLookup}), so the connection goes to what was checked and the
+ * name is not resolved a second time: a name that answers publicly to the
+ * check and privately to the connection (DNS rebinding) then has no second
+ * answer to differ. `addresses` is empty when there is a `problem`, and when
+ * the request goes through a proxy and this machine could not resolve the
+ * name (the proxy resolves it, and there is nothing to pin).
+ */
+export async function checkedAddresses(
+	hostname: string,
+	options: AddressCheckOptions = {},
+): Promise<{ readonly problem?: string; readonly addresses: readonly string[] }> {
 	const name = hostname.toLowerCase().replace(/^\[|\]$/g, '')
 	let addresses: readonly string[]
 	if (isIP(name) !== 0) {
@@ -196,16 +220,142 @@ export async function privateAddressProblem(
 		try {
 			addresses = await resolve(name, options.signal)
 		} catch (error) {
-			if (options.proxied === true && !options.signal?.aborted) return undefined
-			return `${name} could not be resolved (${error instanceof Error ? error.message : String(error)}), so nothing here can say where it points`
+			if (options.proxied === true && !options.signal?.aborted) return { addresses: [] }
+			return {
+				problem: `${name} could not be resolved (${error instanceof Error ? error.message : String(error)}), so nothing here can say where it points`,
+				addresses: [],
+			}
 		}
-		if (addresses.length === 0) return `${name} resolves to no addresses`
+		if (addresses.length === 0)
+			return { problem: `${name} resolves to no addresses`, addresses: [] }
 	}
 	for (const address of addresses) {
 		if (isPrivateAddress(address))
-			return `${name} resolves to ${address}, inside this host's own network`
+			return {
+				problem: `${name} resolves to ${address}, inside this host's own network`,
+				addresses: [],
+			}
 	}
-	return undefined
+	return { addresses }
+}
+
+/**
+ * A `lookup` for a socket that answers with the addresses that were checked
+ * and nothing else. The URL still names the host, so TLS keeps its SNI and
+ * its certificate check on the hostname and not on an address, and the
+ * `Host` header is the name the caller wrote.
+ */
+export function pinnedLookup(
+	addresses: readonly { readonly address: string; readonly family: 4 | 6 }[],
+) {
+	return (
+		_hostname: string,
+		options: { all?: boolean; family?: number | string } | undefined,
+		callback: (
+			error: NodeJS.ErrnoException | null,
+			address: string | { address: string; family: number }[],
+			family?: number,
+		) => void,
+	): void => {
+		// A caller that wants one family gets that family's addresses; asking for
+		// one we hold none of is an error rather than a fall back to DNS.
+		const wanted = options?.family === 4 || options?.family === 6 ? options.family : undefined
+		const usable = wanted === undefined ? addresses : addresses.filter((a) => a.family === wanted)
+		const first = usable[0]
+		if (first === undefined) {
+			const error: NodeJS.ErrnoException = new Error('no vetted address of that family')
+			error.code = 'ENOTFOUND'
+			callback(error, '', 0)
+			return
+		}
+		if (options?.all === true) {
+			callback(
+				null,
+				usable.map((a) => ({ address: a.address, family: a.family })),
+			)
+			return
+		}
+		callback(null, first.address, first.family)
+	}
+}
+
+export interface PinnedRequest {
+	readonly method?: string
+	readonly headers?: Readonly<Record<string, string>>
+	readonly body?: string
+	readonly signal?: AbortSignal
+}
+
+/**
+ * One request that connects to `addresses` (the ones a check looked at) and
+ * never asks DNS. Redirects are not followed: each hop is a new call with its
+ * own check. The body is decoded the way `fetch` decodes it (gzip, deflate,
+ * brotli), so the `Response` reads the same.
+ *
+ * It does not go through the process-wide proxy and client-certificate setup
+ * that the platform `fetch` uses, so a caller behind a proxy keeps using
+ * `fetch` (the proxy resolves the name, and there is no address to pin).
+ */
+export function pinnedFetch(
+	url: URL,
+	init: PinnedRequest,
+	addresses: readonly string[],
+): Promise<Response> {
+	return new Promise<Response>((resolve, reject) => {
+		const send = url.protocol === 'https:' ? httpsRequest : httpRequest
+		const lookupFor = pinnedLookup(
+			addresses.map((address) => ({ address, family: isIP(address) === 6 ? 6 : 4 })),
+		)
+		const headers: Record<string, string> = { 'accept-encoding': 'gzip, deflate, br' }
+		for (const [key, value] of Object.entries(init.headers ?? {}))
+			headers[key.toLowerCase()] = value
+		const req = send(
+			url,
+			{
+				method: init.method ?? 'GET',
+				headers,
+				lookup: lookupFor as never,
+				...(init.signal ? { signal: init.signal } : {}),
+			},
+			(res) => {
+				const answered = new Headers()
+				for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
+					answered.append(res.rawHeaders[i] as string, res.rawHeaders[i + 1] as string)
+				}
+				const status = res.statusCode ?? 502
+				if (status < 200 || status === 204 || status === 205 || status === 304) {
+					res.resume()
+					resolve(new Response(null, { status, headers: answered }))
+					return
+				}
+				const encoding = (res.headers['content-encoding'] ?? '').toLowerCase().trim()
+				const decoder =
+					encoding === 'gzip' || encoding === 'x-gzip'
+						? createGunzip()
+						: encoding === 'deflate'
+							? createInflate()
+							: encoding === 'br'
+								? createBrotliDecompress()
+								: undefined
+				let source: Readable = res
+				if (decoder) {
+					answered.delete('content-encoding')
+					answered.delete('content-length')
+					res.on('error', (error) => decoder.destroy(error))
+					source = res.pipe(decoder)
+				}
+				resolve(
+					new Response(Readable.toWeb(source) as unknown as ReadableStream<Uint8Array>, {
+						status,
+						headers: answered,
+					}),
+				)
+			},
+		)
+		req.on('error', reject)
+		if (init.body !== undefined) req.write(init.body)
+		req.end()
+	})
 }
 
 /** Whether a proxy variable holds an http or https proxy address (what the client library uses). */
@@ -297,7 +447,10 @@ export class GuardedFetchProvider implements WebFetchProvider {
 	 * `302 -> http://169.254.169.254/`, and a fetch that validated only what
 	 * the caller typed follows it happily.
 	 */
-	private async assertAllowed(rawUrl: string, operation: ConnectorHttpOperation): Promise<URL> {
+	private async assertAllowed(
+		rawUrl: string,
+		operation: ConnectorHttpOperation,
+	): Promise<{ readonly url: URL; readonly addresses?: readonly string[] }> {
 		operation.throwIfStopped()
 		let url: URL
 		try {
@@ -329,18 +482,17 @@ export class GuardedFetchProvider implements WebFetchProvider {
 
 		if (this.config.allowPrivateAddresses === true) {
 			operation.throwIfStopped()
-			return url
+			return { url }
 		}
 
 		// RESOLVED, not just parsed. A hostname check alone is bypassed by any
 		// name whose A record points inside — which is a thing anyone can set
 		// up on a domain they own, and costs nothing to try.
 		//
-		// The residual gap is stated rather than hidden: between this lookup
-		// and the connection, the name can be re-resolved to something else
-		// (DNS rebinding). Closing that needs the fetch to pin the address it
-		// checked, which the platform `fetch` gives no way to do. A host that
-		// needs that guarantee supplies its own `fetch` that does.
+		// The addresses checked here are the ones the connection is pinned to
+		// (see `fetch`): the name is resolved once per hop, so a name that
+		// answers publicly now and privately on the connection's own lookup
+		// (DNS rebinding) has no second answer to differ.
 		const resolve =
 			this.config.resolve ??
 			(async (name: string) => (await lookup(name, { all: true })).map((r) => r.address))
@@ -382,7 +534,7 @@ export class GuardedFetchProvider implements WebFetchProvider {
 			}
 		}
 		operation.throwIfStopped()
-		return url
+		return { url, addresses }
 	}
 
 	async fetch(request: WebFetchRequest): Promise<WebFetchResult> {
@@ -401,7 +553,7 @@ export class GuardedFetchProvider implements WebFetchProvider {
 
 			const redirects: string[] = []
 			let redirectsFollowed = 0
-			let current = await this.assertAllowed(request.url, operation)
+			let { url: current, addresses: pinned } = await this.assertAllowed(request.url, operation)
 
 			for (;;) {
 				operation.throwIfStopped()
@@ -411,12 +563,24 @@ export class GuardedFetchProvider implements WebFetchProvider {
 				// the platform follow redirects is exactly the hole this class
 				// exists to close: it would land on the final URL having never
 				// asked whether that URL was allowed.
+				//
+				// The connection goes to the addresses that were checked. The default
+				// transport connects to them by address and keeps the name for the
+				// `Host` header and TLS; an injected `fetch` is handed them as
+				// `pinnedAddresses`, so a host that brings its own client can pin too.
+				const target = current
+				const addresses = pinned
 				const response = await operation.run(() =>
-					doFetch(current, {
-						headers,
-						redirect: 'manual',
-						signal: operation.signal,
-					}),
+					this.config.fetch === undefined &&
+					addresses !== undefined &&
+					!proxyConfigured(process.env, target.hostname)
+						? pinnedFetch(target, { headers, signal: operation.signal }, addresses)
+						: doFetch(target, {
+								headers,
+								redirect: 'manual',
+								signal: operation.signal,
+								...(addresses !== undefined ? { pinnedAddresses: addresses } : {}),
+							} as RequestInit),
 				)
 
 				const location = response.headers.get('location')
@@ -464,7 +628,10 @@ export class GuardedFetchProvider implements WebFetchProvider {
 						}
 					}
 					try {
-						current = await this.assertAllowed(next.toString(), operation)
+						;({ url: current, addresses: pinned } = await this.assertAllowed(
+							next.toString(),
+							operation,
+						))
 					} catch (err) {
 						operation.throwIfStopped()
 						if (err instanceof WebFetchRefusedError) {

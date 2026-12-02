@@ -4,7 +4,7 @@ import { isIP } from 'node:net'
 
 import type { WebSocket as WebSocketClient } from 'ws'
 
-import { isPrivateAddress } from '../../connector/web/guarded-fetch.js'
+import { isPrivateAddress, pinnedLookup } from '../../connector/web/guarded-fetch.js'
 import { isolationOf } from '../../sandbox/isolation.js'
 import type { Sandbox } from '../../types/sandbox/index.js'
 import type { MonitorWebSocketTarget } from '../../types/tool/index.js'
@@ -170,51 +170,7 @@ export async function vetWebSocketTarget(
 	return addresses.map((address) => ({ address, family: isIP(address) === 6 ? 6 : 4 }))
 }
 
-/**
- * A `lookup` for the socket that answers with the addresses that were checked
- * and nothing else.
- *
- * This is what closes the gap `web_fetch` documents: there the address is
- * checked, then the platform `fetch` resolves the name AGAIN, so a name that
- * answers publicly the first time and privately the second (DNS rebinding)
- * gets through. Here the connection never asks DNS: it is handed the checked
- * addresses, so there is no second answer to differ. The URL still names the
- * host, so TLS keeps its SNI and its certificate check on the hostname and not
- * on an address.
- */
-export function pinnedLookup(
-	addresses: readonly { readonly address: string; readonly family: 4 | 6 }[],
-) {
-	return (
-		_hostname: string,
-		options: { all?: boolean; family?: number | string } | undefined,
-		callback: (
-			error: NodeJS.ErrnoException | null,
-			address: string | { address: string; family: number }[],
-			family?: number,
-		) => void,
-	): void => {
-		// A caller that wants one family gets that family's addresses; asking for
-		// one we hold none of is an error rather than a fall back to DNS.
-		const wanted = options?.family === 4 || options?.family === 6 ? options.family : undefined
-		const usable = wanted === undefined ? addresses : addresses.filter((a) => a.family === wanted)
-		const first = usable[0]
-		if (first === undefined) {
-			const error: NodeJS.ErrnoException = new Error('no vetted address of that family')
-			error.code = 'ENOTFOUND'
-			callback(error, '', 0)
-			return
-		}
-		if (options?.all === true) {
-			callback(
-				null,
-				usable.map((a) => ({ address: a.address, family: a.family })),
-			)
-			return
-		}
-		callback(null, first.address, first.family)
-	}
-}
+export { pinnedLookup }
 
 /** `api.example.com` is that host; `.example.com` is the domain and its subdomains. */
 export function hostMatchesPolicy(hostname: string, allowedHosts: readonly string[]): boolean {

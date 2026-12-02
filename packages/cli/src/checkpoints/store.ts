@@ -31,6 +31,7 @@ import {
 	writeFile,
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { temporaryNameFor } from '../temp-name.js'
 
 import {
 	type BlobRef,
@@ -1164,8 +1165,6 @@ export class FileCheckpointStore {
 	}
 }
 
-let tempCounter = 0
-
 /** Windows paths differ by case only; two spellings are one file. */
 function fileKey(p: string): string {
 	return process.platform === 'win32' ? p.toLowerCase() : p
@@ -1207,7 +1206,7 @@ async function realExisting(path: string): Promise<string> {
  * is not public and writes text only; a restore is bytes.
  */
 async function writeAtomic(path: string, data: Buffer, mode: number | null): Promise<void> {
-	const temp = `${path}.${process.pid}.${tempCounter++}.namzu-restore.tmp`
+	const temp = temporaryNameFor(path)
 	try {
 		await writeFile(temp, data, mode === null ? undefined : { mode })
 		// The creation mode is narrowed by the umask; the original is not.

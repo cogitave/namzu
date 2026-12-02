@@ -94,6 +94,9 @@ builds that must not touch a real profile start with `--user-data-dir=<folder>`.
 
 The installed app is self-contained under `resources/`:
 
+- `toolchain` carries node, npm and npx shims, a pinned npm and, on Windows, a portable Git, used when the
+  computer has none, so no tool is installed by hand (`scripts/stage-toolchain.mjs`; how it is chosen, what
+  is measured and what each platform does about git are on [Desktop toolchain](desktop-toolchain.md)).
 - `app.asar` carries the main process's runtime dependencies as `dependencies` of the staged
   `package.json`, listed in `RUNTIME_DEPENDENCIES` in `scripts/stage-installer.mjs`. tsc emits bare
   imports and nothing bundles main, so a package imported as a value from `src/main` (such as
@@ -449,6 +452,32 @@ machine, for a standard account and one whose path is not plain ASCII.
 The release workflow (`desktop-release.yml`) runs the same two checks as its `install-smoke` job on the
 very installer it is about to publish, the one that carries the Pal computer image manifest, and `publish` needs
 both to pass. A dry run runs them as well, so a dry run proves the installer it keeps.
+
+### The same check in a Windows Sandbox
+
+The CI smoke runs on a machine nobody uses. For a check on a real desktop, `packages/desktop/scripts/windows-sandbox/`
+holds a one-command run in Windows Sandbox (Windows 10/11 Pro, Enterprise or Education with the "Windows Sandbox"
+feature on). From a PowerShell prompt on that PC:
+
+```powershell
+powershell -File packages\desktop\scripts\windows-sandbox\start-sandbox.ps1
+```
+
+`start-sandbox.ps1` writes a configuration from `namzu-smoke.wsb` (the scripts folder read-only, an output folder
+writable, networking on, clipboard, printers, audio and video off), opens a fresh sandbox, and waits for
+`result.json`. Inside, `sandbox-smoke.ps1` downloads the current installer named by `latest.yml` on the
+`desktop-latest` release (checking its sha512), or uses one you pass with `-Installer C:\path\Namzu-Setup-<version>.exe`
+(copied in, never run from your folders), and runs `install-smoke.ps1` on it with the screenshot required: the
+same install, start, `window_shown` / `cli_started` / `engine_ready` log events, failure events, stop and
+uninstall as the CI smoke. `result.json`, `smoke.log`, `sandbox.log`, `window.png` and the app's logs are
+left in the output folder, printed at the end; the sandbox itself is thrown away when its window closes.
+
+What it proves beyond the CI smoke: the installer is judged by SmartScreen and Windows Defender as on a new
+computer (an unsigned installer's "unknown publisher" page, or a quarantined file, shows in the log and the
+screenshot), on a real desktop session with a screen, a GPU-composed window and a network, with the download
+itself part of the run. It does not prove an upgrade over an existing install, a different region or a
+redirected profile, a managed computer's policies, or what a person does once the window is open. Nothing in CI
+runs it.
 
 ### Computer use on this PC
 
@@ -2729,6 +2758,7 @@ window gets the focus.
 | Keep computer awake while Namzu works | `keepAwakeWhileWorking`: on | Agent | The same blocker, held while at least one conversation has a reply running or waiting for an answer (`operator.runningReplies()`, looked at on every conversation state change and again right after it, because a conversation reports its end while it still counts as running), released when none has. Its own blocker, so it never lets go of the one above. It sits in Agent because it follows the work, not the window. |
 | Keep awake on battery power | `keepAwakeOnBattery`: on | Agent, indented under the one above, disabled while that is off | While working and on battery (`powerMonitor.isOnBatteryPower`, and the `on-battery` and `on-ac` events), no block unless this is on. |
 | Pause downloads on metered connections | `pauseOnMetered`: on | Desktop app; Windows only | Windows PowerShell asks for the internet connection's cost (`NetworkCostType`; `Fixed` and `Variable` are metered), at start and every five minutes (`metered-network.ts`). While metered the app does not start a download by itself: updates are found but not downloaded (the **Download** button still works) and the engine feed is not asked. A failed question reads as unknown and nothing waits on a guess. The row says what the system answered. The query was written from the Windows Runtime's documented API and has not been run on Windows in this lane. |
+| Use Namzu's own Node | `alwaysUseBundledNode`: off | Tools; installed app | Run tool servers, plugins and hooks on the Node that comes with Namzu even when the computer has a new enough one. Off, the computer's Node is used when it is 22.13 or newer, and Namzu's own is used when there is none (`bundled-toolchain.ts`). Read when an engine starts, so it applies to the next conversation. |
 | Quick Entry keyboard shortcut | `quickEntryShortcut`: `Ctrl+Alt+N` (empty is off; not Ctrl+Alt+Space, which another desktop assistant often holds on Windows) | Desktop app; every system | A global shortcut (`globalShortcut`, held by `shortcut-controller.ts`). Pressing it opens a small frameless box near the top of the screen with one line to type in (`quick-entry-page.ts`, a page with its own two-call preload, `quick-entry-preload.cts`). Enter keeps the line and brings an app window forward; the window starts a new conversation with it in the project the last conversation used, or on Home, and sends it. Escape, losing focus or pressing the shortcut again closes the box. If no window is open (the tray keeps Namzu running) one is opened and asks for the waiting line when it is up (`takePendingEntries`). Keys another program holds are not registered and the row says so; clearing removes the shortcut at once. A new conversation reads its saved choices for a moment, so the line waits for them (up to 10 seconds). If the message cannot be sent by then (no model connected), the line stays in the message box. |
 | Dictation shortcut | `dictationShortcut`: `ctrl-d` (`ctrl-shift-d` or `off`) | Desktop app | A key handler in the window, only while typing in the message box: it starts and stops voice input the way the microphone button does, and only when that button would work (voice input set up, a conversation open). The composer had no voice key before, so Ctrl+D is the default for lack of an existing key. |
 | Voice shortcut | `voiceShortcut`: off | Desktop app; every system | A global shortcut. Pressing it brings an app window forward, focuses the message box and starts voice input when the microphone button would work. With no conversation open nothing starts (voice input needs one). |

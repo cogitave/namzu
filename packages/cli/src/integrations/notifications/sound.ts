@@ -20,6 +20,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 import { namzuHomePath } from '../state/home.js'
 import { selectDesktopBackend } from './desktop.js'
 import { type SoundKind, chimeWav } from './sound/chime.js'
@@ -175,7 +176,7 @@ export function ensureSoundFile(kind: SoundKind, home?: string): string {
 		// Not written yet.
 	}
 	mkdirSync(join(file, '..'), { recursive: true })
-	const staging = `${file}.${process.pid}.tmp`
+	const staging = temporaryNameFor(file)
 	writeFileSync(staging, wav)
 	renameSync(staging, file)
 	return file

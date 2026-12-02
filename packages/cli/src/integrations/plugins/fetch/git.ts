@@ -34,9 +34,10 @@ import {
 	readdirSync,
 	rmSync,
 } from 'node:fs'
+import { isIP } from 'node:net'
 import { dirname, join } from 'node:path'
 
-import { privateAddressProblem, proxyConfigured } from '@namzu/sdk'
+import { checkedAddresses, proxyConfigured } from '@namzu/sdk'
 
 import {
 	EXIT_DATAERR,
@@ -430,6 +431,43 @@ function gitHostOf(url: string): string | undefined {
 	}
 }
 
+/** What stops a remote's name being resolved a second time: extra `-c` settings and an ssh option string. */
+export interface GitPin {
+	readonly settings: readonly string[]
+	readonly sshOptions: string
+}
+
+/**
+ * Make Git connect to the addresses that were checked. https gets `http.curloptResolve`
+ * (the name stays in the URL, so TLS and `Host` are unchanged); ssh gets `HostName` set to the
+ * first checked address with `HostKeyAlias` keeping the known-hosts lookup on the name.
+ * A host written as an address, or one with nothing checked (a proxy resolves it), needs none.
+ */
+export function gitPinFor(
+	url: string,
+	host: string,
+	addresses: readonly string[],
+): GitPin | undefined {
+	if (addresses.length === 0 || isIP(host.replace(/^\[|\]$/g, '')) !== 0) return undefined
+	const https = /^https:\/\//i.test(url)
+	let port = ''
+	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+		try {
+			port = new URL(url).port
+		} catch {
+			return undefined
+		}
+	}
+	if (https)
+		return {
+			settings: ['-c', `http.curloptResolve=${host}:${port || '443'}:${addresses.join(',')}`],
+			sshOptions: '',
+		}
+	const first = addresses[0] as string
+	const alias = port !== '' && port !== '22' ? `[${host}]:${port}` : host
+	return { settings: [], sshOptions: ` -o HostName=${first} -o HostKeyAlias=${alias}` }
+}
+
 function hostOf(url: string): string {
 	const scp = /^[^@/]+@([^:/]+):/.exec(url)
 	if (scp !== null) return scp[1] as string
@@ -553,10 +591,14 @@ class Git {
 	constructor(
 		readonly options: FetchOptions,
 		readonly dest: string,
+		pin?: GitPin,
 	) {
 		const allowFile = options.allowFileProtocol === true
-		this.env = gitEnvironment(options.env ?? process.env, allowFile)
-		this.settings = gitSettings(allowFile, process.platform)
+		const env = gitEnvironment(options.env ?? process.env, allowFile)
+		if (pin !== undefined && pin.sshOptions !== '')
+			env.GIT_SSH_COMMAND = `${env.GIT_SSH_COMMAND ?? 'ssh'}${pin.sshOptions}`
+		this.env = env
+		this.settings = [...gitSettings(allowFile, process.platform), ...(pin?.settings ?? [])]
 		this.timeoutMs = options.timeoutMs ?? gitTimeoutMs(options.env ?? process.env)
 		this.runner = options.runner ?? defaultRunner
 	}
@@ -630,14 +672,16 @@ export async function cloneRepository(
 			`${hostOf(request.url)} cannot be used: ${problem}.`,
 			'address',
 		)
+	let pin: GitPin | undefined
 	if (!allowFile) {
 		// The host is resolved and judged the way a download's is: a name that points inside the
-		// machine reaches it just as an address written out would.
+		// machine reaches it just as an address written out would. Git is then told to connect to
+		// those addresses, so it does not resolve the name again (DNS rebinding).
 		const host = gitHostOf(request.url)
-		const where =
+		const checked =
 			host === undefined
 				? undefined
-				: await privateAddressProblem(host, {
+				: await checkedAddresses(host, {
 						...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
 						// Only Git over https goes through a proxy; ssh resolves the name on this machine.
 						proxied: /^https:\/\//i.test(request.url)
@@ -646,6 +690,9 @@ export async function cloneRepository(
 						...(options.signal !== undefined ? { signal: options.signal } : {}),
 					})
 		if (options.signal?.aborted) throw cancelledFetch()
+		const where = checked?.problem
+		if (host !== undefined && checked !== undefined)
+			pin = gitPinFor(request.url, host, checked.addresses)
 		if (where !== undefined)
 			throw new FetchError(
 				EXIT_UNTRUSTED,
@@ -659,7 +706,7 @@ export async function cloneRepository(
 		if (bad !== undefined) throw new FetchError(EXIT_USAGE, bad, 'path')
 	}
 	const url = options.rewriteUrl?.(request.url) ?? request.url
-	const git = new Git(options, request.dest)
+	const git = new Git(options, request.dest, pin)
 	const byId =
 		request.sha ?? (request.ref !== undefined && isCommitId(request.ref) ? request.ref : undefined)
 	const filter = sparse.length > 0 ? ['--filter=blob:none'] : []

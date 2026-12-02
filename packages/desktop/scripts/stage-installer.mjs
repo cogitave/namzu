@@ -8,6 +8,7 @@
 // desktop), node_modules/ (the main process's runtime dependencies), electron-builder.yml,
 // extra/cli (the CLI and its dependencies as a flat, real-file node_modules: no links, no absolute
 // paths), extra/python (a standalone CPython with venv and pip, for local speech) and
+// extra/toolchain (node, npm and npx shims, a pinned npm and, on Windows, a portable Git; see stage-toolchain.mjs) and
 // extra/pal-computer (the Pal computer image's manifest only, from
 // packages/sandbox/local-computer/build-image.mjs; the archive is checked against it here but is not
 // staged: it is a release asset of its own that the app downloads the first time a Pal's computer is
@@ -30,6 +31,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { palImageAssetName } from './check-pal-image.mjs'
 import { STAGED_CLI_FILES } from './check-staged-cli.mjs'
+import { stageToolchain } from './stage-toolchain.mjs'
 import { kernelJsonText, readKernelFacts } from './kernel/facts.mjs'
 import { isDeadWeight, prune, pruneDeadWeight, stageCliFolder } from './kernel/stage-cli.mjs'
 import { parseTarget, pruneForeignPrebuilds } from './lean-cli.mjs'
@@ -364,6 +366,7 @@ async function main() {
 	cpSync(join(pkgRoot, 'electron-builder.yml'), join(out, 'electron-builder.yml'))
 	cpSync(join(pkgRoot, 'scripts/installer-after-pack.cjs'), join(out, 'installer-after-pack.cjs'))
 	cpSync(join(pkgRoot, 'scripts/packed-smoke.mjs'), join(out, 'packed-smoke.mjs'))
+	cpSync(join(pkgRoot, 'dist/main/kernel/native-probe.mjs'), join(out, 'native-probe.mjs'))
 	cpSync(join(pkgRoot, 'scripts/check-packed.mjs'), join(out, 'check-packed.mjs'))
 	// The installer is for --target (Windows x64 by default) whatever machine stages it, so the
 	// platform-specific optional packages (the speech engine's native addon) are chosen for it, not
@@ -425,10 +428,13 @@ async function main() {
 	const archiveMb = (statSync(archive).size / 1e6).toFixed(1)
 	rmSync(scratch, { recursive: true, force: true })
 
+	// 5. The toolchain: node, npm and npx for tool servers, and a portable Git on Windows.
+	const toolchain = await stageToolchain(out, target)
+
 	const imageMb = palComputer
 		? `; pal computer image ${(palComputer.compressedBytes / 1e6).toFixed(1)} MB (downloaded on first use, not in the installer)`
 		: ''
-	console.log(`Staged ${out} (version ${desktop.version}); python archive ${archiveMb} MB${imageMb}`)
+	console.log(`Staged ${out} (version ${desktop.version}); python archive ${archiveMb} MB; toolchain npm ${toolchain.npmMb} MB${toolchain.gitMb ? `, git ${toolchain.gitMb} MB` : ''}${imageMb}`)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

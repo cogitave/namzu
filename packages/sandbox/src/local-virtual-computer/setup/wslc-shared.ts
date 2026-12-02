@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, win32 } from 'node:path'
+import { temporaryPathFor } from '@namzu/sdk'
 import type { WslcImageManifest, WslcSetupHost } from './contract.js'
 
 /** The label every Pal computer image carries; it names the guest protocol. */
@@ -136,7 +137,7 @@ export async function writeImageRecord(
 ): Promise<void> {
 	await mkdir(host.stateDirectory, { recursive: true })
 	const target = recordPath(host)
-	const temp = `${target}.${process.pid}.tmp`
+	const temp = temporaryPathFor(target)
 	await writeFile(temp, `${JSON.stringify(record)}\n`, 'utf8')
 	try {
 		await rename(temp, target)
