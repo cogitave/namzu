@@ -145,7 +145,8 @@ it('filters ownership before applying the recent-conversation cap', async () => 
 		}),
 	])
 	expect(scanLoad.mock.calls.length + sqliteOpen.mock.calls.length).toBe(1)
-	expect(scanSync.mock.calls.length + sqliteSync.mock.calls.length).toBe(1)
+	// Opening reads no log: the one catch-up is the first listing's, not an eager sync at open.
+	expect(scanSync.mock.calls.length + sqliteSync.mock.calls.length).toBe(0)
 })
 
 it('rejects actual stranger, foreign, malformed and mismatched ownership logs with one shared scope', async () => {

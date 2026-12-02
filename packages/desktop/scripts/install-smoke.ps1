@@ -193,12 +193,10 @@ $FailureEvents = @(
 	'startup_failed', 'unhandled_error', 'ipc_failed', 'cli_closed', 'cli_transport_failed',
 	'renderer_load_failed', 'renderer_process_gone', 'renderer_failed', 'project_restore_failed'
 )
-# A clean machine has no account and the network is off, so the Pal list is refused with
-# authentication-failed. That is the app working as designed, not an install fault.
+# A clean machine has no account and the network is off. The app treats that as its normal first state
+# (an empty Pal list, an empty schedule), so any failure event here is a real fault.
 function Get-Failures($Events) {
-	return @($Events | Where-Object {
-		($FailureEvents -contains $_.Name) -and -not ($_.Name -eq 'ipc_failed' -and $_.Operation -eq 'pals' -and $_.Reason -eq 'authentication-failed')
-	})
+	return @($Events | Where-Object { $FailureEvents -contains $_.Name })
 }
 $ShutdownFailureEvents = @('unhandled_error', 'shutdown_failed')
 
@@ -300,6 +298,44 @@ try {
 		Where-Object { (Get-ItemProperty -LiteralPath $_.PSPath).DisplayName -eq 'Namzu' })
 	if ($entry.Count -ne 1) { throw ('expected one per-user uninstall entry named Namzu, found {0}' -f $entry.Count) }
 	Log ('installed to {0}' -f $installDir)
+
+	# The installed engine answers the Pal list for this account, with a throwaway Namzu home. The app asks
+	# the same question at launch, but when it asks is not ours to time, so this asks it directly: it is
+	# the first thing that touches the Pal folders, and a refusal names its cause in the reply.
+	try {
+		$palHome = Join-Path $Work 'pal-check-home'
+		New-Item -ItemType Directory -Force -Path $palHome | Out-Null
+		$palJs = Join-Path $Work 'pal-check.mjs'
+		$palSrc = @'
+import { spawn } from 'node:child_process'
+import { join } from 'node:path'
+const [exe, cli, project] = process.argv.slice(2)
+const child = spawn(exe, [join(cli, 'dist', 'bin.js'), 'acp', '--desktop'], { cwd: project, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
+let buf = ''
+let answered = false
+child.stdout.on('data', (c) => {
+  buf += c
+  for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1)
+    let m; try { m = JSON.parse(line) } catch { continue }
+    if (m.id === 1) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'namzu/pals/list', params: {} }) + '\n')
+    if (m.id === 2) { answered = true; console.log('PAL-LIST ' + JSON.stringify(m)); child.kill() }
+  }
+})
+child.on('close', () => { if (!answered) console.log('PAL-LIST no answer') })
+child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, capabilities: ['permission', 'namzu/tasks'], clientInfo: { name: 'namzu-desktop', version: '0.0.0' } } }) + '\n')
+'@
+		[IO.File]::WriteAllText($palJs, $palSrc, (New-Object Text.UTF8Encoding($false)))
+		$env:ELECTRON_RUN_AS_NODE = '1'
+		$env:NAMZU_HOME = $palHome
+		$env:NAMZU_NETWORK = 'off'
+		try { $palOut = (& $exe $palJs $exe (Join-Path $installDir 'resources\cli') $Work 2>&1 | Out-String) } finally { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+		$palLine = @($palOut -split "`r?`n" | Where-Object { $_ -like 'PAL-LIST *' })
+		if ($palLine.Count -ne 1) { throw ('the installed engine did not answer the Pal list: ' + $palOut) }
+		$palReply = $palLine[0].Substring('PAL-LIST '.Length)
+		Log ('Pal list reply: ' + $palReply)
+		if ($palReply -notmatch '"result":\[\]') { throw ('the installed engine refused the Pal list: ' + $palReply) }
+	} catch { throw ('Pal list: ' + $_.Exception.Message) }
 
 	# --- b. start -------------------------------------------------------------------------------
 	New-Item -ItemType Directory -Force -Path $Work | Out-Null

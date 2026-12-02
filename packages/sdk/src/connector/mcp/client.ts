@@ -243,6 +243,13 @@ function sortedByName(tools: MCPToolDefinition[]): MCPToolDefinition[] {
 		.map(({ tool }) => tool)
 }
 
+/** What a malformed tool-list entry was, for the warning that names it. */
+function describeToolEntry(entry: unknown): string {
+	if (entry === null) return 'null'
+	if (Array.isArray(entry)) return 'array'
+	return typeof entry
+}
+
 const NAMZU_CLIENT_INFO = { name: 'namzu-sdk', version: VERSION }
 
 /** Keep server-authored status text safe and small before it reaches a host UI. */
@@ -1001,12 +1008,16 @@ export class MCPClient {
 	/**
 	 * Every tool this server publishes that this client is willing to expose.
 	 *
-	 * The second clause is new and it is the first place namzu refuses
-	 * something a server offered. A tool whose `inputSchema` carries an
-	 * invalid `x-mcp-header` annotation is excluded from the result, with the
-	 * tool name and the reason logged — the spec's requirement, and the
-	 * reason it is a requirement is that the annotation names a header this
-	 * client would otherwise write from a value it cannot vouch for.
+	 * Two clauses refuse, and both refuse ONE entry rather than the listing.
+	 * An entry that is not an object at all is dropped by
+	 * {@link admitToolEntries}, with its position logged — `tools/list` is
+	 * the server's own JSON, and a single `null` used to reach the schema
+	 * adapter and throw there, costing every other tool the server offered.
+	 * A tool whose `inputSchema` carries an invalid `x-mcp-header` annotation
+	 * is dropped by {@link admitToolHeaderAnnotations}, with the tool name
+	 * and the reason logged — the spec's requirement, and the reason it is a
+	 * requirement is that the annotation names a header this client would
+	 * otherwise write from a value it cannot vouch for.
 	 *
 	 * It lives HERE rather than in `MCPToolDiscovery` or the tool adapter
 	 * because the shipping CLI calls `listTools()` directly and never
@@ -1016,9 +1027,40 @@ export class MCPClient {
 	async listTools(options?: MCPRequestOptions): Promise<MCPToolDefinition[]> {
 		this.requireConnected()
 		const listed = await this.listAllPages<MCPToolDefinition>('tools/list', 'tools', options)
-		const admitted = this.admitToolHeaderAnnotations(listed)
+		const admitted = this.admitToolHeaderAnnotations(this.admitToolEntries(listed))
 		// Only a 2026-07-28 connection is sorted: an older server's callers keep the order it sent.
 		return this.era?.kind === 'modern' ? sortedByName(admitted) : admitted
+	}
+
+	/**
+	 * Drop entries that are not tool definitions at all, and keep the rest.
+	 *
+	 * `tools/list` is parsed JSON from a server this client does not trust,
+	 * and the array was taken exactly as sent: one `null`, string, number or
+	 * array among fifty well-formed entries travelled as far as the schema
+	 * adapter, where reading `.inputSchema` off it threw and took the whole
+	 * listing down — every tool that server offered, and in a headless run
+	 * the session with it. One bad entry costs one tool.
+	 *
+	 * The warning names the position rather than the tool, because an entry
+	 * this malformed has no name to be named by. The position is its index
+	 * in the flattened listing, across pages, so it points at what the server
+	 * sent.
+	 */
+	private admitToolEntries(tools: readonly MCPToolDefinition[]): MCPToolDefinition[] {
+		const admitted: MCPToolDefinition[] = []
+		for (const [index, entry] of tools.entries()) {
+			if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+				admitted.push(entry)
+				continue
+			}
+			this.log.warn('Skipped a malformed entry in the MCP tool list', {
+				'namzu.connector.server': this.config.serverName,
+				'namzu.connector.index': index,
+				'namzu.connector.entry_type': describeToolEntry(entry),
+			})
+		}
+		return admitted
 	}
 
 	/**

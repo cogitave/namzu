@@ -745,8 +745,26 @@ export abstract class SessionIndexBase implements SessionIndex {
 		return Promise.resolve()
 	}
 
+	/**
+	 * What a read about one session waits for. A backend that syncs on first read
+	 * overrides it to bring only that session's rows current, so a lookup the turn
+	 * itself makes does not read every log.
+	 */
+	protected settledFor(_sessionId: SessionId | undefined): Promise<void> {
+		return this.settled()
+	}
+
+	/**
+	 * What a write waits for: a catch-up already running, never one that has not
+	 * started. A backend that syncs on first read overrides it, so a write at the
+	 * start of a conversation does not pay for reading every log.
+	 */
+	protected settledForWrite(): Promise<void> {
+		return this.settled()
+	}
+
 	async getSession(sessionId: SessionId): Promise<IndexedSession | undefined> {
-		await this.settled()
+		await this.settledFor(sessionId)
 		return this.sessionNow(sessionId)
 	}
 
@@ -765,7 +783,7 @@ export abstract class SessionIndexBase implements SessionIndex {
 	 * clears the row, so a write that ran beside it could be undone.
 	 */
 	async indexSession(input: SessionLogInput): Promise<IndexedSession | undefined> {
-		await this.settled()
+		await this.settledForWrite()
 		return this.indexSessionNow(input)
 	}
 
@@ -882,7 +900,7 @@ export abstract class SessionIndexBase implements SessionIndex {
 	}
 
 	async refresh(location: SessionLogLocation): Promise<SessionStaleness> {
-		await this.settled()
+		await this.settledForWrite()
 		return this.refreshNow(location)
 	}
 
@@ -912,7 +930,7 @@ export abstract class SessionIndexBase implements SessionIndex {
 	}
 
 	async sync(home: string): Promise<void> {
-		await this.settled()
+		await this.settledForWrite()
 		return this.syncNow(home)
 	}
 

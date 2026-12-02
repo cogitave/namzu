@@ -55,14 +55,19 @@ it('admits only complete typed public rows and does not project private metadata
 		readTaskUpdate({ sessionId: 'session', task, deleted: true, rawEvent: 'private' }),
 	).toEqual({ sessionId: 'session', task, deleted: true })
 	for (const invalid of [
-		{ ...task, status: 'done' },
 		{ ...task, blockedBy: undefined },
 		{ ...task, blockedBy: [4] },
 	]) {
 		expect(readTaskUpdate({ sessionId: 'session', task: invalid })).toBeUndefined()
-		expect(readTasks({ tasks: [task, invalid] })).toBeUndefined()
+		// One bad row is dropped; the rest of the list still shows.
+		expect(readTasks({ tasks: [task, invalid] })).toEqual([task])
 	}
-	expect(readTasks({ tasks: [task, task] })).toBeUndefined()
+	expect(readTasks({ tasks: [task, task] })).toEqual([task])
+	expect(readTasks({ tasks: 'none' })).toBeUndefined()
+	// A status from a newer engine is the explicit unknown, not a refusal.
+	expect(
+		readTaskUpdate({ sessionId: 'session', task: { ...task, status: 'done' } })?.task.status,
+	).toBe('unknown')
 })
 it("keeps a task's active form, bounded, and refuses one that is not text", () => {
 	expect(readTasks({ tasks: [{ ...task, activeForm: 'Running the tests' }] })).toEqual([
@@ -71,7 +76,7 @@ it("keeps a task's active form, bounded, and refuses one that is not text", () =
 	expect(
 		readTasks({ tasks: [{ ...task, activeForm: 'x'.repeat(500) }] })?.[0]?.activeForm,
 	).toHaveLength(200)
-	expect(readTasks({ tasks: [{ ...task, activeForm: 4 }] })).toBeUndefined()
+	expect(readTasks({ tasks: [{ ...task, activeForm: 4 }] })).toEqual([])
 })
 it('updates a task in place and keeps the order of the list', () => {
 	const first = { ...task, taskId: 'a', blockedBy: [] }

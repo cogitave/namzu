@@ -1,6 +1,5 @@
 /** Adapters for credentials owned by co-installed agent harnesses. */
 
-import { randomBytes } from 'node:crypto'
 import {
 	closeSync,
 	fsyncSync,
@@ -12,7 +11,8 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 
 import type { AgentOAuthCredential } from './keychain.js'
 import { peekWindowsHome, windowsPathToWsl } from './windows-home.js'
@@ -260,10 +260,7 @@ export function replaceClaudeCredentialFile(
 			...(replacement.scopes === undefined ? {} : { scopes: replacement.scopes }),
 		},
 	}
-	const tempPath = join(
-		dirname(path),
-		`.${basename(path)}.namzu-${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
-	)
+	const tempPath = temporaryNameFor(path)
 	let descriptor: number | undefined
 	try {
 		descriptor = openSync(tempPath, 'wx', 0o600)

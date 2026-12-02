@@ -4,11 +4,14 @@
 // design rather than an omission.
 export {
 	GuardedFetchProvider,
+	checkedAddresses,
 	isPrivateAddress,
+	pinnedFetch,
+	pinnedLookup,
 	privateAddressProblem,
 	proxyConfigured,
 } from './guarded-fetch.js'
-export type { GuardedFetchConfig } from './guarded-fetch.js'
+export type { AddressCheckOptions, GuardedFetchConfig, PinnedRequest } from './guarded-fetch.js'
 export { WebFetchRefusedError } from './types.js'
 export type {
 	WebContentExtractor,

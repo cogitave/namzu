@@ -86,7 +86,7 @@ flow(
 	async (w) => {
 		await openProject(w);
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		assert.equal(
 			existsSync(join(w.project, "out.txt")),
@@ -110,7 +110,7 @@ flow(
 	async (w) => {
 		await openProject(w);
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await card.getByRole("button", { name: "Reject", exact: true }).click();
 		await expect(card).toHaveCount(0, { timeout: T });
@@ -127,7 +127,7 @@ flow(
 	async (w) => {
 		await openProject(w);
 		await send(w, "Please write the file");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await card.getByRole("button", { name: "More about this request" }).click();
 		await w.page.getByRole("menuitem", { name: "Tell Namzu what to do instead" }).click();
@@ -148,7 +148,7 @@ flow(
 flow("undo a reply's file change", { rules: [WRITE] }, async (w) => {
 	await openProject(w);
 	await send(w, "Please write the file");
-	const card = w.page.getByRole("region", { name: "Tool approval" });
+	const card = w.page.getByRole("region", { name: "Permission to act" });
 	await expect(card).toBeVisible({ timeout: T });
 	await card.getByRole("button", { name: "Accept", exact: true }).click();
 	await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });

@@ -2,7 +2,7 @@
 # Nothing else in CI installs the NSIS installer or starts the packed app, which is how Desktop 0.8.14
 # shipped an app that stopped at start with ERR_MODULE_NOT_FOUND ('zod' from app.asar).
 #
-#   stage          (Linux)    builds the workspace and stages the installer project, with no Pal image
+#   stage          (Linux)    builds the workspace and stages the installer project, with no Pal image manifest
 #   package        (Windows)  runs electron-builder on it: the same unsigned NSIS build desktop-release.yml makes
 #   install-smoke  (Windows, one fresh machine per account)
 #                             installs per user with /S, starts the installed Namzu.exe with a throwaway
@@ -14,7 +14,9 @@
 #
 # The stage and package steps repeat desktop-release.yml's on purpose and must follow it: the installer
 # the gate installs has to be the one a release would publish. The only difference is the Pal computer
-# image, which is left out (the image job is a docker build the install does not depend on). It publishes
+# image manifest, which is left out (the image job is a docker build the install does not depend on;
+# the installer carries the manifest only, and the app downloads the archive on first use, which
+# this smoke never reaches). It publishes
 # nothing and has a read-only token. The checks themselves are in packages/desktop/scripts/install-smoke.ps1.
 # Not part of the ci.yml/release.yml gate parity. Actions are pinned to the same commit SHAs as
 # desktop-release.yml.

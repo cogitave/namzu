@@ -3,7 +3,8 @@ import { join } from 'node:path'
 /**
  * The environment a Pal computer needs from Desktop. On Windows the computer runs on the Linux
  * container support Windows ships, unless the person already chose an engine; when the installer
- * carried the Pal computer, the runtime is told where it is. Off Windows nothing is set, so Docker
+ * carried the Pal computer's manifest, the runtime is told where it is (the archive it names is
+ * downloaded on first use, or lies beside it in an older installer). Off Windows nothing is set, so Docker
  * stays the default and today's help stays as it is.
  */
 export function palComputerEnvironment(options: {

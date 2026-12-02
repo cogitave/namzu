@@ -11,6 +11,8 @@ import {
 	checkArchive,
 	checkFiles,
 	checkImageContents,
+	checkManifestOnly,
+	palImageAssetName,
 	readTarEntries,
 } from '../check-pal-image.mjs'
 
@@ -129,6 +131,58 @@ test('checkFiles refuses another image reference and a stray file', async () => 
 	const dir = await folder(undefined, { imageRef: 'namzu-local-computer:3' })
 	try {
 		await assert.rejects(checkFiles(dir), /expects namzu-local-computer:2/)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
+})
+
+const assetManifest = (over = {}) => {
+	const manifest = {
+		revision: 2,
+		imageRef: 'namzu-local-computer:2',
+		imageId: `sha256:${'cd'.repeat(32)}`,
+		protocol: '1',
+		sha256: 'ab'.repeat(32),
+		sizeBytes: 1_200_000_000,
+		compressedBytes: 323_000_000,
+		format: 'zst',
+		...over,
+	}
+	return { file: palImageAssetName(manifest), ...manifest, ...over }
+}
+
+test('the asset name carries the revision and the first digits of the digest', () => {
+	assert.equal(palImageAssetName(assetManifest()), 'namzu-local-computer-2-abababababab.tar.zst')
+	assert.equal(palImageAssetName({ revision: 3, sha256: 'f'.repeat(64), format: 'tar' }), 'namzu-local-computer-3-ffffffffffff.tar')
+	assert.notEqual(palImageAssetName(assetManifest()), palImageAssetName(assetManifest({ sha256: 'ac'.repeat(32) })))
+})
+
+test('the manifest-only check accepts a folder with just the manifest', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'pal-manifest-'))
+	try {
+		await writeFile(join(dir, 'manifest.json'), JSON.stringify(assetManifest()))
+		const result = await checkManifestOnly(dir)
+		assert.equal(result.manifest.file, 'namzu-local-computer-2-abababababab.tar.zst')
+		assert.equal(result.size, 323_000_000)
+	} finally {
+		await rm(dir, { recursive: true, force: true })
+	}
+})
+
+test('the manifest-only check refuses an archive beside it, a wrong name, a missing field and a test tag', async () => {
+	const dir = await mkdtemp(join(tmpdir(), 'pal-manifest-'))
+	try {
+		const write = (manifest) => writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest))
+		await write(assetManifest())
+		await writeFile(join(dir, 'namzu-local-computer-2-abababababab.tar.zst'), 'x')
+		await assert.rejects(checkManifestOnly(dir), /manifest only/)
+		await rm(join(dir, 'namzu-local-computer-2-abababababab.tar.zst'))
+		await write(assetManifest({ file: 'namzu-local-computer-2.tar.zst' }))
+		await assert.rejects(checkManifestOnly(dir), /release asset name is/)
+		await write(assetManifest({ imageId: undefined }))
+		await assert.rejects(checkManifestOnly(dir), /has no "imageId"/)
+		await write(assetManifest({ imageRef: 'namzu-t2-base:2' }))
+		await assert.rejects(checkManifestOnly(dir), /the app expects/)
 	} finally {
 		await rm(dir, { recursive: true, force: true })
 	}

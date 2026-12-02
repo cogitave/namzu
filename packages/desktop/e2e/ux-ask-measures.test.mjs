@@ -110,7 +110,7 @@ test("the approval card is on the measured numbers: padding, band, path row, fra
 		await openProject(w);
 		await w.app.evaluate(({ BrowserWindow }) => { for (const b of BrowserWindow.getAllWindows()) b.setSize(1280, 820); });
 		await send(w, "Please edit the limit");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await expect(card.getByRole("button", { name: "Accept", exact: true })).not.toHaveAttribute("aria-disabled", "true", { timeout: T });
 		await settled(w);
@@ -203,7 +203,7 @@ test("a command of one line has the path-style row and the same band and footer,
 		await openProject(w);
 		await w.app.evaluate(({ BrowserWindow }) => { for (const b of BrowserWindow.getAllWindows()) b.setSize(1280, 820); });
 		await send(w, "Please run the check");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await settled(w);
 		const m = await measure(w);
@@ -235,7 +235,7 @@ test("a long path is cut in the middle so both ends stay, and its whole text is 
 		await openProject(w);
 		await w.app.evaluate(({ BrowserWindow }) => { for (const b of BrowserWindow.getAllWindows()) b.setSize(1000, 820); });
 		await send(w, "Please write deep");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await settled(w);
 		const shown = await card.locator(".approval-path-text > span").first().textContent();
@@ -260,7 +260,7 @@ test("a command too long for its row is on the card once, whole, and the row com
 		const win = (width) => w.app.evaluate(({ BrowserWindow }, x) => { for (const b of BrowserWindow.getAllWindows()) b.setSize(x, 820); }, width);
 		await win(900);
 		await send(w, "Please run the long one");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		await expect(card).toBeVisible({ timeout: T });
 		await settled(w);
 		const seen = () =>

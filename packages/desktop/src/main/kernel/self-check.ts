@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { desktopInitializeParams } from '../required-extensions.js'
 import { type CheckDeps, SELF_CHECK_TIMEOUT_TEXT } from './check.js'
 import { checkHostAnswer } from './facts.js'
-import { messageOf } from './store.js'
+import { NATIVE_PACKAGE_NAMES, probeScript, readProbeReport } from './native-probe.mjs'
+import { type KernelLog, messageOf } from './store.js'
 
 /**
  * The self-check of section 5.2 step 8: the unpacked engine is run once, as the app's own
@@ -23,6 +25,7 @@ export interface CheckedChild {
 	stdin: NodeJS.WritableStream | null
 	on(event: 'error', listener: (error: Error) => void): unknown
 	on(event: 'close', listener: (code: number | null) => void): unknown
+	on(event: 'exit', listener: (code: number | null) => void): unknown
 	kill(signal?: NodeJS.Signals): unknown
 }
 
@@ -54,6 +57,10 @@ export interface SelfCheckDeps {
 	removeHome?: (path: string) => Promise<void>
 	/** The version of the app, told to the host at initialize. */
 	clientVersion?: string
+	/** The most the native-parts probe may take; defaults to the step time. */
+	probeTimeoutMs?: number
+	/** Told once when the temporary home could not be removed; nothing else is logged here. */
+	log?: KernelLog
 }
 
 /** Names the engine needs to start at all; everything else is left out. */
@@ -96,7 +103,10 @@ const INITIALIZE = (clientVersion: string) =>
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; problem: string }
 
-/** Runs one child until it answers, ends, or the time is up; always stops the child. */
+/**
+ * Runs one child until it answers, ends, or the time is up; always stops the child, and answers
+ * only once the child has really exited, so the caller may remove the folder the child wrote in.
+ */
 function runStep<T>(
 	deps: SelfCheckDeps,
 	spawnChild: SpawnChild,
@@ -113,20 +123,33 @@ function runStep<T>(
 	return new Promise((resolve) => {
 		let settled = false
 		let stderr = ''
-		let child: CheckedChild
+		let child: CheckedChild | undefined
+		// True once the child is known to be gone: it exited, it never started, or it could not be stopped.
+		let gone = false
+		let outcome: Outcome<T> | undefined
 		const cancel = deps.after(deps.stepTimeoutMs ?? DEFAULT_STEP_MS, () =>
 			settle({ ok: false, problem: `${label} ${SELF_CHECK_TIMEOUT_TEXT}` }),
 		)
-		function settle(outcome: Outcome<T>): void {
+		const answer = (): void => {
+			if (outcome && gone) resolve(outcome)
+		}
+		const exited = (): void => {
+			gone = true
+			answer()
+		}
+		function settle(result: Outcome<T>): void {
 			if (settled) return
 			settled = true
 			cancel()
+			outcome = result
+			if (!child) gone = true
 			try {
 				child?.kill('SIGKILL')
 			} catch {
 				// already gone
+				gone = true
 			}
-			resolve(outcome)
+			answer()
 		}
 		try {
 			child = spawnChild(deps.program, args, {
@@ -140,19 +163,75 @@ function runStep<T>(
 			return
 		}
 		const fail = (problem: string) => settle({ ok: false, problem })
-		child.on('error', (error) => fail(`${label} could not start (${messageOf(error)})`))
-		child.on('close', (code) => settle(onClose(code, stderr)))
-		child.stderr?.on('data', (chunk: Buffer | string) => {
+		child.on('error', (error) => {
+			// An error means the child never started (or cannot be reached): nothing is left to wait for.
+			fail(`${label} could not start (${messageOf(error)})`)
+			exited()
+		})
+		child.on('exit', exited)
+		child.on('close', (code) => {
+			settle(onClose(code, stderr))
+			exited()
+		})
+		const running = child
+		running.stderr?.on('data', (chunk: Buffer | string) => {
 			stderr = (stderr + String(chunk)).slice(-2000)
 		})
-		child.stdout?.on('data', (chunk: Buffer | string) => {
+		running.stdout?.on('data', (chunk: Buffer | string) => {
 			const problem = onData(String(chunk), 'stdout', (value) => settle({ ok: true, value }))
 			if (problem) fail(problem)
 		})
-		child.stdin?.on?.('error', () => undefined)
-		if (options.stdin !== undefined) child.stdin?.write(options.stdin)
-		else child.stdin?.end()
+		running.stdin?.on?.('error', () => undefined)
+		if (options.stdin !== undefined) running.stdin?.write(options.stdin)
+		else running.stdin?.end()
 	})
+}
+
+/**
+ * Loads the engine folder's native parts (the same packages, and the same one cheap operation each,
+ * as the installer's packed check) with the app's own program in node mode, from inside the folder.
+ * Says what failed in words for a log, or undefined when all loaded or the folder carries none.
+ */
+async function probeNatives(
+	deps: SelfCheckDeps,
+	spawnChild: SpawnChild,
+	folder: string,
+	options: { cwd: string; env: NodeJS.ProcessEnv },
+): Promise<string | undefined> {
+	const names = NATIVE_PACKAGE_NAMES.filter((name) =>
+		existsSync(join(folder, 'node_modules', ...name.split('/'), 'package.json')),
+	)
+	if (names.length === 0) return undefined
+	let output = ''
+	const result = await runStep<string>(
+		{ ...deps, stepTimeoutMs: deps.probeTimeoutMs ?? deps.stepTimeoutMs },
+		spawnChild,
+		['--input-type=module', '-e', probeScript(names)],
+		options,
+		'the native parts check',
+		(chunk, stream) => {
+			if (stream !== 'stdout') return undefined
+			output = (output + chunk).slice(-MAX_VERSION_OUTPUT)
+			return undefined
+		},
+		(code, stderr) => {
+			const failures = readProbeReport(output)
+			if (!failures)
+				return {
+					ok: false,
+					problem: `the native parts check did not report (${code === null ? 'no code' : `code ${code}`})${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
+				}
+			return failures.length === 0
+				? { ok: true, value: '' }
+				: {
+						ok: false,
+						problem: failures
+							.map((bad) => `the native package ${bad.name} does not load (${bad.message})`)
+							.join('; '),
+					}
+		},
+	)
+	return result.ok ? undefined : result.problem
 }
 
 export type ProbeResult =
@@ -164,7 +243,9 @@ export type ProbeResult =
  * `acp --desktop`), in a clean environment with a temporary home. Says what it saw, or what went
  * wrong in words for a log. Compares nothing.
  */
-export function createProbe(deps: SelfCheckDeps): (entry: string) => Promise<ProbeResult> {
+export function createProbe(
+	deps: SelfCheckDeps,
+): (entry: string, folder?: string) => Promise<ProbeResult> {
 	const spawnChild: SpawnChild =
 		deps.spawn ?? ((program, args, options) => spawn(program, args, options))
 	const makeHome =
@@ -177,8 +258,12 @@ export function createProbe(deps: SelfCheckDeps): (entry: string) => Promise<Pro
 			await mkdir(join(home, 'namzu'), { recursive: true })
 			return home
 		})
-	const removeHome = deps.removeHome ?? ((path) => rm(path, { recursive: true, force: true }))
-	return async (entry) => {
+	// The child has exited by now, but on Windows its files can stay locked for a moment (EBUSY,
+	// EPERM) and a late write can leave a folder non-empty (ENOTEMPTY); `rm` retries those itself.
+	const removeHome =
+		deps.removeHome ??
+		((path) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+	return async (entry, folder) => {
 		let home: string
 		try {
 			home = await makeHome()
@@ -245,11 +330,17 @@ export function createProbe(deps: SelfCheckDeps): (entry: string) => Promise<Pro
 				}),
 			)
 			if (!initialize.ok) return initialize
+			if (folder) {
+				const natives = await probeNatives(deps, spawnChild, folder, { cwd: folder, env })
+				if (natives) return { ok: false, problem: natives }
+			}
 			return { ok: true, versionOutput: version.value, initialize: initialize.value }
 		} catch (error) {
 			return { ok: false, problem: messageOf(error) }
 		} finally {
-			await removeHome(home).catch(() => undefined)
+			await removeHome(home).catch((error: unknown) => {
+				deps.log?.('self-check-home-left', { message: messageOf(error) })
+			})
 		}
 	}
 }
@@ -257,8 +348,8 @@ export function createProbe(deps: SelfCheckDeps): (entry: string) => Promise<Pro
 /** The self-check as the check wants it: a problem in words, or undefined when it passed. */
 export function createSelfCheck(deps: SelfCheckDeps): CheckDeps['selfCheck'] {
 	const probe = createProbe(deps)
-	return async ({ entry, expected }) => {
-		const seen = await probe(entry)
+	return async ({ folder, entry, expected }) => {
+		const seen = await probe(entry, folder)
 		if (!seen.ok) return seen.problem
 		return checkHostAnswer({
 			expected,

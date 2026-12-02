@@ -4,7 +4,14 @@ import { createInterface } from 'node:readline'
 import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
 import { loadConfig, pendingProjectMcpServers } from '../config/load.js'
 import { userConfigPath } from '../config/user-config.js'
-import { EXIT_BAD_CONFIG, EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
+import {
+	EXIT_BAD_CONFIG,
+	EXIT_FAIL,
+	EXIT_NOINPUT,
+	EXIT_OK,
+	EXIT_UNTRUSTED,
+	EXIT_USAGE,
+} from '../exit-codes.js'
 import { listAllMcpServers } from '../integrations/mcp/all-servers.js'
 import { clearMcpOAuthCredentials, isSecureMcpOAuthUrl } from '../integrations/mcp/oauth-store.js'
 import {
@@ -49,6 +56,7 @@ import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { MCP_ACTIONS } from './actions/mcp.js'
 import { loginMcpServer } from './mcp-oauth-login.js'
+import { readStdin } from './stdin.js'
 import type { CommandContext, CommandDef } from './types.js'
 
 const HELP = [
@@ -65,6 +73,7 @@ const HELP = [
 	"  namzu mcp add -t http <name> <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
 	'  namzu mcp add <name> [-e NAME=value]... -- <command> [arguments...]',
 	'  namzu mcp add json <name> <json>    Add from one JSON object, the shape of one .mcp.json entry',
+	'  namzu mcp add json <name> -         Read that one JSON object from standard input',
 	'  namzu mcp remove <name> [-s user|project]',
 	'      -s, --scope user|project   where to write (default user); a project server waits for',
 	'                                 namzu mcp approve before it starts',
@@ -89,7 +98,13 @@ const HELP = [
 	'      refused (nobody can be asked), and the refusal names the rule to add.',
 	'',
 	'In `add json <name> <json>`, json is the JSON form when exactly two arguments follow it and',
-	'the second is a JSON object; otherwise "json" is an ordinary server name.',
+	'the second is a JSON object or -; - reads that one object from standard input, and input that',
+	'is not one JSON object is refused. Otherwise "json" is an ordinary server name and its command',
+	'follows it as usual: namzu mcp add json node server.js adds a server called json. An explicit --',
+	'always starts the command, and is needed only when the words after json would otherwise be read',
+	'as the JSON form or as an option: namzu mcp add json node - reads the object from standard',
+	'input, so a server called json running node with a literal - is namzu mcp add json -- node -',
+	'(and namzu mcp add json -- - runs the command -).',
 	'',
 	'Use --format json for structured output. Values of headers, environment',
 	'variables and command arguments are hidden in list/get/test output.',
@@ -123,7 +138,8 @@ type McpAction =
 			readonly newList: boolean
 			readonly yes: boolean
 	  }
-	| { readonly kind: 'error'; readonly message: string }
+	| { readonly kind: 'add-json'; readonly name: string; readonly scope: McpScope }
+	| { readonly kind: 'error'; readonly message: string; readonly code?: number }
 
 /** What a person is told a plugin's remote server would reach and send, before it starts. */
 function pluginServerLine(server: PluginRemoteServer): string {
@@ -379,7 +395,9 @@ export const mcpCommand: CommandDef = {
 	help: HELP,
 	actions: MCP_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
-		const action = parseMcpAction(rawArgs)
+		const parsed = parseMcpAction(rawArgs)
+		const action =
+			parsed.kind === 'add-json' ? await addJsonFromStdin(parsed.name, parsed.scope) : parsed
 		if (action.kind === 'error') {
 			// A retired spelling is the bare line naming the new form, as for a retired command.
 			if (action.message === RETIRED_ENV || action.message === RETIRED_HEADER) {
@@ -387,7 +405,7 @@ export const mcpCommand: CommandDef = {
 				return EXIT_USAGE
 			}
 			ctx.formatter.error({ message: action.message })
-			return EXIT_USAGE
+			return action.code ?? EXIT_USAGE
 		}
 		if (action.kind === 'serve') {
 			const { runMcpServe } = await import('./mcp-serve.js')
@@ -882,6 +900,37 @@ function parseAddJson(name: string, entry: Record<string, unknown>, scope: McpSc
 	return { kind: 'add', name, spec: spec as McpServerSpec, scope }
 }
 
+/**
+ * `add json <name> -`: the entry is one JSON object on standard input.
+ *
+ * The object goes through exactly the checks the inline form applies, so a refusal reads the
+ * same either way. Input that did not arrive as one JSON object at all is refused here rather
+ * than taken for a server name, because `-` says where the object comes from.
+ */
+async function addJsonFromStdin(name: string, scope: McpScope): Promise<McpAction> {
+	if (!isUserMcpName(name)) return { kind: 'error', message: MCP_NAME_RULE }
+	let text: string
+	try {
+		text = await readStdin()
+	} catch (error) {
+		return {
+			kind: 'error',
+			code: EXIT_NOINPUT,
+			message: `Could not read standard input: ${
+				error instanceof Error ? oneLine(error.message) : 'the stream failed'
+			}.`,
+		}
+	}
+	const entry = jsonObjectOf(text)
+	if (entry === undefined) {
+		return {
+			kind: 'error',
+			message: 'Standard input did not hold one JSON object, the shape of one .mcp.json entry.',
+		}
+	}
+	return parseAddJson(name, entry, scope)
+}
+
 function parseMcpAction(args: readonly string[]): McpAction {
 	const [verb, name] = args
 	if (verb === 'serve') return { kind: 'serve', args: args.slice(1) }
@@ -954,8 +1003,11 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 	if ('error' in taken) return { kind: 'error', message: taken.error }
 	const { scope } = taken
 	// `add json <name> <json>`: the JSON form only when exactly two arguments follow `json` and the
-	// second is a JSON object. Anything else keeps "json" as an ordinary server name.
-	if (taken.rest.length === 3 && taken.rest[0] === 'json') {
+	// second is a JSON object, or `-` for one read from standard input. Anything else keeps
+	// "json" as an ordinary server name. An explicit `--` always starts the command, so it turns
+	// the form off: `namzu mcp add json -- -` is a server called json running `-`.
+	if (taken.rest.length === 3 && taken.rest[0] === 'json' && !taken.rest.includes('--')) {
+		if (taken.rest[2] === '-') return { kind: 'add-json', name: taken.rest[1] as string, scope }
 		const entry = jsonObjectOf(taken.rest[2])
 		if (entry !== undefined) return parseAddJson(taken.rest[1] as string, entry, scope)
 	}

@@ -91,7 +91,7 @@ export const loadWslcImage: LoadWslcImage = async (options) => {
 		return { outcome: 'already-loaded' }
 	}
 
-	const archive = archivePathOf(options.manifestPath, manifest)
+	const archive = options.archivePath ?? archivePathOf(options.manifestPath, manifest)
 	let size: number
 	try {
 		size = (await stat(archive)).size
@@ -99,7 +99,7 @@ export const loadWslcImage: LoadWslcImage = async (options) => {
 		return {
 			outcome: 'failed',
 			code: 'image-corrupt',
-			detail: 'The Pal computer image file is missing from this installation.',
+			detail: 'The Pal computer image file is missing.',
 		}
 	}
 	if (size !== manifest.compressedBytes)
