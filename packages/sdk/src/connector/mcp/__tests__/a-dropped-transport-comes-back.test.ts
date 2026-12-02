@@ -768,6 +768,58 @@ describe('a transport that drops is reconnected', () => {
 		expect(gaveUp).toHaveBeenCalledTimes(1)
 	})
 
+	it('a fresh outage is retried even while a cleanup close has not settled', async () => {
+		// A socket that never finishes closing leaves the deadline's own
+		// close pending indefinitely. Suppressing events for as long as that
+		// close is out swallows a real outage in between: the host reconnects
+		// by hand, loses that connection, and nothing retries because the old
+		// close is still settling. The cleanup's events are only its own
+		// while no connection has been published since it began.
+		const server = heldLegacyClient()
+		await server.client.connect()
+		const gaveUp = vi.fn()
+		const onReconnected = vi.fn()
+		new MCPReconnectSupervisor(server.client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+			onReconnected,
+		}).start()
+
+		server.hold()
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+		server.deferNextClose()
+		await vi.advanceTimersByTimeAsync(15)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+
+		// The host reconnects by hand while the cleanup's close is still out.
+		await server.client.connect()
+		expect(server.client.isConnected()).toBe(true)
+		server.lifecycle.length = 0
+
+		// That restored connection drops for real before the old close
+		// settles. It is a fresh outage and has to be retried.
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+
+		expect(
+			server.client.isConnected(),
+			'the fresh outage was not retried while the old close was pending',
+		).toBe(true)
+		expect(onReconnected).toHaveBeenCalledTimes(1)
+		expect(server.lifecycle).toEqual(['mcp_client_disconnected', 'mcp_client_connected'])
+
+		// The old close settles now. Its own event is the retired attempt's
+		// and must not be read as another outage on top of the retry.
+		server.finishClose()
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(50)
+
+		expect(onReconnected).toHaveBeenCalledTimes(1)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+	})
+
 	it('re-reads the attempt ceiling after the wait, not only before it', async () => {
 		// `maxAttempts` is a live policy. An operator who lowers it during a
 		// backoff is talking about the attempt about to start, not the one

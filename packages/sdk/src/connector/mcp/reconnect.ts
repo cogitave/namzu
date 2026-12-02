@@ -120,22 +120,32 @@ export class MCPReconnectSupervisor {
 	 */
 	private latestAttempt = 0
 	/**
-	 * The deadline cleanup's own closes that are still in flight.
+	 * How many connections the client has published, by lifecycle event.
+	 *
+	 * Used to tell a cleanup close's own events from a fresh outage. The
+	 * `mcp_client_disconnected` an explicit close emits is the same event a
+	 * dead transport emits, so a supervisor that suppressed them by time —
+	 * while a close was pending — also swallowed a real outage: a host that
+	 * reconnected by hand and then lost that connection before the old close
+	 * settled was left with no retry at all.
+	 */
+	private published = 0
+	/**
+	 * `published` as it stood when each deadline cleanup close began.
 	 *
 	 * `connect()` takes no signal, so an attempt that outlasts the window
-	 * cannot be cancelled: it keeps running after the supervisor has already
-	 * reported the server gone. The deadline closes the transport it opened
-	 * and a late completion is closed again; the lifecycle events those
-	 * closes emit describe the abandoned attempt, not a fresh outage, so the
-	 * listener leaves them alone rather than opening a second window on the
-	 * strength of the first one's retirement.
-	 *
-	 * Raised for the duration of each close, never for the retired handshake:
-	 * a handshake that never settles must not keep the guard up, or the next
-	 * genuine drop — of a connection the host restored by hand — would be
-	 * read as cleanup and ignored.
+	 * cannot be cancelled: the deadline closes the transport it opened and a
+	 * late completion is closed again, and the lifecycle events those closes
+	 * emit describe the abandoned attempt, not a fresh outage. Such an event
+	 * is recognised as cleanup only while no connection has been published
+	 * since its close began: the client cannot be disconnected for real
+	 * without having published the connection that dropped, so an event at
+	 * the same count is a settling attempt rather than an outage. A close
+	 * that never settles therefore cannot hide one either — the connection
+	 * that replaces it raises the count — and a genuine drop whose restored
+	 * connection is later closed again still starts its own window.
 	 */
-	private abandoned = 0
+	private cleanupStarts: number[] = []
 	private timer?: ReturnType<typeof setTimeout>
 	private finishWait?: () => void
 
@@ -163,10 +173,17 @@ export class MCPReconnectSupervisor {
 	start(): void {
 		if (this.stopped || this.unsubscribe || !this.policy().enabled) return
 		this.unsubscribe = this.client.onLifecycle((event) => {
+			if (event.type === 'mcp_client_connected') {
+				this.published++
+				return
+			}
 			if (event.type !== 'mcp_client_disconnected' && event.type !== 'mcp_client_error') return
-			// An abandoned attempt is not connected, so an event from it is
-			// that attempt settling, not a transport that dropped again.
-			if (this.abandoned > 0) return
+			// An abandoned attempt is never published, so an event that arrives
+			// before any connection has been published since its close began is
+			// that attempt settling, not a transport that dropped again. An
+			// event after a publish is a real drop of the connection that
+			// replaced it, and gets its own window.
+			if (this.cleanupStarts.includes(this.published)) return
 			void this.recover()
 		})
 	}
@@ -305,9 +322,10 @@ export class MCPReconnectSupervisor {
 	 * (`mcp_client_connected`, a client that answers tool calls) over a
 	 * server the host has just been told is gone — carrying the tool snapshot
 	 * of the connection that dropped, because the recovery never ran the
-	 * discovery a reconnect needs. `abandoned` keeps that retirement's
-	 * lifecycle events from reading as a fresh outage, and `latestAttempt`
-	 * keeps this attempt from touching a client a newer one has taken over.
+	 * discovery a reconnect needs. The cleanup marks the publish count so
+	 * that retirement's lifecycle events do not read as a fresh outage, and
+	 * `latestAttempt` keeps this attempt from touching a client a newer one
+	 * has taken over.
 	 */
 	private connectWithin(deadlineAt: number): Promise<'connected' | 'failed' | 'expired'> {
 		const attempt = ++this.latestAttempt
@@ -319,18 +337,21 @@ export class MCPReconnectSupervisor {
 		const deadline = new Promise<'expired'>((resolve) => {
 			timer = setTimeout(
 				() => {
-					// The close below raises `abandoned` for exactly its own
-					// duration. A close rejects the pending handshake at once
-					// and finishes on the transport later, so the guard has to
-					// outlive the handshake rejection; but it must not outlive
-					// the close itself, or a handshake that never settles
-					// would suppress a genuine outage forever.
+					// The close below records the publish count it began at, and
+					// its own lifecycle event is recognised as cleanup while that
+					// count has not moved. A close rejects the pending handshake
+					// at once and finishes on the transport later, so the mark
+					// has to outlive the handshake rejection; but it must not
+					// outlive the close itself, or a handshake that never
+					// settles would suppress a genuine outage forever.
 					const closeQuietly = async (): Promise<void> => {
-						this.abandoned++
+						const mark = this.published
+						this.cleanupStarts.push(mark)
 						try {
 							await this.client.disconnect().catch(() => {})
 						} finally {
-							this.abandoned--
+							const index = this.cleanupStarts.indexOf(mark)
+							if (index >= 0) this.cleanupStarts.splice(index, 1)
 						}
 					}
 					const retire = async () => {
