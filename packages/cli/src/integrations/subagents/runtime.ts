@@ -3514,10 +3514,10 @@ export async function createSubagentRuntime(
 		if (!isTerminalAgentTaskState(finished.state) || finished.childSessionId === undefined)
 			return undefined
 		const turnId = owned.teammate?.turnId ?? parentTurnId
-		const gateway = await gatewayForTurn(turnId)
-		const completionInbox = await completionInboxForTurn(turnId)
 		owned.busy = true
 		try {
+			const gateway = await gatewayForTurn(turnId)
+			const completionInbox = await completionInboxForTurn(turnId)
 			const review = childReview(turnId, owned.declaredMode)
 			const outcome = await runBlockingAgentTask({
 				gateway,
@@ -3531,9 +3531,7 @@ export async function createSubagentRuntime(
 				onSettled: (task) => {
 					owned.task = task
 				},
-				onFailed: (error) => {
-					console.error('RETRY FAILED', error)
-				},
+				onFailed: () => {},
 				onFinished: () => {},
 				create: {
 					agentId: owned.agentId,
@@ -3559,6 +3557,12 @@ export async function createSubagentRuntime(
 				},
 			})
 			return outcome.kind === 'completed' ? outcome.handle : undefined
+		} catch (error) {
+			// A child whose conversation this program no longer retains cannot be
+			// asked again. The caller reports the partial tail it already has; a
+			// cancelled parent turn is still the caller's answer.
+			if (signal.aborted) throw error
+			return undefined
 		} finally {
 			owned.busy = false
 		}

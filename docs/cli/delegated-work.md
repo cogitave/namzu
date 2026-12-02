@@ -526,6 +526,14 @@ reaches the parent in the same marked block every outside text gets (an
 about any instruction inside it rather than act on it), whether it arrives as a
 notification, from a foreground `Agent` call, from `wait_for_task` or from a
 saved agent's history; the task id, status and worktree stay outside the block.
+A child whose own turn ended at a limit before it assembled an answer (an
+output-token cut-off, a step or run-time limit) is asked once more, in its own
+conversation, for the whole answer in brief: everything it meant to say,
+finished well inside the limit. The parent reads that second answer as the
+result, under the task id it launched. Only when that ask also stops short, or
+the child's conversation can no longer be continued, does the parent get the end
+of the child's last statement instead, with the stop reason and a note that the
+output may be partial. A child the operator stopped is never asked to finish.
 A sub-agent has no one to ask: where the working rules say to ask or stop, it
 finishes what is safe, leaves the risky step undone and names the blocker or
 assumption in its final summary, so the parent decides. `wait_for_task` retrieves

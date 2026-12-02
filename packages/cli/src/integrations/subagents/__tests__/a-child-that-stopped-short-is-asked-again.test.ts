@@ -14,6 +14,7 @@ import { afterEach, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../__fixtures__/parent.js'
+import { logHome } from '../__fixtures__/session-logs.js'
 import { createSubagentRuntime } from '../runtime.js'
 
 /**
@@ -23,11 +24,13 @@ import { createSubagentRuntime } from '../runtime.js'
  * id the child was launched with, and the child's first run leaves no second
  * copy of itself in the transcript.
  *
- * The child is held to one iteration a turn, so its first turn spends the turn
- * on a tool call and stops there.
+ * The runtime is given the session layout, as the CLI gives it: a child's log
+ * under its parent is what makes its conversation continuable at all.
  */
 
 const BRIEF_ANSWER = 'BRIEF_ANSWER: the beta branch is 719.'
+const CHILD_ANSWER = 'The beta branch is 719.'
+const BRIEF_ASK = 'cut off at the output limit'
 
 const workdirs: string[] = []
 afterEach(() => {
@@ -49,33 +52,42 @@ const observe = defineTool({
 	},
 })
 
+const OBSERVE_TURN = { toolCalls: [{ id: 'observe-1', name: 'observe', args: {} }] }
+
+/**
+ * One delegating turn. `maxIterations` holds the child to a single step, so its
+ * first run spends itself on a tool call and ends at the step limit; without it
+ * the child answers on the turn after the tool call.
+ */
 async function delegation(options: { maxIterations?: number }) {
 	const cwd = mkdtempSync(join(tmpdir(), 'namzu-brief-ask-'))
-	workdirs.push(cwd)
+	const home = await logHome()
+	workdirs.push(cwd, home.root)
 	const parent = await subagentParentFixture(cwd)
+	// The child's own model: the turn that carries the ask for a brief whole
+	// answer answers with that brief answer; otherwise its first turn spends
+	// itself on a tool call and its second is its own answer.
+	const childScript = new MockLLMProvider({
+		nextTurn: (params, index) =>
+			params.messages.some(
+				(message) => typeof message.content === 'string' && message.content.includes(BRIEF_ASK),
+			)
+				? { text: BRIEF_ANSWER }
+				: index === 0
+					? OBSERVE_TURN
+					: { text: CHILD_ANSWER },
+	})
 	const runtime = await createSubagentRuntime({
 		resolveParent: parent.resolveParent,
 		cwd,
+		paths: home.paths,
 		model: 'mock-model',
 		tokenBudget: 1_000_000,
 		backgroundByDefault: false,
 		...(options.maxIterations === undefined ? {} : { maxIterations: options.maxIterations }),
 		resolveResumeHandler: () => async () => ({ action: 'continue' }),
 		buildTools: (): readonly Toolset[] => [toolset('test', [observe])],
-		// The child's own model, read from the request it is sent: the turn that
-		// carries the ask for a brief whole answer answers, every other turn
-		// spends itself on a tool call.
-		buildProvider: () =>
-			new MockLLMProvider({
-				nextTurn: (params) =>
-					params.messages.some(
-						(message) =>
-							typeof message.content === 'string' &&
-							message.content.includes('cut off at the output limit'),
-					)
-						? { text: BRIEF_ANSWER }
-						: { toolCalls: [{ id: 'observe-1', name: 'observe', args: {} }] },
-			}),
+		buildProvider: () => childScript,
 	})
 	const completions: string[] = []
 	runtime.onBackgroundCompletion((completion) => completions.push(String(completion.text ?? '')))
@@ -131,11 +143,11 @@ it('asks a child that stopped short once more and hands its second answer to the
 		const turn = await t.run()
 		// The child's own turn ended at its step limit, with no answer assembled.
 		const tasks = t.gateway.listTasks()
-		console.log('TASKS', JSON.stringify(tasks))
 		expect(tasks.map((task) => task.result?.stopReason)).toContain('max_iterations')
 		// One more run of the same child, in its own conversation.
 		expect(tasks).toHaveLength(2)
 		expect(tasks.some((task) => task.result?.result === BRIEF_ANSWER)).toBe(true)
+		expect(new Set(tasks.map((task) => task.childSessionId)).size).toBe(1)
 		// The parent read that answer, once, and as a result rather than a notification.
 		const mentions = turn.messages.filter((message) =>
 			String(message.content).includes(BRIEF_ANSWER),
@@ -150,14 +162,14 @@ it('asks a child that stopped short once more and hands its second answer to the
 })
 
 it('reports the partial tail when the child was not asked again', async () => {
-	// No iteration limit: the child answers on its own second turn, so nothing
-	// stopped short and no second run is started.
+	// The child answers on the turn after its tool call, so nothing stopped
+	// short and no second run is started.
 	const t = await delegation({})
 	try {
 		const turn = await t.run()
 		expect(t.gateway.listTasks()).toHaveLength(1)
 		const mentions = turn.messages.filter((message) =>
-			String(message.content).includes(BRIEF_ANSWER),
+			String(message.content).includes(CHILD_ANSWER),
 		)
 		expect(mentions).toHaveLength(1)
 	} finally {

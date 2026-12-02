@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-02
+- **Update** [Delegated work](cli/delegated-work.md#the-receipt-the-model-reads): a delegated agent whose own turn ended at a limit before it assembled an answer — an output-token cut-off, a step or run-time limit — is asked once more, in its own conversation and inside the same delegating call, for the whole answer again in far fewer words; the parent reads that second answer under the task id it launched, and gets the end of the child's last statement only when that ask also stops short or the child's conversation can no longer be continued. A child the operator stopped is never asked to finish. `.changeset/cli-delegated-agent-brief-answer.md`.
+
 ## 2026-12-01
 - **Update** [Desktop](cli/desktop.md#the-install-smoke): the release workflow installs and starts the installer it is about to publish on clean Windows machines, as the runner's account and as an account named with a space and Turkish letters, and publishes only when both pass; a dry run runs the same checks. No published package changes, so there is no changeset.
 - **Creation** [The install smoke](cli/desktop.md#the-install-smoke): `desktop-install-smoke.yml` builds the unsigned installer as the release does, installs it silently on fresh Windows machines (a plain account and an account named with a space and Turkish letters), starts the installed app with a throwaway home and the network off, waits on `window_shown`, `cli_started` and `engine_ready` in `desktop.ndjson`, screenshots it, stops it by process id and uninstalls. SmartScreen and antivirus on a person's PC stay outside it. No published package changes, so there is no changeset.
