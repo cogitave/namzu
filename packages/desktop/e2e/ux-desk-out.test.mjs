@@ -1,4 +1,4 @@
-// What a turn made: the Outputs pane beside the conversation, a quiet end for a turn that could not be
+// What a turn made: its output cards, a page in the Browser pane and a document in the Files pane, a quiet end for a turn that could not be
 // checked, the live step with its own seconds, and the name the model gives a conversation. Real Electron,
 // real CLI host, scripted model. The model answers the host's two small side requests (a history search
 // query, a conversation title) apart from the person's own turn.
@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 90000;
 const SIDE = process.env.DESK_OUT_SIDE === "before" ? "before" : "after";
@@ -35,7 +36,14 @@ const MENU = "# Menu\n\nSmall roasts, slow mornings.\n\n- Espresso 85\n- Filter 
 
 function flow(name, options, body) {
 	test(name, { timeout: 300000 }, async () => {
-		const world = await createWorld({ answerHistory: true, answerAudit: AUDIT_REPLY, tabs: "hidden", ...options });
+		// The check before a turn ends (the done gate) is off until the person turns it on in their own config.
+		const world = await createWorld({
+			answerHistory: true,
+			answerAudit: AUDIT_REPLY,
+			tabs: "hidden",
+			seed: (w) => writeFileSync(join(w.home, "config.yaml"), "limits:\n  doneGate: true\n"),
+			...options,
+		});
 		let failed = true;
 		try {
 			await launch(world);
@@ -43,7 +51,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: options.allow });
 		}
 	});
 }
@@ -125,49 +133,25 @@ flow(
 		// kernel's once-only reminder, a request of its own, and it says something different.
 		assert.equal(await w.page.getByText(/I wrote ada-kahve\/index\.html/).count(), 1, "the reply is drawn once");
 		assert.equal(w.model.auditRequests.length, 1, "the reminder made exactly one more request");
-		if (after) await expect(w.page.locator('iframe[data-output-preview="html"]')).toBeVisible({ timeout: T });
+		// A page is no card under the reply (cards are for documents and handed-over files): it opens by itself in
+		// the Browser pane, beside the conversation, and the Session pane lists it among the conversation's outputs.
+		if (after) await expect(w.page.getByRole("region", { name: "Browser", exact: true })).toBeVisible({ timeout: T });
 		else await new Promise((resolve) => setTimeout(resolve, 1500));
 		await shot(w, "page");
 
 		await only(async () => {
-			const frame = w.page.locator('iframe[data-output-preview="html"]');
-			// The pane is the Outputs tab, open by itself, with the page in it.
-			await expect(w.page.getByRole("tab", { name: "Outputs", selected: true })).toBeVisible();
-			await expect(w.page.frameLocator('iframe[data-output-preview="html"]').getByRole("heading", { name: "Ada Kahve" })).toBeVisible({ timeout: T });
-			// The frame has no permission at all: no same-origin, no top navigation, no scripts, no network.
-			assert.equal(await frame.getAttribute("sandbox"), "", "an empty sandbox switches every permission off");
-			const sandbox = (await frame.getAttribute("sandbox")) ?? "";
-			assert.ok(!sandbox.includes("allow-same-origin") && !sandbox.includes("allow-top-navigation"));
-			assert.equal(await frame.getAttribute("referrerpolicy"), "no-referrer");
-			const policy = await frame.evaluate((el) => el.srcdoc.match(/Content-Security-Policy" content="([^"]+)"/)?.[1]);
-			assert.match(policy ?? "", /default-src 'none'/);
-			assert.doesNotMatch(policy ?? "", /https?:|connect-src/);
-			assert.equal(await frame.evaluate((el) => el.src || ""), "", "no address is ever given to the frame");
-			// The page could not be reached by a raw file: address from the renderer.
-			assert.doesNotMatch(await frame.evaluate((el) => el.outerHTML), /file:/);
-
-			// Open in browser and Show in folder go through the host, for this file.
-			await w.page.getByRole("button", { name: "Open in browser" }).click();
-			await w.page.getByRole("button", { name: "Show in folder" }).click();
-			await expect.poll(() => w.app.evaluate(() => globalThis.__opened.length), { timeout: T }).toBe(2);
-			const opened = await w.app.evaluate(() => globalThis.__opened);
-			assert.equal(opened[0][0], "open");
-			assert.match(opened[0][1], /ada-kahve[\\/]index\.html$/);
-			assert.equal(opened[1][0], "folder");
-
-			// The list is the files of the conversation, and a row opens the same preview.
-			await w.page.getByRole("button", { name: "All outputs" }).click();
-			await expect(w.page.locator("[data-output-row]")).toHaveCount(1);
-			await w.page.locator("[data-output-row]").first().click();
-			await expect(frame).toBeVisible();
+			assert.equal(await w.page.locator("[data-output-card]").count(), 0, "a page is not drawn as a card");
+			await w.page.getByRole("button", { name: "Session", exact: true }).click();
+			await expect(w.page.locator("[data-output-row]")).toHaveCount(1, { timeout: T });
+			await expect(w.page.locator("[data-output-row]").first()).toContainText("index.html");
 
 			// The host's own note of what Desktop shows reached the model, once, in its environment facts.
 			const first = w.model.requests.find((request) => !JSON.stringify(request.messages).includes("Resolve a conversation-history"));
 			const system = JSON.stringify(first.messages);
-			assert.match(system, /Desktop shows the \.html, \.md and image files you write in its preview pane/);
+			assert.match(system, /Desktop shows the \.html page you write in its Browser pane, and the \.md and image files you write in its Files pane/);
 			assert.match(system, /Start a server only when the project has its own dev or start script/);
 			assert.doesNotMatch(system, /file: address/);
-			assert.equal((system.match(/preview pane/g) ?? []).length, 1, "said once");
+			assert.equal((system.match(/Desktop shows the/g) ?? []).length, 1, "said once");
 
 			// The conversation is named by the model: the sidebar row and the header say it.
 			await expect(w.page.getByText(TITLE, { exact: true }).first()).toBeVisible({ timeout: T });
@@ -181,15 +165,8 @@ flow(
 				return (await window.namzu.conversations(project.id)).map((row) => row.title);
 			});
 			assert.ok(names.includes(TITLE), `the conversation list says ${JSON.stringify(names)}`);
-			// The same pane at two widths: beside the conversation, then over it with a way back.
-			await size(w, 760, 820);
-			await expect(w.page.getByRole("button", { name: "Back to conversation" })).toBeVisible({ timeout: T });
-			await shot(w, "page-narrow");
-			await w.page.getByRole("button", { name: "Back to conversation" }).click();
-			await expect(frame).not.toBeVisible();
-			await size(w, 1280, 820);
+			// How a pane folds in a narrow window is the pane grid's own rule (pane-grid.test.ts).
 		});
-		if (!after) await shot(w, "page-narrow");
 	},
 );
 
@@ -264,9 +241,16 @@ flow(
 	},
 );
 
+// The flow asks the host to read files it must refuse (outside the folder, or not written by this conversation):
+// each refusal is the answer under test and is logged as the host's own error.
+const REFUSED_READS = [
+	...ALLOWED,
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:readSessionOutput': ProjectPathError: That file (was not found|is not one this conversation wrote)\./ },
+];
 flow(
 	"code shows with line numbers and copy, and an outside file is never read",
 	{
+		allow: REFUSED_READS,
 		title: "Script notes",
 		files: { "secret-note.txt": "private\n" },
 		rules: [
@@ -284,11 +268,11 @@ flow(
 		await ask(w, "write a small script that adds three numbers");
 		await acceptUntil(w, /I wrote tools\/count\.js/);
 		await only(async () => {
-			// A script does not open by itself; the Outputs button in the header does.
+			// A script does not open by itself; its row in the Session pane's outputs opens it in the Files pane.
 			await expect(w.page.locator('[data-output-preview]')).toHaveCount(0);
-			await w.page.getByRole("button", { name: /^Outputs, 1 file$/ }).click();
-			await w.page.locator("[data-output-row]").first().click();
-			const code = w.page.locator('[data-output-preview="code"]');
+			await w.page.getByRole("button", { name: "Session", exact: true }).click();
+			await w.page.locator('[data-output-row$="tools/count.js"]').click();
+			const code = w.page.getByRole("region", { name: "Files", exact: true }).locator(".file-source");
 			await expect(code).toBeVisible({ timeout: T });
 			await expect(code.getByRole("button", { name: "Copy file contents" })).toBeVisible();
 			await expect(code).toContainText("console.log(n)");
@@ -380,7 +364,7 @@ flow(
 		await only(async () => {
 			// View changes opens the Changes panel on this turn; Undo opens the existing confirmation.
 			await line.getByRole("button", { name: "View changes" }).click();
-			await expect(w.page.getByRole("complementary", { name: "Changes" })).toBeVisible({ timeout: T });
+			await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 			await line.hover();
 			await line.getByRole("button", { name: "Undo", exact: true }).click();
 			const dialog = w.page.getByRole("dialog");
@@ -388,8 +372,8 @@ flow(
 			await shot(w, "edit-turn-undo");
 			await w.page.keyboard.press("Escape");
 			await expect(dialog).toBeHidden({ timeout: T });
-			// Both files are outputs, and the same two files the line counts.
-			await w.page.getByRole("button", { name: /^Outputs, 2 files$/ }).click();
+			// Both files are outputs, and the same two files the line counts: the Session pane lists them.
+			await w.page.getByRole("button", { name: "Session", exact: true }).click();
 			await expect(w.page.locator("[data-output-row]")).toHaveCount(2);
 		});
 	},
@@ -412,7 +396,9 @@ flow(
 				match: /five steps/i,
 				steps: [
 					{ tool: "read", args: { path: "a.txt" } },
-					{ tool: "read", args: { path: "b.txt" } },
+					// The model takes 2.5 s over this answer, so the turn is more than two seconds old when the last step
+					// begins: the step's own seconds show only when they differ from the turn's.
+					{ tool: "read", args: { path: "b.txt" }, delayMs: 2500 },
 					{ tool: "read", args: { path: "c.txt" } },
 					{ tool: "read", args: { path: "d.txt" } },
 					{

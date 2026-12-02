@@ -51,7 +51,7 @@ import {
 import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
-import { readState } from '../store/state.js'
+import { readState, restartFailureStreak } from '../store/state.js'
 import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
 import { folderMcpServers } from '../watch/connector.js'
@@ -996,6 +996,7 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		const next = updateJob(paths, current.id, current.revision, () =>
 			confirmJob(candidate, surface, now, { paused: wasPaused, paths }),
 		)
+		restartFailureStreak(paths, next.id)
 		appendHistory(paths, next.id, {
 			v: 1,
 			kind: 'job',
@@ -1060,6 +1061,7 @@ export async function confirmCommand(
 		const next = updateJob(paths, current.id, current.revision, (job) =>
 			confirmJob(job, 'cli-tty', now, { paused: has(args, 'paused'), paths }),
 		)
+		restartFailureStreak(paths, next.id)
 		appendHistory(paths, next.id, {
 			v: 1,
 			kind: 'job',

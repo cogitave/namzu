@@ -4,7 +4,7 @@
 // hidden count and relative times. Pictures: research/hygiene-20261010/toasts-projects-pals/.
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test --test-concurrency=1 e2e/ux-toasts-projects-pals.test.mjs
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import {
@@ -199,6 +199,20 @@ flow("a project whose folder is gone shares the grid and type size of the other 
 	await w.page.getByRole("button", { name: "Add new project", exact: true }).first().click();
 	await w.page.getByRole("menuitem", { name: "Use an existing folder" }).click();
 	await expect(w.page.locator("[data-project-group]")).toHaveCount(2, { timeout: T });
+	// The row appears when the project connects; the list a restart reads (projects.json) is written once the pick
+	// returns, a moment later. Closing before that would restart with one project.
+	await expect
+		.poll(
+			() => {
+				try {
+					return JSON.parse(readFileSync(join(w.userData, "projects.json"), "utf8")).some((path) => path.endsWith("second-project"));
+				} catch {
+					return false;
+				}
+			},
+			{ timeout: T },
+		)
+		.toBe(true);
 	await w.app.close();
 	renameSync(extra, join(w.root, "second-project-moved"));
 	await launch(w);

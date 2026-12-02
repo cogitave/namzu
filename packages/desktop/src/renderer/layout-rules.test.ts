@@ -32,6 +32,16 @@ describe('the conversation bar', () => {
 		expect(Number(project.flex?.split(/\s+/)[1])).toBeGreaterThan(1)
 		expect(rule(css, '.conversation-bar-title')['min-width']).toBe('min(100%, 96px)')
 	})
+	it('a very narrow bar lets the title give up part of its floor, so the pane buttons stay inside it', () => {
+		const query =
+			/@container conversation-bar \(max-width: (\d+)px\)\s*\{\s*\.conversation-bar-title\s*\{([^}]*)\}/.exec(
+				css,
+			)
+		// About 820 px of window with the sidebar open leaves a bar of 264 px: that must be inside the query.
+		expect(Number(query?.[1])).toBeGreaterThanOrEqual(300)
+		expect(query?.[2]).toMatch(/min-width:\s*min\(100%,\s*(\d+)px\)/)
+		expect(Number(/(\d+)px\)/.exec(query?.[2] ?? '')?.[1])).toBeLessThan(96)
+	})
 	it('the project is hidden while the bar still has room for a whole title', () => {
 		const query =
 			/@container conversation-bar \(max-width: (\d+)px\)\s*\{\s*\.conversation-bar-project/.exec(

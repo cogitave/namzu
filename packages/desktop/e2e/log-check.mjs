@@ -2,7 +2,7 @@
 // Collection is by event (page console, the app process's stderr, a file the engine host appends to);
 // nothing here waits on a clock. The decision is made once, when the flow ends.
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ALLOWED } from "./log-allowlist.mjs";
 
 /** Where the engine host of this world appends its stderr (see cli-entry.mjs). */
@@ -74,8 +74,16 @@ function engineLines(world) {
 		.map((line) => ({ source: "engine", level: classifyLine(line), text: line.trim() }));
 }
 
-const allowed = (entry, allow) =>
-	allow.some((rule) => rule.source === entry.source && rule.pattern.test(entry.text));
+/** The test file this process is running (node --test starts one process per file). */
+const runningFile = () => basename(process.argv[1] ?? "");
+
+const allowed = (entry, allow, file = runningFile()) =>
+	allow.some(
+		(rule) =>
+			rule.source === entry.source &&
+			rule.pattern.test(entry.text) &&
+			(rule.files === undefined || rule.files.includes(file)),
+	);
 
 /** What the flow logged: errors that are not allowed, and the warnings (reported, never failing). */
 export function reviewLogs(world, allow = ALLOWED) {

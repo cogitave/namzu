@@ -1,6 +1,6 @@
 // The usage limits popover from the indicator beside the model: what the account behind each provider says,
-// in three row shapes (a window with its reset and percent, a spend estimate or credit, and one quiet "not
-// reported" line), a ring that turns at 75 and 90 percent, and one quiet line under the box when a window is
+// in three row shapes (a window with its reset and percent, a spend estimate or credit), nothing at all for an
+// account that reports nothing, the budget set from Settings, Usage ("See all"), a ring that turns at 75 and 90 percent, and one quiet line under the box when a window is
 // nearly used. The first answer is the real host's (a key the vendor reports nothing about); the rows with data
 // are sent to the window as the host's notification would, because no real account is used here.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test --test-concurrency=1 e2e/ux-usage-limits.test.mjs
@@ -38,10 +38,13 @@ test("the usage limits popover shows each row shape, turns the ring, and never d
 		await send(w, "hello");
 		await expect(w.page.getByText("Hello.")).toBeVisible({ timeout: T });
 		await expect(indicator(w)).toBeVisible({ timeout: T });
-		// The real host answers first: a key the vendor reports nothing about is one quiet line, no bar.
+		// The real host answers first: a key the vendor reports nothing about has no section and no sentence,
+		// only the one context row (the popover never explains an absence).
 		await indicator(w).click();
 		await expect(popup(w)).toBeVisible({ timeout: T });
-		await expect(popup(w).locator('[data-row="none"]')).toContainText("usage limits are not reported", { timeout: T });
+		await expect(popup(w).locator('[data-row="context"]')).toHaveCount(1, { timeout: T });
+		await expect(popup(w).locator('[data-row="none"]')).toHaveCount(0);
+		await expect(popup(w).getByRole("heading", { name: "Your usage limits" })).toHaveCount(0);
 		await expect(popup(w).locator(".limits-bar")).toHaveCount(1); // the context bar only
 		await settled(w);
 		await shot(w, "limits-not-reported");
@@ -81,17 +84,25 @@ test("the usage limits popover shows each row shape, turns the ring, and never d
 		await expect(popup(w).getByRole("heading", { name: "Anthropic · Team" })).toBeVisible();
 		await expect(popup(w).locator('[data-row="credit"]')).toContainText("Credit used $3.10 of $10.00");
 		await expect(popup(w).locator('[data-row="spend"]')).toContainText("Spent about $3.10 in the last 30 days (list prices)");
-		await expect(popup(w).locator('[data-row="none"]')).toContainText("Google: usage limits are not reported");
+		// Google reports nothing: it has no section, no heading and no sentence.
+		await expect(popup(w).locator('[data-row="none"]')).toHaveCount(0);
+		await expect(popup(w)).not.toContainText("Google");
 		await settled(w);
 		await shot(w, "limits-row-shapes");
-		// A budget turns the spend row into "of $X" with a bar.
-		await popup(w).getByRole("button", { name: "Set a budget" }).click();
-		await popup(w).getByRole("textbox", { name: "Budget in US dollars" }).fill("4");
-		await popup(w).getByRole("button", { name: "Save" }).click();
-		await expect(popup(w).locator('[data-row="spend"]')).toContainText("of $4.00 budget");
+		// The popover has no budget field. "See all" opens Settings, Usage, where a budget turns the spend row
+		// into "of $X" with a bar.
+		await expect(popup(w).getByRole("button", { name: "Set a budget" })).toHaveCount(0);
+		await popup(w).getByRole("button", { name: /^See all/ }).click();
+		await expect(popup(w)).toHaveCount(0, { timeout: T });
+		const usage = w.page.locator("#setting-usage-limits");
+		await expect(usage).toBeVisible({ timeout: T });
+		const spend = usage.getByRole("region", { name: "OpenAI" });
+		await spend.getByRole("textbox", { name: "Spending budget in US dollars" }).fill("4");
+		await spend.getByRole("button", { name: "Save" }).click();
+		await expect(spend.locator('[data-row="spend"]')).toContainText("of $4.00 budget", { timeout: T });
 		await shot(w, "limits-budget");
 		await w.page.keyboard.press("Escape");
-		await expect(popup(w)).toHaveCount(0, { timeout: T });
+		await expect(usage).toHaveCount(0, { timeout: T });
 		await expect(indicator(w)).toHaveAttribute("data-context-ring", "high", { timeout: T }); // 3.10 of 4.00 is 78%
 
 		// The ring follows the worst window: 75 percent is amber, 90 is red, and a rejected window reads full.

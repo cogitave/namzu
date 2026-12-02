@@ -287,12 +287,15 @@ test("the home heading does not move when the box grows", { timeout: 280000 }, a
 		// frame: the browser reports a layout shift of the heading if any frame drew it elsewhere.
 		await w.page.evaluate(() => {
 			window.__headingShifts = 0;
-			new PerformanceObserver((list) => {
+			const count = (entries) => {
 				const heading = document.querySelector("[data-composer-heading]");
-				for (const entry of list.getEntries()) {
+				for (const entry of entries) {
 					if (entry.sources?.some((source) => source.node && heading?.contains(source.node))) window.__headingShifts += 1;
 				}
-			}).observe({ type: "layout-shift", buffered: false });
+			};
+			window.__headingObserver = new PerformanceObserver((list) => count(list.getEntries()));
+			window.__headingObserver.observe({ type: "layout-shift", buffered: false });
+			window.__flushHeadingShifts = () => count(window.__headingObserver.takeRecords());
 		});
 		await input.fill("one\ntwo\nthree\nfour");
 		await expect.poll(() => w.page.evaluate(() => document.querySelector('[data-slot="composer-host"]').getBoundingClientRect().height), { timeout: T }).toBeGreaterThan(100);
@@ -300,7 +303,9 @@ test("the home heading does not move when the box grows", { timeout: 280000 }, a
 		const lines = await w.page.evaluate(MEASURE);
 		assert.ok(lines.box.h > rest.box.h, "the box grew");
 		assert.equal(lines.heading.y, rest.heading.y, "the heading did not move with a longer draft");
-		await w.page.waitForTimeout(100); // the browser reports a shift a little after the frame that drew it
+		// The browser queues a shift a little after the frame that drew it: read what it has queued, after two frames.
+		await w.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		await w.page.evaluate(() => window.__flushHeadingShifts());
 		assert.equal(await w.page.evaluate(() => window.__headingShifts), 0, "and no painted frame drew it anywhere else while the box grew");
 		await input.fill("");
 		await expect.poll(() => w.page.evaluate(() => document.querySelector('[data-slot="composer-host"]').getBoundingClientRect().height), { timeout: T }).toBe(44);
@@ -309,8 +314,8 @@ test("the home heading does not move when the box grows", { timeout: 280000 }, a
 		await w.app.evaluate((_electron, path) => {
 			globalThis.__e2eDialog.open = [path];
 		}, join(w.project, "notes.txt"));
-		await w.page.getByRole("button", { name: /Attachments and message settings/ }).click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
 		await expect(w.page.getByText("notes.txt")).toBeVisible({ timeout: T });
 		await settled(w);
 		const attached = await w.page.evaluate(MEASURE);

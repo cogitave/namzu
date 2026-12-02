@@ -9,6 +9,8 @@
 // Scripted model, no paid call, no owner data.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test --test-concurrency=1 e2e/ux-menu-measures.test.mjs
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
 
@@ -89,12 +91,13 @@ const MENUS = {
 		surface: ".model-lineup",
 		open: (p) => p.getByRole("button", { name: /^Model:/ }).click(),
 	},
+	// The plus beside the box opens the Add menu: a menu of items with icons, not the Pal composer's popover.
 	plus: {
-		popup: ".pal-composer-tools",
-		rows: ".pal-composer-attach",
-		trigger: "[aria-label='Attachments and message settings']",
-		surface: ".pal-composer-tools [data-slot=popover-viewport]",
-		open: (p) => p.getByRole("button", { name: "Attachments and message settings" }).click(),
+		popup: ".composer-add-popup",
+		rows: ".composer-add-popup > .menu-item",
+		// The menu hangs 6 above the whole box (its anchor), not above the plus inside it.
+		trigger: "[data-slot=composer-host]",
+		open: (p) => p.getByRole("button", { name: "Add", exact: true }).click(),
 	},
 	project: {
 		popup: ".conversation-actions-popup",
@@ -137,7 +140,7 @@ async function open(w, name) {
 
 async function close(w) {
 	await w.page.keyboard.press("Escape");
-	await expect(w.page.locator("[role=menu], .composer-permission-menu, .model-picker-popup, .pal-composer-tools, .composer-project-popup")).toHaveCount(0, { timeout: T });
+	await expect(w.page.locator("[role=menu], .composer-permission-menu, .model-picker-popup, .composer-add-popup, .composer-project-popup")).toHaveCount(0, { timeout: T });
 }
 
 const near = (actual, want, label) => assert.ok(Math.abs(actual - want) <= 0.5, `${label}: ${actual} is not ${want}`);
@@ -184,7 +187,8 @@ for (const [width, height] of SIZES) {
 					assert.ok(row.lines >= 1, `${label("permission")}: "${row.text}" has a description`);
 					near(row.h, 46 + 18 * (row.lines - 1), `${label("permission")}: "${row.text}" height for ${row.lines} description line(s)`);
 				}
-				// The title is a 25 px block and the chosen row's check is 9 from its right edge.
+				// The title is a 25 px block and the chosen row's check is 27 from its right edge: 9 for the row's inset and
+				// 18 for the shortcut number that now sits at the edge, after the check (composer-settings.css).
 				const caption = await w.page.evaluate(() => document.querySelector(".composer-permission-title").getBoundingClientRect().height);
 				near(caption, 25, `${label("permission")}: the caption block`);
 				const check = await w.page.evaluate(() => {
@@ -196,7 +200,7 @@ for (const [width, height] of SIZES) {
 					return { fromEdge: row.getBoundingClientRect().right - c.right, line: c.top >= l.top - 2 && c.bottom <= l.bottom + 2 };
 				});
 				assert.ok(check, "the chosen row carries a check");
-				near(check.fromEdge, 9, `${label("permission")}: the check from the row's right edge`);
+				near(check.fromEdge, 27, `${label("permission")}: the check from the row's right edge`);
 				assert.ok(check.line, `${label("permission")}: the check sits on the title's line`);
 				// While the menu is open the control carries a fill (8 percent of the text colour).
 				assert.match(permission.trigger.fill, /0\.08\)?$/, `${label("permission")}: the open control carries an 8 percent fill`);
@@ -216,7 +220,8 @@ for (const [width, height] of SIZES) {
 					const r = document.querySelector(".model-picker-checked")?.closest(".model-picker-row")?.getBoundingClientRect();
 					return c && r ? r.right - c.right : null;
 				});
-				near(pickerCheck, 9, `${label("model")}: the check from the row's right edge`);
+				// 9 for the row's inset and 18 for the shortcut number after the check (model-picker.css).
+				near(pickerCheck, 27, `${label("model")}: the check from the row's right edge`);
 				const textStart = await w.page.evaluate(() => {
 					const row = document.querySelector(".model-picker-row");
 					const name = row.querySelector(".model-picker-name span");
@@ -229,12 +234,10 @@ for (const [width, height] of SIZES) {
 				const plus = await open(w, "plus");
 				checkSurface(plus, label("plus"));
 				checkOffset(plus, label("plus"));
-				near(plus.rows[0].h, 28, `${label("plus")}: the attach row`);
+				near(plus.rows[0].h, 28, `${label("plus")}: the first row (Add files or photos)`);
 				const labelStart = await w.page.evaluate(() => {
-					const row = document.querySelector(".pal-composer-attach");
-					const range = document.createRange();
-					range.selectNodeContents([...row.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim()));
-					return range.getBoundingClientRect().left - row.getBoundingClientRect().left;
+					const row = document.querySelector(".composer-add-popup > .menu-item");
+					return row.querySelector(".menu-label").getBoundingClientRect().left - row.getBoundingClientRect().left;
 				});
 				near(labelStart, 38, `${label("plus")}: a row with an icon starts its label 38 in`);
 				await close(w);
@@ -311,7 +314,11 @@ for (const [width, height] of SIZES) {
 }
 
 test("a confirm dialog is 400 wide with padding 16, a 15 title, a 14 body, buttons 28 and 50 percent black behind it", { timeout: 280000 }, async () => {
-	const w = await createWorld({ rules: [{ match: /hello/, steps: [{ text: "Hello there." }] }] });
+	// Full access is on offer only after the person opts in, in their own config file.
+	const w = await createWorld({
+		rules: [{ match: /hello/, steps: [{ text: "Hello there." }] }],
+		seed: (world) => writeFileSync(join(world.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n"),
+	});
 	let failed = true;
 	try {
 		await launch(w);

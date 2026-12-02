@@ -108,6 +108,34 @@ describe('systemd', () => {
 		expect(readManifest(sb.paths)).toBeDefined()
 	})
 
+	it('a failed re-install leaves the pin on what the supervisor still starts', async () => {
+		let fail = false
+		const run: CommandRunner = async (_cmd, args) => ({
+			code: fail && args.includes('enable') ? 1 : 0,
+			stdout: args.includes('show') ? 'LoadState=not-found' : '',
+			stderr: fail && args.includes('enable') ? 'boom' : '',
+		})
+		const ctx = {
+			paths: sb.paths,
+			run,
+			env: { XDG_CONFIG_HOME: join(sb.root, 'config') },
+			version: 'test',
+		}
+		const request = (bin: string) => ({
+			platform: 'systemd-user' as const,
+			name: 'namzu-test-pin',
+			program: { node: process.execPath, bin, namzuHome: sb.home },
+		})
+		await installService(ctx, request('/x/old.js'))
+		fail = true
+		const again = await installService(ctx, request('/y/new.js'))
+		expect(again.problems.length).toBeGreaterThan(0)
+		expect(readManifest(sb.paths)?.binPath).toBe('/x/old.js')
+		fail = false
+		await installService(ctx, request('/y/new.js'))
+		expect(readManifest(sb.paths)?.binPath).toBe('/y/new.js')
+	})
+
 	it('refuses a CLI running from the npx cache', async () => {
 		expect(isEphemeralBin('/home/a/.npm/_npx/123/node_modules/@namzu/cli/dist/bin.js')).toBe(true)
 		const run: CommandRunner = async () => ({ code: 0, stdout: '', stderr: '' })

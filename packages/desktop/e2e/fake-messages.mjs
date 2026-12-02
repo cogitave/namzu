@@ -12,6 +12,7 @@ import { failureHeaders } from "./fake-failure.mjs";
 
 export async function startFakeMessages(rules = [], options = {}) {
 	const requests = [];
+	const sideRequests = [];
 	const server = createServer((req, res) => {
 		let body = "";
 		req.on("data", (c) => {
@@ -37,6 +38,21 @@ export async function startFakeMessages(rules = [], options = {}) {
 				return;
 			}
 			const parsed = body ? JSON.parse(body) : {};
+			// The host's own small side requests (naming the conversation, writing a commit message, resolving a
+			// history search) are answered apart and are not the person's turns: a flow counts its turns in
+			// `requests`. A title or commit message is refused, so the first words of the prompt stay the title.
+			const side = sideKind(parsed);
+			if (side) {
+				sideRequests.push({ kind: side, request: parsed });
+				respond(
+					res,
+					parsed,
+					side === "history"
+						? { text: '{"mode":"direct","time":"unspecified","termIds":[],"basis":[]}' }
+						: { status: 400, body: JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "No side answer is scripted." } }) },
+				);
+				return;
+			}
 			requests.push(parsed);
 			const refusal = refuse(parsed.messages ?? []);
 			if (refusal) {
@@ -57,6 +73,7 @@ export async function startFakeMessages(rules = [], options = {}) {
 	return {
 		url: `http://127.0.0.1:${port}`,
 		requests,
+		sideRequests,
 		rules,
 		close: () =>
 			new Promise((r) => {
@@ -64,6 +81,17 @@ export async function startFakeMessages(rules = [], options = {}) {
 				server.close(r);
 			}),
 	};
+}
+
+/** Which side request this is, by the instruction it carries; `undefined` for the person's own turn. */
+function sideKind(request) {
+	const text = [request.system, ...(request.messages ?? []).map((m) => m.content)]
+		.map((c) => (typeof c === "string" ? c : (c ?? []).map((b) => b.text ?? "").join("")))
+		.join("\n");
+	if (text.includes("Resolve a conversation-history search query")) return "history";
+	if (text.includes("You name a conversation so a person can pick it out")) return "title";
+	if (text.includes("You write a Git commit message")) return "commit";
+	return undefined;
 }
 
 const blocks = (c) => (typeof c === "string" ? [{ type: "text", text: c }] : (c ?? []));
@@ -100,7 +128,9 @@ function pick(rules, messages) {
 		const prompt = blocks(messages[i].content)
 			.filter((b) => b.type === "text")
 			.map((b) => b.text)
-			.join("");
+			.join("")
+			// The first message of a conversation carries the time it was sent, as its own first line.
+			.replace(/^\[Sent at [^\]\n]*\]\n/, "");
 		// The host's own reminders ride along as user messages and are not the person's prompt.
 		if (!prompt || prompt.startsWith("<system-reminder")) continue;
 		const toolResults = messages

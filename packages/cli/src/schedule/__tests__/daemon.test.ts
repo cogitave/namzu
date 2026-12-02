@@ -10,6 +10,8 @@ import { readdirSync } from 'node:fs'
 import { DiskSessionLeaseStore, NOOP_LOGGER } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildJob, confirmJob } from '../build.js'
+import { confirmCommand, editCommand } from '../commands/add.js'
+import { pauseJob } from '../commands/lifecycle.js'
 import {
 	type DaemonNotice,
 	EXIT_STOP_REQUESTED,
@@ -24,7 +26,10 @@ import { foldHistory, readHistory } from '../store/history.js'
 import { createJob, deleteJob, readJob } from '../store/jobs.js'
 import { readState } from '../store/state.js'
 import type { ScheduleRunResult, ScheduleRunStatus } from '../types.js'
-import { type Sandbox, confirmedJob, jobRequest, sandbox } from './fixtures.js'
+import { type Sandbox, confirmedJob, jobRequest, recordingContext, sandbox } from './fixtures.js'
+
+// A person at a terminal answers yes; nothing here reads a real prompt.
+vi.mock('../commands/confirm-prompt.js', () => ({ askYesNo: async () => true }))
 
 let sb: Sandbox
 let clock: number
@@ -262,6 +267,114 @@ describe('failures', () => {
 		const bodies = notices.map((n) => n.body)
 		expect(bodies.filter((b) => b.startsWith('failed'))).toHaveLength(1)
 		expect(bodies.some((b) => /paused after 5 failed runs/.test(b))).toBe(true)
+	})
+
+	describe('a person who says "try again" starts the failure streak over', () => {
+		const PAUSE_AFTER = 5
+
+		/**
+		 * Tick the fake clock until the job has failed `n` more runs. A tick right
+		 * after a resume, edit or confirm only re-reads the job and may not fire, so
+		 * the loop counts failures, not ticks; the bound is a tick count, not time.
+		 */
+		async function failTimes(d: ScheduleDaemon, id: string, n: number): Promise<void> {
+			const target = readState(sb.paths, id).counters.failures + n
+			for (let i = 0; i < 20 && readState(sb.paths, id).counters.failures < target; i++) {
+				// pauseJob and the commands stamp state with the real date, which is ahead
+				// of the fake clock; follow the scheduled time rather than waiting for it.
+				const next = Date.parse(readState(sb.paths, id).nextFireAt ?? '')
+				clock = Math.max(clock + 60_000, Number.isNaN(next) ? 0 : next)
+				await d.tick()
+				await settle(d)
+				if (readJob(sb.paths, id)?.state !== 'active') break
+			}
+		}
+
+		async function atTerminal<T>(run: () => Promise<T>): Promise<T> {
+			const saved = [process.stdin.isTTY, process.stderr.isTTY]
+			process.stdin.isTTY = true
+			process.stderr.isTTY = true
+			try {
+				return await run()
+			} finally {
+				process.stdin.isTTY = saved[0] as boolean
+				process.stderr.isTTY = saved[1] as boolean
+			}
+		}
+
+		const state = (id: string) => readState(sb.paths, id)
+		const stored = (id: string) => readJob(sb.paths, id)
+
+		async function setup() {
+			outcome = () => ({ status: 'failed', reason: 'token_budget', exitCode: 1 })
+			const job = confirmedJob(sb, { when: 'every 1m' }, new Date(clock))
+			const d = daemon()
+			await d.claimOwnership()
+			return { job, d }
+		}
+
+		it('a resume after the pause: one failure keeps it active, then a full streak pauses it again', async () => {
+			const { job, d } = await setup()
+			await failTimes(d, job.id, PAUSE_AFTER)
+			expect(stored(job.id)?.pausedBy).toBe('auto-failure-streak')
+			expect(state(job.id).counters.failureStreak).toBe(PAUSE_AFTER)
+
+			expect(pauseJob(sb.paths, job.id, true).ok).toBe(true)
+			expect(state(job.id).counters.failureStreak).toBe(0)
+			// The lifetime count is history and stays.
+			expect(state(job.id).counters.failures).toBe(PAUSE_AFTER)
+
+			await failTimes(d, job.id, 1)
+			expect(stored(job.id)?.state).toBe('active')
+			expect(state(job.id).counters.failureStreak).toBe(1)
+
+			await failTimes(d, job.id, PAUSE_AFTER - 1)
+			expect(stored(job.id)?.state).toBe('paused')
+			expect(stored(job.id)?.pausedBy).toBe('auto-failure-streak')
+		})
+
+		it('a resume with no new failure leaves the job active', async () => {
+			const { job, d } = await setup()
+			await failTimes(d, job.id, PAUSE_AFTER)
+			outcome = () => ({ status: 'completed', summary: 'done' })
+			pauseJob(sb.paths, job.id, true)
+			await failTimes(d, job.id, 3)
+			expect(stored(job.id)?.state).toBe('active')
+			expect(state(job.id).counters.failureStreak).toBe(0)
+		})
+
+		it('an edit starts the count over', async () => {
+			const { job, d } = await setup()
+			await failTimes(d, job.id, PAUSE_AFTER - 1)
+			expect(state(job.id).counters.failureStreak).toBe(PAUSE_AFTER - 1)
+
+			const code = await atTerminal(() =>
+				editCommand(recordingContext(), [job.name, '--home', sb.home, '--prompt', 'try it again']),
+			)
+			expect(code).toBe(0)
+			expect(state(job.id).counters.failureStreak).toBe(0)
+
+			await failTimes(d, job.id, 1)
+			expect(stored(job.id)?.state).toBe('active')
+			await failTimes(d, job.id, PAUSE_AFTER - 1)
+			expect(stored(job.id)?.pausedBy).toBe('auto-failure-streak')
+		})
+
+		it('a confirm starts the count over', async () => {
+			const { job, d } = await setup()
+			await failTimes(d, job.id, PAUSE_AFTER - 1)
+
+			const code = await atTerminal(() =>
+				confirmCommand(recordingContext(), [job.name, '--home', sb.home]),
+			)
+			expect(code).toBe(0)
+			expect(state(job.id).counters.failureStreak).toBe(0)
+
+			await failTimes(d, job.id, 1)
+			expect(stored(job.id)?.state).toBe('active')
+			await failTimes(d, job.id, PAUSE_AFTER - 1)
+			expect(stored(job.id)?.pausedBy).toBe('auto-failure-streak')
+		})
 	})
 
 	it('surfaces a run that needs a person as a failure is: told once, counted, and the job paused', async () => {

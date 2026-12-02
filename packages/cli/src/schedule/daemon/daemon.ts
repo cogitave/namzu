@@ -34,7 +34,9 @@
  *
  * Every tick compares the installed CLI with the one this daemon started
  * from. On a change it stops dispatching, waits for the runs it started and
- * exits 0; the supervisor starts the new code.
+ * exits 0; the supervisor starts the new code. The service manifest naming
+ * another entry point (`schedule service install` run from a new copy of the
+ * CLI) counts the same, see `pinned.ts`.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -149,6 +151,11 @@ export interface DaemonOptions {
 	readonly notify: (notice: DaemonNotice) => Promise<void>
 	/** The installed CLI, cheaply: a change means an upgrade happened. */
 	readonly fingerprint: () => string
+	/**
+	 * The service now pins another entry point than the one this daemon runs:
+	 * treated like an upgrade. Never throws; absent means no service to follow.
+	 */
+	readonly repinned?: () => boolean
 	readonly now?: () => number
 	readonly monotonic?: () => number
 	readonly tickMs?: number
@@ -626,12 +633,21 @@ export class ScheduleDaemon {
 
 	async #tick(): Promise<void> {
 		this.#observeClock()
-		if (!this.#draining && this.#o.fingerprint() !== this.#startFingerprint) {
-			this.#o.log.info('installed CLI changed; draining for a restart', {
-				'namzu.schedule.epoch': this.#o.epoch,
-			})
-			this.#draining = true
-			this.#persistManual()
+		if (!this.#draining) {
+			const reason =
+				this.#o.fingerprint() !== this.#startFingerprint
+					? 'installed CLI changed'
+					: this.#o.repinned?.()
+						? 'service now names another entry point'
+						: undefined
+			if (reason) {
+				this.#o.log.info('installed CLI or service entry point changed; draining for a restart', {
+					'namzu.schedule.epoch': this.#o.epoch,
+					'namzu.schedule.drain_reason': reason,
+				})
+				this.#draining = true
+				this.#persistManual()
+			}
 		}
 		const now = this.#now()
 		const { jobs, errors } = listJobs(this.#o.paths)

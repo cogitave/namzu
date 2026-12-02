@@ -241,7 +241,7 @@ async function startRegistry() {
 
 /**
  * The second engine is where its own installer puts it (`~/.local/bin`) unless the flow says it lives elsewhere.
- * `codex` is an Installed with npm: PATH holds a symlink into its package folder under node_modules.
+ * `codex` is installed from the npm package list: PATH holds a symlink into its package folder under node_modules.
  */
 function updateFlow(name, options, body) {
 	test(name, { timeout: 240000 }, async () => {
@@ -301,9 +301,11 @@ const termScreen = (w) =>
 		return id ? (window.__namzuTerminals?.text(id) ?? "") : "";
 	});
 const row = (w, id) => w.page.locator(`#setting-engine-${id}`);
-const railBadge = (w) => w.page.getByRole("button", { name: /^Updates available\. Open Settings to update/ });
+const railBadge = (w) => w.page.getByRole("button", { name: /^Updates available for .*\. Open Settings to update\.$/ });
 const openUpdates = async (w) => {
-	await w.page.getByRole("button", { name: "Settings", exact: true }).click();
+	// Settings is a dialog over the app: when it is already open there is no Settings button to press.
+	if ((await w.page.getByRole("navigation", { name: "Settings sections" }).count()) === 0)
+		await w.page.getByRole("button", { name: "Settings", exact: true }).click();
 	await w.page.getByRole("button", { name: "Updates", exact: true }).click();
 	await expect(w.page.getByRole("heading", { name: "Programs Namzu works with" })).toBeVisible({
 		timeout: T,
@@ -343,7 +345,7 @@ updateFlow(
 		w.registry.status = 200;
 		await w.page.getByRole("button", { name: /^Check (for updates|the programs)$/ }).click();
 		await expect(railBadge(w)).toHaveAccessibleName(
-			"Updates available. Open Settings to update Codex CLI and Claude Code",
+			"Updates available for Codex CLI and Claude Code. Open Settings to update.",
 			{ timeout: T },
 		);
 		// The launch toast names each new version once, with an action that opens Settings ▸ Updates.
@@ -354,16 +356,16 @@ updateFlow(
 		await expect(w.page.getByText("Codex CLI 0.162.0 is available")).toHaveCount(0);
 		await shot(w, "updates-badge-and-toast");
 		await expect(row(w, "codex-cli")).toContainText("0.154.0 → 0.162.0");
-		await expect(row(w, "codex-cli")).toContainText("Installed with npm");
+		await expect(row(w, "codex-cli")).toContainText("Installed from the npm package list");
 		await expect(row(w, "claude-code")).toContainText("2.1.290 → 2.1.295");
 		await expect(row(w, "claude-code")).toContainText("Installed by its own installer");
 		// A `namzu` the machine has on PATH is read like the others; without one the bundled command line says it updates with the app.
 		await expect(row(w, "namzu-cli")).toContainText("Up to date");
 		await shot(w, "updates-settings");
 		// The engine view of the model popup carries a quiet note for the programs that are behind, and not for Namzu itself.
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		await closeSettings(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
-		await w.page.getByRole("button", { name: /gpt-e2e-1|gpt-e2e-0/ }).first().click();
+		await trigger(w).click();
 		await openEngineView(w.page);
 		await expect(w.page.getByRole("radio", { name: /Codex CLI/ })).toContainText("Update available (0.162.0)");
 		await expect(w.page.getByRole("radio", { name: "Claude Code" })).toContainText("Update available (2.1.295)");
@@ -406,11 +408,14 @@ updateFlow(
 		await openUpdates(w);
 		await expect(row(w, "codex-cli")).toContainText("0.162.0");
 		await expect(row(w, "codex-cli")).toContainText("Up to date");
-		await expect(row(w, "codex-cli")).toContainText("Installed with npm · Open conversations use the new version after they restart.");
+		await expect(row(w, "codex-cli")).toContainText("Installed from the npm package list · Open conversations use the new version after they restart.");
 		await expect(row(w, "codex-cli").getByRole("button")).toHaveCount(0);
+		// The rail is behind the Settings dialog: read its badge from the app, then come back.
+		await closeSettings(w);
 		await expect(railBadge(w)).toHaveAccessibleName(
-			"Updates available. Open Settings to update Claude Code",
+			"Updates available for Claude Code. Open Settings to update.",
 		);
+		await openUpdates(w);
 		await shot(w, "updates-settings-after");
 		// The same page in the light theme.
 		await w.page.evaluate(() => {
@@ -426,9 +431,9 @@ updateFlow(
 		await expect(w.page.locator("html")).toHaveClass(/dark/);
 		// The model list is asked of the new build: the old build's stored list is gone, so the picker
 		// shows what the updated program lists.
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		// Closing Settings returns to the conversation the flow chose Codex in, which is still on Codex.
+		await closeSettings(w);
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
-		await chooseCodex(w);
 		await expect(trigger(w)).toHaveAccessibleName(/Fake Sol/, { timeout: T });
 		await trigger(w).click();
 		await expect(w.page.getByRole("radio", { name: /Fake Nova/ })).toBeVisible({ timeout: T });
@@ -437,10 +442,16 @@ updateFlow(
 	},
 );
 
+/** Settings is a dialog over the app: closing it is the way back to the conversation. */
+async function closeSettings(w) {
+	await w.page.getByRole("button", { name: "Close settings", exact: true }).click();
+	await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0, { timeout: T });
+}
+
 /** An update runs in a terminal tab behind Settings; open the newest tab to read its output. */
 async function showUpdateOutput(w) {
 	await expect(termTabs(w).first()).toBeAttached({ timeout: T });
-	await w.page.getByRole("button", { name: "Home", exact: true }).click();
+	await closeSettings(w);
 	await termTabs(w).last().getByRole("tab").click();
 }
 
@@ -448,7 +459,9 @@ async function showUpdateOutput(w) {
 async function checkNow(w) {
 	await openUpdates(w);
 	await w.page.getByRole("button", { name: /^Check (for updates|the programs)$/ }).click();
-	await expect(railBadge(w)).toBeVisible({ timeout: T });
+	// The rows have read the registry: that is the signal. (The rail's badge is for what the person has not seen yet,
+	// and the Updates page is where they are looking.)
+	await expect(row(w, "codex-cli")).toContainText("Update available", { timeout: T });
 }
 
 /** An engine's own terminal, as the composer's CLI switch opens it. */
@@ -479,7 +492,7 @@ updateFlow(
 		const live = await openEngineTerminal(w, "codex-cli");
 		await expect(termTabs(w)).toHaveCount(1, { timeout: T });
 		// Settings is in front; the engine's own terminal is behind it in the strip.
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		await closeSettings(w);
 		await termTabs(w).first().getByRole("tab").click();
 		await expect.poll(() => termScreen(w), { timeout: T }).toContain("fake codex terminal app");
 		await openUpdates(w);
