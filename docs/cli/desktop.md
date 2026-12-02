@@ -404,12 +404,13 @@ unsigned NSIS installer, without the Pal computer image. Then `install-smoke` ru
    (bounded) and checks the install folder, `resources/app.asar`, `resources/cli`, the uninstaller and the
    per-user uninstall entry;
 2. starts the installed `Namzu.exe` with a throwaway `NAMZU_HOME`, `NAMZU_NETWORK=off` and one saved
-   project folder in `projects.json`, so the engine starts with no click and no key;
+   project folder in `projects.json`, so the engine starts with no click and no key. Before that it asks
+   the installed engine for the Pal list directly (`acp --desktop`, `namzu/pals/list`, another throwaway
+   home) and fails with the engine's own message if the answer is an error instead of an empty list;
 3. polls the app's own log, `%APPDATA%\Namzu\logs\desktop.ndjson`, up to 240 seconds, until it holds
    `window_shown`, `cli_started` and `engine_ready`. Each poll fails the run at once if the process has
    exited, if the log holds `startup_failed`, `unhandled_error`, `ipc_failed`, `cli_closed`,
-   `cli_transport_failed` (an `ipc_failed` for the Pal list refused with `authentication-failed` is the signed-out
-   app working as designed and is let through), `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
+   `cli_transport_failed`, `renderer_load_failed`, `renderer_process_gone`, `renderer_failed` or
    `project_restore_failed`, or if an error dialog of the app or Windows Error Reporting is on screen;
 4. takes a screenshot of the window, closes the window, stops the app by its process id if it does not
    exit by itself, and checks the log has no `unhandled_error` or `shutdown_failed`;
