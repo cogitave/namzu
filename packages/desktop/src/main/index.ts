@@ -187,7 +187,6 @@ import { SHOW_TABS_MENU_ID, showTabsMenuItem, tabMenuItems } from './tab-menu.js
 import { TerminalHostClient } from './terminal-client.js'
 import { engineHost, findProgram, shellEnvironment } from './terminal-env.js'
 import { TerminalHub } from './terminal-hub.js'
-import { unsentOfTab } from './unsent-tab.js'
 import { TerminalTabStore } from './terminal-tab-store.js'
 import { productTitle, testProfileName } from './test-profile.js'
 import { TrayController } from './tray-controller.js'
@@ -195,6 +194,7 @@ import { trayRepresentations, trayTheme } from './tray-icons.js'
 import { paintTestMark } from './tray-mark.js'
 import { EngineTrustList } from './trust-list.js'
 import { TrustedFolderStore, createFolderTrustGuard } from './trusted-folders.js'
+import { unsentOfTab } from './unsent-tab.js'
 import { clearInstalledPending } from './updater-cache.js'
 import {
 	type AutoUpdaterLike,
