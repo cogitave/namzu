@@ -111,15 +111,24 @@ export class MCPReconnectSupervisor {
 	private stopped = false
 	private inFlight = false
 	/**
+	 * The most recent `connect()` call this supervisor made.
+	 *
+	 * `connect()` cannot be cancelled, so an attempt the deadline abandoned
+	 * may settle after a newer one has started. The number tells the late
+	 * completion whether the client is still its to close: a newer attempt
+	 * owns whatever the client is doing by then.
+	 */
+	private latestAttempt = 0
+	/**
 	 * Attempts the deadline cut off that are still running.
 	 *
 	 * `connect()` takes no signal, so an attempt that outlasts the window
 	 * cannot be cancelled: it keeps running after the supervisor has already
-	 * reported the server gone. The lifecycle events it may emit when it
-	 * finally settles describe that abandoned attempt, not a fresh outage —
-	 * the client is not connected while it is out — so the listener leaves
-	 * them alone rather than opening a second window on the strength of the
-	 * first one's late failure.
+	 * reported the server gone. The deadline closes the transport it opened
+	 * and a late completion is closed again; the lifecycle events either
+	 * close emits describe that abandoned attempt, not a fresh outage, so the
+	 * listener leaves them alone rather than opening a second window on the
+	 * strength of the first one's retirement.
 	 */
 	private abandoned = 0
 	private timer?: ReturnType<typeof setTimeout>
@@ -280,13 +289,23 @@ export class MCPReconnectSupervisor {
 	 * still down, or a socket that accepts and never answers, leaves
 	 * `connect()` pending with nothing to time it out. Awaiting it directly
 	 * would put the deadline behind the attempt, and the host would never be
-	 * told the window ended. The timer below ends the wait at `deadlineAt`;
-	 * the attempt itself cannot be cancelled, so it is left to settle behind
-	 * the report and `abandoned` keeps its lifecycle event from being read as
-	 * a new outage.
+	 * told the window ended.
+	 *
+	 * The deadline RETIRES the attempt, it does not merely stop waiting for
+	 * it. `connect()` takes no signal, so the transport it opened keeps
+	 * going: closing the client at the deadline rejects a handshake that is
+	 * still waiting, and a completion that answers past the cutoff anyway is
+	 * closed once more. Without that, the abandoned handshake would publish a
+	 * connection (`mcp_client_connected`, a client that answers tool calls)
+	 * over a server the host has just been told is gone — carrying the tool
+	 * snapshot of the connection that dropped, because the recovery never ran
+	 * the discovery a reconnect needs. `abandoned` keeps either close from
+	 * reading as a fresh outage, and `latestAttempt` keeps this attempt from
+	 * closing a client a newer one has taken over.
 	 */
 	private connectWithin(deadlineAt: number): Promise<'connected' | 'failed' | 'expired'> {
-		const attempt = this.client.connect().then(
+		const attempt = ++this.latestAttempt
+		const connecting = this.client.connect().then(
 			() => 'connected' as const,
 			() => 'failed' as const,
 		)
@@ -295,21 +314,41 @@ export class MCPReconnectSupervisor {
 			timer = setTimeout(
 				() => {
 					this.abandoned++
-					void attempt.then((outcome) => {
-						this.abandoned--
-						// Teardown still owns the transport. A success that
-						// lands after the stop gets the same second close the
-						// direct path gives it; without that, the attempt the
-						// deadline abandoned would leave the client connected
-						// after the host closed it.
-						if (outcome === 'connected' && this.stopped) this.closeLateConnection()
+					void connecting.then(async (outcome) => {
+						try {
+							// A newer attempt owns the client by now; whatever
+							// connected there is not this attempt's to close.
+							if (outcome !== 'connected' || attempt !== this.latestAttempt) return
+							// Teardown still owns the transport: a success that
+							// lands after the stop gets the same second close the
+							// direct path gives it.
+							if (this.stopped) {
+								this.closeLateConnection()
+								return
+							}
+							// The transport answered past the cutoff, so the
+							// deadline's close did not stop it. Close it again:
+							// the host was told this server is gone and the
+							// recovery never refreshed the tool snapshot.
+							await this.client.disconnect().catch(() => {})
+						} finally {
+							this.abandoned--
+						}
 					})
+					// Retire the transport the attempt opened, so a handshake
+					// still waiting cannot publish a connection later. A client
+					// some other connection already restored by hand is not
+					// this attempt's to close, and a stopped supervisor leaves
+					// the teardown to its host.
+					if (!this.stopped && attempt === this.latestAttempt && !this.client.isConnected()) {
+						void this.client.disconnect().catch(() => {})
+					}
 					resolve('expired')
 				},
 				Math.max(0, deadlineAt - Date.now()),
 			)
 		})
-		return Promise.race([attempt, deadline]).finally(() => {
+		return Promise.race([connecting, deadline]).finally(() => {
 			if (timer) clearTimeout(timer)
 		})
 	}

@@ -32,16 +32,27 @@ type Listener = (event: { type: string; clientId?: string; error?: string }) => 
 
 function fakeClient(connect: () => Promise<unknown>) {
 	const listeners: Listener[] = []
+	/** The lifecycle events the client published, in order. */
+	const lifecycle: string[] = []
 	let connected = true
+	const emit = (type: string): void => {
+		lifecycle.push(type)
+		for (const l of [...listeners]) l({ type })
+	}
 	const disconnect = vi.fn(async () => {
 		connected = false
+		emit('mcp_client_disconnected')
 	})
 	return {
 		client: {
 			isConnected: () => connected,
 			connect: async () => {
 				await connect()
+				// A transport that answers publishes a connection even when the
+				// deadline already retired it: this is the case the supervisor
+				// has to close a second time.
 				connected = true
+				emit('mcp_client_connected')
 			},
 			disconnect,
 			onLifecycle: (l: Listener) => {
@@ -55,8 +66,9 @@ function fakeClient(connect: () => Promise<unknown>) {
 		/** What the transport does when it dies. */
 		drop(type = 'mcp_client_disconnected') {
 			connected = false
-			for (const l of [...listeners]) l({ type })
+			emit(type)
 		},
+		lifecycle,
 		listenerCount: () => listeners.length,
 		disconnect,
 	}
@@ -362,13 +374,17 @@ describe('a transport that drops is reconnected', () => {
 		expect(gaveUp).toHaveBeenCalledWith(1)
 	})
 
-	it('ends a connection attempt still in flight at the deadline', async () => {
+	it('retires an attempt still in flight at the deadline so it cannot publish a connection', async () => {
 		// A handshake to a server whose network is still down does not
 		// necessarily fail — it waits. Awaiting it unconditionally puts the
 		// deadline behind the attempt and withholds the report for as long as
 		// the socket holds, which is forever when nothing ever answers. The
 		// window has to end the attempt, and a completion that lands after it
 		// must not read as a reconnect over a server the host was told is gone.
+		//
+		// Ending the WAIT is not enough: the transport keeps going, and a
+		// handshake that answers past the cutoff would publish a connection
+		// the recovery never refreshed. So the deadline retires it.
 		let finishConnect: (() => void) | undefined
 		const connect = vi.fn(
 			() =>
@@ -378,7 +394,7 @@ describe('a transport that drops is reconnected', () => {
 		)
 		const onReconnected = vi.fn()
 		const gaveUp = vi.fn()
-		const { client, drop } = fakeClient(connect)
+		const { client, drop, disconnect, lifecycle } = fakeClient(connect)
 		new MCPReconnectSupervisor(client, {
 			initialDelayMs: 10,
 			maxElapsedMs: 25,
@@ -387,8 +403,10 @@ describe('a transport that drops is reconnected', () => {
 		}).start()
 
 		drop()
+		lifecycle.length = 0
 		await vi.advanceTimersByTimeAsync(10)
 		expect(connect).toHaveBeenCalledTimes(1)
+		expect(client.isConnected(), 'the attempt is in flight, not connected').toBe(false)
 
 		// The attempt is still out at the cutoff. Against a supervisor that
 		// awaits it, nothing is reported here or ever.
@@ -398,10 +416,24 @@ describe('a transport that drops is reconnected', () => {
 		expect(gaveUp).toHaveBeenCalledTimes(1)
 		expect(gaveUp).toHaveBeenCalledWith(1)
 
-		// The abandoned attempt completes late. It cannot publish a reconnect,
-		// and its settlement does not open a second window.
+		// The deadline closed the transport it opened instead of leaving it
+		// out, so the client is not left live next to a report saying the
+		// server is gone.
+		expect(disconnect).toHaveBeenCalledTimes(1)
+		expect(client.isConnected()).toBe(false)
+
+		// The abandoned attempt completes late anyway, as a transport that
+		// ignored the close does. It still cannot publish a connection, and
+		// its settlement does not open a second window.
+		lifecycle.length = 0
 		finishConnect?.()
-		await vi.advanceTimersByTimeAsync(60_000)
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(client.isConnected(), 'the abandoned handshake left a live client').toBe(false)
+		expect(lifecycle, 'the late connection was not closed').toEqual([
+			'mcp_client_connected',
+			'mcp_client_disconnected',
+		])
 		expect(onReconnected).not.toHaveBeenCalled()
 		expect(gaveUp).toHaveBeenCalledTimes(1)
 		expect(connect).toHaveBeenCalledTimes(1)
