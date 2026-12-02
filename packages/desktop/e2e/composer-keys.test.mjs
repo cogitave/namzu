@@ -18,7 +18,8 @@ const flat = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) =>
 const typed = (request) =>
 	(request.messages ?? [])
 		.filter((m) => m.role === "user")
-		.map((m) => flat(m.content))
+		// The first message of a conversation carries the time it was sent, as its own first line.
+		.map((m) => flat(m.content).replace(/^\[Sent at [^\]\n]*\]\n/, ""))
 		.filter((t) => /^(ilk|ikinci|ucuncu|dorduncu|yarim|ime|onay)/.test(t));
 /** How many model requests carried this message as their newest user message. */
 const startedWith = (w, text) => w.model.requests.filter((r) => typed(r).at(-1) === text).length;
@@ -132,7 +133,9 @@ flow("Ctrl+Enter holds a message for after the reply and Enter steers it into th
 	await w.page.getByRole("button", { name: "Send message" }).click();
 	await expect.poll(() => w.model.requests.length, { timeout: T }).toBeGreaterThanOrEqual(1);
 	// The empty box teaches both keys while a reply runs.
-	await expect(box(w)).toHaveAttribute("placeholder", /Enter sends now · (Ctrl|Cmd)\+Enter or Tab sends after this reply/);
+	// The short hint is the placeholder; the box's tooltip carries the whole sentence (composer-input.ts).
+	await expect(box(w)).toHaveAttribute("placeholder", /^(Ctrl|Cmd)\+Enter to queue$/);
+	await expect(box(w)).toHaveAttribute("title", /Enter sends now · (Ctrl|Cmd)\+Enter or Tab sends after this reply/);
 	await shot(w, "keys-placeholder");
 	await box(w).fill("ucuncu-mesaj");
 	await box(w).press("Control+Enter");

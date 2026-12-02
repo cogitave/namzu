@@ -43,6 +43,7 @@
   "ux-settings-measures.test.mjs": "2 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "ux-settings-visual.test.mjs": "6 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for  getByRole('img', { name: 'Namzu', exact: true })",
   "ux-shell-cells.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
+  "ux-side-panels.test.mjs": "7 flow(s) measure the retired side panel (.jobs-panel, .changes-bar, a 60 and 40 percent share, a 7 px seam, an Activity tab); the panes are now tiles of the pane grid (pane-grid.ts, drawn by pane-grid-view.tsx: a Changes, Files, Browser or Background tasks section with its own header, columns and drag rules), so the file needs rewriting as a pane-grid measures test, not a label update; the arithmetic itself is covered by src/renderer/pane-grid.test.ts",
   "ux-sidebar-edge.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: see the run log",
   "ux-sidebar-tabs-terminals.test.mjs": "3 flow(s) red on the 2026-12-01 first run in CI conditions; first: expect(received).toBe(expected) // Object.is equality",
   "ux-task-card.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for locator('.plan-box')",

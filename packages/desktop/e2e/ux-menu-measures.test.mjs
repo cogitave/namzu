@@ -219,7 +219,8 @@ for (const [width, height] of SIZES) {
 					const r = document.querySelector(".model-picker-checked")?.closest(".model-picker-row")?.getBoundingClientRect();
 					return c && r ? r.right - c.right : null;
 				});
-				near(pickerCheck, 9, `${label("model")}: the check from the row's right edge`);
+				// 9 for the row's inset and 18 for the shortcut number after the check (model-picker.css).
+				near(pickerCheck, 27, `${label("model")}: the check from the row's right edge`);
 				const textStart = await w.page.evaluate(() => {
 					const row = document.querySelector(".model-picker-row");
 					const name = row.querySelector(".model-picker-name span");

@@ -214,7 +214,7 @@ flow(
 		await appCard(w).getByRole("button", { name: "Allow", exact: true }).click();
 		await expect(w.page.getByText("Clicked a lot.").first()).toBeVisible({ timeout: T });
 		// The finished turn folds its work away; the pictures are in the rows it holds.
-		await w.page.getByRole("button", { name: /^Ran .*used 11 tools/ }).click();
+		await w.page.getByRole("button", { name: /used 11 tools/i }).click();
 		const thumbs = w.page.getByTestId("computer-frame-thumb");
 		// Twelve calls returned a picture; the window keeps the newest eight.
 		await expect(thumbs).toHaveCount(8, { timeout: T });
@@ -250,14 +250,17 @@ flow(
 		await screenCard(w).getByRole("button", { name: "Accept", exact: true }).click({ timeout: T });
 		await appCard(w).getByRole("button", { name: "Allow", exact: true }).click({ timeout: T });
 		await expect(w.page.getByText("Done with the screen.").first()).toBeVisible({ timeout: T });
-		await w.page.getByRole("button", { name: "Conversation details" }).click();
+		// The conversation's details are the Session pane, opened from the bar of panes.
+		const session = w.page.getByRole("button", { name: "Session", exact: true });
+		await session.click();
 		const row = w.page.getByTestId("computer-app-row");
 		await expect(row).toContainText("the screen");
 		await expect(row).toContainText("Allowed");
 		await shot(w, "details-allowed-app");
 		await w.page.getByRole("button", { name: "Take back access to the screen" }).click();
 		await expect(row).toContainText("Used");
-		await w.page.keyboard.press("Escape");
+		await session.click();
+		await expect(session).toHaveAttribute("aria-pressed", "false");
 		// It is asked about again in the next turn, and that is the person's to answer.
 		await send(w, "Please use the screen");
 		await expect(appCard(w)).toBeVisible({ timeout: T });

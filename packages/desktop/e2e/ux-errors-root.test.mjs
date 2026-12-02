@@ -22,6 +22,14 @@ const GONE_FOLDER = [
 	{ source: "engine", pattern: /Error: --cwd does not exist: / },
 ];
 
+// The attach flow picks a file that is too large and one that is not text on purpose: the host refuses each in
+// plain words and the page shows the same words, which is the flow's subject.
+const REFUSED_ATTACHMENTS = [
+	...ALLOWED,
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:pickAttachments': Error: .big_notes\.txt. is 6 MB\. Choose a file under 3 MB\./ },
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:pickAttachments': Error: .bin\.dat. can.t be attached\. Namzu reads images and text files\./ },
+];
+
 function flow(name, options, body, allow) {
 	test(name, { timeout: 240000 }, async () => {
 		const world = await createWorld(options);
@@ -121,7 +129,7 @@ flow("a file that cannot be attached names the file and the limit in plain words
 	await expect(notText).toContainText("can’t be attached. Namzu reads images and text files.");
 	assert.doesNotMatch(await bodyText(w), RAW);
 	await shots(w, "attach-not-text");
-});
+}, REFUSED_ATTACHMENTS);
 
 flow(
 	"restored tabs of a project whose folder is gone show that project’s own page and no banner",

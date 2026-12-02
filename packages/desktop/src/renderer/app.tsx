@@ -1418,7 +1418,9 @@ export function App({
 	const outputsSeen = useRef(new Map<string, Map<string, number>>())
 	// Opens a pane for the kind of file a turn wrote: a page in the Browser, a document in Files.
 	const openPaneRef = useRef<(kind: GridKind) => void>(() => undefined)
+	// A document a turn wrote opens as a tab of the Files pane (the ref was declared but never pointed at it).
 	const openChangedFileRef = useRef<(path: string) => void>(() => undefined)
+	openChangedFileRef.current = openOutputBeside
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only a change to the outputs or a turn starting or ending decides.
 	useEffect(() => {
 		if (!sessionId || historyPending) return
