@@ -120,15 +120,20 @@ export class MCPReconnectSupervisor {
 	 */
 	private latestAttempt = 0
 	/**
-	 * Attempts the deadline cut off that are still running.
+	 * The deadline cleanup's own closes that are still in flight.
 	 *
 	 * `connect()` takes no signal, so an attempt that outlasts the window
 	 * cannot be cancelled: it keeps running after the supervisor has already
 	 * reported the server gone. The deadline closes the transport it opened
-	 * and a late completion is closed again; the lifecycle events either
-	 * close emits describe that abandoned attempt, not a fresh outage, so the
+	 * and a late completion is closed again; the lifecycle events those
+	 * closes emit describe the abandoned attempt, not a fresh outage, so the
 	 * listener leaves them alone rather than opening a second window on the
 	 * strength of the first one's retirement.
+	 *
+	 * Raised for the duration of each close, never for the retired handshake:
+	 * a handshake that never settles must not keep the guard up, or the next
+	 * genuine drop — of a connection the host restored by hand — would be
+	 * read as cleanup and ignored.
 	 */
 	private abandoned = 0
 	private timer?: ReturnType<typeof setTimeout>
@@ -314,15 +319,20 @@ export class MCPReconnectSupervisor {
 		const deadline = new Promise<'expired'>((resolve) => {
 			timer = setTimeout(
 				() => {
-					// Held until BOTH the handshake and the close it triggers
-					// have settled. A close rejects the pending handshake at
-					// once and finishes on the transport later, so a release
-					// tied to the handshake alone would drop `abandoned`
-					// before the close's lifecycle event arrives: that event
-					// would be read as a fresh outage and start a second
-					// window behind a report that already said the server was
-					// gone.
-					this.abandoned++
+					// The close below raises `abandoned` for exactly its own
+					// duration. A close rejects the pending handshake at once
+					// and finishes on the transport later, so the guard has to
+					// outlive the handshake rejection; but it must not outlive
+					// the close itself, or a handshake that never settles
+					// would suppress a genuine outage forever.
+					const closeQuietly = async (): Promise<void> => {
+						this.abandoned++
+						try {
+							await this.client.disconnect().catch(() => {})
+						} finally {
+							this.abandoned--
+						}
+					}
 					const retire = async () => {
 						// Retire the attempt BEFORE closing it: a handshake
 						// that answers past the close must refuse to publish a
@@ -338,7 +348,7 @@ export class MCPReconnectSupervisor {
 						// this attempt's to close, and a stopped supervisor leaves
 						// the teardown to its host.
 						if (!this.stopped && attempt === this.latestAttempt && !this.client.isConnected()) {
-							await this.client.disconnect().catch(() => {})
+							await closeQuietly()
 						}
 						const outcome = await connecting
 						// A newer attempt owns the client by now; whatever
@@ -355,13 +365,9 @@ export class MCPReconnectSupervisor {
 						// above, and kept for one that does not: a transport that
 						// answered past the cutoff is closed again rather than
 						// left live.
-						await this.client.disconnect().catch(() => {})
+						await closeQuietly()
 					}
-					void retire()
-						.catch(() => {})
-						.finally(() => {
-							this.abandoned--
-						})
+					void retire().catch(() => {})
 					resolve('expired')
 				},
 				Math.max(0, deadlineAt - Date.now()),

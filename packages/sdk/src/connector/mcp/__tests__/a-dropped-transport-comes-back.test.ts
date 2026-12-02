@@ -93,6 +93,9 @@ function heldLegacyClient() {
 	/** Whether the NEXT `notifications/initialized` send waits for `release`. */
 	let hold = false
 	let release: (() => void) | undefined
+	/** Whether the NEXT `close()` waits for `finishClose()`. */
+	let deferClose = false
+	let finishClose: (() => void) | undefined
 	const lifecycle: string[] = []
 
 	const transport: MCPTransport = {
@@ -100,6 +103,12 @@ function heldLegacyClient() {
 			connected = true
 		},
 		close: async () => {
+			if (deferClose) {
+				deferClose = false
+				await new Promise<void>((resolve) => {
+					finishClose = resolve
+				})
+			}
 			connected = false
 		},
 		send: async (message) => {
@@ -157,6 +166,14 @@ function heldLegacyClient() {
 		drop: () => {
 			connected = false
 			onClose?.()
+		},
+		/** Hold the next `close()` until `finishClose()`. */
+		deferNextClose: () => {
+			deferClose = true
+		},
+		finishClose: () => {
+			finishClose?.()
+			finishClose = undefined
 		},
 	}
 }
@@ -675,6 +692,79 @@ describe('a transport that drops is reconnected', () => {
 		expect(connect, 'the close of an abandoned attempt opened a new window').toHaveBeenCalledTimes(
 			1,
 		)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+	})
+
+	it('a close that settles late leaves the connection that replaced it intact', async () => {
+		// The cleanup's close is still out when the host reconnects by hand.
+		// Its completion belongs to the retired attempt: it must not mark the
+		// live connection disconnected or publish a stale event.
+		const server = heldLegacyClient()
+		await server.client.connect()
+		const gaveUp = vi.fn()
+		new MCPReconnectSupervisor(server.client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+		}).start()
+
+		server.hold()
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+		server.deferNextClose()
+		await vi.advanceTimersByTimeAsync(15)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+
+		// The host reconnects by hand while the cleanup's close is pending.
+		await server.client.connect()
+		expect(server.client.isConnected()).toBe(true)
+		server.lifecycle.length = 0
+
+		// The retired attempt's close settles now.
+		server.finishClose()
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(
+			server.client.isConnected(),
+			'a deferred close marked the newer connection disconnected',
+		).toBe(true)
+		expect(server.lifecycle, 'a deferred close published a stale event').toEqual([])
+	})
+
+	it('a fresh outage still starts a window while the expired handshake is pending', async () => {
+		// The deadline's close settles, but the retired handshake never does.
+		// The cleanup guard must be released with the close, not held behind
+		// a handshake that may never answer: the host reconnects by hand, and
+		// when that connection drops it is a real outage that has to be
+		// retried.
+		const server = heldLegacyClient()
+		await server.client.connect()
+		const gaveUp = vi.fn()
+		const onReconnected = vi.fn()
+		new MCPReconnectSupervisor(server.client, {
+			initialDelayMs: 10,
+			maxElapsedMs: 25,
+			onGaveUp: gaveUp,
+			onReconnected,
+		}).start()
+
+		server.hold()
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+		await vi.advanceTimersByTimeAsync(15)
+		expect(gaveUp).toHaveBeenCalledTimes(1)
+		// The held send is still out: the retired handshake never settled.
+
+		await server.client.connect()
+		expect(server.client.isConnected()).toBe(true)
+		server.lifecycle.length = 0
+
+		// The restored connection drops for real.
+		server.drop()
+		await vi.advanceTimersByTimeAsync(10)
+
+		expect(server.client.isConnected(), 'the fresh outage was not retried').toBe(true)
+		expect(onReconnected).toHaveBeenCalledTimes(1)
 		expect(gaveUp).toHaveBeenCalledTimes(1)
 	})
 

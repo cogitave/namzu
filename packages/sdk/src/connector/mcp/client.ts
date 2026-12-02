@@ -1038,10 +1038,18 @@ export class MCPClient {
 		this.abortCancellations(reason)
 		for (const wait of [...this.taskWaits]) wait.abort(reason)
 		const alreadyDisconnected = this.status === 'disconnected'
+		// The connection this close belongs to. A transport can take its
+		// time closing, and a host may connect the client again before it
+		// does: the completion of the old close must not write over the
+		// connection that replaced it.
+		const attempt = this.connectAttempt
 
 		this.rejectAllPending('MCPClient disconnecting')
 
 		await this.transport.close()
+		// A newer attempt owns the client by now; this close is a retired
+		// attempt's and is a no-op rather than a disconnect of the live one.
+		if (this.isSuperseded(attempt)) return
 		this.status = 'disconnected'
 		this.connectedAt = undefined
 		if (alreadyDisconnected) return
