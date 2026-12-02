@@ -26,6 +26,21 @@ function setup() {
 }
 
 describe('main owned conversation workspace', () => {
+	it('opens a tab behind the one in front, in one change, when asked to keep the front', () => {
+		const { host, persisted } = setup()
+		const front = (id: string) => {
+			const root = host.snapshot().windows.find((item) => item.id === 'source')?.root ?? null
+			return workspaceGroups(root).find((group) => group.tabs.includes(id))
+		}
+		const before = persisted.length
+		host.open('source', 'terminal-shell', undefined, { keepFront: true })
+		expect(front('terminal-shell')?.tabs).toContain('terminal-shell')
+		expect(front('terminal-shell')?.activeTabId).toBe('draft-session')
+		expect(persisted.length - before).toBe(1)
+		host.open('source', 'terminal-second')
+		expect(front('terminal-second')?.activeTabId).toBe('terminal-second')
+	})
+
 	it('retires confirmed deleted views across windows while preserving every unrelated tab and window', () => {
 		const { host } = setup()
 		host.addWindow('other')
