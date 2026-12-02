@@ -33,7 +33,7 @@ const insideWindow = async (w, locator, label) => {
 	const box = await rect(locator);
 	const win = await w.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
 	assert.ok(box.left >= 0 && box.top >= 0, `${label}: starts inside the window (${box.left}, ${box.top})`);
-	assert.ok(box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5, `${label}: ends inside the window`);
+	assert.ok(box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5, `${label}: ends inside the window (box ${JSON.stringify(box)} in ${win.width}x${win.height})`);
 };
 const THIRTEEN = Array.from({ length: 14 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n");
 

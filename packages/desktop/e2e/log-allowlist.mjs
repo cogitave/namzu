@@ -83,4 +83,10 @@ export const ALLOWED = [
 		reason:
 			"A window whose renderer was just ended on purpose leaves one picture request of its last frame with nothing to answer it; the GPU process reports the missing buffer once. Environment of the crash flows, not the app.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
+		reason:
+			"A flow that moves between a Pal and a project conversation leaves the page's last model-list reads in flight for the conversation it just left; the host answers that the conversation belongs to another project, which is what it must say, and the page discards the answer.",
+	},
 ];

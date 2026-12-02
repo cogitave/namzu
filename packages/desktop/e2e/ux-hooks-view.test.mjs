@@ -304,7 +304,8 @@ flow(
 		await send(w, "hello two");
 		// The hook fires before the model is asked, so once the second request is in it has had its chance.
 		await expect.poll(() => w.model.requests.length, { timeout: T }).toBeGreaterThanOrEqual(2);
-		await expect(w.page.getByText("Scripted hello back.")).toHaveCount(2, { timeout: T });
+		// One conversation is on screen at a time: the new one holds its own single reply.
+		await expect(w.page.getByText("Scripted hello back.")).toHaveCount(1, { timeout: T });
 		assert.equal(marks(), 1, "no hook ran in a new conversation after the switch was off");
 		console.log(`fake model requests: ${w.model.requests.length}`);
 	},

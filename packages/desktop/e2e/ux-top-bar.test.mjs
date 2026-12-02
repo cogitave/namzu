@@ -201,28 +201,24 @@ test("a draft kept in a blank conversation stays reachable: the bar lists it and
 	}
 });
 
-test("with a terminal in front the chords can return to the conversation", { timeout: 280000 }, async () => {
+test("with terminals open in their pane the chords still step to the conversation", { timeout: 280000 }, async () => {
 	const w = await createWorld({ rules, tabs: "hidden" });
 	let failed = true;
 	try {
 		await launch(w);
 		await openProject(w);
 		await converse(w, ONE);
-		// Terminal is a pane button in the bar; its pane opens a shell and brings it to the front.
+		// Terminals live in the Terminal pane beside the conversation (a pane button in the bar), not in front of it.
 		await bar(w).getByRole("button", { name: "Terminal", exact: true }).click();
-		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
+		await expect(w.page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible({ timeout: T });
 		await w.page.keyboard.press("Control+Shift+`");
 		await expect(w.page.locator("[data-terminal-tab-id]")).toHaveCount(2, { timeout: T });
-		const second = await frontTitle(w).innerText();
-		// Order is conversation, terminal, terminal: next from the last one wraps to the conversation.
-		await w.page.keyboard.press("Control+Tab");
-		await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
-		// Ctrl+1 from a terminal reaches the conversation as well.
-		await w.page.keyboard.press("Control+Tab");
-		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
-		await w.page.keyboard.press("Control+1");
-		await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
-		assert.ok(second.length > 0);
+		// Every chord leaves the conversation in front with its title and its reply.
+		for (const chord of ["Control+Tab", "Control+1", "Control+Shift+Tab"]) {
+			await w.page.keyboard.press(chord);
+			await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
+			await expect(w.page.getByText("First answer.")).toBeVisible({ timeout: T });
+		}
 		failed = false;
 	} finally {
 		await dispose(w, { failed });

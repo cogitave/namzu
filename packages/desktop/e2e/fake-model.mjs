@@ -193,7 +193,11 @@ function pick(rules, messages) {
 		// names the scratch folder, which carries the project's name, so a rule on that name would
 		// claim it instead of the person's prompt.
 		// A reminder the host puts inside the person's own message is not part of what they wrote.
-		const prompt = raw.replace(/<system-reminder[^>]*>[\s\S]*?<\/system-reminder>/g, "").trim();
+		// The host writes the time the message was sent on its own first line ("[Sent at 10:34, UTC+00:00 UTC]").
+		const prompt = raw
+			.replace(/<system-reminder[^>]*>[\s\S]*?<\/system-reminder>/g, "")
+			.replace(/^\s*\[Sent at [^\]\n]*\]\s*/, "")
+			.trim();
 		if (prompt === "" || raw.startsWith("<system-reminder") && prompt === raw) continue;
 		const toolResults = messages
 			.slice(i + 1)

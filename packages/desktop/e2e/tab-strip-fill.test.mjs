@@ -102,6 +102,8 @@ const measure = (w) =>
 			// The Changes panel closes by itself when the window gets narrow, so each combination sets it.
 			const setPanel = async (wanted) => {
 				if (wanted && !(await side.isVisible())) {
+					// The pane buttons belong to a conversation: with a terminal in front the first tab is fronted first.
+					await w.page.keyboard.press("Control+1");
 					await paneButton.click();
 					await expect(side).toBeVisible({ timeout: T });
 				}

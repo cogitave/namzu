@@ -168,12 +168,14 @@ flow("the card follows the scheme main last heard, and a window showing it can b
 	await crashUntilCard(w);
 	assert.equal((await cardFacts(w)).background, "rgb(247, 247, 247)");
 	await shoot(w, "card-crash-light");
-	const exited = new Promise((done) => w.app.process().once("exit", done));
 	void w.app
 		.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
 		.catch(() => undefined);
-	// The only window: closing it ends the app at once, with no page left to acknowledge anything.
-	await exited;
+	// The only window: closing it takes the window away at once, with no page left to acknowledge anything.
+	// The app then ends, or (with its tray icon up) keeps running with no window; an app that is gone answers nothing.
+	await expect
+		.poll(() => w.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length).catch(() => 0), { timeout: T })
+		.toBe(0);
 });
 
 flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", {}, async (w) => {
