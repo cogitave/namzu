@@ -219,7 +219,7 @@ import {
 } from './pal-navigation.js'
 import { palRecentActivity } from './pal-recent-activity.js'
 import { palMarker, palStartCard, palWaitingLine } from './pal-start-model.js'
-import { closableStaleTabs, stalePalTabs } from './pal-tab-siblings.js'
+import { retireStaleTabs, stalePalTabs } from './pal-tab-siblings.js'
 import { unreadAfterOpen, unreadAfterSends } from './pal-unread.js'
 import { PalCustomizeDialog, type PalOpening, PalSidebarSection, PalsPage } from './pals-page.js'
 import { BrowserBody, BrowserTabs, PaneTabs, fileTabItem, useBrowserPane } from './pane-bodies.js'
@@ -2695,6 +2695,9 @@ export function App({
 				...all,
 				[id]: applyEvent(all[id] ?? emptyThread(), event),
 			}))
+			// The refresh after a turn is the last thing for a conversation: when its tab has been closed
+			// in the meantime there is nothing on screen to refresh, and the host would refuse the read.
+			// Opening the conversation again reads its files anyway.
 			if (event.kind === 'state' && !event.running) {
 				const generation = navigation.current
 				void attached.reload(event.sessionId).catch((failure) => {
@@ -2939,6 +2942,21 @@ export function App({
 	])
 	// The text the next new conversation opens with in its message box, set by "New skill".
 	const pendingSeed = useRef<string | null>(null)
+	// Older tabs a new conversation or a sidebar click replaces (strip hidden, or a Pal's sibling).
+	// One flow retires a tab at a time, and a tab the pane no longer holds is never asked about: the
+	// host refuses a read for a conversation that is not in this window.
+	const retiringTabs = useRef(new Set<string>())
+	const retireTabs = useCallback(
+		(stale: readonly string[], groupId: string) =>
+			retireStaleTabs({
+				stale,
+				reader: api,
+				retiring: retiringTabs.current,
+				holds: (id) => context.current.group.tabs.includes(id),
+				close: (tabId) => onAction({ kind: 'close', groupId, tabId }),
+			}),
+		[api, onAction],
+	)
 	const newConversation = useCallback(async () => {
 		abandonTabRestore()
 		const generation = ++navigation.current
@@ -2973,10 +2991,7 @@ export function App({
 						context.current.group.tabs,
 						catalogueRows.current.conversations,
 					)
-					void closableStaleTabs(stale, api).then((closable) => {
-						for (const tabId of closable)
-							void onAction({ kind: 'close', groupId, tabId }).catch(() => undefined)
-					})
+					void retireTabs(stale, groupId)
 				}
 				setSessionId(view.id)
 				// "New skill" starts here with its request in the box, ready to send.
@@ -3002,7 +3017,7 @@ export function App({
 		} finally {
 			if (generation === navigation.current) setLoading(false)
 		}
-	}, [projects, projectId, updateProject, abandonTabRestore, api, onAction])
+	}, [projects, projectId, updateProject, abandonTabRestore, api, retireTabs])
 
 	const selectHarness = async (engine: HarnessView['selected']) => {
 		if (
@@ -3145,11 +3160,9 @@ export function App({
 				context.current.group.tabs,
 				catalogueRows.current.conversations,
 			)
-			const closable = await closableStaleTabs(stale, api)
-			for (const tabId of closable)
-				void onAction({ kind: 'close', groupId: pane.id, tabId }).catch(() => undefined)
+			await retireTabs(stale, pane.id)
 		},
-		[api, onAction],
+		[retireTabs, onAction],
 	)
 	const draftFlights = useRef(new Map<string, Promise<string>>())
 	const createProjectDraft = useCallback(
@@ -3446,10 +3459,7 @@ export function App({
 					]
 					// An older tab that holds an unsent draft or attachments stays open.
 					const groupId = context.current.group.id
-					void closableStaleTabs(stale, api).then((closable) => {
-						for (const tabId of closable)
-							void onAction({ kind: 'close', groupId, tabId }).catch(() => undefined)
-					})
+					void retireTabs(stale, groupId)
 				}
 				closedTabs.current.delete(view.id)
 				setPalScreen(undefined)
@@ -3633,7 +3643,15 @@ export function App({
 			void pending.then(settled, settled)
 			return pending
 		},
-		[abandonTabRestore, api, onAction, windowId, savedSettings.refresh, attached.reload],
+		[
+			abandonTabRestore,
+			api,
+			onAction,
+			windowId,
+			savedSettings.refresh,
+			attached.reload,
+			retireTabs,
+		],
 	)
 	useEffect(() => {
 		let current = true
