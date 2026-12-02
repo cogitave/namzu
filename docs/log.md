@@ -2,6 +2,7 @@
 
 ## 2026-12-02
 - **Update** [Desktop](cli/desktop.md#the-install-smoke): a fresh install with nobody signed in shows no error. The engine's refusal of the Pal list (and of the scheduled job list) for want of a sign-in is read as the state the person is in, so the sidebar shows the empty Pals row instead of "Couldn’t load your Pals" and nothing is recorded as an `ipc_failed`; a network or engine fault, and a credential storage or permission fault, still show as before: only an explicit sign-in refusal (not signed in, authentication failed, unauthorized, invalid API key, 401) is read as signed out. The install smoke no longer lets a Pal-list `ipc_failed` through. `.changeset/desktop-signed-out-is-calm.md`.
+- **Update** [Desktop](cli/desktop.md#installing-and-updating): the installer stages `@namzu/sdk` and `@namzu/computer-use` from archives packed from this workspace instead of their registry versions, so an installer built after a version bump and before its publish has the code it was built from and no longer fails to stage. `.changeset/desktop-stages-workspace-siblings.md`.
 
 - **Update** [Namzu Desktop](cli/desktop.md): a request that was still in flight when the app began to quit no longer ends as a logged handler error (the runtime's closed-connection refusal and the operator's `Namzu is closing.` resolve quietly once the app is quitting), and detaching a view from a terminal that is already gone resolves instead of failing. `.changeset/desktop-quiet-quit-and-detach.md`.
 ## 2026-12-01
