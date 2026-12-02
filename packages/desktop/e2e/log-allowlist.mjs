@@ -65,4 +65,10 @@ export const ALLOWED = [
 		reason:
 			"The flow that starts a computer which cannot start (NAMZU_E2E_PAL_COMPUTER=fake-fails) checks the row says so with Details and Try again; the refusal reaches the page as this rejection, which is what it must do.",
 	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
+		reason:
+			"Switching between a Pal's tab and a project conversation, the page's model read for the tab it just left can be asked with the other tab's project; the host refuses a project and conversation that do not belong together, and the page shows that error only while the read is still the current one, so a read of a tab it has already left is dropped.",
+	},
 ];

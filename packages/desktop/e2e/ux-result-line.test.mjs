@@ -132,11 +132,15 @@ test("the foot says what changed and what the record says about checking, and no
 		// "View changes" is one action on the result line itself, not a card of its own.
 		await expect(w.page.getByRole("button", { name: "View changes" })).toHaveCount(1);
 		await expect(line(w).getByRole("button", { name: "View changes" })).toHaveCount(1);
-		// The top bar says the same size, from the same source.
-		await expect(w.page.locator(".conversation-bar-changes")).toContainText(/\+\d+/);
-		const bar = await w.page.locator(".conversation-bar-lines").innerText();
+		// The top bar's Changes button says the same size, from the same source: in its name, as counts.
+		const barName = (await w.page.locator('[data-pane-button="changes"]').getAttribute("aria-label")) ?? "";
 		const row = await line(w).locator(".turn-result-counts").innerText();
-		assert.equal(bar.replace(/\s+/g, ""), row.replace(/\s+/g, ""), "the bar and the line show one number");
+		const [, added, removed] = /^\+(\S+)\s*−(\S+)$/.exec(row.replace(/\s+/g, " ").trim()) ?? [];
+		assert.equal(
+			barName,
+			`Changes, 4 changed files, ${added} added, ${removed} removed`,
+			"the bar and the line show one number",
+		);
 
 		// Not checked: the counts, and no word about checking.
 		await converse(w, "Make a change with no check", /Unchecked run finished/);
