@@ -24,7 +24,7 @@ function readiness(state: WslcReadinessState, patch: Partial<WslcReadiness> = {}
 		image: {
 			ref: IMAGE_REF,
 			loaded: false,
-			bundled: { manifestPath: 'm.json', archivePath: 'a.zst' },
+			bundled: { manifestPath: 'm.json', archivePath: 'a.zst', archivePresent: true },
 		},
 		checkedAt: '2026-10-12T12:00:00.000Z',
 		...patch,

@@ -9,7 +9,7 @@
 	"scripts": {
 		"build": "node scripts/kernel/write-keys.mjs && tsc --build && vite build && node scripts/retain-notices.mjs",
 		"typecheck": "tsc --noEmit",
-		"lint": "biome check src/ scripts/check-pal-image.mjs scripts/check-packed.mjs scripts/stage-installer.mjs scripts/installer-after-pack.cjs scripts/woff2-cmap.mjs scripts/generate-display-coverage.mjs scripts/feed-release-notes.mjs scripts/kernel scripts/__tests__",
+		"lint": "biome check src/ scripts/check-pal-image.mjs scripts/name-pal-image.mjs scripts/check-packed.mjs scripts/stage-installer.mjs scripts/installer-after-pack.cjs scripts/woff2-cmap.mjs scripts/generate-display-coverage.mjs scripts/feed-release-notes.mjs scripts/kernel scripts/__tests__",
 		"test": "vitest run && node --test scripts/__tests__/*.test.mjs",
 		"test:e2e": "node e2e/run-suite.mjs",
 		"start": "electron .",

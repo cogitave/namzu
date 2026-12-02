@@ -78,8 +78,16 @@ export interface WslcReadiness {
 		/** The reference the inspection looked for, e.g. `namzu-local-computer:2`. */
 		readonly ref: string
 		readonly loaded: boolean
-		/** A manifest and archive the application carries, if it has them. */
-		readonly bundled?: { readonly manifestPath: string; readonly archivePath: string }
+		/**
+		 * The manifest the application carries, and where its archive would lie
+		 * beside it. The archive itself may be absent: the installer carries only
+		 * the manifest, and setup downloads the archive when it is needed.
+		 */
+		readonly bundled?: {
+			readonly manifestPath: string
+			readonly archivePath: string
+			readonly archivePresent: boolean
+		}
 	}
 	/** Set when setup recorded a required restart (see {@link WslcRestartMarker}). */
 	readonly restart?: { readonly recordedAt: string; readonly bootTime?: string }
@@ -89,7 +97,8 @@ export interface WslcReadiness {
 
 /**
  * The image manifest `local-computer/build-image.mjs` writes and the Windows
- * installer carries in `resources/pal-computer/manifest.json`.
+ * installer carries in `resources/pal-computer/manifest.json`. The archive it names is
+ * a separate release asset that setup downloads on first use.
  */
 export interface WslcImageManifest {
 	readonly revision: number
@@ -112,6 +121,13 @@ export interface WslcImageManifest {
 	readonly format: 'zst' | 'xz' | 'gz' | 'tar'
 }
 
+/** Where the Pal computer image archive comes from, and how it is fetched. */
+export interface PalImageSource {
+	/** The release folder the archive named by the manifest lies in; ends with a slash. */
+	readonly baseUrl?: string
+	readonly fetch?: typeof fetch
+}
+
 /** The WSL release setup installs when WSL is missing or too old. */
 export interface PinnedWslPackage {
 	/** `x.y.z.w`, for example `3.0.1.0`. */
@@ -131,8 +147,12 @@ export interface PinnedWslPackage {
  *   Windows 10 the WSL optional component). Elevated.
  * - `install-wsl`: install the downloaded WSL package. Elevated.
  * - `restart`: the person restarts the PC; setup continues after sign-in.
- * - `load-image`: check the bundled archive against its manifest and load it
- *   with `wslc load -i`. Not elevated.
+ * - `download-image`: fetch the Pal computer image archive from the release the
+ *   manifest names when the installer does not carry it, and check its size and
+ *   SHA-256 against the manifest. Not elevated. Absent when the archive is
+ *   already beside the manifest.
+ * - `load-image`: check the archive against its manifest and load it
+ *   with `wslc load -i`, then delete it when it was downloaded. Not elevated.
  *
  * Every elevated step of one plan runs in ONE elevated process, so a plan
  * causes at most one Windows permission prompt.
@@ -142,6 +162,7 @@ export type WslcSetupStepKind =
 	| 'enable-windows-features'
 	| 'install-wsl'
 	| 'restart'
+	| 'download-image'
 	| 'load-image'
 
 export interface WslcSetupStep {
@@ -210,6 +231,8 @@ export type WslcSetupFailureCode =
 	| 'elevation-failed'
 	| 'feature-enable-failed'
 	| 'wsl-install-failed'
+	| 'image-download-failed'
+	| 'image-download-corrupt'
 	| 'image-corrupt'
 	| 'image-load-failed'
 	| 'image-mismatch'
@@ -300,6 +323,8 @@ export interface WslcSetupOptions {
 	readonly imageRef: string
 	/** The manifest the application carries, with its archive beside it. */
 	readonly bundledManifestPath?: string
+	/** Where the image archive is fetched from, when the installer does not carry it. */
+	readonly imageSource?: PalImageSource
 	/** Defaults to the release pinned in this package. */
 	readonly wslPackage?: PinnedWslPackage
 	readonly host?: Partial<WslcSetupHost>
@@ -351,6 +376,8 @@ export type StopIdleWslcSession = (
 /** Check the bundled archive against its manifest, load it, and check what loaded. */
 export type LoadWslcImage = (options: {
 	readonly manifestPath: string
+	/** The archive to load; defaults to the file the manifest names, beside it. */
+	readonly archivePath?: string
 	readonly host?: Partial<WslcSetupHost>
 	readonly onProgress?: (progress: WslcSetupProgress) => void
 	readonly signal?: AbortSignal
@@ -378,6 +405,26 @@ export type DownloadWslPackage = (options: {
 	| {
 			readonly outcome: 'failed'
 			readonly code: 'download-failed' | 'download-corrupt'
+			readonly detail?: string
+	  }
+>
+
+/**
+ * Fetch the Pal computer image archive the manifest describes, resuming a
+ * partial file, and check its size and SHA-256. A file that fails the check is
+ * deleted and fetched once more before the download fails.
+ */
+export type DownloadPalImage = (options: {
+	readonly manifest: WslcImageManifest
+	readonly directory: string
+	readonly source?: PalImageSource
+	readonly onProgress?: (progress: WslcSetupProgress) => void
+	readonly signal?: AbortSignal
+}) => Promise<
+	| { readonly outcome: 'ok'; readonly path: string }
+	| {
+			readonly outcome: 'failed'
+			readonly code: 'image-download-failed' | 'image-download-corrupt'
 			readonly detail?: string
 	  }
 >
