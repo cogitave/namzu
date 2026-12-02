@@ -2436,3 +2436,11 @@ it('names a Pal’s own folder to reveal, from its record and never from a calle
 	rmSync(workspace, { recursive: true, force: true })
 	await expect(owner.palFolder(pal.id)).rejects.toThrow('does not exist')
 })
+it('still fails the Pal list for a credential storage fault', async () => {
+	const { owner } = fixture()
+	transport.requestHook = async (_cwd, method) => {
+		if (method === 'namzu/pals/list')
+			throw new Error('credential directory must be a real directory')
+	}
+	await expect(owner.listPals()).rejects.toThrow('real directory')
+})
