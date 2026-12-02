@@ -73,6 +73,7 @@ import { AttentionSignals } from './attention-signals.js'
 import { BringBack } from './bring-back.js'
 import { AGENT_PERSISTENT_PARTITION, BrowserPaneHost, partitionOf } from './browser-pane.js'
 import { bundledCliEntry } from './bundled-runtime.js'
+import { createToolchain } from './bundled-toolchain.js'
 import { ClipboardTextWriter } from './clipboard-text.js'
 import { ConfigSettings } from './config-settings.js'
 import {
@@ -506,6 +507,14 @@ app.on('second-instance', (_event, argv) => {
 const cliEntry =
 	process.env.NAMZU_DESKTOP_CLI ??
 	bundledCliEntry({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath })
+// The app's own Node, npm and (on Windows) Git for what the engine starts when the machine has none.
+// `settingsStore` is made further down; the closures run only when an engine starts.
+const toolchain = createToolchain({
+	platform: process.platform,
+	resourcesPath: process.resourcesPath,
+	isPackaged: app.isPackaged,
+	alwaysBundledNode: () => settingsStore.get().alwaysUseBundledNode,
+})
 const hostCommand = cliEntry
 	? {
 			program: process.execPath,
@@ -564,6 +573,7 @@ const engineDelivery = createEngineDelivery({
 // The host is told which app it serves; the number is the app's own, read at run time.
 const command: RuntimeCommand = {
 	...hostCommand,
+	transformEnv: (env) => toolchain.env(env),
 	// Where the engine can read the app's own preferences, for the settings tools. Read only: a
 	// change is asked of the app by notification.
 	extraEnv: { NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json') },
@@ -595,7 +605,7 @@ const cliCommand: ComputerCliCommand | (() => Promise<ComputerCliLease>) = engin
 			return {
 				program: process.execPath,
 				prefix: desktopCliPrefix(lease.entry),
-				env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+				env: toolchain.env({ ...process.env, ELECTRON_RUN_AS_NODE: '1' }),
 				release: lease.release,
 			}
 		}
@@ -603,7 +613,10 @@ const cliCommand: ComputerCliCommand | (() => Promise<ComputerCliLease>) = engin
 		? {
 				program: process.execPath,
 				prefix: desktopCliPrefix(cliEntry),
-				env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+				// Read at each use, not when this module loads: it reads `settingsStore`, made further down.
+				get env() {
+					return toolchain.env({ ...process.env, ELECTRON_RUN_AS_NODE: '1' })
+				},
 			}
 		: process.platform === 'win32'
 			? {

@@ -10,10 +10,11 @@
  * its name before it is ever written back over a user's file.
  */
 
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { link, mkdir, open, readFile, readdir, rename, rm, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { temporaryNameFor } from '../temp-name.js'
 
 export const MANIFEST_VERSION = 1
 
@@ -105,9 +106,7 @@ export function hashFile(path: string): Promise<string> {
 	})
 }
 
-let tempCounter = 0
-const tempName = (path: string): string =>
-	`${path}.${process.pid}.${tempCounter++}.${randomBytes(3).toString('hex')}.tmp`
+const tempName = temporaryNameFor
 
 /**
  * The file-history files are copies of the person's files, a `.env` among

@@ -24,6 +24,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 
 import { readWslMountRoot, wslSystem32 } from '../../context/environment.js'
 import { resolveNamzuHome } from '../state/home.js'
@@ -193,7 +194,7 @@ function readRecords(file: string | undefined): Record<string, CacheRecord> {
 
 function writeRecord(file: string | undefined, key: string, record: CacheRecord): void {
 	if (!file) return
-	const temporary = `${file}.${process.pid}.tmp`
+	const temporary = temporaryNameFor(file)
 	try {
 		const entries = readRecords(file)
 		delete entries[key]

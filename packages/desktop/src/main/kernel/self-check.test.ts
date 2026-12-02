@@ -131,6 +131,69 @@ describe('the self-check with a real child process', () => {
 	})
 })
 
+/** Puts a package of the given source under the engine folder's node_modules. */
+async function addPackage(entry: string, name: string, source: string): Promise<string> {
+	const folder = dirname(dirname(entry))
+	const dir = join(folder, 'node_modules', name)
+	await mkdir(dir, { recursive: true })
+	await writeFile(
+		join(dir, 'package.json'),
+		JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'index.js' }),
+	)
+	await writeFile(join(dir, 'index.js'), source)
+	return folder
+}
+
+describe('the native parts check of a newly installed engine', () => {
+	it('passes an engine whose native packages load and work', async () => {
+		const entry = await stubEngine('ok')
+		const folder = await addPackage(
+			entry,
+			'oxc-parser',
+			'export const parseSync = () => ({ errors: [] })',
+		)
+		await addPackage(entry, 'node-pty', 'export const spawn = () => undefined')
+		expect(await realCheck()({ folder, entry, expected })).toBeUndefined()
+	})
+
+	it('names the package when its native part does not load', async () => {
+		const entry = await stubEngine('ok')
+		const folder = await addPackage(
+			entry,
+			'sharp',
+			"throw new Error('The specified module could not be found: sharp-win32-x64.node')",
+		)
+		const problem = await realCheck()({ folder, entry, expected })
+		expect(problem).toMatch(/native package sharp does not load/)
+		expect(problem).toMatch(/sharp-win32-x64\.node/)
+	})
+
+	it('names a package that loads but does not work', async () => {
+		const entry = await stubEngine('ok')
+		const folder = await addPackage(
+			entry,
+			'oxc-parser',
+			"export const parseSync = () => ({ errors: [{ message: 'bad' }] })",
+		)
+		expect(await realCheck()({ folder, entry, expected })).toMatch(
+			/native package oxc-parser does not load/,
+		)
+	})
+
+	it('does nothing for an engine folder that carries no native packages', async () => {
+		const entry = await stubEngine('ok')
+		expect(await realCheck()({ folder: dirname(dirname(entry)), entry, expected })).toBeUndefined()
+	})
+
+	it('reports a probe that ends without reporting, without blaming the engine for being slow', async () => {
+		const entry = await stubEngine('ok')
+		const folder = await addPackage(entry, 'sharp', 'process.exit(3)')
+		expect(await realCheck()({ folder, entry, expected })).toMatch(
+			/native parts check did not report \(code 3\)/,
+		)
+	})
+})
+
 /** A child that never answers, with a record of how it was started and stopped. */
 function silentChild() {
 	const child = Object.assign(new EventEmitter(), {

@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { type Server, type Socket, connect, createServer } from 'node:net'
 import { join } from 'node:path'
 import { type RosterView, startedBySession } from '@namzu/sdk'
+import { temporaryNameFor } from '../../temp-name.js'
 import type { NetworkControl } from './types.js'
 
 /**
@@ -51,7 +52,7 @@ export function readControlInfo(dir: string): ControlInfo | undefined {
 }
 
 export function writeControlInfo(dir: string, info: ControlInfo): void {
-	const temp = join(dir, `${INFO_FILE}.${process.pid}.tmp`)
+	const temp = temporaryNameFor(join(dir, INFO_FILE))
 	writeFileSync(temp, `${JSON.stringify(info)}\n`, { mode: 0o600 })
 	renameSync(temp, join(dir, INFO_FILE))
 }

@@ -26,13 +26,16 @@ files:
   - '!**/*.d.cts'
   - '!**/*.test.*'
   - '!dist/dev/**'
-# node_modules cannot travel through extraResources; this hook adds the CLI's.
+# node_modules cannot travel through extraResources; this hook adds the CLI's and the pinned npm's (toolchain/npm/node_modules).
 afterPack: installer-after-pack.cjs
 extraResources:
   - from: extra/cli
     to: cli
   - from: extra/python
     to: python
+  # node, npm and npx shims, a pinned npm and (Windows) a portable Git, so no tool is installed by hand.
+  - from: extra/toolchain
+    to: toolchain
   # The Pal computer image archive and manifest. The archive is already compressed.
   - from: extra/pal-computer
     to: pal-computer

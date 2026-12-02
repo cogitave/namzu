@@ -15,6 +15,8 @@
 //                       frame is still in the composer once the session is ready
 //   exec request        `namzu exec hello`, spawn to the request arriving at the fake server,
 //                       with stdin a terminal, an open pipe nobody writes to, and /dev/null
+//   many logs           the exec request and the TUI's session-ready with 2,500 session logs and no index in the
+//                       home: opening the session store reads none of them, so both stay at the plain start's budget
 //   modules             ES modules loaded at `--version` and at the TUI's first frame
 //   rss                 peak resident set size (Linux only, from /proc VmHWM)
 //
@@ -42,7 +44,9 @@
 // entry removed from PATH. Nothing here touches an installed Namzu.
 
 import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import {
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -67,6 +71,8 @@ const BUDGETS_FILE = join(dirname(fileURLToPath(import.meta.url)), 'bench-startu
 // The generated session the resume metric opens: 400 turns, each a question and three long
 // answers, so about 2,400 log records and 2 MB.
 const RESUME_TURNS = 400
+/** How many small session logs the many-logs home holds: enough that reading them all is a visible cost. */
+const MANY_LOGS = 2500
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 function parseArgs(argv) {
@@ -181,7 +187,7 @@ function startFakeModel() {
 // ---- environment -----------------------------------------------------------------------
 
 let homeCounter = 0
-function freshHome(label) {
+function freshHome(label, { logsFrom } = {}) {
 	const home = join(work, `${label}-${++homeCounter}`)
 	rmSync(home, { recursive: true, force: true })
 	mkdirSync(join(home, '.namzu'), { recursive: true })
@@ -203,6 +209,8 @@ function freshHome(label) {
 		JSON.stringify({ version: 3, providers: [{ id: 'openai', model: 'claude-sonnet-5-5' }], subagents: { active: [] } }),
 	)
 	writeFileSync(join(home, '.namzu', 'trust.json'), JSON.stringify({ version: 1, trusted: [project] }))
+	// A home that already holds many session logs and no index, as a long-used install does.
+	if (logsFrom) cpSync(logsFrom, join(home, '.namzu', 'projects'), { recursive: true })
 	return { home, project }
 }
 
@@ -393,9 +401,23 @@ function composerRow(terminal) {
 	return ''
 }
 
-async function tuiRun({ loadLog, typeKey = false }) {
+/** How many sessions the index file holds right now; 0 when there is no file or no table yet. */
+function indexedSessionCount(file) {
+	if (!existsSync(file)) return 0
+	const { DatabaseSync } = requireFromCli('node:sqlite')
+	const db = new DatabaseSync(file, { readOnly: true })
+	try {
+		return db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n
+	} catch {
+		return 0
+	} finally {
+		db.close()
+	}
+}
+
+async function tuiRun({ loadLog, typeKey = false, logsFrom }) {
 	const model = await startFakeModel()
-	const { home, project } = freshHome('tui')
+	const { home, project } = freshHome('tui', { logsFrom })
 	const env = benchEnv(home, { modelUrl: model.url, loadLog })
 	const t0 = performance.now()
 	const term = ptySpawn([], env, project)
@@ -441,6 +463,15 @@ async function tuiRun({ loadLog, typeKey = false }) {
 			}
 		}
 		await new Promise((r) => setTimeout(r, 200))
+		// The first start in a project seeds the box's history beside the start. Once it has,
+		// whatever it read has been read: the index must still hold no session from the logs.
+		if (logsFrom) {
+			const seeded = () =>
+				existsSync(join(home, '.namzu', 'projects')) &&
+				readdirSync(join(home, '.namzu', 'projects'), { recursive: true, encoding: 'utf8' }).some((f) => f.endsWith('.history-seeded'))
+			await until(seeded, 'the prompt history seeded', 60000)
+			seen.indexedSessions = indexedSessionCount(join(home, '.namzu', 'index.sqlite'))
+		}
 	} finally {
 		rss.stop()
 		const kb = peakRssKb(term.pid) ?? rss.state.kb
@@ -455,9 +486,9 @@ async function tuiRun({ loadLog, typeKey = false }) {
 	return { ...seen, modules: modulesAt.firstFrame }
 }
 
-async function execRun(stdinMode) {
+async function execRun(stdinMode, { logsFrom } = {}) {
 	const model = await startFakeModel()
-	const { home, project } = freshHome(`exec-${stdinMode}`)
+	const { home, project } = freshHome(`exec-${stdinMode}`, { logsFrom })
 	const env = benchEnv(home, { modelUrl: model.url })
 	const t0 = Date.now()
 	let child
@@ -599,7 +630,7 @@ if (!opts.work) rmSync(work, { recursive: true, force: true })
 // only with the reason in the commit that raises it.
 
 /** Build a session of RESUME_TURNS turns in the CLI's own log format, through the SDK's writer. */
-async function growSession(file, sessionDir, sessionId) {
+async function growSession(file, sessionDir, sessionId, turns = RESUME_TURNS, started = null) {
 	const sdk = await import(pathToFileURL(requireFromCli.resolve('@namzu/sdk')).href)
 	const log = new sdk.DiskSessionLog({ sessionId, file, sessionDir })
 	const lease = await log.claim({ holder: 'bench-startup', ttlMs: 600000 })
@@ -607,7 +638,9 @@ async function growSession(file, sessionDir, sessionId) {
 	const usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15, cachedTokens: 0, cacheWriteTokens: 0 }
 	const cost = { totalCost: 0, cacheDiscount: 0, unpricedTokens: 0 }
 	try {
-		for (let t = 0; t < RESUME_TURNS; t++) {
+		// A log this call creates opens with its own first record; the resume bootstrap already has one.
+		if (started) await log.append(lease, { type: 'session_started', ...started })
+		for (let t = 0; t < turns; t++) {
 			const turnId = sdk.generateTurnId()
 			const asked = sdk.generateMessageId()
 			await log.beginTurn(lease, { turnId, userMessageId: asked, config: { model: 'claude-sonnet-5-5', tokenBudget: 0, timeoutMs: 0 } })
@@ -628,6 +661,40 @@ async function growSession(file, sessionDir, sessionId) {
 	} finally {
 		await log.release(lease)
 	}
+}
+
+/**
+ * A `projects` folder holding MANY_LOGS one-turn session logs beside the one a real `exec` run left,
+ * built once and copied into each many-logs home. Returns its path. Every log must be one the
+ * index reads: the folder is opened with a full sync here and the rows counted, so a metric that
+ * measured a home with nothing to read cannot pass.
+ */
+async function manyLogsTemplate() {
+	const model = await startFakeModel()
+	const { home, project } = freshHome('logs-template')
+	try {
+		const boot = await new Promise((ok) => {
+			const proc = spawn(process.execPath, [opts.build, 'exec', 'hello'], { cwd: project, env: benchEnv(home, { modelUrl: model.url }), stdio: 'ignore' })
+			proc.on('exit', (status) => ok({ status }))
+		})
+		const projectsDir = join(home, '.namzu', 'projects')
+		const seeded = readdirSync(projectsDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl'))
+		if (seeded.length !== 1) throw new Error(`expected the bootstrap run to leave one session log, found ${seeded.length} (exit ${boot.status})`)
+		const slugDir = join(projectsDir, dirname(seeded[0]))
+		const projectId = randomUUID()
+		for (let i = 0; i < MANY_LOGS; i++) {
+			const sessionId = randomUUID()
+			await growSession(join(slugDir, `${sessionId}.jsonl`), join(slugDir, sessionId), sessionId, 1, { projectId, cwd: project, agent: { id: 'bench-startup', name: 'Bench' } })
+		}
+		const sdk = await import(pathToFileURL(requireFromCli.resolve('@namzu/sdk')).href)
+		const index = await sdk.openSessionIndex({ home: join(home, '.namzu'), path: join(work, 'logs-template-check.sqlite'), backend: 'sqlite' })
+		const rows = (await index.listSessions()).length
+		index.close()
+		if (rows < MANY_LOGS) throw new Error(`the many-logs template indexes ${rows} sessions, expected at least ${MANY_LOGS}`)
+	} finally {
+		model.close()
+	}
+	return join(home, '.namzu', 'projects')
 }
 
 /** One `namzu exec --resume <id> hello`, spawn to the first model request arriving at the fake server. */
@@ -683,6 +750,14 @@ async function runCheck() {
 		measured[`exec-request-stdin-${mode}`] = { wallMs: med(runs.map((r) => r.requestMs)), cpuMs: med(runs.map((r) => r.cpuMs)) }
 	}
 
+	// The same start with thousands of session logs in the home and no index: opening the
+	// session store must not read them, so these stay at the plain start's budgets.
+	const logsFrom = await manyLogsTemplate()
+	await execRun('null', { logsFrom })
+	const manyExec = []
+	for (let i = 0; i < opts.runs; i++) manyExec.push(await execRun('null', { logsFrom }))
+	measured['exec-request-many-logs'] = { wallMs: med(manyExec.map((r) => r.requestMs)), cpuMs: med(manyExec.map((r) => r.cpuMs)) }
+
 	await tuiRun({})
 	const tui = []
 	for (let i = 0; i < opts.runs; i++) tui.push(await tuiRun({}))
@@ -691,6 +766,14 @@ async function runCheck() {
 	measured['tui-first-frame'] = { wallMs: med(tui.map((r) => r.recordFirstFrame)) }
 	measured['tui-discovery'] = { wallMs: med(tui.map((r) => r.discoveryMs)) }
 	measured['tui-session-ready'] = { wallMs: med(tui.map((r) => r.sessionReadyMs)) }
+	await tuiRun({ logsFrom })
+	const tuiMany = []
+	for (let i = 0; i < opts.runs; i++) tuiMany.push(await tuiRun({ logsFrom }))
+	measured['tui-session-ready-many-logs'] = { wallMs: med(tuiMany.map((r) => r.sessionReadyMs)) }
+	// Not a time: the first start's history seed must not have caught the session index up with the logs.
+	const readByStart = tuiMany.map((r) => r.indexedSessions ?? -1)
+	// A conversation the run itself writes is indexed as it is written; the thousands in the home are not.
+	if (readByStart.some((n) => n > 10)) throw new Error(`the terminal's start read session logs into the index (rows per run: ${readByStart.join(', ')}); the list must stay unread until something asks for it`)
 	// Not a time: a key typed at the first frame has to be in the composer once the session is ready.
 	const typedKey = await tuiRun({ typeKey: true })
 

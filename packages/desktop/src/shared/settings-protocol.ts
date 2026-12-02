@@ -125,6 +125,12 @@ export interface DesktopSettings {
 	 * own. Read when a project's engine starts, and again at each request for a tab.
 	 */
 	agentBrowser: AgentBrowserPlace
+	/**
+	 * Run what the engine starts (tool servers, plugins, hooks) on the app's own Node even when the
+	 * computer has one. Off, the computer's Node is used when it is new enough; with none, the app's
+	 * is used whatever this says.
+	 */
+	alwaysUseBundledNode: boolean
 	/** A link in a reply opens in the built-in browser; off, in the system's default browser. */
 	openLinksInBrowser: boolean
 	/** The section the Settings dialog was last on; it opens there again, also after a restart. */

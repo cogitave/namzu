@@ -135,7 +135,7 @@ you alone:
 | `<session-id>/lease.json` | The current writer's claim and fencing token. A process stopped by SIGTERM, SIGHUP or SIGINT releases it before it exits; one killed outright (SIGKILL, a crash) holds it until it expires, at most five minutes, and then it is taken over, so a session is never locked for good. | Not while a process is using the session. |
 | `<session-id>/lease.<fence>.json` | One file per claim, named by its fencing token; the highest is the current holding, and `lease.json` is a readable copy of it. A release writes the next fence with an empty holder. Older holdings are pruned, so a few remain. A child session has its own under `subagents/<child-id>/`. | No: the highest fence is what decides who may write. |
 | `backups/` | Recovery copies of the state files below: each file as it was before a change, and any that could not be read. See [State files several processes change](#state-files-several-processes-change). | Yes, but then there is nothing to go back to. |
-| `index.sqlite` | Sessions, turns, child sessions, pending decisions, external ids and full-text search, all derived from the logs. | Yes. It is rebuilt on the next launch. |
+| `index.sqlite` | Sessions, turns, child sessions, pending decisions, external ids and full-text search, all derived from the logs. | Yes. It is rebuilt, from the logs, the first time a list, search or lookup needs it. |
 | `cli/zen-catalogue.json` | The last Zen and Zen Go model catalogue a launch's background refresh derived and validated; see [The model catalogue refresh](model-catalogue.md). | Yes. The next launch uses the bundled catalogue until its refresh lands and writes a new one. |
 | `project.json` | The project's id and canonical path. | Deleting it gives the directory a new project id on the next launch. |
 | `schedule/jobs/` | Scheduled job definitions. Run sessions live under `projects/<slug>/` like any other, titled `Scheduled: <job> · <time>`. | Deleting a file deletes the job; `namzu schedule remove` is the way. |
@@ -234,6 +234,25 @@ Desktop) and copy the newest `<file>.backup.<epoch ms>` over the file, for examp
 list instead, use the trust box's **s**, Desktop's **Start a new list** or
 `namzu mcp approve --new-list`; removing the file by hand works too, since its damaged
 bytes are already in `backups/` once a change was refused.
+
+## The session list is read when it is asked for
+
+Starting the terminal, `namzu exec`, the Desktop engine and the Pal and
+scheduler commands open the session index without reading any log: the open
+creates an empty `index.sqlite` when none is current and does no catch-up.
+The first thing that needs the list reads the logs once. `/resume` is the
+usual one: it shows a `Loading sessions…` line while it reads and takes the
+line away when the list is drawn. A conversation recorded before that first
+read is indexed as it is written and is listed once, and a read never sees a
+half-synced index. A session id that appears under more than one folder is
+one row, the one written last. An install with thousands of conversations
+therefore starts as fast as an empty one; the wait moves to the first list.
+The first start in a project from before `history.jsonl` existed still seeds
+it from that project's newest conversations, once, beside the start rather
+than in front of it. While the session index has not read the logs, the seed
+takes those conversations from the project's own folder (newest file first)
+instead of listing through the index, so it never starts the catch-up over
+every log in the home.
 
 ## Why one log per session
 
