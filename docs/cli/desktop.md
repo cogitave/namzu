@@ -535,7 +535,7 @@ is what setup waits for. Before a run that may restart, Desktop passes
 `--resume-command "<Namzu.exe>" --continue-pal-computer-setup` to the CLI, which registers it to run
 once at the next sign-in. A launch with `--continue-pal-computer-setup` (also through the single
 instance path) opens the window, checks the PC and continues without asking again only when every
-step of the new plan is in the consent record and none of them is elevated or downloads; anything else
+step of the new plan is in the consent record and none of them is elevated or downloads (the Pal computer image's download, whose size was on the plan the person agreed to, is the one exception); anything else
 shows the ordinary row states. The row reads "Continuing setup…" meanwhile.
 
 If the Pal computer was added to Linux support before Desktop kept a record of it (a reinstall, or a wiped profile folder), pressing Start does not stall: the setup run notices the PC is already ready,

@@ -615,6 +615,27 @@ describe('canAutoContinue', () => {
 			false,
 		)
 		expect(canAutoContinue(record, plan('a', [step('enable-windows-features')]))).toBe(false)
+		// A clean PC: the agreed plan carried the image download, so after the restart it goes on.
+		const clean = consentFor(
+			plan('c', [
+				step('download-wsl', { downloadBytes: 350 * MB }),
+				step('install-wsl'),
+				step('restart'),
+				step('download-image', { downloadBytes: 323 * MB }),
+				step('load-image'),
+			]),
+			new Date(),
+		)
+		const afterRestart = plan('a', [
+			step('download-image', { downloadBytes: 323 * MB }),
+			step('load-image'),
+		])
+		expect(canAutoContinue(clean, afterRestart)).toBe(true)
+		// A download that was not on the agreed plan still needs a new yes.
+		expect(canAutoContinue(record, afterRestart)).toBe(false)
+		expect(canAutoContinue(clean, plan('a', [step('download-wsl', { downloadBytes: 5 })]))).toBe(
+			false,
+		)
 		expect(canAutoContinue(undefined, plan('a', [step('load-image')]))).toBe(false)
 		// An agreement is for one setup: a day later it is no longer the person's word.
 		const dayAndMore = new Date(record.at).getTime() + 25 * 60 * 60 * 1000
