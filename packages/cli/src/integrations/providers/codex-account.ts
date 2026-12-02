@@ -11,7 +11,6 @@
  * read-refresh-write so two processes never spend one refresh token twice.
  */
 
-import { randomBytes } from 'node:crypto'
 import {
 	closeSync,
 	fsyncSync,
@@ -29,6 +28,7 @@ import {
 	type ResolvedAccountCredential,
 	withAccountRefreshLock,
 } from '@namzu/sdk'
+import { temporaryNameFor } from '../../temp-name.js'
 
 import { codexCredentialIsDue, requestCodexRefresh } from './codex-oauth.js'
 import {
@@ -105,10 +105,7 @@ function publish(
 		},
 		last_refresh: new Date(now).toISOString(),
 	}
-	const temporary = join(
-		path.slice(0, path.length - 'auth.json'.length),
-		`.auth.json.namzu-${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
-	)
+	const temporary = temporaryNameFor(path)
 	const fd = openSync(temporary, 'wx', 0o600)
 	try {
 		writeSync(fd, `${JSON.stringify(updated, null, 2)}\n`)

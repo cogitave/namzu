@@ -10,7 +10,16 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+// The shared native-package probe. Staged next to this file on the build machine; in the repository it
+// is the compiled output of src/main/kernel/native-probe.mts.
+const here = dirname(fileURLToPath(import.meta.url))
+const sibling = join(here, 'native-probe.mjs')
+export const { NATIVE_OPERATIONS, probeScript, readProbeReport } = await import(
+	pathToFileURL(existsSync(sibling) ? sibling : join(here, '..', 'dist', 'main', 'kernel', 'native-probe.mjs')).href
+)
 
 export const DEFAULT_TIMEOUTS = {
 	versionMs: 60_000,
@@ -29,43 +38,6 @@ export function missingFiles(cliDir, files) {
 		if (!existsSync(path)) return true
 		return file.endsWith('/') && readdirSync(path).length === 0
 	})
-}
-
-/**
- * What to do with each native package once it is imported: one real, cheap operation with no side
- * effect. A package that is not listed is only imported. `m` is the imported module namespace.
- */
-export const NATIVE_OPERATIONS = {
-	sharp: `const sharp = m.default ?? m
-const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000000' } }).png().toBuffer()
-const meta = await sharp(png).metadata()
-if (meta.width !== 1 || meta.height !== 1) throw new Error('a 1x1 image read back as ' + meta.width + 'x' + meta.height)`,
-	'oxc-parser': `const result = m.parseSync('probe.js', 'let a = 1')
-if (!result || (result.errors && result.errors.length > 0)) throw new Error('parsing "let a = 1" reported errors')`,
-	// Terminals: load the binding and read its type; a terminal is never spawned.
-	'@lydell/node-pty': `const pty = m.default ?? m
-if (typeof pty.spawn !== 'function') throw new Error('the binding exports no spawn function')`,
-	'node-pty': `const pty = m.default ?? m
-if (typeof pty.spawn !== 'function') throw new Error('the binding exports no spawn function')`,
-}
-
-const MARK = 'NAMZU_SMOKE '
-
-/** The script run from the packed CLI folder: imports each package, runs its operation, reports. */
-export function probeScript(names) {
-	const steps = names
-		.map(
-			(name) =>
-				`await step(${JSON.stringify(name)}, async () => {\n const m = await import(${JSON.stringify(name)})\n${NATIVE_OPERATIONS[name] ?? ''}\n})`,
-		)
-		.join('\n')
-	return `const failures = []
-const step = async (name, run) => {
-	try { await run() } catch (error) { failures.push({ name, message: String((error && error.message) || error).split('\\n')[0] }) }
-}
-${steps}
-console.log(${JSON.stringify(MARK)} + JSON.stringify(failures))
-`
 }
 
 /** The environment of every child: the build's own, minus what could point at other code, with scratch homes. */
@@ -102,6 +74,80 @@ function killChild(spawn, child, platform) {
 }
 
 const tail = (text, n = 400) => String(text).trim().slice(-n)
+
+/**
+ * The commands of the toolchain (`<resources>/toolchain`) and what each must print, for `platform`:
+ * node, npm and npx run through their shims and git through the bundled folder when it is there.
+ * Pure, so a test reads the list without starting anything.
+ */
+export function toolchainCommands(toolchainDir, platform) {
+	const win = platform === 'win32'
+	const shim = (name) => join(toolchainDir, 'bin', win ? `${name}.cmd` : name)
+	let npmVersion
+	try {
+		npmVersion = JSON.parse(readFileSync(join(toolchainDir, 'npm', 'package.json'), 'utf8')).version
+	} catch {}
+	const commands = [
+		{ name: 'node', path: shim('node'), expect: /^v\d+\.\d+\.\d+/ },
+		{ name: 'npm', path: shim('npm'), expect: npmVersion ? new RegExp(`^${npmVersion.replace(/\./g, '\\.')}$`) : /^\d+\.\d+\.\d+/ },
+		{ name: 'npx', path: shim('npx'), expect: npmVersion ? new RegExp(`^${npmVersion.replace(/\./g, '\\.')}$`) : /^\d+\.\d+\.\d+/ },
+	]
+	const git = join(toolchainDir, 'git', 'cmd', 'git.exe')
+	if (existsSync(git)) commands.push({ name: 'git', path: git, expect: /^git version \d+\.\d+/, direct: true })
+	return commands
+}
+
+/** Start one toolchain command with `--version`. A `.cmd` shim goes through Command Prompt on one fixed line. */
+function runShim(ctx, command, timeoutMs) {
+	const { spawn, platform } = ctx
+	const win = platform === 'win32' && !command.direct
+	const env = { ...ctx.env }
+	// The shim sets it itself; leaving it in would hide a shim that forgot.
+	delete env.ELECTRON_RUN_AS_NODE
+	const folders = [join(ctx.toolchainDir, 'bin'), join(ctx.toolchainDir, 'git', 'cmd')]
+	const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+	env[key] = [...folders, env[key] ?? ''].join(platform === 'win32' ? ';' : ':')
+	return new Promise((resolve) => {
+		let stdout = ''
+		let stderr = ''
+		let done = false
+		let child
+		let timer
+		const finish = (result) => {
+			if (done) return
+			done = true
+			clearTimeout(timer)
+			resolve({ stdout, stderr, ...result })
+		}
+		try {
+			child = win
+				? spawn(env.ComSpec ?? env.COMSPEC ?? 'cmd.exe', ['/d', '/s', '/c', `""${command.path}" --version"`], {
+						env,
+						stdio: ['ignore', 'pipe', 'pipe'],
+						windowsHide: true,
+						windowsVerbatimArguments: true,
+					})
+				: spawn(command.path, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+		} catch (error) {
+			return finish({ code: null, error: error.message })
+		}
+		child.stdout?.on('data', (chunk) => {
+			stdout += String(chunk)
+		})
+		child.stderr?.on('data', (chunk) => {
+			stderr += String(chunk)
+		})
+		child.on('error', (error) => {
+			killChild(spawn, child, platform)
+			finish({ code: null, error: error.message })
+		})
+		child.on('close', (code) => finish({ code }))
+		timer = setTimeout(() => {
+			killChild(spawn, child, platform)
+			finish({ code: null, timedOut: true })
+		}, timeoutMs)
+	})
+}
 
 function runToEnd(ctx, args, timeoutMs) {
 	const { spawn, exe, env, cwd, platform } = ctx
@@ -239,6 +285,7 @@ export async function runPackedSmoke({
 	host = { platform: process.platform, arch: process.arch },
 	exe,
 	cliDir,
+	toolchainDir,
 	natives = [],
 	requiredFiles = [],
 	scratchRoot = tmpdir(),
@@ -305,14 +352,32 @@ export async function runPackedSmoke({
 		// (3) the native packages load and do one trivial thing.
 		if (natives.length > 0) {
 			const probe = await runToEnd(ctx, ['--input-type=module', '-e', probeScript(natives)], limits.probeMs)
-			const line = probe.stdout.split('\n').reverse().find((l) => l.startsWith(MARK))
+			const reported = readProbeReport(probe.stdout)
 			if (probe.timedOut) failures.push(`the native-binding probe did not finish within ${Math.round(limits.probeMs / 1000)} s`)
 			else if (probe.error) failures.push(`the native-binding probe could not be started: ${probe.error}`)
-			else if (!line)
+			else if (!reported)
 				failures.push(`the native-binding probe did not report (exit ${probe.code}): ${tail(probe.stderr)}`)
 			else
-				for (const bad of JSON.parse(line.slice(MARK.length)))
+				for (const bad of reported)
 					failures.push(`the native package ${bad.name} does not work from the packed runtime: ${bad.message}`)
+		}
+
+		// (5) node, npm, npx and git answer --version through the toolchain shims.
+		if (toolchainDir) {
+			const missing = ['bin', 'npm/bin/npm-cli.js', 'npm/bin/npx-cli.js'].filter((f) => !existsSync(join(toolchainDir, f)))
+			for (const file of missing) failures.push(`the packed toolchain is missing ${file}`)
+			if (missing.length === 0) {
+				report.toolchain = []
+				for (const command of toolchainCommands(toolchainDir, host.platform)) {
+					const ran = await runShim({ ...ctx, toolchainDir }, command, limits.versionMs)
+					const text = ran.stdout.trim().split(/\r?\n/)[0] ?? ''
+					if (ran.timedOut) failures.push(`${command.name} --version through the packed toolchain did not finish within ${Math.round(limits.versionMs / 1000)} s`)
+					else if (ran.error) failures.push(`${command.name} could not be started from the packed toolchain: ${ran.error}`)
+					else if (ran.code !== 0 || !command.expect.test(text))
+						failures.push(`${command.name} --version through the packed toolchain exited ${ran.code} and printed "${tail(ran.stdout)}" (${tail(ran.stderr)})`)
+					else report.toolchain.push(`${command.name} ${text}`)
+				}
+			}
 		}
 	} finally {
 		try {

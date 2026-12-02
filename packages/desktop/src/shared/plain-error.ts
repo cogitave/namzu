@@ -94,6 +94,26 @@ export function engineCodeFromText(message: string): string | undefined {
 	return OLD_ENGINE_TEXT.find((entry) => entry.match.test(message))?.code
 }
 
+/**
+ * A validation library's issue list: the JSON issue array, "Invalid input: expected X, received Y",
+ * or the older "Expected X, received Y". Shown raw it is a developer's text, so it becomes one
+ * sentence naming the setting or request when the issue path says which.
+ */
+const VALIDATION_DETAIL =
+	/"code"\s*:\s*"(?:invalid_type|invalid_value|invalid_union|invalid_format|too_small|too_big|unrecognized_keys|custom)"|\bZodError\b|Invalid input: expected\b|\bExpected [\w'"| ,.-]+, received\b|"path"\s*:\s*\[/
+
+function validationSentence(message: string): string {
+	const path = /"path"\s*:\s*\[([^\]]*)\]/.exec(message)?.[1]
+	const name = path
+		?.split(',')
+		.map((part) => part.trim().replace(/^"|"$/g, ''))
+		.filter(Boolean)
+		.join('.')
+	return name
+		? `Namzu couldn’t use the value for “${name}”. Check that setting, then try again.`
+		: 'Namzu got a value it couldn’t read. Check your settings, then try again.'
+}
+
 const KNOWN: { match: RegExp; text: string }[] = [
 	{ match: /invalid undo status/i, text: NAMED_FAILURE_SENTENCES['undo-status-invalid'] },
 	{
@@ -170,6 +190,8 @@ export function plainError(error: unknown, context?: string, operation?: string)
 	const cleaned = cleanErrorMessage(raw)
 	const coded = engineCodeSentence(engineErrorCode(error) ?? engineCodeFromText(cleaned))
 	if (coded) return { text: coded, ...(cleaned && cleaned !== coded ? { details: cleaned } : {}) }
+	if (VALIDATION_DETAIL.test(cleaned))
+		return { text: validationSentence(cleaned), details: cleaned.slice(0, 2000) }
 	const known = KNOWN.find((item) => item.match.test(cleaned))
 	if (known) return { text: known.text, ...(cleaned ? { details: cleaned } : {}) }
 	if (isPlainMessage(cleaned)) return { text: cleaned }
@@ -192,7 +214,9 @@ const STOP_WORDS =
  */
 export function ensurePlain(text: string, context?: string): PlainError {
 	const known =
-		KNOWN.some((item) => item.match.test(text)) || engineCodeFromText(text) !== undefined
+		KNOWN.some((item) => item.match.test(text)) ||
+		VALIDATION_DETAIL.test(text) ||
+		engineCodeFromText(text) !== undefined
 	return RAW_MARKERS.test(text) || CODES.test(text) || STOP_WORDS.test(text) || known
 		? plainError(text, context)
 		: { text }

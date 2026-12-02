@@ -22,9 +22,12 @@ namzu computer setup  [--json] [--plan <id>] [--yes] [--bundle <dir>] [--resume-
 namzu computer stop idle [--json]
 ```
 
-The image ships inside the Namzu installer. `--bundle <dir>` (or
-`NAMZU_PAL_COMPUTER_BUNDLE`) names the folder that holds `manifest.json` and
-the archive beside it; Namzu Desktop sets it to `resources/pal-computer`. The
+The installer carries the image's manifest, not the 323 MB archive. `--bundle <dir>` (or
+`NAMZU_PAL_COMPUTER_BUNDLE`) names the folder that holds `manifest.json`; when the
+archive is not beside it, `setup` downloads it from the Namzu Desktop release on
+first use (resumable, checked against the manifest's size and SHA-256, deleted after it is
+loaded) and `status` lists that download as a step with its size. Namzu Desktop sets the folder to
+`resources/pal-computer`. The
 image reference is the manifest's `imageRef`, else `namzu-local-computer:2`.
 With `NAMZU_PAL_COMPUTER_ENGINE=wslc`, no `NAMZU_PAL_COMPUTER_IMAGE` and a
 bundle, the Pal runtime uses that same `imageRef`; an explicit image wins.

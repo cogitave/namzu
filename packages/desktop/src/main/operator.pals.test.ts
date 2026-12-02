@@ -327,6 +327,20 @@ it('shares metadata startup and routes computer access through the Pal workspace
 	await owner.close()
 	expect(transport.clients.every((client) => client.closed)).toBe(true)
 })
+it('answers an empty Pal list, not an error, while nobody is signed in', async () => {
+	const { owner } = fixture()
+	transport.requestHook = async (_cwd, method) => {
+		if (method === 'namzu/pals/list') throw new Error('Authentication failed: sign in first.')
+	}
+	expect(await owner.listPals()).toEqual([])
+})
+it('still fails the Pal list for a fault that is not the signed-out state', async () => {
+	const { owner } = fixture()
+	transport.requestHook = async (_cwd, method) => {
+		if (method === 'namzu/pals/list') throw new Error('The Namzu connection was closed.')
+	}
+	await expect(owner.listPals()).rejects.toThrow('connection was closed')
+})
 it('loads onboarding and saved Pal catalogues without starting a computer or conversation', async () => {
 	const { owner, workspace, pal } = fixture()
 	const provider = {
@@ -2421,4 +2435,12 @@ it('names a Pal’s own folder to reveal, from its record and never from a calle
 	await expect(owner.palFolder('')).rejects.toThrow('Invalid Pal')
 	rmSync(workspace, { recursive: true, force: true })
 	await expect(owner.palFolder(pal.id)).rejects.toThrow('does not exist')
+})
+it('still fails the Pal list for a credential storage fault', async () => {
+	const { owner } = fixture()
+	transport.requestHook = async (_cwd, method) => {
+		if (method === 'namzu/pals/list')
+			throw new Error('credential directory must be a real directory')
+	}
+	await expect(owner.listPals()).rejects.toThrow('real directory')
 })

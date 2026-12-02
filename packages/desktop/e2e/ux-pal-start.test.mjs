@@ -72,7 +72,7 @@ async function messageKiro(world) {
 	const page = world.page;
 	await page.getByRole("button", { name: "New conversation" }).first().click();
 	await send(world, "Ask Kiro to check the note");
-	const approval = page.getByRole("region", { name: "Tool approval" });
+	const approval = page.getByRole("region", { name: "Permission to act" });
 	await expect(approval).toBeVisible({ timeout: 60000 });
 	await approval.getByRole("button", { name: /Accept/ }).click();
 	return page.getByRole("list", { name: "Messages sent to Pals" });

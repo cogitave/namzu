@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, rmSync, writeSync } from 'node:fs'
 
-import { privateAddressProblem, proxyConfigured } from '@namzu/sdk'
+import { checkedAddresses, pinnedFetch, proxyConfigured } from '@namzu/sdk'
 
 import {
 	EXIT_DATAERR,
@@ -67,33 +67,43 @@ export function isArchiveType(contentType: string): boolean {
 	return type !== 'text/html' && type !== 'application/json'
 }
 
-/** The refusal for one address of a download, or `undefined`: the block list, then where it points. */
+/**
+ * The refusal for one address of a download, or the addresses it was checked against: the block
+ * list, then where it points. A download connects to those addresses (see `pinnedFetch`), so the
+ * name is not resolved a second time. `pin` is absent for a proxied download (the proxy resolves
+ * the name) and for the test option's loopback address.
+ */
 async function addressProblem(
 	url: URL,
 	declared: string,
 	options: FetchOptions,
 	signal: AbortSignal,
-): Promise<FetchError | undefined> {
+): Promise<{ readonly refused?: FetchError; readonly pin?: readonly string[] }> {
 	if (isBlockedSource({ source: 'url', url: declared }, options.blockedMarketplaces))
-		return new FetchError(
-			EXIT_UNTRUSTED,
-			`${url.hostname} is on the list of sources turned off in your settings, so nothing was downloaded from it.`,
-			'blocked',
-		)
+		return {
+			refused: new FetchError(
+				EXIT_UNTRUSTED,
+				`${url.hostname} is on the list of sources turned off in your settings, so nothing was downloaded from it.`,
+				'blocked',
+			),
+		}
 	// The test option that allows plain http to 127.0.0.1 also lets that address through.
-	if (options.allowLoopbackHttp === true && url.hostname === '127.0.0.1') return undefined
-	const problem = await privateAddressProblem(url.hostname, {
+	if (options.allowLoopbackHttp === true && url.hostname === '127.0.0.1') return {}
+	const proxied = options.proxied ?? proxyConfigured(options.env ?? process.env, url.hostname)
+	const { problem, addresses } = await checkedAddresses(url.hostname, {
 		...(options.resolve !== undefined ? { resolve: options.resolve } : {}),
-		proxied: options.proxied ?? proxyConfigured(options.env ?? process.env, url.hostname),
+		proxied,
 		signal,
 	})
-	if (problem === undefined) return undefined
-	if (signal.aborted) return cancelledFetch()
-	return new FetchError(
-		EXIT_UNTRUSTED,
-		`${url.hostname} was not used: ${problem}. Namzu does not download from inside this computer's own network.`,
-		'private-address',
-	)
+	if (problem === undefined) return proxied || addresses.length === 0 ? {} : { pin: addresses }
+	if (signal.aborted) return { refused: cancelledFetch() }
+	return {
+		refused: new FetchError(
+			EXIT_UNTRUSTED,
+			`${url.hostname} was not used: ${problem}. Namzu does not download from inside this computer's own network.`,
+			'private-address',
+		),
+	}
 }
 
 /**
@@ -135,21 +145,28 @@ async function transfer(
 		// The first address is checked as the catalog declared it, a hop as the server named it.
 		let named = request.url
 		for (let hop = 0; ; hop++) {
-			const refused = await addressProblem(current, named, options, controller.signal)
+			const { refused, pin } = await addressProblem(current, named, options, controller.signal)
 			if (refused !== undefined) {
 				if (options.signal?.aborted) throw cancelledFetch()
 				throw refused
 			}
 			let response: Response
 			try {
-				response = await fetcher(current.toString(), {
-					redirect: 'manual',
-					signal: controller.signal,
-					headers: {
-						accept: 'application/json, text/plain;q=0.9, */*;q=0.1',
-						'user-agent': 'namzu-plugins',
-					},
-				})
+				const headers = {
+					accept: 'application/json, text/plain;q=0.9, */*;q=0.1',
+					'user-agent': 'namzu-plugins',
+				}
+				// Connect to the addresses that were checked; a caller's own `fetchImpl` is
+				// handed them as `pinnedAddresses`.
+				response =
+					pin !== undefined && options.fetchImpl === undefined
+						? await pinnedFetch(current, { headers, signal: controller.signal }, pin)
+						: await fetcher(current.toString(), {
+								redirect: 'manual',
+								signal: controller.signal,
+								headers,
+								...(pin !== undefined ? { pinnedAddresses: pin } : {}),
+							} as RequestInit)
 			} catch {
 				if (options.signal?.aborted) throw cancelledFetch()
 				if (timedOut)

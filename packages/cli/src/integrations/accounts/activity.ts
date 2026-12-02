@@ -9,11 +9,11 @@
  * what an account may do.
  */
 
-import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { withAccountLockSync } from '@namzu/sdk'
 
+import { temporaryNameFor } from '../../temp-name.js'
 import { namzuHomePath } from '../state/home.js'
 
 export const ACCOUNT_ACTIVITY_FILE = 'account-activity.json'
@@ -108,7 +108,7 @@ export function createAccountActivityStore(
 						autoSwitch: { ...current.autoSwitch },
 					}
 					edit(draft)
-					const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+					const temporary = temporaryNameFor(path)
 					writeFileSync(temporary, `${JSON.stringify(draft)}\n`, {
 						mode: 0o600,
 					})

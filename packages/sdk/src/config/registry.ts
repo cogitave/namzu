@@ -140,14 +140,17 @@ export class ConfigRegistry {
 		const base = options.base ?? {}
 		const override = asRecord(this.persisted[this.storeKey(namespace)])
 		// Schema defaults, then the plugin's declared base, then the operator's
-		// override — and the whole thing through the schema, so a persisted
-		// override written against an older shape is refused at registration
-		// rather than at the first read.
+		// override — and the whole thing through the schema. A persisted override
+		// is whatever an earlier or later version left on disk, so one invalid
+		// key is dropped (and said once) instead of failing the whole load; the
+		// valid keys beside it still apply. A base that is invalid is the
+		// plugin's own bug and still throws.
+		const resolved = this.resolvePersisted(namespace, schema, base, override)
 		const entry: Entry<T> = {
 			schema,
 			base,
-			override,
-			resolved: schema.parse({ ...base, ...override }),
+			override: resolved.override,
+			resolved: resolved.value,
 			watchers: new Set(),
 		}
 		this.entries.set(namespace, entry as Entry<unknown>)
@@ -177,6 +180,64 @@ export class ConfigRegistry {
 				entry.watchers.clear()
 			},
 		}
+	}
+
+	private resolvePersisted<T>(
+		namespace: string,
+		schema: ConfigSchema<T>,
+		base: Record<string, unknown>,
+		persisted: Record<string, unknown>,
+	): { value: T; override: Record<string, unknown> } {
+		let override = persisted
+		const dropped: string[] = []
+		for (;;) {
+			const result = schema.safeParse({ ...base, ...override })
+			if (result.success) {
+				for (const key of dropped) this.warnDropped(namespace, key, persisted[key], schema, base)
+				return { value: result.data, override }
+			}
+			const bad = new Set<string>()
+			for (const issue of result.error.issues) {
+				const head = issue.path[0]
+				if (typeof head === 'string' && Object.hasOwn(override, head)) bad.add(head)
+			}
+			if (bad.size === 0) {
+				// Not the override's doing, or the issue names no key: fall back to
+				// the base alone, and if even that fails the plugin's base is wrong.
+				if (Object.keys(override).length === 0) throw result.error
+				for (const key of Object.keys(override)) if (!dropped.includes(key)) dropped.push(key)
+				override = {}
+				continue
+			}
+			const next: Record<string, unknown> = {}
+			for (const [key, value] of Object.entries(override)) {
+				if (bad.has(key)) dropped.push(key)
+				else next[key] = value
+			}
+			override = next
+		}
+	}
+
+	private warnDropped<T>(
+		namespace: string,
+		key: string,
+		value: unknown,
+		schema: ConfigSchema<T>,
+		base: Record<string, unknown>,
+	): void {
+		const where = this.store.location?.()
+		const probe = schema.safeParse({ ...base, [key]: value })
+		const expected = probe.success ? undefined : probe.error.issues.find((i) => i.path[0] === key)
+		this.log.warn(
+			'Namzu ignored a saved setting that does not fit; the other settings still apply',
+			{
+				'namzu.config.namespace': namespace,
+				'namzu.config.key': key,
+				'namzu.config.expected': describeExpected(expected),
+				...(where ? { 'namzu.config.file': where } : {}),
+				'namzu.config.sentence': `Namzu ignored the saved setting "${namespace}.${key}"${where ? ` in ${where}` : ''}: ${describeExpected(expected)} The other settings still apply.`,
+			},
+		)
 	}
 
 	/** Namespaces registered on THIS scope. */
@@ -229,4 +290,25 @@ function asRecord(value: unknown): Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 		? { ...(value as Record<string, unknown>) }
 		: {}
+}
+
+/** What a setting expected, in plain words, from the first issue zod raised for it. */
+function describeExpected(
+	issue: { code?: string; message?: string; expected?: unknown; values?: unknown } | undefined,
+): string {
+	if (!issue) return 'its value is not one Namzu can use.'
+	if (issue.code === 'invalid_type' && typeof issue.expected === 'string') {
+		const kind: Record<string, string> = {
+			string: 'text',
+			number: 'a number',
+			boolean: 'true or false',
+			object: 'a group of settings',
+			array: 'a list',
+		}
+		const word = kind[issue.expected] ?? `a ${issue.expected}`
+		return `it should be ${word === 'text' ? 'text' : word}.`
+	}
+	if (issue.code === 'invalid_value' && Array.isArray(issue.values))
+		return `it should be one of ${issue.values.map((v) => `"${String(v)}"`).join(', ')}.`
+	return 'its value is not one Namzu can use.'
 }

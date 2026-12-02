@@ -10,6 +10,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 
 /** Proposals left unused in a row before they stop. */
 export const SUGGESTION_IGNORE_LIMIT = 3
@@ -49,7 +50,7 @@ export function writeSuggestionLedger(namzuHome: string, ledger: SuggestionLedge
 	const path = suggestionLedgerPath(namzuHome)
 	try {
 		mkdirSync(dirname(path), { recursive: true })
-		const temp = `${path}.${process.pid}.tmp`
+		const temp = temporaryNameFor(path)
 		writeFileSync(temp, `${JSON.stringify(ledger)}\n`, { mode: 0o600 })
 		renameSync(temp, path)
 	} catch {

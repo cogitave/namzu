@@ -93,7 +93,7 @@ test("the session panel says where, how full, which servers, what changed and wh
 
 		// A scripted edit shows in the totals.
 		await send(w, "edit the notes");
-		const accept = w.page.getByRole("region", { name: "Tool approval" }).getByRole("button", { name: "Accept", exact: true });
+		const accept = w.page.getByRole("region", { name: "Permission to act" }).getByRole("button", { name: "Accept", exact: true });
 		await accept.click({ timeout: T }).catch(() => {});
 		await expect(w.page.getByText(AUDIT).first()).toBeVisible({ timeout: T });
 		await expect(panel(w).locator(".session-added")).toHaveText(/^\+(Added )?2$/, { timeout: T });

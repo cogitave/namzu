@@ -55,6 +55,7 @@ export function messageSource(
 			: undefined
 		return title ? `From your conversation “${title}”` : 'From one of your conversations'
 	}
+	if (message.sourceKind === 'unknown') return 'From a source this version doesn’t know'
 	return message.provider
 		? `From a connected channel (${message.provider})`
 		: 'From a connected channel'
@@ -62,6 +63,7 @@ export function messageSource(
 
 /** Where a message is on its way, without claiming the Pal read or answered it. */
 export function messageStatus(status: PalInboxView['status'], palName: string): string {
+	if (status === 'unknown') return 'Status not known'
 	return status === 'pending'
 		? `Waiting for ${palName} to read it`
 		: status === 'claimed'

@@ -13,9 +13,11 @@ export interface PalPeerView {
 }
 export interface PalInboxView {
 	id: string
-	status: 'pending' | 'claimed' | 'recorded'
+	/** `unknown` is a phase a newer engine added. */
+	status: 'pending' | 'claimed' | 'recorded' | 'unknown'
 	conversationId?: string
-	sourceKind: 'pal' | 'host-observation' | 'channel' | 'operator-conversation'
+	/** `unknown` is a source a newer engine added. */
+	sourceKind: 'pal' | 'host-observation' | 'channel' | 'operator-conversation' | 'unknown'
 	sourcePalId?: string
 	subscriptionId?: string
 	observedPalId?: string
@@ -110,6 +112,20 @@ function rows<T>(value: unknown, read: (value: unknown) => T): T[] {
 		throw new Error('Invalid Pal communication list.')
 	return value.map(read)
 }
+/** Like `rows`, but a row that cannot be read is dropped and the rest of the list stays. */
+function tolerantRows<T>(value: unknown, read: (value: unknown) => T): T[] {
+	if (!Array.isArray(value) || value.length > 10000)
+		throw new Error('Invalid Pal communication list.')
+	const out: T[] = []
+	for (const row of value) {
+		try {
+			out.push(read(row))
+		} catch {
+			/* one bad row is dropped, not the whole inbox */
+		}
+	}
+	return out
+}
 function unique<T>(values: T[], id: (value: T) => string): T[] {
 	if (new Set(values.map(id)).size !== values.length)
 		throw new Error('Duplicate Pal communication metadata.')
@@ -169,18 +185,22 @@ export function readPalPeers(value: unknown, palId: string): PalPeerView[] {
 }
 export function readPalInbox(value: unknown, palId: string): PalInboxView[] {
 	return unique(
-		rows(snapshot(value, palId).messages, (value) => {
+		tolerantRows(snapshot(value, palId).messages, (value) => {
 			const message = object(value)
-			const status = message.status
-			const sourceKind = message.sourceKind
-			if (
-				(status !== 'pending' && status !== 'claimed' && status !== 'recorded') ||
-				(sourceKind !== 'pal' &&
-					sourceKind !== 'host-observation' &&
-					sourceKind !== 'channel' &&
-					sourceKind !== 'operator-conversation')
-			)
-				throw new Error('Invalid Pal delivery phase.')
+			// A phase or source from a newer engine is the explicit `unknown`; the message still lists.
+			const status: PalInboxView['status'] =
+				message.status === 'pending' ||
+				message.status === 'claimed' ||
+				message.status === 'recorded'
+					? message.status
+					: 'unknown'
+			const sourceKind: PalInboxView['sourceKind'] =
+				message.sourceKind === 'pal' ||
+				message.sourceKind === 'host-observation' ||
+				message.sourceKind === 'channel' ||
+				message.sourceKind === 'operator-conversation'
+					? message.sourceKind
+					: 'unknown'
 			const result: PalInboxView = { id: text(message.id), status, sourceKind }
 			for (const key of [
 				'conversationId',

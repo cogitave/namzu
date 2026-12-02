@@ -24,6 +24,8 @@ export interface RuntimeCommand {
 	env?: NodeJS.ProcessEnv
 	/** Variables added to the host's environment whichever engine the launcher chooses. */
 	extraEnv?: Readonly<Record<string, string>>
+	/** Applied last to the environment of each host start, whichever engine the launcher chose (the app's own tools on PATH). */
+	transformEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
 	/** The app's own version, told to the host at initialize. Read from the app, never written here. */
 	clientVersion?: string
 	/** Capabilities added to the app's own at each `initialize`, read when the host starts. */
@@ -383,11 +385,12 @@ export class RuntimeClient extends EventEmitter {
 
 	private async startOn(command: RuntimeCommand): Promise<void> {
 		const generation = ++this.generation
+		const merged = command.extraEnv
+			? { ...(command.env ?? process.env), ...command.extraEnv }
+			: (command.env ?? process.env)
 		const child = spawn(command.program, command.args, {
 			cwd: this.cwd,
-			env: command.extraEnv
-				? { ...(command.env ?? process.env), ...command.extraEnv }
-				: (command.env ?? process.env),
+			env: command.transformEnv ? command.transformEnv(merged) : merged,
 			stdio: 'pipe',
 			shell: false,
 			windowsHide: true,

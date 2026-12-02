@@ -36,18 +36,21 @@ afterEach(() => {
 /** An archive and a manifest that describe it, as build-image.mjs writes them. */
 function image(folder: string, overrides: Record<string, unknown> = {}) {
 	const bytes = Buffer.from('not really a tarball '.repeat(100))
-	const file = join(folder, 'namzu-local-computer-2.tar.zst')
+	const sum = createHash('sha256').update(bytes).digest('hex')
+	// The archive is published under a name that carries the start of its digest.
+	const name = `namzu-local-computer-2-${sum.slice(0, 12)}.tar.zst`
+	const file = join(folder, name)
 	writeFileSync(file, bytes)
 	const manifest = {
 		revision: 2,
 		imageRef: 'namzu-local-computer:2',
 		imageId: `sha256:${'cd'.repeat(32)}`,
 		protocol: '1',
-		sha256: createHash('sha256').update(bytes).digest('hex'),
+		sha256: sum,
 		sizeBytes: bytes.length * 3,
 		compressedBytes: bytes.length,
 		format: 'zst',
-		file: 'namzu-local-computer-2.tar.zst',
+		file: name,
 		...overrides,
 	}
 	const manifestFile = join(folder, 'manifest.json')
@@ -99,14 +102,13 @@ function parseOut(args: string[]): string {
 }
 
 describe('stage-installer Pal computer image', () => {
-	it('copies the archive and the manifest into extra/pal-computer, byte for byte', () => {
+	it('stages the manifest only: the archive is downloaded on first use', () => {
 		const source = scratch()
 		const out = scratch()
 		const { file, manifestFile, manifest } = image(source)
 		expect(staging.stagePalComputer(out, file, manifestFile)).toEqual(manifest)
 		const target = join(out, 'extra/pal-computer')
-		expect(readdirSync(target).sort()).toEqual(['manifest.json', 'namzu-local-computer-2.tar.zst'])
-		expect(readFileSync(join(target, manifest.file))).toEqual(readFileSync(file))
+		expect(readdirSync(target)).toEqual(['manifest.json'])
 		expect(JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8'))).toEqual(manifest)
 	})
 
@@ -130,6 +132,16 @@ describe('stage-installer Pal computer image', () => {
 		const wrongName = image(source, { file: 'other.tar.zst' })
 		expect(() => staging.stagePalComputer(out, wrongName.file, wrongName.manifestFile)).toThrow(
 			'describes other.tar.zst',
+		)
+		const sameNameAsBefore = image(source)
+		writeFileSync(
+			sameNameAsBefore.manifestFile,
+			JSON.stringify({ ...sameNameAsBefore.manifest, file: 'namzu-local-computer-2.tar.zst' }),
+		)
+		const plain = join(source, 'namzu-local-computer-2.tar.zst')
+		writeFileSync(plain, readFileSync(sameNameAsBefore.file))
+		expect(() => staging.stagePalComputer(out, plain, sameNameAsBefore.manifestFile)).toThrow(
+			'a different archive never has the same name',
 		)
 		const missingKey = image(source, { imageId: undefined })
 		expect(() => staging.stagePalComputer(out, missingKey.file, missingKey.manifestFile)).toThrow(
