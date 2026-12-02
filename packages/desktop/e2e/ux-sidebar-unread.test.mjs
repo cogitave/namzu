@@ -34,6 +34,13 @@ const record = (page) =>
 			if (event.kind === "unread") window.__unread.push({ ids: event.ids, sequence: event.sequence });
 		});
 	});
+/**
+ * The reply text shows while the turn is still running; main decides "unread" at the turn's end,
+ * from whichever tab is in front then. Leaving a conversation before its turn has ended makes that
+ * end unread (correctly), so the flow waits for the turn to be over: the Stop button going away
+ * follows main's own state change, which is after main made that decision.
+ */
+const turnOver = (page) => expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0, { timeout: T });
 const mainsView = (page) => page.evaluate(() => window.namzu.conversationUnread());
 
 test("one mark per row, unread in every window, cleared once", { timeout: 360000 }, async () => {
@@ -47,12 +54,15 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		// Three conversations, all finished. Charlie then goes to a second window.
 		await send(w, "alpha chat");
 		await expect(one.getByText("Reply alpha.", { exact: true }).first()).toBeVisible({ timeout: T });
+		await turnOver(one);
 		await one.getByRole("button", { name: "New conversation tab" }).click();
 		await send(w, "beta chat");
 		await expect(one.getByText("Reply beta.", { exact: true }).first()).toBeVisible({ timeout: T });
+		await turnOver(one);
 		await one.getByRole("button", { name: "New conversation tab" }).click();
 		await send(w, "charlie chat");
 		await expect(one.getByText("Reply charlie.", { exact: true }).first()).toBeVisible({ timeout: T });
+		await turnOver(one);
 		await row(one, "charlie chat").click({ button: "right" });
 		await one.getByRole("menuitem", { name: "Move to new window" }).click();
 		await expect.poll(() => w.app.windows().length, { timeout: T }).toBe(2);
@@ -74,6 +84,8 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		await expect(one.getByRole("button", { name: "Stop" }).first()).toBeVisible({ timeout: T });
 		await row(one, "alpha chat").click();
 		await expect(one.getByText("Reply alpha.", { exact: true }).first()).toBeVisible({ timeout: T });
+		// Sequences count from where main is now: what each window is told is judged against that.
+		const base = (await mainsView(one)).sequence;
 		await record(one);
 		await record(two);
 
@@ -99,8 +111,8 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		await status(two, "charlie chat");
 		const set = await mainsView(one);
 		assert.equal(set.ids.length, 1);
-		assert.deepEqual(await told(one), [{ ids: set.ids, sequence: 1 }]);
-		assert.deepEqual(await told(two), [{ ids: set.ids, sequence: 1 }], "both windows heard the same change");
+		assert.deepEqual(await told(one), [{ ids: set.ids, sequence: base + 1 }]);
+		assert.deepEqual(await told(two), [{ ids: set.ids, sequence: base + 1 }], "both windows heard the same change");
 		await one.screenshot({ path: join(SHOTS, "two-windows-first.png") });
 		await two.screenshot({ path: join(SHOTS, "two-windows-second.png") });
 
@@ -109,7 +121,7 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		await expect(one.getByText("Reply beta again.", { exact: true }).first()).toBeVisible({ timeout: T });
 		await status(one, "beta chat");
 		await status(two, "beta chat");
-		const cleared = [{ ids: set.ids, sequence: 1 }, { ids: [], sequence: 2 }];
+		const cleared = [{ ids: set.ids, sequence: base + 1 }, { ids: [], sequence: base + 2 }];
 		assert.deepEqual(await told(one), cleared);
 		assert.deepEqual(await told(two), cleared, "one clear, heard by both windows");
 
@@ -117,7 +129,7 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		await row(one, "alpha chat").click();
 		await row(one, "beta chat").click();
 		await row(one, "alpha chat").click();
-		assert.deepEqual(await mainsView(two), { ids: [], sequence: 2 });
+		assert.deepEqual(await mainsView(two), { ids: [], sequence: base + 2 });
 		assert.deepEqual(await told(one), cleared);
 
 		// The menu can mark a conversation unread and read again; both windows follow main.

@@ -308,7 +308,8 @@ it('reads the inbox alone without taking the settings dialog’s snapshot, and n
 			allowWake: false,
 		}),
 	).resolves.toBeDefined()
-	await expect(owner.palInbox('missing', 'one')).rejects.toThrow('first')
+	// A conversation main has not opened (yet) has sent nothing: an empty inbox, not a logged error, and no request.
+	await expect(owner.palInbox('missing', 'one')).resolves.toEqual([])
 	expect(calls.filter(({ method }) => method.endsWith('/communication/inbox')).length).toBe(3)
 })
 it('reads no inbox from an older runtime', async () => {

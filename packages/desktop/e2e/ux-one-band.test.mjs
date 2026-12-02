@@ -438,10 +438,16 @@ test("a side panel starts under the band, so the band runs the whole width and n
 		assert.equal(wide.aside.right, wide.workspace.right, "and ends at the window's right edge");
 		assert.ok(wide.rightmost <= wide.areaRight, `no band control is under the window's buttons (${wide.rightmost} > ${wide.areaRight})`);
 		// Over the whole pane (a narrow window) it still starts under the band, so the cluster is clear.
+		// Too narrow for a column, the grid draws one pane at a time under a 40 px bar of its own
+		// ("Panes"). The grid learns the new width from a ResizeObserver, a frame after the window
+		// does, so wait for the mode itself: until then the old, wide layout is still what is drawn.
 		await size(w, 900, 800);
+		await expect(w.page.locator('.pane-grid[data-mode="overlay"]')).toHaveCount(1, { timeout: T });
 		await settled(w);
 		const narrow = await read();
-		assert.equal(narrow.aside.top - narrow.topbar.bottom, 0, "the panel starts at the band's bottom in a narrow window");
+		const bar = await w.page.evaluate(() => document.querySelector(".pane-overlay-bar").getBoundingClientRect().top);
+		assert.equal(bar - narrow.topbar.bottom, 0, "the bar of the narrow overlay starts at the band's bottom");
+		assert.equal(narrow.aside.top - (bar + 40), 0, "the panel starts under that bar, so nothing of it is under the band");
 		failed = false;
 	} finally {
 		await dispose(w, { failed });
