@@ -67,6 +67,11 @@ export interface ScriptedMcpServer {
 	fireListChanged(kind: 'tools' | 'prompts' | 'resources'): void
 	/** Simulate the transport dying — `client`'s own `onClose` fires. */
 	dropConnection(): void
+	/**
+	 * Simulate a server that stays unreachable: `connect()` and every send
+	 * fail while it is down, so a retry has something to fail against.
+	 */
+	setDown(next: boolean): void
 }
 
 /** `capabilities` a fresh config implies, when none was given explicitly. */
@@ -90,6 +95,7 @@ export function scriptedMcpServer(config: ScriptedMcpServerConfig = {}): Scripte
 	let onMessage: ((m: MCPJsonRpcMessage) => void) | undefined
 	let onClose: (() => void) | undefined
 	let connected = false
+	let down = false
 
 	const send = (message: MCPJsonRpcMessage): void => {
 		// A real transport delivers asynchronously; a same-tick reply would
@@ -205,12 +211,16 @@ export function scriptedMcpServer(config: ScriptedMcpServerConfig = {}): Scripte
 
 	const transport: MCPTransport = {
 		connect: async () => {
+			if (down) throw new Error('scripted server is down')
 			connected = true
 		},
 		close: async () => {
 			connected = false
 		},
-		send: async (message) => handle(message),
+		send: async (message) => {
+			if (down) throw new Error('scripted server is down')
+			handle(message)
+		},
 		onMessage: (h) => {
 			onMessage = h
 		},
@@ -252,6 +262,9 @@ export function scriptedMcpServer(config: ScriptedMcpServerConfig = {}): Scripte
 		dropConnection: () => {
 			connected = false
 			onClose?.()
+		},
+		setDown: (next) => {
+			down = next
 		},
 	}
 }

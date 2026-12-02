@@ -531,10 +531,13 @@ export async function mcpToolset(
 		// as enabled while contributing nothing, so it goes out on both
 		// channels a host has: its logger, and the callback it wired up.
 		onGaveUp: (attempts: number) => {
-			log.warn('MCP server gave up reconnecting; its tools are unavailable until it connects again', {
-				[NAMZU.SERVER_NAME]: serverName,
-				[NAMZU.RECONNECT_ATTEMPTS]: attempts,
-			})
+			log.warn(
+				'MCP server gave up reconnecting; its tools are unavailable until it connects again',
+				{
+					[NAMZU.SERVER_NAME]: serverName,
+					[NAMZU.RECONNECT_ATTEMPTS]: attempts,
+				},
+			)
 			options.onReconnectGaveUp?.({ serverName, sourceId: source.id, attempts })
 			readReconnectOptions().onGaveUp?.(attempts)
 		},

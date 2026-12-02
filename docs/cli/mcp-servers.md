@@ -12,6 +12,8 @@ generated: { by: process:claude-code, at: 2026-09-16T00:00:00Z }
 
 An external tool server is declared under `mcpServers` in `namzu.config.json`, one entry per server, keyed by the name its tools will carry (`mcp__<name>__<tool>`). Every server is connected before the first turn. Its tools, prompts and resources enter live toolsets that update after a supported `list_changed` notification or reconnect. A server that does not work is named with a reason rather than silently absent.
 
+A connection that drops is retried in the background for up to ten minutes, waiting longer after each failure up to a thirty-second gap, so a VPN drop, a laptop that slept or a server restarting for a minute does not cost that server's tools for the rest of the session. A server that is still unreachable when that window runs out stays listed as unavailable, with the reason it failed, rather than reading as a server that is enabled and working.
+
 ## Manage your own servers from the CLI
 
 `namzu mcp list` and `namzu mcp get <name>` show servers saved in `~/.namzu/config.yaml`. `namzu mcp add` saves a server, `namzu mcp remove <name>` removes only that entry, and both take `-s, --scope user|project` (default `user`). The command preserves unrelated YAML settings and refuses to replace an existing server. New names start with a letter and use letters, digits, underscores or hyphens, up to 64 characters. `get` and `remove` also accept an exact existing name outside that rule, such as `github.com`.

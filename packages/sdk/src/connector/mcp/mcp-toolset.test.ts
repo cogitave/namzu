@@ -5,19 +5,26 @@ import type { MCPToolDefinition } from '../../types/connector/index.js'
 import type { ToolContext } from '../../types/tool/index.js'
 import type { Logger } from '../../utils/logger.js'
 import { scriptedMcpServer } from './__fixtures__/scripted-mcp-server.js'
-import { type MCPToolsets, mcpToolset, mcpToolsetName } from './mcp-toolset.js'
+import {
+	type MCPReconnectGaveUpEvent,
+	type MCPToolsets,
+	mcpToolset,
+	mcpToolsetName,
+} from './mcp-toolset.js'
 
 function allTools(toolsets: MCPToolsets) {
 	return toolsets.flatMap((toolset) => toolset.tools())
 }
 
-function stubLogger(): Logger & { errors: unknown[][] } {
+function stubLogger(): Logger & { errors: unknown[][]; warnings: unknown[][] } {
 	const errors: unknown[][] = []
-	const logger: Logger & { errors: unknown[][] } = {
+	const warnings: unknown[][] = []
+	const logger: Logger & { errors: unknown[][]; warnings: unknown[][] } = {
 		errors,
+		warnings,
 		debug: () => undefined,
 		info: () => undefined,
-		warn: () => undefined,
+		warn: (...args) => warnings.push(args),
 		error: (...args) => errors.push(args),
 		child: () => logger,
 	}
@@ -417,6 +424,35 @@ describe('mcpToolset', () => {
 			await changed
 
 			expect(allTools(ts).map((t) => t.name)).not.toContain('mcp__demo__list_resources')
+			await ts[0].close?.()
+		})
+
+		it('tells the host when it stops retrying a server that stays down', async () => {
+			// The retry runs for a long window now, so reaching its end means the
+			// server has been unreachable for minutes: its tools are gone, and the
+			// host is told rather than left with a server that still reports as
+			// enabled while contributing nothing.
+			const server = scriptedMcpServer({ serverName: 'demo', tools: [echoTool] })
+			await server.client.connect()
+			const logger = stubLogger()
+			let resolveGaveUp: ((event: MCPReconnectGaveUpEvent) => void) | undefined
+			const reported = new Promise<MCPReconnectGaveUpEvent>((resolve) => {
+				resolveGaveUp = resolve
+			})
+			const ts = await mcpToolset(server.client, {
+				// One attempt: this is about the report, not about the backoff.
+				reconnect: { initialDelayMs: 1, maxDelayMs: 1, maxAttempts: 1 },
+				onReconnectGaveUp: (event) => resolveGaveUp?.(event),
+				logger,
+			})
+
+			server.setDown(true)
+			server.dropConnection()
+			const event = await reported
+
+			expect(event).toEqual({ serverName: 'demo', sourceId: 'mcp:demo', attempts: 1 })
+			// The same report reaches a host that supplied a logger but no callback.
+			expect(logger.warnings.flat().join(' ')).toContain('gave up reconnecting')
 			await ts[0].close?.()
 		})
 	})
