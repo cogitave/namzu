@@ -1,7 +1,14 @@
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 
-import type { MCPJsonRpcMessage } from '../../../types/connector/mcp.js'
+import type {
+	MCPJsonRpcMessage,
+	MCPToolDefinition,
+	MCPTransport,
+} from '../../../types/connector/index.js'
+import type { LogAttributes } from '../../../utils/log/index.js'
+import type { Logger } from '../../../utils/logger.js'
+import { MCPClient } from '../client.js'
 import { ServerStdioTransport } from '../server/server-stdio.js'
 import { MCPServer } from '../server/server.js'
 
@@ -52,6 +59,73 @@ function serverWith(tools: Array<{ name: string; description: string }>) {
 
 /** Give the event loop a turn so stream data is delivered and handled. */
 const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+/**
+ * A logger that keeps every `warn` body and bag, and swallows the rest.
+ * `child` returns the same logger, so the client's scoped child still lands
+ * in `warnings`.
+ */
+function recordingLogger(): { logger: Logger; warnings: [string, LogAttributes?][] } {
+	const warnings: [string, LogAttributes?][] = []
+	const sink = {
+		debug: () => {},
+		info: () => {},
+		error: () => {},
+		warn: (message: string, attributes?: LogAttributes) => {
+			warnings.push([message, attributes])
+		},
+	}
+	const logger = { ...sink, child: () => logger } as unknown as Logger
+	return { logger, warnings }
+}
+
+/**
+ * The client half of the same pipe: writes JSON lines into the server's
+ * input and reads the server's replies back. Deliberately not
+ * `StdioTransport`, which spawns a process — what this file checks is that
+ * the two protocol halves fit, and here the pipe is the whole transport.
+ */
+function clientTransport(input: PassThrough, output: PassThrough): MCPTransport {
+	let connected = false
+	let onMessage: ((message: MCPJsonRpcMessage) => void) | undefined
+	let onClose: (() => void) | undefined
+	let pending = ''
+
+	output.on('data', (chunk: Buffer) => {
+		pending += chunk.toString('utf8')
+		let nl = pending.indexOf('\n')
+		while (nl !== -1) {
+			const line = pending.slice(0, nl).trim()
+			pending = pending.slice(nl + 1)
+			if (line) onMessage?.(JSON.parse(line) as MCPJsonRpcMessage)
+			nl = pending.indexOf('\n')
+		}
+	})
+	output.on('end', () => {
+		connected = false
+		onClose?.()
+	})
+
+	return {
+		async connect() {
+			connected = true
+		},
+		async close() {
+			connected = false
+		},
+		isConnected: () => connected,
+		onMessage(handler) {
+			onMessage = handler
+		},
+		onClose(handler) {
+			onClose = handler
+		},
+		onError() {},
+		async send(message) {
+			input.write(`${JSON.stringify(message)}\n`)
+		},
+	}
+}
 
 describe('a client driving namzu over stdio', () => {
 	it('gets the tool list it asked for', async () => {
@@ -178,5 +252,56 @@ describe('a client driving namzu over stdio', () => {
 		expect(errors[0]?.message).toContain('could not parse')
 		expect(seen).toHaveLength(1)
 		expect(transport.isConnected()).toBe(true)
+	})
+
+	it('keeps a server’s other tools when one entry in its list is malformed', async () => {
+		// `tools/list` is the server's own JSON and the array was taken
+		// exactly as sent: one `null` among well-formed entries travelled to
+		// the schema adapter, threw on `.inputSchema`, and cost every tool
+		// that server offered. One bad entry costs one tool.
+		const { input, output } = harness()
+		const { logger, warnings } = recordingLogger()
+		const rawTools = [
+			{
+				name: 'kept_before',
+				description: 'b',
+				inputSchema: { type: 'object' as const, properties: {} },
+			},
+			null,
+			{
+				name: 'kept_after',
+				description: 'a',
+				inputSchema: { type: 'object' as const, properties: {} },
+			},
+		]
+		const server = new MCPServer(
+			{ name: 'namzu', version: '1.0.0' },
+			{
+				listTools: () => rawTools as unknown as MCPToolDefinition[],
+				callTool: async (name: string) => ({
+					content: [{ type: 'text' as const, text: `ran ${name}` }],
+				}),
+			},
+		)
+		await server.start(new ServerStdioTransport({ input, output }))
+
+		const client = new MCPClient({
+			serverName: 'namzu',
+			transport: { type: 'stdio', command: '/not-spawned' },
+			transportFactory: () => clientTransport(input, output),
+			logger,
+		})
+		await client.connect()
+		const tools = await client.listTools()
+		await client.disconnect()
+
+		expect(tools.map((t) => t.name)).toEqual(['kept_before', 'kept_after'])
+		expect(warnings).toContainEqual([
+			'Skipped a malformed entry in the MCP tool list',
+			expect.objectContaining({
+				'namzu.connector.index': 1,
+				'namzu.connector.entry_type': 'null',
+			}),
+		])
 	})
 })

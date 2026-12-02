@@ -475,6 +475,15 @@ is logged at `warn` with the tool name and the reason
 (`namzu.mcp.tool`, `namzu.mcp.reason`). An operator whose roster is missing a
 tool should look there first.
 
+Before any annotation is read, an entry that is not a tool definition at all —
+a `null`, a string, a number or an array where the server's JSON should have
+held an object — is dropped the same way, with its position in the listing
+logged (`namzu.connector.index`, `namzu.connector.entry_type`). The array is
+taken exactly as the server sent it, and an entry this malformed has no name to
+be named by, so the warning names where it sat instead. Without that check a
+single `null` reached the schema adapter and threw there, costing every other
+tool on that server.
+
 The six constraints, each of which refuses the whole tool definition:
 
 | the `x-mcp-header` value | refused when |
