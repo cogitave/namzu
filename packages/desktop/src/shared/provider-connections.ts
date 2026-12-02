@@ -30,8 +30,10 @@ export function readProviderConnections(value: unknown): ProviderConnectionView[
 	const list = (value as { providers?: unknown } | null)?.providers
 	if (!Array.isArray(list) || list.length > 200)
 		throw new Error('Namzu returned an invalid provider list.')
-	return list.map((row): ProviderConnectionView => {
+	const rows: ProviderConnectionView[] = []
+	for (const row of list) {
 		const item = row as Record<string, unknown> | null
+		// One row this reader cannot use is dropped; the others still show.
 		if (
 			!item ||
 			typeof item.id !== 'string' ||
@@ -39,15 +41,15 @@ export function readProviderConnections(value: unknown): ProviderConnectionView[
 			typeof item.label !== 'string' ||
 			item.label.length > 200 ||
 			typeof item.state !== 'string' ||
-			!STATES.has(item.state) ||
 			typeof item.canSaveKey !== 'boolean' ||
 			typeof item.hasSavedKey !== 'boolean'
 		)
-			throw new Error('Namzu returned an invalid provider list.')
-		return {
+			continue
+		rows.push({
 			id: item.id,
 			label: item.label,
-			state: item.state as ProviderConnectionView['state'],
+			// A state from a newer engine is the explicit `unknown`, never guessed to be connected.
+			state: (STATES.has(item.state) ? item.state : 'unknown') as ProviderConnectionView['state'],
 			...(typeof item.how === 'string' && HOWS.has(item.how)
 				? { how: item.how as NonNullable<ProviderConnectionView['how']> }
 				: {}),
@@ -57,6 +59,7 @@ export function readProviderConnections(value: unknown): ProviderConnectionView[
 			canSaveKey: item.canSaveKey,
 			hasSavedKey: item.hasSavedKey,
 			...(typeof item.help === 'string' && item.help.length <= 400 ? { help: item.help } : {}),
-		}
-	})
+		})
+	}
+	return rows
 }

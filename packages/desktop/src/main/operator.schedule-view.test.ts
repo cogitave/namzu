@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Operator } from './operator.js'
 
 const owners: Operator[] = []
@@ -198,4 +198,21 @@ it('refuses an action answer it cannot read, and asks nothing of an engine that 
 	const none = await setup()
 	expect(await none.owner.scheduleAction('pause', ID)).toBeNull()
 	expect(await none.scheduleRequests()).toEqual([])
+})
+
+it('reads a signed-out refusal of the job list as an empty schedule, and keeps other faults', async () => {
+	const { owner } = await setup()
+	const refuse = (message: string) =>
+		vi
+			.spyOn(owner as never as { scheduleClient(): Promise<unknown> }, 'scheduleClient')
+			.mockResolvedValue({
+				request: async () => {
+					throw new Error(message)
+				},
+			})
+	refuse('Authentication failed: sign in first.')
+	expect(await owner.scheduleJobs()).toEqual({ v: 1, jobs: [], problems: [] })
+	vi.restoreAllMocks()
+	refuse('The Namzu connection was closed.')
+	await expect(owner.scheduleJobs()).rejects.toThrow('connection was closed')
 })

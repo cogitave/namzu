@@ -17,8 +17,9 @@ export const CONSENT_LIFETIME_MS = 24 * 60 * 60 * 1000
 
 /**
  * Desktop may continue without asking again when every step of the new plan was agreed to and none
- * of them asks Windows' permission or downloads anything: that is the rest of what the person
- * accepted, not something new.
+ * of them asks Windows' permission or downloads anything but that image: that is the rest of what the person
+ * accepted, not something new. The one download it may start is the Pal computer image: its size was
+ * on the plan the person agreed to, and it is what remains after the restart.
  */
 export function canAutoContinue(
 	record: ConsentRecord | undefined,
@@ -32,7 +33,10 @@ export function canAutoContinue(
 		return false
 	const agreed = new Set(record.steps)
 	return plan.steps.every(
-		(step) => agreed.has(step.kind) && !step.elevated && (step.downloadBytes ?? 0) === 0,
+		(step) =>
+			agreed.has(step.kind) &&
+			!step.elevated &&
+			((step.downloadBytes ?? 0) === 0 || step.kind === 'download-image'),
 	)
 }
 

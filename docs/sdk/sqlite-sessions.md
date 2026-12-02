@@ -33,7 +33,7 @@ const recent = await index.listSessions({ rootsOnly: true })
 index.close()
 ```
 
-`openSessionIndex({ home?, path?, backend?, syncInBackground? })` picks the backend. With the
+`openSessionIndex({ home?, path?, backend?, syncInBackground?, syncOnDemand? })` picks the backend. With the
 default `backend: 'auto'` it opens `SqliteSessionIndex` when `node:sqlite`
 loads (Node.js 22.13 or newer; `sqliteAvailable()` says whether it does), and
 otherwise `ScanSessionIndex`, which reads the logs into memory and gives the
@@ -42,8 +42,19 @@ same answers.
 With `syncInBackground: true` (SQLite only) the call returns once the file is open
 and at the current version, and the catch-up with the logs runs behind it; every
 read (`getSession`, listings, searches, external names) waits for that catch-up,
-so none sees a half-synced index. The terminal opens its index this way, so
-readiness no longer scales with the number of logs.
+so none sees a half-synced index.
+
+With `syncOnDemand: true` (SQLite only) opening does no session work at all: a
+missing or out-of-date index is created empty at the current version, and the
+catch-up with the logs starts the first time a read asks (`getSession`, a
+listing, a search, an external name). That read waits for it and every later
+read finds it done, so the settled rule above holds. A write (`indexSession`,
+`refresh`, `sync`) never starts the catch-up, only waits for one that is
+already running, so the first message of a conversation does not pay for
+reading every log. `index.syncPending` is true from open until a read starts
+the catch-up, so a caller that is about to make a person wait can say so. The
+terminal and every other CLI entry point open their index this way, and start
+time no longer scales with the number of logs.
 
 One session id speaks through one log. When the same id exists under several
 project folders (a session folder copied around), discovery keeps the log written

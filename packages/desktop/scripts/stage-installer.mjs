@@ -8,8 +8,11 @@
 // desktop), node_modules/ (the main process's runtime dependencies), electron-builder.yml,
 // extra/cli (the CLI and its dependencies as a flat, real-file node_modules: no links, no absolute
 // paths), extra/python (a standalone CPython with venv and pip, for local speech) and
-// extra/pal-computer (the Pal computer image archive and its manifest, from
-// packages/sandbox/local-computer/build-image.mjs; the archive is stored as given, never recompressed).
+// extra/toolchain (node, npm and npx shims, a pinned npm and, on Windows, a portable Git; see stage-toolchain.mjs) and
+// extra/pal-computer (the Pal computer image's manifest only, from
+// packages/sandbox/local-computer/build-image.mjs; the archive is checked against it here but is not
+// staged: it is a release asset of its own that the app downloads the first time a Pal's computer is
+// needed).
 // Nothing is written inside the repository. Run `pnpm -r build` first.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -19,13 +22,16 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { palImageAssetName } from './check-pal-image.mjs'
 import { STAGED_CLI_FILES } from './check-staged-cli.mjs'
+import { stageToolchain } from './stage-toolchain.mjs'
 import { kernelJsonText, readKernelFacts } from './kernel/facts.mjs'
 import { isDeadWeight, prune, pruneDeadWeight, stageCliFolder } from './kernel/stage-cli.mjs'
 import { parseTarget, pruneForeignPrebuilds } from './lean-cli.mjs'
@@ -64,19 +70,20 @@ export const STAGED_SIBLING_FILES = [
 ]
 
 /**
- * The version each runtime dependency is installed at. A `workspace:*` range means nothing to npm,
- * which installs the staged app, so it becomes the sibling package's own version (read through
- * `siblingVersion(name)`), the one published to the registry.
+ * What each runtime dependency is installed from. A `workspace:*` range means nothing to npm, which
+ * installs the staged app, so it becomes what `sibling(name)` names: an archive packed from this
+ * workspace (`file:siblings/<name>.tgz`, see packSibling). The app then carries the code it was built
+ * with, whether or not that version is on the registry yet, as a version bump before the publish is not.
  */
-export function runtimeDependencyVersions(desktop, siblingVersion) {
+export function runtimeDependencyVersions(desktop, sibling) {
 	return Object.fromEntries(
 		RUNTIME_DEPENDENCIES.map((name) => {
 			const range = desktop.dependencies?.[name]
 			if (!range) throw new Error(`${name} is not a dependency of @namzu/desktop.`)
 			if (!range.startsWith('workspace:')) return [name, range]
-			const version = siblingVersion(name)
-			if (!version) throw new Error(`${name} is a workspace package with no version.`)
-			return [name, version]
+			const spec = sibling(name)
+			if (!spec) throw new Error(`${name} is a workspace package with no version.`)
+			return [name, spec]
 		}),
 	)
 }
@@ -176,6 +183,24 @@ function workspaceVersion(name) {
 	return undefined
 }
 
+/**
+ * Pack a sibling package from this workspace into <dest> with `pnpm pack`, which writes the archive npm
+ * would publish (its `files`, and `workspace:` ranges turned into versions), and return the archive's
+ * file name. `pack(folder, dest)` is the packing step; tests pass their own.
+ */
+export function packSibling(folder, dest, pack = defaultPack) {
+	const before = new Set(readdirSync(dest))
+	pack(folder, dest)
+	const made = readdirSync(dest).filter((file) => file.endsWith('.tgz') && !before.has(file))
+	if (made.length !== 1)
+		throw new Error(`Packing ${folder} made ${made.length} archives in ${dest}; expected one.`)
+	return made[0]
+}
+
+function defaultPack(folder, dest) {
+	execFileSync('pnpm', ['pack', '--pack-destination', dest], { cwd: folder, stdio: ['ignore', 'ignore', 'inherit'] })
+}
+
 /** Throws when the staged app at <out> lacks a sibling package's entry file. */
 export function checkStagedSiblings(out) {
 	for (const file of STAGED_SIBLING_FILES)
@@ -256,10 +281,10 @@ const MANIFEST_KEYS = [
 ]
 
 /**
- * Copy the Pal computer image archive and its manifest into <out>/extra/pal-computer, after
- * checking the manifest describes this very archive (name, size and SHA-256). The archive is
- * already compressed and is copied byte for byte; the installer carries the image so a Pal's
- * computer never needs a download.
+ * Copy the Pal computer image's manifest into <out>/extra/pal-computer, after checking it describes
+ * the archive given (name, size and SHA-256) and names it by its release asset name. The archive
+ * itself stays out of the installer; the app downloads it on first use and trusts the digest in
+ * this manifest, which came with the installer.
  */
 export function stagePalComputer(out, imageFile, manifestFile) {
 	const target = join(out, 'extra/pal-computer')
@@ -267,7 +292,7 @@ export function stagePalComputer(out, imageFile, manifestFile) {
 	if (!imageFile) {
 		writeFileSync(
 			join(target, 'README.txt'),
-			'This build carries no Pal computer image (stage-installer ran without --pal-computer-image).\n',
+			'This build carries no Pal computer image manifest (stage-installer ran without --pal-computer-image).\n',
 		)
 		return undefined
 	}
@@ -286,7 +311,10 @@ export function stagePalComputer(out, imageFile, manifestFile) {
 		throw new Error(`${basename(imageFile)} is not ${manifest.compressedBytes} bytes, as its manifest says.`)
 	if (sha256(imageFile) !== manifest.sha256)
 		throw new Error(`${basename(imageFile)} does not match the manifest sha256 ${manifest.sha256}.`)
-	copyFileSync(imageFile, join(target, manifest.file))
+	if (manifest.file !== palImageAssetName(manifest))
+		throw new Error(
+			`The manifest names ${manifest.file}; the archive is published as ${palImageAssetName(manifest)}, so a different archive never has the same name.`,
+		)
 	copyFileSync(manifestFile, join(target, 'manifest.json'))
 	return manifest
 }
@@ -308,10 +336,12 @@ async function main() {
 	mkdirSync(out, { recursive: true })
 
 	// 1. The app project: package.json is generated, so its version is the package's own.
-	const dependencies = runtimeDependencyVersions(desktop, (name) => {
-		const folder = join(repoRoot, 'packages', name.replace(/^@namzu\//, ''))
-		return JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).version
-	})
+	const siblings = join(out, 'siblings')
+	mkdirSync(siblings, { recursive: true })
+	const dependencies = runtimeDependencyVersions(
+		desktop,
+		(name) => `file:siblings/${packSibling(join(repoRoot, 'packages', name.replace(/^@namzu\//, '')), siblings)}`,
+	)
 	writeFileSync(
 		join(out, 'package.json'),
 		`${JSON.stringify(
@@ -336,6 +366,7 @@ async function main() {
 	cpSync(join(pkgRoot, 'electron-builder.yml'), join(out, 'electron-builder.yml'))
 	cpSync(join(pkgRoot, 'scripts/installer-after-pack.cjs'), join(out, 'installer-after-pack.cjs'))
 	cpSync(join(pkgRoot, 'scripts/packed-smoke.mjs'), join(out, 'packed-smoke.mjs'))
+	cpSync(join(pkgRoot, 'dist/main/kernel/native-probe.mjs'), join(out, 'native-probe.mjs'))
 	cpSync(join(pkgRoot, 'scripts/check-packed.mjs'), join(out, 'check-packed.mjs'))
 	// The installer is for --target (Windows x64 by default) whatever machine stages it, so the
 	// platform-specific optional packages (the speech engine's native addon) are chosen for it, not
@@ -397,10 +428,13 @@ async function main() {
 	const archiveMb = (statSync(archive).size / 1e6).toFixed(1)
 	rmSync(scratch, { recursive: true, force: true })
 
+	// 5. The toolchain: node, npm and npx for tool servers, and a portable Git on Windows.
+	const toolchain = await stageToolchain(out, target)
+
 	const imageMb = palComputer
-		? `; pal computer image ${(palComputer.compressedBytes / 1e6).toFixed(1)} MB`
+		? `; pal computer image ${(palComputer.compressedBytes / 1e6).toFixed(1)} MB (downloaded on first use, not in the installer)`
 		: ''
-	console.log(`Staged ${out} (version ${desktop.version}); python archive ${archiveMb} MB${imageMb}`)
+	console.log(`Staged ${out} (version ${desktop.version}); python archive ${archiveMb} MB; toolchain npm ${toolchain.npmMb} MB${toolchain.gitMb ? `, git ${toolchain.gitMb} MB` : ''}${imageMb}`)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

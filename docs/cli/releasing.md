@@ -131,14 +131,16 @@ created by this command; `node .github/scripts/backfill-github-releases.mjs` fil
 
 1. `pnpm release desktop --pal-computer-image <archive> --pal-computer-manifest <manifest>` checks that
    HEAD is clean `origin/main`, that `packages/desktop/package.json` and its `CHANGELOG.md` agree, builds,
-   runs `stage-installer.mjs`, checks the staged Pal computer image and packs `.release/desktop-stage-<version>.tgz`.
-   The image and manifest come from the previous installer or from `packages/sandbox/local-computer/build-image.mjs`
-   (see [Namzu Desktop](desktop.md)). `--version <v>` asserts the expected version; `--out <dir>` moves the stage folder.
+   runs `stage-installer.mjs`, checks that the staged folder holds the Pal computer image manifest and packs
+   `.release/desktop-stage-<version>.tgz`. The installer carries the manifest only; the archive is uploaded by the
+   publish step. The archive and manifest come from the previous release (the archive is on `desktop-latest`) or from
+   `packages/sandbox/local-computer/build-image.mjs` followed by `packages/desktop/scripts/name-pal-image.mjs <dir>`,
+   which gives the archive its release name (see [Namzu Desktop](desktop.md)). `--version <v>` asserts the expected version; `--out <dir>` moves the stage folder.
 2. It then stops and prints the Windows step: unpack the tarball on Windows, install the pinned
    `electron-builder` and run it with `--win nsis --x64 --publish never` and
    `CSC_IDENTITY_AUTO_DISCOVERY=false`, as the workflow's `package` job does. Copy exactly
    `Namzu-Setup-<v>.exe`, its `.blockmap` and `latest.yml` into one folder.
-3. `pnpm release desktop publish --installer <folder> [--dry-run]` does the `publish` job: the folder holds
+3. `pnpm release desktop publish --installer <folder> --pal-computer-image <archive> [--dry-run]` does the `publish` job: the archive is the release-named Pal computer image (`namzu-local-computer-<revision>-<12 digits>.tar.zst`); it is uploaded first, and left alone when an asset of that name is already on the feed (a name is never reused for other bytes). Unlike the workflow, the manual path does not remove older archives. The folder holds
    exactly those three files; `latest.yml` names this version, the installer and its sha512; `gh` is signed in;
    the version is not on the `desktop-latest` feed; it finds the previous installer there, builds the notes
    with `feed-release-notes.mjs` (to `.release/desktop-notes-<v>.md`), creates the rolling release if missing,

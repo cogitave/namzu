@@ -8,6 +8,7 @@ import {
 	type SessionRecordDraft,
 	type TurnId,
 	generateMessageId,
+	generateSessionId,
 	generateTurnId,
 } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -417,6 +418,18 @@ describe('a finished delegated child, reopened from its log', () => {
 		const parent = await parentSession(fixture)
 		const index = await fixture.index()
 		expect(await listSavedChildren(scope(fixture, parent.sessionId, index))).toEqual([])
+	})
+
+	it('does not ask the index about a conversation that has no log yet', async () => {
+		const fixture = await home()
+		const index = await fixture.index()
+		const refresh = vi.spyOn(index, 'refresh')
+		const list = vi.spyOn(index, 'listChildren')
+		const fresh = generateSessionId()
+		expect(await listSavedChildren(scope(fixture, fresh, index))).toEqual([])
+		// A new conversation spawned nothing; the index would read every log in the home to learn that.
+		expect(refresh).not.toHaveBeenCalled()
+		expect(list).not.toHaveBeenCalled()
 	})
 })
 

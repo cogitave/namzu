@@ -435,10 +435,37 @@ export function describeFailures(failing, lead) {
 }
 
 /**
+ * Files the packed toolchain (`<resources>/toolchain`, staged by stage-toolchain.mjs) must hold: the
+ * node, npm and npx shims, the pinned npm they run, and on Windows the portable Git used when the
+ * machine has none.
+ */
+export function toolchainFiles(platform) {
+	const shims = platform === 'win32' ? ['node.cmd', 'npm.cmd', 'npx.cmd'] : ['node', 'npm', 'npx']
+	return [
+		...shims.map((name) => `bin/${name}`),
+		'npm/package.json',
+		'npm/bin/npm-cli.js',
+		'npm/bin/npx-cli.js',
+		'npm/node_modules/semver/package.json',
+		...(platform === 'win32' ? ['git/cmd/git.exe'] : []),
+	]
+}
+
+/** The plain sentences for what a packed toolchain lacks; empty when it is complete. */
+export function checkToolchain(resources, platform) {
+	const root = join(resources, 'toolchain')
+	if (!existsSync(root))
+		return [`${root} does not exist; the app would ask the person to install Node and git by hand.`]
+	return toolchainFiles(platform)
+		.filter((file) => !existsSync(join(root, file)))
+		.map((file) => `toolchain/${file} is not packed; the tools the engine starts would need Node or git installed by hand.`)
+}
+
+/**
  * Check a packed app's resources folder. Returns the failures as plain sentences (empty when the
  * app is complete) and a report of what was scanned.
  */
-export function checkPackedResources(resources) {
+export function checkPackedResources(resources, options = {}) {
 	const failures = []
 	const report = {}
 	const archive = join(resources, 'app.asar')
@@ -467,6 +494,7 @@ export function checkPackedResources(resources) {
 	// The bundled Python carries its own runtime beside its executable; every other native file must not need one.
 	for (const root of [join(resources, 'app.asar.unpacked'), cli])
 		for (const gap of findRuntimeDllGaps(root)) failures.push(`${gap}; a PC without the Visual C++ runtime could not load it.`)
+	if (options.requireToolchain) failures.push(...checkToolchain(resources, options.platform ?? process.platform))
 	return { failures, report }
 }
 

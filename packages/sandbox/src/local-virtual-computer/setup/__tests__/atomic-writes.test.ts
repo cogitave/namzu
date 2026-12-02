@@ -73,3 +73,19 @@ describe('state files are replaced atomically', () => {
 		expect(await readdir(directory)).toEqual(['image.json'])
 	})
 })
+
+describe('scratch files are private to one write', () => {
+	it('gives two writes of the same record two different scratch files', async () => {
+		const seen: string[] = []
+		crash.on = true
+		const spy = vi.spyOn(await import('node:fs/promises'), 'writeFile')
+		spy.mockImplementation(async (file) => {
+			seen.push(String(file))
+		})
+		await expect(writeRestartMarker(host, OLD)).rejects.toThrow()
+		await expect(writeRestartMarker(host, OLD)).rejects.toThrow()
+		spy.mockRestore()
+		expect(seen).toHaveLength(2)
+		expect(new Set(seen).size).toBe(2)
+	})
+})

@@ -177,6 +177,13 @@ export interface SessionLogLocation {
 }
 
 export interface SessionIndex {
+	/**
+	 * True while the index was opened on demand and no read has caught it up with
+	 * the logs yet: the next list, search or lookup reads every log first, so a
+	 * caller that makes a person wait can say so. Absent on a backend that does
+	 * not defer.
+	 */
+	readonly syncPending?: boolean
 	readonly backend: 'sqlite' | 'scan'
 	/** Derive (or continue deriving) one session from its records. */
 	indexSession(input: SessionLogInput): Promise<IndexedSession | undefined>
@@ -216,6 +223,12 @@ export interface OpenSessionIndexOptions {
 	 * catch up with the logs in the background; every read waits for it.
 	 */
 	readonly syncInBackground?: boolean
+	/**
+	 * SQLite only: open without reading any log, and catch up with the logs the
+	 * first time a read asks. A write never starts the catch-up. The scan
+	 * backend reads on first use already.
+	 */
+	readonly syncOnDemand?: boolean
 }
 
 /**
@@ -234,6 +247,7 @@ export async function openSessionIndex(
 		home,
 		path: options.path ?? join(home, 'index.sqlite'),
 		...(options.syncInBackground === true ? { syncInBackground: true } : {}),
+		...(options.syncOnDemand === true ? { syncOnDemand: true } : {}),
 	})
 }
 

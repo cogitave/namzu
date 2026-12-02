@@ -83,6 +83,20 @@ export const planWslcSetup: PlanWslcSetup = (readiness, options) => {
 		mayRequireRestart: false,
 	})
 	const needImage = !readiness.image.loaded
+	// The installer carries the manifest; the archive is fetched when it is not beside it.
+	const downloadImage = (): WslcSetupStep[] =>
+		manifest && readiness.image.bundled?.archivePresent !== true
+			? [
+					{
+						kind: 'download-image',
+						elevated: false,
+						downloadBytes: manifest.compressedBytes,
+						diskBytes: manifest.compressedBytes,
+						estimatedSeconds: Math.ceil(manifest.compressedBytes / DOWNLOAD_BYTES_PER_SECOND),
+						mayRequireRestart: false,
+					},
+				]
+			: []
 
 	if (readiness.state === 'restart-pending') {
 		const steps: WslcSetupStep[] = [
@@ -95,7 +109,7 @@ export const planWslcSetup: PlanWslcSetup = (readiness, options) => {
 		]
 		if (needImage) {
 			if (!hasImage) return finish([], 'image-unavailable')
-			steps.push(loadImage())
+			steps.push(...downloadImage(), loadImage())
 		}
 		return finish(steps)
 	}
@@ -139,6 +153,6 @@ export const planWslcSetup: PlanWslcSetup = (readiness, options) => {
 			estimatedSeconds: RESTART_SECONDS,
 			mayRequireRestart: true,
 		})
-	if (needImage) steps.push(loadImage())
+	if (needImage) steps.push(...downloadImage(), loadImage())
 	return finish(steps)
 }

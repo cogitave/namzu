@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { temporaryNameFor } from '../../temp-name.js'
 import type { SessionRole, SessionRoleStore } from '../peers/runtime.js'
 
 /**
@@ -79,7 +80,7 @@ export function createRoleStore(options: { readonly home: string }): RoleFileSto
 					? [...rest, { conversationId: key, role: role.role, by: role.by, at: role.at }]
 					: rest
 				mkdirSync(dir, { recursive: true, mode: 0o700 })
-				const temp = `${path}.${process.pid}.tmp`
+				const temp = temporaryNameFor(path)
 				writeFileSync(temp, `${JSON.stringify({ v: 1, roles: next.slice(-MAX_ROLES) })}\n`, {
 					mode: 0o600,
 				})

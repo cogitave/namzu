@@ -1,0 +1,31 @@
+<!-- A template, not a file to double-click: start-sandbox.ps1 fills in the three __...__ folders with
+     absolute paths on this computer (Windows Sandbox needs them absolute) and opens the result.
+     Scripts are mapped read-only; only the output folder can be written to from inside. -->
+<Configuration>
+  <VGpu>Enable</VGpu>
+  <Networking>Enable</Networking>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>__SCRIPTS__</HostFolder>
+      <SandboxFolder>C:\NamzuSandbox\scripts</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__INSTALLER__</HostFolder>
+      <SandboxFolder>C:\NamzuSandbox\installer</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__OUT__</HostFolder>
+      <SandboxFolder>C:\NamzuSandbox\out</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\NamzuSandbox\scripts\windows-sandbox\sandbox-smoke.ps1</Command>
+  </LogonCommand>
+</Configuration>

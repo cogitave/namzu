@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { GENAI, NAMZU } from '../../../constants/telemetry/index.js'
 import { boundHookContext } from '../../../plugin/hook-context.js'
 import { callableToolNames, formatToolNames } from '../../../registry/tool/callable.js'
@@ -83,28 +84,72 @@ export async function runPreToolHook(
 	signal.throwIfAborted()
 	const manager = host.config.pluginManager
 	if (!manager) return { kind: 'continue', input, modified: false }
-	const results = await awaitWithAbort(
-		manager.executeHooks(
-			'pre_tool_use',
-			{
-				sessionId: host.config.sessionId,
-				turnId: host.config.turnId,
-				toolName,
-				...(toolCallId !== undefined ? { toolCallId } : {}),
-				toolInput: input,
-				signal,
-			},
-			host.emitEvent,
-		),
-		signal,
-	)
-	signal.throwIfAborted()
-	const outcome = interpretPreToolResults(toolName, input, results, host.requestHalt)
+	const runHooks = async (toolInput: unknown): Promise<readonly PluginHookResult[]> => {
+		const results = await awaitWithAbort(
+			manager.executeHooks(
+				'pre_tool_use',
+				{
+					sessionId: host.config.sessionId,
+					turnId: host.config.turnId,
+					toolName,
+					...(toolCallId !== undefined ? { toolCallId } : {}),
+					toolInput,
+					signal,
+				},
+				host.emitEvent,
+			),
+			signal,
+		)
+		signal.throwIfAborted()
+		return results
+	}
+	let outcome = interpretPreToolResults(toolName, input, await runHooks(input), host.requestHalt)
 	if (outcome.kind !== 'continue') return outcome
+	if (outcome.modified) {
+		// The hooks answered about the call the model made. The call that will
+		// run is the rewritten one, so every hook answers again about that one:
+		// a refusal or a question from any of them stands, and an `allow` counts
+		// only when it was given to the input that runs. A second rewrite is not
+		// followed (a hook that rewrites every input would never settle), but it
+		// is not taken as a yes either.
+		const rewritten = outcome.input
+		const first = outcome
+		const again = interpretPreToolResults(
+			toolName,
+			rewritten,
+			(await runHooks(rewritten)).map((result) => settleRewrite(result, rewritten)),
+			host.requestHalt,
+		)
+		if (again.kind !== 'continue') return again
+		const contexts = [
+			...new Set([...(first.context?.split('\n') ?? []), ...(again.context?.split('\n') ?? [])]),
+		]
+		outcome = {
+			kind: 'continue',
+			input: rewritten,
+			modified: true,
+			...(again.permission ? { permission: again.permission } : {}),
+			...(contexts.length > 0 ? { context: contexts.join('\n') } : {}),
+		}
+	}
 	// A task being made or completed is announced once the call itself is allowed.
 	const refusal = await runTaskHook(host, manager, toolName, outcome.input, signal)
 	if (refusal === undefined) return outcome
 	return { kind: 'skip', input: outcome.input, output: refusal }
+}
+
+/**
+ * A hook's answer to the rewritten input: a `modify` to the same input is the
+ * hook agreeing, and a `modify` to anything else is dropped to a plain
+ * `continue` (its verdict was about an input that will not run).
+ */
+function settleRewrite(result: PluginHookResult, rewritten: unknown): PluginHookResult {
+	if (result.action !== 'modify') return result
+	const { input: _input, permission, ...rest } = result
+	if (isDeepStrictEqual(result.input, rewritten)) {
+		return { ...rest, action: 'continue', ...(permission ? { permission } : {}) }
+	}
+	return { ...rest, action: 'continue' }
 }
 
 /**

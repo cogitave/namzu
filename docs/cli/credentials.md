@@ -361,6 +361,11 @@ current account. Windows may serialize this account as `SY` or `S-1-5-18`;
 [SDDL SID reference](https://learn.microsoft.com/en-us/windows/win32/secauthz/sid-strings).
 SYSTEM-only access does not establish access for the current user. Grants to
 Everyone, Users, Authenticated Users, CREATOR OWNER, or another user or group remain refused.
+The built-in Administrator account is written `LA` in SDDL (and the built-in Guest `LG`). When that
+account is the one running namzu, which is the case for a runner or a single-user machine on a fresh
+install, `LA` names the current account itself and is accepted as such; it is refused only when the
+current account is another one. Before this, the Pal folders of such an account were refused as
+"another account", and the Desktop sidebar showed "Couldn’t load your Pals".
 Securing a credential file removes the built-in Administrators group the same way it does for a
 directory: a new file in a folder with nothing to inherit receives the creating account's default
 list, which names that group explicitly. That list can also carry the logon session or other

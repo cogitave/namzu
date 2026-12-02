@@ -95,5 +95,7 @@ the one taken for that change included.
 file beside the target created with `mode` (default 0600), flushed with `fsync`,
 renamed over the target, and the folder flushed where the platform allows it.
 
+`temporaryPathFor(file)` is the scratch name any write-then-rename should use: `<file>.<pid>.<counter>.<random>.tmp`, in the same folder so the rename is atomic. Two writes of one file, in one process or two, never share it.
+
 Nothing is restored on its own. Restoring is copying a `.backup.` file back over the
 file it copies, while no Namzu process is changing it.
