@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { ALLOWED } from "./log-allowlist.mjs";
 import {
 	createWorld,
 	dialogsSeen,
@@ -25,7 +26,7 @@ import {
 const T = 60000;
 
 /** One isolated world per flow; artifacts are kept and printed only when the flow fails. */
-function flow(name, options, body) {
+function flow(name, options, body, allow) {
 	test(name, { timeout: 180000 }, async () => {
 		const world = await createWorld(options);
 		let failed = true;
@@ -39,7 +40,7 @@ function flow(name, options, body) {
 			);
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: allow ? [...ALLOWED, ...allow] : undefined });
 		}
 	});
 }
@@ -198,12 +199,11 @@ async function archive(w, title) {
 	});
 	await expect(sidebarRow(w, title)).toHaveCount(0, { timeout: T });
 }
-/** Switches the sidebar's Recents section to its archived conversations from the details menu. */
+/** Switches the sidebar's Recents section to its archived conversations with the button on its heading. */
 async function openArchived(w) {
-	await w.page.getByRole("button", { name: "Conversation details" }).click();
-	await w.page.getByRole("button", { name: "Project actions" }).click();
 	await w.page
-		.getByRole("menuitem", { name: "Archived conversations" })
+		.locator(".sidebar-recents")
+		.getByRole("button", { name: "Show archived conversations" })
 		.click();
 	const list = w.page.locator("[data-archive-list]");
 	await expect(w.page.locator(".sidebar-recents-label")).toHaveText("Archived", { timeout: T });
@@ -241,10 +241,8 @@ flow(
 	async (w) => {
 		await twoChats(w);
 		await rowActions(w, "alpha chat").click({ button: "right" });
-		let items = await w.page.getByRole("menuitem").allTextContents();
+		const items = await w.page.getByRole("menuitem").allTextContents();
 		await w.page.keyboard.press("Escape");
-		await openFullMenu(w);
-		items = items.concat(await w.page.getByRole("menuitem").allTextContents());
 		assert.equal(
 			items.some((t) => /delete/i.test(t)),
 			false,
@@ -257,11 +255,9 @@ flow(
 	},
 );
 
-/** The full conversation menu belongs to the open conversation; the sidebar row's menu only archives. */
-async function openFullMenu(w) {
-	await w.page
-		.getByRole("button", { name: "Conversation actions", exact: true })
-		.click();
+/** A conversation's one menu is the one a sidebar row opens on right-click: rename, pin and archive live there. */
+async function openRowMenu(w, title) {
+	await rowActions(w, title).click({ button: "right" });
 }
 
 flow(
@@ -271,27 +267,26 @@ flow(
 		await twoChats(w);
 		await sidebarRow(w, "alpha chat").click();
 		await expect(w.page.getByText("Reply alpha.")).toBeVisible({ timeout: T });
-		await openFullMenu(w);
+		await openRowMenu(w, "alpha chat");
 		await w.page.getByRole("menuitem", { name: /^Rename/ }).click();
 		await w.page
 			.getByRole("textbox", { name: "Conversation name" })
 			.fill("Renamed alpha");
 		await w.page.getByRole("button", { name: "Save", exact: true }).click();
 		await expect(sidebarRow(w, "Renamed alpha")).toBeVisible({ timeout: T });
-		await openFullMenu(w);
-		await w.page.getByRole("menuitem", { name: "Pin", exact: true }).click();
-		await openFullMenu(w);
-		await expect(
-			w.page.getByRole("menuitem", { name: "Unpin", exact: true }),
-		).toBeVisible({ timeout: T });
+		await openRowMenu(w, "Renamed alpha");
+		await w.page.getByRole("menuitem", { name: /^Pin\b/ }).click();
+		await openRowMenu(w, "Renamed alpha");
+		await expect(w.page.getByRole("menuitem", { name: /^Unpin\b/ })).toBeVisible({
+			timeout: T,
+		});
 		await w.page.keyboard.press("Escape");
 		await relaunch(w);
 		await expect(sidebarRow(w, "Renamed alpha")).toBeVisible({ timeout: T });
-		await sidebarRow(w, "Renamed alpha").click();
-		await openFullMenu(w);
-		await expect(
-			w.page.getByRole("menuitem", { name: "Unpin", exact: true }),
-		).toBeVisible({ timeout: T });
+		await openRowMenu(w, "Renamed alpha");
+		await expect(w.page.getByRole("menuitem", { name: /^Unpin\b/ })).toBeVisible({
+			timeout: T,
+		});
 	},
 );
 
@@ -341,6 +336,8 @@ flow(
 const PLAN = {
 	match: /make a plan/i,
 	steps: [
+		// The task tools are loaded on demand: the model asks for them by name before it uses them.
+		{ tool: "search_tools", args: { query: "select:task_create,task_update" } },
 		{
 			tool: "task_create",
 			args: { subject: "Write the parser", activeForm: "Writing the parser" },
@@ -461,9 +458,9 @@ flow(
 		).toBeVisible({ timeout: T });
 		const search = w.page.getByRole("searchbox", { name: "Search settings" });
 		await search.fill("theme");
-		// The terminal app's own colour theme is a setting here too, so "theme" finds two rows:
-		// the app's theme and the terminal's.
-		await expect(w.page.getByText("2 results")).toBeVisible({ timeout: T });
+		// The terminal's own theme and the code themes are settings too, so "theme" finds several rows:
+		// the app's theme among them.
+		await expect(w.page.getByText(/^\d+ results$/)).toBeVisible({ timeout: T });
 		await expect(w.page.getByRole("button", { name: /^Terminal theme/ })).toBeVisible();
 		await w.page.getByRole("button", { name: /^Theme/, exact: false }).first().click();
 		await expect(
@@ -482,7 +479,7 @@ flow(
 		await w.page.getByRole("radio", { name: /Start on the home screen/ }).check();
 		await openSettings(w, "Projects");
 		const ask = w.page.getByRole("switch", {
-			name: "Ask again when a project’s automatic settings change",
+			name: "Ask again when a trusted project changes",
 		});
 		await expect(ask).toBeChecked();
 		// Turning the check off asks in the app, never in a native box; Cancel keeps it on.
@@ -501,8 +498,8 @@ flow(
 		await expect(confirm).toBeHidden();
 		await expect(ask).not.toBeChecked();
 		// This build has no updater, so the automatic-download switch is not offered; another switch proves the save.
-		await openSettings(w, "General");
-		await w.page.getByRole("switch", { name: "Bring terminal tabs back" }).uncheck();
+		await openSettings(w, "Terminal");
+		await w.page.getByRole("switch", { name: "Restore terminal tabs" }).uncheck();
 		const file = join(w.userData, "desktop-settings.json");
 		// The file holds every setting with its default, and settings are added over time; this
 		// flow pins the ones it changed and the ones it names, not the whole set.
@@ -536,13 +533,11 @@ flow(
 		).toBeChecked({ timeout: T });
 		await openSettings(w, "Projects");
 		await expect(
-			w.page.getByRole("switch", {
-				name: "Ask again when a project’s automatic settings change",
-			}),
+			w.page.getByRole("switch", { name: "Ask again when a trusted project changes" }),
 		).not.toBeChecked();
-		await openSettings(w, "General");
+		await openSettings(w, "Terminal");
 		await expect(
-			w.page.getByRole("switch", { name: "Bring terminal tabs back" }),
+			w.page.getByRole("switch", { name: "Restore terminal tabs" }),
 		).not.toBeChecked();
 		await openSettings(w, "Updates");
 		await expect(
@@ -634,7 +629,13 @@ flow(
 				timeout: 5000,
 			});
 		}).toPass({ timeout: T });
-	},
+	},	[
+		{
+			source: "main",
+			pattern: /Error occurred in handler for 'namzu:removeProject': Error: A reply is still running in project\./,
+			reason: "The flow asks to remove a project whose reply is still running; the host refuses with that sentence, which the dialog shows.",
+		},
+	],
 );
 
 /** The conversation is on disk once the app has written it, so a relaunch can restore it. */
@@ -754,7 +755,18 @@ flow(
 		const text = await w.page.locator("body").innerText();
 		assert.ok(!/Error invoking remote method/.test(text), "no IPC prefix on screen");
 		assert.ok(!/could not be loaded/.test(text), "no load banner on screen");
-	},
+	},	[
+		{
+			source: "main",
+			pattern: /Error occurred in handler for 'namzu:openConversation': Error: This conversation does not belong to this project\./,
+			reason: "The restored tab names a conversation whose journal was deleted; the host refuses to open it and the page closes the tab.",
+		},
+		{
+			source: "main",
+			pattern: /Error occurred in handler for 'namzu:workspaceAction': Error: This conversation moved to another window\./,
+			reason: "The same dropped tab: the page's close of it reaches the host after the conversation is gone, and the host says it is not here.",
+		},
+	],
 );
 
 const HOOKS = { sandbox: { enabled: false }, hooks: { PreToolUse: [] } };

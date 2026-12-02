@@ -75,7 +75,7 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await toggle.click();
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await expect(toggle).toHaveAttribute("aria-pressed", "true");
-		assert.deepEqual(await sections(w), ["Environment", "Context", "Tool servers", "Changes", "Background tasks"]);
+		assert.deepEqual(await sections(w), ["Environment", "Context", "Tool servers", "Sources", "Changes", "Background tasks"]);
 		// Environment: the host, the folder, the branch.
 		const env = panel(w).locator('[aria-label="Environment"]');
 		await expect(env).toContainText("This computer");
@@ -148,8 +148,12 @@ test("the panel reads in the dark theme too", { timeout: 200000 }, async () => {
 		await expect(panel(w)).toBeVisible({ timeout: T });
 		await w.page.evaluate(() => document.documentElement.classList.add("dark"));
 		const colours = await w.page.evaluate(() => {
-			const el = document.querySelector(".session-panel-aside");
-			return { bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(document.querySelector(".session-panel")).color };
+			const panel = document.querySelector('[data-testid="session-panel"]');
+			// The surface is the nearest fill at or above the panel; the panel itself may draw none.
+			let surface = panel;
+			while (surface && /^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(surface).backgroundColor))
+				surface = surface.parentElement;
+			return { bg: getComputedStyle(surface ?? document.body).backgroundColor, fg: getComputedStyle(panel).color };
 		});
 		assert.notEqual(colours.bg, colours.fg, "text and surface differ in the dark theme");
 		await shot(w, "panel-dark");

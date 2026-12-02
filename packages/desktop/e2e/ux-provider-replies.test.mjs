@@ -6,12 +6,27 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { ALLOWED } from "./log-allowlist.mjs";
 import { createWorld, dispose, expect, historySeenBy, launch, openProject, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/hygiene-20261010/provider-replies");
 const PROVIDER_NAME = "OpenAI";
 const KEY = "sk-e2e-pasted-key-1234567890";
+
+// Refusals the host gives on purpose in these flows; the page turns each into the plain sentence it shows.
+const REFUSALS = [
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:modelSettings': Error: This provider is not configured\. Set it up in Namzu first\./,
+		reason: "The flow checks a key the provider turns down: the host refuses the model settings of a provider that has no usable key, and Settings shows it as rejected.",
+	},
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:palInbox': Error: Open this conversation first\./,
+		reason: "A Pal's inbox read that was in flight when its conversation was switched; the host says nothing is open for it and the page, which moved on, discards the answer.",
+	},
+];
 
 function flow(name, options, body) {
 	test(name, { timeout: 240000 }, async () => {
@@ -23,7 +38,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: [...ALLOWED, ...REFUSALS] });
 		}
 	});
 }
@@ -307,7 +322,7 @@ flow(
 		await openProject(w);
 		await expect(box(w)).toBeVisible({ timeout: T });
 		await w.page.getByRole("button", { name: /^Model/ }).first().click();
-		const info = w.page.getByLabel("Model catalogue information");
+		const info = w.page.getByLabel("About these models");
 		await expect(info.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: T });
 		const text = await info.innerText();
 		assert.doesNotMatch(text, /catalogue|credential|Refresh the list/i);

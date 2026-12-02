@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resetScheduleStore, runScheduleAction, scheduleMark } from './schedule-store.js'
+import {
+	refreshSchedule,
+	resetScheduleStore,
+	runScheduleAction,
+	scheduleMark,
+} from './schedule-store.js'
 
 afterEach(() => resetScheduleStore())
 
@@ -11,6 +16,20 @@ const jobs = (state: string, extra: object = {}) => ({
 })
 
 describe('the schedule store', () => {
+	it('keeps for the next start that the engine answered, so the sidebar row is on the first frame', async () => {
+		const kept = new Map<string, string>()
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => kept.get(key) ?? null,
+			setItem: (key: string, value: string) => void kept.set(key, value),
+		})
+		try {
+			await refreshSchedule({ scheduleJobs: async () => jobs('active') as never })
+			expect([...kept.values()]).toEqual(['true'])
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
 	it('draws no mark where the engine cannot answer', () => {
 		const none = { jobs: undefined, service: undefined, error: undefined, loaded: true }
 		expect(scheduleMark({ ...none, supported: false })).toBe(false)

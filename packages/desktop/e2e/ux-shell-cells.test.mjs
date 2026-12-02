@@ -4,7 +4,7 @@
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/ux-shell-cells.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
@@ -33,7 +33,7 @@ test("commands show their output, how they ended once, and background ones say s
 	const world = await createWorld({
 		rules: [
 			{
-				match: /^komutlar/,
+				match: /\bkomutlar\b/,
 				steps: [
 					{ tool: "bash", args: { command: "for i in $(seq 1 40); do echo satir $i; done" } },
 					{ tool: "bash", args: { command: "echo hata-mesaji >&2; exit 3" } },
@@ -44,6 +44,8 @@ test("commands show their output, how they ended once, and background ones say s
 			},
 		],
 	});
+	// Full access is the person's own opt-in: the menu offers it only when their settings say so.
+	writeFileSync(join(world.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n");
 	let failed = true;
 	try {
 		await launch(world);

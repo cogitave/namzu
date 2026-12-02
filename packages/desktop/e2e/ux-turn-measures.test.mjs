@@ -258,8 +258,9 @@ flow(
 		await settled(w);
 		let m = await measure(w);
 		near(m.trigger.h, 28, "the folded row is 28 high");
-		assert.equal(m.triggerStyle.fs, "15px");
-		assert.equal(m.triggerStyle.lh, "22px");
+		// A finished turn's line is a short label in the interface size, not the reply's reading size.
+		assert.equal(m.triggerStyle.fs, "14px");
+		assert.equal(m.triggerStyle.lh, "20px");
 		assert.equal(m.triggerStyle.color, m.muted, "the sentence is muted");
 		assert.ok(m.chevron.x > m.triggerText.x, "the chevron comes after the text");
 		near(m.chevron.x - m.triggerTextRight, 7, "the chevron starts 7 after the last letter");
@@ -310,6 +311,8 @@ flow(
 			{
 				match: /withplan/,
 				steps: [
+					// The task tools are loaded on demand: the model asks for them by name before it uses them.
+					{ tool: "search_tools", args: { query: "select:task_create,task_update" } },
 					{ tool: "task_create", args: { subject: "Write the parser", activeForm: "Writing the parser" } },
 					{ tool: "task_create", args: { subject: "Add the tests", activeForm: "Adding the tests" } },
 					{ hold: "withplan", text: "Plan done." },

@@ -60,6 +60,8 @@ test("a Pal's New message marker survives a restart until its conversation is op
 		rules.push({
 			match: /ask the pal/i,
 			steps: [
+				// The Pal tools are loaded on demand: the model asks for the one it needs by name first.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: "Please summarise the README." } },
 				{ text: "I sent your Pal the request." },
 			],

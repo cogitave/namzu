@@ -53,15 +53,17 @@ test("the footer shows background shells and the branch pull request", { timeout
 		pathPrefix: bin,
 		rules: [
 			{
-				match: /^arka/,
+				match: /\barka plan/,
 				steps: [{ tool: "bash", args: { command: "sleep 300", run_in_background: true } }, { text: "Arka planda." }],
 			},
-			{ match: /^tamam/, steps: [{ text: "Tamam." }] },
+			{ match: /\btamam\b/, steps: [{ text: "Tamam." }] },
 		],
 		seed: (w) => {
 			execFileSync("git", ["init", "-q", "-b", "feat/footer"], { cwd: w.project });
 		},
 	});
+	// Full access is the person's own opt-in: the menu offers it only when their settings say so.
+	writeFileSync(join(world.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n");
 	let failed = true;
 	try {
 		await launch(world);
