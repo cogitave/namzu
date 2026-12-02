@@ -199,7 +199,10 @@ flow(
 		await expect(terminalTabs(w)).toHaveCount(1, { timeout: T });
 		await newTerminal(w);
 		await expect(terminalTabs(w)).toHaveCount(2, { timeout: T });
-		const titles = await terminalTabs(w).locator(".conversation-tab-label .fitted-title").allTextContents();
+		// The shown text is fitted to the room the tab has; the full title is the tooltip.
+		const titles = await terminalTabs(w)
+			.locator(".conversation-tab-label .fitted-title")
+			.evaluateAll((items) => items.map((item) => item.getAttribute("title") ?? ""));
 		assert.equal(new Set(titles).size, 2, `two different names, got ${titles}`);
 		assert.match(titles[0], /^sh · project$/);
 		assert.match(titles[1], /^sh 2 · project$/);
@@ -426,9 +429,13 @@ flow(
 		await newTerminal(w);
 		await newTerminal(w);
 		await expect(terminalTabs(w)).toHaveCount(2, { timeout: T });
-		const names = async () => w.page.locator(".conversation-tab-label .fitted-title").allTextContents();
+		// The shown text is fitted to the room the tab has ("alpha…"); the full title is the tooltip.
+		const names = async () =>
+			w.page
+				.locator(".conversation-tab-label .fitted-title")
+				.evaluateAll((items) => items.map((item) => item.getAttribute("title") ?? ""));
 		assert.equal((await names()).length, 3);
-		const front = async () => (await activeTab(w).locator(".conversation-tab-label .fitted-title").textContent()) ?? "";
+		const front = async () => (await activeTab(w).locator(".conversation-tab-label .fitted-title").getAttribute("title")) ?? "";
 		// The second terminal is in front. Ctrl+Tab wraps to the first tab; Ctrl+Shift+Tab goes back.
 		await w.page.locator("section.terminal-pane .xterm-helper-textarea").focus();
 		await w.page.keyboard.press("Control+Tab");
