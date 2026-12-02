@@ -92,13 +92,6 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
-		files: ["ux-pals.test.mjs", "ux-pal-computer-row.test.mjs", "ux-pal-computer-setup-recovery.test.mjs", "sidebar-sections.test.mjs"],
-		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
-		reason:
-			"A flow that moves between a Pal and a project conversation leaves the page's last model-list reads in flight for the conversation it just left; the host answers that the conversation belongs to another project, which is what it must say, and the page discards the answer.",
-	},
-	{
-		source: "main",
 		files: ["recovery.test.mjs"],
 		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.WidgetHost/,
 		reason:
@@ -117,12 +110,5 @@ export const ALLOWED = [
 		pattern: /Error occurred in handler for 'namzu:startPalComputer': Error: The computer exited with code 125\./,
 		reason:
 			"The flow that starts a computer which cannot start (NAMZU_E2E_PAL_COMPUTER=fake-fails) checks the row says so with Details and Try again; the refusal reaches the page as this rejection, which is what it must do.",
-	},
-	{
-		source: "main",
-		files: ["terminals.test.mjs", "ux-sidebar-tabs-terminals.test.mjs", "engines.test.mjs"],
-		pattern: /Error occurred in handler for 'namzu:resizeTerminal': Error: (That terminal has ended\.|This conversation moved to another window\. Open it there to continue\.)/,
-		reason:
-			"A flow that closes or detaches a terminal tab leaves the pane's last size change in flight; the host answers that the terminal has ended or moved, and the pane that sent it is gone.",
 	},
 ];

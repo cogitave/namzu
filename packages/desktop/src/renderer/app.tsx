@@ -379,6 +379,21 @@ const ARCHIVE_UNDO_MS = 20_000
 const VOICE_REQUEST_WAIT_MS = 10_000
 /** How long a Quick Entry line waits for a new conversation to be ready to send before it stays in the message box. */
 const QUICK_ENTRY_WAIT_MS = 10_000
+/**
+ * A model or engine read names a project and a conversation. While a tab change is settling the
+ * page can briefly hold the new tab's project with the conversation it just left (the two are
+ * separate state); the host refuses that pair, so the page does not ask. A conversation the
+ * catalogue does not list yet is asked for as before.
+ */
+function conversationOfProject(
+	rows: readonly { id: string; projectId: string }[],
+	conversationId: string,
+	projectId: string,
+): boolean {
+	if (!conversationId) return true
+	const known = rows.find((item) => item.id === conversationId)
+	return !known || known.projectId === projectId
+}
 export function App({
 	group,
 	terminals: terminalGroup,
@@ -2057,15 +2072,16 @@ export function App({
 	}
 	const openShellRef = useRef(openShellTerminal)
 	openShellRef.current = openShellTerminal
-	// A terminal for the Terminal pane. Opening one makes it the front tab of the group, which would
-	// cover the conversation with a page: the conversation is put back in front, the pane shows it.
+	// A terminal for the Terminal pane. It joins the group behind the tab in front, so the
+	// conversation stays in front and the pane shows the shell.
 	const openTerminalInPane = async () => {
 		if (context.current.frozen || !project || !terminalReady || !window.namzu.openTerminal) return
-		const before = frontTabNow()
-		const opened = await window.namzu.openTerminal(shellTerminalRequest(project.id, group.id))
+		// The host adds the shell behind the tab in front in one change, so the conversation never
+		// loses the front and a shell opened right after cannot be overtaken by a late "put it back".
+		const opened = await window.namzu.openTerminal(
+			shellTerminalRequest(project.id, group.id, { background: true }),
+		)
 		setTerminalShown(opened.terminal.id)
-		if (before && before !== opened.terminal.id)
-			await onAction({ kind: 'activate', groupId: group.id, tabId: before })
 	}
 	const terminalStarting = useRef(false)
 	/** A pane button: opens its pane, or closes it when it is open. */
@@ -2727,6 +2743,7 @@ export function App({
 			return
 		}
 		if (openingHistory.current !== null) return
+		if (!conversationOfProject(catalogueRows.current.conversations, sessionId, project.id)) return
 		let current = true
 		const owner = JSON.stringify([project.id, sessionId])
 		const epoch = ++providerGeneration.current
@@ -2893,6 +2910,7 @@ export function App({
 			setHarnessState({ owner: providerKey, view: remembered })
 			return
 		}
+		if (!conversationOfProject(catalogueRows.current.conversations, sessionId, project.id)) return
 		let current = true
 		const owner = providerKey
 		const epoch = ++harnessGeneration.current

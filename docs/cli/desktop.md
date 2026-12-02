@@ -4163,7 +4163,7 @@ and no resize rewrites the layout.
   project, so a terminal restored from an earlier run shows beside its own project and no other; opening the pane
   with no running terminal for the project starts a fresh one, and an ended one stays for its Close and Restart.
   Closing the pane only hides it: its shells keep running, and pressing the button again shows the one that was in
-  front (`chooseTerminalForPane` in `terminal-pane-choice.ts`). Only the pane's "+" starts another shell; a second
+  front (`chooseTerminalForPane` in `terminal-pane-choice.ts`). The pane's shell joins the group behind the tab in front in one change (`background` on the open request, `keepFront` in the workspace), so the conversation never loses the front. Only the pane's "+" starts another shell; a second
   press before the first shell is listed does not start one either.
   In a narrow pane the ended note's words wrap above its two buttons.
 - **Long lines** wrap by default in the Changes pane's diff ("Word wrap" is checked in its View menu, and can be
