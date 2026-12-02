@@ -194,7 +194,7 @@ flow(
 		await w.page.getByRole("radio", { name: "Desktop", exact: true }).click();
 		// The engine step is as wide too (the popup is still on More).
 		await w.page.getByRole("button", { name: /^Engine:/ }).click();
-		await expect(w.page.getByRole("radiogroup", { name: "Available engines" })).toBeVisible();
+		await expect(w.page.getByRole("radiogroup", { name: "Assistants you can use here" })).toBeVisible();
 		await sameWidth(w, listWidth, "the engine step is as wide as the list");
 		await shot(w, "08-engine-step");
 	},

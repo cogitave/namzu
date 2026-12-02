@@ -25,6 +25,14 @@ import {
 
 const T = 60000;
 
+const OPEN_FIRST = [
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:describeSessionOutputs': Error: Open this conversation first\./,
+		reason: "The outputs read for a turn that ended while its conversation was being switched; the host says nothing is open for it and the page, which moved on, discards the answer.",
+	},
+];
+
 /** One isolated world per flow; artifacts are kept and printed only when the flow fails. */
 function flow(name, options, body, allow) {
 	test(name, { timeout: 180000 }, async () => {
@@ -40,7 +48,7 @@ function flow(name, options, body, allow) {
 			);
 			failed = false;
 		} finally {
-			await dispose(world, { failed, allow: allow ? [...ALLOWED, ...allow] : undefined });
+			await dispose(world, { failed, allow: [...ALLOWED, ...OPEN_FIRST, ...(allow ?? [])] });
 		}
 	});
 }
@@ -360,7 +368,7 @@ flow(
 			timeout: T,
 		});
 		// The plan sits inside the folded work summary of the turn.
-		const worked = w.page.getByRole("button", { name: /^Worked/ });
+		const worked = w.page.locator(".activity-trigger").first();
 		if ((await worked.getAttribute("aria-expanded")) !== "true")
 			await worked.click();
 		await expect(worked).toHaveAttribute("aria-expanded", "true");
@@ -458,11 +466,10 @@ flow(
 		).toBeVisible({ timeout: T });
 		const search = w.page.getByRole("searchbox", { name: "Search settings" });
 		await search.fill("theme");
-		// The terminal's own theme and the code themes are settings too, so "theme" finds several rows:
-		// the app's theme among them.
+		// The code themes are settings too, so "theme" finds several rows: the app's theme among them.
 		await expect(w.page.getByText(/^\d+ results$/)).toBeVisible({ timeout: T });
-		await expect(w.page.getByRole("button", { name: /^Terminal theme/ })).toBeVisible();
-		await w.page.getByRole("button", { name: /^Theme/, exact: false }).first().click();
+		await expect(w.page.getByRole("button", { name: /^Light code theme/ })).toBeVisible();
+		await w.page.getByRole("button", { name: /^Theme\b/ }).first().click();
 		await expect(
 			w.page.getByRole("heading", { level: 1, name: "Appearance" }),
 		).toBeVisible({ timeout: T });

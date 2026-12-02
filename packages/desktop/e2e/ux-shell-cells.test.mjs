@@ -70,19 +70,20 @@ test("commands show their output, how they ended once, and background ones say s
 		// The failure: headline without a repeat, stderr in the error tone, "Exit code 3" once.
 		const bad = row(w, "hata-mesaji");
 		await expect(bad.locator(".shell-cell-err").first()).toContainText("hata-mesaji");
-		assert.equal((await bad.innerText()).match(/Exit code 3/g)?.length, 1);
+		// The words for a failed command are plain: no "exit code" jargon, and said once.
+		assert.equal((await bad.innerText()).match(/Didn’t finish \(code 3\)/g)?.length, 1);
 		assert.ok(!(await bad.innerText()).includes("failed (exit"), "the headline does not repeat the failure");
 		await expect(row(w, "Ran true")).toContainText("(No output)");
 		const background = row(w, "sleep 300");
 		await expect(background).toContainText("Running in the background");
 		await background.getByRole("button", { name: "See it" }).click();
-		await expect(w.page.locator(".jobs-panel[data-open=true]")).toBeVisible();
+		await expect(w.page.getByTestId("tasks-pane")).toBeVisible({ timeout: T });
 		await shot(w, "shell-background-panel");
 		await seq.getByRole("button", { name: "+37 lines" }).click();
 		await expect(seq.getByRole("button", { name: "Show less" })).toBeVisible();
 		w.model.release("slow");
 		await expect(w.page.getByText("Bitti.")).toBeVisible({ timeout: T });
-		await expect(w.page.locator("[data-composer-shells]")).toHaveText("1 shell", { timeout: 20000 });
+		await expect(w.page.getByRole("button", { name: "Background tasks, 1 running" })).toBeVisible({ timeout: T });
 		await shot(w, "shell-finished");
 		failed = false;
 	} finally {

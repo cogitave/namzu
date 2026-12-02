@@ -82,7 +82,7 @@ test("the session panel says where, how full, which servers, what changed and wh
 		await expect(env).toContainText("project");
 		await expect(env).toContainText("trunk", { timeout: T });
 		// Context is never a made-up zero.
-		await expect(w.page.getByTestId("session-context")).toContainText(/Not measured yet|\d+%/);
+		await expect(panel(w).locator('[aria-label="Context"]')).toContainText(/hasn’t counted this conversation yet|\d+% used/);
 		// Tool servers: the heading carries the word and a count line.
 		await expect(panel(w).locator('[aria-label="Tool servers"]')).toContainText(/None|connected|Checking|Trust/, { timeout: T });
 		// Changes: none yet.

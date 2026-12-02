@@ -276,7 +276,7 @@ test("the sidebar's first frame is its final layout, on a second launch, a reloa
 		await w.page.evaluate(() => {
 			window.__sidebarMark = "back";
 		});
-		await w.page.getByRole("button", { name: "Home", exact: true }).click();
+		await w.page.getByRole("button", { name: "Go back", exact: true }).click();
 		await expect(sections).toHaveCount(0, { timeout: T });
 		recorder(w)("settings", await frames(w));
 		const back = withRows(await frames(w)).filter((frame) => frame.mark === "back");

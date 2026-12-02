@@ -124,14 +124,16 @@ test("the footer shows background shells and the branch pull request", { timeout
 		await w.page.getByRole("button", { name: /^Permissions/ }).click();
 		await w.page.getByRole("menuitemradio", { name: /Full access/ }).click();
 		await w.page.getByRole("alertdialog", { name: "Allow Namzu full access?" }).getByRole("button", { name: "Enable full access" }).click();
-		await expect(w.page.locator("[data-composer-shells]")).toHaveCount(0);
+		// The Background tasks button is drawn only while the conversation has tasks.
+		const tasksButton = w.page.getByRole("button", { name: /^Background tasks/ });
+		await expect(tasksButton).toHaveCount(0);
 		await sendAndWait("arka plan", "Arka planda.");
-		const shells = w.page.locator("[data-composer-shells]");
-		await expect(shells).toHaveText("1 shell", { timeout: T });
+		await expect(w.page.getByRole("button", { name: "Background tasks, 1 running" })).toBeVisible({ timeout: T });
 		await shot(w, "footer-shells");
-		await shells.click();
-		await expect(w.page.locator(".jobs-panel[data-open=true]")).toBeVisible();
-		assert.ok((await w.page.locator(".jobs-panel").innerText()).includes("sleep 300"));
+		await tasksButton.click();
+		const pane = w.page.getByTestId("tasks-pane");
+		await expect(pane).toBeVisible({ timeout: T });
+		await expect(pane).toContainText("sleep 300", { timeout: T });
 		failed = false;
 	} finally {
 		await dispose(world, { failed });

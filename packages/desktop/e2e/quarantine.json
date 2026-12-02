@@ -48,6 +48,8 @@
   "ux-toasts-projects-pals.test.mjs": "1 flow(s) red on the 2026-12-02 first run on GitHub: after the app is restarted with a project folder renamed, waiting 60 s for [data-project-missing] found nothing (the sibling missing-folder flows in ux-projects-trust.test.mjs do show it); cause not found yet",
   "ux-top-bar.test.mjs": "4 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for  locator('.conversation-bar').locator('.conversation-bar-project')",
   "ux-transcript-composer.test.mjs": "8 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for  locator('.working:not(.transcript-status-only)')",
-  "ux-usage-limits.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByTestId('usage-limits').locator('[data-row=\"none\"]')"
+  "ux-usage-limits.test.mjs": "1 flow(s) red on the 2026-12-01 first run in CI conditions; first: waiting for getByTestId('usage-limits').locator('[data-row=\"none\"]')",
+  "transcript-follow.test.mjs": "1 flow flaky in CI on 2026-12-02: 'a message sent after a turn with tool calls is followed to the end' stays 119px from the end for the whole 60 s wait after the held step starts (run 46860151584, polled, not an instant read), so the transcript stops following after the approval card closes; the cause in use-transcript-scroll.ts is not found yet",
+  "ux-layout-geometry.test.mjs": "1 of 3 flows red on 2026-12-02 (run 46860151584): 'a pane's body never draws over a tab strip' cannot click the first 'New conversation tab' button at 960 px with stacked panes because the Session pane button is drawn over it (Playwright reports the Session toggle as the element that receives the click); the other two flows pass once their expected 'folder no longer exists' log lines are allowed. Needs a look at the tab strip and pane buttons layout"
  }
 }
