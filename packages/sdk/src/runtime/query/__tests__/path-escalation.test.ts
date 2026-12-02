@@ -467,6 +467,12 @@ describe('a download, copy or unpack that writes a protected file', () => {
 			join(project, 'SKILL.md'),
 			join(project, 'assets', 'SKILL.md'),
 		])
+		// `-T` says the destination is the file itself, so nothing lands inside
+		// it; `--parents` keeps the source's own path under the directory.
+		expect(await writtenTo('cp -T SKILL.md assets/')).toEqual([])
+		expect(await writtenTo('cp --parents src/SKILL.md assets/')).toEqual([
+			join(project, 'assets', 'src', 'SKILL.md'),
+		])
 		// Without a directory spelling the destination names a file, not a
 		// directory, so no file is derived from it.
 		for (const line of ['cp SKILL.md assets', 'cp a.txt src/', 'mv notes.txt src/'])

@@ -219,16 +219,22 @@ function isLongOption(name: string, full: string, minimum: number): boolean {
  *
  * `targetDirectory` is the value of `-t`/`--target-directory` when the line
  * gave one: that word is a directory by definition, which the destination
- * operand alone does not say.
+ * operand alone does not say. `--parents` keeps each source's own path under
+ * that directory, and `-T`/`--no-target-directory` says the destination is the
+ * file itself, so neither derives a name inside a directory.
  */
 function readCopyArguments(args: Args): {
 	operands: CopyOperand[]
 	links: boolean
 	targetDirectory?: ShellWord
+	parents: boolean
+	noTargetDirectory: boolean
 } {
 	const out: CopyOperand[] = []
 	let links = false
 	let target: ShellWord | undefined
+	let parents = false
+	let noTargetDirectory = false
 	let afterDashes = false
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i] as ShellWord
@@ -253,11 +259,14 @@ function readCopyArguments(args: Args): {
 			} else if (isLongOption(name, '--suffix', 4) && eq < 0) i += 1
 			else if (isLongOption(name, '--link', 3) || isLongOption(name, '--symbolic-link', 4))
 				links = true
+			else if (isLongOption(name, '--parents', 4) && eq < 0) parents = true
+			else if (isLongOption(name, '--no-target-directory', 6) && eq < 0) noTargetDirectory = true
 			continue
 		}
 		for (let j = 1; j < text.length; j += 1) {
 			const letter = text[j] as string
 			if (letter === 'l' || letter === 's') links = true
+			if (letter === 'T') noTargetDirectory = true
 			if (letter !== 't' && letter !== 'S') continue
 			const rest = text.slice(j + 1)
 			if (letter === 't') {
@@ -272,11 +281,11 @@ function readCopyArguments(args: Args): {
 	}
 	if (target !== undefined) {
 		out.push({ word: target, destination: true })
-		return { operands: out, links, targetDirectory: target }
+		return { operands: out, links, targetDirectory: target, parents, noTargetDirectory }
 	}
 	const last = out[out.length - 1]
 	if (last !== undefined) out[out.length - 1] = { word: last.word, destination: true }
-	return { operands: out, links }
+	return { operands: out, links, parents, noTargetDirectory }
 }
 
 /**
@@ -307,11 +316,17 @@ function withoutTrailingSlashes(value: string): string {
  * Whether the destination is a directory cannot be read from the line alone —
  * `cp a b` may put a file at `b` or copy `a` into a directory `b` — so only the
  * spellings that say it on their own are followed: the value of
- * `-t`/`--target-directory`, which is a directory by definition, and a
+ * `-t`/`--target-directory`, which is a directory by definition, a destination
+ * with `--parents`, which GNU also requires to be a directory, and a
  * destination written with a trailing slash or a final `.`/`..`. Each file is
  * derived, not read: the caller gets it as a candidate and checks the name
- * without treating its absence as proof. A source whose base name is decided at
- * run time names no file, so it contributes none.
+ * without treating its absence as proof. A source whose name is decided at run
+ * time names no file, so it contributes none.
+ *
+ * `cp -T`/`--no-target-directory` says the destination is the file itself, so
+ * nothing is derived. `--parents` keeps the source's own path under the
+ * directory (`cp --parents a/b c/` writes `c/a/b`), so a `..` segment, whose
+ * landing place the word alone does not say, derives nothing.
  *
  * The names are POSIX: only `/` separates, and a backslash is an ordinary
  * character of one, so a trailing backslash neither says "directory" nor is
@@ -320,11 +335,13 @@ function withoutTrailingSlashes(value: string): string {
 function copyDestinationFiles(
 	operands: readonly CopyOperand[],
 	targetDirectory: ShellWord | undefined,
+	parents: boolean,
+	noTargetDirectory: boolean,
 ): ShellWord[] {
 	const destination = operands.find((operand) => operand.destination)?.word
 	const directory = targetDirectory ?? destination
-	if (directory === undefined) return []
-	if (targetDirectory === undefined && !spelledAsDirectory(directory.value)) return []
+	if (directory === undefined || noTargetDirectory) return []
+	if (!parents && targetDirectory === undefined && !spelledAsDirectory(directory.value)) return []
 	// A trailing `/` or `/.` is how a word says "directory" and nothing else;
 	// `..` is a segment of its own and stays.
 	const trimmed = withoutTrailingSlashes(directory.value)
@@ -334,11 +351,27 @@ function copyDestinationFiles(
 		if (operand.destination) continue
 		const source = operand.word
 		if (source.value === '' || expandsAtRuntime(source)) continue
-		const name = basename(withoutTrailingSlashes(source.value))
-		if (name === '' || name === '.' || name === '..') continue
+		const name = parents
+			? parentedName(source.value)
+			: basename(withoutTrailingSlashes(source.value))
+		if (name === undefined || name === '' || name === '.' || name === '..') continue
 		out.push(derived(directory, `${base}/${name}`))
 	}
 	return out
+}
+
+/**
+ * The name `cp --parents` gives a source under the destination directory: the
+ * source's own path with trailing slashes removed and a leading `/` or `./`
+ * dropped, so `cp --parents a/b dest/` writes `dest/a/b`. A `..` segment is
+ * not followed, because where it lands cannot be read from the word alone.
+ */
+function parentedName(value: string): string | undefined {
+	let name = withoutTrailingSlashes(value)
+	while (name.startsWith('/')) name = name.slice(1)
+	while (name.startsWith('./')) name = name.slice(2)
+	if (name === '' || name.split('/').includes('..')) return undefined
+	return name
 }
 
 /**
@@ -1585,9 +1618,14 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 			}
 			// A copy into a directory writes a file inside it that the line names
 			// only by its directory: report that file beside the directory, as a
-			// candidate, so a deny rule or a protected name that matches the file
-			// is not bypassed by naming the directory instead.
-			for (const file of copyDestinationFiles(copy.operands, copy.targetDirectory)) {
+			// candidate, so a protected name that matches it still asks instead of
+			// being bypassed by naming the directory.
+			for (const file of copyDestinationFiles(
+				copy.operands,
+				copy.targetDirectory,
+				copy.parents,
+				copy.noTargetDirectory,
+			)) {
 				if (file.value === '' || isHarmlessTarget(file.value)) continue
 				uses.push({
 					path: file.value,

@@ -126,8 +126,8 @@ describe('the paths a shell line names', () => {
 
 	it('names the file a copy or move into a directory would create there', () => {
 		// The line names only the directory, but the file it writes inside is
-		// named too, as a candidate: a deny rule or a protected name that
-		// matches that file must not be bypassed by naming the directory.
+		// named too, as a candidate, so a protected name that matches that file
+		// still asks instead of being bypassed by naming the directory.
 		expect(candidates('cp secrets.txt /guarded/')).toEqual(['write:cp:/guarded/secrets.txt'])
 		expect(candidates('mv secrets.txt guarded/')).toEqual(['write:mv:guarded/secrets.txt'])
 		expect(candidates('cp a.txt b.txt out/')).toEqual(['write:cp:out/a.txt', 'write:cp:out/b.txt'])
@@ -150,6 +150,27 @@ describe('the paths a shell line names', () => {
 		expect(candidates("cp 'report\\' out/")).toEqual(['write:cp:out/report\\'])
 		expect(candidates("cp 'report\\' 'out\\'")).toEqual([])
 		expect(candidates("cp -t 'out\\' 'report\\'")).toEqual(['write:cp:out\\/report\\'])
+		// `-T`/`--no-target-directory` says the destination is the file itself,
+		// so the copy writes nowhere inside it and nothing is derived.
+		expect(candidates('cp -T a.txt assets/')).toEqual([])
+		expect(candidates('cp -RT src assets/')).toEqual([])
+		expect(candidates('cp --no-target-directory a.txt assets/')).toEqual([])
+		expect(candidates('mv -T a.txt assets/')).toEqual([])
+		// `--parents` keeps the source's own path under the directory.
+		expect(candidates('cp --parents src/report.txt assets/')).toEqual([
+			'write:cp:assets/src/report.txt',
+		])
+		expect(candidates('cp --par src/report.txt assets/')).toEqual([
+			'write:cp:assets/src/report.txt',
+		])
+		expect(candidates('cp --parents src/report.txt -t assets')).toEqual([
+			'write:cp:assets/src/report.txt',
+		])
+		expect(candidates('cp --parents ./src/report.txt assets/')).toEqual([
+			'write:cp:assets/src/report.txt',
+		])
+		// A `..` segment lands somewhere the word alone does not say.
+		expect(candidates('cp --parents ../src/report.txt assets/')).toEqual([])
 	})
 
 	it('reads sed as a write only when it edits in place', () => {
