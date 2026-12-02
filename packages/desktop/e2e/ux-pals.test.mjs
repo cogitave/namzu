@@ -172,7 +172,7 @@ test(
 			});
 			await page.getByRole("button", { name: "New conversation" }).first().click();
 			await send(world, "Ask the Pal to summarise the README");
-			const approval = page.getByRole("region", { name: "Tool approval" });
+			const approval = page.getByRole("region", { name: "Permission to act" });
 			await expect(approval).toBeVisible({ timeout: 60000 });
 			// What happens next is stated, and the message is prose, not a command.
 			await expect(approval).toContainText("Goes to Işık’s inbox.");

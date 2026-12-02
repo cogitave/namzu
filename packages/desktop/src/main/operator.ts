@@ -4499,6 +4499,11 @@ export class Operator {
 	}
 	/** Result files the conversation's turns made by running something, with the turn that made each. */
 	async madeSessionFiles(sessionId: string): Promise<{ path: string; turn: number }[]> {
+		// A conversation the host has not opened yet has made nothing; the window asks again once it is.
+		if (typeof sessionId === 'string' && !this.conversations.has(sessionId)) {
+			this.assertConversationAvailable(sessionId)
+			return []
+		}
 		this.outputAccess(sessionId)
 		// A turn still ending has its scan under way; wait for it, so a pull right after sees it.
 		await this.madeScans.get(sessionId)?.settled
@@ -5683,6 +5688,15 @@ export class Operator {
 		return projectDraftOwner(ownerId)?.projectId ?? this.draftSession(ownerId).view.projectId
 	}
 	attachments(ownerId: string): AttachmentView[] {
+		// A conversation the host has not opened yet has no draft files to list.
+		if (
+			typeof ownerId === 'string' &&
+			!projectDraftOwner(ownerId) &&
+			!this.conversations.has(ownerId)
+		) {
+			this.assertConversationAvailable(ownerId)
+			return []
+		}
 		this.attachmentProject(ownerId)
 		return [...this.attachmentFiles.values()]
 			.filter((file) => file.ownerId === ownerId && file.draft)

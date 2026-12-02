@@ -444,7 +444,7 @@ flow(
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		await size(w, 1280, 820);
 		await send(w, "Make a change please");
-		const card = w.page.getByRole("region", { name: "Tool approval" });
+		const card = w.page.getByRole("region", { name: "Permission to act" });
 		const accept = card.getByRole("button", { name: "Accept", exact: true });
 		await expect(accept).toBeVisible({ timeout: T });
 		await expect(accept).not.toHaveAttribute("aria-disabled", "true", { timeout: T });
