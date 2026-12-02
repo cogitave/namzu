@@ -1,6 +1,8 @@
 # Documentation update log
 
 ## 2026-12-02
+- **Update** [Desktop](cli/desktop.md#installing-and-updating): the installer stages `@namzu/sdk` and `@namzu/computer-use` from archives packed from this workspace instead of their registry versions, so an installer built after a version bump and before its publish has the code it was built from and no longer fails to stage. `.changeset/desktop-stages-workspace-siblings.md`.
+
 - **Update** [Namzu Desktop](cli/desktop.md): a request that was still in flight when the app began to quit no longer ends as a logged handler error (the runtime's closed-connection refusal and the operator's `Namzu is closing.` resolve quietly once the app is quitting), and detaching a view from a terminal that is already gone resolves instead of failing. `.changeset/desktop-quiet-quit-and-detach.md`.
 ## 2026-12-01
 - **Update** [Desktop](cli/desktop.md#errors-that-reach-the-screen) and [Registries](sdk/registries.md): a saved setting that no longer fits its schema is dropped with one plain warning naming the file and key while the other settings still load (the config registry, and a project file the session store cannot read is skipped), Desktop readers of engine replies read an unknown member as `unknown` and drop one bad row instead of the list (tasks, providers, Pal inbox, undo, live input), and an engine validation error reaches the screen as one plain sentence. `.changeset/tolerant-readers-plain-engine-errors.md`.
