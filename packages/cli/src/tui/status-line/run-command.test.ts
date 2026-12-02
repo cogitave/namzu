@@ -1,3 +1,5 @@
+import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process'
+
 import { describe, expect, it } from 'vitest'
 
 import { runStatusLineCommand } from './run-command.js'
@@ -46,6 +48,28 @@ describe('runStatusLineCommand', () => {
 
 	it('stops a command that outlives its deadline', async () => {
 		expect(await run('setInterval(()=>{},1000)', { timeoutMs: 100 })).toBeUndefined()
+	})
+
+	it('stops a command whose output passes the cap, keeping what it wrote', async () => {
+		let child: ChildProcess | undefined
+		const spawnImpl = ((command: string, options: object) => {
+			child = spawn(command, options as SpawnOptions)
+			return child
+		}) as unknown as typeof spawn
+		const out = await runStatusLineCommand({
+			...base,
+			command: `${node} -e ${JSON.stringify(
+				"process.stdout.write('ready\\n' + 'x'.repeat(200000));setInterval(()=>{},1000)",
+			)}`,
+			signal: new AbortController().signal,
+			spawnImpl,
+		})
+		expect(out?.startsWith('ready')).toBe(true)
+		expect(out?.length).toBeGreaterThan(1024)
+		expect(out?.length).toBeLessThanOrEqual(64 * 1024)
+		const running = child as ChildProcess
+		await new Promise((done) => running.once('exit', done))
+		expect(running.signalCode).toBe('SIGKILL')
 	})
 
 	it('stops a command when its run is aborted', async () => {

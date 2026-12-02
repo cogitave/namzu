@@ -98,7 +98,7 @@ export interface HookWhy {
 	readonly text: string
 }
 
-export type HookType = 'command' | 'http' | 'prompt'
+export type HookType = 'command' | 'http' | 'prompt' | 'mcp_tool'
 
 export interface HookRow {
 	/** Stable for the same entry from the same source, so a view can keep its place. */
@@ -245,6 +245,7 @@ export function describeHookRuns(entry: HookEntry): string {
 		const first = entry.prompt.split(/\r?\n/).find((line) => line.trim().length > 0) ?? ''
 		return clip(first)
 	}
+	if (entry.type === 'mcp_tool') return clip(`mcp: ${entry.server}/${entry.tool}`)
 	return clip([entry.command, ...(entry.args ?? [])].join(' '))
 }
 

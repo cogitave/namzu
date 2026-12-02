@@ -84,6 +84,19 @@ objects retain their closed behavior. Remote results still carry their
 untrusted source envelope, and normal review, ownership and execution guards
 apply before dispatch.
 
+A root `anyOf` or `oneOf` — a server declaring a choice of argument shapes —
+becomes a union of those shapes rather than an empty object. Each branch and
+its properties reach the model, and the validator accepts a call matching any
+one branch, so a server that spelled out two alternative payloads is no longer
+described as taking no arguments. A branch written without an explicit
+`type: 'object'` is read as the object its `properties` describe. Providers
+refuse a root without `type: "object"`, so the model is shown one flat object
+holding every branch's properties (requiring only what every branch requires)
+while the union stays the validator. A property that branches define
+differently keeps every branch's choice: a discriminator written as `const` or
+`enum` in each branch becomes one `enum` of all the values, and any other
+difference becomes an `anyOf` of the definitions.
+
 ## Tool call progress
 
 An MCP tool call requests per-call `notifications/progress` only while its

@@ -243,11 +243,14 @@ export type {
 } from './agents/file-definitions.js'
 export type {
 	HttpHookEntry,
+	McpToolHookEntry,
 	PromptHookEntry,
 	ShellHookEntry,
 	ShellHookEvent,
 	ShellHookHandler,
 	ShellHookJudge,
+	ShellHookMcpToolAnswer,
+	ShellHookMcpToolCaller,
 	ShellHookOnFailure,
 	ShellHookCall,
 	ShellHookInput,
@@ -284,6 +287,10 @@ export type {
 export type {
 	RegisterSharedSessionPlanInput,
 	SharedSessionWorkspaceConfig,
+	DiskWorkspaceHoldStoreOptions,
+	WorkspaceHold,
+	WorkspaceHoldRequest,
+	WorkspaceHoldStore,
 } from './session/workspace/index.js'
 
 export type {

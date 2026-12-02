@@ -124,6 +124,12 @@ A **second job**, `Docs`, runs two gates:
 
 The fence gate compiles the ```ts in `docs/` and the package READMEs against the built packages. A fence opts out by declaring itself: ```ts sketch is not compiled and is counted out loud; ```ts verbatim is asserted to appear byte-for-byte in the file its `// from:` marker names.
 
+A **separate workflow**, `desktop-install-smoke.yml` (`Desktop install smoke`), runs when `packages/desktop`, `sdk`, `cli`, `computer-use`, `pnpm-lock.yaml` or `scripts/kernel` change. It builds the unsigned installer the way `desktop-release.yml` does, installs it silently on fresh Windows machines (a plain account and a local account named with a space and Turkish letters) and starts the installed app. It is not in `ci.yml`, so it is outside the gate parity and the validated-tree record; a change to the packed app is not done until it is green.
+
+| Install smoke step | Run it locally |
+|---|---|
+| Installer installs, the app starts and logs `window_shown`, `cli_started` and `engine_ready`, uninstall is clean | Windows only: `powershell.exe -File packages/desktop/scripts/install-smoke.ps1 -Installer <Namzu-Setup-x.exe> -Out <dir>` in a throwaway Windows user or Sandbox; otherwise dispatch the workflow |
+
 **Why the short list is not enough.** A job stops at its first failing step, and every step after it is reported `skipped`, not `failure`. Green on lint, typecheck, build and test establishes four steps and nothing about the rest.
 
 **A worktree is not a working checkout until `pnpm install && pnpm -r build` has run in it.** Several gates read build output, and they name the source when they fail. `pnpm lint` checks each package's whole source tree, never your diff: check `git diff --name-only origin/main...HEAD` before you accept a hit as yours.
