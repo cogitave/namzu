@@ -49,6 +49,23 @@ It was run in WSL under Xvfb, not on the Windows side.
 - On failure the temp directory is kept and its path printed; `shots/failure.png`
   inside it is the screenshot.
 
+## Logged errors fail a flow
+
+A flow fails when the app logs an error, not only on an uncaught renderer exception. `log-check.mjs`
+collects, by event and with no clock involved:
+
+- renderer `console.error` (and `console.warn`, which is printed but never fails), for every window;
+- the app process's own stderr, read until its pipe closes so a last line with no newline and the writes of a shutdown count;
+- the engine host's stderr: `cli-entry.mjs` appends every stderr write to `engine-stderr.log` in the world
+  directory, and the check reads that file when the flow ends. A flow with `noCli: true` runs the engine the app
+  fetched, not `cli-entry.mjs`, so its engine stderr is not collected.
+
+`dispose()` makes the decision once, after the app has closed: any `error` line not named in
+`log-allowlist.mjs` throws, and every collected line is printed in the failure. A flow that failed on its own keeps
+its own error and the lines are printed beside it. The allow-list is one file with a reason per entry; add to it only
+for a line that is correct behaviour of the code under test. `dispose(world, { allow })` takes a list for a single flow
+that provokes an error on purpose. `log-check.test.mjs` plants an error and checks that it is caught.
+
 Not run by CI yet: it needs a built workspace and a display.
 
 ## Engine delivery on real engines
