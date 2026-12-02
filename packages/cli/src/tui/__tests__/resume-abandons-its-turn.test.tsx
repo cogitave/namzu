@@ -121,6 +121,7 @@ vi.mock('../../integrations/sessions/store.js', () => ({
 	openSessions: async () => ({
 		tenantId: 't',
 		root: '/tmp/.namzu',
+		index: { syncPending: false },
 	}),
 	startConversation: async () => STARTED_IN,
 	requireWritableConversation: async () => {},

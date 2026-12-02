@@ -9119,9 +9119,10 @@ function AppBody({
 			if (await resumeActiveTurn()) return
 			// The list is read from the session logs the first time anything asks for it;
 			// say so while a person waits, and take the line away when it is read.
-			const loadingId = !palDefinitionRef.current && sessions.index.syncPending
-				? pushMessage('system', 'Loading sessions…')
-				: null
+			const loadingId =
+				!palDefinitionRef.current && sessions.index.syncPending
+					? pushMessage('system', 'Loading sessions…')
+					: null
 			const clearLoading = () => {
 				if (loadingId !== null) setMessages((rows) => rows.filter((row) => row.id !== loadingId))
 			}
