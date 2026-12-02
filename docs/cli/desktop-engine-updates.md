@@ -104,7 +104,10 @@ and a chain of hashes: signed description, archive, file list, files.
 6. **`kernel.json`** inside the archive must say what the description says.
 7. **A self-check.** The unpacked engine is run once as the app's own program in node mode, in a
    clean environment (a short list of names; none of the person's variables or keys), with a
-   temporary home that is removed afterwards and a time limit. `--version` must equal the
+   temporary home and a time limit. Each step answers only after its child has really exited (a child the
+   check stops is killed and waited for), and only then is the home removed, retrying where a platform
+   still holds its files; a home that cannot be removed is written once to the log
+   (`self-check-home-left`). `--version` must equal the
    description's, and the `initialize` exchange of `acp --desktop` must answer as namzu, list every
    method the app requires (the same list the connection to a host checks), and carry facts equal to
    the description's.
