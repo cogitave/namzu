@@ -13,7 +13,7 @@
 
 import { execFile } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
-import { lstat, open, readdir, readlink, realpath } from 'node:fs/promises'
+import { lstat, readdir, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { NAMZU } from '../../constants/telemetry/index.js'
@@ -537,7 +537,9 @@ const SHARED_STATE_ENTRIES = new Set([
  * Runs before Git does, and judges the Git directory and its own entries only,
  * never the object store below them: `git clone --local` hard-links object
  * files by design and is an ordinary, independent clone. A checkout with no
- * `.git` at all is left to Git, which reports it better than this can.
+ * `.git` at all is left to Git, which reports it better than this can, and a
+ * `.git` file is Git's own indirection — a linked worktree and a submodule both
+ * use one — so it is left alone as well.
  */
 async function assertSoleGitDirectory(repoRoot: string): Promise<void> {
 	const gitDir = join(repoRoot, '.git')
@@ -555,11 +557,13 @@ async function assertSoleGitDirectory(repoRoot: string): Promise<void> {
 		)
 	}
 	if (!node.isDirectory()) {
-		const named = node.isFile() ? await firstLine(gitDir) : undefined
-		throw new LinkedCheckoutError(
-			repoRoot,
-			`its .git is a file${named === undefined ? '' : ` (${named})`} naming another checkout's Git directory, not this checkout's own`,
-		)
+		// A `.git` file is Git's own indirection: a linked worktree
+		// (`gitdir: <common>/worktrees/<name>`) and a submodule
+		// (`gitdir: <super>/.git/modules/<name>`) both use one, and Git
+		// resolves the directory it names without writing outside it. Only a
+		// `.git` that is a link, or a directory whose state entries are links,
+		// hands Git a directory it does not own.
+		return
 	}
 
 	for (const name of await readdir(gitDir)) {
@@ -578,22 +582,6 @@ async function assertSoleGitDirectory(repoRoot: string): Promise<void> {
 				`its .git/${name} is one of ${entry.nlink} hard links, so another checkout holds the same file`,
 			)
 		}
-	}
-}
-
-/** The first line of a small file, or `undefined` when it cannot be read. */
-async function firstLine(path: string): Promise<string | undefined> {
-	try {
-		const handle = await open(path, 'r')
-		try {
-			const buffer = Buffer.alloc(512)
-			const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-			return buffer.subarray(0, bytesRead).toString('utf8').split('\n', 1)[0]?.trim() || undefined
-		} finally {
-			await handle.close()
-		}
-	} catch {
-		return undefined
 	}
 }
 

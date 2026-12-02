@@ -1402,6 +1402,7 @@ export {
 	GitWorktreeDriver,
 	DiskWorkspaceHoldStore,
 	WorkspaceInUseError,
+	LinkedCheckoutError,
 	defaultWorkspaceHoldsDir,
 	defaultWorktreesDir,
 	HookedWorkspaceDriver,

@@ -26,6 +26,11 @@ async function git(...args: string[]): Promise<string> {
 	return (await run('git', args, { encoding: 'utf8' })).stdout
 }
 
+/** Whether the repository holds the branch, read from its refs and not its worktree list. */
+async function branchExists(repo: string, branch: string): Promise<boolean> {
+	return (await git('-C', repo, 'for-each-ref', `refs/heads/${branch}`)).trim() !== ''
+}
+
 /** A `cp -al` copy: every file is a hard link to the original's file. */
 async function hardLinkCopy(from: string, to: string): Promise<void> {
 	await mkdir(to, { recursive: true })
@@ -168,6 +173,7 @@ describe('the Git worktree driver owns one canonical directory', () => {
 			expect(await git('-C', repo, 'worktree', 'list', '--porcelain')).not.toContain(
 				'refs/heads/namzu/through-link',
 			)
+			expect(await branchExists(repo, 'namzu/through-link')).toBe(false)
 		},
 	)
 
@@ -192,6 +198,7 @@ describe('the Git worktree driver owns one canonical directory', () => {
 		expect(await git('-C', repo, 'worktree', 'list', '--porcelain')).not.toContain(
 			'refs/heads/namzu/through-copy',
 		)
+		expect(await branchExists(repo, 'namzu/through-copy')).toBe(false)
 	})
 
 	it('treats an option-shaped base ref as a ref, not as a Git option', async () => {
