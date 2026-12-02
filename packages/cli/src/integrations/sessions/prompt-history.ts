@@ -28,7 +28,7 @@
  * after `promptHistory: false` are not written.
  */
 
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -42,6 +42,7 @@ import {
 	withAccountLock,
 } from '@namzu/sdk'
 import { type LoadConfigOptions, loadBootstrapConfigWithProvenance } from '../../config/load.js'
+import { temporaryNameFor } from '../../temp-name.js'
 import { type CliSessions, openConversationLog, readConversationRecords } from './store.js'
 
 /** The file under `NAMZU_HOME`. */
@@ -517,7 +518,7 @@ export async function rewritePromptHistory(
 			}
 			if (dropped === 0) return 0
 			const body = kept.map((line) => `${line}\n`).join('')
-			const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+			const temporary = temporaryNameFor(path)
 			const handle = await open(temporary, 'wx', 0o600)
 			try {
 				await handle.writeFile(body, 'utf8')

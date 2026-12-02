@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { temporaryNameFor } from './temp-name.js'
 
 /**
  * The start-up record: what each start of Namzu spent its time on.
@@ -156,7 +157,7 @@ function trimStartFile(file: string): void {
 		const lines = readFileSync(file, 'utf8')
 			.split('\n')
 			.filter((l) => l.length > 0)
-		const tmp = `${file}.${process.pid}.tmp`
+		const tmp = temporaryNameFor(file)
 		writeFileSync(tmp, `${lines.slice(-KEEP_STARTS).join('\n')}\n`, { mode: 0o600 })
 		renameSync(tmp, file)
 	} catch {

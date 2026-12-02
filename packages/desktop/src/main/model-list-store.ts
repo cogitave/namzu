@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { temporaryPathFor } from '@namzu/sdk'
 import type { ModelCatalogueView } from '../shared/protocol.js'
 
 const FILE = 'model-lists.json'
@@ -262,8 +263,9 @@ export class ModelListStore {
 	}
 
 	private persist(entries: Map<string, StoredModelList>): void {
-		// Per process, so two app instances never rename each other's half-written file.
-		const temporary = `${this.file}.${process.pid}.tmp`
+		// Distinct per write, so neither another app instance nor a second save in this process
+		// renames this one's half-written file.
+		const temporary = temporaryPathFor(this.file)
 		try {
 			this.fs.mkdirSync(this.directory)
 			this.fs.writeFileSync(temporary, this.serialize(entries))

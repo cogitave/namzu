@@ -11,6 +11,7 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
+import { temporaryPathFor } from '@namzu/sdk'
 import { parseVersion, versionFromOutput } from '../shared/engine-update-protocol.js'
 import { CHECKED_IDS, type EngineUpdateCache, emptyCache } from './engine-updates.js'
 
@@ -189,7 +190,7 @@ export function engineUpdateCacheFile(file: string, onError?: (error: unknown) =
 			}
 		},
 		write(cache: EngineUpdateCache): void {
-			const temporary = `${file}.${process.pid}.tmp`
+			const temporary = temporaryPathFor(file)
 			try {
 				mkdirSync(dirname(file), { recursive: true })
 				writeFileSync(temporary, JSON.stringify({ version: 1, ...cache }), { mode: 0o600 })
