@@ -2695,9 +2695,10 @@ export function App({
 				...all,
 				[id]: applyEvent(all[id] ?? emptyThread(), event),
 			}))
-			// The refresh after a turn is the last thing for a conversation: when its tab has been closed
-			// in the meantime there is nothing on screen to refresh, and the host would refuse the read.
-			// Opening the conversation again reads its files anyway.
+			// The refresh after a turn is the last thing for a conversation. The early return above spares
+			// a tab this page already knows is closed; the page's layout lags the host's, so a tab that
+			// has just left the window (closed, moved, promoted) can still reach the host here, which
+			// refuses the read and the refusal is shown only while the conversation is in front.
 			if (event.kind === 'state' && !event.running) {
 				const generation = navigation.current
 				void attached.reload(event.sessionId).catch((failure) => {
@@ -2947,14 +2948,20 @@ export function App({
 	// host refuses a read for a conversation that is not in this window.
 	const retiringTabs = useRef(new Set<string>())
 	const retireTabs = useCallback(
-		(stale: readonly string[], groupId: string) =>
-			retireStaleTabs({
+		(stale: readonly string[], groupId: string) => {
+			const unsent = api.unsentOfTab?.bind(api)
+			return retireStaleTabs({
 				stale,
-				reader: api,
+				reader: {
+					draft: (id) => api.draft(id),
+					attachments: (id) => api.attachments(id),
+					...(unsent ? { unsent } : {}),
+				},
 				retiring: retiringTabs.current,
 				holds: (id) => context.current.group.tabs.includes(id),
 				close: (tabId) => onAction({ kind: 'close', groupId, tabId }),
-			}),
+			})
+		},
 		[api, onAction],
 	)
 	const newConversation = useCallback(async () => {

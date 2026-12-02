@@ -1594,6 +1594,8 @@ export interface DesktopApi {
 	pickAttachments(ownerId: string): Promise<AttachmentView[]>
 	addAttachments(ownerId: string, files: AttachmentInput[]): Promise<AttachmentView[]>
 	attachments(ownerId: string): Promise<AttachmentView[]>
+	/** Whether a tab this window is closing holds anything unsent; `gone` when the window no longer has it. */
+	unsentOfTab?(tabId: string): Promise<'gone' | 'empty' | 'unsent'>
 	removeAttachment(ownerId: string, id: string): Promise<void>
 	moveAttachments(fromOwner: string, toSessionId: string): Promise<AttachmentView[]>
 	send(sessionId: string, prompt: string, options?: DesktopSendOptions): Promise<void>

@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 - **Update** [Desktop](cli/desktop.md): with the conversation strip hidden, a new conversation and a sidebar click that name the same older tab no longer both read and close it (`retireStaleTabs`), and a tab the pane no longer holds is not asked about or closed again; before, the host could log "This conversation moved to another window" for a read that arrived after the tab had left. `.changeset/desktop-stale-attachment-read.md`.
+- **Update** [Desktop](cli/desktop.md): the check on whether a replaced tab holds anything unsent is now the host's own answer (`unsentOfTab`: `gone`, `empty` or `unsent`), since the page's copy of the layout lags the host's and a tab closed or moved in that gap was still read and refused.
 
 ## 2026-12-02
 - **Update** [Desktop](cli/desktop.md#terminal-tabs): the Terminal pane's shell joins the group behind the tab in front in one change (open request `background`), so the conversation keeps the front and Ctrl+Tab from the last shell returns to it; a size change for a terminal that has ended, closed or moved is a no-op in the host; the page does not ask for model and engine lists for a conversation that belongs to another project than the one shown. `.changeset/desktop-terminal-pane-keeps-front.md`.

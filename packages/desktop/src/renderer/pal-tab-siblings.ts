@@ -19,15 +19,22 @@ export function stalePalTabs(
 export interface UnsentReader {
 	draft(id: string): Promise<string>
 	attachments(id: string): Promise<readonly unknown[]>
+	/**
+	 * The host's own answer for a tab this window is about to close: `gone` when it no longer has
+	 * the tab. Preferred over `draft` and `attachments`, which the host refuses for such a tab: the
+	 * page's copy of the layout lags the host's, so no check on the page is early enough.
+	 */
+	unsent?(id: string): Promise<'gone' | 'empty' | 'unsent'>
 }
 
 /**
  * The stale tabs that are safe to close. A tab with an unsent draft or attachments stays open,
  * and so does one that cannot be read: closing it could lose what the person wrote.
  *
- * `holds` says whether the pane still has the tab. It is asked right before each tab is read: the
- * host refuses a read for a tab that is no longer in this window, so a tab that was closed in the
- * meantime (by another flow, or by the person) is not asked about and is not offered for closing.
+ * `holds` says whether the pane still has the tab, as far as the page knows. It spares the reads
+ * for a tab another flow has already closed. It cannot be exact, since the page's layout lags the
+ * host's; when the reader has `unsent`, the host answers `gone` for a tab it no longer has, and
+ * that is what makes the reads safe.
  */
 export async function closableStaleTabs(
 	stale: readonly string[],
@@ -38,6 +45,7 @@ export async function closableStaleTabs(
 		stale.map(async (id) => {
 			if (!holds(id)) return false
 			try {
+				if (reader.unsent) return (await reader.unsent(id)) === 'empty'
 				const [draft, files] = await Promise.all([reader.draft(id), reader.attachments(id)])
 				return draft.trim().length === 0 && files.length === 0
 			} catch {

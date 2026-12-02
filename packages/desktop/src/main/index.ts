@@ -187,6 +187,7 @@ import { SHOW_TABS_MENU_ID, showTabsMenuItem, tabMenuItems } from './tab-menu.js
 import { TerminalHostClient } from './terminal-client.js'
 import { engineHost, findProgram, shellEnvironment } from './terminal-env.js'
 import { TerminalHub } from './terminal-hub.js'
+import { unsentOfTab } from './unsent-tab.js'
 import { TerminalTabStore } from './terminal-tab-store.js'
 import { productTitle, testProfileName } from './test-profile.js'
 import { TrayController } from './tray-controller.js'
@@ -2657,6 +2658,21 @@ function register(): void {
 			operator.undoTurn(id, turnId, planToken, options),
 	)
 	handle('draft', (id: string) => operator.draft(id))
+	// Not in `readOwners`: a tab this window no longer has is answered `gone`, not refused.
+	handleWindow('unsentOfTab', ({ id: windowId }, tabId: unknown) =>
+		unsentOfTab(tabId, {
+			holds: (id) => {
+				try {
+					workspace.assertReadable(windowId, id)
+					return true
+				} catch {
+					return false
+				}
+			},
+			draft: async (id) => operator.draft(id),
+			attachments: async (id) => operator.attachments(id),
+		}),
+	)
 	handle('saveDraft', (id: string, draft: string) => operator.saveDraft(id, draft))
 	handle('draftSettings', (owner: string) => operator.draftSettings(owner))
 	handle('saveDraftSettings', (owner: string, value: DraftSettings) =>

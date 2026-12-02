@@ -84,6 +84,33 @@ describe('a stale tab closed by another flow', () => {
 		expect(closable).toEqual(['b'])
 	})
 
+	it('is left alone, with no refused read, when only the page still lists it', async () => {
+		// The host dropped "a" (Ctrl+W, a move to another window); the page's copy has not caught up,
+		// so `holds` still says yes. The host's own answer is what keeps the tab out of the list.
+		const open = new Set(['b'])
+		const host = strictHost(open)
+		const reader = {
+			...host.reader,
+			unsent: async (id: string) => (open.has(id) ? ('empty' as const) : ('gone' as const)),
+		}
+		const closable = await closableStaleTabs(['a', 'b'], reader, () => true)
+		expect(closable).toEqual(['b'])
+		expect(host.asked).toEqual([])
+		expect(host.refusals).toEqual([])
+	})
+
+	it('keeps a tab the host says holds something unsent, and one it cannot answer for', async () => {
+		const reader = {
+			draft: async () => '',
+			attachments: async () => [],
+			unsent: async (id: string) => {
+				if (id === 'c') throw new Error('x')
+				return id === 'a' ? ('unsent' as const) : ('empty' as const)
+			},
+		}
+		expect(await closableStaleTabs(['a', 'b', 'c'], reader)).toEqual(['b'])
+	})
+
 	it('is retired by one flow only when two flows name it', async () => {
 		const open = new Set(['old'])
 		const host = strictHost(open)
