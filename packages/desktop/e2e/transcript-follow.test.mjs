@@ -88,8 +88,8 @@ test("a message sent after a turn with tool calls is followed to the end", async
 
 		// The held step is live: the finished turn above has re-laid-out by now.
 		await sendHeld(world);
-		const held = await gap(page);
-		assert.ok(held <= NEAR, `pinned while the step is held, ${held}px from the end`);
+		// The follow lands once the sent message and the card have laid out; wait for that, not for a clock.
+		await expect.poll(() => gap(page), { timeout: T, message: "pinned while the step is held" }).toBeLessThanOrEqual(NEAR);
 		await expect(page.locator(".transcript-latest")).toHaveCount(0);
 
 		release(world);

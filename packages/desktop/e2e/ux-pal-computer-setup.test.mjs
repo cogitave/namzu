@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ALLOWED } from "./log-allowlist.mjs";
 import { createWorld, dispose, expect, launch, openProject } from "./harness.mjs";
 
 const SHOTS = process.env.PAL_SETUP_SHOTS;
@@ -114,6 +115,14 @@ const shot = async (flow, name) => {
 	if (SHOTS) await flow.page.screenshot({ path: join(SHOTS, `${name}.png`) });
 };
 const rowStatus = (context) => context.locator(".pal-computer-entry");
+// The stand-in computer has no screen: the view asks for a picture when it connects and the host passes on the refusal.
+const NO_DISPLAY = [
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:palScreen': Error: The e2e guest has no display\./,
+		reason: "The stand-in guest has no screen; the page shows no picture.",
+	},
+];
 const JARGON = /wslc|\bwsl\b|hcs|\bvmp\b|\bsku\b|hresult|0x[0-9a-f]{4,}|download-wsl|load-image/i;
 
 test(
@@ -246,7 +255,7 @@ test(
 			assert.deepEqual(flow.world.faults, []);
 			failed = false;
 		} finally {
-			await dispose(flow.world, { failed });
+			await dispose(flow.world, { failed, allow: [...ALLOWED, ...NO_DISPLAY] });
 		}
 	},
 );
@@ -258,7 +267,7 @@ test("blocked: virtualization off gives a plain sentence, no Start, and a Detail
 	let failed = true;
 	try {
 		const { context, page } = flow;
-		await expect(context).toContainText("needs virtualization, and it is switched off on this PC", {
+		await expect(context).toContainText("needs a PC setting turned on: hardware support for virtual machines", {
 			timeout: 60000,
 		});
 		await expect(context.getByRole("button", { name: /^Start Kiro/ })).toHaveCount(0);
@@ -336,7 +345,7 @@ test(
 			assert.deepEqual(flow.world.faults, []);
 			failed = false;
 		} finally {
-			await dispose(flow.world, { failed });
+			await dispose(flow.world, { failed, allow: [...ALLOWED, ...NO_DISPLAY] });
 		}
 	},
 );

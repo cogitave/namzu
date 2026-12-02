@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { ALLOWED } from "./log-allowlist.mjs";
 import { createWorld, dispose, expect, launch, openProject, repoRoot, openEngineView, openModelMore } from "./harness.mjs";
 
 const T = 60000;
@@ -47,7 +48,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 }).on("close", () => process.exit(0));
 `;
 
-function flow(name, setup, body) {
+function flow(name, setup, body, allow) {
 	test(name, { timeout: 240000 }, async () => {
 		const bin = mkdtempSync(join(tmpdir(), "namzu-e2e-ux-bin-"));
 		setup(bin);
@@ -61,7 +62,7 @@ function flow(name, setup, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: allow ? [...ALLOWED, ...allow] : undefined });
 			rmSync(bin, { recursive: true, force: true });
 		}
 	});
@@ -82,6 +83,9 @@ const install = (dir, name, source) => {
 const picker = (w) => w.page.getByRole("button", { name: /gpt-e2e-1|gpt-e2e-0/ }).first();
 const popup = (w) => w.page.locator(".model-picker-popup");
 const width = async (w) => Math.round((await popup(w).boundingBox()).width);
+// The popup resizes with a short transition when its step changes, so its width is read until it holds.
+const sameWidth = (w, expected, message) =>
+	expect.poll(async () => Math.abs((await width(w)) - expected), { message }).toBeLessThanOrEqual(4);
 
 flow(
 	"a missing engine explains how to install it and can be checked again",
@@ -99,7 +103,8 @@ flow(
 		await expect(help).toContainText("Claude Code is not installed on this computer");
 		await expect(help).toContainText("curl -fsSL https://claude.ai/install.sh | bash");
 		await expect(help).toContainText("npm install -g @anthropic-ai/claude-code");
-		await expect(w.page.getByRole("button", { name: /^Copy: curl/ })).toBeVisible();
+		// One Copy button for each command: the installer line and the npm line.
+		await expect(help.getByRole("button", { name: "Copy the command" })).toHaveCount(2);
 		await shot(w, "02-install-steps");
 		// It is still missing: checking says so.
 		await w.page.getByRole("button", { name: "Check again" }).click();
@@ -143,7 +148,13 @@ flow(
 		await shot(w, "06-updates-signed-out");
 		await row.getByRole("button", { name: /Open a terminal to sign in/ }).click();
 		await expect(w.page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(0);
-	},
+	},	[
+		{
+			source: "main",
+			pattern: /Error occurred in handler for 'namzu:providers': Error: Codex needs you to sign in with its own account\./,
+			reason: "The flow signs in to nothing on purpose: the signed-out engine refuses the model list with that sentence, which the banner and the model pill then show.",
+		},
+	],
 );
 
 flow(
@@ -171,7 +182,7 @@ flow(
 		await expect(w.page.locator(".surface-caption")).toHaveText(
 			"Desktop: you chat with this engine in this window.",
 		);
-		assert.ok(Math.abs((await width(w)) - listWidth) <= 4, "the More step is as wide as the list");
+		await sameWidth(w, listWidth, "the More step is as wide as the list");
 		const heading = await w.page.getByRole("heading", { name: "More", exact: true }).boundingBox();
 		const chip = await w.page.getByRole("button", { name: /^Engine:/ }).boundingBox();
 		const clear =
@@ -183,8 +194,8 @@ flow(
 		await w.page.getByRole("radio", { name: "Desktop", exact: true }).click();
 		// The engine step is as wide too (the popup is still on More).
 		await w.page.getByRole("button", { name: /^Engine:/ }).click();
-		await expect(w.page.getByRole("radiogroup", { name: "Available engines" })).toBeVisible();
-		assert.ok(Math.abs((await width(w)) - listWidth) <= 4, "the engine step is as wide as the list");
+		await expect(w.page.getByRole("radiogroup", { name: "Assistants you can use here" })).toBeVisible();
+		await sameWidth(w, listWidth, "the engine step is as wide as the list");
 		await shot(w, "08-engine-step");
 	},
 );

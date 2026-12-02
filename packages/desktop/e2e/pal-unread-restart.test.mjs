@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ALLOWED } from "./log-allowlist.mjs";
 import {
 	createWorld,
 	dispose,
@@ -60,6 +61,8 @@ test("a Pal's New message marker survives a restart until its conversation is op
 		rules.push({
 			match: /ask the pal/i,
 			steps: [
+				// The Pal tools are loaded on demand: the model asks for the one it needs by name first.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: "Please summarise the README." } },
 				{ text: "I sent your Pal the request." },
 			],
@@ -94,6 +97,16 @@ test("a Pal's New message marker survives a restart until its conversation is op
 		assert.deepEqual(w.faults, [], "the renderer raised no uncaught errors");
 		failed = false;
 	} finally {
-		await dispose(w, { failed });
+		await dispose(w, {
+			failed,
+			allow: [
+				...ALLOWED,
+				{
+					source: "main",
+					pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
+					reason: "The page asks for the model and engine lists of the project's conversation while the Pal's own conversation is the open one; the host refuses with that sentence and the page keeps the lists it has.",
+				},
+			],
+		});
 	}
 });
