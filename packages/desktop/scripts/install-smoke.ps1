@@ -305,23 +305,30 @@ try {
 		New-Item -ItemType Directory -Force -Path $diagHome | Out-Null
 		$diagJs = Join-Path $Work 'diag-pals.mjs'
 		$diagSrc = @'
-import { pathToFileURL } from 'node:url'
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-const cli = process.argv[2]
-try {
-  const m = await import(pathToFileURL(join(cli, 'dist', 'pals', 'store.js')).href)
-  const r = m.listPals(process.env.NAMZU_HOME)
-  console.log('DIAG-PALS ok', JSON.stringify(r))
-} catch (e) {
-  console.log('DIAG-PALS ERROR name=' + (e && e.name) + ' code=' + (e && e.code) + ' message=' + (e && e.message))
-  console.log('DIAG-PALS STACK ' + (e && e.stack))
-}
+const [exe, cli, project] = process.argv.slice(2)
+const child = spawn(exe, [join(cli, 'dist', 'bin.js'), 'acp', '--desktop'], { cwd: project, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
+let err = ''
+child.stderr.on('data', (c) => { err += c })
+let buf = ''
+child.stdout.on('data', (c) => {
+  buf += c
+  for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1)
+    let m; try { m = JSON.parse(line) } catch { continue }
+    if (m.id === 1) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'namzu/pals/list', params: {} }) + '\n')
+    if (m.id === 2) { console.log('DIAG-PALS REPLY ' + JSON.stringify(m)); child.kill() }
+  }
+})
+child.on('close', (code) => { console.log('DIAG-PALS closed ' + code + ' stderr=' + err.slice(-3000)) })
+child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, capabilities: ['permission', 'namzu/tasks'], clientInfo: { name: 'namzu-desktop', version: '0.0.0' } } }) + '\n')
 '@
 		[IO.File]::WriteAllText($diagJs, $diagSrc, (New-Object Text.UTF8Encoding($false)))
 		$env:ELECTRON_RUN_AS_NODE = '1'
 		$env:NAMZU_HOME = $diagHome
 		$env:NAMZU_NETWORK = 'off'
-		$diagOut = & $exe $diagJs (Join-Path $installDir 'resources\cli') 2>&1 | Out-String
+		$diagOut = & $exe $diagJs $exe (Join-Path $installDir 'resources\cli') $Work 2>&1 | Out-String
 		Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 		Log ('DIAG user=' + [Environment]::UserName + ' home=' + $diagHome)
 		Log $diagOut
