@@ -4835,6 +4835,8 @@ export async function createAgentSession(
 	// between turns (the small model's summary); a compaction has no turn of its own.
 	let latestTurn: { readonly sessionId: SessionId; readonly turnId: TurnId } | undefined
 	const delegationLimits = new Map<TurnId, TurnLimitsConfig>()
+	/** When each turn began, so a helper's time limit is measured from the turn's start, not from its first helper. */
+	const delegationStartedAt = new Map<TurnId, number>()
 	// The token target ("+500k") the person typed for a turn: the ceiling a
 	// workflow started in it sees as `budget.total`.
 	const workflowTokenTargets = new Map<TurnId, number>()
@@ -5096,6 +5098,7 @@ export async function createAgentSession(
 			maxIterations: options.limits?.maxIterations,
 			maxResponseTokens: options.limits?.maxResponseTokens,
 			resolveLimits: (turnId) => delegationLimits.get(turnId),
+			resolveTurnStartedAt: (turnId) => delegationStartedAt.get(turnId),
 			resolveTurnModel: (turnId) => delegationModels.get(turnId),
 			timeoutMs: options.limits?.timeoutMs,
 			...(options.saveGraceMs ? { saveGraceMs: options.saveGraceMs } : {}),
@@ -5438,6 +5441,7 @@ export async function createAgentSession(
 					runTurnId,
 					delegationLimits.get(originTurnId) ?? resolveTurnGuards(options.limits, undefined),
 				)
+				delegationStartedAt.set(runTurnId, delegationStartedAt.get(originTurnId) ?? Date.now())
 				delegatedResumeHandlers.set(runTurnId, control.handler)
 				delegatedReviewAllowedCalls.set(runTurnId, control.reviewAllowedCalls)
 				delegatedModeControls.set(runTurnId, control)
@@ -5451,6 +5455,7 @@ export async function createAgentSession(
 							liveModeControls.delete(control)
 							delegationScopes.delete(runTurnId)
 							delegationLimits.delete(runTurnId)
+							delegationStartedAt.delete(runTurnId)
 							delegatedResumeHandlers.delete(runTurnId)
 							delegatedReviewAllowedCalls.delete(runTurnId)
 							delegatedModeControls.delete(runTurnId)
@@ -6873,6 +6878,7 @@ export async function createAgentSession(
 			curation?.turnStarted()
 			memoryLifecycle.turnStarted()
 			delegationLimits.set(entry.turnId, resumedLimits)
+			delegationStartedAt.set(entry.turnId, Date.now())
 			if (route && pinned)
 				delegationModels.set(entry.turnId, {
 					provider: pinned.provider,
@@ -7038,6 +7044,7 @@ export async function createAgentSession(
 					delegatedModeControls.delete(entry.turnId)
 					delegationScopes.delete(entry.turnId)
 					delegationLimits.delete(entry.turnId)
+					delegationStartedAt.delete(entry.turnId)
 					delegationModels.delete(entry.turnId)
 					await subagentRuntime?.releaseTurn(entry.turnId)
 				}
@@ -7657,6 +7664,7 @@ export async function createAgentSession(
 							curation?.turnStarted()
 							memoryLifecycle.turnStarted()
 							delegationLimits.set(turnId, resolveTurnGuards(options.limits, opts?.limits))
+							delegationStartedAt.set(turnId, Date.now())
 							delegatedResumeHandlers.set(turnId, control.handler)
 							delegatedReviewAllowedCalls.set(turnId, control.reviewAllowedCalls)
 							delegatedModeControls.set(turnId, control)
@@ -7670,6 +7678,7 @@ export async function createAgentSession(
 									liveModeControls.delete(control)
 									delegationScopes.delete(turnId)
 									delegationLimits.delete(turnId)
+									delegationStartedAt.delete(turnId)
 									delegatedResumeHandlers.delete(turnId)
 									delegatedReviewAllowedCalls.delete(turnId)
 									delegatedModeControls.delete(turnId)

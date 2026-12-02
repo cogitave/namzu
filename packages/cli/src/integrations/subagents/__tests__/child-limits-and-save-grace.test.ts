@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../__fixtures__/parent.js'
 import { childTurnRecords } from '../__fixtures__/session-logs.js'
+import { hardStopReason } from '../hard-stop.js'
 import { SAVE_NOTICE, createSubagentRuntime } from '../runtime.js'
 
 /**
@@ -76,7 +77,11 @@ async function agentCall(
 }
 
 describe('a helper can be given its own limits, never more than its parent has left', () => {
-	async function limited(turn: { tokenBudget?: number; timeoutMs?: number }) {
+	async function limited(turn: {
+		tokenBudget?: number
+		timeoutMs?: number
+		turnStartedAt?: number
+	}) {
 		const cwd = scratch()
 		const parent = await subagentParentFixture(cwd)
 		const stateRoot = join(cwd, 'state')
@@ -88,6 +93,9 @@ describe('a helper can be given its own limits, never more than its parent has l
 			model: 'mock',
 			tokenBudget: turn.tokenBudget ?? 0,
 			...(turn.timeoutMs !== undefined ? { timeoutMs: turn.timeoutMs } : {}),
+			...(turn.turnStartedAt !== undefined
+				? { resolveTurnStartedAt: () => turn.turnStartedAt }
+				: {}),
 			resolveLimits: () => ({
 				tokenBudget: turn.tokenBudget ?? 0,
 				timeoutMs: turn.timeoutMs ?? 0,
@@ -160,6 +168,26 @@ describe('a helper can be given its own limits, never more than its parent has l
 			expect(fits.success).toBe(true)
 			const [child] = await childTurnRecords(t.stateRoot)
 			expect(child?.started?.config).toMatchObject({ timeoutMs: 800 })
+		} finally {
+			await t.runtime.close()
+		}
+	})
+
+	it('refuses a limit the turn no longer has when its first helper starts late', async () => {
+		const now = vi.spyOn(Date, 'now')
+		const turnStart = 1_000_000
+		now.mockReturnValue(turnStart + 50_000)
+		const t = await limited({ timeoutMs: 60_000, turnStartedAt: turnStart })
+		try {
+			const refused = await agentCall(t.runtime, t.parent, t.cwd, { timeout_ms: 30_000 }).then(
+				(result) => result,
+				(error: unknown) => ({ success: false, error: String(error) }),
+			)
+			expect(refused.success).toBe(false)
+			expect(JSON.stringify(refused)).toContain(
+				'This helper cannot run for 30000 ms: your turn has 10000 ms left.',
+			)
+			expect(t.gateway.listTasks()).toHaveLength(0)
 		} finally {
 			await t.runtime.close()
 		}
@@ -329,6 +357,36 @@ describe('helpers still working when the turn closes are told to save, then canc
 			await child.started.promise
 			await runtime.releaseTurn(parent.scope.turnId)
 			expect(spy).not.toHaveBeenCalled()
+			expect(child.signal()?.aborted).toBe(true)
+			expect(gateway.listTasks()[0]?.state).toBe('canceled')
+		} finally {
+			child.hold.resolve()
+			await runtime.close()
+		}
+	})
+
+	it('cancels a blocking call at once when the abort is a hard stop', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+		const cwd = scratch()
+		const parent = await subagentParentFixture(cwd)
+		const child = heldChild({
+			script: new MockLLMProvider({ turns: [{ text: 'late' }] }),
+			abortable: true,
+		})
+		const runtime = await runtimeWith(cwd, parent, child.provider, { saveGraceMs: GRACE_MS })
+		try {
+			const gateway = await runtime.gatewayForTurn(parent.scope.turnId)
+			const turnSignal = new AbortController()
+			const call = agentCall(runtime, parent, cwd, {}, turnSignal.signal)
+			const ended = call.then(
+				() => 'ended',
+				() => 'ended',
+			)
+			await child.started.promise
+
+			turnSignal.abort(hardStopReason())
+			// No timer is advanced: the grace is not waited for.
+			expect(await ended).toBe('ended')
 			expect(child.signal()?.aborted).toBe(true)
 			expect(gateway.listTasks()[0]?.state).toBe('canceled')
 		} finally {

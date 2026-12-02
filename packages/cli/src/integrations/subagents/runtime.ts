@@ -128,6 +128,7 @@ import { NAMZU_CHILD_WORKING_DOCTRINE } from '../../context/doctrine.js'
 import { composeMemoryGuidance } from '../../memory/typed.js'
 import { EXIT_PLAN_MODE_TOOL_NAME } from '../../plan/approval.js'
 import { changeDetectorFor } from '../outcome/change-detector.js'
+import { isHardStop } from './hard-stop.js'
 import { teammateIdle, teammateStart, teammateStop } from '../plugins/lifecycle-events.js'
 import type { SideLedger } from '../small-model/side-model.js'
 import { CLI_CHECKPOINT_RETENTION } from '../state/retention.js'
@@ -416,6 +417,8 @@ export interface SubagentRuntimeOptions {
 	readonly tokenBudget?: number
 	/** Immutable settings captured by the invoking turn, including TUI overrides. */
 	readonly resolveLimits?: (turnId: TurnId) => TurnLimitsConfig | undefined
+	/** When the turn began (epoch ms). Its time limit counts from here; absent, from the turn's first helper. */
+	readonly resolveTurnStartedAt?: (turnId: TurnId) => number | undefined
 	/** Main-loop iterations for built-in children. Omitted or 0 is unlimited. */
 	readonly maxIterations?: number
 	/** Per-call output allowance inherited from the invoking turn. */
@@ -939,7 +942,7 @@ export async function createSubagentRuntime(
 		readonly budget: SessionTokenBudget
 		readonly parentSessionId: string
 		readonly parentKey: string
-		/** When this turn's delegation began; the turn's own clock for a child's time limit. */
+		/** When the turn began; the turn's own clock for a child's time limit. */
 		readonly startedAt: number
 		/** The turn's own time limit in milliseconds; 0 is unlimited. */
 		readonly timeoutMs: number
@@ -1257,7 +1260,7 @@ export async function createSubagentRuntime(
 					budget,
 					parentSessionId: String(parent.sessionId),
 					parentKey: sessionKey(parent),
-					startedAt: Date.now(),
+					startedAt: Math.min(Date.now(), opts.resolveTurnStartedAt?.(turnId) ?? Date.now()),
 					timeoutMs: turnLimits.timeoutMs,
 					retired: false,
 					notifyRunning: (message) => gateway.notifyRunning(message),
@@ -1743,6 +1746,11 @@ export async function createSubagentRuntime(
 		const held = new AbortController()
 		let timer: ReturnType<typeof setTimeout> | undefined
 		const onAbort = (): void => {
+			// A hard stop (the scheduler's watchdog, about to end the process) leaves no time to wait.
+			if (isHardStop(source.reason)) {
+				held.abort(source.reason)
+				return
+			}
 			void runtime.notifyRunning(SAVE_NOTICE).finally(() => {
 				if (held.signal.aborted) return
 				timer = setTimeout(() => held.abort(source.reason), grace)

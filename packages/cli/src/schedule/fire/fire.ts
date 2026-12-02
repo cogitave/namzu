@@ -28,7 +28,6 @@ import {
 	type CommandShell,
 	type HandBack,
 	POWERSHELL_MAX_SCRIPT_CHARS,
-	TurnCancelled,
 	asSessionId,
 	describeSchedule,
 	handBackReason,
@@ -41,6 +40,7 @@ import {
 import { pauseWait } from '../../commands/provider-wait.js'
 import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
+import { hardStopReason } from '../../integrations/subagents/hard-stop.js'
 import {
 	HOSTS,
 	SCHEDULED_EXCLUSIONS,
@@ -720,7 +720,7 @@ export async function runFire(
 	const exit = deps.exit ?? ((code: number) => process.exit(code))
 	const watchdog = setTimeout(
 		() => {
-			abort.abort(new TurnCancelled('user'))
+			abort.abort(hardStopReason())
 			void (async () => {
 				finish('timed-out', 1, {
 					reason: `the run exceeded its ${job.budget.timeoutMs} ms wall clock`,
