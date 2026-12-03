@@ -511,10 +511,15 @@ export function App({
 							updatedAt: row.updatedAt,
 						})
 			setLists((previous) => {
-				const next = new Map(previous)
-				for (const [index, target] of targets.entries())
-					next.set(target.id, results[index]?.status === 'fulfilled' ? 'listed' : 'failed')
-				return next
+				let next: Map<string, ListOutcome> | undefined
+				for (const [index, target] of targets.entries()) {
+					const outcome = results[index]?.status === 'fulfilled' ? 'listed' : 'failed'
+					if (previous.get(target.id) === outcome) continue
+					next ??= new Map(previous)
+					next.set(target.id, outcome)
+				}
+				// An outcome already recorded is not a change; a new map would render again.
+				return next ?? previous
 			})
 		},
 		[],

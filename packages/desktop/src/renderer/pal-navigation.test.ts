@@ -215,3 +215,15 @@ it('never reuses an admission during model changes, after reconnect, or after a 
 	cache.synchronizeMembers([])
 	expect(find()).toBeUndefined()
 })
+
+it('returns the same catalogue when a read changed nothing, so a state update with it does not render again', () => {
+	const current = [latest, older]
+	// An empty read of no project, which the listing makes while another read is still in flight.
+	expect(mergeConversationCatalogues(current, [], [])).toBe(current)
+	// Rows of a project that was not refreshed are dropped from the read and kept from the catalogue.
+	expect(mergeConversationCatalogues(current, [{ ...latest, projectId: 'unread' }], [])).toBe(
+		current,
+	)
+	// A read that changed a row is a new catalogue.
+	expect(mergeConversationCatalogues(current, [older], [project.id])).not.toBe(current)
+})
