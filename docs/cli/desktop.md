@@ -929,8 +929,10 @@ registered handler.
 
 Still rejects, and is still logged: input and ownership checks ("Invalid ...", "Unknown ...", a window
 acting on something that is not its own), an answer from the engine this app cannot read, an engine action
-that was not confirmed or a failed read or write (the saved-data validation, the trusted-folders list, the
-voice download and its removal, the operating system failing to open a folder or page), and storage faults.
+that was not confirmed or a failed read or write (the saved-data validation, a trusted-folders list that cannot
+be read or written, a voice download or removal that fails, the operating system failing to open a folder or
+page), and storage faults. A trusted-folders list another window is saving, and removing the voice while it is
+still downloading, answer as expected conditions.
 
 Each file is bounded to 512 KiB; rotation retains one previous file. A burst
 above 200 records of one event per second produces one rate-limit record, then resumes in
