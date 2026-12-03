@@ -13,7 +13,11 @@ import type {
 	UserMessage,
 } from '@namzu/sdk'
 import { visibleProjectInstructionPath } from '../../context/project-path.js'
-import { isModelOnlyContext, runtimeContextLabel } from '../../context/runtime-message.js'
+import {
+	isModelOnlyContext,
+	isOperatorShellMessage,
+	runtimeContextLabel,
+} from '../../context/runtime-message.js'
 import {
 	describeCapabilityNotice,
 	describeHistoryRepairNotice,
@@ -310,7 +314,7 @@ function renderProducedMessages(messages: readonly Message[]): string[] {
 					// Reminders and recorded context are for the model; the transcript never showed them.
 					if (isModelOnlyContext(message)) break
 					lines.push(
-						`## Runtime context — ${runtimeContextLabel(message.source.kind)}`,
+						`## Runtime context — ${isOperatorShellMessage(message) ? 'Shell command you ran' : runtimeContextLabel(message.source.kind)}`,
 						'',
 						message.content,
 						'',

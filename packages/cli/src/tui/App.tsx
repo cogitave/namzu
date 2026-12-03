@@ -118,7 +118,12 @@ import {
 	resolveTrustedProjectContext,
 } from '../config/trusted-project-context.js'
 import { visibleProjectInstructionPath } from '../context/project-path.js'
-import { isModelOnlyContext, runtimeContextRowLabel } from '../context/runtime-message.js'
+import {
+	OPERATOR_SHELL_SOURCE,
+	isModelOnlyContext,
+	isOperatorShellMessage,
+	runtimeContextRowLabel,
+} from '../context/runtime-message.js'
 import { claimPalConversation, listPalConversations } from '../pals/conversations.js'
 import type { Pal } from '../pals/store.js'
 import {
@@ -1633,7 +1638,7 @@ export function promptHistoryFromConversation(messages: readonly Message[]): rea
 	return messages.flatMap((message) => {
 		if (message.role !== 'user') return []
 		// A `!` command comes back as it was typed, never as its tagged record.
-		if (message.source?.type === 'runtime-context' && message.source.kind === 'operator-shell') {
+		if (isOperatorShellMessage(message)) {
 			const record = parseShellRecord(message.content)
 			return record ? [`!${record.command}`] : []
 		}
@@ -1724,7 +1729,7 @@ export function projectConversation(
 			}
 			// A `!` command comes back as the operator's own rows: the line they typed,
 			// then the command's row with its output, as they were drawn live.
-			if (message.source?.type === 'runtime-context' && message.source.kind === 'operator-shell') {
+			if (isOperatorShellMessage(message)) {
 				const record = parseShellRecord(message.content)
 				if (record) {
 					const ok = record.result.exitCode === 0 && !record.result.timedOut
@@ -12621,7 +12626,7 @@ function AppBody({
 							maxGoalRounds: goalRound.maxGoalRounds,
 						}
 					: shellRecord
-						? { type: 'runtime-context', kind: 'operator-shell' }
+						? OPERATOR_SHELL_SOURCE
 						: prompt.kind === 'peer'
 							? {
 									type: 'runtime-context',

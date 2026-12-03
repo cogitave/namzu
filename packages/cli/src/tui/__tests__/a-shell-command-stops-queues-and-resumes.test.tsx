@@ -198,7 +198,11 @@ it('a `!` command typed behind a running reply is queued as itself and runs afte
 	expect(sent[1]?.text).toContain('<shell-input>echo $((40+2))</shell-input>')
 	expect(sent[1]?.text).toContain('<shell-output>42</shell-output>')
 	// The record is the shell's: marked, so nothing reads it as typed words.
-	expect(sent[1]?.source).toEqual({ type: 'runtime-context', kind: 'operator-shell' })
+	expect(sent[1]?.source).toEqual({
+		type: 'runtime-context',
+		kind: 'host-observation',
+		key: 'operator-shell',
+	})
 	expect(all(screen)).not.toContain('<shell-input>')
 })
 
@@ -211,7 +215,7 @@ const resumed: readonly Message[] = [
 		role: 'user',
 		content: record,
 		timestamp: 1,
-		source: { type: 'runtime-context', kind: 'operator-shell' },
+		source: { type: 'runtime-context', kind: 'host-observation', key: 'operator-shell' },
 	},
 	{ role: 'assistant', content: 'Two files.', timestamp: 2 },
 	{ role: 'user', content: 'thanks', timestamp: 3 },
@@ -248,7 +252,7 @@ it('the history of a conversation holds `!command` as typed, never the record', 
 				role: 'user',
 				content: '<shell-input>x</shell-input>',
 				timestamp: 1,
-				source: { type: 'runtime-context', kind: 'operator-shell' },
+				source: { type: 'runtime-context', kind: 'host-observation', key: 'operator-shell' },
 			},
 		]),
 	).toEqual([])

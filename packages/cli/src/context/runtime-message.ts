@@ -1,5 +1,35 @@
-import type { Message, RuntimeContextMessageKind } from '@namzu/sdk'
+import type { Message, RuntimeContextMessageKind, RuntimeContextMessageSource } from '@namzu/sdk'
 import { sanitizeLine } from '../integrations/notifications/desktop/sanitize.js'
+
+/**
+ * How the record of a `!` command is marked in the log: host context
+ * (`host-observation`, a kind every engine knows) with this key. An engine that
+ * does not know the key reads it as plain host context and writes it back
+ * unchanged; none reads `key` on any kind but `turn-context`. A new kind would
+ * be refused by an older engine's reader, so the mark is the key.
+ */
+export const OPERATOR_SHELL_KEY = 'operator-shell'
+
+/** The source a `!` command's record carries. */
+export const OPERATOR_SHELL_SOURCE = {
+	type: 'runtime-context',
+	kind: 'host-observation',
+	key: OPERATOR_SHELL_KEY,
+} as const satisfies RuntimeContextMessageSource
+
+/** Whether a message is the record of a command the operator ran with `!`. */
+export function isOperatorShellMessage(message: {
+	readonly role: string
+	readonly source?: unknown
+}): boolean {
+	if (message.role !== 'user') return false
+	const source = message.source as RuntimeContextMessageSource | undefined
+	return (
+		source?.type === 'runtime-context' &&
+		source.kind === 'host-observation' &&
+		source.key === OPERATOR_SHELL_KEY
+	)
+}
 
 /** Human label for provider-user-role context authored by the runtime. */
 export function runtimeContextLabel(kind: RuntimeContextMessageKind): string {
@@ -18,8 +48,6 @@ export function runtimeContextLabel(kind: RuntimeContextMessageKind): string {
 			return 'Background command ended'
 		case 'limit-finalization':
 			return 'Wrapped up at a limit'
-		case 'operator-shell':
-			return 'Shell command you ran'
 		case 'peer-message':
 			return 'Message from another Namzu window'
 		case 'person-message':
@@ -90,6 +118,7 @@ export function runtimeContextRowLabel(message: Message): string {
 			? message.source.kind
 			: undefined
 	if (kind === undefined) return ''
+	if (isOperatorShellMessage(message)) return 'Shell command you ran'
 	const label = runtimeContextLabel(kind)
 	if (kind !== 'person-message') return label
 	const words =
