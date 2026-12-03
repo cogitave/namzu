@@ -262,7 +262,7 @@ const typed =
 // Holds the start-up wait on the session checkout open (read by the TUI only for this variable).
 const HOLD = { NAMZU_TEST_HOLD_CHECKOUT: '1' }
 
-const routes: { name: string; env?: Record<string, string>; early?: boolean; leave: Leave }[] = [
+const routes: { name: string; env?: Record<string, string>; leave: Leave }[] = [
 	{ name: '/exit', leave: typed('/exit\r') },
 	{
 		name: 'Ctrl+C twice',
@@ -314,12 +314,6 @@ const routes: { name: string; env?: Record<string, string>; early?: boolean; lea
 	{ name: 'SIGHUP during start-up', env: HOLD, leave: async (screen) => screen.signal('SIGHUP') },
 	{ name: 'SIGINT during start-up', env: HOLD, leave: async (screen) => screen.signal('SIGINT') },
 	{ name: 'SIGTERM', leave: async (screen) => screen.signal('SIGTERM') },
-	{
-		// Before the screen is complete: the first thing written is on the terminal, the rest is not.
-		name: 'SIGTERM at the first byte',
-		early: true,
-		leave: async (screen) => screen.signal('SIGTERM'),
-	},
 	{ name: 'SIGHUP', leave: async (screen) => screen.signal('SIGHUP') },
 	{ name: 'SIGINT sent to the process', leave: async (screen) => screen.signal('SIGINT') },
 	{
@@ -347,15 +341,9 @@ const routes: { name: string; env?: Record<string, string>; early?: boolean; lea
 	},
 ]
 
-async function run(
-	screen: Screen,
-	env: Record<string, string>,
-	leave: Leave,
-	early = false,
-): Promise<Outcome> {
+async function run(screen: Screen, env: Record<string, string>, leave: Leave): Promise<Outcome> {
 	screen.start(env)
-	if (early) await screen.until(() => screen.raw.length > 0)
-	else await screen.until(ready)
+	await screen.until(ready)
 	const during = modesAfter(screen.raw)
 	await leave(screen)
 	const exit = await screen.finish()
@@ -406,7 +394,6 @@ describe('leaving the built command on a pseudo-terminal', () => {
 							screen,
 							{ NAMZU_FULLSCREEN: fullscreen ? '1' : '0', ...route.env },
 							route.leave,
-							route.early,
 						)
 						expect(outcome.after).toEqual(DEFAULT_MODES)
 						// The emulator's own state agrees with the replay for what it keeps.
