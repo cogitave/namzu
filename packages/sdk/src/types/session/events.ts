@@ -267,6 +267,11 @@ type CoreSessionEvent =
 			 * want to surface that the turn is running tight.
 			 */
 			reachedResetThreshold?: boolean
+			/** What started the pass, and how long it took from the decision to the swap. */
+			trigger?: 'auto' | 'manual' | 'idle' | 'prepared'
+			durationMs?: number
+			/** True when a summary written ahead of time was installed at once. */
+			precomputed?: boolean
 	  }
 	/**
 	 * Oversized tool results were emptied instead of the history being

@@ -119,7 +119,7 @@ export async function conversationMarkdown(
 					lines.push(
 						'## Activity',
 						'',
-						`Context compacted (${record.trigger}): ${record.tokensBefore.toLocaleString()} → ${record.tokensAfter.toLocaleString()} tokens.`,
+						compactionLine(record),
 						'',
 					)
 				}
@@ -491,4 +491,30 @@ function messageOf(error: unknown): string {
 
 function isCode(error: unknown, code: string): boolean {
 	return typeof error === 'object' && error !== null && 'code' in error && error.code === code
+}
+
+/** One line for a `compaction` record: what started it, the sizes and, when recorded, the time and the total dropped. */
+function compactionLine(record: {
+	trigger: string
+	tokensBefore: number
+	tokensAfter: number
+	durationMs?: number
+	cumulativeDroppedTokens?: number
+	precomputed?: boolean
+}): string {
+	const kind = record.precomputed ? `${record.trigger}, summary prepared ahead` : record.trigger
+	const parts = [
+		`Context compacted (${kind}): ${record.tokensBefore.toLocaleString()} → ${record.tokensAfter.toLocaleString()} tokens`,
+	]
+	if (record.durationMs !== undefined) {
+		parts.push(
+			record.durationMs < 1000
+				? `${record.durationMs} ms`
+				: `${(record.durationMs / 1000).toFixed(1)} s`,
+		)
+	}
+	if (record.cumulativeDroppedTokens !== undefined) {
+		parts.push(`${record.cumulativeDroppedTokens.toLocaleString()} tokens dropped in all`)
+	}
+	return `${parts.join(', ')}.`
 }

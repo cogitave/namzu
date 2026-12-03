@@ -5,7 +5,9 @@ import {
 	compactNow,
 	compactRegion,
 } from '../../compaction/manual.js'
-import { readFoldedHistory } from '../../manager/session/turn-recorder.js'
+import { estimateMessagesTokens } from '../../compaction/token-estimate.js'
+import { readCumulativeDropped, readFoldedHistory } from '../../manager/session/turn-recorder.js'
+import type { SessionLog } from '../../store/session-log/index.js'
 import { DiskSessionLog } from '../../store/session-log/index.js'
 import { NamzuError } from '../../types/errors/index.js'
 import type { MessageId, SessionId } from '../../types/ids/index.js'
@@ -55,6 +57,7 @@ export async function compactSession(
 		const history = await readFoldedHistory(log)
 		const ids = new Map<Message, MessageId>()
 		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
+		const startedAt = performance.now()
 		const result = await compactNow({
 			// The session's own file, so the summary says where exact text is stored.
 			...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
@@ -80,8 +83,12 @@ export async function compactSession(
 			replacesSeqRange: [1, head.pointer.seq],
 			summary,
 			keptMessageIds,
-			tokensBefore: 0,
-			tokensAfter: 0,
+			...(await measuredCompaction(
+				log,
+				history.map((entry) => entry.message),
+				result.messages,
+				startedAt,
+			)),
 		})
 		return result
 	})
@@ -143,6 +150,7 @@ export async function compactSessionRange(
 		const end = position(until, history.length)
 		const ids = new Map<Message, MessageId>()
 		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
+		const startedAt = performance.now()
 		const result = await compactRegion({
 			// The session's own file, so the summary says where exact text is stored.
 			...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
@@ -170,11 +178,38 @@ export async function compactSessionRange(
 			replacesSeqRange: [1, head.pointer.seq],
 			summary,
 			keptMessageIds,
-			tokensBefore: 0,
-			tokensAfter: 0,
+			...(await measuredCompaction(
+				log,
+				history.map((entry) => entry.message),
+				result.messages,
+				startedAt,
+			)),
 		})
 		return result
 	})
+}
+
+/** What a between-turns pass measured, for the `compaction` record it appends. */
+async function measuredCompaction(
+	log: SessionLog,
+	before: readonly Message[],
+	after: readonly Message[],
+	startedAt: number,
+): Promise<{
+	tokensBefore: number
+	tokensAfter: number
+	durationMs: number
+	cumulativeDroppedTokens: number
+}> {
+	const tokensBefore = estimateMessagesTokens(before)
+	const tokensAfter = estimateMessagesTokens(after)
+	return {
+		tokensBefore,
+		tokensAfter,
+		durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+		cumulativeDroppedTokens:
+			(await readCumulativeDropped(log)) + Math.max(0, tokensBefore - tokensAfter),
+	}
 }
 
 /**

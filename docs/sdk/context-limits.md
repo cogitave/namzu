@@ -306,6 +306,17 @@ loop retries that call once with `max_tokens = C - A - 1000`. It does not retry
 when that leaves under 3,000 tokens, or when the new cap is not smaller than
 the one just tried.
 
+## What a pass records
+
+Each pass that changes the context appends one `compaction` record to the [session log](session-log.md): its
+trigger (`auto`, `manual`, `idle` or `prepared`), the context's estimated size before and after, how long it took
+(`durationMs`), the running total of tokens every pass of the session has dropped (`cumulativeDroppedTokens`,
+carried on from the last record when a session is resumed) and the ids of the messages it kept. A resume folds the
+log from the last record: the summary, then the kept messages by id, then everything recorded after them. The
+live `compaction_completed` event carries `trigger` and `durationMs` too. A pass between turns (`compactSession`,
+`compactSessionRange`) measures its own sizes the same way. A record written without the measurements (one from an
+earlier release, or a forked conversation's seed) reads as before.
+
 ## What the summary keeps
 
 The summary is all the next step has, so it keeps what is still open and the

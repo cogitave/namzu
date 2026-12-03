@@ -652,6 +652,7 @@ async function applyReducer(
 		windowSource: 'config' | 'provider' | 'model-table' | 'default'
 	},
 ): Promise<void> {
+	const startedAt = performance.now()
 	const messages = ctx.recorder.messages
 	const before = messages.length
 	const beforeChars = totalChars(messages)
@@ -724,6 +725,13 @@ async function applyReducer(
 	// Found by a test written for the decline paths asserting that success does
 	// NOT report a failure, which is the only reason anybody looked here.
 	const tokensAfter = estimateTokens(ctx)
+	const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+	ctx.recorder.noteCompaction?.({
+		trigger: 'auto',
+		tokensBefore: reduction.estimatedTokens,
+		tokensAfter,
+		durationMs,
+	})
 	await ctx.emitEvent?.({
 		type: 'compaction_completed',
 		turnId: ctx.recorder.turnId,
@@ -735,6 +743,8 @@ async function applyReducer(
 		measuredBy: measurement.measuredBy,
 		contextWindowTokens: reduction.contextWindowTokens,
 		windowSource: measurement.windowSource,
+		trigger: 'auto',
+		durationMs,
 	})
 	await emitContextUsageSnapshot(
 		ctx,
@@ -854,6 +864,7 @@ async function runCompactionCheckInner(
 	pass: CompactionPass,
 	options?: { force?: boolean; deeper?: boolean },
 ): Promise<void> {
+	const startedAt = performance.now()
 	const configured = ctx.compactionConfig
 	if (!configured) return
 	if (configured.strategy === 'disabled') return
@@ -1393,6 +1404,15 @@ async function runCompactionCheckInner(
 	pass.summary = compactedContent
 
 	const newEstimate = estimateTokens(ctx)
+	// Said before anything below emits: an emit reconciles the log with the new
+	// context, and the `compaction` record it writes carries what was said here.
+	const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+	ctx.recorder.noteCompaction?.({
+		trigger: 'auto',
+		tokensBefore: estimatedTokens,
+		tokensAfter: newEstimate,
+		durationMs,
+	})
 
 	// The provider's count described the PRE-compaction prompt; the window
 	// it just shrank to has not been sent yet, so the post number is
@@ -1446,6 +1466,8 @@ async function runCompactionCheckInner(
 		contextWindowTokens: budget,
 		windowSource: window.source,
 		reachedResetThreshold: reachedReset,
+		trigger: 'auto',
+		durationMs,
 	})
 	await emitContextUsageSnapshot(ctx, newEstimate, budget, window.source)
 	if (putBack.rendered && putBack.rendered.carried.length > 0) {

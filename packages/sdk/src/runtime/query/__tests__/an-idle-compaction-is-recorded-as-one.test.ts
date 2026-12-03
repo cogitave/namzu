@@ -83,3 +83,30 @@ describe('compactSession trigger', () => {
 		expect(await compactionTrigger()).toBe('manual')
 	})
 })
+
+describe('compactSession measurements', () => {
+	it('records real sizes, a duration and the running total, not zeros', async () => {
+		const log = new InMemorySessionLog({ sessionId: scope.sessionId })
+		await conversation(log)
+		const config = CompactionConfigSchema.parse({
+			strategy: 'structured',
+			keepRecentMessages: 2,
+			clearToolResults: false,
+			llmVerification: false,
+		})
+		await compactSession({
+			sessionId: scope.sessionId,
+			locator: { log },
+			provider: new MockLLMProvider({ responseText: 'unused' }),
+			config,
+		})
+		const { entries } = await log.readAll()
+		const record = entries.map((e) => e.record).find((r) => r.type === 'compaction')
+		expect(record?.type === 'compaction' && record.tokensBefore).toBeGreaterThan(0)
+		expect(record?.type === 'compaction' && record.tokensAfter).toBeGreaterThan(0)
+		expect(record?.type === 'compaction' && record.durationMs).toBeGreaterThanOrEqual(0)
+		expect(record?.type === 'compaction' && record.cumulativeDroppedTokens).toBeGreaterThanOrEqual(
+			0,
+		)
+	})
+})

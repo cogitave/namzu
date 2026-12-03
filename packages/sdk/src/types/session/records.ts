@@ -532,13 +532,28 @@ export const DecisionExpiredRecordSchema = inTurn('decision_expired', {
 export const CompactionRecordSchema = recordSchema('compaction', {
 	compactionId: text.min(1),
 	strategy: text.min(1),
-	trigger: z.enum(['auto', 'manual', 'idle']),
+	/**
+	 * What started the pass: `auto` (the context reached its threshold),
+	 * `manual` (a person asked), `idle` (a host compacted a conversation nobody
+	 * was using before its prompt cache lapsed) or `prepared` (a summary written
+	 * ahead of time was installed, so nothing waited on a model).
+	 */
+	trigger: z.enum(['auto', 'manual', 'idle', 'prepared']),
 	replacesSeqRange: z.tuple([positive, positive]),
 	summary: z.union([z.array(messageBody), spill]),
 	keptMessageIds: z.array(messageId),
 	pinned: z.array(messageId).optional(),
 	tokensBefore: count,
 	tokensAfter: count,
+	/** Wall-clock milliseconds the pass took, from the decision to the swap. */
+	durationMs: count.optional(),
+	/**
+	 * Tokens every compaction in this session has dropped so far, this one
+	 * included: the previous record's total plus `max(0, tokensBefore - tokensAfter)`.
+	 */
+	cumulativeDroppedTokens: count.optional(),
+	/** True when the summary was written ahead of time and installed at once. */
+	precomputed: z.boolean().optional(),
 })
 
 // Children (the live child_session_* events, plus one record-only type)

@@ -266,6 +266,10 @@ export class TurnRecorder {
 	#turnSystemPrompt: string | undefined
 	/** Set by {@link resume}: the next reconciliation re-bases the fold on the restored context. */
 	#rebasePending = false
+	/** What the pass that is about to be re-based on measured; see {@link noteCompaction}. */
+	#pendingCompaction: CompactionFacts | undefined
+	/** Tokens all earlier compactions of this session dropped; read when the recorder opened. */
+	#cumulativeDropped = 0
 	/** The summary the log already folds to, read when the recorder opened. */
 	#foldSummary: readonly Message[] = []
 	/**
@@ -578,6 +582,17 @@ export class TurnRecorder {
 		this.#lastPromptMessageCount = this.#turn.messages.length
 	}
 
+	/**
+	 * Say what the compaction pass that just replaced the context measured. The
+	 * `compaction` record the next reconciliation writes carries it (its
+	 * trigger, real token counts, duration and the running total of tokens
+	 * dropped). Without it the record still names the messages kept, with the
+	 * counts left at zero.
+	 */
+	noteCompaction(facts: CompactionFacts): void {
+		this.#pendingCompaction = facts
+	}
+
 	/** Forget the last prompt measurement (after compaction replaced the context it described). */
 	clearLastPromptTokens(): void {
 		this.#lastPromptTokens = undefined
@@ -735,6 +750,7 @@ export class TurnRecorder {
 			const history = await readFoldedHistory(this.log)
 			// What the fold already holds as its summary: the entries with no id.
 			this.#foldSummary = history.filter((entry) => !entry.messageId).map((entry) => entry.message)
+			this.#cumulativeDropped = await readCumulativeDropped(this.log)
 			return history
 		} catch (error) {
 			await this.release()
@@ -1479,6 +1495,10 @@ export class TurnRecorder {
 		const keptMessageIds = keptEntries.map((entry) => entry.id as MessageId)
 		this.#view = next
 		const turnId = this.turnId
+		const facts = this.#pendingCompaction
+		this.#pendingCompaction = undefined
+		if (facts) this.#cumulativeDropped += Math.max(0, facts.tokensBefore - facts.tokensAfter)
+		const cumulativeDropped = this.#cumulativeDropped
 		void this.#enqueue(async () => {
 			const toSeq = this.#lastEntry?.record.seq ?? (await this.log.head())?.pointer.seq ?? 1
 			return this.#append({
@@ -1486,12 +1506,19 @@ export class TurnRecorder {
 				turnId,
 				compactionId: generateMessageId(),
 				strategy: 'context-rewrite',
-				trigger: 'auto',
+				trigger: facts?.trigger ?? 'auto',
 				replacesSeqRange: [1, toSeq],
 				summary,
 				keptMessageIds,
-				tokensBefore: 0,
-				tokensAfter: 0,
+				tokensBefore: facts?.tokensBefore ?? 0,
+				tokensAfter: facts?.tokensAfter ?? 0,
+				...(facts
+					? {
+							...(facts.durationMs !== undefined ? { durationMs: facts.durationMs } : {}),
+							cumulativeDroppedTokens: cumulativeDropped,
+							...(facts.precomputed ? { precomputed: true } : {}),
+						}
+					: {}),
 			})
 		}).catch(() => undefined)
 		for (const entry of tailEntries) {
@@ -1671,6 +1698,32 @@ export async function recordedTurnStart(
 		return Number.isFinite(at) ? at : undefined
 	}
 	return undefined
+}
+
+/** What a compaction pass measured, handed to the recorder so its record is not left at zero. */
+export interface CompactionFacts {
+	readonly trigger?: 'auto' | 'manual' | 'idle' | 'prepared'
+	readonly tokensBefore: number
+	readonly tokensAfter: number
+	readonly durationMs?: number
+	readonly precomputed?: boolean
+}
+
+/** The running total of tokens the session's compactions have dropped, from its last record. */
+export async function readCumulativeDropped(log: SessionLog): Promise<number> {
+	return foldSessionLog(log, {
+		name: 'compaction-dropped',
+		mode: 'strict',
+		create: () => ({ total: 0 }),
+		apply: (state, entry) => {
+			const record = entry.record as SessionRecord
+			if (record.type !== 'compaction') return
+			state.total =
+				record.cumulativeDroppedTokens ??
+				state.total + Math.max(0, record.tokensBefore - record.tokensAfter)
+		},
+		result: (state) => state.total,
+	})
 }
 
 /**
