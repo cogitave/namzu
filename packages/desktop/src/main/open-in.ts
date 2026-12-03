@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 
 /**
  * Hands a project path to an editor, the file manager or a terminal. The program is always
@@ -87,7 +88,7 @@ export class OpenIn {
 	): Promise<void> {
 		if (target === 'editor') {
 			const editor = (await this.editors())[0]
-			if (!editor) throw new Error('No supported editor was found on this computer.')
+			if (!editor) throw new ExpectedHostAnswer('No supported editor was found on this computer.')
 			const useLine = kind === 'file' && Number.isInteger(line) && (line as number) >= 1
 			await this.host.launch(
 				editor.executable,
@@ -118,17 +119,19 @@ export class OpenIn {
 			// The caller has already limited this to result kinds; a folder is never opened this way.
 			if (kind !== 'file') throw new Error('Only a file opens this way.')
 			const failure = await this.host.openPath(absolute)
-			if (failure) throw new Error('No program on this computer could open this file.')
+			if (failure) throw new ExpectedHostAnswer('No program on this computer could open this file.')
 			return
 		}
 		if (target === 'terminal') {
-			if (!this.windows) throw new Error('Opening a terminal is not available on this computer.')
+			if (!this.windows)
+				throw new ExpectedHostAnswer('Opening a terminal is not available on this computer.')
 			const local = this.host.env.LOCALAPPDATA
 			const terminal = await this.firstFile([
 				...(local ? [win32.join(local, 'Microsoft', 'WindowsApps', 'wt.exe')] : []),
 				...this.pathEntries().map((entry) => win32.join(entry, 'wt.exe')),
 			])
-			if (!terminal) throw new Error('Windows Terminal was not found on this computer.')
+			if (!terminal)
+				throw new ExpectedHostAnswer('Windows Terminal was not found on this computer.')
 			await this.host.launch(terminal, [
 				'-d',
 				kind === 'directory' ? absolute : win32.dirname(absolute),

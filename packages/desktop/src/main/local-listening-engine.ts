@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { LISTENING_LANGUAGE, LISTENING_THREADS } from './local-listening-assets.js'
 import type { LocalListeningModelPaths } from './local-listening-install.js'
 import {
@@ -161,16 +162,17 @@ export class WorkerListeningEngine implements ListeningEngine {
 	}
 
 	async openVad(): Promise<ListeningVadStream> {
-		if (this.disposed) throw new Error('Listening is closed.')
+		if (this.disposed) throw new ExpectedHostAnswer('Listening is closed.')
 		if (this.streams.size >= MAX_VAD_STREAMS)
-			throw new Error('Too many listening sessions are open at once.')
+			throw new ExpectedHostAnswer('Too many listening sessions are open at once.')
 		const stream = this.nextStream++
 		await this.vad.request({ type: 'vad-open', stream })
 		this.streams.add(stream)
 		const feed = async (
 			message: { type: 'vad-feed'; samples: Float32Array } | { type: 'vad-flush' },
 		) => {
-			if (!this.streams.has(stream)) throw new Error('This listening session has ended.')
+			if (!this.streams.has(stream))
+				throw new ExpectedHostAnswer('This listening session has ended.')
 			const response = await this.vad.request(
 				message.type === 'vad-feed'
 					? { type: 'vad-feed', stream, samples: message.samples }
