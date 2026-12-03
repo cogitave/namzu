@@ -378,41 +378,12 @@ export async function launchTui(
 			: undefined
 	const panicReset = fullscreen ? () => process.stdout.write(FULLSCREEN_PANIC_RESET) : undefined
 	if (panicReset) process.on('exit', panicReset)
-	termination.onTerminate(async (signal) => {
-		terminatedBy = signal
-		// A signal is a deliberate leave, not a screen that failed to start.
-		bootCanary?.retire()
-		if (signal === 'SIGHUP') {
-			// The terminal is gone, so Ink's last frame and the terminal reset fail
-			// to write. That must not end the process ahead of the cleanup.
-			process.stdout.on('error', () => undefined)
-			process.stderr.on('error', () => undefined)
-		}
-		if (terminationExit.current) terminationExit.current()
-		else instance.unmount()
-		await instance.waitUntilExit()
-		// The process ends when this step does, so hanging up the other sessions and handing the
-		// terminal back from the workspaces screen has to finish inside it.
-		if (workspaces.current !== null) await (await workspaces.current).shutdown()
-	})
-	// The first frame is drawn by now; the start counts as healthy 10 seconds later.
-	bootCanary?.firstFrame()
-	// A session started in a managed checkout says so, so another process's
-	// removal of that checkout is refused instead of taking this session's files
-	// with it. Asked after the first frame: it must not slow the screen's start.
-	const heldCheckout = holdSessionCheckout(ctx.cwd, `session:${process.pid}`).catch(() => undefined)
-	try {
-		await instance.waitUntilExit()
-	} catch (error) {
-		bootCanary?.failed()
-		throw error
-	} finally {
-		bootCanary?.retire()
-		// Leaving with the workspaces screen up hangs up the other sessions and hands the terminal back first.
-		if (workspaces.current !== null) await (await workspaces.current).shutdown()
-		const releaseCheckout = await heldCheckout
-		if (releaseCheckout) await releaseCheckout().catch(() => undefined)
-		termination.dispose()
+	// Everything that was switched on for this screen is switched off, once, whichever way out ran
+	// first: the normal end below, or a signal whose cleanup is the last thing before the process dies.
+	let terminalGivenBack = false
+	const giveTerminalBack = (): void => {
+		if (terminalGivenBack) return
+		terminalGivenBack = true
 		// The last frame is painted and the cursor shown before anything else is written.
 		// The input box and the footer are taken off the screen (the transcript stays), so the next
 		// command or session does not stack under a box that no longer works. A hangup has no screen.
@@ -434,6 +405,49 @@ export async function launchTui(
 		stopReplayGuard()
 		if (panicReset) process.off('exit', panicReset)
 		consoleInput?.release()
+	}
+	termination.onTerminate(async (signal) => {
+		terminatedBy = signal
+		// A signal is a deliberate leave, not a screen that failed to start.
+		bootCanary?.retire()
+		if (signal === 'SIGHUP') {
+			// The terminal is gone, so Ink's last frame and the terminal reset fail
+			// to write. That must not end the process ahead of the cleanup.
+			process.stdout.on('error', () => undefined)
+			process.stderr.on('error', () => undefined)
+		}
+		if (terminationExit.current) terminationExit.current()
+		else instance.unmount()
+		await instance.waitUntilExit()
+		// The process ends when this step does, so hanging up the other sessions and handing the
+		// terminal back from the workspaces screen has to finish inside it.
+		if (workspaces.current !== null) await (await workspaces.current).shutdown()
+		// The signal ends the process by re-raising itself the moment this step is done, which runs no
+		// `exit` hook, and the `finally` below may still be waiting on the checkout hold: the terminal
+		// is handed back here, not only there.
+		giveTerminalBack()
+	})
+	// The first frame is drawn by now; the start counts as healthy 10 seconds later.
+	bootCanary?.firstFrame()
+	// A session started in a managed checkout says so, so another process's
+	// removal of that checkout is refused instead of taking this session's files
+	// with it. Asked after the first frame: it must not slow the screen's start.
+	const heldCheckout = holdSessionCheckout(ctx.cwd, `session:${process.pid}`).catch(() => undefined)
+	try {
+		await instance.waitUntilExit()
+	} catch (error) {
+		bootCanary?.failed()
+		throw error
+	} finally {
+		bootCanary?.retire()
+		// Leaving with the workspaces screen up hangs up the other sessions and hands the terminal back first.
+		if (workspaces.current !== null) await (await workspaces.current).shutdown()
+		// Before the wait on the checkout hold: a signal during that wait ends the process through its own
+		// cleanup, which has the terminal handed back already.
+		giveTerminalBack()
+		const releaseCheckout = await heldCheckout
+		if (releaseCheckout) await releaseCheckout().catch(() => undefined)
+		termination.dispose()
 		logs.close()
 		// A hangup means the terminal is gone: nobody is there to read the
 		// handoff, and writing to it fails.
