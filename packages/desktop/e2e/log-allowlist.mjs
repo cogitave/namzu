@@ -27,6 +27,12 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
+		pattern: /ERROR:components\/viz\/service\/display\/display\.cc:\d+\] Frame latency is negative: -[\d.]+ ms/,
+		reason:
+			"Chromium's compositor compares a frame's presentation time with when it was drawn; on a bare Xvfb with software drawing and a virtual machine's clock the two can come out a fraction of a millisecond the wrong way round, and it logs that. Seen on a flow that only changes engines. Environment, not the app.",
+	},
+	{
+		source: "main",
 		pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_WM_STATE_MODAL/,
 		reason:
 			"A bare Xvfb runs no window manager, so a modal window's state atom is unknown to the X server and the toolkit says so once. Environment, not the app.",
