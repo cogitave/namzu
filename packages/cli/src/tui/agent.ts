@@ -2639,8 +2639,11 @@ const EXCLUDED_BUILTINS = new Set(['verify_outputs'])
  * Tools whose schemas ride every request. Everything else is listed by name
  * and a one-line purpose, and loaded through `search_tools` before it is called.
  * `job` and `wait_for_job` stay because the bash tool's own description sends
- * the model to them; `ask_user_question` only exists where a person can answer.
+ * the model to them (a host that can be woken when a job ends defers `wait_for_job`: see
+ * {@link eagerToolsFor}); `ask_user_question` only exists where a person can answer.
  */
+const WAIT_FOR_JOB_TOOL_NAME = 'wait_for_job'
+
 export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'read',
 	'glob',
@@ -2649,7 +2652,7 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'edit',
 	'bash',
 	'job',
-	'wait_for_job',
+	WAIT_FOR_JOB_TOOL_NAME,
 	// Reading a page is the first step of most web work; a search first would hide
 	// it behind a catalogue line cut short.
 	'web_fetch',
@@ -2730,10 +2733,18 @@ export function delegationIsBusy(state: {
  * requests and change the tool list in the middle of the plan. It stays loaded
  * outside plan mode too, so entering or leaving plan mode never changes the list.
  */
-export function eagerToolsFor(opts: { readonly planApproval?: boolean }): readonly string[] {
-	return opts.planApproval
-		? [...EAGER_TOOLS_WHEN_DEFERRED, EXIT_PLAN_MODE_TOOL_NAME]
+export function eagerToolsFor(opts: {
+	readonly planApproval?: boolean
+	readonly wakesOnJobEnd?: boolean
+}): readonly string[] {
+	// A host that can be woken when a background job ends (the terminal, the desktop app) ends the
+	// turn on a background command and hears about its exit; a blocking wait is the harder way to
+	// do that, so `wait_for_job` waits behind `search_tools` there. A host that ends with its turn
+	// keeps it loaded: nothing can wake it later.
+	const base = opts.wakesOnJobEnd
+		? EAGER_TOOLS_WHEN_DEFERRED.filter((name) => name !== WAIT_FOR_JOB_TOOL_NAME)
 		: EAGER_TOOLS_WHEN_DEFERRED
+	return opts.planApproval ? [...base, EXIT_PLAN_MODE_TOOL_NAME] : base
 }
 
 /**
@@ -3339,6 +3350,13 @@ export interface AgentSessionOptions {
 	 * deferred. Ignored where `monitorTool` is false.
 	 */
 	readonly monitorEager?: boolean
+	/**
+	 * The host can be woken when a background job ends, so the model ends its turn on one instead
+	 * of blocking on it: `wait_for_job` then waits behind `search_tools`. Set from the host's
+	 * descriptor (`HostDescriptor.wakesOnJobEnd`); a host that ends with its turn leaves it off and
+	 * keeps `wait_for_job` loaded.
+	 */
+	readonly wakesOnJobEnd?: boolean
 	/**
 	 * Offer `get_settings` and `set_setting` (deferred): the model reads the safe settings and,
 	 * with the person's yes on a card, changes one. Present only for a host that can ask a person
@@ -6194,7 +6212,10 @@ export async function createAgentSession(
 	// active for the rest of the session, including after `namzu resume`,
 	// instead of being lost on the very next send.
 	const eagerToolNames = [
-		...eagerToolsFor({ planApproval: options.planApproval && !options.ephemeral }),
+		...eagerToolsFor({
+			planApproval: options.planApproval && !options.ephemeral,
+			wakesOnJobEnd: options.wakesOnJobEnd === true,
+		}),
 		...(monitorListed ? ['monitor'] : []),
 	]
 	const sessionToolsetsWith = (eager: readonly string[]): readonly Toolset[] =>

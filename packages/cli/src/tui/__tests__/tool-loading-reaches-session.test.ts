@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionMemoryStore } from '../../__fixtures__/session-memory.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { HOSTS, waitOptionsFromHost } from '../../config/session-options.js'
 import * as mcp from '../../integrations/mcp/servers.js'
 import {
 	type DetectedProvider,
@@ -178,6 +179,44 @@ describe('explicit tool loading reaches the real session and query', () => {
 		} finally {
 			await session.close()
 		}
+	})
+
+	// One real session and request per entry point, with the options its descriptor gives it.
+	// A host that a background job's end can wake loads `wait_for_job` behind a search (and names it
+	// in the deferred catalogue); a host that ends with its turn keeps it loaded.
+	for (const name of Object.keys(HOSTS) as (keyof typeof HOSTS)[]) {
+		const wakes = HOSTS[name].wakesOnJobEnd
+		it(`${name}: wait_for_job is ${wakes ? 'deferred' : 'loaded'}`, async () => {
+			mockProvider(() => response())
+			const session = await open({ ...waitOptionsFromHost(HOSTS[name]) })
+			try {
+				for await (const _ of session.send([createUserMessage('Inspect the fixture')])) {
+					// Drain the real query through the fake provider transport.
+				}
+				const sent = names(requests[0])
+				const catalogue = JSON.stringify(requests[0].messages)
+				if (wakes) {
+					expect(sent).not.toContain('wait_for_job')
+					expect(catalogue).toContain('wait_for_job')
+					// The rest of the shell set is unchanged.
+					expect(sent).toEqual(
+						[...core.filter((tool) => tool !== 'wait_for_job'), 'search_tools'].sort(),
+					)
+				} else {
+					expect(sent).toContain('wait_for_job')
+					expect(sent).toEqual([...core, 'search_tools'].sort())
+				}
+			} finally {
+				await session.close()
+			}
+		})
+	}
+
+	it('names which hosts are woken by a job ending', () => {
+		const woken = Object.entries(HOSTS)
+			.filter(([, host]) => host.wakesOnJobEnd)
+			.map(([name]) => name)
+		expect(woken).toEqual(['terminal', 'acpDesktop'])
 	})
 
 	it('keeps the plan exit tool loaded where plan approval is on, and leaves it out elsewhere', async () => {

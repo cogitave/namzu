@@ -299,6 +299,12 @@ export interface HostDescriptor {
 	 * never does, because a job runs later with nobody watching.
 	 */
 	readonly mountsScheduleTool: boolean
+	/**
+	 * A background job's end can start a turn on an idle session here, so the model ends its turn
+	 * on one and is told when it exits. Where it is false the run ends with its turn (or has no
+	 * ledger to wake from) and `wait_for_job` stays a loaded tool.
+	 */
+	readonly wakesOnJobEnd: boolean
 }
 
 /** Every entry point that builds a session, as the descriptor it passes. */
@@ -312,6 +318,7 @@ export const HOSTS = {
 		codeIndexByDefault: true,
 		opensPages: true,
 		mountsScheduleTool: true,
+		wakesOnJobEnd: true,
 	},
 	/** `namzu acp --desktop`: the desktop app draws the cards. */
 	acpDesktop: {
@@ -322,6 +329,7 @@ export const HOSTS = {
 		codeIndexByDefault: true,
 		opensPages: true,
 		mountsScheduleTool: true,
+		wakesOnJobEnd: true,
 	},
 	/** `namzu acp` for any other client: no card to ask on. */
 	acpBare: {
@@ -332,6 +340,7 @@ export const HOSTS = {
 		codeIndexByDefault: true,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
 	},
 	/** A Pal conversation over ACP: its own computer behind the same tool name. */
 	pal: {
@@ -342,6 +351,7 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
 	},
 	/** `namzu exec`, `namzu -p`. */
 	exec: {
@@ -352,6 +362,7 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
 	},
 	/** `namzu exec --json`. */
 	execJson: {
@@ -362,6 +373,7 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
 	},
 	/** `namzu drain`: a durable background resume. */
 	drain: {
@@ -372,6 +384,7 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
 	},
 	/** A scheduled run. */
 	scheduled: {
@@ -382,6 +395,7 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
 	},
 } as const satisfies Record<string, HostDescriptor>
 
@@ -467,6 +481,17 @@ export function toolOptionsFromConfig(
 			: { codeAnalysis: configured ?? {} }),
 		...(host.opensPages ? { openUrl: true } : {}),
 	}
+}
+
+/**
+ * The session option a host's wake-up ability decides: `wait_for_job` waits behind `search_tools`
+ * only where a job's end can wake an idle session. One function, so each entry point states only
+ * its descriptor.
+ */
+export function waitOptionsFromHost(
+	host: HostDescriptor,
+): Pick<AgentSessionOptions, 'wakesOnJobEnd'> {
+	return host.wakesOnJobEnd ? { wakesOnJobEnd: true } : {}
 }
 
 /**

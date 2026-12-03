@@ -85,6 +85,8 @@ The jobs above belong to a session that runs in one terminal. To look at that se
 
 # Waiting for one
 
+**Where `wait_for_job` is loaded.** A host that a background job's end can wake (the terminal and Desktop: `HostDescriptor.wakesOnJobEnd` in `config/session-options.ts`, passed as the session option `wakesOnJobEnd`) ends the turn on a background command and is told when it exits, so blocking is the harder way to wait and `wait_for_job` is **deferred** there: it is named in the `<deferred_tools>` catalogue and its schema arrives through `search_tools` like any other deferred tool. To wait until a condition is true, the model runs an until-loop in the background and ends its turn, or gives the same loop to `monitor`, where its exit or an output line is the event. A host that ends with its turn or has no ledger to wake from (`exec`, `exec --json`, `-p`, `drain`, a scheduled run, a bare ACP client, a Pal) keeps `wait_for_job` loaded and unchanged, and its environment block still tells the model to wait inside the turn. The tool's description says it is only for a result needed inside this step in a host that cannot be woken later. One function, `eagerToolsFor({ wakesOnJobEnd })`, decides the resident set, and a per-host test reads each entry point's real request.
+
 By default, `wait_for_job` blocks inside one tool call until a job ends, and returns its bounded output — the shell-job counterpart to the coordinator's `wait_for_task`. It costs one call and no waiting turns, instead of a `job read` (or `job list`) sent on every turn until the job happens to be done.
 
 The wait is bounded two ways, and either one gives up **without stopping the job**:
