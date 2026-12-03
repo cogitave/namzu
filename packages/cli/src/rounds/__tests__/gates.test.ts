@@ -26,7 +26,8 @@ function legacyBlocked(source: RoundSource, f: RoundGateFacts): boolean {
 				f.textPrompt ||
 				f.choicePicker ||
 				f.copyPicker ||
-				f.goalCommandInFlight
+				f.goalCommandInFlight ||
+				f.runningWork
 			)
 		case 'queue':
 			return (
@@ -98,6 +99,7 @@ const BOOLEANS = [
 	'goalAdmissionInFlight',
 	'queuePaused',
 	'noticeQueued',
+	'runningWork',
 ] as const
 
 function facts(bits: number, queueLength: number): RoundGateFacts {
@@ -125,6 +127,7 @@ const CLEAR: RoundGateFacts = {
 	queueLength: 0,
 	queuePaused: false,
 	noticeQueued: false,
+	runningWork: false,
 }
 
 describe('the gate table', () => {
@@ -178,6 +181,7 @@ describe('the gate table', () => {
 				needsProvider: false,
 				onePendingNotice: false,
 				oneInFlight: false,
+				waitsForRunningWork: false,
 			},
 			goal: {
 				ignoresPause: true,
@@ -186,6 +190,7 @@ describe('the gate table', () => {
 				needsProvider: true,
 				onePendingNotice: false,
 				oneInFlight: true,
+				waitsForRunningWork: true,
 			},
 			peer: {
 				ignoresPause: false,
@@ -194,6 +199,7 @@ describe('the gate table', () => {
 				needsProvider: false,
 				onePendingNotice: false,
 				oneInFlight: false,
+				waitsForRunningWork: false,
 			},
 			notice: {
 				ignoresPause: false,
@@ -202,7 +208,19 @@ describe('the gate table', () => {
 				needsProvider: false,
 				onePendingNotice: true,
 				oneInFlight: false,
+				waitsForRunningWork: false,
 			},
 		})
+	})
+})
+
+describe('running work', () => {
+	it('holds an automatic goal round while agents or jobs run, and no other source', () => {
+		const running = { ...CLEAR, runningWork: true }
+		expect(admissionBlocked('goal', running)).toBe('agents or jobs are still running')
+		expect(admissionBlocked('queue', { ...running, queueLength: 1 })).toBeNull()
+		expect(admissionBlocked('peer', running)).toBeNull()
+		expect(admissionBlocked('notice', running)).toBeNull()
+		expect(admissionBlocked('goal', CLEAR)).toBeNull()
 	})
 })

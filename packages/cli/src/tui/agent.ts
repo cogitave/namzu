@@ -242,7 +242,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { WorktreeHookHost } from '@namzu/sdk'
+import type { Liveness, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -376,6 +376,7 @@ import {
 } from '../integrations/mcp/servers.js'
 import { type MonitorInbox, createMonitorInbox } from '../integrations/monitors/inbox.js'
 import { MONITOR_WEB_ACCESS_HINT } from '../integrations/monitors/web-access-hint.js'
+import { collectOutstanding } from '../integrations/outstanding/collect.js'
 import { createOutstandingFacts } from '../integrations/outstanding/facts.js'
 import { createOutstandingWorkStep } from '../integrations/outstanding/note.js'
 import {
@@ -1604,6 +1605,8 @@ export interface AgentSession {
 	 * only records. The terminal calls it on a timer and when a run changes.
 	 */
 	readonly progressNotices?: () => readonly ProgressNotice[]
+	/** The agents, workflows, jobs and monitors of this session that are still going, read just now. */
+	readonly outstandingWork?: () => readonly Liveness[]
 	/** Loaded extensions; idle-session changes can explicitly be remembered across reconstruction. */
 	readonly plugins?: Pick<CliPluginRuntime, 'list' | 'setEnabled' | 'rememberState'>
 	/**
@@ -7613,6 +7616,8 @@ export async function createAgentSession(
 					}))(workflowHost),
 				}
 			: {}),
+		outstandingWork: () =>
+			collectOutstanding({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		progressNotices: () =>
 			progressNotices.look({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		...(sideModel ? { sideModel } : {}),
