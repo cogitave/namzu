@@ -2,7 +2,8 @@
  * The left-arrow gesture that opens the workspaces screen from a conversation.
  *
  * A single `←` on an empty composer fires. Two rules keep it from firing by
- * accident: a composer that was just emptied by editing only arms (the first `←`
+ * accident: a composer that was just emptied by editing or sending, or one whose reply is still
+ * running, only arms (the first `←`
  * shows a hint, a second one soon after fires), and presses that arrive as key
  * repeat or right after a fire or an arm are swallowed instead of counted.
  *
@@ -34,6 +35,8 @@ export interface GesturePress {
 	readonly empty: boolean
 	/** Pasted or attached items are present. */
 	readonly attachments: boolean
+	/** A reply is running: the screen the key would leave holds the turn the person is watching. */
+	readonly busy?: boolean
 	readonly shift?: boolean
 	readonly ctrl?: boolean
 	readonly meta?: boolean
@@ -53,6 +56,14 @@ export class LeftGesture {
 		this.armedAt = undefined
 	}
 
+	/**
+	 * The message was just sent: the box is empty because of Enter, not because the person wants
+	 * another screen, so a `←` typed ahead of the reply only arms.
+	 */
+	noteSent(): void {
+		this.noteEmptied()
+	}
+
 	/** The composer holds text again: whatever was armed is dropped. */
 	noteFilled(): void {
 		this.emptiedAt = undefined
@@ -67,7 +78,8 @@ export class LeftGesture {
 		if (previous !== undefined && at - previous < REPEAT_MS) return 'swallow'
 		if (this.lastActed !== undefined && at - this.lastActed < COOLDOWN_MS) return 'swallow'
 		const armed = this.armedAt !== undefined && at - this.armedAt <= ARM_MS
-		if (!armed && this.emptiedAt !== undefined && at - this.emptiedAt < EDITED_MS) {
+		const justEmptied = this.emptiedAt !== undefined && at - this.emptiedAt < EDITED_MS
+		if (!armed && (press.busy === true || justEmptied)) {
 			this.armedAt = at
 			this.lastActed = at
 			return 'arm'

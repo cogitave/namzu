@@ -27,6 +27,12 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
+		pattern: /ERROR:components\/viz\/service\/display\/display\.cc:\d+\] Frame latency is negative: -[\d.]+ ms/,
+		reason:
+			"Chromium's compositor compares a frame's presentation time with when it was drawn; on a bare Xvfb with software drawing and a virtual machine's clock the two can come out a fraction of a millisecond the wrong way round, and it logs that. Seen on a flow that only changes engines. Environment, not the app.",
+	},
+	{
+		source: "main",
 		pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_WM_STATE_MODAL/,
 		reason:
 			"A bare Xvfb runs no window manager, so a modal window's state atom is unknown to the X server and the toolkit says so once. Environment, not the app.",
@@ -93,9 +99,9 @@ export const ALLOWED = [
 	{
 		source: "main",
 		files: ["recovery.test.mjs"],
-		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.WidgetHost/,
+		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.Widget(Host)?\b/,
 		reason:
-			"A renderer that was ended on purpose by the recovery flows can still have one message in flight to its widget host; Chromium refuses it and says so. Environment of the crash flows, not the app.",
+			"A window of the recovery flows loses its renderer (ended on purpose, or swapped out when the page that failed to load is replaced by the card), and can have one message still in flight to its widget or widget host (which of the two depends on which end Chromium tears down first); Chromium refuses it and says so. Seen on a flow that only removes the page, so it is Chromium's renderer swap, not the app. The list scopes an entry by file, not by flow, so every flow of recovery.test.mjs may log this line without failing; the file is the recovery flows, and most of them take a window's renderer away on purpose.",
 	},
 	{
 		source: "main",

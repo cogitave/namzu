@@ -107,6 +107,7 @@ export async function createWorld(opts = {}) {
 		electronArgs: opts.electronArgs,
 		tabs: opts.tabs,
 		noCli: opts.noCli === true,
+		pageNeverLoads: opts.pageNeverLoads === true,
 	};
 	await opts.seed?.(world);
 	return world;
@@ -179,7 +180,10 @@ export async function launch(world) {
 	await app.evaluate(({ BrowserWindow }) => {
 		for (const w of BrowserWindow.getAllWindows()) w.setSize(1280, 820);
 	});
-	await page.waitForLoadState("domcontentloaded");
+	// A flow that makes the page fail to load on purpose (`pageNeverLoads`) has no document to wait for:
+	// the window shows the app's own card, a navigation Playwright's lifecycle events for the first
+	// frame may never report as loaded. That flow awaits the card from the main process instead.
+	if (!world.pageNeverLoads) await page.waitForLoadState("domcontentloaded");
 	world.page = page;
 	world.faults = [];
 	page.on("pageerror", (e) => world.faults.push(e.message));
