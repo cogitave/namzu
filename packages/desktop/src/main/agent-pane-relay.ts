@@ -136,6 +136,31 @@ interface Driven {
 /** How many times a refused capture of a view is tried before the view is put just outside the window. */
 const HIDDEN_CAPTURE_TRIES = 3
 
+/** How many tries a picture took in each mode, and the last refusal; it is put in the error that ends the call. */
+interface PictureTrace {
+	hidden: number
+	corner: number
+	stage: 'hidden' | 'corner'
+	last?: string
+}
+
+function describeTrace(trace: PictureTrace): string {
+	const last = trace.last ? `, last refusal: ${trace.last.slice(0, 200)}` : ''
+	return `(picture tries: hidden ${trace.hidden}, in the corner ${trace.corner}, ended while ${trace.stage}${last})`
+}
+
+/** Settles once the page has drawn two frames; a page that cannot run script just goes on to the capture. */
+async function frameDrawn(contents: WebContents): Promise<void> {
+	if (typeof contents.executeJavaScript !== 'function') return
+	try {
+		await contents.executeJavaScript(
+			'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))',
+		)
+	} catch {
+		// A page that refuses script is still asked for its picture.
+	}
+}
+
 interface PictureRequest {
 	format: 'png' | 'jpeg'
 	quality: number
@@ -734,13 +759,17 @@ export class AgentPaneRelay {
 		let cancel: ((error: RelayError) => void) | undefined
 		let abandoned = false
 		const restores: Array<() => void> = []
+		const trace: PictureTrace = { hidden: 0, corner: 0, stage: 'hidden' }
 		try {
-			const taken = this.shoot(record.tab, request, () => abandoned, restores)
+			const taken = this.shoot(record.tab, request, () => abandoned, restores, trace)
 			const limit = new Promise<never>((_resolve, reject) => {
 				cancel = reject
 				record.pending.add(reject)
 				timer = setTimeout(
-					() => reject(new RelayError('timeout', 'The page did not answer in time.')),
+					() =>
+						reject(
+							new RelayError('timeout', `The page did not answer in time. ${describeTrace(trace)}`),
+						),
 					timeoutMs,
 				)
 			})
@@ -761,15 +790,18 @@ export class AgentPaneRelay {
 	/**
 	 * One picture through Electron's capture. The first call on a view that has never produced a frame
 	 * can be refused at once (`UnknownVizError`) and the next ones answer, so a refusal is tried again
-	 * a few times; if the view still gives nothing it is put in the window just outside what a person
-	 * sees for one more try. `restores` collects what undoes that, so the caller can run it however the
-	 * call ends, a time-out included.
+	 * a few times; if the view still gives nothing it is shown with one pixel inside the window's corner,
+	 * where Chromium draws it and the window clips it, and the capture waits there for the view's first
+	 * frame and is tried again. `restores` collects what undoes that, so the caller can run it however the
+	 * call ends, a time-out included. `trace` counts the tries in each mode for the error that says why
+	 * no picture came.
 	 */
 	private async shoot(
 		tab: AgentTabHandle,
 		request: PictureRequest,
 		abandoned: () => boolean,
 		restores: Array<() => void>,
+		trace: PictureTrace,
 	): Promise<unknown> {
 		const take = async (): Promise<unknown> => {
 			const image = await tab.contents.capturePage(request.rect, {
@@ -781,25 +813,36 @@ export class AgentPaneRelay {
 			return { data: bytes.toString('base64') }
 		}
 		let failure: unknown
-		const tries = async (): Promise<unknown> => {
+		const tries = async (mode: 'hidden' | 'corner'): Promise<unknown> => {
+			trace.stage = mode
 			for (let attempt = 0; attempt < HIDDEN_CAPTURE_TRIES; attempt++) {
 				if (abandoned()) break
 				try {
+					// A view shown in the corner makes its frame a moment after it is shown; two
+					// animation frames of its page say one was made, so the capture is not asked for nothing.
+					if (mode === 'corner') await frameDrawn(tab.contents)
+					trace[mode]++
+					trace.stage = mode
 					return await take()
 				} catch (error) {
 					failure = error
+					trace.last = error instanceof Error ? error.message : String(error)
 				}
 			}
 			return undefined
 		}
 		// A call abandoned before its first try has no error of its own; the caller has already answered.
-		const refused = () => failure ?? new RelayError('cdp-error', 'The page has no picture to give.')
-		const first = await tries()
+		const refused = () => {
+			const error = failure ?? new RelayError('cdp-error', 'The page has no picture to give.')
+			const text = error instanceof Error ? error.message : 'The page has no picture to give.'
+			return new RelayError('cdp-error', `${text} ${describeTrace(trace)}`)
+		}
+		const first = await tries('hidden')
 		if (first !== undefined) return first
-		const restore = abandoned() ? undefined : tab.revealOffScreen?.()
+		const restore = abandoned() ? undefined : tab.revealInCorner?.()
 		if (!restore) throw refused()
 		restores.push(restore)
-		const second = await tries()
+		const second = await tries('corner')
 		if (second !== undefined) return second
 		throw refused()
 	}
