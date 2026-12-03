@@ -315,8 +315,11 @@ fails returns it to the composer too, so nothing typed is lost. A second Enter w
 the composer and says so. Two faults of the input stream showed once keys were kept, and are repaired
 (`packages/cli/src/tui/early-input.ts`): Ink's keyboard check puts back the keys of its first 200 ms, which had
 been read already, so they reached the composer twice; and keys that queue behind the busy first second are read
-together, so `hello` and its Enter arrived as one chunk and the Enter was typed into the message. Until the start
-is over, text and the Enters read with it are handed over as separate keys. A folder that has to ask about trust keeps its message waiting through the question.
+together, so `hello` and its Enter arrived as one chunk and the Enter was typed into the message. The same happens
+whenever the program is busy, a reply being drawn included, so the stream is split at all times, not only during
+the start: text, each Enter and each escape sequence read together are handed over as separate keys, and the Enter
+sends exactly as a pressed Enter does. A bracketed paste (`ESC [ 200 ~` to `ESC [ 201 ~`) stays one piece, with its
+carriage returns as text, even when it arrives in several reads. A folder that has to ask about trust keeps its message waiting through the question.
 
 ### The start-up record
 

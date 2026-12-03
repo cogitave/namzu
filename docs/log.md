@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-03
+- **Update** [Startup time](cli/startup.md): keys read together while the program is busy are handed to the message box key by key at all times, not only during the start, so text typed ahead and its Enter send the message instead of typing the Enter into it; a bracketed paste stays whole. `.changeset/cli-typed-ahead-enter.md`.
 - **Update** [Desktop](cli/desktop.md#the-pane-grid): in a window too narrow for columns, a pane button for an open pane that is behind the front one brings it forward instead of closing it, and opening a pane shows it; and the transcript keeps following the end when a card closes under a click (a pointer coming up anywhere but on the scrollbar no longer counts as the reader scrolling). `.changeset/desktop-narrow-pane-and-follow.md`.
 - **Update** [Desktop](cli/desktop.md): with the conversation strip hidden, a new conversation and a sidebar click that name the same older tab no longer both read and close it (`retireStaleTabs`), and a tab the pane no longer holds is not asked about or closed again; before, the host could log "This conversation moved to another window" for a read that arrived after the tab had left. `.changeset/desktop-stale-attachment-read.md`.
 - **Update** [Desktop](cli/desktop.md): the check on whether a replaced tab holds anything unsent is now the host's own answer (`unsentOfTab`: `gone`, `empty` or `unsent`), since the page's copy of the layout lags the host's and a tab closed or moved in that gap was still read and refused.
