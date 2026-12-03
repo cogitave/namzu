@@ -44,10 +44,11 @@
       "cross-spawn@7": "^7.1.0",
       "fast-xml-parser@5": "^5.12.1",
       "app-builder-lib>tar": "^8.0.5",
-      "node-gyp>tar": "^7.5.24"
+      "node-gyp>tar": "^8.0.5"
     },
     "patchedDependencies": {
-      "@lmstudio/sdk@1.5.0": "patches/@lmstudio__sdk@1.5.0.patch"
+      "@lmstudio/sdk@1.5.0": "patches/@lmstudio__sdk@1.5.0.patch",
+      "node-gyp@12.4.0": "patches/node-gyp@12.4.0.patch"
     }
   },
   "engines": {

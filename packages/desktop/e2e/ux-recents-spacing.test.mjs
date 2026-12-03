@@ -8,36 +8,21 @@
 // NAMZU_E2E_SHOTS names a folder for the pictures and the numbers. NAMZU_E2E_DIST names another built
 // dist/ to measure instead of this checkout's (the numbers are then written down and not asserted).
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { createWorld, desktopRoot, dispose, expect, launch, openProject, send } from "./harness.mjs";
 
+const here = dirname(fileURLToPath(import.meta.url));
 const T = 60000;
 const RULES = [{ match: /chat/, steps: [{ text: "Noted." }] }];
 const SHOTS = process.env.NAMZU_E2E_SHOTS;
 const OTHER_DIST = process.env.NAMZU_E2E_DIST;
 const DAY = 24 * 60 * 60 * 1000;
-/** How many days back each conversation was last touched. */
-const UI_MADE = 3;
-/** The project that is open keeps three conversations; a second, folded project holds the rest, so Recents has seven. */
+/** The open project keeps three conversations; the folded one holds seven, so Recents has seven. */
 const OPEN_ROWS = 3;
-const AGES = [0, 0, 0, 0, 1, 1, 3, 5, 5, 20];
-const RECENTS = AGES.length - OPEN_ROWS;
-
-function find(root, name) {
-	for (const entry of readdirSync(root)) {
-		const path = join(root, entry);
-		if (entry === "node_modules" || entry === "app") continue;
-		if (entry === name) return path;
-		if (statSync(path).isDirectory()) {
-			const found = find(path, name);
-			if (found) return found;
-		}
-	}
-	return null;
-}
+const RECENTS = 7;
 
 /** Put another build's dist where the harness looks for its frozen copy. */
 function useOtherDist(w) {
@@ -90,7 +75,8 @@ const MEASURE = () => {
 	const gaps = [];
 	for (let i = 1; i < kinds.length; i++) gaps.push({ from: kinds[i - 1].kind, to: kinds[i].kind, gap: kinds[i].top - kinds[i - 1].bottom });
 	const projectRows = [...document.querySelectorAll(".sidebar-project-list .conversation-row")].map(rect);
-	const projectHeading = document.querySelector(".sidebar-project-heading");
+	// The heading of the project whose rows these are (the open one; the folded project has none).
+	const projectHeading = document.querySelector(".sidebar-project-list .conversation-row")?.closest("[data-project-group]")?.querySelector(".sidebar-project-heading");
 	return {
 		head: rect(recents.querySelector(".sidebar-recents-head")),
 		items: kinds,
@@ -101,57 +87,49 @@ const MEASURE = () => {
 	};
 };
 
-test("the Recents list is compact: day headings close to their rows, rows 28 high", { timeout: 400000 }, async () => {
-	const w = await createWorld({ rules: RULES, env: { SHELL: "/bin/sh" } });
+/** The days back each conversation is made, oldest first: the app is started with the engine's clock that far in the past. */
+const MADE_DAYS_AGO = [20, 5, 5, 3, 1, 1, 0];
+
+test("the Recents list is compact: day headings close to their rows, rows 28 high", { timeout: 600000 }, async () => {
+	const w = await createWorld({ rules: RULES, tabs: "hidden", env: { SHELL: "/bin/sh", NAMZU_E2E_CLOCK_PRELOAD: join(here, "engine-clock.cjs") } });
 	let failed = true;
 	try {
 		if (OTHER_DIST) useOtherDist(w);
-		await launch(w);
-		await openProject(w);
-		for (let i = 0; i < UI_MADE; i++) {
-			if (i > 0) await w.page.getByRole("button", { name: "New conversation tab" }).click();
-			await send(w, `chat number ${i + 1}`);
+		// The first project holds the conversations that end up in Recents. Each one is made through the app in
+		// its own start of it, with the engine's clock moved back, so the engine itself dates it.
+		let made = 0;
+		for (const [launched, days] of MADE_DAYS_AGO.entries()) {
+			w.env = { ...w.env, NAMZU_E2E_CLOCK_OFFSET_MS: String(-days * DAY) };
+			if (launched > 0) await w.app.close();
+			await launch(w);
+			if (launched === 0) await openProject(w);
+			else await w.page.getByRole("button", { name: "New conversation" }).first().click();
+			made += 1;
+			await send(w, `chat number ${made}`);
 			await expect(w.page.getByText("Noted.", { exact: true }).first()).toBeVisible({ timeout: T });
-			await expect(w.page.locator("li[data-thread-item]")).toHaveCount(i + 1, { timeout: T });
+			await expect(w.page.locator("li[data-thread-item]")).toHaveCount(made, { timeout: T });
 		}
-		// A second project, added the way a person adds one, so the app knows it; its conversations are made below.
-		const other = join(w.root, "other");
-		mkdirSync(join(other, ".git"), { recursive: true });
+		// A second project, added the way a person adds one, becomes the open one; it keeps three conversations.
+		const open = join(w.root, "open");
+		mkdirSync(join(open, ".git"), { recursive: true });
 		await w.app.evaluate((_e, path) => {
 			globalThis.__e2eDialog.open = [path];
-		}, other);
+		}, open);
 		await w.page.getByRole("button", { name: "Add new project", exact: true }).last().click();
 		await w.page.getByRole("menuitem", { name: "Use an existing folder" }).click();
 		const consent = w.page.getByRole("dialog", { name: "Trust this folder?" });
 		if (await consent.isVisible({ timeout: 5000 }).catch(() => false)) await consent.getByRole("button", { name: "Trust and open" }).click();
-		await expect(w.page.locator("[data-project-group]").filter({ hasText: "other" })).toHaveCount(1, { timeout: T });
-		await w.app.close();
-		// Move each conversation to its own day, then start again: the list groups by the saved date.
-		const file = find(w.root, "desktop-conversations.json");
-		assert.ok(file, "the conversations are saved on disk");
-		const saved = JSON.parse(readFileSync(file, "utf8"));
-		// Adding the project also opened an empty conversation in it; only the three that were talked in stay.
-		const conversations = saved.conversations.filter((c) => /^chat number \d$/.test(c.view.title));
-		assert.equal(conversations.length, UI_MADE, "every conversation was saved");
-		saved.conversations = conversations.slice(0, OPEN_ROWS);
-		const folded = saved.projects.find((p) => p.path === other);
-		assert.ok(folded, "the second project is saved");
-		while (saved.conversations.length < AGES.length) {
-			const copy = structuredClone(conversations[0]);
-			copy.view.id = randomUUID();
-			copy.runtimeSessionId = randomUUID();
-			copy.view.projectId = folded.id;
-			copy.view.title = `chat number ${saved.conversations.length + 1}`;
-			saved.conversations.push(copy);
+		const group = w.page.locator("[data-project-group]").filter({ hasText: "open" });
+		await expect(group).toHaveCount(1, { timeout: T });
+		for (let i = 0; i < OPEN_ROWS; i++) {
+			if (i > 0) await w.page.getByRole("button", { name: "New conversation" }).first().click();
+			await send(w, `chat number ${made + i + 1}`);
+			await expect(group.locator("li[data-thread-item]")).toHaveCount(i + 1, { timeout: T });
 		}
-		const now = Date.now();
-		saved.conversations.forEach((c, i) => {
-			c.view.updatedAt = new Date(now - AGES[i] * DAY - i * 60000).toISOString();
-		});
-		writeFileSync(file, JSON.stringify(saved));
-		await launch(w);
-		// Fold the second project: its conversations are all Recents, each with its project's name.
-		await w.page.getByRole("button", { name: "Collapse other conversations" }).click();
+		// Fold the first project: its conversations are all Recents, each with its project's name.
+		const folded = w.page.locator("[data-project-group]").first().locator(".sidebar-project-toggle");
+		await folded.click();
+		await expect(folded).toHaveAttribute("aria-expanded", "false", { timeout: T });
 		await expect(w.page.locator(".sidebar-project-list li[data-thread-item]:visible")).toHaveCount(OPEN_ROWS, { timeout: T });
 		const recents = w.page.locator(".sidebar-recents");
 		await expect(recents.locator("li[data-thread-item]")).toHaveCount(RECENTS, { timeout: T });
