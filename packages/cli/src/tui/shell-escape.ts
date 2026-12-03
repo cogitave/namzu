@@ -25,6 +25,8 @@ export interface ShellEscapeResult {
 	readonly timedOut: boolean
 	readonly truncated: boolean
 	readonly durationMs: number
+	/** The operator stopped it (the signal fired); nothing about it is worth a turn. */
+	readonly interrupted?: boolean
 }
 
 /** The command behind a `!` line, or null when the line is not one. */
@@ -92,6 +94,7 @@ export async function runShellEscape(
 		timedOut,
 		truncated,
 		durationMs: Date.now() - startedAt,
+		...(options.signal?.aborted ? { interrupted: true } : {}),
 	}
 }
 
@@ -138,4 +141,38 @@ export function describeShellEscape(command: string, result: ShellEscapeResult):
 	}
 	if (result.exitCode === 0) return `${label} finished (exit 0${shortened})`
 	return `${label} failed (exit ${result.exitCode ?? '?'}${shortened})`
+}
+
+/** Output that could close or forge one of the record's own tags is defused. */
+function defuseShellTags(text: string): string {
+	return text.replace(/<(\/?shell-)/gu, '<\\$1')
+}
+
+/**
+ * The `!` command as part of the conversation: what was run, what it printed
+ * and how it ended, as one message in the operator's name. Unlike the one-turn
+ * context block, this is a message, so it is in the history of every later
+ * request and comes back on a resume. Output is cut at the same size.
+ */
+export function shellEscapeRecord(command: string, result: ShellEscapeResult): string {
+	const body = result.output.replace(/\n$/u, '')
+	const cut =
+		body.length > SHELL_ESCAPE_MODEL_CHARS
+			? `${body.slice(0, SHELL_ESCAPE_MODEL_CHARS)}\n… (output cut)`
+			: body
+	return [
+		`<shell-input>${defuseShellTags(command)}</shell-input>`,
+		`<shell-output>${defuseShellTags(cut)}</shell-output>`,
+		`<shell-exit>${shellEscapeState(result)}</shell-exit>`,
+	].join('\n')
+}
+
+/**
+ * Whether a finished `!` command starts a model turn by itself. On by
+ * default (`tui.respondToShellCommands`); never for a command the operator
+ * stopped. A turn that is already running is not a reason to skip: the record
+ * waits in the queue and goes out when the reply ends.
+ */
+export function shellEscapeStartsTurn(result: ShellEscapeResult, enabled: boolean): boolean {
+	return enabled && result.interrupted !== true
 }

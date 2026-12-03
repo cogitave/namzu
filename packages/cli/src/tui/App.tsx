@@ -942,6 +942,8 @@ import {
 	describeShellEscapeForModel,
 	runShellEscape,
 	shellEscapeCommand,
+	shellEscapeRecord,
+	shellEscapeStartsTurn,
 } from './shell-escape.js'
 import { SIGNIN_AUTO_RESUME_CAP, SIGNIN_WATCH_MS, startSignInWatch } from './sign-in-watch.js'
 import {
@@ -12661,6 +12663,8 @@ function AppBody({
 			} else if (prompt.kind === 'notice') {
 				// The closing line for what ended is already in the conversation; the
 				// model's report is what follows it. Nothing is added here.
+			} else if (prompt.kind === 'human' && prompt.shell) {
+				// The operator's `!` row and its output are already on screen.
 			} else if (goalRound) {
 				pushSystem(
 					'notice',
@@ -15008,7 +15012,18 @@ function AppBody({
 				)
 				const rowId = pushMessage('tool', `Running ${escaped}`, true, SYSTEM_ROW_GLYPH)
 				void runShellEscape(escaped, { cwd: ctx.cwd }).then((result) => {
-					operatorShellRef.current.push(describeShellEscapeForModel(escaped, result))
+					// By default the command and its output become a message of their own and
+					// the model answers it (behind a reply that is still running). With the
+					// setting off, or for a command the operator stopped, it is context for
+					// the next message instead.
+					if (
+						shellEscapeStartsTurn(result, ctxRef.current.tui?.respondToShellCommands !== false) &&
+						previousSessionRef.current !== null
+					) {
+						enqueueQueued({ kind: 'human', text: shellEscapeRecord(escaped, result), shell: true })
+					} else {
+						operatorShellRef.current.push(describeShellEscapeForModel(escaped, result))
+					}
 					const ok = result.exitCode === 0 && !result.timedOut
 					const detail =
 						result.output.length > 0 ? result.output.replace(/\n$/u, '').split('\n') : undefined

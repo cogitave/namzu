@@ -46,6 +46,12 @@ export type QueuedPrompt<Trigger extends string = string> =
 			 */
 			readonly command?: true
 			/**
+			 * The record of a `!` command that just ended (`shellEscapeRecord`). The
+			 * transcript already shows the command and its output in the operator's
+			 * own rows, so starting this turn adds no second row.
+			 */
+			readonly shell?: true
+			/**
 			 * Composer triggers armed when the operator sent it (`./triggers/`).
 			 * Only the composer's own submit sets this; see `SubmitMeta`.
 			 */

@@ -3040,6 +3040,7 @@ const CONFIG_READERS: ConfigReaders = {
 			recap?: unknown
 			spinnerTips?: unknown
 			showTurnDuration?: unknown
+			respondToShellCommands?: unknown
 			syntaxHighlight?: unknown
 			maxProseWidth?: unknown
 			terminalProgressBar?: unknown
@@ -3056,6 +3057,8 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, ['spinnerTips'], 'must be a boolean')
 		if (raw.showTurnDuration !== undefined && typeof raw.showTurnDuration !== 'boolean')
 			return invalidConfigValue(context, ['showTurnDuration'], 'must be true or false')
+		if (raw.respondToShellCommands !== undefined && typeof raw.respondToShellCommands !== 'boolean')
+			return invalidConfigValue(context, ['respondToShellCommands'], 'must be true or false')
 		if (raw.syntaxHighlight !== undefined && typeof raw.syntaxHighlight !== 'boolean')
 			return invalidConfigValue(context, ['syntaxHighlight'], 'must be true or false')
 		if (raw.terminalProgressBar !== undefined && typeof raw.terminalProgressBar !== 'boolean')
@@ -3200,6 +3203,9 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.recap !== undefined ? { recap: raw.recap } : {}),
 			...(raw.spinnerTips !== undefined ? { spinnerTips: raw.spinnerTips } : {}),
 			...(raw.showTurnDuration !== undefined ? { showTurnDuration: raw.showTurnDuration } : {}),
+			...(raw.respondToShellCommands !== undefined
+				? { respondToShellCommands: raw.respondToShellCommands }
+				: {}),
 			...(raw.syntaxHighlight !== undefined ? { syntaxHighlight: raw.syntaxHighlight } : {}),
 			...(raw.maxProseWidth !== undefined ? { maxProseWidth: raw.maxProseWidth as number } : {}),
 			...(raw.terminalProgressBar !== undefined

@@ -17,7 +17,7 @@ anything ([The model's version](session-loops.md#the-models-version)).
 
 ## `!command` — the operator's own shell
 
-`!ls -la` runs `ls -la` on the host, in the session's working directory, with the operator's environment and authority. It is not the model's `bash` tool: no model call is made, the authorization gate is not consulted, and the command does not enter the sandbox. The operator typing a command is the operator, not a tool call, and the gate exists to review the model.
+`!ls -la` runs `ls -la` on the host, in the session's working directory, with the operator's environment and authority. It is not the model's `bash` tool: the command is not a tool call, the authorization gate is not consulted, and the command does not enter the sandbox. The operator typing a command is the operator, not a tool call, and the gate exists to review the model.
 
 ### Shell mode: the box while you type it
 
@@ -31,9 +31,9 @@ Typing `!` as the first character of an empty message box (or pasting text that 
 
 What the operator sees: their line, then a row `! ls -la · exit 0` with the output under it. While the command runs the row shows `…`; a non-zero exit or a kill shows `✗`.
 
-What the model sees: on its next turn, a user-role host observation naming every
-`!` command run since its last turn, with bounded output and the exit. The output
-is an observation, not a new instruction or a shell command the model may repeat.
+What the model sees: when the command ends, the command, its output and how it ended become one message in the conversation, as `<shell-input>`, `<shell-output>` and `<shell-exit>` parts (stdout and stderr together, the exit as `exit 0`, `exit 3` or `killed after 60s`, output cut at 8,000 characters with a note). Because it is a message it is in every later request and comes back on a resume, so a follow-up such as "what files did you see?" is answered from it. The output is an observation, not a new instruction or a shell command the model may repeat; angle-bracket text in the output that looks like one of these tags is defused.
+
+The model answers it by itself, like a message you sent, unless the setting `tui.respondToShellCommands` is `false` (Settings, Terminal, "Reply to shell commands"; on by default). A command you stopped starts no reply. A command that ends while a reply is running waits behind that reply and goes out when it ends, in order. With the setting off the output is not lost: it goes to the model as context with your next message.
 The prefix has the same operator authority in auto mode: it is not sent through
 the model's permission classifier. A model-authored `!` line does not enter this
 operator execution path.
