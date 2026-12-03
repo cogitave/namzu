@@ -718,3 +718,106 @@ describe('errors on disk', () => {
 		// it and only a real hang does.
 	}, 60_000)
 })
+
+describe('where a check was', () => {
+	const checkLog = (h: Harness) => h.logs.filter((entry) => entry.event === 'check').at(-1)?.detail
+
+	/** A body that gives one chunk, then waits until `signal` aborts and fails as a fetch body does. */
+	/**
+	 * A body that yields `first`, then ends with an abort error when `signal` aborts (moving the clock by
+	 * `waitedMs`). `reading` settles once the check has taken the first chunk and is waiting for the next,
+	 * so a test aborts inside the body read without polling.
+	 */
+	function endsOnAbort(first: Buffer, signal: AbortSignal, h: Harness, waitedMs: number) {
+		let started!: () => void
+		const reading = new Promise<void>((resolve) => {
+			started = resolve
+		})
+		const body = (async function* () {
+			yield first
+			started()
+			await new Promise<void>((_, reject) => {
+				const stop = () => {
+					h.clock.value += waitedMs
+					reject(new DOMException('The operation was aborted', 'AbortError'))
+				}
+				if (signal.aborted) stop()
+				else signal.addEventListener('abort', stop, { once: true })
+			})
+		})()
+		return { body, reading }
+	}
+
+	it('a good run says each step and how long it took', async () => {
+		const h = await harness()
+		const feed = makeFeed()
+		publish(h, feed, { commandLine: '51.3.0' })
+		const result = await runCheck(deps(h, feed))
+		expect(result).toMatchObject({ kind: 'ready' })
+		expect(checkLog(h)).toMatchObject({
+			result: 'ready',
+			step: 'save',
+			totalMs: 0,
+			loopLagMs: expect.any(Number),
+		})
+		const steps = String(checkLog(h)?.steps)
+		for (const name of [
+			'manifest=',
+			'signature=',
+			'verify=',
+			'trust=',
+			'record=',
+			'download=',
+			'unpack=',
+			'self-check=',
+			'save=',
+		])
+			expect(steps).toContain(name)
+	})
+
+	it('an abort while the manifest is read names the manifest step and the time spent in it', async () => {
+		const h = await harness()
+		const feed = makeFeed()
+		publish(h, feed, { commandLine: '51.3.0' })
+		const controller = new AbortController()
+		const slow = endsOnAbort(Buffer.from('{'), controller.signal, h, 95_000)
+		feed.serve.set('kernel-latest.json', () => ({ body: slow.body }))
+		const running = runCheck(deps(h, feed, { signal: controller.signal }))
+		await slow.reading
+		controller.abort()
+		const result = await running
+		// The abort carries no stage of its own; the step says where it stopped.
+		expect(result).toMatchObject({ kind: 'failed', message: 'The operation was aborted' })
+		expect(checkLog(h)).toMatchObject({
+			result: 'failed',
+			step: 'manifest',
+			stepMs: 95_000,
+			totalMs: 95_000,
+			stopped: true,
+		})
+		expect(feed.requests.length).toBe(1)
+	})
+
+	it('an abort while the archive downloads names the download step, after the earlier steps', async () => {
+		const h = await harness()
+		const feed = makeFeed()
+		const { built } = publish(h, feed, { commandLine: '51.3.0' })
+		const controller = new AbortController()
+		const slow = endsOnAbort(built.gz.subarray(0, 10), controller.signal, h, 40_000)
+		feed.serve.set(built.file, () => ({ body: slow.body }))
+		const running = runCheck(deps(h, feed, { signal: controller.signal }))
+		await slow.reading
+		controller.abort()
+		await running
+		expect(checkLog(h)).toMatchObject({ result: 'failed', step: 'download', stepMs: 40_000 })
+		expect(String(checkLog(h)?.steps)).toContain('signature=0')
+	})
+
+	it('a refused signature names the verify step', async () => {
+		const h = await harness()
+		const feed = makeFeed()
+		publish(h, feed, { commandLine: '51.3.0', signWith: makeKey('other') })
+		failed(await runCheck(deps(h, feed)), 'signature')
+		expect(checkLog(h)).toMatchObject({ result: 'failed', stage: 'signature', step: 'verify' })
+	})
+})

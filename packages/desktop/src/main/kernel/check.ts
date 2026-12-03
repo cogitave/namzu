@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { ArchiveError, extractArchive } from './archive.js'
 import { type ExpectedKernel, FactsError, parseKernelFacts } from './facts.js'
 import { verifyFolderFully } from './files-list.js'
@@ -49,6 +50,68 @@ export type FailureStage =
 	| 'verify'
 	| 'self-check'
 	| 'install'
+
+/**
+ * Where a check is. A check that ends with a generic error (an abort carries no stage of its own)
+ * says which of these it was in, and how long it had been there, so a stalled run can be placed.
+ */
+export type CheckStep =
+	| 'prepare'
+	| 'manifest'
+	| 'signature'
+	| 'verify'
+	| 'trust'
+	| 'record'
+	| 'compare'
+	| 'download'
+	| 'unpack'
+	| 'verify-files'
+	| 'store'
+	| 'self-check'
+	| 'save'
+
+/** What a check records about its own run, for the log line it ends with. */
+export class CheckProgress {
+	step: CheckStep = 'prepare'
+	private stepSince: number
+	private readonly startedAt: number
+	private readonly spent: Partial<Record<CheckStep, number>> = {}
+	private readonly loop = monitorEventLoopDelay({ resolution: 10 })
+
+	constructor(private readonly now: () => number) {
+		this.startedAt = this.stepSince = now()
+		this.loop.enable()
+	}
+
+	enter(step: CheckStep): void {
+		this.close()
+		this.step = step
+	}
+
+	private close(): void {
+		const at = this.now()
+		this.spent[this.step] = (this.spent[this.step] ?? 0) + (at - this.stepSince)
+		this.stepSince = at
+	}
+
+	/** The fields of the log line: the step the check was in, time in it and in total, and how late the app's own loop ran. */
+	finish(): { step: CheckStep; stepMs: number; totalMs: number; steps: string; loopLagMs: number } {
+		const at = this.now()
+		const stepMs = at - this.stepSince
+		this.close()
+		this.loop.disable()
+		return {
+			step: this.step,
+			stepMs,
+			totalMs: at - this.startedAt,
+			steps: Object.entries(this.spent)
+				.map(([name, ms]) => `${name}=${ms}`)
+				.join(' '),
+			// Nanoseconds in the histogram; the longest wait for a turn of the loop while the check ran.
+			loopLagMs: Math.round(this.loop.max / 1e6),
+		}
+	}
+}
 
 export type CheckResult =
 	| { kind: 'skipped'; reason: SkipReason }
@@ -197,7 +260,8 @@ export async function runCheck(deps: CheckDeps): Promise<CheckResult> {
 	const freshBefore = store.snapshot().lastFreshCheckAt
 	let waiting = false
 	let detail: string | undefined
-	const result = await attempt(deps).catch((error): CheckResult => {
+	const progress = new CheckProgress(deps.now)
+	const result = await attempt(deps, progress).catch((error): CheckResult => {
 		if (error instanceof Waiting) waiting = true
 		if (error instanceof Stop) detail = error.detail
 		return error instanceof Stop
@@ -236,20 +300,27 @@ export async function runCheck(deps: CheckDeps): Promise<CheckResult> {
 	store.log('check', {
 		result: waiting ? 'waiting' : result.kind,
 		...(result.kind === 'failed'
-			? { stage: result.stage, message: result.message, ...(detail ? { detail } : {}) }
+			? {
+					stage: result.stage,
+					message: result.message,
+					...(detail ? { detail } : {}),
+					...(deps.signal?.aborted ? { stopped: true } : {}),
+				}
 			: {}),
+		...progress.finish(),
 	})
 	await emptyTmp(deps).catch(() => undefined)
 	await deps.manager.cleanup().catch(() => undefined)
 	return result
 }
 
-async function attempt(deps: CheckDeps): Promise<CheckResult> {
+async function attempt(deps: CheckDeps, progress: CheckProgress): Promise<CheckResult> {
 	const { manager } = deps
 	const { store, options } = manager
 	const bundled = await options.bundledFacts()
 	if (!bundled) return { kind: 'skipped', reason: 'unavailable' }
 	const ownChoices = manager.ownEngineChoices
+	progress.enter('prepare')
 	try {
 		await emptyTmp(deps)
 	} catch (error) {
@@ -258,12 +329,14 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 
 	// 2. the manifest and its signature
 	const manifestName = `kernel-${deps.channel}.json`
+	progress.enter('manifest')
 	const manifestResponse = await get(deps, new URL(manifestName, deps.feedBase).href)
 	const manifestBytes = await readCapped(
 		manifestResponse.body as AsyncIterable<Uint8Array>,
 		MAX_MANIFEST_BYTES,
 		'fetch',
 	)
+	progress.enter('signature')
 	const signatureResponse = await get(deps, new URL(`${manifestName}.sig`, deps.feedBase).href)
 	const signatureBytes = await readCapped(
 		signatureResponse.body as AsyncIterable<Uint8Array>,
@@ -272,6 +345,7 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 	)
 
 	// 3. signature, strict parse, channel, sequence
+	progress.enter('verify')
 	let manifest: KernelManifest
 	try {
 		manifest = verifyManifest(manifestBytes, signatureBytes, options.keys).manifest
@@ -282,6 +356,7 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 	}
 	if (manifest.channel !== deps.channel)
 		throw new Stop('channel', 'The answer is for another channel.')
+	progress.enter('trust')
 	const stored = await manager.storedTrust()
 	const before = store.snapshot()
 	before.lastSequence = Math.max(before.lastSequence, stored.sequence)
@@ -295,6 +370,7 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 	const fresh = manifest.expiresAt >= trustedNow
 
 	// 5. what a signed manifest teaches, never lowered
+	progress.enter('record')
 	await store.update((state) => {
 		state.lastSequence = Math.max(state.lastSequence, manifest.sequence)
 		state.highestIssuedAt = Math.max(state.highestIssuedAt, manifest.issuedAt)
@@ -308,6 +384,7 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 	if (!fresh) return { kind: 'stale' }
 
 	// 6. is there a candidate
+	progress.enter('compare')
 	const state = store.snapshot()
 	const version = manifest.kernel.commandLine
 	const bundle = manifest.kernel.bundles[bundleKey(options.platform, options.arch)]
@@ -339,7 +416,15 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 	if (failed && deps.now() - failed.at < RETRY_AFTER_MS)
 		throw new Waiting(failed.stage, failed.message, version)
 	try {
-		await install(deps, manifest, bundle, version, { manifestBytes, signatureBytes }, ownChoices)
+		await install(
+			deps,
+			progress,
+			manifest,
+			bundle,
+			version,
+			{ manifestBytes, signatureBytes },
+			ownChoices,
+		)
 	} catch (error) {
 		const stop = error instanceof Stop ? error : new Stop('install', messageOf(error))
 		stop.version ??= version
@@ -356,6 +441,7 @@ async function attempt(deps: CheckDeps): Promise<CheckResult> {
 
 async function install(
 	deps: CheckDeps,
+	progress: CheckProgress,
 	manifest: KernelManifest,
 	bundle: BundleEntry,
 	version: string,
@@ -375,8 +461,10 @@ async function install(
 	}
 	let moved = false
 	try {
+		progress.enter('download')
 		await download(deps, new URL(bundle.file, deps.feedBase).href, bundle, archive)
 		let list: Awaited<ReturnType<typeof extractArchive>>['list']
+		progress.enter('unpack')
 		try {
 			;({ list } = await extractArchive({
 				source: fs.openRead(archive),
@@ -398,6 +486,7 @@ async function install(
 				)
 			throw error
 		}
+		progress.enter('verify-files')
 		const problem = await verifyFolderFully(fs, unpacked, list)
 		if (problem)
 			throw new Stop(
@@ -435,6 +524,7 @@ async function install(
 			if (error instanceof FactsError) throw new Stop('verify', error.message, true)
 			throw error
 		}
+		progress.enter('store')
 		await fs.rm(archive)
 		moved = true
 		await store.installFolder(version, unpacked, {
@@ -443,6 +533,7 @@ async function install(
 		})
 		const folder = versionFolder(paths, version)
 		let selfProblem: string | undefined
+		progress.enter('self-check')
 		try {
 			selfProblem = await deps.selfCheck({
 				folder,
@@ -469,6 +560,7 @@ async function install(
 			)
 		if (deps.signal?.aborted || !deps.manager.active)
 			throw new Stop('install', 'The check was stopped before the engine was made ready.')
+		progress.enter('save')
 		const saved = await store.update((state: KernelState) => {
 			state.pending = version
 		})
