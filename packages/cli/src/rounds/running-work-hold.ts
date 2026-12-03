@@ -10,7 +10,8 @@
  * running again, and the model sees what is still going in the outstanding-work
  * note that every request carries.
  *
- * Pure over the clock it is handed.
+ * The bound counts from the first look, which the screen makes only when a goal
+ * round wants to start. Pure over the clock it is handed.
  */
 
 import type { Liveness } from '@namzu/sdk'
@@ -41,6 +42,12 @@ export class RunningWorkHold {
 	private released = false
 
 	constructor(private readonly boundMs: number = GOAL_HOLD_BOUND_MS) {}
+
+	/** Forget the wait: no goal round wants to start any more. */
+	reset(): void {
+		this.since = undefined
+		this.released = false
+	}
 
 	look(items: readonly Liveness[], now: number): RunningWorkHoldState {
 		const running = items.filter(goalWaitsFor)

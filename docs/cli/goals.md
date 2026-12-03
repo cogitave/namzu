@@ -41,7 +41,7 @@ A turn counts as having made progress when files changed, a command ran that may
 
 ## Waiting for running work
 
-A round does not start while agents, workflow runs or background jobs of the session are still going, because it would spend a turn asking about work whose result has not come. The round starts when the last of them ends. A job that never ends cannot hold the goal for ever: after ten minutes the round starts anyway, a line says so, and the model sees what is still going in the running-work note every request carries. Monitors, which wait for events by design, and work reported dead are not waited for. Prompts you queue, peer mail and wake notices are not held.
+A round does not start while agents, workflow runs or background jobs of the session are still going, because it would spend a turn asking about work whose result has not come. The round starts when the last of them ends. A job that never ends cannot hold the goal for ever: the ten minutes count from the moment a round is first held, not from when the job began, and after them the round starts anyway, a line says so, and the model sees what is still going in the running-work note every request carries. Monitors, which wait for events by design, and work reported dead are not waited for. Prompts you queue, peer mail and wake notices are not held.
 
 ## How completion is checked
 

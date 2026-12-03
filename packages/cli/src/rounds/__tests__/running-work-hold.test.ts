@@ -44,3 +44,15 @@ describe('the goal hold on running work', () => {
 		expect(hold.look([job('waiting', 'monitor'), job('dead')], 0).holding).toBe(false)
 	})
 })
+
+describe('the hold counts from the first look', () => {
+	it('measures the bound from when a round is first held, and starts over after a reset', () => {
+		const hold = new RunningWorkHold()
+		const late = 5 * GOAL_HOLD_BOUND_MS
+		expect(hold.look([job()], late).holding).toBe(true)
+		expect(hold.look([job()], late + GOAL_HOLD_BOUND_MS - 1).holding).toBe(true)
+		expect(hold.look([job()], late + GOAL_HOLD_BOUND_MS).justReleased).toBe(true)
+		hold.reset()
+		expect(hold.look([job()], late + GOAL_HOLD_BOUND_MS + 1).holding).toBe(true)
+	})
+})
