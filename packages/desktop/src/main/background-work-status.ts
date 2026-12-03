@@ -37,6 +37,14 @@ function sameOwner(a: BackgroundWorkOwner, b: BackgroundWorkOwner): boolean {
 	)
 }
 
+const ROW_STATUSES = ['running', 'exited', 'killed'] as const
+type RowStatus = (typeof ROW_STATUSES)[number]
+
+/** A background job row's status as the engine names it; undefined for any other value. */
+export function readBackgroundJobStatus(value: unknown): RowStatus | undefined {
+	return ROW_STATUSES.find((status) => status === value)
+}
+
 /** Only exact registry state is summarized; commands and output never cross this event. */
 export function summarizeBackgroundWork(rows: unknown, now: number): BackgroundWorkStatus {
 	if (
@@ -48,7 +56,7 @@ export function summarizeBackgroundWork(rows: unknown, now: number): BackgroundW
 				typeof row !== 'object' ||
 				typeof row.id !== 'string' ||
 				!row.id ||
-				!['running', 'exited', 'killed'].includes(row.status) ||
+				readBackgroundJobStatus(row.status) === undefined ||
 				!Number.isSafeInteger(row.startedAt) ||
 				row.startedAt < 0 ||
 				(row.recoveryRequired !== undefined && typeof row.recoveryRequired !== 'boolean') ||
