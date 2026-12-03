@@ -37,17 +37,18 @@ function stateOf(text: string, id: TriggerId, registry = REGISTRY): TriggerState
 
 describe('the review cases, with the result they should have', () => {
 	it.each([
-		// The owner's own sentence, with the keyword in the middle: talk.
-		[
-			"yani mesela claude'da hypermode yazınca farklı bir şekilde gözüküyor",
-			'hypermode',
-			'suggested',
-		],
-		['how does the hypermode keyword work?', 'hypermode', 'suggested'],
-		['what is hypermode?', 'hypermode', 'suggested'],
+		// The word arms wherever it stands; Alt+W drops it.
+		["yani mesela claude'da hypermode yazınca farklı bir şekilde gözüküyor", 'hypermode', 'armed'],
+		['how does the hypermode keyword work?', 'hypermode', 'armed'],
+		['what is hypermode?', 'hypermode', 'armed'],
+		['please run hypermode on the parser module', 'hypermode', 'armed'],
 		['hypermode fix the flaky test', 'hypermode', 'armed'],
 		['fix the flaky test, hypermode', 'hypermode', 'armed'],
-		["hypermode'u nasıl açarım", 'hypermode', 'none'],
+		["hypermode'u nasıl açarım", 'hypermode', 'armed'],
+		['hypermode ile bunu yap', 'hypermode', 'armed'],
+		["bunu hypermode'da yap", 'hypermode', 'armed'],
+		['megahypermode fix it', 'hypermode', 'none'],
+		['hypermodes fix it', 'hypermode', 'none'],
 		['how do I fix this and save it as a skill?', 'save-skill', 'suggested'],
 		['skill olarak kaydet: bu komut ne yapıyor?', 'save-skill', 'suggested'],
 		['bunu skill olarak kaydedelim mi', 'save-skill', 'armed'],
@@ -79,8 +80,10 @@ describe('the review cases, with the result they should have', () => {
 		// `sub-agents` is one clause edge-free run: the phrase still matches whole.
 		expect(stateOf('delegate this to sub-agents', 'hypermode')).toBe('armed')
 		expect(stateOf('e-posta gönder, hypermode', 'hypermode')).toBe('armed')
-		// The hyphen opens no clause, so this keyword stands mid-clause.
-		expect(stateOf('pre-hypermode checks', 'hypermode')).toBe('suggested')
+		// The word stands whole next to a hyphen, so it arms mid-clause too.
+		expect(stateOf('pre-hypermode checks', 'hypermode')).toBe('armed')
+		// The other keywords still arm only at a clause edge.
+		expect(stateOf('a workflow of its own', 'workflow')).toBe('suggested')
 	})
 
 	it('excludes everything after an unclosed quote or backtick', () => {
@@ -126,11 +129,12 @@ describe('placement', () => {
 		['fix this and hypermode', 'armed'],
 		['fix it (hypermode)', 'armed'],
 		['fix the tests - hypermode', 'armed'],
-		['hypermode nedir?', 'suggested'],
-		['hypermode kelimesini yazınca ne oluyor', 'suggested'],
-		['the hypermode mode is on', 'suggested'],
-		['turn the thing hypermode now', 'suggested'],
-		['can you explain hypermode?', 'suggested'],
+		['hypermode nedir?', 'armed'],
+		['hypermode kelimesini yazınca ne oluyor', 'armed'],
+		['the hypermode mode is on', 'armed'],
+		['turn the thing hypermode now', 'armed'],
+		['can you explain hypermode?', 'armed'],
+		['HyperMode', 'armed'],
 	] as const)('keyword: %s → %s', (text, expected) => {
 		expect(stateOf(text, 'hypermode')).toBe(expected)
 	})
@@ -244,8 +248,37 @@ describe('where the text came from, and Alt+W', () => {
 
 	it('hides suggestions when they are turned off, and keeps what is armed', () => {
 		const options = { suggest: false } as const
-		expect(detectTriggers('what is hypermode?', REGISTRY, CONTEXT, options).hits).toEqual([])
+		expect(detectTriggers('a workflow of its own', REGISTRY, CONTEXT, options).hits).toEqual([])
 		expect(detectTriggers(text, REGISTRY, CONTEXT, options).hits[0]?.state).toBe('armed')
+	})
+})
+
+describe('hypermode in suggest mode', () => {
+	const SUGGEST = compileRegistry(undefined, { arming: { hypermode: 'suggest' } })
+
+	it('only suggests, wherever the word stands', () => {
+		for (const text of ['hypermode fix it', 'please run hypermode on the parser module']) {
+			expect(stateOf(text, 'hypermode', SUGGEST), text).toBe('suggested')
+		}
+	})
+
+	it('is armed by Alt+W for the mid-sentence word, and dropped again', () => {
+		const text = 'please run hypermode on the parser module'
+		const key = 'hypermode@11'
+		const armed = detectTriggers(text, SUGGEST, CONTEXT, {
+			overrides: new Map([[key, 'armed']]),
+		})
+		expect(armed.hits[0]?.state).toBe('armed')
+		const dropped = detectTriggers(text, REGISTRY, CONTEXT, {
+			overrides: new Map([[key, 'dropped']]),
+		})
+		expect(dropped.hits[0]?.state).toBe('dropped')
+	})
+
+	it('does not arm pasted words, mid-sentence', () => {
+		const text = 'please run hypermode on the parser module'
+		const hit = detectTriggers(text, REGISTRY, CONTEXT, { nonTyped: [[11, 20]] }).hits[0]
+		expect(hit?.state).toBe('suggested')
 	})
 })
 

@@ -399,7 +399,7 @@ export function StatusBar({
 	if (layout.effort) {
 		parts.push(
 			<Text key="effort" color={theme.text.secondary} underline={lit('effort')}>
-				{layout.effort.endsWith('hypermode') ? (
+				{layout.effortHypermode ? (
 					<>
 						{layout.effort.slice(0, -'hypermode'.length)}
 						<Text color={theme.accent.hypermode}>hypermode</Text>
@@ -570,6 +570,8 @@ export interface StatusLineLayout {
 	readonly monitors: string | null
 	readonly pr: { readonly prefix: string | null; readonly label: string } | null
 	readonly effort: string | null
+	/** The effort item ends with the standing-mode word `hypermode` (drawn in its own colour); false once the item is dropped. */
+	readonly effortHypermode: boolean
 	readonly fast: string | null
 	readonly agents: string | null
 	readonly manage: string | null
@@ -746,6 +748,7 @@ export function fitStatusLine(input: {
 		monitors,
 		pr,
 		effort,
+		effortHypermode: effort !== null && input.hypermode === true,
 		fast,
 		agents,
 		manage,

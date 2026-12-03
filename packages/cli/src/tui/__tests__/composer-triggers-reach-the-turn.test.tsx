@@ -233,7 +233,7 @@ it('arms hypermode for one turn: namzu’s context and no effort change, then ne
 	expect(sent[1]?.context).toEqual([])
 })
 
-it('does nothing for a hypermode dropped with Alt+W, pasted, talked about, or the other keyword', async () => {
+it('does nothing for a hypermode dropped with Alt+W, pasted, or the other keyword', async () => {
 	const { harness, typeKeys, enter, shown, now } = await mount()
 	await typeKeys('hypermode fix the flaky test')
 	harness.stdin.write('\u001bw')
@@ -246,17 +246,12 @@ it('does nothing for a hypermode dropped with Alt+W, pasted, talked about, or th
 	await enter()
 	await until(() => sent.length === 2, 'the pasted message was not sent')
 
-	await typeKeys('what is hypermode?')
-	expect(now()).toContain('Hypermode? · alt+w arms')
-	await enter()
-	await until(() => sent.length === 3, 'the question was not sent')
-
 	await typeKeys('megamode fix the flaky test')
 	expect(now()).not.toContain('✦')
 	expect(now()).not.toContain('✧')
 	await enter()
 	await until(
-		() => sent.length === 4 && shown().includes('ANSWER4'),
+		() => sent.length === 3 && shown().includes('ANSWER3'),
 		'the last turn never finished',
 	)
 

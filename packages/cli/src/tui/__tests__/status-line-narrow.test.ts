@@ -146,3 +146,30 @@ describe('the footer names hypermode beside the effort', () => {
 		expect(layout.effort).toBeNull()
 	})
 })
+
+describe('the effort item says whether it carries the standing mode', () => {
+	const base = {
+		columns: 100,
+		provider: null,
+		model: 'claude-haiku-4-5',
+		modeLabel: '',
+		cycleSuffix: null,
+	} as const
+
+	it('flags the hypermode part, with or without a level', () => {
+		const withLevel = fitStatusLine({ ...base, effort: 'high', hypermode: true })
+		expect([withLevel.effort, withLevel.effortHypermode]).toEqual(['effort high · hypermode', true])
+		const alone = fitStatusLine({ ...base, hypermode: true })
+		expect([alone.effort, alone.effortHypermode]).toEqual(['hypermode', true])
+	})
+
+	it('does not flag an effort level that merely ends in the word', () => {
+		const layout = fitStatusLine({ ...base, effort: 'ultrahypermode' })
+		expect([layout.effort, layout.effortHypermode]).toEqual(['effort ultrahypermode', false])
+	})
+
+	it('does not flag anything once the item has been dropped for room', () => {
+		const layout = fitStatusLine({ ...base, columns: 12, effort: 'high', hypermode: true })
+		expect([layout.effort, layout.effortHypermode]).toEqual([null, false])
+	})
+})

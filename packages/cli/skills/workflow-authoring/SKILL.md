@@ -22,9 +22,8 @@ The goal is the most exhaustive, correct answer you can produce; token cost is n
 multi-phase work (understand, design, implement, review) that often means several workflows in sequence,
 one per phase, so you stay in the loop between them. The quality patterns below are the tools; pick what
 fits the task. Lean toward orchestrating and adversarially verifying your findings, unless the work is
-trivial or already verified. Work alone only on a conversational turn or a trivial mechanical edit, and on
-an unclear request ask one question before a large fan-out. Delegate only independent scopes you will not
-read yourself, and do not repeat delegated work; if a result arrives late, say in the answer what you
+trivial or already verified. Work alone only on a conversational turn or a trivial mechanical edit.
+Delegate only independent scopes you will not read yourself, and do not repeat delegated work; if a result arrives late, say in the answer what you
 applied and what you dropped. The agent count you are advised to stay under is a guide: a wide task may go past it. When a note says
 hypermode is off, the opt-in rule in the tool description applies again.
 

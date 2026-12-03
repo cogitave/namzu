@@ -5,7 +5,8 @@
  * every render (memoised) and once more at submit.
  *
  * A match is **strict** when it stands where a request stands:
- * - a keyword is the first or last word of its clause;
+ * - a keyword is the first or last word of its clause (except `hypermode`,
+ *   which arms wherever the whole word stands, in a question too: Alt+W drops it);
  * - an English phrase starts and ends at clause edges (a conjunction such as
  *   `and`, `then`, `ve`, `sonra` counts as an edge); a Turkish phrase, whose
  *   verb comes last, has to end at one;
@@ -16,8 +17,8 @@
  * - a phrase followed by `:` is a label ("skill olarak kaydet: bu ne?");
  * - an English negation (`not`, `don't`, `never`, `no`, `without`, …) up to
  *   three words before a match in its clause cancels it, except `don't forget`;
- * - a keyword next to a word about words (`keyword`, `mode`, `kelimesi`, …)
- *   is being talked about.
+ * - any other keyword next to a word about words (`keyword`, `mode`,
+ *   `kelimesi`, …) is being talked about.
  *
  * A strict match of a trigger whose arming is `arm`, made only of characters
  * the operator typed here, is **armed**. Everything else that matches is a
@@ -202,8 +203,12 @@ function bestCandidate(
 	for (let index = 0; index < tokens.length; index += 1) {
 		const token = tokens[index]
 		if (!token || token.excluded) continue
-		if (trigger.keywords.has(token.text)) {
-			candidates.push({ first: index, last: index, strict: keywordIsStrict(analysis, index) })
+		if (isKeyword(trigger, token.text)) {
+			candidates.push({
+				first: index,
+				last: index,
+				strict: trigger.anywhere || keywordIsStrict(analysis, index),
+			})
 		}
 		for (const phrase of trigger.phrases) {
 			const match = matchAt(phrase.pattern, words, index, stats)[0]
@@ -223,6 +228,14 @@ function bestCandidate(
 	if (strict) return strict
 	if (candidates[0]) return candidates[0]
 	return looseCandidate(trigger, analysis)
+}
+
+/** The keyword itself; for an `anywhere` trigger also with a suffix after an apostrophe (`hypermode'u`). */
+function isKeyword(trigger: CompiledTrigger, text: string): boolean {
+	if (trigger.keywords.has(text)) return true
+	if (!trigger.anywhere) return false
+	const cut = text.indexOf("'")
+	return cut > 0 && trigger.keywords.has(text.slice(0, cut))
 }
 
 function looseCandidate(trigger: CompiledTrigger, analysis: Analysis): Candidate | undefined {

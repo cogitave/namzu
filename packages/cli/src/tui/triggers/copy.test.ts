@@ -83,10 +83,13 @@ describe('the tag row', () => {
 	})
 
 	it('keeps the state in words at every width', () => {
+		// Pasted words only suggest, wherever they stand.
 		const suggested = 'what is hypermode?'
 		const dropped = new Map([['hypermode@0', 'dropped' as const]])
 		for (const columns of [120, 80, 60, 40, 30]) {
-			expect(row(suggested, columns), `${columns}`).toMatch(/^Hypermode\?/u)
+			expect(row(suggested, columns, { nonTyped: [[8, 17]] }), `${columns}`).toMatch(
+				/^Hypermode\?/u,
+			)
 			expect(row('hypermode fix it', columns, { overrides: dropped }), `${columns}`).toMatch(
 				/^Hypermode \(off\)/u,
 			)

@@ -50,8 +50,8 @@ afterEach(async () => {
 	vi.unstubAllEnvs()
 })
 
-async function typed(text: string, cols = 100) {
-	screen = await renderToScreen(<Composer history={[]} onSubmit={vi.fn()} triggers={TRIGGERS} />, {
+async function typed(text: string, cols = 100, triggers: ComposerTriggerSettings = TRIGGERS) {
+	screen = await renderToScreen(<Composer history={[]} onSubmit={vi.fn()} triggers={triggers} />, {
 		cols,
 		rows: 12,
 	})
@@ -114,8 +114,20 @@ describe('the tag row', () => {
 
 	it('says its state in words where colour is refused', async () => {
 		vi.stubEnv('NO_COLOR', '1')
-		const mounted = await typed('what is hypermode?')
+		const suggesting = {
+			...TRIGGERS,
+			registry: compileRegistry(undefined, { arming: { hypermode: 'suggest' } }),
+		}
+		const mounted = await typed('what is hypermode?', 100, suggesting)
 		expect(mounted.viewport().join('\n')).toContain('Hypermode? · alt+w arms')
+	})
+
+	it('arms the word in the middle of a sentence, and Alt+W drops it', async () => {
+		const mounted = await typed('please run hypermode on the parser module')
+		expect(mounted.viewport().join('\n')).toContain('Hypermode · workflows requested')
+		mounted.press('\u001bw')
+		await mounted.waitForRender()
+		expect(mounted.viewport().join('\n')).toContain('Hypermode (off) · alt+w restores')
 	})
 
 	it('drops and restores with Alt+W, and Backspace after the keyword drops it first', async () => {
