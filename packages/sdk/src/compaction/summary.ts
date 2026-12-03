@@ -60,6 +60,14 @@ export const COMPACTION_KEPT_TAIL_NOTE =
 export const COMPACTION_RESUME_NOTE =
 	'Carry on with the last task directly. Do not acknowledge this summary, recap it or ask a question about it, and do not ask the person to repeat anything. Treat steps it marks done as done. Files may have changed or may not be shown in full, so read a file again before editing it. If it names something still running or waiting, check on that first.'
 
+/**
+ * The closing instruction for a host that lets the model ask when something is
+ * unclear (`askWhenUnclear`): it carries on without asking the person to
+ * repeat anything, and nothing in it forbids a question.
+ */
+export const COMPACTION_RESUME_NOTE_MAY_ASK =
+	'Carry on from where this summary says the work stood, without asking the person to repeat it. Treat steps it marks done as done. Files may have changed or may not be shown in full, so read a file again before editing it. If it names something still running or waiting, check on that first.'
+
 /** The opening of the line that names where the exact earlier conversation is stored. */
 export const COMPACTION_SESSION_FILE_PREFIX = 'The full earlier conversation is stored in'
 
@@ -126,7 +134,12 @@ function withoutUntrustedNote(text: string): string {
 export function withoutClosingNotes(text: string): string {
 	let out = text.trimEnd()
 	for (;;) {
-		const next = [COMPACTION_RESUME_NOTE, COMPACTION_RECOVERY_NOTE, COMPACTION_KEPT_TAIL_NOTE]
+		const next = [
+			COMPACTION_RESUME_NOTE,
+			COMPACTION_RESUME_NOTE_MAY_ASK,
+			COMPACTION_RECOVERY_NOTE,
+			COMPACTION_KEPT_TAIL_NOTE,
+		]
 			.reduce((acc, note) => (acc.endsWith(note) ? acc.slice(0, -note.length).trimEnd() : acc), out)
 			.replace(LOADED_TOOLS_NOTE, '')
 			.replace(SESSION_FILE_NOTE, '')
@@ -140,6 +153,12 @@ export interface CompactionMessageOptions {
 	readonly keptTail?: boolean
 	/** The file the full earlier conversation is stored in, for a host that has one. */
 	readonly sessionFile?: string
+	/**
+	 * Close the summary with {@link COMPACTION_RESUME_NOTE_MAY_ASK} instead of
+	 * {@link COMPACTION_RESUME_NOTE}, so the model may ask when something is
+	 * unclear. Absent or false, the summary tells it to continue directly.
+	 */
+	readonly askWhenUnclear?: boolean
 }
 
 /**
@@ -159,7 +178,7 @@ export function buildCompactionMessage(
 	const file = options.sessionFile ? `\n\n${sessionFileNote(options.sessionFile)}` : ''
 	return {
 		...createSystemMessage(
-			`${COMPACTION_HEADER}\n\n${COMPACTION_UNTRUSTED_NOTE}\n\n${withoutClosingNotes(body)}${tail}${recoveryNote ? `\n\n${recoveryNote}` : ''}${file}${loaded}\n\n${COMPACTION_RESUME_NOTE}`,
+			`${COMPACTION_HEADER}\n\n${COMPACTION_UNTRUSTED_NOTE}\n\n${withoutClosingNotes(body)}${tail}${recoveryNote ? `\n\n${recoveryNote}` : ''}${file}${loaded}\n\n${options.askWhenUnclear ? COMPACTION_RESUME_NOTE_MAY_ASK : COMPACTION_RESUME_NOTE}`,
 		),
 		source: { type: 'compaction-summary' },
 		...(revealed.length > 0 ? { revealedTools: revealed } : {}),

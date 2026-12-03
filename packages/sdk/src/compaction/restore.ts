@@ -118,6 +118,8 @@ export function recordRestorable(
 
 /** Heading of the section that names the tools used so far. */
 export const TOOLS_USED_HEADING = '### Tools used earlier'
+/** Heading of the section that says where the available agents are listed. */
+export const AGENTS_HEADING = '### Agents available'
 const TOOLS_USED_PREFIX = 'Tools used so far in this conversation:'
 /** Most tool names the line spells out; the rest are counted. */
 export const MAX_TOOLS_USED_NAMES = 60
@@ -142,11 +144,27 @@ export function collectToolsUsed(messages: readonly Message[]): string[] {
 	return [...seen]
 }
 
-/** The tool names an earlier summary listed in its restored section. */
+/** Heading that opens the restored section of a summary. */
+export const RESTORED_HEADING = '## Restored after compaction'
+const TOOLS_USED_CLOSING = 'They are still available; call them directly.'
+
+/** The tools section exactly as {@link renderRestoredContext} writes it: heading, the list line, the closing line. */
+const TOOLS_USED_SECTION = new RegExp(
+	`(?:^|\\n)${TOOLS_USED_HEADING}\\n\\n${TOOLS_USED_PREFIX} ([^\\n]*)\\n${TOOLS_USED_CLOSING.replace(/[.]/g, '\\.')}(?=\\n|$)`,
+	'g',
+)
+
+/**
+ * The tool names an earlier summary listed in its restored section. Only the
+ * last restored section is read, and only a tools section written the way the
+ * renderer writes it: a summary body that quotes the same words is not a list.
+ */
 export function carriedToolsUsed(summary: string): string[] {
-	const start = summary.indexOf(TOOLS_USED_PREFIX)
-	if (start < 0) return []
-	const line = summary.slice(start + TOOLS_USED_PREFIX.length).split('\n', 1)[0] ?? ''
+	const restoredAt = summary.lastIndexOf(`\n${RESTORED_HEADING}\n`)
+	if (restoredAt < 0) return []
+	let line: string | undefined
+	for (const match of summary.slice(restoredAt).matchAll(TOOLS_USED_SECTION)) line = match[1]
+	if (line === undefined) return []
 	return line
 		.replace(/\.\s*$/, '')
 		.replace(/\s+and \d+ more$/, '')
@@ -239,6 +257,8 @@ export interface RestoreRenderOptions {
 	readonly toolsUsed?: readonly string[]
 	/** Project instruction files whose text stays whole after the summary; pointed to, not repeated. */
 	readonly instructionFiles?: readonly string[]
+	/** The tool whose description lists the agents work can be handed to; the summary says where to look. */
+	readonly agentsTool?: string
 	/** Told which skills were put back, which were cut and which were left out. */
 	readonly onSkills?: (rendered: RenderedSkills) => void
 }
@@ -297,7 +317,13 @@ export function renderRestoredContext(
 		const shown = tools.slice(0, MAX_TOOLS_USED_NAMES)
 		const more = tools.length - shown.length
 		sections.push(
-			`${TOOLS_USED_HEADING}\n\n${TOOLS_USED_PREFIX} ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\nThey are still available; call them directly.`,
+			`${TOOLS_USED_HEADING}\n\n${TOOLS_USED_PREFIX} ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n${TOOLS_USED_CLOSING}`,
+		)
+	}
+
+	if (options.agentsTool) {
+		sections.push(
+			`${AGENTS_HEADING}\n\nThe agents you can hand work to are listed in the description of the ${options.agentsTool} tool, and that list is unchanged.`,
 		)
 	}
 
@@ -306,7 +332,7 @@ export function renderRestoredContext(
 	if (sections.length === 0) return undefined
 
 	return [
-		'## Restored after compaction',
+		RESTORED_HEADING,
 		'',
 		'These were loaded or read earlier in this conversation and are put back here so you can keep using them. A file below may have changed on disk since it was read; read it again before you rely on it for an edit.',
 		'',

@@ -925,6 +925,13 @@ export interface QueryParams {
 	compactionSummaryRoute?: CompactionSummaryRouter
 
 	/**
+	 * Close a compaction summary with the wording that lets the model ask when
+	 * something is unclear, instead of telling it to continue directly. Absent
+	 * or false, it continues directly.
+	 */
+	compactionAskWhenUnclear?: boolean
+
+	/**
 	 * Where this conversation's durable state lives.
 	 *
 	 * Supplies the permission mode when `turnConfig.permissionMode` names
@@ -2112,6 +2119,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			...(params.compactionSummaryRoute
 				? { compactionSummaryRoute: params.compactionSummaryRoute }
 				: {}),
+			...(params.compactionAskWhenUnclear ? { compactionAskWhenUnclear: true } : {}),
 			...(providerContextWindow !== undefined ? { providerContextWindow } : {}),
 			...(providerAutoCompactLimit !== undefined ? { providerAutoCompactLimit } : {}),
 			resolveModelAutoCompactLimit: async (model) => {

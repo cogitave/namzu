@@ -1307,6 +1307,7 @@ async function runCompactionCheckInner(
 	// shown by an earlier pass, is not put back a second time.
 	const wholeSkills = handledSkillNames([...preservedSystem, ...retainedOlder, ...recentMessages])
 	const putBack: { rendered?: RenderedSkills } = {}
+	const mounted = new Set(ctx.tools?.listNames?.() ?? [])
 	const restored = renderRestoredContext(manager.getState(), {
 		contextWindowTokens: budget,
 		wholeSkills,
@@ -1322,12 +1323,14 @@ async function runCompactionCheckInner(
 			...retainedOlder,
 			...recentMessages,
 		]),
+		// The roster of agents is in the description of the tool that hands work to
+		// them, which every request carries; say so instead of copying it.
+		...(mounted.has('create_task') ? { agentsTool: 'create_task' } : {}),
 		...(hostNote ? { hostNote } : {}),
 	})
 	if (restored) compactedContent = `${compactedContent}\n\n${restored}`
 
 	// The pointer is only worth a line when both tools it names are mounted.
-	const mounted = new Set(ctx.tools?.listNames?.() ?? [])
 	const compactionMessage = buildCompactionMessage(
 		compactedContent,
 		mounted.has('search_conversation') && mounted.has('read_conversation')
@@ -1340,6 +1343,7 @@ async function runCompactionCheckInner(
 			// The summary was written without the messages kept after it.
 			keptTail: retainedOlder.length + recentMessages.length > 0,
 			...(ctx.sessionFile ? { sessionFile: ctx.sessionFile } : {}),
+			...(ctx.compactionAskWhenUnclear ? { askWhenUnclear: true } : {}),
 		},
 	)
 

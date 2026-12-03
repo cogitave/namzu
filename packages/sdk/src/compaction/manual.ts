@@ -93,6 +93,12 @@ export interface CompactNowInput extends CompactionVerificationOptions {
 	readonly recoveryNote?: string
 	/** The file the full conversation is stored in, when the host has one; the summary says where exact text can be found. */
 	readonly sessionFile?: string
+	/**
+	 * Close the summary with the wording that lets the model ask when something
+	 * is unclear, instead of telling it to continue directly. Absent or false,
+	 * it continues directly. See {@link COMPACTION_RESUME_NOTE_MAY_ASK}.
+	 */
+	readonly askWhenUnclear?: boolean
 	/** Text the host wants carried across, such as where its plan file is; added to the restored context. */
 	readonly restoreNote?: string
 	/**
@@ -240,6 +246,7 @@ function splice(
 	recoveryNote?: string,
 	cut: readonly Message[] = [],
 	sessionFile?: string,
+	askWhenUnclear?: boolean,
 ): { messages: Message[]; summary: Message } {
 	// A host-triggered pass has no turn-scoped WorkingStateManager to carry the
 	// summary into a later query. Pin this summary itself: until a future turn
@@ -251,6 +258,7 @@ function splice(
 		...buildCompactionMessage(summaryBody, recoveryNote, collectRevealedTools(cut), {
 			keptTail: retainedOlder.length + recentMessages.length > 0,
 			...(sessionFile ? { sessionFile } : {}),
+			...(askWhenUnclear ? { askWhenUnclear } : {}),
 		}),
 		retain: true,
 	}
@@ -430,6 +438,7 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 		input.recoveryNote,
 		input.messages,
 		input.sessionFile,
+		input.askWhenUnclear,
 	)
 	const published = await publishManualCompaction(input, {
 		messages,
@@ -553,6 +562,7 @@ export async function compactRegion(input: CompactRegionInput): Promise<Compacti
 			{
 				keptTail: retainedSelected.length + (messages.length - end) > 0,
 				...(input.sessionFile ? { sessionFile: input.sessionFile } : {}),
+				...(input.askWhenUnclear ? { askWhenUnclear: true } : {}),
 			},
 		),
 		retain: true,
