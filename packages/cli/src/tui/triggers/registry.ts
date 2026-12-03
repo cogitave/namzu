@@ -79,6 +79,12 @@ export interface TriggerDefinition {
 	readonly label: string
 	/** Invented single words; they arm only at a clause edge. */
 	readonly keywords: readonly string[]
+	/**
+	 * The keyword arms wherever the whole word stands in the message, not only
+	 * at a clause edge, and a Turkish suffix (`hypermode'u`) is the same word.
+	 * The person drops it with Alt+W; nothing is hidden.
+	 */
+	readonly anywhere?: boolean
 	readonly phrases: Readonly<Partial<Record<TriggerLocale, readonly PhraseSpec[]>>>
 	readonly loose: Readonly<Partial<Record<TriggerLocale, readonly LooseSpec[]>>>
 	readonly effect: TriggerEffect
@@ -98,6 +104,7 @@ export const BUILTIN_TRIGGERS: readonly TriggerDefinition[] = [
 		id: 'hypermode',
 		label: 'hypermode',
 		keywords: ['hypermode'],
+		anywhere: true,
 		phrases: {
 			en: [
 				both(
@@ -219,6 +226,8 @@ export interface CompiledTrigger {
 	readonly definition: TriggerDefinition
 	readonly arming: Arming
 	readonly keywords: ReadonlySet<string>
+	/** The keyword arms anywhere in a message (see `TriggerDefinition.anywhere`). */
+	readonly anywhere: boolean
 	readonly phrases: readonly {
 		readonly pattern: CompiledPattern
 		readonly edges: PhraseSpec['edges']
@@ -255,6 +264,7 @@ export function compileRegistry(
 			definition,
 			arming,
 			keywords: new Set(definition.keywords.map(fold)),
+			anywhere: definition.anywhere === true,
 			phrases: (Object.entries(definition.phrases) as [TriggerLocale, readonly PhraseSpec[]][])
 				.filter(([locale]) => locales.has(locale))
 				.flatMap(([locale, specs]) =>
