@@ -76,4 +76,17 @@ describe('ask_user_question reports what the person answered as typed facts', ()
 			questions: [{ question: 'A?', options: ['One', 'Two'], answered: false }],
 		})
 	})
+	it('cuts over-long own words instead of dropping them, so an answered row is never empty', () => {
+		const long = 'x'.repeat(25_000)
+		const admitted = admitToolFacts({
+			kind: 'questions',
+			outcome: 'answered',
+			questions: [{ question: 'Q', options: ['a'], freeText: long, answered: true }],
+		})
+		expect(admitted?.kind).toBe('questions')
+		const words = admitted?.kind === 'questions' ? admitted.questions[0]?.freeText : undefined
+		expect(words?.length).toBe(20_000)
+		expect(words?.endsWith('…')).toBe(true)
+		expect(words?.startsWith('x'.repeat(100))).toBe(true)
+	})
 })

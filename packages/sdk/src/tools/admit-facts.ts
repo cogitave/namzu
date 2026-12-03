@@ -51,6 +51,16 @@ function answerText(value: unknown): string | undefined {
 	return typeof value === 'string' && value.length <= MAX_ANSWER_TEXT ? value : undefined
 }
 
+/**
+ * The person's own words, cut rather than dropped past the bound: a dropped
+ * field would leave an answered row with nothing after its arrow. The model
+ * already has the whole text in the tool result; this is what is drawn.
+ */
+function ownWords(value: unknown): string | undefined {
+	if (typeof value !== 'string') return undefined
+	return value.length <= MAX_ANSWER_TEXT ? value : `${value.slice(0, MAX_ANSWER_TEXT - 1)}…`
+}
+
 function labels(value: unknown): readonly string[] | undefined {
 	if (!Array.isArray(value) || value.length > 50) return undefined
 	const out: string[] = []
@@ -252,7 +262,7 @@ export function admitToolFacts(value: unknown): ToolFacts | undefined {
 				const header = answerText(entry.header)
 				const options = labels(entry.options)
 				const picked = labels(entry.picked)
-				const freeText = answerText(entry.freeText)
+				const freeText = ownWords(entry.freeText)
 				questions.push({
 					question,
 					...(header === undefined ? {} : { header }),
