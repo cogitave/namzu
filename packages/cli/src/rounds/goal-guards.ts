@@ -12,6 +12,9 @@
 
 import {
 	DEFAULT_GOAL_STALL_ROUNDS,
+	GOAL_GATES_BLOCK_CODE,
+	type GoalGateEntry,
+	type GoalGatesSpec,
 	type GoalGuards,
 	type GoalRoundAuthority,
 	type GoalRoundOutcome,
@@ -21,6 +24,7 @@ import {
 	type TurnOutcome,
 	goalCostText,
 	goalTokensText,
+	parseGoalGateEntry,
 } from '@namzu/sdk'
 import type { GoalCliConfig } from '../config/schema.js'
 
@@ -33,16 +37,57 @@ export const DEFAULT_CLI_GOAL_CHECK_IN_ROUNDS = 0
 export interface GoalDefaults {
 	readonly maxGoalRounds: number
 	readonly guards: GoalGuards
+	/** Completion gates a new goal carries. Absent: none were set, or the folder is not trusted. */
+	readonly gates?: GoalGatesSpec
+	/** What to tell the person when gates were set and were left off. */
+	readonly gatesNotice?: string
 }
 
-/** The cap and the stop rules a goal gets in this application, from the `goal` settings. */
-export function goalDefaults(config: GoalCliConfig | undefined): GoalDefaults {
-	return {
+export interface GoalDefaultsFolder {
+	/** Whether the project folder is trusted. Commands Namzu runs by itself need it. */
+	readonly trusted: boolean
+}
+
+/**
+ * The cap and the stop rules a goal gets in this application, from the `goal`
+ * settings. The completion gates are attached only for a trusted folder: a
+ * folder nobody trusted never has commands run in it by itself, whichever file
+ * named them. They are copied into the goal here, so a settings file that
+ * changes later does not change a goal that is running.
+ */
+export function goalDefaults(
+	config: GoalCliConfig | undefined,
+	folder: GoalDefaultsFolder = { trusted: true },
+): GoalDefaults {
+	const base = {
 		maxGoalRounds: config?.maxRounds ?? DEFAULT_CLI_GOAL_MAX_ROUNDS,
 		guards: {
 			stallRounds: config?.stallRounds ?? DEFAULT_GOAL_STALL_ROUNDS,
 			checkInEvery: config?.checkInEvery ?? DEFAULT_CLI_GOAL_CHECK_IN_ROUNDS,
 			...(config?.tokenBudget !== undefined ? { tokenBudget: config.tokenBudget } : {}),
+		},
+	}
+	const configured = config?.gates ?? []
+	if (configured.length === 0) return base
+	if (!folder.trusted) {
+		return {
+			...base,
+			gatesNotice: `${configured.length} completion gate${configured.length === 1 ? ' is' : 's are'} set in goal.gates, but this folder is not trusted, so they were not attached to this goal and nothing was run. Trust the folder and set the goal again to use them.`,
+		}
+	}
+	const entries: GoalGateEntry[] = []
+	for (const raw of configured) {
+		const parsed = parseGoalGateEntry(raw)
+		if (parsed.ok) entries.push(parsed.entry)
+	}
+	if (entries.length === 0) return base
+	return {
+		...base,
+		gates: {
+			entries,
+			...(config?.gateMaxFailures !== undefined
+				? { maxFailingRounds: config.gateMaxFailures }
+				: {}),
 		},
 	}
 }
@@ -141,6 +186,8 @@ export function goalStopSentence(goal: SessionGoal): string | undefined {
 			return `Goal stopped: ${reason.message} ${goalSpentSentence(goal)} so far. Run /goal resume to try again.`
 		case 'repeated-failure':
 			return `Goal stopped: ${reason.message} ${goalSpentSentence(goal)} so far. Fix the cause, then run /goal resume.`
+		case GOAL_GATES_BLOCK_CODE:
+			return `Goal stopped: ${reason.message} ${goalSpentSentence(goal)} so far. Fix the cause, then run /goal resume to give the gates their rounds again.`
 		case 'budget-limited':
 			return `Goal stopped at its token budget: ${reason.message} Raise it with /goal resume after setting goal.tokenBudget higher.`
 		case 'round-limit':

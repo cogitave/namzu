@@ -16634,7 +16634,9 @@ function AppBody({
 														...(ctxRef.current.goal?.confirmedBy
 															? { defaultConfirmedBy: ctxRef.current.goal.confirmedBy }
 															: {}),
-														defaults: goalDefaults(ctxRef.current.goal),
+														defaults: goalDefaults(ctxRef.current.goal, {
+															trusted: isTrusted(trustedCwdRef.current),
+														}),
 													},
 												}
 											: {}),

@@ -29,10 +29,12 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
+	GOAL_GATE_MAX_ENTRIES,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 	type ReasoningEffort,
 	SHELL_HOOK_EVENTS,
 	isPluginFolderVariable,
+	parseGoalGateEntry,
 	referencedVariables,
 	resolveAutoCompactWindowSetting,
 	shellHookEnvProblems,
@@ -2262,11 +2264,30 @@ const CONFIG_READERS: ConfigReaders = {
 					if (typeof value !== 'string' || value.trim() === '')
 						return invalidConfigValue(context, [key], 'must be a model name, as provider/model')
 					break
+				case 'gateMaxFailures':
+					if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+						return invalidConfigValue(context, [key], 'must be a safe whole number at least 1')
+					break
+				case 'gates': {
+					if (!Array.isArray(value))
+						return invalidConfigValue(context, [key], 'must be a list of gates')
+					if (value.length > GOAL_GATE_MAX_ENTRIES)
+						return invalidConfigValue(
+							context,
+							[key],
+							`may have at most ${GOAL_GATE_MAX_ENTRIES} gates`,
+						)
+					for (const [index, gate] of value.entries()) {
+						const parsed = parseGoalGateEntry(gate)
+						if (!parsed.ok) return invalidConfigValue(context, [key, String(index)], parsed.problem)
+					}
+					break
+				}
 				default:
 					return invalidConfigValue(
 						context,
 						[key],
-						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel)',
+						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel, gates, gateMaxFailures)',
 					)
 			}
 		}

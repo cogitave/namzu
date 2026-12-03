@@ -352,6 +352,30 @@ export interface GoalCliConfig {
 	 * model for quick tasks.
 	 */
 	readonly judgeModel?: string
+	/**
+	 * Commands Namzu itself runs when each round of a goal ends. The goal is
+	 * complete only when every one of them passed on the files as they are. Each
+	 * entry is `{ command: [program, ...arguments], name?, cwd?, timeoutMs? }`: the
+	 * command is a list of words, never a line for a shell, `cwd` is a folder inside
+	 * the project and `timeoutMs` defaults to five minutes. Read from your own
+	 * settings, or from a project folder you trusted; a folder you have not trusted
+	 * never contributes (its files are not read). The list is shown when a goal
+	 * starts and fixed for that goal. Unset: no gates.
+	 */
+	readonly gates?: readonly GoalGateConfig[]
+	/**
+	 * Rounds in a row that may end with a failing gate before the goal stops and
+	 * names the gates that failed. Default 3.
+	 */
+	readonly gateMaxFailures?: number
+}
+
+/** One entry of `goal.gates`; see {@link GoalCliConfig.gates}. */
+export interface GoalGateConfig {
+	readonly command: readonly string[]
+	readonly name?: string
+	readonly cwd?: string
+	readonly timeoutMs?: number
 }
 
 /** See `NamzuCliConfig.handBack`. */

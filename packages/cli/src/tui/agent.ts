@@ -19,6 +19,7 @@ import {
 	resolveWebSearch,
 	webSearchLabel,
 } from '../integrations/web/search.js'
+import { createGoalGateHost, hostGateExec, sandboxGateExec } from '../rounds/goal-gate-host.js'
 import { describeProviderFallbackNotice, withDebugDetail } from './capability-notice.js'
 import {
 	COMPACTED_TEXT,
@@ -4645,6 +4646,35 @@ export async function createAgentSession(
 				// judge on the small model reads it; without, the report is held once
 				// for a self-audit and no extra model is asked.
 				requireEvidence: true,
+				// The commands the person set for a goal run here when a round ends: as a list,
+				// with no shell, in a trusted folder, under the operator's deny rules.
+				gates: createGoalGateHost({
+					cwd: () => cwd,
+					trusted: () => options.folderTrusted === true || isTrusted(cwd),
+					exec: sandbox.provider
+						? sandboxGateExec(sandbox.provider, () =>
+								sandboxWorkspace === 'working-directory' ? cwd : undefined,
+							)
+						: hostGateExec(),
+					fingerprint:
+						changeDetectorFor(cwd, {
+							active: Boolean(sandbox.provider),
+							workspace: sandboxWorkspace,
+						}) ?? (async () => null),
+					sandboxed: () => sandbox.provider !== undefined,
+					refusal: (command) => {
+						const bash = getBuiltinTools().find((tool) => tool.name === 'bash')
+						if (bash === undefined) return 'the shell tool is not available'
+						const verdict = new AuthorizationGate(gateFor(sessionRules), cliLogger()).evaluate({
+							toolName: 'bash',
+							toolInput: { command },
+							toolDef: bash,
+							commandDialect:
+								bash.commandDialect?.({ sandboxed: sandbox.provider !== undefined }) ?? 'sh',
+						})
+						return verdict.decision === 'deny' ? verdict.reason : undefined
+					},
+				}),
 				...goalJudgeWiring({
 					sideModel: () => sideModel,
 					model: options.goalJudgeModel,

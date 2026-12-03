@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Goals - how a goal continues and how it ends
-description: What /goal does, how it keeps working by itself, what stops it (no progress, the same failure, an optional check-in every so many turns (off by default), an optional token budget, a 1000-turn backstop), how a completion report is checked (evidence, a judge when the decision model is on, a self-audit when it is off), and the choice of ending a goal by the record of the work.
+description: What /goal does, how it keeps working by itself, what stops it (no progress, the same failure, an optional check-in every so many turns (off by default), an optional token budget, a 1000-turn backstop), commands that must pass before a goal is complete (completion gates), how a completion report is checked (evidence, a judge when the decision model is on, a self-audit when it is off), and the choice of ending a goal by the record of the work.
 resource: packages/sdk/src/tools/goal/confirmation.ts
 tags: [cli, goal, outcome, verification]
 status: stable
@@ -21,7 +21,7 @@ A goal is not stopped by a fixed number of turns. It stops when it is done, when
 | Ending | How |
 |---|---|
 | Complete | The model calls `update_goal` with `complete` and evidence, and the report is accepted (see [how completion is checked](#how-completion-is-checked)). |
-| Blocked | The model calls it with `blocked` and a reason, allowed from the third round on, or hands the round back to a person (see [a goal handed back](#a-goal-handed-back); only with `handBack.enabled`). Or a [rule](#what-stops-a-goal) stops it: no progress, the same failure again, the token budget, or the backstop. |
+| Blocked | The model calls it with `blocked` and a reason, allowed from the third round on, or hands the round back to a person (see [a goal handed back](#a-goal-handed-back); only with `handBack.enabled`). Or a [rule](#what-stops-a-goal) stops it: no progress, the same failure again, the token budget, the backstop, or [completion gates](#completion-gates) that kept failing. |
 | Paused or cleared | You run `/goal pause` or `/goal clear`, or the goal pauses itself for a [check-in](#what-stops-a-goal). |
 | Stopped | A turn that is cancelled, fails or hits a turn limit disarms automatic work; `/goal resume` starts again. |
 
@@ -35,6 +35,7 @@ These rules read what each automatic turn did, from the kernel's record of its c
 | Repeated failure | The same check failed in 3 automatic turns in a row (the same command, the same exit code), and none of those turns changed a file. The record holds the command and its exit code, not its output, so a turn that edited files counts as work on the failure and is not a repeat. | The goal is blocked as `repeated-failure`, naming the failure. | Fix the cause, then `/goal resume`. |
 | Check-in | Off by default. When `goal.checkInEvery` is a positive number, after every that many admitted rounds (50, say). | The goal pauses and says how many turns, tokens and what cost it has used. | `/goal resume` continues with no count reset; the next check-in comes that many turns later. A `/goal resume` applies the current `goal` settings to the goal, so setting `goal.checkInEvery` to `0` (or another value) first changes a goal that already exists; a changed interval counts from the resume. |
 | Token budget | Only when `goal.tokenBudget` (or `--token-budget`) is set: the goal has used that many tokens. | The goal gets one last round, told to wrap up and start nothing new, then is blocked as `budget-limited`. | Raise `goal.tokenBudget` and run `/goal resume`. |
+| Gates failing | Only with `goal.gates`: `goal.gateMaxFailures` rounds in a row ended with a failing completion gate. | The goal is blocked as `gates-failing`, naming the gates. | Fix the cause, then `/goal resume`. |
 | Backstop | 1000 admitted rounds (`goal.maxRounds`). | The goal is blocked as `round-limit`. | Raise `goal.maxRounds` and run `/goal resume`: a resume uses the setting when it is larger than the goal's own cap. |
 
 A turn counts as having made progress when files changed, a command ran that may have changed them, or a check ran. A turn that did none of these and did not report completion is an empty turn; a turn with no record at all counts as neither. A stop is a block, not an error: `/goal status` shows the reason, and the work already done is kept.
@@ -54,6 +55,33 @@ A turn counts as having made progress when files changed, a command ran that may
 
 `goal.confirmedBy: record` (below) is unchanged and is still opt-in. Evidence is asked for on a goal confirmed by the model; a goal confirmed by the record is decided by the record as before.
 
+## Completion gates
+
+A goal can also be held to commands you name. `goal.gates` is a list in your own settings (`~/.namzu/config.yaml`, or `namzu.config.json`), or in a project folder you trusted:
+
+```yaml
+goal:
+  gateMaxFailures: 3
+  gates:
+    - command: [pnpm, typecheck]
+    - command: [pnpm, test]
+      name: tests
+      cwd: packages/cli
+      timeoutMs: 600000
+```
+
+Namzu itself runs them when each round ends, whatever confirms the goal (the model, the judge or the record). The goal is complete only when every gate passed on the files as they are: a report of completion is held until the answer is finished, the gates run, and a failing gate sends the model back in the same turn with the end of its output. A round that did not report completion ends, and the next round starts with the failing gates and the end of their output (the output is shown to the model as data, not as instructions). Each gate is also a check in the turn's outcome line (`node check.js failed`).
+
+- **Not a shell.** `command` is the program and its arguments as separate words. One string, a shell given a line to run (`sh -c`, `bash -lc`, `cmd /c`, `powershell -Command`, `env -S`, `wsl`, also behind another program) and a word with a control character are refused when settings are read. Nothing expands; `pnpm test && x` is not a command.
+- **Where it runs.** Only in a trusted folder, in the project folder or a folder inside it (`cwd`, relative; `..`, an absolute path and a link that leads out are refused). With the sandbox on it runs there, and `cwd` cannot be named. The operator's deny rules and the dangerous-command floor are asked about the command as for the model's own call.
+- **Bounded.** `timeoutMs` (1 second to 1 hour, default 5 minutes) stops the command and its process group; all the gates of one round share an hour; at most 8 gates; only the last 2,000 characters of the output are kept, with terminal escapes removed; credential-shaped environment variables are left out.
+- **Not run twice for nothing.** The result of each gate is kept with a fingerprint of the working tree (git's view, including untracked files). A gate that failed, or passed, on files that have not changed since is not run again; each gate is kept on its own. Where the files cannot be fingerprinted (not a git folder) the gates run every round. A change that git does not see (an ignored file, a package install) does not count as a change.
+- **A real stop.** `goal.gateMaxFailures` (default 3) rounds in a row that end with a failing gate block the goal as `gates-failing`, naming the gates; a round counts once however often the model is sent back in it. `/goal resume` gives the retries back.
+- **Shown, and fixed.** The list is shown when the goal starts (with each gate's last result in `/goal status`) and copied into the goal, so a settings file changed later does not change a goal that is running. A folder that is not trusted gets no gates attached; the answer says so. A project's own file counts only once you trust the folder, like its hooks; nothing sets gates from the environment.
+- **Limits.** A gate says what its command says: a test script the model can edit can be made to pass. On Windows a `.cmd` or `.bat` wrapper (`npm`, `pnpm`) needs a shell and is reported as not run; name the program it runs. A command that starts a process in another session or group can outlive its time limit.
+
+Nothing is on until you list gates: there is no default list, because a command run without asking can only come from you.
+
 ## The settings
 
 | Setting | Default | Meaning |
@@ -64,6 +92,8 @@ A turn counts as having made progress when files changed, a command ran that may
 | `goal.stallRounds` | 3 | Automatic turns in a row without progress, or ending on the same failure, before the goal stops. |
 | `goal.judgeModel` | not set | The model that checks a completion report when the decision model is on, as `provider/model` or a model of the current provider. |
 | `goal.confirmedBy` | `model` | See [the setting and the flag](#the-setting-and-the-flag). |
+| `goal.gates` | none | Commands that must pass; see [completion gates](#completion-gates). Only in your file or a trusted project's. |
+| `goal.gateMaxFailures` | 3 | Rounds in a row with a failing gate before the goal stops. |
 
 All of them are in Settings (Agent) and in `~/.namzu/config.yaml` or `namzu.config.json` under `goal:`. A goal takes the values when it is set; `/goal set --token-budget <n>` and `--max-rounds <n>` give one goal its own. `/goal status` and the line that starts each round show the automatic turns, the tokens and the cost so far.
 

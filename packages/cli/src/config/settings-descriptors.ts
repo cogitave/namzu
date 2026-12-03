@@ -1794,6 +1794,30 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'goal.gates',
+		'agent',
+		'Commands a goal must pass',
+		'Commands Namzu itself runs when each round of a goal ends. The goal is complete only when every one passes on the files as they are, and a command that failed is not run again until a file changes. Each is a list of words (the program first, never one line for a shell), with an optional folder inside the project and time limit. Edit them in your config file; a project file counts only once you trust the folder. They are shown when a goal starts.',
+		fileOnly,
+		{
+			group: 'helpers-workflows',
+			keywords: ['goal gates', 'completion gates', 'goal checks', 'must pass', 'gates'],
+			defaultText: 'none',
+		},
+	),
+	d(
+		'goal.gateMaxFailures',
+		'agent',
+		'Stop a goal whose gates keep failing after',
+		'A goal stops, naming the commands that failed, when this many rounds in a row end with a failing gate.',
+		num(1, undefined, 'rounds'),
+		{
+			group: 'helpers-workflows',
+			keywords: ['goal gates', 'gate retries', 'gateMaxFailures'],
+			default: 3,
+		},
+	),
+	d(
 		'handBack.enabled',
 		'agent',
 		'Let Namzu hand a task back',

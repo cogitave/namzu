@@ -3627,7 +3627,13 @@ export class IterationOrchestrator {
 					this.hydrateOutcome()
 					return await this.outcomeLedger.preview()
 				},
-				{ finalMessage },
+				{
+					finalMessage,
+					recordCheck: async (check) => {
+						this.hydrateOutcome()
+						await this.outcomeLedger.recordHostCheck(check)
+					},
+				},
 			)
 			if (typeof note !== 'string' || note.trim() === '') return undefined
 			this.beforeEndNotes += 1
