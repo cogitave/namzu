@@ -72,6 +72,23 @@ export const CompactionConfigSchema = z.object({
 	 * compaction on.
 	 */
 	autoCompact: z.boolean().optional(),
+	/**
+	 * Write the summary before it is needed. When the context nears the
+	 * trigger and the host has a model set aside for summaries, one summary
+	 * request starts in the background; at the trigger the pass installs it at
+	 * once if the conversation it saw is still the start of this one, and makes
+	 * a fresh summary when it is not. Nothing runs when automatic compaction is
+	 * off, and a short session never reaches the arm point. Absent or `true` keeps it on; `false`
+	 * keeps every summary to the moment it is needed.
+	 */
+	precompute: z.boolean().optional(),
+	/**
+	 * How far before the window is full the summary starts: the arm point is
+	 * `1 - precomputeArmFraction` of the window (0.2 when absent, so 0.8 of it), or
+	 * the trigger when that is lower. `0` arms only at the trigger, which is no
+	 * head start.
+	 */
+	precomputeArmFraction: z.number().min(0).max(1).optional(),
 	/** Optional automatic-summary window; capped to the actual model window. */
 	autoCompactWindowTokens: z.number().int().positive().safe().optional(),
 	/**

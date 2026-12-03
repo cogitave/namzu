@@ -1921,6 +1921,18 @@ const DECLARED: readonly SettingDescriptor[] = [
 		},
 	),
 	d(
+		'compaction.precompute',
+		'agent',
+		'Write the summary ahead of time',
+		'When a conversation nears the point where it is shortened, start the summary in the background so shortening is instant. Uses the quick-tasks model and does nothing without one, or when automatic shortening is off.',
+		on,
+		{
+			group: 'long-conversations',
+			keywords: ['precompute', 'prepare summary', 'summary ahead'],
+			default: true,
+		},
+	),
+	d(
 		'compaction.recallEvidence',
 		'agent',
 		'Recall dropped details',

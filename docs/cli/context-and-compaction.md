@@ -136,6 +136,7 @@ In `namzu.config.json` (project) or `~/.namzu/config.yaml` (user):
 | `resolveEvidenceQueries` | Optional boolean, default `true` when `recallEvidence` is enabled. Resolve conversational references through a bounded, metered model call per operator input; set `false` for literal retrieval without preparation inference. |
 | `consolidate` | `true` selects one consolidated `learning` entry per turn instead of the default extracted-claim promoter. Both write to the project's structured memory store. Omitted or `false` uses promotion; it does not disable durable memory. |
 | `modelSummary` | Optional boolean, default `true`. Let the small model write the compaction summary; see [Who writes the summary](#who-writes-the-summary). `false` keeps the summary Namzu extracts itself, and the previous behaviour of `/compact` making no model call without text. |
+| `precompute` | Optional boolean, default `true`. With a model set aside for summaries, the summary starts in the background when the context is within 20% of the window (or the shortening point, if that comes first) and is installed at once when the point is reached, if the conversation it saw is still the start of this one; otherwise a fresh summary is written then, as before. It makes no request while automatic shortening is off or the conversation is short. See [Summary written ahead](#summary-written-ahead). |
 | `idleCompaction` | Optional boolean, default `true` (inert without `promptCacheTtl: 1h`). Compact a large conversation nobody is using just before its one-hour prompt cache expires; see [Compacting while idle](#compacting-while-idle). |
 | `idleCompactionMinTokens` | Positive integer, default 200,000; a value under 100,000 is raised to 100,000. The smallest context worth compacting while idle. The environment variable `NAMZU_IDLE_COMPACT_MIN_TOKENS` overrides it. |
 | `clearStaleResultsAfterIdle` | Optional boolean, default `true`. When a turn starts after the provider's prompt cache has expired, shed old, large tool results before the first request; see [Shedding old results after the cache expired](#shedding-old-results-after-the-cache-expired). `false` resends them as they were. |
@@ -160,6 +161,14 @@ ordinary budget. Exact originals remain available through
 [conversation evidence search](conversation-evidence.md); see the
 [SDK retention contract](../sdk/harness-invariants.md) for text/rich-channel
 boundaries. A short preview is an excerpt, not the complete output.
+
+# Summary written ahead
+
+With a model set aside for summaries (see [Who writes the summary](#who-writes-the-summary)) the summary is the slowest part of a compaction: a minute or more of waiting at the moment the window is full. So when the context passes the arm point, 80% of the window or the shortening point when that is lower, one summary request starts in the background for the span the pass would summarise. The turn carries on; nothing waits.
+
+When the shortening point is reached the pass looks at the prepared summary and uses it only if every message it covered is still there, in order, at the start of the conversation, no `pre_compact` hook now asks for something different, and the context after the swap stays under the shortening point. What was said after the summary started is kept word for word after it, so no message the summary did not see is dropped. If the summary is still being written, the pass waits for it rather than asking again. If it is refused or failed, a fresh summary is written and the prepared one is thrown away. Three failures or refusals in a row stop it for the conversation, and a failure is not retried for the same prompt.
+
+A compaction that used one is recorded with trigger `prepared` and takes milliseconds instead of a model call; the request's cost goes on the turn that used it. One conversation has one summary in flight at a time, and `/compact` stops one that is being written. `compaction.precompute: false` writes every summary when it is needed. The extra request is the one the pass would have made at the point anyway, so the number of requests rises only when a prepared summary is refused.
 
 # Compacting while idle
 

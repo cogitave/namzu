@@ -403,6 +403,20 @@ turn's own provider when the route names none); a host-triggered pass returns th
 `CompactionResult.usage` for the host to count. The files and skills a pass restores follow the
 summary either way.
 
+## A summary written ahead
+
+`CompactionConfig.precompute` (absent or `true` is on) and `precomputeArmFraction` (absent is `0.2`) let a pass use a
+model-written summary prepared earlier. Between the arm point (`min(1 - precomputeArmFraction, trigger)` of the
+window) and the trigger, one `summarizeWithModel` call starts for the span the pass would summarise, on its own
+abort controller, tied to the session and not the turn. At the trigger `takePrepared` waits for it if it is still
+running, then installs it only when every message it covered is still the run right after the leading system
+messages (the same object, or a copy with the same recorded id), the `pre_compact` instructions are the same and the
+context after the swap stays under the trigger. Everything after the covered run stays as it is. A refusal throws the
+entry away and writes a fresh summary; three failures in a row, or a failure for the same latest user message, stop
+it. It starts only with a summary route, a working-state manager, no reducer and automatic compaction on, and never
+on a forced pass. The pass records trigger `prepared`. The store is per session, in memory, and never written.
+`compactSession` and `compactSessionRange` stop a summary in flight first.
+
 ## What a pass puts back
 
 Verbatim text the summary cannot carry is restored after it, under `## Restored after compaction`: the skills the conversation loaded (the `skill` tool's body, every page of it) and the files it read (the `read` tool's text), recorded as the calls finish in `WorkingState.restorable` and carried in the working-state snapshot. Short pointers go with them: the tools the conversation called so far, as one line of names (cumulative across passes, at most 60 shown; the full list also rides on the summary message as the structured field `SystemMessage.toolsUsed`, which the renderer alone writes, and a later pass reads it only from that field and never from the summary text, so a summary body or host note that quotes the same words adds no name), the project instruction files that stay whole after the summary, named but not repeated, and, when `create_task` is mounted, a line saying that the agents work can be handed to are listed in that tool's description, which every request carries. The CLI adds the memory index and the instruction files to every request, so they are in front of the model after a pass without being restored. At most 8 skills at 5,000 tokens each (25,000 together) and 5 files at 5,000 tokens each (50,000 together), newest first, and no more than 5% (skills) and 10% (files) of the window. Instruction files and plan files (`plans/plan.md`) are skipped, a file written or edited after it was read is forgotten, and a failed call records nothing. A host adds a line of its own through `QueryParams.postCompactionContext` (asked once per pass; an error leaves it out) or, for a host-triggered pass, `CompactNowInput.restoreNote`; the CLI uses it for the plan. `compactNow` and `compactRegion` restore the same bodies from the span they summarise.

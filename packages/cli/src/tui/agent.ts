@@ -9703,6 +9703,7 @@ export function compactionConfigFor(saved: CompactionCliConfig | undefined): Com
 			? { triggerThreshold: compaction.autoCompactPercent / 100 }
 			: {}),
 		...(compaction?.modelSummary !== undefined ? { modelSummary: compaction.modelSummary } : {}),
+		...(compaction?.precompute === false ? { precompute: false } : {}),
 	}
 }
 

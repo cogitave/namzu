@@ -1,0 +1,6 @@
+---
+'@namzu/sdk': minor
+'@namzu/cli': minor
+---
+
+A compaction summary can be ready before it is needed. With a model set aside for summaries, when the context passes 80% of the window (or the shortening point, if lower) one summary request starts in the background; when the shortening point is reached the pass installs it at once if every message it covered is still at the start of the conversation, and writes a fresh summary otherwise. Messages said after it started stay word for word after it, one conversation has one summary in flight, and nothing starts while automatic shortening is off or in a short conversation. New: `CompactionConfig.precompute` and `precomputeArmFraction` (optional, absent means on and 0.2), the CLI key `compaction.precompute` (default `true`), the `prepared` compaction trigger and `compaction_completed.precomputed`. It is on by default: it spends one summary request per cycle earlier than before, so the request count rises only when a prepared summary is refused (a rewound or edited conversation, a `pre_compact` hook that now asks for something else, or too much said after it). Set `compaction.precompute: false` to write every summary at the shortening point as before.

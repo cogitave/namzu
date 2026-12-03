@@ -5,6 +5,7 @@ import {
 	compactNow,
 	compactRegion,
 } from '../../compaction/manual.js'
+import { precomputeStoreFor } from '../../compaction/precompute.js'
 import { estimateMessagesTokens } from '../../compaction/token-estimate.js'
 import { readCumulativeDropped, readFoldedHistory } from '../../manager/session/turn-recorder.js'
 import type { SessionLog } from '../../store/session-log/index.js'
@@ -54,6 +55,8 @@ export async function compactSession(
 		if (active) {
 			throw new TurnInProgressError({ sessionId, activeTurnId: active.turnId, state: active.state })
 		}
+		// One summary at a time: a pass asked for between turns stops one being prepared.
+		await precomputeStoreFor(sessionId).cancel()
 		const history = await readFoldedHistory(log)
 		const ids = new Map<Message, MessageId>()
 		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
@@ -133,6 +136,8 @@ export async function compactSessionRange(
 		if (active) {
 			throw new TurnInProgressError({ sessionId, activeTurnId: active.turnId, state: active.state })
 		}
+		// One summary at a time: a pass asked for between turns stops one being prepared.
+		await precomputeStoreFor(sessionId).cancel()
 		const history = await readFoldedHistory(log)
 		const position = (id: MessageId | undefined, fallback: number): number => {
 			if (id === undefined) return fallback
