@@ -125,9 +125,10 @@ export type HITLResumeDecision =
 			questionId?: string
 			/**
 			 * The person chose to talk the question over instead of answering
-			 * it. Nothing is picked (send `[]`); the tool tells the model not
-			 * to assume a choice and to take the person's next message as the
-			 * way forward.
+			 * it. Nothing is picked (send `[]`); the tool returns an error
+			 * result telling the model the person wants to talk the questions
+			 * over first, lists them with no answer, and says not to assume a
+			 * choice and to take the person's next message as the way forward.
 			 */
 			discuss?: true
 	  }

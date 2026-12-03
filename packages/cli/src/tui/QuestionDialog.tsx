@@ -346,9 +346,7 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 					if (row.kind === 'chat') {
 						return (
 							<Box key="chat" flexDirection="column">
-								<Text color={theme.border.default}>
-									{'─'.repeat(Math.max(1, Math.min(width, 40)))}
-								</Text>
+								<Text color={theme.border.default}>{'─'.repeat(Math.max(1, width))}</Text>
 								<Text color={tone} bold={active}>
 									{lead}Chat about this
 								</Text>

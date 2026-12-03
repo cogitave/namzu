@@ -217,7 +217,7 @@ describe('ask_user_question', () => {
 		expect(result.output).not.toContain('Önerilen')
 	})
 
-	it('marks the question as one the person may talk over, and relays a talk-it-over as no choice', async () => {
+	it('marks the question as one the person may talk over, and relays a talk-it-over as an error result', async () => {
 		const session = await openSession(true)
 		let asked: UserQuestion | undefined
 		const tool = await sendOnce(session, async (question) => {
@@ -227,8 +227,8 @@ describe('ask_user_question', () => {
 		if (!tool) throw new Error('no tool')
 		const result = await tool.execute(askInput, toolContext())
 		expect(asked?.discussable).toBe(true)
-		expect(result.success).toBe(true)
-		expect(result.output).toContain('wants to talk the question over first')
+		expect(result.success).toBe(false)
+		expect(result.output).toContain('want to talk the question over first')
 		expect(result.output).toContain('Do not assume a choice or consent')
 	})
 

@@ -271,6 +271,19 @@ describe('the Other row of a lone question', () => {
 		expect(h.answers[0]?.answer).toEqual({ kind: 'discuss' })
 	})
 
+	for (const columns of [40, 60, 100, 160]) {
+		it(`draws the rule above Chat about this as wide as the card at ${columns} columns`, async () => {
+			const h = open(lone, columns)
+			await vi.waitFor(() => expect(h.frame()).toContain('Chat about this'))
+			const rule = h
+				.frame()
+				.split('\n')
+				.find((row) => row.startsWith('│') && row.includes('─'))
+			// The card is as wide as the screen up to 100 columns, less its border and padding.
+			expect(rule?.replace(/[│\s]/g, '').length).toBe(Math.min(columns, 100) - 4)
+		})
+	}
+
 	it('does not offer Chat about this to a multiple choice or a host screen', async () => {
 		const multi = open({ ...lone, multiSelect: true }, 100)
 		await vi.waitFor(() => expect(multi.frame()).toContain('Which database?'))

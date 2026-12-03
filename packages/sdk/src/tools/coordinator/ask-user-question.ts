@@ -247,10 +247,21 @@ const NO_ANSWER_TEXT =
 	'The user did not answer this question. Do not assume a choice or consent; proceed on your best judgment or continue without this information.'
 
 const DISCUSS_TEXT =
-	'The user did not answer and wants to talk the question over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next.'
+	"The user doesn't want to answer yet: they want to talk the question over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next."
 
 const DISCUSS_BATCH_TEXT =
-	'The user did not answer and wants to talk these questions over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next.'
+	"The user doesn't want to answer yet: they want to talk these questions over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next."
+
+/** The questions a talk-it-over left open, each with its options and the fact that nothing was answered. */
+function discussQuestions(items: readonly UserQuestionItem[]): string {
+	return items
+		.map((i) => {
+			const options =
+				i.options.length > 0 ? `\n  Options: ${i.options.map((o) => o.label).join(' / ')}` : ''
+			return `- "${i.question}"${options}\n  (No answer provided)`
+		})
+		.join('\n')
+}
 
 const NO_ANSWER_BATCH_TEXT =
 	'The user did not answer these questions. Do not assume a choice or consent; proceed on your best judgment or continue without this information.'
@@ -528,9 +539,11 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 			if (decision.action !== 'answer_question') return noAnswer
 			if (decision.discuss === true) {
 				if (decision.questionId !== undefined && decision.questionId !== toolUseId) return noAnswer
+				// An error result, not a success: nothing was answered, and the
+				// model must not read the call as having gone through.
 				return {
-					success: true,
-					output: `${batch ? DISCUSS_BATCH_TEXT : DISCUSS_TEXT}\nQuestions left open:\n${items.map((i) => `- ${i.question}`).join('\n')}`,
+					success: false,
+					output: `${batch ? DISCUSS_BATCH_TEXT : DISCUSS_TEXT}\n\nQuestions asked:\n${discussQuestions(items)}`,
 					data: {
 						question: first.question,
 						...(batch ? { questions: items.map((i) => i.question) } : {}),

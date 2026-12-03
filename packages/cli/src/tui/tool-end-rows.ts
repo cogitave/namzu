@@ -227,18 +227,23 @@ export function toolEndRows(
 	)
 		return { kind: 'none' }
 	// A question the person answered: one block, `· question → answer` a row, not the receipt the model reads.
-	if (event.toolName === 'ask_user_question' && !event.isError && !event.declined) {
+	// One set aside to talk over comes back to the model as an error result, and is drawn as declined.
+	if (event.toolName === 'ask_user_question' && !event.declined) {
 		const outcome = questionOutcome(event.output)
-		if (outcome && outcome.lines.length > 0) {
+		if (
+			outcome &&
+			outcome.lines.length > 0 &&
+			(outcome.kind === 'discussed' ? event.isError : !event.isError)
+		) {
 			return rows([
 				{
 					role: 'tool',
 					content:
 						outcome.kind === 'answered'
 							? "Answered Namzu's questions:"
-							: "Held Namzu's questions for a chat:",
+							: "Declined to answer Namzu's questions:",
 					glyph: '●',
-					glyphColor: tokenColor('status.ok'),
+					...(outcome.kind === 'answered' ? { glyphColor: tokenColor('status.ok') } : {}),
 				},
 				{ role: 'tool' as const, content: outcome.lines.join('\n'), glyph: '⎿' },
 			])

@@ -309,7 +309,7 @@ describe('ask_user_question answers', () => {
 		)
 	})
 
-	it('hands a talk-it-over back as no choice, naming the questions left open', async () => {
+	it('hands a talk-it-over back as an error result, naming each question and its options', async () => {
 		const { run } = setup({
 			action: 'answer_question',
 			selectedOptionIds: [],
@@ -317,10 +317,12 @@ describe('ask_user_question answers', () => {
 			discuss: true,
 		})
 		const result = await run(q('Which audience?', 'Audience'))
-		expect(result.success).toBe(true)
-		expect(result.output).toContain('wants to talk the question over first')
+		expect(result.success).toBe(false)
+		expect(result.output).toContain('want to talk the question over first')
 		expect(result.output).toContain('Do not assume a choice or consent')
-		expect(result.output).toContain('Questions left open:\n- Which audience?')
+		expect(result.output).toContain(
+			'Questions asked:\n- "Which audience?"\n  Options: One / Two / Three\n  (No answer provided)',
+		)
 		expect(result.data).toMatchObject({ answered: false, discuss: true })
 	})
 
