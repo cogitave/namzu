@@ -254,32 +254,14 @@ function isKeyword(trigger: CompiledTrigger, text: string): boolean {
 const HYPHEN = /[-\u2010\u2011]/u
 /** The Turkish "without" suffix after an apostrophe: `hypermode'suz`. */
 const WITHOUT_SUFFIX = /^(suz|siz)/u
-/** Words that say "not" or "don't" in Turkish, bare. */
-const TURKISH_NEGATIVE_WORDS = new Set([
-	'degil',
-	'yok',
-	'hayir',
-	'olmadan',
-	'olmaksizin',
-	'olmasin',
-	'istemem',
-	'kullanma',
-	'yapma',
-	'etme',
-	'acma',
-	'calistirma',
-	'baslatma',
-])
-/** A longer negative verb form: `kullanmayın`, `kullanmadan`, `istemiyorum`, `kullanmasın`. */
-const TURKISH_NEGATIVE_FORM =
-	/^\p{L}{3,}(mayin|meyin|mayiniz|meyiniz|madan|meden|masin|mesin|miyorum|muyorum|miyoruz|muyoruz)$/u
-/** English negations that follow the word: "hypermode, not now", "hypermode no thanks". */
-const TRAILING_NEGATIONS = new Set(['not', 'never', 'no', 'nope', "don't", 'dont'])
 
 /**
  * Whether an `anywhere` keyword at `index` is not a request: glued to a hyphen
- * (`hypermode-like`, `--hypermode`), given the Turkish "without" suffix, or
- * negated. Other keywords are read as before.
+ * (`hypermode-like`, `--hypermode`) or given the Turkish "without" suffix
+ * (`hypermode'suz`). Words around it are not read for negation: guessing from
+ * nearby words turned real requests off ("run hypermode and don't stop"), and a
+ * word that arms is shown with the way to drop it (alt+w). Other keywords are
+ * read as before.
  */
 function keywordBlocked(
 	trigger: CompiledTrigger,
@@ -294,39 +276,6 @@ function keywordBlocked(
 		return true
 	const cut = token.text.indexOf("'")
 	if (cut > 0 && WITHOUT_SUFFIX.test(token.text.slice(cut + 1))) return true
-	return keywordNegated(analysis, draft, index)
-}
-
-function isTurkishNegative(text: string): boolean {
-	return TURKISH_NEGATIVE_WORDS.has(text) || TURKISH_NEGATIVE_FORM.test(text)
-}
-
-/**
- * A negation says the word is not wanted: an English one up to three words
- * before it (`don't use hypermode`, `no hypermode please`), the same trailing
- * ones in its clause or opening the clause after a comma (`hypermode, not now`),
- * or a Turkish negative word within three words either side
- * (`hypermode kullanma`, `hypermode olmadan`, `hypermode değil`).
- */
-function keywordNegated(analysis: Analysis, draft: string, index: number): boolean {
-	const token = analysis.tokens[index]
-	if (!token) return false
-	if (negated(analysis, index)) return true
-	for (let at = index - 3; at < index + 4; at += 1) {
-		if (at === index) continue
-		const other = analysis.tokens[at]
-		if (!other) continue
-		const sameClause = other.clause === token.clause
-		if (sameClause && isTurkishNegative(other.text)) return true
-		if (at < index) continue
-		const lead = analysis.clauses[other.clause]?.first === at
-		const afterComma =
-			lead &&
-			other.clause === token.clause + 1 &&
-			/^\s*,\s*$/u.test(draft.slice(token.end, other.start))
-		if ((sameClause || afterComma) && TRAILING_NEGATIONS.has(other.text)) return true
-		if (afterComma && isTurkishNegative(other.text)) return true
-	}
 	return false
 }
 

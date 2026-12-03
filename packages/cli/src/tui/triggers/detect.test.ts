@@ -330,33 +330,17 @@ describe('cost', () => {
 	})
 })
 
-describe('hypermode is not a request when negated, glued or possessive', () => {
+describe('hypermode is not a request when glued or possessive, and negation is not guessed', () => {
 	it.each([
-		// English negation, before the word.
-		["don't use hypermode", 'none'],
-		['do not use hypermode for this', 'none'],
-		['no hypermode please', 'none'],
-		['never hypermode here', 'none'],
-		['fix it without hypermode', 'none'],
-		// English negation, after the word.
-		['use hypermode, not now', 'none'],
-		['hypermode not needed here', 'none'],
-		['run it, hypermode no thanks', 'none'],
-		// Turkish negation, either side.
-		['hypermode kullanma', 'none'],
-		["hypermode'u kullanma bu sefer", 'none'],
-		['bunu hypermode olmadan yap', 'none'],
-		['hypermode kullanmadan düzelt', 'none'],
-		['hypermode kullanmayın', 'none'],
-		['hypermode değil, tek başına yap', 'none'],
+		// Words around it are not read for negation: the word arms and alt+w drops it.
+		["don't use hypermode", 'armed'],
+		['no hypermode please', 'armed'],
+		["run hypermode and don't stop", 'armed'],
+		['hypermode, no more questions', 'armed'],
+		['hypermode kullanma', 'armed'],
+		["kullan hypermode'u, olmadan olmaz", 'armed'],
+		// The Turkish "without" suffix is part of the word itself.
 		["hypermode'suz yap", 'none'],
-		['hypermode, hayır şimdi değil', 'none'],
-		// Not negations.
-		["don't forget hypermode", 'armed'],
-		['do not stop, use hypermode', 'armed'],
-		['hypermode ile bunu yap ama dikkatli ol', 'armed'],
-		['hypermode. no, the other file needs work', 'armed'],
-		['hypermode kod yazma görevini üstlensin', 'armed'],
 		// Hyphens and flag spellings are longer tokens.
 		['hypermode-like it', 'none'],
 		['use --hypermode here', 'none'],
@@ -378,11 +362,10 @@ describe('hypermode is not a request when negated, glued or possessive', () => {
 		expect(stateOf(text, 'hypermode'), text).toBe(expected)
 	})
 
-	it('does not suggest a negated word either, in suggest mode', () => {
+	it('suggests a glued word nowhere, in suggest mode, and a plain one as before', () => {
 		const suggest = compileRegistry(undefined, { arming: { hypermode: 'suggest' } })
-		expect(stateOf("don't use hypermode", 'hypermode', suggest)).toBe('none')
-		expect(stateOf('hypermode kullanma', 'hypermode', suggest)).toBe('none')
 		expect(stateOf('hypermode-like it', 'hypermode', suggest)).toBe('none')
+		expect(stateOf("don't use hypermode", 'hypermode', suggest)).toBe('suggested')
 		expect(stateOf('use hypermode here', 'hypermode', suggest)).toBe('suggested')
 	})
 })

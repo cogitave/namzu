@@ -44,7 +44,7 @@ Three rules hold for every trigger:
 
 | Trigger | You type | Default | What it does |
 | --- | --- | --- | --- |
-| `hypermode` | the whole word `hypermode` anywhere in the message, in any case, with or without a Turkish suffix (`hypermode'u`, `hypermode ile`), unless negated or joined by a hyphen | arms | namzu tells the model this message opts it into the `workflow` tool, and the effort is left as it is (the one-turn form of [`/hypermode`](slash-commands.md#hypermode)); you still read and approve a script before anything starts. |
+| `hypermode` | the whole word `hypermode` anywhere in the message, in any case, with or without a Turkish suffix (`hypermode'u`, `hypermode ile`), unless joined by a hyphen or given the `'suz` suffix | arms | namzu tells the model this message opts it into the `workflow` tool, and the effort is left as it is (the one-turn form of [`/hypermode`](slash-commands.md#hypermode)); you still read and approve a script before anything starts. |
 | `workflow` | the word `workflow` or `workflows` at the start or end of a clause | arms | For this turn only: namzu tells the model a workflow was asked for, which opts the turn into the `workflow` tool. You still read and approve the script before anything starts ([Workflows](workflows.md)). |
 | `save-skill` | "save this as a skill", "turn it into a skill", "bunu skill olarak kaydet", "bunu skill'e çevir", "bundan bir skill yap" … | arms | After the turn, if it completed and did tool work, runs exactly `/skills save` ([Learning from a task](skills.md#learning-from-a-task)). |
 | `schedule` | "schedule this", "run it every day", "bunu her sabah çalıştır" … | suggests | Armed with Alt+W: namzu asks the model to propose a job with the `schedule` tool, which you confirm on screen ([Scheduled tasks](scheduled-tasks.md)). |
@@ -78,8 +78,11 @@ are one word; the highlight still lands on the characters you typed.
   in a question (`what is hypermode?`), beside `keyword` or `mode`, in any
   case, and with a Turkish suffix after an apostrophe (`hypermode'u`,
   `hypermode'da`, `hypermode'yı`) or a space (`hypermode ile`). It does not arm,
-  and is not even suggested, when it is negated, when a hyphen touches it, or
-  when it is the English possessive (see below). The highlight and the row above
+  and is not even suggested, when a hyphen touches it, when it carries the
+  Turkish "without" suffix (`hypermode'suz`), or when it is the English
+  possessive (see below). Words around it are not read for negation: a guess
+  from nearby words turned real requests off, so `don't use hypermode` arms
+  too, and Alt+W drops it. The highlight and the row above
   the input show it before you press Enter, and **Alt+W** (or **Backspace**
   right after it) drops it. The other keywords (`workflow`, `ultrathink`) arm
   only at the edge of their clause (first or last word, as in `fix the flaky
@@ -97,18 +100,10 @@ are one word; the highlight still lands on the characters you typed.
   "how do I fix this and save it as a skill?" only suggests; "hypermode, can
   you split this?" arms. The `hypermode` word needs no frame.
 - **A phrase followed by `:` is a label**, not a request.
-- **Negation cancels.** An English `not`, `don't`, `never`, `no`, `without` (and
-  the like) up to three words before a phrase cancels it, except "don't
-  forget to". Turkish negative verbs (`kaydetme`, `kaydetmeyin`, `kaydetmeden`)
+- **Negation cancels a phrase** (not the `hypermode` word). An English `not`,
+  `don't`, `never`, `no`, `without` (and the like) up to three words before a
+  phrase cancels it, except "don't forget to". Turkish negative verbs (`kaydetme`, `kaydetmeyin`, `kaydetmeden`)
   are never in the verb table, so they cannot match.
-- **A negated `hypermode` is not read at all.** An English negation up to three
-  words before it (`don't use hypermode`, `no hypermode please`, `fix it
-  without hypermode`), `not`, `never` or `no` after it in its clause or opening
-  the next clause after a comma (`use hypermode, not now`), or a Turkish
-  negative word within three words of it (`hypermode kullanma`, `hypermode
-  olmadan`, `hypermode kullanmayın`, `hypermode değil`), or the suffix
-  `'suz` (`hypermode'suz yap`), leaves the word unarmed and unsuggested.
-  "don't forget hypermode" still arms.
 - **A hyphen next to `hypermode` makes a longer token**: `hypermode-like`,
   `pre-hypermode`, `--hypermode` and `-hypermode` do not arm. A hyphen with
   space on both sides is a clause edge, so `fix it - hypermode` arms. The
