@@ -311,6 +311,13 @@ export interface SystemMessage extends BaseMessage {
 	 * what an earlier one did.
 	 */
 	revealedTools?: readonly ToolRevealReceipt[]
+	/**
+	 * On a compaction summary: the names of the tools the conversation called
+	 * before the pass cut the calls. Written only by the summary renderer, from
+	 * the calls themselves, and read back from here and never from the summary's
+	 * text, so words in a summary cannot add a name. Cumulative across passes.
+	 */
+	toolsUsed?: readonly string[]
 }
 
 /**
