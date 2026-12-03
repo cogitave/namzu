@@ -674,6 +674,7 @@ import { nextTask, nextTaskLine } from './next-task.js'
 import { noticeDisplay } from './notice-display.js'
 import { isRepeatedNotice } from './notices.js'
 import { autoResumeDelayMs, startAutoResume } from './pause-auto-resume.js'
+import { PENDING_INPUT_FILE, PendingInputStore, readPendingInput } from './pending-input.js'
 import {
 	type TerminalPerCallReview,
 	appendTypedReason,
@@ -4111,7 +4112,65 @@ function AppBody({
 			.catch(() => undefined)
 			.finally(() => exit())
 	}, [beforeExit, cancelPendingModelSwitch, exit, session])
+	// What is waiting (the queue and the steers a reply has not read) is kept in
+	// the conversation's own folder as it changes, so a quit or a crash does not
+	// lose it; a resume puts it back in the box. See `./pending-input.ts`.
+	const pendingInputStoreRef = useRef(new PendingInputStore())
+	const pendingSteersRef = useRef(pendingSteers)
+	pendingSteersRef.current = pendingSteers
+	const pendingInputFile = useCallback(
+		(sessionId?: SessionId, from?: CliSessions): string | undefined => {
+			const sessions = from ?? sessionsRef.current
+			const id = sessionId ?? scopeRef.current?.sessionId
+			if (!sessions || !id || (sessionId === undefined && !conversationMaterializedRef.current)) {
+				return undefined
+			}
+			try {
+				return join(sessions.paths.sessionDir({ sessionId: id }), PENDING_INPUT_FILE)
+			} catch {
+				return undefined
+			}
+		},
+		[],
+	)
+	const waitingMessages = useCallback(
+		() => mergeUndeliveredLiveInput(roundQueueRef.current.items(), pendingSteersRef.current),
+		[],
+	)
+	// `state` is a dependency so a file that did not exist yet when a message was
+	// queued is written once the conversation has one.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the set is read through refs; these are the triggers
+	useEffect(() => {
+		pendingInputStoreRef.current.sync(pendingInputFile(), waitingMessages())
+	}, [queued, pendingSteers, state, pendingInputFile, waitingMessages])
+	/** The conversation is about to be left: what waits stays in its folder for when it is resumed. */
+	const leaveWaitingMessages = useCallback(() => {
+		pendingInputStoreRef.current.leave(pendingInputFile(), waitingMessages())
+	}, [pendingInputFile, waitingMessages])
+	/**
+	 * A resumed conversation's unsent messages go back to the box, in the order
+	 * they were sent. They are not sent: the person decides. Returns the row to
+	 * show, or undefined when nothing was waiting.
+	 */
+	const restoreWaitingMessages = useCallback(
+		(sessionId: SessionId, from?: CliSessions): string | undefined => {
+			const file = pendingInputFile(sessionId, from)
+			const restored = file ? readPendingInput(file) : null
+			if (!restored) return undefined
+			composerDraftTokenRef.current += 1
+			setComposerDraft({
+				token: composerDraftTokenRef.current,
+				text: restored.text,
+				...(restored.attachments.length > 0 ? { attachments: [...restored.attachments] } : {}),
+				...(restored.triggers.length > 0 ? { triggers: restored.triggers as TriggerId[] } : {}),
+			})
+			return `${restored.count} message${restored.count === 1 ? '' : 's'} you had waiting ${restored.count === 1 ? 'is' : 'are'} back in the box. Press Enter to send.`
+		},
+		[pendingInputFile],
+	)
 	const exitNow = useCallback(() => {
+		// Whatever still waits stays in the conversation's folder for the next resume.
+		leaveWaitingMessages()
 		onExitSummary?.({
 			...(palDefinitionRef.current ? { palId: palDefinitionRef.current.id } : {}),
 			...(conversationMaterializedRef.current && scopeRef.current?.sessionId
@@ -4119,7 +4178,7 @@ function AppBody({
 				: {}),
 		})
 		closeAndExit()
-	}, [closeAndExit, onExitSummary])
+	}, [closeAndExit, leaveWaitingMessages, onExitSummary])
 	const exitAsking = useRef(false)
 	const exitWithSummary = useCallback(() => {
 		if (!onConfirmExit) {
@@ -7200,6 +7259,7 @@ function AppBody({
 				// A title is a courtesy; the conversation opens without it.
 			}
 			const resumedTitle = named ?? firstTypedPrompt(restored)
+			const restoredWaiting = restoreWaitingMessages(asSessionId(requestedConversationId), sessions)
 			setMessages([
 				...projectConversation(restored, nextId, [], {
 					trail: trailFromRecords(journalOf(restored)),
@@ -7213,6 +7273,17 @@ function AppBody({
 								id: nextId(),
 								role: 'system' as const,
 								content: `Resumed: ${displayConversationTitle(resumedTitle)}`,
+								glyph: systemRowStyle('notice').glyph,
+								glyphColor: systemRowStyle('notice').color,
+							},
+						]
+					: []),
+				...(restoredWaiting
+					? [
+							{
+								id: nextId(),
+								role: 'system' as const,
+								content: restoredWaiting,
 								glyph: systemRowStyle('notice').glyph,
 								glyphColor: systemRowStyle('notice').color,
 							},
@@ -7271,7 +7342,7 @@ function AppBody({
 			})()
 		}
 		return scopeRef.current
-	}, [nextId])
+	}, [nextId, restoreWaitingMessages])
 
 	/** Publish the provisional conversation exactly once, at first durable use. */
 	const materializeConversation = useCallback(async (): Promise<SessionScope | undefined> => {
@@ -9599,13 +9670,16 @@ function AppBody({
 	useEffect(() => {
 		if (!terminationExit) return
 		terminationExit.current = () => {
+			// Before the turn is stopped: stopping it empties the queue, and what
+			// waits must stay in the conversation's folder.
+			leaveWaitingMessages()
 			interruptTurn()
 			exitNow()
 		}
 		return () => {
 			terminationExit.current = null
 		}
-	}, [terminationExit, interruptTurn, exitNow])
+	}, [terminationExit, interruptTurn, exitNow, leaveWaitingMessages])
 
 	/**
 	 * Load the chosen conversation into the transcript and continue in it.
@@ -9694,6 +9768,7 @@ function AppBody({
 			// picker. `interruptTurn` correctly reports no RUNNING turn then, but an
 			// early return from it must not make those old prompts cross the switch.
 			const discardedQueued = roundQueueRef.current.items().length
+			leaveWaitingMessages()
 			const interrupted = interruptTurn()
 			discardQueued()
 			goalActivation.clear()
@@ -9761,10 +9836,12 @@ function AppBody({
 				'system',
 				`Resumed: ${displayConversationTitle(displayTitleFor(conv.title, msgs))}`,
 			)
+			const restoredWaiting = restoreWaitingMessages(conv.id)
+			if (restoredWaiting) pushMessage('system', restoredWaiting)
 			if (discardedQueued > 0) {
 				pushMessage(
 					'system',
-					`Discarded ${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} from the conversation you left.`,
+					`${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} stay${discardedQueued === 1 ? 's' : ''} with the conversation you left.`,
 				)
 			}
 			if (interrupted) {
@@ -9782,6 +9859,8 @@ function AppBody({
 		[
 			setHandoffPark,
 			discardQueued,
+			leaveWaitingMessages,
+			restoreWaitingMessages,
 			goalActivation,
 			interruptTurn,
 			nextId,
@@ -9904,6 +9983,7 @@ function AppBody({
 					0,
 					roundQueueRef.current.items().length - (keepQueued?.length ?? 0),
 				)
+				leaveWaitingMessages()
 				const interrupted = interruptTurn()
 				discardQueued()
 				if (keepQueued?.length) roundQueueRef.current.replace(keepQueued)
@@ -9984,7 +10064,7 @@ function AppBody({
 				if (discardedQueued > 0) {
 					pushMessage(
 						'system',
-						`Discarded ${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} from the conversation you left.`,
+						`${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} stay${discardedQueued === 1 ? 's' : ''} with the conversation you left.`,
 					)
 				}
 				if (interrupted) {
@@ -10009,6 +10089,7 @@ function AppBody({
 		[
 			setHandoffPark,
 			discardQueued,
+			leaveWaitingMessages,
 			goalActivation,
 			interruptTurn,
 			pushMessage,
