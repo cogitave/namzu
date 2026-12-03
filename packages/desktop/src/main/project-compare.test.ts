@@ -186,4 +186,47 @@ describe('branches, commits and changes through git', () => {
 			compare('/p', { op: 'changes', base: { kind: 'branch', ref: 'gone' } }),
 		).rejects.toThrow('Couldn’t compare with gone.')
 	})
+	describe('a read that runs past its bound', () => {
+		const killed = () => Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM' })
+		const timesOut: GitBytes = async () => {
+			throw killed()
+		}
+		const requests = [
+			{ op: 'branches' },
+			{ op: 'commits' },
+			{ op: 'changes', base: { kind: 'head' } },
+			{ op: 'diff', base: { kind: 'head' }, path: 'a.ts' },
+		]
+
+		it.each(requests)('is answered as a value, not thrown, for %j', async (request) => {
+			const compare = createProjectCompare({ run: timesOut })
+			// A diff confines its path inside a folder that exists.
+			await expect(compare(process.cwd(), request)).resolves.toEqual({ op: 'slow' })
+		})
+
+		it('is answered the same way when it is a later read that runs long', async () => {
+			const compare = createProjectCompare({
+				run: async (args) => {
+					if (args[0] === 'rev-parse') return { data: buf('true\n'), truncated: false }
+					throw killed()
+				},
+			})
+			await expect(compare('/p', { op: 'branches' })).resolves.toEqual({ op: 'slow' })
+		})
+
+		it('leaves a bad request and a real git fault thrown', async () => {
+			await expect(createProjectCompare({ run: timesOut })('/p', { op: 'nope' })).rejects.toThrow(
+				'That comparison is not valid.',
+			)
+			const fault = createProjectCompare({
+				run: async (args) => {
+					if (args[0] === 'rev-parse') return { data: buf('true\n'), truncated: false }
+					throw Object.assign(new Error('fatal: bad object'), { code: 128 })
+				},
+			})
+			await expect(
+				fault('/p', { op: 'changes', base: { kind: 'branch', ref: 'gone' } }),
+			).rejects.toThrow('Couldn’t compare with gone.')
+		})
+	})
 })

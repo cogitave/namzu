@@ -86,4 +86,23 @@ describe('the left-arrow gesture', () => {
 		clock.now += COOLDOWN_MS
 		expect(gesture.press(plain)).toBe('fire')
 	})
+
+	it('only arms while a reply is running, and a second press fires', () => {
+		const { clock, gesture } = rig()
+		expect(gesture.press({ ...plain, busy: true })).toBe('arm')
+		clock.now += COOLDOWN_MS + 1
+		expect(gesture.press({ ...plain, busy: true })).toBe('fire')
+	})
+
+	it('only arms right after a message was sent, whether or not the reply has started', () => {
+		const { clock, gesture } = rig()
+		gesture.noteSent()
+		clock.now += 100
+		expect(gesture.press(plain)).toBe('arm')
+		clock.now += COOLDOWN_MS + 1
+		expect(gesture.press(plain)).toBe('fire')
+		gesture.noteSent()
+		clock.now += EDITED_MS + 1
+		expect(gesture.press(plain)).toBe('fire')
+	})
 })

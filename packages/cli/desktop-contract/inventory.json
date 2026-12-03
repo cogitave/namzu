@@ -614,5 +614,260 @@
         ]
       }
     }
+  },
+  "enums": {
+    "about": "Closed sets of string values that an engine reply or notification carries and a Desktop reader compares against a fixed list. `engine` names the source the members are read from (see src/__fixtures__/enum-members.ts for the notation); `members` is what that source holds now. Guarded by src/desktop-contract.test.ts (the engine list must equal `members`) and by packages/desktop/src/main/desktop-contract-enums.test.ts (the reader must handle every member, or it is listed under `tolerated` with the reason).",
+    "fields": {
+      "namzu/tasks/list.tasks[].status": {
+        "engine": "../sdk/src/types/task/index.ts#TaskStatus",
+        "members": [
+          "pending",
+          "in_progress",
+          "completed",
+          "failed"
+        ]
+      },
+      "namzu/tasks/update.task.status": {
+        "engine": "../sdk/src/types/task/index.ts#TaskStatus",
+        "members": [
+          "pending",
+          "in_progress",
+          "completed",
+          "failed"
+        ]
+      },
+      "namzu/turns/undo-status.turns[].status": {
+        "engine": "src/checkpoints/store.ts#TurnUndoState",
+        "members": [
+          "applied",
+          "undone",
+          "partially_undone",
+          "none",
+          "expired"
+        ]
+      },
+      "namzu/turns/undo-status.turns[].skipped[].reason": {
+        "engine": "src/checkpoints/manifest.ts#SkipReason",
+        "members": [
+          "too-large",
+          "outside-cwd",
+          "sandbox",
+          "snapshot-failed"
+        ]
+      },
+      "namzu/turns/undo-preview.status": {
+        "engine": "src/checkpoints/store.ts#UndoPreview.status",
+        "members": [
+          "applied",
+          "undone",
+          "partially_undone"
+        ]
+      },
+      "namzu/turns/undo-preview.files[].action": {
+        "engine": "src/checkpoints/undo-plan.ts#PlanAction",
+        "members": [
+          "restore",
+          "delete",
+          "noop",
+          "conflict"
+        ]
+      },
+      "namzu/turns/undo-preview.files[].reason": {
+        "engine": "src/checkpoints/undo-plan.ts#ConflictReason",
+        "members": [
+          "drifted",
+          "later-reply",
+          "unavailable",
+          "symlink",
+          "outside-cwd"
+        ]
+      },
+      "namzu/turns/undo.status": {
+        "engine": "src/commands/acp.ts#TurnUndoResult.status",
+        "members": [
+          "applied",
+          "undone",
+          "partially_undone",
+          "plan-changed"
+        ]
+      },
+      "namzu/turns/undo.files{}": {
+        "engine": "src/checkpoints/store.ts#UndoFileResult",
+        "members": [
+          "restored",
+          "removed",
+          "skipped",
+          "failed",
+          "noop"
+        ]
+      },
+      "namzu/providers/connections.providers[].state": {
+        "engine": "src/integrations/providers/connections.ts#ProviderConnection.state",
+        "members": [
+          "connected",
+          "free",
+          "not-connected"
+        ]
+      },
+      "namzu/providers/connections.providers[].how": {
+        "engine": "src/integrations/providers/connections.ts#ProviderConnectionHow",
+        "members": [
+          "environment",
+          "saved-key",
+          "claude-sign-in",
+          "codex-sign-in",
+          "gemini-sign-in",
+          "namzu-sign-in",
+          "opencode-key",
+          "local",
+          "free"
+        ]
+      },
+      "namzu/pals/communication/inbox.messages[].status": {
+        "engine": "../sdk/src/pals/communication/ingress-types.ts#PalIngressDeliveryState.phase",
+        "members": [
+          "pending",
+          "claimed",
+          "recorded"
+        ]
+      },
+      "namzu/pals/communication/inbox.messages[].sourceKind": {
+        "engine": "src/pals/desktop-communication.ts#PalInboxSourceKind",
+        "members": [
+          "pal",
+          "host-observation",
+          "operator-conversation",
+          "channel"
+        ]
+      },
+      "namzu/conversations/input/status.inputs[].status": {
+        "engine": "src/commands/acp.ts#CliLiveInputStatus.inputs[].status",
+        "members": [
+          "pending",
+          "delivered"
+        ]
+      },
+      "namzu/memory/list.memories[].origin": {
+        "engine": "src/commands/desktop-host-memory.ts#SavedMemoryView.origin",
+        "members": [
+          "you",
+          "namzu",
+          "conversation"
+        ]
+      },
+      "namzu/memory/list.memories[].state": {
+        "engine": "src/commands/desktop-host-memory.ts#SavedMemoryView.state",
+        "members": [
+          "active",
+          "set-aside",
+          "retired"
+        ]
+      },
+      "namzu/extensions/list.extensions[].state": {
+        "engine": "src/integrations/extensions/indicator.ts#ViewState",
+        "members": [
+          "added",
+          "needs-license",
+          "needs-notice",
+          "ready",
+          "starting",
+          "running",
+          "not-responding",
+          "stopped",
+          "failed",
+          "license-expired",
+          "license-grace",
+          "license-revoked",
+          "update-waiting"
+        ]
+      },
+      "namzu/hooks/list.hooks[].state": {
+        "engine": "src/config/hooks-report.ts#HookState",
+        "members": [
+          "runs",
+          "off",
+          "attaches-when-used",
+          "not-loaded"
+        ]
+      },
+      "namzu/hooks/list.hooks[].origin.kind": {
+        "engine": "src/config/hooks-report.ts#HookOriginKind",
+        "members": [
+          "config",
+          "plugin",
+          "skill",
+          "agent"
+        ]
+      },
+      "namzu/hooks/list.hooks[].type": {
+        "engine": "src/config/hooks-report.ts#HookType",
+        "members": [
+          "command",
+          "http",
+          "prompt",
+          "mcp_tool"
+        ],
+        "tolerated": {
+          "mcp_tool": "The Desktop hooks view draws a hook it does not know as a command; it lists the row and shows its run line. Teaching the view a fourth type is a follow-up."
+        }
+      },
+      "namzu/browser/status.state": {
+        "engine": "src/browser/status.ts#BrowserStatus.state",
+        "members": [
+          "ready",
+          "warning",
+          "unavailable",
+          "off",
+          "missing"
+        ]
+      },
+      "namzu/schedule/jobs.jobs[].state": {
+        "engine": "src/commands/desktop-host-schedule.ts#ScheduleJobSummaryAnswer.state",
+        "members": [
+          "pending-confirmation",
+          "active",
+          "held",
+          "paused",
+          "completed",
+          "expired"
+        ]
+      },
+      "namzu/schedule/jobs.jobs[].pausedBy": {
+        "engine": "src/commands/desktop-host-schedule.ts#ScheduleJobSummaryAnswer.pausedBy",
+        "members": [
+          "operator",
+          "auto-failure-streak",
+          "auto-event-rate",
+          "tool"
+        ]
+      },
+      "namzu/schedule/service.status": {
+        "engine": "src/commands/desktop-host-schedule.ts#ScheduleServiceAnswer.status",
+        "members": [
+          "running",
+          "installed",
+          "not-installed"
+        ]
+      },
+      "namzu/project/changes.files[].status": {
+        "engine": "src/commands/desktop-host-changes.ts#ProjectChangeFile.status",
+        "members": [
+          "modified",
+          "added",
+          "deleted",
+          "renamed",
+          "untracked",
+          "binary"
+        ]
+      },
+      "namzu/jobs/list[].status": {
+        "engine": "../sdk/src/runtime/jobs/registry.ts#BackgroundJobStatus",
+        "members": [
+          "running",
+          "exited",
+          "killed"
+        ]
+      }
+    }
   }
 }
