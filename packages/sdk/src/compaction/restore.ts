@@ -2,6 +2,7 @@ import { resolve as resolvePath } from 'node:path'
 
 import { CHARS_PER_TOKEN } from '../constants/limits.js'
 import { LOG_SECRET_PATTERNS } from '../constants/secret-patterns.js'
+import type { Message } from '../types/message/index.js'
 import {
 	CARRY_MAX_SKILLS,
 	CARRY_SKILLS_TOTAL_TOKENS,
@@ -13,6 +14,7 @@ import {
 	skillResultBody,
 } from './loaded-skills.js'
 import type { WorkingStateManager } from './manager.js'
+import { isCompactionMessage } from './summary.js'
 import { isClearedToolResult } from './tool-result-editing.js'
 import type { WorkingState } from './types.js'
 
@@ -114,6 +116,55 @@ export function recordRestorable(
 	}
 }
 
+/** Heading of the section that names the tools used so far. */
+export const TOOLS_USED_HEADING = '### Tools used earlier'
+const TOOLS_USED_PREFIX = 'Tools used so far in this conversation:'
+/** Most tool names the line spells out; the rest are counted. */
+export const MAX_TOOLS_USED_NAMES = 60
+
+/**
+ * The tools a history called, oldest first: the calls in `messages` and what
+ * the compaction summaries among them already listed, so the list is
+ * cumulative across passes.
+ */
+export function collectToolsUsed(messages: readonly Message[]): string[] {
+	const seen = new Set<string>()
+	for (const message of messages) {
+		if (message.role === 'system' && typeof message.content === 'string') {
+			if (isCompactionMessage(message.content)) {
+				for (const name of carriedToolsUsed(message.content)) seen.add(name)
+			}
+			continue
+		}
+		if (message.role !== 'assistant') continue
+		for (const call of message.toolCalls ?? []) seen.add(call.function.name)
+	}
+	return [...seen]
+}
+
+/** The tool names an earlier summary listed in its restored section. */
+export function carriedToolsUsed(summary: string): string[] {
+	const start = summary.indexOf(TOOLS_USED_PREFIX)
+	if (start < 0) return []
+	const line = summary.slice(start + TOOLS_USED_PREFIX.length).split('\n', 1)[0] ?? ''
+	return line
+		.replace(/\.\s*$/, '')
+		.replace(/\s+and \d+ more$/, '')
+		.split(',')
+		.map((name) => name.trim())
+		.filter((name) => /^[\w.:-]+$/.test(name))
+}
+
+/** The project instruction files whose text is still whole in `messages`, de-duplicated. */
+export function keptInstructionFiles(messages: readonly Message[]): string[] {
+	const files = new Set<string>()
+	for (const message of messages) {
+		if (message.role !== 'user' || message.source?.type !== 'project-instructions') continue
+		for (const file of message.source.files) files.add(file)
+	}
+	return [...files]
+}
+
 /** Heading of the section that carries the commands that worked. */
 export const WORKING_COMMANDS_HEADING = '### Working commands'
 
@@ -184,6 +235,10 @@ export interface RestoreRenderOptions {
 	readonly hostNote?: string
 	/** Skills whose instructions are already whole in the messages that follow the summary; not shown again. */
 	readonly wholeSkills?: ReadonlySet<string>
+	/** Tools the conversation called before the summary, oldest first; named so the surface is not forgotten. */
+	readonly toolsUsed?: readonly string[]
+	/** Project instruction files whose text stays whole after the summary; pointed to, not repeated. */
+	readonly instructionFiles?: readonly string[]
 	/** Told which skills were put back, which were cut and which were left out. */
 	readonly onSkills?: (rendered: RenderedSkills) => void
 }
@@ -227,6 +282,22 @@ export function renderRestoredContext(
 	if (commands.length > 0) {
 		sections.push(
 			`${WORKING_COMMANDS_HEADING}\n\nThese commands ran successfully in this conversation. Run work the same way instead of searching the machine again.\n\n${commands.map((command) => `- \`${command}\``).join('\n')}`,
+		)
+	}
+
+	const standing = (options.instructionFiles ?? []).slice(0, 20)
+	if (standing.length > 0) {
+		sections.push(
+			`### Standing instructions\n\nThe project instructions (${standing.join(', ')}) stay in this conversation in full and keep applying; they are not repeated here.`,
+		)
+	}
+
+	const tools = options.toolsUsed ?? []
+	if (tools.length > 0) {
+		const shown = tools.slice(0, MAX_TOOLS_USED_NAMES)
+		const more = tools.length - shown.length
+		sections.push(
+			`${TOOLS_USED_HEADING}\n\n${TOOLS_USED_PREFIX} ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\nThey are still available; call them directly.`,
 		)
 	}
 

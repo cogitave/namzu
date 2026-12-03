@@ -26,7 +26,12 @@ import {
 } from '../../../../compaction/plan.js'
 import type { ContextReducer, ContextReduction } from '../../../../compaction/reducer.js'
 import { createSlidingWindowReducer } from '../../../../compaction/reducer.js'
-import { carriedWorkingCommands, renderRestoredContext } from '../../../../compaction/restore.js'
+import {
+	carriedWorkingCommands,
+	collectToolsUsed,
+	keptInstructionFiles,
+	renderRestoredContext,
+} from '../../../../compaction/restore.js'
 import { findRetainedIndices } from '../../../../compaction/retention.js'
 import { serializeState } from '../../../../compaction/serializer.js'
 import {
@@ -1308,6 +1313,15 @@ async function runCompactionCheckInner(
 		onSkills: (rendered) => {
 			putBack.rendered = rendered
 		},
+		// What the model was working with, named so it keeps using it: the tools it
+		// called (this pass's span and what earlier summaries listed) and the
+		// project instructions that stay whole after the summary.
+		toolsUsed: collectToolsUsed(messages),
+		instructionFiles: keptInstructionFiles([
+			...preservedSystem,
+			...retainedOlder,
+			...recentMessages,
+		]),
 		...(hostNote ? { hostNote } : {}),
 	})
 	if (restored) compactedContent = `${compactedContent}\n\n${restored}`
@@ -1322,6 +1336,11 @@ async function runCompactionCheckInner(
 		// The tools the model had loaded stay loaded: the messages that loaded
 		// them are what this pass cuts.
 		collectRevealedTools(messages),
+		{
+			// The summary was written without the messages kept after it.
+			keptTail: retainedOlder.length + recentMessages.length > 0,
+			...(ctx.sessionFile ? { sessionFile: ctx.sessionFile } : {}),
+		},
 	)
 
 	const newMessages = [...preservedSystem, compactionMessage, ...retainedOlder, ...recentMessages]

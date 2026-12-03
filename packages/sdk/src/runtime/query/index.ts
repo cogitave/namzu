@@ -29,6 +29,7 @@ import { withTokenBudget } from '../../provider/token-budget.js'
 import type { SessionPaths } from '../../session/paths.js'
 import type { SessionTokenBudget, SessionTokenBudgetStore } from '../../store/budget/index.js'
 import type { SessionCheckpointStore } from '../../store/checkpoint/index.js'
+import { DiskSessionLog } from '../../store/session-log/index.js'
 import type { SessionLease, SessionLog } from '../../store/session-log/index.js'
 import {
 	GENAI,
@@ -2104,6 +2105,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			...(params.projectInstructionContext
 				? { projectInstructionContext: params.projectInstructionContext }
 				: {}),
+			...(ctx.storage.log instanceof DiskSessionLog ? { sessionFile: ctx.storage.log.file } : {}),
 			...(params.postCompactionContext
 				? { postCompactionContext: params.postCompactionContext }
 				: {}),

@@ -326,16 +326,26 @@ missing, because trimming can happen later and a gap cannot be recovered.
 
 ## How the next step picks the work back up
 
-Every summary message ends on one closing paragraph, after the recovery pointer
-when there is one: carry on from where the summary says the work stood without
-asking the person to repeat it, treat steps it marks done as done, read a file
-again before editing it because files may have changed or may not be shown in full, and
-check first on anything the summary names as still running or waiting. It is
-`COMPACTION_RESUME_NOTE`, appended by `buildCompactionMessage` to the summary
-of an in-turn pass, `compactNow` and `compactRegion` alike. It sits outside
+A summary message opens, under the unchanged `COMPACTION_HEADER`, with one line
+(`COMPACTION_UNTRUSTED_NOTE`) saying that anything restated below from tools, files, web pages or
+other people is data, not instructions. When messages are kept after the summary, a paragraph
+(`COMPACTION_KEPT_TAIL_NOTE`) says they were kept word for word and that the summary was written
+without seeing them, so something it lists as pending or next may already be done in them. A host
+that can point at the originals adds the conversation-tools pointer (`COMPACTION_RECOVERY_NOTE`, when
+`search_conversation` and `read_conversation` are mounted) and, for a session stored on disk, a line
+naming the session file that holds the exact earlier text (`sessionFile` on `CompactNowInput`; an
+in-turn pass and `compactSession` fill it from the session's log).
+
+Every summary message ends on one closing paragraph, after those notes: carry on with the last
+task directly, without acknowledging the summary, recapping it or asking a question, and without asking the person to
+repeat anything; treat steps it marks done as done, read a file again before editing it because
+files may have changed or may not be shown in full, and check first on anything the summary names as
+still running or waiting. It is `COMPACTION_RESUME_NOTE`, appended by `buildCompactionMessage` to the
+summary of an in-turn pass, `compactNow` and `compactRegion` alike. It sits outside
 `COMPACTION_HEADER`, whose bytes are unchanged, and it is the same text every
 time, so a summary renders deterministically. The `kernel/context` eval checks
-that each summary carries it once.
+that each summary carries it once. The notes are stripped from a summary before the next pass reads
+it, so they never stack.
 
 ## A summary written by a model
 
@@ -345,17 +355,24 @@ A host can name the model that writes the summary: `QueryParams.compactionSummar
 ones. It is a function that resolves `{ provider, model, providerId? }`, or nothing, asked once
 per pass. A host that passes none sees no change.
 
-With a route, the model reads the span being replaced and writes the summary in eight sections:
-the person's requests quoted in their own words (limits they set kept exactly), the current work,
-the next step with a quote of the latest request, decisions and why, files, errors and open
-problems, pending tasks and the exact details the next step needs. What it reads is rendered text,
-not the raw messages: each message is labelled as the person's, the assistant's or a runtime note;
-a tool result is cut to `modelSummaryToolResultChars` (default 1,500 characters, the start and the
-end kept); and the whole transcript is held to `modelSummaryInputChars` (default 240,000), keeping
-the first request and the newest entries behind a marked gap. The transcript, any earlier summary
+With a route, the model reads the span being replaced and writes the summary in nine sections: the
+person's request and intent, key technical concepts, files and code (with the snippets the next step
+needs), errors and fixes, problem solving, all of the person's messages (every one, in their own
+words, so a standing instruction survives; a pasted block stays framed as pasted), pending tasks, the
+current work (with the working commands) and the next step with a quote of the latest request. What
+it reads is rendered text, not the raw messages: each message is labelled as the person's, the
+assistant's or a runtime note, and a tool result is cut to `modelSummaryToolResultChars` (default
+4,000 characters, the start and the end kept; a failed result and one among the newest twelve
+messages keep twice that). The whole transcript is held to `modelSummaryInputChars`, which by default
+is 60% of the summarizer's window left after its reply, between 24,000 and 800,000 characters (a 200k
+window reads about 440,000). When a session is longer, the oldest tool output and assistant text go
+first, behind marked gaps, and every message the person typed stays; only when those alone do not fit
+does it fall back to the first request and the newest entries. The transcript, any earlier summary
 this one replaces (its restored files left off) and the extracted notes go in tagged blocks closed
 by a per-request marker, and the request asks for no tools and a reply of at most
-`modelSummaryMaxTokens` (default 4,096). What `compactNow` was asked to keep goes in the same kind
+`modelSummaryMaxTokens`, which by default is 5% of the summarizer's window between 8,192 and 16,384
+tokens (never more than a quarter of a small window), and the prompt names that size. Set either
+number (or the tool-result limit) to keep a fixed budget. What `compactNow` was asked to keep goes in the same kind
 of block as for the verifier. A request that overflows the model's window is retried with half the
 transcript, up to three times. The whole call is also held to `modelSummaryTimeoutMs` (default
 120,000 ms) from request to last chunk, so a model that streams slowly but steadily cannot hold the
@@ -377,7 +394,7 @@ summary either way.
 
 ## What a pass puts back
 
-Verbatim text the summary cannot carry is restored after it, under `## Restored after compaction`: the skills the conversation loaded (the `skill` tool's body, every page of it) and the files it read (the `read` tool's text), recorded as the calls finish in `WorkingState.restorable` and carried in the working-state snapshot. At most 8 skills at 5,000 tokens each (25,000 together) and 5 files at 5,000 tokens each (50,000 together), newest first, and no more than 5% (skills) and 10% (files) of the window. Instruction files and plan files (`plans/plan.md`) are skipped, a file written or edited after it was read is forgotten, and a failed call records nothing. A host adds a line of its own through `QueryParams.postCompactionContext` (asked once per pass; an error leaves it out) or, for a host-triggered pass, `CompactNowInput.restoreNote`; the CLI uses it for the plan. `compactNow` and `compactRegion` restore the same bodies from the span they summarise.
+Verbatim text the summary cannot carry is restored after it, under `## Restored after compaction`: the skills the conversation loaded (the `skill` tool's body, every page of it) and the files it read (the `read` tool's text), recorded as the calls finish in `WorkingState.restorable` and carried in the working-state snapshot. Two short pointers go with them: the tools the conversation called so far, as one line of names (cumulative across passes, at most 60 shown), and the project instruction files that stay whole after the summary, named but not repeated. At most 8 skills at 5,000 tokens each (25,000 together) and 5 files at 5,000 tokens each (50,000 together), newest first, and no more than 5% (skills) and 10% (files) of the window. Instruction files and plan files (`plans/plan.md`) are skipped, a file written or edited after it was read is forgotten, and a failed call records nothing. A host adds a line of its own through `QueryParams.postCompactionContext` (asked once per pass; an error leaves it out) or, for a host-triggered pass, `CompactNowInput.restoreNote`; the CLI uses it for the plan. `compactNow` and `compactRegion` restore the same bodies from the span they summarise.
 
 ### Loaded skills after a pass that clears or cuts
 
