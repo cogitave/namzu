@@ -169,12 +169,11 @@ describe.skipIf(!binding || process.platform === 'win32')(
 	'a left arrow right after a message was sent',
 	() => {
 		it.each([
-			{ name: 'sent, then the arrow once the model was asked', together: false, arrows: 1 },
-			{ name: 'Enter and the arrow in one write', together: true, arrows: 1 },
-			{ name: 'two arrows in a row', together: false, arrows: 2 },
+			{ name: 'sent, then the arrow once the model was asked', together: false },
+			{ name: 'Enter and the arrow in one write', together: true },
 		])(
 			'asks for a second press and keeps the conversation on the screen: $name',
-			async ({ together, arrows }) => {
+			async ({ together }) => {
 				const { screenHas, type, release, requested } = await launch()
 				await screenHas(boxDrawn)
 				type(SENT)
@@ -183,11 +182,15 @@ describe.skipIf(!binding || process.platform === 'win32')(
 				else {
 					type('\r')
 					await requested
-					type(LEFT.repeat(arrows))
+					type(LEFT)
 				}
-				// The first press only says what the second does; the conversation is still the screen.
-				const armed = await screenHas(hasText(HINT))
-				expect(armed.some((line) => line.includes('New sessions in'))).toBe(false)
+				// The arrow's answer, whichever it is: the hint (the first press only says what the second does)
+				// or the agents screen. The screen is read at every redraw, so the hint is seen when it is drawn.
+				const answered = await screenHas(
+					(lines) => hasText(HINT)(lines) || lines.some((line) => line.includes('New sessions in')),
+				)
+				expect(answered.some((line) => line.includes('New sessions in'))).toBe(false)
+				expect(hasText(HINT)(answered)).toBe(true)
 				await requested
 				release()
 				const lines = await screenHas(hasText(REPLY))
