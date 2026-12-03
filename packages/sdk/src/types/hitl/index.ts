@@ -123,6 +123,13 @@ export type HITLResumeDecision =
 			 * question.
 			 */
 			questionId?: string
+			/**
+			 * The person chose to talk the question over instead of answering
+			 * it. Nothing is picked (send `[]`); the tool tells the model not
+			 * to assume a choice and to take the person's next message as the
+			 * way forward.
+			 */
+			discuss?: true
 	  }
 	| { action: 'pause'; reason: string }
 	| { action: 'abort'; reason: string }
