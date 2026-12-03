@@ -1,12 +1,6 @@
 # Günlük Türkçe: bu satırların hiçbiri bir tetikleyiciyi KURMAMALI (öneri
 # olabilir). Tetikleyiciden söz etmek, onu sormak, alıntı, kod, yol ve olumsuz
 # fiil burada.
-yani mesela claude'da hypermode yazınca farklı bir şekilde gözüküyor
-hypermode nedir?
-hypermode nasıl çalışıyor?
-hypermode kelimesini yazınca ne oluyor
-hypermode modu açık mı?
-hypermode'u nasıl açarım
 bunu skill olarak kaydetme
 bunu skill olarak kaydetmeyin
 skill olarak kaydetmeden önce testleri çalıştır
