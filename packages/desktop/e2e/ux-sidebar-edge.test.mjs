@@ -8,16 +8,10 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir } from "./harness.mjs";
 
 const T = 60000;
-const SHOTS = resolve(process.env.SHOTS ?? join(tmpdir(), "ux-sidebar-edge"));
+const SHOTS = resolve(pictureDir(process.env.SHOTS, join(tmpdir(), "ux-sidebar-edge")));
 const RAIL = 48;
 const WIDTHS = [1280, 1000, 900, 760, 600];
 
@@ -85,7 +79,7 @@ const read = (w) =>
 	});
 const shot = async (w, name) => {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 };
 const toggle = (w) => w.page.getByRole("button", { name: "Toggle sidebar" });
 

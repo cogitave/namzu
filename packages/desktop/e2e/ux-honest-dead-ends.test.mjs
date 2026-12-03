@@ -3,28 +3,17 @@
 // Screenshots land in $NAMZU_E2E_SHOTS (default: a folder in the temp directory) and are looked at, not asserted.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DiskSessionLog, asSessionId, createUserMessage, generateMessageId, generateTurnId } from "@namzu/sdk";
-import {
-	answerDialogs,
-	createWorld,
-	dialogsSeen,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	send,
-} from "./harness.mjs";
+import { answerDialogs, createWorld, dialogsSeen, dispose, expect, launch, openProject, picture, pictureDir, relaunch, send } from "./harness.mjs";
 
 const T = 60000;
-const SHOTS = process.env.NAMZU_E2E_SHOTS ?? mkdtempSync(join(tmpdir(), "namzu-dead-ends-"));
-mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const SHOTS = pictureDir(process.env.NAMZU_E2E_SHOTS, join(tmpdir(), "namzu-dead-ends"));
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 
 function flow(name, options, body) {
 	test(name, { timeout: 180000 }, async () => {

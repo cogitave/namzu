@@ -7,15 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/hygiene-20261010/toasts-projects-pals");
@@ -71,7 +63,7 @@ async function shots(w, name, { widths = [1280, 900] } = {}) {
 			await resize(w, width, 800);
 			await setAppearance(w, scheme);
 			await settled(w);
-			await w.page.screenshot({ path: join(SHOTS, `${name}-${width}-${scheme}.png`) });
+			await picture(w.page, { path: join(SHOTS, `${name}-${width}-${scheme}.png`) });
 		}
 }
 

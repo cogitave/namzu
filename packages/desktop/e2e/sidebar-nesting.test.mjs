@@ -8,17 +8,10 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, send } from "./harness.mjs";
 
 const T = 60000;
-const SHOTS = resolve(process.env.SHOTS ?? join(tmpdir(), "sidebar-nesting"));
+const SHOTS = resolve(pictureDir(process.env.SHOTS, join(tmpdir(), "sidebar-nesting")));
 const CHATS = [{ match: /chat/, steps: [{ text: "Reply." }] }];
 const GROUP = "[data-project-group]";
 
@@ -75,7 +68,7 @@ async function shoot(w, state) {
 			).toHaveCount(0, {
 				timeout: T,
 			});
-			await w.page.screenshot({
+			await picture(w.page, {
 				path: join(SHOTS, `${state}-${width}-${mode}.png`),
 			});
 		}
@@ -229,7 +222,7 @@ test(
 			await shoot(w, "5-collapsed-again");
 			await first.locator(".sidebar-project-toggle").click();
 			await resize(w, 700);
-			await w.page.screenshot({ path: join(SHOTS, "6-narrow-700-dark.png") });
+			await picture(w.page, { path: join(SHOTS, "6-narrow-700-dark.png") });
 			const overflow = await w.page.evaluate(() => {
 				const s = document.querySelector(".sidebar-scroll");
 				return s.scrollWidth - s.clientWidth;

@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, openEngineView } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openEngineView, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/engines-20261009");
@@ -101,7 +101,7 @@ const alive = (pid) => {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 /** The model trigger is the composer's button that names the model (or, while one starts, says so). */

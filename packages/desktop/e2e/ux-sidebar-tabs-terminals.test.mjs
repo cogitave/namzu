@@ -5,17 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	dispose,
-	enableTerminalDebug,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, enableTerminalDebug, expect, launch, openProject, picture, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261009/sidebar-tabs-terminals");
@@ -40,7 +30,7 @@ function flow(name, options, body) {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 async function resize(w, width, height) {
