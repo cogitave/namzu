@@ -240,8 +240,7 @@ the app starts relying on is recorded for the guard below. It records, as read f
   provider's state and how it is connected, a Pal inbox message's phase and source, a live input's status, a
   saved memory's origin and state, an extension's state, a hook's state, origin and type, the engine browser's
   state, a scheduled job's state and who paused it, the schedule service's status, a changed file's status and a
-  background job's status. Each key is
-  `<method or notification>.<field path>`; `engine` names the source the members are read from; `members`
+  background job's status. Each key is `<method or notification>.<field path>`; `engine` names the source the members are read from; `members`
   is what that source holds; `tolerated` maps a member the reader deliberately does not handle to the reason
   its fallback is right.
 
@@ -270,9 +269,10 @@ builds it (`desktopServerExtensions` is the one place the table is assembled) an
 - each recorded closed set still has exactly the members recorded. The members are read from the engine's
   own declaration by `src/__fixtures__/enum-members.ts` (a type alias or interface property, following an
   alias into the file it imports), so there is no hand-typed copy to drift. A value the engine writes inline
-  gets a named type where the payload is built, so the compiler holds the values to it (the Pal inbox
-  source is `PalInboxSourceKind` in `src/pals/desktop-communication.ts`). A member added or removed fails with the field,
-  the source and what to do.
+  gets a named type where the payload is built (the Pal inbox source is `PalInboxSourceKind` in
+  `src/pals/desktop-communication.ts`, which each payload site `satisfies`): a value written at a site that is not
+  in the type fails to compile, and a member added to the type fails the test below. A member added or removed
+  fails with the field, the source and what to do.
 
 `packages/desktop/src/main/desktop-contract-enums.test.ts` is the other half. For each recorded set it sends
 every member through the Desktop reader in an otherwise valid payload: the reader must return the member as
@@ -280,8 +280,10 @@ itself, or the member must be listed under `tolerated` and the reader must be se
 `tolerated` entry fails too). It also sends a value that is in no list and requires that it does not come back
 as itself, so a reader that passed any string through cannot satisfy the first check. A new engine member
 therefore fails the engine test until it is recorded, and then fails the Desktop test until a reader handles it
-or the inventory tolerates it, with a reason. The map is not complete. These closed sets are read by Desktop and are **not** recorded, so a new member of
-any of them is not caught by either test:
+or the inventory tolerates it, with a reason.
+
+The map is not complete, and it was found by searching the readers, so it may miss a set. These closed sets are
+read by Desktop and are **not** recorded, so a new member of any of them is not caught by either test:
 
 - MCP server states and origins (`MCP_STATES`, `MCP_ORIGINS` in `src/main/operator.ts`, inside a private reader);
 - the Pal inbox start state and the other Pal communication fields besides the two recorded;
@@ -298,10 +300,16 @@ any of them is not caught by either test:
   cause, the model list view state, an input's window kind, the project compare operation
   (`src/main/project-compare.ts`) and the Pal computer outcome (`src/main/pal-computer-lines.ts`);
 - the outcome verdicts (`src/shared/outcome-protocol.ts`) and the terminal view's effort and engine ids
-  (`src/shared/terminal-view.ts`).
+  (`src/shared/terminal-view.ts`);
+- a history turn's status and a history tool call's status (`src/shared/history-work.ts`), a saved memory
+  change's outcome (`readSavedMemoryOutcome` in `src/shared/memory-protocol.ts`), a pull request's review state
+  (`src/main/operator.ts`), a model's group (`src/main/model-list-store.ts`), a file tool's write operation
+  (`WRITE_OPERATIONS` in `src/shared/tool-facts.ts`) and the effort lists in `src/main/operator.ts`.
 
-Each is either read inside a function with no small reader to call, or is a value Desktop itself writes back
-rather than one the engine sends. Moving one of them out into a reader and recording it is the way to bring it in.
+Some of these are read inside a function with no small reader to call, some are values Desktop writes back
+rather than ones the engine sends, and some have a small reader and simply are not recorded yet. Recording one
+means giving it a reader the test can call (if it has none), adding it to `enums` with its engine source, and a
+probe in `desktop-contract-enums.test.ts`.
 
 A failure states the rule: breaking for an already installed application means raise `DESKTOP_CONTRACT` (and
 record it in the inventory); additive means record the new value in the inventory. The failure prints the new
