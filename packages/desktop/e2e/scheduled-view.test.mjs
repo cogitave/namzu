@@ -19,6 +19,19 @@ import {
 } from "./harness.mjs";
 
 const T = 60000;
+// The flows read next runs and their order, which depend on the time of day. The seed and the engine run on
+// this instant: a Wednesday, 12:00 in Istanbul, far from every seeded schedule (08:30 weekdays, 02:00, Friday
+// 16:00), so the 30-minute script is the soonest by construction. A scratch run may override it to prove that.
+const CLOCK_AT = process.env.SCHED_CLOCK_AT ?? "2026-12-02T09:00:00Z";
+const CLOCK = join(desktopRoot, "e2e/engine-clock.cjs");
+const worldOpts = () => ({
+	seed: (w) => seed(w),
+	env: { NAMZU_E2E_CLOCK_PRELOAD: CLOCK, NAMZU_E2E_CLOCK_AT: CLOCK_AT },
+});
+const emptyOpts = () => ({
+	seed: (w) => seed(w, "empty"),
+	env: { NAMZU_E2E_CLOCK_PRELOAD: CLOCK, NAMZU_E2E_CLOCK_AT: CLOCK_AT },
+});
 const PHASE = process.env.SCHED_PHASE === "before" ? "before" : "after";
 const SHOTS = process.env.SCHED_SHOTS
 	? join(process.env.SCHED_SHOTS, PHASE)
@@ -34,6 +47,8 @@ function seed(world, mode) {
 	execFileSync(
 		process.execPath,
 		[
+			"--require",
+			CLOCK,
 			"--import",
 			"tsx",
 			join(desktopRoot, "e2e/scheduled-seed.ts"),
@@ -43,7 +58,7 @@ function seed(world, mode) {
 		],
 		{
 			cwd: join(desktopRoot, "../cli"),
-			env: { PATH: process.env.PATH, HOME: world.osHome, NAMZU_NETWORK: "off" },
+			env: { PATH: process.env.PATH, HOME: world.osHome, NAMZU_NETWORK: "off", NAMZU_E2E_CLOCK_AT: CLOCK_AT },
 			stdio: "pipe",
 		},
 	);
@@ -118,7 +133,7 @@ test("before: the app without the Scheduled screen, with a fixture home of five 
 	skip: PHASE !== "before",
 	timeout: 600000,
 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w) });
+	const world = await createWorld(worldOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -158,7 +173,7 @@ test("the list: five tasks as cards, the sidebar mark, and a clean layout at 144
 	skip: PHASE === "before",
 	timeout: 600000,
 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w) });
+	const world = await createWorld(worldOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -203,7 +218,7 @@ test("the list: five tasks as cards, the sidebar mark, and a clean layout at 144
 });
 
 test("search, filter, sort and the hidden completed line", { skip: PHASE === "before", timeout: 600000 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w) });
+	const world = await createWorld(worldOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -232,7 +247,7 @@ test("search, filter, sort and the hidden completed line", { skip: PHASE === "be
 });
 
 test("the detail page: runs, history, instructions and the details column", { skip: PHASE === "before", timeout: 600000 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w) });
+	const world = await createWorld(worldOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -269,7 +284,7 @@ test("the detail page: runs, history, instructions and the details column", { sk
 });
 
 test("pause, resume and delete go through the engine's own rules", { skip: PHASE === "before", timeout: 600000 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w) });
+	const world = await createWorld(worldOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -304,7 +319,7 @@ test("pause, resume and delete go through the engine's own rules", { skip: PHASE
 });
 
 test("edit, Set up manually and the templates show the terminal text, and say it is for now", { skip: PHASE === "before", timeout: 600000 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w) });
+	const world = await createWorld(worldOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -334,7 +349,7 @@ test("edit, Set up manually and the templates show the terminal text, and say it
 });
 
 test("the empty state: stopwatch, Set up manually, six templates, the New task menu", { skip: PHASE === "before", timeout: 600000 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w, "empty") });
+	const world = await createWorld(emptyOpts());
 	let failed = true;
 	try {
 		await launch(world);
@@ -363,7 +378,7 @@ test("the empty state: stopwatch, Set up manually, six templates, the New task m
 });
 
 test("Create with Namzu opens a conversation with the request waiting, unsent", { skip: PHASE === "before", timeout: 600000 }, async () => {
-	const world = await createWorld({ seed: (w) => seed(w, "empty") });
+	const world = await createWorld(emptyOpts());
 	let failed = true;
 	try {
 		await launch(world);
