@@ -142,15 +142,15 @@ describe('what counts as relief', () => {
 	})
 
 	it('refuses a POSITIVE shed too small to change the provider verdict', async () => {
-		// Many short turns: a forced pass genuinely sheds something, but
+		// Many short turns: a forced pass genuinely sheds something (the summary and its notes cost part of it), but
 		// only a few hundred characters — nowhere near enough to move a
 		// prompt the provider has already rejected. Any positive shed used
 		// to count, so the caller retried and burned a whole model call to
 		// be told the same thing.
 		const messages: Message[] = [createSystemMessage('floor')]
 		for (let i = 0; i < 14; i++) {
-			messages.push(createUserMessage(`u${i} ${bulk(30)}`))
-			messages.push(createAssistantMessage(`a${i} ${bulk(30)}`))
+			messages.push(createUserMessage(`u${i} ${bulk(100)}`))
+			messages.push(createAssistantMessage(`a${i} ${bulk(100)}`))
 		}
 		const before = messages.reduce(
 			(sum, m) => sum + (typeof m.content === 'string' ? m.content.length : 0),

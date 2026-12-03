@@ -6,6 +6,7 @@ import {
 	compactRegion,
 } from '../../compaction/manual.js'
 import { readFoldedHistory } from '../../manager/session/turn-recorder.js'
+import { DiskSessionLog } from '../../store/session-log/index.js'
 import { NamzuError } from '../../types/errors/index.js'
 import type { MessageId, SessionId } from '../../types/ids/index.js'
 import type { Message } from '../../types/message/index.js'
@@ -55,6 +56,8 @@ export async function compactSession(
 		const ids = new Map<Message, MessageId>()
 		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
 		const result = await compactNow({
+			// The session's own file, so the summary says where exact text is stored.
+			...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
 			...input,
 			messages: history.map((entry) => entry.message),
 			...(hooks ? { hooks: { ...hooks, sessionId, trigger } } : {}),
@@ -141,6 +144,8 @@ export async function compactSessionRange(
 		const ids = new Map<Message, MessageId>()
 		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
 		const result = await compactRegion({
+			// The session's own file, so the summary says where exact text is stored.
+			...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
 			...input,
 			messages: history.map((entry) => entry.message),
 			start,
