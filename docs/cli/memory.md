@@ -162,7 +162,12 @@ memory instead of a duplicate, the removal of a memory found wrong, and a check
 of a recalled memory against the current code before acting on it. When the
 person says "remember", the model saves it; when the repository already records
 the thing, it saves only what was surprising or non-obvious about it. When the
-person says "forget", it finds the memory and removes it. A session that
+person says "forget", it finds the memory and removes it (archives or deletes
+it) in the same turn and says which note it removed. In a session that defers
+tool schemas, `save_memory`, `update_memory` and `search_memory` are loaded from
+the first request, so the first save or forget needs no `search_tools` step;
+`read_memory` and `delete_memory` stay deferred (the prompt names both), and
+`delete_memory` still asks for approval. A session that
 withholds `save_memory` gets no such section. A
 sub-agent that holds `save_memory` gets the same section in its own prompt (with
 progress belonging in the conversation, since a sub-agent has no task list).

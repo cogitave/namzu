@@ -60,11 +60,15 @@ const core = [
 	// Reading a page is the first step of most web work, so it rides every request
 	// where web fetch is on (these sessions turn it on).
 	'web_fetch',
+	// Saving and forgetting are a request of one turn; delete_memory stays behind a search.
+	'save_memory',
+	'update_memory',
+	'search_memory',
 ]
 // Deferred by default: named in the catalogue, loaded through search_tools.
 const deferredByDefault = [
 	'web_search',
-	'save_memory',
+	'delete_memory',
 	'task_create',
 	'task_list',
 	'monitor',
@@ -448,15 +452,10 @@ describe('explicit tool loading reaches the real session and query', () => {
 	})
 
 	it.each(['plan', 'strict', 'explicit deny', 'explicit allow'] as const)(
-		'keeps %s permission enforcement after a memory tool is loaded',
+		'keeps %s permission enforcement on a memory save',
 		async (policy) => {
 			mockProvider((_request, index) => {
-				if (index === 0)
-					return response({
-						name: 'search_tools',
-						input: { query: 'save_memory' },
-					})
-				if (index === 1) return response({ name: 'save_memory', input: save })
+				if (index === 0) return response({ name: 'save_memory', input: save })
 				return response()
 			})
 			const session = await open({
@@ -475,23 +474,23 @@ describe('explicit tool loading reaches the real session and query', () => {
 					permissionMode: policy === 'plan' || policy === 'strict' ? policy : 'auto',
 				}))
 					events.push(event)
-				expect(requests, JSON.stringify(events)).toHaveLength(3)
-				expect(names(requests[0])).not.toContain('save_memory')
-				expect(names(requests[1])).toContain('save_memory')
+				expect(requests, JSON.stringify(events)).toHaveLength(2)
+				// The memory tools ride the first request: no search comes before a save.
+				expect(names(requests[0])).toContain('save_memory')
 				// With no stateRoot option the session keeps memory in the application
 				// home, partitioned by the directory's Project. The positive allow case
 				// proves this is the store the tool actually uses.
 				const memories = await sessionMemoryStore(cwd).list()
 				if (policy === 'explicit allow') {
-					expect(JSON.stringify(requests[2].messages)).toContain('Memory saved:')
+					expect(JSON.stringify(requests[1].messages)).toContain('Memory saved:')
 					expect(memories.totalCount).toBe(1)
 					expect(memories.entries[0]).toMatchObject({
 						title: save.title,
 						summary: save.summary,
 					})
 				} else {
-					expect(JSON.stringify(requests[2].messages)).toMatch(/refus|denied/i)
-					expect(JSON.stringify(requests[2].messages)).not.toContain('Memory saved:')
+					expect(JSON.stringify(requests[1].messages)).toMatch(/refus|denied/i)
+					expect(JSON.stringify(requests[1].messages)).not.toContain('Memory saved:')
 					expect(memories).toEqual({ entries: [], totalCount: 0 })
 				}
 			} finally {
