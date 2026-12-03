@@ -107,13 +107,17 @@ test("the page is opened and read", { timeout: 30000 }, async () => {
 	assert.equal(await evaluate("c1", tab, "document.title"), "Fixture");
 });
 
-test("the picture of a page that is not on screen comes back as a PNG", { timeout: 30000 }, async () => {
+test("the picture of a page that is not on screen comes back as a PNG, every time it is asked for", { timeout: 30000 }, async () => {
 	// (Playwright starts Electron with a debugging port of its own, so "the app opens none" is checked by
 	// the source: nothing under src/main adds the switch.)
-	// The picture of a page that is not on screen. Chromium takes about four seconds over the first one of a
-	// view that has never been shown (it waits for a frame); the test's own timeout covers that.
-	const shot = await cdp("c1", tab, "Page.captureScreenshot", { format: "png" });
-	assert.equal(shot.ok, true, JSON.stringify(shot).slice(0, 200));
-	assert.equal(Buffer.from(shot.value.data, "base64").subarray(1, 4).toString(), "PNG");
+	// The agent's tab is in the window but hidden. Chromium's own screenshot of a hidden view answers the
+	// first time after about four seconds and then not at all, so the relay takes the picture through
+	// Electron's capture; a second and a clipped picture prove the tab keeps answering.
+	for (const params of [{ format: "png" }, { format: "png" }, { format: "jpeg", quality: 50, clip: { x: 0, y: 0, width: 200, height: 100, scale: 1 } }]) {
+		const shot = await cdp("c1", tab, "Page.captureScreenshot", params);
+		assert.equal(shot.ok, true, JSON.stringify(shot).slice(0, 200));
+		const bytes = Buffer.from(shot.value.data, "base64");
+		if (params.format === "png") assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+		if (params.format === "jpeg") assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+	}
 });
-

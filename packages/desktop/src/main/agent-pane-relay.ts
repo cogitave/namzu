@@ -133,6 +133,47 @@ interface Driven {
 	onDetach: (...args: unknown[]) => void
 }
 
+interface PictureRequest {
+	format: 'png' | 'jpeg'
+	quality: number
+	rect?: { x: number; y: number; width: number; height: number }
+}
+
+/**
+ * A screenshot call Electron's capture can answer as it is: PNG or JPEG of the viewport or a clip at
+ * scale 1. Anything else (WebP, a page beyond the viewport, a scaled clip) stays a protocol call.
+ */
+function pictureRequest(
+	params: Record<string, unknown> | undefined,
+	contents: WebContents,
+): PictureRequest | undefined {
+	if (typeof contents.capturePage !== 'function') return undefined
+	const format = params?.format ?? 'png'
+	if (format !== 'png' && format !== 'jpeg') return undefined
+	if (params?.captureBeyondViewport === true) return undefined
+	const quality =
+		typeof params?.quality === 'number' && params.quality >= 0 && params.quality <= 100
+			? Math.round(params.quality)
+			: 90
+	const clip = asObject(params?.clip)
+	if (!clip) return { format, quality }
+	const { x, y, width, height, scale } = clip
+	if (scale !== undefined && scale !== 1) return undefined
+	if (![x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n)))
+		return undefined
+	if ((width as number) <= 0 || (height as number) <= 0) return undefined
+	return {
+		format,
+		quality,
+		rect: {
+			x: Math.round(x as number),
+			y: Math.round(y as number),
+			width: Math.max(1, Math.round(width as number)),
+			height: Math.max(1, Math.round(height as number)),
+		},
+	}
+}
+
 // ---- What may be called -------------------------------------------------------------------------
 
 /** Domains whose methods are all open, bar the exceptions in `REFUSED`. */
@@ -653,7 +694,13 @@ export class AgentPaneRelay {
 			method === 'Page.captureScreenshot'
 				? (this.deps.screenshotMs ?? SCREENSHOT_MS)
 				: (this.deps.callMs ?? CALL_MS)
-		const result = await this.send(record, method, screened.params, sessionId, timeout)
+		const picture =
+			method === 'Page.captureScreenshot' && !sessionId
+				? pictureRequest(screened.params, record.tab.contents)
+				: undefined
+		const result = picture
+			? await this.capture(record, picture, timeout)
+			: await this.send(record, method, screened.params, sessionId, timeout)
 		if (method === 'Page.addScriptToEvaluateOnNewDocument') {
 			const identifier = asObject(result)?.identifier
 			if (typeof identifier === 'string') record.scripts.add(identifier)
@@ -665,6 +712,49 @@ export class AgentPaneRelay {
 		let total = 0
 		for (const record of this.driven.get(conversationId)?.values() ?? []) total += record.inFlight
 		return total
+	}
+
+	/**
+	 * The picture of a tab's page, taken by Electron's own capture. An agent's tab sits in the window
+	 * hidden, and Chromium's protocol screenshot of a hidden view waits for a frame the view does not
+	 * produce (the first one answers after about four seconds, the next ones not at all). `stayHidden`
+	 * and `stayAwake` take the picture without showing the view or moving focus.
+	 */
+	private async capture(
+		record: Driven,
+		request: PictureRequest,
+		timeoutMs: number,
+	): Promise<unknown> {
+		record.inFlight++
+		record.host.setWorking(record.conversationId, record.tab.id, true)
+		let timer: ReturnType<typeof setTimeout> | undefined
+		let cancel: ((error: RelayError) => void) | undefined
+		try {
+			const taken = record.tab.contents
+				.capturePage(request.rect, { stayHidden: true, stayAwake: true })
+				.then((image) => {
+					if (image.isEmpty()) throw new RelayError('cdp-error', 'The page has no picture to give.')
+					const bytes = request.format === 'jpeg' ? image.toJPEG(request.quality) : image.toPNG()
+					return { data: bytes.toString('base64') }
+				})
+			const limit = new Promise<never>((_resolve, reject) => {
+				cancel = reject
+				record.pending.add(reject)
+				timer = setTimeout(
+					() => reject(new RelayError('timeout', 'The page did not answer in time.')),
+					timeoutMs,
+				)
+			})
+			return await Promise.race([taken, limit])
+		} catch (error) {
+			if (error instanceof RelayError) throw error
+			throw new RelayError('cdp-error', error instanceof Error ? error.message : 'The call failed.')
+		} finally {
+			if (timer) clearTimeout(timer)
+			if (cancel) record.pending.delete(cancel)
+			record.inFlight--
+			if (record.inFlight === 0) record.host.setWorking(record.conversationId, record.tab.id, false)
+		}
 	}
 
 	private async send(

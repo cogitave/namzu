@@ -1,6 +1,4 @@
 {
  "_comment": "Files whose flows were red when the suite first ran in CI. They do not run in the gate; each is fixed at its cause and removed from this list. See e2e/README.md.",
- "files": {
-  "agent-pane-screenshot.test.mjs": "1 flow, split out of agent-pane-relay.test.mjs so its other seven flows run: Page.captureScreenshot of an agent tab that has never been shown does not answer within the test's 30 s on a CI runner (software-rendered Xvfb, no GPU); the relay's own screenshot limit is also 30 s (SCREENSHOT_MS). The page opens, loads and answers every other call. Whether Chromium waits for a compositor frame that a never-shown view does not produce here, or the view needs to be attached for the picture, is not found yet"
- }
+ "files": {}
 }
