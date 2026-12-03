@@ -199,4 +199,36 @@ describe('a stale tab closed by another flow', () => {
 		expect(settled).toBe(true)
 		expect(retiring.size).toBe(0)
 	})
+
+	it('waits for a close another flow has in flight on the same tab when asked to settle', async () => {
+		const retiring = new Set<string>()
+		const inFlight = new Map<string, Promise<unknown>>()
+		let finish: () => void = () => undefined
+		const closing = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const base = {
+			stale: ['a'],
+			reader: { draft: async () => '', attachments: async () => [] },
+			retiring,
+			holds: () => true,
+			inFlight,
+		}
+		const first = retireStaleTabs({ ...base, close: () => closing })
+		for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+		let second = false
+		const overlapping = retireStaleTabs({
+			...base,
+			close: async () => undefined,
+			settle: true,
+		}).then(() => {
+			second = true
+		})
+		for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+		expect(second).toBe(false)
+		finish()
+		await Promise.all([first, overlapping])
+		expect(second).toBe(true)
+		expect(inFlight.size).toBe(0)
+	})
 })

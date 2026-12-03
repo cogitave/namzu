@@ -66,8 +66,10 @@ export async function closableStaleTabs(
  * A caller that is about to hand the composer to the person passes `settle`: a close in flight holds
  * the pane still and refuses typing until the host has answered, so a composer shown before that
  * lands would take the first keystrokes and lose them. With `settle` the promise resolves once every
- * close it started has settled. A close waits for the operations in flight in its pane, so a caller
- * inside one must not await it.
+ * close it started has settled, and also for a close another flow already has in flight on one of
+ * the same tabs (`inFlight` maps a tab to the flow retiring it), so an overlapping flow does not
+ * report the pane settled while the first flow's close is still holding it. A close waits for the
+ * operations in flight in its pane, so a caller inside one must not await it.
  */
 export async function retireStaleTabs(options: {
 	stale: readonly string[]
@@ -76,20 +78,41 @@ export async function retireStaleTabs(options: {
 	holds: (id: string) => boolean
 	close: (id: string) => Promise<unknown>
 	settle?: boolean
+	inFlight?: Map<string, Promise<unknown>>
 }): Promise<void> {
+	const others = options.settle
+		? options.stale.flatMap((id) => {
+				const flow = options.retiring.has(id) ? options.inFlight?.get(id) : undefined
+				return flow ? [flow] : []
+			})
+		: []
 	const mine = options.stale.filter((id) => !options.retiring.has(id) && options.holds(id))
 	for (const id of mine) options.retiring.add(id)
+	let finish: () => void = () => undefined
+	const flow = new Promise<void>((resolve) => {
+		finish = resolve
+	})
+	for (const id of mine) options.inFlight?.set(id, flow)
+	const leave = (id: string) => {
+		options.retiring.delete(id)
+		if (options.inFlight?.get(id) === flow) options.inFlight.delete(id)
+	}
 	let closable: string[] = []
 	try {
 		closable = await closableStaleTabs(mine, options.reader, options.holds)
+	} catch (failure) {
+		finish()
+		throw failure
 	} finally {
-		for (const id of mine) if (!closable.includes(id)) options.retiring.delete(id)
+		for (const id of mine) if (!closable.includes(id)) leave(id)
 	}
 	const closes = closable.map((id) =>
 		options
 			.close(id)
 			.catch(() => undefined)
-			.finally(() => options.retiring.delete(id)),
+			.finally(() => leave(id)),
 	)
-	if (options.settle) await Promise.all(closes)
+	const all = Promise.all(closes).then(finish, finish)
+	if (options.settle)
+		await Promise.all([all, ...others.map((other) => other.catch(() => undefined))])
 }
