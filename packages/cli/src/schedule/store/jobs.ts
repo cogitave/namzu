@@ -27,6 +27,8 @@ import {
 	readVersioned,
 	writeJsonAtomic,
 } from './atomic.js'
+import { notesPath } from './notes.js'
+import { pendingEditPath } from './pending-edit.js'
 import { scriptStatePath } from './script-state.js'
 
 export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -333,5 +335,7 @@ export function deleteJob(paths: SchedulePaths, id: string): void {
 	rmSync(paths.claimsOf(id), { recursive: true, force: true })
 	rmSync(paths.watchEventsOf(id), { recursive: true, force: true })
 	rmSync(scriptStatePath(paths, id), { force: true })
+	rmSync(notesPath(paths, id), { force: true })
+	rmSync(pendingEditPath(paths, id), { force: true })
 	rmSync(join(paths.root, 'session-deliveries', id), { recursive: true, force: true })
 }

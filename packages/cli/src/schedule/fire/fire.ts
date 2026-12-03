@@ -75,8 +75,11 @@ import { verifyScheduledScript } from '../script-check.js'
 import { scriptShellUnavailableReason } from '../script-shell.js'
 
 const POWERSHELL_TOO_LONG = `the powershell script is longer than ${POWERSHELL_MAX_SCRIPT_CHARS} characters, which one PowerShell process cannot be given; edit the job and confirm it again`
+import { notesBlock } from '../notes-block.js'
 import { computeProjectDigest, projectDigestChanges } from '../store/digest.js'
+import { appendHistory } from '../store/history.js'
 import { confirmationHolds, readJob } from '../store/jobs.js'
+import { takeNotes } from '../store/notes.js'
 import { readScriptState } from '../store/script-state.js'
 import {
 	type GateSkipKind,
@@ -764,6 +767,30 @@ export async function runFire(
 	let failed: string | null = null
 	let stopReason: string | undefined
 	let handedBack: HandBack | undefined
+	// The notes a person left for this run, read now and consumed unless sticky. They are
+	// quoted data beside the confirmed prompt, never part of it or of its digest; a failure to
+	// read them never stops the run.
+	let notesText: string | undefined
+	try {
+		const notes = takeNotes(paths, job.id)
+		notesText = notesBlock(notes)
+		for (const note of notes) {
+			const findings = scanSchedulePrompt(note.text)
+			if (findings.length > 0) warnings.push(...findings.map((f) => `note ${note.id}: ${f}`))
+			appendHistory(paths, job.id, {
+				v: 1,
+				kind: 'job',
+				at: now().toISOString(),
+				action: 'note-used',
+				by: 'scheduler',
+				detail: `note ${note.id} (left from ${note.surface}) read by run ${args.runId}${note.sticky ? ', kept' : ''}`,
+			})
+		}
+	} catch (error) {
+		warnings.push(
+			`notes for this run could not be read: ${error instanceof Error ? error.message : String(error)}`,
+		)
+	}
 	const consume = async (stream: AsyncIterable<AgentEvent>): Promise<void> => {
 		paused = null
 		failed = null
@@ -815,6 +842,7 @@ export async function runFire(
 					...(wakeGateContext !== undefined ? { wakeGateContext } : {}),
 					...(gateOutput !== undefined ? { gateOutput } : {}),
 					...(watchEvent !== undefined ? { watchEvent } : {}),
+					...(notesText !== undefined ? { notes: notesText } : {}),
 				}),
 				...(model.effort ? { effort: model.effort as never } : {}),
 				// The user's `hypermode` key reaches a scheduled run: a run that

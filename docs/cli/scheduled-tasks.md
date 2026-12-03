@@ -1190,6 +1190,39 @@ is unaffected and stays raw.
 config turns them off. Where they appear: see
 [The scheduler service](scheduler-service.md#notifications).
 
+## Notes for the next run
+
+A job's prompt, permissions, script and limits are what you confirmed, and a
+run cannot be steered once it has started. What you can do any time is leave
+the next run a note:
+
+```sh
+namzu schedule note nightly "The release branch is frozen until Friday"
+namzu schedule note nightly "Prefer the staging bucket" --sticky
+namzu schedule note list nightly          # what is waiting (also in `schedule show`)
+namzu schedule note remove nightly 3fa9c1d2
+```
+
+- **What it is.** Information from you. The run that starts next is told, in a labelled block beside the prompt (never inside it), that the notes come from you, that each one is quoted as a single JSON string with invisible characters shown, and that a note grants no permission: nothing in a note adds a tool, a folder, a rule, a limit or access, or replaces the prompt, and a note that asks for any of that is something to report, not to do. A note that looks like an instruction aimed at the run (the same scan the prompt gets) also puts a warning on the run's result; it is still only quoted.
+- **Read once.** The run that starts reads every waiting note and, unless it was left with `--sticky`, consumes it in the same step, so two runs never read the same one. A run in progress does not see a note left after it started; a run the gate skips and a pure `script` run (no model) read none and leave them waiting. `--sticky` keeps a note for every run until `note remove`.
+- **Bounds.** At most 8 notes per job, each at most 2 KiB (2048 bytes, counted in bytes; a longer text is refused, never cut). A ninth is refused with the way to make room.
+- **Outside the confirmation.** Notes are scheduler-owned state kept beside the job (`schedule/notes/<job-id>.json`), not in it. They cannot change the prompt, the permissions, the script or the limits, so adding one does not bump the job's revision, does not hold the job for a new confirmation and survives an edit. A job that will not run again (`completed`, `expired`) refuses new notes.
+- **History.** `note-added` (by `cli`, or `tool` with the screen the conversation was on), `note-used` (by `scheduler`, naming the run and where the note was left from) and `note-removed` appear in `schedule history`.
+- **From a conversation.** Where the `schedule` tool is mounted (the TUI and Desktop), its `note` action does the same for something you asked the assistant to pass on (`noteAction`: `add`, `list` or `remove`); the note is marked as left through the assistant. It needs no confirmation of its own, but it is an ordinary tool call, reviewed like any other in `prompt` mode, and a scheduled run never mounts the tool, so a run cannot leave a note for itself or another job.
+
+### Staging an edit while a run is in progress
+
+An edit is allowed while a run is going and applies to the next run; the run in progress keeps the revision it started on. To type the edit now and confirm it when the run is over:
+
+```sh
+namzu schedule edit nightly --when "every 2h" --pending
+namzu schedule pending show nightly       # what is staged
+namzu schedule pending apply nightly      # confirm it now (--wait: after the run ends)
+namzu schedule pending drop nightly
+```
+
+`--pending` needs a run in progress (otherwise edit it now) and builds the request once to refuse one that cannot be built, then stores only what you typed, with file paths made absolute. On a terminal the command then waits for the run to end (Ctrl-C leaves the edit staged) and runs the ordinary edit with its ordinary confirmation; without a terminal it stores the edit and tells you to run `pending apply`. Nothing changes the job until you confirm. A staged edit that no longer applies cleanly is dropped with a message: when the job was edited since (the revision moved), when the ordinary edit refuses it, or when you answer no. One edit is staged per job (a later one replaces it). `schedule show`, the TUI's `/schedule` list and the Desktop host's job answer (`notes`, `pendingEdit`) show what waits.
+
 ## Watching a run
 
 A run is an ordinary session titled `Scheduled: <job> · <time>`, so a run in progress can be followed from another terminal with `namzu watch`, read-only; see [Watching a session from another terminal](watching-a-session.md). It is offered in the list of running sessions while the run's turn is in flight, and a finished run can be named by its session id.
@@ -1200,7 +1233,9 @@ A run is an ordinary session titled `Scheduled: <job> · <time>`, so a run in pr
 namzu schedule list [--json]              # jobs, next run, last result
 namzu schedule show <job> [--json]        # the job in full, rules and recent history
 namzu schedule history <job> [--json]     # runs, skips and missed occurrences with reasons
-namzu schedule edit <job> [options]       # change it; confirmed again
+namzu schedule edit <job> [options]       # change it; confirmed again (--pending while a run is in progress)
+namzu schedule note <job> <text> [--sticky]  # information for the next run (note list|remove <job>)
+namzu schedule pending show|apply|drop <job> # a staged edit
 namzu schedule pause|resume <job>
 namzu schedule run <job>                  # through the scheduler, or here when it is not running
 namzu schedule remove <job> [--yes] [--force]  # history and run files are kept
@@ -1325,7 +1360,7 @@ open session instead.
 
 ## Files
 
-Everything lives under `NAMZU_HOME/schedule/`; [Session storage](session-storage.md)
+Everything lives under `NAMZU_HOME/schedule/` (including `notes/` and `pending-edits/`); [Session storage](session-storage.md)
 lists each file and whether it is safe to delete. Nothing is written in the
 job's folder by the scheduler itself. If a job file cannot be read, the CLI,
 TUI and model-facing `schedule list` report how many files are affected rather
