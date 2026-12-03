@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-03
+- **Update** [Desktop](cli/desktop.md): a Changes-pane read (branches, commits, changes, a file's diff) that runs past its ten-second bound is answered by the host as `{ op: 'slow' }` instead of a rejected call, so it is not logged as a host error; the pane shows the same sentence and asks again on refresh. `.changeset/desktop-compare-slow-quiet.md`.
 - **Update** [Workspaces](cli/workspaces.md): a `←` pressed on the empty box while a reply is running, or within 2 seconds of sending a message, only arms ("Press ← again to open agents") instead of opening the agents screen, which had taken the conversation off the screen under a turn that was starting. `.changeset/cli-left-arrow-after-send.md`.
 - **Update** [Desktop](cli/desktop.md#the-pane-grid): a project row clicked right after a restart waits until the project's conversations are listed, so it reuses the empty conversation instead of making a second one. `.changeset/desktop-project-row-after-restart.md`.
 - **Update** [Desktop](cli/desktop.md#operator-flow): a conversation whose reply was cut off by closing the app reads "Stopped because Namzu was closed." also when the engine host went away before it wrote a stop (the next start closes the turn as failed), where it read "This reply could not finish." `.changeset/desktop-closed-reply-says-why.md`.
