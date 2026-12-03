@@ -231,7 +231,7 @@ export function paletteFor(
 		branch: c(t.accent.system),
 		warn: c(t.status.warn),
 		danger: c(t.status.error),
-		navigate: c(t.accent.trigger),
+		navigate: c(t.accent.navigate),
 		resize: c(t.accent.hypermode),
 	}
 }
