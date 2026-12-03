@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { ImageAttachment } from '@namzu/sdk'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { formatSize, shortFileName } from '../shared/format-size.js'
 import type { AttachmentInput, AttachmentView } from '../shared/protocol.js'
 
@@ -30,16 +31,17 @@ export const ATTACHMENT_TOTAL_MESSAGE = `Attachments can add up to ${formatSize(
 
 export function admitAttachment(file: AttachmentInput): AdmittedAttachment {
 	if (!file || typeof file.name !== 'string' || !(file.bytes instanceof Uint8Array))
-		throw new Error('Choose an image or a text file.')
+		throw new ExpectedHostAnswer('Choose an image or a text file.')
 	const name =
 		Array.from(basename(file.name), (char) =>
 			char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? ' ' : char,
 		)
 			.join('')
 			.slice(0, 180) || 'Attached file'
-	if (!file.bytes.byteLength) throw new Error(`${quoted(name)} is empty. Choose another file.`)
+	if (!file.bytes.byteLength)
+		throw new ExpectedHostAnswer(`${quoted(name)} is empty. Choose another file.`)
 	if (file.bytes.byteLength > MAX_ATTACHMENT_BYTES)
-		throw new Error(TOO_BIG(name, file.bytes.byteLength))
+		throw new ExpectedHostAnswer(TOO_BIG(name, file.bytes.byteLength))
 	const bytes = Buffer.from(file.bytes)
 	let mediaType: string | undefined
 	if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
@@ -67,20 +69,20 @@ export function admitAttachment(file: AttachmentInput): AdmittedAttachment {
 		}
 	}
 	if (bytes.byteLength > MAX_TEXT_BYTES)
-		throw new Error(
+		throw new ExpectedHostAnswer(
 			`${quoted(name)} is ${formatSize(bytes.byteLength)}. Text files can be up to ${formatSize(MAX_TEXT_BYTES)}. Choose a smaller file.`,
 		)
 	let text: string
 	try {
 		text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 	} catch {
-		throw new Error(NOT_ATTACHABLE(name))
+		throw new ExpectedHostAnswer(NOT_ATTACHABLE(name))
 	}
 	if (
 		bytes.some((byte) => byte < 32 && ![9, 10, 13].includes(byte)) ||
 		bytes.subarray(0, 5).toString('ascii') === '%PDF-'
 	)
-		throw new Error(NOT_ATTACHABLE(name))
+		throw new ExpectedHostAnswer(NOT_ATTACHABLE(name))
 	return {
 		view: { id: randomUUID(), name, kind: 'text', size: bytes.byteLength, mediaType: 'text/plain' },
 		text,
@@ -103,7 +105,8 @@ export function admitRecording(input: unknown): AdmittedAttachment {
 		throw new Error('Invalid recording.')
 	if (typeof raw.text !== 'string' || !raw.text) throw new Error('Invalid recording.')
 	const textBytes = Buffer.byteLength(raw.text, 'utf8')
-	if (textBytes > MAX_RECORDING_TEXT_BYTES) throw new Error('This recording is too long to attach.')
+	if (textBytes > MAX_RECORDING_TEXT_BYTES)
+		throw new ExpectedHostAnswer('This recording is too long to attach.')
 	if (!Array.isArray(raw.images) || raw.images.length > MAX_RECORDING_IMAGES)
 		throw new Error('Invalid recording.')
 	let imageBytes = 0
@@ -121,7 +124,7 @@ export function admitRecording(input: unknown): AdmittedAttachment {
 		images.push({ type: 'image', data, mediaType: 'image/jpeg' })
 	}
 	if (imageBytes > MAX_RECORDING_IMAGE_BYTES)
-		throw new Error('This recording is too large to attach.')
+		throw new ExpectedHostAnswer('This recording is too large to attach.')
 	return {
 		view: {
 			id: randomUUID(),
@@ -139,16 +142,16 @@ export function admitRecording(input: unknown): AdmittedAttachment {
 
 export function validateAttachmentBatch(all: readonly AdmittedAttachment[]): void {
 	if (all.filter((file) => file.recording).length > 1)
-		throw new Error('A message can carry one screen recording.')
+		throw new ExpectedHostAnswer('A message can carry one screen recording.')
 	const files = all.filter((file) => !file.recording)
-	if (files.length > MAX_ATTACHMENT_COUNT) throw new Error(ATTACHMENT_COUNT_MESSAGE)
+	if (files.length > MAX_ATTACHMENT_COUNT) throw new ExpectedHostAnswer(ATTACHMENT_COUNT_MESSAGE)
 	if (files.reduce((total, file) => total + file.view.size, 0) > MAX_ATTACHMENT_BYTES)
-		throw new Error(ATTACHMENT_TOTAL_MESSAGE)
+		throw new ExpectedHostAnswer(ATTACHMENT_TOTAL_MESSAGE)
 	if (
 		files.reduce((total, file) => total + (file.view.kind === 'text' ? file.view.size : 0), 0) >
 		MAX_TOTAL_TEXT_BYTES
 	)
-		throw new Error(
+		throw new ExpectedHostAnswer(
 			`Attached text can add up to ${formatSize(MAX_TOTAL_TEXT_BYTES)} per message. Remove a file or choose a smaller one.`,
 		)
 }
@@ -157,8 +160,10 @@ export async function readChosenFile(path: string): Promise<AttachmentInput> {
 	const file = await open(path, 'r')
 	try {
 		const info = await file.stat()
-		if (!info.isFile()) throw new Error(`${quoted(basename(path))} isn’t a file. Choose a file.`)
-		if (info.size > MAX_ATTACHMENT_BYTES) throw new Error(TOO_BIG(basename(path), info.size))
+		if (!info.isFile())
+			throw new ExpectedHostAnswer(`${quoted(basename(path))} isn’t a file. Choose a file.`)
+		if (info.size > MAX_ATTACHMENT_BYTES)
+			throw new ExpectedHostAnswer(TOO_BIG(basename(path), info.size))
 		const buffer = Buffer.alloc(MAX_ATTACHMENT_BYTES + 1)
 		let size = 0
 		while (size < buffer.length) {
@@ -166,7 +171,7 @@ export async function readChosenFile(path: string): Promise<AttachmentInput> {
 			if (!read.bytesRead) break
 			size += read.bytesRead
 		}
-		if (size > MAX_ATTACHMENT_BYTES) throw new Error(TOO_BIG(basename(path), size))
+		if (size > MAX_ATTACHMENT_BYTES) throw new ExpectedHostAnswer(TOO_BIG(basename(path), size))
 		return { name: basename(path), bytes: buffer.subarray(0, size) }
 	} finally {
 		await file.close()

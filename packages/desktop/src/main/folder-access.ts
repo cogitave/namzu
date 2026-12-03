@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { basename } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { BroadFolderKind, ProjectView } from '../shared/protocol.js'
 import type { FolderFindings } from './folder-hooks.js'
 import { type AutoRunFinding, inspectAutoRunSettings } from './folder-settings.js'
@@ -298,7 +299,8 @@ export class FolderAccess {
 	/** The person confirmed the trust dialog for a pending folder: add it, trusted. */
 	async admit(windowId: string, token: unknown): Promise<ProjectView> {
 		const path = this.tokens.take(token, windowId)
-		if (!path) throw new Error('This folder confirmation expired. Choose the folder again.')
+		if (!path)
+			throw new ExpectedHostAnswer('This folder confirmation expired. Choose the folder again.')
 		const project = await this.deps.openProject(path)
 		if (project.trusted) return project
 		return this.deps.trust(project.id)
@@ -321,7 +323,7 @@ export class FolderAccess {
 		if (project.trusted || project.status !== 'ready') return project
 		if (token === undefined) return this.decide(windowId, project)
 		if (!this.tokens.redeem(token, windowId, this.canonical(project.path)))
-			throw new Error('This folder confirmation expired. Choose the folder again.')
+			throw new ExpectedHostAnswer('This folder confirmation expired. Choose the folder again.')
 		return this.deps.trust(id)
 	}
 
