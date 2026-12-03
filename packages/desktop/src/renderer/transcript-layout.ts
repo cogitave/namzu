@@ -357,12 +357,9 @@ export function turnNotice(thread: ThreadState, closedWhileRunning = false): str
 	if (thread.handoff && transcriptOutcome(reason) === 'paused') return undefined
 	// The window closed under a running reply: that, not the person, is why it stopped. The engine
 	// may have written the stop itself ("cancelled"), or, when the host went away before it could,
-	// the next start closes the turn as failed ("error") or finds it unfinished ("interrupted").
-	// Either way the closing is the cause, so it is said the same way.
-	if (
-		closedWhileRunning &&
-		(transcriptOutcome(reason) === 'stopped' || reason === 'error' || reason === 'interrupted')
-	)
+	// the next start closes the turn as failed ("error"). Either way the closing is the cause, so it
+	// is said the same way.
+	if (closedWhileRunning && (transcriptOutcome(reason) === 'stopped' || reason === 'error'))
 		return 'Stopped because Namzu was closed.'
 	const notice = terminalNotice(reason, Boolean(thread.error || thread.retryNotice))
 	if (!notice || transcriptOutcome(reason) !== 'stopped') return notice

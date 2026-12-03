@@ -5391,7 +5391,7 @@ name loses a letter.
 Closing the last window on Windows or Linux, or quitting, while a reply runs asks "A reply is
 still running" with **Keep working** (the default) and **Quit and stop**; replies that were
 running are marked `closedWhileRunning` in the saved conversation, and the next launch ends
-that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`) or went away first and the next start closed the turn as failed (`error`) or found it unfinished (`interrupted`): the closing, not the engine's timing, is what the person is told.
+that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`) or went away first and the next start closed the turn as failed (`error`): the closing, not the engine's timing, is what the person is told.
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
 with the line "This sends a new message. The stopped reply cannot be resumed." The engine can retry only a
