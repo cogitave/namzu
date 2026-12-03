@@ -124,7 +124,7 @@ async function startFeed(served) {
 	const state = { served, requests: [] };
 	const server = createServer(async (req, res) => {
 		const name = decodeURIComponent((req.url ?? "").split("/").pop() ?? "");
-		state.requests.push({ name, headers: req.headers, url: req.url });
+		state.requests.push({ name, headers: req.headers, url: req.url, at: Date.now() });
 		// A feed behind a redirect (a release host sends downloads to another address).
 		if (state.redirect && !(req.url ?? "").startsWith("/moved/"))
 			return void res.writeHead(302, { location: `/moved${req.url}`, "set-cookie": "seen=1" }).end();
@@ -236,6 +236,12 @@ test("the app finds a newer engine by itself, checks it, and says it is ready", 
 		assert.deepEqual(world.faults, []);
 		failed = false;
 	} finally {
+		// A run that fails says what the feed saw and when, beside the app's own log of the check
+		// (its step, time in it and how late its loop ran), so a stall can be placed from the artifact.
+		if (failed) {
+			console.error("feed requests:", JSON.stringify(feed.requests.map(({ name, at }) => ({ name, at }))));
+			console.error("engine-hosts.log exists (a host started):", existsSync(join(world.root, "engine-hosts.log")));
+		}
 		await feed.close();
 		await dispose(world, { failed });
 	}

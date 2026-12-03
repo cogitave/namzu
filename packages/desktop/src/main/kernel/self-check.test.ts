@@ -15,6 +15,8 @@ import {
 	cleanEnvironment,
 	createProbe,
 	createSelfCheck,
+	defaultImportOnly,
+	endedWith,
 } from './self-check.js'
 
 const folders: string[] = []
@@ -201,6 +203,46 @@ describe('the native parts check of a newly installed engine', () => {
 		expect(await realCheck()({ folder, entry, expected })).toMatch(
 			/native parts check did not report \(code 3\)/,
 		)
+	})
+
+	it('names the signal that ended a probe that was killed, not just that it had no code', async () => {
+		const entry = await stubEngine('ok')
+		const folder = await addPackage(entry, 'sharp', "process.kill(process.pid, 'SIGKILL')")
+		const problem = await realCheck()({ folder, entry, expected })
+		expect(problem).toMatch(/native parts check did not report \(signal SIGKILL\)/)
+		expect(problem).not.toMatch(/no code/)
+	})
+
+	it('leaves a package out of its operation when told to import it only', async () => {
+		const entry = await stubEngine('ok')
+		const folder = await addPackage(
+			entry,
+			'sharp',
+			"export default () => { throw new Error('the operation ran') }",
+		)
+		expect(await realCheck()({ folder, entry, expected })).toMatch(
+			/native package sharp does not load \(the operation ran\)/,
+		)
+		expect(
+			await realCheck(undefined, { importOnly: ['sharp'] })({ folder, entry, expected }),
+		).toBeUndefined()
+	})
+})
+
+describe('what the native parts check puts through an operation', () => {
+	it('imports sharp without its operation on Linux under Electron only', () => {
+		expect(defaultImportOnly('linux', '44.9.1')).toEqual(['sharp'])
+		expect(defaultImportOnly('linux', undefined)).toEqual([])
+		expect(defaultImportOnly('win32', '44.9.1')).toEqual([])
+		expect(defaultImportOnly('darwin', '44.9.1')).toEqual([])
+	})
+
+	it('tells a code, a signal, or neither', () => {
+		expect(endedWith(3, null)).toBe('code 3')
+		expect(endedWith(0, 'SIGTERM')).toBe('code 0')
+		expect(endedWith(null, 'SIGSEGV')).toBe('signal SIGSEGV')
+		expect(endedWith(null, null)).toBe('no code')
+		expect(endedWith(null)).toBe('no code')
 	})
 })
 
