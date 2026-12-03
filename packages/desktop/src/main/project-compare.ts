@@ -260,7 +260,8 @@ export interface Resolved {
 	to?: string
 }
 
-const slow = () => new Error('Reading the changes took too long.')
+export const SLOW_MESSAGE = 'Reading the changes took too long.'
+const slow = () => new Error(SLOW_MESSAGE)
 const exitCode = (error: unknown) => (error as { code?: unknown }).code
 
 export function createProjectCompare(options: { run?: GitBytes } = {}) {
@@ -534,10 +535,24 @@ export function createProjectCompare(options: { run?: GitBytes } = {}) {
 		}
 	}
 
+	/**
+	 * A read that ran past its bound is answered as `{ op: 'slow' }`, not thrown: it is expected for
+	 * a large repository or a busy machine, and a rejected handler is logged as an error. A bad
+	 * request, a missing git or an unreadable repository still throws.
+	 */
 	return async function compare(
 		cwd: string,
 		request: unknown,
 	): Promise<ProjectCompareReply | null> {
+		try {
+			return await answer(cwd, request)
+		} catch (error) {
+			if (error instanceof Error && error.message === SLOW_MESSAGE) return { op: 'slow' }
+			throw error
+		}
+	}
+
+	async function answer(cwd: string, request: unknown): Promise<ProjectCompareReply | null> {
 		const parsed = parseRequest(request)
 		if (!parsed) throw new Error('That comparison is not valid.')
 		if (parsed.op === 'branches') {
