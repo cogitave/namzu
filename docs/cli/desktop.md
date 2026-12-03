@@ -1041,7 +1041,7 @@ answer can reach the asking window before the connection event main sent while o
 and the window keeps the view of the last event it applied. **Cancel** adds nothing. A known
 untrusted folder with such settings answers its confirmation with a token the
 same way, and a broad folder keeps the broad dialog. An ordinary folder is
-still trusted at once.
+still trusted at once. The project's first conversation is made right after the answer, and the message box stays disabled until it is in front, so a message cannot be sent into a conversation that is about to be replaced and its permission card is never left in a tab behind.
 
 A folder that was trusted but whose automatic settings have changed since asks
 again on its next connect; see
