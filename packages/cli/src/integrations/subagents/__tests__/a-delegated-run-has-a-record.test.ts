@@ -124,6 +124,21 @@ describe('a delegated agent’s result', () => {
 		expect(asked).toBe(0)
 	})
 
+	it('does not ask a child that refused', async () => {
+		let asked = 0
+		const out = await completedAgentResultAfterBriefAsk(
+			child({ status: 'completed', stopReason: 'refused' }),
+			taskId,
+			async () => {
+				asked++
+				return child({ status: 'completed', result: 'second' })
+			},
+		)
+		expect(asked).toBe(0)
+		expect(out.output).toContain('stop reason "refused"')
+		expect(out.output).not.toContain('after one more ask')
+	})
+
 	it('reports what it already has when the child cannot be asked again', async () => {
 		const cutOff = child({
 			status: 'completed',

@@ -79,6 +79,7 @@ import {
 	SessionSummaryMaterializer,
 	type SessionTokenBudget,
 	type SessionTokenBudgetStore,
+	type StopReason,
 	TEAM_LEAD_NAME,
 	type TaskHandle,
 	type TaskId,
@@ -4830,18 +4831,34 @@ function childAnswerText(turn: BaseAgentResult | undefined): string {
 }
 
 /**
+ * The stops after which the child ran out of room for its own answer rather
+ * than deciding to end, decline or stop: an output-token cut-off, and a step,
+ * token, cost or time limit. A second, briefer answer can still be finished
+ * inside some of these; the others (a refusal, a guardrail, an error, a
+ * rejection) are the child's own answer and are never asked over.
+ */
+const BRIEF_ASK_STOP_REASONS: ReadonlySet<StopReason> = new Set<StopReason>([
+	'output_limit',
+	'max_iterations',
+	'token_budget',
+	'cost_limit',
+	'timeout',
+])
+
+/**
  * Whether the child's own turn stopped short of an answer, so that nothing but
  * the tail of its last statement is left to report.
  *
  * {@link completedAgentResult} reports that tail for any stop other than
  * `end_turn`; this predicate is narrower, because it decides whether asking the
- * child once more is worth a turn. A child the person stopped is not asked to
- * finish: its partial words are the whole record of what it had done.
+ * child once more is worth a turn. Only a limit stop counts: a child that
+ * refused, was refused by a guardrail, failed or was stopped is not asked to
+ * finish, and its partial words are the whole record of what it had done.
  */
 export function childStoppedShort(task: TaskHandle): boolean {
 	const stop = task.result?.stopReason
-	const answered = childAnswerText(task.result) !== ''
-	return !answered && stop !== undefined && stop !== 'end_turn' && stop !== 'cancelled'
+	if (stop === undefined || !BRIEF_ASK_STOP_REASONS.has(stop)) return false
+	return childAnswerText(task.result) === ''
 }
 
 /**

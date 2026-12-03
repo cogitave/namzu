@@ -9,4 +9,5 @@ again by hand. The child is now asked, in its own conversation and inside the
 same delegating call, for the whole answer again in far fewer words, and the
 parent reads that answer under the task id it launched. The partial tail is
 reported only when that second ask also stops short, or when the child's
-conversation can no longer be continued.
+conversation can no longer be continued. Only a limit stop is asked over: a
+refusal, a guardrail stop or a failure is returned as it is.

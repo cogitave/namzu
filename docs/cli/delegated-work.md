@@ -533,7 +533,9 @@ finished well inside the limit. The parent reads that second answer as the
 result, under the task id it launched. Only when that ask also stops short, or
 the child's conversation can no longer be continued, does the parent get the end
 of the child's last statement instead, with the stop reason and a note that the
-output may be partial. A child the operator stopped is never asked to finish.
+output may be partial. A refusal, a guardrail stop or a failure is not a limit
+stop and is returned as it is, without a second request; a child the operator
+stopped is never asked to finish either.
 A sub-agent has no one to ask: where the working rules say to ask or stop, it
 finishes what is safe, leaves the risky step undone and names the blocker or
 assumption in its final summary, so the parent decides. `wait_for_task` retrieves
