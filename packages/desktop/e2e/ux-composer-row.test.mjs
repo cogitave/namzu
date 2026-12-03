@@ -193,21 +193,57 @@ test("after the first message the project line is gone from the row, the context
 test("sending the first message slides the permission mode to its place; it never jumps", { timeout: 280000 }, async () => {
 	await inWorld({}, async (w) => {
 		const page = w.page;
+		// No sampling of frames: a loaded machine drops frames, so the check reads what the page
+		// declares instead. The project line's room closes through a running animation on its
+		// grid columns; the mode's place changes only while that animation exists.
 		await page.evaluate(() => {
-			window.__lefts = [];
-			const sample = () => {
+			const left = () => {
 				const mode = document.querySelector('[data-composer-row] [aria-label^="Permissions"]');
-				if (mode) window.__lefts.push(Math.round(mode.getBoundingClientRect().left));
-				requestAnimationFrame(sample);
+				const row = document.querySelector("[data-composer-row]");
+				return mode && row ? Math.round(mode.getBoundingClientRect().left - row.getBoundingClientRect().left) : null;
 			};
-			sample();
+			window.__slide = { before: left(), started: null, ended: null };
+			document.addEventListener(
+				"animationstart",
+				(event) => {
+					const el = event.target;
+					if (!(el instanceof Element) || !el.classList.contains("composer-row-project")) return;
+					const running = el.getAnimations().find((a) => a.animationName === event.animationName);
+					const timing = running?.effect?.getTiming();
+					window.__slide.started = {
+						name: event.animationName,
+						duration: timing ? Number(timing.duration) : 0,
+						animatesColumns: running ? running.effect.getKeyframes().some((k) => "gridTemplateColumns" in k) : false,
+						left: left(),
+					};
+				},
+				true,
+			);
+			document.addEventListener(
+				"animationend",
+				(event) => {
+					const el = event.target;
+					if (el instanceof Element && el.classList.contains("composer-row-project")) window.__slide.ended = { name: event.animationName };
+				},
+				true,
+			);
 		});
 		await send(w, "hello there");
 		await expect(page.getByText("Scripted default reply.").first()).toBeVisible({ timeout: T });
 		await expect(page.locator("[data-composer-row] .composer-project-control")).toHaveCount(0, { timeout: T });
-		const lefts = await page.evaluate(() => window.__lefts);
-		const biggest = lefts.slice(1).reduce((most, left, i) => Math.max(most, Math.abs(left - lefts[i])), 0);
-		assert.ok(biggest < 120, `the mode moved ${biggest}px in one frame`);
+		const slide = await page.evaluate(() => {
+			const mode = document.querySelector('[data-composer-row] [aria-label^="Permissions"]');
+			const row = document.querySelector("[data-composer-row]");
+			return { ...window.__slide, after: mode && row ? Math.round(mode.getBoundingClientRect().left - row.getBoundingClientRect().left) : null };
+		});
+		assert.ok(slide.before !== null && slide.after !== null, "the mode is in the row before and after");
+		assert.ok(slide.before - slide.after >= 40, `the mode ends well to the left of where it began, measured from the row's own edge (${slide.before} to ${slide.after})`);
+		assert.ok(slide.started, "the room the project line held closes through a running animation, not in one step");
+		assert.equal(slide.started.name, "composer-row-project-out");
+		assert.ok(slide.started.duration >= 100, `the animation takes time (${slide.started.duration}ms)`);
+		assert.equal(slide.started.animatesColumns, true, "the animation moves the line's columns, which is what moves the mode");
+		assert.ok(slide.started.left > slide.after, `when the animation starts the mode is still short of its place (${slide.started.left}, ends at ${slide.after}); it was not put there ahead of the animation`);
+		assert.ok(slide.ended, "the animation ran to its end");
 	});
 });
 
