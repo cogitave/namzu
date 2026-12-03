@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { type CheckDeps, type CheckResult, runCheck, singleFlight } from './check.js'
 import { RETRY_AFTER_MS } from './check.js'
 import { nodeFs } from './fs.js'
@@ -723,16 +723,29 @@ describe('where a check was', () => {
 	const checkLog = (h: Harness) => h.logs.filter((entry) => entry.event === 'check').at(-1)?.detail
 
 	/** A body that gives one chunk, then waits until `signal` aborts and fails as a fetch body does. */
+	/**
+	 * A body that yields `first`, then ends with an abort error when `signal` aborts (moving the clock by
+	 * `waitedMs`). `reading` settles once the check has taken the first chunk and is waiting for the next,
+	 * so a test aborts inside the body read without polling.
+	 */
 	function endsOnAbort(first: Buffer, signal: AbortSignal, h: Harness, waitedMs: number) {
-		return (async function* () {
+		let started!: () => void
+		const reading = new Promise<void>((resolve) => {
+			started = resolve
+		})
+		const body = (async function* () {
 			yield first
-			await new Promise<void>((_, reject) =>
-				signal.addEventListener('abort', () => {
+			started()
+			await new Promise<void>((_, reject) => {
+				const stop = () => {
 					h.clock.value += waitedMs
 					reject(new DOMException('The operation was aborted', 'AbortError'))
-				}),
-			)
+				}
+				if (signal.aborted) stop()
+				else signal.addEventListener('abort', stop, { once: true })
+			})
 		})()
+		return { body, reading }
 	}
 
 	it('a good run says each step and how long it took', async () => {
@@ -748,7 +761,17 @@ describe('where a check was', () => {
 			loopLagMs: expect.any(Number),
 		})
 		const steps = String(checkLog(h)?.steps)
-		for (const name of ['manifest=', 'signature=', 'download=', 'unpack=', 'self-check=', 'save='])
+		for (const name of [
+			'manifest=',
+			'signature=',
+			'verify=',
+			'trust=',
+			'record=',
+			'download=',
+			'unpack=',
+			'self-check=',
+			'save=',
+		])
 			expect(steps).toContain(name)
 	})
 
@@ -757,11 +780,10 @@ describe('where a check was', () => {
 		const feed = makeFeed()
 		publish(h, feed, { commandLine: '51.3.0' })
 		const controller = new AbortController()
-		feed.serve.set('kernel-latest.json', () => ({
-			body: endsOnAbort(Buffer.from('{'), controller.signal, h, 95_000),
-		}))
+		const slow = endsOnAbort(Buffer.from('{'), controller.signal, h, 95_000)
+		feed.serve.set('kernel-latest.json', () => ({ body: slow.body }))
 		const running = runCheck(deps(h, feed, { signal: controller.signal }))
-		await vi.waitFor(() => expect(feed.requests.length).toBe(1))
+		await slow.reading
 		controller.abort()
 		const result = await running
 		// The abort carries no stage of its own; the step says where it stopped.
@@ -781,11 +803,10 @@ describe('where a check was', () => {
 		const feed = makeFeed()
 		const { built } = publish(h, feed, { commandLine: '51.3.0' })
 		const controller = new AbortController()
-		feed.serve.set(built.file, () => ({
-			body: endsOnAbort(built.gz.subarray(0, 10), controller.signal, h, 40_000),
-		}))
+		const slow = endsOnAbort(built.gz.subarray(0, 10), controller.signal, h, 40_000)
+		feed.serve.set(built.file, () => ({ body: slow.body }))
 		const running = runCheck(deps(h, feed, { signal: controller.signal }))
-		await vi.waitFor(() => expect(feed.requests.length).toBe(3))
+		await slow.reading
 		controller.abort()
 		await running
 		expect(checkLog(h)).toMatchObject({ result: 'failed', step: 'download', stepMs: 40_000 })

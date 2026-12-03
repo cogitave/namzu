@@ -60,6 +60,8 @@ export type CheckStep =
 	| 'manifest'
 	| 'signature'
 	| 'verify'
+	| 'trust'
+	| 'record'
 	| 'compare'
 	| 'download'
 	| 'unpack'
@@ -354,6 +356,7 @@ async function attempt(deps: CheckDeps, progress: CheckProgress): Promise<CheckR
 	}
 	if (manifest.channel !== deps.channel)
 		throw new Stop('channel', 'The answer is for another channel.')
+	progress.enter('trust')
 	const stored = await manager.storedTrust()
 	const before = store.snapshot()
 	before.lastSequence = Math.max(before.lastSequence, stored.sequence)
@@ -367,6 +370,7 @@ async function attempt(deps: CheckDeps, progress: CheckProgress): Promise<CheckR
 	const fresh = manifest.expiresAt >= trustedNow
 
 	// 5. what a signed manifest teaches, never lowered
+	progress.enter('record')
 	await store.update((state) => {
 		state.lastSequence = Math.max(state.lastSequence, manifest.sequence)
 		state.highestIssuedAt = Math.max(state.highestIssuedAt, manifest.issuedAt)
