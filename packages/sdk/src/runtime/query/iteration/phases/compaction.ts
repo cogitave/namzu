@@ -962,6 +962,16 @@ async function runCompactionCheckInner(
 		usage < trigger &&
 		!canShedSalienceWorkingSet(ctx.recorder.messages, config)
 	) {
+		// Nothing to shed yet, but the summary can still start near the trigger.
+		armPrecompute(ctx, {
+			config,
+			usage,
+			trigger,
+			budget,
+			estimatedTokens,
+			...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+			source: 'estimate',
+		})
 		return
 	}
 
