@@ -54,10 +54,16 @@ export function mergeConversationCatalogues(
 	refreshedProjectIds: readonly string[],
 ): ConversationView[] {
 	const refreshed = new Set(refreshedProjectIds)
-	return [
+	const merged = [
 		...refreshedRows.filter((row) => refreshed.has(row.projectId)),
 		...current.filter((row) => !refreshed.has(row.projectId)),
 	]
+	// Nothing read and nothing dropped: the catalogue is the same one. A new array here is a state
+	// change that renders again, and the listing that follows every render reads nothing again, so
+	// it would answer with another new array without end.
+	return merged.length === current.length && merged.every((row, index) => row === current[index])
+		? (current as ConversationView[])
+		: merged
 }
 
 /** Sidebar revisits use the same admitted, pane-owned route as its open tab. */
