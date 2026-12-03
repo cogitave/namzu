@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-04
+- **Creation** [MCP over sandbox stdio](sdk/sandbox-stdio-mcp.md): `SandboxStdioTransport`, an MCP transport over `Sandbox.openStdio` exported from `@namzu/sdk`, so a server can run inside a sandbox and never on the host; the CLI's Pal transport is now built on it. `.changeset/sdk-sandbox-stdio-transport.md`.
+- **Update** [Kubernetes sandboxes](sdk/kubernetes-sandbox.md#interactive-guest-stdio): a task sandbox implements `openStdio` over a new guest-agent `stdio` op (advertised as the `guest-stdio` feature): plain stdin and stdout pipes with no PTY, owned by their connection, killed with it and by `destroy()`, with bounded frames, confirmed writes and a refusal by name from an older guest. `.changeset/sandbox-kubernetes-guest-stdio.md`.
+
 ## 2026-12-03
 - **Update** [Desktop](cli/desktop.md#operator-flow): the conversation listing no longer re-renders without end while a start is still reading its first project and a tab is not yet in the catalogue ("Maximum update depth exceeded", React error #185); a read that learned nothing keeps the same catalogue and list outcomes. `.changeset/desktop-listing-render-loop.md`.
 - **Update** [Composer triggers](cli/composer-triggers.md): the `hypermode` rules are stated once: it arms anywhere except when a hyphen touches it (`hypermode-like`, `--hypermode`), with the `'suz` suffix, or as the English possessive; words around it are not read for negation (`don't use hypermode` arms, Alt+W drops it). `.changeset/cli-hypermode-lavender-sweep.md`.
