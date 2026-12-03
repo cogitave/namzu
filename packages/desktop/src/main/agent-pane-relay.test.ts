@@ -72,6 +72,8 @@ interface FakePage {
 	/** How many times the page was asked to draw two frames, and the state of the view each time. */
 	frames?: number
 	framesSeenAt?: Array<{ visible: boolean; x: number }>
+	/** Set by a test: the page never runs an animation frame, as one whose view is not drawn. */
+	drawsNoFrame?: boolean
 }
 
 function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b' }) {
@@ -135,7 +137,7 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				executeJavaScript: () => {
 					page.frames = (page.frames ?? 0) + 1
 					page.framesSeenAt?.push({ visible: page.visible, x: page.bounds.x })
-					return Promise.resolve(true)
+					return page.drawsNoFrame ? new Promise(() => undefined) : Promise.resolve(true)
 				},
 				...(() => ({
 					capturePage: (rect: unknown, options: unknown) =>
@@ -1029,6 +1031,27 @@ describe('the relay', () => {
 			expect(page.visible).toBe(false)
 			expect(page.bounds).toEqual(before)
 			expect(pane.stack).toEqual(stackBefore)
+		})
+
+		it('does not wait for ever for a frame from a view that draws none, and still asks for the picture', async () => {
+			vi.useFakeTimers()
+			try {
+				const pane = setup()
+				const { tabId } = await pane.relay.open({ conversationId: 'a' })
+				const page = pane.pages[0] as FakePage
+				page.drawsNoFrame = true
+				let asked = 0
+				page.capture = () => {
+					asked += 1
+					return page.visible ? Promise.resolve(image) : refusal()
+				}
+				const taken = shot(pane, tabId)
+				await vi.advanceTimersByTimeAsync(500)
+				await expect(taken).resolves.toMatchObject({ data: expect.any(String) })
+				expect(asked).toBe(4)
+			} finally {
+				vi.useRealTimers()
+			}
 		})
 
 		it('says in its error how many tries each mode took and the last refusal', async () => {

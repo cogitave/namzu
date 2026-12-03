@@ -149,15 +149,32 @@ function describeTrace(trace: PictureTrace): string {
 	return `(picture tries: hidden ${trace.hidden}, in the corner ${trace.corner}, ended while ${trace.stage}${last})`
 }
 
-/** Settles once the page has drawn two frames; a page that cannot run script just goes on to the capture. */
+/**
+ * The most a capture waits for the page to draw before it asks anyway. A page whose view makes no
+ * frame never runs an animation frame, so the wait has an end of its own.
+ */
+const FRAME_WAIT_MS = 500
+
+/**
+ * Settles once the page has drawn two frames, or after `FRAME_WAIT_MS`, whichever is first; a page
+ * that cannot run script just goes on to the capture.
+ */
 async function frameDrawn(contents: WebContents): Promise<void> {
 	if (typeof contents.executeJavaScript !== 'function') return
+	let timer: ReturnType<typeof setTimeout> | undefined
 	try {
-		await contents.executeJavaScript(
-			'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))',
-		)
+		await Promise.race([
+			contents.executeJavaScript(
+				'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))',
+			),
+			new Promise<void>((done) => {
+				timer = setTimeout(done, FRAME_WAIT_MS)
+			}),
+		])
 	} catch {
 		// A page that refuses script is still asked for its picture.
+	} finally {
+		if (timer) clearTimeout(timer)
 	}
 }
 
@@ -820,9 +837,9 @@ export class AgentPaneRelay {
 				try {
 					// A view shown in the corner makes its frame a moment after it is shown; two
 					// animation frames of its page say one was made, so the capture is not asked for nothing.
-					if (mode === 'corner') await frameDrawn(tab.contents)
 					trace[mode]++
 					trace.stage = mode
+					if (mode === 'corner') await frameDrawn(tab.contents)
 					return await take()
 				} catch (error) {
 					failure = error

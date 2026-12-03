@@ -48,7 +48,6 @@ import {
 const MAX_TABS = MAX_BROWSER_TABS
 /** How long an agent's tab still reads as working after its last call, so a run of calls shows as one. */
 export const WORKING_LINGER_MS = 600
-/** Where a hidden tab's view is put for a moment to be captured: well right of any window's content. */
 /** The size an agent's tab has while it is not on screen, so its page still lays out like a window. */
 const HIDDEN_SIZE = { x: 0, y: 0, width: 1280, height: 800 }
 
