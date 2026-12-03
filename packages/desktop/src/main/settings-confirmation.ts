@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	type DesktopSettings,
 	type SettingsChangeResult,
@@ -41,7 +42,8 @@ export class SettingsConfirmation {
 					settings: this.deps.get(),
 					token: this.tokens.issue(windowId, key),
 				}
-			if (!this.tokens.redeem(token, windowId, key)) throw new Error('The confirmation expired.')
+			if (!this.tokens.redeem(token, windowId, key))
+				throw new ExpectedHostAnswer('The confirmation expired.')
 		}
 		return { status: 'saved', settings: this.deps.set(patch) }
 	}

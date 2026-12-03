@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	LOCAL_SPEECH_PREVIEW_TEXT,
 	type LocalSpeechEvent,
@@ -31,7 +32,8 @@ export class LocalSpeechRouting {
 			throw new Error('Invalid local speech request.')
 		const input = value as LocalSpeechSpeakInput
 		const requestId = localSpeechRequestId(input.requestId)
-		if (input.language !== 'tr') throw new Error('EMA Lightning supports Turkish only.')
+		if (input.language !== 'tr')
+			throw new ExpectedHostAnswer('EMA Lightning supports Turkish only.')
 		if (input.sessionId !== undefined && (typeof input.sessionId !== 'string' || !input.sessionId))
 			throw new Error('Invalid speech conversation.')
 		if (this.requests.has(requestId)) throw new Error('This speech request is already in use.')
@@ -41,7 +43,7 @@ export class LocalSpeechRouting {
 		const state = await this.engine.state()
 		this.options.assertOwner(windowId, input.sessionId)
 		if (input.sessionId !== undefined && !state.settings.enabled)
-			throw new Error('Enable voice before reading a reply aloud.')
+			throw new ExpectedHostAnswer('Enable voice before reading a reply aloud.')
 		if (this.requests.has(requestId)) throw new Error('This speech request is already in use.')
 		const owner = { windowId, sessionId: input.sessionId }
 		this.requests.set(requestId, owner)

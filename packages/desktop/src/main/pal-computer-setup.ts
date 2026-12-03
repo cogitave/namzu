@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type {
 	PalComputerBlock,
 	PalComputerSetupOutcome,
@@ -188,15 +189,16 @@ export class PalComputerSetupService {
 	 * an id from anywhere else is never passed on, and the plan is checked again.
 	 */
 	async run(planId: unknown, palId?: string): Promise<PalComputerSetupState> {
-		if (!this.deps.enabled) throw new Error('Pal computers are set up differently on this PC.')
-		if (this.running) throw new Error('Setup is already running.')
+		if (!this.deps.enabled)
+			throw new ExpectedHostAnswer('Pal computers are set up differently on this PC.')
+		if (this.running) throw new ExpectedHostAnswer('Setup is already running.')
 		const plan = this.plan
 		if (typeof planId !== 'string' || !plan || plan.id !== planId) {
 			await this.refresh()
-			throw new Error('This PC changed since the plan was shown. Check it again.')
+			throw new ExpectedHostAnswer('This PC changed since the plan was shown. Check it again.')
 		}
 		if (plan.blocked || plan.steps.length === 0 || plan.steps[0]?.kind === 'restart')
-			throw new Error('Setup cannot run on this PC right now.')
+			throw new ExpectedHostAnswer('Setup cannot run on this PC right now.')
 		return this.start(plan, palId, false)
 	}
 

@@ -15,10 +15,29 @@ const clean = (error: unknown): Error => {
 	const raw = error instanceof Error ? error.message : String(error)
 	return new Error(raw.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''))
 }
+/**
+ * The sandboxed preload cannot load a local module, so the envelope check is written here; the
+ * shape is the one `src/shared/expected-host-answer.ts` defines, and a test holds the two together.
+ */
+const expectedMessage = (value: unknown): string | undefined => {
+	if (typeof value !== 'object' || value === null) return undefined
+	const record = value as Record<string, unknown>
+	return record.__namzuExpectedHostAnswer === true && typeof record.message === 'string'
+		? record.message
+		: undefined
+}
 const invoke = (name: string, ...args: unknown[]) =>
-	ipcRenderer.invoke(`namzu:${name}`, ...args).catch((error: unknown) => {
-		throw clean(error)
-	})
+	ipcRenderer.invoke(`namzu:${name}`, ...args).then(
+		(value) => {
+			// An expected condition arrives as an answer; the renderer gets the same Error as for a rejection.
+			const expected = expectedMessage(value)
+			if (expected !== undefined) throw new Error(expected)
+			return value
+		},
+		(error: unknown) => {
+			throw clean(error)
+		},
+	)
 /** One synchronous read so the first render knows the saved layout; any failure falls back to the async path. */
 function readBoot(): DesktopBoot | undefined {
 	// The recovery card is an inline page with no app behind it; main would refuse the read.

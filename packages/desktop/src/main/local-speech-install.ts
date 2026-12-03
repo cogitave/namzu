@@ -13,6 +13,7 @@ import {
 	writeFile,
 } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { LocalSpeechInstallProgress } from '../shared/local-speech-protocol.js'
 import {
 	EMA_MODEL_FILES,
@@ -52,6 +53,16 @@ export interface LocalSpeechInstallOptions {
 	/** Told where the install is, so the settings page can show it moving. */
 	onProgress?: (progress: LocalSpeechInstallProgress) => void
 }
+
+/**
+ * The three sentences the install flow's own catch sites compare an error against. They are
+ * constants so the throw and the comparison cannot drift apart, and no comparison reads loose text.
+ */
+export const VOICE_NEEDS_PYTHON =
+	'Voice setup needs Python 3.11 to 3.14. Install it, then try again.'
+export const VOICE_PARTIAL_FILES =
+	'Voice setup didn’t finish, and the partial files couldn’t be removed. Restart Namzu, then try again.'
+export const VOICE_DAMAGED = 'The downloaded voice is damaged. Download it again.'
 
 export const LOCAL_SPEECH_WORKER_SHA256 = createHash('sha256')
 	.update(LOCAL_SPEECH_WORKER_SOURCE)
@@ -102,9 +113,8 @@ async function verifyRegularFile(path: string, bytes?: number, sha256?: string):
 		metadata.isSymbolicLink() ||
 		(bytes !== undefined && metadata.size !== bytes)
 	)
-		throw new Error('The downloaded voice is damaged. Download it again.')
-	if (sha256 !== undefined && (await sha256File(path)) !== sha256)
-		throw new Error('The downloaded voice is damaged. Download it again.')
+		throw new Error(VOICE_DAMAGED)
+	if (sha256 !== undefined && (await sha256File(path)) !== sha256) throw new Error(VOICE_DAMAGED)
 }
 
 /** No subprocess, model loading or network access when reading the installed state. */
@@ -194,19 +204,13 @@ async function downloadModel(
 				downloadedBytes: before + bytes,
 				totalBytes: total,
 			})
-			if (bytes > model.bytes)
-				throw new Error('The downloaded voice is damaged. Download it again.')
+			if (bytes > model.bytes) throw new Error(VOICE_DAMAGED)
 			hash.update(value)
 			await file.writeFile(value)
 		}
-		if (bytes !== model.bytes || hash.digest('hex') !== model.sha256)
-			throw new Error('The downloaded voice is damaged. Download it again.')
+		if (bytes !== model.bytes || hash.digest('hex') !== model.sha256) throw new Error(VOICE_DAMAGED)
 	} catch (error) {
-		if (
-			error instanceof Error &&
-			error.message === 'The downloaded voice is damaged. Download it again.'
-		)
-			throw error
+		if (error instanceof Error && error.message === VOICE_DAMAGED) throw error
 		throw new Error('The voice couldn’t be downloaded. Check the connection and try again.')
 	} finally {
 		await reader.cancel().catch(() => undefined)
@@ -372,7 +376,7 @@ export async function installLocalSpeech(
 		),
 	) as { major?: number; minor?: number }
 	if (metadata.major !== 3 || !metadata.minor || metadata.minor < 11 || metadata.minor > 14)
-		throw new Error('Voice setup needs Python 3.11 to 3.14. Install it, then try again.')
+		throw new ExpectedHostAnswer(VOICE_NEEDS_PYTHON)
 	const runtimeDirectory = `runtime-${randomUUID()}`
 	const paths = localSpeechRuntimePaths(directory, runtimeDirectory)
 	const wheels = join(paths.runtime, 'wheels')
@@ -503,9 +507,7 @@ export async function installLocalSpeech(
 		try {
 			await rollbackRuntime(directory, runtimeDirectory, ownershipToken)
 		} catch {
-			throw new Error(
-				'Voice setup didn’t finish, and the partial files couldn’t be removed. Restart Namzu, then try again.',
-			)
+			throw new Error(VOICE_PARTIAL_FILES)
 		}
 		throw error
 	}
