@@ -9,6 +9,7 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { namedFailure } from '../shared/named-failures.js'
 import type { DesktopDiagnosticsView } from '../shared/protocol.js'
 import { ExpectedRuntimeCloseError } from './expected-close.js'
@@ -24,6 +25,7 @@ const EVENTS = {
 	update_failed: 'Desktop app update failed',
 	ipc_failed: 'Desktop operation failed',
 	ipc_superseded: 'Desktop settings read was superseded',
+	ipc_expected: 'Desktop answered an expected condition',
 	cli_started: 'Desktop CLI connection started',
 	cli_stderr: 'Desktop CLI wrote diagnostic output',
 	cli_notice: 'Desktop CLI reported an unavailable capability',
@@ -660,6 +662,8 @@ export async function observeDesktopIpc<T>(
 					error,
 					severity: 'info',
 				})
+			else if (error instanceof ExpectedHostAnswer)
+				sink.record('ipc_expected', { operation, request, error, severity: 'info' })
 			else sink.record('ipc_failed', { operation, request, error })
 		} catch {
 			/* Preserve the original operation failure. */
