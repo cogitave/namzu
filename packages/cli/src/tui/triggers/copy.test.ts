@@ -49,9 +49,9 @@ const row = (
 	)
 
 describe('the tag row', () => {
-	it('says what an armed hypermode does, and that it leaves the effort alone', () => {
+	it('says what an armed hypermode asks for', () => {
 		expect(row('hypermode fix the flaky test', 116)).toBe(
-			'Hypermode · this reply: offers workflows, effort unchanged · alt+w drop',
+			'Hypermode · workflows requested for this reply · alt+w drop',
 		)
 		expect(row('hypermode fix the flaky test', 70)).toBe(
 			'Hypermode · this reply: workflows · alt+w',
@@ -83,10 +83,13 @@ describe('the tag row', () => {
 	})
 
 	it('keeps the state in words at every width', () => {
+		// Pasted words only suggest, wherever they stand.
 		const suggested = 'what is hypermode?'
 		const dropped = new Map([['hypermode@0', 'dropped' as const]])
 		for (const columns of [120, 80, 60, 40, 30]) {
-			expect(row(suggested, columns), `${columns}`).toMatch(/^Hypermode\?/u)
+			expect(row(suggested, columns, { nonTyped: [[8, 17]] }), `${columns}`).toMatch(
+				/^Hypermode\?/u,
+			)
 			expect(row('hypermode fix it', columns, { overrides: dropped }), `${columns}`).toMatch(
 				/^Hypermode \(off\)/u,
 			)
@@ -142,7 +145,7 @@ describe('the copy is true in every permission mode', () => {
 		else expect(schedule).toContain('you confirm it on screen')
 		// Hypermode reviews nothing differently in any mode: the row never
 		// claims otherwise.
-		expect(row('hypermode fix it', 116, { context })).toContain('offers workflows')
+		expect(row('hypermode fix it', 116, { context })).toContain('workflows requested')
 	})
 })
 

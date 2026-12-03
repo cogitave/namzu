@@ -561,9 +561,8 @@ it('turning hypermode on leaves the effort alone and says so', async () => {
 	const frameBottom = lowerRuleRow(viewport)
 	expect(frameTop).toContain('hypermode')
 	expect(frameBottom).toBeGreaterThanOrEqual(0)
-	// The composer's rule names the mode; the footer shows the effort and does not repeat it.
-	expect(viewport[frameBottom + 1]).toContain('effort low')
-	expect(viewport[frameBottom + 1]).not.toContain('hypermode')
+	// The composer's rule names the mode and the footer's effort item ends with it.
+	expect(viewport[frameBottom + 1]).toContain('effort low · hypermode')
 	await submit(screen, 'go')
 	await until(screen, () => sent.length === 1, 'Turn was not sent')
 	expect(sent[0]?.options?.effort).toBe('low')
