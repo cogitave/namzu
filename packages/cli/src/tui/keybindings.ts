@@ -230,14 +230,14 @@ export function keybindingsTemplate(): string {
 		c,
 		specs: ACTIONS.filter((a) => a.context === c && !FIXED_ACTIONS.includes(a.id)),
 	})).filter((g) => g.specs.length > 0)
-	byContext.forEach((g, gi) => {
+	for (const [gi, g] of byContext.entries()) {
 		lines.push(`  "${g.c}": {`)
-		g.specs.forEach((a) => {
+		for (const a of g.specs) {
 			lines.push(`    // ${a.id}: ${a.help} (now ${a.keys.join(' or ')})`)
 			lines.push(`    // "${a.id}": ${JSON.stringify(a.keys[0] ?? null)},`)
-		})
+		}
 		lines.push(`  }${gi < byContext.length - 1 ? ',' : ''}`)
-	})
+	}
 	lines.push('}', '')
 	return lines.join('\n')
 }

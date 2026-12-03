@@ -20,10 +20,15 @@ const PREFS: Preferences = {
 	subagents: { active: [] },
 }
 
-/** The fake watcher: the App's `startKeybindings` is run over it, so a test fires a file change by hand. */
+/**
+ * The fake watcher: the App's `startKeybindings` is run over it, so a test fires a file change by hand.
+ * `fire` returns a promise that settles when the reload that change causes has been read and applied,
+ * so a test awaits that event rather than watching the clock.
+ */
 const { watcher } = vi.hoisted(() => ({
 	watcher: {
-		fire: (_name: string | null): void => {},
+		fire: (_name: string | null): Promise<void> => Promise.resolve(),
+		waiting: [] as Array<() => void>,
 		starts: 0,
 		stops: 0,
 		loads: 0,
@@ -41,10 +46,15 @@ vi.mock('../keybindings-watch.js', async (importOriginal) => {
 				onLoad: (result) => {
 					watcher.loads += 1
 					opts.onLoad(result)
+					for (const done of watcher.waiting.splice(0)) done()
 				},
 				debounceMs: 0,
 				watch: (_dir, onChange) => {
-					watcher.fire = onChange
+					watcher.fire = (name) => {
+						const reloaded = new Promise<void>((resolve) => watcher.waiting.push(resolve))
+						onChange(name)
+						return reloaded
+					}
 					return {
 						close() {
 							watcher.stops += 1
@@ -116,13 +126,10 @@ const IGNORED = 'Some keyboard shortcuts in your keybindings file were ignored.'
 
 type TestScreen = Awaited<ReturnType<typeof renderToScreen>>
 
-async function waitUntil(screen: TestScreen, predicate: () => boolean, message: string) {
-	for (let attempt = 0; attempt < 400; attempt += 1) {
-		await screen.waitForRender()
-		if (predicate()) return
-		await new Promise<void>((resolve) => setImmediate(resolve))
-	}
-	throw new Error(message)
+/** Render turn by turn until the screen shows what the test needs; a screen that never does ends at Vitest's own timeout. */
+async function waitUntil(screen: TestScreen, predicate: () => boolean): Promise<void> {
+	await screen.waitForRender()
+	while (!predicate()) await screen.waitForRender()
 }
 
 const everything = (screen: TestScreen): string =>
@@ -143,7 +150,8 @@ beforeEach(() => {
 	file = join(home, 'keybindings.json')
 	savedHome = process.env.NAMZU_HOME
 	process.env.NAMZU_HOME = home
-	watcher.fire = () => {}
+	watcher.fire = () => Promise.resolve()
+	watcher.waiting = []
 	watcher.starts = 0
 	watcher.stops = 0
 	watcher.loads = 0
@@ -162,14 +170,15 @@ describe('the keybindings file in the App', () => {
 		writeFileSync(file, '{"Chat":{"chat:stash":"alt+y","chat:nope":"ctrl+q"}}')
 		const screen = await renderToScreen(<App ctx={ctx} />, { cols: 110, rows: 28 })
 		try {
-			await waitUntil(screen, () => everything(screen).includes(IGNORED), 'no warning appeared')
+			await waitUntil(screen, () => everything(screen).includes(IGNORED))
 			expect(watcher.starts).toBe(1)
 			expect(isAction('chat:stash', 'y', { meta: true })).toBe(true)
 			expect(everything(screen)).toContain('chat:nope')
 			// A save that says the same thing is not announced again.
 			const before = watcher.loads
-			watcher.fire('keybindings.json')
-			await waitUntil(screen, () => watcher.loads === before + 1, 'the save was not read')
+			await watcher.fire('keybindings.json')
+			expect(watcher.loads).toBe(before + 1)
+			await screen.waitForRender()
 			expect(shown(screen, IGNORED)).toBe(1)
 		} finally {
 			await screen.unmount()
@@ -182,15 +191,9 @@ describe('the keybindings file in the App', () => {
 		writeFileSync(file, '// mine\n{"Chat":{"chat:stash":"alt+y",},}')
 		const screen = await renderToScreen(<App ctx={ctx} />, { cols: 110, rows: 28 })
 		try {
-			await waitUntil(
-				screen,
-				() => isAction('chat:stash', 'y', { meta: true }),
-				'the file was not read',
-			)
-			await waitUntil(
-				screen,
-				() => screen.scrollback().some((line) => line.includes('Type a message')),
-				'App never became ready',
+			await waitUntil(screen, () => isAction('chat:stash', 'y', { meta: true }))
+			await waitUntil(screen, () =>
+				screen.scrollback().some((line) => line.includes('Type a message')),
 			)
 			expect(everything(screen)).not.toContain(IGNORED)
 		} finally {
@@ -201,23 +204,18 @@ describe('the keybindings file in the App', () => {
 	it('reads the file again when it is saved, and warns again only when the list changes', async () => {
 		const screen = await renderToScreen(<App ctx={ctx} />, { cols: 110, rows: 28 })
 		try {
-			await waitUntil(
-				screen,
-				() => screen.scrollback().some((line) => line.includes('Type a message')),
-				'App never became ready',
+			await waitUntil(screen, () =>
+				screen.scrollback().some((line) => line.includes('Type a message')),
 			)
 			expect(isAction('chat:stash', 's', { ctrl: true })).toBe(true)
 			writeFileSync(file, '{"Chat":{"chat:stash":"alt+y"}}')
-			watcher.fire('keybindings.json')
-			await waitUntil(
-				screen,
-				() => isAction('chat:stash', 'y', { meta: true }),
-				'the save was not applied',
-			)
+			await watcher.fire('keybindings.json')
+			await screen.waitForRender()
+			expect(isAction('chat:stash', 'y', { meta: true })).toBe(true)
 			expect(everything(screen)).not.toContain(IGNORED)
 			writeFileSync(file, '{ broken')
-			watcher.fire('keybindings.json')
-			await waitUntil(screen, () => everything(screen).includes(IGNORED), 'no warning appeared')
+			await watcher.fire('keybindings.json')
+			await waitUntil(screen, () => everything(screen).includes(IGNORED))
 			expect(isAction('chat:stash', 's', { ctrl: true })).toBe(true)
 			expect(shown(screen, IGNORED)).toBe(1)
 		} finally {
@@ -238,21 +236,15 @@ describe('the keybindings file in the App', () => {
 			rows: 28,
 		})
 		try {
-			await waitUntil(
-				screen,
-				() => screen.scrollback().some((line) => line.includes('Type a message')),
-				'App never became ready',
+			await waitUntil(screen, () =>
+				screen.scrollback().some((line) => line.includes('Type a message')),
 			)
 			screen.press('/keybindings')
 			await screen.waitForRender()
 			screen.press('\r')
-			await waitUntil(screen, () => editor.mock.calls.length === 1, '/keybindings did not open')
+			await waitUntil(screen, () => editor.mock.calls.length === 1)
 			expect(opened).toEqual([{ seed: '', file }])
-			await waitUntil(
-				screen,
-				() => isAction('chat:stash', 'y', { meta: true }),
-				'the closed editor did not apply the file',
-			)
+			await waitUntil(screen, () => isAction('chat:stash', 'y', { meta: true }))
 			const text = everything(screen)
 			expect(text).toContain('with a starting point')
 			expect(text).toContain(file)
@@ -272,27 +264,21 @@ describe('the keybindings file in the App', () => {
 			rows: 28,
 		})
 		try {
-			await waitUntil(
-				screen,
-				() => screen.scrollback().some((line) => line.includes('Type a message')),
-				'App never became ready',
+			await waitUntil(screen, () =>
+				screen.scrollback().some((line) => line.includes('Type a message')),
 			)
 			screen.press('/keybindings')
 			await screen.waitForRender()
 			screen.press('\r')
-			await waitUntil(screen, () => editor.mock.calls.length === 1, '/keybindings did not open')
+			await waitUntil(screen, () => editor.mock.calls.length === 1)
 			expect(seen).toBe(keybindingsTemplate())
-			await waitUntil(
-				screen,
-				() => everything(screen).includes('Your keyboard shortcuts are in'),
-				'no closing line',
-			)
+			await waitUntil(screen, () => everything(screen).includes('Your keyboard shortcuts are in'))
 			// Again: the file exists now and is left as the person has it.
 			writeFileSync(file, '// mine\n{}')
 			screen.press('/keybindings')
 			await screen.waitForRender()
 			screen.press('\r')
-			await waitUntil(screen, () => editor.mock.calls.length === 2, 'second open did not happen')
+			await waitUntil(screen, () => editor.mock.calls.length === 2)
 			expect(seen).toBe('// mine\n{}')
 			expect(everything(screen)).toContain(`Opening ${file}.`)
 		} finally {

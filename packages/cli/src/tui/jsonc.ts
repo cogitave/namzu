@@ -4,7 +4,7 @@
  * JSON. Text inside a string is never touched.
  */
 
-/** The text with comments and trailing commas removed; line breaks are kept so positions stay put. */
+/** The text with comments and trailing commas removed. Line breaks are kept, so a line number in a parse error is the line in the file; columns may shift. */
 export function stripJsonc(text: string): string {
 	return dropTrailingCommas(dropComments(text))
 }
