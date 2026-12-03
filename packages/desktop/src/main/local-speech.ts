@@ -20,6 +20,8 @@ import {
 import {
 	type LocalSpeechInstallation,
 	type LocalSpeechPython,
+	VOICE_NEEDS_PYTHON,
+	VOICE_PARTIAL_FILES,
 	installLocalSpeech,
 	localSpeechRuntimePaths,
 	readLocalSpeechInstallation,
@@ -211,9 +213,7 @@ export class LocalSpeechService {
 						error instanceof LocalSpeechInstallShutdownError
 							? error.message
 							: error instanceof Error &&
-									(error.message.startsWith('Voice setup needs Python') ||
-										error.message ===
-											'Voice setup didn’t finish, and the partial files couldn’t be removed. Restart Namzu, then try again.')
+									(error.message === VOICE_NEEDS_PYTHON || error.message === VOICE_PARTIAL_FILES)
 								? error.message
 								: 'Voice setup didn’t finish. Check your internet connection, then try again.'
 				}
@@ -283,7 +283,8 @@ export class LocalSpeechService {
 		const revision = ++this.speakRevision
 		this.starting = { id: requestId, revision }
 		await this.initialized
-		if (this.speakRevision !== revision) throw new Error('Speech request was superseded.')
+		if (this.speakRevision !== revision)
+			throw new ExpectedHostAnswer('Speech request was superseded.')
 		if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 		if (!this.current.settings.enabled && !preview)
 			throw new ExpectedHostAnswer('Enable local speech before playing audio.')
@@ -291,7 +292,8 @@ export class LocalSpeechService {
 			throw new ExpectedHostAnswer('Download the voice first, then play this reply.')
 		if (this.active) this.cancel(this.active.id)
 		await this.stopping
-		if (this.speakRevision !== revision) throw new Error('Speech request was superseded.')
+		if (this.speakRevision !== revision)
+			throw new ExpectedHostAnswer('Speech request was superseded.')
 		if (this.disposed || (!this.current.settings.enabled && !preview))
 			throw new ExpectedHostAnswer('Local speech is no longer enabled.')
 		if (this.idleTimer) clearTimeout(this.idleTimer)

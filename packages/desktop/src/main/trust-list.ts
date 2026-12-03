@@ -48,7 +48,7 @@ export class EngineTrustList {
 			// Read again under the lock: the command line may have added a folder since the view.
 			return withEngineStateLock(this.file, () => this.removeLocked(path), lockOptions)
 		} catch (error) {
-			if (error instanceof EngineStateFileBusyError) throw new Error(error.message)
+			if (error instanceof EngineStateFileBusyError) throw new ExpectedHostAnswer(error.message)
 			throw error
 		}
 	}
@@ -62,7 +62,7 @@ export class EngineTrustList {
 		try {
 			return withEngineStateLock(this.file, () => this.startNewListLocked(), lockOptions)
 		} catch (error) {
-			if (error instanceof EngineStateFileBusyError) throw new Error(error.message)
+			if (error instanceof EngineStateFileBusyError) throw new ExpectedHostAnswer(error.message)
 			throw error
 		}
 	}

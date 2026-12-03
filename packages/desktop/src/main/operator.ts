@@ -3713,7 +3713,7 @@ export class Operator {
 		const clearing = trimmed.length === 0
 		if (!clearing) {
 			const problem = projectNameProblem(trimmed)
-			if (problem) throw new Error(problem)
+			if (problem) throw new ExpectedHostAnswer(problem)
 		}
 		store.set(known.path, clearing ? undefined : trimmed)
 		known.name = clearing ? basename(known.path) : trimmed

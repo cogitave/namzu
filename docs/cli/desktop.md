@@ -914,6 +914,19 @@ than eight attachments, a file that is empty, too big or cannot be attached); wh
 (no editor, browser pane, terminal or program for a file); a Pal computer's setup preconditions; a
 project that is still connecting or has background work when it is removed; the voice and listening
 preconditions (consent, setup, a closed session); and a missing engine capability ("Update Namzu ...").
+Two cases that look alike are kept apart. The recording sheet's Send after its recording expired or was
+discarded ("Your recording expired before it was sent. Record again.") and a second start while one runs
+("A recording is already running.") answer as expected conditions; the recording's own faults still fail:
+a picture that cannot be taken (`The screen could not be captured.`, which the recorder counts and reports
+as "Screenshots are failing." after three in a row, so no handler sees it), a window that cannot be hidden
+from the pictures (returned to the chooser as its failed answer) and a malformed `recordingStart` request
+("Invalid recording request."). A reply that was replaced while it waited to start ("Speech request was
+superseded.", from `localSpeechSpeak`) answers as an expected condition; the window already drops it, and the
+install errors that `local-speech.ts` compares are matched by the shared constants `VOICE_NEEDS_PYTHON` and
+`VOICE_PARTIAL_FILES`, not by loose text. The engine-update check under `src/main/kernel/` never rejects (it
+returns a `CheckResult`), and the extension page bridge answers the page itself, so neither reaches a
+registered handler.
+
 Still rejects, and is still logged: input and ownership checks ("Invalid ...", "Unknown ...", a window
 acting on something that is not its own), an answer from the engine this app cannot read, an engine action
 that was not confirmed or a failed read or write (the saved-data validation, the trusted-folders list, the

@@ -44,7 +44,10 @@ test("expected refusals cross the wire as values; a real fault still rejects and
 
 		const notOpen = await reject(world, "setConversationUnread", "conversation-that-is-not-open", true);
 		const noTerminal = await reject(world, "writeTerminal", "terminal-gone", "viewer-1", "x");
+		// Sending a screen recording when none is waiting (a project draft owner skips the tab-ownership check): the refusal is the recording's own words, and no screen is captured.
+		const noRecording = await reject(world, "recordingSend", "project:no-such-project", undefined);
 		assert.equal(notOpen, "That conversation is not open.", "the window gets the words it always got");
+		assert.equal(noRecording, "Your recording expired before it was sent. Record again.", "a recording that is not waiting is refused in its own words");
 		assert.equal(noTerminal, "This conversation moved to another window. Open it there to continue.", "a tab this window does not own is refused in words");
 
 		const fault = await reject(world, "setConversationUnread", 7, true);
@@ -55,7 +58,7 @@ test("expected refusals cross the wire as values; a real fault still rejects and
 		const lines = handlerLines(world).map((entry) => entry.text);
 		assert.equal(lines.length, 1, `only the fault is logged, got:\n${lines.join("\n")}`);
 		assert.match(lines[0], /Invalid conversation\./);
-		assert.doesNotMatch(lines.join("\n"), /not open|moved to another window/);
+		assert.doesNotMatch(lines.join("\n"), /not open|moved to another window|recording expired/);
 
 		const records = readFileSync(join(world.userData, "logs", "desktop.ndjson"), "utf8")
 			.split("\n")
@@ -64,7 +67,7 @@ test("expected refusals cross the wire as values; a real fault still rejects and
 		const expected = records.filter((record) => record.eventName === "namzu.desktop.ipc_expected");
 		// Diagnostics names only the operations it knows; the terminal call is recorded under "unknown".
 		const operations = expected.map((record) => record.attributes?.["namzu.desktop.operation"]);
-		assert.deepEqual(operations, ["setConversationUnread", "unknown"], "one ipc_expected record for each refusal, none for the fault");
+		assert.deepEqual(operations, ["setConversationUnread", "unknown", "unknown"], "one ipc_expected record for each refusal, none for the fault");
 		const failedOps = records.filter((record) => record.eventName === "namzu.desktop.ipc_failed").map((record) => String(record.attributes?.["namzu.desktop.operation"]));
 		assert.ok(failedOps.includes("setConversationUnread"), "the fault is recorded as ipc_failed");
 

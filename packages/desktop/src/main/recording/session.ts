@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../../shared/expected-host-answer.js'
 import {
 	type PillNote,
 	type PillView,
@@ -136,7 +137,7 @@ export class RecordingSession {
 
 	/** Begins recording. `voice` asks for narration; it quietly stays off when it cannot run. */
 	async start(options: { voice: boolean }): Promise<void> {
-		if (this.busy) throw new Error(RECORDING_WORDS.alreadyRunning)
+		if (this.busy) throw new ExpectedHostAnswer(RECORDING_WORDS.alreadyRunning)
 		// A recording left for review is replaced by the new one.
 		if (this.draft) this.closeReview('discarded')
 		try {
@@ -379,7 +380,7 @@ export class RecordingSession {
 	}
 
 	reviewView(): RecordingReviewView {
-		if (!this.draft) throw new Error(RECORDING_WORDS.expired)
+		if (!this.draft) throw new ExpectedHostAnswer(RECORDING_WORDS.expired)
 		return this.draft.view((frame) => this.deps.thumb(frame.jpeg), RECORDING_LIMITS.reviewHoldMs)
 	}
 

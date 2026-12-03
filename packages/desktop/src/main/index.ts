@@ -1883,7 +1883,7 @@ function register(): void {
 	)
 	handleWindow('stageSkills', ({ id }, paths: unknown, projectId?: string) => {
 		const taken = skillPaths.take(id, paths)
-		if ('error' in taken) throw new Error(taken.error)
+		if ('error' in taken) throw new ExpectedHostAnswer(taken.error)
 		return operator.stageSkills(taken.paths, projectId)
 	})
 	handle('installSkills', (change: unknown, projectId?: string) =>
@@ -1928,7 +1928,7 @@ function register(): void {
 	)
 	handleWindow('stagePlugin', ({ id }, path: unknown, opId?: unknown, projectId?: string) => {
 		const taken = skillPaths.takePlugin(id, path)
-		if ('error' in taken) throw new Error(taken.error)
+		if ('error' in taken) throw new ExpectedHostAnswer(taken.error)
 		return operator.stagePlugin(taken.path, opId, projectId)
 	})
 	handle('previewMarketplace', (source: unknown, projectId?: string) =>
