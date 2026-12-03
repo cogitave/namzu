@@ -95,7 +95,7 @@ export const ALLOWED = [
 		files: ["recovery.test.mjs"],
 		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.Widget(Host)?\b/,
 		reason:
-			"A window of the recovery flows loses its renderer (ended on purpose, or swapped out when the page that failed to load is replaced by the card), and can have one message still in flight to its widget or widget host (which of the two depends on which end Chromium tears down first); Chromium refuses it and says so. Seen on a flow that only removes the page, so it is Chromium's renderer swap, not the app. Environment of the recovery flows.",
+			"A window of the recovery flows loses its renderer (ended on purpose, or swapped out when the page that failed to load is replaced by the card), and can have one message still in flight to its widget or widget host (which of the two depends on which end Chromium tears down first); Chromium refuses it and says so. Seen on a flow that only removes the page, so it is Chromium's renderer swap, not the app. The list scopes an entry by file, not by flow, so every flow of recovery.test.mjs may log this line without failing; the file is the recovery flows, and most of them take a window's renderer away on purpose.",
 	},
 	{
 		source: "main",

@@ -262,6 +262,8 @@ flow("closing a draft pane that holds words asks first, and an empty one just cl
 	const open = await newConversation();
 	// Nothing typed: the tab closes without a question.
 	await front.getByRole("button", { name: /^Close tab/ }).click();
+	// The file's own bound for an app step on a loaded runner (T), as every other wait here uses; the
+	// default five seconds is a guess about the machine, not about the app.
 	await expect(tabs).toHaveCount(open - 1, { timeout: T });
 	await expect(page.getByRole("alertdialog", { name: "Discard draft?" })).toHaveCount(0);
 
