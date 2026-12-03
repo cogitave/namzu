@@ -38,8 +38,14 @@ describe('what the operator reads', () => {
 })
 
 describe('the one-turn keyword', () => {
-	it('words the one-turn keyword as for this turn only', () => {
+	it('opts the turn into multi-agent orchestration and sends the model to the guidance', () => {
+		expect(HYPERMODE_KEYWORD_TEXT).toContain('opting this turn into multi-agent orchestration')
 		expect(HYPERMODE_KEYWORD_TEXT).toContain('use the `workflow` tool')
-		expect(HYPERMODE_KEYWORD_TEXT).toContain('this turn only')
+		expect(HYPERMODE_KEYWORD_TEXT).toContain('Hypermode section')
+	})
+
+	it('does not tell the model the opt-in is weak', () => {
+		expect(HYPERMODE_KEYWORD_TEXT).not.toContain('only')
+		expect(HYPERMODE_KEYWORD_TEXT).not.toContain('not on for the session')
 	})
 })
