@@ -899,14 +899,25 @@ so Electron prints no "Error occurred in handler" line, and the preload turns th
 `Error` with the same message, so the renderer code and the sentence do not change. The diagnostics file
 records it as `ipc_expected` at INFO. A real fault (an unreadable engine answer, a disk error, a
 malformed request) is still a plain `Error`, still rejects and is still logged as `ipc_failed`; the
-end-to-end log check stays strict about it. Converted: the conversation, project, Pal and attachment
-state refusals in the operator ("Open this conversation first.", "Trust this folder first.", "Wait for
-this Pal's changes to finish.", "This message has already started or was removed.", "Stop this
-conversation's active work before ..."), the workspace refusals while a tab moves or a window closes,
-the folder-confirmation expiry, the Pal communication refresh prompts and the terminal ones ("That
-terminal is not open."). Left plain on purpose: input validation ("Invalid ..."), an answer from the
-engine this app cannot read, an engine action that was not confirmed, a missing engine capability
-("Update Namzu ...") and storage faults.
+end-to-end log check stays strict about it. An end-to-end test (`e2e/ipc-expected-answers.test.mjs`)
+proves it through the real `ipcMain.handle`: two refusals reach the window with their usual sentence and no
+handler-error line, the diagnostics file holds `ipc_expected` for each, and a malformed request still
+rejects and is still logged.
+
+Answered as an expected condition: the conversation, project, Pal and attachment state refusals in the
+operator ("Open this conversation first.", "Trust this folder first.", "Wait for this Pal's changes to
+finish.", "That conversation is not open.", "Stop this conversation's active work before ..."); the
+workspace refusals while a tab moves or a window closes; every confirmation that expired; the Pal
+communication refresh prompts; the terminal ones ("That terminal is not open."); a folder that has gone;
+the limits a person reaches in normal use (a message that is too long, a full queue or draft store, more
+than eight attachments, a file that is empty, too big or cannot be attached); what this computer lacks
+(no editor, browser pane, terminal or program for a file); a Pal computer's setup preconditions; a
+project that is still connecting or has background work when it is removed; the voice and listening
+preconditions (consent, setup, a closed session); and a missing engine capability ("Update Namzu ...").
+Still rejects, and is still logged: input and ownership checks ("Invalid ...", "Unknown ...", a window
+acting on something that is not its own), an answer from the engine this app cannot read, an engine action
+that was not confirmed or a failed read or write (the saved-data validation, the trusted-folders list, the
+voice download and its removal, the operating system failing to open a folder or page), and storage faults.
 
 Each file is bounded to 512 KiB; rotation retains one previous file. A burst
 above 200 records of one event per second produces one rate-limit record, then resumes in

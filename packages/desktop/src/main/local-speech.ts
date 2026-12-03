@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	DEFAULT_LOCAL_SPEECH_SETTINGS,
 	LOCAL_SPEECH_MODEL_BYTES,
@@ -154,10 +155,10 @@ export class LocalSpeechService {
 	}
 	async configure(patch: Partial<LocalSpeechSettings>): Promise<LocalSpeechState> {
 		await this.initialized
-		if (this.disposed) throw new Error('Local speech service is closed.')
+		if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 		localSpeechSettings(patch, this.current.settings)
 		const write = this.settingsWrites.then(async () => {
-			if (this.disposed) throw new Error('Local speech service is closed.')
+			if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 			const settings = localSpeechSettings(patch, this.current.settings)
 			await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
 			const temporary = join(this.options.directory, `settings-${randomUUID()}.tmp`)
@@ -185,7 +186,7 @@ export class LocalSpeechService {
 	}
 	async install(): Promise<LocalSpeechState> {
 		await this.initialized
-		if (this.disposed) throw new Error('Local speech service is closed.')
+		if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 		if (this.installation) return this.snapshot()
 		if (this.installing) return this.installing
 		this.current.installation = 'installing'
@@ -232,13 +233,13 @@ export class LocalSpeechService {
 	 */
 	async uninstall(): Promise<LocalSpeechState> {
 		await this.initialized
-		if (this.disposed) throw new Error('Local speech service is closed.')
+		if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 		if (this.installing)
-			throw new Error('Wait for the voice download to finish before removing it.')
+			throw new ExpectedHostAnswer('Wait for the voice download to finish before removing it.')
 		const removal = (this.removing ?? Promise.resolve()).then(async () => {
-			if (this.disposed) throw new Error('Local speech service is closed.')
+			if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 			if (this.installing)
-				throw new Error('Wait for the voice download to finish before removing it.')
+				throw new ExpectedHostAnswer('Wait for the voice download to finish before removing it.')
 			this.speakRevision += 1
 			this.starting = undefined
 			if (this.active) this.cancel(this.active.id)
@@ -283,15 +284,16 @@ export class LocalSpeechService {
 		this.starting = { id: requestId, revision }
 		await this.initialized
 		if (this.speakRevision !== revision) throw new Error('Speech request was superseded.')
-		if (this.disposed) throw new Error('Local speech service is closed.')
+		if (this.disposed) throw new ExpectedHostAnswer('Local speech service is closed.')
 		if (!this.current.settings.enabled && !preview)
-			throw new Error('Enable local speech before playing audio.')
-		if (!this.installation) throw new Error('Download the voice first, then play this reply.')
+			throw new ExpectedHostAnswer('Enable local speech before playing audio.')
+		if (!this.installation)
+			throw new ExpectedHostAnswer('Download the voice first, then play this reply.')
 		if (this.active) this.cancel(this.active.id)
 		await this.stopping
 		if (this.speakRevision !== revision) throw new Error('Speech request was superseded.')
 		if (this.disposed || (!this.current.settings.enabled && !preview))
-			throw new Error('Local speech is no longer enabled.')
+			throw new ExpectedHostAnswer('Local speech is no longer enabled.')
 		if (this.idleTimer) clearTimeout(this.idleTimer)
 		this.idleTimer = undefined
 		const worker = this.worker ?? this.startWorker()
@@ -339,7 +341,7 @@ export class LocalSpeechService {
 		})
 	}
 	private startWorker(): Worker {
-		if (!this.installation) throw new Error('Local speech engine is not installed.')
+		if (!this.installation) throw new ExpectedHostAnswer('Local speech engine is not installed.')
 		const paths = localSpeechRuntimePaths(
 			this.options.directory,
 			this.installation.runtimeDirectory,

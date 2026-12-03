@@ -1419,7 +1419,7 @@ async function openDataFolder(kind: unknown): Promise<void> {
 	const folders = dataFolders()
 	if (typeof kind !== 'string' || !Object.hasOwn(folders, kind)) throw new Error('Unknown folder.')
 	const failure = await shell.openPath(folders[kind as DataFolderKind])
-	if (failure) throw new Error('This folder does not exist yet.')
+	if (failure) throw new ExpectedHostAnswer('This folder does not exist yet.')
 }
 function register(): void {
 	let sequence = 0
@@ -2315,7 +2315,7 @@ function register(): void {
 	handle('readSessionOutput', (id: string, path: string) => operator.readSessionOutput(id, path))
 	handleWindow('browserPane', ({ id }, sessionId: string, request: BrowserPaneRequest) => {
 		const host = browserPanes.get(id)
-		if (!host) throw new Error('The browser is not available here.')
+		if (!host) throw new ExpectedHostAnswer('The browser is not available here.')
 		const read = readBrowserRequest(request)
 		// The person's take-over and hand-back go through the relay, which tells the engine.
 		if (read.kind === 'takeover') agentPaneRelay.takeOver(sessionId, read.tabId)
@@ -3040,7 +3040,10 @@ function updateTerminalProject(preferred: string | undefined): string {
 		.listProjects()
 		.filter((item) => item.status === 'ready' && item.trusted && !item.palId && !item.isChat)
 	const chosen = usable.find((item) => item.id === preferred) ?? usable[0]
-	if (!chosen) throw new Error('Open a trusted folder in Namzu first, or run the command yourself.')
+	if (!chosen)
+		throw new ExpectedHostAnswer(
+			'Open a trusted folder in Namzu first, or run the command yourself.',
+		)
 	return chosen.id
 }
 function sendToWindow(windowId: string | undefined, channel: string, payload: unknown): void {

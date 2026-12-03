@@ -1,4 +1,5 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	LOCAL_LISTENING_SAMPLE_RATE,
 	type LocalListeningEvent,
@@ -139,7 +140,7 @@ export class LocalListeningService {
 	/** Explicit action only; nothing downloads unless the person asked for it. */
 	async install(): Promise<LocalListeningState> {
 		await this.initialized
-		if (this.disposed) throw new Error('Listening is closed.')
+		if (this.disposed) throw new ExpectedHostAnswer('Listening is closed.')
 		if (this.installation) return this.snapshot()
 		if (this.installing) return this.installing
 		this.current.installation = 'installing'
@@ -198,8 +199,9 @@ export class LocalListeningService {
 
 	private async readyEngine(): Promise<ListeningEngine> {
 		await this.initialized
-		if (this.disposed) throw new Error('Listening is closed.')
-		if (!this.installation || this.current.installation !== 'ready') throw new Error(NOT_INSTALLED)
+		if (this.disposed) throw new ExpectedHostAnswer('Listening is closed.')
+		if (!this.installation || this.current.installation !== 'ready')
+			throw new ExpectedHostAnswer(NOT_INSTALLED)
 		if (!this.engine) {
 			const paths = localListeningModelPaths(this.options.directory)
 			this.engine =

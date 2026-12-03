@@ -13,6 +13,7 @@ import {
 	writeFile,
 } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { LocalSpeechInstallProgress } from '../shared/local-speech-protocol.js'
 import {
 	EMA_MODEL_FILES,
@@ -372,7 +373,9 @@ export async function installLocalSpeech(
 		),
 	) as { major?: number; minor?: number }
 	if (metadata.major !== 3 || !metadata.minor || metadata.minor < 11 || metadata.minor > 14)
-		throw new Error('Voice setup needs Python 3.11 to 3.14. Install it, then try again.')
+		throw new ExpectedHostAnswer(
+			'Voice setup needs Python 3.11 to 3.14. Install it, then try again.',
+		)
 	const runtimeDirectory = `runtime-${randomUUID()}`
 	const paths = localSpeechRuntimePaths(directory, runtimeDirectory)
 	const wheels = join(paths.runtime, 'wheels')

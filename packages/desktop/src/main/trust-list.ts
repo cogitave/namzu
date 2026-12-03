@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { TrustedFoldersView } from '../shared/storage-protocol.js'
 import {
 	EngineStateFileBusyError,
@@ -73,7 +74,7 @@ export class EngineTrustList {
 			const before = readFileSync(this.file)
 			kept = preserveUnreadableEngineStateFile(this.file, this.namzuHome)
 			if (!readFileSync(kept).equals(before) || !readFileSync(this.file).equals(before))
-				throw new Error('The list changed while it was being kept.')
+				throw new ExpectedHostAnswer('The list changed while it was being kept.')
 			writeEngineStateFile(
 				this.file,
 				`${JSON.stringify({ version: FILE_VERSION, trusted: [] }, null, 2)}\n`,
@@ -90,7 +91,8 @@ export class EngineTrustList {
 		const read = this.read()
 		if (read.unreadable)
 			throw new Error('The trusted folders list could not be read, so nothing was removed.')
-		if (!read.folders.includes(path)) throw new Error('That folder is no longer on the list.')
+		if (!read.folders.includes(path))
+			throw new ExpectedHostAnswer('That folder is no longer on the list.')
 		const kept = read.folders.filter((entry) => entry !== path)
 		// Entries Desktop does not show (not text) and keys it does not know stay as written.
 		const entries = read.entries.filter((entry) => entry !== path)

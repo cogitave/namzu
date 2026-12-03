@@ -258,7 +258,9 @@ export class TerminalHub {
 		)
 		const { project, connection } = await this.options.projectHost(request.projectId)
 		if (!connection.supportsTerminals())
-			throw new Error('This project runs a Namzu runtime that has no terminals. Update Namzu.')
+			throw new ExpectedHostAnswer(
+				'This project runs a Namzu runtime that has no terminals. Update Namzu.',
+			)
 		let launch: TerminalLaunch
 		let omitted: string[] = []
 		let release: (() => void) | undefined
@@ -316,7 +318,9 @@ export class TerminalHub {
 	}): Promise<TerminalOpenResult> {
 		const { project, connection } = await this.options.projectHost(input.projectId)
 		if (!connection.supportsTerminals())
-			throw new Error('This project runs a Namzu runtime that has no terminals. Update Namzu.')
+			throw new ExpectedHostAnswer(
+				'This project runs a Namzu runtime that has no terminals. Update Namzu.',
+			)
 		return this.spawn({
 			project,
 			connection,
@@ -352,7 +356,8 @@ export class TerminalHub {
 		)
 		const client = this.clientFor(connection)
 		const status = await client.status()
-		if (!status.available) throw new Error(status.reason ?? 'Terminals are not available here.')
+		if (!status.available)
+			throw new ExpectedHostAnswer(status.reason ?? 'Terminals are not available here.')
 		const info = await client.create({
 			cwd: project.path,
 			command: launch.command,
