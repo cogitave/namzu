@@ -187,8 +187,8 @@ The keys the hints name:
   `tui.leftArrowOpensAgents: false` (Settings > Terminal, **Left arrow opens
   agents**) takes that off the key. With anything typed, pasted or
   attached, or with Shift/Ctrl/Alt held, it is cursor movement as always. A
-  press right after the draft was emptied by editing only shows `Press ← again
-  to open workspaces`; presses less than 150 ms apart (key repeat) or within a
+  press right after the draft was emptied by editing or sent, or while a reply
+  is running, only shows `Press ← again to open workspaces`; presses less than 150 ms apart (key repeat) or within a
   second of one that opened or armed are ignored. With the workspaces screen
   available the footer does not offer `← N agents`.
 
