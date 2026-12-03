@@ -120,25 +120,26 @@ it('opens limits from /config, edits a field, and forwards the next turn without
 	)
 	mounted = harness
 	await waitFor(harness, '❯ Type a message')
+	// The settings picker is built from the session when /config runs. Before the session exists its
+	// effort row is disabled and skipped, so the three steps down below would land one row past Reply
+	// limits; the footer names the session's model once it is there.
+	await vi.waitFor(() => expect(harness.lastFrame()).toContain('a-model'), WAIT_TIMEOUT_MS)
 	await command(harness, '/config')
-	await waitFor(harness, 'Reply limits')
+	await vi.waitFor(() => expect(harness.lastFrame()).toContain('Reply limits'), WAIT_TIMEOUT_MS)
 	// Model, effort, permissions, then run limits.
 	harness.stdin.write('\u001b[B\u001b[B\u001b[B')
 	await tick()
 	harness.stdin.write('\r')
-	await tick(80)
-	expect(harness.lastFrame()).toContain('Token budget')
+	await vi.waitFor(() => expect(harness.lastFrame()).toContain('Token budget'), WAIT_TIMEOUT_MS)
 	expect(harness.lastFrame()).toContain('2,000')
 	harness.stdin.write('\r')
-	await tick(80)
-	expect(harness.lastFrame()).toContain('0 = unlimited')
+	await vi.waitFor(() => expect(harness.lastFrame()).toContain('0 = unlimited'), WAIT_TIMEOUT_MS)
 	harness.stdin.write('\u0015')
 	await tick()
 	harness.stdin.write('0')
 	await tick()
 	harness.stdin.write('\r')
-	await tick(80)
-	expect(harness.lastFrame()).toContain('Updated.')
+	await vi.waitFor(() => expect(harness.lastFrame()).toContain('Updated.'), WAIT_TIMEOUT_MS)
 	expect(harness.lastFrame()).toContain('Unlimited')
 	harness.stdin.write('\u001b')
 	await vi.waitFor(() => expect(harness.lastFrame()).toContain('❯ Type a message'), WAIT_TIMEOUT_MS)
@@ -172,8 +173,13 @@ it('opens with unlimited values when no file sets limits and leaves them unchang
 	const harness = render(<App ctx={{ cwd: '/w', version: '0.0.0-test' }} />)
 	mounted = harness
 	await waitFor(harness, '❯ Type a message')
+	// Reply limits open only once the session exists; the footer names its model then.
+	await vi.waitFor(() => expect(harness.lastFrame()).toContain('a-model'), WAIT_TIMEOUT_MS)
 	await command(harness, '/config limits')
-	expect(harness.lastFrame()?.match(/Unlimited/g)).toHaveLength(4)
+	await vi.waitFor(
+		() => expect(harness.lastFrame()?.match(/Unlimited/g)).toHaveLength(4),
+		WAIT_TIMEOUT_MS,
+	)
 	harness.stdin.write('\u001b')
 	await tick()
 	await command(harness, '/config limits time')
