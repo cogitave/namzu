@@ -14,7 +14,7 @@ Saving the file applies the change at once, in every running terminal session; t
 
 ## Format
 
-Keys of the file are contexts, each holding action ids. An action's value is one key, one chord, a list of those, or `null` to unbind it. Lines that start with `//` are comments.
+Keys of the file are contexts, each holding action ids. An action's value is one key, one chord, a list of those, or `null` to unbind it. The file may hold `//` and `/* */` comments and a trailing comma after the last entry, so any single commented sample line in the starting point can be switched on by removing its `//`.
 
 ```json
 {
@@ -33,7 +33,7 @@ A key is written `ctrl+s`, `alt+p`, `shift+tab`, `escape`, `return`, `up`, `page
 
 An entry Namzu cannot use is left out, the defaults keep working, and one notice lists the entries when the file is read (again only when the list changes). `/doctor` reports the same list. An entry is ignored when:
 
-- the file is not valid JSON (every key keeps its default);
+- the file is not valid JSON once comments and trailing commas are set aside (every key keeps its default);
 - the context is not one below, or the action is not listed under that context;
 - a key is not a key Namzu knows, or has more than two strokes;
 - the key is reserved: `ctrl+c`, `ctrl+d` and `ctrl+z` can never be bound, and `app:interrupt` and `app:exit` cannot be moved or unbound, so a way out always exists;

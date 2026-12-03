@@ -3,8 +3,8 @@
  *
  * Shape: keys are contexts (`Global`, `Chat`, `HistorySearch`, `Task`), each
  * holding action ids. An action's value is a key (`"ctrl+s"`), a chord
- * (`"ctrl+x ctrl+s"`), a list of those, or `null` to unbind it. Lines starting
- * with `//` are comments. An entry that cannot be used is reported in plain
+ * (`"ctrl+x ctrl+s"`), a list of those, or `null` to unbind it. `//` and
+ * `/* *\/` comments and trailing commas are accepted. An entry that cannot be used is reported in plain
  * words and ignored; every other entry, and every default, still works.
  */
 
@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { resolveNamzuHome } from '../integrations/state/home.js'
+import { stripJsonc } from './jsonc.js'
 import { ACTIONS, type KeyContext, describeStroke, isKnownBase, keyLabel } from './keymap.js'
 
 export const KEYBINDINGS_FILE = 'keybindings.json'
@@ -65,13 +66,6 @@ export function normaliseKey(raw: string): { key: string } | { problem: string }
 	return { key: out.join(' ') }
 }
 
-function stripComments(text: string): string {
-	return text
-		.split('\n')
-		.filter((line) => !line.trimStart().startsWith('//'))
-		.join('\n')
-}
-
 function isObject(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
@@ -81,9 +75,11 @@ export function parseKeybindings(text: string): KeybindingsResult {
 	const warnings: string[] = []
 	const wanted = new Map<string, { context: KeyContext; keys: string[] }>()
 	let doc: unknown
-	if (stripComments(text).trim() === '') return { overrides: new Map(), warnings }
+	let body: string
 	try {
-		doc = JSON.parse(stripComments(text))
+		body = stripJsonc(text)
+		if (body.trim() === '') return { overrides: new Map(), warnings }
+		doc = JSON.parse(body)
 	} catch {
 		return {
 			overrides: new Map(),
@@ -225,7 +221,8 @@ export function keybindingsTemplate(): string {
 	const lines = [
 		'// Namzu keyboard shortcuts. Saving this file applies the change at once.',
 		'// Write an action under its context with a key ("ctrl+s"), a chord ("ctrl+x ctrl+s"),',
-		'// a list of keys, or null to unbind it. Uncomment a line below to use it.',
+		'// a list of keys, or null to unbind it. Remove the "//" in front of a line to use it;',
+		'// trailing commas are fine, so any single line can be switched on alone.',
 		'// Modifiers: ctrl, alt, shift. Reserved and fixed: ctrl+c, ctrl+d, ctrl+z.',
 		'{',
 	]
@@ -235,11 +232,9 @@ export function keybindingsTemplate(): string {
 	})).filter((g) => g.specs.length > 0)
 	byContext.forEach((g, gi) => {
 		lines.push(`  "${g.c}": {`)
-		g.specs.forEach((a, i) => {
+		g.specs.forEach((a) => {
 			lines.push(`    // ${a.id}: ${a.help} (now ${a.keys.join(' or ')})`)
-			lines.push(
-				`    // "${a.id}": ${JSON.stringify(a.keys[0] ?? null)}${i < g.specs.length - 1 ? ',' : ''}`,
-			)
+			lines.push(`    // "${a.id}": ${JSON.stringify(a.keys[0] ?? null)},`)
 		})
 		lines.push(`  }${gi < byContext.length - 1 ? ',' : ''}`)
 	})

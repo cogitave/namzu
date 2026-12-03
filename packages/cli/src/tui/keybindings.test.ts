@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startKeybindings } from './keybindings-watch.js'
 import {
+	FIXED_ACTIONS,
 	ensureKeybindingsFile,
 	keybindingsPath,
 	keybindingsTemplate,
@@ -134,18 +135,42 @@ describe('the file on disk', () => {
 		expect(statSync(file).isFile()).toBe(true)
 		const text = readFileSync(file, 'utf8')
 		expect(text).toBe(keybindingsTemplate())
-		for (const a of ACTIONS)
-			if (!a.id.startsWith('app:interrupt') && a.id !== 'app:exit') expect(text).toContain(a.id)
+		for (const a of ACTIONS) {
+			if (FIXED_ACTIONS.includes(a.id)) expect(text).not.toContain(`"${a.id}"`)
+			else expect(text).toContain(`"${a.id}"`)
+		}
 		expect(loadKeybindings(file)).toEqual({ overrides: new Map(), warnings: [] })
 	})
 
-	it('uncommenting every starting-point line is a clean file', () => {
-		const lines = keybindingsTemplate()
-			.split('\n')
-			.map((l) => l.replace(/^(\s*)\/\/ ("chat:|"app:|"edit:|"history|"task:)/u, '$1$2'))
-		// Only the sample lines: restore each action to its own default key.
-		const r = parseKeybindings(lines.join('\n'))
-		expect(r.warnings.filter((w) => w.includes('not valid'))).toEqual([])
+	it('every sample line works when it alone is uncommented', () => {
+		const lines = keybindingsTemplate().split('\n')
+		const sample = /^(\s*)\/\/ ("[a-zA-Z]+:[a-zA-Z]+": .*)$/u
+		const samples = lines.flatMap((l, i) => (sample.test(l) ? [i] : []))
+		const bindable = ACTIONS.filter((a) => !FIXED_ACTIONS.includes(a.id))
+		expect(samples).toHaveLength(bindable.length)
+		for (const index of samples) {
+			const line = lines[index] as string
+			const id = /"([^"]+)"/u.exec(line)?.[1] as string
+			const on = lines.map((l, i) => (i === index ? l.replace(sample, '$1$2') : l))
+			expect(on[index]).not.toBe(line)
+			const r = parseKeybindings(on.join('\n'))
+			expect(r.warnings, id).toEqual([])
+			const spec = bindable.find((a) => a.id === id)
+			expect([...r.overrides.keys()], id).toEqual([id])
+			expect(r.overrides.get(id), id).toEqual(
+				// A default spelled with `alt` is stored as `meta`; the template writes the stored form.
+				spec?.keys
+					.slice(0, 1)
+					.map((k) => k),
+			)
+		}
+	})
+
+	it('uncommenting every sample line at once is still a clean file', () => {
+		const text = keybindingsTemplate().replace(/^(\s*)\/\/ ("[a-zA-Z]+:[a-zA-Z]+": )/gmu, '$1$2')
+		const r = parseKeybindings(text)
+		expect(r.warnings).toEqual([])
+		expect(r.overrides.size).toBe(ACTIONS.filter((a) => !FIXED_ACTIONS.includes(a.id)).length)
 	})
 })
 
