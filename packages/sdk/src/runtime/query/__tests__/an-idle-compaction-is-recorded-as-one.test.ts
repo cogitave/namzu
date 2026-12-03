@@ -104,9 +104,16 @@ describe('compactSession measurements', () => {
 		const record = entries.map((e) => e.record).find((r) => r.type === 'compaction')
 		expect(record?.type === 'compaction' && record.tokensBefore).toBeGreaterThan(0)
 		expect(record?.type === 'compaction' && record.tokensAfter).toBeGreaterThan(0)
-		expect(record?.type === 'compaction' && record.durationMs).toBeGreaterThanOrEqual(0)
-		expect(record?.type === 'compaction' && record.cumulativeDroppedTokens).toBeGreaterThanOrEqual(
+		const measured = entries.map((e) => e.record).find((r) => r.type === 'compaction_measured')
+		expect(measured).toMatchObject({
+			compactionId: record?.type === 'compaction' && record.compactionId,
+			trigger: 'manual',
+		})
+		expect(measured?.type === 'compaction_measured' && measured.durationMs).toBeGreaterThanOrEqual(
 			0,
 		)
+		expect(
+			measured?.type === 'compaction_measured' && measured.cumulativeDroppedTokens,
+		).toBeGreaterThanOrEqual(0)
 	})
 })

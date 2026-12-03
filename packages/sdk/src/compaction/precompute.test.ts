@@ -6,6 +6,7 @@ import {
 	PrecomputeStore,
 	armUsage,
 	assessPrepared,
+	messageDigest,
 	sameMessage,
 } from './precompute.js'
 
@@ -18,6 +19,7 @@ function entry(covered: Message[], over: Partial<PrecomputeEntry> = {}): Precomp
 		status: 'ready',
 		source: 'estimate',
 		covered,
+		coveredDigests: covered.map(messageDigest),
 		prompt: undefined,
 		controller: new AbortController(),
 		done: Promise.resolve(),
@@ -81,6 +83,93 @@ describe('assessPrepared', () => {
 	})
 })
 
+describe('a covered message that changed since the summary read it', () => {
+	const run = (e: PrecomputeEntry, live: Message[], over = {}) =>
+		assessPrepared(e, live, { floorLength: 1, ...fits, ...over })
+	const assistant = (text: string, id?: string): Message =>
+		({ role: 'assistant', content: text, timestamp: 1, ...(id ? { id } : {}) }) as Message
+	const tool = (text: string, id: string): Message =>
+		({ role: 'tool', content: text, toolCallId: 't', timestamp: 1, id }) as Message
+
+	it('refuses a message edited in place under the same id', () => {
+		const a = msg('a', 'x')
+		const b = msg('b', 'y')
+		const e = entry([a, b])
+		expect(run(e, [system, a, b, msg('c')])).toEqual({ ok: true, keepStart: 3 })
+		// A copy that kept the id and changed its text: same message by id, not by content.
+		expect(run(e, [system, { ...a, content: 'edited' } as Message, b])).toEqual({
+			ok: false,
+			reason: 'covered_changed',
+		})
+		// The very object, changed after the summary read it.
+		const mutable = msg('m', 'z')
+		const armed = entry([mutable])
+		;(mutable as { content: string }).content = 'changed after'
+		expect(run(armed, [system, mutable])).toEqual({ ok: false, reason: 'covered_changed' })
+	})
+
+	it('digests a message by what it says, not by the order its keys were built in', () => {
+		const one = { role: 'user', content: 'x', timestamp: 1, id: 'i' } as Message
+		const two = { id: 'i', timestamp: 1, content: 'x', role: 'user' } as Message
+		expect(messageDigest(one)).toBe(messageDigest(two))
+		expect(messageDigest(one)).not.toBe(messageDigest({ ...one, content: 'y' } as Message))
+	})
+
+	it('refuses an assistant reply the summary never saw among what it covers', () => {
+		const [u1, a1, u2] = [msg('u1', 'u1'), assistant('a1', 'a1'), msg('u2', 'u2')] as [
+			Message,
+			Message,
+			Message,
+		]
+		const unseen = assistant('late reply', 'late')
+		expect(run(entry([u1, a1, u2]), [system, u1, a1, unseen, u2])).toEqual({
+			ok: false,
+			reason: 'unseen_reply',
+		})
+	})
+
+	it('refuses when the model now serving has another window', () => {
+		const a = msg('a', 'x')
+		const e = entry([a], { windowTokens: 200_000 })
+		expect(run(e, [system, a, msg('c')], { windowTokens: 200_000 })).toEqual({
+			ok: true,
+			keepStart: 2,
+		})
+		expect(run(e, [system, a, msg('c')], { windowTokens: 1_000_000 })).toEqual({
+			ok: false,
+			reason: 'window_changed',
+		})
+		// A host that does not say what the window is now cannot contradict the summary.
+		expect(run(e, [system, a, msg('c')])).toEqual({ ok: true, keepStart: 2 })
+	})
+
+	it('names withdrawn memory and withdrawn tool results', () => {
+		const memory = {
+			role: 'user',
+			content: 'memory\nrecalled text',
+			timestamp: 1,
+			id: 'mem',
+			source: { type: 'runtime-context', kind: 'turn-context', key: 'memory' },
+		} as unknown as Message
+		const a = msg('a', 'a')
+		const result = tool('output', 'res')
+		expect(run(entry([memory, a]), [system, a])).toEqual({
+			ok: false,
+			reason: 'memory_withdrawn',
+		})
+		expect(
+			run(entry([a, result]), [system, a, { ...result, content: '[cleared]' } as Message]),
+		).toEqual({
+			ok: false,
+			reason: 'tool_results_withdrawn',
+		})
+		expect(run(entry([a, result]), [system, a])).toEqual({
+			ok: false,
+			reason: 'tool_results_withdrawn',
+		})
+	})
+})
+
 describe('PrecomputeStore', () => {
 	it('allows one entry, stops after three failures and vetoes a failed prompt', async () => {
 		const store = new PrecomputeStore()
@@ -114,5 +203,29 @@ describe('PrecomputeStore', () => {
 		await store.cancel()
 		expect(controller.signal.aborted).toBe(true)
 		expect(store.entry).toBeUndefined()
+	})
+
+	it('cancel hands back what the stopped summary spent, so the caller can book it', async () => {
+		const store = new PrecomputeStore()
+		const usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15 } as never
+		const e = entry([], { spend: [{ usage, route: { providerId: 'p', model: 'm' } }] })
+		store.set(e)
+		expect(await store.cancel()).toEqual([{ usage, route: { providerId: 'p', model: 'm' } }])
+		expect(e.spend).toEqual([])
+		expect(await store.cancel()).toEqual([])
+	})
+
+	it('spend nobody booked is kept, taken once and never evicts the store', () => {
+		const store = new PrecomputeStore()
+		const item = { usage: {} as never, route: { providerId: 'p', model: 'm' } }
+		expect(store.holdsSpend()).toBe(false)
+		store.addUnbooked([item])
+		const left = entry([], { spend: [item] })
+		store.set(left)
+		expect(store.holdsSpend()).toBe(true)
+		expect(store.takeSpend()).toEqual([item, item])
+		expect(store.holdsSpend()).toBe(false)
+		expect(store.takeSpend()).toEqual([])
+		expect(store.entry).toBe(left)
 	})
 })

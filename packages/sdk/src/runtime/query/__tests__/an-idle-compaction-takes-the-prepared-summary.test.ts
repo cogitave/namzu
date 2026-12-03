@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
 import {
 	type PrecomputeEntry,
+	messageDigest,
 	precomputeStoreFor,
 	resetPrecomputeStores,
 } from '../../../compaction/precompute.js'
@@ -73,10 +74,12 @@ async function readyEntry(
 ): Promise<PrecomputeEntry> {
 	const history = (await readFoldedHistory(log)).map((entry) => entry.message)
 	const floor = history.findIndex((m) => m.role !== 'system')
+	const covered = history.slice(floor, floor + count)
 	const entry: PrecomputeEntry = {
 		status: 'ready',
 		source: 'idle',
-		covered: history.slice(floor, floor + count),
+		covered,
+		coveredDigests: covered.map(messageDigest),
 		prompt: undefined,
 		controller: new AbortController(),
 		done: Promise.resolve(),
@@ -89,6 +92,9 @@ async function readyEntry(
 
 const compaction = async (log: InMemorySessionLog) =>
 	(await log.readAll()).entries.map((e) => e.record).filter((r) => r.type === 'compaction')
+
+const measured = async (log: InMemorySessionLog) =>
+	(await log.readAll()).entries.map((e) => e.record).find((r) => r.type === 'compaction_measured')
 
 describe('compactSession on idle with a summary prepared ahead', () => {
 	it('installs it without a model request and records that it was prepared', async () => {
@@ -107,7 +113,8 @@ describe('compactSession on idle with a summary prepared ahead', () => {
 		expect(JSON.stringify(result?.summary.content)).toContain('PREPARED')
 		expect(writer.requests).toHaveLength(0)
 		const [record] = await compaction(log)
-		expect(record).toMatchObject({ trigger: 'idle', precomputed: true })
+		expect(record).toMatchObject({ trigger: 'idle' })
+		expect(await measured(log)).toMatchObject({ trigger: 'idle', precomputed: true })
 		expect(precomputeStoreFor(scope.sessionId).entry).toBeUndefined()
 	})
 
@@ -126,7 +133,8 @@ describe('compactSession on idle with a summary prepared ahead', () => {
 		})
 		expect(result?.precomputed).toBeUndefined()
 		expect(JSON.stringify(result?.summary.content)).not.toContain('PREPARED')
-		const [record] = await compaction(log)
+		const record = await measured(log)
+		expect(record).toMatchObject({ trigger: 'idle' })
 		expect(record && 'precomputed' in record).toBe(false)
 	})
 

@@ -11,9 +11,9 @@ import { TurnRecorder } from '../turn-recorder.js'
 
 /**
  * A `compaction` record says what started the pass, how big the context was
- * before and after, how long the pass took and how many tokens every pass of
- * the session has dropped. A pass that says nothing leaves the counts at zero
- * and the three added fields out.
+ * before and after, real sizes. How long the pass took and the running total of tokens dropped are
+ * a `compaction_measured` record after it, never fields of this one. A pass
+ * that says nothing leaves the counts at zero and writes no second record.
  */
 
 type Session = ReturnType<typeof memorySession>
@@ -77,25 +77,27 @@ it('writes the trigger, sizes, duration and running total of what the pass measu
 			tokensAfter: 950,
 			durationMs: 5,
 		})
-		const compactions = (await records(session.sessionLog)).filter((r) => r.type === 'compaction')
+		const all = await records(session.sessionLog)
+		const compactions = all.filter((r) => r.type === 'compaction')
+		const measured = all.filter((r) => r.type === 'compaction_measured')
 		expect(compactions).toHaveLength(2)
+		expect(measured).toHaveLength(2)
 		const [first, second] = compactions
-		expect(first).toMatchObject({
+		// The strict record says what an earlier release reads: real sizes, a trigger it knows.
+		expect(first).toMatchObject({ trigger: 'auto', tokensBefore: 1000, tokensAfter: 400 })
+		expect(first && 'durationMs' in first).toBe(false)
+		expect(second).toMatchObject({ trigger: 'auto', tokensBefore: 900, tokensAfter: 950 })
+		expect(measured[0]).toMatchObject({
+			compactionId: first?.type === 'compaction' && first.compactionId,
 			trigger: 'prepared',
-			tokensBefore: 1000,
-			tokensAfter: 400,
 			durationMs: 62,
 			cumulativeDroppedTokens: 600,
 			precomputed: true,
+			ignorable: true,
 		})
 		// A pass that grew the context drops nothing: the total stays.
-		expect(second).toMatchObject({
-			trigger: 'auto',
-			tokensBefore: 900,
-			tokensAfter: 950,
-			cumulativeDroppedTokens: 600,
-		})
-		expect(second && 'precomputed' in second).toBe(false)
+		expect(measured[1]).toMatchObject({ trigger: 'auto', cumulativeDroppedTokens: 600 })
+		expect(measured[1] && 'precomputed' in measured[1]).toBe(false)
 	} finally {
 		await rec.release()
 	}
@@ -111,8 +113,9 @@ it('leaves the counts at zero and the added fields out when the pass said nothin
 		await compactOnce(rec, live)
 		const record = (await records(session.sessionLog)).find((r) => r.type === 'compaction')
 		expect(record).toMatchObject({ trigger: 'auto', tokensBefore: 0, tokensAfter: 0 })
-		expect(record && 'durationMs' in record).toBe(false)
-		expect(record && 'cumulativeDroppedTokens' in record).toBe(false)
+		expect((await records(session.sessionLog)).some((r) => r.type === 'compaction_measured')).toBe(
+			false,
+		)
 	} finally {
 		await rec.release()
 	}
@@ -133,7 +136,9 @@ it('a resumed session carries the running total on from its last record', async 
 		for (const message of history) again.pushMessage(message)
 		await again.flush()
 		await compactOnce(again, history, { tokensBefore: 500, tokensAfter: 100, durationMs: 1 })
-		const last = (await records(session.sessionLog)).filter((r) => r.type === 'compaction').at(-1)
+		const last = (await records(session.sessionLog))
+			.filter((r) => r.type === 'compaction_measured')
+			.at(-1)
 		expect(last).toMatchObject({ cumulativeDroppedTokens: 1000 })
 	} finally {
 		await again.release()

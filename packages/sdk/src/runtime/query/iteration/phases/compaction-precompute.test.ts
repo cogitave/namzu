@@ -5,6 +5,7 @@ import type { CompactionSummaryRouter } from '../../../../compaction/model-summa
 import {
 	PRECOMPUTE_MAX_FAILURES,
 	precomputeStoreFor,
+	releasePreparedSummary,
 	resetPrecomputeStores,
 } from '../../../../compaction/precompute.js'
 import { COMPACTION_HEADER } from '../../../../compaction/summary.js'
@@ -72,6 +73,8 @@ function harness(
 			messages,
 			servingProviderId: 'main-provider',
 			accumulateUsage,
+			// Whether the turn still takes usage: false by default, as for a turn that has ended.
+			acceptsUsage: false,
 			noteCompaction,
 			clearLastPromptTokens: vi.fn(),
 		},
@@ -219,17 +222,40 @@ describe('using a prepared summary', () => {
 		expect(precomputeStoreFor(SESSION).entry).toBeUndefined()
 	})
 
-	it('treats an edited copy of a covered message (same id) as the same message', async () => {
-		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }, { text: 'unused' }] })
+	it('refuses a covered message edited in place under the same id and writes a fresh summary', async () => {
+		const small = new MockLLMProvider({
+			turns: [{ text: SUMMARY }, { text: SUMMARY.replace('empty path', 'fresh') }],
+		})
 		const h = harness(route(small))
 		h.messages[3] = user(3, 'm-3')
 		await runCompactionCheck(h.ctx)
 		await precomputeStoreFor(SESSION).entry?.done
+		// Same id, other text: the summary read the old text.
 		h.messages[3] = { ...(h.messages[3] as Message), content: 'cleared' } as Message
 		grow(h.messages)
 		await runCompactionCheck(h.ctx)
-		expect(small.requests).toHaveLength(1)
-		expect(h.noteCompaction).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'prepared' }))
+		expect(small.requests).toHaveLength(2)
+		expect(summaryOf(h.ctx)).toContain('fresh case')
+		expect(h.noteCompaction).not.toHaveBeenCalledWith(
+			expect.objectContaining({ precomputed: true }),
+		)
+	})
+
+	it('refuses a summary sized for another context window', async () => {
+		const small = new MockLLMProvider({
+			turns: [{ text: SUMMARY }, { text: SUMMARY.replace('empty path', 'fresh') }],
+		})
+		const h = harness(route(small))
+		await runCompactionCheck(h.ctx)
+		await precomputeStoreFor(SESSION).entry?.done
+		// The conversation moved to a model with a larger window.
+		;(h.ctx.compactionConfig as { contextWindowTokens: number }).contextWindowTokens = 50_000
+		grow(h.messages)
+		await runCompactionCheck(h.ctx)
+		expect(small.requests).toHaveLength(2)
+		expect(h.noteCompaction).not.toHaveBeenCalledWith(
+			expect.objectContaining({ precomputed: true }),
+		)
 	})
 
 	it('falls back to a fresh summary when the swap would still leave the context over the trigger', async () => {
@@ -244,6 +270,65 @@ describe('using a prepared summary', () => {
 		expect(h.noteCompaction).not.toHaveBeenCalledWith(
 			expect.objectContaining({ precomputed: true }),
 		)
+	})
+})
+
+describe('what a prepared summary cost', () => {
+	it('goes on the turn that started it when that turn is open, and nowhere twice', async () => {
+		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }] })
+		const h = harness(route(small))
+		;(h.ctx.recorder as { acceptsUsage: boolean }).acceptsUsage = true
+		await runCompactionCheck(h.ctx)
+		await precomputeStoreFor(SESSION).entry?.done
+		expect(h.accumulateUsage).toHaveBeenCalledTimes(1)
+		grow(h.messages)
+		await runCompactionCheck(h.ctx)
+		// Taken: the cost was booked when it was spent, not again when it was used.
+		expect(h.noteCompaction).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'prepared' }))
+		expect(h.accumulateUsage).toHaveBeenCalledTimes(1)
+	})
+
+	it('is kept when the starting turn has ended, and the next turn books it once without using the summary', async () => {
+		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }] })
+		const h = harness(route(small))
+		await runCompactionCheck(h.ctx)
+		const entry = precomputeStoreFor(SESSION).entry
+		await entry?.done
+		expect(h.accumulateUsage).not.toHaveBeenCalled()
+		expect(entry?.spend).toHaveLength(1)
+		// The next turn, still below the trigger: it books the cost and leaves the summary.
+		;(h.ctx.recorder as { acceptsUsage: boolean }).acceptsUsage = true
+		await runCompactionCheck(h.ctx)
+		expect(h.accumulateUsage).toHaveBeenCalledTimes(1)
+		expect(entry?.spend).toHaveLength(0)
+		expect(precomputeStoreFor(SESSION).entry?.status).toBe('ready')
+		// A later pass that takes the summary finds nothing left to book.
+		grow(h.messages)
+		await runCompactionCheck(h.ctx)
+		expect(h.noteCompaction).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'prepared' }))
+		expect(h.accumulateUsage).toHaveBeenCalledTimes(1)
+	})
+
+	it('a refused summary is still booked, and a conversation that ends releases an unused one once', async () => {
+		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }, { text: SUMMARY }] })
+		const h = harness(route(small))
+		await runCompactionCheck(h.ctx)
+		await precomputeStoreFor(SESSION).entry?.done
+		h.messages.splice(5, 1)
+		grow(h.messages)
+		await runCompactionCheck(h.ctx)
+		// The refused summary's cost and the fresh one's: both on the turn.
+		expect(h.accumulateUsage.mock.calls.length).toBeGreaterThanOrEqual(1)
+
+		const idle = harness(route(new MockLLMProvider({ turns: [{ text: SUMMARY }] })))
+		const other = 'b7c1e0d4-5f6b-4a7c-8d9e-0b1c2d3e4f51'
+		;(idle.ctx.recorder as { sessionId: string }).sessionId = other
+		await runCompactionCheck(idle.ctx)
+		await precomputeStoreFor(other).entry?.done
+		const released = await releasePreparedSummary(other)
+		expect(released).toHaveLength(1)
+		expect(await releasePreparedSummary(other)).toEqual([])
+		expect(idle.accumulateUsage).not.toHaveBeenCalled()
 	})
 })
 

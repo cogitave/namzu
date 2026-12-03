@@ -7,6 +7,7 @@ import {
 	type PrecomputeEntry,
 	armUsage,
 	claimPrepared,
+	messageDigest,
 	precomputeStoreFor,
 } from '../../../../compaction/precompute.js'
 import { estimateMessagesTokens } from '../../../../compaction/token-estimate.js'
@@ -81,6 +82,8 @@ export function armPrecompute(ctx: IterationContext, input: ArmInput): boolean {
 		status: 'pending',
 		source: input.source,
 		covered: plan.olderMessages,
+		coveredDigests: plan.olderMessages.map(messageDigest),
+		windowTokens: input.budget,
 		prompt,
 		controller,
 		done: Promise.resolve(),
@@ -147,7 +150,12 @@ export function armPrecompute(ctx: IterationContext, input: ArmInput): boolean {
 					return resolved
 				},
 				onUsage: (usage) => {
-					if (modelRoute) entry.spend.push({ usage, route: modelRoute })
+					if (!modelRoute) return
+					// On the turn that armed it while that turn is open; otherwise kept
+					// on the entry for the pass that takes it, the one that stops it, or
+					// the next turn.
+					if (ctx.recorder.acceptsUsage) ctx.recorder.accumulateUsage(usage, modelRoute)
+					else entry.spend.push({ usage, route: modelRoute })
 				},
 				signal: controller.signal,
 			})
@@ -168,6 +176,20 @@ export function armPrecompute(ctx: IterationContext, input: ArmInput): boolean {
 		'namzu.runtime.covered_messages': plan.olderMessages.length,
 	})
 	return true
+}
+
+/**
+ * Put on this turn what prepared summaries spent that no turn has booked: a
+ * request that finished after the turn that started it had ended, one stopped
+ * by a pass a person asked for, one a pass refused or found nothing to do with.
+ * A summary still in flight is left alone (nothing it has spent is known yet),
+ * and one still waiting to be used keeps its summary and gives up only its cost.
+ */
+export function bookPreparedSpend(ctx: IterationContext): void {
+	if (!ctx.recorder.acceptsUsage) return
+	const store = precomputeStoreFor(ctx.recorder.sessionId)
+	if (!store.holdsSpend()) return
+	for (const { usage, route } of store.takeSpend()) ctx.recorder.accumulateUsage(usage, route)
 }
 
 export interface TakeInput {
@@ -214,6 +236,7 @@ export async function takePrepared(
 		floorLength: input.floorLength,
 		hookInstructions: input.hookInstructions,
 		limitTokens: input.triggerTokens,
+		windowTokens: input.budget,
 		awaitPending: !input.readyOnly,
 		waitFor: (promise) => raceWithAbort(promise, ctx.abortController.signal),
 		tokensAfterSwap: (keepStart, summary) =>

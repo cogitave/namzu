@@ -375,6 +375,11 @@ export class TurnRecorder {
 		return this.#phase === 'active'
 	}
 
+	/** Whether usage accumulated now still reaches the turn's record: the turn is active and its closing record is not queued. */
+	get acceptsUsage(): boolean {
+		return this.#turnOpen()
+	}
+
 	/** Whether the turn's last segment record is `turn_paused`. */
 	get isPaused(): boolean {
 		return this.#phase === 'paused'
@@ -1505,25 +1510,29 @@ export class TurnRecorder {
 			this.#cumulativeDropped += dropped
 			const cumulativeDropped = this.#cumulativeDropped
 			const toSeq = this.#lastEntry?.record.seq ?? (await this.log.head())?.pointer.seq ?? 1
-			return this.#append({
+			const compactionId = generateMessageId()
+			const entry = await this.#append({
 				type: 'compaction',
 				turnId,
-				compactionId: generateMessageId(),
+				compactionId,
 				strategy: 'context-rewrite',
-				trigger: facts?.trigger ?? 'auto',
+				// What an earlier release reads: `prepared` is told by the record below.
+				trigger:
+					facts?.trigger === 'prepared' || facts?.trigger === undefined ? 'auto' : facts.trigger,
 				replacesSeqRange: [1, toSeq],
 				summary,
 				keptMessageIds,
 				tokensBefore: facts?.tokensBefore ?? 0,
 				tokensAfter: facts?.tokensAfter ?? 0,
-				...(facts
-					? {
-							...(facts.durationMs !== undefined ? { durationMs: facts.durationMs } : {}),
-							cumulativeDroppedTokens: cumulativeDropped,
-							...(facts.precomputed ? { precomputed: true } : {}),
-						}
-					: {}),
 			})
+			if (facts) {
+				// A record of its own, never a field of the one above: see
+				// `CompactionMeasuredRecordSchema`. A refused write loses only the measures.
+				await this.#append(measuredDraft(compactionId, facts, cumulativeDropped, turnId)).catch(
+					() => undefined,
+				)
+			}
+			return entry
 		}).catch(() => undefined)
 		for (const entry of tailEntries) {
 			const message = entry.message
@@ -1713,7 +1722,30 @@ export interface CompactionFacts {
 	readonly precomputed?: boolean
 }
 
-/** The running total of tokens the session's compactions have dropped, from its last record. */
+/** The `compaction_measured` record that follows the `compaction` record `compactionId`. */
+export function measuredDraft(
+	compactionId: string,
+	facts: CompactionFacts,
+	cumulativeDroppedTokens: number,
+	turnId?: TurnId,
+): Parameters<SessionLog['append']>[1] {
+	return {
+		type: 'compaction_measured',
+		...(turnId ? { turnId } : {}),
+		ignorable: true,
+		compactionId,
+		trigger: facts.trigger ?? 'auto',
+		...(facts.durationMs !== undefined ? { durationMs: facts.durationMs } : {}),
+		cumulativeDroppedTokens,
+		...(facts.precomputed ? { precomputed: true } : {}),
+	}
+}
+
+/**
+ * The running total of tokens the session's compactions have dropped: what
+ * each `compaction` record's sizes say, summed. Read from the sizes, which an
+ * earlier release also writes and reads, never from a stored total.
+ */
 export async function readCumulativeDropped(log: SessionLog): Promise<number> {
 	return foldSessionLog(log, {
 		name: 'compaction-dropped',
@@ -1722,9 +1754,7 @@ export async function readCumulativeDropped(log: SessionLog): Promise<number> {
 		apply: (state, entry) => {
 			const record = entry.record as SessionRecord
 			if (record.type !== 'compaction') return
-			state.total =
-				record.cumulativeDroppedTokens ??
-				state.total + Math.max(0, record.tokensBefore - record.tokensAfter)
+			state.total += Math.max(0, record.tokensBefore - record.tokensAfter)
 		},
 		result: (state) => state.total,
 	})

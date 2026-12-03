@@ -61,7 +61,7 @@ import {
 	estimateRefillTokens,
 } from './compaction-breaker.js'
 import type { IterationContext } from './context.js'
-import { armPrecompute, takePrepared } from './precompute.js'
+import { armPrecompute, bookPreparedSpend, takePrepared } from './precompute.js'
 import { isWorkingMemoryMessage } from './working-memory.js'
 
 // `isCompactionMessage` and the header moved to `compaction/summary.ts` —
@@ -872,6 +872,8 @@ async function runCompactionCheckInner(
 	options?: { force?: boolean; deeper?: boolean; preparedOnly?: boolean },
 ): Promise<void> {
 	const startedAt = performance.now()
+	// What summaries prepared earlier cost, before any early return below.
+	bookPreparedSpend(ctx)
 	const configured = ctx.compactionConfig
 	if (!configured) return
 	if (configured.strategy === 'disabled') return

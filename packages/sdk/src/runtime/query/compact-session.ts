@@ -5,11 +5,20 @@ import {
 	compactNow,
 	compactRegion,
 } from '../../compaction/manual.js'
-import { precomputeStoreFor } from '../../compaction/precompute.js'
+import {
+	type PrecomputeStore,
+	type PreparedSpend,
+	precomputeStoreFor,
+} from '../../compaction/precompute.js'
 import { estimateMessagesTokens } from '../../compaction/token-estimate.js'
-import { readCumulativeDropped, readFoldedHistory } from '../../manager/session/turn-recorder.js'
+import {
+	measuredDraft,
+	readCumulativeDropped,
+	readFoldedHistory,
+} from '../../manager/session/turn-recorder.js'
 import type { SessionLog } from '../../store/session-log/index.js'
 import { DiskSessionLog } from '../../store/session-log/index.js'
+import { accumulateTokenUsage } from '../../types/common/index.js'
 import { NamzuError } from '../../types/errors/index.js'
 import type { MessageId, SessionId } from '../../types/ids/index.js'
 import type { Message } from '../../types/message/index.js'
@@ -68,48 +77,46 @@ export async function compactSession(
 		// summary prepared ahead when it is still valid (or waits for the one being
 		// written); any other pass stops it first.
 		const usePrepared = trigger === 'idle' && preparedSummary !== false
-		if (!usePrepared) await precomputeStoreFor(sessionId).cancel()
-		const history = await readFoldedHistory(log)
-		const ids = new Map<Message, MessageId>()
-		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
-		const startedAt = performance.now()
-		const result = await compactNow({
-			// The session's own file, so the summary says where exact text is stored.
-			...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
-			...input,
-			messages: history.map((entry) => entry.message),
-			...(hooks ? { hooks: { ...hooks, sessionId, trigger } } : {}),
-			...(usePrepared
-				? { prepared: { sessionId, ...(preparedSummary === 'only' ? { only: true } : {}) } }
-				: {}),
-		})
-		if (!result) return null
-		const head = await log.head()
-		if (!head) {
-			throw new NamzuError({
-				code: 'not_found',
-				message: `Session ${sessionId} has an empty log; there is nothing to compact.`,
-				details: { sessionId },
+		const store = precomputeStoreFor(sessionId)
+		const owed = [...store.drainUnbooked(), ...(usePrepared ? [] : await store.cancel())]
+		return carrying(store, owed, async () => {
+			const history = await readFoldedHistory(log)
+			const ids = new Map<Message, MessageId>()
+			for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
+			const startedAt = performance.now()
+			const result = await compactNow({
+				// The session's own file, so the summary says where exact text is stored.
+				...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
+				...input,
+				messages: history.map((entry) => entry.message),
+				...(hooks ? { hooks: { ...hooks, sessionId, trigger } } : {}),
+				...(usePrepared
+					? { prepared: { sessionId, ...(preparedSummary === 'only' ? { only: true } : {}) } }
+					: {}),
 			})
-		}
-		const { summary, keptMessageIds } = compactionShape(result.messages, ids)
-		await log.append(lease, {
-			type: 'compaction',
-			compactionId: generateMessageId(),
-			strategy: input.config.strategy,
-			trigger,
-			replacesSeqRange: [1, head.pointer.seq],
-			summary,
-			keptMessageIds,
-			...(await measuredCompaction(
-				log,
-				history.map((entry) => entry.message),
-				result.messages,
+			if (!result) return null
+			const head = await log.head()
+			if (!head) {
+				throw new NamzuError({
+					code: 'not_found',
+					message: `Session ${sessionId} has an empty log; there is nothing to compact.`,
+					details: { sessionId },
+				})
+			}
+			const { summary, keptMessageIds } = compactionShape(result.messages, ids)
+			await appendCompaction(log, lease, {
+				strategy: input.config.strategy,
+				trigger,
+				replacesSeqRange: [1, head.pointer.seq],
+				summary,
+				keptMessageIds,
+				before: history.map((entry) => entry.message),
+				after: result.messages,
 				startedAt,
-			)),
-			...(result.precomputed ? { precomputed: true } : {}),
+				precomputed: result.precomputed === true,
+			})
+			return result
 		})
-		return result
 	})
 }
 
@@ -153,84 +160,141 @@ export async function compactSessionRange(
 			throw new TurnInProgressError({ sessionId, activeTurnId: active.turnId, state: active.state })
 		}
 		// One summary at a time: a pass asked for between turns stops one being prepared.
-		await precomputeStoreFor(sessionId).cancel()
-		const history = await readFoldedHistory(log)
-		const position = (id: MessageId | undefined, fallback: number): number => {
-			if (id === undefined) return fallback
-			const at = history.findIndex((entry) => entry.messageId === id)
-			if (at < 0) {
+		const store = precomputeStoreFor(sessionId)
+		const owed = [...store.drainUnbooked(), ...(await store.cancel())]
+		return carrying(store, owed, async () => {
+			const history = await readFoldedHistory(log)
+			const position = (id: MessageId | undefined, fallback: number): number => {
+				if (id === undefined) return fallback
+				const at = history.findIndex((entry) => entry.messageId === id)
+				if (at < 0) {
+					throw new NamzuError({
+						code: 'not_found',
+						message: `Message ${id} is not in session ${sessionId}'s current context; it may already have been summarised.`,
+						details: { sessionId, messageId: id },
+					})
+				}
+				return at
+			}
+			const start = position(from, 0)
+			const end = position(until, history.length)
+			const ids = new Map<Message, MessageId>()
+			for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
+			const startedAt = performance.now()
+			const result = await compactRegion({
+				// The session's own file, so the summary says where exact text is stored.
+				...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
+				...input,
+				messages: history.map((entry) => entry.message),
+				start,
+				end,
+				...(hooks ? { hooks: { ...hooks, sessionId, trigger: 'manual' as const } } : {}),
+			})
+			if (!result) return null
+			const head = await log.head()
+			if (!head) {
 				throw new NamzuError({
 					code: 'not_found',
-					message: `Message ${id} is not in session ${sessionId}'s current context; it may already have been summarised.`,
-					details: { sessionId, messageId: id },
+					message: `Session ${sessionId} has an empty log; there is nothing to compact.`,
+					details: { sessionId },
 				})
 			}
-			return at
-		}
-		const start = position(from, 0)
-		const end = position(until, history.length)
-		const ids = new Map<Message, MessageId>()
-		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
-		const startedAt = performance.now()
-		const result = await compactRegion({
-			// The session's own file, so the summary says where exact text is stored.
-			...(log instanceof DiskSessionLog ? { sessionFile: log.file } : {}),
-			...input,
-			messages: history.map((entry) => entry.message),
-			start,
-			end,
-			...(hooks ? { hooks: { ...hooks, sessionId, trigger: 'manual' as const } } : {}),
-		})
-		if (!result) return null
-		const head = await log.head()
-		if (!head) {
-			throw new NamzuError({
-				code: 'not_found',
-				message: `Session ${sessionId} has an empty log; there is nothing to compact.`,
-				details: { sessionId },
-			})
-		}
-		const { summary, keptMessageIds } = compactionShape(result.messages, ids)
-		await log.append(lease, {
-			type: 'compaction',
-			compactionId: generateMessageId(),
-			strategy: input.config.strategy,
-			trigger: 'manual',
-			replacesSeqRange: [1, head.pointer.seq],
-			summary,
-			keptMessageIds,
-			...(await measuredCompaction(
-				log,
-				history.map((entry) => entry.message),
-				result.messages,
+			const { summary, keptMessageIds } = compactionShape(result.messages, ids)
+			await appendCompaction(log, lease, {
+				strategy: input.config.strategy,
+				trigger: 'manual',
+				replacesSeqRange: [1, head.pointer.seq],
+				summary,
+				keptMessageIds,
+				before: history.map((entry) => entry.message),
+				after: result.messages,
 				startedAt,
-			)),
+				precomputed: false,
+			})
+			return result
 		})
-		return result
 	})
 }
 
-/** What a between-turns pass measured, for the `compaction` record it appends. */
-async function measuredCompaction(
+/**
+ * Run a between-turns pass that owes a ledger what prepared summaries spent
+ * (one this pass stopped, one that outlived its turn): the cost joins the
+ * result's `usage`, and a pass that ends without a result, or fails, leaves it
+ * with the session for the next pass or turn to book. Every prepared summary
+ * is booked once.
+ */
+async function carrying(
+	store: PrecomputeStore,
+	owed: readonly PreparedSpend[],
+	run: () => Promise<CompactionResult | null>,
+): Promise<CompactionResult | null> {
+	try {
+		const result = await run()
+		if (!result) {
+			store.addUnbooked(owed)
+			return null
+		}
+		let usage = result.usage
+		for (const spent of owed) usage = accumulateTokenUsage(usage, spent.usage)
+		return { ...result, usage }
+	} catch (error) {
+		store.addUnbooked(owed)
+		throw error
+	}
+}
+
+/**
+ * Append a between-turns pass: the `compaction` record, in the shape an
+ * earlier release reads (real sizes, a trigger it knows), then the
+ * `compaction_measured` record with what only this release records. A refused
+ * second write loses only the measures.
+ */
+async function appendCompaction(
 	log: SessionLog,
-	before: readonly Message[],
-	after: readonly Message[],
-	startedAt: number,
-): Promise<{
-	tokensBefore: number
-	tokensAfter: number
-	durationMs: number
-	cumulativeDroppedTokens: number
-}> {
-	const tokensBefore = estimateMessagesTokens(before)
-	const tokensAfter = estimateMessagesTokens(after)
-	return {
+	lease: Parameters<SessionLog['append']>[0],
+	pass: {
+		readonly strategy: string
+		readonly trigger: 'manual' | 'idle'
+		readonly replacesSeqRange: [number, number]
+		readonly summary: Message[]
+		readonly keptMessageIds: MessageId[]
+		readonly before: readonly Message[]
+		readonly after: readonly Message[]
+		readonly startedAt: number
+		readonly precomputed: boolean
+	},
+): Promise<void> {
+	const tokensBefore = estimateMessagesTokens(pass.before)
+	const tokensAfter = estimateMessagesTokens(pass.after)
+	const compactionId = generateMessageId()
+	const priorDropped = await readCumulativeDropped(log)
+	await log.append(lease, {
+		type: 'compaction',
+		compactionId,
+		strategy: pass.strategy,
+		trigger: pass.trigger,
+		replacesSeqRange: pass.replacesSeqRange,
+		summary: pass.summary,
+		keptMessageIds: pass.keptMessageIds,
 		tokensBefore,
 		tokensAfter,
-		durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-		cumulativeDroppedTokens:
-			(await readCumulativeDropped(log)) + Math.max(0, tokensBefore - tokensAfter),
-	}
+	})
+	await log
+		.append(
+			lease,
+			measuredDraft(
+				compactionId,
+				{
+					trigger: pass.trigger,
+					tokensBefore,
+					tokensAfter,
+					durationMs: Math.max(0, Math.round(performance.now() - pass.startedAt)),
+					precomputed: pass.precomputed,
+				},
+				priorDropped + Math.max(0, tokensBefore - tokensAfter),
+			),
+		)
+		.catch(() => undefined)
 }
 
 /**

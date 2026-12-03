@@ -31,7 +31,7 @@ import {
 	summarizeWithModel,
 } from './model-summary.js'
 import { planCompaction } from './plan.js'
-import { claimPrepared, precomputeStoreFor } from './precompute.js'
+import { type PreparedSpend, claimPrepared, precomputeStoreFor } from './precompute.js'
 import {
 	carriedWorkingCommands,
 	collectToolsUsed,
@@ -66,7 +66,9 @@ export interface CompactionResult {
 	/** The summary that replaced them, as it appears in `messages`. */
 	readonly summary: Message
 	/**
-	 * Tokens spent by this host-triggered pass's optional verifier call.
+	 * Tokens spent by this host-triggered pass: its optional verifier call and any
+	 * summary prepared ahead (see `precompute.ts`) that this pass used, refused or
+	 * stopped.
 	 *
 	 * A zero record means no verifier model call ran. The manual path has no
 	 * `TurnRecorder` to account for side-channel usage, so returning it is the
@@ -416,6 +418,12 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 	let recentMessages = plan.recentMessages
 	let retainedOlder = retainedOlderPlanned
 	let preparedBody: string | undefined
+	// What the prepared summary cost is in `usage` once the pass produces a result;
+	// a pass that ends without one leaves it with the session for the next to book.
+	let claimedSpend: readonly PreparedSpend[] = []
+	const keepSpend = (): void => {
+		if (input.prepared) precomputeStoreFor(input.prepared.sessionId).addUnbooked(claimedSpend)
+	}
 	if (input.prepared) {
 		const claimed = await claimPrepared(
 			precomputeStoreFor(input.prepared.sessionId),
@@ -426,12 +434,19 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 				awaitPending: true,
 				// The swap must leave the history smaller than it is.
 				limitTokens: estimateMessagesTokens(input.messages),
+				// Only a window the host stated: the one resolved here may not know the
+				// provider's own figure the summary was sized for, and a guess must not
+				// refuse a summary that is still good.
+				...(input.contextWindowTokens !== undefined
+					? { windowTokens: input.contextWindowTokens }
+					: {}),
 				tokensAfterSwap: (keepStart, summary) =>
 					estimateMessagesTokens(input.messages.slice(0, plan.systemMessages.length)) +
 					estimateMessagesTokens(input.messages.slice(keepStart)) +
 					Math.ceil(summary.length / CHARS_PER_TOKEN),
 			},
 		)
+		claimedSpend = claimed.spend
 		for (const { usage: spent } of claimed.spend) onUsage(spent)
 		if (claimed.ok) {
 			olderMessages = input.messages.slice(plan.systemMessages.length, claimed.keepStart)
@@ -439,6 +454,7 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 			retainedOlder = retainedOlderOf(olderMessages, plan.systemMessages.length)
 			preparedBody = claimed.summary
 		} else if (input.prepared.only) {
+			keepSpend()
 			return null
 		}
 	}
@@ -448,6 +464,7 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 			(preservedSystem.length + 1 + retainedOlder.length + recentMessages.length) <
 			1
 	) {
+		keepSpend()
 		return null
 	}
 
