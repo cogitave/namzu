@@ -835,8 +835,13 @@ export class AgentDialFailedError extends Error {
 	}
 }
 
-/** How many abandoned stdin write ids one stream remembers for their late replies. */
-const ABANDONED_WRITE_IDS_MAX = 1024
+/**
+ * How many stdin writes one stream may have sent without an answer yet, whether
+ * their caller still waits or gave up. The guest answers each `input` frame once
+ * and in order, so no id is ever forgotten; a write past this count is refused
+ * instead.
+ */
+export const STDIN_WRITES_IN_FLIGHT_MAX = 1024
 
 /** Exact guest wire version accepted by this Firecracker transport. */
 export const FIRECRACKER_AGENT_PROTOCOL_VERSION = REMOTE_EXECUTION_PROTOCOL_VERSION
@@ -2951,8 +2956,9 @@ export class VsockAgentTransport {
 			let nextWriteId = 0
 			// Ids whose `input` frame went out and whose caller then gave up. The
 			// guest still answers each of them; that late reply is expected and is
-			// dropped, not treated as an acknowledgement nobody asked for. Bounded:
-			// a guest that never answers cannot grow it past the cap.
+			// dropped, not treated as an acknowledgement nobody asked for. Never
+			// evicted: the bound is on `writes` plus this set together, enforced when
+			// a write starts, so a guest that never answers cannot grow it.
 			const abandoned = new Set<number>()
 			let liveness: StreamLiveness | undefined
 			const writes = new Map<
@@ -2992,6 +2998,7 @@ export class VsockAgentTransport {
 					new Error('vsock transport: stdio stream closed before the process reported its exit')
 				for (const pendingWrite of writes.values()) pendingWrite.reject(lost)
 				writes.clear()
+				abandoned.clear()
 				if (exit !== undefined) resolveExit(exit)
 				else rejectExit(lost)
 				if (!ready) reject(lost)
@@ -3015,16 +3022,15 @@ export class VsockAgentTransport {
 						)
 					}
 					if (settled) throw new Error('vsock transport: the stdio stream has ended')
+					if (writes.size + abandoned.size >= STDIN_WRITES_IN_FLIGHT_MAX) {
+						throw new Error(
+							`vsock transport: ${STDIN_WRITES_IN_FLIGHT_MAX} stdin writes are still unanswered by the guest; wait for them before writing more`,
+						)
+					}
 					const id = nextWriteId++
 					await new Promise<void>((done, fail) => {
 						const onAbort = () => {
-							if (writes.delete(id)) {
-								abandoned.add(id)
-								if (abandoned.size > ABANDONED_WRITE_IDS_MAX) {
-									const oldest = abandoned.values().next().value
-									if (oldest !== undefined) abandoned.delete(oldest)
-								}
-							}
+							if (writes.delete(id)) abandoned.add(id)
 							fail(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
 						}
 						writes.set(id, {
@@ -3127,6 +3133,12 @@ export class VsockAgentTransport {
 						continue
 					}
 					if (event.type === 'input-ack' || event.type === 'input-error') {
+						if (typeof event.id !== 'number' || !Number.isInteger(event.id)) {
+							finish(
+								new Error('vsock transport: stdio sent a write acknowledgement without a valid id'),
+							)
+							return
+						}
 						const pendingWrite = writes.get(event.id)
 						if (!pendingWrite) {
 							// A reply to a write the host sent and then abandoned (its

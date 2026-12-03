@@ -14,7 +14,11 @@ import { type AddressInfo, type Server, type Socket, createServer } from 'node:n
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentStdioOpenOptions, AgentStdioStream } from '../../firecracker/transport.js'
+import {
+	type AgentStdioOpenOptions,
+	type AgentStdioStream,
+	STDIN_WRITES_IN_FLIGHT_MAX,
+} from '../../firecracker/transport.js'
 import {
 	KUBERNETES_STDIO_MAX_QUEUED_BYTES,
 	type KubernetesGuestStdioHost,
@@ -239,6 +243,197 @@ describe('a guest that misbehaves on the wire', () => {
 		controller.abort(new Error('gone'))
 		await expect(write).rejects.toThrow(/gone/)
 		await expect(stream.exited).rejects.toThrow(/not pending/)
+	})
+})
+
+/**
+ * A guest that records every `input` frame and answers none until the test
+ * says so, so where an abort, a duplicate or a release lands is forced by the
+ * test and never by timing.
+ */
+async function heldAckGuest() {
+	const received: Array<{ id: number; bytes: number }> = []
+	const waiters: Array<{ count: number; wake: () => void }> = []
+	let current: Socket | undefined
+	let released = 0
+	let closedWake!: () => void
+	const socketClosed = new Promise<void>((resolve) => {
+		closedWake = resolve
+	})
+	const transport = await hostileGuest((socket) => {
+		current = socket
+		socket.on('close', () => closedWake())
+		let rest: Buffer = Buffer.alloc(0)
+		socket.on('data', (chunk) => {
+			const decoded = decodeFrames(rest.length === 0 ? chunk : Buffer.concat([rest, chunk]))
+			rest = decoded.rest
+			for (const payload of decoded.frames) {
+				const event = JSON.parse(payload) as { type: string; id: number; data: string }
+				if (event.type !== 'input') continue
+				received.push({ id: event.id, bytes: Buffer.from(event.data, 'base64').length })
+				for (const waiter of waiters.splice(0)) {
+					if (received.length >= waiter.count) waiter.wake()
+					else waiters.push(waiter)
+				}
+			}
+		})
+	})
+	return {
+		transport,
+		received,
+		socketClosed,
+		/** Resolves once the guest has read `count` input frames. */
+		seen: (count: number) =>
+			received.length >= count
+				? Promise.resolve()
+				: new Promise<void>((wake) => waiters.push({ count, wake })),
+		/** Acknowledges, in the order received, every frame not yet answered. */
+		release: () => {
+			for (const ack of received.slice(released)) {
+				current?.write(frameOf({ type: 'input-ack', id: ack.id, bytes: ack.bytes }))
+			}
+			released = received.length
+		},
+		raw: (value: unknown) => {
+			current?.write(frameOf(value))
+		},
+	}
+}
+
+describe('stdin writes in flight', () => {
+	const open = async (guest: Awaited<ReturnType<typeof heldAckGuest>>) =>
+		await guest.transport.openGuestStdio({ command: 'x', onOutput: () => {} })
+	const exitedState = (stream: AgentStdioStream) => {
+		const state = { ended: false }
+		const note = () => {
+			state.ended = true
+		}
+		void stream.exited.then(note, note)
+		return state
+	}
+
+	it('ignores an abort that arrives after the acknowledgement', async () => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const state = exitedState(stream)
+		const controller = new AbortController()
+		const write = stream.write(new Uint8Array([1]), controller.signal)
+		await guest.seen(1)
+		guest.release()
+		await expect(write).resolves.toBeUndefined()
+		controller.abort(new Error('too late'))
+		const second = stream.write(new Uint8Array([2]))
+		await guest.seen(2)
+		guest.release()
+		await expect(second).resolves.toBeUndefined()
+		expect(state.ended).toBe(false)
+		stream.destroy()
+	})
+
+	it('knows every aborted id up to the cap, so their acknowledgements in order keep the stream up', async () => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const state = exitedState(stream)
+		const controller = new AbortController()
+		const aborted = STDIN_WRITES_IN_FLIGHT_MAX - 1
+		const writes = Array.from({ length: aborted }, () =>
+			stream.write(new Uint8Array([1]), controller.signal),
+		)
+		const settled = Promise.allSettled(writes)
+		await guest.seen(aborted)
+		controller.abort(new Error('cancelled'))
+		for (const outcome of await settled) expect(outcome.status).toBe('rejected')
+		// The last slot under the cap. Its acknowledgement follows every aborted
+		// one on the wire, so it resolving proves each of them was recognised.
+		const last = stream.write(new Uint8Array([2]))
+		await guest.seen(STDIN_WRITES_IN_FLIGHT_MAX)
+		guest.release()
+		await expect(last).resolves.toBeUndefined()
+		expect(state.ended).toBe(false)
+		const next = stream.write(new Uint8Array([3]))
+		await guest.seen(STDIN_WRITES_IN_FLIGHT_MAX + 1)
+		guest.release()
+		await expect(next).resolves.toBeUndefined()
+		stream.destroy()
+	})
+
+	it('fails the stream on a second acknowledgement for the same id', async () => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const write = stream.write(new Uint8Array([1]))
+		await guest.seen(1)
+		guest.release()
+		await expect(write).resolves.toBeUndefined()
+		guest.raw({ type: 'input-ack', id: 0, bytes: 1 })
+		await expect(stream.exited).rejects.toThrow(/not pending/)
+	})
+
+	it('fails the stream on a second acknowledgement for an aborted id', async () => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const controller = new AbortController()
+		const write = stream.write(new Uint8Array([1]), controller.signal)
+		await guest.seen(1)
+		controller.abort(new Error('cancelled'))
+		await expect(write).rejects.toThrow(/cancelled/)
+		guest.release()
+		guest.raw({ type: 'input-ack', id: 0, bytes: 1 })
+		await expect(stream.exited).rejects.toThrow(/not pending/)
+	})
+
+	it.each([
+		['no id', { type: 'input-ack', bytes: 1 }],
+		['a non-numeric id', { type: 'input-ack', id: 'zero', bytes: 1 }],
+		['a fractional id', { type: 'input-error', id: 0.5 }],
+	])('fails the stream on an acknowledgement with %s', async (_name, frame) => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const write = stream.write(new Uint8Array([1]))
+		void write.catch(() => undefined)
+		await guest.seen(1)
+		guest.raw(frame)
+		await expect(stream.exited).rejects.toThrow(/without a valid id/)
+		await expect(write).rejects.toThrow(/without a valid id/)
+	})
+
+	it('rejects a write held for its acknowledgement when the stream is destroyed, and drops the connection', async () => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const write = stream.write(new Uint8Array([1]))
+		void write.catch(() => undefined)
+		void stream.exited.catch(() => undefined)
+		await guest.seen(1)
+		stream.destroy()
+		await expect(write).rejects.toThrow(/released by the host/)
+		await expect(stream.exited).rejects.toThrow(/released by the host/)
+		await guest.socketClosed
+	})
+
+	it('refuses a write at the in-flight cap without sending it or ending the stream, and writes again once acks drain', async () => {
+		const guest = await heldAckGuest()
+		const stream = await open(guest)
+		const state = exitedState(stream)
+		const controller = new AbortController()
+		const half = STDIN_WRITES_IN_FLIGHT_MAX / 2
+		// Half the writes are abandoned and half still awaited: both count.
+		const abandoned = Array.from({ length: half }, () =>
+			stream.write(new Uint8Array([1]), controller.signal),
+		)
+		const awaited = Array.from({ length: half }, () => stream.write(new Uint8Array([2])))
+		await guest.seen(STDIN_WRITES_IN_FLIGHT_MAX)
+		controller.abort(new Error('cancelled'))
+		await Promise.allSettled(abandoned)
+		await expect(stream.write(new Uint8Array([3]))).rejects.toThrow(/still unanswered/)
+		expect(guest.received).toHaveLength(STDIN_WRITES_IN_FLIGHT_MAX)
+		expect(state.ended).toBe(false)
+		guest.release()
+		await expect(Promise.all(awaited)).resolves.toBeDefined()
+		const after = stream.write(new Uint8Array([4]))
+		await guest.seen(STDIN_WRITES_IN_FLIGHT_MAX + 1)
+		guest.release()
+		await expect(after).resolves.toBeUndefined()
+		expect(state.ended).toBe(false)
+		stream.destroy()
 	})
 })
 

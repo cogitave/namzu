@@ -158,4 +158,40 @@ describe('SandboxStdioTransport', () => {
 		await transport.close()
 		await expect(transport.connect()).rejects.toThrow(/cannot reconnect/)
 	})
+	it('lets the next request succeed after one was cancelled while its stdin write was unanswered', async () => {
+		// The write for the first request is held until the abort; the
+		// abort lands while it is held, by construction rather than by timing.
+		const f = channelDouble()
+		let held1 = false
+		let entered!: () => void
+		const writeEntered = new Promise<void>((resolve) => {
+			entered = resolve
+		})
+		const held = f.channel.write
+		f.channel.write = async (data, signal) => {
+			if (!held1) {
+				held1 = true
+				await new Promise<void>((_resolve, reject) => {
+					entered()
+					signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+				})
+			}
+			await held(data, signal)
+		}
+		const transport = new SandboxStdioTransport({ open: async () => f.channel })
+		const reply = new Promise((resolve) => transport.onMessage(resolve))
+		await transport.connect()
+		const controller = new AbortController()
+		const first = transport.send(request, { signal: controller.signal })
+		await writeEntered
+		controller.abort(new Error('request cancelled'))
+		await expect(first).rejects.toThrow(/request cancelled/)
+		expect(f.operations[0]?.outcomeUnknown).toHaveBeenCalledOnce()
+		const second = { jsonrpc: '2.0' as const, id: 2, method: 'tools/list' }
+		await transport.send(second)
+		f.push('{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}\n')
+		expect(await reply).toMatchObject({ id: 2 })
+		expect(f.operations[1]?.complete).toHaveBeenCalledOnce()
+		await transport.close()
+	})
 })
