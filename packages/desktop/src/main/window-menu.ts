@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { WindowMenu, WindowMenuEntry, WindowMenuModel } from '../shared/protocol.js'
 
 /** The part of an Electron menu item the model reads and runs. */
@@ -75,7 +76,7 @@ export function windowMenuItem(menu: ApplicationMenuLike | null, id: unknown): M
 	const { menu: name, index } = readWindowMenuItemId(id)
 	const item = menu?.getMenuItemById(name)?.submenu?.items[index]
 	if (!item || item.type === 'separator' || item.visible === false || item.enabled === false)
-		throw new Error('This window menu item is unavailable.')
+		throw new ExpectedHostAnswer('This window menu item is unavailable.')
 	return item
 }
 

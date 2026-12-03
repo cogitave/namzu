@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../../shared/expected-host-answer.js'
 import {
 	type ChooserAnswer,
 	type ChooserDisplay,
@@ -353,7 +354,7 @@ export class RecordingController {
 	deliver(note: string | undefined): RecordingDelivery {
 		const session = this.session
 		const draft = session?.review
-		if (!session || !draft) throw new Error(RECORDING_WORDS.expired)
+		if (!session || !draft) throw new ExpectedHostAnswer(RECORDING_WORDS.expired)
 		const { result, frames } = draft.finalize()
 		const text = recordingBlock({ result, frames, imageInput: true })
 		const delivery: RecordingDelivery = {

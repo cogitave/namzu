@@ -462,6 +462,8 @@ function readSettingsFile(path: string, name: string): ReadOutcome {
 	try {
 		bytes = readFileSync(path)
 	} catch (cause) {
+		// Moved away by another writer between the look and the read: it is absent, not unreadable.
+		if (errorCode(cause) === 'ENOENT') return { kind: 'absent' }
 		return { kind: 'refused', error: reason(cause) }
 	}
 	const text = bytes.toString('utf8')
