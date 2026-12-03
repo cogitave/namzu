@@ -405,7 +405,6 @@ export const RUNTIME_CONTEXT_MESSAGE_KINDS = [
 	'host-observation',
 	'job-exit',
 	'limit-finalization',
-	'operator-shell',
 	'peer-message',
 	'peer-notice',
 	'person-message',
