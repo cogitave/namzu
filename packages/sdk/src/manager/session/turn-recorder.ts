@@ -268,8 +268,8 @@ export class TurnRecorder {
 	#rebasePending = false
 	/** What the pass that is about to be re-based on measured; see {@link noteCompaction}. */
 	#pendingCompaction: CompactionFacts | undefined
-	/** Tokens all earlier compactions of this session dropped; read when the recorder opened. */
-	#cumulativeDropped = 0
+	/** Tokens all earlier compactions of this session dropped; read from the log when the first compaction of this recorder is written. */
+	#cumulativeDropped: number | undefined
 	/** The summary the log already folds to, read when the recorder opened. */
 	#foldSummary: readonly Message[] = []
 	/**
@@ -750,7 +750,6 @@ export class TurnRecorder {
 			const history = await readFoldedHistory(this.log)
 			// What the fold already holds as its summary: the entries with no id.
 			this.#foldSummary = history.filter((entry) => !entry.messageId).map((entry) => entry.message)
-			this.#cumulativeDropped = await readCumulativeDropped(this.log)
 			return history
 		} catch (error) {
 			await this.release()
@@ -1497,9 +1496,14 @@ export class TurnRecorder {
 		const turnId = this.turnId
 		const facts = this.#pendingCompaction
 		this.#pendingCompaction = undefined
-		if (facts) this.#cumulativeDropped += Math.max(0, facts.tokensBefore - facts.tokensAfter)
-		const cumulativeDropped = this.#cumulativeDropped
+		const dropped = facts ? Math.max(0, facts.tokensBefore - facts.tokensAfter) : 0
 		void this.#enqueue(async () => {
+			// Read once, from the records already in the log, when the first
+			// compaction of this recorder is written: a session that never compacts
+			// never reads it.
+			this.#cumulativeDropped ??= await readCumulativeDropped(this.log)
+			this.#cumulativeDropped += dropped
+			const cumulativeDropped = this.#cumulativeDropped
 			const toSeq = this.#lastEntry?.record.seq ?? (await this.log.head())?.pointer.seq ?? 1
 			return this.#append({
 				type: 'compaction',
