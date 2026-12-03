@@ -1,6 +1,6 @@
 // Dead ends: what Namzu shows must lead somewhere. Real Electron, real CLI host, scripted model.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test packages/desktop/e2e/ux-honest-dead-ends.test.mjs
-// Screenshots land in $NAMZU_E2E_SHOTS (default: a folder in the temp directory) and are looked at, not asserted.
+// Screenshots are taken only when NAMZU_E2E_SHOTS names a folder or NAMZU_E2E_PICTURES=1 is set (then in a temp folder); they are looked at, not asserted.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
