@@ -211,8 +211,9 @@ describe.skipIf(!binding || process.platform === 'win32')(
 			async () => {
 				const { screenHas, type } = await launch(100)
 				await screenHas(sessionUp)
-				// A harmless key after the Enter: cursor left.
-				type('hello there\r\u001b[D')
+				// A key with no meaning in the message box after the Enter (F5), so only the split is under test:
+				// an arrow would also be the agents gesture on the empty box the Enter leaves.
+				type('hello there\r\u001b[15~')
 				const lines = await screenHas((rows) => rows.some((row) => row.includes(REPLY)))
 				expect(composerRows(lines).join('\n')).not.toContain('hello there')
 				expect(lines.join('\n')).not.toContain('\\u{')
