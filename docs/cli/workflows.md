@@ -41,6 +41,15 @@ message, which keeps the cached prompt prefix stable). The opt-in is the operato
   workflow cache work?") only suggests it, and `composerTriggers` can turn it
   off ([Composer triggers](composer-triggers.md)).
 
+A turn whose message armed the `hypermode` or `workflow` keyword has the
+`workflow` tool loaded in its request, as the standing mode does, instead of
+leaving it as a name the model has to find with `search_tools` first: the
+opt-in and the tool arrive together, and the model's note for that turn says
+"opting this turn into multi-agent orchestration: use the `workflow` tool to
+fulfil the request". The note does not say the opt-in is weak or short-lived,
+and it stays out of the history, so the next message that does not carry the
+word starts from the ordinary rule again.
+
 Each agent a workflow starts is told in its prompt that its step is its
 assigned job, which the person approved with the script, so a note elsewhere
 that a message carries no user authority is not a reason to skip it.
@@ -84,11 +93,20 @@ round; no silent caps (`log()` what was dropped); `model` left out unless sure a
 limits; resume; plain JavaScript (type annotations fail to parse) and
 determinism. The tool text keeps `Agent` calls with a `workflow` label for small fan-outs.
 
-Hypermode stays a mode for substantial work, and its reminder adds three rules
-for delegating: hand over only independent scopes that the main agent will not
-read itself; once a scope is delegated, do not do the same work in the main
-conversation, wait for the result; and when a result arrives late, say in the
-answer what was applied and what was dropped. The workflow launch notice says
+The standing mode's reminder is three short sentences (the most exhaustive,
+correct answer; the `workflow` tool on every substantive task, cost no
+constraint; solo only on conversational or trivial turns) that point at the
+**Hypermode** section of the authoring guidance. That section holds the
+rest: the keyword turn and the standing mode in the model's terms; several
+workflows in sequence, one per phase, for multi-phase work; hand over only
+independent scopes that the main agent will not read itself; once a scope is
+delegated, do not do the same work in the main conversation, wait for the
+result; when a result arrives late, say in the answer what was applied and what
+was dropped; the agent count the size guideline advises is a guide that a wide task may go past; and a
+substantive one-scope task gets an independent check as its second unit rather
+than being done alone. A turn that did not opt in is offered a third path in the
+tool text: say in a sentence what a workflow would do and roughly what it would
+cost, and ask whether to run one. The workflow launch notice says
 the same: carry on only with work that does not overlap the run's scopes, or end
 the turn.
 

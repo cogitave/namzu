@@ -2709,10 +2709,18 @@ export function eagerToolsWithDelegation(
 /** True when this turn is, or is about to be, working with delegated work. */
 export function delegationIsBusy(state: {
 	readonly hypermode: boolean
+	/**
+	 * The operator's message armed the hypermode or `workflow` keyword: the turn
+	 * opted into the `workflow` tool, so its schema is in the request and not
+	 * behind a search the model might skip.
+	 */
+	readonly keyword?: boolean
 	readonly liveAgents: number
 	readonly runningWorkflows: number
 }): boolean {
-	return state.hypermode || state.liveAgents > 0 || state.runningWorkflows > 0
+	return (
+		state.hypermode || state.keyword === true || state.liveAgents > 0 || state.runningWorkflows > 0
+	)
 }
 
 /**
@@ -8043,6 +8051,7 @@ export async function createAgentSession(
 					// so it never spends a search to read a status or wait for a result.
 					const delegationBusy = delegationIsBusy({
 						hypermode: opts?.hypermode === true,
+						keyword: opts?.workflow === true || opts?.workflowGuidance === true,
 						liveAgents: subagentRuntime?.liveChildSessionIds().size ?? 0,
 						// Owners are read against every run (ownedBy forgets a run the
 						// registry no longer holds), then narrowed to the ones still running.

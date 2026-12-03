@@ -131,12 +131,12 @@ it('turns hypermode on with a level, names it once on the frame, and never saves
 	const harness = await start({ cwd: '/w', version: '0.0.0-test' })
 	await run(harness, '/effort high hypermode on')
 	await vi.waitFor(() => expect(screen(harness)).toContain('· Hypermode on'))
-	// The frame keeps its marker, and the footer shows the effort without repeating the mode.
+	// The frame keeps its marker, and the footer's effort item ends with the mode.
 	const lines = (harness.lastFrame() ?? '').split('\n')
 	const framed = lines.filter((l) => /\bhypermode\b/.test(l) && /─/.test(l))
 	expect(framed).toHaveLength(1)
 	expect(screen(harness)).toContain('effort high')
-	expect(screen(harness)).not.toContain('effort high · hypermode')
+	expect(screen(harness)).toContain('effort high · hypermode')
 	// One row for the level and the mode, under the command as typed.
 	expect(screen(harness)).toContain(
 		'Set effort level to high (this conversation): Deeper reasoning for complex problems · Hypermode on',
@@ -250,7 +250,7 @@ it('a level pick alone leaves hypermode on and writes one row under the command'
 	)
 	expect(screen(harness)).not.toContain('· Hypermode')
 	expect(screen(harness)).toContain('effort low')
-	expect(screen(harness)).not.toContain('effort low · hypermode')
+	expect(screen(harness)).toContain('effort low · hypermode')
 	expect(screen(harness)).toContain('hypermode ─')
 	expect(screen(harness)).toContain('› /effort')
 })
