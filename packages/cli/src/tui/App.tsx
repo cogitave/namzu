@@ -108,7 +108,15 @@ import {
 } from './BackgroundJobsPanel.js'
 import { ProviderSetup } from './ProviderSetup.js'
 import { TranscriptScreen } from './TranscriptScreen.js'
-import { backgroundRows, isRowRunning } from './background-view.js'
+import {
+	awayBackgroundNote,
+	finishedSince,
+	listedBackgroundRows,
+	listedJobs,
+	nextEvictionAt,
+	runningBackgroundCount,
+} from './background-eviction.js'
+import { isRowRunning } from './background-view.js'
 import { DetailedScreen } from './fullscreen/DetailedScreen.js'
 import { CLEAR_SCREEN, createResizeSettler } from './resize-settle.js'
 import { transcriptPlainText } from './transcript-screen.js'
@@ -2999,6 +3007,28 @@ function AppBody({
 	/** The `workflow` tool's runs; their agents reach `subagents` as projected rows. */
 	const [workflowRuns, setWorkflowRuns] = useState<readonly WorkflowRunView[]>([])
 	const workflowRunsRef = useRef<readonly WorkflowRunView[]>([])
+	// Ended background work leaves the Background list after a short grace
+	// (`./background-eviction.ts`); this clock moves when the next row is due to go.
+	const [bgNow, setBgNow] = useState(() => Date.now())
+	useEffect(() => {
+		const now = Date.now()
+		setBgNow(now)
+		const due = nextEvictionAt(jobSnapshot.jobs, subagents, now)
+		if (due === undefined) return
+		const timer = setTimeout(() => setBgNow(Date.now()), due - now + 1)
+		return () => clearTimeout(timer)
+	}, [jobSnapshot.jobs, subagents])
+	/** Background work running now: commands, monitors, background agents and workflow runs. */
+	const runningBackgroundNow = useCallback((): number => {
+		const jobs = idleStateRef.current.session?.jobs?.() ?? []
+		return runningBackgroundCount({
+			jobs,
+			agents: subagentsRef.current.filter(
+				(agent) => agent.replayed !== true && !isWorkflowRunAgent(agent),
+			),
+			runningWorkflows: workflowRunsRef.current.filter((run) => run.status === 'running').length,
+		})
+	}, [])
 	/**
 	 * The parent's own commentary on the work it is coordinating, from the same
 	 * monitor and the same subscription as the rows below it. Read through the
@@ -3443,7 +3473,7 @@ function AppBody({
 		setJobClock(Date.now())
 		const timers = scheduleRef.current?.timers.list() ?? []
 		setTimerSnapshot(timers)
-		const entries = backgroundRows(current, subagentsRef.current, timers)
+		const entries = listedBackgroundRows(current, subagentsRef.current, timers, Date.now())
 		setJobSurface({
 			ownerSession: session,
 			selectedKey: (entries.find(isRowRunning) ?? entries[0])?.key ?? null,
@@ -4870,9 +4900,10 @@ function AppBody({
 			new Date(),
 			undefined,
 			showTurnDurationRef.current,
+			runningBackgroundNow(),
 		)
 		if (line) pushMessage('system', line, false, CLOSING_GLYPH, undefined, tokenColor('text.muted'))
-	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage])
+	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage, runningBackgroundNow])
 	const takeQueuedPrompt = useCallback(
 		(index: number) => {
 			const pending = roundQueueRef.current.items()
@@ -12268,6 +12299,7 @@ function AppBody({
 							}
 							setClosingWaitVersion((version) => version + 1)
 						}
+						const stillRunning = closingWaitRef.current === null ? runningBackgroundNow() : 0
 						const closing =
 							closingWaitRef.current === null && (delegated.length > 0 || st.completed)
 								? settleLine(
@@ -12276,6 +12308,7 @@ function AppBody({
 										new Date(),
 										undefined,
 										showTurnDurationRef.current,
+										stillRunning,
 									)
 								: undefined
 						// The workflows this turn ran are over: each says how it ended once.
@@ -17481,10 +17514,19 @@ function AppBody({
 			enabled: () => recapOnRef.current,
 			isTurnRunning: () => abortRef.current !== null,
 			draftPresent: () => composerHasDraftRef.current,
-			backgroundWorkPending: () =>
-				idleStateRef.current.session?.subagents
-					?.getSnapshot()
-					.some((agent) => ['starting', 'queued', 'working'].includes(agent.status)) ?? false,
+			backgroundNote: (since) =>
+				awayBackgroundNote(
+					finishedSince(
+						{
+							jobs: idleStateRef.current.session?.jobs?.() ?? [],
+							agents: subagentsRef.current.filter(
+								(agent) => agent.replayed !== true && !isWorkflowRunAgent(agent),
+							),
+						},
+						since,
+					),
+					runningBackgroundNow(),
+				),
 			loopScheduled: () => scheduleRef.current?.hasPending() ?? false,
 			rows: () => recapRows(messagesLiveRef.current),
 			generate: (signal) => writeRecap(signal),
@@ -18244,7 +18286,7 @@ function AppBody({
 						agents: subagents,
 						runs: workflowRuns,
 						members: teamSnap.members,
-						jobs: backgroundJobs,
+						jobs: listedJobs(backgroundJobs, bgNow),
 						asks: (permissionAsksRef.current?.values() ?? []).flatMap((pending) => {
 							const asked = reviewSource(pending.source, scopeRef.current?.sessionId)
 							return asked && pending.toolCalls[0] ? [askOf(asked, pending.toolCalls[0])] : []
@@ -18257,7 +18299,17 @@ function AppBody({
 		return () => {
 			cancelled = true
 		}
-	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow, asksVersion, hostOpened])
+	}, [
+		subagents,
+		workflowRuns,
+		teamSnap,
+		jobSnapshot,
+		bgNow,
+		session,
+		railNow,
+		asksVersion,
+		hostOpened,
+	])
 	// The session's own line for its row: the question it waits on, else the last line of its latest reply.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `messages` and the question are what move; the line is read from them.
 	useEffect(() => {
@@ -18924,7 +18976,13 @@ function AppBody({
 					setJobSurface(null)
 					return
 				}
-				const entries = backgroundRows(backgroundJobs, subagentsRef.current, timerSnapshot)
+				const entries = listedBackgroundRows(
+					backgroundJobs,
+					subagentsRef.current,
+					timerSnapshot,
+					Date.now(),
+					shellView.detailKey,
+				)
 				const selectedId = shellView.detailKey ?? shellView.selectedKey ?? entries[0]?.key
 				const selectedEntry = entries.find((entry) => entry.key === selectedId)
 				if (shellView.detailKey) {
@@ -18952,7 +19010,12 @@ function AppBody({
 							if (!current || current.ownerSession !== shellView.ownerSession) return
 							const left = scheduler.list()
 							setTimerSnapshot(left)
-							const remaining = backgroundRows(backgroundJobs, subagentsRef.current, left)
+							const remaining = listedBackgroundRows(
+								backgroundJobs,
+								subagentsRef.current,
+								left,
+								Date.now(),
+							)
 							setJobSurface({
 								...current,
 								detailKey: null,
@@ -21309,7 +21372,13 @@ function AppBody({
 					) : null}
 					{jobSurface && permission === null && scheduleReviewPrompt === null ? (
 						<BackgroundJobsPanel
-							entries={backgroundRows(backgroundJobs, subagents, timerSnapshot)}
+							entries={listedBackgroundRows(
+								backgroundJobs,
+								subagents,
+								timerSnapshot,
+								bgNow,
+								jobSurface.detailKey,
+							)}
 							selectedKey={jobSurface.selectedKey}
 							detailKey={jobSurface.detailKey}
 							tailOffset={jobSurface.tailOffset}
