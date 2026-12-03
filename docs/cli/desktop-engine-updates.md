@@ -117,7 +117,12 @@ and a chain of hashes: signed description, archive, file list, files.
    parse of `let a = 1`, reading the terminal binding's type; no terminal is started). This is the check the
    installer's packed check makes on the bundled engine, and both read it from one file,
    `src/main/kernel/native-probe.mts` (`scripts/packed-smoke.mjs` imports its compiled copy), so what "loads"
-   cannot differ between them. A folder that carries none of them skips it. An engine whose native part does
+   cannot differ between them. On Linux under Electron `sharp` is imported but not put through its
+   operation: Electron links the system glib, `sharp` brings its own, and the first image it decodes ends
+   the process with SIGSEGV, so the operation would fail every engine for a reason that is not the engine's
+   (Desktop ships for Windows, where the operation stays). A probe that ends without a report says how it
+   ended: `(code 3)`, or `(signal SIGSEGV)` when a signal ended it, `(no code)` only when neither is known.
+   A folder that carries none of them skips it. An engine whose native part does
    not load on this computer (a missing Visual C++ runtime, a blocked `.node` file, a prebuilt binary for
    another processor) fails the self-check like any other: the app keeps the engine it has, the version is
    given up with the reason in `state.json` and the log (`self-check`, naming the package and the loader's

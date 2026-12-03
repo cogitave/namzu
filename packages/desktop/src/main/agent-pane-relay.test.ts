@@ -60,10 +60,15 @@ interface FakePage {
 	loaded: string[]
 	view?: unknown
 	visible: boolean
+	bounds: { x: number; y: number; width: number; height: number }
+	/** Every visibility and bounds the view was given, in order. */
+	placed: string[]
 	inWindow: boolean
 	throttling: boolean
 	closed: boolean
 	openHandler?: (details: { url: string }) => unknown
+	/** Set by a test: the page then answers a picture through Electron's capture, as a real one does. */
+	capture?: (rect: unknown, options: unknown) => Promise<unknown>
 }
 
 function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b' }) {
@@ -92,12 +97,15 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				dbg: new FakeDebugger(),
 				loaded: [],
 				visible: true,
+				bounds: { x: 0, y: 0, width: 0, height: 0 },
+				placed: [],
 				inWindow: false,
 				throttling: true,
 				closed: false,
 			}
 			const contents = {
 				id: page.id,
+				isDestroyed: () => false,
 				debugger: page.dbg,
 				getURL: () => page.loaded.at(-1) ?? '',
 				on: () => undefined,
@@ -114,14 +122,23 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				close: () => {
 					page.closed = true
 				},
+				...(() => ({
+					capturePage: (rect: unknown, options: unknown) =>
+						page.capture ? page.capture(rect, options) : Promise.reject(new Error('no capture')),
+				}))(),
 				navigationHistory: { canGoBack: () => false, canGoForward: () => false },
 			}
 			const view = {
 				webContents: contents,
 				setVisible: (on: boolean) => {
 					page.visible = on
+					page.placed.push(`visible ${on}`)
 				},
-				setBounds: () => undefined,
+				setBounds: (bounds: FakePage['bounds']) => {
+					page.bounds = bounds
+					page.placed.push(`bounds ${bounds.x},${bounds.y}`)
+				},
+				getBounds: () => page.bounds,
 			}
 			page.view = view
 			pages.push(page)
@@ -869,7 +886,11 @@ describe('the relay', () => {
 				}),
 			),
 		).toMatchObject({ code: 'too-large' })
-		dbg.answers.set('Page.captureScreenshot', () => ({ data: huge }))
+		const bigPicture = Buffer.alloc(MAX_RESULT_BYTES)
+		;(pane.pages[0] as FakePage).capture = async () => ({
+			isEmpty: () => false,
+			toPNG: () => bigPicture,
+		})
 		await expect(
 			pane.relay.cdp({
 				conversationId: 'a',
@@ -878,7 +899,11 @@ describe('the relay', () => {
 				params: { format: 'png' },
 			}),
 		).resolves.toEqual({ data: 'small' })
-		expect(pane.shrink).toHaveBeenCalledWith(huge, 'png', expect.any(Number))
+		expect(pane.shrink).toHaveBeenCalledWith(
+			bigPicture.toString('base64'),
+			'png',
+			expect.any(Number),
+		)
 		dbg.answers.set('DOM.getOuterHTML', () => ({ outerHTML: huge }))
 		expect(
 			await rejection(
@@ -890,6 +915,152 @@ describe('the relay', () => {
 				}),
 			),
 		).toMatchObject({ code: 'too-large' })
+	})
+
+	it('takes the picture of a tab through Electron’s capture, hidden and awake, never the protocol', async () => {
+		const pane = setup()
+		const { tabId } = await pane.relay.open({ conversationId: 'a' })
+		const page = pane.pages[0] as FakePage
+		const calls: unknown[][] = []
+		const image = (empty: boolean) => ({
+			isEmpty: () => empty,
+			toPNG: () => Buffer.from('png-bytes'),
+			toJPEG: (quality: number) => Buffer.from(`jpeg-${quality}`),
+		})
+		page.capture = async (...args) => {
+			calls.push(args)
+			return image(false)
+		}
+		const shot = (params?: Record<string, unknown>) =>
+			pane.relay.cdp({ conversationId: 'a', tabId, method: 'Page.captureScreenshot', params })
+		await expect(shot({ format: 'png' })).resolves.toEqual({
+			data: Buffer.from('png-bytes').toString('base64'),
+		})
+		await expect(
+			shot({ format: 'jpeg', quality: 40, clip: { x: 1, y: 2, width: 30, height: 20, scale: 1 } }),
+		).resolves.toEqual({
+			data: Buffer.from('jpeg-40').toString('base64'),
+		})
+		expect(calls[0]?.[1]).toEqual({ stayHidden: true, stayAwake: true })
+		expect(calls[1]?.[0]).toEqual({ x: 1, y: 2, width: 30, height: 20 })
+		// Nothing the capture cannot give as asked goes to it: a scaled clip stays a protocol call.
+		const dbg = page.dbg
+		dbg.answers.set('Page.captureScreenshot', () => ({ data: 'from-protocol' }))
+		await expect(shot({ clip: { x: 0, y: 0, width: 5, height: 5, scale: 2 } })).resolves.toEqual({
+			data: 'from-protocol',
+		})
+		await expect(shot({ captureBeyondViewport: true })).resolves.toEqual({ data: 'from-protocol' })
+		expect(calls).toHaveLength(2)
+		// A capture that fails, or comes back empty, is a clear refusal.
+		page.capture = async () => image(true)
+		expect(await rejection(shot())).toMatchObject({ code: 'cdp-error' })
+		page.capture = async () => Promise.reject(new Error('gone'))
+		expect(await rejection(shot())).toMatchObject({ code: 'cdp-error' })
+	})
+
+	describe('a picture of a view that has never made a frame', () => {
+		const image = {
+			isEmpty: () => false,
+			toPNG: () => Buffer.from('png-bytes'),
+			toJPEG: () => Buffer.from('jpeg-bytes'),
+		}
+		const refusal = () => Promise.reject(new Error('UnknownVizError'))
+		const shot = (pane: ReturnType<typeof setup>, tabId: string) =>
+			pane.relay.cdp({ conversationId: 'a', tabId, method: 'Page.captureScreenshot' })
+
+		it('asks again when the first call is refused, and never moves the view for that', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			let calls = 0
+			page.capture = () => (++calls === 1 ? refusal() : Promise.resolve(image))
+			const before = [...page.placed]
+			await expect(shot(pane, tabId)).resolves.toEqual({
+				data: Buffer.from('png-bytes').toString('base64'),
+			})
+			expect(calls).toBe(2)
+			expect(page.placed).toEqual(before)
+		})
+
+		it('puts the view outside the window for a last try, then puts it back hidden where it was', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			const before = { ...page.bounds }
+			const seen: Array<{ visible: boolean; x: number }> = []
+			page.capture = () => {
+				seen.push({ visible: page.visible, x: page.bounds.x })
+				// Only a view that is shown gives a picture.
+				return page.visible ? Promise.resolve(image) : refusal()
+			}
+			await expect(shot(pane, tabId)).resolves.toMatchObject({ data: expect.any(String) })
+			expect(seen.slice(0, 3).every((s) => !s.visible)).toBe(true)
+			const last = seen.at(-1)
+			expect(last?.visible).toBe(true)
+			expect(last?.x).toBeGreaterThan(5000)
+			expect(page.visible).toBe(false)
+			expect(page.bounds).toEqual(before)
+		})
+
+		it('puts the view back when even that gives nothing, and the answer is the page’s own refusal', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			const before = { ...page.bounds }
+			page.capture = refusal
+			expect(await rejection(shot(pane, tabId))).toMatchObject({
+				code: 'cdp-error',
+				message: 'UnknownVizError',
+			})
+			expect(page.visible).toBe(false)
+			expect(page.bounds).toEqual(before)
+		})
+
+		it('puts the view back when the picture never comes and the time limit ends the call', async () => {
+			vi.useFakeTimers()
+			try {
+				const pane = setup()
+				const { tabId } = await pane.relay.open({ conversationId: 'a' })
+				const page = pane.pages[0] as FakePage
+				const before = { ...page.bounds }
+				page.capture = () => (page.visible ? new Promise(() => undefined) : refusal())
+				const pending = rejection(shot(pane, tabId))
+				await vi.advanceTimersByTimeAsync(30_000)
+				expect(await pending).toMatchObject({ code: 'timeout' })
+				expect(page.visible).toBe(false)
+				expect(page.bounds).toEqual(before)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it('does not move the tab the person is looking at', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			pane.host.handle('a', { kind: 'place', bounds: { x: 10, y: 20, width: 600, height: 400 } })
+			const before = [...page.placed]
+			page.capture = refusal
+			await rejection(shot(pane, tabId))
+			expect(page.placed).toEqual(before)
+			expect(page.visible).toBe(true)
+		})
+	})
+
+	it('gives a capture that never answers the same time limit as any call, with a clear timeout', async () => {
+		vi.useFakeTimers()
+		try {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			;(pane.pages[0] as FakePage).capture = () => new Promise(() => undefined)
+			const pending = rejection(
+				pane.relay.cdp({ conversationId: 'a', tabId, method: 'Page.captureScreenshot' }),
+			)
+			await vi.advanceTimersByTimeAsync(30_000)
+			expect(await pending).toMatchObject({ code: 'timeout' })
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 
 	it('announces a popup of the agent’s page as an agent tab, attached before its address loads', async () => {
