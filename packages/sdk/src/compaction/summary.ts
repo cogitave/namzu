@@ -159,6 +159,8 @@ export interface CompactionMessageOptions {
 	 * unclear. Absent or false, the summary tells it to continue directly.
 	 */
 	readonly askWhenUnclear?: boolean
+	/** The tools the history called, carried as structured state on the message (see `SystemMessage.toolsUsed`). */
+	readonly toolsUsed?: readonly string[]
 }
 
 /**
@@ -182,5 +184,6 @@ export function buildCompactionMessage(
 		),
 		source: { type: 'compaction-summary' },
 		...(revealed.length > 0 ? { revealedTools: revealed } : {}),
+		...(options.toolsUsed && options.toolsUsed.length > 0 ? { toolsUsed: options.toolsUsed } : {}),
 	}
 }

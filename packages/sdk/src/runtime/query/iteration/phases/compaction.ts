@@ -1342,6 +1342,7 @@ async function runCompactionCheckInner(
 		{
 			// The summary was written without the messages kept after it.
 			keptTail: retainedOlder.length + recentMessages.length > 0,
+			toolsUsed: collectToolsUsed(messages),
 			...(ctx.sessionFile ? { sessionFile: ctx.sessionFile } : {}),
 			...(ctx.compactionAskWhenUnclear ? { askWhenUnclear: true } : {}),
 		},

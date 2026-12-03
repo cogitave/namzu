@@ -257,6 +257,7 @@ function splice(
 	const summary = {
 		...buildCompactionMessage(summaryBody, recoveryNote, collectRevealedTools(cut), {
 			keptTail: retainedOlder.length + recentMessages.length > 0,
+			toolsUsed: collectToolsUsed(cut),
 			...(sessionFile ? { sessionFile } : {}),
 			...(askWhenUnclear ? { askWhenUnclear } : {}),
 		}),
@@ -561,6 +562,7 @@ export async function compactRegion(input: CompactRegionInput): Promise<Compacti
 			collectRevealedTools(messages),
 			{
 				keptTail: retainedSelected.length + (messages.length - end) > 0,
+				toolsUsed: collectToolsUsed(messages),
 				...(input.sessionFile ? { sessionFile: input.sessionFile } : {}),
 				...(input.askWhenUnclear ? { askWhenUnclear: true } : {}),
 			},

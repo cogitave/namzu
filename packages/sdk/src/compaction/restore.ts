@@ -14,7 +14,6 @@ import {
 	skillResultBody,
 } from './loaded-skills.js'
 import type { WorkingStateManager } from './manager.js'
-import { isCompactionMessage } from './summary.js'
 import { isClearedToolResult } from './tool-result-editing.js'
 import type { WorkingState } from './types.js'
 
@@ -133,8 +132,10 @@ export function collectToolsUsed(messages: readonly Message[]): string[] {
 	const seen = new Set<string>()
 	for (const message of messages) {
 		if (message.role === 'system' && typeof message.content === 'string') {
-			if (isCompactionMessage(message.content)) {
-				for (const name of carriedToolsUsed(message.content)) seen.add(name)
+			// The list a summary carries is the field the renderer wrote, never its
+			// text: a summary quotes models and people, and a quote is not a record.
+			if (message.source?.type === 'compaction-summary') {
+				for (const name of message.toolsUsed ?? []) seen.add(name)
 			}
 			continue
 		}
@@ -147,31 +148,6 @@ export function collectToolsUsed(messages: readonly Message[]): string[] {
 /** Heading that opens the restored section of a summary. */
 export const RESTORED_HEADING = '## Restored after compaction'
 const TOOLS_USED_CLOSING = 'They are still available; call them directly.'
-
-/** The tools section exactly as {@link renderRestoredContext} writes it: heading, the list line, the closing line. */
-const TOOLS_USED_SECTION = new RegExp(
-	`(?:^|\\n)${TOOLS_USED_HEADING}\\n\\n${TOOLS_USED_PREFIX} ([^\\n]*)\\n${TOOLS_USED_CLOSING.replace(/[.]/g, '\\.')}(?=\\n|$)`,
-	'g',
-)
-
-/**
- * The tool names an earlier summary listed in its restored section. Only the
- * last restored section is read, and only a tools section written the way the
- * renderer writes it: a summary body that quotes the same words is not a list.
- */
-export function carriedToolsUsed(summary: string): string[] {
-	const restoredAt = summary.lastIndexOf(`\n${RESTORED_HEADING}\n`)
-	if (restoredAt < 0) return []
-	let line: string | undefined
-	for (const match of summary.slice(restoredAt).matchAll(TOOLS_USED_SECTION)) line = match[1]
-	if (line === undefined) return []
-	return line
-		.replace(/\.\s*$/, '')
-		.replace(/\s+and \d+ more$/, '')
-		.split(',')
-		.map((name) => name.trim())
-		.filter((name) => /^[\w.:-]+$/.test(name))
-}
 
 /** The project instruction files whose text is still whole in `messages`, de-duplicated. */
 export function keptInstructionFiles(messages: readonly Message[]): string[] {
