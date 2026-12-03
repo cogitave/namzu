@@ -2,6 +2,7 @@ import { resolve as resolvePath } from 'node:path'
 
 import { CHARS_PER_TOKEN } from '../constants/limits.js'
 import { LOG_SECRET_PATTERNS } from '../constants/secret-patterns.js'
+import type { Message } from '../types/message/index.js'
 import {
 	CARRY_MAX_SKILLS,
 	CARRY_SKILLS_TOTAL_TOKENS,
@@ -114,6 +115,50 @@ export function recordRestorable(
 	}
 }
 
+/** Heading of the section that names the tools used so far. */
+export const TOOLS_USED_HEADING = '### Tools used earlier'
+/** Heading of the section that says where the available agents are listed. */
+export const AGENTS_HEADING = '### Agents available'
+const TOOLS_USED_PREFIX = 'Tools used so far in this conversation:'
+/** Most tool names the line spells out; the rest are counted. */
+export const MAX_TOOLS_USED_NAMES = 60
+
+/**
+ * The tools a history called, oldest first: the calls in `messages` and what
+ * the compaction summaries among them already listed, so the list is
+ * cumulative across passes.
+ */
+export function collectToolsUsed(messages: readonly Message[]): string[] {
+	const seen = new Set<string>()
+	for (const message of messages) {
+		if (message.role === 'system' && typeof message.content === 'string') {
+			// The list a summary carries is the field the renderer wrote, never its
+			// text: a summary quotes models and people, and a quote is not a record.
+			if (message.source?.type === 'compaction-summary') {
+				for (const name of message.toolsUsed ?? []) seen.add(name)
+			}
+			continue
+		}
+		if (message.role !== 'assistant') continue
+		for (const call of message.toolCalls ?? []) seen.add(call.function.name)
+	}
+	return [...seen]
+}
+
+/** Heading that opens the restored section of a summary. */
+export const RESTORED_HEADING = '## Restored after compaction'
+const TOOLS_USED_CLOSING = 'They are still available; call them directly.'
+
+/** The project instruction files whose text is still whole in `messages`, de-duplicated. */
+export function keptInstructionFiles(messages: readonly Message[]): string[] {
+	const files = new Set<string>()
+	for (const message of messages) {
+		if (message.role !== 'user' || message.source?.type !== 'project-instructions') continue
+		for (const file of message.source.files) files.add(file)
+	}
+	return [...files]
+}
+
 /** Heading of the section that carries the commands that worked. */
 export const WORKING_COMMANDS_HEADING = '### Working commands'
 
@@ -184,6 +229,12 @@ export interface RestoreRenderOptions {
 	readonly hostNote?: string
 	/** Skills whose instructions are already whole in the messages that follow the summary; not shown again. */
 	readonly wholeSkills?: ReadonlySet<string>
+	/** Tools the conversation called before the summary, oldest first; named so the surface is not forgotten. */
+	readonly toolsUsed?: readonly string[]
+	/** Project instruction files whose text stays whole after the summary; pointed to, not repeated. */
+	readonly instructionFiles?: readonly string[]
+	/** The tool whose description lists the agents work can be handed to; the summary says where to look. */
+	readonly agentsTool?: string
 	/** Told which skills were put back, which were cut and which were left out. */
 	readonly onSkills?: (rendered: RenderedSkills) => void
 }
@@ -230,12 +281,34 @@ export function renderRestoredContext(
 		)
 	}
 
+	const standing = (options.instructionFiles ?? []).slice(0, 20)
+	if (standing.length > 0) {
+		sections.push(
+			`### Standing instructions\n\nThe project instructions (${standing.join(', ')}) stay in this conversation in full and keep applying; they are not repeated here.`,
+		)
+	}
+
+	const tools = options.toolsUsed ?? []
+	if (tools.length > 0) {
+		const shown = tools.slice(0, MAX_TOOLS_USED_NAMES)
+		const more = tools.length - shown.length
+		sections.push(
+			`${TOOLS_USED_HEADING}\n\n${TOOLS_USED_PREFIX} ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n${TOOLS_USED_CLOSING}`,
+		)
+	}
+
+	if (options.agentsTool) {
+		sections.push(
+			`${AGENTS_HEADING}\n\nThe agents you can hand work to are listed in the description of the ${options.agentsTool} tool, and that list is unchanged.`,
+		)
+	}
+
 	const note = options.hostNote?.trim()
 	if (note) sections.push(note)
 	if (sections.length === 0) return undefined
 
 	return [
-		'## Restored after compaction',
+		RESTORED_HEADING,
 		'',
 		'These were loaded or read earlier in this conversation and are put back here so you can keep using them. A file below may have changed on disk since it was read; read it again before you rely on it for an edit.',
 		'',

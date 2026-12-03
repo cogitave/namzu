@@ -3439,7 +3439,7 @@ requests `branches`, `commits`, `changes` and `diff`): only for a trusted, ordin
 holds, with no shell and no repository hook, a timeout and an output cap; a branch or commit from the renderer is
 checked before it reaches git (a name of letters, digits, `.`, `_`, `/` and `-`, never starting with `-` or
 holding `..`; a hash of 7 to 40 hex characters), and a path is confined to the project folder and refused if it
-reaches `.git`. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
+reaches `.git`. Each git call has its own 10-second bound; one that is killed by it is answered as `{ op: 'slow' }`, not thrown (an expected condition for a large repository or a busy machine, and a rejected handler is logged as a host error), and the renderer (`compare-reply.ts`) turns it back into the failure the pane always showed: "Reading the changes took too long.", asked again on the next refresh. A bad request or a git fault still throws. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
 project) shows the conversation's own edits under the chip "Conversation edits", and the menu has that one row.
 Where the app has no `projectCompare` (the browser preview), the pane keeps to the host's Uncommitted changes.
 

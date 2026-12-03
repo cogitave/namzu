@@ -5,6 +5,7 @@ import {
 	COMPACTION_HEADER,
 	COMPACTION_RECOVERY_NOTE,
 	COMPACTION_RESUME_NOTE,
+	COMPACTION_UNTRUSTED_NOTE,
 	buildCompactionMessage,
 	isCompactionMessage,
 } from '../summary.js'
@@ -20,13 +21,19 @@ describe('the wrapper around a summary', () => {
 			'[COMPACTED CONTEXT] The following is a structured summary of the conversation so far.',
 		)
 		const message = buildCompactionMessage('body')
-		expect(String(message.content).startsWith(`${COMPACTION_HEADER}\n\nbody`)).toBe(true)
+		expect(
+			String(message.content).startsWith(
+				`${COMPACTION_HEADER}\n\n${COMPACTION_UNTRUSTED_NOTE}\n\nbody`,
+			),
+		).toBe(true)
 		expect(isCompactionMessage(String(message.content))).toBe(true)
 	})
 
 	it('closes on the resume note, once', () => {
 		const text = String(buildCompactionMessage('body').content)
-		expect(text).toBe(`${COMPACTION_HEADER}\n\nbody\n\n${COMPACTION_RESUME_NOTE}`)
+		expect(text).toBe(
+			`${COMPACTION_HEADER}\n\n${COMPACTION_UNTRUSTED_NOTE}\n\nbody\n\n${COMPACTION_RESUME_NOTE}`,
+		)
 		expect(text.split(COMPACTION_RESUME_NOTE)).toHaveLength(2)
 	})
 
@@ -39,8 +46,12 @@ describe('the wrapper around a summary', () => {
 		expect(buildCompactionMessage('body').content).toBe(buildCompactionMessage('body').content)
 	})
 
-	it('says each of the four things', () => {
-		expect(COMPACTION_RESUME_NOTE).toMatch(/without asking the person to repeat/)
+	it('says each of the things the continuation needs', () => {
+		expect(COMPACTION_RESUME_NOTE).toMatch(/Carry on with the last task directly/)
+		expect(COMPACTION_RESUME_NOTE).toMatch(
+			/Do not acknowledge this summary, recap it or ask a question/,
+		)
+		expect(COMPACTION_RESUME_NOTE).toMatch(/do not ask the person to repeat/)
 		expect(COMPACTION_RESUME_NOTE).toMatch(/marks done as done/)
 		expect(COMPACTION_RESUME_NOTE).toMatch(
 			/may have changed or may not be shown in full, so read a file again before editing/,
@@ -54,6 +65,7 @@ describe('a summary that is summarised again', () => {
 		const first = buildCompactionMessage('Task: port the store.', COMPACTION_RECOVERY_NOTE)
 		const [body] = replaceableSummaries([first])
 		expect(body).toBe(`${COMPACTION_HEADER}\n\nTask: port the store.`)
+		expect(body).not.toContain(COMPACTION_UNTRUSTED_NOTE)
 	})
 
 	it('carries exactly one note after a second compaction, even when the model echoed it', () => {

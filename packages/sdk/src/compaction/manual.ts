@@ -31,7 +31,13 @@ import {
 	summarizeWithModel,
 } from './model-summary.js'
 import { planCompaction } from './plan.js'
-import { carriedWorkingCommands, recordRestorable, renderRestoredContext } from './restore.js'
+import {
+	carriedWorkingCommands,
+	collectToolsUsed,
+	keptInstructionFiles,
+	recordRestorable,
+	renderRestoredContext,
+} from './restore.js'
 import { findRetainedIndices } from './retention.js'
 import { buildCompactionMessage, collectRevealedTools, isCompactionMessage } from './summary.js'
 import { estimateMessagesTokens } from './token-estimate.js'
@@ -85,6 +91,14 @@ export interface CompactNowInput extends CompactionVerificationOptions {
 	 * model at the originals ({@link COMPACTION_RECOVERY_NOTE}). Absent adds none.
 	 */
 	readonly recoveryNote?: string
+	/** The file the full conversation is stored in, when the host has one; the summary says where exact text can be found. */
+	readonly sessionFile?: string
+	/**
+	 * Close the summary with the wording that lets the model ask when something
+	 * is unclear, instead of telling it to continue directly. Absent or false,
+	 * it continues directly. See {@link COMPACTION_RESUME_NOTE_MAY_ASK}.
+	 */
+	readonly askWhenUnclear?: boolean
 	/** Text the host wants carried across, such as where its plan file is; added to the restored context. */
 	readonly restoreNote?: string
 	/**
@@ -231,6 +245,8 @@ function splice(
 	recentMessages: readonly Message[],
 	recoveryNote?: string,
 	cut: readonly Message[] = [],
+	sessionFile?: string,
+	askWhenUnclear?: boolean,
 ): { messages: Message[]; summary: Message } {
 	// A host-triggered pass has no turn-scoped WorkingStateManager to carry the
 	// summary into a later query. Pin this summary itself: until a future turn
@@ -239,7 +255,12 @@ function splice(
 	// `cut` is every message the pass read: the tools it loaded are still loaded
 	// once the messages that loaded them are gone.
 	const summary = {
-		...buildCompactionMessage(summaryBody, recoveryNote, collectRevealedTools(cut)),
+		...buildCompactionMessage(summaryBody, recoveryNote, collectRevealedTools(cut), {
+			keptTail: retainedOlder.length + recentMessages.length > 0,
+			toolsUsed: collectToolsUsed(cut),
+			...(sessionFile ? { sessionFile } : {}),
+			...(askWhenUnclear ? { askWhenUnclear } : {}),
+		}),
 		retain: true,
 	}
 	return { messages: [...preservedSystem, summary, ...retainedOlder, ...recentMessages], summary }
@@ -251,6 +272,7 @@ function withRestoredContext(
 	manager: WorkingStateManager,
 	input: CompactNowInput,
 	kept: readonly Message[],
+	cut: readonly Message[],
 ): string {
 	const window = resolveContextWindow(
 		input.contextWindowTokens ?? input.config.contextWindowTokens,
@@ -260,6 +282,8 @@ function withRestoredContext(
 		contextWindowTokens: window.tokens,
 		// Instructions already whole in what the pass keeps are not put back twice.
 		wholeSkills: handledSkillNames(kept),
+		toolsUsed: collectToolsUsed(cut),
+		instructionFiles: keptInstructionFiles(kept),
 		...(input.restoreNote ? { hostNote: input.restoreNote } : {}),
 	})
 	return restored ? `${body}\n\n${restored}` : body
@@ -403,15 +427,19 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 
 	const { messages, summary } = splice(
 		preservedSystem,
-		withRestoredContext(body, manager, input, [
-			...preservedSystem,
-			...retainedOlder,
-			...plan.recentMessages,
-		]),
+		withRestoredContext(
+			body,
+			manager,
+			input,
+			[...preservedSystem, ...retainedOlder, ...plan.recentMessages],
+			input.messages,
+		),
 		retainedOlder,
 		plan.recentMessages,
 		input.recoveryNote,
 		input.messages,
+		input.sessionFile,
+		input.askWhenUnclear,
 	)
 	const published = await publishManualCompaction(input, {
 		messages,
@@ -523,13 +551,21 @@ export async function compactRegion(input: CompactRegionInput): Promise<Compacti
 	// replaced outside a turn, so its only surviving account is pinned.
 	const summary = {
 		...buildCompactionMessage(
-			withRestoredContext(body, manager, input, [
-				...messages.slice(0, start),
-				...retainedSelected,
-				...messages.slice(end),
-			]),
+			withRestoredContext(
+				body,
+				manager,
+				input,
+				[...messages.slice(0, start), ...retainedSelected, ...messages.slice(end)],
+				messages,
+			),
 			input.recoveryNote,
 			collectRevealedTools(messages),
+			{
+				keptTail: retainedSelected.length + (messages.length - end) > 0,
+				toolsUsed: collectToolsUsed(messages),
+				...(input.sessionFile ? { sessionFile: input.sessionFile } : {}),
+				...(input.askWhenUnclear ? { askWhenUnclear: true } : {}),
+			},
 		),
 		retain: true,
 	}

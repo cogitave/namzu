@@ -196,11 +196,11 @@ export const CompactionConfigSchema = z.object({
 	 * type-checks.
 	 */
 	modelSummary: z.boolean().optional(),
-	/** Longest model-written summary, in tokens. Default 4,096. */
+	/** Longest model-written summary, in tokens. Default: 5% of the summary model's window, between 8,192 and 16,384. */
 	modelSummaryMaxTokens: z.number().int().positive().optional(),
-	/** Characters of transcript the summary model reads; the newest and the first request are kept when it is longer. Default 240,000. */
+	/** Characters of transcript the summary model reads; when it is longer the oldest tool output and replies go first and every message the person typed stays. Default: 60% of the summary model's window left after its reply, between 24,000 and 800,000. */
 	modelSummaryInputChars: z.number().int().positive().optional(),
-	/** Characters of one tool result the summary model reads. Default 1,500. */
+	/** Characters of one tool result the summary model reads; a failed result and one among the newest messages keep twice as many. Default 4,000. */
 	modelSummaryToolResultChars: z.number().int().positive().optional(),
 	/** Longest the whole summary call may take, in milliseconds, however steadily it streams. Past it the extracted summary is used. Default 120,000. */
 	modelSummaryTimeoutMs: z.number().int().positive().optional(),

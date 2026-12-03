@@ -66,6 +66,7 @@ import { applyClosedTabEvent } from './closed-tab.js'
 import { CommandPalette, type CommandPaletteItem } from './command-palette.js'
 import { CommitDialog } from './commit-dialog.js'
 import { changedPaths, commitButtonState } from './commit-model.js'
+import { unlessSlow } from './compare-reply.js'
 import type { AddMenuToolServers } from './composer-add-menu.js'
 import { historyEntries } from './composer-history.js'
 import { closedModeFallback, offeredPermissionModes } from './composer-permissions.js'
@@ -1512,7 +1513,9 @@ export function App({
 							api.projectDiff?.(filesProjectId, path) ?? Promise.reject(new Error('Unavailable.')),
 						compare: api.projectCompare
 							? (request: ProjectCompareRequest) =>
-									api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)
+									(api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)).then(
+										unlessSlow,
+									)
 							: undefined,
 					}
 				: undefined,
