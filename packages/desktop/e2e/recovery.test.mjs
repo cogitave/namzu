@@ -178,7 +178,7 @@ flow("the card follows the scheme main last heard, and a window showing it can b
 		.toBe(0);
 });
 
-flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", {}, async (w) => {
+flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", { pageNeverLoads: true }, async (w) => {
 	const page = join(freezeApp(w.root), "dist/renderer/index.html");
 	const original = readFileSync(page);
 	rmSync(page);

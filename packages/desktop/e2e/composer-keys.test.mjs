@@ -246,19 +246,28 @@ flow("a paste longer than the box says what it left out", {}, async (w) => {
 flow("closing a draft pane that holds words asks first, and an empty one just closes", {}, async (w) => {
 	const page = w.page;
 	const tabs = page.locator(".conversation-tab");
-	await page.getByRole("button", { name: "New conversation" }).first().click();
-	await expect(box(w)).toBeVisible({ timeout: T });
+	const front = page.locator('.conversation-tab[data-active="true"]');
+	// The message box is on screen before the new pane's tab is: the pane in front already has one, so
+	// the box alone does not say the new tab arrived. Count the strip before and after, and wait for
+	// the tab itself, so no count below is read while a tab is still on its way in.
+	const newConversation = async () => {
+		await expect(front).toHaveCount(1, { timeout: T });
+		const before = await tabs.count();
+		await page.getByRole("button", { name: "New conversation" }).first().click();
+		await expect(tabs).toHaveCount(before + 1, { timeout: T });
+		await expect(front).toHaveCount(1, { timeout: T });
+		await expect(box(w)).toBeVisible({ timeout: T });
+		return before + 1;
+	};
+	const open = await newConversation();
 	// Nothing typed: the tab closes without a question.
-	const open = await tabs.count();
-	await page.locator('.conversation-tab[data-active="true"]').getByRole("button", { name: /^Close tab/ }).click();
-	await expect(tabs).toHaveCount(open - 1);
+	await front.getByRole("button", { name: /^Close tab/ }).click();
+	await expect(tabs).toHaveCount(open - 1, { timeout: T });
 	await expect(page.getByRole("alertdialog", { name: "Discard draft?" })).toHaveCount(0);
 
-	await page.getByRole("button", { name: "New conversation" }).first().click();
-	await expect(box(w)).toBeVisible({ timeout: T });
-	const count = await tabs.count();
+	const count = await newConversation();
 	await box(w).fill("yarim kalan mesaj");
-	await page.locator('.conversation-tab[data-active="true"]').getByRole("button", { name: /^Close tab/ }).click();
+	await front.getByRole("button", { name: /^Close tab/ }).click();
 	const dialog = page.getByRole("alertdialog", { name: "Discard draft?" });
 	await expect(dialog).toBeVisible({ timeout: T });
 	await shot(w, "discard-draft");
