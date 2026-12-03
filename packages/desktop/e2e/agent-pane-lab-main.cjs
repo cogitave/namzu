@@ -13,6 +13,7 @@ app.whenReady().then(async () => {
 	const { shrinkImage } = await load("agent-pane-shrink.js");
 	const folders = JSON.parse(process.env.LAB_WORK_FOLDERS ?? "{}");
 	const window = new BrowserWindow({ width: 1100, height: 800, show: true });
+	let sent = 0;
 	const host = new BrowserPaneHost({
 		window,
 		createView: (partition) =>
@@ -31,7 +32,10 @@ app.whenReady().then(async () => {
 		workFolder: (id) => folders[id],
 		caseless: false,
 		cookieScope: () => "quit",
-		send: () => undefined,
+		// What the host tells the interface about its tabs (the active one, the list); a flow counts it.
+		send: () => {
+			sent++;
+		},
 	});
 	const relay = new AgentPaneRelay({ shrinkImage, preferredHost: () => host });
 	relay.addHost(host);
@@ -42,6 +46,9 @@ app.whenReady().then(async () => {
 		for (const waiter of [...waiters]) if (waiter.match(event)) waiter.done(event);
 	});
 	const lab = {
+		get sent() {
+			return sent;
+		},
 		host,
 		relay,
 		events,
@@ -71,7 +78,11 @@ app.whenReady().then(async () => {
 			});
 		},
 	};
+	lab.window = window;
 	globalThis.__lab = lab;
-	await window.loadURL("about:blank");
+	// An opaque page with something to see in it, as the app's own interface is.
+	await window.loadURL(
+		`data:text/html,${encodeURIComponent('<body style="margin:0;background:#1d2430;color:#e8ecf3;font:20px sans-serif"><div style="padding:40px">The app interface<div style="margin-top:20px;width:300px;height:120px;background:linear-gradient(90deg,#c33,#36c)"></div></div></body>')}`,
+	);
 	process.stdout.write("LAB READY\n");
 });
