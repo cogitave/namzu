@@ -1,8 +1,11 @@
 /**
  * A goal round waits for the session's running agents and jobs through the
- * rendered App. The clock is injected (Date.now is moved by hand), and no test
- * decides an outcome by how fast the machine is: each wait is on a rendered
- * frame or on a count of the looks the screen made.
+ * rendered App. The App is handed its clock and its fallback scheduler
+ * (`goalHold`): the clock reads a number the test sets, and the one-second look
+ * runs only when the test fires it. Every wait in this file is on an event the
+ * App or the session fixture produces (a look made, a round started, a frame
+ * rendered), yielding to the event loop between checks, and none has a
+ * wall-clock deadline: a hang is caught by Vitest's own per-test timeout.
  */
 
 import { mkdtemp } from 'node:fs/promises'
@@ -212,7 +215,6 @@ vi.mock('../agent.js', async (importOriginal) => {
 })
 
 const { App } = await import('../App.js')
-const { openSessions } = await import('../../integrations/sessions/store.js')
 
 const job: Liveness = {
 	kind: 'job',
@@ -226,9 +228,9 @@ const BOUND_MS = 10 * 60_000
 
 const roots: string[] = []
 const mounted: Array<{ unmount: () => void }> = []
-const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 
 afterEach(() => {
+	testEpoch++
 	vi.restoreAllMocks()
 	for (const harness of mounted.splice(0)) harness.unmount()
 	for (const root of roots.splice(0)) removeTempDir(root)
@@ -246,39 +248,19 @@ afterEach(() => {
 	}
 })
 
-function deferred(): {
-	readonly promise: Promise<void>
-	readonly resolve: () => void
-} {
-	let resolve!: () => void
-	return {
-		promise: new Promise<void>((done) => {
-			resolve = done
-		}),
-		resolve,
-	}
-}
+/** Let queued I/O and timers of the event loop run once, without waiting on the clock. */
+/** Bumped when a test ends, so a wait left over from a timed-out test stops. */
+let testEpoch = 0
+const yieldOnce = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-// `until`/`untilAsync` poll a rendered frame or a durable store read after a
-// driven event rather than sleeping a fixed delay, but the poll itself still
-// needs a ceiling to fail instead of hanging forever. 5s was tuned against an
-// idle machine; under a CPU-starved full-suite run the same setTimeout/promise
-// callbacks this loop depends on land late, so the ceiling can be reached
-// before the render or disk write it is waiting on has actually failed — the
-// assertion below then fires early on a system that would have passed given a
-// few more seconds. 20s keeps that assertion, not vitest's own `testTimeout`,
-// as the thing that fails a genuine hang; each `it` in this file raises its
-// own timeout to 30s (see the trailing argument on every test below) so the
-// package's global 15s default (packages/cli/vitest.config.ts) cannot cut a
-// slow-but-correct run off first.
-const UNTIL_TIMEOUT_MS = 20_000
-
+/** Await the rendered frame, a look or a round: check after each pass of the event loop. */
 async function until(check: () => boolean, why: string): Promise<void> {
-	await vi.waitFor(() => expect(check(), why).toBe(true), UNTIL_TIMEOUT_MS)
-}
-
-async function untilAsync(check: () => Promise<boolean>, why: string): Promise<void> {
-	await vi.waitFor(async () => expect(await check(), why).toBe(true), UNTIL_TIMEOUT_MS)
+	const test = testEpoch
+	while (!check()) {
+		// Vitest's per-test timeout ends a hung test; its wait must not outlive it.
+		if (test !== testEpoch) throw new Error(`stopped waiting: ${why}`)
+		await yieldOnce()
+	}
 }
 
 async function submit(
@@ -300,7 +282,11 @@ async function submit(
 		'the composer did not render the input before submit',
 	)
 	harness.stdin.write('\r')
-	await tick(40)
+	// The composer empties once the line is taken; callers then await their own signal.
+	await until(
+		() => harness.lastFrame()?.includes('❯ Type a message') === true,
+		'the composer did not take the line',
+	)
 }
 
 async function mountedApp(prefix: string, tui?: TuiContext['tui']) {
@@ -323,17 +309,8 @@ async function mountedApp(prefix: string, tui?: TuiContext['tui']) {
 	return { root, harness }
 }
 
-function currentSessionId(): SessionScope['sessionId'] {
-	if (!scope) throw new Error('no conversation is mounted')
-	return scope.sessionId
-}
-
 async function complete(bound: BoundSession, authority: GoalRoundAuthority): Promise<void> {
 	await bound.goals.completeGoal(authority.sessionId, authority.tenantId, authority)
-}
-
-async function untilLooks(count: number): Promise<void> {
-	await until(() => looks >= count, `the screen made fewer than ${count} looks at running work`)
 }
 
 async function untilWaiting(): Promise<void> {
@@ -351,18 +328,47 @@ const completing: SendImplementation = async function* (_messages, options, boun
 	yield { kind: 'done', stopReason: 'end_turn' }
 }
 
-it('H1 holds a goal round while a job runs and starts it when a look sees the job gone', async () => {
+/**
+ * A turn that leaves the goal unfinished, so the next round wants to start. If a
+ * hold is ever lost the rounds would follow one another without end, so the
+ * fifth completes the goal: a broken hold then fails an assertion instead of
+ * spinning.
+ */
+function unfinished(beforeDone?: () => void): SendImplementation {
+	return async function* (_messages, options, bound) {
+		beforeDone?.()
+		const authority = options?.goalRound
+		if (authority && roundLog.entries.length >= 5) await complete(bound, authority)
+		yield { kind: 'done', stopReason: 'end_turn' }
+	}
+}
+
+it('H1 holds a goal round while a job runs, starts it when a look sees the job gone, and holds the next one', async () => {
 	running = [job]
-	sendImplementation = completing
+	// The goal is not completed, and a job is running again by the time the next
+	// round wants to start: that round must be held, which a count of one cannot
+	// show unless the wait is active when it counts.
+	sendImplementation = unfinished(() => {
+		running = [job]
+	})
 	const { harness } = await mountedApp('namzu-goal-hold-ends-')
 	await submit(harness, '/goal wait for the job')
 	await untilWaiting()
+	fireLook()
 	fireLook()
 	expect(roundLog.entries).toEqual([])
 	running = []
 	fireLook()
 	await until(() => roundLog.entries.length === 1, 'the round did not start after the job ended')
-	expect(roundLog.entries).toHaveLength(1)
+	// The next round is held on the job that runs again, however many looks are made.
+	const seen = looks
+	await until(() => looks > seen && scheduled.size > 0, 'the next round was not held')
+	for (let pass = 0; pass < 5; pass++) {
+		fireLook()
+		await yieldOnce()
+		expect(roundLog.entries).toHaveLength(1)
+		expect(scheduled.size).toBeGreaterThan(0)
+	}
 	expect(stillGoing(harness.lastFrame())).toBe(0)
 }, 30_000)
 
@@ -382,7 +388,9 @@ it('H2 starts the round at once when the session says a job ended, with no look'
 
 it('H3 starts the round once, with the line once, when the job outlasts the bound', async () => {
 	running = [job]
-	sendImplementation = completing
+	// The goal is not completed: the next round is held afresh while the job still
+	// runs, and several looks later it has neither started nor printed the line again.
+	sendImplementation = unfinished()
 	const { harness } = await mountedApp('namzu-goal-hold-bound-')
 	await submit(harness, '/goal wait for the job')
 	await untilWaiting()
@@ -393,9 +401,16 @@ it('H3 starts the round once, with the line once, when the job outlasts the boun
 	fireLook()
 	await until(() => roundLog.entries.length === 1, 'the round did not start at the bound')
 	await until(() => stillGoing(harness.lastFrame()) > 0, 'the line did not print')
-	fireLook()
-	expect(roundLog.entries).toHaveLength(1)
-	expect(stillGoing(harness.lastFrame())).toBe(1)
+	const seen = looks
+	await until(() => looks > seen && scheduled.size > 0, 'the next round was not held')
+	for (let pass = 0; pass < 5; pass++) {
+		clock += 1_000
+		fireLook()
+		await yieldOnce()
+		expect(roundLog.entries).toHaveLength(1)
+		expect(scheduled.size).toBeGreaterThan(0)
+		expect(stillGoing(harness.lastFrame())).toBe(1)
+	}
 }, 30_000)
 
 it('H4 counts the bound from the first held round, not from when the work began', async () => {
@@ -412,9 +427,7 @@ it('H4 counts the bound from the first held round, not from when the work began'
 it('H5 holds the next goal round afresh after one was released by the bound', async () => {
 	running = [job]
 	// The goal is not completed: a second round wants to start after the first.
-	sendImplementation = async function* () {
-		yield { kind: 'done', stopReason: 'end_turn' }
-	}
+	sendImplementation = unfinished()
 	const { harness } = await mountedApp('namzu-goal-hold-next-')
 	await submit(harness, '/goal keep going')
 	await untilWaiting()
