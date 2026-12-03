@@ -32,10 +32,35 @@ describe('teams gate', () => {
 		expect(teamsEnabled(gate({ enabled: true }, { NAMZU_TEAMS: 'false' }))).toBe(false)
 	})
 
-	it('never runs headless, whatever is set', () => {
+	it('does not run in a headless host that has not said how a teammate\u2019s ask is decided', () => {
 		expect(decideTeams(gate({ enabled: true }, { NAMZU_TEAMS: '1' }, false))).toMatchObject({
 			enabled: false,
 			reason: 'headless',
+		})
+	})
+
+	it('runs in a headless host whose permission set decides the asks, once switched on', () => {
+		const run = (config: { enabled?: boolean } | undefined, refusal?: string) => ({
+			...gate(config, {}, false),
+			unattended: refusal === undefined ? {} : { refusal },
+		})
+		expect(decideTeams(run({ enabled: true }))).toEqual({ enabled: true, source: 'setting' })
+		expect(decideTeams(run(undefined))).toMatchObject({ enabled: false, reason: 'disabled' })
+		expect(decideTeams({ ...run(undefined), env: () => ({ NAMZU_TEAMS: '0' }) })).toMatchObject({
+			enabled: false,
+			reason: 'env-off',
+		})
+	})
+
+	it('stays off, with the host\u2019s own sentence, when the run\u2019s permission set refuses the tools', () => {
+		const input = {
+			...gate({ enabled: true }, {}, false),
+			unattended: { refusal: 'The job "x" does not allow Agent.' },
+		}
+		expect(decideTeams(input)).toEqual({
+			enabled: false,
+			reason: 'not-allowed',
+			text: 'The job "x" does not allow Agent.',
 		})
 	})
 

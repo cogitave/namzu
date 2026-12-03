@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { wrapUntrusted } from '../tools/untrusted-envelope.js'
 import type { TaskHandle, TaskScheduler } from '../types/agent/scheduler.js'
 import { isTerminalAgentTaskState } from '../types/agent/task.js'
@@ -723,6 +724,18 @@ function neutralizeNotificationDelimiter(content: string): string {
 }
 
 /**
+ * Where a worker that had a checkout of its own left its work. The checkout is kept when the
+ * worker changed or committed anything and removed when it did not, so the answer is read from
+ * the disk: a path that is gone is not offered as something to look at.
+ */
+function workspaceLines(handle: TaskHandle): string[] {
+	const meta = handle.workspace?.meta
+	if (meta?.backend !== 'git-worktree') return []
+	if (!existsSync(meta.worktreePath)) return ['workspace: removed (the worker changed nothing)']
+	return [`workspace: ${meta.worktreePath}`, `branch: ${meta.branch}`]
+}
+
+/**
  * The message a supervisor reads when a worker it stopped waiting for
  * finishes.
  *
@@ -790,6 +803,7 @@ export function formatCompletionNotification(handles: readonly TaskHandle[]): st
 			...(handle.result?.stopReason ? [`stop_reason: ${handle.result.stopReason}`] : []),
 			...(durationMs !== undefined ? [`duration_ms: ${durationMs}`] : []),
 			...(handle.completedAt ? [`finished_at: ${new Date(handle.completedAt).toISOString()}`] : []),
+			...workspaceLines(handle),
 			'',
 			body,
 			// Outside the envelope, deliberately: this sentence is an

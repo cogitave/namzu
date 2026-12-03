@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { WorkspaceAction } from '../shared/protocol.js'
 import {
 	locateWorkspaceTab,
@@ -26,6 +27,21 @@ function setup() {
 }
 
 describe('main owned conversation workspace', () => {
+	it('opens a tab behind the one in front, in one change, when asked to keep the front', () => {
+		const { host, persisted } = setup()
+		const front = (id: string) => {
+			const root = host.snapshot().windows.find((item) => item.id === 'source')?.root ?? null
+			return workspaceGroups(root).find((group) => group.tabs.includes(id))
+		}
+		const before = persisted.length
+		host.open('source', 'terminal-shell', undefined, { keepFront: true })
+		expect(front('terminal-shell')?.tabs).toContain('terminal-shell')
+		expect(front('terminal-shell')?.activeTabId).toBe('draft-session')
+		expect(persisted.length - before).toBe(1)
+		host.open('source', 'terminal-second')
+		expect(front('terminal-second')?.activeTabId).toBe('terminal-second')
+	})
+
 	it('retires confirmed deleted views across windows while preserving every unrelated tab and window', () => {
 		const { host } = setup()
 		host.addWindow('other')
@@ -91,6 +107,8 @@ describe('main owned conversation workspace', () => {
 			transfer.destinationWindowId,
 		)
 		expect(() => host.assertOwner('source', 'running-session')).toThrow('moved')
+		// A moved conversation is an expected answer the person reads, not a host fault.
+		expect(() => host.assertOwner('source', 'running-session')).toThrow(ExpectedHostAnswer)
 		expect(() => host.assertOwner(transfer.destinationWindowId, 'running-session')).not.toThrow()
 		expect(() => host.ready(transfer.destinationWindowId, transfer.id)).toThrow(
 			'cannot acknowledge',

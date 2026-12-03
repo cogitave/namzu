@@ -168,15 +168,17 @@ flow("the card follows the scheme main last heard, and a window showing it can b
 	await crashUntilCard(w);
 	assert.equal((await cardFacts(w)).background, "rgb(247, 247, 247)");
 	await shoot(w, "card-crash-light");
-	const exited = new Promise((done) => w.app.process().once("exit", done));
 	void w.app
 		.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
 		.catch(() => undefined);
-	// The only window: closing it ends the app at once, with no page left to acknowledge anything.
-	await exited;
+	// The only window: closing it takes the window away at once, with no page left to acknowledge anything.
+	// The app then ends, or (with its tray icon up) keeps running with no window; an app that is gone answers nothing.
+	await expect
+		.poll(() => w.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length).catch(() => 0), { timeout: T })
+		.toBe(0);
 });
 
-flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", {}, async (w) => {
+flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", { pageNeverLoads: true }, async (w) => {
 	const page = join(freezeApp(w.root), "dist/renderer/index.html");
 	const original = readFileSync(page);
 	rmSync(page);
@@ -194,6 +196,8 @@ flow("a page that does not load shows the card, keeps the window, and Reload loa
 });
 
 flow("a development server that is not running reads as that", {
+	// Its first load fails on purpose too (nothing listens on the port), so there is no document to wait for.
+	pageNeverLoads: true,
 	seed: async (w) => {
 		// A port that was free a moment ago and has nothing listening on it now.
 		const server = createServer();
@@ -284,12 +288,13 @@ flow("the graphics setting is a switch, saved on change and applied at the next 
 	// (A headless display has no graphics card, so the switch Electron sets is what shows the setting.)
 	const accelerationOff = () => w.app.evaluate(({ app }) => app.commandLine.hasSwitch("disable-gpu"));
 	assert.equal(await accelerationOff(), false);
+	// The switch is "Use hardware acceleration" in the "Desktop app" section (the old words "Use the graphics card" stay as search words).
 	const openGeneral = async () => {
 		await w.page.getByRole("button", { name: "Settings", exact: true }).click();
 		const nav = w.page.getByRole("navigation", { name: "Settings sections" });
 		await expect(nav).toBeVisible({ timeout: T });
-		await nav.getByRole("button", { name: "General", exact: true }).click();
-		return w.page.getByRole("switch", { name: "Use the graphics card" });
+		await nav.getByRole("button", { name: "Desktop app", exact: true }).click();
+		return w.page.getByRole("switch", { name: "Use hardware acceleration" });
 	};
 	const toggle = await openGeneral();
 	await expect(toggle).toBeChecked({ timeout: T });

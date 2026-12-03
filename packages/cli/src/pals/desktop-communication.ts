@@ -31,6 +31,9 @@ import {
 import { palConversationBinding } from './conversations.js'
 import { cliPalStore, palAtWorkspace } from './store.js'
 
+/** What an inbox message came from, as the `namzu/pals/communication/inbox` answer names it. */
+type PalInboxSourceKind = 'pal' | 'host-observation' | 'operator-conversation' | 'channel'
+
 export interface DesktopPalPermission {
 	readonly revision: number
 	readonly enabled: boolean
@@ -243,23 +246,26 @@ export function createDesktopPalCommunicationExtensions(options: {
 					receivedAt: message.createdAt,
 					conversationId: snapshot?.routes.find((route) => route.id === message.routeId)?.sessionId,
 					...(!('kind' in message)
-						? { sourceKind: 'pal' as const, sourcePalId: message.source.address.palId }
+						? {
+								sourceKind: 'pal' satisfies PalInboxSourceKind,
+								sourcePalId: message.source.address.palId,
+							}
 						: message.kind === 'observation'
 							? {
-									sourceKind: 'host-observation' as const,
+									sourceKind: 'host-observation' satisfies PalInboxSourceKind,
 									subscriptionId: message.source.subscriptionId,
 									observedPalId: message.source.scope.palId,
 								}
 							: message.kind === 'operator'
 								? {
-										sourceKind: 'operator-conversation' as const,
+										sourceKind: 'operator-conversation' satisfies PalInboxSourceKind,
 										operatorSessionId: message.source.sessionId,
 										// The owner wrote and approved this message themselves, so they may read it
 										// back. Messages from Pals and channels stay private.
 										text: message.body.slice(0, 4000),
 									}
 								: {
-										sourceKind: 'channel' as const,
+										sourceKind: 'channel' satisfies PalInboxSourceKind,
 										provider: message.source.provider,
 										connectionId: message.source.connectionId,
 										actorId: message.source.actorId,

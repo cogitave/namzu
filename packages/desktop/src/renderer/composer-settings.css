@@ -1,5 +1,7 @@
+/* The width never reads --available-width: that is the room beside the trigger before the popup is slid back
+   inside the window, so a popup sized by it is measured narrow, left where it is, and then grows past the edge. */
 .composer-permission-menu {
-	width: min(var(--menu-max-width), var(--available-width));
+	width: min(var(--menu-max-width), calc(100vw - 16px));
 	max-width: calc(100vw - 16px);
 }
 .composer-permission-panel {

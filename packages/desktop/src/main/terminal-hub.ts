@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { DesktopSettings } from '../shared/settings-protocol.js'
 import type {
 	TerminalAttachResult,
@@ -144,6 +145,9 @@ interface Entry {
 	release?: () => void
 }
 
+/** What the host says to a write or resize for a terminal whose program has ended. */
+const ENDED_TERMINAL = 'That terminal has ended.'
+
 /** How much of a watched terminal's output is kept for its owner. */
 const TAIL_CHARS = 4_000
 
@@ -254,7 +258,9 @@ export class TerminalHub {
 		)
 		const { project, connection } = await this.options.projectHost(request.projectId)
 		if (!connection.supportsTerminals())
-			throw new Error('This project runs a Namzu runtime that has no terminals. Update Namzu.')
+			throw new ExpectedHostAnswer(
+				'This project runs a Namzu runtime that has no terminals. Update Namzu.',
+			)
 		let launch: TerminalLaunch
 		let omitted: string[] = []
 		let release: (() => void) | undefined
@@ -312,7 +318,9 @@ export class TerminalHub {
 	}): Promise<TerminalOpenResult> {
 		const { project, connection } = await this.options.projectHost(input.projectId)
 		if (!connection.supportsTerminals())
-			throw new Error('This project runs a Namzu runtime that has no terminals. Update Namzu.')
+			throw new ExpectedHostAnswer(
+				'This project runs a Namzu runtime that has no terminals. Update Namzu.',
+			)
 		return this.spawn({
 			project,
 			connection,
@@ -348,7 +356,8 @@ export class TerminalHub {
 		)
 		const client = this.clientFor(connection)
 		const status = await client.status()
-		if (!status.available) throw new Error(status.reason ?? 'Terminals are not available here.')
+		if (!status.available)
+			throw new ExpectedHostAnswer(status.reason ?? 'Terminals are not available here.')
 		const info = await client.create({
 			cwd: project.path,
 			command: launch.command,
@@ -482,7 +491,7 @@ export class TerminalHub {
 			data.length > TERMINAL_VIEW_LIMITS.maxWrite
 		)
 			throw new Error('Invalid terminal input.')
-		if (!entry.client || !entry.hostId) throw new Error('That terminal has ended.')
+		if (!entry.client || !entry.hostId) throw new ExpectedHostAnswer(ENDED_TERMINAL)
 		entry.lastInputAt = this.options.clock.now()
 		await entry.client.write(entry.hostId, id, data)
 	}
@@ -494,7 +503,8 @@ export class TerminalHub {
 		cols: number,
 		rows: number,
 	): Promise<void> {
-		const { entry, id } = this.view(tabId, viewerId, windowId)
+		terminalHostId(tabId)
+		const id = viewer(viewerId)
 		const width = integer(cols, TERMINAL_VIEW_LIMITS.minCols, TERMINAL_VIEW_LIMITS.maxCols, 'width')
 		const height = integer(
 			rows,
@@ -502,16 +512,27 @@ export class TerminalHub {
 			TERMINAL_VIEW_LIMITS.maxRows,
 			'height',
 		)
-		if (!entry.client || !entry.hostId) return
+		// A size change is the last thing a view sends before it goes: when the terminal has been
+		// closed, has ended, or was handed to another window while it was in flight, there is nothing
+		// left to resize and nobody to tell, so it is answered with nothing rather than refused.
+		const entry = this.entries.get(tabId)
+		if (!entry || entry.viewers.get(id) !== windowId) return
+		if (!entry.client || !entry.hostId || entry.view.status !== 'running') return
 		entry.lastInputAt = this.options.clock.now()
-		await entry.client.resize(entry.hostId, id, width, height)
+		try {
+			await entry.client.resize(entry.hostId, id, width, height)
+		} catch (error) {
+			// The program ended between the check above and the host's answer.
+			if (error instanceof Error && error.message === ENDED_TERMINAL) return
+			throw error
+		}
 	}
 
 	private view(tabId: string, viewerId: string, windowId: string) {
 		const entry = this.get(tabId)
 		const id = viewer(viewerId)
 		if (entry.viewers.get(id) !== windowId)
-			throw new Error('This window has not opened that terminal.')
+			throw new ExpectedHostAnswer('This window has not opened that terminal.')
 		return { entry, id }
 	}
 
@@ -557,7 +578,7 @@ export class TerminalHub {
 	private get(tabId: string): Entry {
 		terminalHostId(tabId)
 		const entry = this.entries.get(tabId)
-		if (!entry) throw new Error('That terminal is not open.')
+		if (!entry) throw new ExpectedHostAnswer('That terminal is not open.')
 		return entry
 	}
 

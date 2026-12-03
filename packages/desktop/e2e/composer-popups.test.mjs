@@ -78,13 +78,16 @@ async function resize(w, width, zoom) {
 		.toBe(true);
 }
 
+/** Every kind of popup the composer opens: a popover, or the Add menu. */
+const POPUP = '[data-slot="popover-popup"], .composer-add-popup';
+
 /** Resolves once the open popup's box is identical for 20 frames in a row. */
 function settled() {
 	return new Promise((done) => {
 		let last = "";
 		let same = 0;
 		const frame = () => {
-			const popup = document.querySelector('[data-slot="popover-popup"]');
+			const popup = document.querySelector('[data-slot="popover-popup"], .composer-add-popup');
 			const r = popup?.getBoundingClientRect();
 			const now = r ? [r.left, r.top, r.right, r.bottom].map((n) => n.toFixed(2)).join() : "";
 			same = now && now === last ? same + 1 : 0;
@@ -98,7 +101,7 @@ function settled() {
 
 /** The open popup and its positioner, as boxes in CSS pixels, with the viewport they must fit. */
 function measure() {
-	const popups = [...document.querySelectorAll('[data-slot="popover-popup"]')];
+	const popups = [...document.querySelectorAll('[data-slot="popover-popup"], .composer-add-popup')];
 	const box = (el) => {
 		const r = el.getBoundingClientRect();
 		return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
@@ -108,7 +111,7 @@ function measure() {
 		popups: popups.map((popup) => ({
 			label: popup.getAttribute("aria-label") ?? popup.className,
 			popup: box(popup),
-			positioner: box(popup.closest('[data-slot="popover-positioner"]') ?? popup),
+			positioner: box(popup.closest('[data-slot="popover-positioner"], .conversation-actions-positioner') ?? popup),
 		})),
 	};
 }
@@ -159,9 +162,10 @@ const POPUPS = [
 		open: (p) => p.locator(".composer-permission-menu"),
 	},
 	{
+		// The Add menu (a plus in the box): files, slash commands, tool servers and plugins.
 		name: "attach",
-		trigger: (p) => p.getByRole("button", { name: "Attachments and message settings" }),
-		open: (p) => p.locator(".pal-composer-tools"),
+		trigger: (p) => p.getByRole("button", { name: "Add", exact: true }),
+		open: (p) => p.locator(".composer-add-popup"),
 	},
 	{
 		name: "project",
@@ -202,7 +206,7 @@ async function sweep(w, popups, tag) {
 					// (a popup inside a popup takes one Escape each)
 					await expect(async () => {
 						await w.page.keyboard.press("Escape");
-						await expect(w.page.locator('[data-slot="popover-popup"]')).toHaveCount(0, {
+						await expect(w.page.locator(POPUP)).toHaveCount(0, {
 							timeout: 1000,
 						});
 					}).toPass({ timeout: T });
@@ -218,7 +222,7 @@ async function sweep(w, popups, tag) {
 									() =>
 										document.getAnimations().filter((animation) => {
 											const target = animation.effect?.target;
-											return target?.closest?.('[data-slot="popover-positioner"]');
+											return target?.closest?.('[data-slot="popover-positioner"], .conversation-actions-positioner');
 										}).length,
 								),
 							{ timeout: T },
@@ -226,7 +230,7 @@ async function sweep(w, popups, tag) {
 						.toBe(0);
 					// ...and the popup's own content has arrived and its box has held still for a run of
 					// frames (a catalogue loads after the popup opens and resizes it). Frames, not milliseconds.
-					await expect(w.page.locator('[data-slot="popover-popup"]').last()).not.toContainText(
+					await expect(w.page.locator(POPUP).last()).not.toContainText(
 						/Loading|Checking/,
 						{ timeout: T },
 					);
@@ -279,7 +283,7 @@ flow("a popup left open while the window shrinks and zooms moves back inside it"
 		await resize(w, 1440, 1);
 		await expect(async () => {
 			await w.page.keyboard.press("Escape");
-			await expect(w.page.locator('[data-slot="popover-popup"]')).toHaveCount(0, {
+			await expect(w.page.locator(POPUP)).toHaveCount(0, {
 				timeout: 1000,
 			});
 		}).toPass({ timeout: T });
@@ -287,7 +291,7 @@ flow("a popup left open while the window shrinks and zooms moves back inside it"
 		await popup.before?.(w.page);
 		await expect(popup.open(w.page)).toBeVisible({ timeout: T });
 		await resize(w, 900, 1.5);
-		await expect(w.page.locator('[data-slot="popover-popup"]').last()).not.toContainText(
+		await expect(w.page.locator(POPUP).last()).not.toContainText(
 			/Loading|Checking/,
 			{ timeout: T },
 		);
@@ -344,7 +348,7 @@ const MODEL_TRIGGER = (p) =>
 async function openStep(w, step) {
 	await expect(async () => {
 		await w.page.keyboard.press("Escape");
-		await expect(w.page.locator('[data-slot="popover-popup"]')).toHaveCount(0, { timeout: 1000 });
+		await expect(w.page.locator(POPUP)).toHaveCount(0, { timeout: 1000 });
 	}).toPass({ timeout: T });
 	await MODEL_TRIGGER(w.page).click();
 	// The popup always opens on the model list, with the effort control under it.
@@ -387,7 +391,7 @@ flow(
 					for (const step of ["effort", "models", "older", "more", "engine"]) {
 						const label = `${engine} ${step} ${theme} ${width}px x${zoom}`;
 						if (!(await openStep(w, step))) continue;
-						await expect(w.page.locator('[data-slot="popover-popup"]').last()).not.toContainText(
+						await expect(w.page.locator(POPUP).last()).not.toContainText(
 							/Loading|Checking/,
 							{ timeout: T },
 						);

@@ -995,6 +995,8 @@ export type ProjectCompareReply =
 	  }
 	| ({ op: 'changes' } & ProjectChangesView)
 	| ({ op: 'diff' } & ProjectDiffView)
+	/** A git read ran past its bound: an expected answer for a big repository or a busy machine. */
+	| { op: 'slow' }
 
 /** One entry of a project directory listing. */
 export interface ProjectFileEntry {
@@ -1594,6 +1596,8 @@ export interface DesktopApi {
 	pickAttachments(ownerId: string): Promise<AttachmentView[]>
 	addAttachments(ownerId: string, files: AttachmentInput[]): Promise<AttachmentView[]>
 	attachments(ownerId: string): Promise<AttachmentView[]>
+	/** Whether a tab this window is closing holds anything unsent; `gone` when the window no longer has it. */
+	unsentOfTab?(tabId: string): Promise<'gone' | 'empty' | 'unsent'>
 	removeAttachment(ownerId: string, id: string): Promise<void>
 	moveAttachments(fromOwner: string, toSessionId: string): Promise<AttachmentView[]>
 	send(sessionId: string, prompt: string, options?: DesktopSendOptions): Promise<void>

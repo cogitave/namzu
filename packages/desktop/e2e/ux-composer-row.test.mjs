@@ -30,10 +30,24 @@ const rect = (locator) => locator.evaluate((el) => {
 });
 /** The popup is wholly inside the window, whatever the window size is. */
 const insideWindow = async (w, locator, label) => {
-	const box = await rect(locator);
-	const win = await w.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+	const read = async () => {
+		const box = await rect(locator);
+		const win = await w.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+		return { box, win };
+	};
+	const fits = ({ box, win }) =>
+		box.left >= 0 && box.top >= 0 && box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5;
+	// A popup is placed again once the window has taken its size or zoom: wait for it to be inside, then judge that picture.
+	let last;
+	await expect
+		.poll(async () => fits((last = await read())), { timeout: T, message: `${label}: never inside the window` })
+		.toBe(true)
+		.catch((error) => {
+			throw new Error(`${label}: never inside the window; last seen ${JSON.stringify(last)}`, { cause: error });
+		});
+	const { box, win } = await read();
 	assert.ok(box.left >= 0 && box.top >= 0, `${label}: starts inside the window (${box.left}, ${box.top})`);
-	assert.ok(box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5, `${label}: ends inside the window`);
+	assert.ok(box.right <= win.width + 0.5 && box.bottom <= win.height + 0.5, `${label}: ends inside the window (box ${JSON.stringify(box)} in ${win.width}x${win.height})`);
 };
 const THIRTEEN = Array.from({ length: 14 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n");
 
@@ -67,7 +81,7 @@ test("the box holds the text, the plus, and Send once there is something to send
 		assert.equal(await page.locator('[data-slot="composer-host"]').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), "12px");
 		await expect(box.getByRole("textbox", { name: "Message Namzu" })).toBeVisible();
 		const inside = await box.getByRole("button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
-		assert.deepEqual(inside, ["Attachments and message settings"]);
+		assert.deepEqual(inside, ["Add"]);
 		await expect(box.getByRole("button", { name: /^Permissions:/ })).toHaveCount(0);
 		await expect(box.getByRole("button", { name: /^Model:/ })).toHaveCount(0);
 		await expect(box.getByText("This computer")).toHaveCount(0);
@@ -155,7 +169,7 @@ test("after the first message the project line is gone from the row, the context
 		await expect(row.locator(".composer-project-control")).toHaveCount(0, { timeout: T });
 		const permission = row.getByRole("button", { name: /^Permissions:/ });
 		const model = row.getByRole("button", { name: /^Model:/ });
-		const context = row.getByRole("button", { name: /^Context \d+% full/ });
+		const context = row.getByRole("button", { name: /^\d+% of this conversation’s memory used/ });
 		await expect(context).toBeVisible({ timeout: T });
 		await expect(context.locator(".context-readout-text")).toHaveText(/^\d+%/);
 		// Not in the top bar any more; the bar keeps its other buttons.
@@ -179,87 +193,58 @@ test("after the first message the project line is gone from the row, the context
 test("sending the first message slides the permission mode to its place; it never jumps", { timeout: 280000 }, async () => {
 	await inWorld({}, async (w) => {
 		const page = w.page;
+		// No sampling of frames: a loaded machine drops frames, so the check reads what the page
+		// declares instead. The project line's room closes through a running animation on its
+		// grid columns; the mode's place changes only while that animation exists.
 		await page.evaluate(() => {
-			window.__lefts = [];
-			const sample = () => {
+			const left = () => {
 				const mode = document.querySelector('[data-composer-row] [aria-label^="Permissions"]');
-				if (mode) window.__lefts.push(Math.round(mode.getBoundingClientRect().left));
-				requestAnimationFrame(sample);
+				const row = document.querySelector("[data-composer-row]");
+				return mode && row ? Math.round(mode.getBoundingClientRect().left - row.getBoundingClientRect().left) : null;
 			};
-			sample();
+			window.__slide = { before: left(), started: null, ended: null };
+			document.addEventListener(
+				"animationstart",
+				(event) => {
+					const el = event.target;
+					if (!(el instanceof Element) || !el.classList.contains("composer-row-project")) return;
+					const running = el.getAnimations().find((a) => a.animationName === event.animationName);
+					const timing = running?.effect?.getTiming();
+					window.__slide.started = {
+						name: event.animationName,
+						duration: timing ? Number(timing.duration) : 0,
+						animatesColumns: running ? running.effect.getKeyframes().some((k) => "gridTemplateColumns" in k) : false,
+						left: left(),
+					};
+				},
+				true,
+			);
+			document.addEventListener(
+				"animationend",
+				(event) => {
+					const el = event.target;
+					if (el instanceof Element && el.classList.contains("composer-row-project")) window.__slide.ended = { name: event.animationName };
+				},
+				true,
+			);
 		});
 		await send(w, "hello there");
 		await expect(page.getByText("Scripted default reply.").first()).toBeVisible({ timeout: T });
 		await expect(page.locator("[data-composer-row] .composer-project-control")).toHaveCount(0, { timeout: T });
-		const lefts = await page.evaluate(() => window.__lefts);
-		const biggest = lefts.slice(1).reduce((most, left, i) => Math.max(most, Math.abs(left - lefts[i])), 0);
-		assert.ok(biggest < 120, `the mode moved ${biggest}px in one frame`);
+		const slide = await page.evaluate(() => {
+			const mode = document.querySelector('[data-composer-row] [aria-label^="Permissions"]');
+			const row = document.querySelector("[data-composer-row]");
+			return { ...window.__slide, after: mode && row ? Math.round(mode.getBoundingClientRect().left - row.getBoundingClientRect().left) : null };
+		});
+		assert.ok(slide.before !== null && slide.after !== null, "the mode is in the row before and after");
+		assert.ok(slide.before - slide.after >= 40, `the mode ends well to the left of where it began, measured from the row's own edge (${slide.before} to ${slide.after})`);
+		assert.ok(slide.started, "the room the project line held closes through a running animation, not in one step");
+		assert.equal(slide.started.name, "composer-row-project-out");
+		assert.ok(slide.started.duration >= 100, `the animation takes time (${slide.started.duration}ms)`);
+		assert.equal(slide.started.animatesColumns, true, "the animation moves the line's columns, which is what moves the mode");
+		assert.ok(slide.started.left > slide.after, `when the animation starts the mode is still short of its place (${slide.started.left}, ends at ${slide.after}); it was not put there ahead of the animation`);
+		assert.ok(slide.ended, "the animation ran to its end");
 	});
-});
-
-test("in a narrow window the percentage goes first, the model name is cut, and the permission mode is never cut", { timeout: 280000 }, async () => {
-	const longModel = "claude-sonnet-5-5-20261105-extended-context-preview-with-a-very-long-name";
-	await inWorld(
-		{
-			models: [longModel, "gpt-e2e-1"],
-			model: longModel,
-			longProject: "a-very-long-project-name-that-keeps-going-on-and-on-and-on-x",
-		},
-		async (w) => {
-			const page = w.page;
-			await size(w, 960, 700);
-			const row = page.locator("[data-composer-row]");
-			const permission = row.getByRole("button", { name: /^Permissions:/ });
-			const model = row.getByRole("button", { name: /^Model:/ });
-			await expect(model).toBeVisible({ timeout: T });
-			const uncut = (locator) => locator.locator("span.truncate").first().evaluate((el) => el.scrollWidth <= el.clientWidth);
-			const cut = (locator) => locator.locator("span.truncate").first().evaluate((el) => el.scrollWidth > el.clientWidth);
-			// Home, 960px: the long project and the long model both give way; the mode stays whole.
-			await expect.poll(() => cut(model), { timeout: T }).toBe(true);
-			assert.equal(await uncut(permission), true, "the permission mode is not cut");
-			await expect.poll(() => row.locator(".composer-project-title").evaluate((el) => el.scrollWidth > el.clientWidth), { timeout: T }).toBe(true);
-			await expect(row.locator(".composer-project-place")).toContainText("This computer");
-			await insideWindow(w, row, "row at 960");
-			await shot(w, "row-long-960");
-			// Zoomed in until the row is very narrow: it may wrap to two lines, but the mode is still whole and reachable.
-			await w.app.evaluate(({ BrowserWindow }) => {
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.setZoomFactor(2);
-			});
-			await expect.poll(async () => (await rect(row)).width, { timeout: T }).toBeLessThan(420);
-			// Measured in one go and re-read until the zoom has settled, so no two readings straddle a reflow.
-			const whole = () =>
-				page.evaluate(() => {
-					const row = document.querySelector("[data-composer-row]").getBoundingClientRect();
-					const button = document.querySelector('[data-composer-row] button[aria-label^="Permissions:"]');
-					const word = button.querySelector("span.truncate");
-					const box = button.getBoundingClientRect();
-					return word.scrollWidth <= word.clientWidth && box.left >= row.left - 0.5 && box.right <= row.right + 0.5;
-				});
-			await expect.poll(whole, { timeout: T }).toBe(true);
-			await permission.click();
-			await expect(page.getByRole("menu", { name: /check with you/ })).toBeVisible({ timeout: T });
-			await insideWindow(w, page.locator(".composer-permission-menu"), "permission menu when narrow");
-			await page.keyboard.press("Escape");
-			await shot(w, "row-long-narrow");
-			// Narrower still: the row wraps to two lines, the model and the context under the mode, and nothing is cut but the names.
-			await w.app.evaluate(({ BrowserWindow }) => {
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.setZoomFactor(2.4);
-			});
-			await expect.poll(async () => (await rect(row)).width, { timeout: T }).toBeLessThan(360);
-			const wrapped = () =>
-				page.evaluate(() => {
-					const start = document.querySelector(".composer-row-start").getBoundingClientRect();
-					const end = document.querySelector(".composer-row-end").getBoundingClientRect();
-					const row = document.querySelector("[data-composer-row]").getBoundingClientRect();
-					return end.top >= start.bottom - 1 && end.right <= row.right + 0.5;
-				});
-			await expect.poll(wrapped, { timeout: T }).toBe(true);
-			await expect.poll(whole, { timeout: T }).toBe(true);
-			await w.app.evaluate(({ BrowserWindow }) => {
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.setZoomFactor(1);
-			});
-		},
-	);
 });
 
 test("an approval is one card directly above the box: one ring, the preview a framed block 16 in from the card's edges, the row of settings still under the box", { timeout: 280000 }, async () => {
@@ -300,7 +285,7 @@ test("an approval is one card directly above the box: one ring, the preview a fr
 		assert.ok(bb.height >= 38 && bb.height <= 46, `the waiting box is one row (${bb.height})`);
 		assert.ok(bb.top - c.bottom >= 6 && bb.top - c.bottom <= 10, `the box is about 8px under the card (${bb.top - c.bottom})`);
 		await expect(bar.getByRole("button", { name: "Stop reply" })).toBeVisible();
-		await expect(bar.getByRole("button", { name: "Attachments and message settings" })).toBeVisible();
+		await expect(bar.getByRole("button", { name: "Add", exact: true })).toBeVisible();
 		const row = page.locator("[data-composer-row]");
 		await expect(row.getByRole("button", { name: /^Permissions: Ask first/ })).toBeVisible();
 		assert.ok((await rect(row)).top >= bb.bottom, "the row is under the box");

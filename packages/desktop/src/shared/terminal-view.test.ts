@@ -6,6 +6,12 @@ const base = { projectId: 'p1', groupId: 'g1', cols: 100, rows: 30 }
 describe('readTerminalOpenRequest', () => {
 	it('reads a shell request and an engine request', () => {
 		expect(readTerminalOpenRequest({ ...base, kind: 'shell' })).toEqual({ ...base, kind: 'shell' })
+		expect(readTerminalOpenRequest({ ...base, kind: 'shell', background: true })).toEqual({
+			...base,
+			kind: 'shell',
+			background: true,
+		})
+		expect(() => readTerminalOpenRequest({ ...base, kind: 'shell', background: 'yes' })).toThrow()
 		expect(
 			readTerminalOpenRequest({
 				...base,

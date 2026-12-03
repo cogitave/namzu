@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { BrowserWindow, Session, WebContents, WebContentsView } from 'electron'
+import type { BrowserWindow, Rectangle, Session, WebContents, WebContentsView } from 'electron'
 import {
 	type BrowserBounds,
 	type BrowserPaneRequest,
@@ -67,6 +67,8 @@ interface Tab {
 	working?: boolean
 	/** Clears `working` a moment after the last call ended. */
 	workingTimer?: ReturnType<typeof setTimeout>
+	/** An agent's tab put outside the window for a picture: how many pictures wait on it, and where it was. */
+	revealed?: { count: number; bounds: Rectangle }
 }
 /** Whether `next` is no looser than `current`: every deny kept, and an allow list only narrower. */
 export function siteRulesTighten(current: SiteRules, next: SiteRules): boolean {
@@ -102,6 +104,14 @@ export interface AgentTabHandle {
 	contents: WebContents
 	/** Settles when the tab holds a page; a debugger sent a call before that waits for it. */
 	ready: Promise<void>
+	/**
+	 * For a picture of a tab nobody is looking at that its page will not give hidden: shows the view inside
+	 * the window, at its own size, with only its top-left pixel inside the window's bottom-right corner. Chromium
+	 * draws a view only while some part of it is inside the window; the rest is clipped, so a person sees at most
+	 * one pixel for the moment of the capture. Returns what puts it back as it was. Undefined when the tab is
+	 * the one on screen or already gone.
+	 */
+	revealInCorner?: () => (() => void) | undefined
 }
 
 export type AgentTabRefusal = 'tab-cap' | 'address'
@@ -559,19 +569,64 @@ export class BrowserPaneHost {
 	/** An agent's tab of this conversation. A tab of the person's, or of another conversation, is not found. */
 	agentTab(sessionId: string, tabId: string): AgentTabHandle | undefined {
 		const tab = this.browsers.get(sessionId)?.tabs.find((candidate) => candidate.id === tabId)
-		return tab?.owner === 'agent'
-			? { id: tab.id, contents: tab.view.webContents, ready: tab.ready ?? Promise.resolve() }
-			: undefined
+		return tab?.owner === 'agent' ? this.handleOf(tab) : undefined
 	}
 
 	agentTabs(sessionId: string): AgentTabHandle[] {
 		return (this.browsers.get(sessionId)?.tabs ?? [])
 			.filter((tab) => tab.owner === 'agent')
-			.map((tab) => ({
-				id: tab.id,
-				contents: tab.view.webContents,
-				ready: tab.ready ?? Promise.resolve(),
-			}))
+			.map((tab) => this.handleOf(tab))
+	}
+
+	private handleOf(tab: Tab): AgentTabHandle {
+		return {
+			id: tab.id,
+			contents: tab.view.webContents,
+			ready: tab.ready ?? Promise.resolve(),
+			revealInCorner: () => this.revealInCorner(tab),
+		}
+	}
+
+	/**
+	 * Shows a tab's view at its own size with only its top-left pixel inside the window's content area, in
+	 * the bottom-right corner. Chromium makes no frame for a view that is never drawn, and a view wholly
+	 * outside the window is not drawn (nor is one hidden); one with a pixel inside is drawn at its full size
+	 * and the window clips the rest, so what a person can see of it is that one pixel for the length of a
+	 * capture. The window's children keep their order, focus and the active tab do not move. The undo puts
+	 * the view back hidden at the size and place it had, unless the person has since put the tab on screen.
+	 * Calls overlap: the view is put back when the last one is undone.
+	 */
+	private revealInCorner(tab: Tab): (() => void) | undefined {
+		const { view } = tab
+		const { window } = this.deps
+		if (this.attached?.tab === tab || view.webContents.isDestroyed() || window.isDestroyed())
+			return undefined
+		if (!tab.revealed) {
+			tab.revealed = { count: 0, bounds: view.getBounds() }
+			const { width, height } = tab.revealed.bounds
+			const [windowWidth, windowHeight] = window.getContentSize()
+			view.setBounds({
+				x: Math.max(0, (windowWidth ?? 1) - 1),
+				y: Math.max(0, (windowHeight ?? 1) - 1),
+				width,
+				height,
+			})
+			view.setVisible(true)
+		}
+		tab.revealed.count++
+		let undone = false
+		return () => {
+			if (undone) return
+			undone = true
+			const shown = tab.revealed
+			if (!shown || --shown.count > 0) return
+			tab.revealed = undefined
+			// A tab that was put on screen meanwhile has its own place and is left where it was put.
+			if (this.attached?.tab === tab || view.webContents.isDestroyed() || window.isDestroyed())
+				return
+			view.setVisible(false)
+			view.setBounds(shown.bounds)
+		}
 	}
 
 	/**
@@ -599,11 +654,7 @@ export class BrowserPaneHost {
 		return tab
 			? {
 					ok: true,
-					tab: {
-						id: tab.id,
-						contents: tab.view.webContents,
-						ready: tab.ready ?? Promise.resolve(),
-					},
+					tab: this.handleOf(tab),
 					reused: false,
 				}
 			: { ok: false, reason: 'tab-cap' }

@@ -44,7 +44,7 @@ import {
 	readJob,
 	updateJob,
 } from '../store/jobs.js'
-import { readState, withoutUndefined, writeState } from '../store/state.js'
+import { readState, restartFailureStreak, withoutUndefined, writeState } from '../store/state.js'
 import type {
 	ActiveRun,
 	ScheduleHistoryRecord,
@@ -91,6 +91,7 @@ export function pauseJob(
 				: { ...j, state: 'paused', pausedAt: now.toISOString(), pausedBy: 'operator' },
 		)
 		if (resume) {
+			restartFailureStreak(paths, job.id)
 			// Updates that waited while it was paused describe a moment long past.
 			const kept = readState(paths, job.id)
 			if (kept.watch?.pending) {

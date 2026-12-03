@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Teammates
-description: How teammates are turned on (the teams.enabled setting, NAMZU_TEAMS and --teams), how a named Agent call starts one and how it runs, the shared task list and mail, how a teammate's permission asks and plans reach you, its hook events, the team on the terminal (rows, transcript, stop, `/team`, the task list), the limits that apply, and where they do not run.
+description: How teammates are turned on (the teams.enabled setting, NAMZU_TEAMS and --teams), how a named Agent call starts one and how it runs, the shared task list and mail, how a teammate's permission asks and plans reach you, its hook events, the team on the terminal (rows, transcript, stop, `/team`, the task list), teammates in a checkout of their own, teammates in a run with nobody at it (exec, print mode, a scheduled job), the limits that apply, and where they do not run.
 resource: packages/cli/src/integrations/teams/
 tags: [cli, teams, teammates, settings, experimental]
 status: draft
@@ -20,13 +20,13 @@ Off by default. Any one of these turns them on:
 - `NAMZU_TEAMS=1` in the environment,
 - `namzu --teams` for one launch (a settings layer that wins over your files and loses to the managed file).
 
-`NAMZU_TEAMS=0` (also `off`, `false`, `no`) is a hard stop that wins over all three. Teammates never run in a headless run (`exec`, print mode, a schedule, `serve`, a Pal), whatever is set. The answer is read again at every named `Agent` call, so a change takes effect on the next call without a restart; teammates already running are not stopped by it.
+`NAMZU_TEAMS=0` (also `off`, `false`, `no`) is a hard stop that wins over all three. In a run with nobody at it they start only where the run's permission set decides their asks: `exec`, print mode and a scheduled job (see [Teammates with nobody at the run](#teammates-with-nobody-at-the-run)). `serve` and a Pal never start one, whatever is set. The answer is read again at every named `Agent` call, so a change takes effect on the next call without a restart; teammates already running are not stopped by it.
 
 These settings are your own config file's and the managed file's. A repository's `.namzu/config.yaml` cannot set them: a project must not start helpers that spend your limit.
 
 ## How a teammate runs
 
-The first named `Agent` call creates the team of the conversation, `team-` and the last eight characters of the lead session's id (the start of that id is the same for every session of the same weeks, so the end is the part that tells sessions apart). The call reserves the name in the team's file, starts the teammate and returns at once; if starting fails the name is given back. A name must pass the same rule as a team member's name in the SDK (`lead`, `main`, `team-lead`, `user`, `system` and id-shaped names are refused). `workspace: "worktree"` and the `fork` type are refused for a teammate for now: a teammate has to be woken for more work, and it shares the lead's checkout, so give teammates files that do not overlap.
+The first named `Agent` call creates the team of the conversation, `team-` and the last eight characters of the lead session's id (the start of that id is the same for every session of the same weeks, so the end is the part that tells sessions apart). The call reserves the name in the team's file, starts the teammate and returns at once; if starting fails the name is given back. A name must pass the same rule as a team member's name in the SDK (`lead`, `main`, `team-lead`, `user`, `system` and id-shaped names are refused). The `fork` type is refused for a teammate. By default a teammate shares the lead's checkout, so give teammates files that do not overlap, or give each one a checkout of its own (see [A teammate in its own worktree](#a-teammate-in-its-own-worktree)).
 
 A teammate runs inside the lead's process, as a child session with its own history and its own stop. It receives the brief you gave plus a short note: plain text is seen by nobody, so it must call `send_message`, and the task tools are its way to the shared list. It runs under its own turn of the conversation, so it outlives the turn that started it; its permission asks go to you in the lead's conversation, with its name on them (see [Permission asks and plans](#permission-asks-and-plans)). Its model is the one the call named, else the session's.
 
@@ -38,7 +38,7 @@ When a teammate's turn ends it does not end. It goes **idle**: the lead hears it
 
 A teammate whose last turn failed waits for mail instead of taking another task, so a failure does not repeat on its own. An idle teammate also takes a pending task the lead assigned to it by name (`task_update` `owner`), and when a claimed task cannot be handed to it the task stays with it, it waits for mail, and the lead is told which task is stuck. `stop_task` on a teammate's name stops it between turns too: it takes no more mail and claims no more tasks. Mail from a teammate is handed over wrapped as data, so words that imitate the lead's frame or a shutdown request are not taken for one. After `teams.idleExitMinutes` with nothing to do it ends and gives its place back; a message to it later resumes it from its saved conversation (if the team is under `teams.maxTeammates` again). At most 8 messages from one member to another in a minute are accepted, so two cannot answer each other without end. When the lead's conversation closes every teammate is stopped and the team's directory is removed; the task list and the transcripts stay.
 
-Mail is always labelled to the receiver as coming from another session in the team, never from the person: it cannot approve anything for the receiver or grant permission, and what it says is not proof of anything. A teammate's message to the lead reaches the lead's conversation as "Teammate <name> (another session in your team, not the person)". Teams are not resumable: a lead that is resumed does not restart its teammates.
+Mail is always labelled to the receiver as coming from another session in the team, never from the person: it cannot approve anything for the receiver or grant permission, and what it says is not proof of anything. A teammate's message to the lead reaches the lead's conversation as "Teammate <name> (another session in your team, not the person)". Teams are not resumable: a lead that is resumed does not restart its teammates. A teammate in a checkout of its own cannot be woken either (it does one piece of work and leaves), see below.
 
 ### Messages, idle notices and shutdown
 
@@ -97,6 +97,34 @@ The name comes first, in the teammate's own colour, then the task it holds (the 
   - Messages in one short moment (a quarter of a second) fold into one line; a sub-agent's correction still reads "correction sent". A turn of the lead that only kept the task list or the mail no longer ends with "A command ran that may have changed files".
 
 `/team` writes each member with its state and task and the task counts; `/team tasks` writes every task as `#2 □ test it › blocked by #1` (a task is numbered by its place in the list, lowest id first, whatever its id is); `/team stop <name>` stops one. In a conversation with teammates off, `/team` says so in one line. Teams on the terminal need no setting of their own.
+
+## A teammate in its own worktree
+
+`Agent` with `name` and `workspace: "worktree"` starts a teammate in a Git checkout of its own, so several teammates can write code at once without touching each other or the lead.
+
+- **Where it starts.** From the repository's default branch (the remote's `HEAD`, fetched first; in `exec`, print mode and a scheduled job nothing is fetched and origin is not contacted: the copy fetched last time stands, so name `base_ref` for anything newer), not from the folder the lead is in, so the lead's own commits and uncommitted work are absent. `base_ref` names another branch, tag or commit; `base_ref: "default"` says the default branch outright. A ref that is not a commit in the repository, or a repository with no default branch to read and no `base_ref`, refuses the call with one sentence before anything is made. (A plain sub-agent given `workspace: "worktree"` still starts from the lead's committed HEAD unless `base_ref` says otherwise.)
+- **Its name.** `branch` names the checkout and its branch: 1 to 64 lowercase letters, digits and hyphens, put below the configured prefix (`namzu/<name>`, or the `worktree.branchPrefix` setting). Left out, a name is generated under the same prefix. A name already used by a worktree or a branch is refused.
+- **Where it works.** The teammate's file tools and its shell start in that checkout, and its file tools refuse a path outside it (the lead's folder, another teammate's checkout), exactly as a sub-agent in a worktree does. A shell command can still reach elsewhere on the machine unless the run has a sandbox.
+- **When it ends.** It does one piece of work and then leaves the team (its name is free again); it is not woken for more, because its checkout is kept or removed when the work ends. The checkout is **removed if the teammate changed nothing and kept if it changed or committed anything**; the lead reads the path and branch in the result of `wait_for_task` and in the completion notice (`workspace:` and `branch:` lines; a clean one says `workspace: removed`).
+- **Who made it.** Every checkout a sub-agent or teammate creates gets a record beside it, `namzu-owner.json` in the worktree's own Git folder (`git rev-parse --absolute-git-dir` inside it, `<repo>/.git/worktrees/<name>/`): the kind (teammate or subagent), the lead's conversation and turn, the task, the teammate's name and team, the branch, the commit it started from, the process id and the time. It is outside the working tree, so it never shows as a change, and it goes when Git removes the worktree. `namzu worktree list` shows what remains.
+
+The model of a teammate is the call's `model` (and `provider`, `effort`), else the session's; in a scheduled run another provider works only if the job names it with `--child-provider` ([Scheduled tasks](scheduled-tasks.md#helpers-on-other-providers)).
+
+## Teammates with nobody at the run
+
+`exec`, print mode and a scheduled job can run teammates when they are turned on (setting, `NAMZU_TEAMS=1` or `--teams`) and the run's permission set lets the lead use the team tools: `Agent`, `send_message` and `wait_for_task`. When it does not (a scheduled job under `unmatched: deny` that names none of them, or a rule refusing one), a named `Agent` call is a plain sub-agent and the tool description says nothing about teammates.
+
+Why this was off, and how each cause is handled:
+
+| Cause | In a run with nobody at it |
+| --- | --- |
+| A teammate's ask went to the lead's person | There is no person. The ask goes to the same review the lead's own calls use, which is the run's permission mode and rules: allowed or refused. A call the set would hold for a person is refused for the teammate with a sentence saying it cannot be approved in this run (a teammate has no parked checkpoint to answer later, and ending its turn would drop its checkout). Nothing waits for a person. |
+| A teammate's plan needed a person's yes | A teammate of such a run is not given the plan tool, and its brief says nobody can approve one. |
+| The team ran under a turn of its own, outside the run's limits | The team runs under the lead's own turn: the run's token budget, time limit, iteration limits and save grace are the teammates' too. A teammate's spend comes out of the run's budget; `token_budget` and `timeout_ms` on the call cap one teammate, and are refused when above what the lead's turn has left. |
+| The transcript view and the rows under the prompt | They are drawn only where a screen asks for them; a run with no screen never draws them. |
+| Teammates outlived the one-turn run | The lead's turn stays open while a teammate's turn is running, and the lead waits with `wait_for_task`. When the run's turn is stopping, every teammate still working is told to save and gets the grace before it is cancelled ([Scheduled tasks](scheduled-tasks.md#a-runs-helpers-save-before-the-time-limit)). |
+
+The scheduled-run floor (a scheduler command is refused whatever the job allows) and the job's rules bind every teammate, as they bind any helper. A teammate's file tools are confined to its own checkout when it has one. A job turns teammates on by the setting `teams.enabled` in the home the job runs under, or `NAMZU_TEAMS=1` in the scheduler's environment file; a job whose home does neither starts none.
 
 ## The task list
 

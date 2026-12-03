@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { computerStub } from "./computer-stub.mjs";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
+import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 60000;
 const SHOTS = process.env.NAMZU_E2E_SHOTS;
@@ -51,7 +52,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults ?? [], [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: options.allow });
 			rmSync(bin, { recursive: true, force: true });
 		}
 	});
@@ -96,11 +97,15 @@ const pillWindow = (w) =>
 const pillVisible = async (w) => (await pillWindow(w))?.visible === true;
 
 const screenCard = (w) => w.page.getByRole("region", { name: "Permission to act" });
-const appCard = (w) => w.page.getByRole("region", { name: "Application access" });
+const appCard = (w) => w.page.getByRole("region", { name: "Use of an app" });
+
+// The computer tool loads on demand: the model asks for it by name before the first call.
+const LOAD_COMPUTER = { tool: "search_tools", args: { query: "select:computer_use" } };
 
 const LOOK_AND_CLICK = {
 	match: /use the screen/i,
 	steps: [
+		LOAD_COMPUTER,
 		{ tool: "computer_use", args: { type: "screenshot" } },
 		{ tool: "computer_use", args: { type: "mouse_click", at: { x: 100, y: 60 } } },
 		{ tool: "computer_use", args: { type: "mouse_click", at: { x: 110, y: 70 } } },
@@ -193,6 +198,7 @@ flow("Stop in the pill stops the turn like the stop button", { rules: [LOOK_AND_
 const MANY_CLICKS = {
 	match: /click a lot/i,
 	steps: [
+		LOAD_COMPUTER,
 		{ tool: "computer_use", args: { type: "screenshot" } },
 		...Array.from({ length: 11 }, (_, i) => ({
 			tool: "computer_use",
@@ -213,7 +219,8 @@ flow(
 		await appCard(w).getByRole("button", { name: "Allow", exact: true }).click();
 		await expect(w.page.getByText("Clicked a lot.").first()).toBeVisible({ timeout: T });
 		// The finished turn folds its work away; the pictures are in the rows it holds.
-		await w.page.getByRole("button", { name: /^Ran .*used 11 tools/ }).click();
+		const fold = w.page.locator(".activity-trigger").last();
+		if ((await fold.getAttribute("aria-expanded")) !== "true") await fold.click();
 		const thumbs = w.page.getByTestId("computer-frame-thumb");
 		// Twelve calls returned a picture; the window keeps the newest eight.
 		await expect(thumbs).toHaveCount(8, { timeout: T });
@@ -249,14 +256,17 @@ flow(
 		await screenCard(w).getByRole("button", { name: "Accept", exact: true }).click({ timeout: T });
 		await appCard(w).getByRole("button", { name: "Allow", exact: true }).click({ timeout: T });
 		await expect(w.page.getByText("Done with the screen.").first()).toBeVisible({ timeout: T });
-		await w.page.getByRole("button", { name: "Conversation details" }).click();
+		// The conversation's details are the Session pane, opened from the bar of panes.
+		const session = w.page.getByRole("button", { name: "Session", exact: true });
+		await session.click();
 		const row = w.page.getByTestId("computer-app-row");
 		await expect(row).toContainText("the screen");
 		await expect(row).toContainText("Allowed");
 		await shot(w, "details-allowed-app");
 		await w.page.getByRole("button", { name: "Take back access to the screen" }).click();
 		await expect(row).toContainText("Used");
-		await w.page.keyboard.press("Escape");
+		await session.click();
+		await expect(session).toHaveAttribute("aria-pressed", "false");
 		// It is asked about again in the next turn, and that is the person's to answer.
 		await send(w, "Please use the screen");
 		await expect(appCard(w)).toBeVisible({ timeout: T });
@@ -287,6 +297,7 @@ const ASKS_A_QUESTION = {
 const USES_SCREEN_THEN_ASKS = {
 	match: /use the screen and ask/i,
 	steps: [
+		LOAD_COMPUTER,
 		{ tool: "computer_use", args: { type: "screenshot" } },
 		{ text: "Which window should I use?" },
 	],
@@ -316,7 +327,15 @@ async function watchRaise(w) {
 
 flow(
 	"a window covered by an application the agent drove is brought forward once when the turn ends on a question",
-	{ rules: [USES_SCREEN_THEN_ASKS] },
+	{
+		rules: [USES_SCREEN_THEN_ASKS],
+		// Raising a window asks the X server to restack it; a bare Xvfb runs no window manager, so the toolkit
+		// reports the unknown atom once. Environment, not the app (as for the modal window state atom).
+		allow: [
+			...ALLOWED,
+			{ source: "main", pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_RESTACK_WINDOW/ },
+		],
+	},
 	async (w) => {
 		await watchRaise(w);
 		await send(w, "Please use the screen and ask");

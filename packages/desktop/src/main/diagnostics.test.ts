@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	DesktopDiagnostics,
 	desktopFailure,
@@ -105,6 +106,22 @@ it('records only typed superseded settings reads as informational without hiding
 		},
 	])
 	expect(readFileSync(sink.path, 'utf8')).not.toContain(superseded.message)
+})
+
+it('records an expected host answer as informational and a lookalike as a failure', async () => {
+	const { sink } = create()
+	const expected = new ExpectedHostAnswer('Open this conversation first.')
+	const lookalike = Object.assign(new Error(expected.message), { name: expected.name })
+	await expect(
+		observeDesktopIpc(sink, 'refreshTasks', async () => Promise.reject(expected), 7),
+	).rejects.toBe(expected)
+	await expect(
+		observeDesktopIpc(sink, 'refreshTasks', async () => Promise.reject(lookalike), 8),
+	).rejects.toBe(lookalike)
+	expect(records(sink)).toMatchObject([
+		{ eventName: 'namzu.desktop.ipc_expected', severityText: 'info' },
+		{ eventName: 'namzu.desktop.ipc_failed', severityText: 'error' },
+	])
 })
 
 it('recognizes actionable catalogue, machine and OS failures without persisting arbitrary attributes', () => {

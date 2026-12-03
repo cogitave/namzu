@@ -305,6 +305,31 @@ describe('starting a teammate', () => {
 	})
 })
 
+describe('a teammate in a checkout of its own', () => {
+	it('does one piece of work, then leaves the team and gives its name back', async () => {
+		const t = setup()
+		await t.runner.spawn({
+			leadSessionId: LEAD,
+			name: 'alice',
+			prompt: 'do it',
+			cwd: t.root,
+			oneShot: true,
+		})
+		t.runner.turnEnded(t.team, 'alice', { state: 'completed', text: 'done' })
+		expect(t.runner.stateOf(t.team, 'alice')).toBeUndefined()
+		expect(t.store.readTeam(t.team)?.members.map((m) => m.name)).toEqual([])
+		await expect(t.spawn('alice')).resolves.toBeDefined()
+	})
+
+	it('tells an unattended teammate nobody will answer, and a worktree one it leaves when it stops', () => {
+		const text = teammateAppendix('alice', 'team-x', { unattended: true, worktree: true })
+		expect(text).toContain('Nobody is at this run')
+		expect(text).not.toContain('exit_plan_mode')
+		expect(text).toContain('checkout of your own')
+		expect(text).toContain('not woken again')
+	})
+})
+
 describe('what a screen reads of the members', () => {
 	it('lists each member with its state and says so on every change', async () => {
 		const t = setup()

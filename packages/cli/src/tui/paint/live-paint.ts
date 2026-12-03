@@ -10,9 +10,11 @@
  *   on screen, and nothing at all when nothing differs;
  * - frames are painted at most `FRAME_MS` apart; the ones in between are folded into the
  *   next, and rows meant to be printed once above the region are kept, in order;
- * - a resize is taken from Ink until it has settled, then the region is erased by the number
- *   of rows the terminal made of it at the new width, and one whole frame is drawn. Rows
- *   already printed above are never touched;
+ * - a resize is taken from Ink until it has settled, then the terminal is asked where its cursor
+ *   is (a terminal that does not answer is not waited for), the region is erased by the number of
+ *   rows the terminal made of it at the new width that are still on screen, and one whole frame is
+ *   drawn. Rows already printed above are never touched, and rows the terminal pushed into
+ *   scrollback while it reflowed the region are not printed a second time;
  * - leaving shows the cursor and leaves it at the start of a line under the last frame,
  *   also when the process ends without unmounting and when it is continued after a stop.
  *
@@ -44,6 +46,8 @@ export const FRAMES_PER_SECOND = 12
 export const FRAME_MS = 1000 / FRAMES_PER_SECOND
 /** A resize is acted on this long after the last event of a burst. */
 export const RESIZE_SETTLE_MS = 150
+/** How long the terminal is given to say where its cursor is after a resize; without an answer the cursor is taken to be on the bottom row. */
+export const CURSOR_WAIT_MS = 200
 /** After Ink is told the new size, frames are held this long so the one drawn at that size lands. */
 export const RESIZE_HOLD_MS = 100
 
@@ -69,6 +73,11 @@ export interface LivePaintOptions {
 	readonly timers?: LivePaintTimers
 	/** The process the hooks go on; none for a test that has its own. */
 	readonly process?: Pick<NodeJS.Process, 'on' | 'off'> | null
+	/**
+	 * Asks the terminal which row its cursor is on (from 0) and calls `done` with it; returns what gives
+	 * up. None, or no answer, and a resize is drawn as if the cursor were on the bottom row.
+	 */
+	readonly locateCursor?: (done: (row: number) => void) => () => void
 }
 
 export interface LivePaint {
@@ -259,8 +268,9 @@ function paintWhole(
 	rows: readonly string[],
 	columns: number,
 	screenRows: number,
+	aboveCursor: number,
 	oneRowEach: boolean,
-	scrolled: ((all: readonly string[]) => number) | null = null,
+	scrolled: ((all: readonly string[]) => { lines: number; rows: number }) | null = null,
 ): string {
 	let up = upRows
 	let all: string[] = []
@@ -270,12 +280,14 @@ function paintWhole(
 	}
 	all.push(...rows)
 	if (scrolled !== null) {
-		// The old region's top rows are in scrollback already: start under them, from the top of the screen.
+		// The old region's top rows are in scrollback already: start under them. Rows of a line that is partly
+		// there are on screen as they should be, so the whole line is left alone and the cursor goes up to the
+		// first line after it.
 		const skip = scrolled(all)
-		if (skip > 0) {
-			all = all.slice(skip)
-			up = Math.max(0, Math.min(up, screenRows - 1))
-		}
+		if (skip.lines > 0) {
+			all = all.slice(skip.lines)
+			up = Math.max(0, Math.min(up - skip.rows, aboveCursor))
+		} else up = Math.max(0, Math.min(up, aboveCursor))
 	}
 	const write = (from: number, to: number): string => {
 		let data = ''
@@ -349,43 +361,85 @@ const plainText = (row: string): string =>
 	)
 
 /**
- * The text of the first `rows` terminal rows `lines` take at `columns`, or null when that count
- * would end inside a line (or the lines are too few).
+ * The lines that start the first `rows` terminal rows of `lines` at `columns`: every line that
+ * begins inside them, the last of which may run on past them, and the rows they take altogether.
+ * Null when the lines are too few.
  */
-function textOfFirstRows(lines: readonly string[], rows: number, columns: number): string[] | null {
+function linesCovering(
+	lines: readonly string[],
+	rows: number,
+	columns: number,
+): { lines: string[]; rows: number } | null {
 	const width = Math.max(1, columns)
-	const taken: string[] = []
+	const covering: string[] = []
 	let used = 0
 	for (const line of lines) {
-		if (used === rows) return taken
+		if (used >= rows) return { lines: covering, rows: used }
 		used += Math.max(1, Math.ceil(rowWidth(line) / width))
-		if (used > rows) return null
-		taken.push(plainText(line))
+		covering.push(line)
 	}
-	return used === rows ? taken : null
+	return used >= rows ? { lines: covering, rows: used } : null
 }
 
+/** A line's words with its colours, links, spacing and the length of its rules taken out: what stays the same when a frame is laid out again. */
+const wordsOf = (lines: readonly string[]): string =>
+	lines
+		.map(plainText)
+		.join(' ')
+		.replace(/[─-]{3,}/g, '─')
+		.replace(/\s+/g, ' ')
+		.trim()
+
 /**
- * How many lines at the start of `all` are already in the terminal's scrollback. A terminal that
- * is made shorter than the region it holds pushes the region's top rows into scrollback before
- * they can be erased; when the lines about to be written start with exactly those rows (the rows
- * of the old region, then the ones printed since), writing them again would print them twice.
- * Zero when the terminal did not do that or the lines are not those rows.
+ * How many lines at the start of `all` are already in the terminal's scrollback, and the rows the
+ * old lines they stand for take. A terminal that reflows the region to a narrower width makes it
+ * taller, and the rows that no longer fit above the cursor are pushed into scrollback before they
+ * can be erased. Drawing those lines again would print them twice, so the lines that say what
+ * those rows say are left out of the frame: the rows in scrollback, and the rest of a line that
+ * is only partly there, stay as the terminal made them. The new lines may be wrapped differently
+ * from the old ones (the frame is laid out again for the new width), so they are matched by their
+ * words. The input box and a rule that is only partly there are never left out. `above` is the number of screen rows over the cursor (its row, or, when that is not
+ * known, one fewer than the screen has). Zero when no row went up or the lines say something else.
  */
 export function linesAlreadyScrolled(
 	shown: readonly string[],
 	all: readonly string[],
 	regionRows: number,
-	screenRows: number,
+	above: number,
 	columns: number,
-): number {
-	if (screenRows <= 0) return 0
-	const gone = regionRows - (screenRows - 1)
-	if (gone <= 0) return 0
-	const old = textOfFirstRows(shown, gone, columns)
-	const next = textOfFirstRows(all, gone, columns)
-	if (old === null || next === null || old.join('\n') !== next.join('\n')) return 0
-	return next.length
+): { lines: number; rows: number } {
+	const none = { lines: 0, rows: 0 }
+	const gone = regionRows - above
+	if (gone <= 0) return none
+	const old = linesCovering(shown, gone, columns)
+	if (old === null) return none
+	// The input box and what hangs under it are never left out: they are what is typed into, and a terminal
+	// that pushed their rows up leaves them off the screen. What is before them is what was said once.
+	const oldBox = inputBoxStart(shown) ?? shown.length
+	const newBox = inputBoxStart(all) ?? all.length
+	const rowsOf = (line: string): number =>
+		Math.max(1, Math.ceil(rowWidth(line) / Math.max(1, columns)))
+	let covering = old.lines.slice(0, oldBox)
+	// A rule that is only partly in scrollback is drawn again whole: a rule left as a row of its old length and
+	// a stub of the rest would look broken, and a rule twice is not a duplicate of anything a person reads.
+	const last = covering.at(-1)
+	if (
+		covering.length === old.lines.length &&
+		old.rows > gone &&
+		last !== undefined &&
+		wordsOf([last]) === '─'
+	)
+		covering = covering.slice(0, -1)
+	if (covering.length === 0) return none
+	const coveredRows = covering.reduce((total, line) => total + rowsOf(line), 0)
+	const want = wordsOf(covering)
+	let lines = 0
+	for (let take = 1; take <= Math.min(all.length, newBox); take++) {
+		const words = wordsOf(all.slice(0, take))
+		if (words.length > want.length) break
+		if (words === want) lines = take
+	}
+	return lines > 0 ? { lines, rows: coveredRows } : none
 }
 
 /** How many rows `rows` take on a terminal `columns` wide that has reflowed them. */
@@ -417,7 +471,10 @@ export function createLivePaint(
 	let holdTimer: unknown = null
 	let holding = false
 	let resizing = false
-	let reflow: { rows: number } | null = null
+	/** The rows the terminal made of the region after a resize, and the row its cursor is on when it said. */
+	let reflow: { rows: number; cursor: number | null } | null = null
+	let cursorTimer: unknown = null
+	let giveUpCursor: (() => void) | null = null
 	let fresh = false
 	/** Set while the region keeps its height after losing rows above its bottom, so the input box stays put. */
 	let pin: Pin | null = null
@@ -458,6 +515,8 @@ export function createLivePaint(
 			const columns = target.columns ?? 80
 			const oldRows = shown
 			const regionRows = up
+			// Rows on screen over the cursor: where it said it was, else the bottom row.
+			const above = Math.max(0, reflow?.cursor ?? screenRows - 1)
 			data =
 				(fresh ? '\r\n' : '') +
 				paintWhole(
@@ -466,9 +525,10 @@ export function createLivePaint(
 					drawn,
 					columns,
 					screenRows,
+					above,
 					reflow === null,
 					reflow !== null
-						? (all) => linesAlreadyScrolled(oldRows, all, regionRows, screenRows, columns)
+						? (all) => linesAlreadyScrolled(oldRows, all, regionRows, above, columns)
 						: null,
 				)
 		} else data = paintChange(shown, drawn)
@@ -521,7 +581,7 @@ export function createLivePaint(
 			const first = parts.find((part) => part !== '')
 			if (first !== undefined && ERASE_PREFIX.test(first)) {
 				const rows = (first.match(new RegExp(`${ESC}\\[2K`, 'g')) ?? []).length - 1
-				if (rows > 0) reflow = { rows }
+				if (rows > 0) reflow = { rows, cursor: null }
 			}
 		}
 		const texts: string[] = []
@@ -591,11 +651,19 @@ export function createLivePaint(
 		schedule()
 	}
 
-	const settle = (): void => {
-		settleTimer = null
-		resizing = false
-		reflow = { rows: reflowedRows(shown, target.columns ?? 80) }
-		holding = true
+	/** Which question is waited for; an answer to any other one is not taken. */
+	let asking = 0
+	const dropCursorWait = (): void => {
+		asking += 1
+		cursorTimer = stop(cursorTimer)
+		giveUpCursor?.()
+		giveUpCursor = null
+	}
+
+	/** The size has settled and the cursor's row is known, or will not be: Ink is told, and the frame is drawn when it has had its turn. */
+	const redraw = (cursor: number | null): void => {
+		dropCursorWait()
+		reflow = { rows: reflowedRows(shown, target.columns ?? 80), cursor }
 		listeners.emit(RESIZE)
 		holdTimer = timers.set(() => {
 			holdTimer = null
@@ -604,12 +672,34 @@ export function createLivePaint(
 		}, RESIZE_HOLD_MS)
 	}
 
+	const settle = (): void => {
+		settleTimer = null
+		resizing = false
+		holding = true
+		const locate = options.locateCursor
+		if (locate === undefined || shown.length === 0) {
+			redraw(null)
+			return
+		}
+		// Nothing is written until the answer (or its absence) is in: frames wait while `holding`.
+		cursorTimer = timers.set(() => {
+			cursorTimer = null
+			redraw(null)
+		}, CURSOR_WAIT_MS)
+		const question = asking
+		giveUpCursor = locate((row) => {
+			if (disposed || question !== asking) return
+			redraw(row)
+		})
+	}
+
 	const onTargetResize = (): void => {
 		if (disposed) return
 		if (bypass()) {
 			listeners.emit(RESIZE)
 			return
 		}
+		dropCursorWait()
 		holdTimer = stop(holdTimer)
 		holding = false
 		reflow = null
@@ -708,6 +798,7 @@ export function createLivePaint(
 	hooks?.on('SIGCONT', onContinue)
 
 	function leave(): void {
+		dropCursorWait()
 		settleTimer = stop(settleTimer)
 		holdTimer = stop(holdTimer)
 		frameTimer = stop(frameTimer)

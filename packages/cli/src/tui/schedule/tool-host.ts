@@ -76,7 +76,7 @@ import {
 	listJobs,
 	updateJob,
 } from '../../schedule/store/jobs.js'
-import { nextFireOf, readState } from '../../schedule/store/state.js'
+import { nextFireOf, readState, restartFailureStreak } from '../../schedule/store/state.js'
 import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
 import { CLI_VERSION } from '../../version.js'
@@ -387,6 +387,8 @@ export function updateRequest(
 		// through unchanged, so an update that touches nothing else keeps it
 		// (and `buildJob` refuses a kind change that would strand it).
 		...(current.gate ? { gate: current.gate } : {}),
+		// Same for the helpers' extra providers: only the operator's flag or job file sets them.
+		...(current.childProviders?.length ? { childProviders: current.childProviders } : {}),
 		permissions,
 		budget: { ...current.budget, ...(changes.budget ?? {}) },
 		...(runKind === 'script'
@@ -860,6 +862,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 				throw error
 			}
 			proposedUpdates.delete(preview)
+			restartFailureStreak(paths(), next.id)
 			appendHistory(paths(), next.id, {
 				v: 1,
 				kind: 'job',
@@ -947,6 +950,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 				pausedAt: undefined,
 				pausedBy: undefined,
 			}))
+			restartFailureStreak(paths(), job.id)
 			history(job, 'resumed')
 		},
 

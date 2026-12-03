@@ -1740,7 +1740,7 @@ export class AgentManager {
 				const driver = this.deps.workspaceRegistry.get(backend)
 				workspaceDriver = driver
 				workspaceRef = await driver.create({
-					label: subSession.id,
+					label: (request?.mode === 'isolated' ? request.label : undefined) ?? subSession.id,
 					...(request?.mode === 'isolated' && request.baseRef ? { baseRef: request.baseRef } : {}),
 				})
 				if (request?.mode === 'isolated')

@@ -3,6 +3,8 @@
 // Add an entry only for a line that is correct behaviour of the code under test (say why), never to
 // silence a real fault. A warning is reported but never fails; only `error` lines are checked here.
 //
+// files (optional): the basenames of the test files whose flows may produce the line; a line from any other file still fails.
+//   An entry without `files` is environment noise every flow shares (no display bus, no GPU, no window manager).
 // source: "renderer" (console.error in a page), "main" (the app's own stderr) or "engine" (the engine host's stderr).
 export const ALLOWED = [
 	{
@@ -22,6 +24,12 @@ export const ALLOWED = [
 		pattern: /^THREE\.WebGLRenderer: (A WebGL context could not be created|THREE\.WebGLRenderer: Error creating WebGL context)/,
 		reason:
 			"The same missing GPU, reported by the 3D library when the Pal character asks for a context. The character catches it and shows the SVG; the flow does not need the 3D scene.",
+	},
+	{
+		source: "main",
+		pattern: /ERROR:components\/viz\/service\/display\/display\.cc:\d+\] Frame latency is negative: -[\d.]+ ms/,
+		reason:
+			"Chromium's compositor compares a frame's presentation time with when it was drawn; on a bare Xvfb with software drawing and a virtual machine's clock the two can come out a fraction of a millisecond the wrong way round, and it logs that. Seen on a flow that only changes engines. Environment, not the app.",
 	},
 	{
 		source: "main",
@@ -52,5 +60,61 @@ export const ALLOWED = [
 		pattern: /Error occurred in handler for 'namzu:(providers|jobs|draftSettings)': Error: Open this conversation first\./,
 		reason:
 			"A flow that removes a project leaves the page's last reads (model list, jobs, draft settings) in flight for a conversation of that project, which the host has just let go. It answers that nothing is open for it, and the page, which has moved on, discards the answer.",
+	},
+	{
+		source: "main",
+		files: ["ux-engine-delivery.test.mjs"],
+		pattern: /Error occurred in handler for 'namzu:(pals|configSettings)': Error: Update Namzu to a version that (supports Pals|can connect providers)\./,
+		reason:
+			"The engine delivery flows run a stand-in engine that declares only the project and conversation methods. The host answers a Pals or provider read with its own plain \"Update Namzu\" refusal, which is what it must say to an engine without those methods; the flows test the delivery, not those pages.",
+	},
+	{
+		source: "main",
+		files: ["ux-engine-delivery.test.mjs"],
+		pattern: /Error occurred in handler for 'namzu:(pals|extensionsCall|configSettings|scheduleJobs|scheduleService)': Error: spawn namzu ENOENT/,
+		reason:
+			"The flow that gives an unpackaged app no feed address and no engine on the path checks that nothing is fetched or started for delivery; the page's own reads then find no program to start and the host reports that.",
+	},
+	{
+		source: "main",
+		files: ["ux-pal-computer-row.test.mjs", "ux-pal-computer-setup-recovery.test.mjs"],
+		pattern: /Error occurred in handler for 'namzu:palScreen': Error: The e2e guest has no display\./,
+		reason:
+			"The flow's stand-in Pal computer has no screen on purpose; asking it for one is refused with this text and the row shows its status without a picture.",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
+		pattern: /FATAL:content\/child\/child_thread_impl\.cc:\d+\] Crashing because hung/,
+		reason:
+			"The recovery flows hang or crash the window's renderer on purpose; Chromium's watchdog ends a process that stopped answering and says so with this line. The behaviour under test is what the app does next (reload, then the card).",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
+		pattern: /ERROR:gpu\/command_buffer\/service\/shared_image\/shared_image_manager\.cc:\d+\] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox\./,
+		reason:
+			"A window whose renderer was just ended on purpose leaves one picture request of its last frame with nothing to answer it; the GPU process reports the missing buffer once. Environment of the crash flows, not the app.",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
+		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.Widget(Host)?\b/,
+		reason:
+			"A window of the recovery flows loses its renderer (ended on purpose, or swapped out when the page that failed to load is replaced by the card), and can have one message still in flight to its widget or widget host (which of the two depends on which end Chromium tears down first); Chromium refuses it and says so. Seen on a flow that only removes the page, so it is Chromium's renderer swap, not the app. The list scopes an entry by file, not by flow, so every flow of recovery.test.mjs may log this line without failing; the file is the recovery flows, and most of them take a window's renderer away on purpose.",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
+		pattern: /electron: Failed to load URL: .* with error: ERR_(UNEXPECTED|CONNECTION_REFUSED|FILE_NOT_FOUND)/,
+		reason:
+			"The recovery flows take the page's file away, or point the window at a server that is not running, to see the card and Reload; Electron reports the failed load on stderr. The behaviour under test is the card that follows.",
+	},
+	{
+		source: "main",
+		files: ["ux-pal-computer-setup-recovery.test.mjs"],
+		pattern: /Error occurred in handler for 'namzu:startPalComputer': Error: The computer exited with code 125\./,
+		reason:
+			"The flow that starts a computer which cannot start (NAMZU_E2E_PAL_COMPUTER=fake-fails) checks the row says so with Details and Try again; the refusal reaches the page as this rejection, which is what it must do.",
 	},
 ];

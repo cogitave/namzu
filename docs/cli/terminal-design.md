@@ -187,9 +187,12 @@ The keys the hints name:
   `tui.leftArrowOpensAgents: false` (Settings > Terminal, **Left arrow opens
   agents**) takes that off the key. With anything typed, pasted or
   attached, or with Shift/Ctrl/Alt held, it is cursor movement as always. A
-  press right after the draft was emptied by editing only shows `Press ← again
-  to open workspaces`; presses less than 150 ms apart (key repeat) or within a
-  second of one that opened or armed are ignored. With the workspaces screen
+  press within 2 seconds of the draft being emptied by editing or by sending it,
+  or while a reply is running, only shows `Press ← again to open agents` (the
+  notice names the screen), and a second press within 3 seconds opens it, so an
+  arrow typed right after a message never hides the turn that is starting;
+  presses less than 150 ms apart (key repeat) or within a second of one that
+  opened or armed are ignored. With the workspaces screen
   available the footer does not offer `← N agents`.
 
 The footer is always exactly one row. On narrow screens it drops, in order: the
@@ -273,8 +276,9 @@ job on `x`. A new question from a tool closes the shell view so the question
 is visible and answerable.
 
 [Hypermode](slash-commands.md#hypermode), while on for the session, is named
-once at the right end of the composer's upper rule in violet. The rule rests in
-plain graphite. The footer does not repeat it. Turning the mode on sends one
+once at the right end of the composer's upper rule in violet, and the footer's
+effort item ends with it (`effort high · hypermode`, or just `hypermode` when no
+effort is named). The rule rests in plain graphite. Turning the mode on sends one
 short lavender glow from the visible rule's center toward both ends, then the rule becomes still again. Repeating
 the selection does not replay it. Motion is skipped in non-interactive terminals,
 for screen readers, and when colour is refused (`NO_COLOR`, `FORCE_COLOR=0`,
@@ -309,10 +313,12 @@ The two 800 ms windows are separate and never count toward each other. Any other
 A [composer trigger](composer-triggers.md) — `hypermode`, "bunu skill olarak
 kaydet" — gets one row inside the composer's rules, above the input, where the
 `Effort:`/`Model:` previews go:
-`Hypermode · this reply: offers workflows, effort unchanged · alt+w drop`.
-The armed words in the draft are bold and underlined in sky (ANSI 117), the
-trigger's own colour: violet belongs to the session mode, which lasts, and a
-trigger lasts one message. The highlight is cut from the draft before unsafe
+`Hypermode · workflows requested for this reply · alt+w drop`.
+The armed words in the draft are drawn in lavender (ANSI 147), the trigger's
+own colour and a lighter relative of the session mode's violet, with one
+125 ms-per-letter sweep of a bold lighter letter when the word first arms (bold
+and underlined instead where colour is refused; static under reduced motion).
+The highlight is cut from the draft before unsafe
 characters are escaped for the terminal, so it stays on the right cells. The
 row is sentence case and has no glyph; the state is a word or mark (`?`,
 `(off)`, `unavailable …`), so a terminal without colour loses nothing. The row is one row at every width and
@@ -1983,10 +1989,29 @@ writer of Namzu's own (`packages/cli/src/tui/paint/`) that sits between the rend
   region (as many rows as the terminal made of it at the new width) and draws one frame. No frame is drawn at the
   old width. Printed rows keep the line breaks the terminal gave them: after a narrowing resize, rows already printed are
   wrapped by the terminal and can break in the middle of a word (every row is still there, once, in order); it
-  is the price of never rewriting the scrollback, and widening again does not undo it. A region taller than the terminal's new height (a long reply being written, with its plan under it, in a window that
-  became shorter) has its top rows pushed into scrollback by the terminal before Namzu could erase them; those rows
-  stay where they are, and when they are exactly the rows about to be written again (the part of the reply that was
-  live, and the rows printed from it since) they are not written a second time.
+  is the price of never rewriting the scrollback, and widening again does not undo it. A narrower terminal wraps
+  the live region into more rows, and a terminal may push the region's top rows into scrollback before Namzu
+  could erase them (a region taller than the new height, or a cursor that was not on the bottom row, as in
+  xterm.js, which keeps its blank rows). So once the size has settled, Namzu asks the terminal where its cursor is
+  (`ESC [ 6 n`, answered on the input and removed from what the message box reads; the answer is expected only
+  while the question is open and for one second (`LATE_REPLY_MS`, five times the wait, counted on the monotonic
+  clock) after it was given up on, so a slow answer is dropped rather than typed and a modified F3 (`ESC [ 1 ; 5 R`)
+  is a key again on a terminal that never answers; a modified F3 pressed inside that short window looks exactly
+  like an answer, so it is not typed and can be taken for the cursor's row, which at worst leaves a row of that one
+  redraw not drawn again) and counts the rows of the old region
+  that are still on screen from that row. The rows that went up stay where they are, and the lines of the new
+  frame that say the same words as those rows (matched by words, because the new frame is wrapped again for the
+  new width, and with a rule of any length counting as a rule) are not written a second time, so a line that was
+  only partly pushed up (the one-time model-window notice, say) is in the buffer once. A terminal that does not answer within 200 ms
+  (`CURSOR_WAIT_MS`) is drawn for as if the cursor were on the bottom row, which was the behaviour before the
+  question existed; nothing waits on the answer except the redraw itself, and input is never held. Two limits are
+  plain. The answer is a row number, so a terminal that does not reflow (its rows stay as they were) reports the same
+  row as a reflowing one whose region starts at the top, and Namzu cannot tell them apart; it reads the answer as
+  coming from a reflowing terminal; the cursor never goes up more rows than the terminal reported above it, and
+  no line is left out of the redraw unless its words are the words of rows now in scrollback. And rows a terminal already holds in scrollback are not unwrapped when the pane grows again: a
+  rule drawn 100 columns wide and pushed up at 40 stays there as the pieces it was wrapped into (shrink, grow, shrink
+  leaves a few rule-shaped rows in scrollback, as it did before the question existed). The screen shows one rule above
+  and one below the message box, and the notice and the reply once.
 - **A conversation replaced in place is passed through, then drawn under.** `/resume`, `/clear` and `/new` have
   the renderer clear the terminal and write the conversation again. That block is written as it came, except that
   the rows on the screen are pushed up into the scrollback first and only the screen is cleared (the sequence that

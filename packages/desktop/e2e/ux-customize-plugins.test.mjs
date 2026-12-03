@@ -220,12 +220,13 @@ test("Customize plugins: add a marketplace, discover, install, update, turn off,
 			await expect(w.page.getByRole("menuitem", { name })).toBeVisible({ timeout: T });
 		await shoot(w, "1-plugins-add-menu");
 
-		// Add marketplace: the notice, the address, what it would add, then Add.
+		// Add marketplace: the notice, the address, what it would add, then Review (reads the marketplace,
+		// since #1174) and only a second press, Add.
 		await w.page.getByRole("menuitem", { name: "Add marketplace" }).click();
 		const dialog = w.page.getByRole("dialog", { name: "Add marketplace" });
 		await expect(dialog).toBeVisible({ timeout: T });
 		await expect(dialog).toContainText("Only add marketplaces you trust.");
-		await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+		await expect(dialog.getByRole("button", { name: "Review", exact: true })).toBeDisabled();
 		await expect(dialog).toContainText("Enter an address to continue.");
 		await shoot(w, "2-marketplace-empty");
 		// Escape closes the dialog and focus returns to the Add button that opened it.
@@ -242,6 +243,8 @@ test("Customize plugins: add a marketplace, discover, install, update, turn off,
 		await dialog.getByLabel("URL").fill(market);
 		await expect(dialog.getByText(`Will add ${market}`)).toBeVisible({ timeout: T });
 		await shoot(w, "3-marketplace-filled");
+		await dialog.getByRole("button", { name: "Review", exact: true }).click();
+		await expect(dialog.getByText("Name: team-tools")).toBeVisible({ timeout: T });
 		await dialog.getByRole("button", { name: "Add", exact: true }).click();
 		await expect(w.page.getByText('Marketplace "team-tools" added (2 plugins).')).toBeVisible({ timeout: T });
 

@@ -67,8 +67,9 @@ const measure = (w) =>
 			await expect(card).toBeVisible({ timeout: T });
 			await card.getByRole("button", { name: "Accept", exact: true }).click();
 			await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
+			// Changes is a pane tile (a labelled region) that the result line and the Panes toolbar open.
 			await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
-			await expect(w.page.getByRole("complementary", { name: "Changes" })).toBeVisible({ timeout: T });
+			await expect(w.page.getByRole("region", { name: "Changes", exact: true })).toBeVisible({ timeout: T });
 			const count = 7;
 			for (let index = 0; index < count; index++) {
 				await w.page.getByRole("button", { name: "New terminal tab" }).click();
@@ -96,18 +97,29 @@ const measure = (w) =>
 					}, { timeout: T })
 					.toEqual([]);
 			};
-			const side = w.page.getByRole("complementary", { name: "Changes" });
-			// The Changes panel closes by itself when the window gets narrow, so each combination sets it.
+			const side = w.page.getByRole("region", { name: "Changes", exact: true });
+			const paneButton = w.page.locator('button[data-pane-button="changes"]');
+			// Whether the panel is open is what its button says, read from the page itself: a region read
+			// straight after a front-tab switch or a resize can be one frame short of drawn, and the whole
+			// conversation view is replaced when the front tab changes. Each pass starts from what the page
+			// shows now, so a view replaced half-way through is simply read again.
 			const setPanel = async (wanted) => {
-				if (wanted && !(await side.isVisible())) {
+				await expect(async () => {
+					// The pane buttons belong to a conversation: with a terminal in front the first tab is fronted first.
 					await w.page.keyboard.press("Control+1");
-					await w.page.getByRole("button", { name: /Open changes$/ }).last().click();
-					await expect(side).toBeVisible({ timeout: T });
-				}
-				if (!wanted && (await side.isVisible())) {
-					await side.getByRole("button", { name: /^(Hide panel|Close changes|Back to conversation)/ }).first().click();
-					await expect(side).toBeHidden({ timeout: T });
-				}
+					const pressed = await w.page.evaluate(
+						() => document.querySelector('button[data-pane-button="changes"]')?.getAttribute("aria-pressed") ?? null,
+					);
+					assert.notEqual(pressed, null, "the conversation's pane buttons are not drawn yet");
+					const open = pressed === "true";
+					if (wanted && !open) await paneButton.click({ timeout: 5000 });
+					if (!wanted && open) {
+						await expect(side).toBeVisible({ timeout: 5000 });
+						await side.getByRole("button", { name: "Close Changes" }).click({ timeout: 5000 });
+					}
+					if (wanted) await expect(side).toBeVisible({ timeout: 5000 });
+					else await expect(side).toBeHidden({ timeout: 5000 });
+				}).toPass({ timeout: T });
 			};
 			for (const width of [900, 1180, 1440]) {
 				await resize(w, width, 800);
