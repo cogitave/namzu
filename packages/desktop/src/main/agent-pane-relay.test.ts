@@ -69,23 +69,35 @@ interface FakePage {
 	openHandler?: (details: { url: string }) => unknown
 	/** Set by a test: the page then answers a picture through Electron's capture, as a real one does. */
 	capture?: (rect: unknown, options: unknown) => Promise<unknown>
+	/** How many times the page was asked to draw two frames, and the state of the view each time. */
+	frames?: number
+	framesSeenAt?: Array<{ visible: boolean; x: number }>
+	/** Set by a test: the page never runs an animation frame, as one whose view is not drawn. */
+	drawsNoFrame?: boolean
 }
 
 function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b' }) {
 	let scope: BrowserCookieScope = 'quit'
 	let next = 1
 	const pages: FakePage[] = []
-	const children = new Set<unknown>()
+	// The window's children in stacking order, the first at the bottom; the window's own interface is the first.
+	const mainInterface = { name: 'interface' }
+	const children: unknown[] = [mainInterface]
 	const host = new BrowserPaneHost({
 		window: {
 			isDestroyed: () => false,
+			getContentSize: () => [1000, 700],
 			contentView: {
-				addChildView: (view: unknown) => {
-					children.add(view)
+				children,
+				addChildView: (view: unknown, index?: number) => {
+					const at = children.indexOf(view)
+					if (at >= 0) children.splice(at, 1)
+					children.splice(index ?? children.length, 0, view)
 					for (const page of pages) if (view === page.view) page.inWindow = true
 				},
 				removeChildView: (view: unknown) => {
-					children.delete(view)
+					const at = children.indexOf(view)
+					if (at >= 0) children.splice(at, 1)
 					for (const page of pages) if (view === page.view) page.inWindow = false
 				},
 			},
@@ -121,6 +133,11 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				},
 				close: () => {
 					page.closed = true
+				},
+				executeJavaScript: () => {
+					page.frames = (page.frames ?? 0) + 1
+					page.framesSeenAt?.push({ visible: page.visible, x: page.bounds.x })
+					return page.drawsNoFrame ? new Promise(() => undefined) : Promise.resolve(true)
 				},
 				...(() => ({
 					capturePage: (rect: unknown, options: unknown) =>
@@ -172,6 +189,8 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 		pages,
 		events,
 		shrink,
+		stack: children,
+		mainInterface,
 		setScope: (value: BrowserCookieScope) => {
 			scope = value
 		},
@@ -982,38 +1001,69 @@ describe('the relay', () => {
 			expect(page.placed).toEqual(before)
 		})
 
-		it('puts the view outside the window for a last try, then puts it back hidden where it was', async () => {
+		it('shows one pixel of the view inside the window’s corner for a last try, then puts it back as it was', async () => {
 			const pane = setup()
-			const { tabId } = await pane.relay.open({ conversationId: 'a' })
-			const page = pane.pages[0] as FakePage
+			await pane.relay.open({ conversationId: 'a' })
+			const { tabId } = await pane.relay.open({ conversationId: 'b' })
+			const page = pane.pages[1] as FakePage
+			page.bounds = { x: 0, y: 0, width: 1280, height: 800 }
 			const before = { ...page.bounds }
-			const seen: Array<{ visible: boolean; x: number }> = []
+			const stackBefore = [...pane.stack]
+			const seen: Array<{ visible: boolean; bounds: unknown; order: unknown[] }> = []
+			page.framesSeenAt = []
 			page.capture = () => {
-				seen.push({ visible: page.visible, x: page.bounds.x })
+				seen.push({ visible: page.visible, bounds: { ...page.bounds }, order: [...pane.stack] })
 				// Only a view that is shown gives a picture.
 				return page.visible ? Promise.resolve(image) : refusal()
 			}
-			await expect(shot(pane, tabId)).resolves.toMatchObject({ data: expect.any(String) })
+			await expect(
+				pane.relay.cdp({ conversationId: 'b', tabId, method: 'Page.captureScreenshot' }),
+			).resolves.toMatchObject({ data: expect.any(String) })
 			expect(seen.slice(0, 3).every((s) => !s.visible)).toBe(true)
 			const last = seen.at(-1)
 			expect(last?.visible).toBe(true)
-			expect(last?.x).toBeGreaterThan(5000)
+			// At its own size, with its top-left pixel on the window's last pixel and the rest outside.
+			expect(last?.bounds).toEqual({ x: 999, y: 699, width: 1280, height: 800 })
+			// Nothing else in the window moves.
+			expect(last?.order).toEqual(stackBefore)
+			// The capture waited for the view to have drawn: a frame was asked for while it was shown.
+			expect(page.framesSeenAt).toEqual([{ visible: true, x: 999 }])
 			expect(page.visible).toBe(false)
 			expect(page.bounds).toEqual(before)
+			expect(pane.stack).toEqual(stackBefore)
 		})
 
-		it('puts the view back when even that gives nothing, and the answer is the page’s own refusal', async () => {
+		it('does not wait for ever for a frame from a view that draws none, and still asks for the picture', async () => {
+			vi.useFakeTimers()
+			try {
+				const pane = setup()
+				const { tabId } = await pane.relay.open({ conversationId: 'a' })
+				const page = pane.pages[0] as FakePage
+				page.drawsNoFrame = true
+				let asked = 0
+				page.capture = () => {
+					asked += 1
+					return page.visible ? Promise.resolve(image) : refusal()
+				}
+				const taken = shot(pane, tabId)
+				await vi.advanceTimersByTimeAsync(500)
+				await expect(taken).resolves.toMatchObject({ data: expect.any(String) })
+				expect(asked).toBe(4)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it('says in its error how many tries each mode took and the last refusal', async () => {
 			const pane = setup()
 			const { tabId } = await pane.relay.open({ conversationId: 'a' })
-			const page = pane.pages[0] as FakePage
-			const before = { ...page.bounds }
-			page.capture = refusal
+			;(pane.pages[0] as FakePage).capture = refusal
 			expect(await rejection(shot(pane, tabId))).toMatchObject({
-				code: 'cdp-error',
-				message: 'UnknownVizError',
+				message: expect.stringContaining('hidden 3, in the corner 3'),
 			})
-			expect(page.visible).toBe(false)
-			expect(page.bounds).toEqual(before)
+			expect(await rejection(shot(pane, tabId))).toMatchObject({
+				message: expect.stringContaining('last refusal: UnknownVizError'),
+			})
 		})
 
 		it('puts the view back when the picture never comes and the time limit ends the call', async () => {
