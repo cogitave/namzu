@@ -54,7 +54,13 @@ export function cursorReplyExpected(): boolean {
 	return outstanding.length > 0
 }
 
-/** The terminal answered: row and column are 1-based as the terminal sends them. */
+/**
+ * The terminal answered: row and column are 1-based as the terminal sends them. Answers come in the
+ * order the questions were asked, so the oldest question still expected takes it, also one given up
+ * on: a slow terminal's late answer then lands on the question it belongs to and is dropped, and the
+ * next question gets its own answer. Only a terminal that drops one answer and then gives the next
+ * within the grace pairs them one off; that redraw is drawn as if the cursor were on the bottom row.
+ */
 export function cursorReplyArrived(row: number): void {
 	expire()
 	const asked = outstanding.shift()

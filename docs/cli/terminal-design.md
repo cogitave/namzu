@@ -1990,7 +1990,9 @@ writer of Namzu's own (`packages/cli/src/tui/paint/`) that sits between the rend
   (`ESC [ 6 n`, answered on the input and removed from what the message box reads; the answer is expected only
   while the question is open and for one second (`LATE_REPLY_MS`, five times the wait, counted on the monotonic
   clock) after it was given up on, so a slow answer is dropped rather than typed and a modified F3 (`ESC [ 1 ; 5 R`)
-  is a key again on a terminal that never answers) and counts the rows of the old region
+  is a key again on a terminal that never answers; a modified F3 pressed inside that short window looks exactly
+  like an answer, so it is not typed and can be taken for the cursor's row, which at worst leaves a row of that one
+  redraw not drawn again) and counts the rows of the old region
   that are still on screen from that row. The rows that went up stay where they are, and the lines of the new
   frame that say the same words as those rows (matched by words, because the new frame is wrapped again for the
   new width, and with a rule of any length counting as a rule) are not written a second time, so a line that was
