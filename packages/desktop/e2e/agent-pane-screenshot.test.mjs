@@ -1,5 +1,5 @@
 // The picture of an agent tab that is not on screen, through the relay against the real Electron main.
-// Split from agent-pane-relay.test.mjs, whose other flows run; this one is in quarantine.json.
+// Split from agent-pane-relay.test.mjs so it can be measured on its own; it takes three pictures in a row.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test e2e/agent-pane-screenshot.test.mjs
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
