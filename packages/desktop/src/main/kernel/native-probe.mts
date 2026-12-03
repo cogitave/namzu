@@ -30,12 +30,15 @@ export const NATIVE_PACKAGE_NAMES: readonly string[] = Object.keys(NATIVE_OPERAT
 
 export const NATIVE_MARK = 'NAMZU_SMOKE '
 
-/** The script run from the engine folder: imports each package, runs its operation, reports. */
-export function probeScript(names: readonly string[]): string {
+/**
+ * The script run from the engine folder: imports each package, runs its operation, reports.
+ * A package named in `importOnly` is imported but not put through its operation.
+ */
+export function probeScript(names: readonly string[], importOnly: readonly string[] = []): string {
 	const steps = names
 		.map(
 			(name) =>
-				`await step(${JSON.stringify(name)}, async () => {\n const m = await import(${JSON.stringify(name)})\n${NATIVE_OPERATIONS[name] ?? ''}\n})`,
+				`await step(${JSON.stringify(name)}, async () => {\n const m = await import(${JSON.stringify(name)})\n${importOnly.includes(name) ? '' : (NATIVE_OPERATIONS[name] ?? '')}\n})`,
 		)
 		.join('\n')
 	return `const failures = []
