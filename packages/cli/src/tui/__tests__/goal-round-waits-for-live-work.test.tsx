@@ -62,8 +62,27 @@ let sendImplementation: SendImplementation = async function* () {
 const roundLog = new RoundLog()
 let running: readonly Liveness[] = []
 let looks = 0
-let clockOffset = 0
-const realNow = Date.now.bind(Date)
+// The goal hold's clock and scheduler are handed to the App by hand: nothing here
+// waits on wall time.
+let clock = 0
+const scheduled = new Set<() => void>()
+const goalHold = {
+	now: () => clock,
+	every: (look: () => void) => {
+		scheduled.add(look)
+		return () => {
+			scheduled.delete(look)
+		}
+	},
+}
+/** One pass of the fallback look, as the one-second interval would make it. */
+function fireLook(): void {
+	for (const look of [...scheduled]) look()
+}
+const workEndListeners = new Set<() => void>()
+function emitWorkEnd(): void {
+	for (const listener of [...workEndListeners]) listener()
+}
 const notificationRequests: TerminalNotification[] = []
 // The turn-boundary check App awaits right before it hands a turn to the
 // session. A test holds it to open the window a conversation switch lands in,
@@ -176,6 +195,12 @@ vi.mock('../agent.js', async (importOriginal) => {
 					throw new Error('resumePaused is not part of this test')
 				},
 				close: async () => {},
+				onWorkEnd: (listener) => {
+					workEndListeners.add(listener)
+					return () => {
+						workEndListeners.delete(listener)
+					}
+				},
 				outstandingWork: () => {
 					looks++
 					return running
@@ -210,7 +235,9 @@ afterEach(() => {
 	scope = undefined
 	running = []
 	looks = 0
-	clockOffset = 0
+	clock = 0
+	scheduled.clear()
+	workEndListeners.clear()
 	turnBoundary = undefined
 	notificationRequests.length = 0
 	roundLog.clear()
@@ -288,6 +315,7 @@ async function mountedApp(prefix: string, tui?: TuiContext['tui']) {
 					...(tui ? { tui } : {}),
 				} as TuiContext
 			}
+			goalHold={goalHold}
 		/>,
 	)
 	mounted.push(harness)
@@ -304,73 +332,116 @@ async function complete(bound: BoundSession, authority: GoalRoundAuthority): Pro
 	await bound.goals.completeGoal(authority.sessionId, authority.tenantId, authority)
 }
 
-function moveClock(): void {
-	vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clockOffset)
-}
-
 async function untilLooks(count: number): Promise<void> {
 	await until(() => looks >= count, `the screen made fewer than ${count} looks at running work`)
 }
 
-it('H1 holds a goal round while a job runs and starts it when the job ends', async () => {
+async function untilWaiting(): Promise<void> {
+	await until(() => scheduled.size > 0 && looks >= 1, 'the goal round is not held for running work')
+}
+
+function stillGoing(frame: string | undefined): number {
+	return (frame ?? '').match(/The goal continues although 1 agent or job still runs/g)?.length ?? 0
+}
+
+const completing: SendImplementation = async function* (_messages, options, bound) {
+	const authority = options?.goalRound
+	if (!authority) throw new Error('automatic fixture received a human turn')
+	await complete(bound, authority)
+	yield { kind: 'done', stopReason: 'end_turn' }
+}
+
+it('H1 holds a goal round while a job runs and starts it when a look sees the job gone', async () => {
 	running = [job]
-	sendImplementation = async function* (_messages, options, bound) {
-		const authority = options?.goalRound
-		if (!authority) throw new Error('automatic fixture received a human turn')
-		await complete(bound, authority)
-		yield { kind: 'done', stopReason: 'end_turn' }
-	}
+	sendImplementation = completing
 	const { harness } = await mountedApp('namzu-goal-hold-ends-')
 	await submit(harness, '/goal wait for the job')
-	await untilLooks(3)
+	await untilWaiting()
+	fireLook()
 	expect(roundLog.entries).toEqual([])
 	running = []
+	fireLook()
 	await until(() => roundLog.entries.length === 1, 'the round did not start after the job ended')
-	expect(harness.frames.join('\n')).not.toContain('The goal continues although')
+	expect(roundLog.entries).toHaveLength(1)
+	expect(stillGoing(harness.lastFrame())).toBe(0)
 }, 30_000)
 
-it('H2 starts the round once, with the line, when the job outlasts the bound', async () => {
-	moveClock()
+it('H2 starts the round at once when the session says a job ended, with no look', async () => {
 	running = [job]
-	sendImplementation = async function* (_messages, options, bound) {
-		const authority = options?.goalRound
-		if (!authority) throw new Error('automatic fixture received a human turn')
-		await complete(bound, authority)
-		yield { kind: 'done', stopReason: 'end_turn' }
-	}
+	sendImplementation = completing
+	const { harness } = await mountedApp('namzu-goal-hold-event-')
+	await submit(harness, '/goal wait for the job')
+	await untilWaiting()
+	expect(workEndListeners.size).toBe(1)
+	expect(roundLog.entries).toEqual([])
+	running = []
+	emitWorkEnd()
+	await until(() => roundLog.entries.length === 1, 'the end event did not release the round')
+	expect(roundLog.entries).toHaveLength(1)
+}, 30_000)
+
+it('H3 starts the round once, with the line once, when the job outlasts the bound', async () => {
+	running = [job]
+	sendImplementation = completing
 	const { harness } = await mountedApp('namzu-goal-hold-bound-')
 	await submit(harness, '/goal wait for the job')
-	await untilLooks(2)
+	await untilWaiting()
+	clock = BOUND_MS - 1
+	fireLook()
 	expect(roundLog.entries).toEqual([])
-	clockOffset = BOUND_MS
+	clock = BOUND_MS
+	fireLook()
 	await until(() => roundLog.entries.length === 1, 'the round did not start at the bound')
-	const lines = harness.frames
-		.join('\n')
-		.match(/The goal continues although 1 agent or job still runs/g)
-	expect(lines).not.toBeNull()
-	const settled = roundLog.entries.length
-	await untilLooks(looks + 1)
-	expect(roundLog.entries.length).toBe(settled)
+	await until(() => stillGoing(harness.lastFrame()) > 0, 'the line did not print')
+	fireLook()
+	expect(roundLog.entries).toHaveLength(1)
+	expect(stillGoing(harness.lastFrame())).toBe(1)
 }, 30_000)
 
-it('H3 counts the bound from the first held round, not from when the work began', async () => {
-	moveClock()
-	clockOffset = 3 * BOUND_MS
+it('H4 counts the bound from the first held round, not from when the work began', async () => {
+	clock = 3 * BOUND_MS
 	running = [job]
 	const { harness } = await mountedApp('namzu-goal-hold-late-')
 	await submit(harness, '/goal set after a long job')
-	await untilLooks(2)
+	await untilWaiting()
+	fireLook()
 	expect(roundLog.entries).toEqual([])
-	expect(harness.frames.join('\n')).not.toContain('The goal continues although')
+	expect(stillGoing(harness.lastFrame())).toBe(0)
 }, 30_000)
 
-it('H4 reads no running work and prints no line when no goal is set', async () => {
-	moveClock()
+it('H5 holds the next goal round afresh after one was released by the bound', async () => {
+	running = [job]
+	// The goal is not completed: a second round wants to start after the first.
+	sendImplementation = async function* () {
+		yield { kind: 'done', stopReason: 'end_turn' }
+	}
+	const { harness } = await mountedApp('namzu-goal-hold-next-')
+	await submit(harness, '/goal keep going')
+	await untilWaiting()
+	clock = BOUND_MS
+	fireLook()
+	await until(() => roundLog.entries.length >= 1, 'the first round did not start at the bound')
+	// The next round is held again: it counts a new ten minutes from its own first look.
+	const seen = looks
+	await until(() => looks > seen && scheduled.size > 0, 'the second round was not held')
+	const started = roundLog.entries.length
+	clock = BOUND_MS + BOUND_MS - 1
+	fireLook()
+	expect(roundLog.entries).toHaveLength(started)
+	clock = BOUND_MS + BOUND_MS + 1
+	fireLook()
+	await until(
+		() => roundLog.entries.length === started + 1,
+		'the second round did not start after its own ten minutes',
+	)
+}, 30_000)
+
+it('H6 reads no running work and prints no line when no goal is set', async () => {
 	running = [job]
 	const { harness } = await mountedApp('namzu-goal-hold-none-')
-	clockOffset = 2 * BOUND_MS
+	clock = 2 * BOUND_MS
 	await submit(harness, 'hello')
 	await until(() => roundLog.entries.length === 1, 'the human turn did not run')
 	expect(looks).toBe(0)
-	expect(harness.frames.join('\n')).not.toContain('The goal continues although')
+	expect(stillGoing(harness.lastFrame())).toBe(0)
 }, 30_000)

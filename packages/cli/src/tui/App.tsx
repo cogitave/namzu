@@ -1027,6 +1027,15 @@ export interface AppProps {
 	readonly onExitSummary?: (summary: TuiExitSummary) => void
 	/** Test seam for the clipboard: a copier, or the tools and platform one is built over. */
 	readonly clipboard?: ClipboardCopier | CopyHost
+	/**
+	 * Test seam for the goal's wait on running work: the clock the ten minutes are
+	 * counted on and the scheduler of the fallback look. The normal TUI uses
+	 * `Date.now` and a one-second interval.
+	 */
+	readonly goalHold?: {
+		readonly now: () => number
+		readonly every: (look: () => void, ms: number) => () => void
+	}
 	/** Test/embedding seam; the normal TUI uses VISUAL/EDITOR on the host. */
 	readonly externalEditor?: ExternalEditorAdapter
 	/**
@@ -1901,6 +1910,7 @@ function AppBody({
 	ctx: initialCtx,
 	onExitSummary,
 	clipboard: clipboardSeam,
+	goalHold,
 	externalEditor = defaultExternalEditor,
 	terminationExit,
 	repaint,
@@ -12439,6 +12449,11 @@ function AppBody({
 			) {
 				return
 			}
+			if (prompt.kind === 'goal') {
+				// The round the wait released has started: the next round waits afresh.
+				runningWorkHoldRef.current.reset()
+				runningWorkHeldRef.current = false
+			}
 			// Reserve the turn synchronously before the first await below. Leaving
 			// state idle while the admission read was pending let a second submit
 			// start beside it and broke the queue's FIFO ownership.
@@ -17880,7 +17895,7 @@ function AppBody({
 		if (!read) return false
 		let held = false
 		try {
-			const out = runningWorkHoldRef.current.look(read(), Date.now())
+			const out = runningWorkHoldRef.current.look(read(), (goalHold?.now ?? Date.now)())
 			held = out.holding
 			if (out.justReleased)
 				pushMessage(
@@ -17894,13 +17909,14 @@ function AppBody({
 		return held
 	}
 
-	// Only while a goal round is held for running work: look once a second and wake
-	// the goal driver when the last piece ends or the wait runs out. The session's
-	// registry offers no event for an end, so this is a look, not a subscription.
+	// Only while a goal round is held for running work: wake the goal driver when
+	// the last piece ends or the wait runs out. A job or workflow run that ends
+	// tells the session at once (`onWorkEnd`); running agents offer no end event,
+	// so a one-second look stays as the fallback for them and for the bound.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the look reads the live session through refs; only a new session or a change of waiting restarts it.
 	useEffect(() => {
 		if (!goalWaitsForWork || !session?.outstandingWork) return
-		const timer = setInterval(() => {
+		const look = () => {
 			const sessionId = scopeRef.current?.sessionId
 			if (!sessionId || !goalActivation.get(sessionId)) {
 				// The goal went away while it waited: nothing is waiting any more.
@@ -17911,8 +17927,19 @@ function AppBody({
 			}
 			const before = runningWorkHeldRef.current
 			if (readRunningWork() !== before) wakeGoalDriver()
-		}, 1_000)
-		return () => clearInterval(timer)
+		}
+		const every =
+			goalHold?.every ??
+			((fn: () => void, ms: number) => {
+				const timer = setInterval(fn, ms)
+				return () => clearInterval(timer)
+			})
+		const stopLooking = every(look, 1_000)
+		const stopListening = session.onWorkEnd?.(look)
+		return () => {
+			stopLooking()
+			stopListening?.()
+		}
 	}, [session, goalWaitsForWork, wakeGoalDriver])
 
 	// Keep the footer on the same durable goal record the driver mutates. A ref
