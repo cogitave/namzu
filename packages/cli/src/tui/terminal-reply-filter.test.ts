@@ -2,8 +2,10 @@ import { PassThrough } from 'node:stream'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { LATE_REPLY_MS, askCursorRow, cursorReplyExpected } from './paint/cursor-report.js'
 import {
 	ANSWER_HOLD_MS,
+	CURSOR_HOLD_MS,
 	SHORT_HOLD_MS,
 	createTerminalReplyFilter,
 	installTerminalReplyFilter,
@@ -164,5 +166,76 @@ describe('on a stream', () => {
 		const patched = input.read
 		undo()
 		expect(input.read).not.toBe(patched)
+	})
+})
+
+describe('the cursor position answer', () => {
+	it('is taken out of what the reader gets while one is expected, and handed to the asker', () => {
+		const rows: number[] = []
+		askCursorRow(
+			() => undefined,
+			(row) => rows.push(row),
+		)
+		const r = reader()
+		r.send(`ab${ESC}[12;1Rcd`)
+		expect(r.text).toBe('abcd')
+		expect(rows).toEqual([11])
+		expect(cursorReplyExpected()).toBe(false)
+	})
+
+	it('is a key like any other when none is expected', () => {
+		const r = reader()
+		r.send(`${ESC}[1;5R${ESC}[12;1R`)
+		expect(r.text).toBe(`${ESC}[1;5R${ESC}[12;1R`)
+	})
+
+	it('is dropped inside the grace after the asker gave up, and a key again once the grace has passed', () => {
+		vi.useRealTimers()
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+		const giveUp = askCursorRow(
+			() => undefined,
+			() => undefined,
+		)
+		giveUp()
+		const r = reader()
+		vi.advanceTimersByTime(LATE_REPLY_MS - 1)
+		// A slow answer: taken, never typed.
+		r.send(`a${ESC}[12;1Rb`)
+		expect(r.text).toBe('ab')
+		// The terminal stayed silent: an abandoned question stops being expected after the grace.
+		askCursorRow(
+			() => undefined,
+			() => undefined,
+		)()
+		vi.advanceTimersByTime(LATE_REPLY_MS)
+		expect(cursorReplyExpected()).toBe(false)
+		// Shift+F3, Ctrl+F3 and a read ending in a cut sequence are keys, with no hold.
+		r.send(`${ESC}[1;2R${ESC}[1;5R${ESC}[3`)
+		expect(r.text).toBe(`ab${ESC}[1;2R${ESC}[1;5R${ESC}[3`)
+	})
+
+	it('waits for the rest of an answer cut in two, and lets the bytes go if it never comes', () => {
+		const rows: number[] = []
+		askCursorRow(
+			() => undefined,
+			(row) => rows.push(row),
+		)
+		const r = reader()
+		r.send(`${ESC}[12;`)
+		expect(r.text).toBe('')
+		r.send('1R')
+		expect(r.text).toBe('')
+		expect(rows).toEqual([11])
+		// Nothing outstanding any more: a cut sequence is released after the short hold.
+		askCursorRow(
+			() => undefined,
+			() => undefined,
+		)
+		r.send(`${ESC}[7;`)
+		vi.advanceTimersByTime(CURSOR_HOLD_MS)
+		expect(r.text).toBe(`${ESC}[7;`)
+		// Leave nothing expected for the next test.
+		const drain = reader()
+		drain.send(`${ESC}[1;1R`)
 	})
 })
