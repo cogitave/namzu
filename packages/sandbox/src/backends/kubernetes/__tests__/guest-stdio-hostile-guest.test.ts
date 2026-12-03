@@ -167,6 +167,79 @@ describe('a guest that misbehaves on the wire', () => {
 		const channel = await openKubernetesGuestStdio(hostFor(transport), 'x', [])
 		await expect(channel.write('abc')).rejects.toThrow(/did not confirm/)
 	})
+	it('keeps the stream alive when the guest acknowledges a write whose caller already aborted', async () => {
+		// The guest holds the first ack until the test releases it, so the abort
+		// lands between "input sent" and "ack seen" by construction, not by timing.
+		const held: Array<{ id: number; bytes: number }> = []
+		const seen: Array<() => void> = []
+		let reply!: () => void
+		const transport = await hostileGuest((socket) => {
+			let rest: Buffer = Buffer.alloc(0)
+			let first = true
+			reply = () => {
+				for (const ack of held.splice(0))
+					socket.write(frameOf({ type: 'input-ack', id: ack.id, bytes: ack.bytes }))
+			}
+			socket.on('data', (chunk) => {
+				const decoded = decodeFrames(rest.length === 0 ? chunk : Buffer.concat([rest, chunk]))
+				rest = decoded.rest
+				for (const payload of decoded.frames) {
+					const event = JSON.parse(payload) as { type: string; id: number; data: string }
+					if (event.type !== 'input') continue
+					const bytes = Buffer.from(event.data, 'base64').length
+					if (first) {
+						first = false
+						held.push({ id: event.id, bytes })
+						for (const wake of seen.splice(0)) wake()
+					} else {
+						socket.write(frameOf({ type: 'input-ack', id: event.id, bytes }))
+					}
+				}
+			})
+		})
+		const stream = await transport.openGuestStdio({ command: 'x', onOutput: () => {} })
+		let exited = false
+		void stream.exited.then(
+			() => {
+				exited = true
+			},
+			() => {
+				exited = true
+			},
+		)
+		const controller = new AbortController()
+		const sent = new Promise<void>((resolve) => seen.push(resolve))
+		const first = stream.write(new Uint8Array([1, 2]), controller.signal)
+		await sent
+		controller.abort(new Error('request cancelled'))
+		await expect(first).rejects.toThrow(/request cancelled/)
+		// The guest's reply to the abandoned write arrives now.
+		reply()
+		// The next write is acknowledged after the late one, on the same stream.
+		await expect(stream.write(new Uint8Array([3]))).resolves.toBeUndefined()
+		expect(exited).toBe(false)
+		stream.destroy()
+	})
+
+	it('still ends the stream on an acknowledgement for an id that was never sent, even after an abandoned write', async () => {
+		const transport = await hostileGuest((socket) => {
+			let rest: Buffer = Buffer.alloc(0)
+			socket.on('data', (chunk) => {
+				const decoded = decodeFrames(rest.length === 0 ? chunk : Buffer.concat([rest, chunk]))
+				rest = decoded.rest
+				for (const payload of decoded.frames) {
+					const event = JSON.parse(payload) as { type: string; id: number }
+					if (event.type === 'input') socket.write(frameOf({ type: 'input-ack', id: 99, bytes: 1 }))
+				}
+			})
+		})
+		const stream = await transport.openGuestStdio({ command: 'x', onOutput: () => {} })
+		const controller = new AbortController()
+		const write = stream.write(new Uint8Array([1]), controller.signal)
+		controller.abort(new Error('gone'))
+		await expect(write).rejects.toThrow(/gone/)
+		await expect(stream.exited).rejects.toThrow(/not pending/)
+	})
 })
 
 function doubleStream() {

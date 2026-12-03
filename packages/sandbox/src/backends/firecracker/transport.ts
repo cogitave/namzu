@@ -835,6 +835,9 @@ export class AgentDialFailedError extends Error {
 	}
 }
 
+/** How many abandoned stdin write ids one stream remembers for their late replies. */
+const ABANDONED_WRITE_IDS_MAX = 1024
+
 /** Exact guest wire version accepted by this Firecracker transport. */
 export const FIRECRACKER_AGENT_PROTOCOL_VERSION = REMOTE_EXECUTION_PROTOCOL_VERSION
 
@@ -2946,6 +2949,11 @@ export class VsockAgentTransport {
 			let ready = false
 			let settled = false
 			let nextWriteId = 0
+			// Ids whose `input` frame went out and whose caller then gave up. The
+			// guest still answers each of them; that late reply is expected and is
+			// dropped, not treated as an acknowledgement nobody asked for. Bounded:
+			// a guest that never answers cannot grow it past the cap.
+			const abandoned = new Set<number>()
 			let liveness: StreamLiveness | undefined
 			const writes = new Map<
 				number,
@@ -3010,7 +3018,13 @@ export class VsockAgentTransport {
 					const id = nextWriteId++
 					await new Promise<void>((done, fail) => {
 						const onAbort = () => {
-							writes.delete(id)
+							if (writes.delete(id)) {
+								abandoned.add(id)
+								if (abandoned.size > ABANDONED_WRITE_IDS_MAX) {
+									const oldest = abandoned.values().next().value
+									if (oldest !== undefined) abandoned.delete(oldest)
+								}
+							}
 							fail(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
 						}
 						writes.set(id, {
@@ -3115,6 +3129,9 @@ export class VsockAgentTransport {
 					if (event.type === 'input-ack' || event.type === 'input-error') {
 						const pendingWrite = writes.get(event.id)
 						if (!pendingWrite) {
+							// A reply to a write the host sent and then abandoned (its
+							// request was cancelled) is late, not wrong.
+							if (abandoned.delete(event.id)) continue
 							finish(new Error('vsock transport: stdio acknowledged a write that was not pending'))
 							return
 						}
