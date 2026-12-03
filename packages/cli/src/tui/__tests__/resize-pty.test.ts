@@ -17,7 +17,9 @@ import { loadHostPty } from '../../terminal/pty.js'
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const BIN = join(here, '..', '..', '..', 'dist', 'bin.js')
-const MODEL = 'claude-resize-1'
+const MODEL = 'resize-model-1'
+const REPLY = 'RESIZE-REPLY-OK'
+const GUESS = 'The window for this model is a guess'
 let binding = true
 try {
 	await loadHostPty()
@@ -34,7 +36,16 @@ afterEach(async () => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-async function launch(cols: number) {
+interface XtermBuffer {
+	readonly length: number
+	getLine(row: number): { translateToString(trim: boolean): string } | undefined
+}
+
+async function launch(
+	cols: number,
+	screen: 'scrollback' | 'fullscreen' = 'scrollback',
+	answerQueries = true,
+) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-resize-')))
 	roots.push(root)
 	const home = join(root, 'home')
@@ -51,6 +62,18 @@ async function launch(cols: number) {
 		}),
 	)
 	const server = createServer((request, response) => {
+		if (request.url?.endsWith('/chat/completions')) {
+			// A reply from a model whose window the program has to guess: it says so once, in a line
+			// longer than a narrow pane, so a shrink has something wide to leave behind.
+			response.writeHead(200, { 'content-type': 'text/event-stream' })
+			const chunk = (delta: object, finish: string | null, usage?: object) =>
+				`data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: MODEL, choices: usage ? [] : [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`
+			response.write(chunk({ role: 'assistant', content: REPLY }, null))
+			response.write(chunk({}, 'stop'))
+			response.write(chunk({}, null, { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 }))
+			response.end('data: [DONE]\n\n')
+			return
+		}
 		response.setHeader('content-type', 'application/json')
 		response.end(
 			request.url?.endsWith('/models')
@@ -99,8 +122,8 @@ await import(${JSON.stringify(`file://${BIN}`)})
 			// CI markers in the child's environment must not stop the screen drawing live.
 			CI: 'true',
 			GITHUB_ACTIONS: 'true',
-			// These suites are about the scrollback screen; fullscreen is the default and is opted out of.
-			NAMZU_FULLSCREEN: '0',
+			// Most of this suite is about the scrollback screen; fullscreen is the default and is opted out of.
+			NAMZU_FULLSCREEN: screen === 'fullscreen' ? '1' : '0',
 			NAMZU_HOME: home,
 			HOME: root,
 			OPENAI_API_KEY: 'not-a-secret',
@@ -114,6 +137,17 @@ await import(${JSON.stringify(`file://${BIN}`)})
 		rows: 24,
 	})
 	manager.attach({ terminalId: info.id, viewerId: 'test', writer: true, force: false })
+	// A terminal answers the program's questions (where is the cursor); the manager's emulator does too, and
+	// what it says goes back to the program as a real terminal would send it.
+	if (answerQueries) {
+		;(
+			manager as unknown as {
+				get(id: string): { screen: { onResponse(listener: (data: string) => void): unknown } }
+			}
+		)
+			.get(info.id)
+			.screen.onResponse((data) => manager.write({ terminalId: info.id, viewerId: 'test', data }))
+	}
 	const screenHas = async (done: (lines: string[]) => boolean): Promise<string[]> => {
 		for (;;) {
 			await manager.screenSettled(info.id)
@@ -124,7 +158,21 @@ await import(${JSON.stringify(`file://${BIN}`)})
 	}
 	const resize = (width: number) =>
 		manager.resize({ terminalId: info.id, viewerId: 'test', cols: width, rows: 24 })
-	return { screenHas, resize }
+	const type = (text: string) =>
+		manager.write({ terminalId: info.id, viewerId: 'test', data: text })
+	// Every row the terminal holds, scrollback included: what a person can scroll to.
+	const history = (): string[] => {
+		const buffer = (
+			manager as unknown as {
+				get(id: string): { screen: { term: { buffer: { active: XtermBuffer } } } }
+			}
+		).get(info.id).screen.term.buffer.active
+		const rows: string[] = []
+		for (let row = 0; row < buffer.length; row++)
+			rows.push(buffer.getLine(row)?.translateToString(true) ?? '')
+		return rows
+	}
+	return { screenHas, resize, type, history }
 }
 
 /** The composer's two rules: the first and the last row made only of `─`. */
@@ -170,6 +218,98 @@ describe.skipIf(!binding || process.platform === 'win32')(
 				const { top, bottom } = composerRules(lines)
 				expect(top, `${cols} columns: the upper rule`).toBeDefined()
 				expect([...(top ?? '')].length).toBe([...(bottom ?? '')].length)
+			}
+		}, 90_000)
+		// The default screen. A reply and the one-time model-window notice are in the live region; making the
+		// terminal narrower reflows that region taller, which pushes its top rows into the scrollback. What a person
+		// then sees is the frame once: no second, cut-off copy of the notice above it.
+		it.each([
+			{ name: '62 to 46 columns', start: 62, steps: [46] },
+			{ name: '120 to 86 to 62 to 46 columns', start: 120, steps: [86, 62, 46] },
+		])(
+			'leaves one notice, one reply and two rules when the scrollback screen shrinks: $name',
+			async ({ start, steps }) => {
+				const { screenHas, resize, type, history } = await launch(start, 'scrollback')
+				await screenHas(drawnFor(start))
+				type('hello')
+				await screenHas((lines) => lines.some((line) => line.includes('hello')))
+				type('\r')
+				await screenHas(
+					(lines) =>
+						lines.some((line) => line.includes(REPLY)) &&
+						lines.some((line) => line.includes(GUESS)) &&
+						drawnFor(start)(lines),
+				)
+				for (const cols of steps) {
+					resize(cols)
+					const lines = await screenHas(drawnFor(cols))
+					const longest = Math.max(...lines.map((line) => [...line].length))
+					expect(longest, `${cols} columns`).toBeLessThanOrEqual(cols)
+					// The notice may wrap over several rows at a narrow width, so it is counted by its first words.
+					const whole = history()
+					expect(
+						whole.filter((row) => row.includes(GUESS.slice(0, 24))).length,
+						`${cols} columns: the notice, scrollback included`,
+					).toBe(1)
+					expect(
+						whole.filter((row) => row.includes(REPLY)).length,
+						`${cols} columns: the reply, scrollback included`,
+					).toBe(1)
+					expect(
+						whole.filter((row) => /^\s*─{3,}\s*$/u.test(row)).length,
+						`${cols} columns: two rules around the message box, scrollback included`,
+					).toBe(2)
+				}
+			},
+			90_000,
+		)
+		// A terminal that never says where its cursor is: the redraw does not wait on it past its bound, and what is
+		// typed meanwhile reaches the message box (and the unanswered question is never typed into it).
+		it('redraws after a shrink and keeps taking input when the terminal never answers the cursor question', async () => {
+			const { screenHas, resize, type } = await launch(100, 'scrollback', false)
+			await screenHas(drawnFor(100))
+			resize(46)
+			type('abc')
+			const lines = await screenHas(
+				(rows) => drawnFor(46)(rows) && rows.some((row) => row.includes('abc')),
+			)
+			expect(lines.some((row) => row.includes('[') && row.includes('R'))).toBe(false)
+		}, 90_000)
+		// The default screen of a desktop terminal tab. After each shrink the program draws the new size,
+		// then, once the size has stopped changing, clears the screen and draws it whole; that second
+		// drawing is what this waits for.
+		it('leaves no wide line and no second copy of the model-window notice when the fullscreen screen shrinks after a reply', async () => {
+			{
+				const { screenHas, resize, type, history } = await launch(120, 'fullscreen')
+				await screenHas(drawnFor(120))
+				type('hello')
+				await screenHas((lines) => lines.some((line) => line.includes('hello')))
+				type('\r')
+				// The reply and the one-time notice are both on screen at 120 columns.
+				await screenHas(
+					(lines) =>
+						lines.some((line) => line.includes(REPLY)) &&
+						lines.some((line) => line.includes(GUESS)) &&
+						drawnFor(120)(lines),
+				)
+				for (const cols of [86, 62, 46]) {
+					resize(cols)
+					// Answered once the frame for this width is whole: nothing wider than the pane, one notice, one reply.
+					const lines = await screenHas(
+						(rows) =>
+							drawnFor(cols)(rows) &&
+							history().filter((row) => row.includes(GUESS)).length === 1 &&
+							history().filter((row) => row.includes(REPLY)).length === 1,
+					)
+					const longest = Math.max(...lines.map((line) => [...line].length))
+					expect(longest, `${cols} columns`).toBeLessThanOrEqual(cols)
+					const { top, bottom } = composerRules(lines)
+					expect([...(top ?? '')].length).toBe([...(bottom ?? '')].length)
+					expect(
+						lines.filter((line) => /^\s*─{3,}\s*$/u.test(line)).length,
+						`${cols} columns: two rules around the message box`,
+					).toBe(2)
+				}
 			}
 		}, 90_000)
 	},

@@ -6,6 +6,7 @@ import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+	CURSOR_WAIT_MS,
 	FRAME_MS,
 	RESIZE_HOLD_MS,
 	RESIZE_SETTLE_MS,
@@ -811,20 +812,122 @@ describe('a resize', () => {
 		paint.dispose()
 	})
 
-	it('only rows that are exactly what is about to be written count as already in scrollback', () => {
+	it('only lines that say what the rows in scrollback say count as already printed', () => {
 		const old = ['a', 'b', 'c', 'd', 'e', 'f']
-		// Eight rows: the six rows of the region and one for the cursor fit, nothing was pushed up.
-		expect(linesAlreadyScrolled(old, ['a', 'b', 'c', 'd', 'e', 'f'], 6, 8, 20)).toBe(0)
-		// Four rows: three of the six were pushed up; the new lines start with them.
-		expect(linesAlreadyScrolled(old, ['a', 'b', 'c', 'x', 'y'], 6, 4, 20)).toBe(3)
+		const none = { lines: 0, rows: 0 }
+		// Seven rows over the cursor: the six rows of the region fit, nothing was pushed up.
+		expect(linesAlreadyScrolled(old, ['a', 'b', 'c', 'd', 'e', 'f'], 6, 7, 20)).toEqual(none)
+		// Three rows over the cursor: three of the six were pushed up; the new lines start with them.
+		expect(linesAlreadyScrolled(old, ['a', 'b', 'c', 'x', 'y'], 6, 3, 20)).toEqual({
+			lines: 3,
+			rows: 3,
+		})
 		// The new lines start with something else: nothing is skipped, whatever the terminal did.
-		expect(linesAlreadyScrolled(old, ['p', 'b', 'c', 'x'], 6, 4, 20)).toBe(0)
-		// The count would end inside a line that wraps: nothing is skipped.
-		expect(linesAlreadyScrolled(['a'.repeat(30), 'b'], ['a'.repeat(30), 'b'], 3, 3, 20)).toBe(0)
+		expect(linesAlreadyScrolled(old, ['p', 'b', 'c', 'x'], 6, 3, 20)).toEqual(none)
+		// A line that wraps and is only partly in scrollback counts whole, with all its rows.
+		expect(linesAlreadyScrolled(['a'.repeat(30), 'b'], ['a'.repeat(30), 'b'], 3, 1, 20)).toEqual({
+			lines: 1,
+			rows: 2,
+		})
 		// Colour sequences are not text.
 		expect(
-			linesAlreadyScrolled([`${ESC}[32ma${ESC}[39m`, 'b', 'c'], ['a', 'b', 'c'], 3, 2, 20),
-		).toBe(2)
+			linesAlreadyScrolled([`${ESC}[32ma${ESC}[39m`, 'b', 'c'], ['a', 'b', 'c'], 3, 1, 20),
+		).toEqual({ lines: 2, rows: 2 })
+		// The frame is laid out again for the new width: the same words in other lines are the same lines.
+		expect(
+			linesAlreadyScrolled(
+				['one two three four', 'five', 'six'],
+				['one two', 'three', 'four five', 'six', 'tail'],
+				4,
+				1,
+				10,
+			),
+		).toEqual({ lines: 3, rows: 3 })
+		// A rule only partly in scrollback is drawn again, whole; what comes before it is not.
+		expect(
+			linesAlreadyScrolled(['a', '-'.repeat(30), 'b'], ['a', '-'.repeat(20), 'b'], 4, 2, 20),
+		).toEqual({ lines: 1, rows: 1 })
+		// A rule is as long as the width it was drawn for.
+		expect(
+			linesAlreadyScrolled(['a', '-'.repeat(40), 'b'], ['a', '-'.repeat(20), 'b'], 3, 0, 40),
+		).toEqual({ lines: 3, rows: 3 })
+	})
+
+	describe('after a resize the terminal is asked where its cursor is', () => {
+		function located(answer: { row: number | null }) {
+			const tty = new Tty(60, 12)
+			const clock = fakeClock()
+			const asked: { done: (row: number) => void; gaveUp: boolean }[] = []
+			const paint = createLivePaint(tty as unknown as NodeJS.WriteStream, {
+				timers: { now: clock.now, set: clock.set, clear: clock.clear },
+				process: null,
+				locateCursor: (done) => {
+					const ask = { done, gaveUp: false }
+					asked.push(ask)
+					if (answer.row !== null) done(answer.row)
+					return () => {
+						ask.gaveUp = true
+					}
+				},
+			})
+			const out = paint.stream
+			inkFrame(out, 'one\ntwo\nthree\nfour\n', 0)
+			out.on('resize', () => inkFrame(out, 'one\ntwo\nthree\nfour\n', 4))
+			return { tty, clock, paint, asked }
+		}
+		const wentUp = (sent: string): number =>
+			Number(
+				new RegExp(`^(?:${ESC}\\[\\?2026h)?(?:${ESC}\\[\\?25[lh])?${ESC}\\[(\\d+)A`).exec(
+					sent,
+				)?.[1] ?? 0,
+			)
+
+		it('writes nothing until the answer is in, then goes up only over the rows still on screen', () => {
+			const { tty, clock, asked } = located({ row: null })
+			const before = tty.writes.length
+			tty.resize(60, 12)
+			clock.advance(RESIZE_SETTLE_MS)
+			expect(asked).toHaveLength(1)
+			clock.advance(RESIZE_HOLD_MS + 1)
+			expect(tty.writes.length).toBe(before)
+			// The terminal says the cursor is on row 2: two of the four rows went up into scrollback.
+			asked[0]?.done(2)
+			clock.advance(RESIZE_HOLD_MS)
+			const sent = tty.writes.slice(before).join('')
+			expect(wentUp(sent)).toBe(2)
+			// The two lines that say what the rows in scrollback say are not written again.
+			expect(sent).not.toContain('one')
+			expect(sent).toContain('three')
+		})
+
+		it('draws as before when the terminal does not answer, and never waits longer than the bound', () => {
+			const { tty, clock, asked } = located({ row: null })
+			const before = tty.writes.length
+			tty.resize(60, 12)
+			clock.advance(RESIZE_SETTLE_MS + CURSOR_WAIT_MS - 1)
+			expect(tty.writes.length).toBe(before)
+			clock.advance(1)
+			clock.advance(RESIZE_HOLD_MS)
+			expect(asked[0]?.gaveUp).toBe(true)
+			const sent = tty.writes.slice(before).join('')
+			expect(wentUp(sent)).toBe(4)
+			expect(sent).toContain('one')
+		})
+
+		it('gives the question up when the size moves again, and asks anew once it has settled', () => {
+			const { tty, clock, asked } = located({ row: null })
+			tty.resize(50, 12)
+			clock.advance(RESIZE_SETTLE_MS)
+			expect(asked).toHaveLength(1)
+			tty.resize(40, 12)
+			expect(asked[0]?.gaveUp).toBe(true)
+			clock.advance(RESIZE_SETTLE_MS)
+			expect(asked).toHaveLength(2)
+			// A late answer to the first question changes nothing.
+			asked[0]?.done(1)
+			clock.advance(RESIZE_HOLD_MS)
+			expect(asked[1]?.gaveUp).toBe(false)
+		})
 	})
 
 	it('a frame waiting its turn is not painted while the size is still moving', async () => {

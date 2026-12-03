@@ -34,6 +34,7 @@ import { fileQueuedHintCount } from './hint-counts.js'
 import { installKeypadKeys } from './keypad-keys.js'
 import { installTuiLogSink } from './log-pane.js'
 import { watchOutputSize } from './output-size-watch.js'
+import { askCursorRow } from './paint/cursor-report.js'
 import {
 	type LivePaint,
 	createLivePaint,
@@ -295,7 +296,12 @@ export async function launchTui(
 		process.stdout.isTTY === true &&
 		process.env.NAMZU_LEGACY_PAINT !== '1' &&
 		liveRenderOption(process.stdout, inputStream, consoleInput !== undefined).interactive === true
-			? createLivePaint(inkOut, { bypass: () => proxy?.mode === 'zoomed' })
+			? createLivePaint(inkOut, {
+					bypass: () => proxy?.mode === 'zoomed',
+					// After a resize the terminal is asked which row its cursor is on, so rows it pushed into
+					// scrollback while it reflowed the region are not written again.
+					locateCursor: (done) => askCursorRow((text) => inkOut.write(text), done),
+				})
 			: null
 	// Ink asks the terminal whether it speaks the kitty keyboard protocol the moment it starts,
 	// before any screen has asked for raw input. A terminal that answers at once would have its

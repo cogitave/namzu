@@ -2,8 +2,10 @@ import { PassThrough } from 'node:stream'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { askCursorRow, cursorReplyExpected } from './paint/cursor-report.js'
 import {
 	ANSWER_HOLD_MS,
+	CURSOR_HOLD_MS,
 	SHORT_HOLD_MS,
 	createTerminalReplyFilter,
 	installTerminalReplyFilter,
@@ -164,5 +166,51 @@ describe('on a stream', () => {
 		const patched = input.read
 		undo()
 		expect(input.read).not.toBe(patched)
+	})
+})
+
+describe('the cursor position answer', () => {
+	it('is taken out of what the reader gets while one is expected, and handed to the asker', () => {
+		const rows: number[] = []
+		askCursorRow(
+			() => undefined,
+			(row) => rows.push(row),
+		)
+		const r = reader()
+		r.send(`ab${ESC}[12;1Rcd`)
+		expect(r.text).toBe('abcd')
+		expect(rows).toEqual([11])
+		expect(cursorReplyExpected()).toBe(false)
+	})
+
+	it('is a key like any other when none is expected', () => {
+		const r = reader()
+		r.send(`${ESC}[1;5R${ESC}[12;1R`)
+		expect(r.text).toBe(`${ESC}[1;5R${ESC}[12;1R`)
+	})
+
+	it('waits for the rest of an answer cut in two, and lets the bytes go if it never comes', () => {
+		const rows: number[] = []
+		askCursorRow(
+			() => undefined,
+			(row) => rows.push(row),
+		)
+		const r = reader()
+		r.send(`${ESC}[12;`)
+		expect(r.text).toBe('')
+		r.send('1R')
+		expect(r.text).toBe('')
+		expect(rows).toEqual([11])
+		// Nothing outstanding any more: a cut sequence is released after the short hold.
+		askCursorRow(
+			() => undefined,
+			() => undefined,
+		)
+		r.send(`${ESC}[7;`)
+		vi.advanceTimersByTime(CURSOR_HOLD_MS)
+		expect(r.text).toBe(`${ESC}[7;`)
+		// Leave nothing expected for the next test.
+		const drain = reader()
+		drain.send(`${ESC}[1;1R`)
 	})
 })

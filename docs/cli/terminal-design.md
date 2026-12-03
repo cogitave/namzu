@@ -1983,10 +1983,18 @@ writer of Namzu's own (`packages/cli/src/tui/paint/`) that sits between the rend
   region (as many rows as the terminal made of it at the new width) and draws one frame. No frame is drawn at the
   old width. Printed rows keep the line breaks the terminal gave them: after a narrowing resize, rows already printed are
   wrapped by the terminal and can break in the middle of a word (every row is still there, once, in order); it
-  is the price of never rewriting the scrollback, and widening again does not undo it. A region taller than the terminal's new height (a long reply being written, with its plan under it, in a window that
-  became shorter) has its top rows pushed into scrollback by the terminal before Namzu could erase them; those rows
-  stay where they are, and when they are exactly the rows about to be written again (the part of the reply that was
-  live, and the rows printed from it since) they are not written a second time.
+  is the price of never rewriting the scrollback, and widening again does not undo it. A narrower terminal wraps
+  the live region into more rows, and a terminal may push the region's top rows into scrollback before Namzu
+  could erase them (a region taller than the new height, or a cursor that was not on the bottom row, as in
+  xterm.js, which keeps its blank rows). So once the size has settled, Namzu asks the terminal where its cursor is
+  (`ESC [ 6 n`, answered on the input and removed from what the message box reads; the answer is expected only
+  while the question is open, so a modified F3 is never taken for it) and counts the rows of the old region
+  that are still on screen from that row. The rows that went up stay where they are, and the lines of the new
+  frame that say the same words as those rows (matched by words, because the new frame is wrapped again for the
+  new width, and with a rule of any length counting as a rule) are not written a second time, so a line that was
+  only partly pushed up (the one-time model-window notice, say) is in the buffer once. A terminal that does not answer within 200 ms
+  (`CURSOR_WAIT_MS`) is drawn for as if the cursor were on the bottom row, which was the behaviour before the
+  question existed; nothing waits on the answer except the redraw itself, and input is never held.
 - **A conversation replaced in place is passed through, then drawn under.** `/resume`, `/clear` and `/new` have
   the renderer clear the terminal and write the conversation again. That block is written as it came, except that
   the rows on the screen are pushed up into the scrollback first and only the screen is cleared (the sequence that
