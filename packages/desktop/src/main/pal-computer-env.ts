@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 
 /**
  * The environment a Pal computer needs from Desktop. On Windows the computer runs on the Linux
@@ -101,7 +102,7 @@ export interface RestartHost {
 export function restartPc(host: RestartHost): void {
 	const restart = restartCommand(host.platform)
 	if (!restart || !host.due)
-		throw new Error('Windows does not need a restart for Pal computers right now.')
+		throw new ExpectedHostAnswer('Windows does not need a restart for Pal computers right now.')
 	let child: ReturnType<RestartHost['spawn']>
 	try {
 		child = host.spawn(restart.program, restart.args, {
@@ -111,7 +112,7 @@ export function restartPc(host: RestartHost): void {
 		})
 	} catch (error) {
 		host.onError(error instanceof Error ? error : new Error(String(error)))
-		throw new Error(
+		throw new ExpectedHostAnswer(
 			'Windows could not be restarted from here. Restart it yourself from the Start menu.',
 		)
 	}

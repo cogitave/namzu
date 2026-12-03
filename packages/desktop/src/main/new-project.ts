@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 
 export const NEW_PROJECT_NAME = 'New project'
 const SUFFIX_LIMIT = 1000
@@ -45,7 +46,7 @@ export async function createNewProject(deps: NewProjectDeps): Promise<string> {
 		}
 		return path
 	}
-	throw new Error(
+	throw new ExpectedHostAnswer(
 		`Every name from "${NEW_PROJECT_NAME}" to "${NEW_PROJECT_NAME} ${SUFFIX_LIMIT}" is taken in ${parent}.`,
 	)
 }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	LOCAL_SPEECH_MODEL_BYTES,
 	LOCAL_SPEECH_PREVIEW_TEXT,
@@ -322,7 +323,7 @@ it('cancels a pending initialization without spawning, and concurrent speech sta
 	await rejected
 	expect(fixture.spawnWorker).not.toHaveBeenCalled()
 	const first = fixture.service.speak({ requestId: 'first', text: 'Birinci.' })
-	const firstRejected = expect(first).rejects.toThrow('superseded')
+	const firstRejected = expect(first).rejects.toBeInstanceOf(ExpectedHostAnswer)
 	const second = fixture.service.speak({ requestId: 'second', text: 'İkinci.' })
 	await firstRejected
 	await second
