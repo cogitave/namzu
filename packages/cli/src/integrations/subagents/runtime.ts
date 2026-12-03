@@ -155,11 +155,12 @@ import {
 } from './activity.js'
 import type { AgentHooksHost, RefusedAgent } from './agent-hooks.js'
 import { AgentNames, agentNameProblem, normalizeAgentName } from './agent-names.js'
+import { hardStopWasRaised, isHardStop } from './hard-stop.js'
 import { chargeLabelRequest } from './label-ledger.js'
 import { CLI_INTERACTIVE_TURN_TIMEOUT_MS } from './policy.js'
 import { SAVED_AGENTS_GUIDANCE, type SavedAgentHistory } from './saved-agents.js'
 import { taskActivityOutput } from './task-observation.js'
-import { DelegatedWorktreeDriver } from './worktree-driver.js'
+import { DelegatedWorktreeDriver, worktreeNameProblem } from './worktree-driver.js'
 
 /**
  * The parent's narration tool, named once.
@@ -279,6 +280,10 @@ export interface DelegatedModel {
 	readonly effort?: ReasoningEffort
 }
 
+/** What a child is told when its turn is closing: save, then stop. */
+export const SAVE_NOTICE =
+	'This run is about to end and you will be stopped shortly. Save your work now: commit what you have in your working directory (a work-in-progress commit is fine) or write it to a file, then end your turn with a one-line report of what is saved and what is not. Start nothing new.'
+
 /** The fields the `Agent` tool accepts, as the runtime reads them. */
 interface AgentCallInput {
 	description: string
@@ -295,6 +300,14 @@ interface AgentCallInput {
 	phase_detail?: string
 	run_in_background?: boolean
 	workspace?: 'shared' | 'worktree'
+	/** A cap on what this child may spend, in tokens; never more than the parent has left. */
+	token_budget?: number
+	/** A cap on how long this child may run, in milliseconds; never more than the parent has left. */
+	timeout_ms?: number
+	/** With `workspace: "worktree"`: what the checkout starts from (a ref, or `default`). */
+	base_ref?: string
+	/** With `workspace: "worktree"`: the checkout's name, and its branch's below the configured prefix. */
+	branch?: string
 }
 
 /** What a launch needs from the call that asked for it: the `Agent` tool's context, or a workflow run's. */
@@ -335,6 +348,13 @@ export interface SubagentRuntimeOptions {
 	 * call). Absent, a named agent is always a plain sub-agent.
 	 */
 	readonly teams?: TeamsHost
+	/**
+	 * Nobody is at this run (exec, print mode, a scheduled job) and its teammates are on. A team then
+	 * runs under the lead's own turn, so the run's token budget, its time limit and its save grace
+	 * reach every teammate; a teammate's asks go to the run's permission set, not to a person; and no
+	 * plan is sent for approval.
+	 */
+	readonly unattendedTeams?: boolean
 	/**
 	 * The task list each child of a turn works from, called when the turn's first child is launched.
 	 * Absent, or answering undefined, a child has no task tools and no view of the parent's list. Left
@@ -408,12 +428,21 @@ export interface SubagentRuntimeOptions {
 	readonly tokenBudget?: number
 	/** Immutable settings captured by the invoking turn, including TUI overrides. */
 	readonly resolveLimits?: (turnId: TurnId) => TurnLimitsConfig | undefined
+	/** When the turn began (epoch ms). Its time limit counts from here; absent, from the turn's first helper. */
+	readonly resolveTurnStartedAt?: (turnId: TurnId) => number | undefined
 	/** Main-loop iterations for built-in children. Omitted or 0 is unlimited. */
 	readonly maxIterations?: number
 	/** Per-call output allowance inherited from the invoking turn. */
 	readonly maxResponseTokens?: number
 	/** Turn duration for children in milliseconds. Omitted or 0 is unlimited. */
 	readonly timeoutMs?: number
+	/**
+	 * How long, in milliseconds, children still running get to save their work once the turn that
+	 * owns them has closed (its time limit, its token budget, or the run ending) before they are
+	 * cancelled. Each is told to save at once and the wait ends early when every one has finished.
+	 * Omitted or 0: they are cancelled at once.
+	 */
+	readonly saveGraceMs?: number
 	/**
 	 * The project layout child sessions are filed in. Children log under their
 	 * parent's `<session-id>/subagents/`, and the root turn's token ledger is
@@ -781,6 +810,26 @@ class ParentTaskScheduler extends LocalTaskScheduler {
 		await this.validateContinuation()
 		await super.continueTask(taskId, message)
 	}
+
+	/**
+	 * Say one thing to every child still running, as the turn closes. The turn no longer answers
+	 * for the delegation, so the usual check of the invoking turn is not made: these children are
+	 * this scheduler's own, and the message only asks them to save. A child that has just ended
+	 * is skipped.
+	 */
+	async notifyRunning(message: string): Promise<void> {
+		await Promise.all(
+			super
+				.listTasks()
+				.filter((task) => !isTerminalAgentTaskState(task.state) && !this.told.has(task.taskId))
+				.map((task) => {
+					// Once each: the turn's abort and its release both ask.
+					this.told.add(task.taskId)
+					return super.continueTask(task.taskId, message).catch(() => undefined)
+				}),
+		)
+	}
+	private readonly told = new Set<TaskId>()
 }
 
 /** A delegated child may never inherit the SDK's headless auto-approval fallback. */
@@ -904,8 +953,14 @@ export async function createSubagentRuntime(
 		readonly budget: SessionTokenBudget
 		readonly parentSessionId: string
 		readonly parentKey: string
+		/** When the turn began; the turn's own clock for a child's time limit. */
+		readonly startedAt: number
+		/** The turn's own time limit in milliseconds; 0 is unlimited. */
+		readonly timeoutMs: number
 		/** Set when the turn ended with background agents still running; they outlive it. */
 		retired: boolean
+		/** Tell every child of this turn still running to save its work now; resolves when each has the notice. */
+		notifyRunning(message: string): Promise<void>
 		close(): void
 	}
 	interface SessionRuntime {
@@ -1205,6 +1260,7 @@ export async function createSubagentRuntime(
 					gatewayMessage,
 					opts.childTaskStore?.(),
 				)
+				const turnLimits = resolveTurnGuards(opts, opts.resolveLimits?.(turnId))
 				const completionInbox = new CompletionInbox(undefined, {
 					holdsTurnOpen: opts.backgroundByDefault !== true,
 				})
@@ -1215,7 +1271,10 @@ export async function createSubagentRuntime(
 					budget,
 					parentSessionId: String(parent.sessionId),
 					parentKey: sessionKey(parent),
+					startedAt: Math.min(Date.now(), opts.resolveTurnStartedAt?.(turnId) ?? Date.now()),
+					timeoutMs: turnLimits.timeoutMs,
 					retired: false,
+					notifyRunning: (message) => gateway.notifyRunning(message),
 					close() {
 						if (released) return
 						released = true
@@ -1333,6 +1392,9 @@ export async function createSubagentRuntime(
 		const runtime = await pending.catch(() => undefined)
 		if (runtime === undefined) return
 		if (runtime.retired) {
+			// Retired only because it outlived its turn; a host that is closing for good still asks
+			// what it still runs to save first.
+			if (closed) await saveBeforeCancel(runtime)
 			parents.set(turnId, pending)
 			return
 		}
@@ -1340,7 +1402,34 @@ export async function createSubagentRuntime(
 			parents.set(turnId, pending)
 			return
 		}
+		await saveBeforeCancel(runtime)
 		runtime.close()
+	}
+	/**
+	 * The turn that owns these children has closed and they are about to be cancelled. Tell each
+	 * one still running to save what it has, then give them `saveGraceMs`, ending at once when
+	 * every one has finished, before the cancel that follows. The notice reaches a child at its
+	 * next tool round, so a child in a long command sees it when the command returns.
+	 */
+	const saveBeforeCancel = async (runtime: ParentRuntime): Promise<void> => {
+		const grace = opts.saveGraceMs ?? 0
+		if (grace <= 0) return
+		// A hard stop leaves no time to wait: the process exits right after it.
+		if (hardStopWasRaised()) return
+		const running = runtime.gateway
+			.listTasks()
+			.filter((task) => !isTerminalAgentTaskState(task.state))
+		if (running.length === 0) return
+		await runtime.notifyRunning(SAVE_NOTICE)
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(resolve, grace)
+			void Promise.allSettled(running.map((task) => runtime.gateway.waitForTask(task.taskId))).then(
+				() => {
+					clearTimeout(timer)
+					resolve()
+				},
+			)
+		})
 	}
 	/**
 	 * Keep a released turn's gateway alive while background agents it launched
@@ -1621,6 +1710,76 @@ export async function createSubagentRuntime(
 		}
 	}
 
+	/**
+	 * The limits a call asked for its child, checked against what the invoking turn has left.
+	 * Returns the config fields to hand the child, or one plain sentence saying why it cannot
+	 * start. A child never gets more than its parent has: the turn's token ledger is the parent's
+	 * and the child's spend counts in it, and the turn's own clock bounds the child's time.
+	 */
+	const childLimitsFor = (
+		input: AgentCallInput,
+		runtime: ParentRuntime,
+	): { readonly tokenBudget?: number; readonly timeoutMs?: number } | string => {
+		const out: { tokenBudget?: number; timeoutMs?: number } = {}
+		if (input.token_budget !== undefined) {
+			const asked = input.token_budget
+			if (!Number.isSafeInteger(asked) || asked <= 0)
+				return 'token_budget must be a whole number of tokens above zero.'
+			const left = runtime.budget.remaining
+			if (Number.isFinite(left) && asked > left)
+				return `This helper cannot get ${asked} tokens: you have ${Math.max(0, Math.floor(left))} left. Ask for ${Math.max(0, Math.floor(left))} or fewer, or do the work yourself.`
+			out.tokenBudget = asked
+		}
+		if (input.timeout_ms !== undefined) {
+			const asked = input.timeout_ms
+			if (!Number.isSafeInteger(asked) || asked <= 0 || asked > 2_147_483_647)
+				return 'timeout_ms must be a whole number of milliseconds above zero.'
+			if (runtime.timeoutMs > 0) {
+				const left = runtime.timeoutMs - (Date.now() - runtime.startedAt)
+				if (asked > left)
+					return `This helper cannot run for ${asked} ms: your turn has ${Math.max(0, Math.floor(left))} ms left. Ask for less, or do the work yourself.`
+			}
+			out.timeoutMs = asked
+		}
+		return out
+	}
+
+	/**
+	 * The signal a blocking child is stopped by: the call's own, held back by the save grace.
+	 * When the call is aborted (the turn's time limit, its budget, the run ending) the children
+	 * of the turn are told to save first, and only `saveGraceMs` later is the child cancelled,
+	 * or sooner if it finishes. With no grace the call's signal is used as it is.
+	 */
+	const saveGraceSignal = (
+		source: AbortSignal,
+		runtime: ParentRuntime | undefined,
+	): { readonly signal: AbortSignal; readonly dispose: () => void } => {
+		const grace = opts.saveGraceMs ?? 0
+		if (grace <= 0 || runtime === undefined) return { signal: source, dispose: () => {} }
+		const held = new AbortController()
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const onAbort = (): void => {
+			// A hard stop (the scheduler's watchdog, about to end the process) leaves no time to wait.
+			if (isHardStop(source.reason)) {
+				held.abort(source.reason)
+				return
+			}
+			void runtime.notifyRunning(SAVE_NOTICE).finally(() => {
+				if (held.signal.aborted) return
+				timer = setTimeout(() => held.abort(source.reason), grace)
+			})
+		}
+		if (source.aborted) onAbort()
+		else source.addEventListener('abort', onAbort, { once: true })
+		return {
+			signal: held.signal,
+			dispose: () => {
+				source.removeEventListener('abort', onAbort)
+				if (timer !== undefined) clearTimeout(timer)
+			},
+		}
+	}
+
 	const launchChild = async (
 		input: AgentCallInput,
 		context: ChildLaunchContext,
@@ -1651,6 +1810,18 @@ export async function createSubagentRuntime(
 				? refusedAgents.get(subagent_type)
 				: undefined
 		if (refusedFile) throw new Error(refusedFile.line)
+		if (
+			(input.base_ref !== undefined || input.branch !== undefined) &&
+			(input.workspace ??
+				(fileAgents.get(subagent_type ?? '')?.isolation === 'worktree'
+					? 'worktree'
+					: undefined)) !== 'worktree'
+		)
+			throw new Error('base_ref and branch go with workspace "worktree"; leave them out otherwise.')
+		if (input.branch !== undefined) {
+			const problem = worktreeNameProblem(input.branch.trim())
+			if (problem) throw new Error(problem)
+		}
 		const agentName = typeof input.name === 'string' ? input.name.trim() : ''
 		if (agentName.length > 0) {
 			const problem = agentNameProblem(agentName, { team: hooks.teammate !== undefined })
@@ -1790,6 +1961,8 @@ export async function createSubagentRuntime(
 			...(review.reviewAllowedCalls ? { reviewAllowedCalls: review.reviewAllowedCalls } : {}),
 		}
 		let taskOwnsCleanup = false
+		let cleanupSignal: (() => void) | undefined
+		let ownerWritten: Promise<unknown> | undefined
 		let retained: OwnedConversation | undefined
 		const cleanupDefinition = (): void => {
 			if (dynamic && !retained) registry.unregister(agentId)
@@ -1799,14 +1972,36 @@ export async function createSubagentRuntime(
 			const gatewayTurn = hooks.teammate?.turnId ?? context.turnId
 			const parentKey = sessionKey(await resolveParent(gatewayTurn))
 			const gateway = await gatewayForTurn(gatewayTurn)
+			const gatewayPending = parents.get(gatewayTurn)
+			const gatewayRuntime = gatewayPending ? readyParents.get(gatewayPending) : undefined
+			const childLimits =
+				gatewayRuntime && (input.token_budget !== undefined || input.timeout_ms !== undefined)
+					? childLimitsFor(input, gatewayRuntime)
+					: {}
+			if (typeof childLimits === 'string') throw new Error(childLimits)
 			const completionInbox = await completionInboxForTurn(gatewayTurn)
+			const childSignal = saveGraceSignal(context.abortSignal, gatewayRuntime)
+			cleanupSignal = childSignal.dispose
 			const subdirectory =
 				workspace === 'worktree' ? await worktreeDriver.selectedSubdirectory() : undefined
+			// Where an isolated child starts and what its checkout is called, checked before anything is made.
+			const worktreeBase =
+				workspace === 'worktree'
+					? await worktreeDriver.resolveStart({
+							...(input.base_ref !== undefined ? { baseRef: input.base_ref } : {}),
+							defaultBranch: hooks.teammate !== undefined,
+							// A run with nobody at it never reaches the remote on its own: the job's rules do not cover git.
+							...(opts.unattendedTeams ? { offline: true } : {}),
+						})
+					: undefined
+			const worktreeLabel = input.branch?.trim() || undefined
+			if (workspace === 'worktree' && worktreeLabel !== undefined)
+				await worktreeDriver.assertNameFree(worktreeLabel)
 			// Nothing is saved here: the SDK records the child's spawn and its
 			// ending in the parent's log, and the child's own log beside it.
 			const outcome = await runBlockingAgentTask({
 				gateway,
-				signal: context.abortSignal,
+				signal: childSignal.signal,
 				waitForInbound: opts.resolveWaitForInbound?.(context.turnId),
 				background: run_in_background === true,
 				...(hooks.cancelCause ? { cancelCause: hooks.cancelCause } : {}),
@@ -1837,6 +2032,17 @@ export async function createSubagentRuntime(
 						...(hooks.teammate ? { teammate: hooks.teammate } : {}),
 					}
 					conversations.set(tracker.viewId, retained)
+					// Whoever made a checkout is written beside it, so none is left without an owner.
+					if (task.workspace && gatewayRuntime)
+						ownerWritten = worktreeDriver.recordOwner(task.workspace, {
+							kind: hooks.teammate ? 'teammate' : 'subagent',
+							leadSessionId: gatewayRuntime.parentSessionId,
+							turnId: String(gatewayTurn),
+							taskId: String(task.taskId),
+							agentId,
+							...(hooks.teammate ? { name: hooks.teammate.name, team: hooks.teammate.team } : {}),
+							...(task.workspace.meta.baseCommit ? { base: task.workspace.meta.baseCommit } : {}),
+						})
 					taskViews.set(String(task.taskId), tracker.viewId)
 					if (agentName.length > 0) agentNames.register(agentName, String(task.taskId), parentKey)
 					const visible = new Set(activity.getSnapshot().map((value) => value.viewId))
@@ -1902,6 +2108,8 @@ export async function createSubagentRuntime(
 									mode: 'isolated',
 									backend: 'git-worktree',
 									retention: 'retain-changed',
+									...(worktreeBase !== undefined ? { baseRef: worktreeBase } : {}),
+									...(worktreeLabel !== undefined ? { label: worktreeLabel } : {}),
 									...(subdirectory ? { subdirectory } : {}),
 								}
 							: { mode: 'shared' },
@@ -1921,7 +2129,7 @@ export async function createSubagentRuntime(
 					// a delegation trace exists to record — who dispatched whom
 					// — is the thing that goes missing.
 					...(context.parentSpan ? { parentSpan: context.parentSpan } : {}),
-					configOverrides,
+					configOverrides: { ...configOverrides, ...childLimits },
 					onEvent: hooks.onEvent
 						? (event) => {
 								tracker.onEvent(event)
@@ -1935,6 +2143,7 @@ export async function createSubagentRuntime(
 			// the wait has already handed its result back to the parent.
 			if (outcome.kind === 'yielded' && run_in_background !== true)
 				activity.markReleased(tracker.viewId)
+			await ownerWritten
 			return { outcome, agentId }
 		} catch (error) {
 			tracker.fail(error)
@@ -1943,6 +2152,7 @@ export async function createSubagentRuntime(
 			// A yielded task retains its definition until its actual completion.
 			// Before creation succeeds, this invocation owns that cleanup.
 			if (!taskOwnsCleanup) cleanupDefinition()
+			cleanupSignal?.()
 		}
 	}
 
@@ -1970,7 +2180,13 @@ export async function createSubagentRuntime(
 	const teammateOpts: SubagentRuntimeOptions = {
 		...opts,
 		childExtraTools: () => [
-			toolset('team:message', [teammateMessageTool, teammateShutdownTool, teammatePlanTool]),
+			toolset(
+				'team:message',
+				// Nobody at an unattended run could approve a plan, so a teammate there is not offered one.
+				opts.unattendedTeams
+					? [teammateMessageTool, teammateShutdownTool]
+					: [teammateMessageTool, teammateShutdownTool, teammatePlanTool],
+			),
 		],
 	}
 	const registerSpecialist = (input: {
@@ -2025,7 +2241,7 @@ export async function createSubagentRuntime(
 			'Pick `subagent_type: "plan"` when you need a design before changing code — it reads the code the same way and returns a step plan with the files to change and the risks, and cannot edit anything.',
 			'Use the default "general-purpose" when the task must change files or run commands.',
 			'Pick `subagent_type: "fork"` for a side task whose intermediate output you will not need again, such as an open-ended survey or a long search. A fork starts from this conversation, runs on your model with your instructions and the sub-agent tools, and returns one report like any other child, so its `prompt` is only the directive: what to do and where its scope ends. Do not re-explain the background, do not pass model, provider, effort or role, and never write or guess what a fork will find before its report arrives. A fork cannot start forks of its own.',
-			'Set `workspace: "worktree"` when the child needs its own Git checkout. It starts from this checkout\'s committed HEAD; uncommitted parent changes are absent. A checkout where the child changed nothing is removed when it ends; one with changes or commits stays, and its path and branch come back in the result, so report them to the operator.',
+			'Set `workspace: "worktree"` when the child needs its own Git checkout. A plain sub-agent starts from this checkout\'s committed HEAD (or `base_ref`); uncommitted parent changes are absent. A checkout where the child changed nothing is removed when it ends; one with changes or commits stays, and its path and branch come back in the result, so report them to the operator.',
 			'Define a specialist inline with `role` — a system prompt describing who the sub-agent is and how to behave (e.g.',
 			'"You are a security auditor; flag vulnerabilities and rate severity"); with `subagent_type: "explore"` or `"plan"` the role keeps the read-only roster.',
 			'Omit `role` for the plain sub-agent.',
@@ -2037,6 +2253,9 @@ export async function createSubagentRuntime(
 			// Said only to a session that started with teammates on; the call itself is decided at each call.
 			opts.teams?.enabled().enabled === true
 				? 'Teammates are on: a call that gives `name` starts a teammate, not a one-shot sub-agent. A teammate is a long-lived helper with its own conversation that shares a task list with you and the other teammates, goes idle between pieces of work and is woken by send_message or a task; use it for parallel work that needs several turns and talking to each other, and a plain unnamed sub-agent for a single self-contained job. A team has a small cap, so start only what the work needs.'
+				: '',
+			opts.teams?.enabled().enabled === true && opts.unattendedTeams === true
+				? "Nobody is at this run: a teammate's ask for a yes is decided by the run's permission set (allowed, refused, or held), never by a person, and no plan is sent for approval. Give each teammate that writes files its own checkout with workspace \"worktree\" (it starts from the repository's default branch unless base_ref says otherwise, on a branch named by branch or generated): it does one piece of work, commits it, and leaves the team. Wait for each with wait_for_task, then read its branch and path from the result. Your token budget and time limit are the teammates' too: pass token_budget and timeout_ms to give each its own share, and stop spawning when your own time is short."
 				: '',
 		]
 			.filter((part) => part.length > 0)
@@ -2072,6 +2291,17 @@ export async function createSubagentRuntime(
 					description:
 						'Use a separate Git worktree for this child; defaults to shared. It is removed when the child ends with no changes and kept otherwise.',
 				},
+				base_ref: {
+					type: 'string',
+					description:
+						'Only with workspace "worktree": what the checkout starts from, a branch, tag or commit of this repository, or "default" for the remote\'s default branch. Omit it and a plain sub-agent starts from this checkout\'s committed HEAD, while a teammate (a call with name, when teammates are on) starts from the default branch.',
+				},
+				branch: {
+					type: 'string',
+					maxLength: 64,
+					description:
+						'Only with workspace "worktree": a name for the checkout and its branch, 1 to 64 lowercase letters, digits or hyphens. The branch is that name below the configured branch prefix (namzu/<name> unless the worktree.branchPrefix setting says otherwise). Omit it for a generated name. A name already in use is refused.',
+				},
 				subagent_type: {
 					type: 'string',
 					enum: [...agentTypeIds, ...refusedTypeIds],
@@ -2084,6 +2314,18 @@ export async function createSubagentRuntime(
 							? ` Not available (their files cannot be loaded; starting one is refused): ${refusedTypeIds.join(', ')}.`
 							: ''
 					}`,
+				},
+				token_budget: {
+					type: 'integer',
+					minimum: 1,
+					description:
+						'Optional cap on the tokens this child may spend. It cannot be more than your own remaining token budget, and a call that asks for more is refused. Its spend still counts in yours. The child never gets more than its fair share of what is left, so with several helpers running the cap can be lower than asked. Omit to give it that share.',
+				},
+				timeout_ms: {
+					type: 'integer',
+					minimum: 1,
+					description:
+						"Optional cap on how long this child may run, in milliseconds. It cannot be longer than the time your own turn has left, and a call that asks for more is refused. Omit to give it your turn's limit.",
 				},
 				model: {
 					type: 'string',
@@ -3583,6 +3825,13 @@ export async function createSubagentRuntime(
 	/** The turn a lead's team runs under; made on the first teammate, answering for the same conversation. */
 	const teamTurnFor = async (context: Pick<ToolContext, 'turnId'>): Promise<TurnId> => {
 		const parent = await resolveParent(context.turnId)
+		// A run with nobody at it keeps its team under the lead's own turn: the turn's token budget,
+		// time limit and save grace are then the teammates' too, and the run's permission set answers
+		// for them. There is no later turn to outlive it.
+		if (opts.unattendedTeams) {
+			teamTurnByLead.set(String(parent.sessionId), context.turnId)
+			return context.turnId
+		}
 		const key = sessionKey(parent)
 		let turn = teamTurnIds.get(key)
 		if (turn === undefined) {
@@ -3693,7 +3942,10 @@ export async function createSubagentRuntime(
 				{
 					...pending.call,
 					name: spec.member.name,
-					prompt: `${spec.prompt}\n\n${teammateAppendix(spec.member.name, spec.team)}`,
+					prompt: `${spec.prompt}\n\n${teammateAppendix(spec.member.name, spec.team, {
+						...(opts.unattendedTeams ? { unattended: true } : {}),
+						...(pending.call.workspace === 'worktree' ? { worktree: true } : {}),
+					})}`,
 					run_in_background: true,
 				},
 				pending.context,
@@ -3970,6 +4222,17 @@ export async function createSubagentRuntime(
 				notifyTeam()
 			}
 			const allowed = decision.action === 'approve_tools' || decision.action === 'modify_tools'
+			// Held by an unattended run's permission set. A teammate has no parked checkpoint a person could
+			// answer later (ending its turn would fail it and drop its checkout), so a hold is a refusal here.
+			if (decision.action === 'pause') {
+				const refusal: Awaited<ReturnType<ResumeHandler>> = {
+					action: 'reject_tools',
+					feedback:
+						'This call needs approval and cannot be approved in this run, so it was not made. Do not retry it; do the rest of your work another way, or report that it was held.',
+				}
+				teamRunner?.noteAnswer(target.team, target.name, { callIds, allow: false })
+				return refusal
+			}
 			teamRunner?.noteAnswer(target.team, target.name, {
 				callIds,
 				allow: allowed,
@@ -4009,10 +4272,9 @@ export async function createSubagentRuntime(
 			return fail(
 				'A teammate keeps a conversation of its own, so it cannot be a fork of this one. Pick another subagent_type, or leave it out and put what it needs in the prompt.',
 			)
-		if (call.workspace === 'worktree')
-			return fail(
-				'A teammate works in the same checkout as you for now, so that it can be woken for more work. Leave out workspace, and give teammates files that do not overlap.',
-			)
+		// A teammate in a checkout of its own does one piece of work and leaves the team: its checkout is
+		// kept or removed when the work ends, so it has nowhere to be woken into.
+		const inWorktree = call.workspace === 'worktree'
 		const problem = agentNameProblem(name, { team: true })
 		if (problem) return fail(problem)
 		const parent = await resolveParent(context.turnId)
@@ -4027,11 +4289,14 @@ export async function createSubagentRuntime(
 				cwd: opts.cwd,
 				...(call.subagent_type !== undefined ? { agentType: call.subagent_type } : {}),
 				...(call.model !== undefined ? { model: call.model } : {}),
+				...(inWorktree ? { oneShot: true } : {}),
 			})
 			const started = handover.started
 			return {
 				success: true,
-				output: `Teammate ${JSON.stringify(name)} started in team ${team} and is working in the background. It keeps its own conversation, shares the team's task list with you, and goes idle between pieces of work. Give it more with send_message (to ${JSON.stringify(name)}); what it says and when it goes idle reach you as notifications. Teammates share your checkout: give them files that do not overlap.`,
+				output: inWorktree
+					? `Teammate ${JSON.stringify(name)} started in team ${team} and is working in the background, in a Git checkout of its own. It shares the team's task list with you. This is one piece of work: when it finishes it leaves the team, and the checkout is removed if it changed nothing and kept (path and branch come back when it ends) if it did. Wait for it with wait_for_task (to ${JSON.stringify(name)}); what it says reaches you as notifications.`
+					: `Teammate ${JSON.stringify(name)} started in team ${team} and is working in the background. It keeps its own conversation, shares the team's task list with you, and goes idle between pieces of work. Give it more with send_message (to ${JSON.stringify(name)}); what it says and when it goes idle reach you as notifications. Teammates share your checkout: give them files that do not overlap, or start one with workspace "worktree" for a checkout of its own.`,
 				data: {
 					teammate: member.name,
 					team,
@@ -4233,11 +4498,29 @@ export async function createSubagentRuntime(
 		},
 	})
 
+	/** Tell every teammate still working to save, and give them the grace, before the team is stopped. */
+	const saveTeammatesBeforeStop = async (): Promise<void> => {
+		if ((opts.saveGraceMs ?? 0) <= 0) return
+		const gateways = new Set<ParentRuntime>()
+		for (const owned of conversations.values()) {
+			if (!owned.teammate) continue
+			const current = owned.gateway.getTask(owned.task.taskId) ?? owned.task
+			if (isTerminalAgentTaskState(current.state)) continue
+			const pending = parents.get(owned.teammate.turnId)
+			const runtime = pending ? readyParents.get(pending) : undefined
+			if (runtime) gateways.add(runtime)
+		}
+		await Promise.all([...gateways].map((runtime) => saveBeforeCancel(runtime)))
+	}
+
 	let closePromise: Promise<void> | undefined
 	const close = (): Promise<void> => {
 		if (closePromise) return closePromise
 		closed = true
 		closePromise = (async () => {
+			// The team's end stops every teammate at once; a host that closes for good still lets them
+			// save what they have first, as it does for any other child.
+			await saveTeammatesBeforeStop()
 			teamRunner?.close()
 			for (const off of hookedLists.values()) off()
 			hookedLists.clear()

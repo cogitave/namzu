@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { WorkspaceAction, WorkspaceView } from '../shared/protocol.js'
 import {
 	type WorkspaceLayoutSnapshot,
@@ -86,7 +87,7 @@ export class WorkspaceWindows {
 		if (this.closing.delete(windowId)) this.publish()
 	}
 	private commit(next: WorkspaceLayoutSnapshot | null): void {
-		if (!next) throw new Error('This workspace changed. Try the action again.')
+		if (!next) throw new ExpectedHostAnswer('This workspace changed. Try the action again.')
 		if (next === this.layout) return
 		this.persist?.(this.persistentSnapshot(next))
 		this.layout = next
@@ -158,14 +159,16 @@ export class WorkspaceWindows {
 	}
 	assertOwner(windowId: string, tabId: unknown): void {
 		if (typeof tabId !== 'string' || locateWorkspaceTab(this.layout, tabId)?.windowId !== windowId)
-			throw new Error('This conversation moved to another window. Open it there to continue.')
+			throw new ExpectedHostAnswer(
+				'This conversation moved to another window. Open it there to continue.',
+			)
 		if ([...this.transfers.values()].some((item) => item.tabId === tabId && item.sourceReady))
-			throw new Error('This conversation is moving to another window.')
+			throw new ExpectedHostAnswer('This conversation is moving to another window.')
 	}
 	assertWindowWritable(windowId: string): void {
 		this.view(windowId)
 		if (this.pendingNativeWindows().includes(windowId))
-			throw new Error('This window is still receiving its conversation.')
+			throw new ExpectedHostAnswer('This window is still receiving its conversation.')
 	}
 	assertReadable(windowId: string, tabId: unknown): void {
 		if (
@@ -176,7 +179,9 @@ export class WorkspaceWindows {
 		)
 			return
 		if (typeof tabId !== 'string' || locateWorkspaceTab(this.layout, tabId)?.windowId !== windowId)
-			throw new Error('This conversation moved to another window. Open it there to continue.')
+			throw new ExpectedHostAnswer(
+				'This conversation moved to another window. Open it there to continue.',
+			)
 	}
 	assertProjectDraft(windowId: string, groupId: string, write = false): void {
 		if (write) this.assertWindowWritable(windowId)
@@ -195,7 +200,7 @@ export class WorkspaceWindows {
 			(incoming.nativeWindow || !canonicalGroup) &&
 			findWorkspaceGroup(preview || null, groupId)
 		)
-			throw new Error('This draft is preparing to move to another window.')
+			throw new ExpectedHostAnswer('This draft is preparing to move to another window.')
 		if (
 			write &&
 			[...this.transfers.values()].some(
@@ -203,7 +208,7 @@ export class WorkspaceWindows {
 					item.sourceWindowId === windowId && item.sourceReady && item.sourceGroupId === groupId,
 			)
 		)
-			throw new Error('This draft is preparing to move to another window.')
+			throw new ExpectedHostAnswer('This draft is preparing to move to another window.')
 		if (
 			!window ||
 			!(
@@ -212,29 +217,47 @@ export class WorkspaceWindows {
 				(!window.root && groupId === `home-${windowId}`)
 			)
 		)
-			throw new Error('This draft belongs to another workspace pane.')
+			throw new ExpectedHostAnswer('This draft belongs to another workspace pane.')
 	}
 	private assertUnreserved(tabId: string): void {
 		if ([...this.transfers.values()].some((item) => item.tabId === tabId))
-			throw new Error('This conversation is moving to another window.')
+			throw new ExpectedHostAnswer('This conversation is moving to another window.')
 	}
 	private assertNotClosing(...windowIds: string[]): void {
 		if (windowIds.some((windowId) => this.closing.has(windowId)))
-			throw new Error('This window is preparing to close.')
+			throw new ExpectedHostAnswer('This window is preparing to close.')
 	}
-	open(windowId: string, tabId: string, groupId?: string): void {
+	/** `keepFront`: a new tab joins its pane behind the tab that is in front, in the same change. */
+	open(windowId: string, tabId: string, groupId?: string, options?: { keepFront?: boolean }): void {
 		this.assertWindowWritable(windowId)
 		this.assertNotClosing(windowId)
 		if (groupId) this.assertProjectDraft(windowId, groupId)
 		const owner = locateWorkspaceTab(this.layout, tabId)
 		if (owner && owner.windowId !== windowId)
-			throw new Error('This conversation is open in another window. Move its tab to use it here.')
+			throw new ExpectedHostAnswer(
+				'This conversation is open in another window. Move its tab to use it here.',
+			)
 		if (owner) {
 			this.commit(activateWorkspaceTab(this.layout, { windowId, tabId, groupId: owner.groupId }))
 			return
 		}
+		const opened = openWorkspaceTab(this.layout, {
+			windowId,
+			tabId,
+			groupId,
+			newGroupId: `home-${windowId}`,
+		})
+		const placed = opened && locateWorkspaceTab(opened, tabId)
+		const window = this.layout.windows.find((item) => item.id === windowId)
+		const before =
+			options?.keepFront && placed && window?.root
+				? findWorkspaceGroup(window.root, placed.groupId)?.activeTabId
+				: undefined
 		this.commit(
-			openWorkspaceTab(this.layout, { windowId, tabId, groupId, newGroupId: `home-${windowId}` }),
+			opened && before && placed
+				? (activateWorkspaceTab(opened, { windowId, tabId: before, groupId: placed.groupId }) ??
+						opened)
+				: opened,
 		)
 	}
 	/** Confirmed profile/session retirement removes every view without changing runtime authority. */
@@ -346,7 +369,7 @@ export class WorkspaceWindows {
 						(item) => item.destinationWindowId === action.targetWindowId,
 					)
 				)
-					throw new Error('This window is still opening.')
+					throw new ExpectedHostAnswer('This window is still opening.')
 				if ((action.sourceWindowId ?? windowId) !== action.targetWindowId) {
 					this.beginMove({
 						...action,
@@ -397,7 +420,7 @@ export class WorkspaceWindows {
 		this.assertOwner(windowId, tabId)
 		this.assertUnreserved(tabId)
 		if (locateWorkspaceTab(this.layout, tabId)?.groupId !== sourceGroupId)
-			throw new Error('This workspace changed. Try the action again.')
+			throw new ExpectedHostAnswer('This workspace changed. Try the action again.')
 		this.assertTransferWindows(windowId)
 		const destinationWindowId = this.id()
 		const groupId = `home-${destinationWindowId}`
@@ -437,12 +460,12 @@ export class WorkspaceWindows {
 					windowIds.includes(item.sourceWindowId) || windowIds.includes(item.destinationWindowId),
 			)
 		)
-			throw new Error('Finish moving the conversation before moving another tab.')
+			throw new ExpectedHostAnswer('Finish moving the conversation before moving another tab.')
 	}
 	private beginMove(move: WorkspaceMoveTab): void {
 		this.assertTransferWindows(move.sourceWindowId, move.targetWindowId)
 		if (!moveWorkspaceTab(this.layout, move))
-			throw new Error('This workspace changed. Try the action again.')
+			throw new ExpectedHostAnswer('This workspace changed. Try the action again.')
 		const transfer: Transfer = {
 			id: this.id(),
 			tabId: move.tabId,
@@ -470,11 +493,11 @@ export class WorkspaceWindows {
 		)
 			throw new Error('This window cannot acknowledge that conversation.')
 		if (locateWorkspaceTab(this.layout, transfer.tabId)?.windowId !== transfer.sourceWindowId)
-			throw new Error('This conversation moved to another window.')
+			throw new ExpectedHostAnswer('This conversation moved to another window.')
 		if (windowId === transfer.sourceWindowId) transfer.sourceReady = true
 		else {
 			if (!transfer.sourceReady)
-				throw new Error('The source conversation is still preparing to move.')
+				throw new ExpectedHostAnswer('The source conversation is still preparing to move.')
 			transfer.destinationReady = true
 		}
 		if (!transfer.sourceReady || !transfer.destinationReady) {
@@ -482,7 +505,7 @@ export class WorkspaceWindows {
 			return this.view(windowId)
 		}
 		const next = this.transferLayout(transfer)
-		if (!next) throw new Error('This workspace changed. Try the action again.')
+		if (!next) throw new ExpectedHostAnswer('This workspace changed. Try the action again.')
 		this.transfers.delete(transferId)
 		try {
 			this.commit(next)

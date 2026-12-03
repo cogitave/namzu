@@ -124,7 +124,7 @@ async function startFeed(served) {
 	const state = { served, requests: [] };
 	const server = createServer(async (req, res) => {
 		const name = decodeURIComponent((req.url ?? "").split("/").pop() ?? "");
-		state.requests.push({ name, headers: req.headers, url: req.url });
+		state.requests.push({ name, headers: req.headers, url: req.url, at: Date.now() });
 		// A feed behind a redirect (a release host sends downloads to another address).
 		if (state.redirect && !(req.url ?? "").startsWith("/moved/"))
 			return void res.writeHead(302, { location: `/moved${req.url}`, "set-cookie": "seen=1" }).end();
@@ -236,6 +236,12 @@ test("the app finds a newer engine by itself, checks it, and says it is ready", 
 		assert.deepEqual(world.faults, []);
 		failed = false;
 	} finally {
+		// A run that fails says what the feed saw and when, beside the app's own log of the check
+		// (its step, time in it and how late its loop ran), so a stall can be placed from the artifact.
+		if (failed) {
+			console.error("feed requests:", JSON.stringify(feed.requests.map(({ name, at }) => ({ name, at }))));
+			console.error("engine-hosts.log exists (a host started):", existsSync(join(world.root, "engine-hosts.log")));
+		}
 		await feed.close();
 		await dispose(world, { failed });
 	}
@@ -278,7 +284,9 @@ test("a description signed with another key changes nothing and says nothing ala
 		await expect.poll(() => feed.requests.length, { timeout: T }).toBeGreaterThanOrEqual(2);
 		assert.ok(!feed.requests.some((r) => r.name.endsWith(".tar.gz")), "the archive is never fetched");
 		await expect(page.getByText("Not checked yet.")).toBeVisible({ timeout: T });
-		await expect(page.getByRole("alert")).toHaveCount(0);
+		// The stand-in engine has no provider methods, so the page may carry its own "Update Namzu" line
+		// (class settings-error); what must stay silent is anything the engine delivery says.
+		await expect(page.locator('[role="alert"]:not(.settings-error)')).toHaveCount(0);
 		await expect(page.getByText(/ready|Could not|went back/)).toHaveCount(0);
 		await shot(world, "updates-foreign-key");
 		const state = JSON.parse(readFileSync(join(kernelDir(world), "state.json"), "utf8"));

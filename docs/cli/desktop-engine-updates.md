@@ -117,7 +117,12 @@ and a chain of hashes: signed description, archive, file list, files.
    parse of `let a = 1`, reading the terminal binding's type; no terminal is started). This is the check the
    installer's packed check makes on the bundled engine, and both read it from one file,
    `src/main/kernel/native-probe.mts` (`scripts/packed-smoke.mjs` imports its compiled copy), so what "loads"
-   cannot differ between them. A folder that carries none of them skips it. An engine whose native part does
+   cannot differ between them. On Linux under Electron `sharp` is imported but not put through its
+   operation: Electron links the system glib, `sharp` brings its own, and the first image it decodes ends
+   the process with SIGSEGV, so the operation would fail every engine for a reason that is not the engine's
+   (Desktop ships for Windows, where the operation stays). A probe that ends without a report says how it
+   ended: `(code 3)`, or `(signal SIGSEGV)` when a signal ended it, `(no code)` only when neither is known.
+   A folder that carries none of them skips it. An engine whose native part does
    not load on this computer (a missing Visual C++ runtime, a blocked `.node` file, a prebuilt binary for
    another processor) fails the self-check like any other: the app keeps the engine it has, the version is
    given up with the reason in `state.json` and the log (`self-check`, naming the package and the loader's
@@ -186,6 +191,15 @@ has the time, an event and a few plain facts (versions, a result, a reason); fol
 folder, any absolute path (a Windows path is taken out whole, spaces included) and anything about the
 person are replaced before a line is written, and a failed write is
 dropped.
+
+Every `check` line also says where the check was when it ended: `step` (`prepare`, `manifest`,
+`signature`, `verify` for the signature check, `trust` for reading what was trusted before, `record` for
+saving what the description teaches, `compare`, `download`, `unpack`, `verify-files`, `store`, `self-check`
+or `save`), `stepMs` (time in that step), `totalMs`, `steps` (time spent in each step, in order of
+first entry) and `loopLagMs` (the longest wait for a turn of the app's own event loop while the check
+ran, which tells a check that was slow from an app that was starved). A check that was stopped by a
+quit or by turning the setting off adds `stopped`. The `stage` of a failure is unchanged; `step` is
+what places an error that has no stage of its own, such as an abort.
 
 ## What is and is not protected
 

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyLine, checkLogs, engineStderrFile, reviewLogs } from "./log-check.mjs";
 import { createWorld, dispose, launch, openProject } from "./harness.mjs";
@@ -39,6 +39,15 @@ test("an error fails, an allow-listed error does not, a warning only reports", (
 	assert.equal(reviewLogs(world, allow).failures.length, 0);
 	assert.doesNotThrow(() => checkLogs(world, allow));
 	mkdirSync(root, { recursive: true });
+});
+
+test("an entry scoped to files allows its line only in those files", () => {
+	const world = { root: mkdtempSync(join(tmpdir(), "namzu-e2e-logcheck-")), logs: [{ source: "main", level: "error", text: "scoped line" }] };
+	const entry = (files) => [{ source: "main", pattern: /scoped line/, files, reason: "test" }];
+	const me = basename(process.argv[1] ?? "");
+	assert.equal(reviewLogs(world, entry([me])).failures.length, 0);
+	assert.equal(reviewLogs(world, entry(["some-other-flow.test.mjs"])).failures.length, 1);
+	assert.equal(reviewLogs(world, entry(undefined)).failures.length, 0);
 });
 
 test("a console.error in the real renderer is caught when the flow ends", async () => {

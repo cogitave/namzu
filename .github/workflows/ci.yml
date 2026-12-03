@@ -540,10 +540,19 @@ jobs:
   publish-install:
     name: Pre-publish install
     runs-on: ubuntu-latest
+    # The check normally takes about ten minutes. A network stall past this
+    # fails the job instead of leaving it running for the six-hour default.
+    timeout-minutes: 30
     steps:
+      # Full history, unlike the other jobs. `changeset version` (the check's
+      # release preview) looks up the commit that added each pending changeset,
+      # and on a shallow clone it runs `git fetch --deepen=50` again and again
+      # until it finds them all. Each fetch is a network call with no timeout of
+      # its own, and on 2026-12-02 one of them hung for hours. With the whole
+      # history here, the preview never fetches.
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v5
 

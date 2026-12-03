@@ -85,6 +85,7 @@ export function jobSecurityDigest(job: ScheduleJob): string {
 				prompt: job.prompt,
 				...(job.workspace !== undefined ? { workspace: job.workspace } : {}),
 				...(job.gate !== undefined ? { gate: job.gate } : {}),
+				...(job.childProviders?.length ? { childProviders: job.childProviders } : {}),
 				...(job.delivery !== undefined ? { delivery: job.delivery } : {}),
 				...(job.expiresAt !== undefined ? { expiresAt: job.expiresAt } : {}),
 				...(job.watch !== undefined ? { watch: job.watch } : {}),

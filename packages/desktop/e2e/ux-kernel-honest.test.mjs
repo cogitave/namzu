@@ -117,7 +117,7 @@ flow(
 		await expect(engineFact).toContainText(NEWER(NEWER_ENGINE));
 
 		await openSettings(w, "Updates");
-		await expect(row(w)).toContainText("A newer one exists", { timeout: T });
+		await expect(row(w)).toContainText("A newer version is available", { timeout: T });
 		await expect(row(w)).toContainText(
 			`Bundled with this app: ${BUNDLED_CLI}. The newest known is ${NEWER_CLI}. It arrives with an update of this app.`,
 		);
@@ -127,7 +127,7 @@ flow(
 		await expect(row(w).locator("code")).toHaveCount(0);
 		assert.ok(!/npm|install -g/u.test(await row(w).innerText()), "the row names no command");
 		// The rail offers no update for a program the app cannot update by itself.
-		await expect(w.page.getByRole("button", { name: /^Updates available\. Open Settings to update/ })).toHaveCount(0);
+		await expect(w.page.getByRole("button", { name: /^Updates available for / })).toHaveCount(0);
 	},
 );
 

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { DesktopEvent } from '../shared/protocol.js'
 import { Operator } from './operator.js'
 import { RuntimeClient } from './rpc-client.js'
@@ -245,6 +246,7 @@ it('explicitly refreshes idle disk-only outcomes and deletion without a model ca
 	await expect(owner.refreshTasks('unknown-session')).rejects.toThrow(
 		'Open this conversation first',
 	)
+	await expect(owner.refreshTasks('unknown-session')).rejects.toBeInstanceOf(ExpectedHostAnswer)
 	const permission = wait((event) => event.kind === 'permission')
 	await owner.send('cold-session', 'Watch')
 	await permission

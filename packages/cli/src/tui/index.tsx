@@ -15,7 +15,7 @@ import { mouseOn, resolveMouseMode, writeLaunchMouseReset } from '../workspaces/
 import { type AgentsFocus, hostedByHost, workspacesSignal } from '../workspaces/signal.js'
 import { App } from './App.js'
 import { openConsoleInput } from './console-input.js'
-import { installEnterSplit, installReplayGuard, startupInputIsOpen } from './early-input.js'
+import { installEnterSplit, installReplayGuard } from './early-input.js'
 import {
 	type TuiExitSummary,
 	type TuiResumeInvocation,
@@ -34,6 +34,7 @@ import { fileQueuedHintCount } from './hint-counts.js'
 import { installKeypadKeys } from './keypad-keys.js'
 import { installTuiLogSink } from './log-pane.js'
 import { watchOutputSize } from './output-size-watch.js'
+import { askCursorRow } from './paint/cursor-report.js'
 import {
 	type LivePaint,
 	createLivePaint,
@@ -157,9 +158,10 @@ export async function launchTui(
 	const stopFocusReporting = installFocusReporting(inputStream, process.stdout, (focused) =>
 		terminalFocus.set(focused),
 	)
-	// Outermost: while the start is not finished, typed text and the Enter after it that were read together
-	// are handed over as two keys, so the Enter sends the message and is not typed into it.
-	const stopEnterSplit = installEnterSplit(inputStream, startupInputIsOpen)
+	// Outermost: typed text and the Enter after it that were read together (a busy program reads what
+	// queued up in one piece) are handed over as separate keys, so the Enter sends the message and is not
+	// typed into it. A bracketed paste stays whole.
+	const stopEnterSplit = installEnterSplit(inputStream)
 	// A session the workspaces host started has no workspaces screen of its own: its `←` asks the host
 	// to leave it (see `workspaces/signal.ts`). Any other session at a terminal on a POSIX system has
 	// Ink mounted on a pair of pass-through streams, so the workspaces screen can be put up on demand
@@ -295,7 +297,12 @@ export async function launchTui(
 		process.stdout.isTTY === true &&
 		process.env.NAMZU_LEGACY_PAINT !== '1' &&
 		liveRenderOption(process.stdout, inputStream, consoleInput !== undefined).interactive === true
-			? createLivePaint(inkOut, { bypass: () => proxy?.mode === 'zoomed' })
+			? createLivePaint(inkOut, {
+					bypass: () => proxy?.mode === 'zoomed',
+					// After a resize the terminal is asked which row its cursor is on, so rows it pushed into
+					// scrollback while it reflowed the region are not written again.
+					locateCursor: (done) => askCursorRow((text) => inkOut.write(text), done),
+				})
 			: null
 	// Ink asks the terminal whether it speaks the kitty keyboard protocol the moment it starts,
 	// before any screen has asked for raw input. A terminal that answers at once would have its

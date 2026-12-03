@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { ALLOWED } from "./log-allowlist.mjs";
 import {
 	createWorld,
 	dispose,
@@ -17,6 +18,22 @@ import {
 	send,
 } from "./harness.mjs";
 
+// Opening Kiro's own tab leaves the model list and engine list of the sender's conversation in flight; the host
+// answers that the conversation belongs to another project (Kiro's work is its own project), which is what it must
+// say, and the page, which has moved on to Kiro's tab, drops the answer.
+const KIRO_TAB = [
+	...ALLOWED,
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:(providers|harnesses)': Error: This conversation belongs to another project\./,
+	},
+	// The Pal's inbox is read for a conversation of the Pal's project that is not the open one yet: the host
+	// answers that nothing is open for it, and the page asks again once it is.
+	{
+		source: "main",
+		pattern: /Error occurred in handler for 'namzu:palInbox': Error: Open this conversation first\./,
+	},
+];
 const SHOTS = join(repoRoot, "research/pal-wake-20261009");
 mkdirSync(SHOTS, { recursive: true });
 async function size(world, width, height) {
@@ -26,7 +43,7 @@ async function size(world, width, height) {
 		},
 		[width, height],
 	);
-	await world.page.waitForTimeout(300);
+	await expect.poll(() => world.page.evaluate(() => window.innerWidth), { timeout: 30000 }).toBe(width);
 }
 /** Model requests made by Kiro's own run: they carry the message but not the sender's conversation. */
 const palRequests = (world) =>
@@ -83,6 +100,8 @@ function rules(palId) {
 		{
 			match: /ask kiro to check the note/i,
 			steps: [
+				// The Pal tools load on demand: the model asks for the tool by name, then calls it.
+				{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 				{ tool: "send_pal_message", args: { palId, body: BODY } },
 				{ text: "I sent Kiro your request." },
 			],
@@ -142,7 +161,7 @@ test(
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: KIRO_TAB });
 		}
 	},
 );
@@ -189,7 +208,7 @@ test(
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: KIRO_TAB });
 		}
 	},
 );
@@ -231,7 +250,7 @@ test(
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow: KIRO_TAB });
 		}
 	},
 );

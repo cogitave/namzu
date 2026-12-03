@@ -499,6 +499,11 @@ import {
 	createAgentHooksHost,
 } from '../integrations/subagents/agent-hooks.js'
 import { discoverAgentDefinitions } from '../integrations/subagents/definitions.js'
+import {
+	type HelperProviderPolicy,
+	helperProviderRefusal,
+	pinHelperProvider,
+} from '../integrations/subagents/helper-providers.js'
 import { prepareDelegatedEffort } from '../integrations/subagents/model-effort.js'
 import {
 	acknowledgeChildOperatorNotices,
@@ -2704,10 +2709,18 @@ export function eagerToolsWithDelegation(
 /** True when this turn is, or is about to be, working with delegated work. */
 export function delegationIsBusy(state: {
 	readonly hypermode: boolean
+	/**
+	 * The operator's message armed the hypermode or `workflow` keyword: the turn
+	 * opted into the `workflow` tool, so its schema is in the request and not
+	 * behind a search the model might skip.
+	 */
+	readonly keyword?: boolean
 	readonly liveAgents: number
 	readonly runningWorkflows: number
 }): boolean {
-	return state.hypermode || state.liveAgents > 0 || state.runningWorkflows > 0
+	return (
+		state.hypermode || state.keyword === true || state.liveAgents > 0 || state.runningWorkflows > 0
+	)
 }
 
 /**
@@ -3074,6 +3087,12 @@ export interface AgentSessionOptions {
 	readonly teams?: {
 		readonly config: () => TeamsConfig | undefined
 		readonly env?: () => NodeJS.ProcessEnv
+		/**
+		 * A headless host (exec, print mode, a scheduled run) says here that it decides a teammate's asks by
+		 * the run's permission set, which lets teammates start without `askUser`. `refusal` is the one
+		 * sentence saying why this run's permission set does not allow them, when it does not.
+		 */
+		readonly unattended?: { readonly refusal?: string }
 	}
 	/**
 	 * Mount `ask_user_question`, its prompt guidance and the answerer for a tool
@@ -3327,6 +3346,19 @@ export interface AgentSessionOptions {
 	 * `desktop` is how the Desktop app's own preferences are reached. See `config/agent-settings.ts`.
 	 */
 	readonly settingsTools?: import('../config/agent-settings.js').AgentSettingsContext
+	/**
+	 * An unattended run's helper providers. Present only for a scheduled run: `detected` then
+	 * holds the job's own provider and the `named` ones that were signed in, nothing else. A
+	 * helper that asks for a provider outside that is refused in one plain sentence that names
+	 * it and the fix; it is never moved onto another model.
+	 */
+	readonly helperProviders?: HelperProviderPolicy
+	/**
+	 * An unattended run's save grace in milliseconds: when the turn closes (its time limit, its
+	 * token budget, the run ending) children still running are told to save their work and get
+	 * this long before they are cancelled. Absent or 0: cancelled at once, as in an interactive session.
+	 */
+	readonly saveGraceMs?: number
 	/**
 	 * Tools this session's rules refuse whatever their input, left out of its
 	 * registry so their schemas are not sent with every model call. A
@@ -4817,6 +4849,8 @@ export async function createAgentSession(
 	// between turns (the small model's summary); a compaction has no turn of its own.
 	let latestTurn: { readonly sessionId: SessionId; readonly turnId: TurnId } | undefined
 	const delegationLimits = new Map<TurnId, TurnLimitsConfig>()
+	/** When each turn began, so a helper's time limit is measured from the turn's start, not from its first helper. */
+	const delegationStartedAt = new Map<TurnId, number>()
 	// The token target ("+500k") the person typed for a turn: the ceiling a
 	// workflow started in it sees as `budget.total`.
 	const workflowTokenTargets = new Map<TurnId, number>()
@@ -4977,12 +5011,16 @@ export async function createAgentSession(
 	)
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
 	let subagentRuntime: SubagentRuntime | undefined
-	// Teammates: only a session with a person at it can start them.
+	// Teammates: a session with a person at it, or a headless host that decides their asks by the
+	// run's permission set (`unattended`).
 	const teamsHost =
-		options.teams && options.askUser
+		options.teams && (options.askUser || options.teams.unattended !== undefined)
 			? createTeamsHost({
 					config: options.teams.config,
 					...(options.teams.env ? { env: options.teams.env } : {}),
+					...(!options.askUser && options.teams.unattended
+						? { unattended: options.teams.unattended }
+						: {}),
 				})
 			: undefined
 	// Stays empty when the runtime below throws, which is the honest answer: the
@@ -5051,6 +5089,9 @@ export async function createAgentSession(
 			},
 			...(options.ephemeral ? { ephemeral: true } : {}),
 			...(teamsHost ? { teams: teamsHost } : {}),
+			...(teamsHost && !options.askUser && options.teams?.unattended
+				? { unattendedTeams: true }
+				: {}),
 			// An operator is watching: agents run in the background by default and
 			// the turn ends without waiting for them.
 			...(options.askUser ? { backgroundByDefault: true } : {}),
@@ -5078,8 +5119,10 @@ export async function createAgentSession(
 			maxIterations: options.limits?.maxIterations,
 			maxResponseTokens: options.limits?.maxResponseTokens,
 			resolveLimits: (turnId) => delegationLimits.get(turnId),
+			resolveTurnStartedAt: (turnId) => delegationStartedAt.get(turnId),
 			resolveTurnModel: (turnId) => delegationModels.get(turnId),
 			timeoutMs: options.limits?.timeoutMs,
+			...(options.saveGraceMs ? { saveGraceMs: options.saveGraceMs } : {}),
 			definitions: discovered.definitions,
 			agentHooks,
 			refusedDefinitions: discovered.refused,
@@ -5167,12 +5210,22 @@ export async function createAgentSession(
 				}),
 			// Each child has its own provider instance, never the parent's fallback cursor.
 			resolveModel: async (request, signal) => {
-				const resolution = await resolveModelSwitch(request, {
-					currentProvider: primary.id,
-					detected,
-					describeModels: describeProviderModels,
-					signal,
-				})
+				const refusal = options.helperProviders
+					? helperProviderRefusal(options.helperProviders, primary.id, request.provider)
+					: undefined
+				if (refusal) throw new Error(refusal)
+				// A scheduled job's helper reaches a named provider only by naming it:
+				// a model with no provider stays on the job's own, so an outage or a
+				// gap in its listing cannot move the child onto another provider.
+				const resolution = await resolveModelSwitch(
+					options.helperProviders ? pinHelperProvider(request, primary.id) : request,
+					{
+						currentProvider: primary.id,
+						detected,
+						describeModels: describeProviderModels,
+						signal,
+					},
+				)
 				if (resolution.kind === 'rejected')
 					throw new Error(`${resolution.reason} ${JSON.stringify(resolution.choices ?? [])}`)
 				const selection = resolution.selection
@@ -5409,6 +5462,7 @@ export async function createAgentSession(
 					runTurnId,
 					delegationLimits.get(originTurnId) ?? resolveTurnGuards(options.limits, undefined),
 				)
+				delegationStartedAt.set(runTurnId, delegationStartedAt.get(originTurnId) ?? Date.now())
 				delegatedResumeHandlers.set(runTurnId, control.handler)
 				delegatedReviewAllowedCalls.set(runTurnId, control.reviewAllowedCalls)
 				delegatedModeControls.set(runTurnId, control)
@@ -5422,6 +5476,7 @@ export async function createAgentSession(
 							liveModeControls.delete(control)
 							delegationScopes.delete(runTurnId)
 							delegationLimits.delete(runTurnId)
+							delegationStartedAt.delete(runTurnId)
 							delegatedResumeHandlers.delete(runTurnId)
 							delegatedReviewAllowedCalls.delete(runTurnId)
 							delegatedModeControls.delete(runTurnId)
@@ -6844,6 +6899,7 @@ export async function createAgentSession(
 			curation?.turnStarted()
 			memoryLifecycle.turnStarted()
 			delegationLimits.set(entry.turnId, resumedLimits)
+			delegationStartedAt.set(entry.turnId, Date.now())
 			if (route && pinned)
 				delegationModels.set(entry.turnId, {
 					provider: pinned.provider,
@@ -7009,6 +7065,7 @@ export async function createAgentSession(
 					delegatedModeControls.delete(entry.turnId)
 					delegationScopes.delete(entry.turnId)
 					delegationLimits.delete(entry.turnId)
+					delegationStartedAt.delete(entry.turnId)
 					delegationModels.delete(entry.turnId)
 					await subagentRuntime?.releaseTurn(entry.turnId)
 				}
@@ -7628,6 +7685,7 @@ export async function createAgentSession(
 							curation?.turnStarted()
 							memoryLifecycle.turnStarted()
 							delegationLimits.set(turnId, resolveTurnGuards(options.limits, opts?.limits))
+							delegationStartedAt.set(turnId, Date.now())
 							delegatedResumeHandlers.set(turnId, control.handler)
 							delegatedReviewAllowedCalls.set(turnId, control.reviewAllowedCalls)
 							delegatedModeControls.set(turnId, control)
@@ -7641,6 +7699,7 @@ export async function createAgentSession(
 									liveModeControls.delete(control)
 									delegationScopes.delete(turnId)
 									delegationLimits.delete(turnId)
+									delegationStartedAt.delete(turnId)
 									delegatedResumeHandlers.delete(turnId)
 									delegatedReviewAllowedCalls.delete(turnId)
 									delegatedModeControls.delete(turnId)
@@ -7992,6 +8051,7 @@ export async function createAgentSession(
 					// so it never spends a search to read a status or wait for a result.
 					const delegationBusy = delegationIsBusy({
 						hypermode: opts?.hypermode === true,
+						keyword: opts?.workflow === true || opts?.workflowGuidance === true,
 						liveAgents: subagentRuntime?.liveChildSessionIds().size ?? 0,
 						// Owners are read against every run (ownedBy forgets a run the
 						// registry no longer holds), then narrowed to the ones still running.

@@ -1,7 +1,8 @@
 /** Git checkout selection for a delegated child, resolved only when requested. */
 
 import { execFile } from 'node:child_process'
-import { mkdir, realpath } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { hostGitEnv } from '@namzu/sdk'
@@ -13,9 +14,45 @@ import type {
 	WorkspaceRef,
 	WorktreeHookHost,
 } from '@namzu/sdk'
-import { openManagedWorktrees } from '../worktrees/managed.js'
+import { type ManagedWorktrees, openManagedWorktrees } from '../worktrees/managed.js'
 
 const runFile = promisify(execFile)
+
+/** What a worktree is started from, as a spawn asked for it. */
+export interface WorktreeStart {
+	/** A commit, branch or tag to start from; `default` is the remote's default branch. */
+	readonly baseRef?: string
+	/** With no `baseRef`: start from the remote's default branch, not the folder's HEAD. */
+	readonly defaultBranch: boolean
+	/** Never contact the remote: read the default branch from the local record and the copy fetched last time. */
+	readonly offline?: boolean
+}
+
+/** Who made a worktree, written beside it so no checkout is left without an owner. */
+export interface WorktreeOwner {
+	readonly kind: 'subagent' | 'teammate'
+	/** The conversation that asked for it. */
+	readonly leadSessionId: string
+	/** The lead's turn, which a scheduled run's record names by its job. */
+	readonly turnId: string
+	readonly taskId: string
+	readonly agentId: string
+	/** A teammate's name and team. */
+	readonly name?: string
+	readonly team?: string
+	/** The commit the checkout started from. */
+	readonly base?: string
+}
+
+/** The file name of the record, inside the worktree's own Git admin folder. */
+export const WORKTREE_OWNER_FILE = 'namzu-owner.json'
+
+/** A name for a checkout and its branch: the same rule `namzu worktree` applies to its own. */
+export function worktreeNameProblem(name: string): string | undefined {
+	return /^[a-z0-9][a-z0-9-]{0,63}$/.test(name)
+		? undefined
+		: 'A worktree branch name must use 1–64 lowercase letters, digits or hyphens, and start with a letter or digit. The configured branch prefix is put in front of it.'
+}
 
 export class DelegatedWorktreeDriver {
 	readonly kind = 'git-worktree' as const
@@ -27,6 +64,7 @@ export class DelegatedWorktreeDriver {
 		worktreesDir: string
 		driver: WorkspaceBackendDriver
 		isGit: boolean
+		managed: ManagedWorktrees
 		hold: (label: string, holder: string, folder: string) => Promise<() => Promise<void>>
 	}>
 
@@ -65,6 +103,7 @@ export class DelegatedWorktreeDriver {
 					// Hooks first, the kernel's Git logic otherwise: one driver for both.
 					driver: managed.workspaceDriver,
 					isGit: managed.isGit,
+					managed,
 					hold: (label, holder, folder) => managed.hold(label, holder, folder),
 				}
 			})
@@ -80,6 +119,99 @@ export class DelegatedWorktreeDriver {
 	private say(cause: unknown): void {
 		if (this.hooks && cause instanceof Error && cause.name === 'WorktreeHookError') {
 			this.hooks.onNotice(cause.message)
+		}
+	}
+
+	/**
+	 * The commit a new worktree starts from, checked now so a spawn that names a bad ref stops with
+	 * a plain sentence before anything is made. `undefined` means the folder's own HEAD, as before.
+	 */
+	async resolveStart(start: WorktreeStart): Promise<string | undefined> {
+		const { sourceRoot, managed, isGit } = await this.open()
+		if (!isGit) return undefined
+		const named = start.baseRef?.trim()
+		if (named && named !== 'default') {
+			if (named.startsWith('-'))
+				throw new Error(`base_ref ${JSON.stringify(named)} is not a branch, tag or commit.`)
+			try {
+				const { stdout } = await runFile(
+					'git',
+					['-C', sourceRoot, 'rev-parse', '--verify', '--quiet', `${named}^{commit}`],
+					{ env: hostGitEnv() },
+				)
+				return stdout.trim()
+			} catch {
+				throw new Error(
+					`base_ref ${JSON.stringify(named)} is not a branch, tag or commit in this repository. Fetch it first, or name one that exists.`,
+				)
+			}
+		}
+		if (named === 'default' || start.defaultBranch) {
+			const point = await managed.defaultStartingPoint({ offline: start.offline === true })
+			if (point.fromHead)
+				throw new Error(
+					'This repository has no default branch to start from (no origin, or its default branch could not be read here). Name base_ref to say what the worktree starts from.',
+				)
+			return point.commit
+		}
+		return undefined
+	}
+
+	/**
+	 * A name for a checkout is free when no folder and no branch of that name exists. The kernel's driver
+	 * would take a finished checkout that already carries the branch for the one it just made, and two
+	 * teammates would share a folder; so a name in use is refused here, before anything is made.
+	 */
+	async assertNameFree(label: string): Promise<void> {
+		const { sourceRoot, worktreesDir, managed, isGit } = await this.open()
+		if (!isGit) return
+		const branch = managed.branchName(label)
+		const folder = resolve(worktreesDir, label)
+		let branchExists = false
+		try {
+			await runFile(
+				'git',
+				['-C', sourceRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
+				{ env: hostGitEnv() },
+			)
+			branchExists = true
+		} catch {
+			// No such branch.
+		}
+		if (branchExists || existsSync(folder))
+			throw new Error(
+				`The name ${JSON.stringify(label)} is already used by a worktree or branch (${branch}). Pick another branch name, or leave it out for a generated one.`,
+			)
+	}
+
+	/** The worktree's owner record: written where Git keeps the worktree's private files, so it never dirties the checkout and goes when the checkout does. */
+	async recordOwner(ref: WorkspaceRef, owner: WorktreeOwner): Promise<string | undefined> {
+		try {
+			const { stdout } = await runFile(
+				'git',
+				['-C', ref.meta.worktreePath, 'rev-parse', '--absolute-git-dir'],
+				{ env: hostGitEnv() },
+			)
+			const file = resolve(stdout.trim(), WORKTREE_OWNER_FILE)
+			await writeFile(
+				file,
+				`${JSON.stringify(
+					{
+						...owner,
+						branch: ref.meta.branch,
+						worktree: ref.meta.worktreePath,
+						pid: process.pid,
+						createdAt: new Date().toISOString(),
+					},
+					null,
+					2,
+				)}\n`,
+				{ mode: 0o600 },
+			)
+			return file
+		} catch {
+			// A record that cannot be written never fails the child: the checkout works in full.
+			return undefined
 		}
 	}
 

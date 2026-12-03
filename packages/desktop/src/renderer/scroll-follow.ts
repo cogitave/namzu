@@ -68,9 +68,11 @@ export function createReaderInput(ttl = 300, now: () => number = Date.now): Read
 			held = true
 			last = now()
 		},
+		// Only the end of a scrollbar press is the reader's: a pointer that comes up elsewhere (a click
+		// on a card's button) must not mark the scroll of the card closing under it as theirs.
 		release() {
+			if (held) last = now()
 			held = false
-			last = now()
 		},
 		recent() {
 			return held || now() - last <= ttl

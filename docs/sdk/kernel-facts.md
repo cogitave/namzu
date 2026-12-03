@@ -234,7 +234,15 @@ the app starts relying on is recorded for the guard below. It records, as read f
 - a digest per exported shape of the small files the application mirrors by hand (`shapes`):
   `src/terminal/protocol.ts`, `src/commands/desktop-usage-feed.ts` (the notification and its shape),
   `src/commands/desktop-outcome-feed.ts`, `src/commands/desktop-host-schedule.ts` (the answers to the four `namzu/schedule/*` reads) and `src/config/hooks-report.ts` (the answer to `namzu/hooks/list`,
-  versioned by `HOOKS_REPORT_VERSION`; a field added to it only needs the new digest recorded).
+  versioned by `HOOKS_REPORT_VERSION`; a field added to it only needs the new digest recorded);
+- the closed sets of string values a reply or notification carries and a Desktop reader compares against a
+  fixed list (`enums`): a task's status, an undo turn's status, a file's undo action, reason and result, a
+  provider's state and how it is connected, a Pal inbox message's phase and source, a live input's status, a
+  saved memory's origin and state, an extension's state, a hook's state, origin and type, the engine browser's
+  state, a scheduled job's state and who paused it, the schedule service's status, a changed file's status and a
+  background job's status. Each key is `<method or notification>.<field path>`; `engine` names the source the members are read from; `members`
+  is what that source holds; `tolerated` maps a member the reader deliberately does not handle to the reason
+  its fallback is right.
 
 The speech runtime runs inside the application and hands the kernel nothing, so it has no row.
 
@@ -257,6 +265,51 @@ builds it (`desktopServerExtensions` is the one place the table is assembled) an
 - each mirrored shape matches its recorded digest. The digest is taken over the printed declaration with
   comments and formatting removed, so a comment or a formatting edit does not move it, and a changed member or
   a renamed constant does.
+
+- each recorded closed set still has exactly the members recorded. The members are read from the engine's
+  own declaration by `src/__fixtures__/enum-members.ts` (a type alias or interface property, following an
+  alias into the file it imports), so there is no hand-typed copy to drift. A value the engine writes inline
+  gets a named type where the payload is built (the Pal inbox source is `PalInboxSourceKind` in
+  `src/pals/desktop-communication.ts`, which each payload site `satisfies`): a value written at a site that is not
+  in the type fails to compile, and a member added to the type fails the test below. A member added or removed
+  fails with the field, the source and what to do.
+
+`packages/desktop/src/main/desktop-contract-enums.test.ts` is the other half. For each recorded set it sends
+every member through the Desktop reader in an otherwise valid payload: the reader must return the member as
+itself, or the member must be listed under `tolerated` and the reader must be seen to fall back for it (a stale
+`tolerated` entry fails too). It also sends a value that is in no list and requires that it does not come back
+as itself, so a reader that passed any string through cannot satisfy the first check. A new engine member
+therefore fails the engine test until it is recorded, and then fails the Desktop test until a reader handles it
+or the inventory tolerates it, with a reason.
+
+The map is not complete, and it was found by searching the readers, so it may miss a set. These closed sets are
+read by Desktop and are **not** recorded, so a new member of any of them is not caught by either test:
+
+- MCP server states and origins (`MCP_STATES`, `MCP_ORIGINS` in `src/main/operator.ts`, inside a private reader);
+- the Pal inbox start state and the other Pal communication fields besides the two recorded;
+- extension pages and slots (`src/shared/extension-ui.ts`), and an extension's licence kind, indicator level and
+  background hosting (`src/shared/extensions-view.ts`);
+- the context panel's `measuredBy`, `source` and `stored` (`src/shared/context-protocol.ts`) and the usage
+  notification's `contextMeasuredBy` and `compaction` (`src/shared/usage-protocol.ts`);
+- a scheduled job's active run status, kind and workspace, and a history entry's kind
+  (`src/shared/schedule-protocol.ts`), and the creation card's fields (`src/shared/question-protocol.ts`);
+- the Customize screens' catalogue states, scopes, layouts, phases and per-action outcomes
+  (`src/shared/customize-protocol.ts`), and the settings catalogue's `confirmWhen`, `turnedOffBy` and `source`
+  (`src/shared/config-settings-protocol.ts`);
+- the engine answers read in `src/main/operator.ts` that are checked inline: a request result's status and
+  cause, the model list view state, an input's window kind, the project compare operation
+  (`src/main/project-compare.ts`) and the Pal computer outcome (`src/main/pal-computer-lines.ts`);
+- the outcome verdicts (`src/shared/outcome-protocol.ts`) and the terminal view's effort and engine ids
+  (`src/shared/terminal-view.ts`);
+- a history turn's status and a history tool call's status (`src/shared/history-work.ts`), a saved memory
+  change's outcome (`readSavedMemoryOutcome` in `src/shared/memory-protocol.ts`), a pull request's review state
+  (`src/main/operator.ts`), a model's group (`src/main/model-list-store.ts`), a file tool's write operation
+  (`WRITE_OPERATIONS` in `src/shared/tool-facts.ts`) and the effort lists in `src/main/operator.ts`.
+
+Some of these are read inside a function with no small reader to call, some are values Desktop writes back
+rather than ones the engine sends, and some have a small reader and simply are not recorded yet. Recording one
+means giving it a reader the test can call (if it has none), adding it to `enums` with its engine source, and a
+probe in `desktop-contract-enums.test.ts`.
 
 A failure states the rule: breaking for an already installed application means raise `DESKTOP_CONTRACT` (and
 record it in the inventory); additive means record the new value in the inventory. The failure prints the new
@@ -284,4 +337,5 @@ or a plain node. `desktop` is a silent kind: nothing is checked, announced or re
 | An unstamped format an older kernel would misread or overwrite | raise `DATA_EPOCH`; add a stamp in a later change |
 | Removed or renamed a method, notification or flag in `inventory.json` | raise `DESKTOP_CONTRACT` and record it; changeset says what an installed app must do |
 | Added a method, group or notification the app will use later | record it in `inventory.json` |
+| Added a member to a closed set the app reads (`enums`) | record it; teach the Desktop reader or list it under `tolerated` with the reason |
 | Changed a mirrored shape | if the installed app's copy would reject it, raise `DESKTOP_CONTRACT`; record the digest |

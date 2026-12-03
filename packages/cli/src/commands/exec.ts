@@ -30,6 +30,7 @@ import {
 	sessionOptionsFromConfig,
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
+import { unattendedTeams } from '../integrations/teams/unattended.js'
 
 import {
 	BOOT_EVENT_NAMES,
@@ -534,6 +535,18 @@ async function execPrint(
 		rules: browserRun ? browserRun.rules : permissions.rules,
 		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(refusedTools.length > 0 ? { withheldTools: refusedTools } : {}),
+		// `--teams`, the setting or NAMZU_TEAMS start teammates here too; a teammate's ask is decided by
+		// this run's permission mode and rules, as a sub-agent's is, since nobody is here to answer.
+		...(ctx.bare
+			? {}
+			: {
+					teams: unattendedTeams({
+						config: () => ctx.config.teams,
+						withheld: refusedTools,
+						who: 'This run',
+						howToAllow: 'Remove the rule that refuses them to use teammates.',
+					}),
+				}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
 		...(run.onlyTools ? { onlyTools: run.onlyTools } : {}),

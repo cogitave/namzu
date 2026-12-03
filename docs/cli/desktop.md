@@ -891,6 +891,49 @@ reason. Only the main process's typed selection invalidation receives this
 classification; connection, project, authorization and provider failures remain
 errors, including wire errors with a matching name or message.
 
+An expected condition that the person is told in words (a conversation that moved or changed, a
+tab not open here, a project not yet trusted, a window that is closing, a Pal that is busy with a change)
+is thrown by the main process as `ExpectedHostAnswer` (`src/shared/expected-host-answer.ts`). The handler
+wrapper answers it as an envelope `{ __namzuExpectedHostAnswer: true, message }` instead of rejecting,
+so Electron prints no "Error occurred in handler" line, and the preload turns the envelope back into an
+`Error` with the same message, so the renderer code and the sentence do not change. The diagnostics file
+records it as `ipc_expected` at INFO. A real fault (an unreadable engine answer, a disk error, a
+malformed request) is still a plain `Error`, still rejects and is still logged as `ipc_failed`; the
+end-to-end log check stays strict about it. An end-to-end test (`e2e/ipc-expected-answers.test.mjs`)
+proves it through the real `ipcMain.handle`: two refusals reach the window with their usual sentence and no
+handler-error line, the diagnostics file holds `ipc_expected` for each, and a malformed request still
+rejects and is still logged.
+
+Answered as an expected condition: the conversation, project, Pal and attachment state refusals in the
+operator ("Open this conversation first.", "Trust this folder first.", "Wait for this Pal's changes to
+finish.", "That conversation is not open.", "Stop this conversation's active work before ..."); the
+workspace refusals while a tab moves or a window closes; every confirmation that expired; the Pal
+communication refresh prompts; the terminal ones ("That terminal is not open."); a folder that has gone;
+the limits a person reaches in normal use (a message that is too long, a full queue or draft store, more
+than eight attachments, a file that is empty, too big or cannot be attached); what this computer lacks
+(no editor, browser pane, terminal or program for a file); a Pal computer's setup preconditions; a
+project that is still connecting or has background work when it is removed; the voice and listening
+preconditions (consent, setup, a closed session); and a missing engine capability ("Update Namzu ...").
+Two cases that look alike are kept apart. The recording sheet's Send after its recording expired or was
+discarded ("Your recording expired before it was sent. Record again.") and a second start while one runs
+("A recording is already running.") answer as expected conditions; the recording's own faults still fail:
+a picture that cannot be taken (`The screen could not be captured.`, which the recorder counts and reports
+as "Screenshots are failing." after three in a row, so no handler sees it), a window that cannot be hidden
+from the pictures (returned to the chooser as its failed answer) and a malformed `recordingStart` request
+("Invalid recording request."). A reply that was replaced while it waited to start ("Speech request was
+superseded.", from `localSpeechSpeak`) answers as an expected condition; the window already drops it, and the
+install errors that `local-speech.ts` compares are matched by the shared constants `VOICE_NEEDS_PYTHON` and
+`VOICE_PARTIAL_FILES`, not by loose text. The engine-update check under `src/main/kernel/` never rejects (it
+returns a `CheckResult`), and the extension page bridge answers the page itself, so neither reaches a
+registered handler.
+
+Still rejects, and is still logged: input and ownership checks ("Invalid ...", "Unknown ...", a window
+acting on something that is not its own), an answer from the engine this app cannot read, an engine action
+that was not confirmed or a failed read or write (the saved-data validation, a trusted-folders list that cannot
+be read or written, a voice download or removal that fails, the operating system failing to open a folder or
+page), and storage faults. A trusted-folders list another window is saving, and removing the voice while it is
+still downloading, answer as expected conditions.
+
 Each file is bounded to 512 KiB; rotation retains one previous file. A burst
 above 200 records of one event per second produces one rate-limit record, then resumes in
 the next second. Files/directories request owner-only POSIX permissions;
@@ -945,7 +988,7 @@ reconnects it through the same path as the banner's Reconnect. Pal and chat
 workspaces keep their previous failure handling. The main process still trusts
 nothing early. [Proof](../../research/project-connecting-20261008/README.md).
 
-**Going back to a project by its name.** Clicking a project's name in the sidebar shows the empty conversation kept for it. That conversation may be a tab behind another one, or no tab at all once a newer conversation replaced it (a hidden strip closes the empty one). The pane brings it to the front first (`bringDraftToFront`: it joins the pane as a tab, or is activated if it is already one) and closes the tabs it replaces as a sidebar row would. The message box is off while the tab in front is a different conversation from the one shown, so without this step a project opened by its name after a new conversation in it could not be typed in. Proof: `e2e/ux-first-run-project-typing.test.mjs` (a first run, each way a project is added, with the tab strip hidden and shown).
+**Going back to a project by its name.** Clicking a project's name in the sidebar shows the empty conversation kept for it. That conversation may be a tab behind another one, or no tab at all once a newer conversation replaced it (a hidden strip closes the empty one). The pane brings it to the front first (`bringDraftToFront`: it joins the pane as a tab, or is activated if it is already one) and closes the tabs it replaces as a sidebar row would. The message box is off while the tab in front is a different conversation from the one shown, so without this step a project opened by its name after a new conversation in it could not be typed in. Proof: `e2e/ux-first-run-project-typing.test.mjs` (a first run, each way a project is added, with the tab strip hidden and shown). Right after a restart the project row is drawn a little before the project's conversations are listed (the catalogue can read as ready from an empty project list); a click in that gap used to find no untouched conversation and made another one. `createProjectDraft` now waits (`catalogue-wait.ts`) until the catalogue was read for the projects now known. `e2e/ux-sidebar-tabs-terminals.test.mjs` clicks the row at once after a relaunch and expects the tab count not to grow. The conversation listing that fills the catalogue must end in a state that renders no further: a read that learned nothing (no project read, a list outcome already recorded) hands React the same catalogue and the same outcome map, because `mergeConversationCatalogues` and `noteListing` once built a new array and a new map every time. While a start was still reading its first project and a tab was not yet in the catalogue, the listing read nothing, answered with new state, rendered, and ran again until React stopped it with "Maximum update depth exceeded" (minified: error #185), which showed in the end-to-end flow `a split made in a narrow window stacks instead of overflowing` when the window was slow. Proof: `mergeConversationCatalogues` returns its input when nothing changed (`pal-navigation.test.ts`).
 
 Folder access is asked inside the app, never in a native message box. A folder
 chosen in the app's own folder picker is trusted by the main process right after
@@ -998,7 +1041,7 @@ answer can reach the asking window before the connection event main sent while o
 and the window keeps the view of the last event it applied. **Cancel** adds nothing. A known
 untrusted folder with such settings answers its confirmation with a token the
 same way, and a broad folder keeps the broad dialog. An ordinary folder is
-still trusted at once.
+still trusted at once. The project's first conversation is made right after the answer, and the message box stays disabled until it is in front, so a message cannot be sent into a conversation that is about to be replaced and its permission card is never left in a tab behind.
 
 A folder that was trusted but whose automatic settings have changed since asks
 again on its next connect; see
@@ -1159,7 +1202,7 @@ A conversation window spends 36 px on one bar (the same height as the strip of t
 
 With the strip hidden, every way of moving still works:
 
-- A sidebar row, and the New conversation button, open their conversation in place of the one in front. The tabs behind it are closed (closing a tab never stops or deletes its conversation), except a tab holding an unsent draft or attachments, which stays in the pane. `tabsReplacedOnOpen` names what is closed; terminals and a Pal's tab are never closed this way.
+- A sidebar row, and the New conversation button, open their conversation in place of the one in front. The tabs behind it are closed (closing a tab never stops or deletes its conversation), except a tab holding an unsent draft or attachments, which stays in the pane. `tabsReplacedOnOpen` names what is closed; terminals and a Pal's tab are never closed this way. Two flows that name the same older tab (a new conversation and a sidebar click in quick succession) leave it to the first (`retireStaleTabs`), and a tab the pane no longer holds is neither read nor closed, so the host is never asked about a conversation that has already left the window.
 - Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 to 9, the File menu's Next tab and Previous tab and the palette's tab commands step through the conversation in front (or the one behind a terminal that is in front), the open terminals, and every blank conversation kept open for unsent work (`visibleChordTabs`). A blank conversation has no sidebar row, so without this its draft or attachment could not be reached; the bar says so with an **Unsent drafts** button (a pencil and the count) that lists them and opens one. A user's saved tabs from the previous version have sidebar rows and are not stepped through. Ctrl+W (Ctrl+F4 in a terminal) and Close tab close the one in front.
 - A terminal opened from the bar stays a tab of the pane; the bar's terminal button lists the open terminals and the conversation, and the bar names the terminal while one is in front.
 - New conversation is the sidebar's button, Ctrl+N and the palette. The strip's "+" menu entries (conversation or terminal to the right or below, new window) remain in the palette and in the conversation's actions.
@@ -3439,7 +3482,7 @@ requests `branches`, `commits`, `changes` and `diff`): only for a trusted, ordin
 holds, with no shell and no repository hook, a timeout and an output cap; a branch or commit from the renderer is
 checked before it reaches git (a name of letters, digits, `.`, `_`, `/` and `-`, never starting with `-` or
 holding `..`; a hash of 7 to 40 hex characters), and a path is confined to the project folder and refused if it
-reaches `.git`. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
+reaches `.git`. Each git call has its own 10-second bound; one that is killed by it is answered as `{ op: 'slow' }`, not thrown (an expected condition for a large repository or a busy machine, and a rejected handler is logged as a host error), and the renderer (`compare-reply.ts`) turns it back into the failure the pane always showed: "Reading the changes took too long.", asked again on the next refresh. A bad request or a git fault still throws. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
 project) shows the conversation's own edits under the chip "Conversation edits", and the menu has that one row.
 Where the app has no `projectCompare` (the browser preview), the pane keeps to the host's Uncommitted changes.
 
@@ -4129,7 +4172,8 @@ and no resize rewrites the layout.
 - **Folding and the overlay.** Under 920 px every pane stacks in the one column, in the opening order. Under 640 px
   no column fits, so one pane at a time lies over the conversation under a **Back to conversation** row; the
   conversation stays mounted with its scroll and its composer. This is the only state where the conversation is
-  covered.
+  covered. A pane button for a pane that is open but behind the one in front brings it forward instead of closing
+  it, and a button that opens a pane puts it in front; only the pane in front closes on its button.
 - **Dividers** are a 1 px line with a 7 px zone: conversation to first column, column to column, pane to pane. They
   drag, double click puts the equal share back, and the arrow keys move them 16 px.
 - **Maximise** makes one pane fill the workspace (the conversation is hidden, not removed); the pane's header then
@@ -4163,7 +4207,7 @@ and no resize rewrites the layout.
   project, so a terminal restored from an earlier run shows beside its own project and no other; opening the pane
   with no running terminal for the project starts a fresh one, and an ended one stays for its Close and Restart.
   Closing the pane only hides it: its shells keep running, and pressing the button again shows the one that was in
-  front (`chooseTerminalForPane` in `terminal-pane-choice.ts`). Only the pane's "+" starts another shell; a second
+  front (`chooseTerminalForPane` in `terminal-pane-choice.ts`). The pane's shell joins the group behind the tab in front in one change (`background` on the open request, `keepFront` in the workspace), so the conversation never loses the front. Only the pane's "+" starts another shell; a second
   press before the first shell is listed does not start one either.
   In a narrow pane the ended note's words wrap above its two buttons.
 - **Long lines** wrap by default in the Changes pane's diff ("Word wrap" is checked in its View menu, and can be
@@ -4249,6 +4293,8 @@ What it enforces, in this order, on every call (tested in `agent-pane-relay.test
 3. **An allowlist of methods** (`method-refused`): the page, runtime, DOM, emulation, log and accessibility domains a driver needs, the input methods that act on a page (keys, mouse, touch, text, gestures, drag), the network's request lifecycle, request interception and the child-session subset of Target. Refused inside that: cookies in any form, storage, IndexedDB, the cache, downloads (`setDownloadBehavior`), the user-agent override, loading a URL by itself (`Network.loadNetworkResource`), body streams, `Browser.*` except `getVersion`, `Target.createTarget` and the rest of Target, `Debugger`, `Tracing`, `SystemInfo`, `Security`, `IO`, and reading a file by its path (`DOM.getFileInfo`; `DOM.setFileInputFiles` and the `files` of `Input.dispatchDragEvent` only for files inside the work folder; an input method not listed is refused).
 4. **The address policy** (`address-refused`). `Page.navigate`, and a request continued to another address, pass the same rules as an address the person types (http and https; `file:` only inside the conversation's work folder, dots resolved) plus the site rules from `open`. The address sent on is the resolved one. A programmatic navigation does not always raise `will-navigate`, so the relay checks it itself; the session's request filter (files outside the work folder, and the site rules for pages and frames) stays underneath as a backstop.
 5. **Size** (`too-large`): 1 MiB for a request, 4 MiB for a result. A screenshot over the limit is scaled down and re-encoded (a PNG stays a PNG); any other oversize answer is refused. At most 64 calls wait at once per conversation, and a call the page never answers ends with `timeout` (30 s for a screenshot, 60 s otherwise).
+
+**A picture of a hidden tab.** An agent's tab is attached to the window but hidden, and Chromium's own `Page.captureScreenshot` of a hidden view waits for a frame it does not produce: the first one answers after about four seconds and the next ones not at all. The relay therefore answers a top-level `Page.captureScreenshot` of PNG or JPEG (the viewport, or a `clip` at scale 1) through Electron's `webContents.capturePage` with `stayHidden` and `stayAwake`, which shows nothing to the person and takes no focus. WebP, `captureBeyondViewport`, a scaled clip and a call to a child session stay protocol calls. A view that has never made a frame can refuse its first capture at once (`UnknownVizError`); the relay asks again twice, and if the view still gives nothing it shows the view at its own size with only its top-left pixel inside the window, in the bottom-right corner (on a machine that draws with software only, a view wholly outside the window or hidden was seen to give no frame, and this is the attempt to have one drawn; the window clips the rest, so what a person can see of it is one pixel for the length of the capture; the window's children keep their order, and focus and the active tab do not move), waits there until the page has drawn two frames or half a second has passed, asks up to three more times, and puts the view back hidden at its size. A picture that fails says in its message how many tries each mode took, where the call ended and the last refusal (`picture tries: hidden 3, in the corner 3, ended while corner, last refusal: UnknownVizError`). A tab the person is looking at is never moved. A picture that does not come within 30 seconds, or comes back empty, fails with `timeout` or `cdp-error`, and the view is put back hidden either way, unless the person has put the tab on screen meanwhile.
 
 Events the page raises are filtered to the domains the driver uses; network body events (`dataReceived`), socket frames and the `*ExtraInfo` events are dropped, and `Cookie` and `Set-Cookie` headers are removed from the rest: in network events (the request, the response and the response a redirect answered with) and in the interception events (`Fetch.*`, both the header map and the `[{name, value}]` list). A page's HttpOnly cookie therefore never reaches the agent. A request's body (`postData`, `postDataEntries`) is removed from every network and interception event the same way and the event says `hasPostData: true`, so a password a person submits never reaches the engine.
 
@@ -5388,7 +5434,7 @@ name loses a letter.
 Closing the last window on Windows or Linux, or quitting, while a reply runs asks "A reply is
 still running" with **Keep working** (the default) and **Quit and stop**; replies that were
 running are marked `closedWhileRunning` in the saved conversation, and the next launch ends
-that conversation with "Stopped because Namzu was closed." until a new message is sent.
+that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`) or went away first and the next start closed the turn as failed (`error`): the closing, not the engine's timing, is what the person is told.
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
 with the line "This sends a new message. The stopped reply cannot be resumed." The engine can retry only a

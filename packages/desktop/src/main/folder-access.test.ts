@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { ProjectView } from '../shared/protocol.js'
 import {
 	type BroadFolderEnv,
@@ -179,6 +180,7 @@ describe('FolderAccess', () => {
 		const home = await access.picked('w1', 'C:\\Users\\arda')
 		const token = home.broadFolder?.token
 		await expect(access.admit('w2', token)).rejects.toThrow(/expired/)
+		await expect(access.admit('w2', token)).rejects.toBeInstanceOf(ExpectedHostAnswer)
 		await expect(access.admit('w1', token)).rejects.toThrow(/expired/)
 		const again = await access.picked('w1', 'C:\\Users\\arda')
 		advance(5 * 60_000 + 1)
@@ -208,6 +210,10 @@ describe('FolderAccess', () => {
 	})
 	it('rejects an unknown project', async () => {
 		await expect(setup().access.confirm('w1', 'nope')).rejects.toThrow(/Unknown project/)
+		// A fault, not an expected answer: it stays a plain rejection.
+		await expect(setup().access.confirm('w1', 'nope')).rejects.not.toBeInstanceOf(
+			ExpectedHostAnswer,
+		)
 	})
 })
 

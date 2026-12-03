@@ -28,6 +28,7 @@ import { type BrowserPaneRequest, readBrowserRequest } from '../shared/browser-p
 import type { CommitRequestView } from '../shared/commit-protocol.js'
 import { UNAVAILABLE_ENGINE_VIEW } from '../shared/engine-delivery-protocol.js'
 import { readEngineUpdateRequest } from '../shared/engine-update-protocol.js'
+import { ExpectedHostAnswer, answerExpected } from '../shared/expected-host-answer.js'
 import { readBounds, readExtensionId, readPageId, readTheme } from '../shared/extension-ui.js'
 import { EXTENSION_BRIDGE_METHODS } from '../shared/extensions-view.js'
 import { type OsState, trayName } from '../shared/os-state.js'
@@ -194,6 +195,7 @@ import { trayRepresentations, trayTheme } from './tray-icons.js'
 import { paintTestMark } from './tray-mark.js'
 import { EngineTrustList } from './trust-list.js'
 import { TrustedFolderStore, createFolderTrustGuard } from './trusted-folders.js'
+import { unsentOfTab } from './unsent-tab.js'
 import { clearInstalledPending } from './updater-cache.js'
 import {
 	type AutoUpdaterLike,
@@ -402,9 +404,11 @@ const localSpeech = new LocalSpeechService({
 /** The window is open, writable, not closing, and (when named) owns the conversation. */
 function assertWindowOwner(windowId: string, sessionId?: string): void {
 	const window = windows.entries().find(([id]) => id === windowId)?.[1]
-	if (!window || window.isDestroyed()) throw new Error('This speech window has closed.')
+	if (!window || window.isDestroyed())
+		throw new ExpectedHostAnswer('This speech window has closed.')
 	workspace.assertWindowWritable(windowId)
-	if (workspace.view(windowId).closingWindow) throw new Error('This speech window is closing.')
+	if (workspace.view(windowId).closingWindow)
+		throw new ExpectedHostAnswer('This speech window is closing.')
 	if (sessionId !== undefined) workspace.assertOwner(windowId, sessionId)
 }
 const localSpeechRouting = new LocalSpeechRouting(localSpeech, {
@@ -1415,7 +1419,7 @@ async function openDataFolder(kind: unknown): Promise<void> {
 	const folders = dataFolders()
 	if (typeof kind !== 'string' || !Object.hasOwn(folders, kind)) throw new Error('Unknown folder.')
 	const failure = await shell.openPath(folders[kind as DataFolderKind])
-	if (failure) throw new Error('This folder does not exist yet.')
+	if (failure) throw new ExpectedHostAnswer('This folder does not exist yet.')
 }
 function register(): void {
 	let sequence = 0
@@ -1487,7 +1491,6 @@ function register(): void {
 		['setConversationPinned', 0],
 		['forkConversation', 0],
 		['writeTerminal', 0],
-		['resizeTerminal', 0],
 	])
 	const catalogueActions = new Set([
 		'renameConversation',
@@ -1533,52 +1536,55 @@ function register(): void {
 		action: (context: WindowContext, args: unknown[]) => unknown,
 	) => {
 		ipcMain.handle(`namzu:${name}`, (event, ...args) =>
-			observeDesktopIpc(
-				diagnostics,
-				name,
-				() => {
-					const context = windows.authenticate(event, page)
-					const writeIndex = writeOwners.get(name)
-					if (writeIndex !== undefined || globalWrites.has(name))
-						workspace.assertWindowWritable(context.id)
-					if (globalWrites.has(name) && workspace.view(context.id).closingWindow)
-						throw new Error('This window is preparing to close.')
-					const readIndex = readOwners.get(name)
-					const owner = args[writeIndex ?? readIndex ?? -1]
-					const projectOwner = projectDraftOwner(owner)
-					if (projectOwner?.workspace) {
-						if (projectOwner.workspace.windowId !== context.id)
-							throw new Error('This draft belongs to another window.')
-						workspace.assertProjectDraft(
-							context.id,
-							projectOwner.workspace.groupId,
-							writeIndex !== undefined,
-						)
-					}
-					// A sidebar row has no tab anywhere. Only a tab in another window makes these
-					// actions that window's to take; the operator adopts a tab-less conversation.
-					const catalogueOnly =
-						catalogueActions.has(name) &&
-						typeof owner === 'string' &&
-						!locateWorkspaceTab(workspace.snapshot(), owner)
-					if (
-						owner !== undefined &&
-						!catalogueOnly &&
-						!(typeof owner === 'string' && owner.startsWith('project:'))
-					) {
-						if (writeIndex !== undefined) workspace.assertOwner(context.id, owner)
-						else if (readIndex !== undefined) workspace.assertReadable(context.id, owner)
-					}
-					if (name === 'moveAttachments') workspace.assertOwner(context.id, args[1])
-					return action(context, args)
-				},
-				++sequence,
-			).catch((error: unknown) => {
-				// A request still in flight when the app begins to quit is refused by the layer below;
-				// nobody is left to read the refusal, and Electron would print it as a handler error.
-				if (quitting && isQuitRefusal(error)) return undefined
-				throw error
-			}),
+			// An expected condition answers as a value, so Electron logs no handler error.
+			answerExpected(
+				observeDesktopIpc(
+					diagnostics,
+					name,
+					() => {
+						const context = windows.authenticate(event, page)
+						const writeIndex = writeOwners.get(name)
+						if (writeIndex !== undefined || globalWrites.has(name))
+							workspace.assertWindowWritable(context.id)
+						if (globalWrites.has(name) && workspace.view(context.id).closingWindow)
+							throw new ExpectedHostAnswer('This window is preparing to close.')
+						const readIndex = readOwners.get(name)
+						const owner = args[writeIndex ?? readIndex ?? -1]
+						const projectOwner = projectDraftOwner(owner)
+						if (projectOwner?.workspace) {
+							if (projectOwner.workspace.windowId !== context.id)
+								throw new ExpectedHostAnswer('This draft belongs to another window.')
+							workspace.assertProjectDraft(
+								context.id,
+								projectOwner.workspace.groupId,
+								writeIndex !== undefined,
+							)
+						}
+						// A sidebar row has no tab anywhere. Only a tab in another window makes these
+						// actions that window's to take; the operator adopts a tab-less conversation.
+						const catalogueOnly =
+							catalogueActions.has(name) &&
+							typeof owner === 'string' &&
+							!locateWorkspaceTab(workspace.snapshot(), owner)
+						if (
+							owner !== undefined &&
+							!catalogueOnly &&
+							!(typeof owner === 'string' && owner.startsWith('project:'))
+						) {
+							if (writeIndex !== undefined) workspace.assertOwner(context.id, owner)
+							else if (readIndex !== undefined) workspace.assertReadable(context.id, owner)
+						}
+						if (name === 'moveAttachments') workspace.assertOwner(context.id, args[1])
+						return action(context, args)
+					},
+					++sequence,
+				).catch((error: unknown) => {
+					// A request still in flight when the app begins to quit is refused by the layer below;
+					// nobody is left to read the refusal, and Electron would print it as a handler error.
+					if (quitting && isQuitRefusal(error)) return undefined
+					throw error
+				}),
+			),
 		)
 	}
 	const handle = (name: string, action: (...args: never[]) => unknown) =>
@@ -1625,7 +1631,8 @@ function register(): void {
 		let size: { width: number; height: number } | undefined
 		if (action.kind === 'move') {
 			const target = windows.entries().find(([windowId]) => windowId === action.targetWindowId)?.[1]
-			if (!target || target.isDestroyed()) throw new Error('The destination window is unavailable.')
+			if (!target || target.isDestroyed())
+				throw new ExpectedHostAnswer('The destination window is unavailable.')
 			const [width, height] = target.getContentSize()
 			size = { width, height: Math.max(1, height - 32) }
 			if (action.size && Number.isFinite(action.size.width) && Number.isFinite(action.size.height))
@@ -1766,7 +1773,9 @@ function register(): void {
 		workspace.assertProjectDraft(windowId, request.groupId)
 		const result = await terminals.open(request)
 		try {
-			workspace.open(windowId, result.terminal.id, request.groupId)
+			workspace.open(windowId, result.terminal.id, request.groupId, {
+				keepFront: request.kind === 'shell' && request.background === true,
+			})
 		} catch (error) {
 			await terminals.close(result.terminal.id)
 			throw error
@@ -1874,7 +1883,7 @@ function register(): void {
 	)
 	handleWindow('stageSkills', ({ id }, paths: unknown, projectId?: string) => {
 		const taken = skillPaths.take(id, paths)
-		if ('error' in taken) throw new Error(taken.error)
+		if ('error' in taken) throw new ExpectedHostAnswer(taken.error)
 		return operator.stageSkills(taken.paths, projectId)
 	})
 	handle('installSkills', (change: unknown, projectId?: string) =>
@@ -1919,7 +1928,7 @@ function register(): void {
 	)
 	handleWindow('stagePlugin', ({ id }, path: unknown, opId?: unknown, projectId?: string) => {
 		const taken = skillPaths.takePlugin(id, path)
-		if ('error' in taken) throw new Error(taken.error)
+		if ('error' in taken) throw new ExpectedHostAnswer(taken.error)
 		return operator.stagePlugin(taken.path, opId, projectId)
 	})
 	handle('previewMarketplace', (source: unknown, projectId?: string) =>
@@ -2195,7 +2204,9 @@ function register(): void {
 	handleWindow('restoreProject', async ({ id: windowId }, token: string) => {
 		const path = readdTokens.take(token, windowId)
 		if (!path)
-			throw new Error('Adding it back expired. Use Add new project to choose the folder again.')
+			throw new ExpectedHostAnswer(
+				'Adding it back expired. Use Add new project to choose the folder again.',
+			)
 		const project = await folderAccess.picked(windowId, path)
 		saveProjects()
 		return project
@@ -2304,7 +2315,7 @@ function register(): void {
 	handle('readSessionOutput', (id: string, path: string) => operator.readSessionOutput(id, path))
 	handleWindow('browserPane', ({ id }, sessionId: string, request: BrowserPaneRequest) => {
 		const host = browserPanes.get(id)
-		if (!host) throw new Error('The browser is not available here.')
+		if (!host) throw new ExpectedHostAnswer('The browser is not available here.')
 		const read = readBrowserRequest(request)
 		// The person's take-over and hand-back go through the relay, which tells the engine.
 		if (read.kind === 'takeover') agentPaneRelay.takeOver(sessionId, read.tabId)
@@ -2439,7 +2450,7 @@ function register(): void {
 	handleWindow('locateProject', async ({ id: windowId, window }, id: string) => {
 		if (!window) return null
 		const missing = operator.missingProject(id)
-		if (!missing) throw new Error('This project is no longer waiting for its folder.')
+		if (!missing) throw new ExpectedHostAnswer('This project is no longer waiting for its folder.')
 		const picked = await dialog.showOpenDialog(window, {
 			title: `Find the folder for \u201c${missing.name}\u201d`,
 			properties: ['openDirectory'],
@@ -2507,7 +2518,7 @@ function register(): void {
 		try {
 			let read = conversationReads.get(id)
 			if (read && read.projectId !== project)
-				throw new Error('This conversation belongs to another project.')
+				throw new ExpectedHostAnswer('This conversation belongs to another project.')
 			if (!read) {
 				const promise = operator.openConversation(project, id).finally(() => {
 					if (conversationReads.get(id)?.promise === promise) conversationReads.delete(id)
@@ -2571,7 +2582,8 @@ function register(): void {
 	const choosingFiles = new Set<string>()
 	handleWindow('pickAttachments', async ({ id: windowId, window }, owner: string) => {
 		operator.attachments(owner)
-		if (choosingFiles.has(windowId)) throw new Error('Finish choosing files before adding more.')
+		if (choosingFiles.has(windowId))
+			throw new ExpectedHostAnswer('Finish choosing files before adding more.')
 		choosingFiles.add(windowId)
 		try {
 			const picked = await dialog.showOpenDialog(window, {
@@ -2656,6 +2668,21 @@ function register(): void {
 			operator.undoTurn(id, turnId, planToken, options),
 	)
 	handle('draft', (id: string) => operator.draft(id))
+	// Not in `readOwners`: a tab this window no longer has is answered `gone`, not refused.
+	handleWindow('unsentOfTab', ({ id: windowId }, tabId: unknown) =>
+		unsentOfTab(tabId, {
+			holds: (id) => {
+				try {
+					workspace.assertReadable(windowId, id)
+					return true
+				} catch {
+					return false
+				}
+			},
+			draft: async (id) => operator.draft(id),
+			attachments: async (id) => operator.attachments(id),
+		}),
+	)
 	handle('saveDraft', (id: string, draft: string) => operator.saveDraft(id, draft))
 	handle('draftSettings', (owner: string) => operator.draftSettings(owner))
 	handle('saveDraftSettings', (owner: string, value: DraftSettings) =>
@@ -3013,7 +3040,10 @@ function updateTerminalProject(preferred: string | undefined): string {
 		.listProjects()
 		.filter((item) => item.status === 'ready' && item.trusted && !item.palId && !item.isChat)
 	const chosen = usable.find((item) => item.id === preferred) ?? usable[0]
-	if (!chosen) throw new Error('Open a trusted folder in Namzu first, or run the command yourself.')
+	if (!chosen)
+		throw new ExpectedHostAnswer(
+			'Open a trusted folder in Namzu first, or run the command yourself.',
+		)
 	return chosen.id
 }
 function sendToWindow(windowId: string | undefined, channel: string, payload: unknown): void {

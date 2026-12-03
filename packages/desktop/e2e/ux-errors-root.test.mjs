@@ -8,12 +8,29 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/hygiene-20261010/errors-root");
 const RAW = /Error invoking|ENOENT|EPERM|EACCES|realpath|SupersededConversation|[A-Za-z]+Error\b|UTF-8|MiB|KiB|\[object|undefined/;
 
-function flow(name, options, body) {
+// The folder-gone flow picks a folder that does not exist on purpose: the host refuses it, which is what it must do,
+// and the page turns that into one plain sentence (the flow's subject).
+const GONE_FOLDER = [
+	...ALLOWED,
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:openProject': Error: That folder no longer exists\./ },
+	{ source: "engine", pattern: /Error: --cwd does not exist: / },
+];
+
+// The attach flow picks a file that is too large and one that is not text on purpose: the host refuses each in
+// plain words and the page shows the same words, which is the flow's subject.
+const REFUSED_ATTACHMENTS = [
+	...ALLOWED,
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:pickAttachments': Error: .big_notes\.txt. is 6 MB\. Choose a file under 3 MB\./ },
+	{ source: "main", pattern: /Error occurred in handler for 'namzu:pickAttachments': Error: .bin\.dat. can.t be attached\. Namzu reads images and text files\./ },
+];
+
+function flow(name, options, body, allow) {
 	test(name, { timeout: 240000 }, async () => {
 		const world = await createWorld(options);
 		let failed = true;
@@ -23,7 +40,7 @@ function flow(name, options, body) {
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;
 		} finally {
-			await dispose(world, { failed });
+			await dispose(world, { failed, allow });
 		}
 	});
 }
@@ -86,7 +103,7 @@ flow("a folder that is gone is one plain sentence and opens no blank tab", {}, a
 	assert.doesNotMatch(await bodyText(w), RAW, "no code, class name or call name on screen");
 	await expect(w.page.getByRole("tab")).toHaveCount(0);
 	await shots(w, "folder-gone");
-});
+}, GONE_FOLDER);
 
 flow("a file that cannot be attached names the file and the limit in plain words", {}, async (w) => {
 	await openProject(w);
@@ -95,8 +112,8 @@ flow("a file that cannot be attached names the file and the limit in plain words
 	const binary = join(w.root, "bin.dat");
 	writeFileSync(binary, Buffer.from([0, 1, 2, 3, 255, 254]));
 	const attach = async () => {
-		await w.page.getByRole("button", { name: "Attachments and message settings" }).click();
-		await w.page.getByRole("button", { name: "Attach files" }).click();
+		await w.page.getByRole("button", { name: "Add", exact: true }).click();
+		await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
 	};
 	await pickNext(w, big);
 	await attach();
@@ -112,7 +129,7 @@ flow("a file that cannot be attached names the file and the limit in plain words
 	await expect(notText).toContainText("can’t be attached. Namzu reads images and text files.");
 	assert.doesNotMatch(await bodyText(w), RAW);
 	await shots(w, "attach-not-text");
-});
+}, REFUSED_ATTACHMENTS);
 
 flow(
 	"restored tabs of a project whose folder is gone show that project’s own page and no banner",

@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	LOCAL_LISTENING_SAMPLE_RATE,
 	type LocalListeningState,
@@ -217,9 +218,9 @@ export class VoiceInputManager {
 	async start(windowId: string, sessionId: unknown): Promise<void> {
 		if (typeof sessionId !== 'string' || !sessionId) throw new Error('Invalid voice conversation.')
 		this.options.assertOwner(windowId, sessionId)
-		if (!this.options.consentAccepted()) throw new Error(NEEDS_CONSENT)
+		if (!this.options.consentAccepted()) throw new ExpectedHostAnswer(NEEDS_CONSENT)
 		const state = await this.options.engineState()
-		if (state.installation !== 'ready') throw new Error(NOT_READY)
+		if (state.installation !== 'ready') throw new ExpectedHostAnswer(NOT_READY)
 		// The wait above is the only gap in which the window could have moved on.
 		this.options.assertOwner(windowId, sessionId)
 		await this.end(windowId, 'conversation')
@@ -254,7 +255,7 @@ export class VoiceInputManager {
 	audio(windowId: string, sessionId: unknown, value: unknown): void {
 		const entry = this.open.get(windowId)
 		if (!entry || typeof sessionId !== 'string' || entry.sessionId !== sessionId)
-			throw new Error('Voice input isn’t listening.')
+			throw new ExpectedHostAnswer('Voice input isn’t listening.')
 		try {
 			this.options.assertOwner(windowId, entry.sessionId)
 		} catch (error) {

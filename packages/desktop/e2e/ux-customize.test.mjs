@@ -248,9 +248,18 @@ flow("Customize: skills, connectors and plugins, their detail pages, and the way
 	await nav(w).getByRole("button", { name: "Customize" }).click();
 	await page(w).getByRole("tab", { name: "Plugins" }).click();
 	await expect(page(w).getByRole("button", { name: "Open acme-tools" })).toBeVisible({ timeout: T });
+	// A plugin a project carries starts off until the person turns it on, so both rows begin as Off.
+	const offChip = (name) => page(w).locator(".customize-row", { hasText: name }).getByText("Off", { exact: true });
+	await expect(offChip("quiet-pack")).toBeVisible({ timeout: T });
+	await page(w).getByRole("button", { name: "Actions for quiet-pack" }).click();
+	await w.page.getByRole("menuitem", { name: "Turn on" }).click();
+	await expect(offChip("quiet-pack")).toHaveCount(0, { timeout: T });
 	await page(w).getByRole("button", { name: "Actions for quiet-pack" }).click();
 	await w.page.getByRole("menuitem", { name: "Turn off" }).click();
-	await expect(page(w).locator(".customize-row", { hasText: "quiet-pack" }).getByText("Off", { exact: true })).toBeVisible({ timeout: T });
+	await expect(offChip("quiet-pack")).toBeVisible({ timeout: T });
+	await page(w).getByRole("button", { name: "Actions for acme-tools" }).click();
+	await w.page.getByRole("menuitem", { name: "Turn on" }).click();
+	await expect(offChip("acme-tools")).toHaveCount(0, { timeout: T });
 	await noOverflow(w, "plugins");
 	await shoot(w, "4-plugins-list");
 	await page(w).getByRole("button", { name: "Open acme-tools" }).click();

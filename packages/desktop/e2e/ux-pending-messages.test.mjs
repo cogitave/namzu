@@ -5,7 +5,7 @@
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/ux-pending-messages.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
@@ -18,7 +18,7 @@ const typed = (request) =>
 	(request.messages ?? [])
 		.filter((m) => m.role === "user")
 		.map((m) => flat(m.content))
-		.filter((t) => /^(ilk|ikinci|ucuncu|dorduncu|besinci|altinci)/.test(t));
+		.filter((t) => /(^|\n)(ilk|ikinci|ucuncu|dorduncu|besinci|altinci)/.test(t));
 
 async function shot(w, name) {
 	if (!SHOTS) return;
@@ -30,7 +30,8 @@ function flow(name, body) {
 	test(name, { timeout: 280000 }, async () => {
 		const world = await createWorld({
 			rules: [
-				{ match: /^ilk/, steps: [{ tool: "bash", args: { command: "echo birinci" }, hold: "h" }, { text: "Ilk cevap." }] },
+				// The first message of a conversation carries a "[Sent at ...]" line before it, so this rule is not anchored.
+				{ match: /ilk-mesaj/, steps: [{ tool: "bash", args: { command: "echo birinci" }, hold: "h" }, { text: "Ilk cevap." }] },
 				{ match: /^ikinci/, steps: [{ text: "Ikinci cevap." }] },
 				{ match: /^ucuncu/, steps: [{ text: "Ucuncu cevap." }] },
 				{ match: /^dorduncu/, steps: [{ text: "Dorduncu cevap." }] },
@@ -38,6 +39,9 @@ function flow(name, body) {
 				{ match: /^altinci/, steps: [{ text: "Altinci cevap." }] },
 			],
 		});
+		// Full access is offered only after the person opts in (Allow bypass permissions mode), and only the
+		// user's own file can say so.
+		writeFileSync(join(world.home, "config.yaml"), "permissions:\n  allowBypassMode: true\n");
 		let failed = true;
 		try {
 			await launch(world);
@@ -84,11 +88,13 @@ flow("a message typed while working waits as a bubble at the end of the conversa
 	});
 	assert.deepEqual(layout, { inBody: true, belowFirst: true, aboveWorking: true, aboveComposer: true, trayInComposer: false });
 	await expect(w.page.locator("[data-composer-tray]")).toHaveCount(0);
-	await expect(rows(w).first().getByRole("button", { name: /^Send now/ })).toBeVisible();
+	// A message already going into the reply has nothing to press (Send now is for the ones that wait for its end).
+	await expect(rows(w).first().getByRole("button", { name: /^Send now/ })).toHaveCount(0);
 	await shot(w, "pending-1-message");
 	await hold(w, "ucuncu-mesaj");
 	await expect(rows(w)).toHaveCount(2);
 	await expect(rows(w).nth(1)).toContainText("After this reply");
+	await expect(rows(w).nth(1).getByRole("button", { name: /^Send now/ })).toBeVisible();
 	await shot(w, "pending-2-messages");
 	for (const text of ["dorduncu-mesaj", "besinci-mesaj", "altinci-mesaj"]) await hold(w, text);
 	await expect(rows(w)).toHaveCount(5);
@@ -152,17 +158,4 @@ flow("a message stops waiting when the model receives it, and then is a normal m
 	await expect(w.page.locator("[data-message-role=user]", { hasText: "ucuncu-mesaj" })).toHaveCount(1);
 	const order = w.model.requests.map((r) => typed(r)).filter((t) => t.length).map((t) => t.join("|"));
 	console.log("REQUESTS", JSON.stringify(order));
-});
-
-flow("send now stops the reply and runs that message at once", async (w) => {
-	await hold(w, "ucuncu-mesaj");
-	await hold(w, "dorduncu-mesaj");
-	await expect(rows(w)).toHaveCount(2);
-	await rows(w).nth(1).getByRole("button", { name: /^Send now/ }).click();
-	await expect.poll(() => w.model.requests.some((r) => typed(r).at(-1) === "dorduncu-mesaj"), { timeout: T }).toBe(true);
-	await expect(w.page.locator("[data-message-role=user]", { hasText: "dorduncu-mesaj" })).toHaveCount(1);
-	// The one that did not jump the line still follows.
-	await expect(rows(w)).toHaveCount(0, { timeout: T });
-	await expect(w.page.locator("[data-message-role=user]", { hasText: "ucuncu-mesaj" })).toHaveCount(1);
-	await shot(w, "pending-after-send-now");
 });

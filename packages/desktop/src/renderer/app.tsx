@@ -57,6 +57,7 @@ import {
 	type TasksFocus,
 	useTaskChoices,
 } from './background-tasks-pane.js'
+import { createCatalogueWait } from './catalogue-wait.js'
 import { ChangesPanel } from './changes-panel.js'
 import { ChangesHeaderSlot } from './changes-review/header-store.js'
 import { type ChangeTotals, changeTotals, receiptOf } from './changes-totals.js'
@@ -65,6 +66,7 @@ import { applyClosedTabEvent } from './closed-tab.js'
 import { CommandPalette, type CommandPaletteItem } from './command-palette.js'
 import { CommitDialog } from './commit-dialog.js'
 import { changedPaths, commitButtonState } from './commit-model.js'
+import { unlessSlow } from './compare-reply.js'
 import type { AddMenuToolServers } from './composer-add-menu.js'
 import { historyEntries } from './composer-history.js'
 import { closedModeFallback, offeredPermissionModes } from './composer-permissions.js'
@@ -219,7 +221,7 @@ import {
 } from './pal-navigation.js'
 import { palRecentActivity } from './pal-recent-activity.js'
 import { palMarker, palStartCard, palWaitingLine } from './pal-start-model.js'
-import { closableStaleTabs, stalePalTabs } from './pal-tab-siblings.js'
+import { retireStaleTabs, stalePalTabs } from './pal-tab-siblings.js'
 import { unreadAfterOpen, unreadAfterSends } from './pal-unread.js'
 import { PalCustomizeDialog, type PalOpening, PalSidebarSection, PalsPage } from './pals-page.js'
 import { BrowserBody, BrowserTabs, PaneTabs, fileTabItem, useBrowserPane } from './pane-bodies.js'
@@ -245,6 +247,7 @@ import { NEW_PLUGIN_EVENT, NEW_PLUGIN_PROMPT } from './plugin-create.js'
 import {
 	EMPTY_CONVERSATION_TITLE,
 	emptyProjectConversation,
+	landWithSendHeld,
 	reusableProjectDraft,
 } from './project-draft-reuse.js'
 import {
@@ -260,6 +263,7 @@ import { ProviderNameContext } from './provider-name-context.js'
 import { quickEntryReadyToSend } from './quick-entry-ready.js'
 import { RecordingReview } from './record-review.js'
 import { RenameConversationDialog } from './rename-conversation-dialog.js'
+import { createReplaceHold } from './replace-hold.js'
 import { RestoreSkeleton } from './restore-skeleton.js'
 import { retryableReply } from './retry-reply.js'
 import { NEW_SCHEDULE_PROMPT } from './schedule-model.js'
@@ -379,6 +383,21 @@ const ARCHIVE_UNDO_MS = 20_000
 const VOICE_REQUEST_WAIT_MS = 10_000
 /** How long a Quick Entry line waits for a new conversation to be ready to send before it stays in the message box. */
 const QUICK_ENTRY_WAIT_MS = 10_000
+/**
+ * A model or engine read names a project and a conversation. While a tab change is settling the
+ * page can briefly hold the new tab's project with the conversation it just left (the two are
+ * separate state); the host refuses that pair, so the page does not ask. A conversation the
+ * catalogue does not list yet is asked for as before.
+ */
+function conversationOfProject(
+	rows: readonly { id: string; projectId: string }[],
+	conversationId: string,
+	projectId: string,
+): boolean {
+	if (!conversationId) return true
+	const known = rows.find((item) => item.id === conversationId)
+	return !known || known.projectId === projectId
+}
 export function App({
 	group,
 	terminals: terminalGroup,
@@ -411,6 +430,25 @@ export function App({
 			facade.current?.invalidate()
 			mounted.current = false
 		}
+	}, [])
+	// True while an older tab is being closed by a flow that put another conversation in front: the
+	// pane is held still until the host answers, and a box shown before then would lose what is typed.
+	const [replacingTabs, setReplacingTabs] = useState(false)
+	// A close that never settles must not leave a dead box, so each hold also ends on its own after ten
+	// seconds, and every hold ends when the pane unmounts (the page and its box go with it).
+	const replaceHold = useRef(
+		createReplaceHold({
+			onChange: setReplacingTabs,
+			after: (fn, ms) => {
+				const timer = window.setTimeout(fn, ms)
+				return () => window.clearTimeout(timer)
+			},
+			limitMs: 10_000,
+		}),
+	)
+	useEffect(() => {
+		const hold = replaceHold.current
+		return () => hold.release()
 	}, [])
 	const computerIds = computerWorkspaceIds(`${windowId}-${group.id}`)
 	const paneRoot = useRef<HTMLElement>(null)
@@ -450,6 +488,8 @@ export function App({
 	// A clicked notification's conversation, until the window can open it.
 	const [noticeConversation, setNoticeConversation] = useState<string | null>(null)
 	const [catalogueReady, setCatalogueReady] = useState(false)
+	const catalogueWait = useRef(createCatalogueWait())
+	const [catalogueEpoch, setCatalogueEpoch] = useState(0)
 	// How each project's own conversation list went this session, and the sort keys those lists
 	// delivered. The sidebar draws remembered rows until a project's list arrives, and keeps what
 	// it shows in place while the start settles; nothing else reads either.
@@ -471,10 +511,15 @@ export function App({
 							updatedAt: row.updatedAt,
 						})
 			setLists((previous) => {
-				const next = new Map(previous)
-				for (const [index, target] of targets.entries())
-					next.set(target.id, results[index]?.status === 'fulfilled' ? 'listed' : 'failed')
-				return next
+				let next: Map<string, ListOutcome> | undefined
+				for (const [index, target] of targets.entries()) {
+					const outcome = results[index]?.status === 'fulfilled' ? 'listed' : 'failed'
+					if (previous.get(target.id) === outcome) continue
+					next ??= new Map(previous)
+					next.set(target.id, outcome)
+				}
+				// An outcome already recorded is not a change; a new map would render again.
+				return next ?? previous
 			})
 		},
 		[],
@@ -1418,7 +1463,9 @@ export function App({
 	const outputsSeen = useRef(new Map<string, Map<string, number>>())
 	// Opens a pane for the kind of file a turn wrote: a page in the Browser, a document in Files.
 	const openPaneRef = useRef<(kind: GridKind) => void>(() => undefined)
+	// A document a turn wrote opens as a tab of the Files pane (the ref was declared but never pointed at it).
 	const openChangedFileRef = useRef<(path: string) => void>(() => undefined)
+	openChangedFileRef.current = openOutputBeside
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only a change to the outputs or a turn starting or ending decides.
 	useEffect(() => {
 		if (!sessionId || historyPending) return
@@ -1491,7 +1538,9 @@ export function App({
 							api.projectDiff?.(filesProjectId, path) ?? Promise.reject(new Error('Unavailable.')),
 						compare: api.projectCompare
 							? (request: ProjectCompareRequest) =>
-									api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)
+									(api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)).then(
+										unlessSlow,
+									)
 							: undefined,
 					}
 				: undefined,
@@ -2055,15 +2104,16 @@ export function App({
 	}
 	const openShellRef = useRef(openShellTerminal)
 	openShellRef.current = openShellTerminal
-	// A terminal for the Terminal pane. Opening one makes it the front tab of the group, which would
-	// cover the conversation with a page: the conversation is put back in front, the pane shows it.
+	// A terminal for the Terminal pane. It joins the group behind the tab in front, so the
+	// conversation stays in front and the pane shows the shell.
 	const openTerminalInPane = async () => {
 		if (context.current.frozen || !project || !terminalReady || !window.namzu.openTerminal) return
-		const before = frontTabNow()
-		const opened = await window.namzu.openTerminal(shellTerminalRequest(project.id, group.id))
+		// The host adds the shell behind the tab in front in one change, so the conversation never
+		// loses the front and a shell opened right after cannot be overtaken by a late "put it back".
+		const opened = await window.namzu.openTerminal(
+			shellTerminalRequest(project.id, group.id, { background: true }),
+		)
 		setTerminalShown(opened.terminal.id)
-		if (before && before !== opened.terminal.id)
-			await onAction({ kind: 'activate', groupId: group.id, tabId: before })
 	}
 	const terminalStarting = useRef(false)
 	/** A pane button: opens its pane, or closes it when it is open. */
@@ -2072,12 +2122,21 @@ export function App({
 			setSessionPanelOpen(!paneLayout.sessionWanted)
 			return
 		}
+		// A window too narrow for columns draws one pane over the conversation. A button for a pane
+		// that is open but behind the one in front brings it forward; only the front one closes.
+		const host = paneRoot.current
+		const overlayed = host?.dataset.paneMode === 'overlay'
+		if (overlayed && hasPane(paneLayout, kind) && host?.dataset.paneFront !== kind) {
+			setOverlayPane(kind)
+			return
+		}
 		if (detailsOpen && hasPane(paneLayout, kind)) {
 			updatePaneLayout((value) => closePane(value, kind))
 			focusPaneButton(kind)
 			return
 		}
 		openPane(kind)
+		if (overlayed) setOverlayPane(kind)
 		// The pane only hides: a live terminal of this project is shown again, and a fresh one starts
 		// only when there is none (an ended one stays for its Restart).
 		if (kind === 'terminal' && terminalReady) {
@@ -2263,6 +2322,8 @@ export function App({
 	}, [])
 	const act = useCallback(
 		async (action: () => Promise<unknown>) => {
+			// A key pressed while a replaced tab is still closing is acted on once the pane has settled.
+			if (replaceHold.current.held()) await replaceHold.current.settled()
 			if (context.current.frozen) return
 			harnessChoiceFailure.current = null
 			setError('')
@@ -2677,6 +2738,10 @@ export function App({
 				...all,
 				[id]: applyEvent(all[id] ?? emptyThread(), event),
 			}))
+			// The refresh after a turn is the last thing for a conversation. The early return above spares
+			// a tab this page already knows is closed; the page's layout lags the host's, so a tab that
+			// has just left the window (closed, moved, promoted) can still reach the host here, which
+			// refuses the read and the refusal is shown only while the conversation is in front.
 			if (event.kind === 'state' && !event.running) {
 				const generation = navigation.current
 				void attached.reload(event.sessionId).catch((failure) => {
@@ -2725,6 +2790,7 @@ export function App({
 			return
 		}
 		if (openingHistory.current !== null) return
+		if (!conversationOfProject(catalogueRows.current.conversations, sessionId, project.id)) return
 		let current = true
 		const owner = JSON.stringify([project.id, sessionId])
 		const epoch = ++providerGeneration.current
@@ -2891,6 +2957,7 @@ export function App({
 			setHarnessState({ owner: providerKey, view: remembered })
 			return
 		}
+		if (!conversationOfProject(catalogueRows.current.conversations, sessionId, project.id)) return
 		let current = true
 		const owner = providerKey
 		const epoch = ++harnessGeneration.current
@@ -2919,6 +2986,41 @@ export function App({
 	])
 	// The text the next new conversation opens with in its message box, set by "New skill".
 	const pendingSeed = useRef<string | null>(null)
+	// Older tabs a new conversation or a sidebar click replaces (strip hidden, or a Pal's sibling).
+	// One flow retires a tab at a time, and a tab the pane no longer holds is never asked about: the
+	// host refuses a read for a conversation that is not in this window.
+	const retiringTabs = useRef(new Set<string>())
+	// The tab a flow is reading or closing, and the flow that has it, so an overlapping flow waits for it.
+	const retiringFlights = useRef(new Map<string, Promise<unknown>>())
+	const retireTabs = useCallback(
+		(stale: readonly string[], groupId: string, settle?: boolean) => {
+			const unsent = api.unsentOfTab?.bind(api)
+			return retireStaleTabs({
+				stale,
+				reader: {
+					draft: (id) => api.draft(id),
+					attachments: (id) => api.attachments(id),
+					...(unsent ? { unsent } : {}),
+				},
+				retiring: retiringTabs.current,
+				inFlight: retiringFlights.current,
+				holds: (id) => context.current.group.tabs.includes(id),
+				close: (tabId) => onAction({ kind: 'close', groupId, tabId }),
+				...(settle ? { settle } : {}),
+			})
+		},
+		[api, onAction],
+	)
+	// Every flow that closes the tabs a conversation replaces goes through here: the box and the keys
+	// stay held until those closes have settled (never awaited, since a flow may be inside an operation
+	// that the close itself waits for).
+	const retireTabsHeld = useCallback(
+		(stale: readonly string[], groupId: string) => {
+			if (stale.length === 0) return
+			replaceHold.current.run(retireTabs(stale, groupId, true))
+		},
+		[retireTabs],
+	)
 	const newConversation = useCallback(async () => {
 		abandonTabRestore()
 		const generation = ++navigation.current
@@ -2953,10 +3055,10 @@ export function App({
 						context.current.group.tabs,
 						catalogueRows.current.conversations,
 					)
-					void closableStaleTabs(stale, api).then((closable) => {
-						for (const tabId of closable)
-							void onAction({ kind: 'close', groupId, tabId }).catch(() => undefined)
-					})
+					// A close waits for the operation that asked for it before it holds the pane still, so it
+					// cannot be waited for here. The composer stays off until it has landed instead: it would
+					// otherwise take the first words typed and lose them to the pane being held.
+					retireTabsHeld(stale, groupId)
 				}
 				setSessionId(view.id)
 				// "New skill" starts here with its request in the box, ready to send.
@@ -2982,7 +3084,7 @@ export function App({
 		} finally {
 			if (generation === navigation.current) setLoading(false)
 		}
-	}, [projects, projectId, updateProject, abandonTabRestore, api, onAction])
+	}, [projects, projectId, updateProject, abandonTabRestore, api, retireTabsHeld])
 
 	const selectHarness = async (engine: HarnessView['selected']) => {
 		if (
@@ -3125,15 +3227,17 @@ export function App({
 				context.current.group.tabs,
 				catalogueRows.current.conversations,
 			)
-			const closable = await closableStaleTabs(stale, api)
-			for (const tabId of closable)
-				void onAction({ kind: 'close', groupId: pane.id, tabId }).catch(() => undefined)
+			retireTabsHeld(stale, pane.id)
 		},
-		[api, onAction],
+		[retireTabsHeld, onAction],
 	)
+	const draftFlights = useRef(new Map<string, Promise<string>>())
 	const createProjectDraft = useCallback(
 		async (item: ProjectView) => {
 			if (!item.trusted || item.status !== 'ready') return ''
+			// Until the conversations are listed an untouched one cannot be told from none, so a click
+			// right after a restart waits for the list instead of making another empty conversation.
+			await catalogueWait.current.whenReady()
 			// After a restart nothing remembers which conversation was the project's draft, so an
 			// untouched one that is already in the list is reused before another is made.
 			const candidate =
@@ -3151,11 +3255,23 @@ export function App({
 				await bringDraftToFront(reused)
 				return reused
 			}
-			const view = await api.newConversation(item.id)
-			projectDrafts.current.set(item.id, view.id)
-			setConversations((all) => [view, ...all.filter((row) => row.id !== view.id)])
-			setThreads((all) => ({ ...all, [view.id]: emptyThread() }))
-			return view.id
+			// Clicks that come while the project's conversation is still being made share that one, so a
+			// double click does not leave a second empty conversation behind.
+			const making = draftFlights.current.get(item.id)
+			if (making) return making
+			const flight = (async () => {
+				const view = await api.newConversation(item.id)
+				projectDrafts.current.set(item.id, view.id)
+				setConversations((all) => [view, ...all.filter((row) => row.id !== view.id)])
+				setThreads((all) => ({ ...all, [view.id]: emptyThread() }))
+				return view.id
+			})()
+			draftFlights.current.set(item.id, flight)
+			try {
+				return await flight
+			} finally {
+				if (draftFlights.current.get(item.id) === flight) draftFlights.current.delete(item.id)
+			}
 		},
 		[api, bringDraftToFront],
 	)
@@ -3221,17 +3337,25 @@ export function App({
 			else if (item.riskySettings)
 				setFolderAccess({ projectId: item.id, risky: item.riskySettings })
 			if (generation !== navigation.current) return
-			const target = await createProjectDraft(item)
+			// Sending stays held until the draft is in front: a message sent in between would make
+			// its own conversation, and the landing would then put the empty draft over it.
+			await landWithSendHeld({
+				hold: setLoading,
+				current: () => generation === navigation.current,
+				make: () => createProjectDraft(item),
+				arrive: (target) => {
+					carryPendingDraft(item.id, target)
+					setProjectId(item.id)
+					setSessionId(target)
+					setConversationSelection(null)
+					setPalScreen(undefined)
+					setRailSection(null)
+					setPalsPage(false)
+					setSideOpen(false)
+					setJobsOpen(false)
+				},
+			})
 			if (generation !== navigation.current) return
-			carryPendingDraft(item.id, target)
-			setProjectId(item.id)
-			setSessionId(target)
-			setConversationSelection(null)
-			setPalScreen(undefined)
-			setRailSection(null)
-			setPalsPage(false)
-			setSideOpen(false)
-			setJobsOpen(false)
 			// The composer of a project that was just added mounts, and is enabled, after this
 			// render; a menu that started the add hands focus back to its button as it closes.
 			// The effect below focuses it once it can take focus, for this navigation only.
@@ -3413,10 +3537,7 @@ export function App({
 					]
 					// An older tab that holds an unsent draft or attachments stays open.
 					const groupId = context.current.group.id
-					void closableStaleTabs(stale, api).then((closable) => {
-						for (const tabId of closable)
-							void onAction({ kind: 'close', groupId, tabId }).catch(() => undefined)
-					})
+					retireTabsHeld(stale, groupId)
 				}
 				closedTabs.current.delete(view.id)
 				setPalScreen(undefined)
@@ -3600,7 +3721,15 @@ export function App({
 			void pending.then(settled, settled)
 			return pending
 		},
-		[abandonTabRestore, api, onAction, windowId, savedSettings.refresh, attached.reload],
+		[
+			abandonTabRestore,
+			api,
+			onAction,
+			windowId,
+			savedSettings.refresh,
+			attached.reload,
+			retireTabsHeld,
+		],
 	)
 	useEffect(() => {
 		let current = true
@@ -3700,6 +3829,7 @@ export function App({
 			else if (state.inflight === 0) {
 				catalogueOwner.current = state.latest
 				setCatalogueReady(true)
+				setCatalogueEpoch((count) => count + 1)
 			}
 		})
 	}, [
@@ -3713,6 +3843,15 @@ export function App({
 		catalogueReady,
 		noteListing,
 	])
+	// The catalogue counts as listed once it was read for the projects now known: it can be "ready"
+	// from an empty project list a moment before the first project's conversations arrive.
+	useEffect(() => {
+		void catalogueEpoch
+		void conversations
+		catalogueWait.current.set(
+			projectsLoaded && catalogueReady && catalogueOwner.current?.projects === projects,
+		)
+	}, [projectsLoaded, catalogueReady, catalogueEpoch, projects, conversations])
 	useEffect(() => {
 		void metadataEpoch
 		setOpenTabIds([...group.tabs])
@@ -6089,6 +6228,13 @@ export function App({
 					conversations,
 				})
 	const runTabChord = (chord: TabChord): boolean => {
+		if (replaceHold.current.held()) {
+			// Queued, not dropped: it runs when the pane settles, against the pane as it is then.
+			void replaceHold.current.settled().then(() => {
+				if (mounted.current) runTabChordRef.current(chord)
+			})
+			return true
+		}
 		if (context.current.frozen || loading) return false
 		const stripIds = chordIds()
 		const at = stripIds.indexOf(frontTabId)
@@ -7290,9 +7436,17 @@ export function App({
 												const proof = folderAccess.broad?.token ?? folderAccess.risky?.token
 												if (!proof || !api.trustFolder)
 													throw new Error('Restart the desktop app, then choose the folder again.')
-												const added = await api.trustFolder(proof)
-												setFolderAccess(undefined)
-												await landOnProject(added, ++navigation.current)
+												// Sending is held from the answer until the first conversation is in front, not
+												// only while it is made: the trusted folder is usable in between.
+												const generation = ++navigation.current
+												setLoading(true)
+												try {
+													const added = await api.trustFolder(proof)
+													setFolderAccess(undefined)
+													await landOnProject(added, generation)
+												} finally {
+													if (generation === navigation.current) setLoading(false)
+												}
 												return
 											}
 											const token = folderAccess.broad?.token ?? folderAccess.risky?.token
@@ -8386,6 +8540,7 @@ export function App({
 								draftDisabled={
 									loading ||
 									restoringTabs ||
+									replacingTabs ||
 									frozen ||
 									Boolean(group.activeTabId && group.activeTabId !== sessionId)
 								}

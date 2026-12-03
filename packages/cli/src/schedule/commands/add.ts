@@ -51,7 +51,7 @@ import {
 import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
-import { readState } from '../store/state.js'
+import { readState, restartFailureStreak } from '../store/state.js'
 import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
 import { folderMcpServers } from '../watch/connector.js'
@@ -86,6 +86,7 @@ export const ADD_FLAGS = [
 	'token-budget',
 	'timeout',
 	'wait-for-provider',
+	'save-grace',
 	'approval-ttl',
 	'keep-sessions',
 	'pause-after-failures',
@@ -110,6 +111,7 @@ export const ADD_FLAGS = [
 	'gate-shell',
 	'gate-timeout',
 	'no-gate!',
+	'child-provider',
 	'delivery',
 	'deliver-to',
 	'watch',
@@ -198,6 +200,35 @@ function gateInput(
 		...(shell ? { shell } : {}),
 		...(timeoutMs !== undefined ? { timeoutMs } : {}),
 	}
+}
+
+/**
+ * `--child-provider <id>` (repeatable): the providers beside the job's own that
+ * its helpers may use. On an edit an id is added to the job's list; `none`
+ * clears the list. A pure script job has none.
+ */
+export function childProviderInput(
+	args: ParsedArgs,
+	runKind: ScheduleRunKind,
+	base?: ScheduleJob,
+): string[] | undefined {
+	const given = args.flags.get('child-provider') ?? []
+	if (runKind === 'script') {
+		if (given.length > 0)
+			throw new JobRequestError(
+				'a pure script job has no helpers; remove --child-provider, or make it an agent job',
+			)
+		return undefined
+	}
+	const kept = [...(base?.childProviders ?? [])]
+	if (given.includes('none')) {
+		if (given.length > 1)
+			throw new JobRequestError('--child-provider none cannot be combined with provider ids')
+		return undefined
+	}
+	const all = [...kept]
+	for (const id of given) if (!all.includes(id.trim())) all.push(id.trim())
+	return all.length > 0 ? all : undefined
 }
 
 /**
@@ -480,6 +511,11 @@ function requestFrom(
 			: base
 				? { waitForProviderMs: base.budget.waitForProviderMs }
 				: {}),
+		...(parseMs('--save-grace', flag(args, 'save-grace')) !== undefined
+			? { saveGraceMs: parseMs('--save-grace', flag(args, 'save-grace')) as number }
+			: base?.budget.saveGraceMs !== undefined
+				? { saveGraceMs: base.budget.saveGraceMs }
+				: {}),
 	}
 	const approval = parseMs('--approval-ttl', flag(args, 'approval-ttl'))
 	const keep = parseCount('--keep-sessions', flag(args, 'keep-sessions'))
@@ -525,6 +561,7 @@ function requestFrom(
 			'token-budget',
 			'timeout',
 			'wait-for-provider',
+			'save-grace',
 			'approval-ttl',
 			'keep-sessions',
 		] as const
@@ -608,10 +645,12 @@ function requestFrom(
 	}
 	const gate = gateInput(args, runKind, base)
 	const watch = watchFrom(args, base, runKind)
+	const childProviders = childProviderInput(args, runKind, base)
 	return {
 		name,
 		prompt,
 		...(gate ? { gate } : {}),
+		...(childProviders ? { childProviders } : {}),
 		...(runKind !== 'agent'
 			? {
 					runKind,
@@ -957,6 +996,7 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		const next = updateJob(paths, current.id, current.revision, () =>
 			confirmJob(candidate, surface, now, { paused: wasPaused, paths }),
 		)
+		restartFailureStreak(paths, next.id)
 		appendHistory(paths, next.id, {
 			v: 1,
 			kind: 'job',
@@ -1021,6 +1061,7 @@ export async function confirmCommand(
 		const next = updateJob(paths, current.id, current.revision, (job) =>
 			confirmJob(job, 'cli-tty', now, { paused: has(args, 'paused'), paths }),
 		)
+		restartFailureStreak(paths, next.id)
 		appendHistory(paths, next.id, {
 			v: 1,
 			kind: 'job',

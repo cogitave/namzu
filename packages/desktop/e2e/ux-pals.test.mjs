@@ -113,12 +113,15 @@ test(
 			// The computer panel never shows build instructions or repository paths.
 			const card = page.getByRole("complementary", { name: "Pal context" });
 			await expect(card).toBeVisible();
-			await expect(card.getByText("Offline", { exact: true })).toBeVisible();
+			// The computer row says "Starting…" until the first status read of the computer answers, and that
+			// read probes for a container engine, which can take longer than the default wait on a loaded
+			// runner. The note comes from the same read, so wait for it first, then check the badge.
 			// With no container engine here the row offers no Start at all: it says why, with the setup
 			// steps one click away, instead of offering a start that would fail.
 			await expect(card.locator(".pal-context-note").first()).toContainText("Docker Desktop or Podman", {
 				timeout: 60000,
 			});
+			await expect(card.getByText("Offline", { exact: true })).toBeVisible();
 			await expect(card.getByRole("button", { name: "Start Işık" })).toHaveCount(0);
 			await expect(card.getByRole("button", { name: "Start computer" })).toHaveCount(0);
 			await expect(card.locator(".pal-computer-action")).toHaveCount(0);
@@ -163,6 +166,8 @@ test(
 			rules.push({
 				match: /ask the pal/i,
 				steps: [
+					// send_pal_message is a deferred tool: the model loads it by name before it can call it.
+					{ tool: "search_tools", args: { query: "select:send_pal_message" } },
 					{
 						tool: "send_pal_message",
 						args: { palId, body: "Please summarise the README and tell me what is missing." },

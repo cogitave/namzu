@@ -29,6 +29,11 @@ const JOB_OPTIONS: readonly ActionFlag[] = [
 	{ flag: '--gate-file <file>', description: 'Read the gate command from a file.' },
 	{ flag: '--gate-shell <bash|sh>', description: 'The shell for the gate.' },
 	{ flag: '--gate-timeout <time>', description: 'Stop the gate after this long, e.g. 30s.' },
+	{
+		flag: '--child-provider <id>',
+		description:
+			'Let the run’s helpers use this provider too (repeatable; none clears the list on an edit).',
+	},
 	{ flag: '--workspace <none|project>', description: 'none runs the job with no project folder.' },
 	{ flag: '--effort <level>', description: 'The reasoning effort the job uses.' },
 	{ flag: '--script-report <json-v1|none>', description: 'How a pure script job reports back.' },
@@ -45,6 +50,11 @@ const JOB_OPTIONS: readonly ActionFlag[] = [
 	{
 		flag: '--wait-for-provider <time>',
 		description: 'How long to wait for the provider to answer.',
+	},
+	{
+		flag: '--save-grace <time>',
+		description:
+			'How long the run’s helpers get to save their work before they are stopped, e.g. 30s (0 stops them at once).',
 	},
 	{ flag: '--approval-ttl <time>', description: 'How long a parked call waits for you, e.g. 7d.' },
 	{ flag: '--keep-sessions <n>', description: 'How many run conversations to keep.' },

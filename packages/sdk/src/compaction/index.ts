@@ -80,6 +80,7 @@ export {
 	COMPACTION_HEADER,
 	COMPACTION_RECOVERY_NOTE,
 	COMPACTION_RESUME_NOTE,
+	COMPACTION_RESUME_NOTE_MAY_ASK,
 	buildCompactionMessage,
 	collectRevealedTools,
 	isCompactionMessage,

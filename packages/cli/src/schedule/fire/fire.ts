@@ -28,7 +28,6 @@ import {
 	type CommandShell,
 	type HandBack,
 	POWERSHELL_MAX_SCRIPT_CHARS,
-	TurnCancelled,
 	asSessionId,
 	describeSchedule,
 	handBackReason,
@@ -56,6 +55,8 @@ import {
 	setTitle,
 	startConversation,
 } from '../../integrations/sessions/store.js'
+import { hardStopReason } from '../../integrations/subagents/hard-stop.js'
+import { unattendedTeams } from '../../integrations/teams/unattended.js'
 import { cliLogger, createStderrSink, installCliLogging } from '../../logging.js'
 import type { AgentEvent } from '../../tui/agent.js'
 import { describeTurnInterruption, retryAfterMs } from '../../tui/turn-interruption.js'
@@ -96,7 +97,23 @@ import { parseWakeGateOutput } from './wake-gate.js'
 
 export const HOLD_REASON = 'Scheduled run: waiting for the operator to approve'
 /** How long past the turn's own timeout the child waits before it stops itself. */
+const WATCHDOG_CLOSE_MS = 5_000
 export const WATCHDOG_GRACE_MS = 60_000
+/** How long a run's helpers get to save their work once the run's turn closes, unless the job says otherwise. */
+export const DEFAULT_SAVE_GRACE_MS = 30_000
+
+/**
+ * The save grace a run uses: the job's own, or the default, never more than a quarter of the
+ * job's time limit (a short job keeps most of its time). The turn is stopped by this much
+ * sooner, so the grace runs inside the job's own `timeoutMs`, not after it.
+ */
+export function saveGraceFor(budget: {
+	readonly timeoutMs: number
+	readonly saveGraceMs?: number
+}): number {
+	const asked = budget.saveGraceMs ?? DEFAULT_SAVE_GRACE_MS
+	return Math.max(0, Math.min(asked, Math.floor(budget.timeoutMs / 4)))
+}
 
 export interface FireArgs {
 	readonly jobId: string
@@ -557,6 +574,28 @@ export async function runFire(
 	const source = credentialSource(detected.source as { kind: string })
 	found.credential = source.text
 	if (source.borrowed) warnings.push(BORROWED_CREDENTIAL_WARNING)
+	// ── the providers the run's helpers may use beside the job's own: each one
+	// read from the same place the main provider's credential was, and no other.
+	// A named one with no credential is not a reason to stop the run: a helper
+	// that asks for it says so; the rest of the job may not need it. ──
+	const namedHelperProviders = (job.childProviders ?? []).filter((id) => id !== model.provider)
+	const helperProviders = namedHelperProviders.flatMap((id) => {
+		const found = probe.detected.find((d) => d.entry.id === id)
+		return found ? [found] : []
+	})
+	const unsignedHelperProviders = namedHelperProviders.filter(
+		(id) => !helperProviders.some((d) => d.entry.id === id),
+	)
+	for (const extra of helperProviders) {
+		if (credentialSource(extra.source as { kind: string }).borrowed) {
+			warnings.push(`${extra.entry.id}: ${BORROWED_CREDENTIAL_WARNING}`)
+		}
+	}
+	for (const id of unsignedHelperProviders) {
+		warnings.push(
+			`helpers may use ${id}, but no credential for it was found in the scheduler’s environment`,
+		)
+	}
 	const prefs: Preferences = {
 		version: 3,
 		providers: [
@@ -594,8 +633,17 @@ export async function runFire(
 	writeRunResult(paths, { ...base(), status: 'running', exitCode: 0 })
 
 	const config = projectCtx.config
-	const session = await agent.createAgentSession(prefs, [detected], {
+	const saveGraceMs = saveGraceFor(job.budget)
+	const session = await agent.createAgentSession(prefs, [detected, ...helperProviders], {
 		cwd: folder.canonical,
+		// Which providers a helper may ask for, so a helper that asks for another one
+		// is refused in a sentence that says why, never moved onto the job's own model.
+		helperProviders: {
+			jobName: job.name,
+			named: namedHelperProviders,
+			unsigned: unsignedHelperProviders,
+			credentialFile: paths.daemonEnv,
+		},
 		// One turn, then the session closes: a monitor would be killed unreported.
 		monitorTool: false,
 		stateRoot: paths.home,
@@ -609,6 +657,15 @@ export async function runFire(
 		rules: policy.rules,
 		permissionMode: policy.mode,
 		withheldTools: withheld,
+		// Teammates, when the person turned them on and the job's permission set lets the run start and
+		// wait for them. Their asks are decided by that same set, never by a person.
+		teams: unattendedTeams({
+			config: () => config.teams,
+			env: () => discoveryEnv,
+			withheld,
+			who: `The job "${job.name}"`,
+			howToAllow: `Allow them by name in the job's permissions (namzu schedule edit ${job.name}) to use teammates.`,
+		}),
 		// Every key the saved configuration sets (the person's hooks included), less the ones
 		// `SCHEDULED_EXCLUSIONS` names with a reason: the job's own grant and budget decide those.
 		...oneTurnSessionOptions(config, { cwd: folder.canonical }, SCHEDULED_EXCLUSIONS),
@@ -644,10 +701,14 @@ export async function runFire(
 					},
 				}
 			: {}),
+		// The turn stops this much before the job's time limit; helpers still running then are
+		// told to save and get the difference before they are cancelled, so the whole run, grace
+		// included, ends inside the job's `timeoutMs`.
+		...(saveGraceMs > 0 ? { saveGraceMs } : {}),
 		limits: {
 			maxIterations: job.budget.maxIterations,
 			tokenBudget: job.budget.tokenBudget,
-			timeoutMs: job.budget.timeoutMs,
+			timeoutMs: job.budget.timeoutMs - saveGraceMs,
 		},
 	})
 	const closeAll = async (): Promise<void> => {
@@ -670,13 +731,25 @@ export async function runFire(
 	const exit = deps.exit ?? ((code: number) => process.exit(code))
 	const watchdog = setTimeout(
 		() => {
-			abort.abort(new TurnCancelled('user'))
+			abort.abort(hardStopReason())
 			void (async () => {
 				finish('timed-out', 1, {
 					reason: `the run exceeded its ${job.budget.timeoutMs} ms wall clock`,
 				})
 				settledByWatchdog = true
 				await releaseHeldSessionLeases().catch(() => undefined)
+				// Stop what the turn started (teammates, background agents, their commands) before the
+				// process goes: the hard stop skips the save grace, so this is quick; a close that still
+				// hangs does not hold the exit past WATCHDOG_CLOSE_MS.
+				let closeTimer: ReturnType<typeof setTimeout> | undefined
+				await Promise.race([
+					closeAll(),
+					new Promise<void>((resolve) => {
+						closeTimer = setTimeout(resolve, WATCHDOG_CLOSE_MS)
+						;(closeTimer as { unref?: () => void }).unref?.()
+					}),
+				])
+				if (closeTimer !== undefined) clearTimeout(closeTimer)
 				exit(1)
 			})()
 		},

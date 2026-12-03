@@ -606,7 +606,6 @@ import {
 	startOpenRouter,
 } from './decision-setup-flow.js'
 import { isSessionPlanPath } from './display-path.js'
-import { closeStartupInput } from './early-input.js'
 import { type EditablePrompt, editablePrompts } from './edit-prompts.js'
 import { type EditorMode, describeEditorMode, saveEditorMode } from './editor-mode.js'
 import type { TuiExitSummary } from './exit-summary.js'
@@ -14731,7 +14730,6 @@ function AppBody({
 		if (startupHandOff(phase) === 'wait') return
 		startupOpenRef.current = false
 		setStartupOpen(false)
-		closeStartupInput()
 		const waiting = startupInputRef.current.take()
 		if (waiting === null) return
 		setStartupWaiting(false)
@@ -21129,6 +21127,7 @@ function AppBody({
 								session?.account?.label,
 							)}
 							effort={reasoningEffort}
+							hypermode={hypermode}
 							fast={fastMode}
 							goal={statusGoal}
 							state={state}

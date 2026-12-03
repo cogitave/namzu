@@ -34,6 +34,8 @@ test("a plan in a project conversation shows each state, stays open while a step
 			{
 				match: /plan the work/i,
 				steps: [
+					// The task tools are loaded on demand: the model asks for them by name before it uses them.
+					{ tool: "search_tools", args: { query: "select:task_create,task_update" } },
 					...names.map((subject) => ({ tool: "task_create", args: { subject, activeForm: `${subject}…` } })),
 					{ tool: "task_update", args: (m) => ({ id: taskId(m, 0), status: "completed" }) },
 					{ tool: "task_update", args: (m) => ({ id: taskId(m, 1), status: "in_progress" }) },
