@@ -4129,7 +4129,9 @@ and no resize rewrites the layout.
 - **Folding and the overlay.** Under 920 px every pane stacks in the one column, in the opening order. Under 640 px
   no column fits, so one pane at a time lies over the conversation under a **Back to conversation** row; the
   conversation stays mounted with its scroll and its composer. This is the only state where the conversation is
-  covered.
+  covered. A pane button for a pane that is open but behind
+  the one in front brings it forward instead of closing it, and a button that opens a pane puts it in front; only
+  the pane in front closes on its button.
 - **Dividers** are a 1 px line with a 7 px zone: conversation to first column, column to column, pane to pane. They
   drag, double click puts the equal share back, and the arrow keys move them 16 px.
 - **Maximise** makes one pane fill the workspace (the conversation is hidden, not removed); the pane's header then

@@ -2090,12 +2090,21 @@ export function App({
 			setSessionPanelOpen(!paneLayout.sessionWanted)
 			return
 		}
+		// A window too narrow for columns draws one pane over the conversation. A button for a pane
+		// that is open but behind the one in front brings it forward; only the front one closes.
+		const host = paneRoot.current
+		const overlayed = host?.dataset.paneMode === 'overlay'
+		if (overlayed && hasPane(paneLayout, kind) && host?.dataset.paneFront !== kind) {
+			setOverlayPane(kind)
+			return
+		}
 		if (detailsOpen && hasPane(paneLayout, kind)) {
 			updatePaneLayout((value) => closePane(value, kind))
 			focusPaneButton(kind)
 			return
 		}
 		openPane(kind)
+		if (overlayed) setOverlayPane(kind)
 		// The pane only hides: a live terminal of this project is shown again, and a fresh one starts
 		// only when there is none (an ended one stays for its Restart).
 		if (kind === 'terminal' && terminalReady) {

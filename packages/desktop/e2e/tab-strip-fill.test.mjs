@@ -99,18 +99,27 @@ const measure = (w) =>
 			};
 			const side = w.page.getByRole("region", { name: "Changes", exact: true });
 			const paneButton = w.page.locator('button[data-pane-button="changes"]');
-			// The Changes panel closes by itself when the window gets narrow, so each combination sets it.
+			// Whether the panel is open is what its button says, read from the page itself: a region read
+			// straight after a front-tab switch or a resize can be one frame short of drawn, and the whole
+			// conversation view is replaced when the front tab changes. Each pass starts from what the page
+			// shows now, so a view replaced half-way through is simply read again.
 			const setPanel = async (wanted) => {
-				if (wanted && !(await side.isVisible())) {
+				await expect(async () => {
 					// The pane buttons belong to a conversation: with a terminal in front the first tab is fronted first.
 					await w.page.keyboard.press("Control+1");
-					await paneButton.click();
-					await expect(side).toBeVisible({ timeout: T });
-				}
-				if (!wanted && (await side.isVisible())) {
-					await side.getByRole("button", { name: "Close Changes" }).click();
-					await expect(side).toBeHidden({ timeout: T });
-				}
+					const pressed = await w.page.evaluate(
+						() => document.querySelector('button[data-pane-button="changes"]')?.getAttribute("aria-pressed") ?? null,
+					);
+					assert.notEqual(pressed, null, "the conversation's pane buttons are not drawn yet");
+					const open = pressed === "true";
+					if (wanted && !open) await paneButton.click({ timeout: 5000 });
+					if (!wanted && open) {
+						await expect(side).toBeVisible({ timeout: 5000 });
+						await side.getByRole("button", { name: "Close Changes" }).click({ timeout: 5000 });
+					}
+					if (wanted) await expect(side).toBeVisible({ timeout: 5000 });
+					else await expect(side).toBeHidden({ timeout: 5000 });
+				}).toPass({ timeout: T });
 			};
 			for (const width of [900, 1180, 1440]) {
 				await resize(w, width, 800);
