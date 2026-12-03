@@ -300,7 +300,9 @@ export function liveRunRecords(
 				peer.kind === 'run' &&
 				(address.by === 'job'
 					? peer.jobName === address.value
-					: peer.runId === address.value || peer.runId?.startsWith(address.value) === true),
+					: // A whole run id, or at least the first eight characters of one: a short prefix could be another job's run.
+						peer.runId === address.value ||
+						(address.value.length >= 8 && peer.runId?.startsWith(address.value) === true)),
 		)
 		.sort((a, b) => a.startedAt - b.startedAt)
 }

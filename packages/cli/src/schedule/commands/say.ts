@@ -125,7 +125,7 @@ export async function sayCommand(
 		const why = !active
 			? 'No run is in progress'
 			: !reads
-				? 'The run in progress reads no messages (turn it on with namzu schedule edit --messages person)'
+				? `The run in progress reads no messages (turn it on with namzu schedule edit ${job.name} --messages person)`
 				: 'The run in progress is not reading messages'
 		ctx.formatter.print({
 			text: visibleScheduleMessage(

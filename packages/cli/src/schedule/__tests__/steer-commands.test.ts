@@ -15,6 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { resolvePeerRuntime } from '../../integrations/peers/runtime.js'
 import { listLocalTerminals } from '../../integrations/peers/send-once.js'
+import { liveRunRecords } from '../../integrations/peers/send-person.js'
+import type { sendToSession } from '../../integrations/peers/send-person.js'
 import type { SessionSendReceipt } from '../../integrations/peers/send-person.js'
 import { loadIdentity } from '../../integrations/state/identity.js'
 import { __resetCliLoggerForTests } from '../../logging.js'
@@ -235,7 +237,10 @@ describe('namzu schedule say', () => {
 		startRun(job)
 		await open(job)
 		const send = vi.fn(
-			async (): Promise<SessionSendReceipt> => ({ status: 'delivered', reason: 'took it' }),
+			async (_options: Parameters<typeof sendToSession>[0]): Promise<SessionSendReceipt> => ({
+				status: 'delivered',
+				reason: 'took it',
+			}),
 		)
 		const ctx = recordingContext()
 		expect(
@@ -249,7 +254,10 @@ describe('namzu schedule say', () => {
 		expect(send.mock.calls[0]?.[0]).toMatchObject({ session: 'run:r1', message: 'hello' })
 		expect(readNotes(sb.paths, job.id)).toEqual([])
 		const refusing = vi.fn(
-			async (): Promise<SessionSendReceipt> => ({ status: 'refused', reason: 'The run said no.' }),
+			async (_options: Parameters<typeof sendToSession>[0]): Promise<SessionSendReceipt> => ({
+				status: 'refused',
+				reason: 'The run said no.',
+			}),
 		)
 		const bad = recordingContext()
 		expect(
@@ -311,5 +319,29 @@ describe('what is on disk', () => {
 			run: true,
 			named: true,
 		})
+	})
+
+	it('a run is addressed by its whole id or a long prefix of it, never a short one that could be another job’s', async () => {
+		const job = confirmedJob(sb)
+		const endpoint = await openRunEndpoint({
+			home: sb.paths.home,
+			cwd: sb.project,
+			version: 'test',
+			paths: sb.paths,
+			jobId: job.id,
+			jobName: job.name,
+			runId: '01a23dd2-4e07-7227-9399-8e542dbe9137',
+			sessionId: 'conversation-1',
+			steering: 'person',
+		})
+		endpoints.push(endpoint)
+		const find = (value: string, by: 'job' | 'run' = 'run') =>
+			liveRunRecords({ home: sb.paths.home }, { by, value }).length
+		expect(find('01a23dd2-4e07-7227-9399-8e542dbe9137')).toBe(1)
+		expect(find('01a23dd2-4e07')).toBe(1)
+		expect(find('01a23dd')).toBe(0)
+		expect(find('0')).toBe(0)
+		expect(find('nightly', 'job')).toBe(1)
+		expect(find('night', 'job')).toBe(0)
 	})
 })

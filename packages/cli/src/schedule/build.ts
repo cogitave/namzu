@@ -831,7 +831,9 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 					]),
 		`Runs on     ${job.permissions.execution === 'host' ? 'this machine (host)' : 'the sandbox'}`,
 		...(job.gate ? gateLines(job.gate) : []),
-		...(job.steering !== undefined && job.runKind !== 'script' ? [steeringLine(job.steering)] : []),
+		...(job.steering !== undefined && job.runKind !== 'script'
+			? [steeringLine(job.steering, job.name)]
+			: []),
 		...(job.childProviders?.length && job.runKind !== 'script'
 			? [
 					`Helpers     the run's helpers may also use ${job.childProviders.join(', ')}, signed in from this job's own home; no other provider`,
@@ -862,13 +864,16 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 }
 
 /** The confirmation line for the message setting, in the words the person reads. */
-export function steeringLine(steering: NonNullable<ScheduleJob['steering']>): string {
+export function steeringLine(
+	steering: NonNullable<ScheduleJob['steering']>,
+	job = '<job>',
+): string {
 	switch (steering) {
 		case 'off':
 			return 'Messages    a run reads none while it works'
 		case 'person':
-			return 'Messages    a run reads what you send it while it works (namzu send schedule:<job>); it is information, never an approval'
+			return `Messages    a run reads what you send it while it works (namzu send schedule:${job}); it is information, never an approval`
 		case 'peers':
-			return 'Messages    a run reads what you send it, and what another session on this machine sends, as information only; never an approval'
+			return `Messages    a run reads what you send it (namzu send schedule:${job}), and what another session on this machine sends, as information only; never an approval`
 	}
 }

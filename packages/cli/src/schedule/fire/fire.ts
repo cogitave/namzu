@@ -747,7 +747,7 @@ export async function runFire(
 		} catch (error) {
 			log.warn('scheduled run opened no inbox', {
 				'namzu.schedule.run_id': args.runId,
-				'error.message': error instanceof Error ? error.message : String(error),
+				'exception.message': error instanceof Error ? error.message : String(error),
 			})
 		}
 	}
