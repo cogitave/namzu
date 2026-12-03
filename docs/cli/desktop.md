@@ -5392,8 +5392,6 @@ Closing the last window on Windows or Linux, or quitting, while a reply runs ask
 still running" with **Keep working** (the default) and **Quit and stop**; replies that were
 running are marked `closedWhileRunning` in the saved conversation, and the next launch ends
 that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`) or went away first and the next start closed the turn as failed (`error`): the closing, not the engine's timing, is what the person is told.
-
-While the app is closing, main lets go of its projects and conversations before the windows are gone. A draft, message-settings or attached-files read a window still sends in that moment for an owner main no longer holds is answered empty (`releasedWhileClosing`); outside a close, a read for an owner main does not know is refused ("Unknown project.", "Open this conversation first.").
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
 with the line "This sends a new message. The stopped reply cannot be resumed." The engine can retry only a
@@ -5408,6 +5406,8 @@ message; a turn another host still holds, and one that was ever paused or resume
 sent to a host that never asked also closes it first, by the same rule. A host that was killed gives its writer lease back to nobody, so the lease would read as live for its five minutes; the lease names its holder as `namzu:<pid>:<turn>@<place>`, and when its place is this process's own (the same host name and process-id namespace) and no process has that pid, the turn is judged as of the lease's expiry and closed at once. A holder of another shape, one with no place (written by an older version), one from another place (a container or a second system sharing the home folder), or a pid that exists, is never judged gone and waits for the lease's five minutes.
 A conversation title comes from the words typed, never from the attached file's text
 (`Attached text file: "name"`): a message with only files is titled with the first file's name.
+
+While the app is closing, main lets go of its projects and conversations before the windows are gone. A draft, message-settings or attached-files read a window still sends in that moment for an owner main no longer holds is answered empty (`releasedWhileClosing`); outside a close, a read for an owner main does not know is refused ("Unknown project.", "Open this conversation first.").
 
 Follow-up drafting and queuing remain available while a
 review waits. Cancellation aborts its permission wait. Approval IDs belong to
