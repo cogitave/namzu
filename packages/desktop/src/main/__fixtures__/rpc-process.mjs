@@ -168,7 +168,9 @@ lines.on('line', (line) => {
 		if (process.env.FIXTURE_LIVE_MODE_REFUSE && params.mode === 'bypass') send({ id, error: { code: -32603, message: process.env.FIXTURE_LIVE_MODE_REFUSE } })
 		else reply(id, { mode: params.mode, applied: 'now' })
 	}
-	else if (method === 'session/load') { sessions.add(params.sessionId); reply(id, { sessionId: params.sessionId }) }
+	else if (method === 'session/load') {
+		if (process.env.FIXTURE_REFUSE_REOPEN && (process.env.FIXTURE_REFUSE_REOPEN === 'always' || sessions.has(params.sessionId))) { send({ id, error: { code: -32602, message: `Session id "${params.sessionId}" is already open or being loaded on this connection.` } }); return }
+		sessions.add(params.sessionId); reply(id, { sessionId: params.sessionId }) }
 	else if (method === 'session/new') { const sessionId = `session-${randomUUID()}`; sessions.add(sessionId); reply(id, { sessionId }) }
 	else if (method === 'session/prompt') {
 		if (process.env.FIXTURE_LIVE_INPUT) liveScopes.set(params.sessionId, { scopeId: randomUUID(), available: true, inputs: new Map() })
