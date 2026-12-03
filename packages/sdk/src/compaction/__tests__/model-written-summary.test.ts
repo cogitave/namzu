@@ -45,7 +45,7 @@ function conversation(): Message[] {
 		createAssistantMessage('', [
 			{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"sub/x.ts"}' } },
 		]),
-		createToolMessage(`1\texport const x = 1\n${'filler line\n'.repeat(400)}END-OF-FILE`, 'c1'),
+		createToolMessage(`1\texport const x = 1\n${'filler line\n'.repeat(1500)}END-OF-FILE`, 'c1'),
 		createAssistantMessage(
 			'The decision is to keep the cache keyed by path. I will implement the loader next.',
 		),
@@ -91,16 +91,16 @@ describe('the request the summary model gets', () => {
 		expect(text).toContain('Current work')
 		const request = sent(small)
 		expect(small.requests[0]?.model).toBe('small-1')
-		expect(small.requests[0]?.maxTokens).toBe(4096)
+		expect(small.requests[0]?.maxTokens).toBe(8192)
 		expect(request).toContain(`[person]: ${FIRST_ASK}`)
 		expect(request).toContain(`[person]: ${SECOND_ASK}`)
 		expect(request).toContain('[tool result, failed]: exit code 1')
 		expect(request).toContain('[tool call] read({"path":"sub/x.ts"})')
-		// The 400-line file is cut: its first lines and its last line stay, the middle goes.
+		// The 1,500-line file is cut (to twice the 4,000 a recent result keeps): its first lines and its last line stay, the middle goes.
 		expect(request).toContain('export const x = 1')
 		expect(request).toContain('END-OF-FILE')
 		expect(request).toContain('characters left out')
-		expect(request.length).toBeLessThan(8_000)
+		expect(request.length).toBeLessThan(13_000)
 	})
 
 	it('names current work and next step as sections, and frames the transcript as data', async () => {
@@ -114,13 +114,13 @@ describe('the request the summary model gets', () => {
 		const [system, user] = small.requests[0]?.messages ?? []
 		expect(String(system?.content)).toContain('Current work')
 		expect(String(system?.content)).toContain('Next step')
-		expect(String(system?.content)).toContain('quoted in their own words')
+		expect(String(system?.content)).toContain('in their own words')
 		expect(String(system?.content)).not.toMatch(/\b(CRITICAL|MUST|NEVER)\b/)
 		expect(small.requests[0]?.tools).toBeUndefined()
 		const tag = /<(namzu-transcript-[0-9a-f]+)>/.exec(String(user?.content))?.[1]
 		expect(tag).toBeDefined()
 		expect(String(user?.content)).toContain(`</${tag}>`)
-		expect(String(user?.content).trimEnd().endsWith('eight sections.')).toBe(true)
+		expect(String(user?.content).trimEnd().endsWith('nine sections.')).toBe(true)
 	})
 
 	it('labels a runtime note apart from what the person typed', () => {

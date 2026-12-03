@@ -38,6 +38,7 @@ const configRoutes = {
 	projectInstructionContext: 'query',
 	postCompactionContext: 'query',
 	compactionSummaryRoute: 'query',
+	compactionAskWhenUnclear: 'query',
 	allowedTools: 'special',
 	toolResultGuardrails: 'query',
 	fileReadTracker: 'query',
