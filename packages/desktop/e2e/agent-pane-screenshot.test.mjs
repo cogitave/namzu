@@ -126,7 +126,7 @@ test("the picture of a page that is not on screen comes back as a PNG, every tim
 
 test("a tab never shown gives its first picture straight after its page loads, however the window composes", { timeout: 30000 }, async () => {
 	// A view that has never been on screen refuses its first capture at once on some machines
-	// (UnknownVizError). The relay asks again and, failing that, shows the view just outside the window.
+	// (UnknownVizError). The relay asks again and, failing that, shows one pixel of the view inside the window's corner.
 	const opened = await call("open", { conversationId: "c2" });
 	assert.equal(opened.ok, true, JSON.stringify(opened));
 	const fresh = opened.value.tabId;
@@ -135,4 +135,95 @@ test("a tab never shown gives its first picture straight after its page loads, h
 	const shot = await cdp("c2", fresh, "Page.captureScreenshot", { format: "png" });
 	assert.equal(shot.ok, true, JSON.stringify(shot).slice(0, 200));
 	assert.equal(Buffer.from(shot.value.data, "base64").subarray(1, 4).toString(), "PNG");
+});
+
+test("a picture that needs the view drawn shows one pixel of it in the window's corner: nothing else changes, focus and the active tab stay", { timeout: 60000 }, async () => {
+	const opened = await call("open", { conversationId: "c3" });
+	assert.equal(opened.ok, true, JSON.stringify(opened));
+	const fresh = opened.value.tabId;
+	for (const method of ["Page.enable", "Runtime.enable"]) assert.equal((await cdp("c3", fresh, method)).ok, true, method);
+	await go("c3", fresh, `${base}/`);
+	// Locally a hidden view answers at once, so to take the path a runner without graphics takes, this tab's capture
+	// is made to refuse while its view is hidden, as a view that never drew does. A view that is shown is captured
+	// for real, and at that moment the window's own picture, the focus and the host's messages are read.
+	const report = await app.evaluate(async ({ nativeImage }, id) => {
+		const lab = globalThis.__lab;
+		const win = lab.window;
+		const tab = lab.host.agentTab("c3", id);
+		const view = win.contentView.children.find((child) => child.webContents === tab.contents);
+		win.webContents.focus();
+		const state = () => {
+			const [width, height] = win.getContentSize();
+			const bounds = view.getBounds();
+			const inside = {
+				width: Math.max(0, Math.min(bounds.x + bounds.width, width) - Math.max(bounds.x, 0)),
+				height: Math.max(0, Math.min(bounds.y + bounds.height, height) - Math.max(bounds.y, 0)),
+			};
+			return {
+				children: win.contentView.children.length,
+				order: win.contentView.children.map((child) => child === view),
+				visible: view.getVisible(),
+				bounds,
+				insideWindow: view.getVisible() ? inside : { width: 0, height: 0 },
+				interfaceFocused: win.webContents.isFocused(),
+				windowFocused: win.isFocused(),
+				messages: lab.sent,
+			};
+		};
+		const picture = async () => (await win.webContents.capturePage()).toBitmap();
+		const before = { state: state(), pixels: await picture() };
+		let during;
+		let refusals = 0;
+		const real = tab.contents.capturePage.bind(tab.contents);
+		tab.contents.capturePage = async (...args) => {
+			if (!view.getVisible()) {
+				refusals++;
+				throw new Error("UnknownVizError");
+			}
+			during ??= { state: state(), pixels: await picture() };
+			return real(...args);
+		};
+		const answer = await lab.call("cdp", { conversationId: "c3", tabId: id, method: "Page.captureScreenshot", params: { format: "png" } });
+		tab.contents.capturePage = real;
+		const after = { state: state(), pixels: await picture() };
+		const taken = answer.ok ? nativeImage.createFromBuffer(Buffer.from(answer.value.data, "base64")) : undefined;
+		const colours = new Set();
+		if (taken) {
+			const bitmap = taken.toBitmap();
+			for (let at = 0; at < bitmap.length; at += 4) colours.add(bitmap.readUInt32LE(at));
+		}
+		return {
+			answer: answer.ok ? { ok: true } : answer,
+			refusals,
+			before: before.state,
+			during: during?.state,
+			after: after.state,
+			duringSame: during ? during.pixels.equals(before.pixels) : null,
+			afterSame: after.pixels.equals(before.pixels),
+			pictureColours: colours.size,
+			pictureSize: taken ? taken.getSize() : null,
+		};
+	}, fresh);
+	const detail = JSON.stringify(report);
+	assert.equal(report.answer.ok, true, `no picture: ${detail}`);
+	assert.equal(report.refusals >= 3, true, `the hidden tries did not run: ${detail}`);
+	assert.ok(report.during, `the view was never shown for the capture: ${detail}`);
+	// During: the view is shown, and what is inside the window is one pixel of it.
+	assert.equal(report.during.visible, true, detail);
+	assert.deepEqual(report.during.insideWindow, { width: 1, height: 1 }, detail);
+	// The window's own picture is the same before, during and after (a child view is not part of it, so this
+	// says the interface itself was not redrawn or moved).
+	assert.equal(report.duringSame, true, `the interface looked different while the view was shown: ${detail}`);
+	assert.equal(report.afterSame, true, `the interface looked different after: ${detail}`);
+	// Focus, the children's order and the host's messages (the active tab, the tab list) do not move.
+	for (const key of ["interfaceFocused", "windowFocused", "messages", "children", "order"]) {
+		assert.deepEqual(report.during[key], report.before[key], `${key} during: ${detail}`);
+		assert.deepEqual(report.after[key], report.before[key], `${key} after: ${detail}`);
+	}
+	// The view is back hidden where it was.
+	assert.equal(report.after.visible, false, detail);
+	assert.deepEqual(report.after.bounds, report.before.bounds, detail);
+	// And the picture is the page itself, not a blank one, at the view's full size.
+	assert.ok(report.pictureColours > 1, `the picture is blank: ${detail}`);
+	assert.deepEqual(report.pictureSize, { width: 1280, height: 800 }, detail);
 });
