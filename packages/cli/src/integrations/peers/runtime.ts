@@ -688,7 +688,9 @@ export async function openLivePeers(options: LivePeersOptions) {
 		// A failed ping is an unavailable observation, not permission to delete
 		// another running process's endpoint (or a replaced registry record).
 		// Every live terminal of this user on this computer, whatever its folder.
-		const records = readPeerRecords(runtime.sessionsDir).filter((peer) => peer.kind === 'tui')
+		const records = readPeerRecords(runtime.sessionsDir).filter(
+			(peer) => peer.kind === 'tui' || peer.kind === 'run',
+		)
 		const live = await Promise.all(
 			records.map(async (peer) => ((await isPeerRecordLive(peer)) ? peer : undefined)),
 		)
@@ -718,7 +720,7 @@ export async function openLivePeers(options: LivePeersOptions) {
 		if (!enabled) return { status: 'refused', reason: 'Peer messaging is off.' }
 		const candidates = readPeerRecords(runtime.sessionsDir).filter(
 			(peer) =>
-				peer.kind === 'tui' &&
+				(peer.kind === 'tui' || peer.kind === 'run') &&
 				(peer.sessionId === target ||
 					peer.ref === target ||
 					peer.title === target ||

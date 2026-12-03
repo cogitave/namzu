@@ -341,8 +341,12 @@ message; the inbox holds 32.
 
 - Answer an approval or a question, change the permission mode, or run a command.
   The text is for the model only.
-- Reach a session that has no terminal reading messages (background, scheduled,
-  sub-agent, finished).
+- Reach a session that has no terminal reading messages (background, sub-agent, finished). A
+  scheduled run is reachable only while it works and only when its job takes messages
+  (`namzu schedule edit <job> --messages person`): it then opens a restricted inbox and `m` here, `namzu send
+  schedule:<job>` and `namzu schedule say` reach it; see
+  [Telling a run something while it works](scheduled-tasks.md#telling-a-run-something-while-it-works). A
+  run whose job does not take messages still answers as before.
 - Reach anything beyond this machine and this account: the endpoint is a local
   socket in the account's own runtime directory.
 
@@ -353,6 +357,6 @@ has a turn running, "unreachable" otherwise.
 ## What comes next
 
 Not built, on purpose: answering an approval from the watcher, taking a session over,
-messages to background and scheduled sessions (they have no inbox), and a transport
+messages to background sessions (they have no inbox; a scheduled run has one, when its job asks for it), and a transport
 beyond this machine (it needs authentication, a trust record and an encrypted
 channel).

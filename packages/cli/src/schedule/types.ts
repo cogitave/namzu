@@ -126,6 +126,14 @@ export interface ScheduleJobWatch {
 	readonly serverSummary: string
 }
 
+/**
+ * Whether a run of the job reads messages while it works. `off`: it does not. `person`: it reads the
+ * ones its owner sends from their own terminal (`namzu send schedule:<job>`, `namzu schedule say`, the
+ * watcher's message key). `peers`: it also reads what another session on this machine sends, as
+ * information only. Absent on a job made before the field existed, which reads as `off`.
+ */
+export type JobSteering = 'off' | 'person' | 'peers'
+
 export interface ScheduleJob {
 	readonly v: 1 | 2 | 3
 	readonly kind: 'schedule-job'
@@ -177,6 +185,12 @@ export interface ScheduleJob {
 	readonly deliveryWaiverRunIds?: readonly string[]
 	/** Present exactly when `schedule.kind` is `'watch'`. Bound by the confirmation digest. */
 	readonly watch?: ScheduleJobWatch
+	/**
+	 * Whether a run reads messages (see {@link JobSteering}). Confirmed with the job: its digest is kept
+	 * in `confirmation.steeringDigest`, beside the main digest, so a build that does not know the field
+	 * still checks the main one as before.
+	 */
+	readonly steering?: JobSteering
 	readonly folder: { readonly path: string; readonly canonical: string }
 	readonly trust: {
 		readonly canonical: string
@@ -227,6 +241,8 @@ export interface ScheduleJob {
 		readonly surface: ConfirmationSurface
 		/** sha256 of the security fields at confirmation. */
 		readonly digest: string
+		/** Present when the job carries `steering`: sha256 of that value as confirmed. */
+		readonly steeringDigest?: string
 	} | null
 }
 
@@ -531,6 +547,10 @@ export type ScheduleHistoryRecord =
 				| 'edit-staged'
 				| 'edit-staged-applied'
 				| 'edit-staged-dropped'
+				| 'steer-queued'
+				| 'steer-delivered'
+				| 'steer-refused'
+				| 'steer-noted'
 			readonly by: string
 			readonly detail?: string
 			/** For `edited`: the preview lines that differ, `+ added` and `- removed`. */

@@ -37,6 +37,9 @@ export const SCHEDULE_HELP = [
 	'      --no-gate drops the gate, --expires never drops the expiry,',
 	'      --delivery none drops the result delivery',
 	'  confirm <job> [--paused]      Confirm a job on this terminal',
+	'  say <job> <text>              Tell a running job something now; it reads it at its next step. With no run',
+	'      in progress, or a job that reads no messages, it is left as a note for the next run',
+	'  edit <job> --messages off|person|peers   Whether a run reads messages while it works (default person)',
 	'  note <job> <text> [--sticky]  Leave information for the job’s next run (up to 8 notes of 2 KiB;',
 	'      read once by that run, or by every run with --sticky; they grant it no permission)',
 	'  note list <job> | note remove <job> <id>',
@@ -176,6 +179,11 @@ export const scheduleCommand: CommandDef = {
 				return onService(async (a) => (await add()).editCommand(ctx, a), true)
 			case 'confirm':
 				return onService(async (a) => (await add()).confirmCommand(ctx, a), true)
+			case 'say':
+				return onService(
+					async (a) => (await import('../schedule/commands/say.js')).sayCommand(ctx, a),
+					true,
+				)
 			case 'note':
 				return onService(async (a) => (await notes()).noteCommand(ctx, a), true, [
 					'list',

@@ -128,6 +128,14 @@ function whyNobody(
 /** Send `message` to the session and say, honestly, how far it got. */
 export async function sendToSession(options: SessionSendOptions): Promise<SessionSendReceipt> {
 	const { message } = options
+	// `schedule:<job>` and `run:<id>` name a scheduled run that is working now; they resolve to its
+	// conversation and then go the way any session's message goes.
+	const named = parseRunAddress(options.session)
+	if (named) {
+		const resolved = resolveRunAddress(options, named)
+		if ('receipt' in resolved) return resolved.receipt
+		return sendToSession({ ...options, session: resolved.sessionId })
+	}
 	// First, before any session is looked at: a process a session started (a command the model ran, a
 	// hook, a tool server) is never the person. The kernel puts this variable into every environment it
 	// builds for one. It is a marker, not a lock: the command-line permission layer refuses the same
@@ -167,8 +175,9 @@ export async function sendToSession(options: SessionSendOptions): Promise<Sessio
 	}
 	const sessionId = target.sessionId as string
 	const runtime = resolvePeerRuntime(options.home, options.env ?? process.env)
+	// A terminal that has the conversation open, or a scheduled run that opened an inbox for it.
 	const records = readPeerRecords(runtime.sessionsDir).filter(
-		(peer) => peer.kind === 'tui' && peer.conversationId === sessionId,
+		(peer) => (peer.kind === 'tui' || peer.kind === 'run') && peer.conversationId === sessionId,
 	)
 	// The sender's own leftovers (a killed `namzu send` cannot clean up after itself) go first.
 	const alive = options.isProcessAlive ?? defaultAlive
@@ -199,7 +208,7 @@ export async function sendToSession(options: SessionSendOptions): Promise<Sessio
 	// terminal checks the same, so this is not the only guard.
 	const sessionPids = new Set<number>(
 		readPeerRecords(runtime.sessionsDir)
-			.filter((peer) => peer.kind === 'tui')
+			.filter((peer) => peer.kind === 'tui' || peer.kind === 'run')
 			.map((peer) => peer.pid),
 	)
 	if (runsUnderAny(process.pid, sessionPids, options.parentPid))
@@ -268,4 +277,57 @@ export async function sendToSession(options: SessionSendOptions): Promise<Sessio
 				'Accepted into the session’s inbox; it has not taken it yet and it stays queued there until it does or the terminal closes.',
 				{ sessionId, id },
 			)
+}
+
+/** `schedule:<job>` or `run:<id>`: the address of a scheduled run while it works. */
+export function parseRunAddress(
+	text: string,
+): { readonly by: 'job' | 'run'; readonly value: string } | undefined {
+	const match = /^(schedule|run):(.+)$/.exec(text.trim())
+	if (!match?.[2]) return undefined
+	return { by: match[1] === 'schedule' ? 'job' : 'run', value: match[2] }
+}
+
+/** The live run records an address names, oldest first. */
+export function liveRunRecords(
+	options: Pick<SessionSendOptions, 'home' | 'env'>,
+	address: { readonly by: 'job' | 'run'; readonly value: string },
+): PeerRecord[] {
+	const runtime = resolvePeerRuntime(options.home, options.env ?? process.env)
+	return readPeerRecords(runtime.sessionsDir)
+		.filter(
+			(peer) =>
+				peer.kind === 'run' &&
+				(address.by === 'job'
+					? peer.jobName === address.value
+					: peer.runId === address.value || peer.runId?.startsWith(address.value) === true),
+		)
+		.sort((a, b) => a.startedAt - b.startedAt)
+}
+
+function resolveRunAddress(
+	options: SessionSendOptions,
+	address: { readonly by: 'job' | 'run'; readonly value: string },
+): { readonly sessionId: string } | { readonly receipt: SessionSendReceipt } {
+	const records = liveRunRecords(options, address)
+	if (records.length === 0)
+		return {
+			receipt: receipt(
+				'not-found',
+				address.by === 'job'
+					? `No run of "${address.value}" is reading messages now: it is not running, or its job does not take messages (namzu schedule edit ${address.value} --messages person). Nothing was sent; namzu schedule say leaves it as a note for the next run.`
+					: `No run "${address.value}" is reading messages now. Nothing was sent.`,
+			),
+		}
+	if (records.length > 1)
+		return {
+			receipt: receipt(
+				'refused',
+				`${records.length} runs of "${address.value}" are working (${records.map((r) => `run:${r.runId}`).join(', ')}). Address one by its run id. Nothing was sent.`,
+			),
+		}
+	const only = records[0] as PeerRecord
+	return only.conversationId
+		? { sessionId: only.conversationId }
+		: { receipt: receipt('refused', 'The run has no conversation to address. Nothing was sent.') }
 }
