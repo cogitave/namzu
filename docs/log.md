@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-04
+- **Update** [Hook events](sdk/hooks.md#running-hooks-where-a-host-keeps-its-tools): `ShellHookOptions.execute` runs every command hook through a caller's executor with no host child process and no host environment, `ShellHookOptions.restrictVerdicts` drops the answers that widen (allow, updatedInput, retry, elicitation answers), and a hooks module can be refused for declaring process, file, store, network or environment capabilities (`refuseCapabilities`) or served by a host's own bridge (`bridge`, with `HOOK_WORKER_SOURCE`, `workerTransport` and `createCapabilityBridge` exported). `.changeset/sdk-hooks-run-through-an-executor.md`.
+
 ## 2026-12-03
 - **Update** [Desktop](cli/desktop.md#operator-flow): the conversation listing no longer re-renders without end while a start is still reading its first project and a tab is not yet in the catalogue ("Maximum update depth exceeded", React error #185); a read that learned nothing keeps the same catalogue and list outcomes. `.changeset/desktop-listing-render-loop.md`.
 - **Update** [Composer triggers](cli/composer-triggers.md): the `hypermode` rules are stated once: it arms anywhere except when a hyphen touches it (`hypermode-like`, `--hypermode`), with the `'suz` suffix, or as the English possessive; words around it are not read for negation (`don't use hypermode` arms, Alt+W drops it). `.changeset/cli-hypermode-lavender-sweep.md`.
