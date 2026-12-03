@@ -1888,6 +1888,8 @@ export function Composer({
 					...(pastedRanges.length > 0 ? { pasted: pastedRanges } : {}),
 				})
 				reset()
+				// The box is empty because of Enter: a `←` typed ahead of the reply must not leave it.
+				leftGestureRef.current.noteSent()
 				// A draft set aside comes back once the message in its place is sent.
 				const stashed = stashRef.current
 				if (stashed && !message.startsWith('/')) {
@@ -2236,6 +2238,7 @@ export function Composer({
 				const verdict = leftGestureRef.current.press({
 					empty: valueRef.current.length === 0,
 					attachments: attachmentsRef.current.length > 0,
+					busy: replyRunning,
 					shift: key.shift,
 					ctrl: key.ctrl,
 					meta: key.meta,
