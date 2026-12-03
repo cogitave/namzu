@@ -160,10 +160,11 @@ session has one, and in the conversation when it does not. It also asks for one
 fact per memory with a short one-line description, an update of a matching
 memory instead of a duplicate, the removal of a memory found wrong, and a check
 of a recalled memory against the current code before acting on it. When the
-person says "remember", the model saves it; when the repository already records
-the thing, it saves only what was surprising or non-obvious about it. When the
-person says "forget", it finds the memory and removes it (archives or deletes
-it) in the same turn and says which note it removed. In a session that defers
+person says "remember", the model updates the note that already covers it or
+saves one, in that turn; when the repository already records the thing, it
+saves only what was surprising or non-obvious about it. When the person says
+"forget", it removes (archives or deletes) the notes that say it in the same
+turn and names them, or says that none did. In a session that defers
 tool schemas, `save_memory`, `update_memory` and `search_memory` are loaded from
 the first request, so the first save or forget needs no `search_tools` step;
 `read_memory` and `delete_memory` stay deferred (the prompt names both), and

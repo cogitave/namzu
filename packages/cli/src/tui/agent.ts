@@ -2635,13 +2635,15 @@ export function credentialGap(
 // insertLine:"end" covers it.)
 const EXCLUDED_BUILTINS = new Set(['verify_outputs'])
 
+/** The memory tools a remember or forget request needs on its first step. */
+export const MEMORY_EAGER_TOOLS = ['save_memory', 'update_memory', 'search_memory'] as const
+
 /**
  * Tools whose schemas ride every request. Everything else is listed by name
  * and a one-line purpose, and loaded through `search_tools` before it is called.
  * `job` and `wait_for_job` stay because the bash tool's own description sends
  * the model to them; `ask_user_question` only exists where a person can answer.
  */
-export const MEMORY_EAGER_TOOLS = ['save_memory', 'update_memory', 'search_memory'] as const
 export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'read',
 	'glob',

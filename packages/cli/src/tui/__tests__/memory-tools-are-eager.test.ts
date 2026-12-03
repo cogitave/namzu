@@ -39,12 +39,15 @@ describe('the memory tools of a deferring session', () => {
 })
 
 describe('the memory guidance', () => {
-	it('says to save at once on a request to remember and to remove in the same turn on a request to forget', () => {
+	it('says to act in the same turn on a request to remember or to forget, updating a matching note rather than adding one', () => {
 		for (const taskList of [true, false]) {
 			const text = composeMemoryGuidance({ taskList })
-			expect(text).toContain('asks you to remember something, save it at once')
-			expect(text).toContain('ask you to forget something, find it and remove it')
-			expect(text).toContain('in that same turn, then say which note you removed')
+			expect(text).toContain(
+				'Asked to remember, update the note that covers it or save one, that turn.',
+			)
+			expect(text).toContain(
+				'Asked to forget, remove (archive or delete) the notes that say it, that turn, and name them, or say none did.',
+			)
 		}
 	})
 })
