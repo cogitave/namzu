@@ -95,6 +95,11 @@ export function armPrecompute(ctx: IterationContext, input: ArmInput): boolean {
 	const settle = (status: 'ready' | 'failed'): void => {
 		entry.status = status
 		if (status === 'failed') {
+			// A failed request may still have spent tokens. When the entry is still the
+			// store's (nobody has cancelled or taken it), its spend moves to the
+			// unbooked list now, because clearing the entry would drop it. A cancel or
+			// a claim returns the entry's spend itself.
+			if (store.entry === entry) store.addUnbooked(entry.spend.splice(0))
 			store.clear(entry)
 			// A stopped summary is not the summary's fault.
 			if (!controller.signal.aborted) store.countFailure(prompt)

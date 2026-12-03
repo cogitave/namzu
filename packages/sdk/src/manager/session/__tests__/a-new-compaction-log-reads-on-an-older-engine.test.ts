@@ -3,11 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-	EPOCH_1_RECORD_TYPES,
-	epoch1Reads,
-	epoch1ReadsMessageSource,
-} from '../../../__fixtures__/epoch-1-session-reader.js'
+import { epoch1Reads, epoch1RecordTypes } from '../../../__fixtures__/epoch-1-session-reader.js'
 import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
 import { CompactionConfigSchema } from '../../../config/runtime.js'
 import { MockLLMProvider } from '../../../provider/mock.js'
@@ -54,18 +50,17 @@ const scope = {
 	tenantId: '2d8e5c1a-6b9f-4a3d-9e1c-8f4a2b6d5c04' as TenantId,
 }
 
-function expectOlderEngineReads(lines: readonly Record<string, unknown>[]): void {
+async function expectOlderEngineReads(lines: readonly Record<string, unknown>[]): Promise<void> {
 	for (const line of lines) {
-		const verdict = epoch1Reads(line)
+		const verdict = await epoch1Reads(line)
 		expect(verdict, `${String(line.type)} (seq ${String(line.seq)})`).toEqual({ ok: true })
-		const content = (line.content ?? undefined) as { source?: unknown } | undefined
-		expect(epoch1ReadsMessageSource(content?.source)).toBe(true)
 	}
 }
 
 describe('what this engine writes about compaction, read by the engine of the epoch before it', () => {
-	it('keeps the persisted record types it writes to the ones that engine knows, plus one skipped kind', () => {
-		const added = SESSION_RECORD_TYPES.filter((type) => !EPOCH_1_RECORD_TYPES.includes(type))
+	it('keeps the persisted record types it writes to the ones that engine knows, plus one skipped kind', async () => {
+		const known = await epoch1RecordTypes()
+		const added = SESSION_RECORD_TYPES.filter((type) => !known.includes(type))
 		// Only record types flagged `ignorable` may be new; the live-only ones are never written.
 		expect(added.filter((type) => PERSISTED_SESSION_EVENT_TYPES.includes(type as never))).toEqual(
 			[],
@@ -109,7 +104,7 @@ describe('what this engine writes about compaction, read by the engine of the ep
 			const { entries } = await log.readAll()
 			const lines = entries.map((entry) => entry.record as unknown as Record<string, unknown>)
 			expect(lines.filter((line) => line.type === 'compaction')).toHaveLength(1)
-			expectOlderEngineReads(lines)
+			await expectOlderEngineReads(lines)
 			// The measures follow the record they describe.
 			const at = lines.findIndex((line) => line.type === 'compaction')
 			expect(lines[at]).toMatchObject({ trigger })
@@ -165,35 +160,36 @@ describe('what this engine writes about compaction, read by the engine of the ep
 				trigger: 'prepared',
 				precomputed: true,
 			})
-			expectOlderEngineReads(lines)
+			await expectOlderEngineReads(lines)
 		} finally {
 			await rec.release()
 		}
 	})
 
-	it('a compaction record with a field or a trigger only this engine knows would be refused, which is why neither is written', () => {
+	it('a compaction record with a field or a trigger only this engine knows would be refused, which is why neither is written', async () => {
 		const base = {
 			v: 1,
-			id: 'r',
-			sessionId: 's',
-			seq: 2,
+			id: '0192f3a1-7c4e-7b2d-8a53-1e9c4d6b7f08',
+			sessionId: scope.sessionId,
+			seq: 3,
 			ts: '2026-12-03T00:00:00.000Z',
-			prev: null,
+			prev: { seq: 2, offset: 120, length: 80, sha256: 'a'.repeat(64) },
 			gen: 1,
 			type: 'compaction',
 			compactionId: 'c',
 			strategy: 'context-rewrite',
 			trigger: 'auto',
-			replacesSeqRange: [1, 1],
+			replacesSeqRange: [1, 2],
 			summary: [],
 			keptMessageIds: [],
 			tokensBefore: 1,
 			tokensAfter: 1,
 		}
-		expect(epoch1Reads(base).ok).toBe(true)
-		expect(epoch1Reads({ ...base, trigger: 'prepared' }).ok).toBe(false)
-		expect(epoch1Reads({ ...base, durationMs: 1 }).ok).toBe(false)
-		expect(epoch1Reads({ ...base, type: 'not_known' }).ok).toBe(false)
-		expect(epoch1Reads({ ...base, type: 'not_known', ignorable: true }).ok).toBe(true)
+		// The base is read by the real older reader, so each refusal below is the field under test.
+		expect(await epoch1Reads(base)).toEqual({ ok: true })
+		expect((await epoch1Reads({ ...base, trigger: 'prepared' })).ok).toBe(false)
+		expect((await epoch1Reads({ ...base, durationMs: 1 })).ok).toBe(false)
+		expect((await epoch1Reads({ ...base, type: 'not_known' })).ok).toBe(false)
+		expect((await epoch1Reads({ ...base, type: 'not_known', ignorable: true })).ok).toBe(true)
 	})
 })

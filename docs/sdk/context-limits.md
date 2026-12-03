@@ -428,7 +428,7 @@ tool result the summary was written from is gone or different), `hook_rewrite`, 
 entry away and writes a fresh summary; three failures in a row, or a failure for the same latest user message, stop
 it. What the request cost goes on the turn that started it while that turn is open; otherwise it is kept for the next
 turn, for the pass that stops it (its `CompactionResult.usage`), or, when the conversation closes, for
-`releasePreparedSummary(sessionId)`, so every prepared summary is booked once whether it was used, refused, stopped
+`releasePreparedSummary(sessionId)`, so every prepared summary is booked once whether it was used, refused, failed, stopped
 or never taken. It starts only with a summary route, a working-state manager, no reducer and automatic compaction on, and never
 on a forced pass. The pass records trigger `prepared`. The store is per session, in memory, and never written.
 `compactSession` with `trigger: 'idle'` (and `CompactNowInput.prepared`) takes the prepared summary the same way, between

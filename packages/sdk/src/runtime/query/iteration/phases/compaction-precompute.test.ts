@@ -330,6 +330,35 @@ describe('what a prepared summary cost', () => {
 		expect(await releasePreparedSummary(other)).toEqual([])
 		expect(idle.accumulateUsage).not.toHaveBeenCalled()
 	})
+
+	it('a summary that spent tokens and then failed after its turn ended is still booked, once', async () => {
+		// An empty reply costs tokens and is no summary.
+		const small = new MockLLMProvider({ turns: [{ text: '' }] })
+		const h = harness(route(small))
+		await runCompactionCheck(h.ctx)
+		const store = precomputeStoreFor(SESSION)
+		const entry = store.entry
+		await entry?.done
+		expect(entry?.status).toBe('failed')
+		// The entry is gone, and what it spent is waiting for a turn that can take it.
+		expect(store.entry).toBeUndefined()
+		expect(store.holdsSpend()).toBe(true)
+		expect(h.accumulateUsage).not.toHaveBeenCalled()
+		;(h.ctx.recorder as { acceptsUsage: boolean }).acceptsUsage = true
+		await runCompactionCheck(h.ctx)
+		expect(h.accumulateUsage).toHaveBeenCalledTimes(1)
+		await runCompactionCheck(h.ctx)
+		expect(h.accumulateUsage).toHaveBeenCalledTimes(1)
+		expect(await releasePreparedSummary(SESSION)).toEqual([])
+	})
+
+	it('a failed summary nobody booked is handed back once when the conversation ends', async () => {
+		const h = harness(route(new MockLLMProvider({ turns: [{ text: '' }] })))
+		await runCompactionCheck(h.ctx)
+		await precomputeStoreFor(SESSION).entry?.done
+		expect(await releasePreparedSummary(SESSION)).toHaveLength(1)
+		expect(await releasePreparedSummary(SESSION)).toEqual([])
+	})
 })
 
 describe('failures', () => {
