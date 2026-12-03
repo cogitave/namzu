@@ -38,7 +38,7 @@ export interface ScheduleJobSummaryAnswer {
 	id: string
 	name: string
 	state: ScheduleStateCode
-	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
+	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool' | 'run'
 	schedule: string
 	tz: string
 	folder?: string
@@ -220,7 +220,7 @@ const STATE_CODES: readonly ScheduleStateCode[] = [
 	'completed',
 	'expired',
 ]
-const PAUSED_BY = ['operator', 'auto-failure-streak', 'auto-event-rate', 'tool'] as const
+const PAUSED_BY = ['operator', 'auto-failure-streak', 'auto-event-rate', 'tool', 'run'] as const
 const SHELLS = ['bash', 'sh'] as const
 /** A script job may also record PowerShell, on native Windows. */
 const SCRIPT_SHELLS = ['bash', 'sh', 'powershell'] as const
