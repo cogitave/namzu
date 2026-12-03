@@ -6,18 +6,24 @@
  *
  * A match is **strict** when it stands where a request stands:
  * - a keyword is the first or last word of its clause (except `hypermode`,
- *   which arms wherever the whole word stands, in a question too: Alt+W drops it);
+ *   which arms wherever the whole word stands, in a question too, and beside
+ *   `keyword` or `mode`; Alt+W drops it). `hypermode` does not arm, and is not
+ *   suggested, when it is negated (`don't use hypermode`, `hypermode kullanma`),
+ *   glued to a hyphen (`hypermode-like`, `--hypermode`), possessive
+ *   (`hypermode's`), or inside code, quotes, URLs, paths, mentions or pasted
+ *   text; a Turkish suffix after an apostrophe (`hypermode'u`) is the same word;
  * - an English phrase starts and ends at clause edges (a conjunction such as
  *   `and`, `then`, `ve`, `sonra` counts as an edge); a Turkish phrase, whose
  *   verb comes last, has to end at one;
  * - in a clause that ends with `?`, a match is strict only with a request
  *   frame: `please`, `can/could/would/will you`, or a polite Turkish form
  *   (`kaydeder misin`, `kaydedebilir misin`, `kaydedelim mi`) — so "how do I
- *   … and save it as a skill?" and "what is hypermode?" are talk, not asks;
+ *   … and save it as a skill?" is talk, not an ask (a keyword other than
+ *   `hypermode` in such a clause needs the frame too);
  * - a phrase followed by `:` is a label ("skill olarak kaydet: bu ne?");
  * - an English negation (`not`, `don't`, `never`, `no`, `without`, …) up to
  *   three words before a match in its clause cancels it, except `don't forget`;
- * - any other keyword next to a word about words (`keyword`, `mode`,
+ * - any keyword but `hypermode` next to a word about words (`keyword`, `mode`,
  *   `kelimesi`, …) is being talked about.
  *
  * A strict match of a trigger whose arming is `arm`, made only of characters
@@ -147,7 +153,7 @@ export function detectTriggers(
 	const hits: TriggerHit[] = []
 	const armedTokens = new Set<number>()
 	for (const trigger of registry.triggers) {
-		const found = bestCandidate(trigger, analysis, words, options.stats)
+		const found = bestCandidate(trigger, analysis, words, draft, options.stats)
 		if (!found) continue
 		const start = analysis.tokens[found.first]?.start ?? 0
 		const end = analysis.tokens[found.last]?.end ?? start
@@ -196,6 +202,7 @@ function bestCandidate(
 	trigger: CompiledTrigger,
 	analysis: Analysis,
 	words: readonly string[],
+	draft: string,
 	stats?: MatchStats,
 ): Candidate | undefined {
 	const candidates: Candidate[] = []
@@ -203,7 +210,7 @@ function bestCandidate(
 	for (let index = 0; index < tokens.length; index += 1) {
 		const token = tokens[index]
 		if (!token || token.excluded) continue
-		if (isKeyword(trigger, token.text)) {
+		if (isKeyword(trigger, token.text) && !keywordBlocked(trigger, analysis, draft, index)) {
 			candidates.push({
 				first: index,
 				last: index,
@@ -230,12 +237,97 @@ function bestCandidate(
 	return looseCandidate(trigger, analysis)
 }
 
-/** The keyword itself; for an `anywhere` trigger also with a suffix after an apostrophe (`hypermode'u`). */
+/**
+ * The keyword itself; for an `anywhere` trigger also with a Turkish suffix after
+ * an apostrophe (`hypermode'u`). The English possessive (`hypermode's`) is not
+ * a request: it talks about the word, so it never arms or suggests.
+ */
 function isKeyword(trigger: CompiledTrigger, text: string): boolean {
 	if (trigger.keywords.has(text)) return true
 	if (!trigger.anywhere) return false
 	const cut = text.indexOf("'")
-	return cut > 0 && trigger.keywords.has(text.slice(0, cut))
+	if (cut <= 0 || !trigger.keywords.has(text.slice(0, cut))) return false
+	return text.slice(cut + 1) !== 's'
+}
+
+/** A hyphen of any width glued to the word makes it part of a longer token. */
+const HYPHEN = /[-\u2010\u2011]/u
+/** The Turkish "without" suffix after an apostrophe: `hypermode'suz`. */
+const WITHOUT_SUFFIX = /^(suz|siz)/u
+/** Words that say "not" or "don't" in Turkish, bare. */
+const TURKISH_NEGATIVE_WORDS = new Set([
+	'degil',
+	'yok',
+	'hayir',
+	'olmadan',
+	'olmaksizin',
+	'olmasin',
+	'istemem',
+	'kullanma',
+	'yapma',
+	'etme',
+	'acma',
+	'calistirma',
+	'baslatma',
+])
+/** A longer negative verb form: `kullanmayın`, `kullanmadan`, `istemiyorum`, `kullanmasın`. */
+const TURKISH_NEGATIVE_FORM =
+	/^\p{L}{3,}(mayin|meyin|mayiniz|meyiniz|madan|meden|masin|mesin|miyorum|muyorum|miyoruz|muyoruz)$/u
+/** English negations that follow the word: "hypermode, not now", "hypermode no thanks". */
+const TRAILING_NEGATIONS = new Set(['not', 'never', 'no', 'nope', "don't", 'dont'])
+
+/**
+ * Whether an `anywhere` keyword at `index` is not a request: glued to a hyphen
+ * (`hypermode-like`, `--hypermode`), given the Turkish "without" suffix, or
+ * negated. Other keywords are read as before.
+ */
+function keywordBlocked(
+	trigger: CompiledTrigger,
+	analysis: Analysis,
+	draft: string,
+	index: number,
+): boolean {
+	if (!trigger.anywhere) return false
+	const token = analysis.tokens[index]
+	if (!token) return false
+	if (HYPHEN.test(draft.charAt(token.start - 1)) || HYPHEN.test(draft.charAt(token.end)))
+		return true
+	const cut = token.text.indexOf("'")
+	if (cut > 0 && WITHOUT_SUFFIX.test(token.text.slice(cut + 1))) return true
+	return keywordNegated(analysis, draft, index)
+}
+
+function isTurkishNegative(text: string): boolean {
+	return TURKISH_NEGATIVE_WORDS.has(text) || TURKISH_NEGATIVE_FORM.test(text)
+}
+
+/**
+ * A negation says the word is not wanted: an English one up to three words
+ * before it (`don't use hypermode`, `no hypermode please`), the same trailing
+ * ones in its clause or opening the clause after a comma (`hypermode, not now`),
+ * or a Turkish negative word within three words either side
+ * (`hypermode kullanma`, `hypermode olmadan`, `hypermode değil`).
+ */
+function keywordNegated(analysis: Analysis, draft: string, index: number): boolean {
+	const token = analysis.tokens[index]
+	if (!token) return false
+	if (negated(analysis, index)) return true
+	for (let at = index - 3; at < index + 4; at += 1) {
+		if (at === index) continue
+		const other = analysis.tokens[at]
+		if (!other) continue
+		const sameClause = other.clause === token.clause
+		if (sameClause && isTurkishNegative(other.text)) return true
+		if (at < index) continue
+		const lead = analysis.clauses[other.clause]?.first === at
+		const afterComma =
+			lead &&
+			other.clause === token.clause + 1 &&
+			/^\s*,\s*$/u.test(draft.slice(token.end, other.start))
+		if ((sameClause || afterComma) && TRAILING_NEGATIONS.has(other.text)) return true
+		if (afterComma && isTurkishNegative(other.text)) return true
+	}
+	return false
 }
 
 function looseCandidate(trigger: CompiledTrigger, analysis: Analysis): Candidate | undefined {

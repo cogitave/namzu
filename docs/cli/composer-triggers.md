@@ -44,7 +44,7 @@ Three rules hold for every trigger:
 
 | Trigger | You type | Default | What it does |
 | --- | --- | --- | --- |
-| `hypermode` | the whole word `hypermode` anywhere in the message, in any case, with or without a Turkish suffix (`hypermode'u`, `hypermode ile`) | arms | For this turn only: namzu tells the model the message opts this turn into the `workflow` tool, and the effort is left as it is (the one-turn form of [`/hypermode`](slash-commands.md#hypermode)); you still read and approve a script before anything starts. |
+| `hypermode` | the whole word `hypermode` anywhere in the message, in any case, with or without a Turkish suffix (`hypermode'u`, `hypermode ile`), unless negated or joined by a hyphen | arms | namzu tells the model this message opts it into the `workflow` tool, and the effort is left as it is (the one-turn form of [`/hypermode`](slash-commands.md#hypermode)); you still read and approve a script before anything starts. |
 | `workflow` | the word `workflow` or `workflows` at the start or end of a clause | arms | For this turn only: namzu tells the model a workflow was asked for, which opts the turn into the `workflow` tool. You still read and approve the script before anything starts ([Workflows](workflows.md)). |
 | `save-skill` | "save this as a skill", "turn it into a skill", "bunu skill olarak kaydet", "bunu skill'e çevir", "bundan bir skill yap" … | arms | After the turn, if it completed and did tool work, runs exactly `/skills save` ([Learning from a task](skills.md#learning-from-a-task)). |
 | `schedule` | "schedule this", "run it every day", "bunu her sabah çalıştır" … | suggests | Armed with Alt+W: namzu asks the model to propose a job with the `schedule` tool, which you confirm on screen ([Scheduled tasks](scheduled-tasks.md)). |
@@ -75,15 +75,17 @@ are one word; the highlight still lands on the characters you typed.
 
 - **`hypermode` arms wherever the whole word stands**: at the start, the end
   or in the middle of a sentence (`please run hypermode on the parser module`),
-  in any case, and with a Turkish suffix (`hypermode'u`, `hypermode'da`,
-  `hypermode ile`). `megahypermode` and `hypermodes` are other words. Talking
-  about the word arms it too, in a question or beside `keyword` or `mode`:
-  the highlight and the row above the input show it before you press Enter,
-  and **Alt+W** (or **Backspace** right after it) drops it. The other keywords
-  (`workflow`, `ultrathink`) still arm only at the edge of their clause (first
-  or last word, as in `fix the flaky test, workflow`); in the middle of a
-  clause they only suggest. With `composerTriggers.builtin.hypermode` set to
-  `suggest`, the word anywhere only suggests and Alt+W arms it.
+  in a question (`what is hypermode?`), beside `keyword` or `mode`, in any
+  case, and with a Turkish suffix after an apostrophe (`hypermode'u`,
+  `hypermode'da`, `hypermode'yı`) or a space (`hypermode ile`). It does not arm,
+  and is not even suggested, when it is negated, when a hyphen touches it, or
+  when it is the English possessive (see below). The highlight and the row above
+  the input show it before you press Enter, and **Alt+W** (or **Backspace**
+  right after it) drops it. The other keywords (`workflow`, `ultrathink`) arm
+  only at the edge of their clause (first or last word, as in `fix the flaky
+  test, workflow`); in the middle of a clause they only suggest. With
+  `composerTriggers.builtin.hypermode` set to `suggest`, the word only suggests
+  and Alt+W arms it.
 - **An English phrase arms between clause edges**; a Turkish phrase, whose
   verb comes last, has to end at one. A clause ends at `. ; ! ? … , :`, a
   bracket, a newline, an en or em dash, or a hyphen with space on both sides;
@@ -93,16 +95,28 @@ are one word; the highlight still lands on the characters you typed.
   with `?`, a match arms only with `please`, `can/could/would/will you`, or a
   polite Turkish form (`kaydeder misin`, `kaydedebilir misin`, `kaydedelim mi`).
   "how do I fix this and save it as a skill?" only suggests; "hypermode, can
-  you split this?" arms. The `hypermode` word is the exception: it arms in a
-  question too ("what is hypermode?").
+  you split this?" arms. The `hypermode` word needs no frame.
 - **A phrase followed by `:` is a label**, not a request.
 - **Negation cancels.** An English `not`, `don't`, `never`, `no`, `without` (and
   the like) up to three words before a phrase cancels it, except "don't
   forget to". Turkish negative verbs (`kaydetme`, `kaydetmeyin`, `kaydetmeden`)
   are never in the verb table, so they cannot match.
+- **A negated `hypermode` is not read at all.** An English negation up to three
+  words before it (`don't use hypermode`, `no hypermode please`, `fix it
+  without hypermode`), `not`, `never` or `no` after it in its clause or opening
+  the next clause after a comma (`use hypermode, not now`), or a Turkish
+  negative word within three words of it (`hypermode kullanma`, `hypermode
+  olmadan`, `hypermode kullanmayın`, `hypermode değil`), or the suffix
+  `'suz` (`hypermode'suz yap`), leaves the word unarmed and unsuggested.
+  "don't forget hypermode" still arms.
+- **A hyphen next to `hypermode` makes a longer token**: `hypermode-like`,
+  `pre-hypermode`, `--hypermode` and `-hypermode` do not arm. A hyphen with
+  space on both sides is a clause edge, so `fix it - hypermode` arms. The
+  English possessive `hypermode's` talks about the word and does not arm; a bare
+  apostrophe after the word (`hypermode' fix it`) changes nothing.
 - **Talk about the word** (`workflow` next to `keyword`, `mode`, `command`,
-  `kelimesi`, `modu`, `komutu` …) only suggests. `hypermode` is exempt; see
-  above.
+  `kelimesi`, `modu`, `komutu` …) only suggests. `hypermode` is not subject to
+  this rule.
 - **Nothing inside these matches at all:** code (`` `…` `` and fenced
   blocks), quotations (`"…"`, `“…”`, `«…»`, `‘…’`, and `'…'` where the quote
   stands at a word edge, so `skill'e` is not a quote), URLs, `@mentions`,

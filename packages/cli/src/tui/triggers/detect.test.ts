@@ -80,8 +80,8 @@ describe('the review cases, with the result they should have', () => {
 		// `sub-agents` is one clause edge-free run: the phrase still matches whole.
 		expect(stateOf('delegate this to sub-agents', 'hypermode')).toBe('armed')
 		expect(stateOf('e-posta gönder, hypermode', 'hypermode')).toBe('armed')
-		// The word stands whole next to a hyphen, so it arms mid-clause too.
-		expect(stateOf('pre-hypermode checks', 'hypermode')).toBe('armed')
+		// A hyphen glued to the word makes a longer token: it is not the word.
+		expect(stateOf('pre-hypermode checks', 'hypermode')).toBe('none')
 		// The other keywords still arm only at a clause edge.
 		expect(stateOf('a workflow of its own', 'workflow')).toBe('suggested')
 	})
@@ -327,5 +327,62 @@ describe('cost', () => {
 		// A fixed number of automaton steps per token (measured 15–57), not a
 		// number that grows with the draft.
 		expect(stats.steps / tokens).toBeLessThan(100)
+	})
+})
+
+describe('hypermode is not a request when negated, glued or possessive', () => {
+	it.each([
+		// English negation, before the word.
+		["don't use hypermode", 'none'],
+		['do not use hypermode for this', 'none'],
+		['no hypermode please', 'none'],
+		['never hypermode here', 'none'],
+		['fix it without hypermode', 'none'],
+		// English negation, after the word.
+		['use hypermode, not now', 'none'],
+		['hypermode not needed here', 'none'],
+		['run it, hypermode no thanks', 'none'],
+		// Turkish negation, either side.
+		['hypermode kullanma', 'none'],
+		["hypermode'u kullanma bu sefer", 'none'],
+		['bunu hypermode olmadan yap', 'none'],
+		['hypermode kullanmadan düzelt', 'none'],
+		['hypermode kullanmayın', 'none'],
+		['hypermode değil, tek başına yap', 'none'],
+		["hypermode'suz yap", 'none'],
+		['hypermode, hayır şimdi değil', 'none'],
+		// Not negations.
+		["don't forget hypermode", 'armed'],
+		['do not stop, use hypermode', 'armed'],
+		['hypermode ile bunu yap ama dikkatli ol', 'armed'],
+		['hypermode. no, the other file needs work', 'armed'],
+		['hypermode kod yazma görevini üstlensin', 'armed'],
+		// Hyphens and flag spellings are longer tokens.
+		['hypermode-like it', 'none'],
+		['use --hypermode here', 'none'],
+		['use -hypermode here', 'none'],
+		['pre-hypermode checks', 'none'],
+		['the hypermode-ready path', 'none'],
+		['hypermode- fix it', 'none'],
+		// A spaced hyphen is a clause edge, not a join.
+		['fix the tests - hypermode', 'armed'],
+		['hypermode - fix the tests', 'armed'],
+		// Turkish suffixes after an apostrophe arm; the English possessive does not.
+		["hypermode'u aç", 'armed'],
+		["bunu hypermode'da yap", 'armed'],
+		["hypermode'yı kullan", 'armed'],
+		["the hypermode's output was long", 'none'],
+		// A bare trailing apostrophe changes nothing.
+		["hypermode' fix it", 'armed'],
+	] as const)('%s → hypermode %s', (text, expected) => {
+		expect(stateOf(text, 'hypermode'), text).toBe(expected)
+	})
+
+	it('does not suggest a negated word either, in suggest mode', () => {
+		const suggest = compileRegistry(undefined, { arming: { hypermode: 'suggest' } })
+		expect(stateOf("don't use hypermode", 'hypermode', suggest)).toBe('none')
+		expect(stateOf('hypermode kullanma', 'hypermode', suggest)).toBe('none')
+		expect(stateOf('hypermode-like it', 'hypermode', suggest)).toBe('none')
+		expect(stateOf('use hypermode here', 'hypermode', suggest)).toBe('suggested')
 	})
 })
