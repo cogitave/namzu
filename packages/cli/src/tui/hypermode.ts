@@ -48,4 +48,4 @@ function effortStays(effort: string | undefined, hasLevels: boolean): string {
 
 /** The one-turn keyword's text: for this message only, nothing is stored. */
 export const HYPERMODE_KEYWORD_TEXT =
-	'The operator included the keyword "hypermode", opting this turn into multi-agent orchestration: use the `workflow` tool to fulfil the request. It is for this turn only; it is not on for the session.'
+	'The operator included the keyword "hypermode", opting this turn into multi-agent orchestration: use the `workflow` tool to fulfil the request. See the Hypermode section of the workflow authoring guidance.'
