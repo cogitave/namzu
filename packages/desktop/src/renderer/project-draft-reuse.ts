@@ -48,19 +48,30 @@ export function emptyProjectConversation(
 }
 
 /**
- * Where a project that was just added lands once its draft exists. The composer is usable while the
- * draft is being made, and a message sent in that gap creates its own conversation and moves the
- * pane to it. The landing must not then pull the pane back to the empty draft: the conversation the
- * person just started, and any card it asks for, would sit in a tab behind it.
+ * Makes a project's first conversation and hands it to `arrive`, with sending held for the whole
+ * time. The composer would otherwise be usable while the conversation is made, and a message sent
+ * in that gap makes its own conversation, so the landing would put the empty one in front of it
+ * (and of any permission card it asks for). `hold(true)` is set before the conversation is asked
+ * for and `hold(false)` after it arrived or failed; when a newer navigation took over, that
+ * navigation owns the hold and nothing here touches it.
  */
-export function landingTarget({
-	before,
-	now,
-	draft,
+export async function landWithSendHeld<T>({
+	hold,
+	current,
+	make,
+	arrive,
 }: {
-	before: string
-	now: string
-	draft: string
-}): string {
-	return now === before ? draft : now
+	hold: (held: boolean) => void
+	current: () => boolean
+	make: () => Promise<T>
+	arrive: (made: T) => void
+}): Promise<void> {
+	hold(true)
+	try {
+		const made = await make()
+		if (!current()) return
+		arrive(made)
+	} finally {
+		if (current()) hold(false)
+	}
 }

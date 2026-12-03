@@ -266,9 +266,11 @@ export async function openProject(world) {
 	const consent = page.getByRole("dialog", { name: "Trust this folder?" });
 	await expect(consent).toBeVisible({ timeout: 30000 });
 	await consent.getByRole("button", { name: "Trust and open" }).click();
+	// Typing starts only once the box accepts it: the app holds sending while the project's first
+	// conversation is made.
 	await expect(
 		page.getByRole("textbox", { name: "Message Namzu" }),
-	).toBeVisible({ timeout: 60000 });
+	).toBeEnabled({ timeout: 60000 });
 }
 
 export async function send(world, text) {

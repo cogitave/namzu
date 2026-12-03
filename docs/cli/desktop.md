@@ -995,14 +995,10 @@ query and credentials, anything that looks like a token or password is shown as
 the folder, trust it and save the project list. Every trust (`trustFolder`, `trustProject`, a folder
 made from scratch) also ends with a `connection` event carrying the trusted view, to every window: an
 answer can reach the asking window before the connection event main sent while opening the folder,
-and the window keeps the view of the last event it applied. The project's first conversation is made after
-the answer, and the message box is usable while it is: a message sent in that gap makes its own conversation
-and the pane shows it, and the landing (`landingTarget` in `src/renderer/project-draft-reuse.ts`) leaves the pane there
-instead of putting the empty draft in front of it, which hid the permission card the sent message asks for.
-**Cancel** adds nothing. A known
+and the window keeps the view of the last event it applied. **Cancel** adds nothing. A known
 untrusted folder with such settings answers its confirmation with a token the
 same way, and a broad folder keeps the broad dialog. An ordinary folder is
-still trusted at once.
+still trusted at once. The project's first conversation is made right after the answer, and the message box stays disabled until it is in front, so a message cannot be sent into a conversation that is about to be replaced and its permission card is never left in a tab behind.
 
 A folder that was trusted but whose automatic settings have changed since asks
 again on its next connect; see

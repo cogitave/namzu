@@ -1,7 +1,7 @@
 # Documentation update log
 
 ## 2026-12-03
-- **Update** [Desktop](cli/desktop.md#opening-a-folder): a message sent in the moment between trusting a new project and its first conversation being ready keeps the conversation it started in front; the landing no longer swaps in the empty draft, which hid that conversation's permission card behind a second tab. `.changeset/desktop-landing-keeps-sent-conversation.md`.
+- **Update** [Desktop](cli/desktop.md#opening-a-folder): the message box stays disabled while a newly added project's first conversation is made, so a message cannot be sent into a conversation that is then covered by the empty one (its permission card sat in a tab behind). `.changeset/desktop-landing-keeps-sent-conversation.md`.
 - **Update** [Workspaces](cli/workspaces.md): a `←` pressed on the empty box while a reply is running, or within 2 seconds of sending a message, only arms ("Press ← again to open agents") instead of opening the agents screen, which had taken the conversation off the screen under a turn that was starting. `.changeset/cli-left-arrow-after-send.md`.
 - **Update** [Desktop](cli/desktop.md#the-pane-grid): a project row clicked right after a restart waits until the project's conversations are listed, so it reuses the empty conversation instead of making a second one. `.changeset/desktop-project-row-after-restart.md`.
 - **Update** [Desktop](cli/desktop.md#operator-flow): a conversation whose reply was cut off by closing the app reads "Stopped because Namzu was closed." also when the engine host went away before it wrote a stop (the next start closes the turn as failed), where it read "This reply could not finish." `.changeset/desktop-closed-reply-says-why.md`.

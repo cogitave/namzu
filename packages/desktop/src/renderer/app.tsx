@@ -246,7 +246,7 @@ import { NEW_PLUGIN_EVENT, NEW_PLUGIN_PROMPT } from './plugin-create.js'
 import {
 	EMPTY_CONVERSATION_TITLE,
 	emptyProjectConversation,
-	landingTarget,
+	landWithSendHeld,
 	reusableProjectDraft,
 } from './project-draft-reuse.js'
 import {
@@ -3290,21 +3290,25 @@ export function App({
 			else if (item.riskySettings)
 				setFolderAccess({ projectId: item.id, risky: item.riskySettings })
 			if (generation !== navigation.current) return
-			const sessionBefore = activeSession.current
-			const draft = await createProjectDraft(item)
+			// Sending stays held until the draft is in front: a message sent in between would make
+			// its own conversation, and the landing would then put the empty draft over it.
+			await landWithSendHeld({
+				hold: setLoading,
+				current: () => generation === navigation.current,
+				make: () => createProjectDraft(item),
+				arrive: (target) => {
+					carryPendingDraft(item.id, target)
+					setProjectId(item.id)
+					setSessionId(target)
+					setConversationSelection(null)
+					setPalScreen(undefined)
+					setRailSection(null)
+					setPalsPage(false)
+					setSideOpen(false)
+					setJobsOpen(false)
+				},
+			})
 			if (generation !== navigation.current) return
-			// A message sent while the draft was being made already moved the pane to its own conversation.
-			const target = landingTarget({ before: sessionBefore, now: activeSession.current, draft })
-			if (target !== draft) return
-			carryPendingDraft(item.id, target)
-			setProjectId(item.id)
-			setSessionId(target)
-			setConversationSelection(null)
-			setPalScreen(undefined)
-			setRailSection(null)
-			setPalsPage(false)
-			setSideOpen(false)
-			setJobsOpen(false)
 			// The composer of a project that was just added mounts, and is enabled, after this
 			// render; a menu that started the add hands focus back to its button as it closes.
 			// The effect below focuses it once it can take focus, for this navigation only.
@@ -7378,9 +7382,17 @@ export function App({
 												const proof = folderAccess.broad?.token ?? folderAccess.risky?.token
 												if (!proof || !api.trustFolder)
 													throw new Error('Restart the desktop app, then choose the folder again.')
-												const added = await api.trustFolder(proof)
-												setFolderAccess(undefined)
-												await landOnProject(added, ++navigation.current)
+												// Sending is held from the answer until the first conversation is in front, not
+												// only while it is made: the trusted folder is usable in between.
+												const generation = ++navigation.current
+												setLoading(true)
+												try {
+													const added = await api.trustFolder(proof)
+													setFolderAccess(undefined)
+													await landOnProject(added, generation)
+												} finally {
+													if (generation === navigation.current) setLoading(false)
+												}
 												return
 											}
 											const token = folderAccess.broad?.token ?? folderAccess.risky?.token

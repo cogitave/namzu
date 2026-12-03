@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import {
 	emptyProjectConversation,
-	landingTarget,
+	landWithSendHeld,
 	reusableProjectDraft,
 } from './project-draft-reuse.js'
 
@@ -55,13 +55,61 @@ it('finds the newest untouched conversation of the project after a restart', () 
 	expect(emptyProjectConversation(rows, 'none')).toBeUndefined()
 })
 
-it('lands on the new draft when nothing else moved the pane while it was made', () => {
-	expect(landingTarget({ before: '', now: '', draft: 'draft-1' })).toBe('draft-1')
-	expect(landingTarget({ before: 'old', now: 'old', draft: 'draft-1' })).toBe('draft-1')
+function deferred<T>() {
+	let resolve!: (value: T) => void
+	let reject!: (reason: unknown) => void
+	const promise = new Promise<T>((done, fail) => {
+		resolve = done
+		reject = fail
+	})
+	return { promise, resolve, reject }
+}
+
+it('holds sending from before the draft is asked for until the draft is in front', async () => {
+	const draft = deferred<string>()
+	const events: string[] = []
+	let held = false
+	const landing = landWithSendHeld({
+		hold: (value) => {
+			held = value
+			events.push(`hold:${value}`)
+		},
+		current: () => true,
+		make: () => draft.promise,
+		arrive: (id) => events.push(`arrive:${id}`),
+	})
+	// The gap: the draft is pending and a send attempted now would be refused by the held box.
+	expect(held).toBe(true)
+	draft.resolve('draft-1')
+	await landing
+	expect(events).toEqual(['hold:true', 'arrive:draft-1', 'hold:false'])
+	expect(held).toBe(false)
 })
 
-it('keeps the conversation a message sent in the gap moved the pane to', () => {
-	// The composer is usable while the draft is made: a send creates its own conversation and shows it,
-	// and the landing must not put the empty draft in front of the card that conversation asks for.
-	expect(landingTarget({ before: '', now: 'sent-1', draft: 'draft-1' })).toBe('sent-1')
+it('lets go of the hold when making the draft fails', async () => {
+	const draft = deferred<string>()
+	const events: string[] = []
+	const landing = landWithSendHeld({
+		hold: (value) => events.push(`hold:${value}`),
+		current: () => true,
+		make: () => draft.promise,
+		arrive: (id) => events.push(`arrive:${id}`),
+	})
+	draft.reject(new Error('no session'))
+	await expect(landing).rejects.toThrow('no session')
+	expect(events).toEqual(['hold:true', 'hold:false'])
+})
+
+it('leaves the hold to a newer navigation that took over', async () => {
+	const draft = deferred<string>()
+	const events: string[] = []
+	const landing = landWithSendHeld({
+		hold: (value) => events.push(`hold:${value}`),
+		current: () => false,
+		make: () => draft.promise,
+		arrive: (id) => events.push(`arrive:${id}`),
+	})
+	draft.resolve('draft-1')
+	await landing
+	expect(events).toEqual(['hold:true'])
 })
