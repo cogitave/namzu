@@ -178,7 +178,7 @@ flow("the card follows the scheme main last heard, and a window showing it can b
 		.toBe(0);
 });
 
-flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", {}, async (w) => {
+flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", { pageNeverLoads: true }, async (w) => {
 	const page = join(freezeApp(w.root), "dist/renderer/index.html");
 	const original = readFileSync(page);
 	rmSync(page);
@@ -196,6 +196,8 @@ flow("a page that does not load shows the card, keeps the window, and Reload loa
 });
 
 flow("a development server that is not running reads as that", {
+	// Its first load fails on purpose too (nothing listens on the port), so there is no document to wait for.
+	pageNeverLoads: true,
 	seed: async (w) => {
 		// A port that was free a moment ago and has nothing listening on it now.
 		const server = createServer();
