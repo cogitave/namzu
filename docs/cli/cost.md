@@ -172,10 +172,12 @@ a read-only tool, `session_cost`, with no arguments, defined in
 session that keeps a conversation log: the log file of a saved conversation (the
 terminal, `exec`, the Desktop host), or the transient log of a run that keeps
 nothing on disk (`exec --json` without a session key).
-The tool is mounted plainly, not deferred: a deferred tool has to be found with
-`search_tools` first, which costs a step and, because loading it changes the tool
-list, a break in the prompt cache for the rest of the turn. Its schema is 407 characters on each
-request (of about 78,000 for all tools).
+The tool is deferred in a session that defers tools: a question about cost is
+rare (2 of 193 real sessions), and the person has `/cost`, `namzu cost`, the
+status line and the Desktop ring. It is listed in the catalogue with the line
+"Answers what this conversation has cost: money spent, last turn, token totals",
+and the model loads it with `search_tools` when it is asked. A session that loads
+every tool (`toolLoading: 'eager'`) still sends it with each request.
 
 It folds the conversation's own session log, and can read no other, with the same fold the ledger uses
 (`fold.ts`), so what the model reads and what `/cost days` shows come from one

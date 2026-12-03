@@ -115,6 +115,8 @@ export function buildSessionTimerTools(host: SessionTimerHost): ToolDefinition[]
 	return [
 		defineTool({
 			name: TIMER_SET_TOOL_NAME,
+			discoveryHint:
+				'Send a prompt to this conversation later, once or on a schedule, while the session stays open',
 			description:
 				'Set a timer that sends a prompt to this conversation later: once ("remind me at 3pm") or on a schedule. It lives only while this session is open, fires only between turns, and recurring timers end after 7 days. A recurring timer may fire a little late, by at most half its interval and never more than 30 minutes; pick a minute other than :00 and :30 when the time is not fixed. At most 50 timers. For work that must survive closing Namzu use schedule; to repeat on the user\'s request use session_loop.',
 			inputSchema: timerSetSchema,

@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-04
+- **Update** [Tool discovery](sdk/tool-discovery.md), [Spend by day and model](cli/cost.md#what-the-model-can-read-session_cost): a deferred tool can carry its own catalogue line (`discoveryHint`, at most 100 characters) so a line is never cut before the part that says when to use it; tools loaded through `search_tools` follow the tools loaded from the start in load order, so a load extends the cached prefix; the deferred-tool guidance asks the model to load a listed tool as its next step when the step matches it; `session_cost` moved from the resident set to the deferred catalogue. `.changeset/sdk-tool-discovery-hint.md`, `.changeset/cli-tool-catalogue-hints-and-order.md`.
+
 ## 2026-12-03
 - **Update** [Desktop](cli/desktop.md#operator-flow): the conversation listing no longer re-renders without end while a start is still reading its first project and a tab is not yet in the catalogue ("Maximum update depth exceeded", React error #185); a read that learned nothing keeps the same catalogue and list outcomes. `.changeset/desktop-listing-render-loop.md`.
 - **Update** [Composer triggers](cli/composer-triggers.md): the `hypermode` rules are stated once: it arms anywhere except when a hyphen touches it (`hypermode-like`, `--hypermode`), with the `'suz` suffix, or as the English possessive; words around it are not read for negation (`don't use hypermode` arms, Alt+W drops it). `.changeset/cli-hypermode-lavender-sweep.md`.

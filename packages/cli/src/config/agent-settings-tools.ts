@@ -46,6 +46,8 @@ const SET_DESCRIPTION = `Change one setting for the person, such as turning on a
 export function createAgentSettingsTools(ctx: AgentSettingsContext): ToolDefinition[] {
 	const get = defineTool({
 		name: GET_SETTINGS_TOOL,
+		discoveryHint:
+			'Read the settings you may change for the person, with current values, before changing one',
 		description: GET_DESCRIPTION,
 		inputSchema: mcpJsonSchemaToZod({
 			type: 'object',
@@ -76,6 +78,7 @@ export function createAgentSettingsTools(ctx: AgentSettingsContext): ToolDefinit
 
 	const set = defineTool({
 		name: SET_SETTING_TOOL,
+		discoveryHint: 'Change one setting for the person on their request, such as a sound or a delay',
 		description: SET_DESCRIPTION,
 		inputSchema: mcpJsonSchemaToZod({
 			type: 'object',
