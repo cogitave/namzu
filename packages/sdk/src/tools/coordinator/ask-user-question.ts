@@ -20,7 +20,7 @@ import type {
 	UserQuestionOption,
 } from '../../types/hitl/index.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
-import type { ToolDefinition } from '../../types/tool/index.js'
+import type { ToolDefinition, ToolResult } from '../../types/tool/index.js'
 import { generateCheckpointId } from '../../utils/id.js'
 import { defineTool } from '../defineTool.js'
 import { questionOptions } from './question-options.js'
@@ -393,7 +393,22 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 		// registries by turn — concurrent parks on one turn clobber each
 		// other and the first promise never resolves (the turn hangs to TTL).
 		concurrencySafe: false,
+		// No deadline: the wait is a person's, and a person takes as long as
+		// they take. The executor's two-minute default is a bound for a tool
+		// call; at that bound it gave up on the question, told the model it had
+		// timed out, and the answers typed afterwards reached nobody. The wait
+		// still ends when the turn is stopped: `context.abortSignal` fires, is
+		// handed to the host below, and the host takes the question off screen.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		async execute(input, context) {
+			const gone = (): ToolResult => ({
+				success: false,
+				output: '',
+				error:
+					'The question was withdrawn before the user answered it, so nothing was asked or answered.',
+			})
+			// A call that was abandoned before it began asks nothing.
+			if (context.abortSignal?.aborted) return gone()
 			// A host that calls the tool without going through the registry
 			// hands over the older single-question shape or unfilled defaults;
 			// parsing again is a no-op for input the registry already parsed.
@@ -456,15 +471,23 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 
 			const decision =
 				carried ??
-				(await parkHandler({
-					type: 'user_question',
-					sessionId: config.sessionId ?? context.sessionId,
-					turnId: config.turnId ?? context.turnId,
-					// Provider correlation ids remain verbatim in questionData;
-					// an unpersisted park gets its own safe checkpoint identifier.
-					checkpointId: parkedAt ?? generateCheckpointId(),
-					question: questionData,
-				}))
+				(await parkHandler(
+					{
+						type: 'user_question',
+						sessionId: config.sessionId ?? context.sessionId,
+						turnId: config.turnId ?? context.turnId,
+						// Provider correlation ids remain verbatim in questionData;
+						// an unpersisted park gets its own safe checkpoint identifier.
+						checkpointId: parkedAt ?? generateCheckpointId(),
+						question: questionData,
+					},
+					// The signal is how the host learns nobody is waiting any more
+					// (the turn was stopped) and takes the question off screen.
+					{
+						transcript: () => context.conversation?.messages() ?? [],
+						...(context.abortSignal ? { signal: context.abortSignal } : {}),
+					},
+				))
 
 			// Clear the park once the answer is in, so an approval queue
 			// stops serving a question that has been answered.
@@ -488,6 +511,10 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 						}
 					: { question: first.question, answered: false },
 			}
+
+			// Answers that arrive after the call was abandoned have no one to
+			// receive them: the turn that asked has stopped.
+			if (context.abortSignal?.aborted) return gone()
 
 			if (decision.action === 'abort') {
 				// One decline ends the whole batch: there is no partial refusal.

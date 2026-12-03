@@ -11237,15 +11237,34 @@ function AppBody({
 					return
 				}
 				closeLiveReply()
-				questionRef.current = { question, resolve }
+				const pending: NonNullable<typeof questionRef.current> = { question, resolve }
+				questionRef.current = pending
+				// Whatever way this question ends, its abort listener goes with it, so a
+				// signal that fires later cannot reach the next question.
+				const settled = (answer: QuestionAnswer): void => {
+					signal?.removeEventListener('abort', onAbortAny)
+					resolve(answer)
+				}
+				pending.resolve = settled
+				// The abort is for THIS question only: once it has been answered or
+				// skipped the ref holds another one (or none), which an old signal must
+				// not close. Every surface this question can be on comes off: the
+				// chooser, the card and the free-text prompt a chooser row opens.
+				const onAbortAny = (): void => {
+					if (questionRef.current !== pending) return
+					const typing = textPromptRef.current
+					if (typing?.kind === 'user-question') setTextPrompt(null)
+					closeQuestionSurfaces()
+					resolveQuestion({ kind: 'abort' })
+				}
+				let closeQuestionSurfaces: () => void = () => {}
 				if (needsQuestionDialog(question)) {
 					questionDialogTokenRef.current += 1
 					const entry = { token: questionDialogTokenRef.current, question }
-					const onAbort = () => {
+					closeQuestionSurfaces = () => {
 						if (questionDialogRef.current === entry) setQuestionDialog(null)
-						resolveQuestion({ kind: 'abort' })
 					}
-					signal?.addEventListener('abort', onAbort, { once: true })
+					signal?.addEventListener('abort', onAbortAny, { once: true })
 					setJobSurface(null)
 					setQuestionDialog(entry)
 					announceApproval()
@@ -11280,11 +11299,10 @@ function AppBody({
 							: []),
 					],
 				}
-				const onAbort = () => {
+				closeQuestionSurfaces = () => {
 					if (choicePickerRef.current === picker) setChoicePicker(null)
-					resolveQuestion({ kind: 'abort' })
 				}
-				signal?.addEventListener('abort', onAbort, { once: true })
+				signal?.addEventListener('abort', onAbortAny, { once: true })
 				setSelectedChoice(0)
 				setJobSurface(null)
 				// The chooser is drawn only when no child surface is open, so a cockpit left open
@@ -11298,6 +11316,7 @@ function AppBody({
 			announceApproval,
 			setChoicePicker,
 			setQuestionDialog,
+			setTextPrompt,
 			setSelectedChoice,
 			setJobSurface,
 			setAgentSurface,
@@ -11389,6 +11408,8 @@ function AppBody({
 			queueMicrotask(() => {
 				if (questionDialogRef.current === entry) setQuestionDialog(null)
 			})
+			// "Answered" is said only for a question somebody is still waiting on.
+			if (questionRef.current === null) return
 			for (const line of summary) pushMessage('system', line, false, '?')
 			resolveQuestion(answer)
 		},

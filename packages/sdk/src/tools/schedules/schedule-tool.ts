@@ -22,11 +22,14 @@ export const SCHEDULE_TOOL_NAME = 'schedule'
  * `delete`.
  * The executor's `DEFAULT_TOOL_TIMEOUT_MS` (two minutes) is sized for a tool
  * call, not a person on the other end of a screen, and would abandon the
- * call out from under them mid-read. `save_skill`
- * (`packages/cli/src/skills/save.ts`) waits on the same kind of answer and
- * uses the same thirty minutes, for the same reason.
+ * call out from under them mid-read. A person takes as long as they take, so
+ * there is no deadline at all: the wait ends when they answer or when the turn
+ * is stopped, and the stopped turn's signal reaches the host (the `signal`
+ * argument of `confirm`, `confirmUpdate` and `confirmAction`), which takes the
+ * screen off. `save_skill` (`packages/cli/src/skills/save.ts`), the plan tools
+ * and `ask_user_question` wait on a person the same way.
  */
-const OPERATOR_CONFIRM_TIMEOUT_MS = 30 * 60_000
+const OPERATOR_CONFIRM_TIMEOUT_MS = Number.POSITIVE_INFINITY
 
 const EFFECT = z.enum(['allow', 'ask', 'deny'])
 const NETWORK_TOOLS = ['web_fetch', 'web_search']
