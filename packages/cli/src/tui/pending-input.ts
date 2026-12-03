@@ -9,7 +9,9 @@
  * message that was sent has left the set and the file with it. A resume reads
  * the file and puts the messages back in the box, in the order they were sent,
  * where the person decides; nothing is sent by itself, so a message is never
- * sent twice.
+ * sent twice. Text a resume put in the box is mirrored in the same file (see
+ * `HeldInput`) until the box is emptied, so it is kept in exactly one place on
+ * disk and never comes back after it was sent or deleted.
  *
  * Only a message the person typed is kept (the ones `isRecallableHumanPrompt`
  * names). A slash command, a peer's mail, a notice and a goal round have their
@@ -37,6 +39,18 @@ interface PendingInputFile {
 	readonly messages: readonly StoredMessage[]
 }
 
+/**
+ * Text that came back from the file into the box and is still there. The file
+ * mirrors it (it is the box's only copy on disk) until the box is emptied: a
+ * quit or crash right after a resume does not lose it, and once it is sent or
+ * deleted it is gone from the file too.
+ */
+export interface HeldInput {
+	readonly text: string
+	readonly attachments?: readonly MessageAttachment[]
+	readonly triggers?: readonly string[]
+}
+
 /** What a resume gives back: the box's content. */
 export interface RestoredInput {
 	readonly count: number
@@ -61,6 +75,20 @@ function messagesOf(prompts: readonly QueuedPrompt[]): StoredMessage[] {
 		})
 	}
 	return out
+}
+
+function withHeld(messages: StoredMessage[], held: HeldInput | undefined): StoredMessage[] {
+	if (!held) return messages
+	const attachments = held.attachments ?? []
+	if (held.text.trim().length === 0 && attachments.length === 0) return messages
+	return [
+		{
+			text: held.text,
+			...(attachments.length > 0 ? { attachments } : {}),
+			...(held.triggers && held.triggers.length > 0 ? { triggers: held.triggers } : {}),
+		},
+		...messages,
+	]
 }
 
 /** What is stored in `file`, or null when there is nothing (or nothing readable). */
@@ -112,19 +140,23 @@ export class PendingInputStore {
 	#left: string | undefined
 
 	/** The conversation is being left with its messages still waiting: save them, and stop touching its file. */
-	leave(file: string | undefined, prompts: readonly QueuedPrompt[]): void {
-		if (!file) return
-		const messages = messagesOf(prompts)
-		// An empty set says nothing: the file may hold what a resume put in the box.
+	leave(file: string | undefined, prompts: readonly QueuedPrompt[], held?: HeldInput): void {
+		// Leaving twice (a termination leaves, then the exit leaves again after the
+		// reply was stopped and emptied the queue) must not overwrite the first.
+		if (!file || (file === this.#left && this.#file === undefined)) return
+		const messages = withHeld(messagesOf(prompts), held)
 		if (messages.length > 0) this.#write(file, messages)
+		// Nothing left to keep, and this store wrote something for the file: it must not
+		// offer it again. A file this store never touched is not its to remove.
+		else if (file === this.#file && this.#seen !== '[]') this.#write(file, messages)
 		this.#left = file
 		this.#file = undefined
 		this.#seen = '[]'
 	}
 
-	sync(file: string | undefined, prompts: readonly QueuedPrompt[]): void {
+	sync(file: string | undefined, prompts: readonly QueuedPrompt[], held?: HeldInput): void {
 		if (!file) return
-		const messages = messagesOf(prompts)
+		const messages = withHeld(messagesOf(prompts), held)
 		const key = JSON.stringify(messages)
 		if (file !== this.#file) {
 			if (file === this.#left && messages.length === 0) return

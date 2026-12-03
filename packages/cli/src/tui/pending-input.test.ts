@@ -78,6 +78,38 @@ describe('pending input on disk', () => {
 		expect(readPendingInput(file)).toMatchObject({ count: 2 })
 	})
 
+	it('mirrors text a resume put in the box until the box is emptied', () => {
+		const first = new PendingInputStore()
+		first.sync(file, [human('alpha'), human('beta')])
+		const resumed = new PendingInputStore()
+		// The box holds the restored text: the file follows it, as the only copy on disk.
+		resumed.sync(file, [], { text: 'alpha\nbeta' })
+		expect(readPendingInput(file)).toMatchObject({ text: 'alpha\nbeta' })
+		// Edited in the box.
+		resumed.sync(file, [], { text: 'alpha' })
+		expect(readPendingInput(file)?.text).toBe('alpha')
+		// Sent or deleted: the file goes with it.
+		resumed.sync(file, [])
+		expect(existsSync(file)).toBe(false)
+	})
+
+	it('leaving twice does not overwrite what the first leave saved', () => {
+		const store = new PendingInputStore()
+		store.sync(file, [human('one'), human('two')])
+		store.leave(file, [human('one'), human('two')], { text: 'box' })
+		// The exit after the reply was stopped: the queue is empty now.
+		store.leave(file, [], { text: 'box' })
+		expect(readPendingInput(file)).toMatchObject({ count: 3, text: 'box\none\ntwo' })
+	})
+
+	it('leaving for another conversation takes its mirrored box text out of the file', () => {
+		const store = new PendingInputStore()
+		store.sync(file, [], { text: 'carried' })
+		expect(readPendingInput(file)?.text).toBe('carried')
+		store.leave(file, [])
+		expect(existsSync(file)).toBe(false)
+	})
+
 	it('reads nothing from a file that is not its own', () => {
 		writeFileSync(file, '{"v":2,"kind":"pending-input","messages":[{"text":"x"}]}')
 		expect(readPendingInput(file)).toBeNull()

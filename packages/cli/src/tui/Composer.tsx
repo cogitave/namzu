@@ -251,6 +251,15 @@ export interface ComposerProps {
 	 * transcript on every keypress.
 	 */
 	readonly onDraftPresenceChange?: (hasDraft: boolean) => void
+	/**
+	 * The box's text and attachments after every change. The host keeps them in a
+	 * ref (no render), so what a resume put back in the box can be kept on disk
+	 * until it is sent or deleted.
+	 */
+	readonly onDraftContent?: (content: {
+		readonly text: string
+		readonly attachments: readonly MessageAttachment[]
+	}) => void
 	/** True while a history search owns Ctrl+C (it cancels the search, not the turn). */
 	readonly onHistorySearchChange?: (searching: boolean) => void
 	/**
@@ -786,6 +795,7 @@ export function Composer({
 	onEditPrevious,
 	draftToRestore = null,
 	onDraftRestored,
+	onDraftContent,
 	onDraftPresenceChange,
 	onShellModeChange,
 	onHistorySearchChange,
@@ -1019,6 +1029,10 @@ export function Composer({
 		// A composer that goes away (dialog, transcript view) takes its search with it.
 		return () => onHistorySearchChange?.(false)
 	}, [onHistorySearchChange, searching])
+
+	useEffect(() => {
+		onDraftContent?.({ text: value, attachments })
+	}, [attachments, onDraftContent, value])
 
 	useEffect(() => {
 		const hasDraft = value.trim().length > 0 || attachments.length > 0
