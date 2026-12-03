@@ -1,7 +1,12 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 
-import { installEnterSplit, installReplayGuard, splitTypedKeys } from '../early-input.js'
+import {
+	installEnterSplit,
+	installReplayGuard,
+	markerTail,
+	splitTypedKeys,
+} from '../early-input.js'
 
 /** A stream that hands out the chunks it was given, one per read, and then null. */
 function fakeStream(chunks: string[]) {
@@ -131,6 +136,15 @@ describe('splitting the keys of one read', () => {
 	})
 })
 
+describe('a paste marker cut between two reads', () => {
+	it('finds the start of a marker at the end of a read', () => {
+		expect(markerTail(`abc${ESC}[20`, `${ESC}[200~`)).toBe(`${ESC}[20`)
+		expect(markerTail(`abc${ESC}`, `${ESC}[201~`)).toBe(ESC)
+		expect(markerTail(`abc${ESC}[200~`, `${ESC}[200~`)).toBe('')
+		expect(markerTail('abc', `${ESC}[200~`)).toBe('')
+	})
+})
+
 describe('the Enter split', () => {
 	it('hands text and Enter over as two reads', () => {
 		const stream = fakeStream(['hello\r'])
@@ -179,6 +193,36 @@ describe('the Enter split', () => {
 		installEnterSplit(stream)
 		expect(stream.read()).toBe(`${ESC}[A`)
 		expect(stream.read()).toBe('plain')
+		expect(stream.read()).toBe('\r')
+	})
+
+	it('keeps a paste whole when the boundary between two reads cuts its start marker', () => {
+		const stream = fakeStream([`hi${ESC}[20`, `0~a\rb\rc${ESC}[201~`, 'x\r'])
+		installEnterSplit(stream)
+		expect(stream.read()).toBe(`hi${ESC}[20`)
+		// The paste's carriage returns are text, not Enters.
+		expect(stream.read()).toBe(`0~a\rb\rc${ESC}[201~`)
+		expect(stream.read()).toBe('x')
+		expect(stream.read()).toBe('\r')
+	})
+
+	it('knows a paste has ended when the boundary between two reads cuts its end marker', () => {
+		const stream = fakeStream([`${ESC}[200~a\rb${ESC}[20`, '1~hello\r', 'again\r'])
+		installEnterSplit(stream)
+		expect(stream.read()).toBe(`${ESC}[200~a\rb${ESC}[20`)
+		// The rest of the marker, then the typing after the paste, split as typing again.
+		expect(stream.read()).toBe('1~')
+		expect(stream.read()).toBe('hello')
+		expect(stream.read()).toBe('\r')
+		expect(stream.read()).toBe('again')
+		expect(stream.read()).toBe('\r')
+	})
+
+	it('keeps a lone Escape a key and does not wait on it', () => {
+		const stream = fakeStream([ESC, 'hello\r'])
+		installEnterSplit(stream)
+		expect(stream.read()).toBe(ESC)
+		expect(stream.read()).toBe('hello')
 		expect(stream.read()).toBe('\r')
 	})
 

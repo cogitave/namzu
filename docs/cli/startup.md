@@ -319,7 +319,7 @@ together, so `hello` and its Enter arrived as one chunk and the Enter was typed 
 whenever the program is busy, a reply being drawn included, so the stream is split at all times, not only during
 the start: text, each Enter and each escape sequence read together are handed over as separate keys, and the Enter
 sends exactly as a pressed Enter does. A bracketed paste (`ESC [ 200 ~` to `ESC [ 201 ~`) stays one piece, with its
-carriage returns as text, even when it arrives in several reads. A folder that has to ask about trust keeps its message waiting through the question.
+carriage returns as text, even when it arrives in several reads and when the boundary between two reads cuts one of its markers. A folder that has to ask about trust keeps its message waiting through the question.
 
 ### The start-up record
 

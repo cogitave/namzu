@@ -177,6 +177,17 @@ export function splitTypedKeys(chunk: string, startsInPaste = false): KeySplit {
 	return sawEnter && keys.length > 1 ? { keys, inPaste } : { keys: null, inPaste }
 }
 
+/**
+ * The end of `chunk` that is the start of `marker` cut short (an `ESC` and up to all but the marker's last
+ * character), or `''`. A paste marker can be cut by the boundary between two reads; this is what the next
+ * read has to complete.
+ */
+export function markerTail(chunk: string, marker: string): string {
+	for (let length = Math.min(marker.length - 1, chunk.length); length >= 1; length--)
+		if (chunk.endsWith(marker.slice(0, length))) return marker.slice(0, length)
+	return ''
+}
+
 interface SplitStream {
 	read: (...args: never[]) => unknown
 	emit: (event: 'readable') => unknown
@@ -194,18 +205,34 @@ export function installEnterSplit(
 	const originalRead = stdin.read
 	const pending: string[] = []
 	let inPaste = false
+	// The start of a paste marker the last read ended with, which this read may complete.
+	let carry = ''
 	stdin.read = function patchedRead(this: unknown, ...args: never[]): unknown {
 		const next = pending.shift()
 		if (next !== undefined) return next
 		const chunk = originalRead.apply(this, args)
 		if (typeof chunk !== 'string' || !active()) return chunk
-		const split = splitTypedKeys(chunk, inPaste)
+		// A marker cut by the boundary between two reads: when this read holds the rest of it, the paste
+		// begins (or ends) here, so its carriage returns stay text and the typing after it is split again.
+		let lead = ''
+		let rest = chunk
+		if (carry !== '') {
+			const owed = (inPaste ? PASTE_END : PASTE_START).slice(carry.length)
+			if (chunk.startsWith(owed)) {
+				lead = owed
+				rest = chunk.slice(owed.length)
+				inPaste = !inPaste
+			}
+		}
+		const split = splitTypedKeys(rest, inPaste)
 		inPaste = split.inPaste
+		carry = markerTail(chunk, inPaste ? PASTE_END : PASTE_START)
 		if (split.keys === null) return chunk
-		pending.push(...split.keys.slice(1))
+		const keys = lead === '' ? split.keys : [lead, ...split.keys]
+		pending.push(...keys.slice(1))
 		// A reader that stops at the first chunk learns of the rest from a new 'readable'.
 		queueMicrotask(() => stdin.emit('readable'))
-		return split.keys[0]
+		return keys[0]
 	}
 	return () => {
 		stdin.read = originalRead
