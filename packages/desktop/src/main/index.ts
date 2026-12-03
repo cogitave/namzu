@@ -28,6 +28,7 @@ import { type BrowserPaneRequest, readBrowserRequest } from '../shared/browser-p
 import type { CommitRequestView } from '../shared/commit-protocol.js'
 import { UNAVAILABLE_ENGINE_VIEW } from '../shared/engine-delivery-protocol.js'
 import { readEngineUpdateRequest } from '../shared/engine-update-protocol.js'
+import { ExpectedHostAnswer, answerExpected } from '../shared/expected-host-answer.js'
 import { readBounds, readExtensionId, readPageId, readTheme } from '../shared/extension-ui.js'
 import { EXTENSION_BRIDGE_METHODS } from '../shared/extensions-view.js'
 import { type OsState, trayName } from '../shared/os-state.js'
@@ -403,9 +404,11 @@ const localSpeech = new LocalSpeechService({
 /** The window is open, writable, not closing, and (when named) owns the conversation. */
 function assertWindowOwner(windowId: string, sessionId?: string): void {
 	const window = windows.entries().find(([id]) => id === windowId)?.[1]
-	if (!window || window.isDestroyed()) throw new Error('This speech window has closed.')
+	if (!window || window.isDestroyed())
+		throw new ExpectedHostAnswer('This speech window has closed.')
 	workspace.assertWindowWritable(windowId)
-	if (workspace.view(windowId).closingWindow) throw new Error('This speech window is closing.')
+	if (workspace.view(windowId).closingWindow)
+		throw new ExpectedHostAnswer('This speech window is closing.')
 	if (sessionId !== undefined) workspace.assertOwner(windowId, sessionId)
 }
 const localSpeechRouting = new LocalSpeechRouting(localSpeech, {
@@ -1533,52 +1536,55 @@ function register(): void {
 		action: (context: WindowContext, args: unknown[]) => unknown,
 	) => {
 		ipcMain.handle(`namzu:${name}`, (event, ...args) =>
-			observeDesktopIpc(
-				diagnostics,
-				name,
-				() => {
-					const context = windows.authenticate(event, page)
-					const writeIndex = writeOwners.get(name)
-					if (writeIndex !== undefined || globalWrites.has(name))
-						workspace.assertWindowWritable(context.id)
-					if (globalWrites.has(name) && workspace.view(context.id).closingWindow)
-						throw new Error('This window is preparing to close.')
-					const readIndex = readOwners.get(name)
-					const owner = args[writeIndex ?? readIndex ?? -1]
-					const projectOwner = projectDraftOwner(owner)
-					if (projectOwner?.workspace) {
-						if (projectOwner.workspace.windowId !== context.id)
-							throw new Error('This draft belongs to another window.')
-						workspace.assertProjectDraft(
-							context.id,
-							projectOwner.workspace.groupId,
-							writeIndex !== undefined,
-						)
-					}
-					// A sidebar row has no tab anywhere. Only a tab in another window makes these
-					// actions that window's to take; the operator adopts a tab-less conversation.
-					const catalogueOnly =
-						catalogueActions.has(name) &&
-						typeof owner === 'string' &&
-						!locateWorkspaceTab(workspace.snapshot(), owner)
-					if (
-						owner !== undefined &&
-						!catalogueOnly &&
-						!(typeof owner === 'string' && owner.startsWith('project:'))
-					) {
-						if (writeIndex !== undefined) workspace.assertOwner(context.id, owner)
-						else if (readIndex !== undefined) workspace.assertReadable(context.id, owner)
-					}
-					if (name === 'moveAttachments') workspace.assertOwner(context.id, args[1])
-					return action(context, args)
-				},
-				++sequence,
-			).catch((error: unknown) => {
-				// A request still in flight when the app begins to quit is refused by the layer below;
-				// nobody is left to read the refusal, and Electron would print it as a handler error.
-				if (quitting && isQuitRefusal(error)) return undefined
-				throw error
-			}),
+			// An expected condition answers as a value, so Electron logs no handler error.
+			answerExpected(
+				observeDesktopIpc(
+					diagnostics,
+					name,
+					() => {
+						const context = windows.authenticate(event, page)
+						const writeIndex = writeOwners.get(name)
+						if (writeIndex !== undefined || globalWrites.has(name))
+							workspace.assertWindowWritable(context.id)
+						if (globalWrites.has(name) && workspace.view(context.id).closingWindow)
+							throw new ExpectedHostAnswer('This window is preparing to close.')
+						const readIndex = readOwners.get(name)
+						const owner = args[writeIndex ?? readIndex ?? -1]
+						const projectOwner = projectDraftOwner(owner)
+						if (projectOwner?.workspace) {
+							if (projectOwner.workspace.windowId !== context.id)
+								throw new ExpectedHostAnswer('This draft belongs to another window.')
+							workspace.assertProjectDraft(
+								context.id,
+								projectOwner.workspace.groupId,
+								writeIndex !== undefined,
+							)
+						}
+						// A sidebar row has no tab anywhere. Only a tab in another window makes these
+						// actions that window's to take; the operator adopts a tab-less conversation.
+						const catalogueOnly =
+							catalogueActions.has(name) &&
+							typeof owner === 'string' &&
+							!locateWorkspaceTab(workspace.snapshot(), owner)
+						if (
+							owner !== undefined &&
+							!catalogueOnly &&
+							!(typeof owner === 'string' && owner.startsWith('project:'))
+						) {
+							if (writeIndex !== undefined) workspace.assertOwner(context.id, owner)
+							else if (readIndex !== undefined) workspace.assertReadable(context.id, owner)
+						}
+						if (name === 'moveAttachments') workspace.assertOwner(context.id, args[1])
+						return action(context, args)
+					},
+					++sequence,
+				).catch((error: unknown) => {
+					// A request still in flight when the app begins to quit is refused by the layer below;
+					// nobody is left to read the refusal, and Electron would print it as a handler error.
+					if (quitting && isQuitRefusal(error)) return undefined
+					throw error
+				}),
+			),
 		)
 	}
 	const handle = (name: string, action: (...args: never[]) => unknown) =>
@@ -1625,7 +1631,8 @@ function register(): void {
 		let size: { width: number; height: number } | undefined
 		if (action.kind === 'move') {
 			const target = windows.entries().find(([windowId]) => windowId === action.targetWindowId)?.[1]
-			if (!target || target.isDestroyed()) throw new Error('The destination window is unavailable.')
+			if (!target || target.isDestroyed())
+				throw new ExpectedHostAnswer('The destination window is unavailable.')
 			const [width, height] = target.getContentSize()
 			size = { width, height: Math.max(1, height - 32) }
 			if (action.size && Number.isFinite(action.size.width) && Number.isFinite(action.size.height))
@@ -2197,7 +2204,9 @@ function register(): void {
 	handleWindow('restoreProject', async ({ id: windowId }, token: string) => {
 		const path = readdTokens.take(token, windowId)
 		if (!path)
-			throw new Error('Adding it back expired. Use Add new project to choose the folder again.')
+			throw new ExpectedHostAnswer(
+				'Adding it back expired. Use Add new project to choose the folder again.',
+			)
 		const project = await folderAccess.picked(windowId, path)
 		saveProjects()
 		return project
@@ -2441,7 +2450,7 @@ function register(): void {
 	handleWindow('locateProject', async ({ id: windowId, window }, id: string) => {
 		if (!window) return null
 		const missing = operator.missingProject(id)
-		if (!missing) throw new Error('This project is no longer waiting for its folder.')
+		if (!missing) throw new ExpectedHostAnswer('This project is no longer waiting for its folder.')
 		const picked = await dialog.showOpenDialog(window, {
 			title: `Find the folder for \u201c${missing.name}\u201d`,
 			properties: ['openDirectory'],
@@ -2509,7 +2518,7 @@ function register(): void {
 		try {
 			let read = conversationReads.get(id)
 			if (read && read.projectId !== project)
-				throw new Error('This conversation belongs to another project.')
+				throw new ExpectedHostAnswer('This conversation belongs to another project.')
 			if (!read) {
 				const promise = operator.openConversation(project, id).finally(() => {
 					if (conversationReads.get(id)?.promise === promise) conversationReads.delete(id)
@@ -2573,7 +2582,8 @@ function register(): void {
 	const choosingFiles = new Set<string>()
 	handleWindow('pickAttachments', async ({ id: windowId, window }, owner: string) => {
 		operator.attachments(owner)
-		if (choosingFiles.has(windowId)) throw new Error('Finish choosing files before adding more.')
+		if (choosingFiles.has(windowId))
+			throw new ExpectedHostAnswer('Finish choosing files before adding more.')
 		choosingFiles.add(windowId)
 		try {
 			const picked = await dialog.showOpenDialog(window, {

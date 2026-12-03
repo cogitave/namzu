@@ -891,6 +891,23 @@ reason. Only the main process's typed selection invalidation receives this
 classification; connection, project, authorization and provider failures remain
 errors, including wire errors with a matching name or message.
 
+An expected condition that the person is told in words (a conversation that moved or changed, a
+tab not open here, a project not yet trusted, a window that is closing, a Pal that is busy with a change)
+is thrown by the main process as `ExpectedHostAnswer` (`src/shared/expected-host-answer.ts`). The handler
+wrapper answers it as an envelope `{ __namzuExpectedHostAnswer: true, message }` instead of rejecting,
+so Electron prints no "Error occurred in handler" line, and the preload turns the envelope back into an
+`Error` with the same message, so the renderer code and the sentence do not change. The diagnostics file
+records it as `ipc_expected` at INFO. A real fault (an unreadable engine answer, a disk error, a
+malformed request) is still a plain `Error`, still rejects and is still logged as `ipc_failed`; the
+end-to-end log check stays strict about it. Converted: the conversation, project, Pal and attachment
+state refusals in the operator ("Open this conversation first.", "Trust this folder first.", "Wait for
+this Pal's changes to finish.", "This message has already started or was removed.", "Stop this
+conversation's active work before ..."), the workspace refusals while a tab moves or a window closes,
+the folder-confirmation expiry, the Pal communication refresh prompts and the terminal ones ("That
+terminal is not open."). Left plain on purpose: input validation ("Invalid ..."), an answer from the
+engine this app cannot read, an engine action that was not confirmed, a missing engine capability
+("Update Namzu ...") and storage faults.
+
 Each file is bounded to 512 KiB; rotation retains one previous file. A burst
 above 200 records of one event per second produces one rate-limit record, then resumes in
 the next second. Files/directories request owner-only POSIX permissions;
