@@ -352,17 +352,20 @@ export function PaneGrid({
 	const reserved =
 		drawn && drawn.mode !== 'overlay' && drawn.mode !== 'maximised' ? drawn.side + dock : 0
 	const mode = drawn?.mode ?? 'none'
+	const front = drawn?.mode === 'overlay' ? drawn.front : undefined
 	// The conversation is told how much room the panes leave it; it is never removed.
 	useLayoutEffect(() => {
 		const node = host.current
 		if (!node) return
 		node.style.setProperty('--pane-reserved', `${reserved}px`)
 		node.dataset.paneMode = mode
+		if (front) node.dataset.paneFront = front
 		return () => {
 			node.style.removeProperty('--pane-reserved')
 			delete node.dataset.paneMode
+			delete node.dataset.paneFront
 		}
-	}, [host, reserved, mode])
+	}, [host, reserved, mode, front])
 
 	const columns = drawn?.columns ?? []
 	const overlay = drawn?.mode === 'overlay'

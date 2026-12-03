@@ -2,7 +2,7 @@
 // real CLI host, scripted model. Split out of ux-transcript-composer.test.mjs, whose other flows run in the gate.
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/ux-close-during-reply.test.mjs
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { answerDialogs, createWorld, dialogsSeen, dispose, expect, launch, openProject, relaunch, send } from "./harness.mjs";
@@ -34,6 +34,13 @@ function flow(name, options, body) {
 flow(
 	"closing the window during a reply asks first, and the reply later says why it stopped",
 	{
+		// The tray is on by default, and with it closing the last window leaves the app and its replies running,
+		// so nothing asks. This flow is about the person who quits: the tray is off, as in ux-honest-dead-ends.
+		seed: (w) =>
+			writeFileSync(
+				join(w.userData, "desktop-settings.json"),
+				JSON.stringify({ version: 1, showConversationTabs: true, systemTray: false }),
+			),
 		rules: [
 			{ match: /hello first/, steps: [{ text: "Hello back." }] },
 			{ match: /slow/, steps: [{ hold: "slow", text: "Slow reply done." }] },
@@ -54,7 +61,9 @@ flow(
 		await shot(w, "close-asks-1280");
 		await answerDialogs(w, 1);
 		await w.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-		await w.app.process().exitCode;
+		// The last window closing ends the app; wait for that exit itself before starting it again.
+		const child = w.app.process();
+		if (child.exitCode === null && child.signalCode === null) await new Promise((done) => child.once("exit", done));
 		await relaunch(w);
 		const row = w.page.getByRole("button", { name: /hello first/ }).first();
 		await expect(row).toBeVisible({ timeout: T });
