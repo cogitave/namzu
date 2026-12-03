@@ -2962,8 +2962,10 @@ export function App({
 	// One flow retires a tab at a time, and a tab the pane no longer holds is never asked about: the
 	// host refuses a read for a conversation that is not in this window.
 	const retiringTabs = useRef(new Set<string>())
+	// True from a new conversation taking the place of older tabs until those tabs have closed.
+	const [replacingTabs, setReplacingTabs] = useState(false)
 	const retireTabs = useCallback(
-		(stale: readonly string[], groupId: string) => {
+		(stale: readonly string[], groupId: string, settle?: boolean) => {
 			const unsent = api.unsentOfTab?.bind(api)
 			return retireStaleTabs({
 				stale,
@@ -2975,6 +2977,7 @@ export function App({
 				retiring: retiringTabs.current,
 				holds: (id) => context.current.group.tabs.includes(id),
 				close: (tabId) => onAction({ kind: 'close', groupId, tabId }),
+				...(settle ? { settle } : {}),
 			})
 		},
 		[api, onAction],
@@ -3013,7 +3016,13 @@ export function App({
 						context.current.group.tabs,
 						catalogueRows.current.conversations,
 					)
-					void retireTabs(stale, groupId)
+					// A close waits for the operation that asked for it before it holds the pane still, so it
+					// cannot be waited for here. The composer stays off until it has landed instead: it would
+					// otherwise take the first words typed and lose them to the pane being held.
+					if (stale.length > 0) {
+						setReplacingTabs(true)
+						void retireTabs(stale, groupId, true).finally(() => setReplacingTabs(false))
+					}
 				}
 				setSessionId(view.id)
 				// "New skill" starts here with its request in the box, ready to send.
@@ -8472,6 +8481,7 @@ export function App({
 								draftDisabled={
 									loading ||
 									restoringTabs ||
+									replacingTabs ||
 									frozen ||
 									Boolean(group.activeTabId && group.activeTabId !== sessionId)
 								}

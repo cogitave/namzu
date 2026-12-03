@@ -173,4 +173,30 @@ describe('a stale tab closed by another flow', () => {
 		await Promise.resolve()
 		expect(retiring.size).toBe(0)
 	})
+
+	it('waits for the closes to settle when asked to, and still claims the tab until then', async () => {
+		const retiring = new Set<string>()
+		let finish: () => void = () => undefined
+		const closing = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		let settled = false
+		const retired = retireStaleTabs({
+			stale: ['a'],
+			reader: { draft: async () => '', attachments: async () => [] },
+			retiring,
+			holds: () => true,
+			close: () => closing,
+			settle: true,
+		}).then(() => {
+			settled = true
+		})
+		for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+		expect(settled).toBe(false)
+		expect([...retiring]).toEqual(['a'])
+		finish()
+		await retired
+		expect(settled).toBe(true)
+		expect(retiring.size).toBe(0)
+	})
 })

@@ -62,6 +62,12 @@ export async function closableStaleTabs(
  * already reading or closing, so a second flow leaves them to the first instead of reading a tab
  * the first has just closed, which the host would refuse. The closes are started, not awaited: the
  * caller goes on while the pane settles, and a tab leaves `retiring` once its close has settled.
+ *
+ * A caller that is about to hand the composer to the person passes `settle`: a close in flight holds
+ * the pane still and refuses typing until the host has answered, so a composer shown before that
+ * lands would take the first keystrokes and lose them. With `settle` the promise resolves once every
+ * close it started has settled. A close waits for the operations in flight in its pane, so a caller
+ * inside one must not await it.
  */
 export async function retireStaleTabs(options: {
 	stale: readonly string[]
@@ -69,6 +75,7 @@ export async function retireStaleTabs(options: {
 	retiring: Set<string>
 	holds: (id: string) => boolean
 	close: (id: string) => Promise<unknown>
+	settle?: boolean
 }): Promise<void> {
 	const mine = options.stale.filter((id) => !options.retiring.has(id) && options.holds(id))
 	for (const id of mine) options.retiring.add(id)
@@ -78,9 +85,11 @@ export async function retireStaleTabs(options: {
 	} finally {
 		for (const id of mine) if (!closable.includes(id)) options.retiring.delete(id)
 	}
-	for (const id of closable)
-		void options
+	const closes = closable.map((id) =>
+		options
 			.close(id)
 			.catch(() => undefined)
-			.finally(() => options.retiring.delete(id))
+			.finally(() => options.retiring.delete(id)),
+	)
+	if (options.settle) await Promise.all(closes)
 }
