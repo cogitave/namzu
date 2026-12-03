@@ -40,6 +40,7 @@ rewritten.
 │   ├── script-state/<job-id>.json    last committed state of a reporting script
 │   ├── notes/<job-id>.json           notes left for the job's next run (up to 8 of 2 KiB)
 │   ├── pending-edits/<job-id>.json   an edit staged while a run was in progress
+│   ├── proposals/<job-id>.json       changes a run suggested for its own job (up to 3, 7 days)
 │   ├── deliveries/<session-id>/     source-conversation notices, one immutable file per result
 │   ├── claims/<job-id>/<key>.json    one per occurrence ever started, published with link
 │   ├── history/<job-id>.jsonl        runs, skips, missed occurrences and job changes
@@ -144,6 +145,7 @@ you alone:
 | `schedule/deliveries/` | Durable notices returned to the exact conversation that proposed a job. They are displayed by the TUI but never appended as model messages. | No, unless losing those notices is intended. |
 | `schedule/script-state/` | Last committed opaque state for jobs using the JSON script report. The scheduler advances it only after the run result is settled. | No; deleting it makes the next script poll start from empty state. |
 | `schedule/notes/` | Notes a person left for a job's next run; a run reads them and consumes the ones that are not sticky. They are outside the job and its confirmation. | Yes, but the notes waiting are lost. |
+| `schedule/proposals/` | Changes a scheduled run suggested for its own job (prompt, schedule or limits), each with the run id, the reason and the revision it was made on; they change nothing until a person accepts one. | Yes, but the proposals waiting are lost. |
 | `schedule/pending-edits/` | An edit typed with `schedule edit --pending`, waiting for its confirmation after a run ends. | Yes, but the staged edit is lost. |
 | `schedule/history/`, `schedule/runs/`, `schedule/daemon/log/` | Records and output of past runs, and the scheduler's log. | Yes. |
 | `schedule/watch/` | The update each watch run was started for, kept until the run's claim ages out. | Yes, once its run is over; a run that has not started yet is then refused as missing its update. |

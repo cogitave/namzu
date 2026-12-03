@@ -23,11 +23,19 @@ import { readVersioned, writeJsonAtomic } from './atomic.js'
 
 /** The most notes a job keeps waiting. */
 export const MAX_NOTES = 8
+/**
+ * The most notes left by runs a job keeps waiting, so a run cannot fill the shelf and leave no
+ * room for the person's own.
+ */
+export const MAX_RUN_NOTES = 3
 /** The most UTF-8 bytes one note may take. */
 export const MAX_NOTE_BYTES = 2 * 1024
 
-/** Where a note was left from. A tool call is the person's assistant, at their request. */
-export type NoteSurface = 'cli' | 'tui' | 'desktop' | 'tool'
+/**
+ * Where a note was left from. A tool call is the person's assistant, at their request. `run` is
+ * an earlier scheduled run of the job leaving words for the next one: its own, not the person's.
+ */
+export type NoteSurface = 'cli' | 'tui' | 'desktop' | 'tool' | 'run'
 
 export interface ScheduleNote {
 	readonly id: string
@@ -49,7 +57,7 @@ export class ScheduleNoteError extends Error {
 	override readonly name = 'ScheduleNoteError'
 }
 
-const SURFACES: readonly NoteSurface[] = ['cli', 'tui', 'desktop', 'tool']
+const SURFACES: readonly NoteSurface[] = ['cli', 'tui', 'desktop', 'tool', 'run']
 
 /** A private file under the scheduler root; resolving it does not create it. */
 export function notesPath(paths: SchedulePaths, jobId: string): string {
@@ -136,6 +144,14 @@ export function addNote(
 			throw new ScheduleNoteError(
 				`this job already has ${MAX_NOTES} notes waiting; remove one first (namzu schedule note remove <job> <id>)`,
 			)
+		if (options.surface === 'run') {
+			if (options.sticky === true)
+				throw new ScheduleNoteError('a note from a run is read once; it cannot be sticky')
+			if (current.filter((n) => n.surface === 'run').length >= MAX_RUN_NOTES)
+				throw new ScheduleNoteError(
+					`this job already has ${MAX_RUN_NOTES} notes from earlier runs waiting; the next run reads them first`,
+				)
+		}
 		const note: ScheduleNote = {
 			id: randomBytes(4).toString('hex'),
 			text,

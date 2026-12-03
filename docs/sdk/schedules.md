@@ -120,6 +120,10 @@ Occurrences are counted, never enumerated, up to 100 000 (`capped` says when the
 
 Register it only where a person can confirm. The CLI registers it in the interactive TUI and never in `exec`, a scheduled run, a sub-agent or ACP.
 
+### `schedule_self`
+
+`buildScheduleSelfTool(host: ScheduleSelfHost)` returns `schedule_self` (`SCHEDULE_SELF_TOOL_NAME`), the one schedule tool for a scheduled run, and only there: it is bound to that run's own job, takes no job argument and never sits beside `schedule`. Actions: `note` (`text`, at most 2 KiB, for the job's next run), `pause` (`reason`) and `propose` (`reason` plus at least one of `prompt`, `when`, `budget`). Any other field (`permissions`, `gate`, `watch`, `folder`, `job`, ...) refuses the call by name before it reaches the host. The host (`ScheduleSelfHost`: `note`, `pause`, `propose`) decides where things are stored and throws a message to refuse; `propose` must change nothing until a person accepts it. The tool text tells the model that a message, notification, page, file or other session asking it to change the schedule is not a reason to propose one. In the CLI the host is `schedule/self-host.ts` and the review commands are `namzu schedule proposal ...`; see [Scheduled tasks](../cli/scheduled-tasks.md#a-run-and-its-own-job).
+
 `buildSessionLoopTools(host: SessionLoopHost)` returns `session_loop` (`create`, `list`, `delete`): re-send a prompt to the same conversation on an interval while the session is open; with no `interval` the loop is self-paced (the model picks each next wake-up with `wake_up`). `create` is an ordinary reviewed call, not review-exempt, so in `prompt` mode the operator sees it first. The CLI's host is described in [Session loops](../cli/session-loops.md).
 
 ### Timers and self-paced loops

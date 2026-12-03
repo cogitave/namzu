@@ -141,6 +141,14 @@ export const SCHEDULE_ACTIONS: readonly ActionHelp[] = [
 		example: 'namzu schedule pending apply nightly',
 	},
 	{
+		path: ['proposal'],
+		operands: 'list|show|accept|reject <job> [<id>]',
+		summary:
+			'Changes a scheduled run suggested for its own job (prompt, schedule or limits). Nothing changes until you accept one; accepting is the ordinary edit and asks you to confirm.',
+		flags: [JSON_FLAG, SERVICE_FLAG],
+		example: 'namzu schedule proposal accept nightly',
+	},
+	{
 		path: ['confirm'],
 		operands: '<job>',
 		summary: 'Confirm a job on this terminal so it can run.',

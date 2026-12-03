@@ -20,6 +20,7 @@ import { foldHistory, readHistoryTail } from '../schedule/store/history.js'
 import { confirmationHolds, listJobs, readJob } from '../schedule/store/jobs.js'
 import { MAX_NOTE_BYTES, readNotes } from '../schedule/store/notes.js'
 import { readPendingEdit } from '../schedule/store/pending-edit.js'
+import { isOpen, readProposals } from '../schedule/store/proposals.js'
 import { emptyState, nextFireOf, readState } from '../schedule/store/state.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../schedule/types.js'
 
@@ -64,7 +65,7 @@ export interface ScheduleJobSummaryAnswer {
 	id: string
 	name: string
 	state: ScheduleStateCode
-	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
+	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool' | 'run'
 	schedule: string
 	tz: string
 	folder?: string
@@ -121,13 +122,24 @@ export interface ScheduleJobDetailAnswer extends ScheduleJobSummaryAnswer {
 	notes?: ScheduleNoteAnswer[]
 	/** An edit staged while a run was in progress, waiting for its confirmation. Absent when none. */
 	pendingEdit?: { stagedAt: string; baseRevision: number; words: number }
+	/** Changes the job's own runs suggested and nobody has answered; nothing has changed. Absent when none. */
+	proposals?: ScheduleProposalAnswer[]
+}
+
+export interface ScheduleProposalAnswer {
+	id: string
+	runId: string
+	at: string
+	reason: string
+	/** Which fields it would change, never their values. */
+	fields: ('prompt' | 'when' | 'budget')[]
 }
 
 export interface ScheduleNoteAnswer {
 	id: string
 	text: string
 	at: string
-	surface: 'cli' | 'tui' | 'desktop' | 'tool'
+	surface: 'cli' | 'tui' | 'desktop' | 'tool' | 'run'
 	sticky: boolean
 }
 
@@ -295,6 +307,7 @@ function detailOf(
 ): ScheduleJobDetailAnswer {
 	const notes = readNotes(paths, job.id)
 	const staged = readPendingEdit(paths, job.id)
+	const proposals = readProposals(paths, job.id).filter((p) => isOpen(p, job.revision))
 	const prompt = clipped(job.prompt, PROMPT_MAX)
 	const script = job.script ? clipped(job.script.body, SCRIPT_MAX) : undefined
 	const sites = job.permissions.browser
@@ -368,6 +381,19 @@ function detailOf(
 						at: n.at,
 						surface: n.surface,
 						sticky: n.sticky,
+					})),
+				}
+			: {}),
+		...(proposals.length > 0
+			? {
+					proposals: proposals.map((p) => ({
+						id: p.id,
+						runId: p.runId,
+						at: p.at,
+						reason: clipped(p.reason, 500).text,
+						fields: (['prompt', 'when', 'budget'] as const).filter(
+							(f) => p.changes[f] !== undefined,
+						),
 					})),
 				}
 			: {}),

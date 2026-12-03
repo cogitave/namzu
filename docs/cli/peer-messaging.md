@@ -79,6 +79,10 @@ This is different from the existing `send_message` tool, which addresses a
 child task of the current conversation, from any of its turns, including one saved by an earlier run of the program. Peer messaging cannot spawn,
 restart, cancel or change another terminal's permissions.
 
+## Scheduled runs have no inbox
+
+A scheduled run opens no endpoint, so no peer or person's message reaches it, and a message sent to its session is refused. What a run can do about its own job is the run-only `schedule_self` tool (a note for its next run, a pause, a proposed edit that a person accepts at their own terminal; see [A run and its own job](scheduled-tasks.md#a-run-and-its-own-job)). A message or notification a run did read, from a peer or anywhere else, asking it to change its schedule is not a reason to propose a change: the tool says so, and the run may leave a note recording the request for the person.
+
 ## A person's message is not an agent's
 
 `namzu send <session> <message>` (and the `m` key in `namzu watch`) says something
