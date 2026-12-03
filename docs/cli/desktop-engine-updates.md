@@ -187,6 +187,15 @@ folder, any absolute path (a Windows path is taken out whole, spaces included) a
 person are replaced before a line is written, and a failed write is
 dropped.
 
+Every `check` line also says where the check was when it ended: `step` (`prepare`, `manifest`,
+`signature`, `verify` for the signature check, `trust` for reading what was trusted before, `record` for
+saving what the description teaches, `compare`, `download`, `unpack`, `verify-files`, `store`, `self-check`
+or `save`), `stepMs` (time in that step), `totalMs`, `steps` (time spent in each step, in order of
+first entry) and `loopLagMs` (the longest wait for a turn of the app's own event loop while the check
+ran, which tells a check that was slow from an app that was starved). A check that was stopped by a
+quit or by turning the setting off adds `stopped`. The `stage` of a failure is unchanged; `step` is
+what places an error that has no stage of its own, such as an abort.
+
 ## What is and is not protected
 
 - **Protected:** a tampered or substituted description or archive, a replay of an older description,
