@@ -138,7 +138,12 @@ describe('the paths a shell line names', () => {
 			'write:cp:out/b.txt',
 		])
 		expect(candidates('cp --target-directory=out a.txt')).toEqual(['write:cp:out/a.txt'])
-		// A destination that names a file, not a directory, derives nothing.
+		// Two sources force a bare destination operand to be the directory: GNU
+		// refuses the copy otherwise, so the file each source writes there is
+		// named, exactly, for both of them.
+		expect(candidates('cp a.txt b.txt out')).toEqual(['write:cp:out/a.txt', 'write:cp:out/b.txt'])
+		expect(candidates('mv a.txt b.txt out')).toEqual(['write:mv:out/a.txt', 'write:mv:out/b.txt'])
+		// A single source and a destination that names a file derives nothing.
 		expect(candidates('cp a.txt out')).toEqual([])
 		expect(candidates('cp a.txt b.txt')).toEqual([])
 		// A source whose name is decided at run time names no file.

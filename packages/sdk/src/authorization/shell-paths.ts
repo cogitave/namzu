@@ -313,12 +313,14 @@ function withoutTrailingSlashes(value: string): string {
  * The files a copy or move into a directory would create there: the target
  * directory joined to each source's base name.
  *
- * Whether the destination is a directory cannot be read from the line alone —
- * `cp a b` may put a file at `b` or copy `a` into a directory `b` — so only the
- * spellings that say it on their own are followed: the value of
- * `-t`/`--target-directory`, which is a directory by definition, a destination
- * with `--parents`, which GNU also requires to be a directory, and a
- * destination written with a trailing slash or a final `.`/`..`. Each file is
+ * Whether the destination is a directory cannot be read from one source and a
+ * destination alone — `cp a b` may put a file at `b` or copy `a` into a
+ * directory `b` — so only the spellings that say it on their own are followed:
+ * the value of `-t`/`--target-directory`, which is a directory by definition, a
+ * destination with `--parents`, which GNU also requires to be a directory, a
+ * destination written with a trailing slash or a final `.`/`..`, and a bare
+ * destination operand with more than one source, which GNU accepts only as a
+ * directory. Each file is
  * derived, not read: the caller gets it as a candidate and checks the name
  * without treating its absence as proof. A source whose name is decided at run
  * time names no file, so it contributes none.
@@ -341,7 +343,12 @@ function copyDestinationFiles(
 	const destination = operands.find((operand) => operand.destination)?.word
 	const directory = targetDirectory ?? destination
 	if (directory === undefined || noTargetDirectory) return []
-	if (!parents && targetDirectory === undefined && !spelledAsDirectory(directory.value)) return []
+	// GNU refuses to copy several sources anywhere but a directory, so a bare
+	// destination operand beside more than one source names one too.
+	const sources = operands.reduce((n, operand) => (operand.destination ? n : n + 1), 0)
+	const saysDirectory =
+		parents || targetDirectory !== undefined || sources > 1 || spelledAsDirectory(directory.value)
+	if (!saysDirectory) return []
 	// A trailing `/` or `/.` is how a word says "directory" and nothing else;
 	// `..` is a segment of its own and stays.
 	const trimmed = withoutTrailingSlashes(directory.value)
