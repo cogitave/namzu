@@ -234,7 +234,14 @@ the app starts relying on is recorded for the guard below. It records, as read f
 - a digest per exported shape of the small files the application mirrors by hand (`shapes`):
   `src/terminal/protocol.ts`, `src/commands/desktop-usage-feed.ts` (the notification and its shape),
   `src/commands/desktop-outcome-feed.ts`, `src/commands/desktop-host-schedule.ts` (the answers to the four `namzu/schedule/*` reads) and `src/config/hooks-report.ts` (the answer to `namzu/hooks/list`,
-  versioned by `HOOKS_REPORT_VERSION`; a field added to it only needs the new digest recorded).
+  versioned by `HOOKS_REPORT_VERSION`; a field added to it only needs the new digest recorded);
+- the closed sets of string values a reply or notification carries and a Desktop reader compares against a
+  fixed list (`enums`): a task's status, an undo turn's status, a file's undo action, reason and result, a
+  provider's state and how it is connected, a Pal inbox message's phase and source, a live input's status, a
+  saved memory's origin and state, an extension's state, and a hook's state, origin and type. Each key is
+  `<method or notification>.<field path>`; `engine` names the source the members are read from; `members`
+  is what that source holds; `tolerated` maps a member the reader deliberately does not handle to the reason
+  its fallback is right.
 
 The speech runtime runs inside the application and hands the kernel nothing, so it has no row.
 
@@ -257,6 +264,21 @@ builds it (`desktopServerExtensions` is the one place the table is assembled) an
 - each mirrored shape matches its recorded digest. The digest is taken over the printed declaration with
   comments and formatting removed, so a comment or a formatting edit does not move it, and a changed member or
   a renamed constant does.
+
+- each recorded closed set still has exactly the members recorded. The members are read from the engine's
+  own declaration by `src/__fixtures__/enum-members.ts` (a type alias or interface property, following an
+  alias into the file it imports, or every inline `property: 'value'` in a file for a value the engine writes
+  without a named type), so there is no hand-typed copy to drift. A member added or removed fails with the field,
+  the source and what to do.
+
+`packages/desktop/src/main/desktop-contract-enums.test.ts` is the other half. For each recorded set it sends
+every member through the Desktop reader in an otherwise valid payload: the reader must return the member as
+itself, or the member must be listed under `tolerated` and the reader must be seen to fall back for it (a stale
+`tolerated` entry fails too). It also sends a value that is in no list and requires that it does not come back
+as itself, so a reader that passed any string through cannot satisfy the first check. A new engine member
+therefore fails the engine test until it is recorded, and then fails the Desktop test until a reader handles it
+or the inventory tolerates it, with a reason. A set the app reads inside a larger private function (the MCP
+server list, the Pal inbox start state, background work rows) is not recorded yet.
 
 A failure states the rule: breaking for an already installed application means raise `DESKTOP_CONTRACT` (and
 record it in the inventory); additive means record the new value in the inventory. The failure prints the new
@@ -284,4 +306,5 @@ or a plain node. `desktop` is a silent kind: nothing is checked, announced or re
 | An unstamped format an older kernel would misread or overwrite | raise `DATA_EPOCH`; add a stamp in a later change |
 | Removed or renamed a method, notification or flag in `inventory.json` | raise `DESKTOP_CONTRACT` and record it; changeset says what an installed app must do |
 | Added a method, group or notification the app will use later | record it in `inventory.json` |
+| Added a member to a closed set the app reads (`enums`) | record it; teach the Desktop reader or list it under `tolerated` with the reason |
 | Changed a mirrored shape | if the installed app's copy would reject it, raise `DESKTOP_CONTRACT`; record the digest |
