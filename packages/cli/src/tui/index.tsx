@@ -432,7 +432,13 @@ export async function launchTui(
 	// A session started in a managed checkout says so, so another process's
 	// removal of that checkout is refused instead of taking this session's files
 	// with it. Asked after the first frame: it must not slow the screen's start.
-	const heldCheckout = holdSessionCheckout(ctx.cwd, `session:${process.pid}`).catch(() => undefined)
+	// Test-only hold point: NAMZU_TEST_HOLD_CHECKOUT=1 leaves the hold unanswered for good, so a test
+	// can send a signal at the one moment the screen's modes are on and the start-up wait is not over,
+	// every time. Never set outside the real-terminal test; inert when unset.
+	const heldCheckout: Promise<(() => Promise<void>) | undefined> =
+		process.env.NAMZU_TEST_HOLD_CHECKOUT === '1'
+			? new Promise(() => undefined)
+			: holdSessionCheckout(ctx.cwd, `session:${process.pid}`).catch(() => undefined)
 	try {
 		await instance.waitUntilExit()
 	} catch (error) {

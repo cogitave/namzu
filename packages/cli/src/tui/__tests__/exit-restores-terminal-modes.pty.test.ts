@@ -259,6 +259,9 @@ const typed =
 			await screen.until((rows) => rows.some((row) => row.includes(waitsFor)))
 	}
 
+// Holds the start-up wait on the session checkout open (read by the TUI only for this variable).
+const HOLD = { NAMZU_TEST_HOLD_CHECKOUT: '1' }
+
 const routes: { name: string; env?: Record<string, string>; early?: boolean; leave: Leave }[] = [
 	{ name: '/exit', leave: typed('/exit\r') },
 	{
@@ -300,6 +303,16 @@ const routes: { name: string; env?: Record<string, string>; early?: boolean; lea
 			screen.type('\u0003')
 		},
 	},
+	{
+		// The checkout hold never answers (a test-only hold point), so the signal lands every time at the
+		// moment the modes are on and start-up has not finished: only the signal's own cleanup can give
+		// the terminal back.
+		name: 'SIGTERM during start-up',
+		env: HOLD,
+		leave: async (screen) => screen.signal('SIGTERM'),
+	},
+	{ name: 'SIGHUP during start-up', env: HOLD, leave: async (screen) => screen.signal('SIGHUP') },
+	{ name: 'SIGINT during start-up', env: HOLD, leave: async (screen) => screen.signal('SIGINT') },
 	{ name: 'SIGTERM', leave: async (screen) => screen.signal('SIGTERM') },
 	{
 		// Before the screen is complete: the first thing written is on the terminal, the rest is not.
