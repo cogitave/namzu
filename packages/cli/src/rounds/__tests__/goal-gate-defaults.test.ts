@@ -5,6 +5,7 @@ import { goalDefaults, goalStopSentence } from '../goal-guards.js'
 import { goalRoundPrompt } from '../types.js'
 
 const config: GoalCliConfig = {
+	gatesFrom: 'user',
 	gates: [{ command: ['pnpm', 'test'] }, { command: ['pnpm', 'lint'], name: 'lint' }],
 	gateMaxFailures: 2,
 }
@@ -36,7 +37,7 @@ describe('the gates a new goal carries', () => {
 
 	it('drops an entry that no longer reads as a gate', () => {
 		const defaults = goalDefaults(
-			{ gates: [{ command: ['sh', '-c', 'x'] }, { command: ['ls'] }] },
+			{ gatesFrom: 'user', gates: [{ command: ['sh', '-c', 'x'] }, { command: ['ls'] }] },
 			{ trusted: true },
 		)
 		expect(defaults.gates?.entries.map((entry) => entry.name)).toEqual(['ls'])

@@ -530,7 +530,24 @@ function resolveConfigWithProvenance(
 		merged.config = { ...merged.config, plugins: { ...merged.config.plugins, enabled: true } }
 		if (provenance.plugins === undefined) provenance.plugins = { kind: 'default' }
 	}
-	return merged
+	return withGateOrigin(merged)
+}
+
+/**
+ * Says whose file the completion gates came from, so a goal can ask before it
+ * runs a list a project's checked-in file named. Set here and nowhere else: a
+ * file that carries the key is refused when it is read. The whole `goal` section
+ * comes from one layer, so that layer is where its gates came from.
+ */
+function withGateOrigin(merged: {
+	config: NamzuCliConfig
+	provenance: ConfigProvenance
+}): { config: NamzuCliConfig; provenance: ConfigProvenance } {
+	const goal = merged.config.goal
+	if (goal === undefined || goal.gates === undefined) return merged
+	const source = merged.provenance.goal
+	const gatesFrom = source !== undefined && isProjectSource(source) ? 'project' : 'user'
+	return { ...merged, config: { ...merged.config, goal: { ...goal, gatesFrom } } }
 }
 
 /**

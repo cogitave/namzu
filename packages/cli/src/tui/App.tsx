@@ -381,6 +381,12 @@ import { type SessionAllow, allowsFor, sameAllow } from '../permissions/session-
 import { resolveProgressNudge } from '../reminders/progress-nudge.js'
 import { type RoundGateFacts, admissionBlocked } from '../rounds/gates.js'
 import { admitGoalRound } from '../rounds/goal-admission.js'
+import {
+	approveGatesCommand,
+	goalApprovalRefusedForModel,
+	isGoalApproveGatesLine,
+	isGoalGateListApproved,
+} from '../rounds/goal-gate-approval.js'
 import { goalDefaults, goalSpentSentence, recordGoalRound } from '../rounds/goal-guards.js'
 import { RoundQueue } from '../rounds/queue.js'
 import {
@@ -16617,6 +16623,21 @@ function AppBody({
 								wakeGoalDriver()
 							}
 							try {
+								// Typed by the person, never run for the model: approving a list of
+								// commands Namzu runs by itself is theirs to do, after reading it.
+								if (isGoalApproveGatesLine(slash.name, slash.args)) {
+									releaseGoalCommand()
+									pushMessage(
+										'system',
+										approveGatesCommand({
+											config: ctxRef.current.goal,
+											namzuHome: resolveNamzuHome(),
+											cwd: trustedCwdRef.current,
+											trusted: isTrusted(trustedCwdRef.current),
+										}),
+									)
+									return
+								}
 								if (goalCommand) await materializeConversation()
 								const durableSessions = sessionsRef.current
 								const sessionScope = scopeRef.current
@@ -16636,6 +16657,12 @@ function AppBody({
 															: {}),
 														defaults: goalDefaults(ctxRef.current.goal, {
 															trusted: isTrusted(trustedCwdRef.current),
+															isApproved: (entries) =>
+																isGoalGateListApproved(
+																	resolveNamzuHome(),
+																	trustedCwdRef.current,
+																	entries,
+																),
 														}),
 													},
 												}
@@ -17352,7 +17379,8 @@ function AppBody({
 	handleSubmitRef.current = handleSubmit
 	commandHostRef.current = {
 		unavailable: (name, args) => {
-			void args
+			const refused = goalApprovalRefusedForModel(name, args)
+			if (refused !== undefined) return refused
 			return hostCommands.find((command) => command.name === name)?.unavailable?.(slashCtx)
 		},
 		run: async (line, options) => {

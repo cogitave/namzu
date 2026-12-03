@@ -86,3 +86,50 @@ describe('goal.gates', () => {
 		)
 	})
 })
+
+describe('whose file the gates came from', () => {
+	const loaded = (home: string, cwd: string) =>
+		loadConfig({ home, cwd, env: {}, managedPath: join(cwd, 'm.json') }).goal
+
+	it('is the user for the person’s own file', () => {
+		const { home, cwd } = scratch()
+		write(join(home, '.namzu', 'config.yaml'), 'goal:\n  gates:\n    - command: [pnpm, test]\n')
+		expect(loaded(home, cwd)?.gatesFrom).toBe('user')
+	})
+
+	it('is the project for a checked-in project file', () => {
+		const { home, cwd } = scratch()
+		write(join(cwd, '.namzu', 'settings.json'), JSON.stringify({ goal: { gates } }))
+		expect(loaded(home, cwd)?.gatesFrom).toBe('project')
+	})
+
+	it('is the project for the git-ignored local file too', () => {
+		const { home, cwd } = scratch()
+		write(join(cwd, '.namzu', 'settings.local.json'), JSON.stringify({ goal: { gates } }))
+		expect(loaded(home, cwd)?.gatesFrom).toBe('project')
+	})
+
+	it('is the project when the project’s goal section replaces the person’s', () => {
+		const { home, cwd } = scratch()
+		write(join(home, '.namzu', 'config.yaml'), 'goal:\n  gates:\n    - command: [ls]\n')
+		write(join(cwd, '.namzu', 'settings.json'), JSON.stringify({ goal: { gates } }))
+		const goal = loaded(home, cwd)
+		expect(goal?.gatesFrom).toBe('project')
+		expect(goal?.gates).toHaveLength(2)
+	})
+
+	it('is not set for a goal without gates', () => {
+		const { home, cwd } = scratch()
+		write(join(cwd, '.namzu', 'settings.json'), JSON.stringify({ goal: { maxRounds: 5 } }))
+		expect(loaded(home, cwd)?.gatesFrom).toBeUndefined()
+	})
+
+	it('cannot be written by a file', () => {
+		const { home, cwd } = scratch()
+		write(
+			join(cwd, '.namzu', 'settings.json'),
+			JSON.stringify({ goal: { gates, gatesFrom: 'user' } }),
+		)
+		expect(() => loaded(home, cwd)).toThrow(/gatesFrom/u)
+	})
+})

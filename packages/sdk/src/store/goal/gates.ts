@@ -28,8 +28,12 @@ export const GOAL_GATE_DEFAULT_MAX_FAILING_ROUNDS = 3
 /** The block code of a goal stopped because its gates kept failing. */
 export const GOAL_GATES_BLOCK_CODE = 'gates-failing'
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u
+// Controls (C0 and C1), and the marks that hide, reorder or isolate text (zero-width, line and
+// paragraph separators, direction marks and isolates, the byte order mark, the soft hyphen): a
+// command or a name carrying one can read as something it is not when the list is shown.
+const CONTROL_CHARACTER =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
+	/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u
 
 /** Characters that need quoting for a person to read a word as one word. */
 const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/u
@@ -151,6 +155,7 @@ export function parseGoalGateEntry(
 	}
 }
 
+/** Shells: a line to run is given with a flag, whichever way the flag is written. */
 const SHELL_PROGRAMS = new Set([
 	'sh',
 	'bash',
@@ -158,68 +163,331 @@ const SHELL_PROGRAMS = new Set([
 	'dash',
 	'ash',
 	'ksh',
+	'mksh',
+	'pdksh',
+	'yash',
+	'rbash',
+	'rksh',
+	'rzsh',
 	'csh',
 	'tcsh',
 	'fish',
+	'nu',
+	'nushell',
+	'elvish',
+	'xonsh',
 	'cmd',
-	'cmd.exe',
 	'powershell',
-	'powershell.exe',
+	'powershell_ise',
 	'pwsh',
-	'pwsh.exe',
+	'pwsh-preview',
 ])
 
 /** Programs that hand their arguments to a shell as one line, whatever the flags. */
-const LINE_PROGRAMS = new Set(['wsl', 'wsl.exe'])
+const LINE_PROGRAMS = new Set(['wsl', 'ssh', 'mosh', 'rsh', 'forfiles', 'mshta'])
 
-/** The program's own name, without its folder or a Windows extension's case. */
-function programName(program: string): string {
-	const base = program.split(/[\\/]/u).pop() ?? program
-	return base.toLowerCase()
+/** Programs that run a script or an expression written in their own arguments. */
+interface CodeRunner {
+	/** Letters that, anywhere in a single-dash word (`-e`, `-pe`, `-cprint(1)`), say code follows. */
+	readonly cluster?: string
+	/** Long flags (`--eval`, with or without `=`). */
+	readonly long?: readonly string[]
+	/** Bare words that are subcommands taking code (`deno eval`). */
+	readonly words?: readonly string[]
+	/**
+	 * Only the flags before the first plain word are the program's own (a package
+	 * runner's later `-c` belongs to the tool it runs). Flags that take a value are
+	 * skipped with it.
+	 */
+	readonly leadingOnly?: boolean
+}
+
+/** Subcommands of the package runners that still read the runner's own flags after them. */
+const RUNNER_SUBCOMMANDS = new Set(['exec', 'x', 'dlx', 'run', 'run-script'])
+
+/** Flags of the package runners that take a value, so the value is not taken for the subcommand. */
+const RUNNER_VALUE_FLAGS = new Set([
+	'-C',
+	'-F',
+	'-w',
+	'-p',
+	'--dir',
+	'--filter',
+	'--prefix',
+	'--workspace',
+	'--cwd',
+	'--package',
+	'--registry',
+	'--userconfig',
+	'--loglevel',
+	'--use-node-version',
+])
+
+const CODE_RUNNERS: Readonly<Record<string, CodeRunner>> = {
+	python: { cluster: 'c' },
+	pypy: { cluster: 'c' },
+	py: { cluster: 'c' },
+	node: { cluster: 'ep', long: ['eval', 'print'] },
+	nodejs: { cluster: 'ep', long: ['eval', 'print'] },
+	tsx: { cluster: 'ep', long: ['eval', 'print'] },
+	'ts-node': { cluster: 'ep', long: ['eval', 'print'] },
+	'ts-node-esm': { cluster: 'ep', long: ['eval', 'print'] },
+	'babel-node': { cluster: 'ep', long: ['eval', 'print'] },
+	coffee: { cluster: 'ec' },
+	bun: { cluster: 'ep', long: ['eval', 'print'], words: ['repl'] },
+	deno: { cluster: 'e', long: ['eval', 'print'], words: ['eval', 'repl'] },
+	ruby: { cluster: 'e' },
+	jruby: { cluster: 'e' },
+	perl: { cluster: 'eE' },
+	raku: { cluster: 'e' },
+	php: { cluster: 'rRBE', long: ['run'] },
+	lua: { cluster: 'e' },
+	luajit: { cluster: 'e' },
+	osascript: { cluster: 'e' },
+	rscript: { cluster: 'e', long: ['expression'] },
+	r: { cluster: 'e', long: ['expression'] },
+	julia: { cluster: 'eEp', long: ['eval', 'print'] },
+	groovy: { cluster: 'e' },
+	scala: { cluster: 'e' },
+	clojure: { cluster: 'e' },
+	clj: { cluster: 'e' },
+	elixir: { cluster: 'e', long: ['eval'] },
+	erl: { cluster: 'e' },
+	racket: { cluster: 'e', long: ['eval'] },
+	ghc: { cluster: 'e' },
+	ghci: { cluster: 'e' },
+	jshell: { cluster: 'c' },
+	guile: { cluster: 'ce' },
+	tclsh: { cluster: 'c' },
+	expect: { cluster: 'c' },
+	psql: { cluster: 'c', long: ['command'] },
+	mysql: { cluster: 'e', long: ['execute'] },
+	mariadb: { cluster: 'e', long: ['execute'] },
+	mongosh: { long: ['eval'] },
+	mongo: { long: ['eval'] },
+	gdb: { cluster: 'e', long: ['eval-command', 'ex', 'iex', 'init-eval-command'] },
+	sqlite: {},
+	tar: { cluster: 'I', long: ['to-command', 'checkpoint-action', 'use-compress-program'] },
+	rsync: { cluster: 'e', long: ['rsh'] },
+	su: { cluster: 'c', long: ['command'] },
+	runuser: { cluster: 'c', long: ['command'] },
+	sg: { cluster: 'c' },
+	script: { cluster: 'c', long: ['command'] },
+	sudo: { cluster: 'si', long: ['shell', 'login'] },
+	doas: { cluster: 's' },
+	vim: { cluster: 'c', long: ['cmd'] },
+	nvim: { cluster: 'c', long: ['cmd'] },
+	vi: { cluster: 'c', long: ['cmd'] },
+	ex: { cluster: 'c', long: ['cmd'] },
+	emacs: { cluster: 'ef', long: ['eval', 'funcall', 'execute'] },
+	emacsclient: { cluster: 'e', long: ['eval'] },
+	npx: { cluster: 'c', long: ['call', 'shell-mode'], leadingOnly: true },
+	npm: { cluster: 'c', long: ['call', 'shell-mode'], leadingOnly: true },
+	pnpm: { cluster: 'c', long: ['call', 'shell-mode'], leadingOnly: true },
+	yarn: { cluster: 'c', long: ['call', 'shell-mode'], leadingOnly: true },
 }
 
 /**
- * A command that hands a shell a line to run is the shell string this list
- * exists to avoid: `sh -c "…"`, `bash -lc "…"`, `cmd /c …`, `powershell
- * -Command …`, and the same behind `env` or `command`. Refused by name, so a
- * repository's file cannot smuggle a shell line in as a list. A script file
- * given to a shell (`sh ./check.sh`) is the person's own file and passes.
+ * Programs whose first plain word is a program text (awk, sed): refused unless
+ * the program comes from a file (`-f`) and no inline program is added.
+ */
+const PROGRAM_TEXT_RUNNERS = new Set(['awk', 'gawk', 'mawk', 'nawk', 'sed', 'gsed'])
+
+/** Python's modules that run a string given to them. */
+const PYTHON_CODE_MODULES = new Set(['timeit', 'code', 'codeop', 'runpy', 'idlelib'])
+
+/** The program's own name: no folder, lowercase, no Windows extension, no version (`python3.12`). */
+function programName(program: string): string {
+	// Windows reads `cmd.`, `cmd.exe ` and `cmd.exe:stream` as cmd.exe.
+	const base = (program.trim().split(/[\\/]/u).pop() ?? program)
+		.toLowerCase()
+		.replace(/:.*$/u, '')
+		.replace(/[. ]+$/u, '')
+	const noExtension = base.replace(/\.(exe|cmd|bat|com|ps1)$/u, '')
+	const noVersion = noExtension.replace(/[-_.]?\d+(?:\.\d+)*[a-z]?$/u, '')
+	return noVersion === '' ? noExtension : noVersion
+}
+
+/** A flag as PowerShell reads it: any dash or slash, lowercase, without `:value`. */
+function powershellFlag(word: string): string {
+	return word
+		.trim()
+		.toLowerCase()
+		.replace(/^[-/–—―]+/u, '')
+		.split(/[:=]/u)[0] as string
+}
+
+function powershellRunsLine(words: readonly string[]): boolean {
+	return words.some((word) => {
+		if (!/^[-/–—―]/u.test(word.trim())) return false
+		const flag = powershellFlag(word)
+		if (flag === '') return false
+		// PowerShell takes any unique start of a flag name: -c, -com, -enc, -e, -ec, -cwa.
+		return (
+			'command'.startsWith(flag) ||
+			'encodedcommand'.startsWith(flag) ||
+			'commandwithargs'.startsWith(flag) ||
+			flag === 'ec' ||
+			flag === 'cwa'
+		)
+	})
+}
+
+/** `cmd` runs the rest of its line behind /c, /k or /r, however the switches are joined (`/d/s/c`). */
+function cmdRunsLine(words: readonly string[]): boolean {
+	return words.some((word) => /^\/(?:[a-z:][^/]*\/)*[ckr]/iu.test(word.trim()))
+}
+
+function shellRunsLine(name: string, words: readonly string[]): boolean {
+	if (name === 'powershell' || name === 'pwsh') return powershellRunsLine(words)
+	if (name === 'cmd') return cmdRunsLine(words)
+	return words.some((word) => {
+		const flag = word.trim()
+		// Any single-dash cluster that holds c: -c, -lc, -xec, -euxfc, -cprint.
+		if (/^-[A-Za-z0-9]*c/u.test(flag)) return true
+		// fish and nushell spell it out.
+		return /^--(command|commands)(=|$)/u.test(flag)
+	})
+}
+
+function clusterHas(word: string, letters: string): boolean {
+	const match = /^-([A-Za-z0-9]+)/u.exec(word.trim())
+	if (match === null) return false
+	return [...(match[1] as string)].some((letter) => letters.includes(letter))
+}
+
+function runnerRunsCode(name: string, runner: CodeRunner, words: readonly string[]): boolean {
+	// sqlite3 runs a shell line from a dot command given as an argument.
+	if (
+		name === 'sqlite' &&
+		words.some((word) => /^\s*\.(shell|system|import|output|once)\b/u.test(word))
+	) {
+		return true
+	}
+	let afterModuleFlag = false
+	for (let index = 0; index < words.length; index += 1) {
+		const word = (words[index] as string).trim()
+		if (runner.leadingOnly === true) {
+			if (RUNNER_VALUE_FLAGS.has(word)) {
+				index += 1
+				continue
+			}
+			// A subcommand that takes the runner's own flags goes on; any other word is the tool's.
+			if (!word.startsWith('-') && !RUNNER_SUBCOMMANDS.has(word)) return false
+		}
+		if (runner.cluster !== undefined && clusterHas(word, runner.cluster)) return true
+		if (
+			runner.long?.some((long) => word === `--${long}` || word.startsWith(`--${long}=`)) === true
+		) {
+			return true
+		}
+		if (runner.words?.includes(word) === true) return true
+		// An inline module is code too: node --import data:text/javascript,… , deno run https://…
+		if (
+			(name === 'node' || name === 'nodejs' || name === 'bun' || name === 'deno') &&
+			/^(data:|https?:\/\/)/iu.test(word)
+		) {
+			return true
+		}
+		if (name === 'python' || name === 'pypy' || name === 'py') {
+			if (afterModuleFlag && PYTHON_CODE_MODULES.has(word)) return true
+			afterModuleFlag = /^-[A-Za-z]*m$/u.test(word)
+		}
+	}
+	return false
+}
+
+function programTextRuns(words: readonly string[]): boolean {
+	let fromFile = false
+	for (const raw of words) {
+		const word = raw.trim()
+		if (/^-[A-Za-z0-9]*[eE]/u.test(word) || /^--(source|expression|exec)(=|$)/u.test(word)) {
+			return true
+		}
+		if (/^-[A-Za-z0-9]*f/u.test(word) || /^--file(=|$)/u.test(word)) fromFile = true
+	}
+	return !fromFile
+}
+
+/** `git -c name=value` sets configuration, and `alias.x=!line` or `core.sshCommand` runs a line. */
+function gitSetsConfiguration(words: readonly string[]): boolean {
+	const valueFlags = new Set([
+		'-C',
+		'--git-dir',
+		'--work-tree',
+		'--namespace',
+		'--super-prefix',
+		'--attr-source',
+	])
+	for (let index = 0; index < words.length; index += 1) {
+		const word = (words[index] as string).trim()
+		if (/^-c/u.test(word) || /^--config-env(=|$)/u.test(word) || word === '--exec-path') return true
+		if (valueFlags.has(word)) {
+			index += 1
+			continue
+		}
+		if (!word.startsWith('-')) return false
+	}
+	return false
+}
+
+/** Variables that make a program load or run something else (a preload, a startup script, a pager or ssh command). */
+const RISKY_ENVIRONMENT =
+	/^(?:LD_.*|DYLD_.*|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|PATH|PATHEXT|COMSPEC|PYTHON(?:STARTUP|HOME|PATH)|NODE_(?:OPTIONS|PATH)|PERL5?(?:OPT|LIB)|RUBY(?:OPT|LIB)|GIT_(?:SSH|SSH_COMMAND|PAGER|EXTERNAL_DIFF|ASKPASS|EDITOR|SEQUENCE_EDITOR|PROXY_COMMAND|EXEC_PATH|CONFIG.*)|SSH_ASKPASS|PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE|MANPAGER)$/u
+
+const SHELL_LINE_MESSAGE =
+	'a shell given a line to run (sh -c, cmd /c, powershell -Command) is not allowed: write the program and its arguments as separate words'
+const INLINE_CODE_MESSAGE =
+	'a program given code or a command line to run (python -c, node -e, perl -e, su -c, …) is not allowed: put the code in a file in the project and name the file'
+
+/**
+ * A command that hands a shell, or an interpreter, a line or a piece of code to
+ * run is the string-for-a-shell this list exists to avoid: `sh -c "…"`,
+ * `bash -euxfc "…"`, `cmd /r …`, `powershell -Command …`, `python -c …`,
+ * `node -e …`, and the same behind `env`, `nice`, `timeout`, `xargs` or a path.
+ * Refused by name and by flag in every position, so a repository's file cannot
+ * smuggle one in as a list. A script file given to a shell or an interpreter
+ * (`sh ./check.sh`, `node check.js`) is the project's own file and passes.
+ *
+ * This is a speed bump and not the boundary: a gate that comes from a
+ * project's checked-in file is also refused until the person approves that
+ * exact list (see the CLI), because a list can still start any program.
  */
 function shellLineProblem(words: readonly string[]): string | undefined {
 	// Every position, not only the first: a wrapper (`env`, `nice -n 5`, `sudo -u x`, `xargs`,
-	// `docker run image`) puts the shell anywhere behind its own options.
+	// `docker run image`) puts the program anywhere behind its own options.
 	for (let index = 0; index < words.length; index += 1) {
-		const program = words[index] as string
-		const name = programName(program)
-		if (LINE_PROGRAMS.has(name) && index < words.length - 1) {
-			return 'wsl runs its arguments as a line for a shell: name the program inside the distribution as separate words, not through wsl'
+		const name = programName(words[index] as string)
+		const rest = words.slice(index + 1)
+		// A short Windows name (POWERS~1.EXE) is the same program under a name this list cannot read.
+		if (/~\d+\.(exe|cmd|bat|com)$/iu.test((words[index] as string).trim())) {
+			return 'a short Windows name (like POWERS~1.EXE) hides which program runs: write its full name'
+		}
+		if (LINE_PROGRAMS.has(name) && rest.length > 0) {
+			return `${name} runs its arguments as a line for a shell: name the program as separate words, not through ${name}`
 		}
 		// `env -S 'sh -c …'` splits one word into a command and runs it.
-		if (
-			name === 'env' &&
-			words.slice(index + 1).some((word) => /^(-[A-Za-z]*S|--split-string)/u.test(word))
-		) {
+		if (name === 'env' && rest.some((word) => /^(-[A-Za-z]*S|--split-string)/u.test(word.trim()))) {
 			return 'env -S runs one word as a command line: write the program and its arguments as separate words'
 		}
-		if (!SHELL_PROGRAMS.has(name)) continue
-		const powershell = programName(program).startsWith('p')
-		const runsLine = words.slice(index + 1).some((word) => {
-			const flag = word.toLowerCase()
-			if (/^\/[ck]$/u.test(flag)) return true
-			if (powershell) {
-				return (
-					flag === '-c' ||
-					flag === '-e' ||
-					flag === '-ec' ||
-					flag.startsWith('-command') ||
-					flag.startsWith('-encodedcommand')
-				)
+		// `env NAME=value program`: a variable that makes the program run something else.
+		if (name === 'env') {
+			const risky = rest.find((word) => {
+				const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=/u.exec(word.trim())
+				return assignment !== null && RISKY_ENVIRONMENT.test(assignment[1] as string)
+			})
+			if (risky !== undefined) {
+				return `${risky.split('=')[0]} changes which program or line runs: set it in the project, not in the gate`
 			}
-			// A short cluster that holds c: -c, -lc, -ic, -xec.
-			return /^-[a-z]{1,4}$/u.test(flag) && flag.includes('c')
-		})
-		if (runsLine) {
-			return 'a shell given a line to run (sh -c, cmd /c, powershell -Command) is not allowed: write the program and its arguments as separate words'
+		}
+		if (SHELL_PROGRAMS.has(name) && shellRunsLine(name, rest)) return SHELL_LINE_MESSAGE
+		const runner = CODE_RUNNERS[name]
+		if (runner !== undefined && runnerRunsCode(name, runner, rest)) return INLINE_CODE_MESSAGE
+		if (PROGRAM_TEXT_RUNNERS.has(name) && rest.length > 0 && programTextRuns(rest)) {
+			return `${name} given its program as text is not allowed: put the program in a file and name it with -f`
+		}
+		if (name === 'git' && gitSetsConfiguration(rest)) {
+			return 'git -c sets configuration that can run a command: set it in a config file instead'
 		}
 	}
 	return undefined

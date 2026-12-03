@@ -56,6 +56,8 @@ const CONSTANTS: Record<string, { version: number; onDisk: boolean }> = {
 	'integrations/trust/store.ts#TRUST_FILE_VERSION': { version: 1, onDisk: true },
 	'memory/usage.ts#VERSION': { version: 1, onDisk: true },
 	'permissions/consent.ts#VERSION': { version: 1, onDisk: true },
+	// A new file beside the other approval lists; an older command line never reads it, so it asks again.
+	'rounds/goal-gate-approval.ts#FILE_VERSION': { version: 1, onDisk: true },
 	'schedule/types.ts#SCHEDULE_FORMAT_VERSION': { version: 3, onDisk: true },
 	'schedule/types.ts#SCHEDULE_FORMAT_VERSION_LEGACY': { version: 1, onDisk: true },
 	'schedule/types.ts#SCHEDULE_FORMAT_VERSION_SCRIPT': { version: 2, onDisk: true },

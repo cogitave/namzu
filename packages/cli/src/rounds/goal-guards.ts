@@ -24,9 +24,9 @@ import {
 	type TurnOutcome,
 	goalCostText,
 	goalTokensText,
-	parseGoalGateEntry,
 } from '@namzu/sdk'
 import type { GoalCliConfig } from '../config/schema.js'
+import { goalGateStanding, pendingGatesNotice } from './goal-gate-approval.js'
 
 /** Backstop on the automatic turns of one goal, when `goal.maxRounds` says nothing. */
 export const DEFAULT_CLI_GOAL_MAX_ROUNDS = 1000
@@ -46,14 +46,21 @@ export interface GoalDefaults {
 export interface GoalDefaultsFolder {
 	/** Whether the project folder is trusted. Commands Namzu runs by itself need it. */
 	readonly trusted: boolean
+	/**
+	 * Whether the person approved exactly this list for this folder. Asked only
+	 * for a list a project's own file named; none given means not approved.
+	 */
+	readonly isApproved?: (entries: readonly GoalGateEntry[]) => boolean
 }
 
 /**
  * The cap and the stop rules a goal gets in this application, from the `goal`
  * settings. The completion gates are attached only for a trusted folder: a
  * folder nobody trusted never has commands run in it by itself, whichever file
- * named them. They are copied into the goal here, so a settings file that
- * changes later does not change a goal that is running.
+ * named them. A list from a project's own file is attached only after the person
+ * approved that exact list for the folder; until then the answer shows the whole
+ * list and says nothing was run. They are copied into the goal here, so a
+ * settings file that changes later does not change a goal that is running.
  */
 export function goalDefaults(
 	config: GoalCliConfig | undefined,
@@ -75,16 +82,15 @@ export function goalDefaults(
 			gatesNotice: `${configured.length} completion gate${configured.length === 1 ? ' is' : 's are'} set in goal.gates, but this folder is not trusted, so they were not attached to this goal and nothing was run. Trust the folder and set the goal again to use them.`,
 		}
 	}
-	const entries: GoalGateEntry[] = []
-	for (const raw of configured) {
-		const parsed = parseGoalGateEntry(raw)
-		if (parsed.ok) entries.push(parsed.entry)
+	const standing = goalGateStanding(config, folder.isApproved)
+	if (standing.kind === 'none') return base
+	if (standing.kind === 'pending') {
+		return { ...base, gatesNotice: pendingGatesNotice(standing.entries) }
 	}
-	if (entries.length === 0) return base
 	return {
 		...base,
 		gates: {
-			entries,
+			entries: standing.entries,
 			...(config?.gateMaxFailures !== undefined
 				? { maxFailingRounds: config.gateMaxFailures }
 				: {}),

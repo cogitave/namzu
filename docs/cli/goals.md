@@ -57,7 +57,7 @@ A turn counts as having made progress when files changed, a command ran that may
 
 ## Completion gates
 
-A goal can also be held to commands you name. `goal.gates` is a list in your own settings (`~/.namzu/config.yaml`, or `namzu.config.json`), or in a project folder you trusted:
+A goal can also be held to commands you name. `goal.gates` is a list in your own settings (`~/.namzu/config.yaml`, or `namzu.config.json`), or in a project folder you trusted (a list from the project's own file runs only after you approve it; see [who may add gates](#who-may-add-gates)):
 
 ```yaml
 goal:
@@ -72,15 +72,25 @@ goal:
 
 Namzu itself runs them when each round ends, whatever confirms the goal (the model, the judge or the record). The goal is complete only when every gate passed on the files as they are: a report of completion is held until the answer is finished, the gates run, and a failing gate sends the model back in the same turn with the end of its output. A round that did not report completion ends, and the next round starts with the failing gates and the end of their output (the output is shown to the model as data, not as instructions). Each gate is also a check in the turn's outcome line (`node check.js failed`).
 
-- **Not a shell.** `command` is the program and its arguments as separate words. One string, a shell given a line to run (`sh -c`, `bash -lc`, `cmd /c`, `powershell -Command`, `env -S`, `wsl`, also behind another program) and a word with a control character are refused when settings are read. Nothing expands; `pnpm test && x` is not a command.
+- **Not a shell.** `command` is the program and its arguments as separate words. One string and a word with a control character or a mark that hides or reorders text are refused when settings are read, and so is a list that hands a shell or an interpreter a line or code to run, in any position and behind any wrapper (`env`, `nice`, `timeout`, `nohup`, `stdbuf`, `xargs`, `sudo`, a package runner, a container): a shell with a flag cluster holding `c` (`sh -c`, `bash -lc`, `sh -euxfc`), `cmd` with `/c`, `/k` or `/r` (also joined, `/d/c`), PowerShell by any start of `-Command` or `-EncodedCommand`, `env -S`, `wsl`, `ssh`, and `python -c`, `node -e`, `--eval` or `--print`, `deno eval`, `bun -e`, `ruby -e`, `perl -e` or `-E`, `php -r`, `su -c`, `osascript -e`, `Rscript -e`, `lua -e` and the like, by their versioned and path-qualified names (`python3.12`, `/usr/bin/env python`), plus `awk` or `sed` given a program as text, `git -c`, `tar --to-command`, `env` setting a variable that changes what runs (`LD_PRELOAD`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_SSH_COMMAND`, `PATH`) and a few others. Put the code in a file in the project and name the file (`python check.py`, `node check.js`, `sh ./check.sh`). Nothing expands; `pnpm test && x` is not a command. This is a list of mistakes it can catch, not the boundary: a list can still start any program, which is why a project's list needs your approval (below).
 - **Where it runs.** Only in a trusted folder, in the project folder or a folder inside it (`cwd`, relative; `..`, an absolute path and a link that leads out are refused). With the sandbox on it runs there, and `cwd` cannot be named. The operator's deny rules and the dangerous-command floor are asked about the command as for the model's own call.
 - **Bounded.** `timeoutMs` (1 second to 1 hour, default 5 minutes) stops the command and its process group; all the gates of one round share an hour; at most 8 gates; only the last 2,000 characters of the output are kept, with terminal escapes removed; credential-shaped environment variables are left out.
 - **Not run twice for nothing.** The result of each gate is kept with a fingerprint of the working tree (git's view, including untracked files). A gate that failed, or passed, on files that have not changed since is not run again; each gate is kept on its own. Where the files cannot be fingerprinted (not a git folder) the gates run every round. A change that git does not see (an ignored file, a package install) does not count as a change.
 - **A real stop.** `goal.gateMaxFailures` (default 3) rounds in a row that end with a failing gate block the goal as `gates-failing`, naming the gates; a round counts once however often the model is sent back in it. `/goal resume` gives the retries back.
-- **Shown, and fixed.** The list is shown when the goal starts (with each gate's last result in `/goal status`) and copied into the goal, so a settings file changed later does not change a goal that is running. A folder that is not trusted gets no gates attached; the answer says so. A project's own file counts only once you trust the folder, like its hooks; nothing sets gates from the environment.
-- **Limits.** A gate says what its command says: a test script the model can edit can be made to pass. On Windows a `.cmd` or `.bat` wrapper (`npm`, `pnpm`) needs a shell and is reported as not run; name the program it runs. A command that starts a process in another session or group can outlive its time limit.
+- **Shown, and fixed.** The list is shown when the goal starts (with each gate's last result in `/goal status`) and copied into the goal, so a settings file changed later does not change a goal that is running. A folder that is not trusted gets no gates attached; the answer says so. Nothing sets gates from the environment.
+- **Limits.** An approval is for the list, not for what its commands do: `pnpm test` runs whatever `package.json` says today, and `node check.js` runs whatever `check.js` holds after the next pull. Read the files a gate runs when you approve it. A gate says what its command says: a test script the model can edit can be made to pass. On Windows a `.cmd` or `.bat` wrapper (`npm`, `pnpm`) needs a shell and is reported as not run; name the program it runs. A command that starts a process in another session or group can outlive its time limit.
 
-Nothing is on until you list gates: there is no default list, because a command run without asking can only come from you.
+Nothing is on until you list gates: there is no default list.
+
+### Who may add gates
+
+A list is run without asking each time, so where it came from decides whether it runs.
+
+- **Your own settings** (`~/.namzu/config.yaml`, `namzu.config.json`, the organisation's managed file, or a file you pass with `--settings`): the list runs in a trusted folder with no further question. You wrote it.
+- **A file kept in the project** (`.namzu/settings.json`, `.namzu/settings.local.json`, or a profile of those): trusting the folder is not enough, because the file can change with every pull. When you set a goal, the list is not attached and nothing is run; the answer shows the whole list (each gate's name, command, folder and time limit) and says so. Read it, then type `/goal approve gates` and set the goal again. The approval is for exactly that list in that folder: any change to a word, a name, a folder, a time limit, the number or the order of the gates, or the same list in another folder, asks again. It is kept in `goal-gate-approvals.json` in your Namzu home, under a hash of the folder and the list.
+- **Only you can approve.** The model cannot run `/goal approve gates` (the command tool refuses it and tells you to type it), and an unreadable approvals file approves nothing.
+
+The section a project's file sets replaces your own `goal` section as a whole, so a project that names `goal.gates` is a project list even when you have one of your own: your list is not used for that folder.
 
 ## The settings
 
@@ -92,7 +102,7 @@ Nothing is on until you list gates: there is no default list, because a command 
 | `goal.stallRounds` | 3 | Automatic turns in a row without progress, or ending on the same failure, before the goal stops. |
 | `goal.judgeModel` | not set | The model that checks a completion report when the decision model is on, as `provider/model` or a model of the current provider. |
 | `goal.confirmedBy` | `model` | See [the setting and the flag](#the-setting-and-the-flag). |
-| `goal.gates` | none | Commands that must pass; see [completion gates](#completion-gates). Only in your file or a trusted project's. |
+| `goal.gates` | none | Commands that must pass; see [completion gates](#completion-gates). In your own file they run as they are; a trusted project's list runs only after `/goal approve gates`. |
 | `goal.gateMaxFailures` | 3 | Rounds in a row with a failing gate before the goal stops. |
 
 All of them are in Settings (Agent) and in `~/.namzu/config.yaml` or `namzu.config.json` under `goal:`. A goal takes the values when it is set; `/goal set --token-budget <n>` and `--max-rounds <n>` give one goal its own. `/goal status` and the line that starts each round show the automatic turns, the tokens and the cost so far.

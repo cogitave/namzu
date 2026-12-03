@@ -1797,7 +1797,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 		'goal.gates',
 		'agent',
 		'Commands a goal must pass',
-		'Commands Namzu itself runs when each round of a goal ends. The goal is complete only when every one passes on the files as they are, and a command that failed is not run again until a file changes. Each is a list of words (the program first, never one line for a shell), with an optional folder inside the project and time limit. Edit them in your config file; a project file counts only once you trust the folder. They are shown when a goal starts.',
+		'Commands Namzu itself runs when each round of a goal ends. The goal is complete only when every one passes on the files as they are, and a command that failed is not run again until a file changes. Each is a list of words (the program first, never one line for a shell), with an optional folder inside the project and time limit. Edit them in your config file. A list in a project’s own file is shown when you set a goal and runs only after you type /goal approve gates for that exact list. They are shown when a goal starts.',
 		fileOnly,
 		{
 			group: 'helpers-workflows',
@@ -3115,6 +3115,11 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 
 /** Sub-keys left out on purpose. */
 export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
+	{
+		key: 'goal.gatesFrom',
+		reason:
+			'Set by the loader to say whose file goal.gates came from; a settings file that names it is refused.',
+	},
 	{ key: 'tui.spacesPrefix', reason: 'A deprecated alias of tui.workspacesPrefix; read only.' },
 	{
 		key: 'skills.overrides',
