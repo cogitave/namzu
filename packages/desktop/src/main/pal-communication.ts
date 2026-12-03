@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type {
 	PalCommunicationView,
 	PalInboxView,
@@ -45,13 +46,13 @@ export class PalCommunicationManager {
 	) {}
 	private key(sessionId: string, palId: string): string {
 		if (typeof sessionId !== 'string' || typeof palId !== 'string' || !sessionId || !palId)
-			throw new Error('Open this Pal conversation first.')
+			throw new ExpectedHostAnswer('Open this Pal conversation first.')
 		return JSON.stringify([sessionId, palId])
 	}
 	async read(sessionId: string, palId: string, settling = false): Promise<PalCommunicationView> {
 		const key = this.key(sessionId, palId)
 		if (!settling && this.mutations.has(palId))
-			throw new Error('Wait for this Pal’s communication change to finish.')
+			throw new ExpectedHostAnswer('Wait for this Pal’s communication change to finish.')
 		const scope = this.capture(sessionId, palId)
 		scope.assertCurrent()
 		const previous = this.snapshots.get(key)
@@ -65,7 +66,7 @@ export class PalCommunicationManager {
 		const current = () => {
 			scope.assertCurrent()
 			if (this.reads.get(key) !== owner)
-				throw new Error('Pal communication changed; refresh this view.')
+				throw new ExpectedHostAnswer('Pal communication changed; refresh this view.')
 		}
 		const supported = scope.client.supportsPalCommunication()
 		const view: PalCommunicationView = {
@@ -165,10 +166,10 @@ export class PalCommunicationManager {
 			saved.scope.client !== current.client ||
 			saved.scope.runtimeSessionId !== current.runtimeSessionId
 		)
-			throw new Error('Pal communication changed; refresh before making changes.')
+			throw new ExpectedHostAnswer('Pal communication changed; refresh before making changes.')
 		saved.scope.assertCurrent()
 		if (this.mutations.has(palId))
-			throw new Error('Wait for this Pal’s communication change to finish.')
+			throw new ExpectedHostAnswer('Wait for this Pal’s communication change to finish.')
 		const captured = params(saved.view)
 		this.mutations.add(palId)
 		// Retain last confirmed rows for failed reads, but consume the admitted token.
@@ -212,7 +213,7 @@ export class PalCommunicationManager {
 					typeof change.allowWake !== 'boolean' ||
 					(!change.enabled && change.allowWake)
 				)
-					throw new Error('Refresh this Pal’s peers before changing permissions.')
+					throw new ExpectedHostAnswer('Refresh this Pal’s peers before changing permissions.')
 				const expected = { enabled: change.enabled, allowWake: change.allowWake }
 				return {
 					params: { peerPalId: peer.palId, expectedRevision: peer.outgoing.revision, ...expected },
@@ -294,7 +295,7 @@ export class PalCommunicationManager {
 			(view) => {
 				const subscription = view.subscriptions.find((row) => row.id === input.subscriptionId)
 				if (view.subscriptionsNotice || !subscription?.enabled)
-					throw new Error('Refresh this Pal’s subscriptions before disabling one.')
+					throw new ExpectedHostAnswer('Refresh this Pal’s subscriptions before disabling one.')
 				return {
 					params: { id: subscription.id, expectedRevision: subscription.revision },
 					assertResult(value) {
