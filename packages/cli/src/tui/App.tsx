@@ -609,7 +609,11 @@ import { isSessionPlanPath } from './display-path.js'
 import { type EditablePrompt, editablePrompts } from './edit-prompts.js'
 import { type EditorMode, describeEditorMode, saveEditorMode } from './editor-mode.js'
 import type { TuiExitSummary } from './exit-summary.js'
-import { ExternalEditorError, editDraftInExternalEditor } from './external-editor.js'
+import {
+	ExternalEditorError,
+	editDraftInExternalEditor,
+	openFileInExternalEditor,
+} from './external-editor.js'
 import {
 	type FastTier,
 	fastAfterModelChange,
@@ -633,7 +637,9 @@ import {
 	hypermodeTail,
 } from './hypermode.js'
 import { jobExitRow, monitorEndRow } from './job-exit-row.js'
-import { isAction, isChordAction, isChordLead } from './keymap.js'
+import { startKeybindings } from './keybindings-watch.js'
+import { ensureKeybindingsFile, keybindingsPath } from './keybindings.js'
+import { isAction, isChordAction, isChordLead, setKeyOverrides } from './keymap.js'
 import { choosesModel, launchPreferences } from './launch-settings.js'
 import { activateLink, createLinkFinder, realFileWorld, realLinkHost } from './links.js'
 import {
@@ -1125,6 +1131,8 @@ type PendingPermission = ScreenPermissionRequest & {
 
 export type ExternalEditorAdapter = (request: {
 	readonly seed: string
+	/** A file to open in place instead of a draft; the answer is then empty. */
+	readonly file?: string
 	readonly cwd: string
 	readonly signal: AbortSignal
 	/** The key that opened the editor, as a person reads it. */
@@ -1175,6 +1183,7 @@ type AgentSurface =
 type PendingExternalEditor = {
 	readonly token: object
 	readonly seed: string
+	readonly file?: string
 	readonly pressed?: string
 	readonly controller: AbortController
 	readonly resolve: (text: string) => void
@@ -1866,12 +1875,20 @@ type JobSurface = {
 	readonly notice?: string
 }
 
-const defaultExternalEditor: ExternalEditorAdapter = ({ seed, cwd, signal, pressed }) =>
-	editDraftInExternalEditor(seed, {
-		cwd,
-		signal,
-		...(pressed !== undefined ? { pressed } : {}),
-	})
+const defaultExternalEditor: ExternalEditorAdapter = async ({
+	seed,
+	file,
+	cwd,
+	signal,
+	pressed,
+}) => {
+	const options = { cwd, signal, ...(pressed !== undefined ? { pressed } : {}) }
+	if (file !== undefined) {
+		await openFileInExternalEditor(file, options)
+		return ''
+	}
+	return editDraftInExternalEditor(seed, options)
+}
 
 /**
  * The App, drawn inside the theme epoch: a theme change redraws this component,
@@ -4412,7 +4429,7 @@ function AppBody({
 	}, [terminal, resetTranscript, scrollOpen, transcriptScreen, paintsLiveRegion, fullscreenOn])
 
 	const requestExternalEditor = useCallback(
-		(seed: string, pressed?: string): Promise<string> => {
+		(seed: string, pressed?: string, file?: string): Promise<string> => {
 			if (
 				phase !== 'ready' ||
 				state !== 'idle' ||
@@ -4433,6 +4450,7 @@ function AppBody({
 				const request: PendingExternalEditor = {
 					token: {},
 					seed,
+					...(file !== undefined ? { file } : {}),
 					...(pressed !== undefined ? { pressed } : {}),
 					controller: new AbortController(),
 					resolve,
@@ -4462,6 +4480,7 @@ function AppBody({
 			try {
 				edited = await externalEditor({
 					seed: request.seed,
+					...(request.file !== undefined ? { file: request.file } : {}),
 					...(request.pressed !== undefined ? { pressed: request.pressed } : {}),
 					cwd: trustedCwdRef.current,
 					signal: request.controller.signal,
@@ -4663,6 +4682,31 @@ function AppBody({
 	/** The latest `pushSystem`, for work started once that reports later (the startup sweep). */
 	const pushSystemLatestRef = useRef(pushSystem)
 	pushSystemLatestRef.current = pushSystem
+	/** The person's keybindings file: read now, read again when saved. */
+	const keybindingsRef = useRef<{ reload(): void; stop(): void } | null>(null)
+	useEffect(() => {
+		let reported = ''
+		const handle = startKeybindings({
+			file: keybindingsPath(),
+			onLoad: (result) => {
+				const text = result.warnings.join('\n')
+				if (text === reported) return
+				reported = text
+				if (text === '') return
+				pushSystemLatestRef.current(
+					'warning',
+					'Some keyboard shortcuts in your keybindings file were ignored.',
+					{ detail: result.warnings },
+				)
+			},
+		})
+		keybindingsRef.current = handle
+		return () => {
+			handle.stop()
+			setKeyOverrides(new Map())
+			keybindingsRef.current = null
+		}
+	}, [])
 	/** Write a row a shared builder produced, as `pushMessage` writes a live one. */
 	const pushRow = useCallback(
 		(row: ToolRow) =>
@@ -9234,6 +9278,26 @@ function AppBody({
 		},
 		[pushMessage, pushSystem],
 	)
+
+	/** `/keybindings`: make the file if it is missing, open it, and read it again when the editor closes. */
+	const openKeybindingsInSession = useCallback(async () => {
+		const file = keybindingsPath()
+		try {
+			const { created } = ensureKeybindingsFile(file)
+			pushMessage(
+				'system',
+				created ? `Made ${file} with a starting point. Opening it.` : `Opening ${file}.`,
+			)
+			await requestExternalEditor('', '/keybindings', file)
+			keybindingsRef.current?.reload()
+			pushMessage('system', `Your keyboard shortcuts are in ${file}. /help keys lists them.`)
+		} catch (err) {
+			pushSystem(
+				'error',
+				`${explainFailure(err, 'Could not open the keyboard shortcuts file.')} It is at ${file}.`,
+			)
+		}
+	}, [pushMessage, pushSystem, requestExternalEditor])
 
 	/** `/doctor`: run the health checks once and show the result in plain words. */
 	const doctorRunningRef = useRef(false)
@@ -15403,6 +15467,10 @@ function AppBody({
 					}
 					case 'doctor': {
 						void runDoctorInSession()
+						return
+					}
+					case 'keybindings': {
+						void openKeybindingsInSession()
 						return
 					}
 					case 'spend': {

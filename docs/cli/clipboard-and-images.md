@@ -32,7 +32,7 @@ The copy lives in `<NAMZU_HOME>/projects/<project>/<session-id>/attachments/`, i
 | Windows | `alt+v` (`ctrl+v` stays the terminal's own text paste) |
 | WSL | `ctrl+v` and `alt+v` |
 
-`alt+v` is always bound, because some terminals keep `ctrl+v` for themselves. Both keys are rebindable as the `chat:imagePaste` action. The message shown when nothing was pasted names the key that works on your platform.
+`alt+v` is always bound, because some terminals keep `ctrl+v` for themselves. Both keys are rebindable as the `chat:imagePaste` action in the [keyboard shortcuts file](keybindings.md) (`/keybindings` opens it). The message shown when nothing was pasted names the key that works on your platform.
 
 On macOS the key is Ctrl+V, not Cmd+V: Cmd+V is the terminal's own text paste, and only some terminals send an empty paste when the clipboard holds an image.
 
