@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { emptyProjectConversation, reusableProjectDraft } from './project-draft-reuse.js'
+import {
+	emptyProjectConversation,
+	landingTarget,
+	reusableProjectDraft,
+} from './project-draft-reuse.js'
 
 const base = {
 	candidate: 'draft-1',
@@ -49,4 +53,15 @@ it('finds the newest untouched conversation of the project after a restart', () 
 	]
 	expect(emptyProjectConversation(rows, 'app')).toBe('b')
 	expect(emptyProjectConversation(rows, 'none')).toBeUndefined()
+})
+
+it('lands on the new draft when nothing else moved the pane while it was made', () => {
+	expect(landingTarget({ before: '', now: '', draft: 'draft-1' })).toBe('draft-1')
+	expect(landingTarget({ before: 'old', now: 'old', draft: 'draft-1' })).toBe('draft-1')
+})
+
+it('keeps the conversation a message sent in the gap moved the pane to', () => {
+	// The composer is usable while the draft is made: a send creates its own conversation and shows it,
+	// and the landing must not put the empty draft in front of the card that conversation asks for.
+	expect(landingTarget({ before: '', now: 'sent-1', draft: 'draft-1' })).toBe('sent-1')
 })

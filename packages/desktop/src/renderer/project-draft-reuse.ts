@@ -46,3 +46,21 @@ export function emptyProjectConversation(
 	}
 	return best?.id
 }
+
+/**
+ * Where a project that was just added lands once its draft exists. The composer is usable while the
+ * draft is being made, and a message sent in that gap creates its own conversation and moves the
+ * pane to it. The landing must not then pull the pane back to the empty draft: the conversation the
+ * person just started, and any card it asks for, would sit in a tab behind it.
+ */
+export function landingTarget({
+	before,
+	now,
+	draft,
+}: {
+	before: string
+	now: string
+	draft: string
+}): string {
+	return now === before ? draft : now
+}

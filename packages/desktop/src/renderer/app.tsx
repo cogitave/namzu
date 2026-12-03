@@ -246,6 +246,7 @@ import { NEW_PLUGIN_EVENT, NEW_PLUGIN_PROMPT } from './plugin-create.js'
 import {
 	EMPTY_CONVERSATION_TITLE,
 	emptyProjectConversation,
+	landingTarget,
 	reusableProjectDraft,
 } from './project-draft-reuse.js'
 import {
@@ -3289,8 +3290,12 @@ export function App({
 			else if (item.riskySettings)
 				setFolderAccess({ projectId: item.id, risky: item.riskySettings })
 			if (generation !== navigation.current) return
-			const target = await createProjectDraft(item)
+			const sessionBefore = activeSession.current
+			const draft = await createProjectDraft(item)
 			if (generation !== navigation.current) return
+			// A message sent while the draft was being made already moved the pane to its own conversation.
+			const target = landingTarget({ before: sessionBefore, now: activeSession.current, draft })
+			if (target !== draft) return
 			carryPendingDraft(item.id, target)
 			setProjectId(item.id)
 			setSessionId(target)
