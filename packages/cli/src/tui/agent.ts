@@ -242,7 +242,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { WorktreeHookHost } from '@namzu/sdk'
+import type { ToolFacts, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -817,6 +817,8 @@ export type AgentEvent =
 			readonly shell?: import('./shell-cell.js').ShellOutput
 			/** The model named a tool that does not exist; nothing was done. */
 			readonly unknownTool?: true
+			/** What the person answered to a question call, as the tool reported it (see `answered-questions.ts`). */
+			readonly questions?: Extract<ToolFacts, { readonly kind: 'questions' }>
 	  }
 	/**
 	 * The model thinking, for the live region only. `text` is a delta;
@@ -10805,6 +10807,7 @@ export function toAgentEvent(
 					? { unknownTool: true as const }
 					: {}),
 				...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+				...(event.facts?.kind === 'questions' ? { questions: event.facts } : {}),
 				...(view.kind === 'generic' && view.visibility === 'hidden' ? { hidden: true } : {}),
 				...(event.isError && view.kind === 'generic' && view.outcome === 'cancelled'
 					? { cancelled: true }

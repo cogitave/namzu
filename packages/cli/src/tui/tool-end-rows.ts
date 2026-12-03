@@ -1,7 +1,7 @@
 import { isBackgroundLaunch } from '../integrations/workflows/notice.js'
 import { WORKFLOW_TOOL_NAME, workflowLaunchNote } from '../integrations/workflows/offering.js'
 import type { AgentEvent } from './agent.js'
-import { questionOutcome } from './answered-questions.js'
+import { type AskedQuestion, questionOutcome } from './answered-questions.js'
 import { connectorToolLabel, plainConnectorSummary } from './connector-label.js'
 import { conversationEvidenceView } from './conversation-evidence-view.js'
 import { type ProposedChange, proposedBody } from './diff-rows.js'
@@ -42,6 +42,8 @@ export interface ToolEndStart {
 	readonly fold?: FoldOp
 	/** What an edit or write asked for, drawn dimmed if the person refuses it. */
 	readonly proposed?: ProposedChange
+	/** The questions a question call asked, where the call is known (a resumed conversation), to read an older receipt by. */
+	readonly asked?: readonly AskedQuestion[]
 }
 
 /** One row to add, in the order of `pushMessage`'s arguments that matter. */
@@ -229,7 +231,7 @@ export function toolEndRows(
 	// A question the person answered: one block, `· question → answer` a row, not the receipt the model reads.
 	// One set aside to talk over comes back to the model as an error result, and is drawn as declined.
 	if (event.toolName === 'ask_user_question' && !event.declined) {
-		const outcome = questionOutcome(event.output)
+		const outcome = questionOutcome(event.output, event.questions, start?.asked)
 		if (
 			outcome &&
 			outcome.lines.length > 0 &&

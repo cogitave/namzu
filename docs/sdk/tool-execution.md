@@ -272,6 +272,7 @@ knew:
 | --- | --- |
 | `command` | `command`, `exitCode`, `exitNote`, `timedOut`, `signal`, `stdout` and `stderr` as `ToolTextWindow`, `binary: { bytes }`, `background` |
 | `read` | `path`, `binary`, `bytes`, `totalLines`, `returnedLines`, `partial` |
+| `questions` (`ask_user_question`) | `outcome` (`answered` or `discussed`), `questions[]` of `{ question, header, options, picked, freeText, answered }`: the answers as the person gave them, never to be read back out of `output` |
 | `search` (grep) | `pattern`, `path`, `matches`, `filesMatched`, `filesSearched`, `truncated` |
 | `list` (glob) | `pattern`, `path`, `count`, `truncated` |
 | `edit` | `path`, `replacements`, `added`, `removed`, `hunks`, `hunksTruncated` |

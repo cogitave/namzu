@@ -20,7 +20,7 @@ import type {
 	UserQuestionOption,
 } from '../../types/hitl/index.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
-import type { ToolDefinition } from '../../types/tool/index.js'
+import type { ToolDefinition, ToolFacts } from '../../types/tool/index.js'
 import { generateCheckpointId } from '../../utils/id.js'
 import { defineTool } from '../defineTool.js'
 import { questionOptions } from './question-options.js'
@@ -341,9 +341,29 @@ function pickedMeanings(answers: readonly ReadAnswer[], batch: boolean): string 
 	return lines.length > 0 ? `\nWhat the picked options mean:\n${lines.join('\n')}` : ''
 }
 
+/** What the person answered, as typed fields: the host draws its block from these, not from the receipt text. */
+function questionFacts(
+	outcome: 'answered' | 'discussed',
+	answers: readonly ReadAnswer[],
+): ToolFacts {
+	return {
+		kind: 'questions',
+		outcome,
+		questions: answers.map(({ item, selected, freeText }) => ({
+			question: item.question,
+			...(item.header !== undefined ? { header: item.header } : {}),
+			options: item.options.map((o) => o.label),
+			...(selected.length > 0 ? { picked: selected.map((s) => s.label) } : {}),
+			...(freeText ? { freeText } : {}),
+			answered: outcome === 'answered' && isAnswered({ item, selected, freeText }),
+		})),
+	}
+}
+
 function describeSingle(answer: ReadAnswer): {
 	output: string
 	data: Record<string, unknown>
+	facts: ToolFacts
 } {
 	const { item, selected, freeText } = answer
 	let output: string
@@ -357,6 +377,7 @@ function describeSingle(answer: ReadAnswer): {
 	output += pickedMeanings([answer], false)
 	return {
 		output,
+		facts: questionFacts('answered', [answer]),
 		data: {
 			question: item.question,
 			selected,
@@ -371,6 +392,7 @@ const labelOf = (item: UserQuestionItem): string => item.header ?? item.question
 function describeBatch(answers: readonly ReadAnswer[]): {
 	output: string
 	data: Record<string, unknown>
+	facts: ToolFacts
 } {
 	const lines = answers.map((answer) => {
 		const { item, selected, freeText } = answer
@@ -384,6 +406,7 @@ function describeBatch(answers: readonly ReadAnswer[]): {
 	const answered = answers.filter(isAnswered).length
 	return {
 		output: `The user answered ${answered} of ${answers.length} questions:\n${lines.join('\n')}${pickedMeanings(answers, true)}`,
+		facts: questionFacts('answered', answers),
 		data: {
 			questions: answers.map(({ item }) => ({
 				questionId: item.id,
@@ -544,6 +567,10 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 				return {
 					success: false,
 					output: `${batch ? DISCUSS_BATCH_TEXT : DISCUSS_TEXT}\n\nQuestions asked:\n${discussQuestions(items)}`,
+					facts: questionFacts(
+						'discussed',
+						items.map((item) => ({ item, selected: [], freeText: '' })),
+					),
 					data: {
 						question: first.question,
 						...(batch ? { questions: items.map((i) => i.question) } : {}),
@@ -563,7 +590,12 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 			if (!answers.some(isAnswered)) return noAnswer
 
 			const described = batch ? describeBatch(answers) : describeSingle(answers[0] as ReadAnswer)
-			return { success: true, output: described.output, data: described.data }
+			return {
+				success: true,
+				output: described.output,
+				data: described.data,
+				facts: described.facts,
+			}
 		},
 	})
 }
