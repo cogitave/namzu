@@ -136,7 +136,9 @@ describe('when the model is offered the workflow tool', () => {
 		const call = await sendWith('fix the failing test in cart.ts')
 		expect(offered(call)?.name).toBe('workflow')
 		expect(offered(call)?.description).toContain('Call it only after an explicit opt-in')
-		expect(offered(call)?.description).toContain('standing opt-in: author and run a workflow for every substantive task')
+		expect(offered(call)?.description).toContain(
+			'standing opt-in: author and run a workflow for every substantive task',
+		)
 		expect(offered(call)?.description).toContain('workflow size guideline')
 		expect(call.systemPrompt ?? '').not.toContain('`workflow` tool')
 		expect(call.systemPrompt ?? '').not.toContain('workflow size guideline')

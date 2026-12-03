@@ -79,6 +79,11 @@ export interface SemanticColors {
 		 * than `trigger`).
 		 */
 		readonly triggerHead: string
+		/**
+		 * The workspace overlay's navigate cursor (sky). Kept apart from the
+		 * resize mode's violet, so the two modes never read as one.
+		 */
+		readonly navigate: string
 		/** Plan mode in the footer's mode item (teal). */
 		readonly plan: string
 		/** Background shells in the footer pill (cyan). */
@@ -181,6 +186,7 @@ const DARK: SemanticColors = {
 		shellMode: 'ansi256(83)',
 		trigger: 'ansi256(147)',
 		triggerHead: 'ansi256(189)',
+		navigate: 'ansi256(117)',
 		plan: 'ansi256(73)',
 		shells: 'ansi256(37)',
 	},
@@ -247,6 +253,7 @@ const LIGHT: SemanticColors = {
 		shellMode: 'ansi256(28)',
 		trigger: 'ansi256(98)',
 		triggerHead: 'ansi256(55)',
+		navigate: 'ansi256(25)',
 		plan: 'ansi256(30)',
 		shells: 'ansi256(30)',
 	},
@@ -368,6 +375,7 @@ const LIGHT_DALTONIZED: SemanticColors = {
 		assistant: 'ansi256(25)',
 		shellMode: 'ansi256(25)',
 		trigger: 'ansi256(30)',
+		navigate: 'ansi256(30)',
 	},
 	status: { ok: 'ansi256(25)', warn: 'ansi256(130)', error: 'ansi256(160)', merged: 'ansi256(91)' },
 	border: { default: 'ansi256(250)', focus: 'ansi256(25)' },
@@ -425,6 +433,7 @@ const DARK_ANSI: SemanticColors = {
 		shellMode: 'greenBright',
 		trigger: 'magentaBright',
 		triggerHead: 'whiteBright',
+		navigate: 'cyanBright',
 		plan: 'cyan',
 		shells: 'blue',
 	},
@@ -471,6 +480,7 @@ const LIGHT_ANSI: SemanticColors = {
 		shellMode: 'green',
 		trigger: 'magenta',
 		triggerHead: 'blue',
+		navigate: 'blue',
 		plan: 'cyan',
 		shells: 'cyan',
 	},
