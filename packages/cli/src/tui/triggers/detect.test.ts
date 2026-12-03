@@ -38,7 +38,11 @@ function stateOf(text: string, id: TriggerId, registry = REGISTRY): TriggerState
 describe('the review cases, with the result they should have', () => {
 	it.each([
 		// The word arms wherever it stands; Alt+W drops it.
-		["yani mesela öbür uygulamada hypermode yazınca farklı bir şekilde gözüküyor", 'hypermode', 'armed'],
+		[
+			'yani mesela öbür uygulamada hypermode yazınca farklı bir şekilde gözüküyor',
+			'hypermode',
+			'armed',
+		],
 		['how does the hypermode keyword work?', 'hypermode', 'armed'],
 		['what is hypermode?', 'hypermode', 'armed'],
 		['please run hypermode on the parser module', 'hypermode', 'armed'],
