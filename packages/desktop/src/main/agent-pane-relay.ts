@@ -792,14 +792,16 @@ export class AgentPaneRelay {
 			}
 			return undefined
 		}
+		// A call abandoned before its first try has no error of its own; the caller has already answered.
+		const refused = () => failure ?? new RelayError('cdp-error', 'The page has no picture to give.')
 		const first = await tries()
 		if (first !== undefined) return first
 		const restore = abandoned() ? undefined : tab.revealOffScreen?.()
-		if (!restore) throw failure
+		if (!restore) throw refused()
 		restores.push(restore)
 		const second = await tries()
 		if (second !== undefined) return second
-		throw failure
+		throw refused()
 	}
 
 	private async send(
