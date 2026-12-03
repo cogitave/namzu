@@ -2,14 +2,17 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { readEngineBrowser } from '../shared/config-lists-protocol.js'
 import { readExtensionRow } from '../shared/extensions-view.js'
 import { readHooksReport } from '../shared/hooks-report.js'
 import { readSavedMemories } from '../shared/memory-protocol.js'
 import { readPalInbox } from '../shared/pal-communication-protocol.js'
 import { readProviderConnections } from '../shared/provider-connections.js'
+import { readScheduleJobs, readScheduleService } from '../shared/schedule-protocol.js'
 import { readTaskUpdate, readTasks } from '../shared/task-protocol.js'
 import { readUndoPreview, readUndoResult, readUndoStatus } from '../shared/undo-protocol.js'
-import { readLiveInputStatus } from './operator.js'
+import { readBackgroundJobStatus } from './background-work-status.js'
+import { checkedProjectChanges, readLiveInputStatus } from './operator.js'
 
 /**
  * The app's side of the closed sets recorded in packages/cli/desktop-contract/inventory.json
@@ -91,6 +94,22 @@ const inbox = (over: Record<string, unknown>) =>
 		'pal',
 	)[0]
 
+const scheduleJob = (over: Record<string, unknown>) =>
+	readScheduleJobs({
+		v: 1,
+		jobs: [
+			{
+				id: '00000000-0000-0000-0000-000000000000',
+				name: 'n',
+				schedule: 'every day',
+				tz: 'UTC',
+				state: 'active',
+				...over,
+			},
+		],
+		problems: [],
+	})?.jobs[0]
+
 const probes: Record<string, (member: string) => unknown> = {
 	'namzu/tasks/list.tasks[].status': (m) => readTasks({ tasks: [task(m)] })?.[0]?.status,
 	'namzu/tasks/update.task.status': (m) =>
@@ -129,6 +148,18 @@ const probes: Record<string, (member: string) => unknown> = {
 	'namzu/hooks/list.hooks[].origin.kind': (m) =>
 		firstHook({ origin: { kind: m, label: 'l' } })?.origin.kind,
 	'namzu/hooks/list.hooks[].type': (m) => firstHook({ type: m })?.type,
+	'namzu/browser/status.state': (m) => readEngineBrowser({ state: m, text: 't' })?.state,
+	'namzu/schedule/jobs.jobs[].state': (m) => scheduleJob({ state: m })?.state,
+	'namzu/schedule/jobs.jobs[].pausedBy': (m) =>
+		scheduleJob({ state: 'paused', pausedBy: m })?.pausedBy,
+	'namzu/schedule/service.status': (m) =>
+		readScheduleService({ v: 1, status: m, installed: false })?.status,
+	'namzu/project/changes.files[].status': (m) =>
+		checkedProjectChanges({
+			files: [{ path: 'a', status: m, added: 0, removed: 0 }],
+			truncated: false,
+		})?.files[0]?.status,
+	'namzu/jobs/list[].status': (m) => readBackgroundJobStatus(m),
 }
 
 const NOT_A_MEMBER = 'a-value-no-engine-sends'

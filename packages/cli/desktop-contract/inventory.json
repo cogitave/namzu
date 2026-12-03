@@ -732,7 +732,7 @@
         ]
       },
       "namzu/pals/communication/inbox.messages[].sourceKind": {
-        "engine": "src/pals/desktop-communication.ts#:sourceKind",
+        "engine": "src/pals/desktop-communication.ts#PalInboxSourceKind",
         "members": [
           "pal",
           "host-observation",
@@ -810,6 +810,63 @@
         "tolerated": {
           "mcp_tool": "The Desktop hooks view draws a hook it does not know as a command; it lists the row and shows its run line. Teaching the view a fourth type is a follow-up."
         }
+      },
+      "namzu/browser/status.state": {
+        "engine": "src/browser/status.ts#BrowserStatus.state",
+        "members": [
+          "ready",
+          "warning",
+          "unavailable",
+          "off",
+          "missing"
+        ]
+      },
+      "namzu/schedule/jobs.jobs[].state": {
+        "engine": "src/commands/desktop-host-schedule.ts#ScheduleJobSummaryAnswer.state",
+        "members": [
+          "pending-confirmation",
+          "active",
+          "held",
+          "paused",
+          "completed",
+          "expired"
+        ]
+      },
+      "namzu/schedule/jobs.jobs[].pausedBy": {
+        "engine": "src/commands/desktop-host-schedule.ts#ScheduleJobSummaryAnswer.pausedBy",
+        "members": [
+          "operator",
+          "auto-failure-streak",
+          "auto-event-rate",
+          "tool"
+        ]
+      },
+      "namzu/schedule/service.status": {
+        "engine": "src/commands/desktop-host-schedule.ts#ScheduleServiceAnswer.status",
+        "members": [
+          "running",
+          "installed",
+          "not-installed"
+        ]
+      },
+      "namzu/project/changes.files[].status": {
+        "engine": "src/commands/desktop-host-changes.ts#ProjectChangeFile.status",
+        "members": [
+          "modified",
+          "added",
+          "deleted",
+          "renamed",
+          "untracked",
+          "binary"
+        ]
+      },
+      "namzu/jobs/list[].status": {
+        "engine": "../sdk/src/runtime/jobs/registry.ts#BackgroundJobStatus",
+        "members": [
+          "running",
+          "exited",
+          "killed"
+        ]
       }
     }
   }

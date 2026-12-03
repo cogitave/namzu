@@ -238,7 +238,9 @@ the app starts relying on is recorded for the guard below. It records, as read f
 - the closed sets of string values a reply or notification carries and a Desktop reader compares against a
   fixed list (`enums`): a task's status, an undo turn's status, a file's undo action, reason and result, a
   provider's state and how it is connected, a Pal inbox message's phase and source, a live input's status, a
-  saved memory's origin and state, an extension's state, and a hook's state, origin and type. Each key is
+  saved memory's origin and state, an extension's state, a hook's state, origin and type, the engine browser's
+  state, a scheduled job's state and who paused it, the schedule service's status, a changed file's status and a
+  background job's status. Each key is
   `<method or notification>.<field path>`; `engine` names the source the members are read from; `members`
   is what that source holds; `tolerated` maps a member the reader deliberately does not handle to the reason
   its fallback is right.
@@ -267,8 +269,9 @@ builds it (`desktopServerExtensions` is the one place the table is assembled) an
 
 - each recorded closed set still has exactly the members recorded. The members are read from the engine's
   own declaration by `src/__fixtures__/enum-members.ts` (a type alias or interface property, following an
-  alias into the file it imports, or every inline `property: 'value'` in a file for a value the engine writes
-  without a named type), so there is no hand-typed copy to drift. A member added or removed fails with the field,
+  alias into the file it imports), so there is no hand-typed copy to drift. A value the engine writes inline
+  gets a named type where the payload is built, so the compiler holds the values to it (the Pal inbox
+  source is `PalInboxSourceKind` in `src/pals/desktop-communication.ts`). A member added or removed fails with the field,
   the source and what to do.
 
 `packages/desktop/src/main/desktop-contract-enums.test.ts` is the other half. For each recorded set it sends
@@ -277,8 +280,28 @@ itself, or the member must be listed under `tolerated` and the reader must be se
 `tolerated` entry fails too). It also sends a value that is in no list and requires that it does not come back
 as itself, so a reader that passed any string through cannot satisfy the first check. A new engine member
 therefore fails the engine test until it is recorded, and then fails the Desktop test until a reader handles it
-or the inventory tolerates it, with a reason. A set the app reads inside a larger private function (the MCP
-server list, the Pal inbox start state, background work rows) is not recorded yet.
+or the inventory tolerates it, with a reason. The map is not complete. These closed sets are read by Desktop and are **not** recorded, so a new member of
+any of them is not caught by either test:
+
+- MCP server states and origins (`MCP_STATES`, `MCP_ORIGINS` in `src/main/operator.ts`, inside a private reader);
+- the Pal inbox start state and the other Pal communication fields besides the two recorded;
+- extension pages and slots (`src/shared/extension-ui.ts`), and an extension's licence kind, indicator level and
+  background hosting (`src/shared/extensions-view.ts`);
+- the context panel's `measuredBy`, `source` and `stored` (`src/shared/context-protocol.ts`) and the usage
+  notification's `contextMeasuredBy` and `compaction` (`src/shared/usage-protocol.ts`);
+- a scheduled job's active run status, kind and workspace, and a history entry's kind
+  (`src/shared/schedule-protocol.ts`), and the creation card's fields (`src/shared/question-protocol.ts`);
+- the Customize screens' catalogue states, scopes, layouts, phases and per-action outcomes
+  (`src/shared/customize-protocol.ts`), and the settings catalogue's `confirmWhen`, `turnedOffBy` and `source`
+  (`src/shared/config-settings-protocol.ts`);
+- the engine answers read in `src/main/operator.ts` that are checked inline: a request result's status and
+  cause, the model list view state, an input's window kind, the project compare operation
+  (`src/main/project-compare.ts`) and the Pal computer outcome (`src/main/pal-computer-lines.ts`);
+- the outcome verdicts (`src/shared/outcome-protocol.ts`) and the terminal view's effort and engine ids
+  (`src/shared/terminal-view.ts`).
+
+Each is either read inside a function with no small reader to call, or is a value Desktop itself writes back
+rather than one the engine sends. Moving one of them out into a reader and recording it is the way to bring it in.
 
 A failure states the rule: breaking for an already installed application means raise `DESKTOP_CONTRACT` (and
 record it in the inventory); additive means record the new value in the inventory. The failure prints the new

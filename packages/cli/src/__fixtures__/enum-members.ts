@@ -6,20 +6,16 @@ import ts from 'typescript'
  * Reads the members of a closed set of string values straight from the engine's own source, so the
  * desktop contract inventory never depends on a hand-typed copy of an engine union.
  *
- * A source is written `<file>#<Type>` or `<file>#<Type>.<path>`, or `<file>#:<property>`:
+ * A source is written `<file>#<Type>` or `<file>#<Type>.<path>`:
  * - `<Type>` is an interface or type alias; the members are its string literals, following
  *   references to other aliases in the same file or in a file it imports.
  * - `<path>` walks properties (`inputs[].status`); `[]` steps into an array's element.
- * - `:<property>` collects every `<property>: '<literal>'` in the file, for a value the engine
- *   writes inline without naming a type.
  * `file` is relative to the directory passed as `root`.
  */
 export function enumMembers(root: string, source: string): string[] {
 	const [file, symbol] = source.split('#') as [string, string]
 	const path = resolve(root, file)
-	const members = symbol.startsWith(':')
-		? assignedLiterals(load(path), symbol.slice(1))
-		: typeMembers(path, symbol)
+	const members = typeMembers(path, symbol)
 	if (members.length === 0) throw new Error(`${source} resolves to no string members`)
 	return [...new Set(members)]
 }
@@ -32,25 +28,6 @@ function load(path: string): ts.SourceFile {
 		cache.set(path, source)
 	}
 	return source
-}
-
-function assignedLiterals(file: ts.SourceFile, property: string): string[] {
-	const out: string[] = []
-	const visit = (node: ts.Node) => {
-		if (
-			ts.isPropertyAssignment(node) &&
-			(ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
-			node.name.text === property
-		) {
-			let value: ts.Expression = node.initializer
-			while (ts.isAsExpression(value) || ts.isParenthesizedExpression(value))
-				value = value.expression
-			if (ts.isStringLiteralLike(value)) out.push(value.text)
-		}
-		ts.forEachChild(node, visit)
-	}
-	visit(file)
-	return out
 }
 
 function declaration(file: ts.SourceFile, name: string): ts.Node | undefined {
