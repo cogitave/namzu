@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { AcpInitializeResult } from '@namzu/sdk'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import {
 	type DesktopDiagnosticContext,
 	type DesktopDiagnosticEvent,
@@ -483,7 +484,9 @@ export class RuntimeClient extends EventEmitter {
 			!REQUIRED_EXTENSIONS.every((method) => result.extensions?.includes(method))
 		) {
 			this.close()
-			throw new Error('Update Namzu to a version that supports the desktop application.')
+			throw new ExpectedHostAnswer(
+				'Update Namzu to a version that supports the desktop application.',
+			)
 		}
 	}
 	request(

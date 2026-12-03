@@ -90,6 +90,7 @@ import {
 	readSkillStage,
 	withManifestDetails,
 } from '../shared/customize-protocol.js'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { EXTENSION_BRIDGE_METHODS, readStateEvent } from '../shared/extensions-view.js'
 import {
 	type HistoryWorkSnapshot,
@@ -607,7 +608,8 @@ export class Operator {
 		const revision = this.palRecords.get(palId)?.revision
 		const assertCurrent = () => {
 			this.assertPalAvailable(palId)
-			if (this.changingPals.has(palId)) throw new Error('Wait for this Pal’s changes to finish.')
+			if (this.changingPals.has(palId))
+				throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 			if (
 				this.closing ||
 				this.conversations.get(sessionId) !== session ||
@@ -620,7 +622,7 @@ export class Operator {
 				session.runtimeSessionId !== runtimeSessionId ||
 				this.palRecords.get(palId)?.revision !== revision
 			)
-				throw new Error('This Pal conversation changed. Open Communication again.')
+				throw new ExpectedHostAnswer('This Pal conversation changed. Open Communication again.')
 		}
 		assertCurrent()
 		return { client, runtimeSessionId, assertCurrent }
@@ -656,7 +658,7 @@ export class Operator {
 	private async changePalCommunication<T>(palId: string, change: () => Promise<T>): Promise<T> {
 		this.assertPalAvailable(palId)
 		if (this.changingPals.has(palId) || this.changingPalCommunication.has(palId))
-			throw new Error('Wait for this Pal’s changes to finish.')
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.changingPalCommunication.add(palId)
 		try {
 			return await change()
@@ -1070,17 +1072,17 @@ export class Operator {
 	private async registry(requirePals = true): Promise<RuntimeClient> {
 		const client = await this.startRegistry()
 		if (requirePals && !client.supportsPals())
-			throw new Error('Update Namzu to a version that supports Pals.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that supports Pals.')
 		return client
 	}
 	private async startRegistry(): Promise<RuntimeClient> {
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		if (this.registryClient) return this.registryClient
 		if (this.registryStarting) return this.registryStarting
 		const operation = (async () => {
 			const cwd = this.registryDirectory ?? process.cwd()
 			await mkdir(cwd, { recursive: true, mode: 0o700 })
-			if (this.closing) throw new Error('Namzu is closing.')
+			if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 			const client = new RuntimeClient(cwd, this.command, this.diagnostics)
 			this.ownedClients.add(client)
 			client.on('closed', () => {
@@ -1096,7 +1098,7 @@ export class Operator {
 			})
 			try {
 				await client.start()
-				if (this.closing) throw new Error('Namzu is closing.')
+				if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 				this.registryClient = client
 				return client
 			} catch (error) {
@@ -1169,7 +1171,7 @@ export class Operator {
 	setConversationUnread(id: unknown, unread: unknown): { ids: string[]; sequence: number } {
 		if (typeof id !== 'string' || typeof unread !== 'boolean')
 			throw new Error('Invalid conversation.')
-		if (!this.conversations.has(id)) throw new Error('That conversation is not open.')
+		if (!this.conversations.has(id)) throw new ExpectedHostAnswer('That conversation is not open.')
 		if (this.unreadConversations.set(id, unread)) this.unreadChanged()
 		return this.conversationUnread()
 	}
@@ -1345,10 +1347,10 @@ export class Operator {
 	/** The folder to reveal for one Pal; the Pal is named by id and the path comes from main's own record. */
 	async palFolder(id: string): Promise<string> {
 		if (typeof id !== 'string' || !id.trim() || id.length > 400) throw new Error('Invalid Pal.')
-		if (this.deletedPals.has(id)) throw new Error('This Pal was deleted.')
+		if (this.deletedPals.has(id)) throw new ExpectedHostAnswer('This Pal was deleted.')
 		let pal = this.palRecords.get(id)
 		if (!pal) pal = (await (await this.registry()).request('namzu/pals/get', { id })) as PalView
-		if (!pal || pal.id !== id) throw new Error('This Pal is unavailable.')
+		if (!pal || pal.id !== id) throw new ExpectedHostAnswer('This Pal is unavailable.')
 		return palFolderToReveal(pal.workspace)
 	}
 	async palProviders(): Promise<ProviderView> {
@@ -1357,7 +1359,7 @@ export class Operator {
 	private async providerHost(): Promise<RuntimeClient> {
 		const client = await this.registry(false)
 		if (!client.supportsProviderSetup())
-			throw new Error('Update Namzu to a version that can connect providers.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that can connect providers.')
 		return client
 	}
 	async providerConnections(): Promise<ProviderConnectionView[]> {
@@ -1883,7 +1885,9 @@ export class Operator {
 	private async instructionsHost(): Promise<RuntimeClient> {
 		const client = await this.registry(false)
 		if (!client.supportsStandingInstructions())
-			throw new Error('Update Namzu to a version that can change standing instructions here.')
+			throw new ExpectedHostAnswer(
+				'Update Namzu to a version that can change standing instructions here.',
+			)
 		return client
 	}
 	/** The person's own instructions every conversation starts from; null where the engine cannot say. */
@@ -1921,7 +1925,8 @@ export class Operator {
 	}
 	async readSavedMemory(projectId: unknown, id: unknown): Promise<SavedMemoryDetail> {
 		const client = this.memoryHost(projectId)
-		if (!client || typeof id !== 'string') throw new Error('This memory cannot be read here.')
+		if (!client || typeof id !== 'string')
+			throw new ExpectedHostAnswer('This memory cannot be read here.')
 		return readSavedMemoryDetail(await client.request('namzu/memory/read', { id }))
 	}
 	async updateSavedMemory(
@@ -1929,7 +1934,7 @@ export class Operator {
 		change: { id?: unknown; revision?: unknown; text?: unknown; title?: unknown },
 	): Promise<SavedMemoryOutcome> {
 		const client = this.memoryHost(projectId)
-		if (!client) throw new Error('This memory cannot be changed here.')
+		if (!client) throw new ExpectedHostAnswer('This memory cannot be changed here.')
 		return readSavedMemoryOutcome(
 			await client.request('namzu/memory/update', {
 				id: change.id,
@@ -1944,7 +1949,7 @@ export class Operator {
 		change: { id?: unknown; revision?: unknown },
 	): Promise<SavedMemoryOutcome> {
 		const client = this.memoryHost(projectId)
-		if (!client) throw new Error('This memory cannot be deleted here.')
+		if (!client) throw new ExpectedHostAnswer('This memory cannot be deleted here.')
 		return readSavedMemoryOutcome(
 			await client.request('namzu/memory/delete', { id: change.id, revision: change.revision }),
 		)
@@ -1958,7 +1963,7 @@ export class Operator {
 	private async userServersHost(): Promise<RuntimeClient> {
 		const client = await this.registry(false)
 		if (!client.supportsUserMcpServers())
-			throw new Error('Update Namzu to a version that can change tool servers here.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that can change tool servers here.')
 		return client
 	}
 	/** The tool servers in the person's own config file, as the form edits them. */
@@ -2046,7 +2051,7 @@ export class Operator {
 	}
 	async palModels(provider: string): Promise<ModelCatalogueView> {
 		if (typeof provider !== 'string' || !provider.trim() || provider.length > 400)
-			throw new Error('That AI service isn’t available.')
+			throw new ExpectedHostAnswer('That AI service isn’t available.')
 		return (await (
 			await this.registry()
 		).request('namzu/providers/models', {
@@ -2092,7 +2097,7 @@ export class Operator {
 				.filter((item) => !this.deletedPals.has(item.id))
 				.map((item) => item.name)
 			if (isDuplicatePalName(input.name, names))
-				throw new Error(duplicatePalNameMessage(input.name, names))
+				throw new ExpectedHostAnswer(duplicatePalNameMessage(input.name, names))
 		}
 		const pal = (await (
 			await this.registry()
@@ -2107,16 +2112,16 @@ export class Operator {
 	): Promise<PalView> {
 		this.assertPalAvailable(id)
 		if (typeof id !== 'string' || this.changingPals.has(id))
-			throw new Error('Wait for this Pal’s changes to finish.')
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.changingPals.add(id)
 		try {
 			const owned = [...this.conversations.values()].filter((item) => item.view.palId === id)
 			if (owned.some((item) => item.running || item.queue.length || item.permissions.size))
-				throw new Error('Stop this Pal’s active work before changing it.')
+				throw new ExpectedHostAnswer('Stop this Pal’s active work before changing it.')
 			for (const item of owned) {
 				const jobs = (await this.jobs(item.view.id)) as JobView[]
 				if (!Array.isArray(jobs) || jobs.some((job) => job.status === 'running'))
-					throw new Error('Stop this Pal’s background work before changing it.')
+					throw new ExpectedHostAnswer('Stop this Pal’s background work before changing it.')
 			}
 			const pal = (await (
 				await this.registry()
@@ -2133,9 +2138,9 @@ export class Operator {
 	}
 	private assertPalAvailable(id: string): void {
 		if (typeof id !== 'string' || !id.trim() || id.length > 400) throw new Error('Invalid Pal.')
-		if (this.deletedPals.has(id)) throw new Error('This Pal was deleted.')
+		if (this.deletedPals.has(id)) throw new ExpectedHostAnswer('This Pal was deleted.')
 		if (this.deletingPals.has(id))
-			throw new Error('This Pal deletion needs confirmation. Retry deleting it.')
+			throw new ExpectedHostAnswer('This Pal deletion needs confirmation. Retry deleting it.')
 	}
 	private assertPalDeletionIdle(id: string, workspace?: string): void {
 		this.assertPalComputerForegroundIdle(id)
@@ -2155,7 +2160,7 @@ export class Operator {
 						this.pendingConversationRemovals.has(item.view.id)),
 			)
 		)
-			throw new Error('Wait for this Pal’s connection or settings change to finish.')
+			throw new ExpectedHostAnswer('Wait for this Pal’s connection or settings change to finish.')
 	}
 	async deletePal(id: string, expectedRevision: number): Promise<{ id: string; deleted: true }> {
 		if (
@@ -2166,10 +2171,12 @@ export class Operator {
 			expectedRevision < 1
 		)
 			throw new Error('Invalid Pal deletion.')
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		const deletedRevision = this.deletedPals.get(id)
 		if (deletedRevision !== undefined) {
-			if (deletedRevision !== expectedRevision) throw new Error('This Pal changed. Refresh it.')
+			if (deletedRevision !== expectedRevision)
+				throw new ExpectedHostAnswer('This Pal changed. Refresh it.')
 			return { id, deleted: true }
 		}
 		this.changingPals.add(id)
@@ -2178,19 +2185,19 @@ export class Operator {
 			const registry = await this.registry()
 			let scope = this.deletingPals.get(id)
 			if (scope && scope.expectedRevision !== expectedRevision)
-				throw new Error('This Pal changed. Refresh it.')
+				throw new ExpectedHostAnswer('This Pal changed. Refresh it.')
 			if (!scope) {
 				const current = (await registry.request('namzu/pals/get', {
 					id,
 				})) as PalView
 				if (!current || current.id !== id || current.revision !== expectedRevision)
-					throw new Error('This Pal changed. Refresh it before deleting.')
+					throw new ExpectedHostAnswer('This Pal changed. Refresh it before deleting.')
 				this.assertPalDeletionIdle(id, current.workspace)
 				const client = await this.controlClient(id, true)
 				this.assertPalDeletionIdle(id, current.workspace)
 				const computer = await this.computerStatus(client, id)
 				if (computer.control?.mode === 'transitioning')
-					throw new Error('Wait for this Pal computer’s control change to finish.')
+					throw new ExpectedHostAnswer('Wait for this Pal computer’s control change to finish.')
 				const projects = [...this.projects.values()].filter((item) => item.view.palId === id)
 				const owned = [...this.conversations.values()].filter((item) => item.view.palId === id)
 				const claimed = (await client.request('namzu/pals/conversations/list', {
@@ -2218,7 +2225,7 @@ export class Operator {
 								job.recoveryRequired,
 						)
 					)
-						throw new Error('Stop this Pal’s background work before deleting it.')
+						throw new ExpectedHostAnswer('Stop this Pal’s background work before deleting it.')
 				}
 				const latest = (await registry.request('namzu/pals/get', {
 					id,
@@ -2229,7 +2236,7 @@ export class Operator {
 					latest.revision !== expectedRevision ||
 					latest.workspace !== current.workspace
 				)
-					throw new Error('This Pal changed. Refresh it before deleting.')
+					throw new ExpectedHostAnswer('This Pal changed. Refresh it before deleting.')
 				this.assertPalDeletionIdle(id, current.workspace)
 				if (
 					!this.ownedClients.has(client) ||
@@ -2237,7 +2244,7 @@ export class Operator {
 						(item) => item.client === client && this.projects.get(item.view.id) === item,
 					)
 				)
-					throw new Error('This Pal’s connection changed before deleting.')
+					throw new ExpectedHostAnswer('This Pal’s connection changed before deleting.')
 				const stopped = await this.stopOwnedPalComputer(id, client)
 				if (stopped.status !== 'stopped' || stopped.requiresStop)
 					throw new Error('The Pal computer did not confirm its stop. Recover it before deleting.')
@@ -2320,7 +2327,8 @@ export class Operator {
 		conversations: ConversationView[]
 	}> {
 		this.assertPalAvailable(id)
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.openingPals.set(id, (this.openingPals.get(id) ?? 0) + 1)
 		try {
 			return await this.openOwnedPal(id)
@@ -2338,7 +2346,7 @@ export class Operator {
 		this.assertPalAvailable(id)
 		const pal = (await (await this.registry()).request('namzu/pals/get', { id })) as PalView
 		this.assertPalAvailable(id)
-		if (!pal || pal.id !== id) throw new Error('This Pal is unavailable.')
+		if (!pal || pal.id !== id) throw new ExpectedHostAnswer('This Pal is unavailable.')
 		this.palRecords.set(pal.id, pal)
 		const view = await this.openProjectDirectory(pal.workspace, true)
 		const project = this.projects.get(view.id)
@@ -2346,7 +2354,7 @@ export class Operator {
 		const assertConnected = () => {
 			this.assertPalAvailable(id)
 			if (this.closing || this.projects.get(view.id) !== project)
-				throw new Error('This Pal’s connection changed while opening. Reopen it.')
+				throw new ExpectedHostAnswer('This Pal’s connection changed while opening. Reopen it.')
 			if (project.view.status !== 'ready')
 				throw new Error(project.view.error ?? 'This Pal could not connect its local workspace.')
 			if (
@@ -2399,7 +2407,7 @@ export class Operator {
 		return state
 	}
 	private async controlClient(id: string, reuseReady: boolean): Promise<RuntimeClient> {
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		this.assertPalAvailable(id)
 		if (reuseReady) {
 			const owned = [...this.projects.values()].find(
@@ -2428,20 +2436,23 @@ export class Operator {
 			throw new Error('Invalid Pal computer generation.')
 		const client = await this.controlClient(id, reuseReady)
 		if (!client.supportsPalComputerControl())
-			throw new Error('This computer can’t be controlled from Namzu.')
+			throw new ExpectedHostAnswer('This computer can’t be controlled from Namzu.')
 		const current = await this.computerStatus(client, id)
 		if (
 			current.status !== 'ready' ||
 			current.generation !== generation ||
 			!current.control?.supported
 		)
-			throw new Error('This Pal computer changed. Refresh its status before changing control.')
+			throw new ExpectedHostAnswer(
+				'This Pal computer changed. Refresh its status before changing control.',
+			)
 		if (current.control.mode !== expectedMode)
-			throw new Error('This Pal computer’s control changed. Refresh its status.')
+			throw new ExpectedHostAnswer('This Pal computer’s control changed. Refresh its status.')
 		return client
 	}
 	async takeOverPalComputer(id: string, generation: string): Promise<PalComputerView> {
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.changingPals.add(id)
 		this.advanceComputerAuthority(id)
 		try {
@@ -2456,7 +2467,9 @@ export class Operator {
 					await settled
 				}
 				if (item.running || item.permissions.size)
-					throw new Error('This Pal’s active work did not stop. Retry after it finishes.')
+					throw new ExpectedHostAnswer(
+						'This Pal’s active work did not stop. Retry after it finishes.',
+					)
 				const jobs = (await this.jobs(item.view.id)) as JobView[]
 				if (!Array.isArray(jobs))
 					throw new Error('This Pal’s background work could not be verified.')
@@ -2487,7 +2500,8 @@ export class Operator {
 		}
 	}
 	async returnPalComputerControl(id: string, generation: string): Promise<PalComputerView> {
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.changingPals.add(id)
 		this.advanceComputerAuthority(id)
 		try {
@@ -2511,12 +2525,13 @@ export class Operator {
 		}
 	}
 	async palComputerInput(id: string, generation: string, input: PalComputerInput): Promise<void> {
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s control change to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s control change to finish.')
 		const epoch = this.computerAuthorityEpochs.get(id) ?? 0
 		const captured = structuredClone(input)
 		const client = await this.controlledComputer(id, generation, 'operator', true)
 		if (this.changingPals.has(id) || epoch !== (this.computerAuthorityEpochs.get(id) ?? 0))
-			throw new Error(
+			throw new ExpectedHostAnswer(
 				'This input belongs to an earlier computer control. Refresh before sending input.',
 			)
 		const result = (await client.request('namzu/pals/computer/input', {
@@ -2530,7 +2545,7 @@ export class Operator {
 	private readonly startingPalInboxes = new Map<string, Promise<PalInboxStartView>>()
 	private palInboxClient(client: RuntimeClient): RuntimeClient {
 		if (!client.supportsPalInboxStart())
-			throw new Error('Update Namzu to start a Pal from its waiting messages.')
+			throw new ExpectedHostAnswer('Update Namzu to start a Pal from its waiting messages.')
 		return client
 	}
 	private readInboxStart(value: unknown, palId: string): PalInboxStartView {
@@ -2576,16 +2591,17 @@ export class Operator {
 		return start
 	}
 	private async startOwnedPalInbox(palId: string): Promise<PalInboxStartView> {
-		if (this.changingPals.has(palId)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(palId))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		const current = (await (
 			await this.registry()
 		).request('namzu/pals/get', {
 			id: palId,
 		})) as PalView | null
 		this.assertPalAvailable(palId)
-		if (!current || current.id !== palId) throw new Error('This Pal is unavailable.')
+		if (!current || current.id !== palId) throw new ExpectedHostAnswer('This Pal is unavailable.')
 		this.palRecords.set(palId, current)
-		if (current.paused) throw new Error(`${current.name} is paused. Resume it first.`)
+		if (current.paused) throw new ExpectedHostAnswer(`${current.name} is paused. Resume it first.`)
 		const { project } = await this.openOwnedPal(palId)
 		this.assertPalAvailable(palId)
 		const client = this.palInboxClient(this.project(project.id).client)
@@ -2597,14 +2613,18 @@ export class Operator {
 	}
 	async startPalComputer(id: string): Promise<PalComputerView> {
 		this.assertPalAvailable(id)
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
-		if (this.startingPalComputers.has(id)) throw new Error('Wait for this Pal computer to start.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
+		if (this.startingPalComputers.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal computer to start.')
 		this.startingPalComputers.add(id)
 		try {
 			const epoch = this.computerAuthorityEpochs.get(id) ?? 0
 			const { project } = await this.openOwnedPal(id)
 			if (this.changingPals.has(id) || epoch !== (this.computerAuthorityEpochs.get(id) ?? 0))
-				throw new Error('This Pal computer changed before it could start. Refresh its status.')
+				throw new ExpectedHostAnswer(
+					'This Pal computer changed before it could start. Refresh its status.',
+				)
 			return await this.startOwnedPalComputer(id, this.project(project.id).client)
 		} finally {
 			this.startingPalComputers.delete(id)
@@ -2627,7 +2647,7 @@ export class Operator {
 					(item.running || item.admitting || item.queue.length || item.permissions.size),
 			)
 		)
-			throw new Error('Stop this Pal’s active work before stopping its computer.')
+			throw new ExpectedHostAnswer('Stop this Pal’s active work before stopping its computer.')
 	}
 	private async assertPalComputerIdle(id: string, restarting = false): Promise<void> {
 		const owned = [...this.conversations.values()].filter((item) => item.view.palId === id)
@@ -2644,7 +2664,9 @@ export class Operator {
 				!Array.isArray(jobs) ||
 				jobs.some((job) => job.status === 'running' || (restarting && job.recoveryRequired))
 			)
-				throw new Error('Stop this Pal’s background work before stopping its computer.')
+				throw new ExpectedHostAnswer(
+					'Stop this Pal’s background work before stopping its computer.',
+				)
 		}
 		// A review notification can arrive while background jobs are being read.
 		this.assertPalComputerForegroundIdle(id)
@@ -2661,7 +2683,8 @@ export class Operator {
 		return state
 	}
 	async stopPalComputer(id: string): Promise<PalComputerView> {
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.changingPals.add(id)
 		this.advanceComputerAuthority(id)
 		try {
@@ -2680,17 +2703,21 @@ export class Operator {
 			!Number.isSafeInteger(Number(generation))
 		)
 			throw new Error('Invalid Pal computer generation.')
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		this.changingPals.add(id)
 		this.advanceComputerAuthority(id)
 		try {
 			const { pal, project } = await this.openOwnedPal(id)
-			if (pal.paused) throw new Error('Resume this Pal before restarting its computer.')
+			if (pal.paused)
+				throw new ExpectedHostAnswer('Resume this Pal before restarting its computer.')
 			const client = this.project(project.id).client
 			const assertGeneration = async () => {
 				const state = await this.computerStatus(client, id)
 				if (state.status !== 'ready' || state.generation !== generation)
-					throw new Error('This Pal computer changed. Refresh its status before restarting.')
+					throw new ExpectedHostAnswer(
+						'This Pal computer changed. Refresh its status before restarting.',
+					)
 			}
 			await assertGeneration()
 			await this.assertPalComputerIdle(id, true)
@@ -2698,20 +2725,27 @@ export class Operator {
 			// Profile pause may have changed in another process during the idle check.
 			const current = (await (await this.registry()).request('namzu/pals/get', { id })) as PalView
 			if (current?.id !== id || current.workspace !== pal.workspace)
-				throw new Error('This Pal changed before its computer could restart.')
+				throw new ExpectedHostAnswer('This Pal changed before its computer could restart.')
 			this.palRecords.set(id, current)
-			if (current.paused) throw new Error('Resume this Pal before restarting its computer.')
+			if (current.paused)
+				throw new ExpectedHostAnswer('Resume this Pal before restarting its computer.')
 			this.assertPalComputerForegroundIdle(id)
 			if (this.project(project.id).client !== client || !this.ownedClients.has(client))
-				throw new Error('This Pal’s connection changed before restarting its computer.')
+				throw new ExpectedHostAnswer(
+					'This Pal’s connection changed before restarting its computer.',
+				)
 			const stopped = await this.stopOwnedPalComputer(id, client)
 			if (stopped.status !== 'stopped')
 				throw new Error('The Pal computer did not confirm its stop. Recover it before restarting.')
 			if (this.project(project.id).client !== client || !this.ownedClients.has(client))
-				throw new Error('This Pal’s connection changed before its computer could start.')
+				throw new ExpectedHostAnswer(
+					'This Pal’s connection changed before its computer could start.',
+				)
 			const started = await this.startOwnedPalComputer(id, client)
 			if (this.project(project.id).client !== client || !this.ownedClients.has(client))
-				throw new Error('This Pal’s connection changed while its computer was starting.')
+				throw new ExpectedHostAnswer(
+					'This Pal’s connection changed while its computer was starting.',
+				)
 			if (
 				started.status !== 'ready' ||
 				typeof started.generation !== 'string' ||
@@ -2749,10 +2783,12 @@ export class Operator {
 		return screen
 	}
 	async openPalComputerStream(id: string, generation: string): Promise<PalComputerStreamView> {
-		if (!this.streamProxy) throw new Error('Update Namzu to enable live computer views.')
+		if (!this.streamProxy)
+			throw new ExpectedHostAnswer('Update Namzu to enable live computer views.')
 		if (!/^[1-9][0-9]{0,15}$/.test(generation) || !Number.isSafeInteger(Number(generation)))
 			throw new Error('Invalid Pal computer generation.')
-		if (this.changingPals.has(id)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(id))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		const epoch = this.computerAuthorityEpochs.get(id) ?? 0
 		const client = await this.controlClient(id, true)
 		const descriptor = await client.request('namzu/pals/computer/stream', {
@@ -2765,7 +2801,7 @@ export class Operator {
 			epoch !== (this.computerAuthorityEpochs.get(id) ?? 0) ||
 			!this.ownedClients.has(client)
 		)
-			throw new Error('This Pal computer changed before the view opened.')
+			throw new ExpectedHostAnswer('This Pal computer changed before the view opened.')
 		const view = this.streamProxy.open(descriptor, generation)
 		const onClosed = () => this.closePalComputerStream(view.id)
 		this.computerViewers.set(view.id, { palId: id, client, onClosed })
@@ -2974,7 +3010,7 @@ export class Operator {
 	/** Forgets a project whose folder is gone: its saved row, conversations and drafts. Files are not touched. */
 	async forgetMissingProject(projectId: string): Promise<ProjectRemovalResult> {
 		const missing = this.missingProjects.get(projectId)
-		if (!missing) throw new Error('This project is no longer in Namzu.')
+		if (!missing) throw new ExpectedHostAnswer('This project is no longer in Namzu.')
 		const sessionIds = new Set<string>()
 		for (const item of this.savedDesktop?.conversations ?? [])
 			if (item.view.projectId === projectId) sessionIds.add(item.view.id)
@@ -3067,8 +3103,9 @@ export class Operator {
 			.map((item) => ({ ...item.view }))
 	}
 	async openChat(): Promise<ProjectView> {
-		if (this.closing) throw new Error('Namzu is closing.')
-		if (!this.registryDirectory) throw new Error('The native chat workspace is unavailable.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
+		if (!this.registryDirectory)
+			throw new ExpectedHostAnswer('The native chat workspace is unavailable.')
 		if (this.chatStarting) return this.chatStarting
 		const operation = (async () => {
 			const path = await normalChatWorkspace(this.registryDirectory as string)
@@ -3091,9 +3128,9 @@ export class Operator {
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException | undefined)?.code
 			if (code === 'ENOENT' || code === 'ENOTDIR')
-				throw new Error('That folder no longer exists. Choose another folder.')
+				throw new ExpectedHostAnswer('That folder no longer exists. Choose another folder.')
 			if (code === 'EACCES' || code === 'EPERM')
-				throw new Error(
+				throw new ExpectedHostAnswer(
 					'Namzu can’t open that folder. Check that you have access to it, or choose another folder.',
 				)
 			throw error
@@ -3106,7 +3143,7 @@ export class Operator {
 		path: string,
 		ownedPalWorkspace = false,
 	): Promise<ProjectView> {
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		const canonical = await this.reachableFolder(() => realpath(path))
 		let cwd = canonical
 		if (ownedPalWorkspace) {
@@ -3121,10 +3158,10 @@ export class Operator {
 				original.isSymbolicLink() ||
 				realpathSync(expected) !== expected
 			)
-				throw new Error('This Pal’s workspace identity changed.')
+				throw new ExpectedHostAnswer('This Pal’s workspace identity changed.')
 			if (canonical !== expected) {
 				if (process.platform !== 'win32' || canonical.toLowerCase() !== expected.toLowerCase())
-					throw new Error('This Pal’s workspace identity changed.')
+					throw new ExpectedHostAnswer('This Pal’s workspace identity changed.')
 				const actual = await lstat(canonical, { bigint: true })
 				if (
 					!actual.isDirectory() ||
@@ -3134,13 +3171,13 @@ export class Operator {
 					actual.ino !== original.ino ||
 					actual.birthtimeNs !== original.birthtimeNs
 				)
-					throw new Error('This Pal’s workspace identity changed.')
+					throw new ExpectedHostAnswer('This Pal’s workspace identity changed.')
 			}
 			cwd = expected
 		}
 		if (!(await this.reachableFolder(() => stat(cwd))).isDirectory())
-			throw new Error('That is a file, not a folder. Choose a folder.')
-		if (this.closing) throw new Error('Namzu is closing.')
+			throw new ExpectedHostAnswer('That is a file, not a folder. Choose a folder.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		const pending = this.projectStarting.get(cwd)
 		if (pending) return pending
 		const operation = this.connectProject(cwd, ownedPalWorkspace ? canonical : undefined)
@@ -3165,7 +3202,7 @@ export class Operator {
 		if (existing) {
 			this.backgroundWork.invalidateProject(existing.view.id)
 			await this.closeClient(existing.client)
-			if (this.closing) throw new Error('Namzu is closing.')
+			if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 			this.projects.delete(existing.view.id)
 		}
 		// Read together, so noticing an empty folder adds no step to opening a project.
@@ -3247,18 +3284,18 @@ export class Operator {
 		})
 		try {
 			await client.start()
-			if (this.closing) throw new Error('Namzu is closing.')
+			if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 			const status = (await client.request('namzu/project/status')) as {
 				trusted: boolean
 				pal?: PalView
 			}
-			if (this.closing) throw new Error('Namzu is closing.')
+			if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 			view.trusted = status.trusted === true
 			if (view.trusted && !status.pal) {
 				// The host says trusted, but the folder's automatic settings may have changed since
 				// this app trusted it: until the person confirms again it behaves as untrusted.
 				const changed = await this.settingsChangedSinceTrust(cwd)
-				if (this.closing) throw new Error('Namzu is closing.')
+				if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 				if (changed.length > 0) {
 					view.trusted = false
 					view.settingsChanged = changed
@@ -3288,16 +3325,19 @@ export class Operator {
 		return { ...view }
 	}
 	private project(id: unknown): Project {
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		if (typeof id !== 'string') throw new Error('Invalid project.')
-		if (this.removingProjects.has(id)) throw new Error('This project is being removed.')
+		if (this.removingProjects.has(id))
+			throw new ExpectedHostAnswer('This project is being removed.')
 		const project = this.projects.get(id)
 		if (!project || project.view.status !== 'ready')
-			throw new Error('Namzu is not connected to this project. Reconnect it, then try again.')
+			throw new ExpectedHostAnswer(
+				'Namzu is not connected to this project. Reconnect it, then try again.',
+			)
 		// Every action on a project passes here: a folder that has gone is said to be gone, not "untrusted".
 		if (!existsSync(project.view.path)) {
 			this.markFolderMissing(project)
-			throw new Error(project.view.error)
+			throw new ExpectedHostAnswer(project.view.error)
 		}
 		return project
 	}
@@ -3311,8 +3351,9 @@ export class Operator {
 	}> {
 		if (typeof projectId === 'string') this.assertFolderPresent(projectId)
 		const project = this.project(projectId)
-		if (project.view.palId) throw new Error('A Pal’s workspace has no terminal here.')
-		if (!project.view.trusted) throw new Error('Trust this project to open a terminal in it.')
+		if (project.view.palId) throw new ExpectedHostAnswer('A Pal’s workspace has no terminal here.')
+		if (!project.view.trusted)
+			throw new ExpectedHostAnswer('Trust this project to open a terminal in it.')
 		// The shell, and the `namzu` typed into it, would read folder settings that changed since the last look.
 		await this.assertSettingsUnchanged(project)
 		return {
@@ -3328,15 +3369,15 @@ export class Operator {
 		if (typeof id !== 'string') throw new Error('Invalid conversation.')
 		this.assertConversationAvailable(id)
 		const session = this.conversations.get(id)
-		if (!session) throw new Error('Open this conversation first.')
+		if (!session) throw new ExpectedHostAnswer('Open this conversation first.')
 		this.project(session.view.projectId)
 		return session
 	}
 	private assertConversationAvailable(id: string): void {
 		if (this.removedConversations.has(id))
-			throw new Error('This conversation is no longer available.')
+			throw new ExpectedHostAnswer('This conversation is no longer available.')
 		if (this.archivingConversations.has(id) || this.pendingConversationRemovals.has(id))
-			throw new Error('Wait for this conversation’s removal to finish.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s removal to finish.')
 	}
 	async trust(id: string): Promise<ProjectView> {
 		const project = this.project(id)
@@ -3374,7 +3415,9 @@ export class Operator {
 		project.view.trusted = false
 		project.view.settingsChanged = changed
 		this.emit({ kind: 'connection', project: { ...project.view } })
-		throw new Error('This folder’s automatic settings changed. Review and trust it again.')
+		throw new ExpectedHostAnswer(
+			'This folder’s automatic settings changed. Review and trust it again.',
+		)
 	}
 	/** The re-prompt setting went from off to on: what changed while it was off is not news. */
 	async rebaselineTrusted(): Promise<void> {
@@ -3486,7 +3529,7 @@ export class Operator {
 		if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 400)
 			throw new Error('Invalid conversation.')
 		if (this.archivingConversations.has(sessionId))
-			throw new Error('Wait for this conversation’s removal to finish.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s removal to finish.')
 		if (this.removedConversations.has(sessionId))
 			return {
 				sessionId,
@@ -3500,7 +3543,8 @@ export class Operator {
 				.flatMap((project) => [...(project.conversationCatalogue?.values() ?? [])])
 				.find((item) => item.id === sessionId) ??
 			this.savedDesktop?.conversations.find((item) => item.view.id === sessionId)?.view
-		if (!view) throw new Error('This conversation is no longer in the connected catalogue.')
+		if (!view)
+			throw new ExpectedHostAnswer('This conversation is no longer in the connected catalogue.')
 		const runtimeId = session?.runtimeSessionId
 		const unsent = Boolean(
 			session &&
@@ -3514,22 +3558,24 @@ export class Operator {
 		const deadRow = unsent || !session || Boolean(session.restorePending)
 		const aliases = [...new Set([sessionId, ...(runtimeId ? [runtimeId] : [])])]
 		const project = this.project(view.projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (view.palId) {
 			this.assertPalAvailable(view.palId)
 			if (this.changingPals.has(view.palId))
-				throw new Error('Wait for this Pal’s changes to finish.')
+				throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		}
 		const assertIdle = () => {
 			if (this.projects.get(view.projectId) !== project || project.view.status !== 'ready')
-				throw new Error('This conversation’s connection changed. Reopen it before removing.')
+				throw new ExpectedHostAnswer(
+					'This conversation’s connection changed. Reopen it before removing.',
+				)
 			if (
 				session &&
 				(this.conversations.get(sessionId) !== session ||
 					session.runtimeSessionId !== runtimeId ||
 					session.client !== project.client)
 			)
-				throw new Error('This conversation changed while removing it.')
+				throw new ExpectedHostAnswer('This conversation changed while removing it.')
 			if (
 				session &&
 				(session.running ||
@@ -3540,9 +3586,9 @@ export class Operator {
 					session.selectionPending ||
 					this.changingPlugins.has(sessionId))
 			)
-				throw new Error('Stop this conversation’s active work before removing it.')
+				throw new ExpectedHostAnswer('Stop this conversation’s active work before removing it.')
 			if (view.palId && this.changingPals.has(view.palId))
-				throw new Error('Wait for this Pal’s changes to finish.')
+				throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		}
 		assertIdle()
 		this.archivingConversations.add(sessionId)
@@ -3577,7 +3623,9 @@ export class Operator {
 									job.recoveryRequired,
 							))
 					)
-						throw new Error('Stop this conversation’s background work before removing it.')
+						throw new ExpectedHostAnswer(
+							'Stop this conversation’s background work before removing it.',
+						)
 				}
 				assertIdle()
 				this.pendingConversationRemovals.add(sessionId)
@@ -3656,7 +3704,7 @@ export class Operator {
 			this.projects.get(projectId)?.view ??
 			this.missingProjects.get(projectId) ??
 			[...this.expectedProjects.values()].find((item) => item.id === projectId)
-		if (!known) throw new Error('This project is no longer in Namzu.')
+		if (!known) throw new ExpectedHostAnswer('This project is no longer in Namzu.')
 		if (known.palId) throw new Error('A Pal’s name is changed on the Pal.')
 		if (known.isChat) throw new Error('The chat workspace cannot be renamed.')
 		const store = this.options.projectNames
@@ -3665,7 +3713,7 @@ export class Operator {
 		const clearing = trimmed.length === 0
 		if (!clearing) {
 			const problem = projectNameProblem(trimmed)
-			if (problem) throw new Error(problem)
+			if (problem) throw new ExpectedHostAnswer(problem)
 		}
 		store.set(known.path, clearing ? undefined : trimmed)
 		known.name = clearing ? basename(known.path) : trimmed
@@ -3687,38 +3735,42 @@ export class Operator {
 		}
 	}
 	async removeProject(projectId: unknown): Promise<ProjectRemovalResult> {
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		if (typeof projectId !== 'string' || !projectId.trim() || projectId.length > 400)
 			throw new Error('Invalid project.')
 		if (this.removingProjects.has(projectId))
-			throw new Error('This project is already being removed.')
+			throw new ExpectedHostAnswer('This project is already being removed.')
 		const project = this.projects.get(projectId)
 		if (!project && this.missingProjects.has(projectId)) return this.forgetMissingProject(projectId)
-		if (!project) throw new Error('This project is no longer in Namzu.')
+		if (!project) throw new ExpectedHostAnswer('This project is no longer in Namzu.')
 		const { view } = project
 		if (view.palId) throw new Error('A Pal’s workspace is removed by deleting the Pal.')
 		if (view.isChat) throw new Error('The chat workspace cannot be removed.')
 		// A connection still starting would report itself back into the list after it was removed.
 		if (view.status === 'connecting')
-			throw new Error(`${view.name} is still connecting. Wait a moment, then remove the project.`)
+			throw new ExpectedHostAnswer(
+				`${view.name} is still connecting. Wait a moment, then remove the project.`,
+			)
 		const ofProject = () =>
 			[...this.conversations.values()].filter((item) => item.view.projectId === projectId)
 		const assertIdle = () => {
 			if (this.projects.get(projectId) !== project)
-				throw new Error('This project changed while removing it. Try again.')
+				throw new ExpectedHostAnswer('This project changed while removing it. Try again.')
 			const busy = projectBusyReason(view.name, ofProject(), this.changingPlugins)
-			if (busy) throw new Error(busy)
+			if (busy) throw new ExpectedHostAnswer(busy)
 			for (const item of ofProject())
 				if (
 					this.archivingConversations.has(item.view.id) ||
 					this.pendingConversationRemovals.has(item.view.id)
 				)
-					throw new Error(`${view.name} is still changing. Wait a moment, then remove the project.`)
+					throw new ExpectedHostAnswer(
+						`${view.name} is still changing. Wait a moment, then remove the project.`,
+					)
 			const background = this.backgroundWork.snapshot()
 			for (const item of ofProject()) {
 				const status = background[item.view.id]
 				if (status?.state === 'known' && status.runningCount > 0)
-					throw new Error(
+					throw new ExpectedHostAnswer(
 						`Background work is still running in ${view.name}. Stop it, then remove the project.`,
 					)
 			}
@@ -3747,7 +3799,7 @@ export class Operator {
 						Array.isArray(jobs) &&
 						jobs.some((job) => job?.status === 'running' || job?.recoveryRequired)
 					)
-						throw new Error(
+						throw new ExpectedHostAnswer(
 							`Background work is still running in ${view.name}. Stop it, then remove the project.`,
 						)
 				}
@@ -3896,22 +3948,24 @@ export class Operator {
 		return session
 	}
 	private archivedClient(project: Project): RuntimeClient {
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (!project.client.supportsArchivedConversations())
-			throw new Error('Update Namzu to a version that lists archived conversations.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that lists archived conversations.')
 		return project.client
 	}
 	private conversationActionsClient(project: Project): RuntimeClient {
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (!project.client.supportsConversationActions())
-			throw new Error('Update Namzu to a version that supports this conversation action.')
+			throw new ExpectedHostAnswer(
+				'Update Namzu to a version that supports this conversation action.',
+			)
 		return project.client
 	}
 	async renameConversation(sessionId: string, title: string): Promise<ConversationView> {
 		if (typeof title !== 'string') throw new Error('Invalid conversation title.')
 		const session = this.namzuConversation(sessionId, 'be renamed')
 		const cleaned = withoutControls(title).trim()
-		if (cleaned.length > 200) throw new Error('Use a title of at most 200 characters.')
+		if (cleaned.length > 200) throw new ExpectedHostAnswer('Use a title of at most 200 characters.')
 		const project = this.project(session.view.projectId)
 		const client = this.conversationActionsClient(project)
 		const runtimeId = session.runtimeSessionId
@@ -3923,7 +3977,7 @@ export class Operator {
 			throw new Error('Namzu returned an invalid conversation title.')
 		this.assertConversationAvailable(sessionId)
 		if (this.conversations.get(sessionId) !== session)
-			throw new Error('This conversation changed while renaming it.')
+			throw new ExpectedHostAnswer('This conversation changed while renaming it.')
 		session.view.title = result.title
 		return this.commitConversationView(session, project)
 	}
@@ -3942,7 +3996,7 @@ export class Operator {
 	async forkConversation(sessionId: string): Promise<ConversationView> {
 		const session = this.namzuConversation(sessionId, 'be forked')
 		if (!session.hasPrompted && !session.needsHistory)
-			throw new Error('Send a message before forking this conversation.')
+			throw new ExpectedHostAnswer('Send a message before forking this conversation.')
 		if (
 			session.running ||
 			session.admitting ||
@@ -3951,7 +4005,7 @@ export class Operator {
 			session.reattaching ||
 			session.selectionPending
 		)
-			throw new Error('Stop this conversation’s active work before forking it.')
+			throw new ExpectedHostAnswer('Stop this conversation’s active work before forking it.')
 		const project = this.project(session.view.projectId)
 		const client = this.conversationActionsClient(project)
 		const runtimeId = session.runtimeSessionId
@@ -3967,9 +4021,9 @@ export class Operator {
 			result.title.length > 4000
 		)
 			throw new Error('Namzu returned an invalid forked conversation.')
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		if (this.projects.get(session.view.projectId) !== project || project.client !== client)
-			throw new Error('This conversation’s connection changed while forking it.')
+			throw new ExpectedHostAnswer('This conversation’s connection changed while forking it.')
 		if (this.conversations.has(result.id) || this.removedConversations.has(result.id))
 			throw new Error('Namzu returned a conversation that already exists.')
 		const view: ConversationView = {
@@ -4055,9 +4109,9 @@ export class Operator {
 		const session = this.namzuConversation(sessionId, 'be committed')
 		const project = this.project(session.view.projectId)
 		if (!project.view.trusted || project.view.palId)
-			throw new Error('Trust this folder to commit in it.')
+			throw new ExpectedHostAnswer('Trust this folder to commit in it.')
 		if (!project.client.supportsProjectCommit())
-			throw new Error('Update Namzu to a version that can commit from here.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that can commit from here.')
 		if (
 			!request ||
 			typeof request.message !== 'string' ||
@@ -4267,7 +4321,7 @@ export class Operator {
 	async approveMcpServers(projectId: string, servers: unknown): Promise<McpServersView | null> {
 		const project = this.project(projectId)
 		if (!project.view.trusted || project.view.palId || !project.client.supportsMcpServers())
-			throw new Error('This project’s tool servers cannot be approved from here.')
+			throw new ExpectedHostAnswer('This project’s tool servers cannot be approved from here.')
 		if (!Array.isArray(servers) || servers.length === 0 || servers.length > 64)
 			throw new Error('Choose the tool servers to approve.')
 		const shown = servers.map((item) => {
@@ -4376,17 +4430,17 @@ export class Operator {
 		if (typeof path !== 'string' || path.length === 0 || path.length > 1_024)
 			throw new Error('That path is not inside this project.')
 		const project = this.project(projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (project.view.isChat || project.view.palId)
-			throw new Error('Changes are only available in a project folder.')
+			throw new ExpectedHostAnswer('Changes are only available in a project folder.')
 		if (!project.client.supportsProjectChanges())
-			throw new Error('Update Namzu to a version that can show changes.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that can show changes.')
 		const client = project.client
 		const result = (await client.request('namzu/project/diff', {
 			path,
 		})) as Record<string, unknown>
 		if (this.projects.get(projectId) !== project || project.client !== client)
-			throw new Error('This project changed while reading the file.')
+			throw new ExpectedHostAnswer('This project changed while reading the file.')
 		const side = (value: unknown) =>
 			value === null || (typeof value === 'string' && value.length <= 8 * 1024 * 1024)
 		if (
@@ -4412,14 +4466,14 @@ export class Operator {
 	 */
 	private async projectRoots(projectId: unknown): Promise<string[]> {
 		const project = this.project(projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (project.view.isChat || project.view.palId)
-			throw new Error('Files are only available in a project folder.')
+			throw new ExpectedHostAnswer('Files are only available in a project folder.')
 		let real: string
 		try {
 			real = await realpath(project.view.path)
 		} catch {
-			throw new Error('This project folder is not available.')
+			throw new ExpectedHostAnswer('This project folder is not available.')
 		}
 		return [real, ...(project.view.path === real ? [] : [project.view.path])]
 	}
@@ -4563,7 +4617,7 @@ export class Operator {
 		path: string,
 		target: 'browser' | 'file-manager' | 'system',
 	): Promise<void> {
-		if (!this.openIn) throw new Error('Opening files is not available here.')
+		if (!this.openIn) throw new ExpectedHostAnswer('Opening files is not available here.')
 		if (target !== 'browser' && target !== 'file-manager' && target !== 'system')
 			throw new Error('That way of opening is not supported.')
 		const found = await resolveOutput(this.outputAccess(sessionId), path)
@@ -4581,7 +4635,7 @@ export class Operator {
 		target: OpenTarget,
 		line?: number,
 	): Promise<void> {
-		if (!this.openIn) throw new Error('Opening files is not available here.')
+		if (!this.openIn) throw new ExpectedHostAnswer('Opening files is not available here.')
 		if (target !== 'editor' && target !== 'file-manager' && target !== 'terminal')
 			throw new Error('That way of opening is not supported.')
 		const confined = await confineProjectPath(
@@ -4599,13 +4653,15 @@ export class Operator {
 	}
 	async archivedConversations(projectId: string): Promise<ConversationView[]> {
 		const project = this.project(projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (project.view.palId) return []
 		const client = this.archivedClient(project)
 		const rows = (await client.request('namzu/conversations/archived', {})) as unknown
 		if (!Array.isArray(rows)) throw new Error('Namzu returned an invalid archived list.')
 		if (this.projects.get(projectId) !== project || project.client !== client)
-			throw new Error('This project’s connection changed while reading archived conversations.')
+			throw new ExpectedHostAnswer(
+				'This project’s connection changed while reading archived conversations.',
+			)
 		const views: ConversationView[] = []
 		for (const row of rows as {
 			id?: unknown
@@ -4635,7 +4691,7 @@ export class Operator {
 		if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 400)
 			throw new Error('Invalid conversation.')
 		const projectId = this.archivedOwners.get(sessionId)
-		if (!projectId) throw new Error('Open the archived list first.')
+		if (!projectId) throw new ExpectedHostAnswer('Open the archived list first.')
 		const project = this.project(projectId)
 		const client = this.archivedClient(project)
 		const row = (await client.request('namzu/conversations/unarchive', {
@@ -4653,9 +4709,11 @@ export class Operator {
 			typeof row.updatedAt !== 'string'
 		)
 			throw new Error('Namzu returned an invalid restored conversation.')
-		if (this.closing) throw new Error('Namzu is closing.')
+		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 		if (this.projects.get(projectId) !== project || project.client !== client)
-			throw new Error('This project’s connection changed while restoring the conversation.')
+			throw new ExpectedHostAnswer(
+				'This project’s connection changed while restoring the conversation.',
+			)
 		this.archivedOwners.delete(sessionId)
 		this.removedConversations.delete(sessionId)
 		const view: ConversationView = {
@@ -4687,7 +4745,7 @@ export class Operator {
 	}
 	async newConversation(projectId: string): Promise<ConversationView> {
 		const project = this.project(projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		await this.assertSettingsUnchanged(project)
 		this.assertPalAdmission(project.view.palId)
 		const palId = project.view.palId
@@ -4746,10 +4804,10 @@ export class Operator {
 		if (this.unconnectedProject(projectId) || known?.view.status === 'error')
 			return { selected: 'namzu', locked: false, engines: [] }
 		const project = this.project(projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		const session = sessionId ? this.session(sessionId) : undefined
 		if (session && session.view.projectId !== projectId)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		if (session?.needsLoad) await this.reattach(session)
 		const assertCurrent = this.metadataRead(project, session)
 		const view = (await project.client.request(
@@ -4772,7 +4830,7 @@ export class Operator {
 	async selectHarness(sessionId: string, engine: HarnessView['selected']): Promise<HarnessView> {
 		const session = this.session(sessionId)
 		if (session.view.palId)
-			throw new Error('External engines are available in normal conversations only.')
+			throw new ExpectedHostAnswer('External engines are available in normal conversations only.')
 		if (!['namzu', 'codex-cli', 'claude-code'].includes(engine))
 			throw new Error('Namzu doesn’t know that assistant. Choose another one.')
 		if (
@@ -4781,7 +4839,7 @@ export class Operator {
 			session.queue.length ||
 			this.changingPlugins.has(sessionId)
 		)
-			throw new Error('Stop this reply before switching the assistant.')
+			throw new ExpectedHostAnswer('Stop this reply before switching the assistant.')
 		this.changingPlugins.add(sessionId)
 		session.selectionRevision = (session.selectionRevision ?? 0) + 1
 		session.selectionPending = true
@@ -4904,7 +4962,7 @@ export class Operator {
 		this.assertConversationAvailable(sessionId)
 		const existing = this.conversations.get(sessionId)
 		if (existing && existing.view.projectId !== projectId)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		if (existing && this.projects.get(projectId)?.view.status === 'error') {
 			this.attachmentPreviews.touch(sessionId)
 			return {
@@ -4921,7 +4979,7 @@ export class Operator {
 			assertCurrent()
 			this.assertConversationAvailable(sessionId)
 			const view = list.find((row) => row.id === sessionId)
-			if (!view) throw new Error('This conversation is no longer in this project.')
+			if (!view) throw new ExpectedHostAnswer('This conversation is no longer in this project.')
 			const history = (await project.client.request('namzu/conversations/history', {
 				sessionId,
 			})) as {
@@ -5007,7 +5065,7 @@ export class Operator {
 				(session.executionRevision ?? 0) !== executionRevision ||
 				session.running
 			)
-				throw new Error('This conversation changed while opening. Open it again.')
+				throw new ExpectedHostAnswer('This conversation changed while opening. Open it again.')
 			const attachmentIds = this.attachmentPreviews.forget(session.view.id)
 			if (attachmentIds.length)
 				this.emit({
@@ -5042,9 +5100,9 @@ export class Operator {
 	/** Readiness is separate from display; actions still perform their own fresh admission. */
 	async readyConversation(projectId: string, sessionId: string): Promise<void> {
 		const session = this.conversations.get(sessionId)
-		if (!session) throw new Error('Open this conversation first.')
+		if (!session) throw new ExpectedHostAnswer('Open this conversation first.')
 		if (session.view.projectId !== projectId)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		const project = this.project(projectId)
 		if (session.needsLoad) await this.reattach(session)
 		const assertCurrent = this.metadataRead(project, session)
@@ -5065,7 +5123,9 @@ export class Operator {
 			() => {
 				assertCurrent()
 				if ((session.executionRevision ?? 0) !== executionRevision || session.running)
-					throw new Error('This reply changed while it was loading. Open the conversation again.')
+					throw new ExpectedHostAnswer(
+						'This reply changed while it was loading. Open the conversation again.',
+					)
 			},
 		)
 		const reading = {
@@ -5102,7 +5162,7 @@ export class Operator {
 		await this.assertSettingsUnchanged(this.project(session.view.projectId))
 		if (session.reattaching) return await session.reattaching
 		const project = this.project(session.view.projectId)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		const client = session.client
 		const selectionRevision = session.selectionRevision ?? 0
 		const engine = requested?.engine ?? session.view.harness
@@ -5125,7 +5185,7 @@ export class Operator {
 			if ((session.selectionRevision ?? 0) !== selectionRevision)
 				throw new SupersededConversationSettingsError()
 			if (session.client !== client || project.view.status !== 'ready')
-				throw new Error('The connection changed while reopening this conversation.')
+				throw new ExpectedHostAnswer('The connection changed while reopening this conversation.')
 		}
 		const operation = (async () => {
 			if (session.hasPrompted) {
@@ -5289,7 +5349,7 @@ export class Operator {
 		const project = this.projects.get(projectId)
 		if (!project || project.view.status !== 'ready' || existsSync(project.view.path)) return
 		this.markFolderMissing(project)
-		throw new Error(project.view.error)
+		throw new ExpectedHostAnswer(project.view.error)
 	}
 	private markFolderMissing(project: Project): void {
 		project.view.missing = true
@@ -5313,7 +5373,7 @@ export class Operator {
 	async providers(id: string, sessionId?: string): Promise<ProviderView> {
 		const session = sessionId ? this.draftSession(sessionId) : undefined
 		if (session && session.view.projectId !== id)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		const known = this.projects.get(id)
 		if (this.unconnectedProject(id)) return { available: [], selected: null }
 		if (known?.view.status === 'error')
@@ -5350,10 +5410,10 @@ export class Operator {
 	async models(id: string, provider: string, sessionId?: string): Promise<ModelCatalogueView> {
 		const project = this.project(id)
 		if (typeof provider !== 'string' || !provider.trim() || provider.length > 400)
-			throw new Error('That AI service isn’t available.')
+			throw new ExpectedHostAnswer('That AI service isn’t available.')
 		const session = sessionId === undefined ? undefined : this.session(sessionId)
 		if (session && session.view.projectId !== id)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		// A stored list answers at once; the CLI is asked in the background, never awaited.
 		const stored = this.storedModels(project, session, provider)
 		if (stored) {
@@ -5548,7 +5608,7 @@ export class Operator {
 			throw new Error('Invalid model choice.')
 		const session = sessionId === undefined ? undefined : this.session(sessionId)
 		if (session && session.view.projectId !== id)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		if (session?.needsLoad) await this.reattach(session)
 		const assertCurrent = this.metadataRead(project, session)
 		const result = (await project.client.request('namzu/providers/settings', {
@@ -5561,10 +5621,10 @@ export class Operator {
 	}
 	async plugins(id: string, sessionId?: string): Promise<PluginInventoryView> {
 		const project = this.project(id)
-		if (!project.view.trusted) throw new Error('Trust this folder first.')
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		const session = sessionId === undefined ? undefined : this.session(sessionId)
 		if (session && session.view.projectId !== id)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		if (session?.needsLoad) await this.reattach(session)
 		const assertCurrent = this.metadataRead(project, session)
 		const result = (await project.client.request(
@@ -5586,7 +5646,7 @@ export class Operator {
 			session.permissions.size ||
 			this.changingPlugins.has(sessionId)
 		)
-			throw new Error('Stop this conversation’s active work before changing plugins.')
+			throw new ExpectedHostAnswer('Stop this conversation’s active work before changing plugins.')
 		if (
 			typeof name !== 'string' ||
 			!name.trim() ||
@@ -5618,7 +5678,7 @@ export class Operator {
 		)
 			throw new Error('Invalid model choice.')
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
-			throw new Error('Stop this conversation before changing its model.')
+			throw new ExpectedHostAnswer('Stop this conversation before changing its model.')
 		this.changingPlugins.add(sessionId)
 		session.selectionRevision = (session.selectionRevision ?? 0) + 1
 		session.selectionPending = true
@@ -5672,11 +5732,13 @@ export class Operator {
 	async selectAuto(sessionId: string): Promise<void> {
 		const session = this.session(sessionId)
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
-			throw new Error('Stop this conversation before changing its model.')
+			throw new ExpectedHostAnswer('Stop this conversation before changing its model.')
 		if (session.view.palId)
-			throw new Error('Auto is not available in a Pal conversation. A Pal keeps its own model.')
+			throw new ExpectedHostAnswer(
+				'Auto is not available in a Pal conversation. A Pal keeps its own model.',
+			)
 		if (session.view.harness !== undefined && session.view.harness !== 'namzu')
-			throw new Error('Auto works only with Namzu’s own assistant.')
+			throw new ExpectedHostAnswer('Auto works only with Namzu’s own assistant.')
 		this.changingPlugins.add(sessionId)
 		session.selectionRevision = (session.selectionRevision ?? 0) + 1
 		session.selectionPending = true
@@ -5719,9 +5781,9 @@ export class Operator {
 	addAttachments(ownerId: string, input: AttachmentInput[]): AttachmentView[] {
 		const projectId = this.attachmentProject(ownerId)
 		if (!this.project(projectId).view.trusted)
-			throw new Error('Trust this folder before attaching files.')
+			throw new ExpectedHostAnswer('Trust this folder before attaching files.')
 		if (!Array.isArray(input) || input.length > MAX_ATTACHMENT_COUNT)
-			throw new Error('Attach at most eight files.')
+			throw new ExpectedHostAnswer('Attach at most eight files.')
 		const incoming = input.map(admitAttachment)
 		const existing = [...this.attachmentFiles.values()].filter(
 			(file) => file.ownerId === ownerId && file.draft,
@@ -5735,7 +5797,9 @@ export class Operator {
 			retainedBytes + incoming.reduce((total, file) => total + file.view.size, 0) >
 			24 * 1024 * 1024
 		)
-			throw new Error('Attachment storage is full. Remove pending attachments before adding more.')
+			throw new ExpectedHostAnswer(
+				'Attachment storage is full. Remove pending attachments before adding more.',
+			)
 		for (const file of incoming)
 			this.attachmentFiles.set(file.view.id, { ...file, ownerId, draft: true })
 		this.persistDesktop()
@@ -5748,7 +5812,7 @@ export class Operator {
 	addRecording(ownerId: string, input: unknown): AttachmentView[] {
 		const projectId = this.attachmentProject(ownerId)
 		if (!this.project(projectId).view.trusted)
-			throw new Error('Trust this folder before attaching a recording.')
+			throw new ExpectedHostAnswer('Trust this folder before attaching a recording.')
 		const incoming = admitRecording(input)
 		const existing = [...this.attachmentFiles.values()].filter(
 			(file) => file.ownerId === ownerId && file.draft && !file.recording,
@@ -5763,7 +5827,7 @@ export class Operator {
 	async addChosenFiles(ownerId: string, paths: string[]): Promise<AttachmentView[]> {
 		this.attachmentProject(ownerId)
 		if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENT_COUNT)
-			throw new Error('Attach at most eight files.')
+			throw new ExpectedHostAnswer('Attach at most eight files.')
 		const files: AttachmentInput[] = []
 		for (const path of paths) files.push(await readChosenFile(path))
 		return this.addAttachments(ownerId, files)
@@ -5772,7 +5836,7 @@ export class Operator {
 		this.attachmentProject(ownerId)
 		const file = this.attachmentFiles.get(id)
 		if (!file || file.ownerId !== ownerId || !file.draft)
-			throw new Error('This attachment no longer belongs to this draft.')
+			throw new ExpectedHostAnswer('This attachment no longer belongs to this draft.')
 		this.attachmentFiles.delete(id)
 		this.persistDesktop()
 	}
@@ -5780,7 +5844,7 @@ export class Operator {
 		const projectId = this.attachmentProject(fromOwner)
 		const target = this.draftSession(toSessionId)
 		if (target.view.projectId !== projectId)
-			throw new Error('This conversation belongs to another project.')
+			throw new ExpectedHostAnswer('This conversation belongs to another project.')
 		const files = [...this.attachmentFiles.values()].filter(
 			(file) => file.ownerId === fromOwner && file.draft,
 		)
@@ -5795,11 +5859,12 @@ export class Operator {
 	private assertPalAdmission(palId?: string, computerWork = false): void {
 		if (!palId) return
 		this.assertPalAvailable(palId)
-		if (this.changingPals.has(palId)) throw new Error('Wait for this Pal’s changes to finish.')
+		if (this.changingPals.has(palId))
+			throw new ExpectedHostAnswer('Wait for this Pal’s changes to finish.')
 		if (computerWork && this.operatorComputers.has(palId))
-			throw new Error('Return this Pal computer’s control before sending a message.')
+			throw new ExpectedHostAnswer('Return this Pal computer’s control before sending a message.')
 		if (this.palRecords.get(palId)?.paused)
-			throw new Error('Resume this Pal before sending a message.')
+			throw new ExpectedHostAnswer('Resume this Pal before sending a message.')
 	}
 	private async liveInputStatus(
 		session: Conversation,
@@ -5813,7 +5878,9 @@ export class Operator {
 			8_000,
 		)
 		if (session.client !== client || session.runtimeSessionId !== runtimeId)
-			throw new Error('The conversation connection changed while sending. Your draft is retained.')
+			throw new ExpectedHostAnswer(
+				'The conversation connection changed while sending. Your draft is retained.',
+			)
 		const status = readLiveInputStatus(result)
 		if (scopeId && status.scopeId !== scopeId)
 			throw new Error('Namzu returned a different live input scope.')
@@ -5880,9 +5947,10 @@ export class Operator {
 	): Promise<'accepted' | 'queued'> {
 		const session = this.session(sessionId)
 		this.assertFolderPresent(session.view.projectId)
-		if (session.admitting) throw new Error('Wait for this conversation’s admission to finish.')
+		if (session.admitting)
+			throw new ExpectedHostAnswer('Wait for this conversation’s admission to finish.')
 		if (this.changingPlugins.has(sessionId))
-			throw new Error('Wait for this conversation’s settings change to finish.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s settings change to finish.')
 		if (
 			options !== undefined &&
 			(!options || typeof options !== 'object' || Array.isArray(options))
@@ -5908,7 +5976,7 @@ export class Operator {
 		)
 			throw new Error('Invalid attachments.')
 		if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 50_000)
-			throw new Error('Enter a message under 50,000 characters.')
+			throw new ExpectedHostAnswer('Enter a message under 50,000 characters.')
 		if (!session.running) await this.assertSettingsUnchanged(this.project(session.view.projectId))
 		if (
 			!session.running ||
@@ -5942,13 +6010,13 @@ export class Operator {
 				session.view.palId ||
 				(session.view.harness && session.view.harness !== 'namzu')
 			)
-				throw new Error('The running conversation changed. Your draft is retained.')
+				throw new ExpectedHostAnswer('The running conversation changed. Your draft is retained.')
 		}
 		const operation = (async (): Promise<'accepted' | 'queued'> => {
 			assertCurrent()
 			const waiting = session.queue.filter((item) => item.id !== fixedInputId)
 			if (waiting.length + (session.liveInputs?.size ?? 0) >= 20)
-				throw new Error('The message queue is full.')
+				throw new ExpectedHostAnswer('The message queue is full.')
 			const predecessors = [
 				...waiting.map((item) => item.id),
 				...[...(session.liveInputs?.values() ?? [])].map((item) => item.id),
@@ -6054,7 +6122,7 @@ export class Operator {
 				session.runtimeSessionId !== runtimeId ||
 				session.executionRevision !== revision
 			)
-				throw new Error(
+				throw new ExpectedHostAnswer(
 					'The conversation changed after live input admission. Its delivery is being reconciled.',
 				)
 			receipt.unknown = false
@@ -6097,10 +6165,11 @@ export class Operator {
 	send(sessionId: string, prompt: string, options?: DesktopSendOptions): void | Promise<void> {
 		const session = this.session(sessionId)
 		this.assertFolderPresent(session.view.projectId)
-		if (session.admitting) throw new Error('Wait for this conversation’s admission to finish.')
+		if (session.admitting)
+			throw new ExpectedHostAnswer('Wait for this conversation’s admission to finish.')
 		this.assertPalAdmission(session.view.palId)
 		if (this.changingPlugins.has(sessionId))
-			throw new Error('Wait for this conversation’s settings change to finish.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s settings change to finish.')
 		if (
 			options !== undefined &&
 			(!options || typeof options !== 'object' || Array.isArray(options))
@@ -6109,13 +6178,15 @@ export class Operator {
 		const ids = options?.attachmentIds ?? []
 		if (session.view.harness && session.view.harness !== 'namzu') {
 			if (ids.length)
-				throw new Error('This assistant can’t take attachments yet. Your draft is kept.')
+				throw new ExpectedHostAnswer(
+					'This assistant can’t take attachments yet. Your draft is kept.',
+				)
 			const supportedReviewModes =
 				session.view.harness === 'codex-cli'
 					? ['prompt', 'plan', 'accept-edits', 'auto', 'bypass', 'strict']
 					: ['prompt', 'plan']
 			if (options?.permissionMode && !supportedReviewModes.includes(options.permissionMode))
-				throw new Error(
+				throw new ExpectedHostAnswer(
 					session.view.harness === 'claude-code'
 						? 'This assistant only supports Ask first and Plan only. Pick one of those.'
 						: 'This assistant doesn’t support that approval choice. Pick another one.',
@@ -6134,7 +6205,7 @@ export class Operator {
 				!file.draft ||
 				(file.ownerId !== sessionId && file.ownerId !== `project:${session.view.projectId}`)
 			)
-				throw new Error('This attachment belongs to another draft.')
+				throw new ExpectedHostAnswer('This attachment belongs to another draft.')
 			return file
 		})
 		validateAttachmentBatch(files)
@@ -6142,7 +6213,7 @@ export class Operator {
 			files.some((file) => file.image || file.images?.length) &&
 			!session.client.supportsPromptAttachments()
 		)
-			throw new Error('Update Namzu to a version that can receive image attachments.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that can receive image attachments.')
 		if (
 			options?.effort !== undefined &&
 			(typeof options.effort !== 'string' ||
@@ -6161,9 +6232,9 @@ export class Operator {
 				(options?.permissionMode !== undefined && options.permissionMode !== 'prompt')) &&
 			!session.client.supportsPromptOptions()
 		)
-			throw new Error('Update Namzu to a version that can apply message settings.')
+			throw new ExpectedHostAnswer('Update Namzu to a version that can apply message settings.')
 		if (typeof prompt !== 'string' || (!prompt.trim() && !files.length) || prompt.length > 50_000)
-			throw new Error('Enter a message under 50,000 characters.')
+			throw new ExpectedHostAnswer('Enter a message under 50,000 characters.')
 		const pasted = readPastedRanges(options?.pasted, prompt)
 		const captured: PendingMessage = {
 			id: randomUUID(),
@@ -6178,7 +6249,7 @@ export class Operator {
 				: {}),
 		}
 		if (session.running) {
-			if (session.queue.length >= 20) throw new Error('The message queue is full.')
+			if (session.queue.length >= 20) throw new ExpectedHostAnswer('The message queue is full.')
 			for (const file of files) {
 				file.draft = false
 				file.ownerId = sessionId
@@ -6206,7 +6277,7 @@ export class Operator {
 					(session.selectionRevision ?? 0) !== selectionRevision ||
 					this.changingPlugins.has(sessionId)
 				)
-					throw new Error(
+					throw new ExpectedHostAnswer(
 						'This conversation’s settings changed during admission. Your draft is retained.',
 					)
 				if (status.closable && session.client.supportsAbandonPaused()) {
@@ -6226,11 +6297,11 @@ export class Operator {
 						(session.selectionRevision ?? 0) !== selectionRevision ||
 						this.changingPlugins.has(sessionId)
 					)
-						throw new Error(
+						throw new ExpectedHostAnswer(
 							'This conversation’s settings changed during admission. Your draft is retained.',
 						)
 				} else if (status.retry || status.notice || session.projection.reason === 'paused')
-					throw new Error(
+					throw new ExpectedHostAnswer(
 						status.notice ??
 							'This conversation has a paused reply. Try it again before you send a new message. Your draft is kept.',
 					)
@@ -6241,7 +6312,9 @@ export class Operator {
 			})
 		}
 		if (session.projection.reason === 'paused')
-			throw new Error('This reply is paused. Your draft is kept. Update Namzu to try it again.')
+			throw new ExpectedHostAnswer(
+				'This reply is paused. Your draft is kept. Update Namzu to try it again.',
+			)
 		this.admitMessage(session, captured)
 	}
 	private admitMessage(session: Conversation, captured: PendingMessage): void {
@@ -6306,13 +6379,15 @@ export class Operator {
 				'Namzu couldn’t check whether this reply can be tried again. Try again in a moment.',
 			)
 		if ((session.executionRevision ?? 0) !== executionRevision || session.running)
-			throw new Error('This reply changed while Namzu checked it. Open the conversation again.')
+			throw new ExpectedHostAnswer(
+				'This reply changed while Namzu checked it. Open the conversation again.',
+			)
 		if (
 			(session.selectionRevision ?? 0) !== selectionRevision ||
 			session.selectionPending ||
 			this.changingPlugins.has(session.view.id)
 		)
-			throw new Error(
+			throw new ExpectedHostAnswer(
 				'This conversation’s settings changed while Namzu checked it. Open the conversation again.',
 			)
 		if (
@@ -6415,8 +6490,9 @@ export class Operator {
 	): Promise<void> {
 		const session = this.session(sessionId)
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
-			throw new Error('Wait for this conversation’s active work to finish.')
-		if (!session.client.supportsTurnRetry()) throw new Error('Update Namzu to retry paused turns.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
+		if (!session.client.supportsTurnRetry())
+			throw new ExpectedHostAnswer('Update Namzu to retry paused turns.')
 		this.assertPalAdmission(session.view.palId, true)
 		if (
 			options !== undefined &&
@@ -6444,11 +6520,11 @@ export class Operator {
 				(session.selectionRevision ?? 0) !== selectionRevision ||
 				this.changingPlugins.has(sessionId)
 			)
-				throw new Error('This conversation’s settings changed during retry admission.')
+				throw new ExpectedHostAnswer('This conversation’s settings changed during retry admission.')
 			// A turn a tool paused for the person continues from the same checkpoint as a repeat does.
 			const resumable = status.retry ?? status.handoff
 			if (resumable?.turnId !== turnId || resumable.checkpointId !== checkpointId)
-				throw new Error(
+				throw new ExpectedHostAnswer(
 					status.notice ??
 						'This checkpoint is no longer available for retry. Open the conversation again.',
 				)
@@ -6528,7 +6604,8 @@ export class Operator {
 		options?: { alsoUndoLater?: boolean },
 	): Promise<DesktopUndoPreview> {
 		const session = this.session(sessionId)
-		if (!session.client.supportsTurnUndo()) throw new Error('Update Namzu to undo a reply.')
+		if (!session.client.supportsTurnUndo())
+			throw new ExpectedHostAnswer('Update Namzu to undo a reply.')
 		if (typeof turnId !== 'string' || !turnId || turnId.length > 200)
 			throw new Error('Invalid turn.')
 		if (
@@ -6553,7 +6630,7 @@ export class Operator {
 			session.client !== client ||
 			session.runtimeSessionId !== runtimeId
 		)
-			throw new Error('The connection changed while planning the undo. Try again.')
+			throw new ExpectedHostAnswer('The connection changed while planning the undo. Try again.')
 		const preview = readUndoPreview(result)
 		if (!preview) throw new Error('Namzu returned an invalid undo plan.')
 		return preview
@@ -6570,8 +6647,9 @@ export class Operator {
 	): Promise<DesktopUndoResult> {
 		const session = this.session(sessionId)
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
-			throw new Error('Wait for this conversation’s active work to finish.')
-		if (!session.client.supportsTurnUndo()) throw new Error('Update Namzu to undo a reply.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
+		if (!session.client.supportsTurnUndo())
+			throw new ExpectedHostAnswer('Update Namzu to undo a reply.')
 		this.assertPalAdmission(session.view.palId, true)
 		if (
 			typeof turnId !== 'string' ||
@@ -6610,7 +6688,7 @@ export class Operator {
 				(session.selectionRevision ?? 0) !== selectionRevision ||
 				this.changingPlugins.has(sessionId)
 			)
-				throw new Error('This conversation’s settings changed during undo admission.')
+				throw new ExpectedHostAnswer('This conversation’s settings changed during undo admission.')
 			const resolutions = options?.resolutions
 				? Object.fromEntries(Object.entries(options.resolutions))
 				: undefined
@@ -6743,7 +6821,7 @@ export class Operator {
 	}
 	private draftSession(sessionId: string): Conversation {
 		const session = this.conversations.get(sessionId)
-		if (!session) throw new Error('Open this conversation first.')
+		if (!session) throw new ExpectedHostAnswer('Open this conversation first.')
 		return session
 	}
 	private draftOwner(ownerId: string): {
@@ -6995,13 +7073,15 @@ export class Operator {
 	saveDraft(sessionId: string, draft: string): void {
 		const session = this.draftOwner(sessionId)
 		if (typeof draft !== 'string' || draft.length > 50_000)
-			throw new Error('Keep this draft under 50,000 characters.')
+			throw new ExpectedHostAnswer('Keep this draft under 50,000 characters.')
 		const otherCharacters = [...this.conversations.values(), ...this.projectDrafts.values()].reduce(
 			(total, item) => total + (item === session ? 0 : item.draft.length),
 			0,
 		)
 		if (otherCharacters + draft.length > 1_000_000)
-			throw new Error('Draft storage is full. Send or clear another draft before writing more.')
+			throw new ExpectedHostAnswer(
+				'Draft storage is full. Send or clear another draft before writing more.',
+			)
 		session.draft = draft
 		const conversation = this.conversations.get(sessionId)
 		if (conversation) conversation.draftRevision = (conversation.draftRevision ?? 0) + 1
@@ -7355,14 +7435,15 @@ export class Operator {
 	 */
 	async sendNow(sessionId: string, itemId?: string): Promise<void> {
 		const session = this.session(sessionId)
-		if (session.admitting) throw new Error('Wait for this conversation’s admission to finish.')
+		if (session.admitting)
+			throw new ExpectedHostAnswer('Wait for this conversation’s admission to finish.')
 		if (itemId !== undefined) {
 			// A message the reply already has, or is being handed, has nothing left to do.
 			if ((session.liveInputs?.has(itemId) || session.takingIn?.has(itemId)) && session.running)
 				return
 			const index = session.queue.findIndex((item) => item.id === itemId)
 			if (index < 0 && !session.liveInputs?.has(itemId))
-				throw new Error('This message has already started or was removed.')
+				throw new ExpectedHostAnswer('This message has already started or was removed.')
 		}
 		if (session.running) {
 			const taking = this.takeIntoReply(session, itemId)
@@ -7383,7 +7464,7 @@ export class Operator {
 		if (!session.running) {
 			const next = session.queue[0]
 			if (!next || next.uncertainLiveInput)
-				throw new Error('This message has already started or was removed.')
+				throw new ExpectedHostAnswer('This message has already started or was removed.')
 			this.assertPalAdmission(session.view.palId)
 			session.queue.shift()
 			this.startRun(session, next)
@@ -7447,13 +7528,16 @@ export class Operator {
 	takeQueued(sessionId: string, itemId?: string): string | null {
 		const session = this.session(sessionId)
 		if (session.draft.length > 0 || this.attachments(sessionId).length > 0)
-			throw new Error('Send or clear your current draft before editing a queued message.')
+			throw new ExpectedHostAnswer(
+				'Send or clear your current draft before editing a queued message.',
+			)
 		const index =
 			itemId === undefined
 				? session.queue.length - 1
 				: session.queue.findIndex((item) => item.id === itemId)
 		if (index < 0) {
-			if (itemId !== undefined) throw new Error('This message has already started or was removed.')
+			if (itemId !== undefined)
+				throw new ExpectedHostAnswer('This message has already started or was removed.')
 			return null
 		}
 		const prompt = session.queue[index]?.prompt ?? null
@@ -7477,7 +7561,7 @@ export class Operator {
 	reopenLastMessage(sessionId: string): { text: string; attachments: AttachmentView[] } {
 		const session = this.session(sessionId)
 		if (session.running || (session.admitting && !this.continuing.has(sessionId)))
-			throw new Error('Wait for this conversation’s active work to finish.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
 		const last = this.lastUserMessage(session)
 		return this.putBack(sessionId, last, this.restorableFiles(sessionId, last))
 	}
@@ -7485,7 +7569,7 @@ export class Operator {
 		const last = [...session.projection.messages]
 			.reverse()
 			.find((message) => message.role === 'user')
-		if (!last) throw new Error('This conversation has no message to put back.')
+		if (!last) throw new ExpectedHostAnswer('This conversation has no message to put back.')
 		return last
 	}
 	/** The message's own files, checked against what the composer already holds. */
@@ -7518,15 +7602,17 @@ export class Operator {
 	async stopHandoff(sessionId: string): Promise<void> {
 		const session = this.session(sessionId)
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
-			throw new Error('Wait for this conversation’s active work to finish.')
-		if (!session.client.supportsAbandonPaused()) throw new Error('Update Namzu to stop this turn.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
+		if (!session.client.supportsAbandonPaused())
+			throw new ExpectedHostAnswer('Update Namzu to stop this turn.')
 		this.assertPalAdmission(session.view.palId, true)
 		const admission = Symbol('stop admission')
 		session.admitting = admission
 		try {
 			await this.reattach(session)
 			const status = await this.refreshRetry(session)
-			if (!status.handoff) throw new Error('This conversation is not waiting for you any more.')
+			if (!status.handoff)
+				throw new ExpectedHostAnswer('This conversation is not waiting for you any more.')
 			await session.client.request('namzu/sessions/abandon-paused', {
 				sessionId: session.runtimeSessionId,
 				turnId: status.handoff.turnId,
@@ -7548,9 +7634,9 @@ export class Operator {
 	): Promise<{ text: string; attachments: AttachmentView[] }> {
 		const session = this.session(sessionId)
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
-			throw new Error('Wait for this conversation’s active work to finish.')
+			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
 		if (!session.client.supportsAbandonPaused())
-			throw new Error('Update Namzu to continue without this reply.')
+			throw new ExpectedHostAnswer('Update Namzu to continue without this reply.')
 		// Taken before the turn closes: closing drops the message from the transcript.
 		const last = this.lastUserMessage(session)
 		const files = this.restorableFiles(sessionId, last)
@@ -7578,17 +7664,17 @@ export class Operator {
 	updateQueued(sessionId: string, itemId: string, prompt: string): void {
 		const session = this.session(sessionId)
 		if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 50_000)
-			throw new Error('Enter a message under 50,000 characters.')
+			throw new ExpectedHostAnswer('Enter a message under 50,000 characters.')
 		const item = session.queue.find((entry) => entry.id === itemId)
 		if (!item || item.uncertainLiveInput)
-			throw new Error('This message has already started or was removed.')
+			throw new ExpectedHostAnswer('This message has already started or was removed.')
 		item.prompt = prompt
 		this.state(session)
 	}
 	removeQueued(sessionId: string, itemId: string): void {
 		const session = this.session(sessionId)
 		const index = session.queue.findIndex((item) => item.id === itemId)
-		if (index < 0) throw new Error('This message has already started or was removed.')
+		if (index < 0) throw new ExpectedHostAnswer('This message has already started or was removed.')
 		for (const file of session.queue[index]?.files ?? []) this.attachmentFiles.delete(file.view.id)
 		session.queue.splice(index, 1)
 		this.state(session)
@@ -7672,7 +7758,7 @@ export class Operator {
 			!session.permissions.has(requestId) ||
 			!session.running
 		)
-			throw new Error('This question is no longer open.')
+			throw new ExpectedHostAnswer('This question is no longer open.')
 		await session.client.request(
 			ANSWER_QUESTION_METHOD,
 			{
@@ -7696,10 +7782,10 @@ export class Operator {
 		// A question has its own answer; a yes or a no from a card, the pill or a mode change
 		// is never an answer to it.
 		if (this.questionRequests.has(requestId))
-			throw new Error('This is a question; answer it with its own card.')
+			throw new ExpectedHostAnswer('This is a question; answer it with its own card.')
 		const wireId = session.permissions.get(requestId)
 		if (wireId === undefined || !session.running)
-			throw new Error('This approval is no longer pending.')
+			throw new ExpectedHostAnswer('This approval is no longer pending.')
 		session.permissions.delete(requestId)
 		const appRequest = this.appRequests.get(requestId)
 		this.appRequests.delete(requestId)
