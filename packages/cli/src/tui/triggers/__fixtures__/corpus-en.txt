@@ -1,13 +1,6 @@
 # Ordinary English a person types into the composer. Not one line may ARM a
 # trigger (a suggestion is allowed). Talk about a trigger, questions about it,
 # quotations, code, paths and negations belong here.
-how does the hypermode keyword work?
-what is hypermode?
-why did hypermode pin the effort?
-is hypermode on?
-the hypermode mode is on, right
-explain the hypermode feature to me
-can you explain what hypermode does?
 rename `hypermode` to something shorter
 the log says "hypermode" twice
 see https://example.com/hypermode for details

@@ -36,6 +36,10 @@ describe('a turn that works with delegated work', () => {
 		expect(delegationIsBusy({ ...idle, liveAgents: 1 })).toBe(true)
 		expect(delegationIsBusy({ ...idle, runningWorkflows: 1 })).toBe(true)
 	})
+	it('is busy on a turn whose keyword opted into the workflow tool', () => {
+		expect(delegationIsBusy({ ...idle, keyword: true })).toBe(true)
+		expect(delegationIsBusy({ ...idle, keyword: false })).toBe(false)
+	})
 })
 
 function fakeTool(name: string): ToolDefinition {

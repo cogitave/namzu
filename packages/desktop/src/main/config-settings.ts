@@ -12,6 +12,7 @@ import {
 	widenedConfirmation,
 	widensList,
 } from '../shared/config-settings-values.js'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { FolderAccessTokens } from './folder-access.js'
 
 export interface ConfigSettingsDeps {
@@ -142,7 +143,8 @@ export class ConfigSettings {
 					message: confirmationSentence(entry, current, change.value),
 				}
 			}
-			if (!this.tokens.redeem(token, windowId, key)) throw new Error('The confirmation expired.')
+			if (!this.tokens.redeem(token, windowId, key))
+				throw new ExpectedHostAnswer('The confirmation expired.')
 		}
 		return { status: 'saved', view: await this.deps.write(change.path, change.value) }
 	}

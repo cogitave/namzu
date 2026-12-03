@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ExpectedHostAnswer } from '../../shared/expected-host-answer.js'
 import {
 	type ChooserAnswer,
 	type ChooserInit,
@@ -264,6 +265,8 @@ describe('review, send and discard', () => {
 		expect(sent.composerText).toBe(DEFAULT_CLOSING)
 		expect(t.notices.slice(before)).toContainEqual({ type: 'review-closed', reason: 'sent' })
 		expect(() => t.controller.send(undefined)).toThrow(RECORDING_WORDS.expired)
+		// The refusal crosses the window boundary as an expected answer, not as a logged fault.
+		expect(() => t.controller.send(undefined)).toThrow(ExpectedHostAnswer)
 	})
 
 	it('carries the person’s note, and the save instruction stays', async () => {
