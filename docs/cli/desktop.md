@@ -891,6 +891,49 @@ reason. Only the main process's typed selection invalidation receives this
 classification; connection, project, authorization and provider failures remain
 errors, including wire errors with a matching name or message.
 
+An expected condition that the person is told in words (a conversation that moved or changed, a
+tab not open here, a project not yet trusted, a window that is closing, a Pal that is busy with a change)
+is thrown by the main process as `ExpectedHostAnswer` (`src/shared/expected-host-answer.ts`). The handler
+wrapper answers it as an envelope `{ __namzuExpectedHostAnswer: true, message }` instead of rejecting,
+so Electron prints no "Error occurred in handler" line, and the preload turns the envelope back into an
+`Error` with the same message, so the renderer code and the sentence do not change. The diagnostics file
+records it as `ipc_expected` at INFO. A real fault (an unreadable engine answer, a disk error, a
+malformed request) is still a plain `Error`, still rejects and is still logged as `ipc_failed`; the
+end-to-end log check stays strict about it. An end-to-end test (`e2e/ipc-expected-answers.test.mjs`)
+proves it through the real `ipcMain.handle`: two refusals reach the window with their usual sentence and no
+handler-error line, the diagnostics file holds `ipc_expected` for each, and a malformed request still
+rejects and is still logged.
+
+Answered as an expected condition: the conversation, project, Pal and attachment state refusals in the
+operator ("Open this conversation first.", "Trust this folder first.", "Wait for this Pal's changes to
+finish.", "That conversation is not open.", "Stop this conversation's active work before ..."); the
+workspace refusals while a tab moves or a window closes; every confirmation that expired; the Pal
+communication refresh prompts; the terminal ones ("That terminal is not open."); a folder that has gone;
+the limits a person reaches in normal use (a message that is too long, a full queue or draft store, more
+than eight attachments, a file that is empty, too big or cannot be attached); what this computer lacks
+(no editor, browser pane, terminal or program for a file); a Pal computer's setup preconditions; a
+project that is still connecting or has background work when it is removed; the voice and listening
+preconditions (consent, setup, a closed session); and a missing engine capability ("Update Namzu ...").
+Two cases that look alike are kept apart. The recording sheet's Send after its recording expired or was
+discarded ("Your recording expired before it was sent. Record again.") and a second start while one runs
+("A recording is already running.") answer as expected conditions; the recording's own faults still fail:
+a picture that cannot be taken (`The screen could not be captured.`, which the recorder counts and reports
+as "Screenshots are failing." after three in a row, so no handler sees it), a window that cannot be hidden
+from the pictures (returned to the chooser as its failed answer) and a malformed `recordingStart` request
+("Invalid recording request."). A reply that was replaced while it waited to start ("Speech request was
+superseded.", from `localSpeechSpeak`) answers as an expected condition; the window already drops it, and the
+install errors that `local-speech.ts` compares are matched by the shared constants `VOICE_NEEDS_PYTHON` and
+`VOICE_PARTIAL_FILES`, not by loose text. The engine-update check under `src/main/kernel/` never rejects (it
+returns a `CheckResult`), and the extension page bridge answers the page itself, so neither reaches a
+registered handler.
+
+Still rejects, and is still logged: input and ownership checks ("Invalid ...", "Unknown ...", a window
+acting on something that is not its own), an answer from the engine this app cannot read, an engine action
+that was not confirmed or a failed read or write (the saved-data validation, a trusted-folders list that cannot
+be read or written, a voice download or removal that fails, the operating system failing to open a folder or
+page), and storage faults. A trusted-folders list another window is saving, and removing the voice while it is
+still downloading, answer as expected conditions.
+
 Each file is bounded to 512 KiB; rotation retains one previous file. A burst
 above 200 records of one event per second produces one rate-limit record, then resumes in
 the next second. Files/directories request owner-only POSIX permissions;
