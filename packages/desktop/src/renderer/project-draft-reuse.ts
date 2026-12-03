@@ -46,3 +46,32 @@ export function emptyProjectConversation(
 	}
 	return best?.id
 }
+
+/**
+ * Makes a project's first conversation and hands it to `arrive`, with sending held for the whole
+ * time. The composer would otherwise be usable while the conversation is made, and a message sent
+ * in that gap makes its own conversation, so the landing would put the empty one in front of it
+ * (and of any permission card it asks for). `hold(true)` is set before the conversation is asked
+ * for and `hold(false)` after it arrived or failed; when a newer navigation took over, that
+ * navigation owns the hold and nothing here touches it.
+ */
+export async function landWithSendHeld<T>({
+	hold,
+	current,
+	make,
+	arrive,
+}: {
+	hold: (held: boolean) => void
+	current: () => boolean
+	make: () => Promise<T>
+	arrive: (made: T) => void
+}): Promise<void> {
+	hold(true)
+	try {
+		const made = await make()
+		if (!current()) return
+		arrive(made)
+	} finally {
+		if (current()) hold(false)
+	}
+}

@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { join, relative as relativePath, sep } from 'node:path'
 import { hostGitEnv } from '@namzu/sdk'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type {
 	ProjectChangeFile,
 	ProjectChangesView,
@@ -314,7 +315,7 @@ export function createProjectCompare(options: { run?: GitBytes } = {}) {
 			return { from: point }
 		}
 		const full = await optional(['rev-parse', '--verify', '-q', `${base.sha}^{commit}`], cwd)
-		if (!full) throw new Error('That commit was not found.')
+		if (!full) throw new ExpectedHostAnswer('That commit was not found.')
 		const parent = await optional(['rev-parse', '--verify', '-q', `${full}^`], cwd)
 		return { from: parent ? `${full}^` : EMPTY_TREE, to: full }
 	}
@@ -522,7 +523,8 @@ export function createProjectCompare(options: { run?: GitBytes } = {}) {
 			}
 		}
 		if (before.tooLarge) return { before: null, after: null, binary: false, truncated: true }
-		if (before.bytes === null && after === null) throw new Error('That file was not found.')
+		if (before.bytes === null && after === null)
+			throw new ExpectedHostAnswer('That file was not found.')
 		const sides = [before.bytes, after].map((bytes) => (bytes === null ? null : decodeText(bytes)))
 		if (sides.some((side) => side !== null && 'binary' in side))
 			return { before: null, after: null, binary: true, truncated: false }

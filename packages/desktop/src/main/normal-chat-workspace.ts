@@ -1,5 +1,6 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 
 const MARKER = '{"version":1,"kind":"namzu-desktop-chat"}\n'
 const samePath = (a: string, b: string) =>
@@ -12,7 +13,9 @@ async function checked(directory: string): Promise<void> {
 		entry.isSymbolicLink() ||
 		!samePath(await realpath(directory), directory)
 	)
-		throw new Error('The normal chat workspace was redirected. Choose a project instead.')
+		throw new ExpectedHostAnswer(
+			'The normal chat workspace was redirected. Choose a project instead.',
+		)
 	const marker = join(directory, '.desktop-chat.json')
 	const file = await lstat(marker)
 	if (

@@ -1,3 +1,4 @@
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { DesktopSettings } from '../shared/settings-protocol.js'
 import type {
 	TerminalAttachResult,
@@ -257,7 +258,9 @@ export class TerminalHub {
 		)
 		const { project, connection } = await this.options.projectHost(request.projectId)
 		if (!connection.supportsTerminals())
-			throw new Error('This project runs a Namzu runtime that has no terminals. Update Namzu.')
+			throw new ExpectedHostAnswer(
+				'This project runs a Namzu runtime that has no terminals. Update Namzu.',
+			)
 		let launch: TerminalLaunch
 		let omitted: string[] = []
 		let release: (() => void) | undefined
@@ -315,7 +318,9 @@ export class TerminalHub {
 	}): Promise<TerminalOpenResult> {
 		const { project, connection } = await this.options.projectHost(input.projectId)
 		if (!connection.supportsTerminals())
-			throw new Error('This project runs a Namzu runtime that has no terminals. Update Namzu.')
+			throw new ExpectedHostAnswer(
+				'This project runs a Namzu runtime that has no terminals. Update Namzu.',
+			)
 		return this.spawn({
 			project,
 			connection,
@@ -351,7 +356,8 @@ export class TerminalHub {
 		)
 		const client = this.clientFor(connection)
 		const status = await client.status()
-		if (!status.available) throw new Error(status.reason ?? 'Terminals are not available here.')
+		if (!status.available)
+			throw new ExpectedHostAnswer(status.reason ?? 'Terminals are not available here.')
 		const info = await client.create({
 			cwd: project.path,
 			command: launch.command,
@@ -485,7 +491,7 @@ export class TerminalHub {
 			data.length > TERMINAL_VIEW_LIMITS.maxWrite
 		)
 			throw new Error('Invalid terminal input.')
-		if (!entry.client || !entry.hostId) throw new Error(ENDED_TERMINAL)
+		if (!entry.client || !entry.hostId) throw new ExpectedHostAnswer(ENDED_TERMINAL)
 		entry.lastInputAt = this.options.clock.now()
 		await entry.client.write(entry.hostId, id, data)
 	}
@@ -526,7 +532,7 @@ export class TerminalHub {
 		const entry = this.get(tabId)
 		const id = viewer(viewerId)
 		if (entry.viewers.get(id) !== windowId)
-			throw new Error('This window has not opened that terminal.')
+			throw new ExpectedHostAnswer('This window has not opened that terminal.')
 		return { entry, id }
 	}
 
@@ -572,7 +578,7 @@ export class TerminalHub {
 	private get(tabId: string): Entry {
 		terminalHostId(tabId)
 		const entry = this.entries.get(tabId)
-		if (!entry) throw new Error('That terminal is not open.')
+		if (!entry) throw new ExpectedHostAnswer('That terminal is not open.')
 		return entry
 	}
 

@@ -7,6 +7,7 @@ import {
 	readUserMcpServerChange,
 	startsNewCommand,
 } from '../shared/config-lists-protocol.js'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { FolderAccessTokens } from './folder-access.js'
 
 export interface UserMcpServersDeps {
@@ -58,7 +59,8 @@ export class UserMcpServers {
 					message: commandConfirmation(change),
 				}
 			}
-			if (!this.tokens.redeem(token, windowId, key)) throw new Error('The confirmation expired.')
+			if (!this.tokens.redeem(token, windowId, key))
+				throw new ExpectedHostAnswer('The confirmation expired.')
 		}
 		return { status: 'saved', view: await this.deps.save(change, false) }
 	}
