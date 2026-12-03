@@ -1988,13 +1988,22 @@ writer of Namzu's own (`packages/cli/src/tui/paint/`) that sits between the rend
   could erase them (a region taller than the new height, or a cursor that was not on the bottom row, as in
   xterm.js, which keeps its blank rows). So once the size has settled, Namzu asks the terminal where its cursor is
   (`ESC [ 6 n`, answered on the input and removed from what the message box reads; the answer is expected only
-  while the question is open, so a modified F3 is never taken for it) and counts the rows of the old region
+  while the question is open and for one second (`LATE_REPLY_MS`, five times the wait, counted on the monotonic
+  clock) after it was given up on, so a slow answer is dropped rather than typed and a modified F3 (`ESC [ 1 ; 5 R`)
+  is a key again on a terminal that never answers) and counts the rows of the old region
   that are still on screen from that row. The rows that went up stay where they are, and the lines of the new
   frame that say the same words as those rows (matched by words, because the new frame is wrapped again for the
   new width, and with a rule of any length counting as a rule) are not written a second time, so a line that was
   only partly pushed up (the one-time model-window notice, say) is in the buffer once. A terminal that does not answer within 200 ms
   (`CURSOR_WAIT_MS`) is drawn for as if the cursor were on the bottom row, which was the behaviour before the
-  question existed; nothing waits on the answer except the redraw itself, and input is never held.
+  question existed; nothing waits on the answer except the redraw itself, and input is never held. Two limits are
+  plain. The answer is a row number, so a terminal that does not reflow (its rows stay as they were) reports the same
+  row as a reflowing one whose region starts at the top, and Namzu cannot tell them apart; it reads the answer as
+  coming from a reflowing terminal; the cursor never goes up more rows than the terminal reported above it, and
+  no line is left out of the redraw unless its words are the words of rows now in scrollback. And rows a terminal already holds in scrollback are not unwrapped when the pane grows again: a
+  rule drawn 100 columns wide and pushed up at 40 stays there as the pieces it was wrapped into (shrink, grow, shrink
+  leaves a few rule-shaped rows in scrollback, as it did before the question existed). The screen shows one rule above
+  and one below the message box, and the notice and the reply once.
 - **A conversation replaced in place is passed through, then drawn under.** `/resume`, `/clear` and `/new` have
   the renderer clear the terminal and write the conversation again. That block is written as it came, except that
   the rows on the screen are pushed up into the scrollback first and only the screen is cleared (the sequence that

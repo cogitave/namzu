@@ -19,6 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 const BIN = join(here, '..', '..', '..', 'dist', 'bin.js')
 const MODEL = 'resize-model-1'
 const REPLY = 'RESIZE-REPLY-OK'
+/** The narrowest pane whose footer still has room for the model name (the row drops it by design below). */
+const MODEL_FITS_FROM = 36
 const GUESS = 'The window for this model is a guess'
 let binding = true
 try {
@@ -199,7 +201,8 @@ function drawnFor(cols: number) {
 			[...top].length === [...bottom].length &&
 			lines.every((line) => [...line].length <= cols) &&
 			footer !== undefined &&
-			footer.includes(MODEL)
+			// The footer is cut to the pane: below this width the model name does not fit and is left out.
+			(cols < MODEL_FITS_FROM || footer.includes(MODEL))
 		)
 	}
 }
@@ -263,6 +266,71 @@ describe.skipIf(!binding || process.platform === 'win32')(
 			},
 			90_000,
 		)
+		// Narrow panes: the footer legitimately loses the model name, and the frame is still redrawn whole.
+		it.each([
+			{ name: '100 to 30 columns', start: 100, steps: [30] },
+			{ name: '120 to 20 columns', start: 120, steps: [20] },
+			{ name: '80 to 50 to 120 to 33 columns', start: 80, steps: [50, 120, 33] },
+		])(
+			'redraws the frame at narrow widths: $name',
+			async ({ start, steps }) => {
+				const { screenHas, resize } = await launch(start, 'scrollback')
+				await screenHas(drawnFor(start))
+				for (const cols of steps) {
+					resize(cols)
+					const lines = await screenHas(drawnFor(cols))
+					expect(
+						Math.max(...lines.map((line) => [...line].length)),
+						`${cols} columns`,
+					).toBeLessThanOrEqual(cols)
+					expect(
+						lines.filter((line) => /^\s*─{3,}\s*$/u.test(line)).length,
+						`${cols} columns: two rules around the message box`,
+					).toBe(2)
+				}
+			},
+			90_000,
+		)
+		// Shrink, grow, shrink. Rows the terminal already holds in scrollback are not unwrapped by it when the pane
+		// widens again, so a wide rule pushed up at 40 columns stays there as the pieces it was wrapped into: the
+		// buffer holds more rule-shaped rows than the two around the message box. That is the same on the code before
+		// the cursor question existed; what is pinned is the screen the person looks at.
+		it('shows one pair of rules, the notice and the reply once after shrink, grow, shrink', async () => {
+			const { screenHas, resize, type, history } = await launch(100, 'scrollback')
+			await screenHas(drawnFor(100))
+			type('hello')
+			await screenHas((lines) => lines.some((line) => line.includes('hello')))
+			type('\r')
+			await screenHas(
+				(lines) =>
+					lines.some((line) => line.includes(REPLY)) &&
+					lines.some((line) => line.includes(GUESS)) &&
+					drawnFor(100)(lines),
+			)
+			for (const cols of [40, 100, 44]) {
+				resize(cols)
+				const lines = await screenHas(drawnFor(cols))
+				expect(
+					Math.max(...lines.map((line) => [...line].length)),
+					`${cols} columns`,
+				).toBeLessThanOrEqual(cols)
+				// The screen: the message box has one rule above and one below it.
+				const rows = lines.map((line) => /^\s*─{3,}\s*$/u.test(line))
+				const box = lines.findIndex((line) => line.startsWith('❯'))
+				expect(rows.filter(Boolean).length, `${cols} columns: rules on screen`).toBe(2)
+				expect(rows[box - 1], `${cols} columns: a rule above the box`).toBe(true)
+				expect(rows[box + 1], `${cols} columns: a rule below the box`).toBe(true)
+				const whole = history()
+				expect(
+					whole.filter((row) => row.includes(GUESS.slice(0, 24))).length,
+					`${cols} columns: the notice`,
+				).toBe(1)
+				expect(
+					whole.filter((row) => row.includes(REPLY)).length,
+					`${cols} columns: the reply`,
+				).toBe(1)
+			}
+		}, 90_000)
 		// A terminal that never says where its cursor is: the redraw does not wait on it past its bound, and what is
 		// typed meanwhile reaches the message box (and the unanswered question is never typed into it).
 		it('redraws after a shrink and keeps taking input when the terminal never answers the cursor question', async () => {

@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { askCursorRow, cursorReplyExpected } from './paint/cursor-report.js'
+import { LATE_REPLY_MS, askCursorRow, cursorReplyExpected } from './paint/cursor-report.js'
 import {
 	ANSWER_HOLD_MS,
 	CURSOR_HOLD_MS,
@@ -187,6 +187,31 @@ describe('the cursor position answer', () => {
 		const r = reader()
 		r.send(`${ESC}[1;5R${ESC}[12;1R`)
 		expect(r.text).toBe(`${ESC}[1;5R${ESC}[12;1R`)
+	})
+
+	it('is dropped inside the grace after the asker gave up, and a key again once the grace has passed', () => {
+		vi.useRealTimers()
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+		const giveUp = askCursorRow(
+			() => undefined,
+			() => undefined,
+		)
+		giveUp()
+		const r = reader()
+		vi.advanceTimersByTime(LATE_REPLY_MS - 1)
+		// A slow answer: taken, never typed.
+		r.send(`a${ESC}[12;1Rb`)
+		expect(r.text).toBe('ab')
+		// The terminal stayed silent: an abandoned question stops being expected after the grace.
+		askCursorRow(
+			() => undefined,
+			() => undefined,
+		)()
+		vi.advanceTimersByTime(LATE_REPLY_MS)
+		expect(cursorReplyExpected()).toBe(false)
+		// Shift+F3, Ctrl+F3 and a read ending in a cut sequence are keys, with no hold.
+		r.send(`${ESC}[1;2R${ESC}[1;5R${ESC}[3`)
+		expect(r.text).toBe(`ab${ESC}[1;2R${ESC}[1;5R${ESC}[3`)
 	})
 
 	it('waits for the rest of an answer cut in two, and lets the bytes go if it never comes', () => {

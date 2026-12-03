@@ -68,6 +68,7 @@ class Tty extends EventEmitter {
 		public columns: number,
 		public rows: number,
 		convertEol = false,
+		reflow = true,
 	) {
 		super()
 		this.term = new Terminal({
@@ -76,6 +77,8 @@ class Tty extends EventEmitter {
 			scrollback: 500,
 			convertEol,
 			allowProposedApi: true,
+			// A terminal that keeps its rows as they were when the width changes (xterm.js does not reflow for this one).
+			...(reflow ? {} : { windowsPty: { backend: 'winpty' as const } }),
 		})
 	}
 	write = (chunk: string, cb?: () => void): boolean => {
@@ -928,6 +931,35 @@ describe('a resize', () => {
 			clock.advance(RESIZE_HOLD_MS)
 			expect(asked[1]?.gaveUp).toBe(false)
 		})
+	})
+
+	it('a terminal that does not reflow keeps every row, once, when the cursor report cannot tell it from one that does', async () => {
+		const tty = new Tty(40, 14, false, false)
+		const clock = fakeClock()
+		const paint = createLivePaint(tty as unknown as NodeJS.WriteStream, {
+			timers: { now: clock.now, set: clock.set, clear: clock.clear },
+			process: null,
+			// The terminal answers from its own buffer, as a real one does.
+			locateCursor: (done) => {
+				done(tty.term.buffer.active.cursorY)
+				return () => undefined
+			},
+		})
+		const out = paint.stream
+		const frame = `${['alpha one', 'beta two', 'gamma three', 'delta four'].map((t) => `${t} ${'.'.repeat(24)}`).join('\n')}\n`
+		inkFrame(out, frame, 0)
+		out.on('resize', () => inkFrame(out, frame, 4))
+		tty.resize(20, 14)
+		clock.advance(RESIZE_SETTLE_MS + RESIZE_HOLD_MS)
+		const screen = await tty.screen()
+		// The region starts at the top, so the report (row 4) is the same as a reflowing terminal's that pushed rows up:
+		// the program cannot tell them apart, and either way every line is on screen once.
+		for (const word of ['alpha', 'beta', 'gamma', 'delta'])
+			expect(
+				screen.filter((row) => row.includes(word)),
+				word,
+			).toHaveLength(1)
+		paint.dispose()
 	})
 
 	it('a frame waiting its turn is not painted while the size is still moving', async () => {
