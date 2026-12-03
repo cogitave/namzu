@@ -384,6 +384,7 @@ import { admitGoalRound } from '../rounds/goal-admission.js'
 import {
 	approveGatesCommand,
 	goalApprovalRefusedForModel,
+	goalGateShortKey,
 	isGoalApproveGatesLine,
 	isGoalGateListApproved,
 } from '../rounds/goal-gate-approval.js'
@@ -16634,6 +16635,7 @@ function AppBody({
 											namzuHome: resolveNamzuHome(),
 											cwd: trustedCwdRef.current,
 											trusted: isTrusted(trustedCwdRef.current),
+											...(slash.args[2] !== undefined ? { key: slash.args[2] } : {}),
 										}),
 									)
 									return
@@ -16663,6 +16665,8 @@ function AppBody({
 																	trustedCwdRef.current,
 																	entries,
 																),
+															approvalKey: (entries) =>
+																goalGateShortKey(trustedCwdRef.current, entries),
 														}),
 													},
 												}

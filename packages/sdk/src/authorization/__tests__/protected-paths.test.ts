@@ -3,6 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { PROTECTED_DIRECTORIES, PROTECTED_FILE_NAMES, isProtectedPath } from '../protected-paths.js'
 
 describe('isProtectedPath', () => {
+	// The person's approval of a project's completion gates: a model that could
+	// write it would approve its own list, in a Namzu home of any name.
+	it.each([
+		'/home/u/.namzu/goal-gate-approvals.json',
+		'/srv/namzu-data/goal-gate-approvals.json',
+		'goal-gate-approvals.json',
+		'/srv/namzu-data/GOAL-GATE-APPROVALS.JSON',
+	])('asks about the gate approvals file: %s', (path) => {
+		expect(isProtectedPath(path)).toBe(true)
+	})
+
 	// A skill written here is loaded by a later session, which attaches its
 	// hooks and honours the tools it allows: a local session asks first.
 	it.each([

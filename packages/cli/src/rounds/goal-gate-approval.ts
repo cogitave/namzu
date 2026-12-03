@@ -9,6 +9,13 @@
  * is a different list and asks again. A list from the person's own settings, the
  * managed file or a launch flag needs no approval.
  *
+ * The approval names the list it is for: the notice shown when a goal starts
+ * carries a short key (the first characters of the list's hash), and only
+ * `/goal approve gates <key>` approves, and only while the list now loaded
+ * still hashes to that key. A list that changed between the notice and the
+ * command is refused with the new list and its new key; the command without a
+ * key shows the list and its key and approves nothing.
+ *
  * Kept in `<namzu home>/goal-gate-approvals.json`, beside the other approval
  * lists: `{ "version": 1, "approved": { "<sha256 of folder and list>": { "folder", "at", "gates" } } }`.
  * The key is the hash, so a lookup never trusts a name; `folder` and `gates` are
@@ -71,6 +78,14 @@ export function goalGateListKey(cwd: string, entries: readonly GoalGateEntry[]):
 	return createHash('sha256')
 		.update(JSON.stringify([folderKey(cwd), canonicalList(entries)]))
 		.digest('hex')
+}
+
+/** Characters of the list's hash the person types back. */
+export const GOAL_GATE_KEY_CHARS = 12
+
+/** The short key of a list for this folder: what the notice shows and `/goal approve gates <key>` names. */
+export function goalGateShortKey(cwd: string, entries: readonly GoalGateEntry[]): string {
+	return goalGateListKey(cwd, entries).slice(0, GOAL_GATE_KEY_CHARS)
 }
 
 /** The whole list for a person to read, one gate to a line, nothing left out. */
@@ -200,12 +215,16 @@ export function goalGateStanding(
 }
 
 /** What the answer says when a project's list was left off: the whole list, and how to allow it. */
-export function pendingGatesNotice(entries: readonly GoalGateEntry[]): string {
+export function pendingGatesNotice(entries: readonly GoalGateEntry[], key?: string): string {
 	const many = entries.length !== 1
+	const how =
+		key !== undefined
+			? `Read the list. To allow exactly this list for this folder, type /goal approve gates ${key}, then set the goal again. If the file changes, the key changes and you are asked again.`
+			: 'Read the list. To allow exactly this list for this folder, type /goal approve gates and follow what it shows, then set the goal again. If the file changes, you are asked again.'
 	return [
 		`This folder's own settings file lists ${many ? `${entries.length} completion gates` : 'a completion gate'}, commands Namzu would run by itself. ${many ? 'They were' : 'It was'} NOT attached to this goal and nothing was run.`,
 		...goalGateListLines(entries),
-		'Read the list. To allow exactly this list for this folder, type /goal approve gates, then set the goal again. If the file changes, you are asked again. Gates in your own settings need no approval.',
+		`${how} Gates in your own settings need no approval.`,
 	].join('\n')
 }
 
@@ -215,6 +234,8 @@ export function approveGatesCommand(options: {
 	readonly namzuHome: string
 	readonly cwd: string
 	readonly trusted: boolean
+	/** What the person typed after `approve gates`: the key the notice showed. */
+	readonly key?: string
 }): string {
 	const entries = configuredGateEntries(options.config)
 	if (entries.length === 0) return 'No completion gates are set, so there is nothing to approve.'
@@ -223,6 +244,22 @@ export function approveGatesCommand(options: {
 	}
 	if (!options.trusted) {
 		return 'This folder is not trusted, so no gates are run in it. Trust the folder first.'
+	}
+	const current = goalGateShortKey(options.cwd, entries)
+	const shown = [...goalGateListLines(entries), `Key: ${current}`]
+	if (options.key === undefined) {
+		return [
+			`This folder's own settings file lists ${entries.length === 1 ? 'a completion gate' : `${entries.length} completion gates`}. Nothing was approved.`,
+			...shown,
+			`Read the list. To allow exactly this list for this folder, type /goal approve gates ${current}.`,
+		].join('\n')
+	}
+	if (options.key.trim().toLowerCase() !== current) {
+		return [
+			'That key is not for the list loaded now (the file changed since the notice, or the key was mistyped). Nothing was approved.',
+			...shown,
+			`Read the list. To allow exactly this list for this folder, type /goal approve gates ${current}.`,
+		].join('\n')
 	}
 	try {
 		approveGoalGateList(options.namzuHome, options.cwd, entries)
@@ -236,9 +273,17 @@ export function approveGatesCommand(options: {
 	].join('\n')
 }
 
-/** Whether a command line is exactly `/goal approve gates`; any other `/goal …` is a goal or one of its commands. */
+/**
+ * Whether a command line is `/goal approve gates`, with or without a key after it;
+ * any other `/goal …` is a goal or one of its commands.
+ */
 export function isGoalApproveGatesLine(name: string, args: readonly string[]): boolean {
-	return name === 'goal' && args.length === 2 && args[0] === 'approve' && args[1] === 'gates'
+	return (
+		name === 'goal' &&
+		(args.length === 2 || args.length === 3) &&
+		args[0] === 'approve' &&
+		args[1] === 'gates'
+	)
 }
 
 /**
@@ -250,7 +295,7 @@ export function goalApprovalRefusedForModel(
 	args: readonly string[],
 ): string | undefined {
 	if (isGoalApproveGatesLine(name, args)) {
-		return 'Approving completion gates is for the person to do after reading the list: ask them to type /goal approve gates.'
+		return 'Approving completion gates is for the person to do after reading the list: ask them to type /goal approve gates with the key the notice shows.'
 	}
 	return undefined
 }

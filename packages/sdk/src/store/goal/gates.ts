@@ -176,6 +176,7 @@ const SHELL_PROGRAMS = new Set([
 	'nushell',
 	'elvish',
 	'xonsh',
+	'rc',
 	'cmd',
 	'powershell',
 	'powershell_ise',
@@ -333,6 +334,180 @@ function powershellRunsLine(words: readonly string[]): boolean {
 	})
 }
 
+/**
+ * Programs that run a command given through one of their own flags or
+ * subcommands (`git rebase -x`, `nix-shell --run`, `tmux run-shell`).
+ */
+interface CommandFlags {
+	/** Long flags, with or without `=`. */
+	readonly long?: readonly string[]
+	/** Single-dash flags that may carry their value attached (`-xcmd`). */
+	readonly prefix?: readonly string[]
+	/** Bare words (a subcommand, a verb) that take a command, compared in lower case. */
+	readonly words?: readonly string[]
+	/** Words that follow one another in this order, other words between them allowed. */
+	readonly sequences?: readonly (readonly string[])[]
+}
+
+const COMMAND_FLAG_PROGRAMS: Readonly<Record<string, CommandFlags>> = {
+	'nix-shell': { long: ['run', 'command'], prefix: ['-c'] },
+	nix: { long: ['command'], prefix: ['-c'] },
+	nodemon: { long: ['exec'], prefix: ['-x'] },
+	lldb: {
+		long: [
+			'one-line',
+			'one-line-before-file',
+			'one-line-on-crash',
+			'source',
+			'source-before-file',
+			'source-on-crash',
+		],
+		prefix: ['-o', '-O', '-s', '-S', '-k', '-K'],
+	},
+	tmux: {
+		words: [
+			'run-shell',
+			'run',
+			'if-shell',
+			'if',
+			'pipe-pane',
+			'pipep',
+			'new-session',
+			'new',
+			'new-window',
+			'neww',
+			'split-window',
+			'splitw',
+			'respawn-pane',
+			'respawnp',
+			'respawn-window',
+			'respawnw',
+			'display-popup',
+			'popup',
+		],
+	},
+	rc: { prefix: ['-c'] },
+	sbcl: { long: ['eval'] },
+	clisp: { prefix: ['-x'] },
+	csi: { prefix: ['-e', '-p'], long: ['eval', 'print'] },
+	runghc: { prefix: ['-e'] },
+	runhaskell: { prefix: ['-e'] },
+	crystal: { words: ['eval'] },
+	'redis-cli': { words: ['eval', 'evalsha', 'eval_ro', 'evalsha_ro', 'fcall', 'fcall_ro'] },
+	fzf: { long: ['preview', 'bind', 'with-shell'] },
+	zip: { long: ['unzip-command'], prefix: ['-TT'] },
+	find: { words: ['-exec', '-execdir', '-ok', '-okdir'] },
+	rg: { long: ['pre', 'hostname-bin'] },
+	ripgrep: { long: ['pre', 'hostname-bin'] },
+}
+
+function commandFlagRuns(rule: CommandFlags, words: readonly string[]): boolean {
+	const trimmed = words.map((word) => word.trim())
+	const lowered = trimmed.map((word) => word.toLowerCase())
+	for (const word of trimmed) {
+		if (rule.long?.some((long) => word === `--${long}` || word.startsWith(`--${long}=`)) === true) {
+			return true
+		}
+		if (
+			rule.prefix?.some((flag) => word.startsWith(flag) && !word.startsWith('--')) === true &&
+			/^-[^-]/u.test(word)
+		) {
+			return true
+		}
+	}
+	if (rule.words?.some((word) => lowered.includes(word.toLowerCase())) === true) return true
+	return (
+		rule.sequences?.some((sequence) => {
+			let from = 0
+			return sequence.every((part) => {
+				const at = lowered.indexOf(part, from)
+				if (at < 0) return false
+				from = at + 1
+				return true
+			})
+		}) === true
+	)
+}
+
+/** Modules of `ansible -m` that run a command on the target. */
+const ANSIBLE_COMMAND_MODULES = new Set([
+	'shell',
+	'command',
+	'raw',
+	'script',
+	'expect',
+	'win_shell',
+	'win_command',
+])
+
+function ansibleRunsCommand(words: readonly string[]): boolean {
+	const moduleOf = (value: string | undefined): boolean => {
+		if (value === undefined) return false
+		const last = value.trim().toLowerCase().split('.').pop() ?? ''
+		return ANSIBLE_COMMAND_MODULES.has(last)
+	}
+	for (let index = 0; index < words.length; index += 1) {
+		const word = (words[index] as string).trim()
+		if (word === '-m' || word === '--module-name') {
+			if (moduleOf(words[index + 1])) return true
+		} else if (word.startsWith('--module-name=')) {
+			if (moduleOf(word.slice('--module-name='.length))) return true
+		} else if (/^-m[^-]/u.test(word) && moduleOf(word.slice(2))) {
+			return true
+		}
+	}
+	return false
+}
+
+const GIT_VALUE_FLAGS = new Set([
+	'-C',
+	'--git-dir',
+	'--work-tree',
+	'--namespace',
+	'--super-prefix',
+	'--attr-source',
+])
+
+/** The subcommand of a git line: the first plain word after git's own flags. */
+function gitSubcommand(words: readonly string[]): string | undefined {
+	for (let index = 0; index < words.length; index += 1) {
+		const word = (words[index] as string).trim()
+		if (GIT_VALUE_FLAGS.has(word)) {
+			index += 1
+			continue
+		}
+		if (!word.startsWith('-')) return word.toLowerCase()
+	}
+	return undefined
+}
+
+/**
+ * git subcommands and flags that run a command: `rebase -x`, `bisect run`,
+ * `submodule foreach`, `filter-branch --*-filter`, `difftool -x`, `grep -O`,
+ * `--upload-pack`, `--receive-pack`, `archive --exec`, `clone -u`.
+ */
+function gitRunsCommand(words: readonly string[]): boolean {
+	const trimmed = words.map((word) => word.trim())
+	if (
+		trimmed.some(
+			(word) =>
+				/^--(upload-pack|receive-pack|exec|extcmd|open-files-in-pager)(=|$)/u.test(word) ||
+				/^--[a-z]+(?:-[a-z]+)*-filter(=|$)/u.test(word),
+		)
+	) {
+		return true
+	}
+	const sub = gitSubcommand(trimmed)
+	const rest = trimmed.slice(trimmed.findIndex((word) => word.toLowerCase() === sub) + 1)
+	if (sub === 'bisect' && rest.some((word) => word.toLowerCase() === 'run')) return true
+	if (sub === 'submodule' && rest.some((word) => word.toLowerCase() === 'foreach')) return true
+	if (sub === 'rebase' && rest.some((word) => /^-[A-Za-z]*x/u.test(word))) return true
+	if (sub === 'difftool' && rest.some((word) => /^-[A-Za-z]*x/u.test(word))) return true
+	if (sub === 'grep' && rest.some((word) => /^-[A-Za-z]*O/u.test(word))) return true
+	if (sub === 'clone' && rest.some((word) => /^-[A-Za-z]*u/u.test(word))) return true
+	return false
+}
+
 /** `cmd` runs the rest of its line behind /c, /k or /r, however the switches are joined (`/d/s/c`). */
 function cmdRunsLine(words: readonly string[]): boolean {
 	return words.some((word) => /^\/(?:[a-z:][^/]*\/)*[ckr]/iu.test(word.trim()))
@@ -360,7 +535,11 @@ function runnerRunsCode(name: string, runner: CodeRunner, words: readonly string
 	// sqlite3 runs a shell line from a dot command given as an argument.
 	if (
 		name === 'sqlite' &&
-		words.some((word) => /^\s*\.(shell|system|import|output|once)\b/u.test(word))
+		words.some(
+			(word) =>
+				/^\s*\.(shell|system|import|output|once|excel|www)\b/u.test(word) ||
+				/^\s*\.read\s+["']?[|!]/u.test(word),
+		)
 	) {
 		return true
 	}
@@ -383,9 +562,10 @@ function runnerRunsCode(name: string, runner: CodeRunner, words: readonly string
 		}
 		if (runner.words?.includes(word) === true) return true
 		// An inline module is code too: node --import data:text/javascript,… , deno run https://…
+		// The same behind an `=` (--import=data:…, --require=data:…, --loader=https://…).
 		if (
 			(name === 'node' || name === 'nodejs' || name === 'bun' || name === 'deno') &&
-			/^(data:|https?:\/\/)/iu.test(word)
+			/^(data:|https?:\/\/)/iu.test(word.replace(/^--?[A-Za-z][A-Za-z-]*=/u, ''))
 		) {
 			return true
 		}
@@ -411,18 +591,10 @@ function programTextRuns(words: readonly string[]): boolean {
 
 /** `git -c name=value` sets configuration, and `alias.x=!line` or `core.sshCommand` runs a line. */
 function gitSetsConfiguration(words: readonly string[]): boolean {
-	const valueFlags = new Set([
-		'-C',
-		'--git-dir',
-		'--work-tree',
-		'--namespace',
-		'--super-prefix',
-		'--attr-source',
-	])
 	for (let index = 0; index < words.length; index += 1) {
 		const word = (words[index] as string).trim()
 		if (/^-c/u.test(word) || /^--config-env(=|$)/u.test(word) || word === '--exec-path') return true
-		if (valueFlags.has(word)) {
+		if (GIT_VALUE_FLAGS.has(word)) {
 			index += 1
 			continue
 		}
@@ -449,9 +621,12 @@ const INLINE_CODE_MESSAGE =
  * smuggle one in as a list. A script file given to a shell or an interpreter
  * (`sh ./check.sh`, `node check.js`) is the project's own file and passes.
  *
- * This is a speed bump and not the boundary: a gate that comes from a
- * project's checked-in file is also refused until the person approves that
- * exact list (see the CLI), because a list can still start any program.
+ * This catches the common shell and inline-code forms, with a list of programs
+ * that run a command through a flag or a subcommand. It is a mistake-catcher
+ * and not a boundary: a list can still start any program, and a program can
+ * read a flag by an abbreviation or a spelling this list does not know. The
+ * boundary is the person's approval of the exact list when it comes from a
+ * project's checked-in file (see the CLI).
  */
 function shellLineProblem(words: readonly string[]): string | undefined {
 	// Every position, not only the first: a wrapper (`env`, `nice -n 5`, `sudo -u x`, `xargs`,
@@ -488,6 +663,16 @@ function shellLineProblem(words: readonly string[]): string | undefined {
 		}
 		if (name === 'git' && gitSetsConfiguration(rest)) {
 			return 'git -c sets configuration that can run a command: set it in a config file instead'
+		}
+		if (name === 'git' && gitRunsCommand(rest)) {
+			return 'a git flag or subcommand that runs a command (rebase -x, bisect run, submodule foreach, --upload-pack, filter-branch --*-filter) is not allowed: run the commands as separate gates'
+		}
+		const flagRule = COMMAND_FLAG_PROGRAMS[name]
+		if (flagRule !== undefined && commandFlagRuns(flagRule, rest)) {
+			return `${name} given a command to run through one of its flags or subcommands is not allowed: name that command as the gate instead`
+		}
+		if (name === 'ansible' && ansibleRunsCommand(rest)) {
+			return 'ansible -m shell (or command, raw, script) runs a command line: name the program as separate words'
 		}
 	}
 	return undefined

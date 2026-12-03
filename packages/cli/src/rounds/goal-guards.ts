@@ -51,6 +51,8 @@ export interface GoalDefaultsFolder {
 	 * for a list a project's own file named; none given means not approved.
 	 */
 	readonly isApproved?: (entries: readonly GoalGateEntry[]) => boolean
+	/** The short key of a list for this folder, shown in the notice so the approval names that list. */
+	readonly approvalKey?: (entries: readonly GoalGateEntry[]) => string
 }
 
 /**
@@ -85,7 +87,10 @@ export function goalDefaults(
 	const standing = goalGateStanding(config, folder.isApproved)
 	if (standing.kind === 'none') return base
 	if (standing.kind === 'pending') {
-		return { ...base, gatesNotice: pendingGatesNotice(standing.entries) }
+		return {
+			...base,
+			gatesNotice: pendingGatesNotice(standing.entries, folder.approvalKey?.(standing.entries)),
+		}
 	}
 	return {
 		...base,
