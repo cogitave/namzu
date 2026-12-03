@@ -995,6 +995,8 @@ export type ProjectCompareReply =
 	  }
 	| ({ op: 'changes' } & ProjectChangesView)
 	| ({ op: 'diff' } & ProjectDiffView)
+	/** A git read ran past its bound: an expected answer for a big repository or a busy machine. */
+	| { op: 'slow' }
 
 /** One entry of a project directory listing. */
 export interface ProjectFileEntry {

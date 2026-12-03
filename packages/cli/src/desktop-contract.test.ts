@@ -19,6 +19,7 @@ import {
 } from '@namzu/sdk'
 import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { enumMembers } from './__fixtures__/enum-members.js'
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { runCli } from './cli.js'
 import { BROWSER_PANE_CAPABILITY, BROWSER_PANE_METHODS } from './commands/acp-browser-pane.js'
@@ -96,6 +97,12 @@ interface Inventory {
 	}
 	shapes: {
 		files: Record<string, { mirroredBy: string; names: string[]; digests: Record<string, string> }>
+	}
+	enums: {
+		fields: Record<
+			string,
+			{ engine: string | string[]; members: string[]; tolerated?: Record<string, string> }
+		>
 	}
 }
 
@@ -504,4 +511,37 @@ describe('the shapes the application mirrors', () => {
 			).toEqual([])
 		})
 	}
+})
+
+describe('the closed sets the application reads', () => {
+	for (const [field, record] of Object.entries(inventory.enums.fields)) {
+		it(`${field} holds the recorded members`, () => {
+			const sources = [record.engine].flat()
+			const now = [...new Set(sources.flatMap((source) => enumMembers(ROOT, source)))]
+			const added = now.filter((member) => !record.members.includes(member))
+			const removed = record.members.filter((member) => !now.includes(member))
+			expect(
+				{ added, removed },
+				[
+					`${field} (read from ${sources.join(', ')}) differs from desktop-contract/inventory.json.`,
+					added.length > 0
+						? `New: ${added.join(', ')}. Record it under "members" and make the Desktop reader handle it, or list it under "tolerated" with the reason the reader's fallback is right.`
+						: '',
+					removed.length > 0
+						? `Gone: ${removed.join(', ')}. An installed application may still send or expect it; raise DESKTOP_CONTRACT if it relied on it.`
+						: '',
+					RULE,
+				]
+					.filter(Boolean)
+					.join('\n'),
+			).toEqual({ added: [], removed: [] })
+		})
+	}
+	it('lists no tolerated member that is not a member', () => {
+		for (const [field, record] of Object.entries(inventory.enums.fields))
+			for (const member of Object.keys(record.tolerated ?? {}))
+				expect(record.members, `${field} tolerates ${member}, which it does not list`).toContain(
+					member,
+				)
+	})
 })
