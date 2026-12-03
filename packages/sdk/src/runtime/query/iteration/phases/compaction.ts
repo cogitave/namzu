@@ -24,6 +24,7 @@ import {
 	planCompaction,
 	planSalienceWorkingSet,
 } from '../../../../compaction/plan.js'
+import { precomputeStoreFor } from '../../../../compaction/precompute.js'
 import type { ContextReducer, ContextReduction } from '../../../../compaction/reducer.js'
 import { createSlidingWindowReducer } from '../../../../compaction/reducer.js'
 import {
@@ -814,17 +815,20 @@ interface CompactionPass {
 	summary?: string
 	/** The summary was written ahead of time and installed at once. */
 	precomputed?: boolean
+	/** A turn that started after the prompt cache lapsed asked for it. */
+	cause?: 'cache_expired'
 	tokensBefore: number
 	contextWindowTokens: number
 }
 
 export async function runCompactionCheck(
 	ctx: IterationContext,
-	options?: { force?: boolean; deeper?: boolean },
+	options?: { force?: boolean; deeper?: boolean; preparedOnly?: boolean },
 ): Promise<void> {
 	const pass: CompactionPass = {
 		attempted: false,
 		reason: options?.force ? 'overflow' : 'threshold',
+		...(options?.preparedOnly ? { cause: 'cache_expired' as const } : {}),
 		tokensBefore: 0,
 		contextWindowTokens: 0,
 	}
@@ -865,7 +869,7 @@ export async function runCompactionCheck(
 async function runCompactionCheckInner(
 	ctx: IterationContext,
 	pass: CompactionPass,
-	options?: { force?: boolean; deeper?: boolean },
+	options?: { force?: boolean; deeper?: boolean; preparedOnly?: boolean },
 ): Promise<void> {
 	const startedAt = performance.now()
 	const configured = ctx.compactionConfig
@@ -873,6 +877,13 @@ async function runCompactionCheckInner(
 	if (configured.strategy === 'disabled') return
 	// Automatic compaction off: only a pass the provider forced (an overflow) runs.
 	if (configured.autoCompact === false && !options?.force) return
+	if (options?.preparedOnly) {
+		// Only a summary already written, and only where one could be used: a
+		// reducer owns reduction, and nothing prepared means nothing to install.
+		if (configured.precompute === false || !ctx.compactionSummaryRoute) return
+		if (ctx.contextReducer || configured.strategy === 'sliding-window') return
+		if (precomputeStoreFor(ctx.recorder.sessionId).entry?.status !== 'ready') return
+	}
 	const deepened = options?.deeper ? deepenConfig(configured, ctx.recorder.messages) : configured
 
 	const measured = measureContext(ctx)
@@ -921,7 +932,7 @@ async function runCompactionCheckInner(
 		config.autoCompactWindowTokens,
 	)
 	const startAt = salience ? Math.min(config.softTarget ?? DEFAULT_SOFT_TARGET, trigger) : trigger
-	if (!options?.force && usage < startAt) {
+	if (!options?.force && !options?.preparedOnly && usage < startAt) {
 		// Short of the trigger. Near it, a summary starts in the background so it
 		// is ready by the time the trigger is reached; far from it, nothing runs.
 		armPrecompute(ctx, {
@@ -946,6 +957,7 @@ async function runCompactionCheckInner(
 	if (
 		salience &&
 		!options?.force &&
+		!options?.preparedOnly &&
 		!ctx.contextReducer &&
 		usage < trigger &&
 		!canShedSalienceWorkingSet(ctx.recorder.messages, config)
@@ -1083,7 +1095,7 @@ async function runCompactionCheckInner(
 	// The decision is `planCompaction`'s; installing it is this file's. The
 	// planner touches no `ctx` at all, which is what lets the boundary
 	// arithmetic be tested without a turn.
-	if (salience) {
+	if (salience && !options?.preparedOnly) {
 		let openTasks: string[] | undefined
 		if (ctx.taskStore) {
 			try {
@@ -1130,6 +1142,8 @@ async function runCompactionCheckInner(
 		...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
 		estimatedTokens,
 		...(options?.force ? { force: true } : {}),
+		// Installing a prepared summary leaves the tool results to the stale clear.
+		...(options?.preparedOnly ? { skipToolResultClear: true } : {}),
 	})
 
 	if (clearPlan.kind === 'cleared') {
@@ -1221,8 +1235,12 @@ async function runCompactionCheckInner(
 					overheadTokens: estimateToolCatalogTokens(ctx),
 					budget,
 					triggerTokens: trigger * budget,
+					...(options?.preparedOnly ? { readyOnly: true } : {}),
 				})
 			: undefined
+	// A turn that starts after the cache lapsed installs a summary that is
+	// ready, and writes none: a refusal is a skip.
+	if (options?.preparedOnly && !prepared) return
 	if (prepared) {
 		keepStart = prepared.keepStart
 		olderMessages = messages.slice(systemMessages.length, keepStart)
@@ -1521,6 +1539,7 @@ async function runCompactionCheckInner(
 		trigger: pass.precomputed ? 'prepared' : 'auto',
 		durationMs,
 		...(pass.precomputed ? { precomputed: true } : {}),
+		...(pass.cause ? { cause: pass.cause } : {}),
 	})
 	await emitContextUsageSnapshot(ctx, newEstimate, budget, window.source)
 	if (putBack.rendered && putBack.rendered.carried.length > 0) {

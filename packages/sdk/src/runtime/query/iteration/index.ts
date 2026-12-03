@@ -888,6 +888,12 @@ export class IterationOrchestrator {
 					// edge BEFORE compaction runs (so the refreshed slot is what
 					// compaction preserves). No-op when no provider is configured.
 					await refreshWorkingMemory(this.ctx)
+					// A turn that starts after the prompt cache lapsed installs a summary
+					// written earlier, when one is ready and still valid, before the old
+					// tool results are trimmed.
+					if (iterationNum === 1 && this.ctx.compactionConfig?.clearStaleToolResultsAtStart) {
+						await runCompactionCheck(this.ctx, { preparedOnly: true })
+					}
 					if (iterationNum === 1) await runStaleResultClear(this.ctx)
 					await runCompactionCheck(this.ctx)
 					yield* this.ctx.drainPending()

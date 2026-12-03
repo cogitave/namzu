@@ -168,7 +168,7 @@ With a model set aside for summaries (see [Who writes the summary](#who-writes-t
 
 When the shortening point is reached the pass looks at the prepared summary and uses it only if every message it covered is still there, in order, at the start of the conversation, no `pre_compact` hook now asks for something different, and the context after the swap stays under the shortening point. What was said after the summary started is kept word for word after it, so no message the summary did not see is dropped. If the summary is still being written, the pass waits for it rather than asking again. If it is refused or failed, a fresh summary is written and the prepared one is thrown away. Three failures or refusals in a row stop it for the conversation, and a failure is not retried for the same prompt.
 
-A compaction that used one is recorded with trigger `prepared` and takes milliseconds instead of a model call; the request's cost goes on the turn that used it. One conversation has one summary in flight at a time, and `/compact` stops one that is being written. `compaction.precompute: false` writes every summary when it is needed. The extra request is the one the pass would have made at the point anyway, so the number of requests rises only when a prepared summary is refused.
+A compaction that used one is recorded with trigger `prepared` (`precomputed: true`) and takes milliseconds instead of a model call; the request's cost goes on the turn that used it. One conversation has one summary in flight at a time, and `/compact` stops one that is being written. `compaction.precompute: false` writes every summary when it is needed. The extra request is the one the pass would have made at the point anyway, so the number of requests rises only when a prepared summary is refused.
 
 # Compacting while idle
 
@@ -188,7 +188,7 @@ A skipped or failed attempt shows nothing and is not retried. A successful one i
 Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false under "compaction" in the config
 ```
 
-A person who comes back while it is running sees the usual compacting state. No usage-limit signal reaches the terminal, so there is no check against one. Like any compaction it hides the footer's context meter until the next reply, and `/context` sizes the conversation from its messages until then. It does not run while the detailed transcript is open. It is a file setting and has no `/config` row: it needs the one-hour cache lifetime chosen when the conversation starts, so a change takes effect from the next start.
+When a summary written ahead is ready and still describes the conversation (see [Summary written ahead](#summary-written-ahead)), the idle pass installs it instead of asking a model, and the record also says `precomputed`; otherwise it writes the summary as before. A person who comes back while it is running sees the usual compacting state. No usage-limit signal reaches the terminal, so there is no check against one. Like any compaction it hides the footer's context meter until the next reply, and `/context` sizes the conversation from its messages until then. It does not run while the detailed transcript is open. It is a file setting and has no `/config` row: it needs the one-hour cache lifetime chosen when the conversation starts, so a change takes effect from the next start.
 
 # Shedding old results after the cache expired
 
@@ -202,6 +202,8 @@ What it does:
 - The transcript and the context meter treat it as a tool-result clear: no row, the meter drops to the new estimate until the next reply.
 
 It acts only when this process has seen a reply that reported a cache lifetime and that reply read or wrote the cache. Nothing is saved to disk, so a conversation resumed in a new process has no shed: coming back after a long gap helps only when the conversation stayed open in the terminal the whole time. A provider that reports no lifetime, a reply that did not touch the cache, another conversation or model than the one that last replied, and a context that was compacted, cleared, rewound or resumed since (each forgets the lifetime) get no shed either. The setting is read when the conversation starts.
+
+The same turn start also installs a summary written ahead, when one is ready and still valid, before the old results are trimmed: the context is rewritten at full price anyway, so the smaller one is what gets sent. It writes no summary of its own and never waits for one still being written; if the ready one no longer fits the conversation, nothing happens and the pass at the shortening point writes a fresh one when it is needed. The compaction record says `prepared`, and the detail behind Ctrl+O says "Compacted because the prompt cache expired, using a summary written earlier". The `pre_compact` and `post_compact` hooks run for it as for any automatic pass.
 
 Limits worth knowing:
 

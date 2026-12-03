@@ -5,9 +5,8 @@ import {
 	PRECOMPUTE_DEFAULT_ARM_FRACTION,
 	type PrecomputeArmSource,
 	type PrecomputeEntry,
-	type PrecomputeRefusal,
 	armUsage,
-	assessPrepared,
+	claimPrepared,
 	precomputeStoreFor,
 } from '../../../../compaction/precompute.js'
 import { estimateMessagesTokens } from '../../../../compaction/token-estimate.js'
@@ -182,6 +181,8 @@ export interface TakeInput {
 	readonly budget: number
 	/** The trigger as tokens: a swap that leaves the context at or above it is refused. */
 	readonly triggerTokens: number
+	/** Take only a summary that is already written; never wait for one in flight. */
+	readonly readyOnly?: boolean
 }
 
 export interface TakenSummary {
@@ -203,43 +204,33 @@ export async function takePrepared(
 	input: TakeInput,
 ): Promise<TakenSummary | undefined> {
 	const store = precomputeStoreFor(ctx.recorder.sessionId)
-	const entry = store.entry
-	if (!entry) return undefined
-	if (entry.status === 'pending') {
+	const pending = store.entry?.status === 'pending'
+	if (pending && !input.readyOnly) {
 		ctx.log.info('Waiting for the summary prepared ahead', {
 			[NAMZU.TURN_ID]: ctx.recorder.turnId,
 		})
-		await raceWithAbort(entry.done, ctx.abortController.signal)
 	}
-	// Another pass may have taken it while this one waited.
-	if (store.entry !== entry) return undefined
-	store.clear(entry)
-	for (const { usage, route } of entry.spend) ctx.recorder.accumulateUsage(usage, route)
-	entry.spend.length = 0
-	if (entry.status !== 'ready') return undefined
-
-	const live = ctx.recorder.messages
-	const refuse = (reason: PrecomputeRefusal): undefined => {
-		store.countFailure(entry.prompt)
-		ctx.log.info('The summary prepared ahead was not used — writing a fresh one', {
-			[NAMZU.TURN_ID]: ctx.recorder.turnId,
-			'namzu.runtime.reason': reason,
-		})
-		return undefined
-	}
-	const assessment = assessPrepared(entry, live, {
+	const claimed = await claimPrepared(store, ctx.recorder.messages, {
 		floorLength: input.floorLength,
 		hookInstructions: input.hookInstructions,
 		limitTokens: input.triggerTokens,
+		awaitPending: !input.readyOnly,
+		waitFor: (promise) => raceWithAbort(promise, ctx.abortController.signal),
 		tokensAfterSwap: (keepStart, summary) =>
 			estimateMessagesTokens(input.messages.slice(0, input.floorLength)) +
 			estimateMessagesTokens(input.messages.slice(keepStart)) +
 			Math.ceil(summary.length / CHARS_PER_TOKEN) +
 			input.overheadTokens,
 	})
-	if (!assessment.ok) return refuse(assessment.reason)
-	store.countSuccess()
-	return { summary: entry.summary as string, keepStart: assessment.keepStart }
+	for (const { usage, route } of claimed.spend) ctx.recorder.accumulateUsage(usage, route)
+	if (claimed.ok) return { summary: claimed.summary, keepStart: claimed.keepStart }
+	if (claimed.reason !== 'none') {
+		ctx.log.info('The summary prepared ahead was not used', {
+			[NAMZU.TURN_ID]: ctx.recorder.turnId,
+			'namzu.runtime.reason': claimed.reason,
+		})
+	}
+	return undefined
 }
 
 /** Wait for `promise`, or throw when `signal` aborts first. Neither outcome stops `promise`. */

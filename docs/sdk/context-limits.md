@@ -415,7 +415,13 @@ context after the swap stays under the trigger. Everything after the covered run
 entry away and writes a fresh summary; three failures in a row, or a failure for the same latest user message, stop
 it. It starts only with a summary route, a working-state manager, no reducer and automatic compaction on, and never
 on a forced pass. The pass records trigger `prepared`. The store is per session, in memory, and never written.
-`compactSession` and `compactSessionRange` stop a summary in flight first.
+`compactSession` with `trigger: 'idle'` (and `CompactNowInput.prepared`) takes the prepared summary the same way, between
+turns: a valid one is installed with no model request and the record carries `precomputed: true`, a refused one is
+replaced by a fresh summary (`preparedSummary: 'only'` ends the pass instead). Any other pass stops a summary in flight
+first, as does `compactSessionRange`. A turn whose first iteration finds `clearStaleToolResultsAtStart` set (the host
+saw the prompt cache lapse) runs one pass that takes only a summary already written (`runCompactionCheck` with
+`preparedOnly`), emits `compaction_completed` with `cause: 'cache_expired'`, and skips silently when there is none or it
+is refused.
 
 ## What a pass puts back
 

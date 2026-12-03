@@ -195,3 +195,59 @@ export function assessPrepared(
 	}
 	return { ok: true, keepStart }
 }
+
+export type ClaimedSummary =
+	| {
+			readonly ok: true
+			readonly summary: string
+			readonly keepStart: number
+			readonly spend: readonly PreparedSpend[]
+	  }
+	| {
+			readonly ok: false
+			/** `none`: nothing was prepared. */
+			readonly reason: PrecomputeRefusal | 'none'
+			readonly spend: readonly PreparedSpend[]
+	  }
+
+/**
+ * Take the session's prepared summary for a pass about to write one.
+ *
+ * A summary still in flight is waited for when `awaitPending` is set (it is
+ * the one this pass would have written) and left alone otherwise. The entry is
+ * consumed either way; a refusal counts toward the failure cap, a use ends it.
+ * What the prepared request spent comes back for the caller to put on its
+ * ledger.
+ */
+export async function claimPrepared(
+	store: PrecomputeStore,
+	live: readonly Message[],
+	input: {
+		readonly floorLength: number
+		readonly hookInstructions: string | undefined
+		readonly tokensAfterSwap: (keepStart: number, summary: string) => number
+		readonly limitTokens: number
+		readonly awaitPending: boolean
+		readonly waitFor?: (promise: Promise<void>) => Promise<void>
+	},
+): Promise<ClaimedSummary> {
+	const entry = store.entry
+	if (!entry) return { ok: false, reason: 'none', spend: [] }
+	if (entry.status === 'pending') {
+		if (!input.awaitPending) return { ok: false, reason: 'none', spend: [] }
+		await (input.waitFor ? input.waitFor(entry.done) : entry.done)
+	}
+	// Another pass may have taken it while this one waited.
+	if (store.entry !== entry) return { ok: false, reason: 'none', spend: [] }
+	store.clear(entry)
+	const spend = [...entry.spend]
+	entry.spend.length = 0
+	if (entry.status !== 'ready') return { ok: false, reason: 'summary_failed', spend }
+	const assessment = assessPrepared(entry, live, input)
+	if (!assessment.ok) {
+		store.countFailure(entry.prompt)
+		return { ok: false, reason: assessment.reason, spend }
+	}
+	store.countSuccess()
+	return { ok: true, summary: entry.summary as string, keepStart: assessment.keepStart, spend }
+}

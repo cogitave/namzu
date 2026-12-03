@@ -272,6 +272,8 @@ type CoreSessionEvent =
 			durationMs?: number
 			/** True when a summary written ahead of time was installed at once. */
 			precomputed?: boolean
+			/** `cache_expired`: a turn that started after the provider's prompt cache lapsed installed a summary written earlier. */
+			cause?: 'cache_expired'
 	  }
 	/**
 	 * Oversized tool results were emptied instead of the history being

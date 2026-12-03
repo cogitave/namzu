@@ -32,6 +32,15 @@ export interface CompactSessionParams
 	 * lapses. Recorded on the `compaction` record.
 	 */
 	readonly trigger?: 'manual' | 'idle'
+	/**
+	 * What an `'idle'` pass does with a summary prepared ahead (see
+	 * `CompactionConfig.precompute`). Absent: it is used when it is still valid
+	 * (waiting for one still being written) and a fresh summary is written when
+	 * it is not. `'only'`: used or nothing, a refusal ends the pass as a no-op
+	 * (`null`). `false`: never used, and stopped first. Ignored for `'manual'`,
+	 * which always stops it.
+	 */
+	readonly preparedSummary?: 'only' | false
 	/** Where to find the session's log, and the lease to append under. */
 	readonly locator?: SessionLocatorOptions
 }
@@ -48,15 +57,18 @@ export interface CompactSessionParams
 export async function compactSession(
 	params: CompactSessionParams,
 ): Promise<CompactionResult | null> {
-	const { sessionId, locator = {}, trigger = 'manual', hooks, ...input } = params
+	const { sessionId, locator = {}, trigger = 'manual', hooks, preparedSummary, ...input } = params
 	const log = await locateSessionLog(sessionId, locator)
 	return withSessionLease(log, locator.lease, async (lease) => {
 		const active = await log.activeTurn({ lease })
 		if (active) {
 			throw new TurnInProgressError({ sessionId, activeTurnId: active.turnId, state: active.state })
 		}
-		// One summary at a time: a pass asked for between turns stops one being prepared.
-		await precomputeStoreFor(sessionId).cancel()
+		// One summary at a time. A host compacting an idle conversation takes the
+		// summary prepared ahead when it is still valid (or waits for the one being
+		// written); any other pass stops it first.
+		const usePrepared = trigger === 'idle' && preparedSummary !== false
+		if (!usePrepared) await precomputeStoreFor(sessionId).cancel()
 		const history = await readFoldedHistory(log)
 		const ids = new Map<Message, MessageId>()
 		for (const entry of history) if (entry.messageId) ids.set(entry.message, entry.messageId)
@@ -67,6 +79,9 @@ export async function compactSession(
 			...input,
 			messages: history.map((entry) => entry.message),
 			...(hooks ? { hooks: { ...hooks, sessionId, trigger } } : {}),
+			...(usePrepared
+				? { prepared: { sessionId, ...(preparedSummary === 'only' ? { only: true } : {}) } }
+				: {}),
 		})
 		if (!result) return null
 		const head = await log.head()
@@ -92,6 +107,7 @@ export async function compactSession(
 				result.messages,
 				startedAt,
 			)),
+			...(result.precomputed ? { precomputed: true } : {}),
 		})
 		return result
 	})

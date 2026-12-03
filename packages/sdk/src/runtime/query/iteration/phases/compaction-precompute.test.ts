@@ -275,3 +275,46 @@ describe('failures', () => {
 		expect(small.requests).toHaveLength(1)
 	})
 })
+
+describe('a turn that starts after the prompt cache lapsed', () => {
+	it('installs a summary that is ready and writes none of its own', async () => {
+		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }, { text: 'unused' }] })
+		const h = harness(route(small))
+		await runCompactionCheck(h.ctx)
+		await precomputeStoreFor(SESSION).entry?.done
+		await runCompactionCheck(h.ctx, { preparedOnly: true })
+		expect(small.requests).toHaveLength(1)
+		expect(summaryOf(h.ctx)).toContain('Next step: fix the empty path case.')
+		const completed = h.events.find((e) => e.type === 'compaction_completed')
+		expect(completed).toMatchObject({
+			trigger: 'prepared',
+			precomputed: true,
+			cause: 'cache_expired',
+		})
+	})
+
+	it('does nothing when no summary is ready, and never waits for one in flight', async () => {
+		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }] })
+		const none = harness(route(small))
+		await runCompactionCheck(none.ctx, { preparedOnly: true })
+		expect(summaryOf(none.ctx)).toBeUndefined()
+		expect(small.requests).toHaveLength(0)
+
+		await runCompactionCheck(none.ctx)
+		expect(precomputeStoreFor(SESSION).entry?.status).toBe('pending')
+		await runCompactionCheck(none.ctx, { preparedOnly: true })
+		expect(summaryOf(none.ctx)).toBeUndefined()
+		await precomputeStoreFor(SESSION).entry?.done
+	})
+
+	it('skips, without writing a fresh summary, when the ready one no longer fits the conversation', async () => {
+		const small = new MockLLMProvider({ turns: [{ text: SUMMARY }, { text: SUMMARY }] })
+		const h = harness(route(small))
+		await runCompactionCheck(h.ctx)
+		await precomputeStoreFor(SESSION).entry?.done
+		h.messages.splice(5, 1)
+		await runCompactionCheck(h.ctx, { preparedOnly: true })
+		expect(small.requests).toHaveLength(1)
+		expect(summaryOf(h.ctx)).toBeUndefined()
+	})
+})
