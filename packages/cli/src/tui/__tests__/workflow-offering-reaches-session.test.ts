@@ -111,12 +111,32 @@ function offered(call: { toolsets: readonly Toolset[] }): ToolDefinition | undef
 	return undefined
 }
 
+/** Whether the workflow tool is a ready tool of the request, not a name behind a search. */
+function workflowIsReady(call: { toolsets: readonly Toolset[] }): boolean {
+	return call.toolsets.some(
+		(toolset) =>
+			toolset.availability !== 'deferred' &&
+			toolset.tools().some((tool) => tool.name === 'workflow'),
+	)
+}
+
 describe('when the model is offered the workflow tool', () => {
+	it('keeps it behind a search on an ordinary turn, and ready on a turn the keyword opted in', async () => {
+		const plain = await sendWith('fix the failing test in cart.ts')
+		expect(offered(plain)?.name).toBe('workflow')
+		expect(workflowIsReady(plain)).toBe(false)
+		for (const extra of [{ workflowGuidance: true }, { workflow: true }, { hypermode: true }]) {
+			queryCalls.length = 0
+			const armed = await sendWith('hypermode fix the failing test in cart.ts', extra)
+			expect(workflowIsReady(armed), JSON.stringify(extra)).toBe(true)
+		}
+	})
+
 	it('lists it on an ordinary request, with the opt-in rule and the size guideline in its description, not in the system prompt', async () => {
 		const call = await sendWith('fix the failing test in cart.ts')
 		expect(offered(call)?.name).toBe('workflow')
 		expect(offered(call)?.description).toContain('Call it only after an explicit opt-in')
-		expect(offered(call)?.description).toContain('standing opt-in for every substantive task')
+		expect(offered(call)?.description).toContain('standing opt-in: author and run a workflow for every substantive task')
 		expect(offered(call)?.description).toContain('workflow size guideline')
 		expect(call.systemPrompt ?? '').not.toContain('`workflow` tool')
 		expect(call.systemPrompt ?? '').not.toContain('workflow size guideline')

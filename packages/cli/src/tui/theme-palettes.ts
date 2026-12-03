@@ -69,11 +69,16 @@ export interface SemanticColors {
 		 */
 		readonly shellMode: string
 		/**
-		 * An armed composer trigger (sky): its words in the draft and its tag
-		 * row. Kept apart from the session mode's violet, which names what lasts
-		 * for the session; a trigger lasts one message.
+		 * An armed composer trigger (lavender): its words in the draft and its tag
+		 * row. A lighter relative of the session mode's violet, so the typed word
+		 * and the mode it opts into read as one family.
 		 */
 		readonly trigger: string
+		/**
+		 * The moving letter of an armed word's one sweep (a lighter lavender
+		 * than `trigger`).
+		 */
+		readonly triggerHead: string
 		/** Plan mode in the footer's mode item (teal). */
 		readonly plan: string
 		/** Background shells in the footer pill (cyan). */
@@ -174,7 +179,8 @@ const DARK: SemanticColors = {
 		tool: 'ansi256(248)',
 		hypermode: 'ansi256(141)',
 		shellMode: 'ansi256(83)',
-		trigger: 'ansi256(117)',
+		trigger: 'ansi256(147)',
+		triggerHead: 'ansi256(189)',
 		plan: 'ansi256(73)',
 		shells: 'ansi256(37)',
 	},
@@ -239,7 +245,8 @@ const LIGHT: SemanticColors = {
 		tool: 'ansi256(239)',
 		hypermode: 'ansi256(91)',
 		shellMode: 'ansi256(28)',
-		trigger: 'ansi256(25)',
+		trigger: 'ansi256(98)',
+		triggerHead: 'ansi256(55)',
 		plan: 'ansi256(30)',
 		shells: 'ansi256(30)',
 	},
@@ -416,7 +423,8 @@ const DARK_ANSI: SemanticColors = {
 		tool: 'white',
 		hypermode: 'magentaBright',
 		shellMode: 'greenBright',
-		trigger: 'cyanBright',
+		trigger: 'magentaBright',
+		triggerHead: 'whiteBright',
 		plan: 'cyan',
 		shells: 'blue',
 	},
@@ -461,7 +469,8 @@ const LIGHT_ANSI: SemanticColors = {
 		tool: 'blackBright',
 		hypermode: 'magenta',
 		shellMode: 'green',
-		trigger: 'blue',
+		trigger: 'magenta',
+		triggerHead: 'blue',
 		plan: 'cyan',
 		shells: 'cyan',
 	},

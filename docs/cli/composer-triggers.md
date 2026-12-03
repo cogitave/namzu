@@ -18,7 +18,7 @@ is there before you press Enter.
 
 ```text
 ────────────────────────────────────────────────────────────────────────────────
-Hypermode · this reply: offers workflows, effort unchanged · alt+w drop
+Hypermode · workflows requested for this reply · alt+w drop
 ❯ hypermode ile şu repodaki TODO'ları iki agent'a bölerek say▏
 ────────────────────────────────────────────────────────────────────────────────
 ```
@@ -115,7 +115,7 @@ One row between the composer's rules, above the input, in the place of the
 never a symbol); the state is always a word or a mark:
 
 ```text
-Hypermode · this reply: offers workflows, effort unchanged · alt+w drop
+Hypermode · workflows requested for this reply · alt+w drop
 Hypermode · enter steers without it · tab: new message with it · alt+w drop     (a turn is running)
 Save as skill · after this reply, if it did work; you confirm the file · alt+w drop
 Save as skill · enter: after the running reply · tab: after the next · alt+w drop
@@ -137,12 +137,17 @@ width (`Hypermode?`, `Hypermode (off)`).
 Hypermode names no effort and pins none; only the max-effort trigger names a
 level (the highest the model publishes).
 
-The armed words are drawn bold and underlined in the trigger colour (sky,
-ANSI 117), a colour of their own: violet stays the session mode's. With colour
-off (`NO_COLOR`) the row still says everything. After you send, a line under
+The armed words are drawn in the trigger colour, a lavender (ANSI 147 on a
+dark theme, a lighter relative of the session mode's violet), and when a word
+first arms it gets one sweep: a bold, lighter letter (ANSI 189) moves across it
+one letter every 125 ms with its neighbours bold, then the word rests in plain
+lavender. Reduced motion (`/config motion`), a screen reader and a terminal
+that is not interactive skip the sweep and show the resting colour at once. With
+colour off (`NO_COLOR`, `FORCE_COLOR=0`, `TERM=dumb`) there is nothing to
+sweep, so the word is bold and underlined, and the row still says everything. After you send, a line under
 your message in the transcript names what it carried —
 `Hypermode is on for this reply: Namzu may use workflows.` — and the queue line names armed
-triggers of queued messages (`⏎ 1 message queued — sending when ready · save as skill`). The footer keeps showing the session's own effort: a
+triggers of queued messages (`⏎ 1 message queued — sending when ready · save as skill`). The footer keeps showing the session's own effort (and `· hypermode` after it while the standing mode is on): a
 one-turn max-effort pin does not change it.
 
 ## Keys

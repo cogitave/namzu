@@ -273,8 +273,9 @@ job on `x`. A new question from a tool closes the shell view so the question
 is visible and answerable.
 
 [Hypermode](slash-commands.md#hypermode), while on for the session, is named
-once at the right end of the composer's upper rule in violet. The rule rests in
-plain graphite. The footer does not repeat it. Turning the mode on sends one
+once at the right end of the composer's upper rule in violet, and the footer's
+effort item ends with it (`effort high · hypermode`, or just `hypermode` when no
+effort is named). The rule rests in plain graphite. Turning the mode on sends one
 short lavender glow from the visible rule's center toward both ends, then the rule becomes still again. Repeating
 the selection does not replay it. Motion is skipped in non-interactive terminals,
 for screen readers, and when colour is refused (`NO_COLOR`, `FORCE_COLOR=0`,
@@ -309,10 +310,12 @@ The two 800 ms windows are separate and never count toward each other. Any other
 A [composer trigger](composer-triggers.md) — `hypermode`, "bunu skill olarak
 kaydet" — gets one row inside the composer's rules, above the input, where the
 `Effort:`/`Model:` previews go:
-`Hypermode · this reply: offers workflows, effort unchanged · alt+w drop`.
-The armed words in the draft are bold and underlined in sky (ANSI 117), the
-trigger's own colour: violet belongs to the session mode, which lasts, and a
-trigger lasts one message. The highlight is cut from the draft before unsafe
+`Hypermode · workflows requested for this reply · alt+w drop`.
+The armed words in the draft are drawn in lavender (ANSI 147), the trigger's
+own colour and a lighter relative of the session mode's violet, with one
+125 ms-per-letter sweep of a bold lighter letter when the word first arms (bold
+and underlined instead where colour is refused; static under reduced motion).
+The highlight is cut from the draft before unsafe
 characters are escaped for the terminal, so it stays on the right cells. The
 row is sentence case and has no glyph; the state is a word or mark (`?`,
 `(off)`, `unavailable …`), so a terminal without colour loses nothing. The row is one row at every width and

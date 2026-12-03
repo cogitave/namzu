@@ -122,14 +122,27 @@ describe('the pointer to the agents', () => {
 	})
 })
 
-describe('the footer never names hypermode', () => {
+describe('the footer names hypermode beside the effort', () => {
 	const base = { columns: 200, provider: null, model: 'm', modeLabel: 'default' } as const
-	it('says only the effort; the composer frame names the mode', () => {
+	it('says only the effort while the mode is off', () => {
 		expect(fitStatusLine({ ...base, effort: 'high' }).effort).toBe('effort high')
+		expect(fitStatusLine({ ...base, effort: 'high', hypermode: false }).effort).toBe('effort high')
 		expect(fitStatusLine({ ...base }).effort).toBeNull()
 	})
-	it('has no hypermode item in the laid-out line', () => {
-		const layout = fitStatusLine({ ...base, effort: 'high', hypermode: true } as never)
+	it('ends the effort item with the mode while it is on', () => {
+		expect(fitStatusLine({ ...base, effort: 'high', hypermode: true }).effort).toBe(
+			'effort high · hypermode',
+		)
+	})
+	it('stands alone when no effort is named', () => {
+		expect(fitStatusLine({ ...base, hypermode: true }).effort).toBe('hypermode')
+	})
+	it('has no item of its own in the laid-out line', () => {
+		const layout = fitStatusLine({ ...base, effort: 'high', hypermode: true })
 		expect(Object.keys(layout)).not.toContain('hypermode')
+	})
+	it('goes with the effort item when the row is short', () => {
+		const layout = fitStatusLine({ ...base, columns: 20, effort: 'high', hypermode: true })
+		expect(layout.effort).toBeNull()
 	})
 })
