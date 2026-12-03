@@ -60,6 +60,9 @@ interface FakePage {
 	loaded: string[]
 	view?: unknown
 	visible: boolean
+	bounds: { x: number; y: number; width: number; height: number }
+	/** Every visibility and bounds the view was given, in order. */
+	placed: string[]
 	inWindow: boolean
 	throttling: boolean
 	closed: boolean
@@ -94,12 +97,15 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				dbg: new FakeDebugger(),
 				loaded: [],
 				visible: true,
+				bounds: { x: 0, y: 0, width: 0, height: 0 },
+				placed: [],
 				inWindow: false,
 				throttling: true,
 				closed: false,
 			}
 			const contents = {
 				id: page.id,
+				isDestroyed: () => false,
 				debugger: page.dbg,
 				getURL: () => page.loaded.at(-1) ?? '',
 				on: () => undefined,
@@ -126,8 +132,13 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				webContents: contents,
 				setVisible: (on: boolean) => {
 					page.visible = on
+					page.placed.push(`visible ${on}`)
 				},
-				setBounds: () => undefined,
+				setBounds: (bounds: FakePage['bounds']) => {
+					page.bounds = bounds
+					page.placed.push(`bounds ${bounds.x},${bounds.y}`)
+				},
+				getBounds: () => page.bounds,
 			}
 			page.view = view
 			pages.push(page)
@@ -945,6 +956,95 @@ describe('the relay', () => {
 		expect(await rejection(shot())).toMatchObject({ code: 'cdp-error' })
 		page.capture = async () => Promise.reject(new Error('gone'))
 		expect(await rejection(shot())).toMatchObject({ code: 'cdp-error' })
+	})
+
+	describe('a picture of a view that has never made a frame', () => {
+		const image = {
+			isEmpty: () => false,
+			toPNG: () => Buffer.from('png-bytes'),
+			toJPEG: () => Buffer.from('jpeg-bytes'),
+		}
+		const refusal = () => Promise.reject(new Error('UnknownVizError'))
+		const shot = (pane: ReturnType<typeof setup>, tabId: string) =>
+			pane.relay.cdp({ conversationId: 'a', tabId, method: 'Page.captureScreenshot' })
+
+		it('asks again when the first call is refused, and never moves the view for that', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			let calls = 0
+			page.capture = () => (++calls === 1 ? refusal() : Promise.resolve(image))
+			const before = [...page.placed]
+			await expect(shot(pane, tabId)).resolves.toEqual({
+				data: Buffer.from('png-bytes').toString('base64'),
+			})
+			expect(calls).toBe(2)
+			expect(page.placed).toEqual(before)
+		})
+
+		it('puts the view outside the window for a last try, then puts it back hidden where it was', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			const before = { ...page.bounds }
+			const seen: Array<{ visible: boolean; x: number }> = []
+			page.capture = () => {
+				seen.push({ visible: page.visible, x: page.bounds.x })
+				// Only a view that is shown gives a picture.
+				return page.visible ? Promise.resolve(image) : refusal()
+			}
+			await expect(shot(pane, tabId)).resolves.toMatchObject({ data: expect.any(String) })
+			expect(seen.slice(0, 3).every((s) => !s.visible)).toBe(true)
+			const last = seen.at(-1)
+			expect(last?.visible).toBe(true)
+			expect(last?.x).toBeGreaterThan(5000)
+			expect(page.visible).toBe(false)
+			expect(page.bounds).toEqual(before)
+		})
+
+		it('puts the view back when even that gives nothing, and the answer is the page’s own refusal', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			const before = { ...page.bounds }
+			page.capture = refusal
+			expect(await rejection(shot(pane, tabId))).toMatchObject({
+				code: 'cdp-error',
+				message: 'UnknownVizError',
+			})
+			expect(page.visible).toBe(false)
+			expect(page.bounds).toEqual(before)
+		})
+
+		it('puts the view back when the picture never comes and the time limit ends the call', async () => {
+			vi.useFakeTimers()
+			try {
+				const pane = setup()
+				const { tabId } = await pane.relay.open({ conversationId: 'a' })
+				const page = pane.pages[0] as FakePage
+				const before = { ...page.bounds }
+				page.capture = () => (page.visible ? new Promise(() => undefined) : refusal())
+				const pending = rejection(shot(pane, tabId))
+				await vi.advanceTimersByTimeAsync(30_000)
+				expect(await pending).toMatchObject({ code: 'timeout' })
+				expect(page.visible).toBe(false)
+				expect(page.bounds).toEqual(before)
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it('does not move the tab the person is looking at', async () => {
+			const pane = setup()
+			const { tabId } = await pane.relay.open({ conversationId: 'a' })
+			const page = pane.pages[0] as FakePage
+			pane.host.handle('a', { kind: 'place', bounds: { x: 10, y: 20, width: 600, height: 400 } })
+			const before = [...page.placed]
+			page.capture = refusal
+			await rejection(shot(pane, tabId))
+			expect(page.placed).toEqual(before)
+			expect(page.visible).toBe(true)
+		})
 	})
 
 	it('gives a capture that never answers the same time limit as any call, with a clear timeout', async () => {

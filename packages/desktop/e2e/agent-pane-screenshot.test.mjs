@@ -1,5 +1,7 @@
 // The picture of an agent tab that is not on screen, through the relay against the real Electron main.
 // Split from agent-pane-relay.test.mjs so it can be measured on its own; it takes three pictures in a row.
+// NAMZU_E2E_ELECTRON_ARGS adds switches to Electron (for example "--disable-gpu" to compose the way a machine
+// with no graphics does); the flow must pass with and without them.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test e2e/agent-pane-screenshot.test.mjs
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -54,7 +56,7 @@ before(async () => {
 	mkdirSync(home, { recursive: true });
 	app = await _electron.launch({
 		executablePath: require("electron"),
-		args: [join(here, "agent-pane-lab-main.cjs"), `--user-data-dir=${join(root, "user-data")}`, "--no-sandbox"],
+		args: [join(here, "agent-pane-lab-main.cjs"), `--user-data-dir=${join(root, "user-data")}`, "--no-sandbox", ...(process.env.NAMZU_E2E_ELECTRON_ARGS?.split(" ").filter(Boolean) ?? [])],
 		env: {
 			PATH: process.env.PATH ?? "",
 			DISPLAY: process.env.DISPLAY ?? "",
@@ -120,4 +122,17 @@ test("the picture of a page that is not on screen comes back as a PNG, every tim
 		if (params.format === "png") assert.equal(bytes.subarray(1, 4).toString(), "PNG");
 		if (params.format === "jpeg") assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
 	}
+});
+
+test("a tab never shown gives its first picture straight after its page loads, however the window composes", { timeout: 30000 }, async () => {
+	// A view that has never been on screen refuses its first capture at once on some machines
+	// (UnknownVizError). The relay asks again and, failing that, shows the view just outside the window.
+	const opened = await call("open", { conversationId: "c2" });
+	assert.equal(opened.ok, true, JSON.stringify(opened));
+	const fresh = opened.value.tabId;
+	for (const method of ["Page.enable", "Runtime.enable"]) assert.equal((await cdp("c2", fresh, method)).ok, true, method);
+	await go("c2", fresh, `${base}/`);
+	const shot = await cdp("c2", fresh, "Page.captureScreenshot", { format: "png" });
+	assert.equal(shot.ok, true, JSON.stringify(shot).slice(0, 200));
+	assert.equal(Buffer.from(shot.value.data, "base64").subarray(1, 4).toString(), "PNG");
 });

@@ -133,6 +133,9 @@ interface Driven {
 	onDetach: (...args: unknown[]) => void
 }
 
+/** How many times a refused capture of a view is tried before the view is put just outside the window. */
+const HIDDEN_CAPTURE_TRIES = 3
+
 interface PictureRequest {
 	format: 'png' | 'jpeg'
 	quality: number
@@ -729,14 +732,10 @@ export class AgentPaneRelay {
 		record.host.setWorking(record.conversationId, record.tab.id, true)
 		let timer: ReturnType<typeof setTimeout> | undefined
 		let cancel: ((error: RelayError) => void) | undefined
+		let abandoned = false
+		const restores: Array<() => void> = []
 		try {
-			const taken = record.tab.contents
-				.capturePage(request.rect, { stayHidden: true, stayAwake: true })
-				.then((image) => {
-					if (image.isEmpty()) throw new RelayError('cdp-error', 'The page has no picture to give.')
-					const bytes = request.format === 'jpeg' ? image.toJPEG(request.quality) : image.toPNG()
-					return { data: bytes.toString('base64') }
-				})
+			const taken = this.shoot(record.tab, request, () => abandoned, restores)
 			const limit = new Promise<never>((_resolve, reject) => {
 				cancel = reject
 				record.pending.add(reject)
@@ -750,11 +749,57 @@ export class AgentPaneRelay {
 			if (error instanceof RelayError) throw error
 			throw new RelayError('cdp-error', error instanceof Error ? error.message : 'The call failed.')
 		} finally {
+			abandoned = true
+			for (const restore of restores) restore()
 			if (timer) clearTimeout(timer)
 			if (cancel) record.pending.delete(cancel)
 			record.inFlight--
 			if (record.inFlight === 0) record.host.setWorking(record.conversationId, record.tab.id, false)
 		}
+	}
+
+	/**
+	 * One picture through Electron's capture. The first call on a view that has never produced a frame
+	 * can be refused at once (`UnknownVizError`) and the next ones answer, so a refusal is tried again
+	 * a few times; if the view still gives nothing it is put in the window just outside what a person
+	 * sees for one more try. `restores` collects what undoes that, so the caller can run it however the
+	 * call ends, a time-out included.
+	 */
+	private async shoot(
+		tab: AgentTabHandle,
+		request: PictureRequest,
+		abandoned: () => boolean,
+		restores: Array<() => void>,
+	): Promise<unknown> {
+		const take = async (): Promise<unknown> => {
+			const image = await tab.contents.capturePage(request.rect, {
+				stayHidden: true,
+				stayAwake: true,
+			})
+			if (image.isEmpty()) throw new RelayError('cdp-error', 'The page has no picture to give.')
+			const bytes = request.format === 'jpeg' ? image.toJPEG(request.quality) : image.toPNG()
+			return { data: bytes.toString('base64') }
+		}
+		let failure: unknown
+		const tries = async (): Promise<unknown> => {
+			for (let attempt = 0; attempt < HIDDEN_CAPTURE_TRIES; attempt++) {
+				if (abandoned()) break
+				try {
+					return await take()
+				} catch (error) {
+					failure = error
+				}
+			}
+			return undefined
+		}
+		const first = await tries()
+		if (first !== undefined) return first
+		const restore = abandoned() ? undefined : tab.revealOffScreen?.()
+		if (!restore) throw failure
+		restores.push(restore)
+		const second = await tries()
+		if (second !== undefined) return second
+		throw failure
 	}
 
 	private async send(
