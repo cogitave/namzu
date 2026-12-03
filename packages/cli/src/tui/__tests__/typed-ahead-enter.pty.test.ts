@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { type TerminalEvent, TerminalManager } from '../../terminal/manager.js'
 import { loadHostPty } from '../../terminal/pty.js'
 
@@ -129,10 +129,16 @@ await import(${JSON.stringify(`file://${BIN}`)})
 		rows: 24,
 	})
 	manager.attach({ terminalId: info.id, viewerId: 'test', writer: true, force: false })
+	// A flow that fails says what the screen last showed, so a failure on another machine can be read.
+	let lastScreen: string[] = []
+	onTestFailed(() => {
+		console.error(`last screen of the failed flow:\n${lastScreen.join('\n')}`)
+	})
 	const screenHas = async (done: (lines: string[]) => boolean): Promise<string[]> => {
 		for (;;) {
 			await manager.screenSettled(info.id)
 			const lines = manager.screenLines(info.id).map((line) => line.trimEnd())
+			lastScreen = lines
 			if (done(lines)) return lines
 			await new Promise<void>((resume) => waiting.push(resume))
 		}
