@@ -3010,14 +3010,21 @@ function AppBody({
 	// Ended background work leaves the Background list after a short grace
 	// (`./background-eviction.ts`); this clock moves when the next row is due to go.
 	const [bgNow, setBgNow] = useState(() => Date.now())
+	// A change to the work reads the clock afresh, so a row that ended long ago leaves at once.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the work is what moves; the clock is only read.
+	useEffect(() => {
+		setBgNow(Date.now())
+	}, [jobSnapshot.jobs, subagents])
+	// One timer for the next row due to go. It re-arms on every move of the clock,
+	// so rows that end at different times each get their own, and it is cleared on unmount.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `bgNow` is the signal to arm the next timer; the effect reads the clock itself.
 	useEffect(() => {
 		const now = Date.now()
-		setBgNow(now)
 		const due = nextEvictionAt(jobSnapshot.jobs, subagents, now)
 		if (due === undefined) return
 		const timer = setTimeout(() => setBgNow(Date.now()), due - now + 1)
 		return () => clearTimeout(timer)
-	}, [jobSnapshot.jobs, subagents])
+	}, [jobSnapshot.jobs, subagents, bgNow])
 	/** Background work running now: commands, monitors, background agents and workflow runs. */
 	const runningBackgroundNow = useCallback((): number => {
 		const jobs = idleStateRef.current.session?.jobs?.() ?? []
@@ -18983,7 +18990,12 @@ function AppBody({
 					Date.now(),
 					shellView.detailKey,
 				)
-				const selectedId = shellView.detailKey ?? shellView.selectedKey ?? entries[0]?.key
+				// A selected row that has left the list is not a selection: the panel draws the first row listed, so keys act on that one.
+				const selectedId =
+					shellView.detailKey ??
+					(entries.some((entry) => entry.key === shellView.selectedKey)
+						? shellView.selectedKey
+						: entries[0]?.key)
 				const selectedEntry = entries.find((entry) => entry.key === selectedId)
 				if (shellView.detailKey) {
 					// Detail: ← goes back to the list; esc, enter and space close the dialog.
