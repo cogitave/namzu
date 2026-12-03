@@ -133,6 +133,16 @@ export function mergeUndeliveredLiveInput<Trigger extends string>(
 	return merged
 }
 
+/**
+ * What a waiting message is called in the queue panel: the words as typed (the
+ * command, when a slash command wrote the message), and for the record of a `!`
+ * command `! <command>`, never its tagged text.
+ */
+export function humanPromptLabel(prompt: HumanQueuedPrompt): string {
+	if (prompt.shell) return prompt.recallText ?? '! command'
+	return prompt.recallText ?? prompt.text
+}
+
 export function humanPromptMeta(attachedFiles: number): string | undefined {
 	return attachedFiles > 0
 		? `${attachedFiles} file${attachedFiles > 1 ? 's' : ''} attached`

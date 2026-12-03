@@ -391,6 +391,7 @@ import {
 	type HumanQueuedPrompt as RoundHumanQueuedPrompt,
 	type LiveInput as RoundLiveInput,
 	type QueuedPrompt as RoundQueuedPrompt,
+	humanPromptLabel,
 	humanPromptMeta,
 	isRecallableHumanPrompt,
 	mergeUndeliveredLiveInput,
@@ -940,6 +941,7 @@ import { colourLine, plainOf } from './sgr-colour.js'
 import {
 	describeShellEscape,
 	describeShellEscapeForModel,
+	parseShellRecord,
 	runShellEscape,
 	shellEscapeCommand,
 	shellEscapeRecord,
@@ -1628,11 +1630,15 @@ function firstTypedPrompt(messages: readonly Message[]): string | undefined {
 
 /** Exact operator-authored prompts that belong in terminal input history. */
 export function promptHistoryFromConversation(messages: readonly Message[]): readonly string[] {
-	return messages.flatMap((message) =>
-		message.role === 'user' && !message.source && message.content.trim().length > 0
-			? [message.content]
-			: [],
-	)
+	return messages.flatMap((message) => {
+		if (message.role !== 'user') return []
+		// A `!` command comes back as it was typed, never as its tagged record.
+		if (message.source?.type === 'runtime-context' && message.source.kind === 'operator-shell') {
+			const record = parseShellRecord(message.content)
+			return record ? [`!${record.command}`] : []
+		}
+		return !message.source && message.content.trim().length > 0 ? [message.content] : []
+	})
 }
 
 /**
@@ -1715,6 +1721,29 @@ export function projectConversation(
 			// the model; the live transcript never showed them.
 			if (isModelOnlyContext(message)) {
 				return []
+			}
+			// A `!` command comes back as the operator's own rows: the line they typed,
+			// then the command's row with its output, as they were drawn live.
+			if (message.source?.type === 'runtime-context' && message.source.kind === 'operator-shell') {
+				const record = parseShellRecord(message.content)
+				if (record) {
+					const ok = record.result.exitCode === 0 && !record.result.timedOut
+					const detail =
+						record.result.output.length > 0
+							? record.result.output.replace(/\n$/u, '').split('\n')
+							: undefined
+					return [
+						{ id: nextId(), role: 'user', kind: 'shell', content: `!${record.command}` },
+						{
+							id: nextId(),
+							role: 'tool',
+							content: describeShellEscape(record.command, record.result),
+							glyph: SYSTEM_ROW_GLYPH,
+							glyphColor: ok ? tokenColor('status.ok') : tokenColor('status.error'),
+							...(detail ? { detail } : {}),
+						},
+					]
+				}
 			}
 			if (message.source?.type === 'runtime-context') {
 				// A notice the runtime wrote for the model reads as one plain line.
@@ -2420,6 +2449,10 @@ function AppBody({
 	// Commands the operator ran with `!` since the last turn. The model did
 	// not see them happen; it reads them here on its next turn.
 	const operatorShellRef = useRef<string[]>([])
+	// The `!` command that is running, if any. Esc and Ctrl+C stop it, the footer
+	// says so, and nothing queued starts a turn until it has ended.
+	const shellRunRef = useRef<AbortController | null>(null)
+	const [shellRunning, setShellRunning] = useState(false)
 	const drainOperatorShell = (): string | undefined => {
 		if (operatorShellRef.current.length === 0) return undefined
 		const blocks = operatorShellRef.current
@@ -8458,7 +8491,7 @@ function AppBody({
 					? 'Something finished in the background'
 					: prompt.kind === 'peer'
 						? peerMailLabel(prompt.mail)
-						: (prompt.recallText ?? prompt.text),
+						: humanPromptLabel(prompt),
 		attachmentCount: prompt.kind === 'human' ? prompt.attachments?.length : undefined,
 		...(prompt.kind === 'human' && prompt.command ? { command: true } : {}),
 	}))
@@ -12534,10 +12567,13 @@ function AppBody({
 			// prompt is already host-authored context and is never reinterpreted as
 			// a file-mention command.
 			const named = prompt.kind === 'human' ? mentionSourcesRef.current : NO_MENTION_SOURCES
+			// A `!` command's record is output, not words: an `@name` in it names nothing
+			// to read.
+			const shellRecord = prompt.kind === 'human' && prompt.shell === true
 			const filesExpanded: ExpandedMessage =
 				prompt.kind === 'human' && prompt.mcpContext !== undefined
 					? { sendText: text, attached: [], inlined: prompt.mcpContext }
-					: prompt.kind === 'human'
+					: prompt.kind === 'human' && !shellRecord
 						? expandMentionsAround(text, prompt.pasted, (clean) =>
 								expandFileMentions(clean, ctx.cwd, undefined, named.known),
 							)
@@ -12545,18 +12581,19 @@ function AppBody({
 			// Resources a tool server publishes are read here, where waiting is
 			// allowed; a message sent into a running turn leaves them as written.
 			const mcpGeneration = conversationGenRef.current
-			const expanded = session?.mcpResources
-				? await attachMentionedResources(
-						filesExpanded,
-						blankRanges(text, prompt.kind === 'human' ? prompt.pasted : undefined),
-						(server, uri) =>
-							session.mcpResources?.read(server, uri, appLifetime.signal, (request) =>
-								conversationGenRef.current === mcpGeneration
-									? onPermission(request)
-									: Promise.resolve({ kind: 'reject' as const }),
-							) ?? Promise.resolve(null),
-					)
-				: filesExpanded
+			const expanded =
+				session?.mcpResources && !shellRecord
+					? await attachMentionedResources(
+							filesExpanded,
+							blankRanges(text, prompt.kind === 'human' ? prompt.pasted : undefined),
+							(server, uri) =>
+								session.mcpResources?.read(server, uri, appLifetime.signal, (request) =>
+									conversationGenRef.current === mcpGeneration
+										? onPermission(request)
+										: Promise.resolve({ kind: 'reject' as const }),
+								) ?? Promise.resolve(null),
+						)
+					: filesExpanded
 			if (conversationGenRef.current !== mcpGeneration || appLifetime.signal.aborted) return
 			const { sendText, attached, inlined } = expanded
 			const historyBeforeTurn = modelHistoryRef.current
@@ -12583,18 +12620,20 @@ function AppBody({
 							round: goalRound.round,
 							maxGoalRounds: goalRound.maxGoalRounds,
 						}
-					: prompt.kind === 'peer'
-						? {
-								type: 'runtime-context',
-								kind: prompt.mail.from.kind === 'person' ? 'person-message' : 'peer-message',
-							}
-						: prompt.kind === 'notice'
+					: shellRecord
+						? { type: 'runtime-context', kind: 'operator-shell' }
+						: prompt.kind === 'peer'
 							? {
 									type: 'runtime-context',
-									kind: noticeKind,
-									...(noticeOrigins.length > 0 ? { origins: mergeOrigins(noticeOrigins) } : {}),
+									kind: prompt.mail.from.kind === 'person' ? 'person-message' : 'peer-message',
 								}
-							: undefined,
+							: prompt.kind === 'notice'
+								? {
+										type: 'runtime-context',
+										kind: noticeKind,
+										...(noticeOrigins.length > 0 ? { origins: mergeOrigins(noticeOrigins) } : {}),
+									}
+								: undefined,
 			)
 			// The pasted stretches stay at the same offsets: what follows `text` in
 			// `sendText` is only appended. They ride on the stored message, so every
@@ -12608,7 +12647,7 @@ function AppBody({
 			// When the person sent it, and how long after their last message: written once,
 			// with the message. Only their own words carry it, never a peer, a notice or a goal round.
 			const timeNote =
-				prompt.kind === 'human'
+				prompt.kind === 'human' && !shellRecord
 					? messageTimeNote({
 							now: plainUserMessage.timestamp ?? Date.now(),
 							previous: previousSentAt(historyBeforeTurn),
@@ -12731,7 +12770,7 @@ function AppBody({
 				outcome: null,
 				sessionId: destination,
 				notification: null,
-				...(prompt.kind === 'human'
+				...(prompt.kind === 'human' && !shellRecord
 					? {
 							learning: createTurnActivity(),
 							request: prompt.text,
@@ -13095,14 +13134,17 @@ function AppBody({
 					if (prompt.kind === 'human' && destination) {
 						recapTurnRef.current = { sessionId: destination, turnId }
 						// The name comes from what the person typed; a paste only names the
-						// conversation when it is all there is.
-						const ownWords = blankRanges(promptText, prompt.pasted)
-						startGeneratedTitle(
-							session.sideModel,
-							destination,
-							turnId,
-							ownWords.trim() ? ownWords : promptText,
-						)
+						// conversation when it is all there is. A `!` command's record names
+						// nothing: its tags are not the person's words.
+						if (!shellRecord) {
+							const ownWords = blankRanges(promptText, prompt.pasted)
+							startGeneratedTitle(
+								session.sideModel,
+								destination,
+								turnId,
+								ownWords.trim() ? ownWords : promptText,
+							)
+						}
 					}
 					const typedInput = typedInputOf(prompt)
 					const sendOnce = (prior: readonly Message[]) =>
@@ -14997,6 +15039,20 @@ function AppBody({
 				void rememberProjectNote(note)
 				return
 			}
+			// Whether a reply, or a `!` command, is in progress, so a command typed now
+			// waits for it instead of running beside it.
+			const busyForCommand = (): boolean =>
+				state !== 'idle' ||
+				abortRef.current !== null ||
+				hasUnsettledTurn() ||
+				permissionResolveRef.current !== null ||
+				compactingRef.current ||
+				Boolean(pendingModelSwitchRef.current) ||
+				shellRunRef.current !== null ||
+				// Messages held by a pause are not ahead of it in any useful sense:
+				// the pause only lifts through a command (`/resume`, `/clear`), so
+				// waiting behind them would wait for itself.
+				(roundQueueRef.current.items().length > 0 && roundQueueRef.current.pause() === null)
 			const escaped = operatorText ? shellEscapeCommand(value) : null
 			if (escaped !== null) {
 				if (palDefinitionRef.current) {
@@ -15006,21 +15062,46 @@ function AppBody({
 					)
 					return
 				}
+				// Typed while a reply is being written (or another `!` command runs), the
+				// command itself waits, as typed, and runs after it, in order, with its
+				// own turn behind it. The queue panel shows it as waiting.
+				if (meta.source !== 'queued-command' && busyForCommand()) {
+					enqueueQueued({
+						kind: 'human',
+						text: value,
+						command: true,
+						...(meta.source === 'composer' ? { recallable: true as const } : {}),
+					})
+					return
+				}
 				const echoId = pushMessage('user', value)
 				setMessages((previous) =>
 					previous.map((row) => (row.id === echoId ? { ...row, kind: 'shell' as const } : row)),
 				)
 				const rowId = pushMessage('tool', `Running ${escaped}`, true, SYSTEM_ROW_GLYPH)
-				void runShellEscape(escaped, { cwd: ctx.cwd }).then((result) => {
+				const stopper = new AbortController()
+				shellRunRef.current = stopper
+				setShellRunning(true)
+				void runShellEscape(escaped, { cwd: ctx.cwd, signal: stopper.signal }).then((result) => {
+					if (shellRunRef.current === stopper) shellRunRef.current = null
+					setShellRunning(false)
 					// By default the command and its output become a message of their own and
-					// the model answers it (behind a reply that is still running). With the
+					// the model answers it, ahead of whatever was typed while it ran. With the
 					// setting off, or for a command the operator stopped, it is context for
 					// the next message instead.
 					if (
 						shellEscapeStartsTurn(result, ctxRef.current.tui?.respondToShellCommands !== false) &&
 						previousSessionRef.current !== null
 					) {
-						enqueueQueued({ kind: 'human', text: shellEscapeRecord(escaped, result), shell: true })
+						replaceQueued([
+							{
+								kind: 'human',
+								text: shellEscapeRecord(escaped, result),
+								shell: true,
+								recallText: `! ${escaped}`,
+							},
+							...roundQueueRef.current.items(),
+						])
 					} else {
 						operatorShellRef.current.push(describeShellEscapeForModel(escaped, result))
 					}
@@ -15099,16 +15180,7 @@ function AppBody({
 				operatorText &&
 				meta.source !== 'queued-command' &&
 				slashTiming(dispatch, userCommands, hostCommands) === 'queue' &&
-				(state !== 'idle' ||
-					abortRef.current !== null ||
-					hasUnsettledTurn() ||
-					permissionResolveRef.current !== null ||
-					compactingRef.current ||
-					Boolean(pendingModelSwitchRef.current) ||
-					// Messages held by a pause are not ahead of it in any useful sense:
-					// the pause only lifts through a command (`/resume`, `/clear`), so
-					// waiting behind them would wait for itself.
-					(roundQueueRef.current.items().length > 0 && roundQueueRef.current.pause() === null))
+				busyForCommand()
 			) {
 				enqueueQueued({
 					kind: 'human',
@@ -17863,7 +17935,7 @@ function AppBody({
 		idle: state === 'idle',
 		ready: phase === 'ready',
 		hasProvider: session?.hasProvider === true,
-		turnRunning: Boolean(abortRef.current),
+		turnRunning: Boolean(abortRef.current) || shellRunRef.current !== null,
 		unsettledTurn: hasUnsettledTurn(),
 		pendingModelSwitch: Boolean(pendingModelSwitchRef.current),
 		conversationMutation: Boolean(conversationMutationRef.current) || resumeOpeningRef.current,
@@ -18003,6 +18075,7 @@ function AppBody({
 			}
 		})()
 	}, [
+		shellRunning,
 		enqueueQueued,
 		goalActivation,
 		goalDriveVersion,
@@ -18061,6 +18134,7 @@ function AppBody({
 			hooksAsked: deferred.hooked === true,
 		})
 	}, [
+		shellRunning,
 		state,
 		phase,
 		queued,
@@ -18108,6 +18182,7 @@ function AppBody({
 		}
 		void runTurn(next)
 	}, [
+		shellRunning,
 		state,
 		phase,
 		queued,
@@ -18326,6 +18401,7 @@ function AppBody({
 				generation,
 			})
 	}, [
+		shellRunning,
 		phase,
 		state,
 		peerVersion,
@@ -18362,6 +18438,7 @@ function AppBody({
 			generation: conversationGenRef.current,
 		})
 	}, [
+		shellRunning,
 		phase,
 		state,
 		noticeVersion,
@@ -19984,6 +20061,12 @@ function AppBody({
 				takeAllPendingIntoBox()
 			)
 				return
+			// Esc stops a running `!` command: its row says it was stopped and no
+			// turn follows. Messages typed meanwhile stay queued.
+			if (key.escape && !vimOwnsEscapeRef.current && shellRunRef.current) {
+				shellRunRef.current.abort()
+				return
+			}
 			// Esc interrupts the running turn. Its pending steer can start a fresh
 			// turn, while a next-turn queue remains visible for the operator.
 			if (
@@ -20015,6 +20098,11 @@ function AppBody({
 				return
 			}
 			if (isAction('app:interrupt', input, key) && composerSearchingRef.current) return
+			if (isAction('app:interrupt', input, key) && shellRunRef.current) {
+				// A `!` command is running: Ctrl+C stops it, as Esc does.
+				shellRunRef.current.abort()
+				return
+			}
 			if (isAction('app:interrupt', input, key)) {
 				// A turn is running → first Ctrl+C interrupts it, not exits.
 				// Drops the ref, so a second Ctrl+C arms exit instead of re-aborting
@@ -21144,7 +21232,7 @@ function AppBody({
 							effort={reasoningEffort}
 							fast={fastMode}
 							goal={statusGoal}
-							state={state}
+							state={shellRunning && state === 'idle' ? 'tool' : state}
 							hint={statusHint}
 							hintDim={exitHint !== null}
 							notice={

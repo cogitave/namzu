@@ -18,6 +18,8 @@ export function runtimeContextLabel(kind: RuntimeContextMessageKind): string {
 			return 'Background command ended'
 		case 'limit-finalization':
 			return 'Wrapped up at a limit'
+		case 'operator-shell':
+			return 'Shell command you ran'
 		case 'peer-message':
 			return 'Message from another Namzu window'
 		case 'person-message':
