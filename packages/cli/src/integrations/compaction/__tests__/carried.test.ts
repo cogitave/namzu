@@ -139,7 +139,6 @@ describe('the goal carried across a compaction', () => {
 describe('the request after a compaction', () => {
 	it('names the running job and the goal; with neither, names neither', async () => {
 		const cwd = mkdtempSync(join(tmpdir(), 'namzu-carried-'))
-		const parent = await subagentParentFixture(cwd)
 		try {
 			const registry = new BackgroundJobRegistry()
 			const child = Object.assign(new EventEmitter(), {
@@ -156,10 +155,14 @@ describe('the request after a compaction', () => {
 				}),
 				() => NOW,
 			)
-			const history = Array.from({ length: 40 }, (_, i) =>
-				createUserMessage(`turn ${i} `.repeat(200)),
-			)
 			const run = async (goals: ReturnType<typeof store>) => {
+				// Each request is its own session: a summary is now large enough that
+				// compacting the one the first request left behind would not shrink it,
+				// and the pass would rightly be dropped.
+				const parent = await subagentParentFixture(cwd)
+				const history = Array.from({ length: 40 }, (_, i) =>
+					createUserMessage(`turn ${i} `.repeat(200)),
+				)
 				const provider = new MockLLMProvider({ turns: [{ text: 'ok' }] })
 				await drainQuery({
 					agentId: 'namzu',

@@ -57,6 +57,7 @@ import {
 	type TasksFocus,
 	useTaskChoices,
 } from './background-tasks-pane.js'
+import { createCatalogueWait } from './catalogue-wait.js'
 import { ChangesPanel } from './changes-panel.js'
 import { ChangesHeaderSlot } from './changes-review/header-store.js'
 import { type ChangeTotals, changeTotals, receiptOf } from './changes-totals.js'
@@ -65,6 +66,7 @@ import { applyClosedTabEvent } from './closed-tab.js'
 import { CommandPalette, type CommandPaletteItem } from './command-palette.js'
 import { CommitDialog } from './commit-dialog.js'
 import { changedPaths, commitButtonState } from './commit-model.js'
+import { unlessSlow } from './compare-reply.js'
 import type { AddMenuToolServers } from './composer-add-menu.js'
 import { historyEntries } from './composer-history.js'
 import { closedModeFallback, offeredPermissionModes } from './composer-permissions.js'
@@ -465,6 +467,8 @@ export function App({
 	// A clicked notification's conversation, until the window can open it.
 	const [noticeConversation, setNoticeConversation] = useState<string | null>(null)
 	const [catalogueReady, setCatalogueReady] = useState(false)
+	const catalogueWait = useRef(createCatalogueWait())
+	const [catalogueEpoch, setCatalogueEpoch] = useState(0)
 	// How each project's own conversation list went this session, and the sort keys those lists
 	// delivered. The sidebar draws remembered rows until a project's list arrives, and keeps what
 	// it shows in place while the start settles; nothing else reads either.
@@ -1508,7 +1512,9 @@ export function App({
 							api.projectDiff?.(filesProjectId, path) ?? Promise.reject(new Error('Unavailable.')),
 						compare: api.projectCompare
 							? (request: ProjectCompareRequest) =>
-									api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)
+									(api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)).then(
+										unlessSlow,
+									)
 							: undefined,
 					}
 				: undefined,
@@ -3184,6 +3190,9 @@ export function App({
 	const createProjectDraft = useCallback(
 		async (item: ProjectView) => {
 			if (!item.trusted || item.status !== 'ready') return ''
+			// Until the conversations are listed an untouched one cannot be told from none, so a click
+			// right after a restart waits for the list instead of making another empty conversation.
+			await catalogueWait.current.whenReady()
 			// After a restart nothing remembers which conversation was the project's draft, so an
 			// untouched one that is already in the list is reused before another is made.
 			const candidate =
@@ -3767,6 +3776,7 @@ export function App({
 			else if (state.inflight === 0) {
 				catalogueOwner.current = state.latest
 				setCatalogueReady(true)
+				setCatalogueEpoch((count) => count + 1)
 			}
 		})
 	}, [
@@ -3780,6 +3790,15 @@ export function App({
 		catalogueReady,
 		noteListing,
 	])
+	// The catalogue counts as listed once it was read for the projects now known: it can be "ready"
+	// from an empty project list a moment before the first project's conversations arrive.
+	useEffect(() => {
+		void catalogueEpoch
+		void conversations
+		catalogueWait.current.set(
+			projectsLoaded && catalogueReady && catalogueOwner.current?.projects === projects,
+		)
+	}, [projectsLoaded, catalogueReady, catalogueEpoch, projects, conversations])
 	useEffect(() => {
 		void metadataEpoch
 		setOpenTabIds([...group.tabs])
