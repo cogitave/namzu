@@ -83,7 +83,7 @@ const BROWSER_DEFERRED_NOTE =
 const CONVERSATION_DEFERRED_NOTE =
 	'search_conversation and read_conversation are deferred: load them with search_tools, by exact name, before the first call.'
 const MEMORY_DEFERRED_NOTE =
-	'The memory tools (save_memory, update_memory, search_memory, read_memory) are deferred: load the one you need with search_tools, by exact name, before the first call.'
+	'The memory tools (save_memory, update_memory, search_memory, read_memory, delete_memory) are deferred: load the one you need with search_tools, by exact name, before the first call.'
 
 export interface SessionPromptInput {
 	/** Pre-rendered optional blocks, in the order they are read. */

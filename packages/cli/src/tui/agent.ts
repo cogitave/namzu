@@ -2654,6 +2654,9 @@ export function credentialGap(
 // insertLine:"end" covers it.)
 const EXCLUDED_BUILTINS = new Set(['verify_outputs'])
 
+/** The memory tools a remember or forget request needs on its first step. */
+export const MEMORY_EAGER_TOOLS = ['save_memory', 'update_memory', 'search_memory'] as const
+
 /**
  * Tools whose schemas ride every request. Everything else is listed by name
  * and a one-line purpose, and loaded through `search_tools` before it is called.
@@ -2684,6 +2687,9 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	// The self-paced loop's pacing call: a tick has to be able to end by calling it,
 	// without a search first. Idle sessions pay for one short schema.
 	'wake_up',
+	// Saving and forgetting a note is a request of one turn: behind a search the first save or
+	// forget cost a step and a forget was left half done. `delete_memory` stays deferred and asks.
+	...MEMORY_EAGER_TOOLS,
 	// The skills manifest tells the model to load a skill through this tool;
 	// deferring it would make every skill a two-step search first.
 	'skill',

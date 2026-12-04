@@ -136,7 +136,7 @@ describe('the session system prompt', () => {
 			'The browser tools (browser, browser_act) are deferred: load them with search_tools',
 		)
 		expect(deferring).toContain(
-			'The memory tools (save_memory, update_memory, search_memory, read_memory) are deferred',
+			'The memory tools (save_memory, update_memory, search_memory, read_memory, delete_memory) are deferred',
 		)
 		expect(deferring).toContain('search_conversation and read_conversation are deferred')
 		const eager = fromFacts({ ...sections, anyToolDeferred: false, toolLoading: 'eager' })
