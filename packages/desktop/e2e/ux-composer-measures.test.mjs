@@ -306,10 +306,18 @@ test("the column follows a window that shrinks in the same frame the pane grid a
 					tick();
 				}),
 		);
+		// The page's layout takes the new window size a frame or two after `innerWidth` reports it, so the
+		// first frames may still be the whole old layout (main area, conversation and box all at the old
+		// width). What must never be drawn is a mixture: in every frame the conversation is as wide as the
+		// main area of that frame, and the box sits where the column rule puts it for that width (centred
+		// in a 768 column, 32 from the edge when the area is narrower than 832).
 		for (const [i, f] of frames.entries()) {
 			assert.equal(f.stage, f.main, `frame ${i}: the conversation is as wide as the main area`);
-			assert.equal(f.boxX, 32, `frame ${i}: the box is 32 from the main area's left edge`);
+			assert.equal(f.boxX, Math.max(32, (f.main - 768) / 2), `frame ${i}: the box is where the column rule puts it for a main area ${f.main} wide`);
 		}
+		const last = frames[frames.length - 1];
+		assert.ok(last.main < 832, "the layout reached the new window size within the frames counted");
+		assert.equal(last.boxX, 32, "and the box is 32 from the main area's left edge there");
 		failed = false;
 	} finally {
 		await dispose(w, { failed });
