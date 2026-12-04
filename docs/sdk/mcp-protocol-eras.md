@@ -385,20 +385,23 @@ On a 2026-07-28 connection whose `server/discover` lists the extension under
 `io.modelcontextprotocol/clientCapabilities` on each request
 (`extensions: { "io.modelcontextprotocol/tasks": {} }`). A `tools/call` the
 server turns into a task is then handed to `MCPRequestOptions.onTask` when
-the caller gives one, and its return value becomes the call's result. A tool
-run inside a turn always gives one: the task is registered in the host's
-background job registry before the call returns, so the turn is not held open
-for it and its deadline does not cancel the server's work. The result reaches
-the model through the job's exit notice when the task finishes, or through
-`job`; stopping the job sends `tasks/cancel`.
+the caller gives one, and its return value becomes the call's result. The MCP
+adapter supplies `onTask` only when the host gives it a background job
+registry to hand work to (`ToolContext.backgroundJobs.startExternal`) and
+background handling is on (`MCPClient.backgroundsTasks()`): the task is then
+registered before the call returns, so the turn is not held open for it and
+its deadline does not cancel the server's work. The result reaches the model
+through the job's exit notice when the task finishes, or through `job`;
+stopping the job sends `tasks/cancel`.
 
 `onTask` receives an `MCPIssuedTask`: its `taskId` and status, `follow()` —
 the same polling loop, with no deadline of its own, ended by the signal the
 host passes — and `cancel()`. Without `onTask` the call waits inside itself,
 as it did before, and resolves with the task's result exactly as if the
-server had answered at once. `MCPClientConfig.tasks` set to `"inline"` keeps
-that in-call wait even for a caller that could hold the task; `false` declares
-nothing, so a server never returns a task to that client.
+server had answered at once. `MCPClientConfig.tasks` set to `"inline"` stops
+the adapter from supplying `onTask`, so its calls keep that in-call wait; the
+client itself still honours an `onTask` a caller passes explicitly. `false`
+declares nothing, so a server never returns a task to that client.
 
 - **Polling.** `tasks/get` at the interval the server last suggested, kept
   between 100 ms and 30 s (one second when it names none). `Mcp-Method` and

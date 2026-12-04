@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { WorkingStatePin } from '../../compaction/types.js'
 import { MCP_TOOL_DEADLINE_SLACK_MS } from '../../constants/mcp/index.js'
 import { zodToJsonSchema } from '../../registry/tool/json-schema.js'
+import type { BackgroundExternalJob } from '../../runtime/jobs/registry.js'
 import { type UntrustedEnvelope, wrapUntrusted } from '../../tools/untrusted-envelope.js'
 import type {
 	MCPIssuedTask,
@@ -9,6 +10,7 @@ import type {
 	MCPToolDefinition,
 	MCPToolResult,
 } from '../../types/connector/index.js'
+import { toToolResultBlocks } from '../../types/message/content.js'
 import type { ToolResultBlock, ToolResultContent } from '../../types/message/index.js'
 import type { ToolContext, ToolDefinition, ToolResult } from '../../types/tool/index.js'
 import { MAX_TIMER_DELAY_MS as MAX_MCP_TIMER_DELAY_MS } from '../http-operation.js'
@@ -619,7 +621,8 @@ export function zodToMCPJsonSchema(zodSchema: z.ZodType): MCPJsonSchema {
  * turn being held open until the server finishes.
  *
  * A job stopped with `job`, torn down with its owner or cut off at host exit
- * aborts the follow and cancels the task at the server.
+ * aborts the follow, and the follow's own polling loop sends the one
+ * `tasks/cancel` the server sees.
  */
 function startTaskJob(params: {
 	readonly task: MCPIssuedTask
@@ -629,35 +632,62 @@ function startTaskJob(params: {
 }): MCPToolResult {
 	const { task, jobs, serverName, toolName } = params
 	const start = jobs.startExternal
-	if (!start) throw new Error('The host cannot hold work it did not start itself.')
-	const job = start({
-		command: `mcp ${serverName}/${toolName}`,
-		description: `MCP task ${task.taskId} on ${serverName}`,
-	})
+	let job: BackgroundExternalJob
+	try {
+		if (!start) throw new Error('this host cannot hold work it did not start itself')
+		job = start({
+			command: `mcp ${serverName}/${toolName}`,
+			description: `MCP task ${task.taskId} on ${serverName}`,
+		})
+	} catch (error) {
+		// The server has already made the task; the host has nowhere to keep
+		// it. Cancel rather than leave work running with nobody to read its
+		// result, and say that the cancellation may arrive after work began.
+		task.cancel()
+		const reason = error instanceof Error ? error.message : String(error)
+		return {
+			isError: true,
+			content: [
+				{
+					type: 'text',
+					text: `MCP tool "${toolName}" on "${serverName}" was answered with task ${task.taskId}, but this host could not keep it as a background job: ${reason}. The task was cancelled, and it may already have started work before the cancellation.`,
+				},
+			],
+		}
+	}
 	const stop = new AbortController()
 	let stopped = false
 	job.onStop(() => {
 		stopped = true
+		// One path cancels the task: the follower's polling loop sends it when
+		// its signal fires. Sending it here too would cancel twice.
 		stop.abort()
-		task.cancel()
 	})
 	void task.follow({ signal: stop.signal }).then(
 		(raw) => {
 			if (stopped) return
-			const result = frameServerResult(
-				mcpToolResultToToolResult(raw as MCPToolResult),
-				serverName,
-				toolName,
-			)
-			if (result.success) {
-				if (result.output) job.write(result.output)
-				job.settle({ exitCode: 0 })
-				return
+			try {
+				const result = frameServerResult(
+					mcpToolResultToToolResult(asToolResult(raw, task.taskId, serverName)),
+					serverName,
+					toolName,
+				)
+				if (result.success) {
+					writeTaskResult(job, result, serverName, toolName)
+					job.settle({ exitCode: 0 })
+					return
+				}
+				// A failed tool result is an error the server reported, not a job
+				// that could not run: stderr, and a non-zero code, says both.
+				if (result.output) job.write(`${result.output}\n`, 'stderr')
+				job.settle({ exitCode: 1 })
+			} catch (error) {
+				// A reply this side cannot read is a failed job, not one that
+				// never settles: the rejection handler below cannot see a throw
+				// from its own fulfillment.
+				job.write(`${error instanceof Error ? error.message : String(error)}\n`, 'stderr')
+				job.settle({ exitCode: 1 })
 			}
-			// A failed tool result is an error the server reported, not a job
-			// that could not run: stderr, and a non-zero code, says both.
-			if (result.output) job.write(`${result.output}\n`, 'stderr')
-			job.settle({ exitCode: 1 })
 		},
 		(error: unknown) => {
 			if (stopped) return
@@ -673,6 +703,52 @@ function startTaskJob(params: {
 			},
 		],
 	}
+}
+
+/**
+ * A task's result is the result the call would have returned, so it has to be
+ * a `tools/call` result. Refuse anything else by name rather than letting the
+ * conversion below throw something that names neither the task nor the server.
+ */
+function asToolResult(raw: unknown, taskId: string, serverName: string): MCPToolResult {
+	const result = raw as { content?: unknown } | null
+	if (typeof result !== 'object' || result === null || !Array.isArray(result.content)) {
+		throw new Error(
+			`MCP task "${taskId}" on "${serverName}" completed with a result that is not a tool result`,
+		)
+	}
+	return raw as MCPToolResult
+}
+
+/**
+ * Write a finished task's result to the job's output, which is text the model
+ * reads with `job`.
+ *
+ * Text arrives as it would have inside the call. A result made only of an
+ * image, a document or a pointer would otherwise end the job `exited 0` with
+ * nothing in it, while the in-call path delivers the block itself — so the
+ * blocks text cannot carry are written after the text as JSON, bytes
+ * included, in the same untrusted frame as the rest of the result.
+ */
+function writeTaskResult(
+	job: BackgroundExternalJob,
+	result: ToolResult,
+	serverName: string,
+	toolName: string,
+): void {
+	if (result.output) job.write(result.output)
+	const blocks = result.content === undefined ? [] : toToolResultBlocks(result.content)
+	const rich = blocks.filter((block) => block.type !== 'text')
+	if (rich.length === 0) return
+	const framed = frameServerResult(
+		{
+			success: true,
+			output: `[MCP task result content, ${rich.length} block(s) that text cannot carry, as JSON]\n${JSON.stringify(rich)}`,
+		},
+		serverName,
+		toolName,
+	)
+	job.write(`${framed.output}\n`)
 }
 
 export function mcpToolToToolDefinition(

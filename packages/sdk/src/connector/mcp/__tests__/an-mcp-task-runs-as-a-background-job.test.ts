@@ -15,6 +15,17 @@ import { MCP_TASKS_EXTENSION } from '../tasks.js'
 
 type Answer = (message: MCPJsonRpcMessage) => unknown
 
+/** A complete 1x1 PNG, so an image block passes admission. */
+const PNG_1X1 =
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+/** Take this owner's only job slot with work that never ends. */
+function startHeldJob(jobs: ReturnType<typeof bindOwner>): void {
+	const start = jobs.startExternal
+	if (!start) throw new Error('the test registry cannot hold external work')
+	start({ command: 'held' })
+}
+
 interface ServerOptions {
 	readonly tasks?: boolean | 'inline'
 	readonly answers?: Readonly<Record<string, Answer>>
@@ -140,7 +151,91 @@ describe('an MCP task inside a tool call runs as a background job', () => {
 			await vi.advanceTimersByTimeAsync(0)
 
 			expect(stopped.status).toBe('killed')
-			expect(sent.some((m) => m.method === 'tasks/cancel')).toBe(true)
+			// One cancellation, not two: the stop aborts the follow and the
+			// follow's own loop is what tells the server.
+			expect(sent.filter((m) => m.method === 'tasks/cancel')).toHaveLength(1)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('cancels the task and says so when the host has no room for a job', async () => {
+		vi.useFakeTimers()
+		try {
+			const { client, sent } = await connected()
+			// The owner's only job slot is taken, so registering the task fails
+			// after the server has already started it.
+			const registry = new BackgroundJobRegistry({ maxJobsPerOwner: 1 })
+			const jobs = bindOwner(registry, 'turn-1')
+			startHeldJob(jobs)
+
+			const result = await toolFor(client).execute({}, {
+				backgroundJobs: jobs,
+			} as unknown as ToolContext)
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(result.success).toBe(false)
+			expect(result.error).toContain('could not keep it as a background job')
+			expect(result.error).toContain('may already have started work')
+			expect(sent.filter((m) => m.method === 'tasks/cancel')).toHaveLength(1)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('puts a result made only of an image into the job output', async () => {
+		vi.useFakeTimers()
+		try {
+			const { client } = await connected({
+				answers: {
+					'tasks/get': () => ({
+						taskId: 'T-1',
+						status: 'completed',
+						result: { content: [{ type: 'image', data: PNG_1X1, mimeType: 'image/png' }] },
+					}),
+				},
+			})
+			const registry = new BackgroundJobRegistry()
+			const jobs = bindOwner(registry, 'turn-1')
+
+			await toolFor(client).execute({}, { backgroundJobs: jobs } as unknown as ToolContext)
+			const job = jobs.list()[0]
+			if (!job) throw new Error('no job was registered')
+			await vi.advanceTimersByTimeAsync(150)
+
+			const read = registry.read(job.id)
+			expect(registry.get(job.id)).toMatchObject({ status: 'exited', exitCode: 0 })
+			// The block text cannot carry is in the output in a form the model
+			// can read back, not silently dropped for an empty success.
+			expect(read.chunk).toContain('image/png')
+			expect(read.chunk).toContain(PNG_1X1)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('settles the job when the completed result is not a tool result', async () => {
+		vi.useFakeTimers()
+		try {
+			const { client } = await connected({
+				answers: {
+					'tasks/get': () => ({
+						taskId: 'T-1',
+						status: 'completed',
+						result: { content: 'not a block list' },
+					}),
+				},
+			})
+			const registry = new BackgroundJobRegistry()
+			const jobs = bindOwner(registry, 'turn-1')
+
+			await toolFor(client).execute({}, { backgroundJobs: jobs } as unknown as ToolContext)
+			const job = jobs.list()[0]
+			if (!job) throw new Error('no job was registered')
+			await vi.advanceTimersByTimeAsync(150)
+
+			expect(registry.get(job.id)).toMatchObject({ status: 'exited', exitCode: 1 })
+			expect(registry.read(job.id).chunk).toContain('is not a tool result')
 		} finally {
 			vi.useRealTimers()
 		}
