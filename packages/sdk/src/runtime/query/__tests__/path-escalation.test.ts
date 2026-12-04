@@ -439,6 +439,45 @@ describe('a download, copy or unpack that writes a protected file', () => {
 		])
 			expect(await asks(line, [project], project)).toBe(false)
 	})
+
+	it('names the file a copy or move into a directory writes inside it', async () => {
+		// The line names only the directory; the file it creates there is named
+		// too, so a protected name that matches the file still asks instead of
+		// being bypassed by naming the directory.
+		const writtenTo = async (line: string) =>
+			(
+				await shellEscalations(line, 'bash', {
+					roots: [project],
+					cwd: project,
+					reviewOutside: false,
+				})
+			).protectedPaths
+		// The destination directory is an ordinary one, so the only protected
+		// path is the file derived inside it: `SKILL.md` is protected wherever
+		// it sits.
+		for (const line of [
+			'cp SKILL.md assets/',
+			'cp -t assets SKILL.md',
+			'cp --target-directory=assets SKILL.md',
+		])
+			expect(await writtenTo(line), line).toEqual([join(project, 'assets', 'SKILL.md')])
+		// `mv` removes its source, so that source is a protected write of its
+		// own; the file the move puts in the directory is named beside it.
+		expect(await writtenTo('mv SKILL.md assets/')).toEqual([
+			join(project, 'SKILL.md'),
+			join(project, 'assets', 'SKILL.md'),
+		])
+		// `-T` says the destination is the file itself, so nothing lands inside
+		// it; `--parents` keeps the source's own path under the directory.
+		expect(await writtenTo('cp -T SKILL.md assets/')).toEqual([])
+		expect(await writtenTo('cp --parents src/SKILL.md assets/')).toEqual([
+			join(project, 'assets', 'src', 'SKILL.md'),
+		])
+		// Without a directory spelling the destination names a file, not a
+		// directory, so no file is derived from it.
+		for (const line of ['cp SKILL.md assets', 'cp a.txt src/', 'mv notes.txt src/'])
+			expect(await writtenTo(line), line).toEqual([])
+	})
 })
 
 describe('valued flags, rsync filters and the other writers that plant a protected file', () => {

@@ -117,6 +117,14 @@ export interface ShellPathUse {
 	 * literal relative directory is followed; anything else is `unknown`.
 	 */
 	readonly directory?: ShellDirectory
+	/**
+	 * True for a path the reading derived rather than read: the file a copy or
+	 * move into a directory would create there, which the line names only by its
+	 * directory. The caller checks it the same way as any other write, but
+	 * without treating its absence as proof that nothing was written at that
+	 * name, because the reading never looked at the disk.
+	 */
+	readonly candidate?: true
 }
 
 /** Where a `cd` earlier in the line left the shell, relative to where the line began. */
@@ -208,11 +216,25 @@ function isLongOption(name: string, full: string, minimum: number): boolean {
  * prefixes below are the shortest that no other option of `cp`, `mv` or
  * `install` shares: `--t` for `--target-directory`, `--su` for `--suffix`,
  * `--l` for `--link`, `--sy` for `--symbolic-link`. `--reflink` is a copy.
+ *
+ * `targetDirectory` is the value of `-t`/`--target-directory` when the line
+ * gave one: that word is a directory by definition, which the destination
+ * operand alone does not say. `--parents` keeps each source's own path under
+ * that directory, and `-T`/`--no-target-directory` says the destination is the
+ * file itself, so neither derives a name inside a directory.
  */
-function readCopyArguments(args: Args): { operands: CopyOperand[]; links: boolean } {
+function readCopyArguments(args: Args): {
+	operands: CopyOperand[]
+	links: boolean
+	targetDirectory?: ShellWord
+	parents: boolean
+	noTargetDirectory: boolean
+} {
 	const out: CopyOperand[] = []
 	let links = false
 	let target: ShellWord | undefined
+	let parents = false
+	let noTargetDirectory = false
 	let afterDashes = false
 	for (let i = 0; i < args.length; i += 1) {
 		const arg = args[i] as ShellWord
@@ -237,11 +259,14 @@ function readCopyArguments(args: Args): { operands: CopyOperand[]; links: boolea
 			} else if (isLongOption(name, '--suffix', 4) && eq < 0) i += 1
 			else if (isLongOption(name, '--link', 3) || isLongOption(name, '--symbolic-link', 4))
 				links = true
+			else if (isLongOption(name, '--parents', 4) && eq < 0) parents = true
+			else if (isLongOption(name, '--no-target-directory', 6) && eq < 0) noTargetDirectory = true
 			continue
 		}
 		for (let j = 1; j < text.length; j += 1) {
 			const letter = text[j] as string
 			if (letter === 'l' || letter === 's') links = true
+			if (letter === 'T') noTargetDirectory = true
 			if (letter !== 't' && letter !== 'S') continue
 			const rest = text.slice(j + 1)
 			if (letter === 't') {
@@ -256,11 +281,104 @@ function readCopyArguments(args: Args): { operands: CopyOperand[]; links: boolea
 	}
 	if (target !== undefined) {
 		out.push({ word: target, destination: true })
-		return { operands: out, links }
+		return { operands: out, links, targetDirectory: target, parents, noTargetDirectory }
 	}
 	const last = out[out.length - 1]
 	if (last !== undefined) out[out.length - 1] = { word: last.word, destination: true }
-	return { operands: out, links }
+	return { operands: out, links, parents, noTargetDirectory }
+}
+
+/**
+ * Whether a word's spelling alone says it is a directory, with no look at the
+ * disk: a trailing slash, or a final `.`/`..` segment.
+ *
+ * Only `/` separates, because only POSIX shell text reaches this: the reader
+ * reads `bash` or `sh`, where a backslash is an ordinary character of a name,
+ * so `dir\` is a file called `dir\` and not a directory. The `cmd` dialect
+ * names no operands here.
+ */
+function spelledAsDirectory(value: string): boolean {
+	if (value.endsWith('/')) return true
+	return /(?:^|\/)\.\.?$/.test(value)
+}
+
+/** `value` without its trailing slashes: a word ending in `/` names the directory before it. */
+function withoutTrailingSlashes(value: string): string {
+	let end = value.length
+	while (end > 0 && value[end - 1] === '/') end -= 1
+	return value.slice(0, end)
+}
+
+/**
+ * The files a copy or move into a directory would create there: the target
+ * directory joined to each source's base name.
+ *
+ * Whether the destination is a directory cannot be read from one source and a
+ * destination alone — `cp a b` may put a file at `b` or copy `a` into a
+ * directory `b` — so only the spellings that say it on their own are followed:
+ * the value of `-t`/`--target-directory`, which is a directory by definition, a
+ * destination with `--parents`, which GNU also requires to be a directory, a
+ * destination written with a trailing slash or a final `.`/`..`, and a bare
+ * destination operand with more than one source, which GNU accepts only as a
+ * directory. Each file is
+ * derived, not read: the caller gets it as a candidate and checks the name
+ * without treating its absence as proof. A source whose name is decided at run
+ * time names no file, so it contributes none.
+ *
+ * `cp -T`/`--no-target-directory` says the destination is the file itself, so
+ * nothing is derived. `--parents` keeps the source's own path under the
+ * directory (`cp --parents a/b c/` writes `c/a/b`), so a `..` segment, whose
+ * landing place the word alone does not say, derives nothing.
+ *
+ * The names are POSIX: only `/` separates, and a backslash is an ordinary
+ * character of one, so a trailing backslash neither says "directory" nor is
+ * dropped from a name.
+ */
+function copyDestinationFiles(
+	operands: readonly CopyOperand[],
+	targetDirectory: ShellWord | undefined,
+	parents: boolean,
+	noTargetDirectory: boolean,
+): ShellWord[] {
+	const destination = operands.find((operand) => operand.destination)?.word
+	const directory = targetDirectory ?? destination
+	if (directory === undefined || noTargetDirectory) return []
+	// GNU refuses to copy several sources anywhere but a directory, so a bare
+	// destination operand beside more than one source names one too.
+	const sources = operands.reduce((n, operand) => (operand.destination ? n : n + 1), 0)
+	const saysDirectory =
+		parents || targetDirectory !== undefined || sources > 1 || spelledAsDirectory(directory.value)
+	if (!saysDirectory) return []
+	// A trailing `/` or `/.` is how a word says "directory" and nothing else;
+	// `..` is a segment of its own and stays.
+	const trimmed = withoutTrailingSlashes(directory.value)
+	const base = trimmed.endsWith('/.') ? trimmed.slice(0, -2) : trimmed
+	const out: ShellWord[] = []
+	for (const operand of operands) {
+		if (operand.destination) continue
+		const source = operand.word
+		if (source.value === '' || expandsAtRuntime(source)) continue
+		const name = parents
+			? parentedName(source.value)
+			: basename(withoutTrailingSlashes(source.value))
+		if (name === undefined || name === '' || name === '.' || name === '..') continue
+		out.push(derived(directory, `${base}/${name}`))
+	}
+	return out
+}
+
+/**
+ * The name `cp --parents` gives a source under the destination directory: the
+ * source's own path with trailing slashes removed and a leading `/` or `./`
+ * dropped, so `cp --parents a/b dest/` writes `dest/a/b`. A `..` segment is
+ * not followed, because where it lands cannot be read from the word alone.
+ */
+function parentedName(value: string): string | undefined {
+	let name = withoutTrailingSlashes(value)
+	while (name.startsWith('/')) name = name.slice(1)
+	while (name.startsWith('./')) name = name.slice(2)
+	if (name === '' || name.split('/').includes('..')) return undefined
+	return name
 }
 
 /**
@@ -1502,6 +1620,26 @@ export function shellPathAccess(reading: ShellReading): ShellPathAccess {
 					access: sourcesChange || operand.destination ? 'write' : 'read',
 					via: program,
 					unresolved: expandsAtRuntime(operand.word),
+					...(directory !== undefined ? { directory } : {}),
+				})
+			}
+			// A copy into a directory writes a file inside it that the line names
+			// only by its directory: report that file beside the directory, as a
+			// candidate, so a protected name that matches it still asks instead of
+			// being bypassed by naming the directory.
+			for (const file of copyDestinationFiles(
+				copy.operands,
+				copy.targetDirectory,
+				copy.parents,
+				copy.noTargetDirectory,
+			)) {
+				if (file.value === '' || isHarmlessTarget(file.value)) continue
+				uses.push({
+					path: file.value,
+					access: 'write',
+					via: program,
+					unresolved: expandsAtRuntime(file),
+					candidate: true,
 					...(directory !== undefined ? { directory } : {}),
 				})
 			}
