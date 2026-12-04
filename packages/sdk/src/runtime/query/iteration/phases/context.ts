@@ -274,6 +274,12 @@ export interface IterationContext {
 	/** Live project policy; separate from human inbound continuation. */
 	readonly projectInstructionContext?: ProjectInstructionContext
 
+	/** The file the session's full record is stored in, named in a compaction summary so exact text can be found again. Absent for an in-memory session. */
+	readonly sessionFile?: string
+
+	/** Close a compaction summary with the wording that lets the model ask when something is unclear. */
+	readonly compactionAskWhenUnclear?: boolean
+
 	/** Host text appended to the restored context after a compaction. */
 	readonly postCompactionContext?: () => string | undefined | Promise<string | undefined>
 

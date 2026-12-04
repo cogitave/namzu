@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { type Server, createServer } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, createWebSocketStream } from 'ws'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { PalComputerStreamView } from '../shared/protocol.js'
 
 export interface PalStreamDescriptor {
@@ -87,7 +88,7 @@ export class PalStreamProxy {
 		})
 	}
 	async start(): Promise<number> {
-		if (this.closed) throw new Error('The computer viewer is closed.')
+		if (this.closed) throw new ExpectedHostAnswer('The computer viewer is closed.')
 		if (this.port) return this.port
 		await new Promise<void>((resolve, reject) => {
 			this.server.once('error', reject)
@@ -113,8 +114,9 @@ export class PalStreamProxy {
 		}
 	}
 	open(raw: unknown, generation: string): PalComputerStreamView {
-		if (this.closed || !this.port) throw new Error('The computer viewer is unavailable.')
-		if (this.viewers.size >= 8) throw new Error('Close another computer view first.')
+		if (this.closed || !this.port)
+			throw new ExpectedHostAnswer('The computer viewer is unavailable.')
+		if (this.viewers.size >= 8) throw new ExpectedHostAnswer('Close another computer view first.')
 		if (!raw || typeof raw !== 'object') throw new Error('Invalid computer stream.')
 		const descriptor = raw as PalStreamDescriptor
 		if (typeof descriptor.url !== 'string') throw new Error('Invalid computer stream.')

@@ -891,6 +891,49 @@ reason. Only the main process's typed selection invalidation receives this
 classification; connection, project, authorization and provider failures remain
 errors, including wire errors with a matching name or message.
 
+An expected condition that the person is told in words (a conversation that moved or changed, a
+tab not open here, a project not yet trusted, a window that is closing, a Pal that is busy with a change)
+is thrown by the main process as `ExpectedHostAnswer` (`src/shared/expected-host-answer.ts`). The handler
+wrapper answers it as an envelope `{ __namzuExpectedHostAnswer: true, message }` instead of rejecting,
+so Electron prints no "Error occurred in handler" line, and the preload turns the envelope back into an
+`Error` with the same message, so the renderer code and the sentence do not change. The diagnostics file
+records it as `ipc_expected` at INFO. A real fault (an unreadable engine answer, a disk error, a
+malformed request) is still a plain `Error`, still rejects and is still logged as `ipc_failed`; the
+end-to-end log check stays strict about it. An end-to-end test (`e2e/ipc-expected-answers.test.mjs`)
+proves it through the real `ipcMain.handle`: two refusals reach the window with their usual sentence and no
+handler-error line, the diagnostics file holds `ipc_expected` for each, and a malformed request still
+rejects and is still logged.
+
+Answered as an expected condition: the conversation, project, Pal and attachment state refusals in the
+operator ("Open this conversation first.", "Trust this folder first.", "Wait for this Pal's changes to
+finish.", "That conversation is not open.", "Stop this conversation's active work before ..."); the
+workspace refusals while a tab moves or a window closes; every confirmation that expired; the Pal
+communication refresh prompts; the terminal ones ("That terminal is not open."); a folder that has gone;
+the limits a person reaches in normal use (a message that is too long, a full queue or draft store, more
+than eight attachments, a file that is empty, too big or cannot be attached); what this computer lacks
+(no editor, browser pane, terminal or program for a file); a Pal computer's setup preconditions; a
+project that is still connecting or has background work when it is removed; the voice and listening
+preconditions (consent, setup, a closed session); and a missing engine capability ("Update Namzu ...").
+Two cases that look alike are kept apart. The recording sheet's Send after its recording expired or was
+discarded ("Your recording expired before it was sent. Record again.") and a second start while one runs
+("A recording is already running.") answer as expected conditions; the recording's own faults still fail:
+a picture that cannot be taken (`The screen could not be captured.`, which the recorder counts and reports
+as "Screenshots are failing." after three in a row, so no handler sees it), a window that cannot be hidden
+from the pictures (returned to the chooser as its failed answer) and a malformed `recordingStart` request
+("Invalid recording request."). A reply that was replaced while it waited to start ("Speech request was
+superseded.", from `localSpeechSpeak`) answers as an expected condition; the window already drops it, and the
+install errors that `local-speech.ts` compares are matched by the shared constants `VOICE_NEEDS_PYTHON` and
+`VOICE_PARTIAL_FILES`, not by loose text. The engine-update check under `src/main/kernel/` never rejects (it
+returns a `CheckResult`), and the extension page bridge answers the page itself, so neither reaches a
+registered handler.
+
+Still rejects, and is still logged: input and ownership checks ("Invalid ...", "Unknown ...", a window
+acting on something that is not its own), an answer from the engine this app cannot read, an engine action
+that was not confirmed or a failed read or write (the saved-data validation, a trusted-folders list that cannot
+be read or written, a voice download or removal that fails, the operating system failing to open a folder or
+page), and storage faults. A trusted-folders list another window is saving, and removing the voice while it is
+still downloading, answer as expected conditions.
+
 Each file is bounded to 512 KiB; rotation retains one previous file. A burst
 above 200 records of one event per second produces one rate-limit record, then resumes in
 the next second. Files/directories request owner-only POSIX permissions;
@@ -945,7 +988,7 @@ reconnects it through the same path as the banner's Reconnect. Pal and chat
 workspaces keep their previous failure handling. The main process still trusts
 nothing early. [Proof](../../research/project-connecting-20261008/README.md).
 
-**Going back to a project by its name.** Clicking a project's name in the sidebar shows the empty conversation kept for it. That conversation may be a tab behind another one, or no tab at all once a newer conversation replaced it (a hidden strip closes the empty one). The pane brings it to the front first (`bringDraftToFront`: it joins the pane as a tab, or is activated if it is already one) and closes the tabs it replaces as a sidebar row would. The message box is off while the tab in front is a different conversation from the one shown, so without this step a project opened by its name after a new conversation in it could not be typed in. Proof: `e2e/ux-first-run-project-typing.test.mjs` (a first run, each way a project is added, with the tab strip hidden and shown).
+**Going back to a project by its name.** Clicking a project's name in the sidebar shows the empty conversation kept for it. That conversation may be a tab behind another one, or no tab at all once a newer conversation replaced it (a hidden strip closes the empty one). The pane brings it to the front first (`bringDraftToFront`: it joins the pane as a tab, or is activated if it is already one) and closes the tabs it replaces as a sidebar row would. The message box is off while the tab in front is a different conversation from the one shown, so without this step a project opened by its name after a new conversation in it could not be typed in. Proof: `e2e/ux-first-run-project-typing.test.mjs` (a first run, each way a project is added, with the tab strip hidden and shown). Right after a restart the project row is drawn a little before the project's conversations are listed (the catalogue can read as ready from an empty project list); a click in that gap used to find no untouched conversation and made another one. `createProjectDraft` now waits (`catalogue-wait.ts`) until the catalogue was read for the projects now known. `e2e/ux-sidebar-tabs-terminals.test.mjs` clicks the row at once after a relaunch and expects the tab count not to grow. The conversation listing that fills the catalogue must end in a state that renders no further: a read that learned nothing (no project read, a list outcome already recorded) hands React the same catalogue and the same outcome map, because `mergeConversationCatalogues` and `noteListing` once built a new array and a new map every time. While a start was still reading its first project and a tab was not yet in the catalogue, the listing read nothing, answered with new state, rendered, and ran again until React stopped it with "Maximum update depth exceeded" (minified: error #185), which showed in the end-to-end flow `a split made in a narrow window stacks instead of overflowing` when the window was slow. Proof: `mergeConversationCatalogues` returns its input when nothing changed (`pal-navigation.test.ts`).
 
 Folder access is asked inside the app, never in a native message box. A folder
 chosen in the app's own folder picker is trusted by the main process right after
@@ -998,7 +1041,7 @@ answer can reach the asking window before the connection event main sent while o
 and the window keeps the view of the last event it applied. **Cancel** adds nothing. A known
 untrusted folder with such settings answers its confirmation with a token the
 same way, and a broad folder keeps the broad dialog. An ordinary folder is
-still trusted at once.
+still trusted at once. The project's first conversation is made right after the answer, and the message box stays disabled until it is in front, so a message cannot be sent into a conversation that is about to be replaced and its permission card is never left in a tab behind.
 
 A folder that was trusted but whose automatic settings have changed since asks
 again on its next connect; see
@@ -3439,7 +3482,7 @@ requests `branches`, `commits`, `changes` and `diff`): only for a trusted, ordin
 holds, with no shell and no repository hook, a timeout and an output cap; a branch or commit from the renderer is
 checked before it reaches git (a name of letters, digits, `.`, `_`, `/` and `-`, never starting with `-` or
 holding `..`; a hash of 7 to 40 hex characters), and a path is confined to the project folder and refused if it
-reaches `.git`. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
+reaches `.git`. Each git call has its own 10-second bound; one that is killed by it is answered as `{ op: 'slow' }`, not thrown (an expected condition for a large repository or a busy machine, and a rejected handler is logged as a host error), and the renderer (`compare-reply.ts`) turns it back into the failure the pane always showed: "Reading the changes took too long.", asked again on the next refresh. A bad request or a git fault still throws. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
 project) shows the conversation's own edits under the chip "Conversation edits", and the menu has that one row.
 Where the app has no `projectCompare` (the browser preview), the pane keeps to the host's Uncommitted changes.
 

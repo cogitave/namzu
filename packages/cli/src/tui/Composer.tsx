@@ -37,6 +37,7 @@ import {
 import { readClipboardText } from '../integrations/clipboard/text-read.js'
 import { currentPathEnvironment } from '../integrations/clipboard/wsl.js'
 import type { UserCommand } from '../user-commands/store.js'
+import { ArmedWord } from './ArmedWord.js'
 import {
 	QUEUED_HINT,
 	type QueuedHintCount,
@@ -486,27 +487,23 @@ function displaySegments(
 }
 
 function renderSegments(segments: readonly DisplaySegment[]) {
-	return segments.map((segment, index) =>
-		segment.style ? (
+	// An armed word keeps its place among the armed words of this run, so a
+	// word typed before it does not start its sweep again.
+	let armed = 0
+	return segments.map((segment, index) => {
+		if (segment.style === 'armed') return <ArmedWord key={`armed-${armed++}`} text={segment.text} />
+		return segment.style ? (
 			<Text
 				// biome-ignore lint/suspicious/noArrayIndexKey: segments of one draft, in order.
 				key={index}
-				color={
-					segment.style === 'chip'
-						? theme.accent.system
-						: segment.style === 'armed'
-							? theme.accent.trigger
-							: theme.status.warn
-				}
-				bold={segment.style === 'armed'}
-				underline={segment.style === 'armed'}
+				color={segment.style === 'chip' ? theme.accent.system : theme.status.warn}
 			>
 				{segment.text}
 			</Text>
 		) : (
 			segment.text
-		),
-	)
+		)
+	})
 }
 
 interface SavedDraft {
@@ -1888,6 +1885,8 @@ export function Composer({
 					...(pastedRanges.length > 0 ? { pasted: pastedRanges } : {}),
 				})
 				reset()
+				// The box is empty because of Enter: a `←` typed ahead of the reply must not leave it.
+				leftGestureRef.current.noteSent()
 				// A draft set aside comes back once the message in its place is sent.
 				const stashed = stashRef.current
 				if (stashed && !message.startsWith('/')) {
@@ -2236,6 +2235,7 @@ export function Composer({
 				const verdict = leftGestureRef.current.press({
 					empty: valueRef.current.length === 0,
 					attachments: attachmentsRef.current.length > 0,
+					busy: replyRunning,
 					shift: key.shift,
 					ctrl: key.ctrl,
 					meta: key.meta,

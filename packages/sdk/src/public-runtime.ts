@@ -876,6 +876,11 @@ export {
 	scanHookModule,
 	startHookModule,
 	summarizeHookModule,
+	HOOK_WORKER_SOURCE,
+	HOST_REACHING_CAPABILITIES,
+	createCapabilityBridge,
+	workerTransport,
+	restrictHookVerdict,
 } from './plugin/index.js'
 export type {
 	CommonLayoutOptions,
@@ -1143,6 +1148,7 @@ export {
 	// The only transport in the tree that can RUN an `MCPServer`. It reached
 	// `connector/mcp/index.ts` and stopped there, so the server was public
 	// with no public way to serve it.
+	SandboxStdioTransport,
 	ServerStdioTransport,
 	StdioTransport,
 	StreamableHttpTransport,
@@ -1168,6 +1174,8 @@ export type {
 	McpSkillsClient,
 	McpSkillsRefresh,
 	McpSkillsRefreshStatus,
+	SandboxStdioReplyVerdict,
+	SandboxStdioTransportOptions,
 	McpEnvelope,
 	McpEnvelopeInput,
 	McpEraProbe,
@@ -1581,6 +1589,7 @@ export {
 	COMPACTION_HEADER,
 	COMPACTION_RECOVERY_NOTE,
 	COMPACTION_RESUME_NOTE,
+	COMPACTION_RESUME_NOTE_MAY_ASK,
 	isCompactionMessage,
 } from './compaction/summary.js'
 export {

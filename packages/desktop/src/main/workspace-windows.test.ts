@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { WorkspaceAction } from '../shared/protocol.js'
 import {
 	locateWorkspaceTab,
@@ -106,6 +107,8 @@ describe('main owned conversation workspace', () => {
 			transfer.destinationWindowId,
 		)
 		expect(() => host.assertOwner('source', 'running-session')).toThrow('moved')
+		// A moved conversation is an expected answer the person reads, not a host fault.
+		expect(() => host.assertOwner('source', 'running-session')).toThrow(ExpectedHostAnswer)
 		expect(() => host.assertOwner(transfer.destinationWindowId, 'running-session')).not.toThrow()
 		expect(() => host.ready(transfer.destinationWindowId, transfer.id)).toThrow(
 			'cannot acknowledge',

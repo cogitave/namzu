@@ -280,11 +280,17 @@ flow(
 		assert.equal(await tabs(w).count(), first, "no tab piled up");
 		// Restarting does not make the empty conversation a duplicate either.
 		await relaunch(w);
+		// The click comes as soon as the row is drawn, before the conversations are listed: it waits for the
+		// list and reuses the empty conversation rather than making another. Its outcome is the message box
+		// of a conversation in front, and only then is the count read.
 		await sidebar(w).locator(".project-row").first().click();
+		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		const afterRestart = await tabs(w).count();
+		assert.equal(afterRestart, first, "the restart kept the one empty conversation");
 		await sidebar(w).locator(".project-row").first().click();
 		await sidebar(w).locator(".project-row").first().click();
-		assert.equal(await tabs(w).count(), afterRestart);
+		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
+		assert.equal(await tabs(w).count(), afterRestart, "no tab piled up after the restart");
 	},
 );
 

@@ -134,6 +134,13 @@ export interface BaseAgentConfig {
 	 */
 	compactionSummaryRoute?: CompactionSummaryRouter
 
+	/**
+	 * Close a compaction summary with the wording that lets the model ask when
+	 * something is unclear. Absent or false, it tells the model to continue
+	 * directly.
+	 */
+	compactionAskWhenUnclear?: boolean
+
 	allowedTools?: readonly string[]
 
 	/**
