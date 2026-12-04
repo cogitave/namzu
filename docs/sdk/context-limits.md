@@ -140,6 +140,33 @@ without a gateway prefix such as `deepseek/` and a `:tag` such as `:free`; any
 other id containing `deepseek`, a derivative like `deepseek-flash-lite` or a
 distill included, keeps 64,000.
 
+## Images during compaction
+
+The summary and verification requests read text excerpts. Pasted pictures
+and images returned by tools appear as short placeholders. A screenshot's
+caption and its tool call provide context without sending the pixels.
+
+Window estimates use visual tokens. Supported model families use their image
+sizing rules for PNG headers or a model-specific allowance when dimensions are
+unavailable. Other models use a general estimate. Encoded bytes are counted
+separately for request size, and measured prompt usage takes precedence when
+the provider reports it.
+
+Automatic compaction and `compactNow` fit retained images around the text and
+summary, including when a whole tool exchange has to stay together. They aim
+for the configured reset threshold and apply `keepRecentTokens` to the tail
+when set. The pass keeps up to 16 unpinned images within 8 MiB of encoded image
+data, subject to the token budget. It replaces older tool images first and
+keeps more recent images when they fit. A placeholder identifies the tool
+or attachment, including a stored filename when available. The user's
+wording, tool captions, tool-call IDs and explicit retention are preserved
+by the image edit. A threshold pass can still reclaim images when there is
+no safe range to summarise.
+
+Durable sessions keep originals in their history. The in-turn archive follows
+`recordShedHistory`, and host-owned histories can archive originals with
+`onShed`. The existing session format reads earlier sessions.
+
 ## When compaction keeps failing
 
 With `circuitBreaker` on (the CLI sets it), two guards bound automatic

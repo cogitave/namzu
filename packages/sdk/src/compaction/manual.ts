@@ -39,9 +39,10 @@ import {
 	recordRestorable,
 	renderRestoredContext,
 } from './restore.js'
+import { fitRetainedImages } from './retained-images.js'
 import { findRetainedIndices } from './retention.js'
 import { buildCompactionMessage, collectRevealedTools, isCompactionMessage } from './summary.js'
-import { estimateMessagesTokens } from './token-estimate.js'
+import { estimateMessagesTokensForModel } from './token-estimate.js'
 import { type CompactionVerificationOptions, buildVerifiedSummary } from './verifier.js'
 
 /**
@@ -170,7 +171,7 @@ async function beforePass(
 			reason: 'manual',
 			trigger: hooks.trigger === 'idle' ? 'auto' : 'manual',
 			instructions: hooks.trigger === 'idle' ? null : input.instructions?.trim() || null,
-			tokensBefore: estimateMessagesTokens(input.messages),
+			tokensBefore: estimateMessagesTokensForModel(input.messages, input.model),
 			contextWindowTokens: windowTokens,
 		},
 	)
@@ -202,8 +203,8 @@ async function afterPass(
 				compaction: {
 					reason: 'manual',
 					trigger: hooks.trigger === 'idle' ? 'auto' : 'manual',
-					tokensBefore: estimateMessagesTokens(input.messages),
-					tokensAfter: estimateMessagesTokens(result.messages),
+					tokensBefore: estimateMessagesTokensForModel(input.messages, input.model),
+					tokensAfter: estimateMessagesTokensForModel(result.messages, input.model),
 					contextWindowTokens: windowTokens,
 					...postCompactSummary(messageText(result.summary.content)),
 				},
@@ -386,6 +387,7 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 		config: input.config,
 		contextWindowTokens: window.tokens,
 		estimatedTokens: window.tokens,
+		...(input.model ? { model: input.model } : {}),
 		force: true,
 		allowNoSystemFloor: true,
 		skipToolResultClear: true,
@@ -433,7 +435,7 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 				hookInstructions,
 				awaitPending: true,
 				// The swap must leave the history smaller than it is.
-				limitTokens: estimateMessagesTokens(input.messages),
+				limitTokens: estimateMessagesTokensForModel(input.messages, input.model),
 				// Only a window the host stated: the one resolved here may not know the
 				// provider's own figure the summary was sized for, and a guess must not
 				// refuse a summary that is still good.
@@ -441,8 +443,11 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 					? { windowTokens: input.contextWindowTokens }
 					: {}),
 				tokensAfterSwap: (keepStart, summary) =>
-					estimateMessagesTokens(input.messages.slice(0, plan.systemMessages.length)) +
-					estimateMessagesTokens(input.messages.slice(keepStart)) +
+					estimateMessagesTokensForModel(
+						input.messages.slice(0, plan.systemMessages.length),
+						input.model,
+					) +
+					estimateMessagesTokensForModel(input.messages.slice(keepStart), input.model) +
 					Math.ceil(summary.length / CHARS_PER_TOKEN),
 			},
 		)
@@ -512,7 +517,17 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 		input.askWhenUnclear,
 	)
 	const published = await publishManualCompaction(input, {
-		messages,
+		messages: fitRetainedImages(
+			messages,
+			Math.floor(window.tokens * input.config.resetThreshold),
+			input.model,
+			input.config.keepRecentTokens === undefined
+				? undefined
+				: {
+						start: preservedSystem.length + 1 + retainedOlder.length,
+						tokens: input.config.keepRecentTokens,
+					},
+		),
 		shed: input.messages.length - messages.length,
 		summary,
 		usage,

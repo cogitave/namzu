@@ -26,6 +26,12 @@ installing or saving the summary. This includes user-provided details omitted
 from the summary. They remain searchable through `search_conversation` and
 readable through `read_conversation`, including after restart.
 
+When a conversation has many pasted images or screenshots, automatic
+compaction and `/compact` can replace older pixels in the model's recent
+context with short descriptions. Recent pictures stay when they fit. The
+conversation history still holds the originals, and the summary uses text
+excerpts. See [images during compaction](../sdk/context-limits.md#images-during-compaction).
+
 Tools the model had loaded with `search_tools` stay loaded across any compaction, automatic or manual: the summary records them and ends with a line naming them (`Tools you loaded earlier with search_tools are still loaded: ...`), so the model calls them directly instead of searching again. See [tool discovery](../sdk/tool-discovery.md).
 
 A manual compaction runs between turns, never inside one: the host calls
