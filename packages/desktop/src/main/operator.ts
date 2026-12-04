@@ -90,6 +90,7 @@ import {
 	readSkillStage,
 	withManifestDetails,
 } from '../shared/customize-protocol.js'
+import { isInRow } from '../shared/event-order.js'
 import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { EXTENSION_BRIDGE_METHODS, readStateEvent } from '../shared/extensions-view.js'
 import {
@@ -2848,7 +2849,7 @@ export class Operator {
 					// This is the host's observation time. Provider events have no
 					// source clock on the ACP wire; never imply they do.
 					...(event.at === undefined ? { at: Date.now() } : {}),
-					revision: session.projection.revision + 1,
+					...(isInRow(event) ? { revision: session.projection.revision + 1 } : {}),
 				}
 				const wasRunning = session.projection.running
 				const wasWaiting = session.projection.permissions.length
@@ -7373,15 +7374,13 @@ export class Operator {
 			session.permissions.clear()
 			this.dropOpenAskRecords(session.view.id)
 			this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
-			if (session.client.supportsTurnRetry()) {
-				try {
-					await this.refreshRetry(session)
-				} catch {
-					/* Original failure remains visible. */
-				}
-			}
-			await this.refreshUndoQuietly(session)
-			await this.readTasksSnapshot(session, true)
+			// The reads are independent of each other, so the conversation waits for the slowest of
+			// them rather than their sum, and one that fails cannot keep it from being released.
+			await Promise.allSettled([
+				session.client.supportsTurnRetry() ? this.refreshRetry(session) : undefined,
+				this.refreshUndoQuietly(session),
+				this.readTasksSnapshot(session, true),
+			])
 			this.state(
 				session,
 				liveStatusUnknown
@@ -7441,6 +7440,16 @@ export class Operator {
 		await session.client.request('session/cancel', {
 			sessionId: session.runtimeSessionId,
 		})
+		// The engine stops waiting for an answer the moment it is told to stop. A card left on
+		// screen would offer an answer to nothing, so it goes now, not when the reply settles.
+		this.withdrawPermissions(session)
+	}
+	/** Closes every open approval card of a conversation without sending an answer. */
+	private withdrawPermissions(session: Conversation): void {
+		for (const id of [...session.permissions.keys()]) {
+			if (session.permissions.delete(id))
+				this.emit({ kind: 'permission-cleared', sessionId: session.view.id, requestId: id })
+		}
 	}
 	/**
 	 * Runs a waiting message now. While a reply runs it is stopped and the message starts in its place;

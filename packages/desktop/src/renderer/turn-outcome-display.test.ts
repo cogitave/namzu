@@ -427,18 +427,18 @@ describe('keeping the outcome', () => {
 		expect(next.turns[1]?.outcome?.verdict).toBe('unchecked')
 		expect(next.turns[2]?.outcome).toBeUndefined()
 	})
-	it('is not lost to a later notice about another turn, and a conversation with no turn ignores it', () => {
-		expect(
-			applyEvent(emptyThread(), {
-				kind: 'outcome',
-				sessionId: 's',
-				turnId: 't1',
-				verdict: 'checked',
-				changed: 1,
-			}),
-		).toEqual(emptyThread())
+	it('keeps a notice for a turn no one has named yet aside, and draws nothing from it', () => {
+		const next = applyEvent(emptyThread(), {
+			kind: 'outcome',
+			sessionId: 's',
+			turnId: 't1',
+			verdict: 'checked',
+			changed: 1,
+		})
+		expect(next.turns).toEqual({})
+		expect(next.unplacedOutcomes?.t1).toMatchObject({ verdict: 'checked' })
 	})
-	it('drops a notice for a turn this conversation does not know, instead of giving it to the current one', () => {
+	it('never gives a notice for a turn this conversation does not know to the current one', () => {
 		const thread = finish(ran(begin(), 'c1', 'ls', { kind: 'command', command: 'ls', exitCode: 0 }))
 		const next = applyEvent(thread, {
 			kind: 'outcome',
@@ -448,7 +448,7 @@ describe('keeping the outcome', () => {
 			line: 'Changed 1 file · npm test failed',
 			changed: 1,
 		})
-		expect(next).toBe(thread)
+		expect(next.turns).toBe(thread.turns)
 		expect(next.turns[1]?.outcome).toBeUndefined()
 	})
 	it('comes back from a saved conversation', () => {
