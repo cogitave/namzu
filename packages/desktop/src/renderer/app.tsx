@@ -4859,6 +4859,10 @@ export function App({
 		}
 	}
 	const setupAvailable = palSetup.state?.available === true
+	// Until main has answered what this PC needs, an ordinary Start could skip setup altogether.
+	const setupPending =
+		api.palComputerSetup !== undefined &&
+		(palSetup.state === undefined || palSetup.state.phase === 'checking')
 	const refreshSetup = palSetup.refresh
 	// The Pal panel asks again when it opens: the person may have changed this PC meanwhile.
 	useEffect(() => {
@@ -4905,6 +4909,7 @@ export function App({
 	/** Start from a waiting message: it follows the same states as the Pal computer row. */
 	const startFromMessages = (target: PalView) => {
 		const setup = palSetup.state
+		if (setupPending) return
 		if (!setup?.available) return void palStarts.start(target.id)
 		if (setup.running) return
 		switch (setup.phase) {
@@ -5455,7 +5460,7 @@ export function App({
 				onSetupAction,
 				onSetupAnswer,
 				onDismissWaiting: () => palStarts.clearFailure(pal.id),
-				onStartComputer: pal.paused ? undefined : () => void startPalComputer(pal),
+				onStartComputer: pal.paused || setupPending ? undefined : () => void startPalComputer(pal),
 				onOpenComputer: () => void openPalScreen(pal),
 				onStopComputer:
 					palComputer?.status === 'ready' || palComputer?.requiresStop

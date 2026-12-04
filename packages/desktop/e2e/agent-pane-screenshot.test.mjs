@@ -95,6 +95,13 @@ async function go(conversationId, tabId, url) {
 	const started = await cdp(conversationId, tabId, "Page.navigate", { url });
 	assert.equal(started.ok, true, JSON.stringify(started));
 	await next({ kind: "cdp", tabId, method: "Page.loadEventFired" }, from);
+	// The page's load event comes from the page; the host's own "loading stopped" (which it tells the interface
+	// about) comes from the browser process and can follow it. Wait for it, so a flow that counts what the host
+	// sends starts from a tab that has settled.
+	await app.evaluate(async (_, [id, tabId]) => {
+		const contents = globalThis.__lab.host.agentTab(id, tabId).contents;
+		if (contents.isLoading()) await new Promise((resolve) => contents.once("did-stop-loading", resolve));
+	}, [conversationId, tabId]);
 }
 
 let tab;
