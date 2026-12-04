@@ -594,6 +594,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 
 	addLaunchOptions(program)
 
+	// Set once the command line is final: `exec --json` writes NDJSON on stderr
+	// from its first record, so the log format is settled before any boot record.
+	let execJsonRun = false
 	const buildContext = (
 		load: () => ReturnType<typeof loadConfigWithProvenance>,
 	): ResolvedCommandContext => {
@@ -657,7 +660,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				verbose: globalOpts.verbose,
 				quiet: globalOpts.quiet,
 			}),
-			format: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
+			format: execJsonRun
+				? 'json'
+				: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
 		}
 		return {
 			formatter: createFormatter(format, { quiet }),
@@ -1467,6 +1472,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		if (hoisted !== undefined) argv = [...argv.slice(0, 2), ...hoisted]
 	}
 
+	execJsonRun = runsExecJson(program, argv.slice(2))
+
 	try {
 		// `namzu help [command] [action...]` prints what `namzu <command> [action...]
 		// --help` prints. Rewritten before commander parses, so the command's own
@@ -1658,6 +1665,24 @@ export function hoistExecLaunchFlags(
 	}
 	if (moved.length === 0 && carried.length === 0) return undefined
 	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
+}
+
+/**
+ * True when the command line is `exec` in its event-stream mode (`--json` or
+ * `--output-format stream-json`): stderr is then NDJSON from the first record.
+ */
+function runsExecJson(program: Command, args: readonly string[]): boolean {
+	const end = args.indexOf('--')
+	const head = end === -1 ? args : args.slice(0, end)
+	const at = firstRootOperandIndex(program, head)
+	if (at === undefined || head[at] !== 'exec') return false
+	const rest = head.slice(at + 1)
+	return rest.some(
+		(arg, i) =>
+			arg === '--json' ||
+			arg === '--output-format=stream-json' ||
+			(arg === '--output-format' && rest[i + 1] === 'stream-json'),
+	)
 }
 
 function isCommandName(program: Command, name: string): boolean {
