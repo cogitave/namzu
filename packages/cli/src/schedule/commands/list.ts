@@ -11,11 +11,14 @@ import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.
 import { callsCount, callsLine } from '../fire/calls.js'
 import { gateLines } from '../gate.js'
 import type { SchedulePaths } from '../paths.js'
+import { pendingLines } from '../pending-view.js'
 import { compileJobPolicy } from '../policy.js'
 import { parkedRunWords, resumeCommand } from '../resume-command.js'
 import { scheduleHomes } from '../service/homes.js'
 import { foldHistory, readHistory } from '../store/history.js'
 import { confirmationHolds, findJob, listJobs } from '../store/jobs.js'
+import { readNotes } from '../store/notes.js'
+import { readPendingEdit } from '../store/pending-edit.js'
 import { nextFireOf, readState } from '../store/state.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
@@ -289,7 +292,16 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 		const state = readState(paths, job.id)
 		const history = foldHistory(readHistory(paths, job.id)).slice(0, 5)
 		if (has(args, 'json') || ctx.formatter.name !== 'text') {
-			const payload = { v: 1, job, state, history }
+			const notes = readNotes(paths, job.id)
+			const pendingEdit = readPendingEdit(paths, job.id)
+			const payload = {
+				v: 1,
+				job,
+				state,
+				history,
+				...(notes.length > 0 ? { notes } : {}),
+				...(pendingEdit ? { pendingEdit } : {}),
+			}
 			ctx.formatter.print(
 				ctx.formatter.name === 'text' ? JSON.stringify(payload, null, 2) : payload,
 			)
@@ -348,6 +360,7 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 									: `Waiting     for approval; answer it: ${resumeCommand(job, state.activeRun.sessionId)}`,
 							]
 						: []),
+					...pendingLines(paths, job.id, job.name),
 					...(job.runKind === 'script'
 						? ['Model       none (script only)']
 						: [

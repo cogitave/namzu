@@ -358,6 +358,35 @@ export interface ScheduleToolHost {
 	 * `create`.
 	 */
 	update?(preview: ScheduleJobPreview): Promise<{ readonly name: string; readonly note?: string }>
+	/**
+	 * Leave a note for the job's next run: information from the person, kept
+	 * beside the job and read as quoted data by the run that starts next. A
+	 * note cannot change the prompt, the permissions, the script or the
+	 * limits, so it needs no confirmation. Throws with a message when the
+	 * text is refused or the job already holds its most notes. The tool
+	 * offers the `note` action only when a host has all three of `addNote`,
+	 * `listNotes` and `removeNote`.
+	 */
+	addNote?(
+		job: string,
+		text: string,
+		options: { readonly sticky: boolean },
+	): Promise<ScheduleNoteSummary>
+	/** The notes waiting for a job's next run, oldest first. */
+	listNotes?(job: string): Promise<readonly ScheduleNoteSummary[]>
+	/** Take one note back by id (or a unique prefix). Returns it, or undefined when none matches. */
+	removeNote?(job: string, noteId: string): Promise<ScheduleNoteSummary | undefined>
+}
+
+/** A note waiting for a job's next run. */
+export interface ScheduleNoteSummary {
+	readonly id: string
+	/** The job's name. */
+	readonly job: string
+	readonly text: string
+	readonly at: string
+	/** Kept after a run reads it, until the person removes it. */
+	readonly sticky: boolean
 }
 
 /**

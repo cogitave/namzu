@@ -759,6 +759,7 @@ export type {
 	ScheduleJobPreview,
 	ScheduleJobSummary,
 	ScheduleJobUpdateProposal,
+	ScheduleNoteSummary,
 	ScheduleRuleEffect,
 	ScheduleToolHost,
 	ScheduleUpdateRequest,

@@ -525,6 +525,12 @@ export type ScheduleHistoryRecord =
 				| 'expired'
 				| 'tampered'
 				| 'blocked'
+				| 'note-added'
+				| 'note-used'
+				| 'note-removed'
+				| 'edit-staged'
+				| 'edit-staged-applied'
+				| 'edit-staged-dropped'
 			readonly by: string
 			readonly detail?: string
 			/** For `edited`: the preview lines that differ, `+ added` and `- removed`. */

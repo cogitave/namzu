@@ -96,9 +96,49 @@ export const SCHEDULE_ACTIONS: readonly ActionHelp[] = [
 			...JOB_OPTIONS,
 			{ flag: '--no-browser', description: 'Take the whole browser grant off.' },
 			{ flag: '--no-gate', description: 'Drop the gate.' },
+			{
+				flag: '--pending',
+				description:
+					'While a run is in progress, stage the edit and ask for its confirmation when the run ends.',
+			},
 			SERVICE_FLAG,
 		],
 		example: 'namzu schedule edit nightly --when "every 12h"',
+	},
+	{
+		path: ['note'],
+		operands: '<job> <text>',
+		summary:
+			'Leave information for the job’s next run (up to 8 notes of 2 KiB). The run reads it as data from you; it grants no permission.',
+		flags: [
+			{ flag: '--sticky', description: 'Keep the note for every run until you remove it.' },
+			SERVICE_FLAG,
+		],
+		example: 'namzu schedule note nightly "The release branch is frozen until Friday"',
+	},
+	{
+		path: ['note', 'list'],
+		operands: '<job>',
+		summary: 'The notes waiting for a job’s next run.',
+		flags: [JSON_FLAG, SERVICE_FLAG],
+		example: 'namzu schedule note list nightly',
+	},
+	{
+		path: ['note', 'remove'],
+		operands: '<job> <id>',
+		summary: 'Take a note back before a run reads it.',
+		flags: [SERVICE_FLAG],
+		example: 'namzu schedule note remove nightly 3fa9c1d2',
+	},
+	{
+		path: ['pending'],
+		operands: 'show|apply|drop <job>',
+		summary: 'A staged edit: show it, confirm it now, or throw it away.',
+		flags: [
+			{ flag: '--wait', description: 'For apply: wait for the run in progress to end first.' },
+			SERVICE_FLAG,
+		],
+		example: 'namzu schedule pending apply nightly',
 	},
 	{
 		path: ['confirm'],

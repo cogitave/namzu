@@ -52,6 +52,8 @@ export function unattendedNote(
 		readonly gateOutput?: string
 		/** A watch job's run: the update it was started for, already quoted (`watchEventNote`). */
 		readonly watchEvent?: string
+		/** The notes a person left for this run, already quoted (`notesBlock`). */
+		readonly notes?: string
 	} = {},
 ): string {
 	return [
@@ -77,5 +79,6 @@ export function unattendedNote(
 				]
 			: []),
 		...(options.watchEvent !== undefined ? [options.watchEvent] : []),
+		...(options.notes !== undefined ? [options.notes] : []),
 	].join('\n')
 }

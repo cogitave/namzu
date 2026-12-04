@@ -67,6 +67,7 @@ import {
 	pathsFor,
 } from './args.js'
 import { askYesNo } from './confirm-prompt.js'
+import { stageEdit } from './pending.js'
 
 export const ADD_FLAGS = [
 	'home',
@@ -119,6 +120,11 @@ export const ADD_FLAGS = [
 	'watch-min-interval',
 	'watch-max-events',
 ] as const
+
+/** The edit flags that take no value, for staging an edit for later. */
+const EDIT_BOOLEANS: ReadonlySet<string> = new Set(
+	ADD_FLAGS.filter((f) => f.endsWith('!')).map((f) => f.slice(0, -1)),
+)
 
 const RUN_KINDS: readonly ScheduleRunKind[] = ['agent', 'script', 'script+agent']
 
@@ -928,13 +934,13 @@ function deliveryWaiverLines(paths: SchedulePaths, job: ScheduleJob): string[] {
 }
 
 export async function editCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
-	const args = parseArgs(argv, ADD_FLAGS)
+	const args = parseArgs(argv, [...ADD_FLAGS, 'pending!'])
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message:
 				args.unknown.length > 0
 					? `unknown option: ${args.unknown.join(', ')}`
-					: 'usage: namzu schedule edit <job> [flags]',
+					: 'usage: namzu schedule edit <job> [flags] [--pending]',
 		})
 		return EXIT_USAGE
 	}
@@ -942,13 +948,20 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 	try {
 		const current = findJob(paths, args.positionals[0])
 		const detaching = flag(args, 'delivery') === 'none'
+		const staging = has(args, 'pending')
 		const stateAtReview = readState(paths, current.id)
-		if (detaching && stateAtReview.activeRun?.delivery)
+		if (staging && !stateAtReview.activeRun)
+			throw new JobRequestError(
+				`${current.name} has no run in progress; edit it now, without --pending`,
+			)
+		// A staged edit is judged again when it is applied, so what a run in progress means for
+		// detaching is decided then, not now.
+		if (!staging && detaching && stateAtReview.activeRun?.delivery)
 			throw new JobRequestError(
 				'wait for the source-bound run to finish before removing delivery; its result has not been reviewed yet',
 			)
 		const waiverRunIds = detaching ? pendingSourceRunIds(paths, current.id) : []
-		if (detaching && !current.delivery && waiverRunIds.length === 0)
+		if (!staging && detaching && !current.delivery && waiverRunIds.length === 0)
 			throw new JobRequestError('this job has no source binding or pending source result to detach')
 		const now = new Date()
 		const session = await sessionFromFlag(args, paths, current)
@@ -959,6 +972,7 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 			jobId: current.id,
 		})
 		const candidate = editedJob(current, rebuilt)
+		if (staging) return await stageEdit(ctx, paths, current, args, now, editCommand, EDIT_BOOLEANS)
 		const view = (job: ScheduleJob) =>
 			confirmationView(
 				job,

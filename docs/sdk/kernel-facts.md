@@ -164,6 +164,7 @@ than read, because reading it would drop the fields this build does not know and
 | Service record, seen marker, environment | `service.json`, `seen.json`, `daemon.env` | `v: 1` on `service.json`; none on the others | not checked |
 | Service index (name to home of each installed service) | `services.json` in the default home's `schedule/` | `v: 1` | an older command line never opens it |
 | Script state and source deliveries | `store/script-state.ts`, delivery records | `v: 1` | not checked |
+| Notes for the next run, staged edit | `notes/<id>.json`, `pending-edits/<id>.json` | `v: 1`, `kind: 'schedule-notes'` or `'schedule-pending-edit'` | an older command line never opens either folder; the job, state and history beside them read and write as before (`note-added`, `note-used`, `note-removed` and `edit-staged*` history lines are plain `job` lines to it), so the epoch stays |
 | Session loops | loops file of a session | `v: 1`, `kind: 'session-loops'` | not checked |
 | Session pending input | `pending-input.json` of a session | `v: 1`, `kind: 'pending-input'` | an older command line never opens it; a file of another version is not read |
 | Notification throttle | schedule notify file | `v: 1` | not checked |

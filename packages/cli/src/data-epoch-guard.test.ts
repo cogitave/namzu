@@ -151,6 +151,21 @@ const LITERAL_STAMPS: { format: string; file: string; pattern: RegExp; version: 
 		version: 1,
 	},
 	{
+		// <home>/schedule/notes/<job-id>.json and pending-edits/<job-id>.json: new with notes for a
+		// job's next run. An older command line never opens either folder, and a job, state or
+		// history file beside them reads and writes as before, so the epoch stays.
+		format: 'schedule notes',
+		file: 'schedule/store/notes.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-notes'/,
+		version: 1,
+	},
+	{
+		format: 'schedule staged edit',
+		file: 'schedule/store/pending-edit.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-pending-edit'/,
+		version: 1,
+	},
+	{
 		format: 'skills/.suggestions.json',
 		file: 'tui/skills/suggestion-ledger.ts',
 		pattern: /readonly v: (\d+)/,
