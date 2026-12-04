@@ -12,7 +12,20 @@ import {
 	userConfigPath,
 	withUserConfigLock,
 } from '../../config/user-config.js'
+import { canonicalProjectPath } from '../../permissions/canonical-project.js'
 import type { McpServerSpec } from './servers.js'
+
+export const LOCAL_MCP_KEY = 'localMcpServers'
+
+interface McpConfigOptions extends UserConfigWriteOptions {
+	readonly project?: string
+}
+
+function serverPath(opts: McpConfigOptions): readonly string[] {
+	return opts.project === undefined
+		? ['mcpServers']
+		: [LOCAL_MCP_KEY, canonicalProjectPath(opts.project)]
+}
 
 const MCP_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
 
@@ -22,7 +35,7 @@ export interface UserMcpServer {
 }
 
 /** Read only the user's own entries, not project/profile/managed overrides. */
-export function readUserMcpServers(opts: UserConfigWriteOptions = {}): readonly UserMcpServer[] {
+export function readUserMcpServers(opts: McpConfigOptions = {}): readonly UserMcpServer[] {
 	const file = userConfigPath(opts)
 	if (!existsSync(file)) return []
 	const doc = parseDocument(readFileSync(file, 'utf8'))
@@ -33,7 +46,7 @@ export function readUserMcpServers(opts: UserConfigWriteOptions = {}): readonly 
 		)
 	if (doc.contents !== null && !isMap(doc.contents))
 		throw unreadableUserConfig(file, 'is not a mapping of settings')
-	const node = doc.get('mcpServers', true)
+	const node = doc.getIn(serverPath(opts), true)
 	if (node === undefined) return []
 	if (!isMap(node)) throw new Error(`${file}: mcpServers is not a mapping; fix it first`)
 	return Object.entries(node.toJSON() as Record<string, unknown>).map(([name, spec]) => ({
@@ -50,7 +63,7 @@ export function isUserMcpName(name: string): boolean {
 export function addUserMcpServer(
 	name: string,
 	spec: McpServerSpec,
-	opts: UserConfigWriteOptions = {},
+	opts: McpConfigOptions = {},
 ): string {
 	if (!isUserMcpName(name)) {
 		throw new Error(
@@ -62,7 +75,7 @@ export function addUserMcpServer(
 		if (readUserMcpServers(opts).some((entry) => entry.name === name)) {
 			throw new Error(`server "${name}" already exists in ${userConfigPath(opts)}`)
 		}
-		return setUserConfigValue(['mcpServers', name], spec, opts)
+		return setUserConfigValue([...serverPath(opts), name], spec, opts)
 	}, opts)
 }
 
@@ -70,12 +83,15 @@ export function addUserMcpServer(
  * Remove one server. Its headers and environment can hold tokens, so its entry
  * is also cut out of every recovery copy of `config.yaml`, under the same lock.
  */
-export function removeUserMcpServer(name: string, opts: UserConfigWriteOptions = {}): boolean {
+export function removeUserMcpServer(name: string, opts: McpConfigOptions = {}): boolean {
 	const file = userConfigPath(opts)
 	return withUserConfigLock(() => {
-		const removed = deleteUserConfigValue(['mcpServers', name], opts)
+		const path = serverPath(opts)
+		const removed = deleteUserConfigValue([...path, name], opts)
 		if (removed)
-			rewriteStateFileBackups(dirname(file), 'config.yaml', (text) => withoutServer(text, name))
+			rewriteStateFileBackups(dirname(file), 'config.yaml', (text) =>
+				withoutServer(text, path, name),
+			)
 		return removed
 	}, opts)
 }
@@ -85,12 +101,12 @@ export function removeUserMcpServer(name: string, opts: UserConfigWriteOptions =
  * parse is left as it is: the server cannot be found in it safely, and the
  * rest of it is what the copy is for.
  */
-function withoutServer(text: string, name: string): string {
+function withoutServer(text: string, path: readonly string[], name: string): string {
 	const doc = parseDocument(text)
-	if (doc.errors.length > 0 || !doc.hasIn(['mcpServers', name])) return text
-	doc.deleteIn(['mcpServers', name])
-	const servers = doc.getIn(['mcpServers'], true)
-	if (isMap(servers) && servers.items.length === 0) doc.deleteIn(['mcpServers'])
+	if (doc.errors.length > 0 || !doc.hasIn([...path, name])) return text
+	doc.deleteIn([...path, name])
+	const servers = doc.getIn(path, true)
+	if (isMap(servers) && servers.items.length === 0) doc.deleteIn(path)
 	return doc.toString()
 }
 

@@ -1,5 +1,9 @@
 # Documentation update log
 
+## 2026-12-05
+
+- **Update** [Tool servers](cli/mcp-servers.md), [Desktop](cli/desktop.md#tool-servers-in-settings), [Slash commands](cli/slash-commands.md), and [Permission layers](cli/permission-layers.md). Add private project servers with `namzu mcp add -s local`, approve shared servers in the conversation, and see where a server is waiting when `namzu mcp test` cannot start it. The shell gate allows expanded arguments after a literal `mcp add` action.
+
 ## 2026-12-04
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route): sampling fields follow measured per-family acceptance (`gpt-5.1` to `gpt-5.4` take them while reasoning is off), `gpt-live-*` and any model Chat Completions answers with a 404 naming `v1/responses` go through Responses. [Context limits](sdk/context-limits.md) and [Model prices](sdk/model-prices.md) gain the `gpt-6*` window, rates and the `longContext` tier.
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route): on OpenAI's own host the API-key driver always sends `max_completion_tokens`, sends sampling fields only to the gpt-3.5/gpt-4 families, leaves `reasoning_effort` off for them, and sends `gpt-5.6*`, `gpt-6*`, `*-pro` (and `gpt-5.4-mini`/`gpt-5.5` with tools and an effort, or any model Chat Completions refuses for tools with reasoning) through `/v1/responses` with the same key; the up-front refusal of `gpt-5.6` with tools is removed. `.changeset/openai-api-key-responses-route.md`.

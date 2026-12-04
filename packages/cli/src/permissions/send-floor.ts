@@ -24,15 +24,13 @@
  *
  * - the CLI is named by `namzu` (or a path to it, with `.exe`, `.cmd`, `.bat` or `.ps1`), by
  *   `@namzu/cli` (`npx @namzu/cli@latest`, `pnpm dlx @namzu/cli`), or by its entry script `bin`,
- *   `bin.js`, `bin.mjs`, `bin.cjs`, as `node packages/cli/dist/bin.js` runs it. Wrappers in front
- *   (`env`, `setsid`, `nohup`, `timeout`, `sudo`, `xargs`, `find -exec` …) change nothing: the scan is
- *   over every word of the command, not only its head;
- * - after the CLI, the first of `send` and `peers` decides: `send` is refused; `peers` is the
- *   agent-to-agent channel, which says what it is on the receiving side, and is left to the rules as
- *   before. A word that expands at runtime where the subcommand would stand (`namzu $X …`) could be
- *   `send`, so it is refused too;
- * - a command whose own name expands (`$(which namzu) send`, `$A $B`) followed by a literal `send`, or
- *   by another expanding word, is refused for the same reason.
+ *   `bin.js`, `bin.mjs`, `bin.cjs`, as `node packages/cli/dist/bin.js` runs it. The SDK
+ *   resolves wrappers such as `env`, `setsid`, `xargs` and `find -exec`;
+ * - global options are read before the first subcommand. A literal ordinary
+ *   subcommand owns its remaining arguments. For `mcp` the next word selects
+ *   the action, and for `acp` the desktop flag is itself the restricted action;
+ * - the SDK supplies program positions for wrappers and commands selected by
+ *   expansion. Eval text and alias definitions are read as shell input.
  *
  * A command that only mentions the CLI as text it prints or searches (`echo`, `printf`, `grep`, `rg`,
  * `cat`, `git`, `ls` …) is not a run of it.
@@ -43,8 +41,7 @@
  * construct, `eval`, a shell reading a script or standard input, an interpreter such as `python -c`, an
  * `xargs`-style runner) is refused when its text holds the CLI and a `send` word in that order. Past
  * that it does not see: a program or script whose contents the line does not hold (`sh ./run.sh` when
- * the file says `namzu send`), a name spelled by pieces that never stand together in the line
- * (`eval "n=nam; \${n}zu se''nd"`), a copy or a link of the CLI under another name (`ln -s "$(command -v
+ * the file says `namzu send`), a copy or a link of the CLI under another name (`ln -s "$(command -v
  * namzu)" ./x && ./x send`), and any tool whose argument is not a command line. Those are stopped by
  * the marker and by process ancestry, not by this rule, and a process that hides both is the residual
  * the account boundary holds (`docs/cli/peer-messaging.md`).
@@ -56,10 +53,12 @@ import {
 	type ShellCommand,
 	type ShellDialect,
 	type ShellLexResult,
+	type ShellWord,
 	builtinCommandArguments,
 	commandArgumentOf,
 	lexShellCommandLine,
 	nestedShellCommand,
+	programPositions,
 } from '@namzu/sdk'
 
 /** Why the rule refused, in one plain sentence a model can act on. */
@@ -95,6 +94,21 @@ const TEXT_ONLY_HEADS = new Set([
 ])
 
 /** Shells and runners that execute text the reader may not hold. */
+const JS_RUNNERS = new Set([
+	'node',
+	'nodejs',
+	'npx',
+	'pnpx',
+	'npm',
+	'pnpm',
+	'yarn',
+	'bun',
+	'bunx',
+	'deno',
+	'tsx',
+	'ts-node',
+])
+
 const UNREAD_RUNNERS =
 	/^(?:sh|bash|dash|zsh|ksh|ash|mksh|busybox|fish|csh|tcsh|pwsh|powershell|cmd|wsl|python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby|php[0-9.]*|lua[0-9.]*|osascript|awk|gawk|mawk|nawk|sed|gsed|tclsh|expect|eval|source|\.|xargs|parallel|watch|su|runuser|ssh|script|flock|at|batch|crontab|trap)$/
 
@@ -120,51 +134,249 @@ function namesCli(value: string): boolean {
 	return name === 'namzu' || lower(value).includes('@namzu/cli') || CLI_ENTRY.test(name)
 }
 
-/** Why a command runs `namzu send`, in words, or null. */
-function runsSend(command: ShellCommand): string | null {
+// Root options that consume a following argv word. Optional ones leave a
+// following flag in place. The mcp verb itself is passed through verbatim.
+const ROOT_VALUES = new Set([
+	'-f',
+	'--format',
+	'--profile',
+	'--log-format',
+	'--settings',
+	'--debug-file',
+	'-n',
+	'--name',
+	'--model',
+	'--provider',
+	'--account',
+	'--permission-mode',
+	'--allowed-tools',
+	'--disallowed-tools',
+	'--fallback-model',
+	'--add-dir',
+	'--plugin-dir',
+	'--mcp-config',
+	'--output-schema',
+	'--max-output-tokens',
+	'--effort',
+	'--append-system-prompt',
+	'--system-prompt',
+	'--output-format',
+	'--input-format',
+	'--max-budget-usd',
+	'--message',
+])
+const ROOT_OPTIONAL_VALUES = new Set(['-w', '--worktree', '-r', '--resume', '--from-pr'])
+const DYNAMIC_COMMAND = 'its program or subcommand is selected at runtime'
+
+function cliArguments(words: readonly ShellWord[], extraArguments = false): string | null {
+	for (let index = 0; index < words.length; index++) {
+		const word = words[index]
+		if (!word) continue
+		if (word.expands) return DYNAMIC_COMMAND
+		const value = lower(word.value)
+		if (value === '--') continue
+		if (value === 'send') return 'it runs `namzu send`'
+		if (value === 'mcp') {
+			const verb = words[index + 1]
+			if (verb?.expands || (!verb && extraArguments)) return DYNAMIC_COMMAND
+			return lower(verb?.value ?? '') === 'approve' ? 'it runs `namzu mcp approve`' : null
+		}
+		if (value === 'acp') {
+			for (const argument of words.slice(index + 1)) {
+				if (argument.expands) return DYNAMIC_COMMAND
+				if (/^--desktop(?:=|$)/.test(lower(argument.value))) return 'it runs `namzu acp --desktop`'
+			}
+			return extraArguments ? DYNAMIC_COMMAND : null
+		}
+		if (!value.startsWith('-')) return null
+		const next = words[index + 1]
+		// Commander accepts clustered short flags. The first value-taking short
+		// flag owns the rest of the cluster, or the next argv word.
+		const flags = value.startsWith('--') ? [value] : [...value.slice(1)].map((flag) => `-${flag}`)
+		const valueIndex = flags.findIndex(
+			(flag) => ROOT_VALUES.has(flag) || ROOT_OPTIONAL_VALUES.has(flag),
+		)
+		const flag = flags[valueIndex]
+		if (
+			flag !== undefined &&
+			valueIndex === flags.length - 1 &&
+			(ROOT_VALUES.has(flag) || !next?.value.startsWith('-'))
+		) {
+			if (next?.expands) return DYNAMIC_COMMAND
+			index++
+		}
+	}
+	return extraArguments ? DYNAMIC_COMMAND : null
+}
+
+function evalText(source: string, dialect: 'sh' | 'bash', depth: number): string | null {
+	if (depth >= 8) return DYNAMIC_COMMAND
+	const reading = lexShellCommandLine(source, { dialect })
+	for (const nested of reading.commands) {
+		const found = runsSend(nested, dialect, depth + 1)
+		if (found) return found
+	}
+	return reading.opaque && unreadOperation(source) ? DYNAMIC_COMMAND : null
+}
+
+const XARGS_VALUES = new Set([
+	'-a',
+	'-d',
+	'-E',
+	'-e',
+	'-L',
+	'-l',
+	'-n',
+	'-P',
+	'-s',
+	'--arg-file',
+	'--delimiter',
+	'--eof',
+	'--max-lines',
+	'--max-args',
+	'--max-procs',
+	'--max-chars',
+])
+function replacementIn(words: readonly ShellWord[]): string | undefined {
+	for (let index = 0; index < words.length; index++) {
+		const value = words[index]?.value
+		if (!value || !value.startsWith('-') || value === '--') return undefined
+		if (value === '-I') return words[index + 1]?.value
+		if (value === '-i' || value === '--replace') return '{}'
+		if (value.startsWith('-I') || value.startsWith('-i')) return value.slice(2)
+		if (value.startsWith('--replace=')) return value.slice('--replace='.length)
+		if (XARGS_VALUES.has(value)) index++
+	}
+	return undefined
+}
+
+/** Why the parsed program and its arguments can run a person-only command. */
+function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): string | null {
 	const words = command.words.slice(command.assignments)
-	if (words.length === 0) return null
 	const head = words[0]
-	const headName = head !== undefined && !head.expands ? commandName(head.value) : ''
+	if (!head) return null
+	if (head.expands) return DYNAMIC_COMMAND
+	const headName = commandName(head.value)
 	if (TEXT_ONLY_HEADS.has(headName)) return null
 
-	const cli = words.findIndex((word) => !word.expands && namesCli(word.value))
-	if (cli >= 0) {
-		let seenMcp = false
-		let seenAcp = false
-		for (let i = cli + 1; i < words.length; i++) {
-			const word = words[i]
-			if (word === undefined) continue
-			if (word.expands)
-				return 'it passes the CLI a word that expands at runtime, which could be `send`'
-			const text = lower(word.value)
-			if (text === 'send') return 'it runs `namzu send`'
-			if (text === 'peers') return null
-			if (text === 'mcp') seenMcp = true
-			else if (text === 'acp') seenAcp = true
-			else if (seenMcp && text === 'approve') return 'it runs `namzu mcp approve`'
-			else if (seenAcp && (text === '--desktop' || text.startsWith('--desktop=')))
-				return 'it runs `namzu acp --desktop`'
+	const positions = programPositions(command, dialect)
+	if (positions.some(({ word }) => word?.expands)) return DYNAMIC_COMMAND
+	const nested = nestedShellCommand(words)
+	if (
+		nested &&
+		'opaque' in nested &&
+		(nested.opaque === 'nested shell option' ||
+			nested.opaque === 'nested shell command is expanded at runtime')
+	)
+		return DYNAMIC_COMMAND
+	if (
+		positions.some(
+			({ unknown }) => unknown?.startsWith('find substitutes') || unknown?.startsWith("find's own"),
+		)
+	)
+		return DYNAMIC_COMMAND
+	if (headName === 'eval') {
+		return evalText(
+			words
+				.slice(1)
+				.map((word) => word.value)
+				.join(' '),
+			dialect,
+			depth,
+		)
+	}
+	if (headName === 'alias') {
+		for (const word of words.slice(1)) {
+			const equals = word.value.indexOf('=')
+			if (equals < 0) continue
+			if (word.expands) return DYNAMIC_COMMAND
+			const source = word.value.slice(equals + 1)
+			const found = evalText(source, dialect, depth)
+			if (found) return found
+			for (const nested of lexShellCommandLine(source, { dialect }).commands) {
+				const program = nested.words.findIndex((arg) => !arg.expands && namesCli(arg.value))
+				if (program >= 0 && cliArguments(nested.words.slice(program + 1), true))
+					return 'it aliases the CLI with a command left to the caller'
+			}
 		}
 		return null
 	}
-	// A program name that expands could be the CLI: `$(command -v namzu) send`, `$A $B`.
-	if (head?.expands) {
-		const rest = words.slice(1)
-		if (rest.some((word) => !word.expands && lower(word.value) === 'send'))
-			return 'its program name expands at runtime and it is followed by `send`'
-		if (rest.some((word) => word.expands))
-			return 'its program name and an argument expand at runtime, which could be `namzu send`'
+
+	const named = (word: ShellWord) =>
+		!word.expands && !word.value.includes('=') && namesCli(word.value)
+	const parsedProgram = positions.find(({ word }) => word && words.includes(word))?.word
+	const runner = words.findIndex((word) => !word.expands && commandName(word.value) === 'xargs')
+	if (parsedProgram && named(parsedProgram)) {
+		const index = words.indexOf(parsedProgram)
+		if (runner < 0 || runner > index) return cliArguments(words.slice(index + 1))
+	}
+
+	const replacement = runner >= 0 ? replacementIn(words.slice(runner + 1)) : undefined
+	if (replacement && parsedProgram?.value.includes(replacement)) return DYNAMIC_COMMAND
+	if (runner >= 0 && positions.some(({ unknown }) => unknown?.includes('built from its input'))) {
+		// xargs can replace the program or hand a shell a command from its input.
+		return DYNAMIC_COMMAND
+	}
+
+	const direct = positions
+		.map(({ word }) => (word && named(word) ? words.indexOf(word) : -1))
+		.filter((index) => index >= 0)
+	const unknownProgram = positions.some(({ unknown }) => unknown !== undefined)
+	const runtime = positions
+		.map(({ word }) => word)
+		.find((word) => word && JS_RUNNERS.has(commandName(word.value)))
+	const candidates =
+		direct.length > 0 ? direct : [unknownProgram || runtime ? words.findIndex(named) : -1]
+	if (candidates[0] === -1) {
+		if (runtime) {
+			const entry = words.findIndex(
+				(word, index) =>
+					index > words.indexOf(runtime) && word.expands && !word.value.startsWith('-'),
+			)
+			if (entry >= 0 && cliArguments(words.slice(entry + 1))) return DYNAMIC_COMMAND
+		}
+		if (positions.some(({ unknown }) => unknown !== undefined)) {
+			for (const [index, word] of words.entries()) {
+				if (
+					word.expands &&
+					!word.value.includes('=') &&
+					(index === words.length - 1 || cliArguments(words.slice(index + 1)))
+				)
+					return DYNAMIC_COMMAND
+			}
+		}
+		return null
+	}
+	const substitute = replacement ?? (headName === 'find' ? '{}' : undefined)
+	for (const cli of candidates) {
+		const end =
+			headName === 'find'
+				? words.findIndex(
+						(word, index) =>
+							index > cli && !word.expands && (word.value === ';' || word.value === '+'),
+					)
+				: -1
+		const args = words
+			.slice(cli + 1, end < 0 ? undefined : end)
+			.map((word) =>
+				substitute && word.value.includes(substitute) ? { ...word, expands: true } : word,
+			)
+		const found = cliArguments(args, runner >= 0)
+		if (found) return found
 	}
 	return null
 }
 
 /** Whether a command runs text the reader did not read as commands. */
-function runsUnreadText(command: ShellCommand): boolean {
+function runsUnreadText(command: ShellCommand, dialect: 'sh' | 'bash'): boolean {
 	const words = command.words.slice(command.assignments)
 	const nested = nestedShellCommand(words)
 	if (nested !== null && 'payload' in nested) return false
-	return words.some((word) => !word.expands && UNREAD_RUNNERS.test(commandName(word.value)))
+	const positions = programPositions(command, dialect)
+	return positions.some(
+		({ word, unknown }) =>
+			unknown !== undefined || (word !== undefined && UNREAD_RUNNERS.test(commandName(word.value))),
+	)
 }
 
 /**
@@ -178,23 +390,28 @@ function textVariants(line: string): readonly string[] {
 	return [noQuotes, noQuotes.replace(/\\[nrt]/g, ' '), noQuotes.replace(/\\/g, '')]
 }
 
-function namesSendAfterCli(line: string, decoded?: string): boolean {
-	return [...textVariants(line), ...(decoded === undefined ? [] : [decoded])].some(
-		(text) => CLI_THEN_SEND.test(text) || CLI_THEN_OPERATOR.test(text),
-	)
+function unreadOperation(line: string, decoded?: string): string | null {
+	const variants = [...textVariants(line), ...(decoded === undefined ? [] : [decoded])]
+	if (variants.some((value) => CLI_THEN_OPERATOR.test(value)))
+		return '`mcp approve` or `acp --desktop`'
+	if (variants.some((value) => CLI_THEN_SEND.test(value))) return '`send`'
+	return null
 }
 
 /** Why the line runs `namzu send`, or null. */
 export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): string | null {
-	if (dialect === 'cmd') return null
+	if (dialect === 'cmd')
+		return unreadOperation(line) ? 'the command line names a person-only CLI command' : null
 	const dialects: readonly ('bash' | 'sh')[] = dialect === 'bash' ? ['bash'] : ['sh', 'bash']
 	const readings: ShellLexResult[] = dialects.map((d) => lexShellCommandLine(line, { dialect: d }))
 	let unaccounted = false
-	for (const reading of readings) {
+	for (const [index, reading] of readings.entries()) {
+		const shell = dialects[index] ?? 'sh'
 		for (const command of reading.commands) {
-			const found = runsSend(command)
+			const found = runsSend(command, shell)
 			if (found !== null) return found
-			if (command.words[command.assignments]?.expands || runsUnreadText(command)) unaccounted = true
+			if (command.words[command.assignments]?.expands || runsUnreadText(command, shell))
+				unaccounted = true
 		}
 		if (reading.opaque) unaccounted = true
 	}
@@ -202,9 +419,8 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 	const decoded = readings
 		.flatMap((r) => r.commands.flatMap((c) => c.words.map((w) => lower(w.value))))
 		.join(' ')
-	if (namesSendAfterCli(line, decoded))
-		return 'the line runs text it does not hold as commands, and that text names the CLI and `send`, `mcp approve` or `acp --desktop`'
-	return null
+	const unread = unreadOperation(line, decoded)
+	return unread ? `it runs unread text naming the CLI and ${unread}` : null
 }
 
 /** The gate rule. It only denies; a call it does not match is left to the rules after it. */
@@ -220,7 +436,7 @@ export function sendFloorRule(): AuthorizationRule {
 			return findSendInLine(line, call.commandDialect)
 		} catch {
 			// A line the reader fails on is a line it cannot vouch for.
-			return namesSendAfterCli(line)
+			return unreadOperation(line)
 				? 'the line cannot be read and names a command a session may not run'
 				: null
 		}

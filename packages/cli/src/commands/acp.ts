@@ -64,6 +64,7 @@ import {
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
 import { DESKTOP_CONTRACT } from '../desktop-contract.js'
 import { accountForProvider } from '../integrations/accounts/binding.js'
+import { watchProjectMcpApprovals } from '../integrations/mcp/live-project-approval.js'
 import { type PluginInventoryView, readPluginInventory } from '../integrations/plugins/inventory.js'
 import { canSelectModel } from '../integrations/providers/access.js'
 import {
@@ -315,6 +316,7 @@ type AcpLiveSession = Pick<
 	| 'errorHint'
 	| 'mcpFailed'
 	| 'mcpStatus'
+	| 'startApprovedProjectServer'
 	| 'syncPluginServers'
 	| 'pluginRemoteStatus'
 	| 'send'
@@ -400,6 +402,7 @@ function staleResultsDeps(sessionId: string): IdleCompactorDeps {
 }
 
 interface AcpRuntimeRecord {
+	stopProjectMcpReview?: () => void
 	readonly conversations?: Awaited<ReturnType<typeof openSessions>>
 	readonly cwd: string
 	readonly session: AcpLiveSession
@@ -1389,6 +1392,19 @@ export function createCliAcpRuntime(
 					throw new Error(`ACP session "${sessionId}" was published by another operation.`)
 				}
 				records.set(sessionId, record)
+				const start = record.session.startApprovedProjectServer
+				if (questionRelay && !palEnvironment && start) {
+					record.stopProjectMcpReview = watchProjectMcpApprovals({
+						cwd,
+						profile: projectCtx.selectedProfile,
+						ask: questionRelay.hostQuestion(sessionId),
+						isShadowed: (name) => Object.hasOwn(projectCtx.config.mcpServers ?? {}, name),
+						canAsk: () =>
+							!record.route &&
+							isTrustedAtStateRoot(cwd, record.conversations?.root ?? resolveNamzuHome()),
+						start,
+					})
+				}
 				candidate = undefined
 				conversationState = undefined
 				return record
@@ -2455,6 +2471,7 @@ export function createCliAcpRuntime(
 					contextReads.delete(sessionId)
 					contextTracker.forget(sessionId)
 					try {
+						existing.stopProjectMcpReview?.()
 						await existing.session.close()
 					} finally {
 						if (existing.conversations) closeSessions(existing.conversations)
@@ -2508,6 +2525,7 @@ export function createCliAcpRuntime(
 					contextReads.delete(sessionId)
 					contextTracker.forget(sessionId)
 					try {
+						existing.stopProjectMcpReview?.()
 						await existing.session.close()
 					} finally {
 						if (existing.conversations) closeSessions(existing.conversations)
@@ -2594,6 +2612,7 @@ export function createCliAcpRuntime(
 			const results = await Promise.allSettled(
 				owned.map(async (record) => {
 					try {
+						record.stopProjectMcpReview?.()
 						await record.session.close()
 					} finally {
 						if (record.conversations) closeSessions(record.conversations)

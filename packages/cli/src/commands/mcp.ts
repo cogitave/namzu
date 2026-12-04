@@ -55,6 +55,7 @@ import { resolveNamzuHome } from '../integrations/state/home.js'
 import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { MCP_ACTIONS } from './actions/mcp.js'
+import { shellWord } from './config.js'
 import { loginMcpServer } from './mcp-oauth-login.js'
 import { readStdin } from './stdin.js'
 import type { CommandContext, CommandDef } from './types.js'
@@ -74,9 +75,10 @@ const HELP = [
 	'  namzu mcp add <name> [-e NAME=value]... -- <command> [arguments...]',
 	'  namzu mcp add json <name> <json>    Add from one JSON object, the shape of one .mcp.json entry',
 	'  namzu mcp add json <name> -         Read that one JSON object from standard input',
-	'  namzu mcp remove <name> [-s user|project]',
-	'      -s, --scope user|project   where to write (default user); a project server waits for',
-	'                                 namzu mcp approve before it starts',
+	'  namzu mcp remove <name> [-s user|local|project]',
+	'      -s, --scope <scope>        user (default), local (private to this folder), or',
+	'                                 project (shared in .mcp.json and needs your approval)',
+	'  namzu mcp add -s local files -- npx -y some-files-server',
 	'      -t, --transport stdio|http  what kind of server (default stdio)',
 	'      -e, --env NAME=value       environment for a command server; repeat. Use NAME=\u0024{OTHER} to',
 	'                                 read the value from your environment when the server starts',
@@ -110,7 +112,7 @@ const HELP = [
 	'variables and command arguments are hidden in list/get/test output.',
 ].join('\n')
 
-type McpScope = 'user' | 'project'
+type McpScope = 'user' | 'local' | 'project'
 
 type McpAction =
 	| { readonly kind: 'list' }
@@ -503,8 +505,11 @@ export const mcpCommand: CommandDef = {
 		if ((action.kind === 'add' || action.kind === 'remove') && action.scope === 'project') {
 			return changeProjectFile(action, ctx)
 		}
+		const local = (action.kind === 'add' || action.kind === 'remove') && action.scope === 'local'
+		const options = local ? { project: process.cwd() } : {}
+		const scopeLabel = local ? 'local' : 'user'
 		try {
-			const entries = readUserMcpServers()
+			const entries = readUserMcpServers(options)
 			const file = userConfigPath()
 			if (action.kind === 'list') {
 				const servers = entries.map(summarizeUserMcpServer)
@@ -543,29 +548,29 @@ export const mcpCommand: CommandDef = {
 			if (action.kind === 'add') {
 				if (existing) {
 					ctx.formatter.error({
-						message: `User tool server "${oneLine(action.name)}" already exists in ${oneLine(file)}.`,
+						message: `${local ? 'Local' : 'User'} tool server "${oneLine(action.name)}" already exists in ${oneLine(file)}.`,
 					})
 					return EXIT_USAGE
 				}
-				addUserMcpServer(action.name, action.spec)
+				addUserMcpServer(action.name, action.spec, options)
 				const server = summarizeUserMcpServer({ name: action.name, spec: action.spec })
 				ctx.formatter.print({
 					file,
 					server,
-					text: `Added user tool server ${oneLine(action.name)} to ${oneLine(file)}.`,
+					text: `Added ${scopeLabel} tool server ${oneLine(action.name)} to ${oneLine(file)}.`,
 				})
 				return EXIT_OK
 			}
-			if (!existing || !removeUserMcpServer(action.name)) {
+			if (!existing || !removeUserMcpServer(action.name, options)) {
 				ctx.formatter.error({
-					message: `No user tool server named "${oneLine(action.name)}".`,
+					message: `No ${scopeLabel} tool server named "${oneLine(action.name)}".`,
 				})
 				return EXIT_USAGE
 			}
 			ctx.formatter.print({
 				file,
 				name: action.name,
-				text: `Removed user tool server ${oneLine(action.name)} from ${oneLine(file)}.`,
+				text: `Removed ${scopeLabel} tool server ${oneLine(action.name)} from ${oneLine(file)}.`,
 			})
 			return EXIT_OK
 		} catch (error) {
@@ -613,7 +618,7 @@ function changeProjectFile(
 			file,
 			server,
 			approval: 'waiting',
-			text: `Added tool server ${oneLine(action.name)} to ${oneLine(file)}. It does not start until you run: namzu mcp approve ${oneLine(action.name)}`,
+			text: `Added tool server ${oneLine(action.name)} to ${oneLine(file)}. Approve it in the app or run namzu mcp approve ${oneLine(action.name)} in your own terminal.`,
 		})
 		return EXIT_OK
 	} catch (error) {
@@ -665,17 +670,42 @@ async function testMcpServer(
 		return EXIT_UNTRUSTED
 	}
 	let selected: unknown
+	let waiting: string | undefined
 	try {
 		// `mcp list/get` intentionally read the user file for repair. A test
 		// instead checks what a new session would run, including project,
 		// selected-profile and managed overrides.
-		selected = loadConfig({ profile: ctx.selectedProfile, cwd: trust.cwd }).mcpServers?.[name]
+		const config = loadConfig({ profile: ctx.selectedProfile, cwd: trust.cwd })
+		selected = Object.hasOwn(config.mcpServers ?? {}, name) ? config.mcpServers?.[name] : undefined
+		if (selected === undefined) {
+			if (
+				!customisationLocked('servers') &&
+				pendingProjectMcpServers({ cwd: trust.cwd }).pending.includes(name)
+			) {
+				waiting = 'this project’s .mcp.json'
+			} else {
+				const { servers } = await readFolderRemoteServers({
+					cwd: trust.cwd,
+					plugins: config.plugins,
+				})
+				const server = servers.find((entry) => entry.runtimeName === name && entry.entry)
+				if (server && !pluginServerApproved(resolveNamzuHome(), server))
+					waiting = `plugin ${oneLine(server.pluginId)}`
+			}
+		}
 	} catch {
 		report('unavailable', 'invalid', 0, 'effective MCP configuration could not be loaded')
 		return EXIT_BAD_CONFIG
 	}
 	if (selected === undefined) {
-		report('unavailable', 'invalid', 0, 'no server with this name in effective MCP configuration')
+		report(
+			'unavailable',
+			'invalid',
+			0,
+			waiting
+				? `defined in ${waiting} and waiting for your approval. In your own terminal, run \`namzu mcp approve ${shellWord(oneLine(name))}\``
+				: 'no server with this name in effective MCP configuration',
+		)
 		return EXIT_USAGE
 	}
 	if (typeof selected !== 'object' || selected === null || Array.isArray(selected)) {
@@ -814,8 +844,8 @@ const LITERAL_SECRET =
 
 /** The scope word, or the sentence saying which words there are. */
 function scopeOf(value: string | undefined): McpScope | { readonly error: string } {
-	if (value === 'user' || value === 'project') return value
-	return { error: '--scope must be user or project.' }
+	if (value === 'user' || value === 'local' || value === 'project') return value
+	return { error: '--scope must be user, local or project.' }
 }
 
 /** A JSON object written as one argument, or undefined when the argument is anything else. */

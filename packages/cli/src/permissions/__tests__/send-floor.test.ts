@@ -38,6 +38,29 @@ const REFUSED: ReadonlyArray<readonly [string, string]> = [
 	['a program name that expands, then send', `$(command -v namzu) send ${ID} hi`],
 	['a program and an argument that expand', `$A $B ${ID} hi`],
 	['a subcommand that expands', `namzu $SUB ${ID} hi`],
+	['a dynamically selected command with no separate argument', '$COMMAND'],
+	['a dynamically selected command under a wrapper', 'timeout 3 "$COMMAND" mcp approve files'],
+	['a dynamic word before a literal command', 'namzu $GLOBAL mcp add files -- node file.js'],
+	['the mcp action selected by a glob', 'namzu mcp app* files'],
+	['the acp flag selected dynamically', 'namzu acp "$FLAG"'],
+	['alias of the CLI', "alias n='namzu'; n send x hello"],
+	['alias of the mcp command', "alias n='namzu mcp'; n approve files"],
+	['alias with a restricted verb', "alias n='na\\mzu mcp approve'; n files"],
+	['eval re-parses command words', 'eval na\\mzu "mcp app\\rove files"'],
+	['eval command selected dynamically', 'eval "$COMMAND"'],
+	['sh runs a dynamic command string', 'sh -c "$COMMAND"'],
+	['sh resolves a positional command word', `sh -c '"$0" mcp approve files' namzu`],
+	['xargs appends the subcommand', 'printf "send" | xargs namzu'],
+	['wrapped xargs appends the subcommand', 'printf "send" | env -i xargs namzu'],
+	['xargs appends the mcp action', 'printf "approve" | xargs namzu mcp'],
+	['xargs replaces the mcp action', 'printf "approve" | xargs -I{} namzu mcp {} files'],
+	['xargs replaces the executable', 'printf "namzu" | xargs -I{} {} mcp approve files'],
+	['find supplies a command word', 'find . -exec namzu mcp {} files +'],
+	['an optional CLI flag leaves another flag in place', 'namzu -w --format json mcp approve files'],
+	['short flag cluster with a separate value', 'namzu -qf json mcp approve files'],
+	['a dynamic node entry script', 'node "$CLI_SCRIPT" mcp approve files'],
+	['xargs reads an input file before its replacement flag', 'xargs -a input -I% namzu mcp % files'],
+	['a root option takes a name that resembles a command', 'namzu --settings mcp mcp approve files'],
 	['a script read from standard input', `echo 'namzu send ${ID} hi' | sh`],
 	['eval', `eval "namzu send ${ID} hi"`],
 	['an interpreter given the text', `python3 -c "import os; os.system('namzu send ${ID} hi')"`],
@@ -60,7 +83,21 @@ const LEFT_ALONE: ReadonlyArray<readonly [string, string]> = [
 	['searching for them', 'grep -rn namzu send docs'],
 	['quoting them in a commit message', `git commit -m "docs: namzu send"`],
 	['listing the files', 'ls namzu send'],
+	[
+		'expanded server arguments in the reported command',
+		'namzu mcp add -s project filesystem -- node "$PWD/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js" "$PWD"',
+	],
+	['expanded scope after the add verb', 'namzu mcp add -s "$SCOPE" files -- npx -y package "$PWD"'],
+	['a server called approve', 'namzu mcp add approve -- node "$PWD" send'],
+	['a safe subcommand with expanded arguments', 'namzu peers send "$TARGET" "$MESSAGE"'],
+	['a value-bearing global option', 'namzu --profile send mcp add send -- node "$PWD"'],
+	['a safe nested command with expanded arguments', 'sh -c \'namzu mcp add files -- node "$PWD"\''],
 	['another program with a send subcommand', 'mail send alice'],
+	['file names resembling a command and verb', 'cp namzu send'],
+	[
+		'a replacement argument to a server being registered',
+		'namzu mcp add files -- xargs -I namzu echo "$PWD"',
+	],
 	['a package script named send', 'npm run send'],
 	['a runtime and a script that is not the CLI', 'node tools/notify.js send'],
 	['make', 'make send'],
@@ -84,8 +121,8 @@ describe('the send floor reads a command line and refuses a run of `namzu send`'
 		expect(findSendInLine('./run.sh', 'bash')).toBeNull()
 	})
 
-	it('does not see a name assembled from pieces that never stand together', () => {
-		expect(findSendInLine('eval "n=nam; ${n}zu se\'\'nd x"', 'sh')).toBeNull()
+	it('denies a program name assembled in eval and leaves a renamed binary to runtime checks', () => {
+		expect(findSendInLine('eval \'n=nam; ${n}zu se"nd" x\'', 'sh')).not.toBeNull()
 		expect(findSendInLine('ln -s "$(command -v namzu)" ./x && ./x send abc', 'sh')).toBeNull()
 	})
 })

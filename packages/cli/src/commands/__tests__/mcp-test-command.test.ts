@@ -104,6 +104,22 @@ it('refuses an untrusted project before starting its configured command', async 
 	expect(existsSync(marker)).toBe(false)
 })
 
+it('reports a known project server waiting for a person without starting it', async () => {
+	writeFileSync(
+		join(project, '.mcp.json'),
+		JSON.stringify({
+			mcpServers: { files: { command: 'this-server-must-not-start' } },
+		}),
+	)
+	const { code, output } = await testServer('files')
+	expect(code).toBe(64)
+	expect(output).toMatchObject({ status: 'unavailable', toolCount: 0 })
+	expect(output.reason).toContain('this project’s .mcp.json')
+	expect(output.reason).toContain('waiting for your approval')
+	expect(output.reason).toContain('namzu mcp approve files')
+	expect(existsSync(join(home, 'mcp-approvals.json'))).toBe(false)
+})
+
 const WORKING_SERVER = `
 let buffer = ''
 process.stdin.on('data', (chunk) => {
