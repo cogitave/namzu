@@ -45,6 +45,12 @@ export const INBOX_BATCH_SIZE = 8
 export const INBOX_MAX_BATCHES = 3
 /** How long a claim may sit before another drain presumes its owner is gone. */
 export const INBOX_CLAIM_STALE_MS = 120_000
+/**
+ * The most lines the inbox keeps while no small model can curate them. The
+ * oldest are dropped first, so a long stretch without a model costs a bounded
+ * file and the newest claims.
+ */
+export const INBOX_MAX_ENTRIES = 200
 /** A line that failed this many drains is dropped rather than retried for ever. */
 export const INBOX_MAX_ATTEMPTS = 3
 const APPEND_ATTEMPTS = 5
@@ -70,6 +76,19 @@ export interface InboxDeps {
 	readonly afterAppendWrite?: () => Promise<void>
 }
 
+/**
+ * A handler throws this when the batch cannot be curated yet because no small
+ * model can be asked. The batch stays, with its attempt count unchanged, and
+ * the drain stops: asking again within the same drain would only get the same
+ * answer.
+ */
+export class InboxHold extends Error {
+	constructor() {
+		super('Claims are held until a small model can be asked.')
+		this.name = 'InboxHold'
+	}
+}
+
 export type DrainHandler = (entries: readonly InboxEntry[]) => Promise<void>
 
 export interface DrainResult {
@@ -79,6 +98,8 @@ export interface DrainResult {
 	readonly kept: number
 	/** Entries given up on after too many failed drains. */
 	readonly dropped: number
+	/** Present when the drain was held: entries kept because no small model could be asked. */
+	readonly held?: number
 }
 
 function parseLines(text: string): InboxEntry[] {
@@ -280,13 +301,18 @@ export class MemoryInbox {
 		let dropped = 0
 		const failed: InboxEntry[] = []
 		let batches = 0
+		let held = false
 		while (pending.length > 0 && batches < maxBatches) {
 			const batch = pending.slice(0, batchSize)
 			batches += 1
 			try {
 				await handle(batch)
 				applied += batch.length
-			} catch {
+			} catch (error) {
+				if (error instanceof InboxHold) {
+					held = true
+					break
+				}
 				for (const entry of batch) {
 					const next = { ...entry, attempts: entry.attempts + 1 }
 					if (next.attempts >= INBOX_MAX_ATTEMPTS) dropped += 1
@@ -298,13 +324,17 @@ export class MemoryInbox {
 			await atomicWrite(claimPath, serialize([...failed, ...pending]))
 		}
 
-		const keep = [...failed, ...pending]
+		let keep = [...failed, ...pending]
+		if (held && keep.length > INBOX_MAX_ENTRIES) {
+			dropped += keep.length - INBOX_MAX_ENTRIES
+			keep = [...keep].sort((a, b) => a.at - b.at).slice(-INBOX_MAX_ENTRIES)
+		}
 		if (keep.length > 0) {
 			await this.#ensureDirectory()
 			await appendFile(this.#file, serialize(keep), { mode: CLAIM_FILE_MODE })
 		}
 		await unlink(claimPath).catch(() => {})
-		return { applied, kept: keep.length, dropped }
+		return { applied, kept: keep.length, dropped, ...(held ? { held: keep.length } : {}) }
 	}
 }
 

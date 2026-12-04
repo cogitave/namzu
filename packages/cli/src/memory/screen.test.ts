@@ -54,7 +54,8 @@ describe('the incident shape', () => {
 				files: ['/repo/src/app.ts'],
 			}),
 		)
-		expect(entries[0]?.title).toBe('Session notes: app.ts')
+		// Titled from its own claim, never from the session's first message.
+		expect(entries[0]?.title).toBe('never use semicolons in this repo')
 		expect(bodies.join('')).not.toContain('book me a table')
 		expect(bodies[0]).toContain('never use semicolons')
 	})
