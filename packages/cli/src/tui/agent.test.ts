@@ -431,6 +431,24 @@ describe('toAgentEvent', () => {
 		})
 	})
 
+	it('carries what a question call reported of the answers to the finished call', () => {
+		const facts = {
+			kind: 'questions',
+			outcome: 'answered',
+			questions: [{ question: 'Who?', freeText: 'x: "y"', answered: true }],
+		}
+		const ev = {
+			type: 'tool_completed',
+			toolUseId,
+			toolName: 'ask_user_question',
+			result: 'User answered "Who?" in their own words: "x: "y""',
+			isError: false,
+			facts,
+			...env,
+		} as unknown as SessionEvent
+		expect(toAgentEvent(ev, presenter)).toMatchObject({ kind: 'tool-end', questions: facts })
+	})
+
 	it('headlines a failed command from its facts and keeps the retained output whole', () => {
 		const ev = {
 			type: 'tool_completed',
