@@ -136,6 +136,7 @@ import {
 	streamWithProviderRejectedImageRecovery,
 } from './provider-rejected-image.js'
 import { appendRecordedContext } from './recorded-context.js'
+import { digestRequestPrefix } from './request-prefix.js'
 import { type MediaRemoval, RequestRepair } from './request-repair.js'
 import { placeRequestContext } from './step-context.js'
 import {
@@ -1519,6 +1520,19 @@ export class IterationOrchestrator {
 						...(response.usage.cacheMiss !== undefined
 							? { cacheMiss: response.usage.cacheMiss }
 							: {}),
+						requestPrefix: digestRequestPrefix({
+							conversation: recorder.sessionId,
+							model: stepModel,
+							tools: llmTools,
+							messages,
+							wire: response.usage.requestShape,
+							params: {
+								effort: stepEffort,
+								speed: turnConfig.speed,
+								thinking: turnConfig.thinking,
+								choice: step.toolChoice,
+							},
+						}),
 						...contextFigures,
 					})
 
