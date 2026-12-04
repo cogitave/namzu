@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-05
+- **Update** [Skills](cli/skills.md): the `pdf` skill extracts tables with `pdftotext -layout`, treats a wrapped or empty cell as part of its own row, and matches a row against the page picture before stating a value from it, saying so when it did not look. `.changeset/cli-pdf-skill-checks-table-rows.md`.
+
 ## 2026-12-04
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route): sampling fields follow measured per-family acceptance (`gpt-5.1` to `gpt-5.4` take them while reasoning is off), `gpt-live-*` and any model Chat Completions answers with a 404 naming `v1/responses` go through Responses. [Context limits](sdk/context-limits.md) and [Model prices](sdk/model-prices.md) gain the `gpt-6*` window, rates and the `longContext` tier.
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route): on OpenAI's own host the API-key driver always sends `max_completion_tokens`, sends sampling fields only to the gpt-3.5/gpt-4 families, leaves `reasoning_effort` off for them, and sends `gpt-5.6*`, `gpt-6*`, `*-pro` (and `gpt-5.4-mini`/`gpt-5.5` with tools and an effort, or any model Chat Completions refuses for tools with reasoning) through `/v1/responses` with the same key; the up-front refusal of `gpt-5.6` with tools is removed. `.changeset/openai-api-key-responses-route.md`.
