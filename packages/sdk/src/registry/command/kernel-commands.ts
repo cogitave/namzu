@@ -1,4 +1,5 @@
 import type { SessionGoalActivation } from '../../manager/goal/activation.js'
+import { goalGateCommandText } from '../../store/goal/gates.js'
 import {
 	GoalExistsError,
 	GoalNotFoundError,
@@ -10,7 +11,15 @@ import {
 	goalTokensText,
 } from '../../store/goal/index.js'
 import type { HostCommandDescriptor } from '../../types/command/index.js'
-import type { GoalConfirmedBy, GoalGuards, GoalRef, SessionGoal } from '../../types/goal/index.js'
+import type {
+	GoalConfirmedBy,
+	GoalGateResult,
+	GoalGates,
+	GoalGatesSpec,
+	GoalGuards,
+	GoalRef,
+	SessionGoal,
+} from '../../types/goal/index.js'
 import type { SessionId, TenantId } from '../../types/ids/index.js'
 import type { Skill } from '../../types/skills/index.js'
 import { isInvocableBy, skillInvocation } from '../../types/skills/index.js'
@@ -63,6 +72,10 @@ export interface GoalCommandScope {
 export interface GoalCommandDefaults {
 	readonly maxGoalRounds?: number
 	readonly guards?: GoalGuards
+	/** Completion gates a goal created here carries, shown when it starts. */
+	readonly gates?: GoalGatesSpec
+	/** A sentence added to a new goal's answer, for example why configured gates were left off. */
+	readonly gatesNotice?: string
 }
 
 const GOAL_ARGUMENTS =
@@ -189,6 +202,42 @@ function goalCommands(goal: SessionGoal, armed: boolean): string {
 	return '/goal set <objective>, /goal clear'
 }
 
+function gateResultText(result: GoalGateResult | undefined): string {
+	if (result === undefined) return 'not run yet'
+	const when = new Date(result.at).toISOString().replace('T', ' ').slice(0, 19)
+	switch (result.status) {
+		case 'passed':
+			return `passed (${when} UTC)${result.notRerun ? ', files unchanged since' : ''}`
+		case 'failed':
+			return `failed${result.exitCode !== undefined ? `, exit ${result.exitCode}` : ''} (${when} UTC)${result.notRerun ? ', not run again: files unchanged since' : ''}`
+		case 'timed-out':
+			return `timed out (${when} UTC)${result.notRerun ? ', not run again: files unchanged since' : ''}`
+		case 'refused':
+			return `not run: ${result.reason ?? 'refused'} (${when} UTC)`
+	}
+}
+
+/** The gates a goal carries and what they last showed, as lines of the status. */
+export function renderGoalGates(gates: GoalGates | undefined): string[] {
+	if (gates === undefined || gates.entries.length === 0) return []
+	const lines = [
+		'Completion gates (run by Namzu when each round ends; the goal is complete only when every one passes on the files as they are):',
+	]
+	for (const [index, entry] of gates.entries.entries()) {
+		const result = gates.results.find((candidate) => candidate.name === entry.name)
+		const where = entry.cwd !== undefined ? ` in ${entry.cwd}` : ''
+		const limit =
+			entry.timeoutMs !== undefined ? `, limit ${Math.round(entry.timeoutMs / 1000)} s` : ''
+		lines.push(
+			`  ${index + 1}. ${entry.name}: ${goalGateCommandText(entry.command)}${where}${limit} - ${gateResultText(result)}`,
+		)
+	}
+	lines.push(
+		`  Failing rounds in a row: ${gates.failingRounds} of ${gates.maxFailingRounds}; the goal stops at ${gates.maxFailingRounds}.`,
+	)
+	return lines
+}
+
 function renderGoal(
 	title: string,
 	goal: SessionGoal,
@@ -219,10 +268,15 @@ function renderGoal(
 		...(goal.missing && goal.missing.length > 0
 			? [`Still missing: ${goal.missing.join('; ')}`]
 			: []),
+		...renderGoalGates(goal.gates),
 		`Objective: ${goal.objective}`,
 		'',
 		`Commands: ${goalCommands(goal, armed)}`,
 	].join('\n')
+}
+
+function withGatesNotice(message: string, defaults: GoalCommandDefaults | undefined): string {
+	return defaults?.gatesNotice ? `${message}\n${defaults.gatesNotice}` : message
 }
 
 function renderScopedGoal(title: string, goal: SessionGoal, scope: GoalCommandScope): string {
@@ -306,13 +360,14 @@ async function runGoalCommand(scope: GoalCommandScope | undefined, args: readonl
 						...(maxGoalRounds !== undefined ? { maxGoalRounds } : {}),
 						...(Object.keys(guards).length > 0 ? { guards } : {}),
 						...(flag.confirmedBy !== undefined ? { confirmedBy: flag.confirmedBy } : {}),
+						...(defaults?.gates ? { gates: defaults.gates } : {}),
 					},
 					scope.tenantId,
 				)
 				scope.activation?.arm(created)
 				return {
 					kind: 'ack' as const,
-					message: renderScopedGoal('Goal created', created, scope),
+					message: withGatesNotice(renderScopedGoal('Goal created', created, scope), defaults),
 				}
 			}
 			case 'edit': {
@@ -326,13 +381,17 @@ async function runGoalCommand(scope: GoalCommandScope | undefined, args: readonl
 								? { maxGoalRounds: scope.defaults.maxGoalRounds }
 								: {}),
 							...(scope.defaults?.guards ? { guards: scope.defaults.guards } : {}),
+							...(scope.defaults?.gates ? { gates: scope.defaults.gates } : {}),
 						},
 						scope.tenantId,
 					)
 					scope.activation?.arm(replacement)
 					return {
 						kind: 'ack' as const,
-						message: renderScopedGoal('Goal created', replacement, scope),
+						message: withGatesNotice(
+							renderScopedGoal('Goal created', replacement, scope),
+							scope.defaults,
+						),
 					}
 				}
 				const wasArmed = scope.activation?.isArmed(scope.sessionId, current) ?? false

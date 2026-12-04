@@ -466,6 +466,10 @@ export type {
 } from './store/goal/index.js'
 export type { ResolveGoalRoundAuthority } from './tools/goal/index.js'
 export type {
+	GoalGateHost,
+	GoalGateRunInput,
+} from './tools/goal/confirmation.js'
+export type {
 	GoalConfirmationOptions,
 	GoalDecision,
 	GoalDecisionInput,

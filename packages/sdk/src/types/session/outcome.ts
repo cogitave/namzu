@@ -103,6 +103,14 @@ export interface AnswerClaimMismatch {
 	readonly recordSays: string
 }
 
+/** A check the host itself ran for the turn, handed to the record as it stands. */
+export interface HostCheck {
+	/** The command as a person reads it. */
+	readonly command: string
+	readonly result: 'passed' | 'failed'
+	readonly exitCode?: number
+}
+
 /** Host hooks for the turn's outcome record. */
 export interface TurnOutcomeConfig {
 	/**
@@ -130,7 +138,14 @@ export interface TurnOutcomeConfig {
 	 */
 	readonly beforeEnd?: (
 		read: () => Promise<TurnOutcome | undefined>,
-		context?: { readonly finalMessage?: string },
+		context?: {
+			readonly finalMessage?: string
+			/**
+			 * Adds a check the host ran to the turn's record: it reads like a recognised
+			 * check of the files as they are now, whether or not the turn ran one.
+			 */
+			readonly recordCheck?: (check: HostCheck) => Promise<void>
+		},
 	) => string | undefined | Promise<string | undefined>
 }
 

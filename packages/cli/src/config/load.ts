@@ -29,10 +29,12 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
+	GOAL_GATE_MAX_ENTRIES,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 	type ReasoningEffort,
 	SHELL_HOOK_EVENTS,
 	isPluginFolderVariable,
+	parseGoalGateEntry,
 	referencedVariables,
 	resolveAutoCompactWindowSetting,
 	shellHookEnvProblems,
@@ -528,7 +530,24 @@ function resolveConfigWithProvenance(
 		merged.config = { ...merged.config, plugins: { ...merged.config.plugins, enabled: true } }
 		if (provenance.plugins === undefined) provenance.plugins = { kind: 'default' }
 	}
-	return merged
+	return withGateOrigin(merged)
+}
+
+/**
+ * Says whose file the completion gates came from, so a goal can ask before it
+ * runs a list a project's checked-in file named. Set here and nowhere else: a
+ * file that carries the key is refused when it is read. The whole `goal` section
+ * comes from one layer, so that layer is where its gates came from.
+ */
+function withGateOrigin(merged: {
+	config: NamzuCliConfig
+	provenance: ConfigProvenance
+}): { config: NamzuCliConfig; provenance: ConfigProvenance } {
+	const goal = merged.config.goal
+	if (goal === undefined || goal.gates === undefined) return merged
+	const source = merged.provenance.goal
+	const gatesFrom = source !== undefined && isProjectSource(source) ? 'project' : 'user'
+	return { ...merged, config: { ...merged.config, goal: { ...goal, gatesFrom } } }
 }
 
 /**
@@ -2268,11 +2287,30 @@ const CONFIG_READERS: ConfigReaders = {
 					if (typeof value !== 'string' || value.trim() === '')
 						return invalidConfigValue(context, [key], 'must be a model name, as provider/model')
 					break
+				case 'gateMaxFailures':
+					if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+						return invalidConfigValue(context, [key], 'must be a safe whole number at least 1')
+					break
+				case 'gates': {
+					if (!Array.isArray(value))
+						return invalidConfigValue(context, [key], 'must be a list of gates')
+					if (value.length > GOAL_GATE_MAX_ENTRIES)
+						return invalidConfigValue(
+							context,
+							[key],
+							`may have at most ${GOAL_GATE_MAX_ENTRIES} gates`,
+						)
+					for (const [index, gate] of value.entries()) {
+						const parsed = parseGoalGateEntry(gate)
+						if (!parsed.ok) return invalidConfigValue(context, [key, String(index)], parsed.problem)
+					}
+					break
+				}
 				default:
 					return invalidConfigValue(
 						context,
 						[key],
-						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel)',
+						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel, gates, gateMaxFailures)',
 					)
 			}
 		}
