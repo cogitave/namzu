@@ -40,6 +40,9 @@ formatter as `namzu --format json exec`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
 
+With `-q`, no status line reaches stderr under `--output-format text` or
+`--output-format json`; a warning still does.
+
 The final result (`--output-format json`, `--format json`) carries, besides
 `text`, `usage`, `budget`, `outcome`, `claimMismatch`, `goalEnding` and
 `handedBack`: `sessionId`, the conversation the run was kept in (an id nothing

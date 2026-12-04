@@ -1285,7 +1285,11 @@ export const execCommand: CommandDef = {
 						ctx: {
 							...args.ctx,
 							formatter: createFormatter(flags.outputFormat, {
-								quiet: contextLogging(args.ctx).level === 'silent',
+								// The same switch the plain formatter was built with
+								// (`-q`, NAMZU_QUIET, the config key), not the log level:
+								// `-q` lowers the level to `warn`, never to `silent`.
+								quiet:
+									args.ctx.config.quiet === true || contextLogging(args.ctx).level === 'silent',
 							}),
 						},
 					}
