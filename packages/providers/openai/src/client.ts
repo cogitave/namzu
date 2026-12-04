@@ -11,7 +11,7 @@ import type {
 	ToolChoice,
 } from '@namzu/sdk'
 import { assertThinkingUnsupported } from '@namzu/sdk'
-import { toolResultToText } from '@namzu/sdk'
+import { acceptsStrictSchema, toolResultToText } from '@namzu/sdk'
 import {
 	ProviderRequestError,
 	isCallerAbortError,
@@ -499,7 +499,12 @@ export function toOpenAIMessages(
  * than from an error.
  *
  * This wire is the one the flag maps onto most directly: it takes `strict`
- * on the function itself.
+ * on the function itself. It also applies the strict dialect's structural
+ * rule (every declared property listed in `required`) and refuses the WHOLE
+ * request, naming the tool, when a schema breaks it. Namzu's tool contracts
+ * carry optional fields on purpose (`edit.edits[].replace_all`), so the flag is
+ * claimed only for a schema this wire would take; the rest keep their schema
+ * and are validated at execution.
  */
 export function toOpenAITools(params: ChatCompletionParams): ChatCompletionTool[] | undefined {
 	if (!params.tools || params.tools.length === 0) return undefined
@@ -510,7 +515,9 @@ export function toOpenAITools(params: ChatCompletionParams): ChatCompletionTool[
 			name: t.function.name,
 			description: t.function.description ?? '',
 			parameters: (t.function.parameters ?? {}) as Record<string, unknown>,
-			...(enforced.has(t.function.name) ? { strict: true } : {}),
+			...(enforced.has(t.function.name) && acceptsStrictSchema(t.function.parameters)
+				? { strict: true }
+				: {}),
 		},
 	}))
 }
