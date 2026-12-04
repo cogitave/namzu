@@ -21,7 +21,7 @@ it('refuses oversized UTF-8 requests and notifications before admission, then ac
 	// Counting JS characters would pass this message; the guest bound is in bytes.
 	const oversized = { ...request, params }
 	await expect(transport.send(oversized)).rejects.toThrow(
-		'This guest MCP request exceeds the 1 MiB write limit; nothing was sent.',
+		'This sandbox MCP request exceeds the 1 MiB write limit; nothing was sent.',
 	)
 	await expect(
 		transport.send({ jsonrpc: '2.0', method: 'notifications/progress', params }),
