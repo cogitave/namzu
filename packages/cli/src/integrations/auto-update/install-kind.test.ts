@@ -183,3 +183,39 @@ describe('install classification', () => {
 		).toMatchObject({ kind: 'npm-global', owned: true })
 	})
 })
+
+describe('a private folder that holds Namzu (wrapper)', () => {
+	const root = '/home/a/.namzu/dev/main/node_modules/@namzu/cli'
+	const manifest = '/home/a/.namzu/dev/main/package.json'
+	const withManifest = (text: string | null) =>
+		classify(root, {
+			exists: (path) => path === manifest && text !== null,
+			readText: () => text ?? '',
+		})
+
+	it('knows a folder built from local tarballs, as a script leaves it', () => {
+		expect(
+			withManifest(
+				JSON.stringify({ dependencies: { '@namzu/cli': 'file:tgz/namzu-cli-63.1.0.tgz' } }),
+			),
+		).toEqual({ kind: 'wrapper', root, wrapperDir: '/home/a/.namzu/dev/main', spec: 'local' })
+	})
+
+	it('knows a folder that asks for a registry version', () => {
+		expect(
+			withManifest(JSON.stringify({ dependencies: { '@namzu/cli': '^63.1.0' } })),
+		).toMatchObject({
+			kind: 'wrapper',
+			spec: 'registry',
+		})
+	})
+
+	it('stays unknown without a manifest, with an unreadable one, or one that does not ask for Namzu', () => {
+		expect(withManifest(null)).toEqual({ kind: 'unknown', root })
+		expect(withManifest('{ not json')).toEqual({ kind: 'unknown', root })
+		expect(withManifest(JSON.stringify({ dependencies: { left: '1.0.0' } }))).toEqual({
+			kind: 'unknown',
+			root,
+		})
+	})
+})

@@ -39,7 +39,9 @@ describe('what doctor says about updates', () => {
 		learn('2.0.0')
 		const result = describeUpdates({ ...input(install(true)), installedVersion: () => '2.0.0' })
 		expect(result.status).toBe('pass')
-		expect(result.message).toBe('Namzu 2.0.0 is installed; this window runs 1.0.0')
+		expect(result.message).toBe(
+			'Running: npm global (Namzu 1.0.0) from /usr/lib/node_modules/@namzu/cli. Namzu 2.0.0 is installed; this window runs 1.0.0',
+		)
 		expect(result.remediation).toBe('Restart Namzu to use it')
 	})
 

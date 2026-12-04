@@ -234,10 +234,12 @@ describe('what it never touches', () => {
 		expect(h.events).toEqual([])
 	})
 
-	it('says an unknown layout cannot be updated from here, with nothing to run', async () => {
+	it('offers an unknown layout the way to a supported install, and installs nothing', async () => {
 		const h = harness({ install: { kind: 'unknown', root } })
 		await h.updater.runCycle()
-		expect(h.events).toEqual([{ type: 'available', latest: '2.0.0', command: null }])
+		expect(h.events).toEqual([
+			{ type: 'available', latest: '2.0.0', command: 'namzu update --migrate' },
+		])
 		expect(h.installs).toEqual([])
 	})
 

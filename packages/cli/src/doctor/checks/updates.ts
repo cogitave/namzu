@@ -1,11 +1,21 @@
 import type { DoctorCheck, DoctorCheckContext, DoctorCheckResult } from '@namzu/sdk'
 
+import { installLine } from '../../integrations/auto-update/install-plan.js'
 import { currentInstall } from '../../integrations/auto-update/start.js'
 import { type UpdateStatusInput, readUpdateStatus } from '../../integrations/auto-update/status.js'
 import { CLI_VERSION } from '../../version.js'
 
 /** The check's answer for one install; separate from the check so tests can hand it any layout. */
 export function describeUpdates(input: UpdateStatusInput): DoctorCheckResult {
+	const result = describeStatus(input)
+	// The first thing the report says is what this copy is, so every later line has its context.
+	return {
+		...result,
+		message: `${installLine(input.install, input.currentVersion)} ${result.message}`,
+	}
+}
+
+function describeStatus(input: UpdateStatusInput): DoctorCheckResult {
 	const status = readUpdateStatus(input)
 	switch (status.state) {
 		case 'not-applicable':
@@ -31,6 +41,17 @@ export function describeUpdates(input: UpdateStatusInput): DoctorCheckResult {
 					status.log ? ` What the installer printed is in ${status.log}` : ''
 				}`,
 				...(status.command ? { remediation: `Run: ${status.command}` } : {}),
+			}
+		case 'unmanaged':
+			return {
+				status: 'warn',
+				message: `Namzu ${status.latest} is available, but ${status.why.charAt(0).toLowerCase()}${status.why.slice(1)}`,
+				remediation: [
+					status.command ? `Run: ${status.command}` : undefined,
+					status.migrate ? `or move to a supported install with: ${status.migrate}` : undefined,
+				]
+					.filter((line): line is string => line !== undefined)
+					.join(', '),
 			}
 		case 'failed-version':
 			return {
