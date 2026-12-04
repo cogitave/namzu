@@ -965,7 +965,7 @@ export function isReadOnlyCommandLine(
 		// wrapper is read as the command under it. The wrapper and its duration
 		// stay words of the line for the checks below; only the program lookup
 		// moves past them.
-		let program = words
+		let program: readonly ShellWord[] = words
 		for (;;) {
 			const inner = plainTimeoutInner(program)
 			if (inner === null) break
