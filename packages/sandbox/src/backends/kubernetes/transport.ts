@@ -58,6 +58,8 @@ import {
 import {
 	AgentDialFailedError,
 	type AgentRequest,
+	type AgentStdioOpenOptions,
+	type AgentStdioStream,
 	type AgentTerminalStream,
 	type SandboxAgentHandle,
 	VsockAgentTransport,
@@ -2496,6 +2498,16 @@ export class KubernetesAgentTransport {
 			SESSIONS_FEATURE,
 			`kubernetes: this workspace's guest agent does not advertise the '${SESSIONS_FEATURE}' healthz feature, so a terminal opened here would die with this connection and a detached program could not be named, read or killed. The request is refused rather than served as a connection-bound terminal. Rebuild the workspace image from this Namzu release.`,
 		)
+	}
+
+	/**
+	 * Start a process in the guest with plain stdin/stdout pipes, owned by
+	 * one connection (see {@link VsockAgentTransport.openGuestStdio}). A guest
+	 * without the `guest-stdio` feature is refused with
+	 * {@link AgentGuestStdioUnsupportedError} and nothing starts.
+	 */
+	async openGuestStdio(options: AgentStdioOpenOptions): Promise<AgentStdioStream> {
+		return await this.withRebind(async () => await this.wire.openGuestStdio(options))
 	}
 
 	async openTcpConnection(options: SandboxTcpConnectOptions): Promise<SandboxTcpConnection> {

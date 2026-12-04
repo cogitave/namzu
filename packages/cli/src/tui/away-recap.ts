@@ -8,11 +8,14 @@
  * if it is still blurred the recap is written, unless one of these holds:
  *
  * - it is switched off, a turn is running, or one recap is already being written;
- * - the composer holds a draft, a background agent or workflow is running, or
- *   a session loop is scheduled;
+ * - the composer holds a draft, or a session loop is scheduled;
  * - the conversation has fewer than three typed prompts, or fewer than two
  *   since the previous recap, or its last row is already a recap;
  * - three attempts this turn have failed.
+ *
+ * Background work does not hold the recap back. The recap says which
+ * background tasks ended while the person was away and how many still run
+ * (`backgroundNote`), after the conversation's own line.
  *
  * Coming back (focus, or a turn starting) cancels the countdown and stops a
  * recap being written; a result that arrives afterwards is dropped.
@@ -50,8 +53,11 @@ export interface AwayRecapDeps {
 	readonly enabled: () => boolean
 	readonly isTurnRunning: () => boolean
 	readonly draftPresent: () => boolean
-	/** A background agent or workflow is still running. */
-	readonly backgroundWorkPending: () => boolean
+	/**
+	 * One short sentence about background work: what finished since `since`
+	 * (when the person left) and what still runs; `undefined` when neither.
+	 */
+	readonly backgroundNote?: (since: number) => string | undefined
 	readonly loopScheduled: () => boolean
 	/** The conversation's rows, oldest first, reduced to what the rules count. */
 	readonly rows: () => readonly RecapRowKind[]
@@ -160,7 +166,7 @@ export class AwayRecap {
 		if (deps.focus.state() !== 'blurred') return
 		if (!deps.enabled() || deps.isTurnRunning() || this.#inFlight !== null) return
 		if (this.#failures >= RECAP_MAX_FAILURES) return
-		if (deps.draftPresent() || deps.backgroundWorkPending() || deps.loopScheduled()) return
+		if (deps.draftPresent() || deps.loopScheduled()) return
 		if (!this.#enoughToRecap(deps.rows())) return
 		const controller = new AbortController()
 		this.#inFlight = controller
@@ -193,6 +199,12 @@ export class AwayRecap {
 		}
 		const hint = this.#shown < RECAP_SUFFIX_COUNT ? RECAP_SUFFIX : ''
 		this.#shown += 1
-		this.#deps.append(`${text.trim()}${hint}`)
+		let note: string | undefined
+		try {
+			note = this.#deps.backgroundNote?.(this.#blurredAt)
+		} catch {
+			note = undefined
+		}
+		this.#deps.append(`${text.trim()}${note ? ` ${note}` : ''}${hint}`)
 	}
 }

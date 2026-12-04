@@ -696,6 +696,54 @@ export const STREAM_HEARTBEAT_MAX_ECHO_FACTOR = 4
  */
 export const STREAM_HEARTBEAT_FEATURE = 'stream-heartbeat'
 
+// ---------------------------------------------------------------------------
+// Guest stdio: one started process, its stdin and stdout as plain pipes
+// ---------------------------------------------------------------------------
+
+/**
+ * The `healthz` feature string an agent advertises when it serves the
+ * `stdio` op. A host that does not see it must not send `stdio`: an older
+ * agent answers `unknown_op: stdio`, and the host refuses the open by name
+ * instead of falling back to a process on the host or to a PTY.
+ */
+export const GUEST_STDIO_FEATURE = 'guest-stdio'
+
+/** Initial request for one process whose stdin/stdout the host drives. */
+export interface StdioOpenRequest {
+	readonly command: string
+	readonly args?: readonly string[]
+	readonly cwd?: string
+	readonly env?: Record<string, string>
+	/** See {@link StreamHeartbeat}. Absent: no heartbeat on this stream. */
+	readonly heartbeatMs?: number
+}
+
+/**
+ * Host to guest messages after `ready`. `input.data` is base64 of at most
+ * 1 MiB; the guest answers each with `input-ack` or `input-error` carrying
+ * the same `id`.
+ */
+export type StdioInputEvent =
+	| { readonly type: 'input'; readonly id: number; readonly data: string }
+	| { readonly type: 'kill'; readonly signal?: string }
+	| StreamHeartbeat
+
+/** Guest to host events for the lifetime of the stream. */
+export type StdioOutputEvent =
+	| TerminalReadyEvent
+	| { readonly type: 'data'; readonly stream: 'stdout' | 'stderr'; readonly data: string }
+	| { readonly type: 'input-ack'; readonly id: number; readonly bytes: number }
+	| { readonly type: 'input-error'; readonly id: number }
+	| {
+			readonly type: 'exit'
+			readonly exitCode: number
+			readonly signal?: number
+			/** True only when the guest observed the whole process group gone. */
+			readonly groupConfirmed: boolean
+	  }
+	| { readonly type: 'error'; readonly error: string }
+	| StreamHeartbeat
+
 /** `/read-file` response. `content` is base64 on success. */
 export interface ReadFileResponse {
 	readonly ok: boolean
