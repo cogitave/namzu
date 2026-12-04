@@ -1002,6 +1002,18 @@ runs in a row** is told to you the way a failing task is, once: `its gate could
 not start 3 runs in a row; namzu schedule show <job> says why`. A gate that
 starts again, even to say "nothing", ends that streak. It does not pause the job.
 
+### Editing a job while it is due
+
+A run reads its job once, when it starts, and keeps that revision to the end: an
+edit made during a run applies from the next one. An edit that lands between the
+moment an occurrence is claimed and the moment its run reads the job no longer
+costs the occurrence. When the new revision is active and still confirmed, the run
+goes ahead under it and its history row carries the warning `ran revision N,
+claimed at M`. A new revision that is paused, removed or not confirmed still stops
+the run as `blocked-config` (`job changed: revision N, the run was claimed for M`),
+and that occurrence is not claimed again; the job runs at its next occurrence once
+you confirm it.
+
 ### Who may set a gate
 
 A gate is a command that runs unattended, so it comes from you: from
