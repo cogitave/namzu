@@ -1700,8 +1700,11 @@ export function createDesktopHostExtensions(
 			const title = params.title
 			return withState(async (state) => {
 				const id = asSessionId(await ownedSessionIn(params, state))
-				await setTitle(state, id, title)
+				// A running reply holds the conversation's log; the name is kept and written when it ends.
+				const held = runtime.holdName?.(id, title) === true
+				if (!held) await setTitle(state, id, title)
 				const facts = await readConversationRecords(state, id)
+				if (held && title.trim() !== '') return { title: title.trim() }
 				// An empty name restores the title derived from the first message.
 				return { title: facts ? displayTitleOf(facts) : title.trim() }
 			})
