@@ -196,6 +196,29 @@ describe('createPaneTransport', () => {
 		expect(refused.error?.message).toMatch(/does not let the agent open tabs/)
 	})
 
+	it('takes up a tab that was not ready at connect time when a page is asked for, and names the reason otherwise', async () => {
+		let ready = false
+		const fake = fakeChannel(['a'])
+		const inner = fake.channel.cdp
+		const channel: PaneChannel = {
+			...fake.channel,
+			cdp: (tabId, method, params, sessionId) =>
+				!ready && method === 'Target.getTargetInfo'
+					? Promise.reject(new Error('The person has taken over this tab.'))
+					: inner(tabId, method, params, sessionId),
+		}
+		const w = wire(createPaneTransport(channel))
+		await w.request('Target.setAutoAttach', { autoAttach: true, flatten: true })
+		expect(w.received.filter((m) => m.method === 'Target.attachedToTarget')).toHaveLength(0)
+		const blocked = await w.request('Target.createTarget', { url: 'about:blank' })
+		expect(blocked.error?.message).toMatch(/taken over this tab/)
+		expect(blocked.error?.message).not.toMatch(/does not let the agent open tabs/)
+		ready = true
+		const created = await w.request('Target.createTarget', { url: 'about:blank' })
+		expect(created.result?.targetId).toBe('frame-a')
+		expect(w.received.filter((m) => m.method === 'Target.attachedToTarget')).toHaveLength(1)
+	})
+
 	it('announces a tab the app adds later, once auto-attach is on, and detaches a closed one', async () => {
 		const fake = fakeChannel(['a'])
 		const transport = createPaneTransport(fake.channel)

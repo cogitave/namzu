@@ -116,6 +116,8 @@ export function createPaneTransport(
 	const targets = new Map<string, Target>() // by tabId
 	const registering = new Map<string, Promise<Target | undefined>>()
 	const owner = new Map<string, Target>() // session id -> tab
+	/** Why a tab could not be taken up, by tab id, so the agent is told the real reason. */
+	const failures = new Map<string, string>()
 	const aliases = new Set<string>()
 	let autoAttach = false
 	let counter = 0
@@ -182,10 +184,13 @@ export function createPaneTransport(
 				}
 				targets.set(tabId, t)
 				owner.set(t.sid, t)
+				failures.delete(tabId)
 				if (autoAttach) announce(t)
 				return t
-			} catch {
-				// The tab closed, or its debugger is held by someone else. It is not the agent's.
+			} catch (error) {
+				// The tab closed, its debugger is held by someone else, or the person has taken it
+				// over. It is not the agent's for now; the reason is kept and a later call tries again.
+				failures.set(tabId, error instanceof Error ? error.message : String(error))
 				return undefined
 			} finally {
 				registering.delete(tabId)
@@ -331,6 +336,21 @@ export function createPaneTransport(
 				return answer(m, {})
 			case 'Target.createTarget': {
 				if (!channel.openTab) {
+					// Playwright asks for a page when it finds none. A tab that was not ready at connect
+					// time (the person held it, then handed it back) may be ready now: take it up again
+					// rather than refuse with a message that blames the pane for something else.
+					if (targets.size === 0) {
+						const tabs = await channel.listTabs().catch(() => [])
+						await Promise.all(tabs.map((tab) => register(tab.tabId)))
+						const first = firstTarget()
+						if (first) {
+							if (!first.announced) announce(first)
+							return answer(m, { targetId: first.targetId })
+						}
+						const why = [...failures.values()][0]
+						if (why !== undefined)
+							return fail(m, `The browser pane tab cannot be used right now: ${why}`)
+					}
 					return fail(
 						m,
 						'The browser pane does not let the agent open tabs. Use the tab that is already open.',
