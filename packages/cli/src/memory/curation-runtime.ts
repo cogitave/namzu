@@ -21,10 +21,15 @@
 import { appendFile, mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-import type { PromoteMemory, SessionId, TurnId } from '@namzu/sdk'
+import type { PromoteMemory, SessionId, SessionMemoryCandidate, TurnId } from '@namzu/sdk'
 
-import { type CurationLogEntry, type MemoryCurator, holdsClaims } from './curator.js'
-import type { DrainResult, MemoryInbox } from './inbox.js'
+import {
+	type CurateWait,
+	type CurationLogEntry,
+	type MemoryCurator,
+	holdsClaims,
+} from './curator.js'
+import { type DrainResult, InboxHold, type MemoryInbox } from './inbox.js'
 
 /** How long after a turn settles the idle drain waits. */
 export const CURATION_IDLE_MS = 15_000
@@ -57,6 +62,8 @@ export class CurationRuntime {
 	#timer: unknown = null
 	#disposed = false
 	#draining = 0
+	/** Why the last drain held its claims, until a drain curates again. */
+	#waiting: CurateWait | undefined
 	/** A turn is between its start and its settling: no drain begins meanwhile. */
 	#turnRunning = false
 	/** A drain was asked for while a turn ran; it is armed when the turn settles. */
@@ -69,6 +76,14 @@ export class CurationRuntime {
 	/** Whether a drain is in flight right now. */
 	get draining(): boolean {
 		return this.#draining > 0
+	}
+
+	/**
+	 * Why claims are waiting in the inbox for a small model, or undefined when
+	 * the last drain did not hold any. The count is the inbox's own.
+	 */
+	get waiting(): CurateWait | undefined {
+		return this.#waiting
 	}
 
 	#cancel(): void {
@@ -185,8 +200,14 @@ export class CurationRuntime {
 						...(signal ? { signal } : {}),
 					},
 				)
+				if (out.waiting !== undefined) {
+					this.#waiting = out.waiting
+					throw new InboxHold()
+				}
+				this.#waiting = undefined
 				lines.push(...out.lines)
 			})
+			if (result.held === undefined) this.#waiting = undefined
 			this.#deps.report?.(reason, result)
 			if (lines.length > 0) this.#deps.onChange?.(lines)
 			return result
@@ -249,6 +270,29 @@ export function inboxPromotion(options: {
 }
 
 /**
+ * The first message of a session is filed as its task and is not among the
+ * claims, so a preference stated there would never reach the curator. This
+ * offers it once per session in this process, as one more stated preference
+ * on the first candidate that carries it. The screen and the curator treat it
+ * like any other claim: a request to do something now is dropped there.
+ */
+export function offerTaskAsClaim(promote: PromoteMemory): PromoteMemory {
+	const offered = new Set<string>()
+	return async (candidate) => {
+		const task = candidate.task.trim()
+		if (task === '' || offered.has(candidate.sessionId)) return promote(candidate)
+		offered.add(candidate.sessionId)
+		const withTask: SessionMemoryCandidate = {
+			...candidate,
+			userRequirements: candidate.userRequirements.includes(task)
+				? candidate.userRequirements
+				: [task, ...candidate.userRequirements],
+		}
+		return promote(withTask)
+	}
+}
+
+/**
  * The promoter a session hands the kernel. With curation on: screen, then the
  * optional decision gate, then the inbox. With it off: the gate over the
  * screened promoter, which writes at settle with no inbox and no model.
@@ -263,13 +307,15 @@ export function composeMemoryPromotion(options: {
 }): PromoteMemory {
 	const { curation } = options
 	if (!curation) return options.gate(options.written)
-	return options.screen(
-		options.gate(
-			inboxPromotion({
-				inbox: options.inbox,
-				fallback: options.written,
-				appended: () => curation.appended(),
-			}),
+	return offerTaskAsClaim(
+		options.screen(
+			options.gate(
+				inboxPromotion({
+					inbox: options.inbox,
+					fallback: options.written,
+					appended: () => curation.appended(),
+				}),
+			),
 		),
 	)
 }

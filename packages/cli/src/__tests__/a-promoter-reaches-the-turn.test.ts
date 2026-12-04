@@ -208,9 +208,9 @@ describe('the turn memory promoter', () => {
 		const page = await store.list()
 		expect(page.totalCount).toBe(1)
 		expect(page.entries[0]?.type).toBe('project')
-		// The title never quotes the turn's request; the kept preference is in
-		// the description the index and search show.
-		expect(page.entries[0]?.title).toBe('Session notes')
+		// The title is the record's own first claim, never the turn's request
+		// (the session's first message); the claim is in the description too.
+		expect(page.entries[0]?.title).toBe('never email an invoice twice')
 		expect(page.entries[0]?.description).toContain('never email an invoice twice')
 	})
 
