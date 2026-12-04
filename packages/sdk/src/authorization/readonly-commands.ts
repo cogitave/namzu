@@ -41,6 +41,8 @@
  * status`. Only that plain form unwraps. An option of `timeout`'s own
  * (`-s`/`--signal`, `-k`/`--kill-after`, `--preserve-status`, ...), a duration
  * that is missing and a line with nothing left after it all keep the question.
+ * The wrapper starts an executable, so a command the shell answers itself
+ * (`cd`, `alias`, `history`) is not read-only behind it.
  *
  * The expansion may not name another variable: `$PWDfoo` is a variable of its
  * own, `${PWD:-.}` decides its value at run time, and a `~` or a brace list
@@ -788,6 +790,14 @@ const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks',
 const PLAIN_TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/
 
 /**
+ * Commands the shell answers itself, with no external program of the same
+ * name that does the same thing. `timeout` starts an executable, which has no
+ * way back into the shell that read the line, so `timeout 5 cd .` cannot reach
+ * the `cd` builtin and the builtin's read-only rule does not vouch for it.
+ */
+const SHELL_ONLY_BUILTINS: ReadonlySet<string> = new Set(['alias', 'cd', 'history'])
+
+/**
  * `timeout DURATION prog …` runs `prog` and nothing else, so the words after a
  * plain duration are the command to judge. Only that plain form unwraps: an
  * option of `timeout`'s own (`-s`/`--signal`, `-k`/`--kill-after`,
@@ -977,15 +987,20 @@ export function isReadOnlyCommandLine(
 		// the system `timeout`, so each layer is asked about before it is
 		// unwrapped.
 		let program: readonly ShellWord[] = words
+		let wrapped = false
 		for (;;) {
 			const inner = plainTimeoutInner(program)
 			if (inner === null) break
 			if (pluginSuppliesProgram('timeout')) return false
+			wrapped = true
 			program = inner
 		}
 		const head = program[0] as ShellWord
 		if (head.expands || head.quoted) return false
 		if (head.value.includes('/')) return false
+		// The wrapper runs an executable, so a command the shell answers
+		// itself is not what this line runs.
+		if (wrapped && SHELL_ONLY_BUILTINS.has(head.value)) return false
 
 		// A word may differ from what the shell passes only by a plain glob or a
 		// leading `~`; anything else (a substitution, a brace list, `~user`, a

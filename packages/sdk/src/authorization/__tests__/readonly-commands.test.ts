@@ -23,6 +23,8 @@ describe('lines that only read', () => {
 		'jq .name package.json',
 		'find . -name "*.ts" -type f',
 		'cd src',
+		'alias',
+		'history',
 		'docker ps',
 		'docker images',
 		'node -v',
@@ -211,6 +213,11 @@ describe('a plain timeout is the command it runs', () => {
 		['a nested wrapper written in quotes', "timeout 30 'timeout' 5 ls"],
 		['a program written in quotes', 'timeout 5 "ls"'],
 		['a program written with a path', 'timeout 5 /bin/ls'],
+		['a builtin the wrapper cannot reach: cd', 'timeout 5 cd src'],
+		['a builtin the wrapper cannot reach: alias', 'timeout 5 alias'],
+		['a builtin the wrapper cannot reach: history', 'timeout 5 history'],
+		['a builtin under a nested wrapper', 'timeout 30 timeout 5 cd .'],
+		['a builtin behind a pipe', 'echo x | timeout 5 cd .'],
 	])('refuses %s', (_why, line) => {
 		expect(allowed(line)).toBe(false)
 	})
