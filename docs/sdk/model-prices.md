@@ -37,7 +37,7 @@ A driver that knows a rate writes it. A driver that does not, omits the field.
 | Driver | Rates it publishes |
 | --- | --- |
 | `anthropic` | The bundled offline catalogue carries its published prices. The live `models.list` listing carries none, so it omits them. |
-| `openai`, `codex` | The vendor's listing endpoint publishes no rates; both are omitted. In the SDK's table, `gpt-6-astra` has no row on purpose: the vendor prices it by input length (a higher rate above 272,000 input tokens), and one rate per model would be wrong for part of its requests, so its cost reports unknown. |
+| `openai`, `codex` | The vendor's listing endpoint publishes no rates; both are omitted. The SDK's table prices the `gpt-6*` ids with a length tier: `ModelPricing.longContext` is the rate card the vendor applies to the whole of a request whose prompt is longer than 272,000 tokens (cached tokens included in the count). |
 | `deepseek` | Omitted. |
 | `google` | A two-row table prices `gemini-2.5-flash` and `gemini-2.5-pro`. Every other model the API returns is unpriced. |
 | `openrouter` | The vendor's own `pricing` block. A model priced `"0"` is free and still reports `0`; a model with no pricing block is unpriced. |
@@ -64,8 +64,8 @@ $5 in and $30 out) and applies to input, output and cache tokens alike. A driver
 speed that served the call as `TokenUsage.speed`; OpenAI reports its fast tier
 there and never as `serviceTier: 'priority'`. A fast call on a card with no
 multiplier is counted as unpriced, never charged at the standard rate, so
-`costLimitUsd` refuses rather than under-counts. The `gpt-6` models have no row,
-so their fast usage reports unknown. `'ultrafast'` has no published per-token
+`costLimitUsd` refuses rather than under-counts. The `gpt-6` models carry the vendor's 2x, applied to
+the tier the request falls in. `'ultrafast'` has no published per-token
 price and is always unpriced, and the multiplier does not apply to it. See
 [Fast mode on OpenAI models](fast-mode.md).
 
