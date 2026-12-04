@@ -41,8 +41,10 @@
  * status`. Only that plain form unwraps. An option of `timeout`'s own
  * (`-s`/`--signal`, `-k`/`--kill-after`, `--preserve-status`, ...), a duration
  * that is missing and a line with nothing left after it all keep the question.
- * The wrapper starts an executable, so a command the shell answers itself
- * (`cd`, `alias`, `history`) is not read-only behind it.
+ * The wrapper starts an executable, so a name in `SHELL_BUILTINS` — every
+ * command the read-only lists accept that the shell answers itself (`cd`,
+ * `alias`, `history`, `pwd`, `type`, `echo`, `true`, `false`) — is not
+ * read-only behind it, at any depth wrapped.
  *
  * The expansion may not name another variable: `$PWDfoo` is a variable of its
  * own, `${PWD:-.}` decides its value at run time, and a `~` or a brace list
@@ -790,12 +792,27 @@ const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks',
 const PLAIN_TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/
 
 /**
- * Commands the shell answers itself, with no external program of the same
- * name that does the same thing. `timeout` starts an executable, which has no
- * way back into the shell that read the line, so `timeout 5 cd .` cannot reach
- * the `cd` builtin and the builtin's read-only rule does not vouch for it.
+ * Every name the read-only lists accept that the shell answers itself rather
+ * than running an external program, in one place so that a new entry cannot
+ * leave the wrapped form unguarded. The plain form of each stays read-only;
+ * `timeout` starts an executable, which has no way back into the shell that
+ * read the line, so `timeout 5 cd .` cannot reach the `cd` builtin and the
+ * builtin's rule does not vouch for it. A wrapped name asks at any depth.
+ *
+ * `echo`, `true` and `false` are here because the shell's version is what a
+ * plain line runs, and the external program a wrapper starts is another
+ * implementation of the same name, not the one the list decided on.
  */
-const SHELL_ONLY_BUILTINS: ReadonlySet<string> = new Set(['alias', 'cd', 'history'])
+export const SHELL_BUILTINS: ReadonlySet<string> = new Set([
+	'alias',
+	'cd',
+	'echo',
+	'false',
+	'history',
+	'pwd',
+	'true',
+	'type',
+])
 
 /**
  * `timeout DURATION prog …` runs `prog` and nothing else, so the words after a
@@ -999,8 +1016,8 @@ export function isReadOnlyCommandLine(
 		if (head.expands || head.quoted) return false
 		if (head.value.includes('/')) return false
 		// The wrapper runs an executable, so a command the shell answers
-		// itself is not what this line runs.
-		if (wrapped && SHELL_ONLY_BUILTINS.has(head.value)) return false
+		// itself is not what this line runs, at whatever depth it is wrapped.
+		if (wrapped && SHELL_BUILTINS.has(head.value)) return false
 
 		// A word may differ from what the shell passes only by a plain glob or a
 		// leading `~`; anything else (a substitution, a brace list, `~user`, a
