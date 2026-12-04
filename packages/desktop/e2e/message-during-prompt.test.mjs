@@ -131,3 +131,40 @@ flow(
 		assert.ok(seen.users.some((text) => text.includes("It is for the board, keep it short")));
 	},
 );
+
+flow(
+	"Stop while a question card is open takes the card down and ends the reply",
+	{
+		rules: [
+			{
+				match: /make the deck/i,
+				steps: [
+					{
+						tool: "ask_user_question",
+						args: {
+							questions: [
+								{
+									question: "Who is the audience for the deck?",
+									header: "Audience",
+									options: [
+										{ label: "Board", description: "High level" },
+										{ label: "Engineers", description: "Details" },
+									],
+								},
+							],
+						},
+					},
+					{ text: "Never reached." },
+				],
+			},
+		],
+	},
+	async (w) => {
+		await send(w, "Please make the deck");
+		await expect(question(w)).toBeVisible({ timeout: T });
+		await w.page.getByRole("button", { name: "Stop reply" }).click();
+		await expect(question(w)).toHaveCount(0, { timeout: T });
+		await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
+		assert.equal(await w.page.getByText("Never reached.").count(), 0, "the reply did not go on");
+	},
+);

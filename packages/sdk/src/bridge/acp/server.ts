@@ -379,6 +379,13 @@ export class ACPServer {
 		method: string,
 		params: Record<string, unknown>,
 		signal?: AbortSignal,
+		/**
+		 * The turn's own signal, when the request is a question to the person. A request taken back
+		 * while the turn goes on is told to the client (`$/cancel_request`) so its card comes down;
+		 * one that ends because the turn stopped is not, since the stop settles the client's cards
+		 * itself and says which actions never ran.
+		 */
+		turn?: AbortSignal,
 	): Promise<T> {
 		this.requestSeq += 1
 		const id = `agent_${this.requestSeq}`
@@ -392,7 +399,7 @@ export class ACPServer {
 			const onAbort = (): void => {
 				// The client is told the question is closed, so a card it shows comes down. The
 				// protocol's own cancellation notice; a client that does not know it ignores it.
-				if (this.pending.get(id) === entry && !this.stopped)
+				if (this.pending.get(id) === entry && !this.stopped && turn?.aborted === false)
 					void this.send({
 						jsonrpc: '2.0',
 						method: '$/cancel_request',
@@ -878,6 +885,7 @@ export class ACPServer {
 				...(request.teammate ? { teammate: request.teammate } : {}),
 			},
 			asking,
+			signal,
 		)
 		asking.throwIfAborted()
 
