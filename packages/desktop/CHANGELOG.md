@@ -1,5 +1,32 @@
 # @namzu/desktop
 
+## 0.8.20
+
+### Patch Changes
+
+- 17daef3: A Desktop conversation that has no project now keeps its own empty working folder and its own stored memory, inside its session folder (`projects/<chats>/<session-id>/scratch-<date>-<hex>/` and `.../memory/`). Before, every such conversation shared one folder and one memory. A second no-project conversation, and every project conversation, no longer sees what the first one remembered. Conversations that began before this change keep the shared folder and memory they had. The composer's project picker lists "Don’t work in a project" at the top, and the sidebar row of such a conversation reads "No project". `SessionPaths.sessionMemoryDir(locator)` is new. Nothing a caller does has to change.
+- 95df64a: The transcript and the approval cards now follow the engine: events are applied in the order the app numbered them, a missed event or a lost connection makes the window read the conversation again, an approval that was answered or withdrawn no longer stays on screen (stopping a reply closes its cards at once, and a closed tab no longer keeps or misses one), and usage and outcome notices no longer reappear stale or get lost. A window whose snapshot lags the events it holds reads again a bounded number of times with a growing wait, and an event it could not keep keeps the conversation marked as behind until a snapshot or an event reaches it. Nothing has to change.
+- 4325f02: A message written while an approval, a question or a plan is waiting for the person now settles it, so the reply no longer runs beside a request nobody will answer. In the Desktop app and the terminal, the approval card comes down, the call is answered to the model as not run ("Nobody refused it, so this is not the user's decision") and the message follows it; a question is answered "talk it over" and a plan is kept open for approval again. New in `@namzu/sdk`: `ResumeContext.waitForOperator`, `ToolReviewRequest.signal` on every review request when a host supplies it (it was only set for per-call review), and `AcpPermissionRequest.signal`; the ACP server sends `$/cancel_request` when it takes a request back, which a client that does not know the notice ignores. Nothing a caller does has to change; a host that supplies `waitForOperator` gets the new behaviour. The "Turn on computer use?" question closed by a message is no longer remembered as a no, and no longer expires after five minutes. In Desktop, a message that cannot reach the running reply (an engine that takes no new message, a Pal, an attachment) is queued behind it, the request stays open, and the empty bar and the queued row say so; a request that cannot be shown is answered to the model as not shown instead of as a refusal.
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [17daef3]
+- Updated dependencies [1d35f0b]
+- Updated dependencies [10346f8]
+- Updated dependencies [4325f02]
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [1a2a066]
+- Updated dependencies [6b5accf]
+- Updated dependencies [fe84788]
+- Updated dependencies [d4bee56]
+- Updated dependencies [48dc873]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [0fa01f7]
+- Updated dependencies [0f99d06]
+- Updated dependencies [7f79241]
+- Updated dependencies [d2d9d50]
+  - @namzu/sdk@74.0.0
+  - @namzu/computer-use@4.7.1
+
 ## 0.8.19
 
 ### Patch Changes

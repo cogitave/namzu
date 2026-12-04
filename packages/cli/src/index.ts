@@ -78,6 +78,7 @@ export {
 	type MemoryCliConfig,
 	type PluginConfig,
 	type PluginScope,
+	type SemanticSearchConfig,
 	type TerminalNotificationEvent,
 	type TerminalNotificationMethod,
 	type StatusLineConfig,

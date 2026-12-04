@@ -2148,6 +2148,16 @@ export const OFFLINE_MODEL_CATALOGUE: readonly ModelInfo[] = [
 		supportsStreaming: true,
 	},
 	{
+		id: 'claude-haiku-5-5',
+		name: 'Claude Haiku 5.5',
+		contextWindow: 1_000_000,
+		maxOutputTokens: 128_000,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
+		supportsToolUse: true,
+		supportsStreaming: true,
+	},
+	{
 		id: 'claude-haiku-4-5-20251001',
 		name: 'Claude Haiku 4.5',
 		contextWindow: 200_000,

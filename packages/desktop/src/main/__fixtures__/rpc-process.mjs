@@ -231,6 +231,8 @@ lines.on('line', (line) => {
 		}
 		for (const [requestId, prompt] of pending) {
 			if (prompt.sessionId !== params.sessionId) continue
+			// The engine stopped waiting but the reply is still being wound up.
+			if (process.env.FIXTURE_CANCEL_KEEPS_PROMPT) continue
 			pending.delete(requestId)
 			reply(prompt.id, { stopReason: 'cancelled' })
 		}

@@ -3207,6 +3207,10 @@ records this separately from the earlier empty-conversation restoration.
 
 ## Transcript activity and timing
 
+### The transcript follows the engine
+
+Main numbers every event of a conversation that a window draws, one after the other (`revision`, stamped in `Operator.emit` from the conversation's own count; notices only the conversation list or a removal use take no number, `isInRow` in `src/shared/event-order.ts`). A window applies them in that order with `applyOrdered`: the next number applies, a number already counted is dropped, and a number ahead of the next waits in the thread's `held` list. A thread with something held has missed an event, so the window reads main's snapshot again and puts the waiting events on top of it (`rebase`, the same call the open uses for the events buffered while its read was in flight). The reply to a read can therefore never overtake an earlier event: it says which number it follows, and only later numbers apply. Usage and outcome notices carry a number too, so a buffered copy replayed over a snapshot does not bring back a compaction note the snapshot already settled. A turn's outcome notice that passes the turn's own updates is kept aside and placed when the turn is named. An answer or withdrawal for an approval that is seen before the approval itself leaves no card (`settledPermissions`). A tab that is closed keeps its approvals as well as its running flag and fullness, so the sidebar's "waiting on you" follows the engine; opening the tab reads main again. When a project's connection comes back, the tabs on screen are read again. Stopping a reply closes its open approval cards at once (the engine has stopped waiting for them) instead of when the reply settles, and the reads after a reply (retry, undo, planning) run side by side and cannot keep the conversation from being released.
+
 ### Planning tasks
 
 Namzu conversations retain their existing session planning list in the shared
@@ -4996,11 +5000,21 @@ and nothing the model said about its action.
 - **The "..." menu** on the box (on the header when a card has no box) holds **Tell Namzu what to do instead**
   (which turns the foot into the note field, as before), **Wrap lines** and **Copy** (the change as a patch, the
   command, or the message).
-- **The composer is a 40 px bar** while a decision waits: an amber dot, "Waiting for you. Type to message Namzu.",
+- **The composer is a 40 px bar** while a decision waits: an amber dot, "Waiting for you. A message here closes the request.",
   the attach **+** and the permission word, and **Stop** as the quiet square it always is (no fill, an 8 percent fill under the pointer). The model
   word, the context ring, the microphone, the tasks button and the pull request chip are not drawn until the
   card is answered (the model cannot change while a reply runs). Typing in the bar is what it always was: Enter
-  sends the text to the running reply and Ctrl+Enter or Tab holds it for after it, and neither answers the card.
+  sends the text to the running reply and Ctrl+Enter or Tab holds it for after it. Enter closes the card
+  instead of leaving it open beside the reply: the agent takes the request back (`$/cancel_request`), the card
+  and the amber dot go, the call is answered as not run ("[Tool call not completed: a message from the user
+  arrived while the approval request for this call was open or about to be shown, so the request was closed and
+  the call did not run. Nobody refused it, so this is not the user's decision. The message follows; ask again
+  if the action is still needed.]"), and the message follows it. A question card closes the same way and the
+  model is told to talk the question over with the person. Ctrl+Enter and Tab still hold the message for after
+  the reply, and neither answers the card. A send that cannot reach the running reply (an
+  engine that takes no new message while it works, a Pal, a message with attachments) is queued behind it and
+  the card stays until it is answered; there the empty bar reads "Waiting for you. A message here queues; the
+  request stays open." and the queued row says "After this reply. The request above stays open until you answer it".
 - **The turn in flight is one line**: the working mark (four dots, still while the turn waits for the person, lit in turn while it runs),
   the step in the kernel's words ("Waiting to edit session.ts", "Waiting to run command", "Running pwd", or the
   stage, "Thinking"), the elapsed time and a chevron. The work, with every action's row, is behind the chevron; if an
@@ -5933,3 +5947,13 @@ What the app leaves out, and why:
 * goals are set in the terminal, and only the terminal drives their rounds.
 
 Both hosts read one function, `toolOptionsFromConfig` in `packages/cli/src/config/session-options.ts`, and its table `HOST_TOOL_OFFERS` lists every tool for every entry point, offered or with the reason it is not. A guard test fails when a host or a tool is missing from the table.
+
+## Conversations without a project
+
+A conversation that has no project runs in Namzu's own chats folder (`<app data>/chats`, marked by `.desktop-chat.json`), but no longer shares anything with the other conversations there.
+
+- **Working folder.** Each new one gets its own empty folder, made on first need inside its session folder: `~/.namzu/projects/<chats-slug>/<session-id>/scratch-<date>-<6 hex>/`. File tools and the sandbox are rooted there. A resume finds the same folder by name; removing the conversation removes it with the rest of its session folder.
+- **Memory.** Stored memory (`search_memory`, `read_memory`, `save_memory`, `#note`) lives in `<session-id>/memory/` of that conversation. It is never written to the shared chats memory or to a project's memory, and a second no-project conversation or a project conversation does not read it. User-level instructions and user memory under the Namzu home still apply.
+- **Older conversations.** One that already has a log and no scratch folder keeps the shared folder and memory it always had; nothing is moved or deleted. Old engines ignore the new subfolders.
+- **Starting one.** The composer's project picker lists "Don’t work in a project" first; with no trusted project open, New conversation does the same. The sidebar keeps its by-day list and labels such a row "No project".
+- **Code.** `packages/cli/src/commands/desktop-chat-workspace.ts` (`isDesktopChatFolder`, `chatConversationScope`), used in `acp.ts` `ensureSession`; `AgentSessionOptions.memoryDirectory`; `SessionPaths.sessionMemoryDir`.

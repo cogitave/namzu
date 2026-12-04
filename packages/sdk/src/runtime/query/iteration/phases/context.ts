@@ -269,6 +269,8 @@ export interface IterationContext {
 	readonly resumedInput?: readonly import('../../../../types/message/index.js').Message[]
 	/** Observes pending input without draining it; abort releases the waiter. */
 	readonly waitForInbound?: (signal: AbortSignal) => Promise<void>
+	/** Resolves when the person wrote to this turn; handed to resume handlers, see `ResumeContext`. */
+	readonly waitForOperator?: (signal: AbortSignal) => Promise<void>
 	readonly durableInbound?: DurableInboundSource
 
 	/** Live project policy; separate from human inbound continuation. */
@@ -481,6 +483,7 @@ function resumeContextOf(ctx: IterationContext, scope?: AskScope): ResumeContext
 	return {
 		transcript: () => ctx.recorder.messages,
 		...(signal ? { signal } : {}),
+		...(ctx.waitForOperator ? { waitForOperator: ctx.waitForOperator } : {}),
 		...(typeof ctx.toolExecutor?.launchedScripts === 'function'
 			? {
 					launchedScripts: (callId, line, dialect) =>

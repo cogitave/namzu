@@ -1,0 +1,135 @@
+# Family companion for validatingadmissionpolicy-cilium.yaml.
+# Select this companion with permittedHostsParam.families: true. Each
+# companion has its own binding. For a given host and namespace, bind only
+# the chosen companion because admission requires every matching policy to pass.
+# The host verifies the policy expressions and binding before writing.
+# Measure these CEL rules on a cluster with the policy CRD installed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: namzu-per-sandbox-permitted-host-families
+  namespace: namzu-sandboxes
+data:
+  # Exact hostnames, one per line, lowercase.
+  hosts: |
+    login.example.com
+    login.example.com.cluster.local
+    login.example.com.svc.cluster.local
+    login.example.com.namzu-sandboxes.svc.cluster.local
+  # Fully anchored patterns with a lowercase ASCII prefix and at least three
+  # literal suffix labels. The prefix may contain one variable token after a
+  # literal letter or digit: .*, [a-z]+, [0-9]+, [a-z0-9]+ or [a-z0-9-]+.
+  # The extra lines permit exact DNS queries with the default search suffixes.
+  families: |
+    ^api-[0-9]+\.tenant\.example\.com$
+    ^api-[0-9]+\.tenant\.example\.com\.cluster\.local$
+    ^api-[0-9]+\.tenant\.example\.com\.svc\.cluster\.local$
+    ^api-[0-9]+\.tenant\.example\.com\.namzu-sandboxes\.svc\.cluster\.local$
+  # TCP ports, one per line.
+  ports: |
+    443
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: namzu-per-sandbox-egress-hosts-families
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cilium.io]
+        apiVersions: [v2]
+        operations: [CREATE, UPDATE]
+        resources: [ciliumnetworkpolicies]
+  matchConditions:
+    - name: only-the-namzu-sandbox-host
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:namzu-sandboxes:namzu-sandbox-host'
+  variables:
+    - name: egress
+      expression: >-
+        has(object.spec) && has(object.spec.egress) ? object.spec.egress : []
+    - name: names
+      expression: "params.data.hosts.split('\\n')"
+    - name: ports
+      expression: "params.data.ports.split('\\n')"
+    - name: families
+      expression: "params.data.families.split('\\n').filter(p, p != '')"
+  validations:
+    - expression: >-
+        variables.families.all(p,
+        p.matches(r'^[\^][a-z0-9][a-z0-9-]*(([.]\*|\[(a-z|0-9|a-z0-9|a-z0-9-)\][+])[a-z0-9-]*)?(\\[.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?){3,}[$]$'))
+      message: data.families must contain only anchored hostname family patterns with literal suffixes
+      reason: Forbidden
+    - expression: >-
+        variables.ports.all(p, p == '' || (p.matches('^[1-9][0-9]{0,4}$') && int(p) <= 65535))
+      message: data.ports must contain only numeric ports from 1 to 65535
+      reason: Forbidden
+    - expression: >-
+        variables.egress.all(r, !has(r.toFQDNs) || (has(r.toPorts) && size(r.toPorts) > 0 &&
+        r.toPorts.all(p, has(p.ports) && size(p.ports) > 0 && p.ports.all(q,
+        (q.port in variables.ports && !has(q.endPort) && has(q.protocol) && q.protocol == 'TCP'))) &&
+        r.toFQDNs.all(f, !has(f.matchPattern) && has(f.matchName) && size(f.matchName) <= 253 &&
+        f.matchName.matches('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$') &&
+        (f.matchName in variables.names || variables.families.exists(p, f.matchName.matches(p))))))
+      message: destination rules require permitted exact names and explicit permitted ports
+      reason: Forbidden
+    - expression: >-
+        variables.egress.all(r, (!has(r.toEndpoints) || (has(r.toPorts) && size(r.toPorts) > 0 &&
+        r.toPorts.all(p, has(p.rules) && has(p.rules.dns) && size(p.rules.dns) > 0))) &&
+        (!has(r.toPorts) || r.toPorts.all(p, !has(p.rules) || !has(p.rules.dns) ||
+        p.rules.dns.all(f, !has(f.matchPattern) && has(f.matchName) && size(f.matchName) <= 253 &&
+        f.matchName.matches('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$') &&
+        (f.matchName in variables.names || variables.families.exists(p, f.matchName.matches(p)))))))
+      message: DNS rules must name permitted exact names and may never use matchPattern
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: namzu-per-sandbox-egress-hosts-families-binding
+spec:
+  policyName: namzu-per-sandbox-egress-hosts-families
+  validationActions: [Deny]
+  # A binding with no parameter pins nothing, and one that admits when the
+  # parameter is missing admits every grant: both are refused by the backend.
+  paramRef:
+    name: namzu-per-sandbox-permitted-host-families
+    namespace: namzu-sandboxes
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: namzu-sandboxes
+---
+# The host's read of the parameter: `get` on this one ConfigMap and nothing
+# else. The admission controller reads it with its own identity; this is for
+# the backend's local check.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: namzu-sandbox-host-permitted-host-families
+  namespace: namzu-sandboxes
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [namzu-per-sandbox-permitted-host-families]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: namzu-sandbox-host-permitted-host-families
+  namespace: namzu-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: namzu-sandbox-host
+    namespace: namzu-sandboxes
+roleRef:
+  kind: Role
+  name: namzu-sandbox-host-permitted-host-families
+  apiGroup: rbac.authorization.k8s.io

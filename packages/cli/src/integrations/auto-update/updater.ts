@@ -22,6 +22,7 @@ import {
 	scopeOf,
 } from './apply.js'
 import type { InstallKind } from './install-kind.js'
+import { describeInstall } from './install-plan.js'
 import type { UpdatePolicy } from './policy.js'
 import {
 	type AttemptRecord,
@@ -158,18 +159,27 @@ export function createUpdater(deps: UpdaterDeps): Updater {
 		announced = latest
 		const blocked =
 			cause === 'no_permission' || ('writable' in deps.install && !deps.install.writable)
+		// A copy Namzu does not replace is offered the way to a supported install, not a guess.
+		const plan = describeInstall({
+			install: deps.install,
+			version: latest,
+			platform: deps.platform,
+		})
+		const command = plan.migrate
+			? plan.migrate
+			: manualUpdateCommand(
+					// A refused write means the plain command would be refused again.
+					cause === 'no_permission' && 'writable' in deps.install
+						? { ...deps.install, writable: false }
+						: deps.install,
+					latest,
+					deps.platform,
+				)
 		deps.onEvent({
 			type: 'available',
 			latest,
 			...(blocked ? { blocked: true as const } : {}),
-			command: manualUpdateCommand(
-				// A refused write means the plain command would be refused again.
-				cause === 'no_permission' && 'writable' in deps.install
-					? { ...deps.install, writable: false }
-					: deps.install,
-				latest,
-				deps.platform,
-			),
+			command,
 			...(cause && nameCause ? { failure: cause } : {}),
 		})
 	}

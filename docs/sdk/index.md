@@ -76,6 +76,7 @@ The kernel.
 * [AG-UI clients](ag-ui.md) - Explicit host admission, backend and frontend tools, interrupts and resume, shared UI state and CopilotKit connection.
 * [Kubernetes sandboxes](kubernetes-sandbox.md) - Warm-pool claims on an agent-sandbox cluster, the pristine-claim rule, the per-instance agent credential, persistent block-disk workspaces and what is not built yet.
 * [Firecracker sandboxes](firecracker-sandbox.md) - The Firecracker microvm tier against a self-hosted orchestrator, the reserve-then-execute path over the framed guest-agent wire, per-phase exec timing and the half-close contract a relay has to honour.
+* [Standard input for a sandbox exec](sandbox-exec-stdin.md) - `SandboxExecOptions.stdin`, its 1 MiB bound, the agent-backed backends that carry it and the ones that refuse it.
 * [The container sandbox worker's credential](container-sandbox-worker.md) - The per-instance bearer token the container backend mints and the worker requires on every route but /healthz, the refusal that makes a routable bind without one impossible, the named escape and what it gives up, and the workers nobody can authenticate against.
 * [Sandbox egress profiles](sandbox-egress-profiles.md) - One named, validated host allowlist with optional ports for the docker, runsc, firecracker and kubernetes backends, the port union rule, and what each backend refuses at construction.
 * [When a turn acquires its sandbox](sandbox-acquisition.md) - `turnConfig.sandbox.acquire`: `'eager'` (default), `'concurrent'` to take allocation off the first-token path and `'on-first-use'`; what tools, failures, timeouts, aborts and `sandbox_created` see.
@@ -109,6 +110,7 @@ The kernel.
 * [The review policy](review-policy.md) - The seven modes a turn resolves undecided tool calls under (including `bypass` and `classify`), which calls skip review, and how a host supplies the person to ask.
 * [The auto-review classifier](auto-review.md) - The model behind the `classify` review mode: two passes, what it is shown, the rule lists, failing closed, block limits.
 * [Crossing the tool boundary](escalations.md) - A file tool's path outside the turn's roots, or a command outside its sandbox, as a reviewed question: `outsideRootAccess`, `sandboxEscape`, `confirmedEscalations` and the audit records.
+* [Protected paths](protected-paths.md) - `isProtectedPath` and the name lists exported from `@namzu/sdk`, how a path is folded, what is not resolved, and what a list change costs a host.
 * [Git in a folder that only looks like a repository](git-in-planted-folders.md) - A planted bare-looking folder cannot make git run a program: the read-only decision on a git line, the settings every shell command and host git call carries, and naming a real bare repository.
 * [The salience-scored working set](salience-working-set.md) - Context scoring, multimodal token estimates, retention and recovery limits.
 

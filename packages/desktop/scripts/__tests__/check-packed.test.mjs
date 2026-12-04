@@ -39,7 +39,7 @@ const complete = {
 	'dist/main/index.js': "import { sdk } from '@namzu/sdk'\nimport ws from 'ws'\nimport { app } from 'electron'\nimport fs from 'node:fs'\n",
 	'dist/main/local-listening-worker.mjs': "import { createRequire } from 'node:module'\nconst require = createRequire(import.meta.url)\nrequire('sherpa-onnx-node')\n",
 	'dist/preload.cjs': "const { contextBridge } = require('electron')\n",
-	'node_modules/@namzu/sdk/package.json': pkg('@namzu/sdk', { main: 'dist/index.js', peerDependencies: { zod: '^4.1.0' } }),
+	'node_modules/@namzu/sdk/package.json': pkg('@namzu/sdk', { main: 'dist/index.js', peerDependencies: { zod: '^4.6.6' } }),
 	'node_modules/@namzu/sdk/dist/index.js': "import { z } from 'zod'\nimport './b.js'\nexport const sdk = z\n",
 	'node_modules/@namzu/sdk/dist/b.js': 'export {}\n',
 	'node_modules/zod/package.json': pkg('zod', { main: 'index.js' }),

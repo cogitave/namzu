@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isReadOnlyCommandLine } from '../readonly-commands.js'
+import { SHELL_BUILTINS, isReadOnlyCommandLine } from '../readonly-commands.js'
 
 const allowed = (line: string) => isReadOnlyCommandLine(line)
 
@@ -23,6 +23,8 @@ describe('lines that only read', () => {
 		'jq .name package.json',
 		'find . -name "*.ts" -type f',
 		'cd src',
+		'alias',
+		'history',
 		'docker ps',
 		'docker images',
 		'node -v',
@@ -176,6 +178,73 @@ describe('lines that do not', () => {
 		['a for loop', 'for f in a b; do cat $f; done'],
 	])('refuses %s', (_why, line) => {
 		expect(allowed(line)).toBe(false)
+	})
+})
+
+describe('a plain timeout is the command it runs', () => {
+	it.each([
+		'timeout 30 rg foo src',
+		'timeout 5 git status',
+		'timeout 30 git diff --stat',
+		'timeout 0.5s cat README.md',
+		'timeout 30 ls *.ts',
+		'timeout 10 grep -rn foo src',
+		'timeout 30 timeout 5 ls',
+		'ls | timeout 1 wc -l',
+		'timeout 2 sed -n 1,5p file',
+	])('allows %s', (line) => {
+		expect(allowed(line)).toBe(true)
+	})
+
+	it.each([
+		['no duration', 'timeout ls'],
+		['nothing left to run', 'timeout 5'],
+		['a short signal option', 'timeout -s TERM 5 ls'],
+		['a long signal option', 'timeout --signal=KILL 5 ls'],
+		['a kill-after option', 'timeout -k 1 5 ls'],
+		['an unknown option', 'timeout -Z 5 ls'],
+		['an option that is not the plain form', 'timeout --foreground 5 ls'],
+		['a duration decided at run time', 'timeout $D 5 ls'],
+		['a duration that is not a number', 'timeout soon ls'],
+		['a duration with two units', 'timeout 1m30s ls'],
+		['a program that writes', 'timeout 5 rm -rf x'],
+		['a wrapper under it that still asks', 'timeout 5 env ls'],
+		['a quoted wrapper', "'timeout' 5 ls"],
+		['a nested wrapper written in quotes', "timeout 30 'timeout' 5 ls"],
+		['a program written in quotes', 'timeout 5 "ls"'],
+		['a program written with a path', 'timeout 5 /bin/ls'],
+		['a builtin under a nested wrapper', 'timeout 30 timeout 5 cd .'],
+		['a builtin behind a pipe', 'echo x | timeout 5 cd .'],
+	])('refuses %s', (_why, line) => {
+		expect(allowed(line)).toBe(false)
+	})
+
+	// `timeout` starts an executable, so every name the read-only lists accept
+	// only because the shell answers it asks when wrapped. The table is the
+	// set itself, so an entry added there without a plain form or without the
+	// guard fails here rather than in a review.
+	const samples: Readonly<Record<string, string>> = {
+		alias: 'alias',
+		cd: 'cd src',
+		echo: 'echo hello',
+		false: 'false',
+		history: 'history',
+		pwd: 'pwd',
+		true: 'true',
+		type: 'type ls',
+	}
+	const builtins = [...SHELL_BUILTINS]
+
+	it('has a plain form for every shell builtin in the set', () => {
+		expect(builtins.filter((name) => samples[name] === undefined)).toEqual([])
+	})
+
+	it.each(builtins)('reads %s on its own', (name) => {
+		expect(allowed(samples[name] as string)).toBe(true)
+	})
+
+	it.each(builtins)('refuses %s behind a plain timeout', (name) => {
+		expect(allowed(`timeout 5 ${samples[name] as string}`)).toBe(false)
 	})
 })
 

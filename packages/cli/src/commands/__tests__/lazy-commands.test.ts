@@ -141,6 +141,7 @@ describe('the command manifest', () => {
 				'github',
 				'history',
 				'hooks',
+				'index',
 				'learn',
 				'learning',
 				'mcp',

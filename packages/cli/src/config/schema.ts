@@ -641,6 +641,15 @@ export interface ProgressNudgeConfig {
 	readonly afterCalls?: number
 }
 
+/** Configuration of the local project vector index and its embedding endpoint. */
+export interface SemanticSearchConfig {
+	readonly mode?: 'auto' | 'on' | 'off'
+	readonly provider?: 'ollama' | 'lmstudio' | 'openai-compatible'
+	readonly model?: string
+	readonly baseUrl?: string
+	readonly apiKeyEnv?: string
+}
+
 /** See `NamzuCliConfig.codeAnalysis`. */
 export interface CodeAnalysisConfig {
 	/** Mount the `code_analysis` tool in the terminal, the desktop app and other ACP clients. Default `true`. */
@@ -1006,6 +1015,7 @@ export interface NamzuCliConfig {
 	 * from the environment. `exec`, `drain` and scheduled runs mount it only when this key is set.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	readonly semanticSearch?: SemanticSearchConfig
 	/**
 	 * Image generation and editing on the person's subscription plan: the
 	 * `generate_image` tool, offered to every model (not only the plan's own)

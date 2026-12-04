@@ -38,6 +38,8 @@ With the sandbox on, each command runs confined to the working directory and the
 
 `sandbox.enabled` is on without being written when `sandbox.requireIsolation` names a control or `sandbox.workspace` is `ephemeral`, because both only mean something inside a sandbox. `sandbox.enabled: false` turns it off even then.
 
+A filesystem-confined shell can report `Operation not permitted` when it tries to read a startup file such as `~/.bashrc`. Interpreters installed under the home directory can also be unavailable when their files are outside the sandbox’s accessible directories.
+
 ### Shell commands inside the sandbox run without a question
 
 When the sandbox is on **and** the machine confines both the file system and the process table (`linux-bwrap` on Linux, `macos-seatbelt` on macOS; the startup line says `enforcing filesystem, …, process`), a `bash` command that stays inside it runs without the approval box in every permission mode that does not refuse shell commands (before, `prompt` and `accept-edits` asked about each one). The footer's resting hint says so (`sandbox commands run unasked · shift+tab to cycle`) and so do the mode descriptions in the Shift+Tab reply and the `/permissions` picker. This is the SDK's sandboxed-shell preset, applied to the shell only: file changes are asked about as the mode says, and a tier that confines less (`linux-namespace`, `basic`) keeps asking about every command.

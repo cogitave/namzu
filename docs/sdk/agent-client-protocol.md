@@ -162,6 +162,8 @@ An embedding host can set `AcpServerOptions.supportsTaskNotifications: true`
 to advertise the optional `ACP_TASK_CAPABILITY` (`namzu/tasks`). Only clients
 that also declare that capability receive the separate
 `ACP_CLIENT_NOTIFICATIONS.TASK_UPDATE` (`namzu/tasks/update`) notification.
+
+When the agent takes back a `session/request_permission` it has made (the person wrote a message instead of answering, or the turn stopped), it sends `ACP_CLIENT_NOTIFICATIONS.CANCEL_REQUEST` (`$/cancel_request`) with `{ requestId }`, so a client takes the card down; a client that does not know the notice ignores it, and an answer that still arrives is refused as no longer pending. Additive: no contract number moves.
 The closed `AcpSessionUpdate` union and core `session/update` vocabulary remain
 unchanged, and hosts that omit this option retain their earlier wire behavior.
 

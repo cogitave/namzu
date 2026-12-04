@@ -257,3 +257,12 @@ An adapter that does not delegate to `walkFilesViaExec` should honour `respectIg
 and `onSummary`; the sandbox conformance suite checks both.
 Use the matching SDK major with the sandbox package: its peer range now tracks
 the SDK that exports the bounded execution helper.
+
+
+## Host file walker
+
+`walkFilesLocally(root, options)` enumerates files under an authorized,
+canonical host path. It yields absolute paths and file sizes. The
+`LocalFileWalkOptions` extensions let a caller skip size reads, prune entries,
+observe opened directories, and read `.gitignore` in standalone folders.
+A caller opening returned files should check containment and file type again.

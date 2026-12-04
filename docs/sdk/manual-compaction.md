@@ -58,6 +58,14 @@ to manually retained `compaction_shed` events. It keeps original attachments and
 metadata outside the bounded transcript line, without changing the public event
 returned by full SDK readers.
 
+## Compacting after an interrupted turn
+
+`compactSession` and `compactSessionRange` accept `abandonInterrupted: true` for
+a manual pass. Under the writer lease they close an interrupted turn before
+attempting compaction, even if the pass has nothing to summarise. Recorded
+messages stay available to the pass. Running and paused turns still cause
+`TurnInProgressError`. Idle compaction never closes an interrupted turn.
+
 ## Summarising one span of a session
 
 `compactSessionRange({ sessionId, locator, provider, config, from?, until?, instructions? })`
@@ -70,8 +78,8 @@ folds the summary. Messages marked `retain` inside the span stay as they are.
 It throws `not_found` when `from` or `until` is not in the current context (a
 compaction may already have folded it away), `invalid_config` when a boundary would
 split a tool call from its result, and `TurnInProgressError` while a turn is
-active. It returns `null`, appending nothing, when the span holds nothing worth a
-summary. `CompactSessionRangeParams` extends `CompactSessionParams` with `from` and
+active, subject to the interrupted-turn option above. It returns `null` when the
+span holds nothing worth a summary. `CompactSessionRangeParams` extends `CompactSessionParams` with `from` and
 `until`.
 
 The summary a manual pass writes ends on the same closing resume paragraph as an in-turn one, after the recovery pointer when there is one; an earlier summary handed to a later pass is stripped of those closing notes first, so the message carries each once. See [how the next step picks the work back up](context-limits.md#how-the-next-step-picks-the-work-back-up).

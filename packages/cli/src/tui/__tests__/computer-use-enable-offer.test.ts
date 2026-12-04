@@ -69,6 +69,27 @@ describe('request_computer_use', () => {
 		expect(() => readFileSync(join(home, 'config.yaml'), 'utf8')).toThrow()
 	})
 
+	it('a message written instead of choosing is not a no: nothing is turned on and it can be asked again', async () => {
+		const { home, load } = setup()
+		let asked = 0
+		const tool = createComputerUseEnableTool({
+			ask: () => async () => {
+				asked += 1
+				return { kind: 'discuss' as const }
+			},
+			isOn: () => false,
+			notify: () => {},
+			load,
+		})
+		const first = await call(tool)
+		expect(first.success).toBe(false)
+		expect(String(first.error)).toMatch(/not decided about computer use.*talk it over/)
+		expect(String(first.error)).not.toMatch(/said no|did not turn/)
+		await call(tool)
+		expect(asked).toBe(2)
+		expect(() => readFileSync(join(home, 'config.yaml'), 'utf8')).toThrow()
+	})
+
 	it('a managed lock wins: nothing is asked and nothing is written', async () => {
 		const { home, load } = setup()
 		writeFileSync(load.managedPath, JSON.stringify({ computerUse: { enabled: false } }))

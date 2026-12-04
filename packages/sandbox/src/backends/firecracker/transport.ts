@@ -66,6 +66,7 @@ import type {
 	SandboxTcpConnection,
 	TerminalSession,
 } from '@namzu/sdk'
+import { execStdinOf } from '@namzu/sdk'
 import { OperationDeadline, OperationDeadlineExpired } from '../readiness.js'
 import {
 	REMOTE_EXECUTION_PROTOCOL_VERSION,
@@ -1715,8 +1716,13 @@ export class VsockAgentTransport {
 		command: string,
 		argv: string[] | undefined,
 		opts: SandboxExecOptions | undefined,
-		context?: Pick<ExecRequest, 'stdin' | 'maxOutputBytes'>,
+		requested?: Pick<ExecRequest, 'stdin' | 'maxOutputBytes'>,
 	): Promise<SandboxExecResult> {
+		// Checked before a reservation is made: input that is not text or is over
+		// the bound is refused with nothing sent and nothing started.
+		const stdin = execStdinOf({ stdin: requested?.stdin ?? opts?.stdin })
+		const context: Pick<ExecRequest, 'stdin' | 'maxOutputBytes'> | undefined =
+			stdin === undefined ? requested : { ...requested, stdin }
 		const hook = this.onExecTiming
 		if (hook === undefined) {
 			return await new RemoteExecutionController(this.executionAdapter()).exec(

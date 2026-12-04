@@ -211,8 +211,10 @@ rendered from the files at that moment. A memory file the store cannot read
 leaves that turn without the index and shows a notice naming the file; the turn
 still runs.
 
-A stored-memory operation lock held by a live Namzu process is reported with
-its path even without `--debug`: close that process or wait for it to finish. A
+Namzu waits up to 10 seconds for an occupied stored-memory operation lock,
+including when Windows temporarily denies access to the lock file. If the
+wait expires, the notice names the lock path even without `--debug` and asks
+you to close the other process or wait for it to finish. A
 lock left by a process that died (including a crash on a full disk) is removed
 automatically at the next start. This lock is separate from the conversation's
 writer lease. See [disk coordination and recovery](../sdk/memory.md#disk-coordination-and-recovery).

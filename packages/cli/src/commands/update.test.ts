@@ -190,9 +190,12 @@ describe('namzu update', () => {
 		const h = harness({ packageRoot: '/work/namzu/packages/cli', runNpm })
 		expect(await h.invoke()).toBe(69)
 		expect(runNpm).not.toHaveBeenCalled()
-		expect(h.errors).toEqual([
+		expect(h.errors).toEqual([])
+		expect(h.printed).toEqual([
 			expect.objectContaining({
-				message: expect.stringContaining('not running from a recognized'),
+				canUpdate: false,
+				kind: 'unknown',
+				text: expect.stringContaining('npm install --global @namzu/cli@14.3.0'),
 			}),
 		])
 	})
@@ -226,12 +229,20 @@ describe('namzu update', () => {
 
 describe('the PowerShell shim after an upgrade', () => {
 	const winRoot = 'C:\\Users\\A\\AppData\\Roaming\\npm\\node_modules\\@namzu\\cli'
+	const winInstall = {
+		kind: 'npm-global',
+		root: winRoot,
+		prefix: 'C:\\Users\\A\\AppData\\Roaming\\npm',
+		owned: false,
+		writable: true,
+	} as const
 
 	it('is removed from the npm prefix after a verified update on Windows', async () => {
 		const removed: string[] = []
 		const h = harness({
 			platform: 'win32',
 			packageRoot: winRoot,
+			install: winInstall,
 			removePowerShellShim: (prefix) => void removed.push(prefix),
 		})
 		expect(await h.invoke()).toBe(0)
@@ -245,12 +256,14 @@ describe('the PowerShell shim after an upgrade', () => {
 		await harness({
 			platform: 'win32',
 			packageRoot: winRoot,
+			install: winInstall,
 			installedVersion: () => '14.2.1',
 			removePowerShellShim: remove,
 		}).invoke()
 		await harness({
 			platform: 'win32',
 			packageRoot: winRoot,
+			install: winInstall,
 			runNpm: async () => 1,
 			removePowerShellShim: remove,
 		}).invoke()
@@ -261,6 +274,7 @@ describe('the PowerShell shim after an upgrade', () => {
 		const h = harness({
 			platform: 'win32',
 			packageRoot: winRoot,
+			install: winInstall,
 			removePowerShellShim: () => {
 				throw new Error('EPERM')
 			},

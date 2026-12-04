@@ -131,6 +131,24 @@ export function ComposerProjectPicker({
 						onChange={(event) => setQuery(event.target.value)}
 					/>
 				</div>
+				{onLeaveProject && (
+					<Button
+						variant="ghost"
+						size="sm"
+						className="composer-project-none"
+						aria-pressed={choices.find((project) => project.id === projectId)?.isChat === true}
+						onClick={() => {
+							setOpen(false)
+							setQuery('')
+							onLeaveProject()
+						}}
+					>
+						<XIcon aria-hidden="true" /> Don’t work in a project
+						{choices.find((project) => project.id === projectId)?.isChat ? (
+							<CheckIcon aria-hidden="true" />
+						) : null}
+					</Button>
+				)}
 				<RadioGroup
 					value={projectId}
 					// Arrow keys only move focus; a choice is committed by click, Enter or Space (a native click).
@@ -224,19 +242,6 @@ export function ComposerProjectPicker({
 					>
 						<FolderIcon aria-hidden="true" /> {USE_EXISTING_FOLDER_LABEL}
 					</Button>
-					{onLeaveProject && (
-						<Button
-							variant="ghost"
-							size="sm"
-							onClick={() => {
-								setOpen(false)
-								setQuery('')
-								onLeaveProject()
-							}}
-						>
-							<XIcon aria-hidden="true" /> Don’t work in a project
-						</Button>
-					)}
 				</div>
 			</PopoverPopup>
 		</Popover>

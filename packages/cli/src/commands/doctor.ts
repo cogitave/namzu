@@ -285,5 +285,6 @@ export const doctorCommand: CommandDef = {
 	name: 'doctor',
 	description: 'Run health checks against the local Namzu environment',
 	passThrough: true,
+	help: HELP.trimEnd(),
 	handler: async ({ rawArgs, ctx }) => runDoctorCommand(rawArgs, ctx.config),
 }

@@ -19,6 +19,13 @@
  * are case-folded, including the dotless `ı` and long `ſ` that fold to `i`
  * and `s`, so `.GIT` and `.gıt` on a case-insensitive file system are the
  * same directory.
+ *
+ * This module is supported public API (`isProtectedPath`,
+ * `ProtectedPathOptions` and the name lists are exported from `@namzu/sdk`).
+ * Adding an entry to a list is a minor change and removing one is a major
+ * change; `docs/sdk/protected-paths.md` says why. The check reads the spelling
+ * it is given: it never touches the file system, so a link in a remote
+ * environment is not resolved.
  */
 
 /** Directory names; a path with one of these as any segment is protected. */

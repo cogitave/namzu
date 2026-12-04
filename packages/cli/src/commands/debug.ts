@@ -24,19 +24,8 @@ const HELP = `namzu debug — look at how Namzu itself behaves
 Usage:
   namzu debug startup [--last <n>] [--spans] [--json]
 
-startup   What the last starts spent their time on: when the first bytes and the
-          first frame appeared, how long finding providers, opening the session
-          history and building the session took, and when the start was ready.
-          One row per start, newest first, with its slowest steps named first.
-
-  --last <n>  How many starts to show (1 to ${KEEP_STARTS}, default 10).
-  --spans     Under each start, every step it recorded, with when it began and
-              how long it ran.
-  --json      Print the starts as JSON instead of a table.
-
-Times are milliseconds; 0 is the moment the process started. The record holds
-step names and times only: no paths, prompts, file contents or keys. It is kept
-in the logs folder of the Namzu home, and NAMZU_STARTUP_RECORD=off stops it.\n`
+Times are milliseconds. The record holds step names and times only and is kept
+in the logs folder of the Namzu home. NAMZU_STARTUP_RECORD=off stops it.`
 
 export interface DebugStartupArgs {
 	readonly last: number
@@ -164,6 +153,24 @@ export const debugCommand: CommandDef = {
 		'Look at how Namzu itself behaves; `startup` shows what the last starts spent time on',
 	passThrough: true,
 	help: HELP,
+	actions: [
+		{
+			path: ['startup'],
+			summary: 'Show recent starts, newest first, and what each step spent time on.',
+			flags: [
+				{
+					flag: '--last <n>',
+					description: `Number of starts to show (1 to ${KEEP_STARTS}, default 10).`,
+				},
+				{
+					flag: '--spans',
+					description: 'Show when each step began and how long it ran.',
+				},
+				{ flag: '--json', description: 'Print the starts as JSON.' },
+			],
+			example: 'namzu debug startup --last 3',
+		},
+	],
 	handler: async ({ ctx, rawArgs }) => {
 		const [area, ...rest] = rawArgs
 		const parsed = area === 'startup' ? parseDebugStartupArgs(rest) : undefined

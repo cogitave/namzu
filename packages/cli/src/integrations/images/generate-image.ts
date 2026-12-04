@@ -183,6 +183,21 @@ function lastImages(context: ToolContext, count: number): string[] {
 	return found
 }
 
+/** Prepare the private session folder before saving images or mounting it in a sandbox. */
+export async function prepareGeneratedImagesDirectory(
+	home: string,
+	sessionId: string,
+): Promise<string> {
+	const root = join(home, GENERATED_IMAGES_DIRECTORY)
+	const directory = generatedImagesDirectory(home, sessionId)
+	for (const folder of [root, directory]) {
+		await mkdir(folder, { recursive: true, mode: 0o700 })
+		const info = await lstat(folder)
+		if (!info.isDirectory()) throw new Error(`${folder} is a link or not a folder.`)
+	}
+	return directory
+}
+
 /**
  * Save the bytes under the session's folder. The folder is never a link, an
  * existing file is never replaced, and nothing larger than 32 MiB is kept.
@@ -195,18 +210,7 @@ export async function saveGeneratedImage(
 	mediaType: 'image/png' | 'image/gif',
 ): Promise<string> {
 	if (bytes.length > CODEX_IMAGE_MAX_BYTES) throw new Error('The image is larger than 32 MiB.')
-	const root = join(home, GENERATED_IMAGES_DIRECTORY)
-	const directory = generatedImagesDirectory(home, sessionId)
-	await mkdir(root, { recursive: true, mode: 0o700 })
-	for (const folder of [root]) {
-		const info = await lstat(folder)
-		if (info.isSymbolicLink() || !info.isDirectory())
-			throw new Error(`${folder} is a link or not a folder, so no image was saved there.`)
-	}
-	await mkdir(directory, { recursive: true, mode: 0o700 })
-	const info = await lstat(directory)
-	if (info.isSymbolicLink() || !info.isDirectory())
-		throw new Error(`${directory} is a link or not a folder, so no image was saved there.`)
+	const directory = await prepareGeneratedImagesDirectory(home, sessionId)
 	const stem = sanitizeSegment(callId)
 	const extension = mediaType === 'image/gif' ? 'gif' : 'png'
 	// A provider can reuse call ids, or two ids can sanitise to one name. The image is

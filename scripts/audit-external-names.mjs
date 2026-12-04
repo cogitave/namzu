@@ -316,6 +316,11 @@ const WIRE_VALUE_FILES = [
 	'packages/sdk/src/types/provider/config.ts',
 	'packages/sdk/src/types/computer-use/index.ts',
 	'packages/sdk/src/tools/builtins/computer-use.ts',
+	// Image sizing tables keyed by model-family id: the screenshot tier the
+	// computer-use tool fits to, and the visual token estimate that reads it.
+	// Both are model-id tables, the same category as the context-window table.
+	'packages/sdk/src/tools/builtins/computer-use-image.ts',
+	'packages/sdk/src/compaction/token-estimate.ts',
 	'packages/computer-use/src/',
 	'packages/cli/src/integrations/',
 	// Provider selection fixtures exercise registry keys and cross-provider catalogues.

@@ -97,6 +97,23 @@ describe('the provider chain check', () => {
 		expect(r.remediation ?? '').toMatch(/not a fallback/)
 	})
 
+	it('warns when a Google fallback has an expired session and cannot renew', async () => {
+		writePrefs({ version: 3, providers: [{ id: 'anthropic' }, { id: 'google' }] })
+		mkdirSync(join(home, '.gemini'))
+		writeFileSync(
+			join(home, '.gemini', 'oauth_creds.json'),
+			JSON.stringify({
+				access_token: 'access',
+				refresh_token: 'refresh',
+				expiry_date: 1,
+			}),
+		)
+		const r = await check({ ANTHROPIC_API_KEY: 'x' })
+		expect(r.status).toBe('warn')
+		expect(r.message).toMatch(/fallback 1 .*credential expired/)
+		expect(r.message).toContain('Refresh this session in its CLI')
+	})
+
 	it('FAILS when the primary is unusable — no turn can start', async () => {
 		writePrefs({ version: 3, providers: [{ id: 'anthropic' }, { id: 'openai' }] })
 		const r = await check({ OPENAI_API_KEY: 'y' })

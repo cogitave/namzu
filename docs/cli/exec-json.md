@@ -40,7 +40,13 @@ formatter as `namzu --format json exec`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
 
-The final result (`--output-format json`, `--format json`) carries, besides
+`--format yaml` prints that same result object as YAML (the way `--format yaml`
+prints the object of any other command), also for a partial result after a
+failed run; only the default text format prints the bare answer. With `-q`, no
+status line reaches stderr in any of these formats (`--output-format text`,
+`--output-format json`, `--format yaml`); a warning still does.
+
+The final result (`--output-format json`, `--format json`, `--format yaml`) carries, besides
 `text`, `usage`, `budget`, `outcome`, `claimMismatch`, `goalEnding` and
 `handedBack`: `sessionId`, the conversation the run was kept in (an id nothing
 can open with `--resume` when the run kept no record); `subtype`, how the run
@@ -85,7 +91,9 @@ The configured/flag dollar budget is shared across turns, not reset per line.
 ## The stream
 
 Every stdout line is one JSON object with a `kind`. Logs go to stderr as
-NDJSON, so stdout stays a clean protocol stream.
+NDJSON, from the first record the process writes (the start-up records
+included, whatever `--log-format` says), so stdout stays a clean protocol
+stream and a host can parse every stderr line as JSON.
 
 | `kind` | When |
 |---|---|
@@ -154,8 +162,18 @@ feed that history into a later stateless call unmodified.
 **One turn at a time.** A session has at most one active turn. A call against
 a session whose last turn is still running, or is paused, does not start a
 second one: it writes an `error` event with `code: "turn_in_progress"` naming
-that turn, then `done`, and exits 75. Resume or abandon the active turn (in the
-TUI, `/resume` or `/abandon`), or use another session.
+that turn, then `done`, and exits 75. Continue the active turn with
+`namzu drain --store <home> --session <id>` (the home and the session id are all
+it needs), close it with `--abandon` added to that command, or use another
+session.
+
+**A turn interrupted before its first checkpoint is closed for you.** If a
+process died (Ctrl+C in the first seconds, a crash, a kill) before the turn's
+first checkpoint, nothing can continue that turn and nothing else would ever
+close it. The next call on that session writes one `notice` event saying it
+closed the turn, records the turn as abandoned in the session log, and starts
+the new turn; it does not exit 75. A turn that did reach a checkpoint is left
+alone and refused as above.
 
 ## Exit codes
 
@@ -168,7 +186,7 @@ caller can reach the turn it asked for by changing what it sends.
 | 1 | Nothing the caller sends changes it: no provider available, a missing credential or driver, a declared tool server that is not there, a conversation that cannot be opened, a command file that will not parse. |
 | 75 | The session already has an active turn. Try again later, or resume or abandon that turn first. |
 | 77 | The folder has not been trusted; only a person can change that. |
-| killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so `/abandon`, `/resume` or `namzu drain` takes it at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |
+| killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so the next call on the session closes it (when it never reached a checkpoint), or `namzu drain` continues it (when it did), at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |
 
 The default mode of `namzu exec` shares 1, 75 and 77 with the same meanings;
 see [Exit codes of `namzu exec`](exec-exit-codes.md).

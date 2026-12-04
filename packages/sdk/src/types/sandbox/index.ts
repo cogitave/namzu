@@ -178,6 +178,25 @@ export interface SandboxExecOptions {
 	 * returns an explicit unsupported error before running the command.
 	 */
 	readonly signal?: AbortSignal
+	/**
+	 * Text to give the command on its standard input; stdin is closed once it
+	 * has been written, so a program that reads to the end sees end-of-file.
+	 *
+	 * **Who honours it.** The agent-backed backends in `@namzu/sandbox`
+	 * (Firecracker microVMs and Kubernetes pods) carry it on the wire request
+	 * the guest agent already accepts, under the same abort, timeout and
+	 * output rules as the rest of `exec`. A backend without a guest agent (the
+	 * in-process local sandbox, the Docker and ACI HTTP workers, the local
+	 * virtual computer) **refuses** a call that carries it, before anything
+	 * runs, with a {@link SandboxExecStdinError}; it never drops the input and
+	 * runs the command on an empty stdin. A detached Kubernetes exec refuses
+	 * it too.
+	 *
+	 * Bounded: the UTF-8 encoding may be at most
+	 * {@link SANDBOX_EXEC_STDIN_MAX_BYTES} bytes. Larger input is refused
+	 * before it is sent; stage a big document with `writeFile` instead.
+	 */
+	readonly stdin?: string
 }
 
 // ---------------------------------------------------------------------------

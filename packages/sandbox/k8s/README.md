@@ -365,6 +365,25 @@ line), the identity in its `matchConditions` and the namespaces. It covers
 change. The backend compares the companion's expressions verbatim; edit them
 and it refuses the fence.
 
+For hostname families, apply
+`manifests/validatingadmissionpolicy-cilium-permitted-hosts-families.yaml`
+and set `egress.perSandbox.permittedHostsParam.families: true` with the
+ConfigMap name `namzu-per-sandbox-permitted-host-families` and its namespace.
+Choose one companion binding for each host identity and namespace, since
+both bindings would have to admit a grant if both matched. The manifest
+ships its own policy, binding, ConfigMap and read role.
+
+List anchored patterns in `data.families`, one per line. For example,
+`^api-[0-9]+\.tenant\.example\.com$` admits numbered API hosts under that
+tenant. Use a lowercase ASCII literal start and at least three literal
+suffix labels with escaped dots. The prefix may contain one of `.*`,
+`[a-z]+`, `[0-9]+`, `[a-z0-9]+` or `[a-z0-9-]+` after the literal start.
+Set `egress.perSandbox.narrowing.dnsNames` and explicit destination ports.
+Every destination and DNS `matchName`, including generated search-suffix
+names, must be in `data.hosts` or fully match a family. All `matchPattern`
+entries are refused. Measure the admission rules on a cluster with the
+network policy CRD installed before using the companion.
+
 The same label-domain prerequisite as `egress.profile` applies: the
 per-sandbox selector key defaults to `sandbox.namzu.ai/per-sandbox-egress`,
 so either the ConfigMap edit above covers it too, or set

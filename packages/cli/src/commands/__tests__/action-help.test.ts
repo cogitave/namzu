@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import stringWidth from 'string-width'
 import { describe, expect, it } from 'vitest'
 import { type ActionHelp, flagNames, renderActionHelp, resolveActionHelp } from '../action-help.js'
 import { archiveCommand } from '../archive.js'
@@ -184,4 +185,31 @@ describe('declared flags run through the real parsers', () => {
 				expect('error' in parsed ? parsed.error : undefined, `github: ${name}`).toBeUndefined()
 			}
 	})
+})
+
+it.each([24, 100])('aligns action help by terminal cells at %i columns', (columns) => {
+	const descriptions = ['Türkiye örneği', 'Emoji örneği', '漢字 örneği']
+	const help = renderActionHelp(
+		'demo',
+		{
+			path: ['show'],
+			summary: 'Show output.',
+			flags: [
+				{ flag: '--ş <girdi>', description: descriptions[0] },
+				{ flag: '--y <👩‍💻>', description: descriptions[1] },
+				{ flag: '--z <漢字>', description: descriptions[2] },
+			],
+			example: 'namzu demo show',
+		},
+		columns,
+	)
+	const rows = help.split('Options:\n')[1].split('\n\n')[0].split('\n')
+	const starts = descriptions.map((text) => {
+		const first = text.split(' ')[0]
+		const row = rows.find((line) => line.includes(text))
+		expect(row).toBeDefined()
+		return stringWidth(row?.slice(0, row.lastIndexOf(first)) ?? '')
+	})
+	expect(starts).toEqual(Array(3).fill(columns === 24 ? 4 : 15))
+	expect(Math.max(...rows.map((row) => stringWidth(row)))).toBeLessThanOrEqual(columns)
 })

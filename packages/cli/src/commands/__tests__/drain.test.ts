@@ -38,6 +38,7 @@ const spies = vi.hoisted(() => ({
 	releaseSession: vi.fn(),
 	readSessionStart: vi.fn(),
 	logAt: vi.fn(),
+	abandonTurn: vi.fn(),
 }))
 
 vi.mock('@namzu/sdk', async (importOriginal) => {
@@ -56,6 +57,7 @@ vi.mock('@namzu/sdk', async (importOriginal) => {
 				return { sessionId: SESSION, activeTurn: spies.activeTurn }
 			},
 		},
+		abandonTurn: spies.abandonTurn,
 		claimSession: spies.claimSession,
 		releaseSession: spies.releaseSession,
 	}
@@ -154,6 +156,7 @@ beforeEach(() => {
 	spies.activeTurn.mockResolvedValue({ turnId: TURN, state: 'interrupted', paused: false })
 	spies.claimSession.mockResolvedValue(LEASE)
 	spies.releaseSession.mockResolvedValue(undefined)
+	spies.abandonTurn.mockResolvedValue(undefined)
 })
 
 describe('refusing a pass whose scope nobody named', () => {
@@ -478,13 +481,41 @@ describe('the resume is actually reached, carrying the lease', () => {
 		expect(printed[0]).toMatchObject({ awaitingDecision: [TURN], resumed: 0 })
 	})
 
-	it('reports a turn with nothing to continue as its own outcome', async () => {
+	it('closes a turn with nothing to continue and reports it as abandoned', async () => {
 		resumeDurable.mockResolvedValueOnce({ resumed: false, reason: 'no-checkpoint' })
 		const { ctx, printed } = contextCapturing()
-		await drainCommand.handler({ ctx, rawArgs: SCOPE_ARGS })
+		expect(await drainCommand.handler({ ctx, rawArgs: SCOPE_ARGS })).toBe(0)
 		// Distinct from `awaitingDecision`: one is a question waiting on a
-		// person and the other is a dead end.
-		expect(printed[0]).toMatchObject({ noCheckpoint: [TURN], awaitingDecision: [] })
+		// person and the other is a dead end, which is closed so it is not listed again.
+		expect(printed[0]).toMatchObject({
+			noCheckpoint: [TURN],
+			abandoned: [TURN],
+			awaitingDecision: [],
+		})
+		expect(spies.abandonTurn).toHaveBeenCalledWith(
+			SESSION,
+			TURN,
+			expect.stringContaining('before its first checkpoint'),
+			expect.objectContaining({ lease: LEASE }),
+		)
+	})
+
+	it('--abandon closes the turn without continuing it', async () => {
+		const { ctx, printed } = contextCapturing()
+		expect(await drainCommand.handler({ ctx, rawArgs: [...SCOPE_ARGS, '--abandon'] })).toBe(0)
+		expect(resumeDurable).not.toHaveBeenCalled()
+		expect(printed[0]).toMatchObject({ abandoned: [TURN], resumed: 0 })
+	})
+
+	it('takes the tenant and project from the session when only the session is named', async () => {
+		const { ctx, printed, errors } = contextCapturing()
+		const code = await drainCommand.handler({
+			ctx,
+			rawArgs: ['--store', HOME, '--session', SESSION],
+		})
+		expect(errors).toEqual([])
+		expect(code).toBe(0)
+		expect(printed[0]).toMatchObject({ listed: 1, resumed: 1 })
 	})
 
 	it('skips a session another process holds, and resumes nothing', async () => {

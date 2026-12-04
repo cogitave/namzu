@@ -499,6 +499,10 @@ it('offers only actual ordinary projects with current selection and connection/t
 	expect(html).toContain('Connection error')
 	expect(html).not.toContain('An ordinary chat')
 	expect(html).toContain('Don’t work in a project')
+	// The no-project choice comes before the folders: it is a mode, not a footnote.
+	expect(html.indexOf('Don’t work in a project')).toBeLessThan(
+		html.indexOf('aria-label="Available projects"'),
+	)
 	expect(html).toContain('Use an existing folder')
 	expect(html).toContain('Start from scratch')
 	expect(html).toContain('aria-label="Search projects"')

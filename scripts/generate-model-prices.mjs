@@ -179,6 +179,7 @@ function validate(source) {
 			if (model.longContext !== undefined) {
 				const tier = model.longContext
 				const fields = ['inputPer1M', 'outputPer1M', 'cacheReadPer1M']
+				if (tier.cacheWritePer1M !== undefined) fields.push('cacheWritePer1M')
 				if (
 					typeof tier.aboveInputTokens !== 'number' ||
 					!Number.isInteger(tier.aboveInputTokens) ||
@@ -192,7 +193,10 @@ function validate(source) {
 					}
 				}
 			}
-			if (vendor.reportsCacheWrites === false && model.cacheWritePer1M !== undefined) {
+			if (
+				vendor.reportsCacheWrites === false &&
+				(model.cacheWritePer1M !== undefined || model.longContext?.cacheWritePer1M !== undefined)
+			) {
 				problems.push(
 					`${where} model "${model.id}" carries a write rate while the vendor declares it never reports cache writes. One of the two is wrong, and a rate nothing multiplies is the kind of declaration this table exists to keep out.`,
 				)
@@ -217,14 +221,19 @@ function render(source) {
 							? []
 							: [`writeCostPer1M: ${model.cacheWritePer1M}`]),
 					].join(', ')
+					const tier = model.longContext
+					const tierCacheWrite =
+						tier?.cacheWritePer1M === undefined
+							? ''
+							: `, cacheWriteCostPer1M: ${tier.cacheWritePer1M}`
 					return (
 						`\t\t\t['${model.id}', { inputCostPer1M: ${model.inputPer1M}, ` +
 						`outputCostPer1M: ${model.outputPer1M}, cache: { ${cache} }` +
 						`${model.fastMultiplier === undefined ? '' : `, fastMultiplier: ${model.fastMultiplier}`}` +
 						`${
-							model.longContext === undefined
+							tier === undefined
 								? ''
-								: `, longContext: { aboveInputTokens: ${model.longContext.aboveInputTokens}, inputCostPer1M: ${model.longContext.inputPer1M}, outputCostPer1M: ${model.longContext.outputPer1M}, cacheReadCostPer1M: ${model.longContext.cacheReadPer1M} }`
+								: `, longContext: { aboveInputTokens: ${tier.aboveInputTokens}, inputCostPer1M: ${tier.inputPer1M}, outputCostPer1M: ${tier.outputPer1M}, cacheReadCostPer1M: ${tier.cacheReadPer1M}${tierCacheWrite} }`
 						}` +
 						`${vendor.webSearchPer1000 === undefined ? '' : `, webSearchCostPer1000: ${vendor.webSearchPer1000}`} }],`
 					)

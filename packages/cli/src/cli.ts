@@ -14,7 +14,9 @@ import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
 import { Command, CommanderError, Option } from 'commander'
+import stringWidth from 'string-width'
 
+import { registerCompletion } from './commands/completion.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
 import {
 	acpCommand,
@@ -36,6 +38,7 @@ import {
 	githubCommand,
 	historyCommand,
 	hooksCommand,
+	indexCommand,
 	learnCommand,
 	learningCommand,
 	mcpCommand,
@@ -411,6 +414,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// Required by Commander 14 so subcommands (doctor) can opt into
 		// passThroughOptions for unparsed argument forwarding.
 		.hook('preAction', async (command, action) => {
+			if (action === completionCommand) return
 			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
 			// `namzu resume <flags>`: the launch options given after the subcommand
 			// are folded into the root's, which is where the launch reads them. A
@@ -585,6 +589,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			}
 		})
 		.enablePositionalOptions(true)
+		.configureHelp({ displayWidth: stringWidth })
 		.exitOverride()
 		.showHelpAfterError(false)
 		.configureOutput({
@@ -594,6 +599,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 
 	addLaunchOptions(program)
 
+	// Set once the command line is final: `exec --json` writes NDJSON on stderr
+	// from its first record, so the log format is settled before any boot record.
+	let execJsonRun = false
 	const buildContext = (
 		load: () => ReturnType<typeof loadConfigWithProvenance>,
 	): ResolvedCommandContext => {
@@ -657,7 +665,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				verbose: globalOpts.verbose,
 				quiet: globalOpts.quiet,
 			}),
-			format: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
+			format: execJsonRun
+				? 'json'
+				: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
 		}
 		return {
 			formatter: createFormatter(format, { quiet }),
@@ -821,6 +831,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		providersCommand,
 		updateCommand,
 		serveCommand,
+		indexCommand,
 		stateCommand,
 		scheduleCommand,
 		browserCommand,
@@ -832,6 +843,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				def === learnCommand || def === learningCommand
 					? getLearningContext
 					: def === stateCommand ||
+							def === indexCommand ||
 							def === worktreeCommand ||
 							def === mcpCommand ||
 							def === archiveCommand ||
@@ -1310,6 +1322,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.respectGitignore === false ? { respectGitignore: false } : {}),
 					...(resolvedCtx.config.sandbox ? { sandbox: resolvedCtx.config.sandbox } : {}),
 					...(resolvedCtx.config.decision ? { decision: resolvedCtx.config.decision } : {}),
+					...(resolvedCtx.config.semanticSearch
+						? { semanticSearch: resolvedCtx.config.semanticSearch }
+						: {}),
 					...(resolvedCtx.config.codeAnalysis
 						? { codeAnalysis: resolvedCtx.config.codeAnalysis }
 						: {}),
@@ -1433,6 +1448,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		.argument('[command]')
 		.argument('[action...]')
 
+	const completionCommand = registerCompletion(program)
+
 	// Default behavior when `namzu` is invoked with no subcommand: launch
 	// the TUI (M3). When stdout is not a TTY (tests, pipes, CI), print a
 	// one-line marker instead so the binary stays scriptable and our test
@@ -1466,6 +1483,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		const hoisted = hoistExecLaunchFlags(program, argv.slice(2))
 		if (hoisted !== undefined) argv = [...argv.slice(0, 2), ...hoisted]
 	}
+
+	execJsonRun = runsExecJson(program, argv.slice(2))
 
 	try {
 		// `namzu help [command] [action...]` prints what `namzu <command> [action...]
@@ -1658,6 +1677,24 @@ export function hoistExecLaunchFlags(
 	}
 	if (moved.length === 0 && carried.length === 0) return undefined
 	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
+}
+
+/**
+ * True when the command line is `exec` in its event-stream mode (`--json` or
+ * `--output-format stream-json`): stderr is then NDJSON from the first record.
+ */
+function runsExecJson(program: Command, args: readonly string[]): boolean {
+	const end = args.indexOf('--')
+	const head = end === -1 ? args : args.slice(0, end)
+	const at = firstRootOperandIndex(program, head)
+	if (at === undefined || head[at] !== 'exec') return false
+	const rest = head.slice(at + 1)
+	return rest.some(
+		(arg, i) =>
+			arg === '--json' ||
+			arg === '--output-format=stream-json' ||
+			(arg === '--output-format' && rest[i + 1] === 'stream-json'),
+	)
 }
 
 function isCommandName(program: Command, name: string): boolean {

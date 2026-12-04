@@ -40,7 +40,7 @@ import {
 	createAssistantMessage,
 	generateSessionId,
 } from '@namzu/sdk'
-import type { Message, StopReason, StructuredOutputConfig } from '@namzu/sdk'
+import type { Message, StopReason, StructuredOutputConfig, TurnId } from '@namzu/sdk'
 import type { AgentEvent } from '../tui/agent.js'
 import { execResultSubtype } from './exec-result-subtype.js'
 
@@ -56,6 +56,7 @@ import {
 	setTitle,
 	startConversation,
 } from '../integrations/sessions/store.js'
+import { busyTurnMessage, drainCommandLine } from '../integrations/sessions/uncheckpointed-turn.js'
 import {
 	type AttachedSessionExport,
 	attachSessionExport,
@@ -167,12 +168,13 @@ function stoppedBy(
 	sessionId: string,
 	phase: 'running' | 'paused' | 'ended' | 'not-started',
 	paused: Extract<AgentEvent, { kind: 'paused' }> | null,
+	home: string | undefined,
 ): string {
 	switch (phase) {
 		case 'running':
-			return `stopped by ${signal}: the turn in conversation ${sessionId} was left interrupted — close it with /abandon in the TUI, or continue it with /resume or \`namzu drain\``
+			return `stopped by ${signal}: the turn in conversation ${sessionId} was left interrupted — the next run in this conversation closes it if it never reached a checkpoint, or continue it with /resume or \`${drainCommandLine(home, sessionId)}\``
 		case 'paused':
-			return `stopped by ${signal} while the turn was paused: it keeps checkpoint ${paused?.checkpointId ?? '(unknown)'} in conversation ${sessionId} — continue it with /resume or \`namzu drain\`, or close it with /abandon in the TUI`
+			return `stopped by ${signal} while the turn was paused: it keeps checkpoint ${paused?.checkpointId ?? '(unknown)'} in conversation ${sessionId} — continue it with /resume or \`${drainCommandLine(home, sessionId)}\`, or close it with /abandon in the TUI or \`${drainCommandLine(home, sessionId)} --abandon\``
 		case 'ended':
 			return `stopped by ${signal} after the turn ended; it is recorded in conversation ${sessionId}, and nothing is left to close`
 		case 'not-started':
@@ -749,10 +751,13 @@ async function execPrint(
 		paused: Extract<AgentEvent, { kind: 'paused' }> | null
 		/** The conversation already had an active turn, so none was begun. */
 		busy: boolean
+		/** That turn, when `busy`. */
+		busyTurn: { sessionId: string; state: string; activeTurnId: string } | null
 	} = {
 		failed: null,
 		paused: null,
 		busy: false,
+		busyTurn: null,
 	}
 	// Stopped from outside (SIGTERM, SIGHUP, Ctrl+C): the conversation's
 	// lease is already given back when this runs (`termination.ts`). Stop the
@@ -772,7 +777,7 @@ async function execPrint(
 		ctx.formatter.error({
 			message: ephemeral
 				? `stopped by ${signal}; this run is not kept`
-				: stoppedBy(signal, sessionId, phase, stop.paused),
+				: stoppedBy(signal, sessionId, phase, stop.paused, sessions?.root),
 		})
 		turnAbort.abort(new TurnCancelled('user'))
 		await session.close()
@@ -805,7 +810,8 @@ async function execPrint(
 				stop.failed = describeTurnInterruption(event)
 				if (event.kind === 'error' && event.turnInProgress) {
 					stop.busy = true
-					stop.failed = `conversation ${event.turnInProgress.sessionId} already has a ${event.turnInProgress.state} turn ${event.turnInProgress.activeTurnId}; nothing was started. Finish it with \`namzu drain\`, or abandon it with /abandon in the TUI.`
+					stop.busyTurn = event.turnInProgress
+					stop.failed = busyTurnMessage(event.turnInProgress, sessions?.root)
 				}
 				if (event.kind === 'paused') stop.paused = event
 			} else if (event.kind === 'usage') {
@@ -895,12 +901,32 @@ async function execPrint(
 	}
 	// Only the first turn carries words the person typed; the report turns after a
 	// workflow or monitor are written by Namzu and can never set a token target.
-	await consume(
-		session.send([...prior, firstMessage], {
-			...turnOptions,
-			typedInput: expansion.kind === 'expanded' ? prompt : finalPrompt,
-		}),
-	)
+	const startFirstTurn = () =>
+		consume(
+			session.send([...prior, firstMessage], {
+				...turnOptions,
+				typedInput: expansion.kind === 'expanded' ? prompt : finalPrompt,
+			}),
+		)
+	await startFirstTurn()
+	// The conversation's last turn was interrupted before its first checkpoint
+	// (a Ctrl+C in the first seconds, a crash): nothing can continue it and nobody
+	// else will close it, so it is closed here, as the terminal's next prompt does,
+	// and this turn starts in its place. A turn that has a checkpoint is not touched.
+	const dead = stop.busyTurn
+	if (
+		!stopped &&
+		dead?.state === 'interrupted' &&
+		(await session.closeUncheckpointedTurn?.(dead.activeTurnId as TurnId))
+	) {
+		ctx.formatter.info(
+			`closed turn ${dead.activeTurnId} of conversation ${dead.sessionId}: it was interrupted before its first checkpoint and could not be continued`,
+		)
+		stop.failed = null
+		stop.busy = false
+		stop.busyTurn = null
+		await startFirstTurn()
+	}
 	afterPhase()
 
 	// A provider pause is answered by waiting, when the caller gave time to
@@ -1036,7 +1062,7 @@ async function execPrint(
 		// the non-zero verdict is what prevents it being mistaken for complete.
 		const partial = text.trim()
 		if (partial) {
-			ctx.formatter.print(ctx.formatter.name === 'json' ? jsonResult(partial) : partial)
+			ctx.formatter.print(ctx.formatter.name === 'text' ? partial : jsonResult(partial))
 		}
 		ctx.formatter.error({
 			message: `${failed}${partial ? ' — the output above is partial' : ''}`,
@@ -1058,7 +1084,7 @@ async function execPrint(
 	// `max_iterations` stop reports `status: 'completed'`. The sharp case is
 	// the guardrail — a REFUSED answer exited 0 with empty text, so
 	// `namzu exec … > out.txt && deploy` proceeded on the empty file.
-	ctx.formatter.print(ctx.formatter.name === 'json' ? jsonResult(text.trim()) : text.trim())
+	ctx.formatter.print(ctx.formatter.name === 'text' ? text.trim() : jsonResult(text.trim()))
 	// The model handed the task back: what it says and what it needs go to stderr
 	// in the kernel's words and the model's, and the exit status says so (3).
 	if (measured.handedBack) {
@@ -1220,6 +1246,10 @@ export const execCommand: CommandDef = {
 		'Needs a provider. Set a credential in the environment, or run namzu',
 		'once to pick one interactively.',
 		'',
+		'A turn interrupted before its first checkpoint (Ctrl+C in the first seconds,',
+		'a crash) cannot be continued: the next --continue, --resume or exec -r in',
+		'that conversation closes it with a one-line notice and starts the new turn.',
+		'',
 		'A turn the provider pauses keeps a checkpoint. Without --wait-for-provider',
 		'it exits 75 at once and a wrapper decides when to try again; with it, the',
 		'turn waits the provider’s own delay when it named one (otherwise a minute,',
@@ -1231,8 +1261,9 @@ export const execCommand: CommandDef = {
 		'prompt was supplied, 64 when an argument is wrong, 75 when the provider',
 		'paused the turn (a rate limit or an outage) and a checkpoint was kept —',
 		'wait, then try again — or when the conversation already has an active',
-		'turn (a paused one: finish it with `namzu drain`, or abandon it in the',
-		'TUI with /abandon), and 77 when the folder has not been trusted and',
+		'turn (a paused one, or an interrupted one that reached a checkpoint:',
+		'finish it with `namzu drain --store <home> --session <id>`, or close it',
+		'with `--abandon` added or /abandon in the TUI), and 77 when the folder has not been trusted and',
 		'nothing was done.',
 		'',
 		'With --json:',
@@ -1250,8 +1281,10 @@ export const execCommand: CommandDef = {
 		'(a wrong option, no prompt, a bad --cwd) and when a turn started and',
 		'failed; 1 when it would not (no provider, a tool server that is not',
 		'there, a conversation that cannot be opened); 75 when the --session',
-		'conversation already has an active turn (a paused one: finish it with',
-		'`namzu drain`), and the error event carries code "turn_in_progress"; 77',
+		'conversation already has an active turn (a paused one, or an interrupted',
+		'one that reached a checkpoint: finish it with `namzu drain --store <home>',
+		'--session <id>`; one interrupted before its first checkpoint is closed for',
+		'you and the new turn starts), and the error event carries code "turn_in_progress"; 77',
 		'when the folder has not been trusted, which only a person can change.',
 	].join('\n'),
 	handler: withTerminationHandling(async (args, termination) => {
@@ -1285,7 +1318,11 @@ export const execCommand: CommandDef = {
 						ctx: {
 							...args.ctx,
 							formatter: createFormatter(flags.outputFormat, {
-								quiet: contextLogging(args.ctx).level === 'silent',
+								// The same switch the plain formatter was built with
+								// (`-q`, NAMZU_QUIET, the config key), not the log level:
+								// `-q` lowers the level to `warn`, never to `silent`.
+								quiet:
+									args.ctx.config.quiet === true || contextLogging(args.ctx).level === 'silent',
 							}),
 						},
 					}

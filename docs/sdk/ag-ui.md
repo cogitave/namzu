@@ -23,8 +23,8 @@ input schema. The adapter speaks AG-UI protocol 1.0 and pins
 `@ag-ui/core` and `@ag-ui/encoder` to `1.0.4`. Tests use the official
 `@ag-ui/client` at `1.0.4` to parse SSE, verify event order, and rebuild
 messages and state. Since 1.0 `@ag-ui/core` keeps its validators on the
-`@ag-ui/core/schemas` subpath and takes the application's own `zod` (3.25.18 or
-later, or 4) as a peer; the adapter validates every inbound request and message
+`@ag-ui/core/schemas` subpath and takes the application's own `zod` (4.6.6 or
+later) as a peer; the adapter validates every inbound request and message
 with those validators, so the `zod` you install for the adapter is the one they use.
 
 **What changed from protocol 0.0.59.** A user or tool message's content is a

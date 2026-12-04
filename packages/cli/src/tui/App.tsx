@@ -140,7 +140,12 @@ import {
 	tuiPalOwner,
 	tuiPalPreferences,
 } from '../pals/tui-session.js'
-import type { PlanApprovalAnswer, PlanApprovalFn, PlanApprovalRequest } from '../plan/approval.js'
+import type { PlanApprovalAnswer, PlanApprovalRequest } from '../plan/approval.js'
+import {
+	leavePlanHandoverNote,
+	preparePlanHandover,
+	readPlanHandoverNotes,
+} from '../plan/handover.js'
 
 import { resolveComposerTriggers, withWorkflowKeywordSwitch } from '../config/composer-triggers.js'
 import type { DecisionConfig, SkillOverride } from '../config/schema.js'
@@ -288,6 +293,7 @@ import {
 	activeConversationTurn,
 	archiveConversation,
 	closableProviderPause,
+	discardConversation,
 	forkConversation,
 	forkConversationBeforeUser,
 	linkConversationToPullRequest,
@@ -5834,14 +5840,14 @@ function AppBody({
 	}
 
 	const commitPermissionMode = useCallback(
-		(mode: PermissionMode, announce: boolean): void => {
+		(mode: PermissionMode, announce: boolean, live = true): void => {
 			if (!session?.hasProvider) return
 			// The ref first: a running turn reads it at its next decision, and the
 			// record below makes the change durable before that decision is made.
 			permissionModeRef.current = mode
 			permissionModeSourceRef.current = 'session'
 			setPermissionModeState(mode)
-			void session.setPermissionMode?.(mode)
+			if (live) void session.setPermissionMode?.(mode)
 			rulesChanged()
 			if (!abortRef.current) saveModeIfChanged()
 			if (announce) {
@@ -7417,6 +7423,7 @@ function AppBody({
 			}
 			const resumedTitle = named ?? firstTypedPrompt(restored)
 			const restoredWaiting = restoreWaitingMessages(asSessionId(requestedConversationId), sessions)
+			const handoverNotes = await readPlanHandoverNotes(sessions, sessionId)
 			setMessages([
 				...projectConversation(restored, nextId, [], {
 					trail: trailFromRecords(journalOf(restored)),
@@ -7424,6 +7431,13 @@ function AppBody({
 					attachmentDir: attachmentDirOf(sessions, asSessionId(requestedConversationId)),
 					showTurnDuration: showTurnDurationRef.current,
 				}),
+				...handoverNotes.map((content) => ({
+					id: nextId(),
+					role: 'system' as const,
+					content,
+					glyph: systemRowStyle('notice').glyph,
+					glyphColor: systemRowStyle('notice').color,
+				})),
 				...(resumedTitle
 					? [
 							{
@@ -9923,10 +9937,12 @@ function AppBody({
 			// switch happening anyway.
 			resumeCommittedRef.current = true
 			let msgs: Awaited<ReturnType<typeof loadConversation>>
+			let handoverNotes: string[]
 			try {
 				await tuiPalDefinition(ctxRef.current.cwd, conv.id, ctxRef.current.palId)
 				await requireWritableConversation(sessions, conv.id, 'resume conversation')
 				msgs = await loadConversation(sessions, conv.id)
+				handoverNotes = await readPlanHandoverNotes(sessions, conv.id)
 				void touchOpenedConversation(sessions, conv.id)
 			} catch (err) {
 				resumeCommittedRef.current = false
@@ -9968,6 +9984,7 @@ function AppBody({
 			settleAllRef.current = false
 			resetTranscript()
 			setMessages(restored)
+			for (const note of handoverNotes) pushMessage('system', note)
 			modelHistoryRef.current = msgs
 			restoreSavedModeRef.current(msgs, conv.id)
 			idleCompactionRef.current?.compactor.contextChanged()
@@ -10121,13 +10138,22 @@ function AppBody({
 	 * it is not resumable instead of claiming a durable chat was created.
 	 */
 	const startFreshConversation = useCallback(
-		async (clearScreen: boolean) => {
+		async (
+			clearScreen: boolean,
+			handover?: {
+				request: PlanApprovalRequest
+				mode: PermissionMode
+				turnId: TurnId
+				signal?: AbortSignal | undefined
+			},
+		) => {
 			if (conversationMutationRef.current) return
 			// Messages queued behind a `/clear` or `/new` that waited for the reply
 			// were typed for the conversation it opens, so they are kept.
 			const keepQueued = queuedBehindCommandRef.current
 			queuedBehindCommandRef.current = null
 			if (
+				!handover &&
 				palDefinitionRef.current &&
 				(abortRef.current || hasUnsettledTurn() || roundQueueRef.current.items().length > 0)
 			) {
@@ -10142,8 +10168,13 @@ function AppBody({
 
 			const sourceScope = scopeRef.current
 			const sessions = sessionsRef.current
-			let targetSessionId: Awaited<ReturnType<typeof startConversation>> | null = null
+			let targetSessionId: SessionId | null = null
+			let handoverPrompt: string | undefined
+			let switched = false
 			try {
+				if (handover && (!sourceScope || !sessions || !conversationMaterializedRef.current))
+					throw new Error('the planning conversation is not being saved')
+				handover?.signal?.throwIfAborted()
 				if (sourceScope) {
 					if (!sessions) throw new Error('the active conversation store is unavailable')
 					// Publish the recoverable destination before interrupting or clearing
@@ -10158,6 +10189,33 @@ function AppBody({
 					} else targetSessionId = await startConversation(sessions)
 				}
 
+				if (handover && sessions && sourceScope && targetSessionId) {
+					const source = sourceScope.sessionId
+					const transcript = messagesNowRef.current
+						.slice(-100)
+						.filter((row) => row.role !== 'system')
+						.map((row) => [row.role, row.content, ...(row.detail ?? [])].join(' ').slice(0, 2_000))
+						.join('\n')
+					handoverPrompt = await preparePlanHandover({
+						...handover,
+						sessions,
+						sessionId: source,
+						target: targetSessionId,
+						transcript,
+						sideModel: session?.sideModel,
+						sourceTasks: session?.currentTaskStore?.(),
+						targetTasks: session?.taskStoreFor?.({ ...sourceScope, sessionId: targetSessionId }),
+					})
+					handover.signal?.throwIfAborted()
+					const note = await leavePlanHandoverNote(
+						sessions,
+						source,
+						targetSessionId,
+						handover.signal,
+					)
+					pushMessage('system', note)
+				}
+
 				const discardedQueued = Math.max(
 					0,
 					roundQueueRef.current.items().length - (keepQueued?.length ?? 0),
@@ -10169,6 +10227,7 @@ function AppBody({
 				goalActivation.clear()
 				wakeGoalDriver()
 				cancelPendingModelSwitch()
+				switched = true
 				conversationGenRef.current += 1
 				setSessionSpend(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
@@ -10186,6 +10245,9 @@ function AppBody({
 				if (sourceScope && targetSessionId) {
 					const leftConversation = sourceScope.sessionId
 					sourceScope.sessionId = targetSessionId
+					// The next turn takes this mode from the terminal. The old turn
+					// can still be settling its log under the mode it planned in.
+					if (handover) commitPermissionMode(handover.mode, false, false)
 					// Not awaited: a slow end hook must not hold the new conversation.
 					if (!palDefinitionRef.current)
 						void session?.changeConversation?.({
@@ -10226,33 +10288,45 @@ function AppBody({
 					setMessages([])
 					resetTranscript()
 				}
-				pushMessage(
-					'system',
-					sourceScope && targetSessionId
-						? `Started a fresh conversation. The previous conversation is unchanged and remains in /resume.${
-								clearScreen
-									? ''
-									: ' Earlier rows above are display only and are not part of this conversation’s model context.'
-							}`
-						: `Started a fresh conversation. Conversations cannot be saved right now, so this one is lost when you quit.${
-								clearScreen
-									? ''
-									: ' Earlier rows above are display only and are not part of this conversation’s model context.'
-							}`,
-				)
+				if (handoverPrompt) {
+					pushMessage(
+						'system',
+						`Started a new session with the approved plan · ${permissionModeLabel(permissionModeRef.current)}`,
+					)
+					replaceQueued([{ kind: 'human', text: handoverPrompt, planHandover: true }])
+				} else
+					pushMessage(
+						'system',
+						sourceScope && targetSessionId
+							? `Started a fresh conversation. The previous conversation is unchanged and remains in /resume.${
+									clearScreen
+										? ''
+										: ' Earlier rows above are display only and are not part of this conversation’s model context.'
+								}`
+							: `Started a fresh conversation. Conversations cannot be saved right now, so this one is lost when you quit.${
+									clearScreen
+										? ''
+										: ' Earlier rows above are display only and are not part of this conversation’s model context.'
+								}`,
+					)
 				if (discardedQueued > 0) {
 					pushMessage(
 						'system',
 						`${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} stay${discardedQueued === 1 ? 's' : ''} with the conversation you left.`,
 					)
 				}
-				if (interrupted) {
+				if (interrupted && !handover) {
 					pushMessage(
 						'system',
 						'The reply that was running was stopped. What it had written so far is being saved to the conversation it started in; a tool call that had already started was not undone.',
 					)
 				}
+				return true
 			} catch (err) {
+				if (handover && !switched && sessions && targetSessionId)
+					await discardConversation(sessions, targetSessionId).catch(() => undefined)
+				if (handover?.signal?.aborted) return
+
 				pushSystem(
 					'error',
 					explainFailure(
@@ -10266,6 +10340,8 @@ function AppBody({
 			}
 		},
 		[
+			commitPermissionMode,
+			replaceQueued,
 			setHandoffPark,
 			discardQueued,
 			leaveWaitingMessages,
@@ -11510,15 +11586,18 @@ function AppBody({
 	 * the same `applyPermissionMode` Shift+Tab uses. Approving also writes the
 	 * plan into the transcript; "keep planning" with words leaves those words.
 	 */
-	const askPlanApproval = useCallback<PlanApprovalFn>(
-		(request, signal) =>
+	const askPlanApproval = useCallback(
+		(turnId: TurnId, request: PlanApprovalRequest, signal?: AbortSignal) =>
 			new Promise<PlanApprovalAnswer>((resolve) => {
 				if (signal?.aborted) {
 					resolve({ kind: 'keep-planning' })
 					return
 				}
 				closeLiveReply()
+				let answered = false
 				const finish = (answer: PlanApprovalAnswer) => {
+					if (answered) return
+					answered = true
 					signal?.removeEventListener('abort', onAbort)
 					// The box answers from its own key handler, which Ink calls before
 					// App's; clearing the ref now would hand the same Esc to App as an
@@ -11526,6 +11605,12 @@ function AppBody({
 					queueMicrotask(() => {
 						if (planPromptRef.current === entry) setPlanPrompt(null)
 					})
+					if (answer.kind === 'new-session') {
+						void startFreshConversation(true, { request, mode: answer.mode, turnId, signal }).then(
+							(started) => resolve(started ? answer : { kind: 'keep-planning' }),
+						)
+						return
+					}
 					if (answer.kind === 'approve') {
 						applyPermissionMode(answer.mode, false)
 						pushMessage(
@@ -11550,6 +11635,8 @@ function AppBody({
 				// Auto mode is a row only where this session can enter it right now.
 				const shown: PlanApprovalRequest = {
 					...request,
+					newSessionAvailable: Boolean(sessionsRef.current && conversationMaterializedRef.current),
+					newSessionBypassAvailable: request.bypassAvailable && hasAcknowledgedBypass(),
 					autoAvailable: session?.hasProvider === true && permissionAvailability().auto,
 				}
 				const entry = { request: shown, resolve: finish }
@@ -11560,6 +11647,7 @@ function AppBody({
 			}),
 		[
 			applyPermissionMode,
+			startFreshConversation,
 			closeLiveReply,
 			pushMessage,
 			announceApproval,
@@ -12739,11 +12827,12 @@ function AppBody({
 			const named = prompt.kind === 'human' ? mentionSourcesRef.current : NO_MENTION_SOURCES
 			// A `!` command's record is output, not words: an `@name` in it names nothing
 			// to read.
+			const planHandover = prompt.kind === 'human' && prompt.planHandover === true
 			const shellRecord = prompt.kind === 'human' && prompt.shell === true
 			const filesExpanded: ExpandedMessage =
 				prompt.kind === 'human' && prompt.mcpContext !== undefined
 					? { sendText: text, attached: [], inlined: prompt.mcpContext }
-					: prompt.kind === 'human' && !shellRecord
+					: prompt.kind === 'human' && !shellRecord && !planHandover
 						? expandMentionsAround(text, prompt.pasted, (clean) =>
 								expandFileMentions(clean, ctx.cwd, undefined, named.known),
 							)
@@ -12752,7 +12841,7 @@ function AppBody({
 			// allowed; a message sent into a running turn leaves them as written.
 			const mcpGeneration = conversationGenRef.current
 			const expanded =
-				session?.mcpResources && !shellRecord
+				session?.mcpResources && !shellRecord && !planHandover
 					? await attachMentionedResources(
 							filesExpanded,
 							blankRanges(text, prompt.kind === 'human' ? prompt.pasted : undefined),
@@ -13306,7 +13395,7 @@ function AppBody({
 						// The name comes from what the person typed; a paste only names the
 						// conversation when it is all there is. A `!` command's record names
 						// nothing: its tags are not the person's words.
-						if (!shellRecord) {
+						if (!shellRecord && !planHandover) {
 							const ownWords = blankRanges(promptText, prompt.pasted)
 							startGeneratedTitle(
 								session.sideModel,
@@ -13316,7 +13405,7 @@ function AppBody({
 							)
 						}
 					}
-					const typedInput = typedInputOf(prompt)
+					const typedInput = planHandover ? undefined : typedInputOf(prompt)
 					const sendOnce = (prior: readonly Message[]) =>
 						session.send(prior, {
 							signal: ac.signal,
@@ -13410,7 +13499,7 @@ function AppBody({
 								currentPermissionMode: () => permissionModeRef.current,
 							},
 							onQuestion: askQuestion,
-							onPlanExit: askPlanApproval,
+							onPlanExit: (request, signal) => askPlanApproval(turnId, request, signal),
 							onPlanEnter: enterPlanFromTool,
 							bypassAvailable: () => bypassAvailableRef.current,
 							onModelSwitch: requestModelSwitch,
@@ -13788,6 +13877,7 @@ function AppBody({
 			activeSkills,
 			appLifetime.signal,
 			applyEvent,
+			askPlanApproval,
 			cancelPendingModelSwitch,
 			clearActiveTools,
 			currentProvider,
@@ -14223,6 +14313,19 @@ function AppBody({
 	chooseModelRef.current = (query) => {
 		void selectModelIntent(query)
 	}
+
+	const modelCompletionProvider = detected.find((item) => item.entry.id === currentProvider)
+	const loadModelArguments = useCallback(
+		async (signal: AbortSignal): Promise<readonly string[]> => {
+			if (!modelCompletionProvider) return []
+			const { entry, apiKey } = modelCompletionProvider
+			const listing = await describeProviderModels(entry.id, modelCompletionProvider, signal)
+			return listing.kind === 'ok'
+				? listing.models.filter(({ id }) => canSelectModel(entry, apiKey, id)).map(({ id }) => id)
+				: []
+		},
+		[modelCompletionProvider],
+	)
 
 	/**
 	 * `/model` with a reply in progress: a panel beside the stream listing the
@@ -21474,6 +21577,8 @@ function AppBody({
 										onStopAllAgents={requestStopAllAgents}
 										railFocused={railFocus !== null}
 										userCommands={userCommands}
+										slashServers={session?.mcpConnected.map(({ name }) => name) ?? []}
+										loadModelArguments={loadModelArguments}
 										builtins={listedCommands(hostCommands, slashCtx).map((command) => ({
 											...command,
 											description: command.unavailable?.(slashCtx) ?? command.description,

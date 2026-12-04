@@ -13,6 +13,7 @@ import {
 	scopeOf,
 } from './apply.js'
 import type { InstallKind } from './install-kind.js'
+import { describeInstall } from './install-plan.js'
 import { readInstalledVersion } from './installed-version.js'
 import { readAttempt, readCheck, readLastResult } from './state.js'
 
@@ -34,6 +35,14 @@ export type UpdateStatus =
 			readonly reason: string
 			readonly command: string | null
 			readonly log?: string
+	  }
+	/** A newer version exists, and this copy is one Namzu does not replace by itself. */
+	| {
+			readonly state: 'unmanaged'
+			readonly latest: string
+			readonly why: string
+			readonly command: string | null
+			readonly migrate: string | null
 	  }
 	| {
 			readonly state: 'failed-version'
@@ -69,8 +78,16 @@ export function readUpdateStatus(input: UpdateStatusInput): UpdateStatus {
 	if (!check || compareVersions(check.version, currentVersion) <= 0)
 		return { state: 'current', version: currentVersion }
 	const latest = check.version
-	if (install.kind !== 'npm-global' && install.kind !== 'pnpm-global')
-		return { state: 'available', latest, command: manualUpdateCommand(install, latest, platform) }
+	if (install.kind !== 'npm-global' && install.kind !== 'pnpm-global') {
+		const plan = describeInstall({ install, version: latest, platform, home })
+		return {
+			state: 'unmanaged',
+			latest,
+			why: plan.why,
+			command: plan.command,
+			migrate: plan.migrate,
+		}
+	}
 
 	const scope = scopeOf(install, platform)
 	const attempt = readAttempt(home, scope)

@@ -7,6 +7,7 @@ import {
 } from '../shared/background-work-protocol.js'
 import { MAX_BROWSER_TABS } from '../shared/browser-pane.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
+import { applyOrdered, hasGap, rebase } from '../shared/event-order.js'
 import type { LimitsNotification } from '../shared/limits-protocol.js'
 import { duplicatePalNameMessage, isDuplicatePalName } from '../shared/pal-name.js'
 import { type ThreadState, applyEvent, emptyThread, restoreMessages } from '../shared/projection.js'
@@ -140,6 +141,7 @@ import {
 	lostConnectionText,
 	providerName,
 } from './friendly-errors.js'
+import { type GapRetry, createGapRetry } from './gap-retry.js'
 import { pickAgentTab } from './handoff-card-model.js'
 import { type EngineSurface, type EngineSurfaceControl, engineLabel } from './harness-picker.js'
 import {
@@ -2427,6 +2429,83 @@ export function App({
 			current = false
 		}
 	}, [api])
+	// A conversation that is waiting on an event it has not got is read again from main, which holds
+	// the whole row: the snapshot says which number it follows, the waiting events go on top of it.
+	const reconciling = useRef(new Set<string>())
+	// What a conversation's row looked like when it was last read without closing its gap, so the same
+	// gap is not read again in a loop; a new event or a closed gap changes it.
+	const reconcileMark = useRef(new Map<string, string>())
+	const reconcileThread = useCallback(
+		(id: string): boolean => {
+			if (!api || reconciling.current.has(id) || removedConversations.current.has(id)) return false
+			// A conversation being opened is read whole by the open itself.
+			if (snapshotRead.current?.sessionId === id || openFlights.current.has(id)) return false
+			const projectId = catalogueRows.current.conversations.find(
+				(item) => item.id === id,
+			)?.projectId
+			if (!projectId) return false
+			reconciling.current.add(id)
+			void api
+				.openConversation(projectId, id)
+				.then((history) => {
+					const snapshot = history.thread
+					if (!snapshot) return
+					setThreads((all) => {
+						const current = all[id]
+						if (!current) return all
+						const fresh: ThreadState = {
+							...emptyThread(),
+							...snapshot,
+							messages: history.messages,
+							partial: history.partial,
+							...(current.overflowUpTo !== undefined ? { overflowUpTo: current.overflowUpTo } : {}),
+						}
+						// Main's snapshot may not have reached the events kept waiting: they stay, none above the
+						// snapshot's number is dropped, and the next event for the conversation reads again.
+						const rebased = rebase(
+							fresh.revision >= current.revision ? fresh : current,
+							current.held,
+						)
+						return { ...all, [id]: rebased }
+					})
+				})
+				.catch(() => {})
+				.finally(() => {
+					reconciling.current.delete(id)
+					// The snapshot may lag the held events: read again, a few times, while the gap is open.
+					gapRetryRef.current?.afterRead(id)
+				})
+			return true
+		},
+		[api],
+	)
+	const reconcileRef = useRef(reconcileThread)
+	reconcileRef.current = reconcileThread
+	const gapRetryRef = useRef<GapRetry | null>(null)
+	if (!gapRetryRef.current) {
+		gapRetryRef.current = createGapRetry({
+			gapOpen: (id) => !removedConversations.current.has(id) && hasGap(threadsRef.current[id]),
+			read: (id) => reconcileRef.current(id),
+		})
+	}
+	useEffect(() => {
+		const retry = gapRetryRef.current
+		return () => {
+			for (const id of Object.keys(threadsRef.current)) retry?.stop(id)
+		}
+	}, [])
+	useEffect(() => {
+		for (const [id, thread] of Object.entries(threads)) {
+			if (!hasGap(thread)) {
+				reconcileMark.current.delete(id)
+				gapRetryRef.current?.stop(id)
+				continue
+			}
+			const mark = `${thread.revision}:${thread.overflowUpTo ?? ''}:${thread.held?.map((item) => item.revision).join(',')}`
+			if (reconcileMark.current.get(id) === mark) continue
+			if (reconcileThread(id)) reconcileMark.current.set(id, mark)
+		}
+	}, [threads, reconcileThread])
 	useEffect(() => {
 		if (!api) {
 			setError('Open Namzu using the desktop application.')
@@ -2618,6 +2697,11 @@ export function App({
 				if (event.project.palId) palCatalogueActivity.current.changed(event.project.palId)
 				for (const [id, owner] of loadedHistory.current)
 					if (owner.projectId === event.project.id) loadedHistory.current.delete(id)
+				// Events sent while the connection was away are not coming back: the tabs on screen are
+				// read again from main, so what they show is what main holds.
+				for (const id of ids)
+					if (context.current.group.tabs.includes(id) || activeSession.current === id)
+						reconcileRef.current(id)
 				if (
 					providerReadOwner.current === JSON.stringify([event.project.id, activeSession.current])
 				) {
@@ -2727,7 +2811,12 @@ export function App({
 				activeSession.current !== id
 			) {
 				// Only whether it runs and how full it is; a finished turn clears its compaction note.
-				if (event.kind === 'state' || event.kind === 'usage')
+				if (
+					event.kind === 'state' ||
+					event.kind === 'usage' ||
+					event.kind === 'permission' ||
+					event.kind === 'permission-cleared'
+				)
 					setThreads((all) => ({
 						...all,
 						[id]: applyClosedTabEvent(all[id] ?? emptyThread(), event),
@@ -2736,7 +2825,7 @@ export function App({
 			}
 			setThreads((all) => ({
 				...all,
-				[id]: applyEvent(all[id] ?? emptyThread(), event),
+				[id]: applyOrdered(all[id] ?? emptyThread(), event),
 			}))
 			// The refresh after a turn is the last thing for a conversation. The early return above spares
 			// a tab this page already knows is closed; the page's layout lags the host's, so a tab that
@@ -3654,8 +3743,10 @@ export function App({
 								messages: history.messages,
 								partial: history.partial,
 							}
-							if (!history.thread) restored = restoreMessages(restored, history.messages)
-							for (const event of replay) restored = applyEvent(restored, event)
+							if (!history.thread) {
+								restored = restoreMessages(restored, history.messages)
+								for (const event of replay) restored = applyEvent(restored, event)
+							} else restored = rebase(restored, undefined, replay)
 							return (all[view.id]?.revision ?? 0) > restored.revision
 								? all
 								: { ...all, [view.id]: restored }

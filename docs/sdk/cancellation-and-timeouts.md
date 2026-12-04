@@ -230,6 +230,11 @@ rest of this page describes:
   both the caller's abort and its own timeout
   (`packages/sdk/src/rag/embedding.ts:103-156`).
 
+Set `useModelDimensions: true` for an endpoint that chooses the vector width.
+The request omits `dimensions`, and the provider validates subsequent vectors
+against the width reported by the first response. Supply `fetch` to choose an
+HTTP transport. It receives the provider's cancellation signal.
+
 This surface has a documented, previously-shipped regression of exactly this
 page's failure class: "the RAG tool dropped [the per-tool abort signal]
 before `KnowledgeBase.query`... A stopped turn therefore detached after its

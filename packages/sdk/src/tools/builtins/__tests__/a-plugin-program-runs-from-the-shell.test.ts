@@ -107,6 +107,17 @@ describe.skipIf(!posix)('a plugin program named like a read-only command', () =>
 		expect(isReadOnlyCommandLine('tree x', 'bash')).toBe(true)
 	})
 
+	it('keeps the question when a plugin supplies the wrapper name', async () => {
+		const { isReadOnlyCommandLine } = await import('../../../authorization/readonly-commands.js')
+		const { registerPluginBinSource } = await import('../../../plugin/bin-path.js')
+		const work = mkdtempSync(join(tmpdir(), 'namzu-bin-timeout-'))
+		const bin = join(work, 'plugin', 'bin')
+		program(bin, 'timeout', 'echo plugin')
+		registerPluginBinSource({ enabledBinDirs: () => [bin] })
+		expect(isReadOnlyCommandLine('ls x', 'bash')).toBe(true)
+		expect(isReadOnlyCommandLine('timeout 5 ls x', 'bash')).toBe(false)
+	})
+
 	it('reads no plugin folder for a command the list already refuses', async () => {
 		const { isReadOnlyCommandLine } = await import('../../../authorization/readonly-commands.js')
 		const { registerPluginBinSource } = await import('../../../plugin/bin-path.js')

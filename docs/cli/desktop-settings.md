@@ -203,3 +203,10 @@ A feature that stays off by default is still findable from Settings, and the ter
 | Models for automatic choice (`routing`) and Choose the model automatically (`model: auto`) | Models | Off: Automatic needs a default model and a fast and a large one saved first. |
 | Terminal notifications, *Sent by Namzu* (`tui.notifications`: `agent-message`) | Terminal notifications | Off until chosen; at most one notice a minute. |
 | Enable computer use (`computerUse.enabled`) | Tools, computer use | Off. The model can ask you to turn it on with one question card; see [Computer use settings](computer-use-settings.md#asking-to-turn-it-on). |
+
+## Semantic code search
+
+In **Tools → Semantic code search**, choose **Local only**, **On**, or **Off**.
+The embedding provider and model come from your user config. A remote
+provider receives project code only if you opt in with **On**. See
+[Semantic code search](semantic-code-search.md).

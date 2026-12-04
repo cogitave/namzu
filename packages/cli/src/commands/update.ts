@@ -1,4 +1,5 @@
 import { readFileSync, rmSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
@@ -20,7 +21,12 @@ import {
 } from '../integrations/auto-update/apply.js'
 import { currentInstall } from '../integrations/auto-update/current-install.js'
 import { DownloadError } from '../integrations/auto-update/download.js'
-import { pnpmGlobalDirFor } from '../integrations/auto-update/install-kind.js'
+import {
+	type InstallKind,
+	classifyInstall,
+	realRoot,
+} from '../integrations/auto-update/install-kind.js'
+import { describeInstall, describeRefusal } from '../integrations/auto-update/install-plan.js'
 import { resolveUpdatePolicy } from '../integrations/auto-update/policy.js'
 import { otherRunning } from '../integrations/auto-update/running.js'
 import {
@@ -45,12 +51,14 @@ import {
 	parseUpdateTarget,
 } from '../integrations/updates.js'
 import type { CommandDef } from './types.js'
+import { type MigrateDeps, migrateInstall } from './update-migrate.js'
 import { startUpdateProgress } from './update-progress.js'
 
 const HELP = `namzu update — update the active global Namzu installation
 
 Usage:
   namzu update [target] [--check] [--force]
+  namzu update --migrate [--yes]
 
 Target is stable, latest, or a version number such as 14.2.1. A version older than the
 one running is a downgrade, and the command says so before it installs. Only releases
@@ -59,6 +67,9 @@ published on the npm registry can be installed.
 Options:
   --check   Check the registry without changing the installation
   --force   Reinstall even when the chosen version is the one already running
+  --migrate Move a copy Namzu cannot update by itself (a private folder, an unrecognized
+            layout) to a global npm installation in the Namzu home, and point the launcher at it
+  --yes     Do not ask before --migrate changes anything
   -h, --help  Show this help`
 
 export { npmGlobalPrefixFor, removeOwnPowerShellShim, runNpmUpdate }
@@ -80,6 +91,12 @@ export interface UpdateCommandDeps {
 	readonly fetchTarball?: (release: NamzuRelease, file: string) => Promise<void>
 	readonly runNpm: (request: NpmUpdateRequest) => Promise<number>
 	readonly installedVersion: (packageRoot: string) => string
+	/** How this copy was installed; left out, it is read from where `packageRoot` sits. */
+	readonly install?: InstallKind
+	/** The launcher `--migrate` may repoint (`~/.local/bin/namzu`); absent where there is none. */
+	readonly launcherPath?: string
+	/** Asks the person one yes/no question for `--migrate`; absent when nobody can answer. */
+	readonly confirm?: MigrateDeps['confirm']
 	/**
 	 * After a verified update: ask a running scheduler to finish its runs and
 	 * restart on the new code. Best effort; the scheduler also notices by itself.
@@ -134,7 +151,18 @@ function readInstalledVersion(packageRoot: string): string {
 	return parsed.version
 }
 
-const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const PACKAGE_ROOT = realRoot(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'))
+
+/** One yes/no question on the terminal; undefined without one, so `--yes` is needed. */
+async function askOnTerminal(question: string): Promise<boolean> {
+	const { createInterface } = await import('node:readline/promises')
+	const rl = createInterface({ input: process.stdin, output: process.stdout })
+	try {
+		return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim())
+	} finally {
+		rl.close()
+	}
+}
 
 function safeHome(): string {
 	try {
@@ -152,6 +180,9 @@ const productionDeps: UpdateCommandDeps = {
 	runNpm: runNpmUpdate,
 	installedVersion: readInstalledVersion,
 	safety: { home: safeHome(), smokeTest: smokeTestInstalled },
+	launcherPath:
+		process.platform === 'win32' ? undefined : join(homedir(), '.local', 'bin', 'namzu'),
+	...(process.stdin.isTTY && process.stdout.isTTY ? { confirm: askOnTerminal } : {}),
 	windowsOpen: () => {
 		const found = currentInstall()
 		if (!found) return 0
@@ -174,6 +205,8 @@ const productionDeps: UpdateCommandDeps = {
 interface UpdateFlags {
 	readonly check: boolean
 	readonly force: boolean
+	readonly migrate: boolean
+	readonly yes: boolean
 	/** The channel or exact version the person named; absent means the configured channel. */
 	readonly target?: string
 }
@@ -181,10 +214,14 @@ interface UpdateFlags {
 function parseArgs(rawArgs: readonly string[]): UpdateFlags | null {
 	let check = false
 	let force = false
+	let migrate = false
+	let yes = false
 	let target: string | undefined
 	for (const arg of rawArgs) {
 		if (arg === '--check') check = true
 		else if (arg === '--force') force = true
+		else if (arg === '--migrate') migrate = true
+		else if (arg === '--yes') yes = true
 		else if (arg.startsWith('-') || target !== undefined) return null
 		else target = arg
 	}
@@ -193,7 +230,8 @@ function parseArgs(rawArgs: readonly string[]): UpdateFlags | null {
 		if (!parsed) return null
 		target = parsed.kind === 'channel' ? parsed.channel : parsed.version
 	}
-	return { check, force, ...(target !== undefined ? { target } : {}) }
+	if ((yes && !migrate) || (migrate && (check || force || target !== undefined))) return null
+	return { check, force, migrate, yes, ...(target !== undefined ? { target } : {}) }
 }
 
 export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
@@ -206,7 +244,8 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 			const flags = parseArgs(rawArgs)
 			if (!flags) {
 				ctx.formatter.error({
-					message: 'Usage: namzu update [stable|latest|<version>] [--check] [--force]',
+					message:
+						'Usage: namzu update [stable|latest|<version>] [--check] [--force] | namzu update --migrate [--yes]',
 				})
 				return EXIT_USAGE
 			}
@@ -236,6 +275,45 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 			}
 
 			const latest = release.version
+			const install =
+				deps.install ??
+				classifyInstall({
+					packageRoot: deps.packageRoot,
+					platform: deps.platform,
+					...(deps.safety ? { namzuHome: deps.safety.home } : {}),
+					env: process.env,
+					isElectron: process.versions.electron !== undefined,
+				})
+			if (flags.migrate) {
+				if (!deps.safety) {
+					ctx.formatter.error({ message: 'Namzu has no home folder to move the install into.' })
+					return EXIT_UNAVAILABLE
+				}
+				return migrateInstall({
+					deps: {
+						currentVersion: deps.currentVersion,
+						platform: deps.platform,
+						home: deps.safety.home,
+						...(deps.fetchTarball ? { fetchTarball: deps.fetchTarball } : {}),
+						runNpm: deps.runNpm,
+						installedVersion: deps.installedVersion,
+						smokeTest: (root, version) =>
+							deps.safety?.smokeTest(root, version) ?? Promise.resolve(true),
+						...(deps.launcherPath ? { launcherPath: deps.launcherPath } : {}),
+						...(deps.confirm ? { confirm: deps.confirm } : {}),
+					},
+					ctx,
+					install,
+					release,
+					yes: flags.yes,
+				})
+			}
+			const plan = describeInstall({
+				install,
+				version: latest,
+				platform: deps.platform,
+				...(deps.safety ? { home: deps.safety.home } : {}),
+			})
 			const order = compareVersions(latest, deps.currentVersion)
 			// Naming a target is a choice to land on exactly that: a lower one is a downgrade.
 			// With no target the command only ever moves forward.
@@ -249,6 +327,22 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 					text: `Namzu ${deps.currentVersion} is up to date.`,
 				})
 				return EXIT_OK
+			}
+
+			// One answer for `--check` and for the install itself: a copy Namzu does not replace is
+			// never offered `namzu update`, and the person always gets the reason and a command.
+			if (!plan.canSelfUpdate) {
+				ctx.formatter.print({
+					current: deps.currentVersion,
+					latest,
+					upToDate: false,
+					kind: plan.kind,
+					canUpdate: false,
+					command: plan.command,
+					migrate: plan.migrate,
+					text: describeRefusal(plan, latest, order > 0),
+				})
+				return flags.check ? EXIT_OK : EXIT_UNAVAILABLE
 			}
 
 			if (flags.check && (downgrade || reinstall)) {
@@ -266,8 +360,8 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 			if (flags.check) {
 				// The record belongs to one install and to one offered version: an old
 				// failure for another version or another install says nothing about this one.
-				const checkPnpm = deps.platform === 'win32' ? null : pnpmGlobalDirFor(deps.packageRoot)
-				const checkPrefix = checkPnpm ? null : npmGlobalPrefixFor(deps.packageRoot, deps.platform)
+				const checkPnpm = install.kind === 'pnpm-global' ? install.globalDir : null
+				const checkPrefix = install.kind === 'npm-global' ? install.prefix : null
 				const known = deps.safety && (checkPnpm || checkPrefix)
 				const earlier = known
 					? readLastResult(deps.safety?.home ?? '', scopeFor(deps.platform, checkPrefix, checkPnpm))
@@ -300,15 +394,8 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 				return EXIT_OK
 			}
 
-			const pnpmDir = deps.platform === 'win32' ? null : pnpmGlobalDirFor(deps.packageRoot)
-			const prefix = pnpmDir ? null : npmGlobalPrefixFor(deps.packageRoot, deps.platform)
-			if (!prefix && !pnpmDir) {
-				ctx.formatter.error({
-					message:
-						'This Namzu process is not running from a recognized npm-global or pnpm-global installation, so it will not update a different binary by guessing. Reinstall with the same package manager, or use the installer from https://github.com/bahadirarda/namzu/blob/main/docs/cli/installation.md.',
-				})
-				return EXIT_UNAVAILABLE
-			}
+			const pnpmDir = install.kind === 'pnpm-global' ? install.globalDir : null
+			const prefix = install.kind === 'npm-global' ? install.prefix : null
 
 			let lock: ReturnType<typeof acquireUpdateLock> | undefined
 			try {
