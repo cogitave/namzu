@@ -1169,6 +1169,7 @@ export {
 	// The only transport in the tree that can RUN an `MCPServer`. It reached
 	// `connector/mcp/index.ts` and stopped there, so the server was public
 	// with no public way to serve it.
+	SandboxStdioTransport,
 	ServerStdioTransport,
 	StdioTransport,
 	StreamableHttpTransport,
@@ -1194,6 +1195,8 @@ export type {
 	McpSkillsClient,
 	McpSkillsRefresh,
 	McpSkillsRefreshStatus,
+	SandboxStdioReplyVerdict,
+	SandboxStdioTransportOptions,
 	McpEnvelope,
 	McpEnvelopeInput,
 	McpEraProbe,
