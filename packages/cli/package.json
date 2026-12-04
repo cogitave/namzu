@@ -14,7 +14,7 @@
 	"homepage": "https://namzu.ai",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/cogitave/namzu.git",
+		"url": "https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/cli"
 	},
 	"type": "module",
