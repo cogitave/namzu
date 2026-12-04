@@ -40,7 +40,7 @@ export function systemdUnit(program: ServiceProgram): string {
 	return [
 		'[Unit]',
 		`Description=namzu scheduler (NAMZU_HOME=${program.namzuHome.replaceAll('%', '%%')})`,
-		'Documentation=https://github.com/cogitave/namzu/blob/main/docs/cli/scheduler-service.md',
+		'Documentation=https://github.com/bahadirarda/namzu/blob/main/docs/cli/scheduler-service.md',
 		'StartLimitIntervalSec=0',
 		'',
 		'[Service]',

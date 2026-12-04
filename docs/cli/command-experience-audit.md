@@ -36,8 +36,8 @@ saves it before constructing the replacement session. Existing fallbacks,
 subagent selections and capability-mismatch acceptance disappear; a failed
 activation can still change the saved configuration.
 
-Evidence: [picker submission](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L5494),
-[preference fields](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/integrations/providers/preferences.ts#L64).
+Evidence: [picker submission](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L5494),
+[preference fields](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/integrations/providers/preferences.ts#L64).
 
 Change only the setting the operator selected. Preserve unrelated preferences,
 validate activation before publishing the saved change, and distinguish the
@@ -51,9 +51,9 @@ as asking before unreviewed calls. Actual execution automatically approves
 eligible edit batches in `accept-edits` and rejects changes in `plan`. The
 invalid-argument help also lists only three of the five supported modes.
 
-Evidence: [status renderer](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1394),
-[usage message](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L897),
-[execution policy](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/sdk/src/runtime/query/review-policy.ts#L185).
+Evidence: [status renderer](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1394),
+[usage message](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L897),
+[execution policy](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/sdk/src/runtime/query/review-policy.ts#L185).
 
 Derive menu labels, help and status descriptions from the same mode definition.
 Show the effective behavior first. Keep rule precedence available as detail.
@@ -66,9 +66,9 @@ the query runtime creates task stores and the activity area displays tasks.
 Calling the built handler with the same supplied options reproduces the
 refusal.
 
-Evidence: [TUI dispatch](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L4852),
-[task handler](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/sdk/src/registry/command/kernel-commands.ts#L255),
-[runtime store](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/agent.ts#L1935).
+Evidence: [TUI dispatch](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L4852),
+[task handler](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/sdk/src/registry/command/kernel-commands.ts#L255),
+[runtime store](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/agent.ts#L1935).
 
 Connect the command to the same turn-owned task state. State which turn is being
 shown, and distinguish an empty task list from unavailable storage.
@@ -80,9 +80,9 @@ calls `matchSlashCommands` without that merged catalogue, so matching defaults
 to CLI-local commands. `/goal` and `/agents` can execute and appear in
 help, but are absent from slash autocomplete.
 
-Evidence: [merged catalogue](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L2807),
-[composer matching](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/Composer.tsx#L386),
-[default catalogue](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L393).
+Evidence: [merged catalogue](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L2807),
+[composer matching](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/Composer.tsx#L386),
+[default catalogue](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L393).
 
 Pass one live catalogue to discovery, completion and execution. Availability
 should use the same state facts, with execution revalidating before mutation.
@@ -95,10 +95,10 @@ turn can therefore reduce the displayed value. `/status` additionally prefixes
 the first line of `renderCost` with `Spend`, producing `Spend: Tokens: 12,000`
 in a controlled fixture.
 
-Evidence: [usage update](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L3762),
-[turn allocation](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L3978),
-[scope claim](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1184),
-[status composition](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1379).
+Evidence: [usage update](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L3762),
+[turn allocation](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L3978),
+[scope claim](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1184),
+[status composition](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1379).
 
 Label current/last-turn usage honestly. Conversation totals require aggregation
 across durable turns. Render token counts and monetary amounts from typed
@@ -117,12 +117,12 @@ distinction between unknown pricing and a measured zero.
 | Shared pickers | Labels use JavaScript string length and fixed width bounds. The current marker follows a description that can be truncated. Search and disabled-state explanations are absent from the common row model. | Keep selection markers visible, use terminal display width, stack descriptions on narrow screens and support search and unavailable reasons. |
 | Picker navigation | Most surfaces use Esc to cancel, while previous-prompt editing uses Esc to move through history and `q` to leave. | Arrow keys navigate choices; Esc consistently returns to the parent or closes the surface. |
 
-Evidence: [agent command](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/sdk/src/registry/command/kernel-commands.ts#L314),
-[goal parser and report](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/sdk/src/registry/command/kernel-commands.ts#L60),
-[report renderers](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1069),
-[configuration diagnostic](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/config/debug.ts#L99),
-[choice layout](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/ChoicePicker.tsx#L22),
-[previous-prompt keys](https://github.com/cogitave/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L5581).
+Evidence: [agent command](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/sdk/src/registry/command/kernel-commands.ts#L314),
+[goal parser and report](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/sdk/src/registry/command/kernel-commands.ts#L60),
+[report renderers](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/slashCommands.ts#L1069),
+[configuration diagnostic](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/config/debug.ts#L99),
+[choice layout](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/ChoicePicker.tsx#L22),
+[previous-prompt keys](https://github.com/bahadirarda/namzu/blob/8a8de4ae/packages/cli/src/tui/App.tsx#L5581).
 
 ## What the Codex source comparison establishes
 

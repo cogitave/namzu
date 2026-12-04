@@ -105,7 +105,7 @@ describe('a chain whose providers agree', () => {
 describe('a member whose declaration cannot be read', () => {
 	it('does not refuse the chain, and is reported rather than assumed fine', async () => {
 		// `bedrock` is in the registry and has no construction path yet
-		// (cogitave/namzu#257), so its declaration cannot be established here.
+		// (bahadirarda/namzu#257), so its declaration cannot be established here.
 		// That is not a disagreement, and refusing over it would fail a chain on
 		// a question that was never answered.
 		const s = await session({ version: 3, providers: [{ id: 'anthropic' }, { id: 'bedrock' }] })
