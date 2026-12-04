@@ -40,6 +40,10 @@ These rules read what each automatic turn did, from the kernel's record of its c
 
 A turn counts as having made progress when files changed, a command ran that may have changed them, or a check ran. A turn that did none of these and did not report completion is an empty turn; a turn with no record at all counts as neither. A stop is a block, not an error: `/goal status` shows the reason, and the work already done is kept.
 
+## Waiting for running work
+
+A round does not start while agents, workflow runs or background jobs of the session are still going, because it would spend a turn asking about work whose result has not come. The round starts when the last of them ends. A job that never ends cannot hold the goal for ever: the ten minutes count from the moment a round is first held, not from when the job began, and after them the round starts anyway, a line says so, and the model sees what is still going in the running-work note every request carries. Monitors, which wait for events by design, and work reported dead are not waited for. The wait is per round: after the ten minutes let one round start, the next round that finds work running waits its own ten minutes. A job or workflow run that ends wakes the goal at once; running agents offer no end event, so a one-second look stays for them and for the ten minutes. Prompts you queue, peer mail and wake notices are not held.
+
 ## How completion is checked
 
 `update_goal` with `complete` needs an `evidence` list: one entry per requirement of the objective, each with the requirement, what was checked and what the check showed. The prompt of every round carries the same rubric: restate the requirements, check each against the current state, treat intent or earlier work as no proof, and keep working when the evidence is weak. What happens next depends on whether the decision model is on.

@@ -244,7 +244,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { ToolFacts, WorktreeHookHost } from '@namzu/sdk'
+import type { Liveness, ToolFacts, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -378,6 +378,7 @@ import {
 } from '../integrations/mcp/servers.js'
 import { type MonitorInbox, createMonitorInbox } from '../integrations/monitors/inbox.js'
 import { MONITOR_WEB_ACCESS_HINT } from '../integrations/monitors/web-access-hint.js'
+import { collectOutstanding } from '../integrations/outstanding/collect.js'
 import { createOutstandingFacts } from '../integrations/outstanding/facts.js'
 import { createOutstandingWorkStep } from '../integrations/outstanding/note.js'
 import {
@@ -1624,6 +1625,13 @@ export interface AgentSession {
 	 * only records. The terminal calls it on a timer and when a run changes.
 	 */
 	readonly progressNotices?: () => readonly ProgressNotice[]
+	/** The agents, workflows, jobs and monitors of this session that are still going, read just now. */
+	readonly outstandingWork?: () => readonly Liveness[]
+	/**
+	 * Told when a job or a workflow run of this session ends, so a waiter can look
+	 * at once. Running agents offer no end event: a waiter keeps a slow look for them.
+	 */
+	readonly onWorkEnd?: (listener: () => void) => () => void
 	/** Loaded extensions; idle-session changes can explicitly be remembered across reconstruction. */
 	readonly plugins?: Pick<CliPluginRuntime, 'list' | 'setEnabled' | 'rememberState'>
 	/**
@@ -4173,6 +4181,11 @@ export async function createAgentSession(
 	// Withheld under a sandbox for the reason the kernel gives: the registry
 	// runs on the host and must not sit beside a sandbox in one tool context.
 	const jobRegistry = backgroundJobs ? new BackgroundJobRegistry() : undefined
+	/** Told when a job of this session or a workflow run ends; agents offer no such event. */
+	const workEndListeners = new Set<() => void>()
+	const notifyWorkEnd = () => {
+		for (const listener of [...workEndListeners]) listener()
+	}
 	const jobOwner = scope.sessionId
 	const ownedJobs = jobRegistry ? bindOwner(jobRegistry, jobOwner) : undefined
 	// What this session's monitors said between turns (or after a turn's last
@@ -4192,6 +4205,7 @@ export async function createAgentSession(
 		})
 		jobRegistry.onExit((job) => {
 			if (job.owner !== jobOwner) return
+			notifyWorkEnd()
 			if (job.kind === 'monitor') {
 				monitorInbox.addEnd(job, jobRegistry.monitorStats(job.id))
 				return
@@ -5573,6 +5587,7 @@ export async function createAgentSession(
 			},
 			onEnd: (end) => {
 				for (const listener of [...workflowEndListeners]) listener(end)
+				notifyWorkEnd()
 			},
 		})
 	} catch (err) {
@@ -7699,6 +7714,14 @@ export async function createAgentSession(
 					}))(workflowHost),
 				}
 			: {}),
+		onWorkEnd: (listener) => {
+			workEndListeners.add(listener)
+			return () => {
+				workEndListeners.delete(listener)
+			}
+		},
+		outstandingWork: () =>
+			collectOutstanding({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		progressNotices: () =>
 			progressNotices.look({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		...(sideModel ? { sideModel } : {}),

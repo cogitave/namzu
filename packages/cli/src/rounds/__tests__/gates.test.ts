@@ -26,7 +26,8 @@ function legacyBlocked(source: RoundSource, f: RoundGateFacts): boolean {
 				f.textPrompt ||
 				f.choicePicker ||
 				f.copyPicker ||
-				f.goalCommandInFlight
+				f.goalCommandInFlight ||
+				f.runningWork
 			)
 		case 'queue':
 			return (
@@ -98,6 +99,7 @@ const BOOLEANS = [
 	'goalAdmissionInFlight',
 	'queuePaused',
 	'noticeQueued',
+	'runningWork',
 ] as const
 
 function facts(bits: number, queueLength: number): RoundGateFacts {
@@ -125,20 +127,25 @@ const CLEAR: RoundGateFacts = {
 	queueLength: 0,
 	queuePaused: false,
 	noticeQueued: false,
+	runningWork: false,
 }
 
 describe('the gate table', () => {
 	it('agrees with the four original conditions for every combination of facts', () => {
+		// About a million combinations: compare them plainly and describe only the ones
+		// that disagree, so the check costs the comparisons and not a message per case.
+		const disagreements: string[] = []
 		for (const source of ['queue', 'goal', 'peer', 'notice'] as const) {
 			for (let queueLength = 0; queueLength <= 1; queueLength += 1) {
 				for (let bits = 0; bits < 1 << BOOLEANS.length; bits += 1) {
 					const f = facts(bits, queueLength)
-					expect(admissionBlocked(source, f) !== null, `${source} ${JSON.stringify(f)}`).toBe(
-						legacyBlocked(source, f),
-					)
+					if ((admissionBlocked(source, f) !== null) !== legacyBlocked(source, f)) {
+						if (disagreements.length < 20) disagreements.push(`${source} ${JSON.stringify(f)}`)
+					}
 				}
 			}
 		}
+		expect(disagreements).toEqual([])
 	})
 
 	it('lets each source start from a quiet, idle screen once its own need is met', () => {
@@ -178,6 +185,7 @@ describe('the gate table', () => {
 				needsProvider: false,
 				onePendingNotice: false,
 				oneInFlight: false,
+				waitsForRunningWork: false,
 			},
 			goal: {
 				ignoresPause: true,
@@ -186,6 +194,7 @@ describe('the gate table', () => {
 				needsProvider: true,
 				onePendingNotice: false,
 				oneInFlight: true,
+				waitsForRunningWork: true,
 			},
 			peer: {
 				ignoresPause: false,
@@ -194,6 +203,7 @@ describe('the gate table', () => {
 				needsProvider: false,
 				onePendingNotice: false,
 				oneInFlight: false,
+				waitsForRunningWork: false,
 			},
 			notice: {
 				ignoresPause: false,
@@ -202,7 +212,19 @@ describe('the gate table', () => {
 				needsProvider: false,
 				onePendingNotice: true,
 				oneInFlight: false,
+				waitsForRunningWork: false,
 			},
 		})
+	})
+})
+
+describe('running work', () => {
+	it('holds an automatic goal round while agents or jobs run, and no other source', () => {
+		const running = { ...CLEAR, runningWork: true }
+		expect(admissionBlocked('goal', running)).toBe('agents or jobs are still running')
+		expect(admissionBlocked('queue', { ...running, queueLength: 1 })).toBeNull()
+		expect(admissionBlocked('peer', running)).toBeNull()
+		expect(admissionBlocked('notice', running)).toBeNull()
+		expect(admissionBlocked('goal', CLEAR)).toBeNull()
 	})
 })

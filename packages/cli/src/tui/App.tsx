@@ -405,6 +405,7 @@ import {
 } from '../rounds/goal-gate-approval.js'
 import { goalDefaults, goalSpentSentence, recordGoalRound } from '../rounds/goal-guards.js'
 import { RoundQueue } from '../rounds/queue.js'
+import { RunningWorkHold } from '../rounds/running-work-hold.js'
 import {
 	type QueuePause,
 	type QueuePauseOutcome,
@@ -1063,6 +1064,15 @@ export interface AppProps {
 	readonly onExitSummary?: (summary: TuiExitSummary) => void
 	/** Test seam for the clipboard: a copier, or the tools and platform one is built over. */
 	readonly clipboard?: ClipboardCopier | CopyHost
+	/**
+	 * Test seam for the goal's wait on running work: the clock the ten minutes are
+	 * counted on and the scheduler of the fallback look. The normal TUI uses
+	 * `Date.now` and a one-second interval.
+	 */
+	readonly goalHold?: {
+		readonly now: () => number
+		readonly every: (look: () => void, ms: number) => () => void
+	}
 	/** Test/embedding seam; the normal TUI uses VISUAL/EDITOR on the host. */
 	readonly externalEditor?: ExternalEditorAdapter
 	/**
@@ -1959,6 +1969,7 @@ function AppBody({
 	ctx: initialCtx,
 	onExitSummary,
 	clipboard: clipboardSeam,
+	goalHold,
 	externalEditor = defaultExternalEditor,
 	terminationExit,
 	repaint,
@@ -4448,6 +4459,9 @@ function AppBody({
 	 * then, so its permission prompt is on screen without typing `/resume`.
 	 */
 	const pendingScheduledResumeRef = useRef<string | null>(null)
+	const runningWorkHoldRef = useRef(new RunningWorkHold())
+	const runningWorkHeldRef = useRef(false)
+	const [goalWaitsForWork, setGoalWaitsForWork] = useState(false)
 	const wakeGoalDriver = useCallback(() => setGoalDriveVersion((version) => version + 1), [])
 	/**
 	 * Conversation writes in the order the operator produced them.
@@ -12621,6 +12635,11 @@ function AppBody({
 			) {
 				return
 			}
+			if (prompt.kind === 'goal') {
+				// The round the wait released has started: the next round waits afresh.
+				runningWorkHoldRef.current.reset()
+				runningWorkHeldRef.current = false
+			}
 			// Reserve the turn synchronously before the first await below. Leaving
 			// state idle while the admission read was pending let a second submit
 			// start beside it and broke the queue's FIFO ownership.
@@ -18139,7 +18158,66 @@ function AppBody({
 		queueLength: roundQueueRef.current.items().length,
 		queuePaused: roundQueueRef.current.pause() !== null,
 		noticeQueued: roundQueueRef.current.items().some((prompt) => prompt.kind === 'notice'),
+		runningWork: runningWorkHeldRef.current,
 	})
+
+	/**
+	 * Whether the goal round should still wait for running agents and jobs, read
+	 * fresh from the session. Only a goal round that wants to start calls this, so
+	 * the ten minutes count from the moment a round is first held, and the line
+	 * that says the wait ran out is only ever printed for a goal.
+	 */
+	const readRunningWork = (): boolean => {
+		const read = session?.outstandingWork
+		if (!read) return false
+		let held = false
+		try {
+			const out = runningWorkHoldRef.current.look(read(), (goalHold?.now ?? Date.now)())
+			held = out.holding
+			if (out.justReleased)
+				pushMessage(
+					'system',
+					`The goal continues although ${plural(out.running.length, 'agent or job')} still ${out.running.length === 1 ? 'runs' : 'run'}: it waited ten minutes. The model sees what is still going.`,
+				)
+		} catch {
+			// Work that cannot be read never holds a goal.
+		}
+		runningWorkHeldRef.current = held
+		return held
+	}
+
+	// Only while a goal round is held for running work: wake the goal driver when
+	// the last piece ends or the wait runs out. A job or workflow run that ends
+	// tells the session at once (`onWorkEnd`); running agents offer no end event,
+	// so a one-second look stays as the fallback for them and for the bound.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the look reads the live session through refs; only a new session or a change of waiting restarts it.
+	useEffect(() => {
+		if (!goalWaitsForWork || !session?.outstandingWork) return
+		const look = () => {
+			const sessionId = scopeRef.current?.sessionId
+			if (!sessionId || !goalActivation.get(sessionId)) {
+				// The goal went away while it waited: nothing is waiting any more.
+				runningWorkHoldRef.current.reset()
+				runningWorkHeldRef.current = false
+				wakeGoalDriver()
+				return
+			}
+			const before = runningWorkHeldRef.current
+			if (readRunningWork() !== before) wakeGoalDriver()
+		}
+		const every =
+			goalHold?.every ??
+			((fn: () => void, ms: number) => {
+				const timer = setInterval(fn, ms)
+				return () => clearInterval(timer)
+			})
+		const stopLooking = every(look, 1_000)
+		const stopListening = session.onWorkEnd?.(look)
+		return () => {
+			stopLooking()
+			stopListening?.()
+		}
+	}, [session, goalWaitsForWork, wakeGoalDriver])
 
 	// Keep the footer on the same durable goal record the driver mutates. A ref
 	// alone cannot repaint React, so every goal mutation bumps goalDriveVersion;
@@ -18214,14 +18292,23 @@ function AppBody({
 		// A failed fork/edit can close its mutation boundary while the screen stays
 		// idle, so no other dependency would necessarily re-run this driver.
 		void conversationMutation
-		if (admissionBlocked('goal', roundGateFacts()) !== null) return
+		if (admissionBlocked('goal', { ...roundGateFacts(), runningWork: false }) !== null) return
 		const durableSessions = sessionsRef.current
 		const scope = scopeRef.current
 		if (!durableSessions || !scope || !conversationMaterializedRef.current) return
 		const generation = conversationGenRef.current
 		const sessionId = scope.sessionId
 		const armed = goalActivation.get(sessionId)
-		if (!armed) return
+		if (!armed) {
+			runningWorkHoldRef.current.reset()
+			runningWorkHeldRef.current = false
+			setGoalWaitsForWork(false)
+			return
+		}
+		// A goal round wants to start: wait for running work, at most ten minutes.
+		const waiting = readRunningWork()
+		setGoalWaitsForWork(waiting)
+		if (waiting) return
 
 		goalDriveInFlightRef.current = true
 		void (async () => {
