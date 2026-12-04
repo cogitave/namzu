@@ -29,6 +29,19 @@ second word. The old hyphenated spellings (`/add-dir`, `/release-notes`,
 `/terminal-setup`) run nothing: typed, each shows one line naming the new
 spelling.
 
+## Completing arguments
+
+Press Tab after a command and a space to fill in the first matching argument. Press Tab
+again for the next match, or Shift+Tab to go back once the list is open (with no list open, Shift+Tab still cycles the permission mode). Type a prefix to narrow the list,
+continue typing to complete another argument, or press Enter to run the draft.
+Esc closes the list and keeps the current text.
+
+Try `/mcp ` for subcommands, `/permissions ` for modes and rule actions,
+or `/model ` for the current provider's selectable model IDs. Model suggestions
+appear when the provider's list is ready. Named options work too. After
+`/memory add --`, Tab completes `--type`. After `/memory add --type `, it
+completes the type. If there is no match, Tab leaves the argument as typed.
+
 | Command | What it does |
 | --- | --- |
 | `/help [command]` | Search commands and choose an action, or read one command's usage without running it. |
@@ -550,7 +563,7 @@ terminals place descriptions below labels.
 - Messages waiting behind a running reply (the steers it has not read yet and the Tab-queued ones) survive a quit, a closed terminal and a crash. Each change to that set is written to `pending-input.json` in the conversation's own folder; a message that was sent leaves the file with it. Resuming the conversation (`--continue`, `--resume`, `namzu resume`, `/resume`) puts the messages that were still waiting back in the box, one per line, in the order they were sent, under `N messages you had waiting are back in the box. Press Enter to send.` With `/resume`, text already typed in the box stays and the restored lines follow it (the notice adds `, after what you had typed`). Nothing is sent by itself, so a message is never sent twice; Enter sends them as one message, as after Esc or Up. While the text is in the box the file keeps a copy of exactly what the box holds, so a quit or a crash right after a resume loses nothing; once the text is sent or deleted it leaves the file, and it is never offered again. Typed slash commands, peer mail and notices are not kept. Opening another conversation with `/resume` or `/clear` leaves the waiting messages with the conversation you left, and says so.
 - **Ctrl+B** while a shell command has run for two seconds or more moves it to the background. With no such command it moves the cursor left.
 - **Left** on an empty composer (nothing typed, pasted or attached) opens the workspaces screen where there is one. Where there is none, while a reply runs, a first press says `Press ← again to open agents` and the second moves into the task rows (`tui.leftArrowOpensAgents: false` turns that off); the footer's `← N agents` names it then. It never opens the workflow view. **Down** on an empty composer focuses the footer: the shell pill first (Enter opens the `/tasks` dialog), then the agents rail; the footer's `↓ to manage` names it. With anything in the composer both keys move the cursor.
-- **Shift+Tab** cycles the permission mode: `prompt`, `accept-edits`, `plan`, then `bypass` when the launch opened it (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `permissions.defaultMode: bypass`; see [Launch flags](launch-flags.md)), then `auto` unless `permissions.disableAutoMode` is set, then `prompt`. `strict` is not on the cycle and goes back to `prompt`; see [Permission modes](permission-modes.md). It works mid-turn, and the footer is its only reply: nothing is added to the transcript. Plan mode has its own way out: the model presents its plan and you approve it, which switches the mode to the one you choose ([Plan mode](plan-mode.md)).
+- **Shift+Tab** outside slash argument completion cycles the permission mode: `prompt`, `accept-edits`, `plan`, then `bypass` when the launch opened it (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `permissions.defaultMode: bypass`; see [Launch flags](launch-flags.md)), then `auto` unless `permissions.disableAutoMode` is set, then `prompt`. `strict` is not on the cycle and goes back to `prompt`; see [Permission modes](permission-modes.md). It works mid-turn, and the footer is its only reply: nothing is added to the transcript. Plan mode has its own way out: the model presents its plan and you approve it, which switches the mode to the one you choose ([Plan mode](plan-mode.md)).
 - **Ctrl+O** opens the detailed transcript: every row whole, the model's thinking, the last 30 rows (Ctrl+E for all). Ctrl+O, Esc, `q` or Ctrl+C returns to the composer. See [Terminal design](terminal-design.md).
 - **Ctrl+T** shows or hides the model's task checklist above the message box: every task, up to five rows (the rest counted as `… +N more`), instead of the one current step. While the model has tasks the footer reads `ctrl+t to hide tasks` or `ctrl+t to show tasks`. A task the model creates or changes opens the list for this run; while the transcript's own copy of the list is still the newest thing on screen the panel waits. Your own press is saved as `tui.showExpandedTodos` (user config only). No slash command prints the checklist. The agents cockpit is reached with `←` or `↓` on an empty composer, or Enter on an agent row in `/tasks`; Ctrl+T no longer opens it.
 - **`!command`** runs on the host without the model; **`#note`** remembers. See [The composer prefixes](composer-prefixes.md).
