@@ -421,6 +421,11 @@ export function doneClock(at: Date): string {
 	})
 }
 
+/** `2 running in the background`, or `undefined` when nothing runs. */
+export function backgroundRunningNote(count: number): string | undefined {
+	return count > 0 ? `${count} running in the background` : undefined
+}
+
 /**
  * `Worked for 38s · done 3:45 PM · 3 agents · 27.0k tokens`, or
  * `Worked for 46s · done 3:45 PM` for a turn that delegated nothing — a
@@ -439,7 +444,8 @@ export function doneClock(at: Date): string {
  * With `showDuration` false the `Worked for … · done …` part is left out. A
  * turn that delegated still says what its agents came to (`3 agents · 27.0k
  * tokens`), since that is spend and not time; one that delegated nothing has
- * no line at all.
+ * no line at all. Background work still running adds `· 2 running in the
+ * background` (and is the whole line when nothing else would be said).
  */
 export function settleLine(
 	elapsedMs: number,
@@ -448,11 +454,19 @@ export function settleLine(
 	/** What the agents spent in all, when the caller knows it and the agents do not carry it. */
 	spentInAll?: number,
 	showDuration: boolean = DEFAULT_SHOW_TURN_DURATION,
+	/** Background work still running when the line is written: `· 2 running in the background`. */
+	backgroundRunning = 0,
 ): string | undefined {
 	const worked = (ms: number): string =>
 		`Worked for ${formatElapsed(Math.max(0, ms))}${doneAt ? ` · done ${doneClock(doneAt)}` : ''}`
-	if (agents.length <= 0)
-		return showDuration && elapsedMs >= SETTLE_LINE_MIN_MS ? worked(elapsedMs) : undefined
+	const running = backgroundRunningNote(backgroundRunning)
+	if (agents.length <= 0) {
+		const parts = [
+			...(showDuration && elapsedMs >= SETTLE_LINE_MIN_MS ? [worked(elapsedMs)] : []),
+			...(running ? [running] : []),
+		]
+		return parts.length > 0 ? parts.join(' · ') : undefined
+	}
 	const spent = spentInAll ?? wroteBy(agents)
 	const failed = agents.filter((agent) => agent.status === 'failed').length
 	return [
@@ -460,6 +474,7 @@ export function settleLine(
 		`${agents.length} agent${agents.length === 1 ? '' : 's'}`,
 		...wroteLineParts(spent),
 		...(failed > 0 ? [`${failed} failed`] : []),
+		...(running ? [running] : []),
 	].join(' · ')
 }
 
