@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { linkSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 import { LISTENING_ASSETS, LISTENING_MODEL_REVISION } from "../dist/main/local-listening-assets.js";
 
 const T = 90000;
@@ -52,7 +52,7 @@ async function setAppearance(w, value) {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 test(

@@ -86,7 +86,8 @@ export function buildEnterPlanModeTool(host: EnterPlanModeHost): ToolDefinition 
 		readOnly: true,
 		destructive: false,
 		concurrencySafe: false,
-		timeoutMs: 30 * 60_000,
+		// A person's yes: no deadline. Stopping the turn still closes the question.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		presentCall: () => ({
 			kind: 'generic',
 			label: 'Propose planning first',

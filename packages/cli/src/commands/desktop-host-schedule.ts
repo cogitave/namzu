@@ -18,6 +18,9 @@ import { type SchedulePaths, schedulePaths } from '../schedule/paths.js'
 import { readManifest } from '../schedule/service/manifest.js'
 import { foldHistory, readHistoryTail } from '../schedule/store/history.js'
 import { confirmationHolds, listJobs, readJob } from '../schedule/store/jobs.js'
+import { MAX_NOTE_BYTES, readNotes } from '../schedule/store/notes.js'
+import { readPendingEdit } from '../schedule/store/pending-edit.js'
+import { isOpen, readProposals } from '../schedule/store/proposals.js'
 import { emptyState, nextFireOf, readState } from '../schedule/store/state.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../schedule/types.js'
 
@@ -62,7 +65,7 @@ export interface ScheduleJobSummaryAnswer {
 	id: string
 	name: string
 	state: ScheduleStateCode
-	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
+	pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool' | 'run'
 	schedule: string
 	tz: string
 	folder?: string
@@ -115,6 +118,29 @@ export interface ScheduleJobDetailAnswer extends ScheduleJobSummaryAnswer {
 	confirmedAt?: string
 	counters: { runs: number; failures: number; failureStreak: number }
 	pausedAt?: string
+	/** Notes a person left for the next run, oldest first, text bounded. Absent when there are none. */
+	notes?: ScheduleNoteAnswer[]
+	/** An edit staged while a run was in progress, waiting for its confirmation. Absent when none. */
+	pendingEdit?: { stagedAt: string; baseRevision: number; words: number }
+	/** Changes the job's own runs suggested and nobody has answered; nothing has changed. Absent when none. */
+	proposals?: ScheduleProposalAnswer[]
+}
+
+export interface ScheduleProposalAnswer {
+	id: string
+	runId: string
+	at: string
+	reason: string
+	/** Which fields it would change, never their values. */
+	fields: ('prompt' | 'when' | 'budget')[]
+}
+
+export interface ScheduleNoteAnswer {
+	id: string
+	text: string
+	at: string
+	surface: 'cli' | 'tui' | 'desktop' | 'tool' | 'run'
+	sticky: boolean
 }
 
 export interface ScheduleJobAnswer {
@@ -273,7 +299,15 @@ function clipped(text: string, max: number): { text: string; truncated: boolean 
 		: { text: chars.join(''), truncated: false }
 }
 
-function detailOf(job: ScheduleJob, state: ScheduleJobState, now: Date): ScheduleJobDetailAnswer {
+function detailOf(
+	job: ScheduleJob,
+	state: ScheduleJobState,
+	now: Date,
+	paths: SchedulePaths,
+): ScheduleJobDetailAnswer {
+	const notes = readNotes(paths, job.id)
+	const staged = readPendingEdit(paths, job.id)
+	const proposals = readProposals(paths, job.id).filter((p) => isOpen(p, job.revision))
 	const prompt = clipped(job.prompt, PROMPT_MAX)
 	const script = job.script ? clipped(job.script.body, SCRIPT_MAX) : undefined
 	const sites = job.permissions.browser
@@ -339,6 +373,39 @@ function detailOf(job: ScheduleJob, state: ScheduleJobState, now: Date): Schedul
 			failureStreak: state.counters.failureStreak,
 		},
 		...(job.pausedAt ? { pausedAt: job.pausedAt } : {}),
+		...(notes.length > 0
+			? {
+					notes: notes.map((n) => ({
+						id: n.id,
+						text: clipped(n.text, MAX_NOTE_BYTES).text,
+						at: n.at,
+						surface: n.surface,
+						sticky: n.sticky,
+					})),
+				}
+			: {}),
+		...(proposals.length > 0
+			? {
+					proposals: proposals.map((p) => ({
+						id: p.id,
+						runId: p.runId,
+						at: p.at,
+						reason: clipped(p.reason, 500).text,
+						fields: (['prompt', 'when', 'budget'] as const).filter(
+							(f) => p.changes[f] !== undefined,
+						),
+					})),
+				}
+			: {}),
+		...(staged
+			? {
+					pendingEdit: {
+						stagedAt: staged.at,
+						baseRevision: staged.baseRevision,
+						words: staged.argv.length,
+					},
+				}
+			: {}),
 	}
 }
 
@@ -457,7 +524,7 @@ export function createDesktopScheduleMethods(deps: ScheduleHostDeps) {
 				} catch {
 					throw new Error('This job cannot be read.')
 				}
-				return { v: 1, job: detailOf(job, state, new Date(now())) }
+				return { v: 1, job: detailOf(job, state, new Date(now()), at) }
 			},
 			/** A job's recent runs and changes, newest first. */
 			'namzu/schedule/history': async (

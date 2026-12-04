@@ -289,6 +289,26 @@ export { DEFAULT_SANDBOX_TEARDOWN_TIMEOUT_MS } from './runtime/query/sandbox-lif
 
 export { isTrustedReadOnly } from './tools/trusted-read-only.js'
 export {
+	GOAL_GATES_BLOCK_CODE,
+	GOAL_GATE_DEFAULT_MAX_FAILING_ROUNDS,
+	GOAL_GATE_DEFAULT_TIMEOUT_MS,
+	GOAL_GATE_MAX_ARGS,
+	GOAL_GATE_MAX_ARG_CHARS,
+	GOAL_GATE_MAX_CWD_CHARS,
+	GOAL_GATE_MAX_ENTRIES,
+	GOAL_GATE_MAX_NAME_CHARS,
+	GOAL_GATE_MAX_TAIL_CHARS,
+	GOAL_GATE_MAX_TIMEOUT_MS,
+	GOAL_GATE_MIN_TIMEOUT_MS,
+	goalGateCommandText,
+	goalGateFailedNames,
+	goalGatePassed,
+	goalGateTail,
+	goalGatesBlockSentence,
+	goalGatesFrom,
+	parseGoalGateEntry,
+} from './store/goal/gates.js'
+export {
 	GoalRoundAuthorityError,
 	MIN_GOAL_BLOCK_ROUND,
 	SESSION_GOAL_TOOL_NAMES,
@@ -301,6 +321,7 @@ export {
 	NO_CHECK_REASON_CODE,
 	decideGoalConfirmation,
 	describeGoalEnding,
+	gateFailureNote,
 	parseGoalEvidence,
 	recordSentence,
 } from './tools/goal/confirmation.js'
@@ -488,6 +509,10 @@ export type { AbandonTurnOptions, SessionLocatorOptions } from './runtime/query/
 export { CacheClock } from './runtime/cache-clock.js'
 export type { CacheClockState } from './runtime/cache-clock.js'
 export { compactSession, compactSessionRange } from './runtime/query/compact-session.js'
+export {
+	type PreparedSpend,
+	releasePreparedSummary,
+} from './compaction/precompute.js'
 export type {
 	CompactSessionParams,
 	CompactSessionRangeParams,
@@ -809,6 +834,7 @@ export {
 	MAX_COMPACTION_SUMMARY_HOOK_CHARS,
 	MAX_LAST_MESSAGE_HOOK_CHARS,
 	createShellHook,
+	shellHookEntryLimitProblem,
 	DEFAULT_SHELL_HOOK_TIMEOUT_MS,
 	definePlugin,
 	frameOperatorHookContext,
@@ -2123,6 +2149,7 @@ export {
 export {
 	ChildOutcomeRecordedRecordSchema,
 	ChildSessionMetaSchema,
+	CompactionMeasuredRecordSchema,
 	CompactionRecordSchema,
 	ExternalRefSchema,
 	IgnorableRecordSchema,

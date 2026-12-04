@@ -255,14 +255,40 @@ it('does not requeue an exit acknowledged before the CLI exit listener runs', as
 	).toHaveLength(1)
 })
 
-it('delivers operator shell output as request context, not as a system instruction', async () => {
-	const screen = await renderToScreen(<App ctx={ctx} />, { cols: 120, rows: 40, scrollback: 200 })
+it('answers a finished `!` command by itself, with the command and output as the message', async () => {
+	const screen = await renderToScreen(<App ctx={{ ...ctx, cwd: process.cwd() }} />, {
+		cols: 120,
+		rows: 40,
+		scrollback: 200,
+	})
+	mounted = screen
+	await waitUntil(screen, () => screen.scrollback().join('\n').includes('a-model'))
+	screen.press('!printf SHELL_OBSERVATION')
+	await screen.waitForRender()
+	screen.press('\r')
+	await waitUntil(screen, () => sends.length === 1)
+	const sent = lastMessages[0]?.text ?? ''
+	expect(sent).toContain('<shell-input>printf SHELL_OBSERVATION</shell-input>')
+	expect(sent).toContain('<shell-output>SHELL_OBSERVATION</shell-output>')
+	expect(sent).toContain('<shell-exit>exit 0</shell-exit>')
+	expect(contextAt(0)).not.toContain('SHELL_OBSERVATION')
+	// The record is not drawn a second time as a user row.
+	await waitUntil(screen, () => screen.scrollback().join('\n').includes('ok'))
+	expect(screen.scrollback().join('\n')).not.toContain('<shell-input>')
+})
+
+it('with the setting off, hands the output to the model with the next message only', async () => {
+	const screen = await renderToScreen(
+		<App ctx={{ ...ctx, cwd: process.cwd(), tui: { respondToShellCommands: false } }} />,
+		{ cols: 120, rows: 40, scrollback: 200 },
+	)
 	mounted = screen
 	await waitUntil(screen, () => screen.scrollback().join('\n').includes('a-model'))
 	screen.press('!printf SHELL_OBSERVATION')
 	await screen.waitForRender()
 	screen.press('\r')
 	await waitUntil(screen, () => screen.scrollback().join('\n').includes('SHELL_OBSERVATION'))
+	expect(sends).toHaveLength(0)
 	await say(screen, 'what happened', 1)
 	expect(contextAt(0)).toContain('SHELL_OBSERVATION')
 	expect(sends[0]?.extraSystem ?? '').not.toContain('SHELL_OBSERVATION')

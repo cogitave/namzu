@@ -5,15 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const SHOTS = join(repoRoot, "research/ux-20261009/pals");
 mkdirSync(SHOTS, { recursive: true });
@@ -28,7 +20,7 @@ async function size(world, width, height) {
 	await world.page.waitForTimeout(300);
 }
 async function shot(world, name) {
-	await world.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(world.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 test(

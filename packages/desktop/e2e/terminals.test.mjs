@@ -11,18 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	desktopRoot,
-	dispose,
-	enableTerminalDebug,
-	expect,
-	launch,
-	openModelMore,
-	openProject,
-	relaunch,
-	repoRoot,
-} from "./harness.mjs";
+import { createWorld, desktopRoot, dispose, enableTerminalDebug, expect, launch, openModelMore, openProject, picture, relaunch, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/terminal-20261008");
@@ -99,7 +88,7 @@ async function setAppearance(w, value) {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 const alive = (pid) => {

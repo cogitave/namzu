@@ -36,6 +36,7 @@ export function desktopScheduleToolHost(deps: DesktopScheduleToolDeps): Schedule
 		model: deps.model,
 		config: deps.config,
 		sessionId: () => deps.sessionId,
+		surface: 'desktop',
 		sourceConversation: deps.sourceConversation,
 		// The card carries the outcome; there is no transcript line to write to.
 		say: () => {},

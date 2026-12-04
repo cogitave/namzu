@@ -512,6 +512,21 @@ it('keeps project landing drafts separate from conversations without creating a 
 	expect(() => owner.saveDraft(landing, 'x'.repeat(50_001))).toThrow('50,000')
 })
 
+it('answers a window that is still reading the draft of a project main has let go while closing', async () => {
+	const { owner } = harness()
+	const project = await owner.openProject(process.cwd())
+	const pane = `project:${project.id}:workspace:window-a:group-a`
+	owner.saveDraft(pane, 'Unsent')
+	await owner.close()
+	// The window outlives main's close: its last reads for the project are answered empty.
+	expect(owner.draft(pane)).toBe('')
+	expect(owner.draftSettings(pane)).toEqual({})
+	expect(owner.attachments(pane)).toEqual([])
+	// An id main never knew is still refused outside a close.
+	const other = harness().owner
+	expect(() => other.draft('project:unknown')).toThrow('Unknown project')
+})
+
 it('keeps blank composer drafts, models and attachments separate for every workspace pane', async () => {
 	const { owner } = harness()
 	const project = await owner.openProject(process.cwd())

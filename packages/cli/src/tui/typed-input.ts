@@ -11,10 +11,12 @@ export function typedInputOf(prompt: {
 	readonly kind: string
 	readonly text: string
 	readonly skillFlow?: true
+	readonly shell?: true
 	readonly recallText?: string
 	readonly pasted?: readonly { readonly start: number; readonly end: number }[]
 }): string | undefined {
-	if (prompt.kind !== 'human' || prompt.skillFlow === true) return undefined
+	if (prompt.kind !== 'human' || prompt.skillFlow === true || prompt.shell === true)
+		return undefined
 	// A paste is material, not the person's words: a `+500k` inside one sets nothing.
 	return blankRanges(prompt.recallText ?? prompt.text, prompt.pasted)
 }

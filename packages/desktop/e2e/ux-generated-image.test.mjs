@@ -10,12 +10,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture as takePicture, pictureDir, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
-const SHOTS = process.env.GENERATED_IMAGE_SHOTS ?? resolve(repoRoot, "research/generated-image");
+const SHOTS = pictureDir(process.env.GENERATED_IMAGE_SHOTS, resolve(repoRoot, "research/generated-image"));
 mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => takePicture(w.page, { path: join(SHOTS, `${name}.png`) });
 
 const crcTable = (() => {
 	const t = [];

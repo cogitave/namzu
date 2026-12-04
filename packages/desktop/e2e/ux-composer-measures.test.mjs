@@ -27,6 +27,12 @@ async function size(w, width, height) {
 	await expect
 		.poll(() => w.page.evaluate(([x, y]) => Math.abs(window.innerWidth - x) + Math.abs(window.innerHeight - y), [width, height]), { timeout: T })
 		.toBeLessThanOrEqual(4);
+	// `innerWidth` can report the new size a frame or two before the page is laid out at it (seen on a
+	// loaded runner: the whole old layout drawn while `innerWidth` already said the new width). Measure
+	// only once the page's own layout fits the new window.
+	await expect
+		.poll(() => w.page.evaluate(() => Math.round(document.documentElement.getBoundingClientRect().width - window.innerWidth)), { timeout: T })
+		.toBeLessThanOrEqual(1);
 }
 
 /** What the page has settled on: the animations have finished. */

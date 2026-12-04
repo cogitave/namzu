@@ -6,15 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	repoRoot,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, relaunch, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261009/projects-trust");
@@ -58,7 +50,7 @@ async function settled(w) {
 const shot = async (w, name) => {
 	await settled(w);
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 };
 
 /** Point the stubbed folder picker at another folder. */

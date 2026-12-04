@@ -7,15 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/sidebar-row-geometry-20261009");
@@ -173,7 +165,7 @@ test("a row's hover glyph, its status dot and its title share one centre", {
 					const result = check(`${kind} ${index} ${appearance}`, m, { expectDot });
 					table.push({ kind, index, appearance, ...result });
 					if (index === 0)
-						await rows.nth(index).screenshot({ path: join(SHOTS, `${kind.replace(" ", "-")}-${appearance}.png`) });
+						await picture(rows.nth(index), { path: join(SHOTS, `${kind.replace(" ", "-")}-${appearance}.png`) });
 				}
 			}
 		}
@@ -304,7 +296,7 @@ test("on hover no action button covers the title, the project chip or the state 
 					const m = await measureOverlap(w, selector);
 					checkNoOverlap(`${tag} ${index} ${appearance}`, m);
 					if (index === 0)
-						await rows.nth(index).screenshot({ path: join(SHOTS, `overlap-${tag.replace(" ", "-")}-${appearance}.png`) });
+						await picture(rows.nth(index), { path: join(SHOTS, `overlap-${tag.replace(" ", "-")}-${appearance}.png`) });
 					// The tooltip of each button covers no other control.
 					for (const action of m.actions) {
 						await rows.nth(index).hover();

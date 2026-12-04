@@ -1,6 +1,6 @@
 {
 	"name": "@namzu/cli",
-	"version": "63.0.1",
+	"version": "63.2.0",
 	"description": "Interactive and headless terminal agent for Namzu, with provider discovery, durable sessions, tools and diagnostics.",
 	"keywords": [
 		"namzu",
@@ -14,7 +14,7 @@
 	"homepage": "https://namzu.ai",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/cogitave/namzu.git",
+		"url": "https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/cli"
 	},
 	"type": "module",

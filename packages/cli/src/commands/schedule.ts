@@ -37,6 +37,17 @@ export const SCHEDULE_HELP = [
 	'      --no-gate drops the gate, --expires never drops the expiry,',
 	'      --delivery none drops the result delivery',
 	'  confirm <job> [--paused]      Confirm a job on this terminal',
+	'  say <job> <text>              Tell a running job something now; it reads it at its next step. With no run',
+	'      in progress, or a job that reads no messages, it is left as a note for the next run',
+	'  edit <job> --messages off|person|peers   Whether a run reads messages while it works (default person)',
+	'  note <job> <text> [--sticky]  Leave information for the job’s next run (up to 8 notes of 2 KiB;',
+	'      read once by that run, or by every run with --sticky; they grant it no permission)',
+	'  note list <job> | note remove <job> <id>',
+	'  edit <job> ... --pending      While a run is in progress, stage the edit and confirm it when the run ends',
+	'  pending show|apply|drop <job> A staged edit: look at it, confirm it now, or throw it away',
+	'  proposal list|show|accept|reject <job> [<id>]',
+	'      Changes a run of the job suggested for itself; nothing changes until you accept one here,',
+	'      with the ordinary edit and its confirmation',
 	'  list [--json]                 Jobs, next run, last result',
 	'  show <job> [--json]           One job in full, with its recent history',
 	'  history <job> [--limit 20] [--json]',
@@ -118,15 +129,20 @@ export const scheduleCommand: CommandDef = {
 		const [verb, ...rest] = rawArgs
 		const add = () => import('../schedule/commands/add.js')
 		const list = () => import('../schedule/commands/list.js')
+		const notes = () => import('../schedule/commands/notes.js')
 		const lifecycle = () => import('../schedule/commands/lifecycle.js')
 		const service = () => import('../schedule/commands/service.js')
 		// A job command's `--service <name>` runs it on that service's home.
 		// `byName`: with no `--service` and no `--home`, the job is looked for by name
 		// in this home and in every installed service's home.
-		const onService = async (act: (argv: string[]) => Promise<number>, byName = false) => {
+		const onService = async (
+			act: (argv: string[]) => Promise<number>,
+			byName = false,
+			keywords: readonly string[] = [],
+		) => {
 			let args = rest
 			let found = false
-			const ref = rest[0]
+			const ref = keywords.includes(rest[0] ?? '') && rest.length > 1 ? rest[1] : rest[0]
 			if (
 				byName &&
 				ref !== undefined &&
@@ -166,6 +182,39 @@ export const scheduleCommand: CommandDef = {
 				return onService(async (a) => (await add()).editCommand(ctx, a), true)
 			case 'confirm':
 				return onService(async (a) => (await add()).confirmCommand(ctx, a), true)
+			case 'say':
+				return onService(
+					async (a) => (await import('../schedule/commands/say.js')).sayCommand(ctx, a),
+					true,
+				)
+			case 'note':
+				return onService(async (a) => (await notes()).noteCommand(ctx, a), true, [
+					'list',
+					'remove',
+					'add',
+				])
+			case 'pending':
+				return onService(
+					async (a) =>
+						(await import('../schedule/commands/pending.js')).pendingCommand(
+							ctx,
+							a,
+							(await add()).editCommand,
+						),
+					true,
+					['show', 'apply', 'drop'],
+				)
+			case 'proposal':
+				return onService(
+					async (a) =>
+						(await import('../schedule/commands/proposals.js')).proposalCommand(
+							ctx,
+							a,
+							(await add()).editCommand,
+						),
+					true,
+					['list', 'show', 'accept', 'reject'],
+				)
 			case 'list':
 			case 'ls':
 				return onService(async (a) => (await list()).listCommand(ctx, a))

@@ -10,10 +10,10 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot } from "./harness.mjs";
 
 const T = 60000;
-const OUT = process.env.NAMZU_UX_OUT ?? resolve(repoRoot, "research/ux-record-skill");
+const OUT = pictureDir(process.env.NAMZU_UX_OUT, resolve(repoRoot, "research/ux-record-skill"));
 const SIZES = [
 	{ name: "1440", width: 1440, height: 960 },
 	{ name: "900", width: 900, height: 900 },
@@ -62,7 +62,7 @@ async function shoot(w, name) {
 				await Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished));
 				await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 			});
-			await w.page.screenshot({ path: join(OUT, `${name}-${size.name}-${mode}.png`) });
+			await picture(w.page, { path: join(OUT, `${name}-${size.name}-${mode}.png`) });
 		}
 	}
 	await resize(w, 1440, 960);
@@ -94,7 +94,7 @@ async function shootWindow(w, win, name) {
 		// The window's colour scheme follows the system theme a moment after it changes.
 		await expect.poll(() => win.evaluate(() => document.documentElement.dataset.theme), { timeout: T }).toBe(mode);
 		await win.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-		await win.screenshot({ path: join(OUT, `${name}-${mode}.png`) });
+		await picture(win, { path: join(OUT, `${name}-${mode}.png`) });
 	}
 	await w.app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = "dark"; });
 }

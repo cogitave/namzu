@@ -146,6 +146,8 @@ export type SlashAction =
 	| { kind: 'tasks' }
 	/** `/doctor`: run the health checks and show the result in plain words. */
 	| { kind: 'doctor' }
+	/** `/keybindings`: create the keyboard shortcuts file if missing and open it in the editor. */
+	| { kind: 'keybindings' }
 	/** `/cost days [n]`: spend across conversations by local day and model, read from the session logs. */
 	| { kind: 'spend'; days: number }
 	| { kind: 'settings-picker' }
@@ -1864,6 +1866,22 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 			args.length === 0
 				? { kind: 'message', role: 'system', content: terminalSetupText() }
 				: { kind: 'message', role: 'system', content: 'Usage: /terminal setup' },
+	},
+	{
+		name: 'keybindings',
+		modelRun: 'never',
+		immediate: true,
+		help: {
+			usage: ['/keybindings'],
+			details: [
+				'Opens your keyboard shortcuts file in your editor (VISUAL or EDITOR), creating it with a commented starting point when it is missing. Saving the file applies the change at once. /help keys lists the keys now in force.',
+			],
+		},
+		description: 'Open your keyboard shortcuts file.',
+		action: (_ctx, args) =>
+			args.length === 0
+				? { kind: 'keybindings' }
+				: { kind: 'message', role: 'system', content: 'Usage: /keybindings' },
 	},
 	{
 		name: 'doctor',

@@ -1,5 +1,34 @@
 # @namzu/desktop
 
+## 0.8.19
+
+### Patch Changes
+
+- f7e2fa2: A scheduled job that one of its own runs paused reads "Paused by its own run" instead of "Paused by you".
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+  - @namzu/sdk@73.0.0
+  - @namzu/computer-use@4.7.0
+
+## 0.8.18
+
+### Patch Changes
+
+- bb10f4a: A reply stopped by closing Namzu always says "Stopped because Namzu was closed." when the conversation is opened again. Before, a close that left no recorded end for the reply showed "This reply could not finish." instead.
+- bb10f4a: While Namzu is closing, the draft, message settings and files a window still asks for, for a project or conversation the app has already let go, are answered empty instead of being logged as a host error ("Unknown project.", "Open this conversation first."). Outside a close, those reads are refused as before.
+- bb10f4a: The Pals page (and Customize, Scheduled and the other pages that replace the conversation) no longer closes by itself when the conversation list is read again while you are on it. The tab that was in front is opened again only once you are back on a conversation, so the model choice on "Meet your Pal" stays where you left it.
+- bb10f4a: A Pal's Start no longer goes straight to starting its computer while Namzu is still checking what this PC needs; it appears once the check has answered, so setup is never skipped.
+
 ## 0.8.17
 
 ### Patch Changes

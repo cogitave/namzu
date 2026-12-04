@@ -306,6 +306,25 @@ loop retries that call once with `max_tokens = C - A - 1000`. It does not retry
 when that leaves under 3,000 tokens, or when the new cap is not smaller than
 the one just tried.
 
+## What a pass records
+
+Each pass that changes the context appends one `compaction` record to the [session log](session-log.md): its
+trigger (`auto`, `manual` or `idle`), the context's estimated size before and after and the ids of the messages it
+kept. A resume folds the log from the last record: the summary, then the kept messages by id, then everything
+recorded after them.
+
+What else the pass measured is a record of its own, `compaction_measured`, flagged `ignorable` and written right after
+the `compaction` record it names: what really started the pass (`prepared` when a summary written ahead of time was
+installed; the `compaction` record then says `auto`), how long it took (`durationMs`), the running total of tokens
+every pass of the session has dropped (`cumulativeDroppedTokens`, summed from the `compaction` records' sizes, so it
+carries on across a resume and across an engine that did not write the measures) and `precomputed`. It is not a field
+of the `compaction` record because that record is validated strictly: a release that does not know a new field or a
+new `trigger` value would refuse the whole log, where an `ignorable` record it does not know is kept in the hash
+chain and skipped. `DATA_EPOCH` is therefore unchanged. The live `compaction_completed` event carries `trigger` and
+`durationMs` too (an event record is not validated field by field). A pass between turns (`compactSession`,
+`compactSessionRange`) measures its own sizes the same way. A pass that measured nothing (a forked conversation's
+seed, a host that rewrote the array itself) writes the `compaction` record with `0` sizes and no second record.
+
 ## What the summary keeps
 
 The summary is all the next step has, so it keeps what is still open and the
@@ -392,6 +411,34 @@ turn's own provider when the route names none); a host-triggered pass returns th
 `CompactionResult.usage` for the host to count. The files and skills a pass restores follow the
 summary either way.
 
+## A summary written ahead
+
+`CompactionConfig.precompute` (absent or `true` is on) and `precomputeArmFraction` (absent is `0.2`) let a pass use a
+model-written summary prepared earlier. Between the arm point (`min(1 - precomputeArmFraction, trigger)` of the
+window) and the trigger, one `summarizeWithModel` call starts for the span the pass would summarise, on its own
+abort controller, tied to the session and not the turn. At the trigger `takePrepared` waits for it if it is still
+running, then installs it only when every message it covered is still the run right after the leading system
+messages and says what it said when the summary read it (each is compared by a digest of the whole message, so a
+message edited in place under the same id, or the same object changed since, is refused), the `pre_compact`
+instructions are the same, the context window is the one the summary was sized for and the context after the swap
+stays under the trigger. A refusal names its reason: `boundary_missing`, `covered_changed`, `unseen_reply` (an
+assistant reply sits among the covered messages that the summary never saw), `window_changed` (a model with another
+window now serves the conversation), `memory_withdrawn` and `tool_results_withdrawn` (a recalled-memory entry or a
+tool result the summary was written from is gone or different), `hook_rewrite`, `would_not_fit`, `summary_failed`. Everything after the covered run stays as it is. A refusal throws the
+entry away and writes a fresh summary; three failures in a row, or a failure for the same latest user message, stop
+it. What the request cost goes on the turn that started it while that turn is open; otherwise it is kept for the next
+turn, for the pass that stops it (its `CompactionResult.usage`), or, when the conversation closes, for
+`releasePreparedSummary(sessionId)`, so every prepared summary is booked once whether it was used, refused, failed, stopped
+or never taken. It starts only with a summary route, a working-state manager, no reducer and automatic compaction on, and never
+on a forced pass. The pass records trigger `prepared`. The store is per session, in memory, and never written.
+`compactSession` with `trigger: 'idle'` (and `CompactNowInput.prepared`) takes the prepared summary the same way, between
+turns: a valid one is installed with no model request and the record carries `precomputed: true`, a refused one is
+replaced by a fresh summary (`preparedSummary: 'only'` ends the pass instead). Any other pass stops a summary in flight
+first, as does `compactSessionRange`. A turn whose first iteration finds `clearStaleToolResultsAtStart` set (the host
+saw the prompt cache lapse) runs one pass that takes only a summary already written (`runCompactionCheck` with
+`preparedOnly`), emits `compaction_completed` with `cause: 'cache_expired'`, and skips silently when there is none or it
+is refused.
+
 ## What a pass puts back
 
 Verbatim text the summary cannot carry is restored after it, under `## Restored after compaction`: the skills the conversation loaded (the `skill` tool's body, every page of it) and the files it read (the `read` tool's text), recorded as the calls finish in `WorkingState.restorable` and carried in the working-state snapshot. Short pointers go with them: the tools the conversation called so far, as one line of names (cumulative across passes, at most 60 shown; the full list also rides on the summary message as the structured field `SystemMessage.toolsUsed`, which the renderer alone writes, and a later pass reads it only from that field and never from the summary text, so a summary body or host note that quotes the same words adds no name), the project instruction files that stay whole after the summary, named but not repeated, and, when `create_task` is mounted, a line saying that the agents work can be handed to are listed in that tool's description, which every request carries. The CLI adds the memory index and the instruction files to every request, so they are in front of the model after a pass without being restored. At most 8 skills at 5,000 tokens each (25,000 together) and 5 files at 5,000 tokens each (50,000 together), newest first, and no more than 5% (skills) and 10% (files) of the window. Instruction files and plan files (`plans/plan.md`) are skipped, a file written or edited after it was read is forgotten, and a failed call records nothing. A host adds a line of its own through `QueryParams.postCompactionContext` (asked once per pass; an error leaves it out) or, for a host-triggered pass, `CompactNowInput.restoreNote`; the CLI uses it for the plan. `compactNow` and `compactRegion` restore the same bodies from the span they summarise.
@@ -420,3 +467,7 @@ The text sits in a labelled block closed only by a per-request marker
 operator's request, to count as important information and to read as a
 description of what to keep, not a command to the verifier.
 Blank text is ignored; it is cut to 2,000 characters.
+
+## A word before the limit
+
+`GuardCoordinator.budgetLeft(completedIterations)` reports what is left of the iteration cap and the turn's time limit (a limit set to `0` is left out; elapsed time carries across a checkpoint resume). `runtime/query/budget-nudge.ts` turns that into a stage: 1 when the remainder is at or under the larger of a floor (5 calls, 2 minutes) and 10% of the limit, 2 when it is at or under the larger of 2 calls or 30 seconds and 3%. Each threshold is held to half of the one before it (the first to half the limit), so a ten-call run is told at four calls left, not at its start. When a stage is first reached the loop records one `budget-nudge` turn-context entry, which the request carries from then on: "how much is left; leave the work in a working state, write down what is unfinished, then finish; the limit does not move". It is a request only; the hard stop, the closing directive at 90% and every limit are unchanged. The entry is an ordinary turn-context message, so an older engine reads a stored session the same way.

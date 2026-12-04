@@ -5,16 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = join(repoRoot, "research/ux-20261009/transcript-composer");
@@ -38,7 +29,7 @@ function flow(name, options, body) {
 	});
 }
 
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 const size = (w, width, height) =>
 	w.app.evaluate(
 		({ BrowserWindow }, [x, y]) => {
@@ -480,7 +471,7 @@ async function shootTool(w, name, focus) {
 			await appearance(w, mode);
 			await focus?.evaluate((node) => node.scrollIntoView({ block: "center" }));
 			await settled(w);
-			await w.page.screenshot({
+			await picture(w.page, {
 				path: join(TOOL_SHOTS, `${name}-${width}-${mode}.png`),
 			});
 		}
@@ -514,7 +505,7 @@ flow(
 			await approvalCard(w).locator(".approval-title").getAttribute("title"),
 			join(w.project, "a.ts"),
 		);
-		await w.page.screenshot({
+		await picture(w.page, {
 			path: join(TOOL_SHOTS, "approval-edit-1280-dark.png"),
 		});
 		await answerYes(w);
@@ -524,7 +515,7 @@ flow(
 		await expect(
 			approvalCard(w).getByText(w.project, { exact: false }),
 		).toHaveCount(0);
-		await w.page.screenshot({
+		await picture(w.page, {
 			path: join(TOOL_SHOTS, "approval-create-1280-dark.png"),
 		});
 		await answerYes(w);
@@ -542,7 +533,7 @@ flow(
 				approvalCard(w).getByText("Runs in project.", { exact: false }),
 			).toBeVisible({ timeout: T });
 			if (asked.length === 0)
-				await w.page.screenshot({
+				await picture(w.page, {
 					path: join(TOOL_SHOTS, "approval-command-1280-dark.png"),
 				});
 			asked.push(command);

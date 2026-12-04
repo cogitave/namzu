@@ -44,6 +44,7 @@ import {
 	sessionOptionsFromConfig,
 	toolOptionsFromConfig,
 	turnOptionsFromConfig,
+	waitOptionsFromHost,
 } from '../config/session-options.js'
 import {
 	IdleCompactor,
@@ -1289,6 +1290,7 @@ export function createCliAcpRuntime(
 					...sessionOptionsFromConfig(projectCtx.config, { cwd }),
 					// The code index (built on its first call) and opening a page for the person, by host.
 					...toolOptionsFromConfig(projectCtx.config, host),
+					...waitOptionsFromHost(host),
 					// ACP has no place to report a hand-back (no exit status, no outcome line), so the
 					// tool stays off here whatever the saved setting says.
 					handBack: undefined,

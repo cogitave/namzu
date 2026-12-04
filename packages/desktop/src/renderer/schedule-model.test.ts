@@ -38,6 +38,9 @@ const job = (over: Partial<ScheduleJobSummaryAnswer> = {}): ScheduleJobSummaryAn
 describe('chips', () => {
 	it('names every state the engine can send, and a failure pause apart from a pause by the person', () => {
 		expect(statusChip(job()).label).toBe('Active')
+		expect(statusChip(job({ state: 'paused', pausedBy: 'run' })).label).toBe(
+			'Paused by its own run',
+		)
 		expect(statusChip(job({ state: 'paused', pausedBy: 'operator' })).label).toBe('Paused by you')
 		expect(statusChip(job({ state: 'paused', pausedBy: 'auto-failure-streak' }))).toMatchObject({
 			label: 'Paused after failures',

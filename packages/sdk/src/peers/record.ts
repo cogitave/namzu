@@ -107,6 +107,10 @@ export const PeerRecordSchema = z
 		/** The name of the machine that set the role. */
 		roleBy: z.string().min(1).max(80).optional(),
 		roleAt: z.number().int().nonnegative().optional(),
+		/** `kind: 'run'` only: the name of the scheduled job this run belongs to. */
+		jobName: z.string().min(1).max(64).optional(),
+		/** `kind: 'run'` only: the id of this run. */
+		runId: z.string().min(1).max(128).optional(),
 	})
 	.strict()
 

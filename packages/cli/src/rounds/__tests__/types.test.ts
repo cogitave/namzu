@@ -5,6 +5,7 @@ import {
 	type LiveInput,
 	type QueuedPrompt,
 	goalRoundPrompt,
+	humanPromptLabel,
 	humanPromptMeta,
 	isRecallableHumanPrompt,
 	mergeUndeliveredLiveInput,
@@ -116,5 +117,21 @@ describe('goalRoundPrompt', () => {
 		const text = goalRoundPrompt({ ...authority, wrapUp: true } as GoalRoundAuthority)
 		expect(text).toContain('this is its last automatic turn. Do not start new work.')
 		expect(text).not.toContain('Continue working toward')
+	})
+})
+
+describe('what a waiting message is called in the panel', () => {
+	it('is the words as typed, or the typed command when one wrote the message', () => {
+		expect(humanPromptLabel({ kind: 'human', text: 'fix it' })).toBe('fix it')
+		expect(humanPromptLabel({ kind: 'human', text: 'expanded', recallText: '/fix' })).toBe('/fix')
+	})
+
+	it('is `! <command>` for the record of a `!` command, never its tags', () => {
+		const record =
+			'<shell-input>ls</shell-input>\n<shell-output>a</shell-output>\n<shell-exit>exit 0</shell-exit>'
+		expect(humanPromptLabel({ kind: 'human', text: record, shell: true, recallText: '! ls' })).toBe(
+			'! ls',
+		)
+		expect(humanPromptLabel({ kind: 'human', text: record, shell: true })).not.toContain('<shell')
 	})
 })

@@ -48,12 +48,12 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/cogitave/namzu.git",
+		"url": "git+https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/files"
 	},
-	"homepage": "https://github.com/cogitave/namzu/tree/main/packages/files#readme",
+	"homepage": "https://github.com/bahadirarda/namzu/tree/main/packages/files#readme",
 	"bugs": {
-		"url": "https://github.com/cogitave/namzu/issues"
+		"url": "https://github.com/bahadirarda/namzu/issues"
 	},
 	"dependencies": {
 		"@azure/storage-blob": "^12.27.0"

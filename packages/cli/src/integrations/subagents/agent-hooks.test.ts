@@ -389,3 +389,62 @@ describe('the managed customisation lock covers hooks', () => {
 		end()
 	})
 })
+
+describe('an agent hook over the host’s entry limits', () => {
+	function limited() {
+		const mgr = manager()
+		const lines: string[] = []
+		const h = createAgentHooksHost({
+			manager: () => mgr,
+			hookOptions: () => ({
+				cwd: process.cwd(),
+				handlerTypes: ['command'],
+				matcherForms: 'names',
+			}),
+			hooksSwitch: () => undefined,
+			projectTrusted: () => true,
+		})
+		h.subscribe((line) => lines.push(line))
+		return { mgr, h, lines }
+	}
+
+	it('is dropped and listed on a non-guarding event, and the others attach', () => {
+		const { mgr, h, lines } = limited()
+		const end = h.attachRun(
+			agent(
+				[
+					'hooks:',
+					'  Notification:',
+					'    - hooks:',
+					'        - type: command',
+					'          command: echo ok',
+					'        - type: http',
+					'          url: http://127.0.0.1:1/x',
+				].join('\n'),
+			),
+			RUN_A,
+		)
+		expect(mgr.listHooks()).toHaveLength(1)
+		expect(lines.join(' ')).toContain('a http hook is refused')
+		end()
+	})
+
+	it('refuses the start with a line naming the entry when the one dropped was a guard', () => {
+		const { h } = limited()
+		expect(() =>
+			h.attachRun(
+				agent(
+					[
+						'hooks:',
+						'  PreToolUse:',
+						'    - matcher: a*b',
+						'      hooks:',
+						'        - type: command',
+						'          command: echo hi',
+					].join('\n'),
+				),
+				RUN_A,
+			),
+		).toThrow(/matcher "a\*b" is refused/)
+	})
+})

@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-const EXPECTED_REPO = 'https://github.com/cogitave/namzu'
+const EXPECTED_REPO = 'https://github.com/bahadirarda/namzu'
 
 /**
  * A path in a tarball that is test material rather than shipped code.

@@ -133,6 +133,10 @@ When the answer says a check passed and the same turn's record says otherwise, o
 
 `namzu exec --output-format json` has the record as `outcome` on its result, and `exec --json` puts it on the `done` line ([exec --json](exec-json.md)). A mismatch of the kind above is a `claimMismatch` key beside it, absent when there is none. A delegated agent's result names its record in one line after the agent's own words.
 
+## A word before the limit
+
+A turn with an iteration cap or a time limit is told before it is stopped. When the calls or the time left fall to the larger of a fixed floor (5 calls, 2 minutes) and a share of the limit (10%), held to half of the limit so a short run is not told from its first call, one line joins the conversation: how much is left, and a request to leave the work in a working state and write down what is unfinished. A second, tighter line follows at the larger of 2 calls or 30 seconds and 3%. Each line is said once, never in a run with no limit, and the limit itself does not move. It applies to interactive sessions and scheduled runs alike (`--max-iterations`, `--timeout`, the configured `limits`), because both run on the same kernel guard. See [Context limits](../sdk/context-limits.md#a-word-before-the-limit).
+
 ## Spend limit
 
 A turn can be stopped by what it has spent as well as by how long it ran. `limits.costLimitUsd` (a number of dollars, `0` or omitted for none) applies to interactive turns and to `exec` and `drain` (a scheduled run keeps the budget of its job), and `namzu exec --max-budget-usd 2.50` sets it for one run, `exec --json` included. The flag takes a number above zero; the config key takes `0` to lift a limit a lower layer set.

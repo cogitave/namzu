@@ -224,7 +224,9 @@ handles and host composition.
 Desktop host, Pal sessions) with `toolLoading: 'deferred'` unless the caller
 passes `'eager'`. Only a resident set sends its schema on every request:
 `read`, `glob`, `grep`, `write`, `edit`, `bash`, `job` and `wait_for_job` (the
-bash description sends the model to both), `skill`, `search_tools`, the
+bash description sends the model to both; a host that a background job's end
+can wake, the terminal and Desktop, defers `wait_for_job` and keeps the rest,
+see [Waiting for one](../cli/background-jobs.md#waiting-for-one)), `skill`, `search_tools`, the
 delegation tool `Agent` and `ask_user_question`. Everything else,
 including web search and fetch, conversation search and read, the memory and
 task tools, the workflow and coordinator tools, `browser`,
