@@ -262,8 +262,9 @@ it('moves the slider with ←/→, clamps at both ends, and applies hypermode as
 	await shows(screen, 'Type a message')
 	const viewport = screen.viewport()
 	expect(viewport.find((row) => /^\s*─+ hypermode ─\s*$/u.test(row))).toBeDefined()
-	// The frame's rule names the mode; the status line's effort item ends with it.
-	expect(viewport.find((row) => row.includes('shift+tab'))).toContain('hypermode')
+	// The frame's rule names the mode; the status line does not repeat it.
+	// Owner decision 2026-12-01 (#1225): hypermode is named once, on the message box rule; the footer never repeats it. Do not change without the owner.
+	expect(viewport.find((row) => row.includes('shift+tab'))).not.toContain('hypermode')
 })
 
 it('flips hypermode with Tab from any stop and leaves the effort alone', async () => {
