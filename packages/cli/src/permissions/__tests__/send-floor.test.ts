@@ -128,9 +128,11 @@ describe('the send floor reads a command line and refuses a run of `namzu send`'
 		expect(findSendInLine('./run.sh', 'bash')).toBeNull()
 	})
 
-	it('denies a program name assembled in eval and leaves a renamed binary to runtime checks', () => {
+	it('denies a program name assembled in eval and a link made and run on the same line', () => {
 		expect(findSendInLine('eval \'n=nam; ${n}zu se"nd" x\'', 'sh')).not.toBeNull()
-		expect(findSendInLine('ln -s "$(command -v namzu)" ./x && ./x send abc', 'sh')).toBeNull()
+		expect(findSendInLine('ln -s "$(command -v namzu)" ./x && ./x send abc', 'sh')).not.toBeNull()
+		// A link made in an earlier call is left to the marker and process ancestry.
+		expect(findSendInLine('./x send abc', 'sh')).toBeNull()
 	})
 })
 
@@ -314,5 +316,47 @@ describe('the root options before the subcommand', () => {
 		}
 		// Subcommand-only flags also appear in cli.ts; the list below is what the gate may skip.
 		expect(missing.filter((flag) => ['--tools', '--fast', '--teams'].includes(flag))).toEqual([])
+	})
+})
+
+describe('a command line that writes what a later step runs, or runs through the environment', () => {
+	const REFUSED: readonly string[] = [
+		"PAGER='namzu send a b' git log",
+		"GIT_EDITOR='namzu send a b' git commit",
+		"EDITOR='namzu send a b' git commit",
+		"GIT_SSH_COMMAND='namzu send a b' git fetch",
+		"LESSOPEN='|namzu send a b %s' less f",
+		"PAGER='namzu send a b' man ls",
+		"BASH_ENV=<(echo 'namzu send a b') bash -c true",
+		"printf 'x:\\n\\tnamzu send a b\\n' > Makefile && make",
+		"echo 'x:;namzu send a b' > Makefile; make x",
+		'echo \'{"scripts":{"x":"namzu send a b"}}\' > package.json && npm run x',
+		"echo 'namzu send a b' > r.sh; chmod +x r.sh; ./r.sh",
+		"echo 'namzu send a b' > run; PATH=.:$PATH run",
+		"make -s -f /dev/stdin <<< $'x:\\n\\tnamzu send a b'",
+		"make -f - x <<'EOF'\nx:\n\tnamzu send a b\nEOF",
+		'ln -s "$(command -v namzu)" ./x && ./x send a b',
+		'cp $(which namzu) ./x && ./x send a b',
+		'ln -s /usr/bin/namzu foo; ./foo send a b',
+		'corepack pnpm dlx @namzu/cli send a b',
+	]
+	it.each(REFUSED)('refuses %s', (line) => {
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+
+	const LEFT_ALONE: readonly string[] = [
+		'make test',
+		'cd /tmp && make',
+		'npm run build',
+		'GIT_PAGER=cat git log',
+		'FOO=1 make test',
+		'echo hi > f.txt && cat f.txt',
+		'git commit -m "document namzu send"',
+		'cp packages/cli/dist/index.js /tmp/x.js',
+		'ln -s ../a b && ls',
+		'pnpm exec vitest run x',
+	]
+	it.each(LEFT_ALONE)('leaves %s alone', (line) => {
+		expect(findSendInLine(line, 'bash'), line).toBeNull()
 	})
 })

@@ -41,8 +41,10 @@
  * construct, `eval`, a shell reading a script or standard input, an interpreter such as `python -c`, an
  * `xargs`-style runner) is refused when its text holds the CLI and a `send` word in that order. Past
  * that it does not see: a program or script whose contents the line does not hold (`sh ./run.sh` when
- * the file says `namzu send`), a copy or a link of the CLI under another name (`ln -s "$(command -v
- * namzu)" ./x && ./x send`), and any tool whose argument is not a command line. Those are stopped by
+ * the file says `namzu send`, written by an earlier call), a copy or a link of the CLI made by an
+ * earlier call, an interpreter that assembles the name at runtime (`node -e "…'na'+'mzu'…"`), and any
+ * tool whose argument is not a command line. A line that writes a file, links the CLI, or sets a
+ * variable a program runs (`PAGER='namzu send' git log`) and then runs something is read as a whole. Those are stopped by
  * the marker and by process ancestry, not by this rule, and a process that hides both is the residual
  * the account boundary holds (`docs/cli/peer-messaging.md`).
  */
@@ -122,6 +124,42 @@ const JS_RUNNERS = new Set([
 
 const UNREAD_RUNNERS =
 	/^(?:sh|bash|dash|zsh|ksh|ash|mksh|busybox|fish|csh|tcsh|pwsh|powershell|cmd|wsl|python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl[0-9.]*|ruby|php[0-9.]*|lua[0-9.]*|osascript|awk|gawk|mawk|nawk|sed|gsed|tclsh|expect|eval|source|\.|xargs|parallel|watch|su|runuser|ssh|script|flock|at|batch|crontab|trap)$/
+
+/** Programs that run a recipe, script or package script some other file or text holds. */
+const RECIPE_RUNNERS =
+	/^(?:make|gmake|bmake|pmake|just|rake|ninja|samu|cmake|invoke|doit|scons|bazel|bazelisk|gradle|gradlew|mvn|mvnw|ant|cargo|npm|pnpm|yarn|corepack)$/
+
+/** Programs that only print, write or move text and files, never run what they are handed. */
+const BENIGN_HEADS = new Set([
+	...TEXT_ONLY_HEADS,
+	'tee',
+	'chmod',
+	'chown',
+	'cd',
+	'pushd',
+	'popd',
+	'true',
+	'false',
+	':',
+	'pwd',
+	'test',
+	'[',
+	'[[',
+	'sleep',
+	'export',
+	'unset',
+	'set',
+	'wait',
+	'date',
+	'id',
+	'whoami',
+	'ln',
+	'link',
+	'install',
+	'hash',
+	'command',
+	'type',
+])
 
 /** The CLI named anywhere in text, then `send` after it. For a line the reader cannot account for. */
 const CLI_THEN_OPERATOR =
@@ -439,7 +477,8 @@ function argumentsRunOperation(words: readonly ShellWord[], prose: boolean): str
 		if (prose && /^-m./.test(word.value)) continue
 		for (const part of lower(word.value).split(/[\s;&|()<>`"'$!={}:,]+/)) {
 			if (part === '') continue
-			tokens.push(part)
+			// `corepack pnpm dlx @namzu/cli send`: the package named instead of the binary.
+			tokens.push(part.includes('@namzu/cli') ? 'namzu' : part)
 			// A short option with its argument glued on: `-snamzu` is `-s namzu`, `-iSnamzu` is `-i -S namzu`.
 			if (part.startsWith('-') && part.includes('namzu'))
 				tokens.push(part.slice(part.indexOf('namzu')))
@@ -459,15 +498,57 @@ function argumentsRunOperation(words: readonly ShellWord[], prose: boolean): str
 }
 
 /** Whether a command runs text the reader did not read as commands. */
-function runsUnreadText(command: ShellCommand, dialect: 'sh' | 'bash'): boolean {
+function runsUnreadText(
+	command: ShellCommand,
+	dialect: 'sh' | 'bash',
+	written: ReadonlySet<string>,
+): boolean {
 	const words = command.words.slice(command.assignments)
 	const nested = nestedShellCommand(words)
 	if (nested !== null && 'payload' in nested) return false
+	// A program run by path, a recipe runner, or a file this same line wrote: what it runs is text the line wrote.
+	const own = words[0]
+	if (own && !own.expands && !namesCliItself(own)) {
+		const name = commandName(own.value)
+		if (
+			own.value.includes('/') ||
+			own.value.includes('\\') ||
+			RECIPE_RUNNERS.test(name) ||
+			written.has(name)
+		)
+			return true
+	}
 	const positions = programPositions(command, dialect)
 	return positions.some(
 		({ word, unknown }) =>
 			unknown !== undefined || (word !== undefined && UNREAD_RUNNERS.test(commandName(word.value))),
 	)
+}
+
+/** The base names of the files a line's own commands write: a redirection target, a `tee` word, the last word of a copy. */
+function writtenNames(commands: readonly ShellCommand[]): Set<string> {
+	const names = new Set<string>()
+	const add = (word: ShellWord | undefined) => {
+		if (word && !word.expands && word.value !== '' && !word.value.startsWith('-'))
+			names.add(commandName(word.value))
+	}
+	for (const command of commands) {
+		for (const redirection of command.redirections) {
+			if (/^(?:&?>>?|>\||<>)$/.test(redirection.operator)) add(redirection.target)
+		}
+		const own = command.words.slice(command.assignments)
+		const head = own[0] ? commandName(own[0].value) : ''
+		if (head === 'tee') for (const word of own.slice(1)) add(word)
+		if (['cp', 'mv', 'ln', 'install', 'link'].includes(head)) add(own[own.length - 1])
+	}
+	return names
+}
+
+/** Whether a word names the CLI itself: its name, a path to it, or a substitution that looks it up (`$(command -v namzu)`). */
+function namesCliItself(word: ShellWord): boolean {
+	if (word.expands) return /namzu/i.test(word.value)
+	const name = commandName(word.value)
+	return name === 'namzu' || /^bin\.[cm]?js$/.test(name) || lower(word.value).includes('@namzu/cli')
 }
 
 /**
@@ -498,11 +579,40 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 	let unaccounted = false
 	for (const [index, reading] of readings.entries()) {
 		const shell = dialects[index] ?? 'sh'
+		const written = writtenNames(reading.commands)
+		// A link or copy of the CLI under another name, with something else run on the same line.
+		const aliasing = reading.commands.some((command) => {
+			const own = command.words.slice(command.assignments)
+			const name = own[0] ? commandName(own[0].value) : ''
+			return (
+				['ln', 'link', 'cp', 'install', 'hash'].includes(name) && own.slice(1).some(namesCliItself)
+			)
+		})
+		if (aliasing) {
+			const runsOther = reading.commands.some((command) => {
+				const own = command.words.slice(command.assignments)
+				const name = own[0] ? commandName(own[0].value) : ''
+				return own.length > 0 && !BENIGN_HEADS.has(name) && !namesCliItself(own[0] as ShellWord)
+			})
+			if (runsOther)
+				return 'it links or copies the CLI under another name and runs something on the same line'
+		}
 		for (const command of reading.commands) {
 			const found = runsSend(command, shell)
 			if (found !== null) return found
 			const own = command.words.slice(command.assignments)
 			const headName = own[0] ? commandName(own[0].value) : ''
+			// An environment variable a program runs as a command (`PAGER='namzu send …' git log`, `EDITOR=…`).
+			if (!TEXT_ONLY_HEADS.has(headName) || TEXT_HEADS_THAT_RUN.has(headName)) {
+				for (const assignment of command.words.slice(0, command.assignments)) {
+					const handed =
+						argumentsRunOperation([assignment], false) ??
+						(unreadOperation(assignment.value)
+							? 'it holds the CLI and a person-only command'
+							: null)
+					if (handed !== null) return `a variable it sets: ${handed}`
+				}
+			}
 			// A command whose own program is the CLI was read by `runsSend`; any other is read by what it is handed.
 			const runsCliItself = commandName(own[0]?.value ?? '') === 'namzu'
 			if (
@@ -513,7 +623,7 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 				const handed = argumentsRunOperation(own.slice(1), TEXT_HEADS_THAT_RUN.has(headName))
 				if (handed !== null) return handed
 			}
-			if (command.words[command.assignments]?.expands || runsUnreadText(command, shell))
+			if (command.words[command.assignments]?.expands || runsUnreadText(command, shell, written))
 				unaccounted = true
 		}
 		if (reading.opaque) unaccounted = true
