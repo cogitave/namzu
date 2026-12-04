@@ -1,3 +1,4 @@
+import { isTurnInProgressError } from '@namzu/sdk'
 import {
 	installWasReplaced,
 	replacedInstallLine,
@@ -34,7 +35,6 @@ export function explainFailure(
 	// A file of this install that a newer version removed: the one line, not a "missing file".
 	if (installWasReplaced({ error: err })) return replacedInstallLine()
 	const code = codeOf(err)
-	const name = err instanceof Error ? err.name : ''
 	let cause: string | undefined
 	const lockPath = memoryLockPath(err)
 	if (lockPath !== undefined) {
@@ -47,9 +47,20 @@ export function explainFailure(
 		cause = 'A file Namzu needs is missing.'
 	} else if (code === 'EROFS') {
 		cause = 'The folder is read-only.'
-	} else if (name === 'TurnInProgressError') {
-		cause = 'Another reply is still running in this conversation.'
-	} else if (name === 'AbortError') {
+	} else if (isTurnInProgressError(err)) {
+		switch (err.state) {
+			case 'running':
+				cause = 'Another reply is still running in this conversation.'
+				break
+			case 'paused':
+				cause = 'A reply is paused. Resume it with /resume, or close it with /abandon.'
+				break
+			case 'interrupted':
+				cause =
+					'The previous reply was interrupted. Resume it with /resume, or close it with /abandon.'
+				break
+		}
+	} else if (err instanceof Error && err.name === 'AbortError') {
 		cause = 'It was stopped.'
 	}
 	if (cause) return `${couldNot} ${cause}`

@@ -7385,7 +7385,7 @@ export async function createAgentSession(
 						compactSession({
 							...common,
 							sessionId,
-							...(trigger === 'idle' ? { trigger } : {}),
+							...(trigger === 'idle' ? { trigger } : { abandonInterrupted: true }),
 							// `pre_compact` and `post_compact` fire for this pass as they do for an
 							// automatic one; the kernel tells them whether a person or the host asked.
 							...(pluginRuntime ? { hooks: { manager: pluginRuntime.manager } } : {}),
@@ -7441,6 +7441,7 @@ export async function createAgentSession(
 						compactSessionRange({
 							...common,
 							sessionId,
+							abandonInterrupted: true,
 							...(pluginRuntime ? { hooks: { manager: pluginRuntime.manager } } : {}),
 							...(from?.id ? { from: from.id } : {}),
 							...(until?.id ? { until: until.id } : {}),

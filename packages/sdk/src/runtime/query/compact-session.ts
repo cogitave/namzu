@@ -16,8 +16,11 @@ import {
 	readCumulativeDropped,
 	readFoldedHistory,
 } from '../../manager/session/turn-recorder.js'
-import type { SessionLog } from '../../store/session-log/index.js'
-import { DiskSessionLog } from '../../store/session-log/index.js'
+import {
+	DiskSessionLog,
+	type SessionLease,
+	type SessionLog,
+} from '../../store/session-log/index.js'
 import { accumulateTokenUsage } from '../../types/common/index.js'
 import { NamzuError } from '../../types/errors/index.js'
 import type { MessageId, SessionId } from '../../types/ids/index.js'
@@ -50,6 +53,12 @@ export interface CompactSessionParams
 	 * which always stops it.
 	 */
 	readonly preparedSummary?: 'only' | false
+	/**
+	 * Close a turn whose writer is gone before a manual pass, keeping its
+	 * recorded messages. Ignored for idle passes. Running and paused turns
+	 * are always refused.
+	 */
+	readonly abandonInterrupted?: boolean
 	/** Where to find the session's log, and the lease to append under. */
 	readonly locator?: SessionLocatorOptions
 }
@@ -60,19 +69,25 @@ export interface CompactSessionParams
  * with no `turnId`: the messages the pass kept are named by id, the summary
  * is recorded in full, and the shed messages stay in the log for audit.
  *
- * Refused while a turn is active (`TurnInProgressError`). `null` when there
- * was nothing to compact; nothing is appended then.
+ * Refused while a turn is active (`TurnInProgressError`), unless a manual
+ * pass opts into closing an interrupted turn. `null` when there was nothing
+ * to compact.
  */
 export async function compactSession(
 	params: CompactSessionParams,
 ): Promise<CompactionResult | null> {
-	const { sessionId, locator = {}, trigger = 'manual', hooks, preparedSummary, ...input } = params
+	const {
+		sessionId,
+		locator = {},
+		trigger = 'manual',
+		hooks,
+		preparedSummary,
+		abandonInterrupted,
+		...input
+	} = params
 	const log = await locateSessionLog(sessionId, locator)
 	return withSessionLease(log, locator.lease, async (lease) => {
-		const active = await log.activeTurn({ lease })
-		if (active) {
-			throw new TurnInProgressError({ sessionId, activeTurnId: active.turnId, state: active.state })
-		}
+		await prepareCompaction(log, lease, trigger === 'manual' && abandonInterrupted)
 		// One summary at a time. A host compacting an idle conversation takes the
 		// summary prepared ahead when it is still valid (or waits for the one being
 		// written); any other pass stops it first.
@@ -147,18 +162,15 @@ export interface CompactSessionRangeParams extends CompactSessionParams {
  * context (a compaction may already have folded it away), and
  * `invalid_config` when a boundary would split a tool call from its result.
  * `null` when the span holds nothing worth summarising; nothing is appended
- * then. Refused while a turn is active (`TurnInProgressError`).
+ * then except to close an interrupted turn when explicitly requested.
  */
 export async function compactSessionRange(
 	params: CompactSessionRangeParams,
 ): Promise<CompactionResult | null> {
-	const { sessionId, locator = {}, from, until, hooks, ...input } = params
+	const { sessionId, locator = {}, from, until, hooks, abandonInterrupted, ...input } = params
 	const log = await locateSessionLog(sessionId, locator)
 	return withSessionLease(log, locator.lease, async (lease) => {
-		const active = await log.activeTurn({ lease })
-		if (active) {
-			throw new TurnInProgressError({ sessionId, activeTurnId: active.turnId, state: active.state })
-		}
+		await prepareCompaction(log, lease, abandonInterrupted)
 		// One summary at a time: a pass asked for between turns stops one being prepared.
 		const store = precomputeStoreFor(sessionId)
 		const owed = [...store.drainUnbooked(), ...(await store.cancel())]
@@ -213,6 +225,29 @@ export async function compactSessionRange(
 			})
 			return result
 		})
+	})
+}
+
+/** Check and close an interrupted turn under the same lease used for compaction. */
+async function prepareCompaction(
+	log: SessionLog,
+	lease: SessionLease,
+	abandonInterrupted?: boolean,
+): Promise<void> {
+	const active = await log.activeTurn({ lease })
+	if (!active) return
+	if (active.state === 'interrupted' && abandonInterrupted) {
+		await log.abandonTurn(
+			lease,
+			active.turnId,
+			'The reply was interrupted before manual compaction.',
+		)
+		return
+	}
+	throw new TurnInProgressError({
+		sessionId: log.sessionId,
+		activeTurnId: active.turnId,
+		state: active.state,
 	})
 }
 
