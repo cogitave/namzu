@@ -4248,7 +4248,7 @@ app as a page in another browser.
   new tabs and open ones keep what they have.
 - Every permission a page can ask for (camera, microphone, notifications, location, a device) is denied, and a
   download is refused.
-- `window.open` and links that ask for a new window open a tab in this pane, never a window.
+- `window.open` and links that ask for a new window open a tab in this pane, never a window. For a person's tab the new tab is the popup itself (it keeps `window.opener`, the form a page posts into it and an empty `window.open('')` the page points at its provider afterwards), so a sign-in with an outside provider (Google, a government portal) completes and the popup's `window.close()` closes its tab. The address is checked before the tab is made: only `http` and `https` (and a work-folder file) open. An agent's popup still opens a separate agent tab.
 - A `file:` address is allowed only inside the conversation's work folder (`src/main/browser-address.ts`, tested
   in `browser-address.test.ts`). The rule holds for an address typed, a link, a redirect, and a script, style or
   image the page asks for. Dots in a path are resolved first and a drive's case is ignored on Windows, so
