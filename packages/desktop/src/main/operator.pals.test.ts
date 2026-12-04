@@ -767,9 +767,14 @@ it('rejects foreign Pal frames and keeps reused permission wire ids owned by the
 		expect(events).toHaveLength(count)
 		expect((await owner.openConversation(projectA.project.id, a.id)).thread).toEqual(beforeA.thread)
 		expect((await owner.openConversation(projectB.project.id, b.id)).thread).toEqual(beforeB.thread)
+		// Nobody was asked, so the model is told the request was not shown, not that someone refused.
+		const unshownRejection = {
+			outcome: 'reject',
+			feedback: expect.stringContaining('could not be shown'),
+		}
 		expect(transport.answers).toEqual([
-			{ cwd: pal.workspace, id: 'foreign-A', result: { outcome: 'reject' } },
-			{ cwd: other.workspace, id: 'foreign-B', result: { outcome: 'reject' } },
+			{ cwd: pal.workspace, id: 'foreign-A', result: unshownRejection },
+			{ cwd: other.workspace, id: 'foreign-B', result: unshownRejection },
 		])
 
 		clientA.emit('frame', updateFrame(a.id, 'Owned answer A'))

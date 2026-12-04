@@ -402,7 +402,7 @@ export class ACPServer {
 				if (this.pending.get(id) === entry && !this.stopped && turn?.aborted === false)
 					void this.send({
 						jsonrpc: '2.0',
-						method: '$/cancel_request',
+						method: ACP_CLIENT_NOTIFICATIONS.CANCEL_REQUEST,
 						params: { requestId: id },
 					}).catch(() => {})
 				const reason =

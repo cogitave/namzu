@@ -5,6 +5,10 @@ import { type ToolContext, generateTurnId } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PermissionMode } from '../../permissions/mode.js'
+import {
+	PLAN_CLOSED_BY_MESSAGE,
+	planApprovalClosedByMessage,
+} from '../../tui/message-closes-ask.js'
 import type { PlanApprovalAnswer, PlanApprovalFn } from '../approval.js'
 import { buildExitPlanModeTool } from '../exit-plan-mode-tool.js'
 
@@ -142,5 +146,47 @@ describe('exit_plan_mode', () => {
 				},
 			),
 		).toMatchObject({ visibility: 'hidden' })
+	})
+})
+
+describe('a message written while the plan waits for approval, through the real tool', () => {
+	it('closes the plan box, leaves plan mode as it was, and tells the model nobody decided', async () => {
+		writeFileSync(planPath, '# Plan\n\nDo the thing.')
+		let arrive: () => void = () => {}
+		const message = new Promise<void>((resolve) => {
+			arrive = resolve
+		})
+		let boxSignal: AbortSignal | undefined
+		let shown: () => void = () => {}
+		const boxShown = new Promise<void>((resolve) => {
+			shown = resolve
+		})
+		const box: PlanApprovalFn = (_request, signal) =>
+			new Promise(() => {
+				boxSignal = signal
+				shown()
+			})
+		const t = tool({ ask: planApprovalClosedByMessage(box, () => message) })
+		const running = t.execute({}, context())
+		// The plan file is read first; the box is up once it has been handed its signal.
+		await boxShown
+		expect(boxSignal?.aborted).toBe(false)
+		arrive()
+		const result = await running
+		expect(boxSignal?.aborted).toBe(true)
+		expect(result.success).toBe(false)
+		expect(result.data).toEqual({ outcome: 'keep-planning' })
+		expect(result.error).toContain(PLAN_CLOSED_BY_MESSAGE)
+		expect(result.error).not.toMatch(/did not approve the plan yet and has not said/)
+	})
+
+	it('shows nothing when the message was already waiting', async () => {
+		writeFileSync(planPath, '# Plan')
+		const box = vi.fn<PlanApprovalFn>()
+		const result = await tool({
+			ask: planApprovalClosedByMessage(box, () => Promise.resolve()),
+		}).execute({}, context())
+		expect(box).not.toHaveBeenCalled()
+		expect(result.error).toContain(PLAN_CLOSED_BY_MESSAGE)
 	})
 })

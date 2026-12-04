@@ -69,8 +69,7 @@ on the plan, so the plan was neither approved nor turned down. Their message
 follows; carry on from it, and ask for approval again when the plan is ready."
 Over ACP, `AcpPermissionRequest.signal` carries the close and the server sends
 `$/cancel_request` with the request's id so the client takes the card down.
-A question has no deadline (the owner's earlier rule stands); only a message or a
-stop ends its wait. Code: `packages/sdk/src/runtime/query/review-policy.ts`
+A question has no deadline; only a message or a stop ends its wait. Code: `packages/sdk/src/runtime/query/review-policy.ts`
 (`askUntilMessage`), `packages/cli/src/tui/message-closes-ask.ts`.
 
 ## Durable source contract

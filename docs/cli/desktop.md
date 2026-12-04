@@ -5011,7 +5011,10 @@ and nothing the model said about its action.
   the call did not run. Nobody refused it, so this is not the user's decision. The message follows; ask again
   if the action is still needed.]"), and the message follows it. A question card closes the same way and the
   model is told to talk the question over with the person. Ctrl+Enter and Tab still hold the message for after
-  the reply, and neither answers the card.
+  the reply, and neither answers the card. A send that cannot reach the running reply (an
+  engine that takes no new message while it works, a Pal, a message with attachments) is queued behind it and
+  the card stays until it is answered; there the empty bar reads "Waiting for you. A message here queues; the
+  request stays open." and the queued row says "After this reply. The request above stays open until you answer it".
 - **The turn in flight is one line**: the working mark (four dots, still while the turn waits for the person, lit in turn while it runs),
   the step in the kernel's words ("Waiting to edit session.ts", "Waiting to run command", "Running pwd", or the
   stage, "Thinking"), the elapsed time and a chevron. The work, with every action's row, is behind the chevron; if an

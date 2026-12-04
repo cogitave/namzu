@@ -2431,15 +2431,18 @@ export function App({
 	// A conversation that is waiting on an event it has not got is read again from main, which holds
 	// the whole row: the snapshot says which number it follows, the waiting events go on top of it.
 	const reconciling = useRef(new Set<string>())
+	// What a conversation's row looked like when it was last read without closing its gap, so the same
+	// gap is not read again in a loop; a new event or a closed gap changes it.
+	const reconcileMark = useRef(new Map<string, string>())
 	const reconcileThread = useCallback(
-		(id: string) => {
-			if (!api || reconciling.current.has(id) || removedConversations.current.has(id)) return
+		(id: string): boolean => {
+			if (!api || reconciling.current.has(id) || removedConversations.current.has(id)) return false
 			// A conversation being opened is read whole by the open itself.
-			if (snapshotRead.current?.sessionId === id || openFlights.current.has(id)) return
+			if (snapshotRead.current?.sessionId === id || openFlights.current.has(id)) return false
 			const projectId = catalogueRows.current.conversations.find(
 				(item) => item.id === id,
 			)?.projectId
-			if (!projectId) return
+			if (!projectId) return false
 			reconciling.current.add(id)
 			void api
 				.openConversation(projectId, id)
@@ -2455,15 +2458,12 @@ export function App({
 							messages: history.messages,
 							partial: history.partial,
 						}
+						// Main's snapshot may not have reached the events kept waiting: they stay, none above the
+						// snapshot's number is dropped, and the next event for the conversation reads again.
 						const rebased = rebase(
 							fresh.revision >= current.revision ? fresh : current,
 							current.held,
 						)
-						// Main did not move past what this window had: more waiting would never end.
-						if (hasGap(rebased) && snapshot.revision <= current.revision) {
-							const { held: _held, ...settled } = rebased
-							return { ...all, [id]: settled }
-						}
 						return { ...all, [id]: rebased }
 					})
 				})
@@ -2471,13 +2471,22 @@ export function App({
 				.finally(() => {
 					reconciling.current.delete(id)
 				})
+			return true
 		},
 		[api],
 	)
 	const reconcileRef = useRef(reconcileThread)
 	reconcileRef.current = reconcileThread
 	useEffect(() => {
-		for (const [id, thread] of Object.entries(threads)) if (hasGap(thread)) reconcileThread(id)
+		for (const [id, thread] of Object.entries(threads)) {
+			if (!hasGap(thread)) {
+				reconcileMark.current.delete(id)
+				continue
+			}
+			const mark = `${thread.revision}:${thread.held?.map((item) => item.revision).join(',')}`
+			if (reconcileMark.current.get(id) === mark) continue
+			if (reconcileThread(id)) reconcileMark.current.set(id, mark)
+		}
 	}, [threads, reconcileThread])
 	useEffect(() => {
 		if (!api) {

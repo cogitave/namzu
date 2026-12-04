@@ -137,3 +137,21 @@ it('counts only what the transcript applies', () => {
 	expect(isInRow({ kind: 'usage', sessionId: 's' })).toBe(true)
 	expect(isInRow({ kind: 'conversation-removed', sessionId: 's' } as DesktopEvent)).toBe(false)
 })
+
+it('keeps an event above the snapshot’s number waiting instead of dropping it', () => {
+	const main = row.reduce((thread, event) => applyOrdered(thread, event), emptyThread())
+	// The window got events 1-2, missed 3, and holds 4-5; a snapshot that only reaches 2 changes nothing.
+	let window = applyOrdered(
+		applyOrdered(emptyThread(), row[0] as DesktopEvent),
+		row[1] as DesktopEvent,
+	)
+	window = applyOrdered(applyOrdered(window, row[3] as DesktopEvent), row[4] as DesktopEvent)
+	expect(window.held?.map((event) => event.revision)).toEqual([4, 5])
+	const stale = rebase(window, window.held)
+	expect(stale.revision).toBe(2)
+	expect(stale.held?.map((event) => event.revision)).toEqual([4, 5])
+	// Once the snapshot reaches the missing number, the waiting events apply on top of it.
+	const upToDate = rebase({ ...window, revision: 3, held: undefined }, window.held)
+	expect(upToDate.revision).toBe(main.revision >= 5 ? 5 : upToDate.revision)
+	expect(hasGap(upToDate)).toBe(false)
+})

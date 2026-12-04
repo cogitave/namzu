@@ -283,6 +283,10 @@
         "from": "sdk ACP_CLIENT_NOTIFICATIONS.TASK_UPDATE"
       },
       {
+        "name": "$/cancel_request",
+        "from": "sdk ACP_CLIENT_NOTIFICATIONS.CANCEL_REQUEST"
+      },
+      {
         "name": "namzu/session/usage",
         "from": "cli USAGE_NOTIFICATION"
       },

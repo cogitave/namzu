@@ -168,3 +168,33 @@ flow(
 		assert.equal(await w.page.getByText("Never reached.").count(), 0, "the reply did not go on");
 	},
 );
+
+flow(
+	"a message written while the computer use question is open closes it, turns nothing on, and is not remembered as a no",
+	{
+		providers: [{ id: "anthropic", model: "claude-sonnet-5-5" }],
+		messagesRules: [
+			{
+				match: /turn it on/i,
+				steps: [
+					{ tool: "request_computer_use", args: { reason: "I need to read a window on your screen." } },
+					{ text: "Talking it over first." },
+				],
+			},
+		],
+	},
+	async (w) => {
+		await send(w, "Please turn it on");
+		await expect(question(w)).toContainText("Turn on computer use?", { timeout: T });
+		await write(w, "Not sure yet, what would it see?");
+		await expect(question(w)).toHaveCount(0, { timeout: T });
+		await expect(w.page.getByText("Talking it over first.").first()).toBeVisible({ timeout: T });
+		await expect
+			.poll(() => JSON.stringify(w.messages.requests.at(-1)?.messages ?? []), { timeout: T })
+			.toContain("Not sure yet, what would it see?");
+		assert.equal(existsSync(join(w.home, "config.yaml")), false, "nothing was written to the person's settings");
+		const sent = JSON.stringify(w.messages.requests.at(-1).messages);
+		assert.match(sent, /has not decided about computer use/);
+		assert.doesNotMatch(sent, /said no to computer use/);
+	},
+);

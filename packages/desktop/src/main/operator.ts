@@ -602,6 +602,10 @@ function validHandoff(value: unknown): value is DesktopTurnHandoff {
 	)
 }
 
+/** What the model is told when a request for a call could not be put in front of the person. */
+const NOT_SHOWN_FEEDBACK =
+	"[Tool call not completed: the approval request for this call could not be shown, so the call did not run. Nobody refused it, so this is not the user's decision. Ask again if the action is still needed.]"
+
 export class Operator {
 	private readonly communication: PalCommunicationManager
 	private communicationScope(sessionId: string, palId: string) {
@@ -8033,7 +8037,11 @@ export class Operator {
 						this.operatorComputers.has(session.view.palId))) ||
 				!Array.isArray(params.toolCalls)
 			) {
-				project.client.answer(frame.id, { outcome: 'reject' })
+				// Nobody was asked, so the model is not told anyone refused.
+				project.client.answer(frame.id, {
+					outcome: 'reject',
+					feedback: NOT_SHOWN_FEEDBACK,
+				})
 				return
 			}
 			const calls = readPermissionCalls(params.toolCalls)

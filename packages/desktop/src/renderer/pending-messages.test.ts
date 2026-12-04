@@ -33,6 +33,17 @@ it('lists what was sent into the reply first, then what waits for it, in order',
 	expect(result.hold).toBeUndefined()
 })
 
+it('says a queued message leaves the open request open', () => {
+	const open = { id: 'p', tool: 'write' } as never
+	const waiting = pendingMessages({ ...thread({ queuedItems: [item('q1')] }), permissions: [open] })
+	expect(waiting.rows.map((row) => row.note)).toEqual([
+		'After this reply. The request above stays open until you answer it',
+	])
+	expect(
+		pendingMessages({ ...thread({ queuedItems: [item('q1')] }), permissions: [] }).rows[0]?.note,
+	).toBe('After this reply')
+})
+
 it('drops a delivered message, says an unconfirmed one is unconfirmed, and shows no steer once settled', () => {
 	expect(
 		pendingMessages(thread({ liveInputs: [live('a', 'delivered'), live('b', 'unknown')] })).rows,

@@ -114,7 +114,9 @@ export function composerPlaceholder(input: {
 	if (input.cliMode) return `Optional first message for ${input.cliLabel} in a terminal`
 	if (input.editableQueued && !input.hasDraft) return 'Press ↑ to edit queued messages'
 	if (input.waitingOnPerson && !input.hasDraft)
-		return 'Waiting for you. A message here closes the request.'
+		return input.liveInputSupported
+			? 'Waiting for you. A message here closes the request.'
+			: 'Waiting for you. A message here queues; the request stays open.'
 	if (input.running)
 		return input.liveInputSupported
 			? `${queueModifierName(input.mac)}+Enter to queue`
