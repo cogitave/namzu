@@ -7,14 +7,14 @@
     "node": ">=20.0.0"
   },
   "type": "module",
-  "homepage": "https://github.com/cogitave/namzu#readme",
+  "homepage": "https://github.com/bahadirarda/namzu#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cogitave/namzu.git",
+    "url": "git+https://github.com/bahadirarda/namzu.git",
     "directory": "packages/providers/openrouter"
   },
   "bugs": {
-    "url": "https://github.com/cogitave/namzu/issues"
+    "url": "https://github.com/bahadirarda/namzu/issues"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
