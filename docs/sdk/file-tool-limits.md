@@ -144,6 +144,11 @@ The reason codes (`text_not_found`, `not_unique`) are unchanged. A `not_unique` 
 
 **A batch names every failing hunk.** All hunks are tried, and one error lists each that does not apply (`edits[1] of 3: ...`, `edits[2] of 3: ...`) followed by one `Nothing was written` line. The write is still all or nothing. A hunk after a failed one is judged against the file as that failed hunk left it, unchanged.
 
+### File permissions
+
+On the host and in a local sandbox, `edit`, `write`, and `notebook_edit` return a permission error when the file is read-only.
+The file contents and mode stay intact. Successful updates preserve the existing mode.
+
 ### One shape per call
 
 An `edit` call is a single edit (`old_string` and `new_string`, or `insertLine` and `new_string`) or a batch
