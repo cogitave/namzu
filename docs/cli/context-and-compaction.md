@@ -41,9 +41,12 @@ result keeps its saved-file line with the sentence that says how to read it (the
 The SDK spills large arrays to `tool-results/` and the
 session index covers each textual part. Raw record consumers must iterate
 `messages`; use the returned `seq` and `part` when reading search matches. It
-adds no assistant answer, checkpoint or turn, and is refused while a turn is
-active. Verifier usage, if any,
-remains in the compaction result shown by the UI.
+adds no assistant answer, checkpoint or turn. If the reopened conversation has
+an interrupted reply whose writer is gone, manual compaction closes that turn
+and preserves its recorded messages. Running and paused replies block manual
+compaction and the CLI reports their state. Idle compaction leaves interrupted
+replies available for recovery. Verifier usage, if any, remains in the
+compaction result shown by the UI.
 
 What the transcript shows is deliberately short. While
 a pass runs, the live area says `Compacting conversation…` with the spinner and

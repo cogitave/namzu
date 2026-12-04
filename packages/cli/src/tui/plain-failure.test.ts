@@ -1,4 +1,4 @@
-import { NamzuError } from '@namzu/sdk'
+import { NamzuError, TurnInProgressError } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -39,6 +39,24 @@ describe('a failure the app hit itself', () => {
 		})
 		expect(explainFailure(eacces, 'Could not save the name.', false)).toBe(
 			'Could not save the name. Namzu does not have permission to write its files.',
+		)
+	})
+
+	it.each([
+		['running', 'Another reply is still running in this conversation.'],
+		['paused', 'A reply is paused. Resume it with /resume, or close it with /abandon.'],
+		[
+			'interrupted',
+			'The previous reply was interrupted. Resume it with /resume, or close it with /abandon.',
+		],
+	] as const)('explains a %s reply during manual compaction', (state, cause) => {
+		const error = new TurnInProgressError({
+			sessionId: 'session' as TurnInProgressError['sessionId'],
+			activeTurnId: 'turn' as TurnInProgressError['activeTurnId'],
+			state,
+		})
+		expect(explainFailure(error, 'Couldn’t summarise the conversation.', false)).toBe(
+			`Couldn’t summarise the conversation. ${cause}`,
 		)
 	})
 
