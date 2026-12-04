@@ -269,6 +269,53 @@ test("a short window gives up the starters, then the heading steps down; the col
 	}
 });
 
+test("the column follows a window that shrinks in the same frame the pane grid appears, with no frame at the old width", { timeout: 280000 }, async () => {
+	const w = await createWorld({ tabs: "hidden", rules: RULES });
+	let failed = true;
+	try {
+		await launch(w);
+		await openProject(w);
+		await expect(w.page.locator(".starter-actions button")).toHaveCount(3, { timeout: T });
+		await size(w, 1280, 820);
+		await settled(w);
+		// The pane grid mounts after the first conversation is listed and tells the workspace its mode. Take
+		// that state away, let the layout rest at 1280, then give it back while the window shrinks.
+		await w.page.evaluate(() => {
+			const main = document.querySelector(".workspace");
+			delete main.dataset.paneMode;
+			main.style.removeProperty("--pane-reserved");
+		});
+		await settled(w);
+		await w.page.evaluate(() => {
+			document.querySelector(".workspace").dataset.paneMode = "none";
+		});
+		await size(w, 900, 820);
+		// Every frame from the first one the page draws at 900: the conversation is as wide as the main area.
+		const frames = await w.page.evaluate(
+			() =>
+				new Promise((resolve) => {
+					const out = [];
+					const tick = () => {
+						const main = document.querySelector(".workspace").getBoundingClientRect();
+						const stage = document.querySelector(".chat-stage").getBoundingClientRect();
+						const box = document.querySelector('[data-slot="composer-host"]').getBoundingClientRect();
+						out.push({ main: main.width, stage: stage.width, boxX: box.left - main.left });
+						if (out.length < 20) requestAnimationFrame(tick);
+						else resolve(out);
+					};
+					tick();
+				}),
+		);
+		for (const [i, f] of frames.entries()) {
+			assert.equal(f.stage, f.main, `frame ${i}: the conversation is as wide as the main area`);
+			assert.equal(f.boxX, 32, `frame ${i}: the box is 32 from the main area's left edge`);
+		}
+		failed = false;
+	} finally {
+		await dispose(w, { failed });
+	}
+});
+
 test("the home heading does not move when the box grows", { timeout: 280000 }, async () => {
 	const w = await createWorld({ tabs: "hidden", rules: RULES, files: { "notes.txt": "some notes\n" } });
 	let failed = true;
