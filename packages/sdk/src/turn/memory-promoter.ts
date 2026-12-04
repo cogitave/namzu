@@ -88,6 +88,25 @@ function knowledge(
 	return out
 }
 
+const TITLE_MAX = 80
+
+/**
+ * A record's title from what it holds: its first claim, in the order the
+ * sections are rendered. The turn's task is the session's first message and
+ * is the same for every record the session writes, so it names none of them.
+ * A candidate with no usable claim falls back to the turn id.
+ */
+function titleOf(
+	candidate: SessionMemoryCandidate,
+	sections: readonly (readonly [string, readonly string[]])[],
+): string {
+	const first = sections[0]?.[1][0]?.replace(/\s+/g, ' ').trim()
+	if (!first) return `Turn ${candidate.turnId}`
+	return first.length <= TITLE_MAX
+		? first
+		: `${first.slice(0, TITLE_MAX - 1).replace(/[\uD800-\uDBFF]$/, '')}…`
+}
+
 /** Carry actual claims into search results, with their category attribution. */
 function summarize(sections: readonly (readonly [string, readonly string[]])[]): string {
 	const text = sections.map(([heading, items]) => `${heading}: ${items[0]}`).join('; ')
@@ -96,6 +115,7 @@ function summarize(sections: readonly (readonly [string, readonly string[]])[]):
 
 function render(
 	candidate: SessionMemoryCandidate,
+	title: string,
 	sections: readonly (readonly [string, readonly string[]])[],
 ): string {
 	const body = sections.map(
@@ -116,7 +136,7 @@ function render(
 	if (candidate.files.length > 0) {
 		body.push(`## Files touched\n\n${candidate.files.map((f) => `- ${f}`).join('\n')}`)
 	}
-	return `# ${candidate.task}\n\n${body.join('\n\n')}\n`
+	return `# ${title}\n\n${body.join('\n\n')}\n`
 }
 
 /**
@@ -155,10 +175,11 @@ export function createMemoryPromoter(options: MemoryPromoterOptions): PromoteMem
 		)
 			return
 
+		const title = titleOf(candidate, sections)
 		await options.store.create({
-			title: candidate.task.trim() || `Turn ${candidate.turnId}`,
+			title,
 			summary: summarize(sections),
-			content: render(candidate, sections),
+			content: render(candidate, title, sections),
 			tags: [...tags, knowledgeTag],
 			type: 'project',
 			format: 'markdown',
