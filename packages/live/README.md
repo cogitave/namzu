@@ -18,8 +18,8 @@ generated: { by: human:bahadirarda, at: 2026-08-31T00:00:00Z }
 **Namzu-native live sessions with caller-owned media drivers.**
 
 [![npm](https://img.shields.io/npm/v/@namzu/live.svg)](https://www.npmjs.com/package/@namzu/live)
-[![build](https://github.com/cogitave/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/cogitave/namzu/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[![build](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
 
 [Install](#install) · [Compose a live session](#compose-a-live-session) · [Session-owned handles](#session-owned-handles) · [Boundaries](#boundaries)
 
@@ -174,7 +174,7 @@ refused.
 
 ## Documentation
 
-- [Namzu docs](https://github.com/cogitave/namzu/tree/main/docs)
+- [Namzu docs](https://github.com/bahadirarda/namzu/tree/main/docs)
 
 ## License
 
