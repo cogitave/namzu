@@ -382,9 +382,7 @@ class ExternalJobChild implements JobChild {
 		stderr: new Set<(data: string) => void>(),
 	}
 	private readonly errors = new Set<(error: Error) => void>()
-	private readonly closes = new Set<
-		(code: number | null, signal: NodeJS.Signals | null) => void
-	>()
+	private readonly closes = new Set<(code: number | null, signal: NodeJS.Signals | null) => void>()
 	readonly stdout: JobPipe = {
 		on: (_event, listener) => {
 			this.data.stdout.add(listener)
