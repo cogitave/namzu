@@ -9,6 +9,7 @@ import {
 	MEMORY_PREVIEW_MAX_LINES,
 	renderMemoryReport,
 	renderStoredMemorySection,
+	renderWaitingClaims,
 } from './presentation.js'
 import { memoryFilePath, projectMemoryFilePath, userFilePath } from './store.js'
 
@@ -98,5 +99,18 @@ describe('renderStoredMemorySection', () => {
 
 	it('is null when nothing is stored', () => {
 		expect(renderStoredMemorySection('/state/memory', none, none)).toBeNull()
+	})
+})
+
+describe('renderWaitingClaims', () => {
+	it('says how many claims wait, why, and how to name a small model', () => {
+		const none = renderWaitingClaims(1, 'no side model')
+		expect(none).toContain('1 claim learned in recent turns is waiting for a small model')
+		expect(none).toContain('no small model is set')
+		expect(none).toContain('smallModel')
+		const main = renderWaitingClaims(4, 'main route')
+		expect(main).toContain('4 claims')
+		expect(main).toContain('are waiting')
+		expect(main).toContain('conversation’s own model')
 	})
 })
