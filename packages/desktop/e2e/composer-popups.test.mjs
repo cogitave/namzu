@@ -258,6 +258,7 @@ function flow(name, body, options = {}) {
 			models: options.models ?? ["gpt-5.6-luna", "gpt-6-luna"],
 			model: options.model ?? "gpt-5.6-luna",
 			pathPrefix: bin,
+			...(options.electronArgs ? { electronArgs: options.electronArgs } : {}),
 			rules: [{ match: /hello/i, steps: [{ text: "Hello there." }] }],
 		});
 		let failed = true;
@@ -423,4 +424,182 @@ flow(
 		}
 	},
 	{ models: MANY.map((n) => `gpt-${n}`), model: "gpt-8", codex: ENGINE_FAKE_CODEX },
+);
+
+// A popup opens next to the control that opened it, on every frame it is on screen: never at the top of
+// the window first and sliding down. A recorder runs on each animation frame from before the click and
+// keeps the popup's box against the trigger's, so a frame placed wrong is seen even when the popup has
+// settled by the time a test could look.
+function startRecording() {
+	window.__frames = [];
+	const trigger = () => document.querySelector(".model-picker-trigger");
+	const tick = () => {
+		const popup = document.querySelector('[data-slot="popover-popup"][aria-label="Model picker"]');
+		const t = trigger()?.getBoundingClientRect();
+		if (popup && t) {
+			const p = popup.getBoundingClientRect();
+			window.__frames.push({ popup: { top: p.top, bottom: p.bottom, left: p.left, right: p.right }, trigger: { top: t.top, bottom: t.bottom, left: t.left, right: t.right }, viewport: window.innerHeight });
+		}
+		window.__recording = requestAnimationFrame(tick);
+	};
+	window.__recording = requestAnimationFrame(tick);
+}
+
+/** The popup sits above or below the trigger, never farther than its own height plus a margin from it. */
+function assertNextToTrigger(frames, label) {
+	assert.ok(frames.length > 0, `${label}: the popup was seen`);
+	for (const [index, f] of frames.entries()) {
+		const gapAbove = f.trigger.top - f.popup.bottom;
+		const gapBelow = f.popup.top - f.trigger.bottom;
+		const near = (gap) => gap >= -1 && gap <= 24;
+		assert.ok(
+			near(gapAbove) || near(gapBelow),
+			`${label}: frame ${index} of ${frames.length} puts the popup at ${f.popup.top.toFixed(0)}..${f.popup.bottom.toFixed(0)} for a trigger at ${f.trigger.top.toFixed(0)}..${f.trigger.bottom.toFixed(0)}`,
+		);
+	}
+}
+
+async function openAndRecord(w, label) {
+	await expect(async () => {
+		await w.page.keyboard.press("Escape");
+		await expect(w.page.locator(POPUP)).toHaveCount(0, { timeout: 1000 });
+	}).toPass({ timeout: T });
+	await w.page.evaluate(startRecording);
+	await MODEL_TRIGGER(w.page).click();
+	await expect(w.page.getByRole("dialog", { name: "Model picker" })).toBeVisible({ timeout: T });
+	await expect(w.page.locator(POPUP).last()).not.toContainText(/Loading|Checking/, { timeout: T });
+	await w.page.evaluate(settled);
+	const frames = await w.page.evaluate(() => {
+		cancelAnimationFrame(window.__recording);
+		return window.__frames;
+	});
+	if (process.env.DEBUG_POPUPS) console.log(label, frames.length, JSON.stringify(frames.slice(0, 6)));
+	assertNextToTrigger(frames, label);
+}
+
+flow("the model popup opens next to its trigger on the first frame, on the home screen", async (w) => {
+	await openAndRecord(w, "first open");
+	for (const [width, zoom] of [[900, 1.5], [1440, 1]]) {
+		await resize(w, width, zoom);
+		await openAndRecord(w, `after resize to ${width}px x${zoom}`);
+	}
+	await setAppearance(w, "light");
+	await openAndRecord(w, "after a theme change");
+});
+
+flow(
+	"the model popup opens next to its trigger on the first frame, in a conversation",
+	async (w) => {
+		await send(w, "hello");
+		await expect(w.page.getByText("Hello there.")).toBeVisible({ timeout: T });
+		await openAndRecord(w, "conversation first open");
+		await openAndRecord(w, "conversation second open");
+	},
+	{ model: "gpt-6-luna" },
+);
+
+const LONG_LIST = Array.from({ length: 40 }, (_, i) => `gpt-${40 - i}`);
+flow(
+	"the model popup, with a long model list in a short window, opens next to its trigger on every frame",
+	async (w) => {
+		for (const [width, height, zoom] of [[1100, 560, 1], [900, 480, 1.25], [1100, 700, 1.5]]) {
+			await w.app.evaluate(
+				({ BrowserWindow }, [wide, high, factor]) => {
+					for (const win of BrowserWindow.getAllWindows()) {
+						win.setSize(wide, high);
+						win.webContents.setZoomFactor(factor);
+					}
+				},
+				[width, height, zoom],
+			);
+			await expect
+				.poll(() => w.page.evaluate(([h, f]) => Math.abs(window.innerHeight - Math.round(h / f)) <= 40, [height, zoom]), { timeout: T })
+				.toBe(true);
+			await openAndRecord(w, `long list ${width}x${height} x${zoom}`);
+		}
+	},
+	{ models: LONG_LIST, model: "gpt-40" },
+);
+
+// Windows laptops draw at 125, 150 and 175 percent. The window's own device scale factor rounds layout
+// to device pixels, which a page zoom does not; the popup is measured under each.
+for (const scale of [1.25, 1.5, 1.75]) {
+	flow(
+		`the model popup opens next to its trigger on every frame at a ${scale * 100} percent display scale`,
+		async (w) => {
+			await openAndRecord(w, `scale ${scale} home`);
+			await resize(w, 1000, 1);
+			await openAndRecord(w, `scale ${scale} resized`);
+		},
+		{ electronArgs: [`--force-device-scale-factor=${scale}`] },
+	);
+}
+
+// A slow machine paints late and lays out late; the popup must still never be drawn anywhere but next to
+// its trigger. The page runs at one eighth of its speed while the popup opens, on first start and again.
+flow("the model popup opens next to its trigger on every frame while the page runs eight times slower", async (w) => {
+	const cdp = await w.page.context().newCDPSession(w.page);
+	await cdp.send("Emulation.setCPUThrottlingRate", { rate: 8 });
+	try {
+		await openAndRecord(w, "slow first open");
+		await resize(w, 900, 1.25);
+		await openAndRecord(w, "slow open after a resize");
+	} finally {
+		await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+	}
+});
+
+// The landing composer sits in the middle of the window and moves to the bottom when a message is sent,
+// and a new conversation brings it back (the model control is off while a reply runs, so only the way back is opened into). A popup opened while it is still moving is placed for where the
+// trigger is then, and must follow it.
+async function openWhileMoving(w, label, act) {
+	await expect(async () => {
+		await w.page.keyboard.press("Escape");
+		await expect(w.page.locator(POPUP)).toHaveCount(0, { timeout: 1000 });
+	}).toPass({ timeout: T });
+	await w.page.evaluate(startRecording);
+	await act();
+	await MODEL_TRIGGER(w.page).click({ force: true });
+	await expect(w.page.getByRole("dialog", { name: "Model picker" })).toBeVisible({ timeout: T });
+	await expect(w.page.locator(POPUP).last()).not.toContainText(/Loading|Checking/, { timeout: T });
+	// Both boxes hold still for a run of frames before the recording stops.
+	await w.page.evaluate(
+		() =>
+			new Promise((done) => {
+				let last = "";
+				let same = 0;
+				const frame = () => {
+					const f = window.__frames[window.__frames.length - 1];
+					const now = f ? JSON.stringify(f) : "";
+					same = now && now === last ? same + 1 : 0;
+					last = now;
+					if (same >= 20) done(true);
+					else requestAnimationFrame(frame);
+				};
+				requestAnimationFrame(frame);
+			}),
+	);
+	const frames = await w.page.evaluate(() => {
+		cancelAnimationFrame(window.__recording);
+		return window.__frames;
+	});
+	assertNextToTrigger(frames, label);
+	const last = frames[frames.length - 1];
+	assert.ok(
+		last.trigger.top - last.popup.bottom >= -1 && last.trigger.top - last.popup.bottom <= 24 || last.popup.top - last.trigger.bottom >= -1,
+		`${label}: the popup ends next to its trigger`,
+	);
+}
+
+flow(
+	"the model popup follows its trigger when opened right after a new conversation brings the composer back to the middle",
+	async (w) => {
+		await send(w, "hello");
+		await expect(w.page.getByText("Hello there.")).toBeVisible({ timeout: T });
+		await expect(w.page.getByRole("button", { name: "Stop" })).toHaveCount(0, { timeout: T });
+		await openWhileMoving(w, "right after new conversation", async () => {
+			await w.page.getByRole("button", { name: "New conversation tab" }).click();
+		});
+	},
+	{ model: "gpt-6-luna" },
 );
