@@ -252,7 +252,8 @@ Read access therefore also requires permission to create and remove the lock.
 
 `lockTimeoutMs` defaults to 10,000 and must be a positive safe integer. It bounds
 waiting to acquire a busy lock, not the duration of the operation after acquiring
-it. An occupied symlink or non-regular lock file is refused.
+it. A sharing error while reading an occupied regular lock file also uses
+that wait bound. An occupied symlink or non-regular lock file is refused.
 
 A lock left behind by a process that died is recovered automatically, and only
 when its owner is provably gone. The owner record holds the pid, a token, the
