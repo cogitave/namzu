@@ -14314,6 +14314,19 @@ function AppBody({
 		void selectModelIntent(query)
 	}
 
+	const modelCompletionProvider = detected.find((item) => item.entry.id === currentProvider)
+	const loadModelArguments = useCallback(
+		async (signal: AbortSignal): Promise<readonly string[]> => {
+			if (!modelCompletionProvider) return []
+			const { entry, apiKey } = modelCompletionProvider
+			const listing = await describeProviderModels(entry.id, modelCompletionProvider, signal)
+			return listing.kind === 'ok'
+				? listing.models.filter(({ id }) => canSelectModel(entry, apiKey, id)).map(({ id }) => id)
+				: []
+		},
+		[modelCompletionProvider],
+	)
+
 	/**
 	 * `/model` with a reply in progress: a panel beside the stream listing the
 	 * current provider's models, not the full-screen chooser that would hide it.
@@ -21564,6 +21577,8 @@ function AppBody({
 										onStopAllAgents={requestStopAllAgents}
 										railFocused={railFocus !== null}
 										userCommands={userCommands}
+										slashServers={session?.mcpConnected.map(({ name }) => name) ?? []}
+										loadModelArguments={loadModelArguments}
 										builtins={listedCommands(hostCommands, slashCtx).map((command) => ({
 											...command,
 											description: command.unavailable?.(slashCtx) ?? command.description,
