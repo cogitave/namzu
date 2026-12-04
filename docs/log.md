@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-04
+- **Update** [Desktop](cli/desktop.md): a reply stopped by closing Namzu says "Stopped because Namzu was closed." also when the app exited before anything recorded the turn's end (`interrupted`). `.changeset/desktop-close-during-reply-says-why.md`.
 - **Update** [Hook events](sdk/hooks.md#running-hooks-where-a-host-keeps-its-tools): `ShellHookOptions.execute` runs every command hook through a caller's executor with no host child process and no host environment, `ShellHookOptions.restrictVerdicts` drops the answers that widen (allow, updatedInput, retry, elicitation answers), and a hooks module can be refused for declaring process, file, store, network or environment capabilities (`refuseCapabilities`) or served by a host's own bridge (`bridge`, with `HOOK_WORKER_SOURCE`, `workerTransport` and `createCapabilityBridge` exported). `.changeset/sdk-hooks-run-through-an-executor.md`.
 
 ## 2026-12-03
