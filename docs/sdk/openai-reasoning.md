@@ -79,10 +79,12 @@ behavior, not account access or the backend's execution strategy for a level.
 
 On OpenAI's own host (no `baseURL`, or `api.openai.com`), the Chat Completions
 driver sends the caller's `maxTokens` as `max_completion_tokens` for a reasoning
-model, the GPT-5 family and the o-series (`o1`, `o3`, `o4-mini`, ...), because
+model, every `gpt-5...` id (including `-pro`, `-codex`, `-mini`, `-nano`, dated
+ids and `ft:` fine-tunes of them), `gpt-6-astra` and the o-series (`o1`, `o3`, `o4-mini`, ...,
+also as `ft:` ids), because
 those models reject `max_tokens`. For those models it also leaves out
 `temperature`, `top_p`, `frequency_penalty` and `presence_penalty`, which they
-reject; `gpt-6-astra` keeps them. Chat-tuned ids such as `gpt-5-chat-latest` and
+reject; `gpt-6-astra` keeps them. Chat-tuned ids (`-chat` in the name, such as `gpt-5-chat-latest`) and
 every other model keep `max_tokens` and the sampling fields. A custom base URL is
 an OpenAI-compatible endpoint that may only know `max_tokens`, so it always keeps
 the classic fields whatever the model id says. A caller that set a sampling field
@@ -90,7 +92,8 @@ for a reasoning model now has it ignored where the request used to fail.
 
 The `gpt-5.6` models take function tools with reasoning only through the Responses
 API, which the API-key driver does not use. A request with tools and an effort
-other than `none` (or none set) on those ids is refused before transport with an
+other than `none`, or with none set, on those ids (the API answers the same
+way for each of `gpt-5.6-sol`, `-terra` and `-luna`) is refused before transport with an
 error that says to set `effort: 'none'`, drop the tools, or pick another model.
 
 ## Compatible API catalogues and reasoning

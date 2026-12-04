@@ -111,13 +111,18 @@ export function openAIReasoningEffortLevels(model: string): readonly ReasoningEf
 }
 
 /**
- * Whether Chat Completions treats a model id as a reasoning model: the GPT-5
- * family and the o-series. These take `max_completion_tokens` (not
- * `max_tokens`) and refuse the sampling fields. Chat-tuned ids such as
- * `gpt-5-chat-latest` are not reasoning models and are not matched.
+ * Whether Chat Completions treats a model id as a reasoning model: every
+ * `gpt-5...` id (the base ids, the `-pro`, `-codex`, `-mini`, `-nano` and dated
+ * variants, and `ft:` fine-tunes of them), `gpt-6-astra` and the o-series (`o1`, `o3`, ...).
+ * These take `max_completion_tokens` (not `max_tokens`) and refuse the sampling
+ * fields. Chat-tuned ids (`gpt-5-chat-latest`, `gpt-5.1-chat-latest`) are not
+ * reasoning models and are not matched.
  */
 function isOpenAIReasoningModel(model: string): boolean {
-	return openAIReasoningEffortLevels(model) !== undefined || /^o\d/.test(model.toLowerCase())
+	const normalized = model.toLowerCase()
+	if (normalized === 'gpt-6-astra') return true
+	if (/^(?:ft:)?gpt-5(?![a-z0-9])/.test(normalized)) return !/-chat(?:-|$)/.test(normalized)
+	return /^(?:ft:)?o\d/.test(normalized)
 }
 
 /** GPT-5.6 models refuse function tools together with reasoning on Chat Completions. */

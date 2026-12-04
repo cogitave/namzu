@@ -57,6 +57,14 @@ describe('output ceiling and sampling follow the model', () => {
 		'gpt-5.4-nano',
 		'gpt-5.5',
 		'gpt-5.6-sol',
+		'gpt-5-pro',
+		'gpt-5-codex',
+		'gpt-5.1-codex',
+		'gpt-5.2-pro',
+		'gpt-5-search-api',
+		'gpt-5-2025-08-07',
+		'ft:gpt-5-mini:acme::abc123',
+		'ft:o4-mini:acme::abc123',
 		'o1',
 		'o3-mini',
 		'o4-mini',
@@ -67,20 +75,23 @@ describe('output ceiling and sampling follow the model', () => {
 		for (const key of SAMPLING) expect(body).not.toHaveProperty(key)
 	})
 
-	it.each(['gpt-4o', 'gpt-4.1-mini', 'gpt-5-chat-latest'])(
-		'%s keeps max_tokens and the sampling fields',
-		async (model) => {
-			const body = await wireFor(model, {})
-			expect(body.max_tokens).toBe(64)
-			expect(body).not.toHaveProperty('max_completion_tokens')
-			expect(body).toMatchObject({
-				temperature: 0.2,
-				top_p: 0.9,
-				frequency_penalty: 0.1,
-				presence_penalty: 0.1,
-			})
-		},
-	)
+	it.each([
+		'gpt-4o',
+		'gpt-4.1-mini',
+		'gpt-5-chat-latest',
+		'gpt-5.1-chat-latest',
+		'ft:gpt-4o:acme::abc123',
+	])('%s keeps max_tokens and the sampling fields', async (model) => {
+		const body = await wireFor(model, {})
+		expect(body.max_tokens).toBe(64)
+		expect(body).not.toHaveProperty('max_completion_tokens')
+		expect(body).toMatchObject({
+			temperature: 0.2,
+			top_p: 0.9,
+			frequency_penalty: 0.1,
+			presence_penalty: 0.1,
+		})
+	})
 
 	it('keeps the sampling fields on GPT-6 Astra but sends the new ceiling', async () => {
 		const body = await wireFor('gpt-6-astra', {})
