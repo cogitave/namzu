@@ -300,6 +300,22 @@ describe('ask_user_question', () => {
 		expect(result.output).toContain('Purpose (own words): "monthly cost report"')
 	})
 
+	it("hands the answerer the call's abort signal, and declares no deadline of its own", async () => {
+		const session = await openSession(true)
+		let seen: AbortSignal | undefined
+		const tool = await sendOnce(session, async (_question, signal) => {
+			seen = signal
+			return { kind: 'skip' }
+		})
+		if (!tool) throw new Error('no tool')
+		const context = toolContext()
+		await tool.execute(askInput, context)
+		// A question waits for the person for as long as they take; what ends it
+		// early is the turn stopping, and that reaches the screen through this.
+		expect(seen).toBe(context.abortSignal)
+		expect(tool.timeoutMs).toBe(Number.POSITIVE_INFINITY)
+	})
+
 	it('reports no answer when the turn brought nobody to ask', async () => {
 		const session = await openSession(true)
 		const tool = await sendOnce(session)

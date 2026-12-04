@@ -1302,6 +1302,9 @@ export function buildCoordinatorTools(opts: CoordinatorToolsOptions): ToolDefini
 			// registry entry and deadlock the loser, so the executor must
 			// serialize this tool exactly like the question tool.
 			concurrencySafe: false,
+			// A person decides, and takes as long as they take: no deadline. The
+			// two-minute default abandoned the approval while it was on screen.
+			timeoutMs: Number.POSITIVE_INFINITY,
 			async execute({ title, summary, steps }) {
 				const pm = getPlanManager()
 				if (!pm) {

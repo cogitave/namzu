@@ -5647,11 +5647,13 @@ export async function createAgentSession(
 	let questionToolMounted = false
 	if ((options.askUser || options.questions) && subagentRuntime) {
 		questionToolMounted = true
-		const parkQuestion: ResumeHandler = async (request) => {
+		const parkQuestion: ResumeHandler = async (request, context) => {
 			if (request.type !== 'user_question') return { action: 'continue' }
 			const ask = currentOnQuestion
 			if (!ask) return { action: 'continue' }
-			const answer = await ask({ ...request.question, discussable: true })
+			// The turn's signal goes to the screen, so a question nobody is waiting
+			// on any more (the turn was stopped) comes off it.
+			const answer = await ask({ ...request.question, discussable: true }, context?.signal)
 			switch (answer.kind) {
 				case 'answer':
 					return {

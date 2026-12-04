@@ -11199,10 +11199,22 @@ function AppBody({
 					return
 				}
 				closeLiveReply()
-				questionRef.current = { question, resolve }
+				const pending: NonNullable<typeof questionRef.current> = { question, resolve }
+				questionRef.current = pending
 				questionDialogTokenRef.current += 1
 				const entry = { token: questionDialogTokenRef.current, question }
-				const onAbort = () => {
+				// Whatever way this question ends, its abort listener goes with it, so a
+				// signal that fires later cannot reach the next question.
+				const settled = (answer: QuestionAnswer): void => {
+					signal?.removeEventListener('abort', onAbort)
+					resolve(answer)
+				}
+				pending.resolve = settled
+				// The abort is for THIS question only: once it has been answered or
+				// skipped the ref holds another one (or none), which an old signal must
+				// not close.
+				const onAbort = (): void => {
+					if (questionRef.current !== pending) return
 					if (questionDialogRef.current === entry) setQuestionDialog(null)
 					resolveQuestion({ kind: 'abort' })
 				}

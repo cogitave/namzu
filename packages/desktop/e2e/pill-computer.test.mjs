@@ -165,9 +165,21 @@ flow(
 	},
 );
 
+// One click only: after a No the agent goes on to its next step, and a second click would ask the
+// same question again, so "the question is gone" could not be told from "the next one is not up yet".
+const LOOK_AND_CLICK_ONCE = {
+	match: /use the screen/i,
+	steps: [
+		LOAD_COMPUTER,
+		{ tool: "computer_use", args: { type: "screenshot" } },
+		{ tool: "computer_use", args: { type: "mouse_click", at: { x: 100, y: 60 } } },
+		{ text: "Done with the screen." },
+	],
+};
+
 flow(
 	"an answer given in the window takes the pill's question away, and Deny is the person's no",
-	{ rules: [LOOK_AND_CLICK] },
+	{ rules: [LOOK_AND_CLICK_ONCE] },
 	async (w) => {
 		await send(w, "Please use the screen");
 		await expect(screenCard(w)).toBeVisible({ timeout: T });
@@ -177,7 +189,10 @@ flow(
 		await expect(pill.locator("#ask")).toBeVisible();
 		await appCard(w).getByRole("button", { name: "Deny" }).click();
 		await expect(pill.locator("#ask")).toBeHidden({ timeout: T });
-		// The refusal is the person's: the call row says it was declined, not that it failed.
+		// The refusal is the person's: the call row says it was declined, not that it failed. The turn
+		// ends at once after the No, and a finished turn folds its calls into one line: open it.
+		await expect(w.page.getByRole("button", { name: "Retry" })).toBeVisible({ timeout: T });
+		await w.page.getByRole("button", { name: /^Used a tool/ }).click();
 		await expect(w.page.getByText("Declined computer use").first()).toBeVisible({ timeout: T });
 	},
 );
