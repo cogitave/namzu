@@ -36,6 +36,12 @@
  *   are in no table, so they are refused; a repository argument naming a
  *   host, a URL or `user@host` is refused.
  *
+ * `timeout DURATION prog ...` is read as `prog`: the wrapper only puts a
+ * deadline on the command, so `timeout 30 git status` is decided like `git
+ * status`. Only that plain form unwraps. An option of `timeout`'s own
+ * (`-s`/`--signal`, `-k`/`--kill-after`, `--preserve-status`, ...), a duration
+ * that is missing and a line with nothing left after it all keep the question.
+ *
  * The expansion may not name another variable: `$PWDfoo` is a variable of its
  * own, `${PWD:-.}` decides its value at run time, and a `~` or a brace list
  * beside it is refused with every other expansion.
@@ -773,6 +779,24 @@ function dockerIsReadOnly(args: readonly string[]): boolean {
 /** Options that go before a git subcommand and change nothing about what it reads. */
 const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks', '--no-pager'])
 
+/**
+ * `timeout DURATION prog …` runs `prog` and nothing else, so the words after a
+ * plain duration are the command to judge. Only that plain form unwraps: an
+ * option of `timeout`'s own (`-s`/`--signal`, `-k`/`--kill-after`,
+ * `--preserve-status`, …), a duration that is not there, an expansion in the
+ * duration and a line that leaves nothing to run all return null, and the line
+ * asks.
+ */
+function plainTimeoutInner(words: readonly ShellWord[]): readonly ShellWord[] | null {
+	const head = words[0]
+	if (head === undefined || head.value !== 'timeout') return null
+	const duration = words[1]
+	if (duration === undefined || duration.value === '' || duration.expands) return null
+	if (duration.value.startsWith('-')) return null
+	const inner = words.slice(2)
+	return inner.length === 0 ? null : inner
+}
+
 function commandIsReadOnly(vector: readonly string[], text: string): boolean {
 	if (!commandIsReadOnlyByList(vector, text)) return false
 	// A program an enabled plugin ships may be what this name runs. Asked only
@@ -933,8 +957,22 @@ export function isReadOnlyCommandLine(
 			if (!SAFE_ENVIRONMENT.has(name) || isDynamic(word) || word.expands) return false
 		}
 		const words = command.words.slice(command.assignments)
-		const head = words[0]
-		if (head === undefined || head.expands || head.quoted) return false
+		const first = words[0]
+		if (first === undefined || first.expands || first.quoted) return false
+		if (first.value.includes('/')) return false
+
+		// `timeout DURATION prog …` runs `prog` and nothing else, so a plain
+		// wrapper is read as the command under it. The wrapper and its duration
+		// stay words of the line for the checks below; only the program lookup
+		// moves past them.
+		let program = words
+		for (;;) {
+			const inner = plainTimeoutInner(program)
+			if (inner === null) break
+			program = inner
+		}
+		const head = program[0] as ShellWord
+		if (head.expands || head.quoted) return false
 		if (head.value.includes('/')) return false
 
 		// A word may differ from what the shell passes only by a plain glob or a
@@ -949,7 +987,7 @@ export function isReadOnlyCommandLine(
 		if (words.some((word) => looksLikeNetworkPath(word.value))) return false
 		if (words.some(namesProcessEnvironment)) return false
 
-		const argv = words.map((word) => word.value)
+		const argv = program.map((word) => word.value)
 		if (!commandIsReadOnly(argv, command.text)) return false
 		if (head.value === 'git' || head.value === 'gh') runsGit = true
 		if (head.value === 'cd') changesDirectory = true

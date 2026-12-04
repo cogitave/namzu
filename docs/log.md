@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-04
+- **Update** [The bash tool](sdk/bash-tool.md#read-only-lines), [Command lines](sdk/command-lines.md#what-it-is-for): a plain `timeout DURATION prog ...` is read as `prog`, so `timeout 30 rg foo` and `timeout 5 git status` run without a prompt; an option of `timeout`'s own (`-s`/`--signal`, `-k`, `--preserve-status`), a missing duration, a line with nothing left to run and a program that is not read-only still ask, and no other wrapper is unwrapped. `.changeset/sdk-read-only-timeout-wrapper.md`.
 - **Update** [Hook events](sdk/hooks.md#running-hooks-where-a-host-keeps-its-tools): `ShellHookOptions.execute` runs every command hook through a caller's executor with no host child process and no host environment, `ShellHookOptions.restrictVerdicts` drops the answers that widen (allow, updatedInput, retry, elicitation answers), and a hooks module can be refused for declaring process, file, store, network or environment capabilities (`refuseCapabilities`) or served by a host's own bridge (`bridge`, with `HOOK_WORKER_SOURCE`, `workerTransport` and `createCapabilityBridge` exported). `.changeset/sdk-hooks-run-through-an-executor.md`.
 
 ## 2026-12-03

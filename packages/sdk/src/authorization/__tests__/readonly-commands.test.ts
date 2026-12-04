@@ -179,6 +179,39 @@ describe('lines that do not', () => {
 	})
 })
 
+describe('a plain timeout is the command it runs', () => {
+	it.each([
+		'timeout 30 rg foo src',
+		'timeout 5 git status',
+		'timeout 30 git diff --stat',
+		'timeout 0.5s cat README.md',
+		'timeout 30 ls *.ts',
+		'timeout 10 grep -rn foo src',
+		'timeout 30 timeout 5 ls',
+		'ls | timeout 1 wc -l',
+		'timeout 2 sed -n 1,5p file',
+	])('allows %s', (line) => {
+		expect(allowed(line)).toBe(true)
+	})
+
+	it.each([
+		['no duration', 'timeout ls'],
+		['nothing left to run', 'timeout 5'],
+		['a short signal option', 'timeout -s TERM 5 ls'],
+		['a long signal option', 'timeout --signal=KILL 5 ls'],
+		['a kill-after option', 'timeout -k 1 5 ls'],
+		['an unknown option', 'timeout -Z 5 ls'],
+		['an option that is not the plain form', 'timeout --foreground 5 ls'],
+		['a duration decided at run time', 'timeout $D 5 ls'],
+		['a program that writes', 'timeout 5 rm -rf x'],
+		['a wrapper under it that still asks', 'timeout 5 env ls'],
+		['a quoted wrapper', "'timeout' 5 ls"],
+		['a program written with a path', 'timeout 5 /bin/ls'],
+	])('refuses %s', (_why, line) => {
+		expect(allowed(line)).toBe(false)
+	})
+})
+
 describe('sed is a printer and nothing else', () => {
 	it.each([
 		'sed -n 1,40p file.ts',
