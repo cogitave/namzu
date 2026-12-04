@@ -1000,6 +1000,17 @@ export const SessionRecordSchema = z
 			})
 		}
 		if (
+			r.type === 'compaction_shed' &&
+			r.messagesSpill !== undefined &&
+			(!Array.isArray(r.messages) || !spill.safeParse(r.messagesSpill).success)
+		) {
+			context.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ['messagesSpill'],
+				message: 'Invalid shed message spill or inline projection.',
+			})
+		}
+		if (
 			r.type === 'tool_completed' &&
 			r.inputFailure !== undefined &&
 			(!['invalid_json', 'schema_validation', 'input_truncated'].includes(
@@ -1163,6 +1174,9 @@ export type SessionEventRecord<T extends PersistedSessionEventType = PersistedSe
 								readonly structuredOutputSpill?: z.infer<typeof structuredResultSpill>
 							}
 						: unknown) &
+				(T extends 'compaction_shed'
+					? { readonly messagesSpill?: z.infer<typeof spill> }
+					: unknown) &
 				(T extends TurnBoundSessionEventType ? { readonly turnId: TurnId } : unknown)
 		: never
 
