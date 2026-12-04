@@ -12,12 +12,13 @@ import {
 	mkdirSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { EXIT_FAIL, EXIT_OK, EXIT_UNAVAILABLE } from '../exit-codes.js'
 import {
@@ -72,6 +73,56 @@ export function migrateTarget(home: string, platform: NodeJS.Platform) {
 /** What happened to the launcher. */
 type LauncherResult = { readonly done: true; readonly previous: string } | { readonly done: false }
 
+/** A path with links resolved; a path that does not exist resolves to itself. */
+function resolved(path: string): string {
+	try {
+		return realpathSync(path)
+	} catch {
+		return resolve(path)
+	}
+}
+
+/** Split one shell line into words, honouring single and double quotes; null for anything fancier. */
+function shellWords(line: string): string[] | null {
+	const words: string[] = []
+	const pattern = /\s*(?:"(\$@)"|"([^"$`\\]*)"|'([^']*)'|([^\s"'$`\\;&|<>()]+|\$@))(?=\s|$)/y
+	let at = 0
+	while (at < line.length) {
+		pattern.lastIndex = at
+		const match = pattern.exec(line)
+		if (!match) return line.slice(at).trim() === '' ? words : null
+		words.push(match[1] ?? match[2] ?? match[3] ?? match[4] ?? '')
+		at = pattern.lastIndex
+	}
+	return words
+}
+
+/**
+ * Whether a launcher script does nothing but start `entries` and pass its arguments on:
+ * `[exec] [node] <entry> "$@"`, one command, no other words. Anything else (extra arguments,
+ * another program, several commands) is not Namzu's own launcher and is not rewritten.
+ */
+function startsOnlyEntry(text: string, entries: ReadonlySet<string>): boolean {
+	const lines = text
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line !== '' && !line.startsWith('#'))
+	if (lines.length !== 1) return false
+	const words = shellWords(lines[0] as string)
+	if (!words) return false
+	let rest = words
+	if (rest[0] === 'exec') rest = rest.slice(1)
+	if (rest[0] === 'node') rest = rest.slice(1)
+	if (rest.length !== 2 || rest[1] !== '$@') return false
+	const entry = rest[0] as string
+	return entries.has(entry) || entries.has(resolved(entry))
+}
+
+/**
+ * Repoint the launcher only when it starts exactly the old Namzu entry (its bin.js, or the
+ * `namzu` link the package manager wrote for it), compared by resolved path. Any other launcher,
+ * even one that starts a different program in the same folder, is left alone.
+ */
 function repointLauncher(
 	path: string,
 	oldRoot: string,
@@ -80,18 +131,21 @@ function repointLauncher(
 ): LauncherResult {
 	const info = lstatSyncSafe(path)
 	if (!info) return { done: false }
-	const mentionsOld = (text: string) => text.includes(oldRoot) || text.includes(oldDir)
+	const binJs = join(oldRoot, 'dist', 'bin.js')
+	const binLink = join(oldDir, 'node_modules', '.bin', 'namzu')
+	const entries = new Set([binJs, resolved(binJs), binLink, resolved(binLink)])
 	try {
 		if (info.isSymbolicLink()) {
 			const target = readlinkSync(path)
-			if (!mentionsOld(target)) return { done: false }
+			const aimed = existsSync(path) ? resolved(path) : resolve(dirname(path), target)
+			if (!entries.has(aimed)) return { done: false }
 			rmSync(path, { force: true })
 			symlinkSync(newBin, path)
 			return { done: true, previous: target }
 		}
-		if (!info.isFile()) return { done: false }
+		if (!info.isFile() || info.size > 4096) return { done: false }
 		const text = readFileSync(path, 'utf8')
-		if (!mentionsOld(text) || text.length > 4096) return { done: false }
+		if (!startsOnlyEntry(text, entries)) return { done: false }
 		const staged = `${path}.migrating-${process.pid}`
 		writeFileSync(staged, `#!/bin/sh\nexec "${newBin}" "$@"\n`, { mode: 0o755 })
 		renameSync(staged, path)

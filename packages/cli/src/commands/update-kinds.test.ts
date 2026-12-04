@@ -276,6 +276,54 @@ describe('namzu update --migrate', () => {
 		)
 	})
 
+	it('leaves a launcher that starts another program in the same folder', async () => {
+		const other = (oldRoot: string, path: string) => {
+			writeFileSync(
+				path,
+				`#!/bin/sh\nexec node "${dirname(dirname(dirname(oldRoot)))}/other.js" "$@"\n`,
+			)
+			chmodSync(path, 0o755)
+		}
+		const s = setup(other)
+		const before = readFileSync(s.launcherPath, 'utf8')
+		expect(await s.h.invoke(['--migrate', '--yes'])).toBe(0)
+		expect(readFileSync(s.launcherPath, 'utf8')).toBe(before)
+		expect(String(s.h.printed[0]?.text)).toContain('Point the launcher you start Namzu with at')
+	})
+
+	it('repoints a link to the package bin link, and a shim that starts the bin directly', async () => {
+		const viaLink = setup((oldRoot, path) => {
+			const link = join(dirname(dirname(dirname(oldRoot))), 'node_modules', '.bin', 'namzu')
+			write(join(oldRoot, 'dist', 'bin.js'), '')
+			mkdirSync(dirname(link), { recursive: true })
+			symlinkSync(join(oldRoot, 'dist', 'bin.js'), link)
+			symlinkSync(link, path)
+		})
+		expect(await viaLink.h.invoke(['--migrate', '--yes'])).toBe(0)
+		expect(readlinkSync(viaLink.launcherPath)).toBe(join(viaLink.home, 'bin', 'namzu'))
+	})
+
+	it('repoints a shim without exec or node when it starts the bin', async () => {
+		const s = setup((oldRoot, path) => {
+			writeFileSync(path, `#!/bin/sh\n"${oldRoot}/dist/bin.js" "$@"\n`)
+			chmodSync(path, 0o755)
+		})
+		expect(await s.h.invoke(['--migrate', '--yes'])).toBe(0)
+		expect(readFileSync(s.launcherPath, 'utf8')).toBe(
+			`#!/bin/sh\nexec "${join(s.home, 'bin', 'namzu')}" "$@"\n`,
+		)
+	})
+
+	it('leaves a shim to the bin that carries extra arguments', async () => {
+		const s = setup((oldRoot, path) => {
+			writeFileSync(path, `#!/bin/sh\nexec node "${oldRoot}/dist/bin.js" --flag "$@"\n`)
+			chmodSync(path, 0o755)
+		})
+		const before = readFileSync(s.launcherPath, 'utf8')
+		expect(await s.h.invoke(['--migrate', '--yes'])).toBe(0)
+		expect(readFileSync(s.launcherPath, 'utf8')).toBe(before)
+	})
+
 	it('asks once when a person can answer, and a no changes nothing', async () => {
 		const s = setup(shim)
 		const confirm = vi.fn(async () => false)

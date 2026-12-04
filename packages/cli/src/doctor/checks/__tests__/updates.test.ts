@@ -74,4 +74,26 @@ describe('what doctor says about updates', () => {
 		learn('2.0.0')
 		expect(describeUpdates(input(install(true))).remediation).toBe('Run: namzu update')
 	})
+
+	it('gives the reason and the command for a source checkout, a Desktop copy and an npx run', () => {
+		const source = describeUpdates(
+			input({ kind: 'development', root: '/work/namzu/packages/cli' } as InstallKind),
+		)
+		expect(source.status).toBe('skipped')
+		expect(source.message).toContain('source checkout')
+		expect(source.remediation).toBe(
+			'Run: git -C /work/namzu pull && pnpm --dir /work/namzu install && pnpm --dir /work/namzu -r build',
+		)
+		const desktop = describeUpdates(
+			input({ kind: 'desktop', root: '/opt/Namzu/cli' } as InstallKind),
+		)
+		expect(desktop.message).toContain('Desktop')
+		expect(desktop.remediation).toBe(
+			'Update the Desktop app, or install a terminal copy with: npm install --global @namzu/cli@latest',
+		)
+		const npx = describeUpdates(
+			input({ kind: 'ephemeral', root: '/tmp/_npx/1/cli' } as InstallKind),
+		)
+		expect(npx.remediation).toBe('Run: npm install --global @namzu/cli@latest')
+	})
 })

@@ -162,8 +162,9 @@ a package manager and never replaces a copy it does not own.
 resolver, so they cannot disagree. It names the install kind, whether Namzu updates the copy
 itself, the exact command that brings it forward and why. A copy Namzu does not replace is
 never offered `namzu update`: `--check` and the command print the same lines, the reason
-first and then the command, and the command exits with status 69. The first line of the
-`namzu doctor` update check is `Running: <kind> (Namzu <version>) from <root>.`
+first and then the command, and the command exits with status 69. `namzu doctor` gives
+the reason and the exact command for a source checkout, a Desktop copy and an `npx` run too.
+The first line of the `namzu doctor` update check is `Running: <kind> (Namzu <version>) from <root>.`
 
 | Kind | What `namzu update` does | The command it prints |
 |---|---|---|
@@ -182,9 +183,11 @@ first and then the command, and the command exits with status 69. The first line
 shows what it will do and asks once (`--yes` answers for you, and is needed where nobody can
 answer): it installs the registry release, checked against the registry's digest and started
 once, as a global npm installation in the Namzu home; then it points the launcher
-(`~/.local/bin/namzu`) at it, but only when the launcher is a link into the old copy or a
-short script that starts it. Any other launcher is left alone and the line to change is
-printed. The old copy is never deleted: going back means pointing the launcher at it again,
+(`~/.local/bin/namzu`) at it, but only when the launcher starts exactly the old Namzu entry
+(its `dist/bin.js`, or the `namzu` link the package manager wrote for it), compared by
+resolved path: a link to it, or a one-line script that runs it and passes `"$@"` on. A
+launcher that starts another program in the same folder, or the entry with extra arguments, is
+left alone and the line to change is printed. The old copy is never deleted: going back means pointing the launcher at it again,
 and the command prints the old target. After that, `namzu update` and the background updater
 keep the new copy current. On an npm or pnpm global copy it has nothing to move; on a source
 checkout, Desktop copy or `npx` run it refuses.

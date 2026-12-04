@@ -1,6 +1,6 @@
 import type { DoctorCheck, DoctorCheckContext, DoctorCheckResult } from '@namzu/sdk'
 
-import { installLine } from '../../integrations/auto-update/install-plan.js'
+import { describeInstall, installLine } from '../../integrations/auto-update/install-plan.js'
 import { currentInstall } from '../../integrations/auto-update/start.js'
 import { type UpdateStatusInput, readUpdateStatus } from '../../integrations/auto-update/status.js'
 import { CLI_VERSION } from '../../version.js'
@@ -15,11 +15,31 @@ export function describeUpdates(input: UpdateStatusInput): DoctorCheckResult {
 	}
 }
 
+/** A copy Namzu never replaces (source checkout, Desktop copy, npx run): the reason and the exact command. */
+function describeNotApplicable(input: UpdateStatusInput): DoctorCheckResult {
+	const plan = describeInstall({
+		install: input.install,
+		version: 'latest',
+		platform: input.platform,
+		home: input.home,
+	})
+	const lead = plan.command
+		? plan.kind === 'desktop'
+			? 'Update the Desktop app, or install a terminal copy with'
+			: 'Run'
+		: undefined
+	return {
+		status: 'skipped',
+		message: plan.why,
+		...(plan.command && lead ? { remediation: `${lead}: ${plan.command}` } : {}),
+	}
+}
+
 function describeStatus(input: UpdateStatusInput): DoctorCheckResult {
 	const status = readUpdateStatus(input)
 	switch (status.state) {
 		case 'not-applicable':
-			return { status: 'skipped', message: 'this copy of Namzu is not updated by Namzu itself' }
+			return describeNotApplicable(input)
 		case 'current':
 			return { status: 'pass', message: `no newer version known (Namzu ${status.version})` }
 		case 'installed':
