@@ -9,12 +9,12 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
 const SHOTS = resolve(repoRoot, "research/sess-panel-20261117");
 mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 
 /** Says a host notification to the window the way the app's own main process does. */
 const say = (w, limits) =>

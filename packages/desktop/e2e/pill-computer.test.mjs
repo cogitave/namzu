@@ -174,9 +174,21 @@ flow(
 		await screenCard(w).getByRole("button", { name: "Accept", exact: true }).click();
 		await expect(appCard(w)).toBeVisible({ timeout: T });
 		const pill = await pillPage(w);
+		// The pill has drawn the question about the application, not the earlier one about the screen.
+		await expect(pill.locator("#q")).toHaveText("Allow Namzu to use the screen in this conversation?", { timeout: T });
 		await expect(pill.locator("#ask")).toBeVisible();
+		// A No is not the end of the turn: the script's next step acts on the screen again, so the pill asks a
+		// new question moments after the old one goes. Looking for the question to be absent would depend on
+		// catching that gap, so the page counts each time it drew the view without a question.
+		await pill.evaluate(() => {
+			const ask = document.getElementById("ask");
+			window.__withoutQuestion = 0;
+			new MutationObserver(() => {
+				if (ask.hidden) window.__withoutQuestion += 1;
+			}).observe(ask, { attributes: true, attributeFilter: ["hidden"] });
+		});
 		await appCard(w).getByRole("button", { name: "Deny" }).click();
-		await expect(pill.locator("#ask")).toBeHidden({ timeout: T });
+		await expect.poll(() => pill.evaluate(() => window.__withoutQuestion), { timeout: T }).toBeGreaterThan(0);
 		// The refusal is the person's: the call row says it was declined, not that it failed.
 		await expect(w.page.getByText("Declined computer use").first()).toBeVisible({ timeout: T });
 	},

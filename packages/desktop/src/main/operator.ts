@@ -5777,6 +5777,7 @@ export class Operator {
 		return projectDraftOwner(ownerId)?.projectId ?? this.draftSession(ownerId).view.projectId
 	}
 	attachments(ownerId: string): AttachmentView[] {
+		if (this.releasedWhileClosing(ownerId)) return []
 		// A conversation the host has not opened yet has no draft files to list.
 		if (
 			typeof ownerId === 'string' &&
@@ -6855,7 +6856,23 @@ export class Operator {
 		}
 		return owner
 	}
+	/**
+	 * Whether the host still holds what a draft owner id names. Once the app is closing, main lets
+	 * go of its projects and conversations while the windows are still up; a window that connected
+	 * a project a moment before still asks for its draft, message settings and files, and those
+	 * reads are answered empty rather than refused. Outside closing the check never applies: an
+	 * owner the host does not know is refused as before.
+	 */
+	private releasedWhileClosing(ownerId: string): boolean {
+		if (!this.closing || typeof ownerId !== 'string') return false
+		const projectOwner = projectDraftOwner(ownerId)
+		if (!projectOwner) return !this.conversations.has(ownerId)
+		return (
+			!this.projects.has(projectOwner.projectId) && !this.unconnectedProject(projectOwner.projectId)
+		)
+	}
 	draft(sessionId: string): string {
+		if (this.releasedWhileClosing(sessionId)) return ''
 		return this.draftOwner(sessionId).draft
 	}
 	/**
@@ -6894,6 +6911,7 @@ export class Operator {
 		})
 	}
 	draftSettings(ownerId: string): DraftSettings {
+		if (this.releasedWhileClosing(ownerId)) return {}
 		const value = this.draftOwner(ownerId).draftSettings
 		const choice = value?.choice ?? this.startingChoice(ownerId)
 		return value || choice

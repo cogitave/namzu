@@ -33,6 +33,12 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
+		pattern: /ERROR:ui\/base\/x\/x11_software_bitmap_presenter\.cc:\d+\] XGetWindowAttributes failed for window \d+/,
+		reason:
+			"On a bare Xvfb Chromium draws in software and hands each frame to X11; when a window is closed while a frame is on its way (a flow closing the app at its end), the X11 call finds the window already gone and Chromium logs it. Seen at the end of flows that change engines and in unrelated flows across shards. Environment, not the app.",
+	},
+	{
+		source: "main",
 		pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_WM_STATE_MODAL/,
 		reason:
 			"A bare Xvfb runs no window manager, so a modal window's state atom is unknown to the X server and the toolkit says so once. Environment, not the app.",
@@ -88,6 +94,13 @@ export const ALLOWED = [
 		pattern: /FATAL:content\/child\/child_thread_impl\.cc:\d+\] Crashing because hung/,
 		reason:
 			"The recovery flows hang or crash the window's renderer on purpose; Chromium's watchdog ends a process that stopped answering and says so with this line. The behaviour under test is what the app does next (reload, then the card).",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
+		pattern: /ERROR:gpu\/ipc\/client\/command_buffer_proxy_impl\.cc:\d+\] ContextResult::kTransientFailure: Failed to send GpuControl\.CreateCommandBuffer\./,
+		reason:
+			"Chromium's GPU client reports that the GPU process refused to create a drawing context for now (kTransientFailure, a refusal it retries by itself). Seen once on CI, at the end of the load-failure card flow on a bare Xvfb with no GPU; the flow's own checks had passed and the card was drawn. Not reproduced locally in 13 loaded runs, so its trigger is not known; it is a transient report of the GPU process, not of the app.",
 	},
 	{
 		source: "main",

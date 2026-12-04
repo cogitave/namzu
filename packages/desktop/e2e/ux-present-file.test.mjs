@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
-const SHOTS = process.env.PRESENT_SHOTS ?? resolve(repoRoot, "research/present-file");
+const SHOTS = pictureDir(process.env.PRESENT_SHOTS, resolve(repoRoot, "research/present-file"));
 mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 
 test("a file handed over from a scratch folder shows as a card with its actions", { timeout: 280000 }, async () => {
 	let world;
