@@ -604,6 +604,12 @@ extractor and `extractFromUserMessage` are not affected. `findSecretShape(text,
 `high_entropy`) and never the text itself; `save_memory` uses it without the
 entropy test.
 
+A promoted record's title is its first claim, in the order the sections are
+rendered (user requirements first), cut at 80 characters; the same text heads the
+body. It is not the candidate's `task`, which is the session's first message and
+would name every record of a session alike. A candidate with no usable claim
+writes no record. Records written earlier keep their titles and stay readable.
+
 Promoted records carry the `session-memory` tag, the `session:<id>` and `turn:<id>` tags, a digest of the selected
 claim sections, `type: 'project'`, and `verification: 'unverified'`. The promoter trims claims and
 removes exact duplicates within a category. If the same ordered claim sections
