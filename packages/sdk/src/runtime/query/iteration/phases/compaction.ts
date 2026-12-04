@@ -33,6 +33,7 @@ import {
 	keptInstructionFiles,
 	renderRestoredContext,
 } from '../../../../compaction/restore.js'
+import { fitRetainedImages } from '../../../../compaction/retained-images.js'
 import { findRetainedIndices } from '../../../../compaction/retention.js'
 import { serializeState } from '../../../../compaction/serializer.js'
 import {
@@ -41,7 +42,10 @@ import {
 	collectRevealedTools,
 	isCompactionMessage,
 } from '../../../../compaction/summary.js'
-import { estimateMessagesTokens } from '../../../../compaction/token-estimate.js'
+import {
+	estimateMessagesTokens,
+	estimateMessagesTokensForModel,
+} from '../../../../compaction/token-estimate.js'
 import { clearStaleToolResults } from '../../../../compaction/tool-result-editing.js'
 import { buildVerifiedSummaryWithBoundedProvider } from '../../../../compaction/verifier.js'
 import type { CompactionConfig } from '../../../../config/runtime.js'
@@ -131,7 +135,12 @@ function estimateToolCatalogTokens(ctx: IterationContext): number {
 }
 
 function estimateTokens(ctx: IterationContext): number {
-	return estimateMessagesTokens(ctx.recorder.messages) + estimateToolCatalogTokens(ctx)
+	return (
+		estimateMessagesTokensForModel(
+			ctx.recorder.messages,
+			ctx.contextModel ?? ctx.turnConfig.model,
+		) + estimateToolCatalogTokens(ctx)
+	)
 }
 
 type ToolResultClearPlan = Extract<CompactionPlan, { kind: 'cleared' }>
@@ -366,7 +375,12 @@ export function measureContext(ctx: IterationContext): {
 	if (reported !== undefined && reported > 0) {
 		const measuredThrough = ctx.recorder.lastPromptMessageCount ?? ctx.recorder.messages.length
 		const appended = ctx.recorder.messages.slice(measuredThrough)
-		return { tokens: reported + estimateMessagesTokens(appended), source: 'provider' }
+		return {
+			tokens:
+				reported +
+				estimateMessagesTokensForModel(appended, ctx.contextModel ?? ctx.turnConfig.model),
+			source: 'provider',
+		}
 	}
 	return { tokens: estimateTokens(ctx), source: 'estimate' }
 }
@@ -1147,7 +1161,49 @@ async function runCompactionCheckInner(
 			return
 		}
 	}
+	const fitWithoutSummary = async (candidate: readonly Message[]): Promise<boolean> => {
+		if (options?.preparedOnly) return false
+		const copy = [...candidate]
+		const fitted = fitRetainedImages(
+			copy,
+			Math.floor(budget * config.resetThreshold) - estimateToolCatalogTokens(ctx),
+			model,
+		)
+		if (fitted === copy) return false
+
+		const live = ctx.recorder.messages
+		await recordShed(ctx, live, fitted, pass.reason)
+		installMessages(live, fitted)
+		ctx.recorder.clearLastPromptTokens?.()
+		const tokensAfter = estimateTokens(ctx)
+		const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+		ctx.recorder.noteCompaction?.({
+			trigger: 'auto',
+			tokensBefore: estimatedTokens,
+			tokensAfter,
+			durationMs,
+		})
+		await ctx.emitEvent?.({
+			type: 'compaction_completed',
+			turnId: ctx.recorder.turnId,
+			iteration: ctx.recorder.currentIteration,
+			messagesBefore: live.length,
+			messagesAfter: live.length,
+			tokensBefore: estimatedTokens,
+			tokensAfter,
+			measuredBy: measured.source,
+			contextWindowTokens: budget,
+			windowSource: window.source,
+			reachedResetThreshold: tokensAfter / budget <= config.resetThreshold,
+			trigger: 'auto',
+			durationMs,
+		})
+		await emitContextUsageSnapshot(ctx, tokensAfter, budget, window.source)
+		breaker?.recordRelief()
+		return true
+	}
 	const clearPlan = planCompaction({
+		model,
 		messages: ctx.recorder.messages,
 		config,
 		contextWindowTokens: budget,
@@ -1176,6 +1232,7 @@ async function runCompactionCheckInner(
 	const stagedClear = clearPlan.kind === 'cleared' ? clearPlan : undefined
 	const messages = stagedClear?.messages ?? ctx.recorder.messages
 	const plan = planCompaction({
+		model,
 		messages,
 		config,
 		contextWindowTokens: budget,
@@ -1186,6 +1243,7 @@ async function runCompactionCheckInner(
 	})
 
 	if (plan.kind !== 'plan') {
+		if (await fitWithoutSummary(messages)) return
 		// One log line per reason, with the fields each one was already
 		// reporting. The planner names the reason; what it means to an
 		// operator reading a turn is this file's to say.
@@ -1440,7 +1498,17 @@ async function runCompactionCheckInner(
 		},
 	)
 
-	const newMessages = [...preservedSystem, compactionMessage, ...retainedOlder, ...recentMessages]
+	const newMessages = fitRetainedImages(
+		[...preservedSystem, compactionMessage, ...retainedOlder, ...recentMessages],
+		Math.floor(budget * config.resetThreshold) - estimateToolCatalogTokens(ctx),
+		model,
+		config.keepRecentTokens === undefined
+			? undefined
+			: {
+					start: preservedSystem.length + 1 + retainedOlder.length,
+					tokens: config.keepRecentTokens,
+				},
+	)
 
 	// OPAQUE survival guard: the pinned working-memory slot is a
 	// leading system message, so it is kept in `preservedSystem` (the compaction
@@ -1471,7 +1539,11 @@ async function runCompactionCheckInner(
 	// comparing provider usage against an estimate or trusting message count.
 	// When a clear was staged, require the summary itself to improve on it;
 	// otherwise publish the useful clear without consuming its savings.
-	if (estimateMessagesTokens(newMessages) >= estimateMessagesTokens(messages)) {
+	if (
+		estimateMessagesTokensForModel(newMessages, model) >=
+		estimateMessagesTokensForModel(messages, model)
+	) {
+		if (await fitWithoutSummary(messages)) return
 		if (stagedClear && stagedClear.reclaimedTokens > 0) {
 			await commitToolResultClear(ctx, stagedClear, budget, window.source, pass.reason)
 		} else {

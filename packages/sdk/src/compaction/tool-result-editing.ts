@@ -5,6 +5,7 @@ import {
 } from '../runtime/query/tool-output-budget.js'
 import { toolResultToText } from '../types/message/content.js'
 import type { Message, ToolMessage, ToolResultBlock } from '../types/message/index.js'
+import { compactedImageMarker } from './retained-images.js'
 import { findRetainedIndices } from './retention.js'
 import { estimateMessageTokens } from './token-estimate.js'
 
@@ -143,6 +144,21 @@ export function clearToolResult(
 	toolName: string,
 ): { readonly message: ToolMessage; readonly charsReclaimed: number } {
 	const size = measureContent(tool.content)
+	if (
+		typeof tool.content !== 'string' &&
+		tool.content.some((block) => block.type === 'image' && !block.modelOmission)
+	) {
+		const content = tool.content.map(
+			(block): ToolResultBlock =>
+				block.type === 'image' && !block.modelOmission
+					? { type: 'text', text: compactedImageMarker(block, toolName) }
+					: block,
+		)
+		return {
+			message: { ...tool, content },
+			charsReclaimed: Math.max(0, size - measureContent(content)),
+		}
+	}
 	const content = clearedPlaceholder(tool.content, toolName, size)
 	return { message: { ...tool, content }, charsReclaimed: Math.max(0, size - content.length) }
 }
@@ -209,17 +225,13 @@ export function clearStaleToolResults(
 		const toolName = toolNameByCallId.get(tool.toolCallId) ?? 'unknown'
 		if (preserve.has(toolName)) return msg
 
-		const size = measureContent(tool.content)
 		if (estimateMessageTokens(tool) * CHARS_PER_TOKEN < minChars) return msg
 
-		const content = clearedPlaceholder(tool.content, toolName, size)
-		if (estimateMessageTokens({ ...tool, content }) >= estimateMessageTokens(tool)) return msg
+		const cleared = clearToolResult(tool, toolName)
+		if (estimateMessageTokens(cleared.message) >= estimateMessageTokens(tool)) return msg
 		clearedCount++
-		charsReclaimed += size - content.length
-		return {
-			...tool,
-			content,
-		} satisfies ToolMessage
+		charsReclaimed += cleared.charsReclaimed
+		return cleared.message
 	})
 
 	return { messages: edited, clearedCount, charsReclaimed: Math.max(0, charsReclaimed) }

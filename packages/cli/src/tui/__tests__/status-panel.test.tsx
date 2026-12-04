@@ -12,7 +12,7 @@ afterEach(async () => {
 it.each([40, 80, 120])('renders a complete bounded status panel at %i columns', async (columns) => {
 	const rows: [string, string][] = [
 		['Model', 'gpt-5.6-luna'],
-		['Directory', '/home/arda/workspaces/長い名前/namzu/packages/cli'],
+		['Directory', '/home/arda/İşler/📸/長い名前/namzu/packages/cli'],
 		['Permissions', 'Ask before changes'],
 		['Session', '12345678-1234-1234-1234-123456789012'],
 		['Spend', 'at least $0.1200'],
@@ -29,6 +29,14 @@ it.each([40, 80, 120])('renders a complete bounded status panel at %i columns', 
 		.map((line) => stringWidth(line.slice(0, line.lastIndexOf('│'))))
 	expect(rightEdges.length).toBeGreaterThan(4)
 	expect(new Set(rightEdges).size).toBe(1)
+	const valueColumns = ['gpt-5.6-luna', '/home/arda/İşler/📸/長い名前', 'Ask before changes'].map(
+		(value) => {
+			const row = lines.find((line) => line.includes(value))
+			expect(row).toBeDefined()
+			return stringWidth(row?.split(value)[0] ?? '')
+		},
+	)
+	expect(new Set(valueColumns)).toEqual(new Set([columns === 40 ? 2 : 16]))
 	const paintedHeight = screen
 		.viewport()
 		.reduce((last, line, index) => (line.trim().length > 0 ? index + 1 : last), 0)

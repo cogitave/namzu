@@ -10,7 +10,7 @@ import {
 	planNothingToShed,
 	planWorkingSet,
 } from './salience/working-set.js'
-import { estimateMessageTokens, estimateMessagesTokens } from './token-estimate.js'
+import { estimateMessageTokensForModel, estimateMessagesTokensForModel } from './token-estimate.js'
 import { clearStaleToolResults } from './tool-result-editing.js'
 
 /**
@@ -67,6 +67,7 @@ export type CompactionPlan =
 	  }
 
 export interface CompactionPlanInput {
+	readonly model?: string
 	readonly messages: readonly Message[]
 	readonly config: CompactionConfig
 	readonly contextWindowTokens: number
@@ -116,11 +117,15 @@ export interface CompactionPlanInput {
  * one boundary calculation is the failure this extraction exists to end, so
  * the phase's copy is gone and its tests point here.
  */
-export function naiveKeepStartByTokens(messages: readonly Message[], budgetTokens: number): number {
+export function naiveKeepStartByTokens(
+	messages: readonly Message[],
+	budgetTokens: number,
+	model?: string,
+): number {
 	let tokens = 0
 	let start = messages.length
 	for (let index = messages.length - 1; index >= 0; index--) {
-		const cost = estimateMessageTokens(messages[index] as Message)
+		const cost = estimateMessageTokensForModel(messages[index] as Message, model)
 		// Checked BEFORE adding, so the boundary never includes a message
 		// that pushes the tail over. Adding first and trimming after would
 		// admit one oversized message on every turn.
@@ -236,7 +241,8 @@ export function planCompaction(input: CompactionPlanInput): CompactionPlan {
 
 		if (edit.clearedCount > 0) {
 			const reclaimedTokens =
-				estimateMessagesTokens(input.messages) - estimateMessagesTokens(edit.messages)
+				estimateMessagesTokensForModel(input.messages, input.model) -
+				estimateMessagesTokensForModel(edit.messages, input.model)
 			// NOT on a forced pass. A forced pass runs because the provider
 			// REJECTED the prompt as too long, which is a measurement — and
 			// answering it with the same estimate the provider just refuted
@@ -302,7 +308,7 @@ export function planCompaction(input: CompactionPlanInput): CompactionPlan {
 	const naiveKeepStart =
 		config.keepRecentTokens === undefined
 			? messages.length - config.keepRecentMessages
-			: naiveKeepStartByTokens(messages, config.keepRecentTokens)
+			: naiveKeepStartByTokens(messages, config.keepRecentTokens, input.model)
 	let keepStart = -1
 	for (let candidate = naiveKeepStart; candidate > systemMessages.length; candidate--) {
 		if (findSafeTrimIndex(messages as Message[], candidate) === candidate) {
