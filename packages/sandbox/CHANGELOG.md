@@ -1,5 +1,37 @@
 # @namzu/sandbox
 
+## 47.0.0
+
+### Major Changes
+
+- 3077e5d: The Windows installer no longer carries the 323 MB Pal computer image: it carries the image's manifest, and the first time a Pal's computer is needed Namzu downloads the archive from the Desktop release, checks its size and SHA-256 against that manifest, loads it, checks the loaded image id and deletes the archive. The Pal row shows the download size before anything starts and the bytes done while it runs; an interrupted download continues where it stopped, and a file with the wrong digest is deleted and fetched once more before a plain "try again" sentence. A PC that already loaded the image downloads nothing, and an installer that still carries the archive beside its manifest loads that file as before.
+
+  `@namzu/sandbox` (major, two breaking changes): a Windows setup plan for a PC without the image now has a `download-image` step before `load-image`, so a caller that switches over `WslcSetupStepKind` or `WslcSetupFailureCode` should handle `download-image`, `image-download-failed` and `image-download-corrupt` (a caller that only prints the step's label, as `namzu computer setup` does, needs nothing else); an exhaustive `Record<WslcSetupStepKind, ...>` stops compiling until it has them. `readiness.image.bundled` is now set whenever the manifest is readable, even when the archive is missing, and carries `archivePresent`; it used to be absent when the archive was missing. A caller that read `bundled` as 'the archive is here' must read `bundled?.archivePresent === true` instead. New exports: `downloadPalImage`, `palImageUrl`, `PAL_IMAGE_RELEASE_URL`, and an `imageSource` option on the setup entry points (`baseUrl`, `fetch`) to point the download elsewhere. `loadWslcImage` takes an optional `archivePath`.
+
+### Minor Changes
+
+- 4832585: A Kubernetes task sandbox now implements `Sandbox.openStdio`: a process in the pod with interactive stdin and stdout and no PTY, over a new `stdio` operation of the guest agent. It is owned by its connection and by the sandbox, so closing the channel or calling `destroy()` stops the process and anything it left in its group, and `closed` settles only on a confirmed stop. The guest agent advertises the operation as the `guest-stdio` feature; a host talking to an older guest image is refused with `AgentGuestStdioUnsupportedError` and starts nothing. Nothing changes for callers that do not use `openStdio`; to use it, rebuild the sandbox image from this release. The new agent setting `NAMZU_AGENT_MAX_STDIO_STREAMS` (default 16) bounds how many streams one agent serves.
+
+### Patch Changes
+
+- 6d323c9: `ws` moves from 8.21.3 to 8.23.1, closing the `ws` advisory fixed in 8.23.0 (memory exhaustion from unbounded automatic pong replies). Nothing needs to be done; the API is unchanged.
+- 5847906: `@namzu/sdk` now exports `temporaryPathFor(path)`, the scratch name a write-then-rename uses (pid, a counter and random bytes, in the same folder as `path`). Hook-module store writes, Desktop's model-list and engine-update caches, and the sandbox's restart marker and image record used the process id alone, so two writes in one process shared one scratch file and one rename could fail or publish half a write; they now use it, as do six more CLI stores that built their own name. Nothing to do on upgrade.
+- Updated dependencies [42cf601]
+- Updated dependencies [6d323c9]
+- Updated dependencies [5847906]
+- Updated dependencies [f83d999]
+- Updated dependencies [5847906]
+- Updated dependencies [5847906]
+- Updated dependencies [87ab8b6]
+- Updated dependencies [36a697a]
+- Updated dependencies [96d29cf]
+- Updated dependencies [4832585]
+- Updated dependencies [32fbc83]
+- Updated dependencies [e9c5fca]
+- Updated dependencies [5847906]
+- Updated dependencies [e9c5fca]
+  - @namzu/sdk@72.0.0
+
 ## 46.0.0
 
 ### Patch Changes
