@@ -79,7 +79,6 @@ import {
 	SessionSummaryMaterializer,
 	type SessionTokenBudget,
 	type SessionTokenBudgetStore,
-	type StopReason,
 	TEAM_LEAD_NAME,
 	type TaskHandle,
 	type TaskId,
@@ -435,6 +434,13 @@ export interface SubagentRuntimeOptions {
 	readonly maxIterations?: number
 	/** Per-call output allowance inherited from the invoking turn. */
 	readonly maxResponseTokens?: number
+	/**
+	 * Nudges after a child's reply is cut at its output limit before that child
+	 * turn stops with `output_limit`. Omitted keeps the kernel's default (no cap
+	 * beyond the step limit), so a host that caps its own turns passes the same
+	 * number here.
+	 */
+	readonly maxOutputContinuations?: number
 	/** Turn duration for children in milliseconds. Omitted or 0 is unlimited. */
 	readonly timeoutMs?: number
 	/**
@@ -3797,7 +3803,10 @@ export async function createSubagentRuntime(
 					},
 				},
 			})
-			return outcome.kind === 'completed' ? outcome.handle : undefined
+			// A continuation that settled with nothing of the child's own turn never
+			// started; the caller then reports the partial tail it already has.
+			if (outcome.kind !== 'completed' || !childTurnReported(outcome.handle)) return undefined
+			return outcome.handle
 		} catch (error) {
 			// A child whose conversation this program no longer retains cannot be
 			// asked again. The caller reports the partial tail it already has; a
@@ -4831,34 +4840,33 @@ function childAnswerText(turn: BaseAgentResult | undefined): string {
 }
 
 /**
- * The stops after which the child ran out of room for its own answer rather
- * than deciding to end, decline or stop: an output-token cut-off, and a step,
- * token, cost or time limit. A second, briefer answer can still be finished
- * inside some of these; the others (a refusal, a guardrail, an error, a
- * rejection) are the child's own answer and are never asked over.
- */
-const BRIEF_ASK_STOP_REASONS: ReadonlySet<StopReason> = new Set<StopReason>([
-	'output_limit',
-	'max_iterations',
-	'token_budget',
-	'cost_limit',
-	'timeout',
-])
-
-/**
- * Whether the child's own turn stopped short of an answer, so that nothing but
- * the tail of its last statement is left to report.
+ * Whether the child's own turn was cut off at the output limit, so that the
+ * words it did send are the tail of an answer rather than the answer.
  *
- * {@link completedAgentResult} reports that tail for any stop other than
+ * {@link completedAgentResult} reports what there is for any stop other than
  * `end_turn`; this predicate is narrower, because it decides whether asking the
- * child once more is worth a turn. Only a limit stop counts: a child that
+ * child once more is worth a turn. Only the output-token cut-off counts: the
+ * one ask is for the whole answer in far fewer words, which fits inside the same
+ * limit. A step, token, cost or time limit is a bound on the work itself, not
+ * on this answer's length, and the ask would spend it again. A child that
  * refused, was refused by a guardrail, failed or was stopped is not asked to
- * finish, and its partial words are the whole record of what it had done.
+ * finish either; its partial words are the whole record of what it had done.
  */
 export function childStoppedShort(task: TaskHandle): boolean {
-	const stop = task.result?.stopReason
-	if (stop === undefined || !BRIEF_ASK_STOP_REASONS.has(stop)) return false
-	return childAnswerText(task.result) === ''
+	// No text check: an output-limit stop means whatever words arrived are cut
+	// short, and a turn the kernel continued to a full answer ends `end_turn`.
+	return task.result?.stopReason === 'output_limit'
+}
+
+/**
+ * Whether a settled child handle carries a turn of its own to report: an answer,
+ * or a stop reason saying why it ended without one. A continuation that failed
+ * before it started has neither, and must not replace the result the caller
+ * already had.
+ */
+function childTurnReported(task: TaskHandle): boolean {
+	const turn = task.result
+	return turn?.stopReason !== undefined || childAnswerText(turn) !== ''
 }
 
 /**
@@ -4879,7 +4887,9 @@ export async function completedAgentResultAfterBriefAsk(
 ): Promise<ToolResult> {
 	if (!childStoppedShort(completed)) return completedAgentResult(completed, shownTaskId)
 	const again = await askAgain(completed.taskId)
-	if (!again) return completedAgentResult(completed, shownTaskId)
+	// A second turn that never started leaves the child's own partial answer and
+	// stop reason as the only record of what it did, so it is what the caller reads.
+	if (!again || !childTurnReported(again)) return completedAgentResult(completed, shownTaskId)
 	return completedAgentResult(again, shownTaskId, { askedAgain: true })
 }
 
@@ -5091,6 +5101,9 @@ function buildDefinition(
 				maxIterations: cappedTurns(limits.maxIterations, file?.maxTurns),
 				...(limits.maxResponseTokens !== undefined
 					? { maxResponseTokens: limits.maxResponseTokens }
+					: {}),
+				...(opts.maxOutputContinuations !== undefined
+					? { maxOutputContinuations: opts.maxOutputContinuations }
 					: {}),
 				...(limits.maxReasoningTokens !== undefined
 					? { reasoning: { maxTokens: limits.maxReasoningTokens } }

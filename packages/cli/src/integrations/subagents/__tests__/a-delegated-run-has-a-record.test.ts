@@ -91,7 +91,7 @@ describe('a delegated agent’s result', () => {
 	it('falls back to the partial tail when the second attempt stops short too', async () => {
 		const cutOff = child({
 			status: 'completed',
-			stopReason: 'max_iterations',
+			stopReason: 'output_limit',
 			messages: [{ role: 'assistant', content: 'the last words it managed' }],
 		})
 		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async () =>
@@ -142,12 +142,55 @@ describe('a delegated agent’s result', () => {
 	it('reports what it already has when the child cannot be asked again', async () => {
 		const cutOff = child({
 			status: 'completed',
-			stopReason: 'token_budget',
+			stopReason: 'output_limit',
 			messages: [{ role: 'assistant', content: 'what it wrote before the stop' }],
 		})
 		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async () => undefined)
 		expect(out.output).toContain('what it wrote before the stop')
+		expect(out.output).toContain('stop reason "output_limit"')
+		expect(out.output).toContain('status: incomplete')
 		expect(out.output).not.toContain('after one more ask')
+	})
+
+	it('keeps the child’s own partial answer when the continuation never starts', async () => {
+		const cutOff = child({
+			status: 'completed',
+			stopReason: 'output_limit',
+			messages: [{ role: 'assistant', content: 'the partial finding it did produce' }],
+		})
+		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async () => ({
+			taskId: '3a3f0f1e-9e58-4a49-9d6a-3f3f03f4c8b7',
+			agentId: 'worker',
+			createdAt: 2,
+			completedAt: 3,
+			state: 'failed',
+		} as unknown as TaskHandle))
+		expect(out.success).toBe(false)
+		expect(out.output).toContain('status: incomplete')
+		expect(out.output).toContain('the partial finding it did produce')
+		expect(out.output).toContain('stop reason "output_limit"')
+		expect(out.output).not.toContain('after one more ask')
+	})
+
+	it('does not ask a child whose work itself hit a bound', async () => {
+		let asked = 0
+		const ask = async (): Promise<TaskHandle> => {
+			asked++
+			return child({ status: 'completed', result: 'second' })
+		}
+		for (const stopReason of ['token_budget', 'max_iterations', 'cost_limit', 'timeout'] as const) {
+			const out = await completedAgentResultAfterBriefAsk(
+				child({
+					status: 'completed',
+					stopReason,
+					messages: [{ role: 'assistant', content: 'worked until the bound' }],
+				}),
+				taskId,
+				ask,
+			)
+			expect(out.output).toContain(`stop reason "${stopReason}"`)
+		}
+		expect(asked).toBe(0)
 	})
 
 	it('still reports the record of a child that failed', () => {

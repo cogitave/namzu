@@ -526,16 +526,19 @@ reaches the parent in the same marked block every outside text gets (an
 about any instruction inside it rather than act on it), whether it arrives as a
 notification, from a foreground `Agent` call, from `wait_for_task` or from a
 saved agent's history; the task id, status and worktree stay outside the block.
-A child whose own turn ended at a limit before it assembled an answer (an
-output-token cut-off, a step or run-time limit) is asked once more, in its own
-conversation, for the whole answer in brief: everything it meant to say,
-finished well inside the limit. The parent reads that second answer as the
+A child whose own turn was cut off at the output limit is asked once more, in
+its own conversation, for the whole answer in brief: everything it meant to
+say, finished well inside the limit. The parent reads that second answer as the
 result, under the task id it launched. Only when that ask also stops short, or
-the child's conversation can no longer be continued, does the parent get the end
-of the child's last statement instead, with the stop reason and a note that the
-output may be partial. A refusal, a guardrail stop or a failure is not a limit
-stop and is returned as it is, without a second request; a child the operator
-stopped is never asked to finish either.
+the child's conversation can no longer be continued, does the parent get the
+end of the child's last statement instead, with the stop reason and a note that
+the output may be partial; a second attempt that never started leaves the first
+run's stop reason and words as they were rather than replacing them with a
+failure. A step, token, cost or time limit bounds the work, not the length of
+this answer, so the ask would only spend it again and is not made. A refusal, a
+guardrail stop or a failure is not a limit stop and is returned as it is,
+without a second request; a child the operator stopped is never asked to finish
+either.
 A sub-agent has no one to ask: where the working rules say to ask or stop, it
 finishes what is safe, leaves the risky step undone and names the blocker or
 assumption in its final summary, so the parent decides. `wait_for_task` retrieves

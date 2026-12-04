@@ -1,15 +1,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-	MockLLMProvider,
-	type Toolset,
-	createUserMessage,
-	defineTool,
-	drainQuery,
-	mcpJsonSchemaToZod,
-	toolset,
-} from '@namzu/sdk'
+import { MockLLMProvider, createUserMessage, drainQuery, toolset } from '@namzu/sdk'
 import { afterEach, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
@@ -18,18 +10,21 @@ import { logHome } from '../__fixtures__/session-logs.js'
 import { createSubagentRuntime } from '../runtime.js'
 
 /**
- * A child whose own turn stopped short — a limit ended it with no answer
- * assembled — is asked once more, in its own conversation, for a whole answer
- * in brief. What the waiting parent reads is that second answer, under the task
- * id the child was launched with, and the child's first run leaves no second
- * copy of itself in the transcript.
+ * A child whose own turn was cut off at the output limit with no answer
+ * assembled is asked once more, in its own conversation, for a whole answer in
+ * brief. What the waiting parent reads is that second answer, under the task id
+ * the child was launched with, and the child's first run leaves no second copy
+ * of itself in the transcript.
  *
  * The runtime is given the session layout, as the CLI gives it: a child's log
- * under its parent is what makes its conversation continuable at all.
+ * under its parent is what makes its conversation continuable at all. It is
+ * also given an output cap of its own, so the child's first turn really does
+ * stop short: a reply the limit cuts, and no nudge into a second try.
  */
 
 const BRIEF_ANSWER = 'BRIEF_ANSWER: the beta branch is 719.'
 const CHILD_ANSWER = 'The beta branch is 719.'
+const CUT_PARTIAL = 'The beta branch is'
 const BRIEF_ASK = 'cut off at the output limit'
 
 const workdirs: string[] = []
@@ -37,44 +32,24 @@ afterEach(() => {
 	for (const cwd of workdirs.splice(0)) removeTempDir(cwd)
 })
 
-/** The one read-only tool the child is given, so its first turn has work in it. */
-const observe = defineTool({
-	name: 'observe',
-	description: 'A read-only observation.',
-	inputSchema: mcpJsonSchemaToZod({ type: 'object', properties: {} }),
-	category: 'custom',
-	permissions: [],
-	readOnly: true,
-	destructive: false,
-	concurrencySafe: true,
-	async execute() {
-		return { success: true, output: 'observation' }
-	},
-})
-
-const OBSERVE_TURN = { toolCalls: [{ id: 'observe-1', name: 'observe', args: {} }] }
-
-/**
- * One delegating turn. `maxIterations` holds the child to a single step, so its
- * first run spends itself on a tool call and ends at the step limit; without it
- * the child answers on the turn after the tool call.
- */
-async function delegation(options: { maxIterations?: number }) {
+/** One delegating turn; `cut` scripts a child reply that the output limit stops. */
+async function delegation(options: { cut?: boolean }) {
 	const cwd = mkdtempSync(join(tmpdir(), 'namzu-brief-ask-'))
 	const home = await logHome()
 	workdirs.push(cwd, home.root)
 	const parent = await subagentParentFixture(cwd)
 	// The child's own model: the turn that carries the ask for a brief whole
-	// answer answers with that brief answer; otherwise its first turn spends
-	// itself on a tool call and its second is its own answer.
+	// answer answers with that brief answer; otherwise its reply is the one the
+	// output limit cuts, or its complete answer.
 	const childScript = new MockLLMProvider({
-		nextTurn: (params, index) =>
+		nextTurn: (params) =>
 			params.messages.some(
-				(message) => typeof message.content === 'string' && message.content.includes(BRIEF_ASK),
+				(message) =>
+					typeof message.content === 'string' && message.content.includes(BRIEF_ASK),
 			)
 				? { text: BRIEF_ANSWER }
-				: index === 0
-					? OBSERVE_TURN
+				: options.cut
+					? { text: CUT_PARTIAL, finishReason: 'length' as const }
 					: { text: CHILD_ANSWER },
 	})
 	const runtime = await createSubagentRuntime({
@@ -84,9 +59,11 @@ async function delegation(options: { maxIterations?: number }) {
 		model: 'mock-model',
 		tokenBudget: 1_000_000,
 		backgroundByDefault: false,
-		...(options.maxIterations === undefined ? {} : { maxIterations: options.maxIterations }),
+		// No nudge: the child's first reply is cut at the output limit and its
+		// turn stops with `output_limit`, the one stop the brief ask answers.
+		maxOutputContinuations: 0,
 		resolveResumeHandler: () => async () => ({ action: 'continue' }),
-		buildTools: (): readonly Toolset[] => [toolset('test', [observe])],
+		buildTools: () => [],
 		buildProvider: () => childScript,
 	})
 	const completions: string[] = []
@@ -137,13 +114,13 @@ async function delegation(options: { maxIterations?: number }) {
 	return { runtime, gateway, completions, run }
 }
 
-it('asks a child that stopped short once more and hands its second answer to the parent', async () => {
-	const t = await delegation({ maxIterations: 1 })
+it('asks a child stopped at the output limit once more and hands its second answer to the parent', async () => {
+	const t = await delegation({ cut: true })
 	try {
 		const turn = await t.run()
-		// The child's own turn ended at its step limit, with no answer assembled.
+		// The child's own turn was cut at the output limit, with no answer assembled.
 		const tasks = t.gateway.listTasks()
-		expect(tasks.map((task) => task.result?.stopReason)).toContain('max_iterations')
+		expect(tasks.map((task) => task.result?.stopReason)).toContain('output_limit')
 		// One more run of the same child, in its own conversation.
 		expect(tasks).toHaveLength(2)
 		expect(tasks.some((task) => task.result?.result === BRIEF_ANSWER)).toBe(true)
@@ -162,8 +139,8 @@ it('asks a child that stopped short once more and hands its second answer to the
 })
 
 it('reports the partial tail when the child was not asked again', async () => {
-	// The child answers on the turn after its tool call, so nothing stopped
-	// short and no second run is started.
+	// The child answers within its turn, so nothing stopped short and no second
+	// run is started.
 	const t = await delegation({})
 	try {
 		const turn = await t.run()
