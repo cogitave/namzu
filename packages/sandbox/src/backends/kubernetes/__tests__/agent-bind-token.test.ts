@@ -356,6 +356,7 @@ describe('preset per-instance token', () => {
 			'flush',
 			'guest-boot-id',
 			'pinned-guest',
+			'guest-stdio',
 		])
 		// And what `healthz` may claim is a subset of it, never a superset:
 		// `advertisedFeatures` only ever filters.

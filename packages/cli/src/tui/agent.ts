@@ -242,7 +242,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { WorktreeHookHost } from '@namzu/sdk'
+import type { ToolFacts, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -817,6 +817,8 @@ export type AgentEvent =
 			readonly shell?: import('./shell-cell.js').ShellOutput
 			/** The model named a tool that does not exist; nothing was done. */
 			readonly unknownTool?: true
+			/** What the person answered to a question call, as the tool reported it (see `answered-questions.ts`). */
+			readonly questions?: Extract<ToolFacts, { readonly kind: 'questions' }>
 	  }
 	/**
 	 * The model thinking, for the live region only. `text` is a delta;
@@ -1147,7 +1149,13 @@ export type ScreenPermissionFn = (request: ScreenPermissionRequest) => Promise<P
 export type UserQuestion = Extract<
 	Parameters<ResumeHandler>[0],
 	{ type: 'user_question' }
->['question']
+>['question'] & {
+	/**
+	 * The model asked this through `ask_user_question`, so the person may talk it
+	 * over instead of answering. Absent on the host's own yes/no screens.
+	 */
+	readonly discussable?: true
+}
 
 /**
  * What the operator did with a question. `skip` is "did not answer" — the
@@ -1171,6 +1179,8 @@ export type QuestionAnswer =
 			}[]
 	  }
 	| { readonly kind: 'skip' }
+	/** The person chose to talk the question over; nothing is picked and nothing is assumed. */
+	| { readonly kind: 'discuss' }
 	| { readonly kind: 'abort' }
 
 /**
@@ -5646,7 +5656,7 @@ export async function createAgentSession(
 			if (request.type !== 'user_question') return { action: 'continue' }
 			const ask = currentOnQuestion
 			if (!ask) return { action: 'continue' }
-			const answer = await ask(request.question)
+			const answer = await ask({ ...request.question, discussable: true })
 			switch (answer.kind) {
 				case 'answer':
 					return {
@@ -5666,6 +5676,13 @@ export async function createAgentSession(
 					}
 				case 'abort':
 					return { action: 'abort', reason: 'The user declined to answer.' }
+				case 'discuss':
+					return {
+						action: 'answer_question',
+						selectedOptionIds: [],
+						discuss: true,
+						questionId: request.question.questionId,
+					}
 				default:
 					return { action: 'continue' }
 			}
@@ -10818,6 +10835,7 @@ export function toAgentEvent(
 					? { unknownTool: true as const }
 					: {}),
 				...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+				...(event.facts?.kind === 'questions' ? { questions: event.facts } : {}),
 				...(view.kind === 'generic' && view.visibility === 'hidden' ? { hidden: true } : {}),
 				...(event.isError && view.kind === 'generic' && view.outcome === 'cancelled'
 					? { cancelled: true }

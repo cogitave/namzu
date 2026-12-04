@@ -153,6 +153,7 @@ describe('a call with several questions', () => {
 		harness.stdin.write('\r')
 
 		await shows('MODEL GOT: q1#0=opt_2 q1#1=opt_1')
-		expect(harness.lastFrame()).toContain('Answered "Which audience is this for?": Engineers')
+		// No row of the card's own: the call's result is the record of the answers.
+		expect(harness.lastFrame()).not.toContain('Answered "Which audience')
 	})
 })
