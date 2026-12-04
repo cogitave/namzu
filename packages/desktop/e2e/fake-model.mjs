@@ -1,4 +1,8 @@
-// A scripted chat-completions server. No network, no model.
+// A scripted model server for the chat-completions and the Responses routes. No network, no model.
+// A request to a path ending in `/responses` is read into the chat shape (`messages`, `tools`) before
+// anything else looks at it, so rule matching, side requests and the request log are the same whichever
+// route served it; the log entry also carries `route: "responses"` and the wire body as `responsesBody`.
+// The reply is written in the shape the route's driver reads.
 // A rule matches the latest user message; its steps are consumed by the number
 // of tool results already present after that message, so replay is a pure
 // function of the request and never depends on timing.
@@ -47,7 +51,9 @@ export async function startFakeModel(rules = [], options = {}) {
 				);
 				return;
 			}
-			const parsed = body ? JSON.parse(body) : {};
+			const wire = body ? JSON.parse(body) : {};
+			const viaResponses = url.pathname.endsWith("/responses");
+			const parsed = viaResponses ? fromResponses(wire) : wire;
 			// The host asks for two small side answers of its own: it resolves a history search query at the
 			// start of a turn that has history, and it names a conversation after its first message. Each
 			// has its own answer, never the answer of a rule written for the person's prompt.
@@ -217,6 +223,89 @@ function pick(rules, messages) {
 	return { text: "Scripted default reply." };
 }
 
+/** A Responses request read as the chat request the rules and the flows already understand. */
+function fromResponses(wire) {
+	const messages = [];
+	if (wire.instructions) messages.push({ role: "system", content: wire.instructions });
+	for (const item of Array.isArray(wire.input) ? wire.input : []) {
+		if (item.type === "function_call_output") {
+			messages.push({ role: "tool", tool_call_id: item.call_id, content: typeof item.output === "string" ? item.output : textOf(item.output) });
+		} else if (item.type === "function_call") {
+			const call = { id: item.call_id, type: "function", function: { name: item.name, arguments: item.arguments ?? "" } };
+			const last = messages[messages.length - 1];
+			if (last?.role === "assistant" && last.tool_calls) last.tool_calls.push(call);
+			else messages.push({ role: "assistant", content: null, tool_calls: [call] });
+		} else if (item.type === "message" || (item.role && !item.type)) {
+			const role = item.role === "developer" ? "system" : item.role;
+			messages.push({ role, content: typeof item.content === "string" ? item.content : item.content });
+		}
+		// Reasoning and other opaque items carry nothing a rule can match.
+	}
+	const tools = (wire.tools ?? [])
+		.filter((t) => t.type === "function")
+		.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+	return {
+		...wire,
+		route: "responses",
+		responsesBody: wire,
+		messages,
+		...(tools.length > 0 ? { tools } : { tools: undefined }),
+	};
+}
+
+/** A step's usage, in the Responses shape. */
+function responsesUsage(step) {
+	if (step.usage === null) return undefined;
+	const input = step.usage?.prompt_tokens ?? 10;
+	const output = step.usage?.completion_tokens ?? 5;
+	return { input_tokens: input, output_tokens: output, total_tokens: input + output };
+}
+
+/** The step as a Responses answer: a stream of events, or one object when the request did not stream. */
+function respondResponses(res, request, step) {
+	const id = "resp_e2e";
+	const usage = responsesUsage(step);
+	const item = step.tool
+		? {
+				type: "function_call",
+				id: "fc_e2e",
+				call_id: `call_${Math.abs(hash(JSON.stringify(step)))}`,
+				name: step.tool,
+				arguments: JSON.stringify(step.args ?? {}),
+				status: "completed",
+			}
+		: {
+				type: "message",
+				id: "msg_e2e",
+				role: "assistant",
+				status: "completed",
+				content: [{ type: "output_text", text: step.text, annotations: [] }],
+			};
+	const response = { id, object: "response", model: request.model, status: "completed", output: [item], usage };
+	if (!request.stream) {
+		res.setHeader("content-type", "application/json");
+		res.end(JSON.stringify(response));
+		return;
+	}
+	res.writeHead(200, { "content-type": "text/event-stream" });
+	let seq = 0;
+	const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number: seq++ })}\n\n`);
+	send({ type: "response.created", response: { ...response, status: "in_progress", output: [], usage: undefined } });
+	if (step.tool) {
+		send({ type: "response.output_item.added", output_index: 0, item: { ...item, arguments: "", status: "in_progress" } });
+		send({ type: "response.function_call_arguments.delta", item_id: item.id, output_index: 0, delta: item.arguments });
+		send({ type: "response.function_call_arguments.done", item_id: item.id, output_index: 0, arguments: item.arguments });
+	} else {
+		send({ type: "response.output_item.added", output_index: 0, item: { ...item, content: [], status: "in_progress" } });
+		send({ type: "response.content_part.added", item_id: item.id, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
+		send({ type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: step.text });
+		send({ type: "response.output_text.done", item_id: item.id, output_index: 0, content_index: 0, text: step.text });
+	}
+	send({ type: "response.output_item.done", output_index: 0, item });
+	send({ type: "response.completed", response });
+	res.end();
+}
+
 function respond(res, request, step) {
 	// A provider failure: `{ status, body, headers }` answers with that HTTP status instead of a reply.
 	if (step.status) {
@@ -227,6 +316,7 @@ function respond(res, request, step) {
 		res.end(step.body ?? "");
 		return;
 	}
+	if (request.route === "responses") return respondResponses(res, request, step);
 	const id = "chatcmpl-e2e";
 	const message = step.tool
 		? {
