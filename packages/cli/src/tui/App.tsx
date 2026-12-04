@@ -354,6 +354,7 @@ import {
 	renderNoteNotSaved,
 	renderStoredMemorySection,
 	renderTypedNoteResult,
+	renderWaitingClaims,
 } from '../memory/presentation.js'
 import { appendMemoryWithStatus, readMemory } from '../memory/store.js'
 import {
@@ -21562,13 +21563,24 @@ async function memoryReport(
 ): Promise<{ readonly text: string; readonly failed?: true }> {
 	const curated = renderMemoryReport(readMemory(undefined, cwd), { cwd })
 	const stored = session?.storedMemoryIndex
-	if (!stored) return { text: curated }
+	// Claims waiting for a small model are said once, at the end of the report.
+	let waiting: string | undefined
+	try {
+		const held = await session?.memoryWaiting?.()
+		if (held) waiting = renderWaitingClaims(held.count, held.reason)
+	} catch {
+		// A status line is never worth failing the report.
+	}
+	const withWaiting = (text: string): string => (waiting ? `${text}\n\n${waiting}` : text)
+	if (!stored) return { text: withWaiting(curated) }
 	try {
 		const { directory, index, derived } = await stored()
 		const section = renderStoredMemorySection(directory, index, derived)
-		if (!section) return { text: curated }
+		if (!section) return { text: withWaiting(curated) }
 		return {
-			text: curated.startsWith('No saved memory.') ? section : `${section}\n\n${curated}`,
+			text: withWaiting(
+				curated.startsWith('No saved memory.') ? section : `${section}\n\n${curated}`,
+			),
 		}
 	} catch (err) {
 		return {
