@@ -27,10 +27,12 @@ export type {
 export {
 	HOOK_MODULE_BUDGET_MS,
 	HOOK_MODULE_CATCH_MS,
+	HOST_REACHING_CAPABILITIES,
 	startHookModule,
 	workerTransport,
 } from './host.js'
 export type {
+	HookModuleCapability,
 	HookModuleClock,
 	HookModuleHandle,
 	HookModuleTransport,
@@ -52,3 +54,4 @@ export {
 	withHookModuleRecovery,
 } from './consent.js'
 export type { HookModuleConsentEntry, HookModuleSummary } from './consent.js'
+export { HOOK_WORKER_SOURCE } from './worker-source.js'
