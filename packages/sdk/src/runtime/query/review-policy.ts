@@ -854,9 +854,11 @@ export interface ToolReviewRequest {
 	readonly perCall?: true
 	/**
 	 * Aborts when the question stops being open: the turn was cancelled, a
-	 * rule or the mode now covers the call, or an earlier refusal ended the
-	 * turn. A host that shows the question closes it then; its answer is
-	 * ignored. Present only with `perCall`.
+	 * rule or the mode now covers the call, an earlier refusal ended the
+	 * turn, or the person wrote a message instead of answering. A host that
+	 * shows the question closes it then; its answer is ignored. Present with
+	 * `perCall`, and on any request when the host gave the turn a live message
+	 * box (`ResumeContext.waitForOperator`).
 	 */
 	readonly signal?: AbortSignal
 }
@@ -1035,6 +1037,69 @@ function isHookGranted(tc: ToolCallSummary): boolean {
 		tc.escalation === undefined &&
 		tc.requiresApproval !== true
 	)
+}
+
+/**
+ * What the model is told when a message from the person closed a question that
+ * was open, or about to be shown. Nobody refused the call, and the text says so:
+ * the refusal path would otherwise read as the person's decision.
+ */
+export const CLOSED_BY_MESSAGE_FEEDBACK =
+	"[Tool call not completed: a message from the user arrived while the approval request for this call was open or about to be shown, so the request was closed and the call did not run. Nobody refused it, so this is not the user's decision. The message follows; ask again if the action is still needed.]"
+
+/**
+ * Put one question to the person, and take it back if they write instead.
+ *
+ * The host's prompt is handed a signal that closes it (the turn's own, joined
+ * with this one), so a card is taken off the screen; the answer is then the
+ * message's closing text rather than a refusal by the person. With no live
+ * message box (`ResumeContext.waitForOperator`) the question waits as before.
+ */
+async function askUntilMessage(
+	prompt: ToolReviewPrompt,
+	request: Omit<ToolReviewRequest, 'signal'>,
+	context: ResumeContext | undefined,
+): Promise<ToolReviewAnswer> {
+	const wake = context?.waitForOperator
+	if (!wake) {
+		return prompt({
+			...request,
+			...(request.perCall && context?.signal ? { signal: context.signal } : {}),
+		})
+	}
+	const closing = new AbortController()
+	const turn = context?.signal
+	const signal = turn ? AbortSignal.any([turn, closing.signal]) : closing.signal
+	const watching = new AbortController()
+	return new Promise<ToolReviewAnswer>((resolve, reject) => {
+		let done = false
+		const finish = (settle: () => void): void => {
+			if (done) return
+			done = true
+			watching.abort()
+			settle()
+		}
+		turn?.addEventListener('abort', () => watching.abort(), { once: true })
+		Promise.resolve(wake(watching.signal)).then(
+			() =>
+				finish(() => {
+					// Settled first, so the prompt's own rejection on the close below is ignored.
+					resolve({ kind: 'reject', feedback: CLOSED_BY_MESSAGE_FEEDBACK })
+					closing.abort(new Error('A message from the user closed the approval request.'))
+				}),
+			// An aborted or closed wait is the turn ending, which is not a message.
+			() => {},
+		)
+		// One turn of the microtask queue later, so a message that was already waiting has
+		// settled the question before the person is shown it, not after.
+		queueMicrotask(() => {
+			if (done) return
+			Promise.resolve(prompt({ ...request, signal })).then(
+				(answer) => finish(() => resolve(answer)),
+				(error: unknown) => finish(() => reject(error)),
+			)
+		})
+	})
 }
 
 /** The handler behind `createReviewPolicy`, for a host that wants only the function. */
@@ -1254,14 +1319,17 @@ export function createReviewHandler(options: ReviewPolicyOptions = {}): ResumeHa
 			shown?: readonly ToolCallSummary[],
 		): Promise<ToolReviewAnswer> =>
 			answered ??
-			(prompt as ToolReviewPrompt)({
-				sessionId: request.sessionId,
-				turnId: request.turnId,
-				toolCalls: shown ?? request.toolCalls,
-				...(screenConsent ? { screenConsent } : {}),
-				...(request.perCall ? { perCall: true as const } : {}),
-				...(request.perCall && context?.signal ? { signal: context.signal } : {}),
-			})
+			askUntilMessage(
+				prompt as ToolReviewPrompt,
+				{
+					sessionId: request.sessionId,
+					turnId: request.turnId,
+					toolCalls: shown ?? request.toolCalls,
+					...(screenConsent ? { screenConsent } : {}),
+					...(request.perCall ? { perCall: true as const } : {}),
+				},
+				context,
+			)
 		// The first look at the screen in a session is the operator's to allow:
 		// what is on it goes to the model provider, and a screenshot reads as
 		// harmlessly as a file read to every rule below. Asked once, in the

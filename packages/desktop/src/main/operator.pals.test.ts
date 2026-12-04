@@ -824,6 +824,52 @@ it('rejects foreign Pal frames and keeps reused permission wire ids owned by the
 		await Promise.all([finishedA.promise, finishedB.promise])
 	}
 })
+it('takes a card down when the agent withdraws its request, and answers only that request', async () => {
+	const events: DesktopEvent[] = []
+	const finished = deferred()
+	const { owner, pal } = fixture((event) => {
+		events.push(event)
+		if (event.kind === 'state' && !event.running) finished.resolve()
+	})
+	const opened = await owner.openPal(pal.id)
+	const conversation = await owner.newConversation(opened.project.id)
+	const entered = deferred()
+	const complete = deferred()
+	transport.requestHook = async (_cwd, method) => {
+		if (method !== 'session/prompt') return undefined
+		entered.resolve()
+		await complete.promise
+		return { stopReason: 'end_turn' }
+	}
+	owner.send(conversation.id, 'Write the file')
+	await entered.promise
+	try {
+		const client = workspaceClient(pal.workspace)
+		client.emit('frame', permissionFrame(conversation.id, 9))
+		const asked = events.find((event) => event.kind === 'permission')
+		if (asked?.kind !== 'permission') throw new Error('Missing review')
+		// A withdrawal of some other request leaves this card alone.
+		client.emit('frame', { method: '$/cancel_request', params: { requestId: 'agent_other' } })
+		expect(events.some((event) => event.kind === 'permission-cleared')).toBe(false)
+		// The person wrote instead of answering: the agent takes the request back and the card goes.
+		client.emit('frame', { method: '$/cancel_request', params: { requestId: 9 } })
+		expect(
+			events.some(
+				(event) =>
+					event.kind === 'permission-cleared' &&
+					event.sessionId === conversation.id &&
+					event.requestId === asked.request.id,
+			),
+		).toBe(true)
+		expect(() =>
+			owner.respondPermission(conversation.id, asked.request.id, { outcome: 'approve' }),
+		).toThrow('no longer pending')
+		expect(transport.answers).toEqual([])
+	} finally {
+		complete.resolve()
+		await finished.promise
+	}
+})
 it('hands the window a running command’s output as plain text', async () => {
 	const events: DesktopEvent[] = []
 	const finished = deferred()

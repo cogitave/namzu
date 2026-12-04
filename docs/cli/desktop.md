@@ -4996,11 +4996,18 @@ and nothing the model said about its action.
 - **The "..." menu** on the box (on the header when a card has no box) holds **Tell Namzu what to do instead**
   (which turns the foot into the note field, as before), **Wrap lines** and **Copy** (the change as a patch, the
   command, or the message).
-- **The composer is a 40 px bar** while a decision waits: an amber dot, "Waiting for you. Type to message Namzu.",
+- **The composer is a 40 px bar** while a decision waits: an amber dot, "Waiting for you. A message here closes the request.",
   the attach **+** and the permission word, and **Stop** as the quiet square it always is (no fill, an 8 percent fill under the pointer). The model
   word, the context ring, the microphone, the tasks button and the pull request chip are not drawn until the
   card is answered (the model cannot change while a reply runs). Typing in the bar is what it always was: Enter
-  sends the text to the running reply and Ctrl+Enter or Tab holds it for after it, and neither answers the card.
+  sends the text to the running reply and Ctrl+Enter or Tab holds it for after it. Enter closes the card
+  instead of leaving it open beside the reply: the agent takes the request back (`$/cancel_request`), the card
+  and the amber dot go, the call is answered as not run ("[Tool call not completed: a message from the user
+  arrived while the approval request for this call was open or about to be shown, so the request was closed and
+  the call did not run. Nobody refused it, so this is not the user's decision. The message follows; ask again
+  if the action is still needed.]"), and the message follows it. A question card closes the same way and the
+  model is told to talk the question over with the person. Ctrl+Enter and Tab still hold the message for after
+  the reply, and neither answers the card.
 - **The turn in flight is one line**: the working mark (four dots, still while the turn waits for the person, lit in turn while it runs),
   the step in the kernel's words ("Waiting to edit session.ts", "Waiting to run command", "Running pwd", or the
   stage, "Thinking"), the elapsed time and a chevron. The work, with every action's row, is behind the chevron; if an
