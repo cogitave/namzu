@@ -388,14 +388,79 @@ describe('a run that never reaches the model', () => {
 		expect(calls).toBe(0)
 	})
 
-	it('when the job was edited after the run was claimed', async () => {
+	it('when the job was edited after the run was claimed and the edit is not confirmed', async () => {
 		const job = confirmedJob(sb)
-		updateJob(sb.paths, job.id, job.revision, (j) => ({ ...j, state: j.state }))
+		updateJob(sb.paths, job.id, job.revision, (j) => ({ ...j, prompt: 'a new prompt' }))
 		const { result } = await fire(job)
 		expect(result?.status).toBe('blocked-config')
-		expect(result?.reason).toMatch(/job changed/)
+		expect(result?.reason).toMatch(/job changed: revision \d+, the run was claimed for \d+/)
+		expect(result?.reason).toMatch(/not confirmed/)
+		expect(calls).toBe(0)
 	})
 
+	it('when the job was paused after the run was claimed', async () => {
+		const job = confirmedJob(sb)
+		updateJob(sb.paths, job.id, job.revision, (j) => ({ ...j, state: 'paused' }))
+		const { result } = await fire(job)
+		expect(result?.status).toBe('blocked-config')
+		expect(result?.reason).toMatch(
+			/job changed: revision \d+, the run was claimed for \d+; the job is paused/,
+		)
+		expect(calls).toBe(0)
+	})
+})
+
+describe('an edit between the claim and the start', () => {
+	it('runs the occurrence under the new revision when it is active and still confirmed, and says so', async () => {
+		const job = confirmedJob(sb)
+		const edited = updateJob(sb.paths, job.id, job.revision, (j) => ({ ...j, state: j.state }))
+		expect(edited.revision).not.toBe(job.revision)
+		const clock = new Date('2026-09-23T03:00:05Z')
+		const { code, result } = await fire(job, { now: () => clock })
+		expect(code).toBe(0)
+		expect(result?.status).toBe('completed')
+		expect(result?.warnings).toContain(
+			`ran revision ${edited.revision}, claimed at ${job.revision}`,
+		)
+		expect(result?.startedAt).toBe(clock.toISOString())
+	})
+
+	it('leaves a run already started alone, and the next occurrence starts from the edit', async () => {
+		const job = confirmedJob(sb)
+		let release!: () => void
+		const held = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let reached!: () => void
+		const asked = new Promise<void>((resolve) => {
+			reached = resolve
+		})
+		responses.push(async () => {
+			reached()
+			await held
+			return completion()
+		})
+		const running = fire(job)
+		// The held model reply is the only thing the run waits on; the edit lands while it waits.
+		await asked
+		const edited = updateJob(sb.paths, job.id, job.revision, (j) => ({ ...j, state: j.state }))
+		release()
+		const first = await running
+		expect(first.result?.status).toBe('completed')
+		expect(first.result?.warnings ?? []).toEqual([])
+		const second = await fire(edited, {}, crypto.randomUUID())
+		expect(second.result?.status).toBe('completed')
+		expect(second.result?.warnings ?? []).toEqual([])
+	})
+
+	it('records nothing when the revision did not move', async () => {
+		const { result } = await fire(confirmedJob(sb))
+		expect(result?.status).toBe('completed')
+		expect(result?.warnings ?? []).toEqual([])
+	})
+})
+
+describe('a scheduled run that is refused before it starts', () => {
 	it('when the job file was edited by hand', async () => {
 		const job = confirmedJob(sb)
 		const file = sb.paths.job(job.id)
