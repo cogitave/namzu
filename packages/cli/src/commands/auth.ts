@@ -73,7 +73,10 @@ export function createAuthCommand(deps: AuthCommandDeps): CommandDef {
 				if (rest.includes('--json')) {
 					process.stdout.write(`${JSON.stringify(rows)}\n`)
 				} else {
-					ctx.formatter.print({ credentials: rows, text: renderAuthStatus(rows) })
+					ctx.formatter.print({
+						credentials: rows,
+						text: renderAuthStatus(rows, process.stdout.columns),
+					})
 				}
 				// 1: nothing usable. The list above says why (none found, or all expired).
 				return rows.some((row) => row.state === 'usable') ? EXIT_OK : EXIT_FAIL

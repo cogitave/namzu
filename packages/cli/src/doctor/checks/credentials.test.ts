@@ -49,6 +49,19 @@ describe('the credential-sources doctor check', () => {
 			expect(result.remediation).toContain('OpenCode installation is recommended')
 		}
 	})
+	it('warns when the selected Google credential is expired', async () => {
+		discoverProviders.mockResolvedValue([
+			{
+				entry: { id: 'google' },
+				source: { kind: 'gemini-file', path: '/owner/session.json', expired: true },
+			},
+		])
+		const result = await credentialSourcesCheck.run(ctx)
+		expect(result.status).toBe('warn')
+		expect(result.message).toContain('/owner/session.json · expired')
+		expect(result.remediation).toBe('Refresh this session in its CLI.')
+	})
+
 	it('warns when nothing is found, and says the secrets file is no longer read', async () => {
 		discoverProviders.mockResolvedValue([])
 
