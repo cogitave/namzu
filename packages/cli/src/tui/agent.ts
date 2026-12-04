@@ -5126,6 +5126,11 @@ export async function createAgentSession(
 				: {}),
 			maxIterations: options.limits?.maxIterations,
 			maxResponseTokens: options.limits?.maxResponseTokens,
+			// A child's reply is cut at the same point the operator's own turn is.
+			// Without this the kernel keeps nudging the child for more, so a
+			// delegated turn never settles at `output_limit` and the brief-answer
+			// retry in the runtime is never reached.
+			maxOutputContinuations: MAX_OUTPUT_CONTINUATIONS,
 			resolveLimits: (turnId) => delegationLimits.get(turnId),
 			resolveTurnStartedAt: (turnId) => delegationStartedAt.get(turnId),
 			resolveTurnModel: (turnId) => delegationModels.get(turnId),

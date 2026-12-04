@@ -534,7 +534,11 @@ the child's conversation can no longer be continued, does the parent get the
 end of the child's last statement instead, with the stop reason and a note that
 the output may be partial; a second attempt that never started leaves the first
 run's stop reason and words as they were rather than replacing them with a
-failure. A step, token, cost or time limit bounds the work, not the length of
+failure. The child runs with the same output-continuation cap as the turn that
+launched it, so a reply it cannot finish settles at `output_limit` after that
+many nudges; that cap is what makes the second ask reachable, because an
+uncapped child is nudged for more until its step limit and never reports an
+output stop. A step, token, cost or time limit bounds the work, not the length of
 this answer, so the ask would only spend it again and is not made. A refusal, a
 guardrail stop or a failure is not a limit stop and is returned as it is,
 without a second request; a child the operator stopped is never asked to finish

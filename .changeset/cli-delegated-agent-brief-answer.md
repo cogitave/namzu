@@ -14,3 +14,9 @@ run's stop reason and words in place. Only the output-token cut-off is asked
 over: a step, token, cost or time limit bounds the work rather than this
 answer's length, and a refusal, a guardrail stop or a failure is returned as it
 is.
+
+A delegated turn now carries the same output-continuation cap as the turn that
+launched it. Without that cap the child is nudged for more until its step limit,
+so its turn never settles at `output_limit` and the second ask above is never
+reached; with it, a reply the child cannot finish ends there and is asked again
+in brief.
