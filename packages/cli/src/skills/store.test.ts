@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { git } from '../__fixtures__/git-repo.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -168,7 +169,7 @@ describe('skill tiers', () => {
 	it('resolve one name through all six tiers, highest precedence winning', () => {
 		// A checkout root two levels above cwd, so the .agents walk has three stops.
 		const repo = cwd
-		mkdirSync(join(repo, '.git'))
+		git(repo, 'init', '-q')
 		const work = join(repo, 'pkg', 'app')
 		mkdirSync(work, { recursive: true })
 
@@ -228,7 +229,7 @@ describe('skill tiers', () => {
 	})
 
 	it('walk .agents/skills from the checkout root down, shallowest first', () => {
-		mkdirSync(join(cwd, '.git'))
+		git(cwd, 'init', '-q')
 		mkdirSync(join(cwd, 'a', 'b'), { recursive: true })
 		expect(agentsProjectSkillsDirs(join(cwd, 'a', 'b'))).toEqual([
 			join(cwd, '.agents', 'skills'),

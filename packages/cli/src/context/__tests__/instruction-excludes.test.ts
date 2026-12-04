@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { git } from '../../__fixtures__/git-repo.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { compileInstructionExcludes } from '../instruction-excludes.js'
 import { loadProjectInstructions } from '../instruction-scope.js'
@@ -24,7 +25,8 @@ beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), 'namzu-excludes-'))
 	project = join(root, 'project')
 	home = join(root, 'home')
-	mkdirSync(join(project, '.git'), { recursive: true })
+	mkdirSync(project, { recursive: true })
+	git(project, 'init', '-q')
 	mkdirSync(home, { recursive: true })
 	write(join(project, 'AGENTS.md'), 'root rules\n@notes/extra.md\n')
 	write(join(project, 'notes', 'extra.md'), 'imported notes')
@@ -124,7 +126,8 @@ describe('what is loaded', () => {
 	it('still excludes when the project folder name holds glob characters', () => {
 		for (const name of ['p{a,b}', 'p*q', 'p?q', 'p,q']) {
 			const dir = join(root, name)
-			mkdirSync(join(dir, '.git'), { recursive: true })
+			mkdirSync(dir, { recursive: true })
+			git(dir, 'init', '-q')
 			write(join(dir, 'AGENTS.md'), 'rules')
 			const loaded = loadProjectInstructions(dir, { userHome: home, excludes: ['AGENTS.md'] })
 			expect(loaded.files.map((f) => f.path)).not.toContain(join(dir, 'AGENTS.md'))

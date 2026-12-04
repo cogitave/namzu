@@ -50,7 +50,7 @@ async function run() {
   let emitted = 0;
   const matchers = plan.expressions.map(({source, flags}) => new RegExp(source, flags + 's'));
   const maxDepth = plan.maxDepth === null ? Infinity : plan.maxDepth;
-  const ignore = plan.respectIgnore ? ignCreate({fs, path, extraFiles: []}) : null;
+  const ignore = plan.respectIgnore ? ignCreate({fs, syncFs: require('node:fs'), path, extraFiles: []}) : null;
   const open = async (absolute, relative, depth, layered) => {
     try {
       const dir = await fs.opendir(absolute);

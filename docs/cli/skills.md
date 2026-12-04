@@ -33,8 +33,8 @@ skill of the same name in an earlier one; only the winner is offered.
 | Shared, project | `.agents/skills/<name>/SKILL.md` in every directory from the checkout's root down to `<cwd>`, deeper winning | `project` |
 | Project | `<cwd>/.namzu/skills/<name>/SKILL.md` | `project` |
 
-The checkout's root is the nearest directory above `<cwd>` holding a `.git`
-entry; outside a checkout only `<cwd>/.agents/skills` is read. The
+The checkout's root is the nearest directory above `<cwd>` with valid Git
+metadata; outside a checkout only `<cwd>/.agents/skills` is read. The
 `.agents/skills` directories are the layout other coding agents read, so one
 skill serves all of them. Directories whose name starts with `.` or `_` are
 not skills. Project tiers are read only after the folder is trusted.

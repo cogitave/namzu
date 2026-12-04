@@ -20,7 +20,7 @@
  * ## The walk
  *
  * From the working directory UPWARD to the repository root — the first
- * directory holding a `.git` — ordered outermost-first, so the file nearest
+ * directory with valid Git metadata — ordered outermost-first, so the file nearest
  * the working directory is last and therefore has the final word. That is what
  * a nested instructions file means everywhere it is used, including in this
  * repository's own root `AGENTS.md`.
@@ -65,8 +65,9 @@
  * the second half of a policy nobody could see was missing.
  */
 
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { hasGitCheckoutMarker } from '@namzu/sdk'
 
 /** The one file name. See the module comment for why there is only one. */
 export const INSTRUCTIONS_FILENAME = 'AGENTS.md'
@@ -144,7 +145,7 @@ export function instructionSearchPath(cwd: string): string[] {
 	let dir = start
 	for (;;) {
 		chain.push(dir)
-		if (existsSync(join(dir, '.git'))) return chain.reverse()
+		if (hasGitCheckoutMarker(dir)) return chain.reverse()
 		const parent = dirname(dir)
 		// `dirname('/')` is `'/'` and `dirname('C:\\')` is `'C:\\'`: the fixed
 		// point IS the filesystem root, and comparing against a hardcoded '/'

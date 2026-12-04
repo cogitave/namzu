@@ -6,6 +6,7 @@
 
 import { constants, accessSync, existsSync, realpathSync } from 'node:fs'
 import { dirname, join, posix, win32 } from 'node:path'
+import { hasGitCheckoutMarker } from '@namzu/sdk'
 
 import { npmGlobalPrefixFor } from '../npm-global.js'
 
@@ -99,7 +100,7 @@ export function classifyInstall(input: ClassifyInstallInput): InstallKind {
 	if (
 		exists(join(root, 'src')) ||
 		exists(join(root, '..', '..', 'pnpm-workspace.yaml')) ||
-		exists(join(root, '.git'))
+		hasGitCheckoutMarker(root)
 	) {
 		return { kind: 'development', root }
 	}
