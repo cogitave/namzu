@@ -114,6 +114,13 @@ const screen = (harness: { lastFrame: () => string | undefined }) =>
 		.replace(/\u001b\[[0-9;]*m/g, '')
 		.replace(/\s+/g, ' ')
 
+/** The footer row: the one that carries the mode hint and the effort item. */
+const footerRow = (harness: { lastFrame: () => string | undefined }) =>
+	(harness.lastFrame() ?? '')
+		.split('\n')
+		.filter((l) => /shift\+tab to cycle/.test(l))
+		.join('\n')
+
 async function start(ctx: TuiContext) {
 	const harness = render(<App ctx={withSessionOptions(ctx)} />)
 	mounted.push(harness)
@@ -131,12 +138,15 @@ it('turns hypermode on with a level, names it once on the frame, and never saves
 	const harness = await start({ cwd: '/w', version: '0.0.0-test' })
 	await run(harness, '/effort high hypermode on')
 	await vi.waitFor(() => expect(screen(harness)).toContain('· Hypermode on'))
-	// The frame keeps its marker, and the footer's effort item ends with the mode.
+	// The frame keeps its marker, and the footer shows the effort without repeating the mode.
 	const lines = (harness.lastFrame() ?? '').split('\n')
 	const framed = lines.filter((l) => /\bhypermode\b/.test(l) && /─/.test(l))
 	expect(framed).toHaveLength(1)
 	expect(screen(harness)).toContain('effort high')
-	expect(screen(harness)).toContain('effort high · hypermode')
+	// Owner decision 2026-12-01 (#1225): hypermode is named once, on the message box rule; the footer never repeats it. Do not change without the owner.
+	expect(footerRow(harness)).toContain('effort high')
+	expect(footerRow(harness)).not.toContain('hypermode')
+	expect(screen(harness)).not.toContain('effort high · hypermode')
 	// One row for the level and the mode, under the command as typed.
 	expect(screen(harness)).toContain(
 		'Set effort level to high (this conversation): Deeper reasoning for complex problems · Hypermode on',
@@ -250,7 +260,10 @@ it('a level pick alone leaves hypermode on and writes one row under the command'
 	)
 	expect(screen(harness)).not.toContain('· Hypermode')
 	expect(screen(harness)).toContain('effort low')
-	expect(screen(harness)).toContain('effort low · hypermode')
+	// Owner decision 2026-12-01 (#1225): hypermode is named once, on the message box rule; the footer never repeats it. Do not change without the owner.
+	expect(footerRow(harness)).toContain('effort low')
+	expect(footerRow(harness)).not.toContain('hypermode')
+	expect(screen(harness)).not.toContain('effort low · hypermode')
 	expect(screen(harness)).toContain('hypermode ─')
 	expect(screen(harness)).toContain('› /effort')
 })
@@ -265,4 +278,16 @@ it('bare /hypermode turns it on and again keeps it on; off turns it off', async 
 	await vi.waitFor(() =>
 		expect(screen(harness)).toContain('Hypermode off. Effort stays at the model default.'),
 	)
+})
+
+it('names the typed word on the row above the box and never in the footer', async () => {
+	const harness = await start({ cwd: '/w', version: '0.0.0-test' })
+	await run(harness, '/effort high')
+	await vi.waitFor(() => expect(footerRow(harness)).toContain('effort high'))
+	for (const char of 'please hypermode') harness.stdin.write(char)
+	await vi.waitFor(() => expect(screen(harness)).toContain('please hypermode'))
+	// Owner decision 2026-12-01 (#1225): hypermode is named once, on the message box rule; the footer never repeats it. Do not change without the owner.
+	await vi.waitFor(() => expect(screen(harness)).toContain('Hypermode'))
+	expect(footerRow(harness)).toContain('effort high')
+	expect(footerRow(harness)).not.toContain('hypermode')
 })
