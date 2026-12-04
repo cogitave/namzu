@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-04
+- **Update** [Hook events](sdk/hooks.md#running-hooks-where-a-host-keeps-its-tools): `ShellHookOptions.execute` runs every command hook through a caller's executor with no host child process and no host environment, `ShellHookOptions.restrictVerdicts` drops the answers that widen (allow, updatedInput, retry, elicitation answers), and a hooks module can be refused for declaring process, file, store, network or environment capabilities (`refuseCapabilities`) or served by a host's own bridge (`bridge`, with `HOOK_WORKER_SOURCE`, `workerTransport` and `createCapabilityBridge` exported). `.changeset/sdk-hooks-run-through-an-executor.md`.
+
 ## 2026-12-03
 - **Update** [Memory](cli/memory.md#how-what-turns-learn-is-curated), [Structured memory](sdk/memory.md#promotion-after-a-turn): with no small model to ask, a turn's screened claims wait in the inbox (the newest 200 are kept, held drains never count as failed attempts) instead of becoming one record per turn, and drain when a small model is named; `/memory` says once how many claims wait and why; the first message of a session is offered to the curator once as a stated preference; a record written by the promoter is titled from its own first claim, not the session's first message. `.changeset/cli-memory-claims-wait-for-a-curator.md`.
 - **Update** [Desktop](cli/desktop.md#operator-flow): the conversation listing no longer re-renders without end while a start is still reading its first project and a tab is not yet in the catalogue ("Maximum update depth exceeded", React error #185); a read that learned nothing keeps the same catalogue and list outcomes. `.changeset/desktop-listing-render-loop.md`.
