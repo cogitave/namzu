@@ -2922,14 +2922,19 @@ export function builtinToolPresenter(): ToolPresenter {
 	return builtinPresenter
 }
 
-function buildBaseToolsets(paths: SessionPaths, backgroundJobs: boolean): BaseToolsets {
+function buildBaseToolsets(
+	paths: SessionPaths,
+	backgroundJobs: boolean,
+	memoryRoot?: string,
+): BaseToolsets {
 	const builtin = toolset('builtin', builtinTools(backgroundJobs))
 	// Stored memory: the agent gets search_memory / read_memory / save_memory
 	// over typed Markdown files, one per memory, in this project's `memory/`
 	// under the application home (`projects/<slug>/memory`), so every
 	// workspace keeps its own. Separate from the operator-curated files, which
 	// are prompt text.
-	const directory = ensurePrivateStateDirectory(paths.projectDir(), 'memory')
+	// A conversation without a project keeps its own, inside its session folder.
+	const directory = memoryRoot ?? ensurePrivateStateDirectory(paths.projectDir(), 'memory')
 	const memoryStore = new MarkdownMemoryStore({ directory })
 	// Search through the store's async boundary. Its concrete index is lazy:
 	// handing `getIndex()` to the synchronous overload before the first store
@@ -3013,6 +3018,11 @@ export interface AgentSessionOptions {
 	 * under {@link stateRoot}.
 	 */
 	readonly conversationSessions?: ConversationContext
+	/**
+	 * Where this conversation's stored memory lives, in place of the project's `memory/` folder.
+	 * Set for a conversation that has no project, so what it remembers stays with it.
+	 */
+	readonly memoryDirectory?: string
 	/**
 	 * Keep every turn in memory: an in-memory session log per send, nothing
 	 * written under `NAMZU_HOME`. For a stateless host (`exec --json` without
@@ -3587,7 +3597,7 @@ export async function createAgentSession(
 		// Refuse an aliased or otherwise unsafe generated-state root before any
 		// provider, sandbox or plugin runtime is constructed.
 		ensurePrivateStateDirectory(resolve(paths.projectDir(), '..'), paths.slug)
-		ensurePrivateStateDirectory(paths.projectDir(), 'memory')
+		if (!options.memoryDirectory) ensurePrivateStateDirectory(paths.projectDir(), 'memory')
 	} catch (error) {
 		return emptySession(
 			explainFailure(error, 'Namzu could not open its saved data for this folder.'),
@@ -3600,7 +3610,9 @@ export async function createAgentSession(
 	// load) still saves a `#note` where a working session would: plain files
 	// under the Namzu home, no provider needed. Never the repository's file.
 	const refuse = (hint: string, kind?: 'invocation' | 'environment', raw?: string): AgentSession =>
-		emptySession(hint, kind, raw, { rememberNote: storedNoteSaver(paths) })
+		emptySession(hint, kind, raw, {
+			rememberNote: storedNoteSaver(paths, options.memoryDirectory),
+		})
 	const scope = options.scope ?? mintScope(projectId, options.sessionId)
 	// Failures and unrecovered stops this conversation already classifies are kept
 	// as learning observations (references and a short redacted sentence, local
@@ -4250,7 +4262,11 @@ export async function createAgentSession(
 	// absent, so the kernel's default applies exactly as it does for any
 	// other host.
 	const screensConfig = resolveToolResultScreens(options.toolResultScreens)
-	const { builtin, memory, memoryStore, memoryDirectory } = buildBaseToolsets(paths, backgroundJobs)
+	const { builtin, memory, memoryStore, memoryDirectory } = buildBaseToolsets(
+		paths,
+		backgroundJobs,
+		options.memoryDirectory,
+	)
 	// Every tool this session mounts, as named toolsets (plan.md v3 §8),
 	// combined into one `ToolManager` once composition finishes below. A
 	// sub-agent's own roster reuses `builtin`/`memory` directly rather than
@@ -11602,11 +11618,14 @@ function emptySession(
  * `#note` and `/memory add` for a refused session: the same typed store under
  * `projects/<slug>/memory` a working session saves to, opened on first use.
  */
-function storedNoteSaver(paths: SessionPaths): NonNullable<AgentSession['rememberNote']> {
+function storedNoteSaver(
+	paths: SessionPaths,
+	memoryRoot?: string,
+): NonNullable<AgentSession['rememberNote']> {
 	let store: MarkdownMemoryStore | undefined
 	return (text, type) => {
 		store ??= new MarkdownMemoryStore({
-			directory: ensurePrivateStateDirectory(paths.projectDir(), 'memory'),
+			directory: memoryRoot ?? ensurePrivateStateDirectory(paths.projectDir(), 'memory'),
 		})
 		return saveTypedNote(store, text, type)
 	}

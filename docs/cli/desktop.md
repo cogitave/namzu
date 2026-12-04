@@ -5933,3 +5933,13 @@ What the app leaves out, and why:
 * goals are set in the terminal, and only the terminal drives their rounds.
 
 Both hosts read one function, `toolOptionsFromConfig` in `packages/cli/src/config/session-options.ts`, and its table `HOST_TOOL_OFFERS` lists every tool for every entry point, offered or with the reason it is not. A guard test fails when a host or a tool is missing from the table.
+
+## Conversations without a project
+
+A conversation that has no project runs in Namzu's own chats folder (`<app data>/chats`, marked by `.desktop-chat.json`), but no longer shares anything with the other conversations there.
+
+- **Working folder.** Each new one gets its own empty folder, made on first need inside its session folder: `~/.namzu/projects/<chats-slug>/<session-id>/scratch-<date>-<6 hex>/`. File tools and the sandbox are rooted there. A resume finds the same folder by name; removing the conversation removes it with the rest of its session folder.
+- **Memory.** Stored memory (`search_memory`, `read_memory`, `save_memory`, `#note`) lives in `<session-id>/memory/` of that conversation. It is never written to the shared chats memory or to a project's memory, and a second no-project conversation or a project conversation does not read it. User-level instructions and user memory under the Namzu home still apply.
+- **Older conversations.** One that already has a log and no scratch folder keeps the shared folder and memory it always had; nothing is moved or deleted. Old engines ignore the new subfolders.
+- **Starting one.** The composer's project picker lists "Don’t work in a project" first; with no trusted project open, New conversation does the same. The sidebar keeps its by-day list and labels such a row "No project".
+- **Code.** `packages/cli/src/commands/desktop-chat-workspace.ts` (`isDesktopChatFolder`, `chatConversationScope`), used in `acp.ts` `ensureSession`; `AgentSessionOptions.memoryDirectory`; `SessionPaths.sessionMemoryDir`.
