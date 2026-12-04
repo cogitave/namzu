@@ -60,6 +60,7 @@ The kernel.
 * [Model-owned reasoning capabilities](model-reasoning.md) - Provider-neutral catalogue metadata and exact session effort menus.
 * [Fast mode on OpenAI models](fast-mode.md) - The fast and ultrafast tiers on the API key and the Codex subscription, which models admit them, what is refused before any request, how the served tier is read back and what each costs.
 * [Model prices, and what an absent one means](model-prices.md) - Optional per-million rates on ModelInfo, why a driver omits a rate it never learned, and how a reader renders the absence.
+* [Model lists show chat models only](model-lists.md) - The rule each provider driver uses to leave speech, image, embedding and other non-chat models out of a picker, and how to still use one by id.
 
 * [Tool execution barriers](tool-execution.md) - Explicit batch ordering while independent read segments remain parallel.
 * [Unreadable tool input](unreadable-tool-input.md) - Streamed tool arguments that do not parse: truncated or malformed by finish reason, what the model and host are told, and how tool-call fragments are grouped.

@@ -39,6 +39,7 @@ export {
 	CODEX_CAPABILITIES,
 	CodexProvider,
 } from './codex.js'
+export type { ResponsesApiConfig } from './codex.js'
 export {
 	OPENAI_FAST_TABLE,
 	PLAN_MULTIPLIER,
