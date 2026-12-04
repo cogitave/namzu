@@ -480,7 +480,7 @@ function seatbeltString(value: string): string {
 	return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
-function buildSeatbeltProfile(additionalDirectories: readonly string[] = []): string {
+export function buildSeatbeltProfile(additionalDirectories: readonly string[] = []): string {
 	return [
 		'(version 1)',
 		'(deny default)',
@@ -519,6 +519,16 @@ function buildSeatbeltProfile(additionalDirectories: readonly string[] = []): st
 		'(allow file-read* (subpath "/Library/Frameworks"))',
 		'(allow file-read* (subpath "/private/var/db/dyld"))',
 		'(allow file-read* (subpath "/private/var/select"))',
+
+		// --- Apple developer-tool shims (read-only) ---
+		// /usr/bin/python3, git, clang and the other shims in /usr/bin are
+		// xcrun stubs: they load libxcrun from the active developer
+		// directory and run the real tool from there. Read only, and only the
+		// two places xcode-select can point at; xcrun's own lookup cache is
+		// read, never written (it works without it).
+		'(allow file-read* (subpath "/Library/Developer/CommandLineTools"))',
+		'(allow file-read* (subpath "/Applications/Xcode.app/Contents/Developer"))',
+		'(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/C/xcrun_db(-[^/]*)?$"))',
 
 		// --- Device files ---
 		'(allow file-read* (subpath "/dev"))',
