@@ -42,10 +42,9 @@ non-streaming output formats are refused.
 
 `--format yaml` prints that same result object as YAML (the way `--format yaml`
 prints the object of any other command), also for a partial result after a
-failed run; only the default text format prints the bare answer.
-
-With `-q`, no status line reaches stderr under `--output-format text` or
-`--output-format json`; a warning still does.
+failed run; only the default text format prints the bare answer. With `-q`, no
+status line reaches stderr in any of these formats (`--output-format text`,
+`--output-format json`, `--format yaml`); a warning still does.
 
 The final result (`--output-format json`, `--format json`, `--format yaml`) carries, besides
 `text`, `usage`, `budget`, `outcome`, `claimMismatch`, `goalEnding` and
@@ -92,7 +91,9 @@ The configured/flag dollar budget is shared across turns, not reset per line.
 ## The stream
 
 Every stdout line is one JSON object with a `kind`. Logs go to stderr as
-NDJSON, so stdout stays a clean protocol stream.
+NDJSON, from the first record the process writes (the start-up records
+included, whatever `--log-format` says), so stdout stays a clean protocol
+stream and a host can parse every stderr line as JSON.
 
 | `kind` | When |
 |---|---|
