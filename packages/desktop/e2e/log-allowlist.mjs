@@ -33,6 +33,12 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
+		pattern: /ERROR:ui\/base\/x\/x11_software_bitmap_presenter\.cc:\d+\] XGetWindowAttributes failed for window \d+/,
+		reason:
+			"On a bare Xvfb Chromium draws in software and hands each frame to X11; when a window is closed while a frame is on its way (a flow closing the app at its end), the X11 call finds the window already gone and Chromium logs it. Seen at the end of flows that change engines and in unrelated flows across shards. Environment, not the app.",
+	},
+	{
+		source: "main",
 		pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_WM_STATE_MODAL/,
 		reason:
 			"A bare Xvfb runs no window manager, so a modal window's state atom is unknown to the X server and the toolkit says so once. Environment, not the app.",
