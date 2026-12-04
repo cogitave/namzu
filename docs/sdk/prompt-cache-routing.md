@@ -31,6 +31,43 @@ system message was joined into `instructions`, so a preamble that changed each
 step changed the first bytes of the request and no request shared a cache
 prefix with the one before it.
 
+## What one conversation keeps from request to request
+
+Whatever the provider, the cache covers the longest unchanged start of a
+request, and a request is read in the order tools, system prompt, messages. So
+the loop keeps each part in a place that only grows:
+
+- **Tools** keep their order. The tools offered from the start come first; a
+  tool loaded with `search_tools` is added after them, in the order it was
+  loaded, and stays there for the rest of the conversation. A load therefore
+  extends the tool list and never reshuffles it. It still changes the tool
+  list, and a provider reads tools before the system prompt and the messages,
+  so the request that carries a new tool re-reads everything after the tools
+  once; the request after it is cached again.
+- **The system prompt** is one text for the whole conversation. A step's
+  preamble (changing guidance, skills, turn notes) is not part of it; it follows
+  the history, as described above.
+- **Earlier messages** are never rewritten. What the loop learns about files
+  and finished work, a changed project instruction file, a memory edit, a
+  changed branch, a mode change, a question answer, a background-job exit and a
+  slash command are all added after the history as it stands.
+- **What is true for one request only** (the retrieved conversation evidence,
+  the task list, a note that something is unavailable) is a runtime-context
+  message placed after the whole history, and a caching driver ends its
+  breakpoint before it. It is the one part of a request that cannot be reused
+  by the next request, because the next request has more history ahead of it.
+
+Three changes cannot keep the start and are expected: a switch to another model
+(the provider keys its cache on the model), a compaction (the history is
+rewritten on purpose; the tools and the system prompt up to the summary still
+match), and a pause longer than the provider keeps its cache.
+
+`runtime/query/__tests__/consecutive-requests-share-a-prefix.test.ts` runs five
+turns of one conversation through the query loop, with a plain answer, tool
+calls and a deferred tool loaded in the middle, and asserts that every request
+repeats the tools and every message of the one before it, apart from that
+request's own runtime-context notes at the end.
+
 ## If the backend refuses the new shape
 
 Whether the subscription backend accepts a `developer`-role item in `input` and
