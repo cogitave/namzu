@@ -2516,7 +2516,10 @@ frame, with no fade, so the time and the buttons are never shown together and th
 title fades under them instead of moving. Archive acts at once when the host can restore a conversation and
 offers Undo in the toast; without a restore path it keeps the confirmation dialog. The full conversation menu
 (rename, pin, fork, copy, open in, move, archive) opens on right-click or with the context-menu key or
-Shift+F10 on a focused row. After the pointer rests on a row for 450 ms a card opens to the right of the
+Shift+F10 on a focused row. A name chosen while that conversation's reply is still running is kept by the host
+(`CliAcpRuntime.holdName`) and also written to `pending-session-names.json` in the Namzu home, then saved to the
+conversation when the reply ends, when the conversation closes or at the next start; the entry is removed only
+after the name was written, and a failed save is logged once. After the pointer rests on a row for 450 ms a card opens to the right of the
 sidebar with the full title, the relative time, the computer it runs on, the project folder and, when the
 project exposes one, the git branch. The branch comes from the cached project repository read, never a
 guess, and the line is left out when it is unknown or the head is detached. The card closes when the pointer

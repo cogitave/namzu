@@ -171,6 +171,7 @@ import { announceOutcome } from './desktop-outcome-feed.js'
 import { desktopPreferencesBridge } from './desktop-preferences.js'
 import { createTitleFeed } from './desktop-title-feed.js'
 import { type UsageFeed, createUsageFeed } from './desktop-usage-feed.js'
+import { createHeldNames } from './held-names.js'
 import { withPreviews } from './permission-preview.js'
 import type { CommandContext, CommandDef } from './types.js'
 
@@ -951,25 +952,35 @@ export function createCliAcpRuntime(
 				},
 			})
 		: undefined
-	// Names chosen while a reply was running, written when it ends (see `CliAcpRuntime.holdName`).
-	const heldNames = new Map<string, string>()
-	const nameSaves = new Map<string, Promise<void>>()
-	const saveHeldName = async (sessionId: string): Promise<void> => {
-		const title = heldNames.get(sessionId)
-		const conversations = records.get(sessionId)?.conversations
-		if (title === undefined || nameSaves.has(sessionId) || !conversations) return
-		const run = (async () => {
-			try {
-				const target = await deps.resolveSession(sessionId)
-				await setTitle(conversations, target.sessionId, title)
-				if (heldNames.get(sessionId) === title) heldNames.delete(sessionId)
-			} catch {
-				/* The log is busy again; the next turn's end tries again. */
+	// Names chosen while a reply was running, written when it ends (see `CliAcpRuntime.holdName`) and
+	// kept in the Namzu home until then, so a host that exits first does not lose one.
+	const heldNames = createHeldNames({
+		home: () => resolveNamzuHome(),
+		save: async (sessionId, name) => {
+			const open = records.get(sessionId)?.conversations
+			const target = await deps.resolveSession(sessionId)
+			if (open) {
+				await setTitle(open, target.sessionId, name.title)
+				return
 			}
-		})()
-		nameSaves.set(sessionId, run)
-		await run
-		nameSaves.delete(sessionId)
+			const state = await (deps.openSessions ?? openSessions)(name.cwd, {
+				stateRoot: resolveNamzuHome(),
+			})
+			try {
+				await setTitle(state, target.sessionId, name.title)
+			} finally {
+				closeSessions(state)
+			}
+		},
+		warn: (facts) =>
+			cliLogger().warn('Could not save a conversation name', {
+				'namzu.session.id': facts.sessionId,
+				'namzu.session.rename.step': facts.step,
+				'namzu.session.rename.error': facts.error,
+			}),
+	})
+	const saveHeldName = async (sessionId: string): Promise<void> => {
+		await heldNames.flush(sessionId)
 	}
 	const catalogueController = new AbortController()
 	const catalogueRequests = new Map<string, ReturnType<typeof describeProviderModels>>()
@@ -1432,6 +1443,9 @@ export function createCliAcpRuntime(
 		return waitForOperation(construction, signal)
 	}
 
+	// A name an earlier host kept for a conversation that is not open here is written now.
+	if (runtimeOptions.announce) void heldNames.applyStored().catch(() => {})
+
 	const gateway: AcpAgentGateway = {
 		load: async (sessionId, requestedCwd) => {
 			if (!requestedCwd) throw new Error('A project is required to load a conversation.')
@@ -1621,7 +1635,7 @@ export function createCliAcpRuntime(
 				undoNotes.delete(sessionId)
 				// A conversation's name being saved holds its log for a moment; the turn goes after it.
 				await titleFeed?.saved(sessionId)
-				await nameSaves.get(sessionId)
+				await heldNames.settled(sessionId)
 				// A conversation picked up after its prompt cache lapsed is re-read at full
 				// price anyway: old tool results can go now. Read before this turn's calls.
 				const staleResults = record.session.clearStaleResultsAfterIdle
@@ -1996,7 +2010,7 @@ export function createCliAcpRuntime(
 		holdName: (sessionId, title) => {
 			const record = records.get(sessionId)
 			if (!record?.conversations || record.route === undefined) return false
-			heldNames.set(sessionId, title)
+			heldNames.hold(sessionId, { title, cwd: record.cwd })
 			return true
 		},
 		suggestCommitMessage: async (sessionId, request, signal) => {
@@ -2624,6 +2638,8 @@ export function createCliAcpRuntime(
 			pluginOverrides.clear()
 			catalogueController.abort(new Error('The connection is closed.'))
 			const owned = [...records.values()]
+			// A name chosen during a reply that never finished is written now, or stays in the file.
+			await Promise.allSettled([...records.keys()].map((id) => heldNames.release(id)))
 			records.clear()
 			const results = await Promise.allSettled(
 				owned.map(async (record) => {
