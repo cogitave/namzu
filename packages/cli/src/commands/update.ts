@@ -305,7 +305,7 @@ export function createUpdateCommand(deps: UpdateCommandDeps): CommandDef {
 			if (!prefix && !pnpmDir) {
 				ctx.formatter.error({
 					message:
-						'This Namzu process is not running from a recognized npm-global or pnpm-global installation, so it will not update a different binary by guessing. Reinstall with the same package manager, or use the installer from https://github.com/cogitave/namzu/blob/main/docs/cli/installation.md.',
+						'This Namzu process is not running from a recognized npm-global or pnpm-global installation, so it will not update a different binary by guessing. Reinstall with the same package manager, or use the installer from https://github.com/bahadirarda/namzu/blob/main/docs/cli/installation.md.',
 				})
 				return EXIT_UNAVAILABLE
 			}

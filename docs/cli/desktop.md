@@ -318,7 +318,7 @@ dialog).
 
 An installed build reads its feed from `resources/app-update.yml`, which `electron-builder` writes
 from the `publish` block of `electron-builder.yml`: the generic provider on
-`https://github.com/cogitave/namzu/releases/download/desktop-latest/` (the rolling release described
+`https://github.com/bahadirarda/namzu/releases/download/desktop-latest/` (the rolling release described
 under [Releasing the installer](#releasing-the-installer)), with `useMultipleRangeRequest: false`
 because GitHub's asset host does not answer multi-range requests. Builds always run with
 `--publish never` (the generic provider cannot upload); the files are uploaded by
@@ -328,7 +328,7 @@ The environment can still name a feed, for development and the clean-machine tes
 `NAMZU_UPDATE_FEED_URL` names a generic `http(s)` folder holding `latest.yml`; the GitHub provider is
 used only when `NAMZU_UPDATE_PROVIDER=github` and `NAMZU_UPDATE_GITHUB=owner/repo` are both set.
 An installed (packaged) build accepts an environment feed only on loopback (`localhost`,
-`127.0.0.1`, `[::1]`) or the GitHub provider for `cogitave/namzu`, because updates are
+`127.0.0.1`, `[::1]`) or the GitHub provider for `bahadirarda/namzu` (or `cogitave/namzu`, the earlier address), because updates are
 integrity-checked but not yet signed; any other value is ignored. A development build
 accepts any `http(s)` feed.
 A build with neither an environment feed nor a provider in `app-update.yml` has no updater and
@@ -512,7 +512,7 @@ not loaded the image yet has a plan with a `download-image` step before `load-im
 rest of setup: the consent sentence names the size ("download and prepare Kiro's computer (323 MB to download, ...)",
 no Windows permission), pressing the action starts it, the row shows "Downloading Kiro's computer · 120 MB of 323 MB",
 and then "Preparing Kiro's computer...". Setup downloads `namzu-local-computer-<revision>-<digest>.tar.zst` from
-`https://github.com/cogitave/namzu/releases/download/desktop-latest/` into `%LOCALAPPDATA%\Namzu\setup\image\`
+`https://github.com/bahadirarda/namzu/releases/download/desktop-latest/` into `%LOCALAPPDATA%\Namzu\setup\image\`
 with the same resumable downloader that fetches Microsoft's WSL package (`packages/sandbox/src/local-virtual-computer/setup/download.ts`):
 an interrupted download continues from the bytes already on disk with a single `Range` request, accepted only when
 the answer starts at the byte asked for; network trouble and 5xx answers retry with growing waits; a 4xx answer

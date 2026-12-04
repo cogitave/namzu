@@ -13,11 +13,11 @@ generated: { by: human:bahadirarda, at: 2026-08-31T00:00:00Z }
 
 <h1>@namzu/openai</h1>
 
-**OpenAI API-key and ChatGPT subscription drivers for [Namzu](https://github.com/cogitave/namzu).**
+**OpenAI API-key and ChatGPT subscription drivers for [Namzu](https://github.com/bahadirarda/namzu).**
 
 [![npm](https://img.shields.io/npm/v/@namzu/openai.svg)](https://www.npmjs.com/package/@namzu/openai)
-[![build](https://github.com/cogitave/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/cogitave/namzu/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[![build](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
 
 [Install](#install) · [Usage](#usage) · [Documentation](#documentation)
 
@@ -133,11 +133,11 @@ const verdict = resolveFastModeVerdict({
 const speed = verdict.ok ? 'fast' : undefined
 ```
 
-See [Fast mode on OpenAI models](https://github.com/cogitave/namzu/blob/main/docs/sdk/fast-mode.md).
+See [Fast mode on OpenAI models](https://github.com/bahadirarda/namzu/blob/main/docs/sdk/fast-mode.md).
 
 ## Documentation
 
-- [Namzu docs](https://github.com/cogitave/namzu/tree/main/docs)
+- [Namzu docs](https://github.com/bahadirarda/namzu/tree/main/docs)
 
 ## License
 

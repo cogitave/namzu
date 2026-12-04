@@ -58,7 +58,7 @@ test: add unit tests for persona merging
 
 ## Reporting Bugs
 
-Use the [bug report template](https://github.com/Cogitave/namzu/issues/new?template=bug_report.yml) and include:
+Use the [bug report template](https://github.com/bahadirarda/namzu/issues/new?template=bug_report.yml) and include:
 
 - Steps to reproduce
 - Expected vs actual behavior
@@ -66,7 +66,7 @@ Use the [bug report template](https://github.com/Cogitave/namzu/issues/new?templ
 
 ## Suggesting Features
 
-Use the [feature request template](https://github.com/Cogitave/namzu/issues/new?template=feature_request.yml). Explain the problem you're trying to solve, not just the solution you have in mind.
+Use the [feature request template](https://github.com/bahadirarda/namzu/issues/new?template=feature_request.yml). Explain the problem you're trying to solve, not just the solution you have in mind.
 
 ## Security
 
