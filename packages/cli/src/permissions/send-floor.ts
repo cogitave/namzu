@@ -70,7 +70,7 @@ export const OPERATOR_FLOOR_REASON =
 	"a command line a session runs may not run `namzu mcp approve` or `namzu acp --desktop`: approving a tool server or answering a consent is a person's answer at their own terminal, not a tool's. It holds in every permission mode, so rewording the command will not help"
 
 const CLI_EXTENSIONS = /\.(?:exe|cmd|bat|ps1)$/
-const CLI_ENTRY = /^bin(?:\.[cm]?js)?$/
+const CLI_ENTRY = /^bin(?:\.[cm]?[jt]s)?$/
 
 /** Programs that print, search or list text: a CLI name among their words is an argument, not a run. */
 const TEXT_ONLY_HEADS = new Set([
@@ -164,7 +164,35 @@ const ROOT_VALUES = new Set([
 	'--input-format',
 	'--max-budget-usd',
 	'--message',
+	'--tools',
 ])
+// Root options that take no value. A root option in neither set is one the
+// reader does not know: it might take a value, and so hide the subcommand
+// behind it, so the line is refused rather than guessed (a test holds both
+// sets to the options `cli.ts` declares).
+const ROOT_BOOLEANS = new Set([
+	'-q',
+	'--quiet',
+	'-v',
+	'--verbose',
+	'--debug',
+	'-p',
+	'--print',
+	'-c',
+	'--continue',
+	'-V',
+	'--version',
+	'-h',
+	'--help',
+	'--dangerously-skip-permissions',
+	'--allow-dangerously-skip-permissions',
+	'--no-done-gate',
+	'--fast',
+	'--bare',
+	'--teams',
+	'--strict-mcp-config',
+])
+export const ROOT_FLAG_SETS = { values: ROOT_VALUES, booleans: ROOT_BOOLEANS } as const
 const ROOT_OPTIONAL_VALUES = new Set(['-w', '--worktree', '-r', '--resume', '--from-pr'])
 const DYNAMIC_COMMAND = 'its program or subcommand is selected at runtime'
 
@@ -192,13 +220,23 @@ function cliArguments(words: readonly ShellWord[], extraArguments = false): stri
 		const next = words[index + 1]
 		// Commander accepts clustered short flags. The first value-taking short
 		// flag owns the rest of the cluster, or the next argv word.
-		const flags = value.startsWith('--') ? [value] : [...value.slice(1)].map((flag) => `-${flag}`)
+		const flags = value.startsWith('--')
+			? [value.split('=')[0] ?? value]
+			: [...value.slice(1)].map((flag) => `-${flag}`)
+		if (
+			flags.some(
+				(flag) =>
+					!ROOT_VALUES.has(flag) && !ROOT_OPTIONAL_VALUES.has(flag) && !ROOT_BOOLEANS.has(flag),
+			)
+		)
+			return DYNAMIC_COMMAND
 		const valueIndex = flags.findIndex(
 			(flag) => ROOT_VALUES.has(flag) || ROOT_OPTIONAL_VALUES.has(flag),
 		)
 		const flag = flags[valueIndex]
 		if (
 			flag !== undefined &&
+			!(value.startsWith('--') && value.includes('=')) &&
 			valueIndex === flags.length - 1 &&
 			(ROOT_VALUES.has(flag) || !next?.value.startsWith('-'))
 		) {

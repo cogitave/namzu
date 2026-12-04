@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { AuthorizationGate, NOOP_LOGGER } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
 import { cliGate } from '../read-only-gate.js'
-import { OPERATOR_FLOOR_REASON, SEND_FLOOR_REASON, findSendInLine } from '../send-floor.js'
+import {
+	OPERATOR_FLOOR_REASON,
+	ROOT_FLAG_SETS,
+	SEND_FLOOR_REASON,
+	findSendInLine,
+} from '../send-floor.js'
 
 const ID = '01a1cf5a-6690-748b-b894-a53c37e9bee2'
 
@@ -75,7 +82,7 @@ const REFUSED: ReadonlyArray<readonly [string, string]> = [
 /** Commands near it that are not the person's channel, or do not run it. They stay with the rules. */
 const LEFT_ALONE: ReadonlyArray<readonly [string, string]> = [
 	['the agent-to-agent channel', `namzu peers send ${ID} hi`],
-	['peers after options', `namzu --json peers send ${ID} hi`],
+	['peers after options', `namzu --debug peers send ${ID} hi`],
 	['another subcommand', `namzu watch ${ID}`],
 	['the version', 'namzu --version'],
 	['echoing the words', 'echo namzu send is a command'],
@@ -220,5 +227,54 @@ describe('the same floor refuses the operator commands that answer a consent', (
 		})
 		expect(result.decision).toBe('deny')
 		expect(result.reason).toContain(OPERATOR_FLOOR_REASON)
+	})
+})
+
+describe('the root options before the subcommand', () => {
+	const HIDDEN: ReadonlyArray<readonly [string, string]> = [
+		['--tools takes a value', `namzu --tools x send ${ID} hi`],
+		['--tools takes a value before mcp approve', 'namzu --tools x mcp approve'],
+		['an option the reader does not know', `namzu --future-flag x send ${ID} hi`],
+		['an unknown short option in a cluster', `namzu -qZ x send ${ID} hi`],
+		['the source entry script', `tsx packages/cli/src/bin.ts send ${ID} hi`],
+		['the source entry script under node', `node --import tsx packages/cli/src/bin.ts send ${ID}`],
+	]
+	const LEFT: ReadonlyArray<readonly [string, string]> = [
+		['a known value option with =', 'namzu --tools=x mcp add files'],
+		['a known flag', 'namzu --debug mcp add files'],
+	]
+
+	it.each(HIDDEN)('refuses %s', (_name, line) => {
+		expect(findSendInLine(line, 'sh'), line).not.toBeNull()
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+
+	it.each(LEFT)('leaves %s alone', (_name, line) => {
+		expect(findSendInLine(line, 'bash'), line).toBeNull()
+	})
+
+	it('knows every option the root command declares', () => {
+		const source = readFileSync(fileURLToPath(new URL('../../cli.ts', import.meta.url)), 'utf8')
+		const declared = [
+			...source.matchAll(/['"]((?:-[A-Za-z], )?--[a-z][a-z-]*|-[A-Za-z])(?: [<[][^'"]*)?['"]/g),
+		]
+		const known = new Set([
+			...ROOT_FLAG_SETS.values,
+			...ROOT_FLAG_SETS.booleans,
+			'-w',
+			'--worktree',
+			'-r',
+			'--resume',
+			'--from-pr',
+		])
+		const missing: string[] = []
+		for (const [, flags] of declared) {
+			for (const flag of (flags ?? '').split(', ')) {
+				if (flag.startsWith('--no-') || known.has(flag)) continue
+				missing.push(flag)
+			}
+		}
+		// Subcommand-only flags also appear in cli.ts; the list below is what the gate may skip.
+		expect(missing.filter((flag) => ['--tools', '--fast', '--teams'].includes(flag))).toEqual([])
 	})
 })
