@@ -260,6 +260,19 @@ export type {
 	ShellHooksConfig,
 } from './plugin/shell-hook.js'
 export type { ShellHookToolNames } from './plugin/shell-hook-tool-names.js'
+export type {
+	ShellHookExecRequest,
+	ShellHookExecResult,
+	ShellHookExecutor,
+} from './plugin/shell-hook-execute.js'
+export type {
+	CapabilityBridge,
+	CapabilityBridgeOptions,
+	HookModuleCapability,
+	HookModuleClock,
+	HookModuleTransport,
+	HookModuleTransportFactory,
+} from './plugin/hook-module/index.js'
 export type { HookEnvEvent, SessionHookEnvOptions } from './plugin/session-hook-env.js'
 export type {
 	FileChange,
