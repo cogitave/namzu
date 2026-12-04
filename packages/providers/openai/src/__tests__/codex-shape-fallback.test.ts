@@ -26,12 +26,13 @@ function setup(create: (...args: unknown[]) => Promise<unknown>) {
 	;(provider as unknown as { client: { responses: { create: unknown } } }).client.responses = {
 		create: fn,
 	}
+	const shapes: unknown[] = []
 	const run = async () => {
-		for await (const _ of provider.chatStream(PARAMS)) {
-			// drain
+		for await (const chunk of provider.chatStream(PARAMS)) {
+			if (chunk.usage) shapes.push(chunk.usage.requestShape)
 		}
 	}
-	return { fn, run, calls: () => fn.mock.calls as unknown as Call[] }
+	return { fn, run, shapes, calls: () => fn.mock.calls as unknown as Call[] }
 }
 
 const PARAMS: ChatCompletionParams = {
@@ -184,5 +185,29 @@ describe('subscription route shape fallback', () => {
 		})
 		await expect(run()).rejects.toThrow()
 		expect(calls()).toHaveLength(1)
+	})
+
+	it('reports the shape it sent with the usage, after the refusal as before it', async () => {
+		const sent = setup(async () => finishedStream())
+		await sent.run()
+		expect(sent.shapes).toEqual([{ cacheKey: true, sessionHeader: true, developerRole: true }])
+
+		resetSubscriptionDowngrade()
+		let n = 0
+		const dropped = setup(async () => {
+			if (n++ === 0) throw badRequest('Unknown parameter: prompt_cache_key')
+			return finishedStream()
+		})
+		await dropped.run()
+		expect(dropped.shapes).toEqual([{ cacheKey: false, sessionHeader: true, developerRole: true }])
+
+		resetSubscriptionDowngrade()
+		n = 0
+		const noRole = setup(async () => {
+			if (n++ === 0) throw badRequest("Invalid value: 'developer'. Supported roles are 'user'")
+			return finishedStream()
+		})
+		await noRole.run()
+		expect(noRole.shapes).toEqual([{ cacheKey: true, sessionHeader: true, developerRole: false }])
 	})
 })

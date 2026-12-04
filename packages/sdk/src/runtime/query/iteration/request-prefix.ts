@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 
+import type { RequestWireShape } from '../../../types/common/index.js'
 import type { Message } from '../../../types/message/index.js'
 import type { RequestPrefixDigest } from '../../../types/session/events.js'
 
@@ -22,6 +23,8 @@ interface Earlier {
 	readonly tools: string
 	readonly system: string
 	readonly params: string
+	/** Hash of the reported wire shape; empty when the driver reported none. */
+	readonly wire: string
 	readonly items: readonly string[]
 	/** How many of the last items were request-only: the next request does not repeat them. */
 	readonly tail: number
@@ -65,8 +68,12 @@ export interface RequestPrefixInput {
 	readonly model: string
 	readonly tools: readonly unknown[] | undefined
 	readonly messages: readonly Message[]
-	/** Whether the request names a cache key for the provider to route by. */
-	readonly cacheKey: boolean
+	/**
+	 * What the driver reports it sent (see `TokenUsage.requestShape`); undefined when it does
+	 * not say. The digest is computed from the SDK-level request, before the driver builds the
+	 * wire request, so this is the only record of what the driver then kept or dropped.
+	 */
+	readonly wire?: RequestWireShape
 	/** The request's settings that are not part of its start but can still move a cache (effort, speed, choice). */
 	readonly params: unknown
 }
@@ -88,6 +95,7 @@ export function digestRequestPrefix(input: RequestPrefixInput): RequestPrefixDig
 	const model = hex(input.model, 12)
 	const tools = hex(JSON.stringify(input.tools ?? []), 12)
 	const params = hex(JSON.stringify(input.params ?? null), 12)
+	const wire = input.wire ? hex(JSON.stringify(input.wire), 12) : ''
 
 	const before = earlier.get(input.conversation)
 	let changed: RequestPrefixDigest['changed']
@@ -98,6 +106,7 @@ export function digestRequestPrefix(input: RequestPrefixInput): RequestPrefixDig
 		if (before.tools !== tools) moved.push('tools')
 		if (before.system !== system) moved.push('system')
 		if (before.params !== params) moved.push('params')
+		if (before.wire !== wire && before.wire !== '' && wire !== '') moved.push('wire')
 		changed = moved
 		// Only what the earlier request kept for good can be rewritten: its own request-only
 		// tail is gone from this one by design.
@@ -110,7 +119,7 @@ export function digestRequestPrefix(input: RequestPrefixInput): RequestPrefixDig
 		}
 	}
 	earlier.delete(input.conversation)
-	earlier.set(input.conversation, { model, tools, system, params, items, tail })
+	earlier.set(input.conversation, { model, tools, system, params, wire, items, tail })
 	while (earlier.size > MAX_CONVERSATIONS) {
 		const oldest = earlier.keys().next().value
 		if (oldest === undefined) break
@@ -123,7 +132,13 @@ export function digestRequestPrefix(input: RequestPrefixInput): RequestPrefixDig
 		system,
 		params,
 		items: items.join(''),
-		cacheKey: input.cacheKey,
+		...(input.wire
+			? {
+					cacheKey: input.wire.cacheKey,
+					sessionHeader: input.wire.sessionHeader,
+					developerRole: input.wire.developerRole,
+				}
+			: {}),
 		...(changed ? { changed } : {}),
 		...(firstChangedItem !== undefined ? { firstChangedItem } : {}),
 	}

@@ -45,10 +45,21 @@ export interface RequestPrefixDigest {
 	params: string
 	/** One 6-character hash per message after the leading system run, in order, concatenated. */
 	items: string
-	/** Whether the request named a cache key for the provider to route by. */
-	cacheKey: boolean
-	/** Which of the above moved since the previous request of this conversation in this process. Absent for the first request. */
-	changed?: ('model' | 'tools' | 'system' | 'params')[]
+	/**
+	 * What the driver reports it sent after the backend's refusals, when it reports it:
+	 * whether a cache key and a session header named the conversation, and whether
+	 * later guidance went as a `developer` item. Absent for a driver that does not say;
+	 * never assumed from what was asked for.
+	 */
+	cacheKey?: boolean
+	sessionHeader?: boolean
+	developerRole?: boolean
+	/**
+	 * Which of the above moved since the previous request of this conversation in this
+	 * process (`wire` is the three reported fields together). Absent for the first request
+	 * of the process, including the first after a restart or resume: there is nothing to compare with.
+	 */
+	changed?: ('model' | 'tools' | 'system' | 'params' | 'wire')[]
 	/**
 	 * The index of the first earlier message that this request does not repeat in place
 	 * (the previous request's own request-only notes, which no request repeats, do not count).

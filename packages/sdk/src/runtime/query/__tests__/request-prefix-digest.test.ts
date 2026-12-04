@@ -17,7 +17,7 @@ function digest(
 		model: 'm',
 		tools: [{ name: 'a' }],
 		messages,
-		cacheKey: true,
+		wire: { cacheKey: true, sessionHeader: true, developerRole: true },
 		params: { effort: 'low' },
 		...over,
 	})
@@ -31,6 +31,7 @@ describe('the prefix digest of a request', () => {
 		expect(first.changed).toBeUndefined()
 		expect(first.firstChangedItem).toBeUndefined()
 		expect(first.cacheKey).toBe(true)
+		expect(digest([system('s')], { wire: undefined }).cacheKey).toBeUndefined()
 		expect(first.items).toHaveLength(6)
 		expect(JSON.stringify(first)).not.toMatch(/secret|standing/)
 	})
@@ -64,5 +65,15 @@ describe('the prefix digest of a request', () => {
 		const again = digest([system('s'), user('q'), user('more')], { conversation: 'one' })
 		expect(again.changed).toEqual([])
 		expect(again.firstChangedItem).toBeUndefined()
+	})
+
+	it('reports what the driver sent, so a dropped cache key reads as false and as a change', () => {
+		digest([system('s'), user('q')])
+		const next = digest([system('s'), user('q'), user('more')], {
+			wire: { cacheKey: false, sessionHeader: true, developerRole: false },
+		})
+		expect(next.cacheKey).toBe(false)
+		expect(next.developerRole).toBe(false)
+		expect(next.changed).toEqual(['wire'])
 	})
 })

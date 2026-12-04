@@ -923,108 +923,88 @@ export function createScopedEvidenceRecallStep(
 			const lead = held.some((entry) => entry.startsWith(prefix))
 				? laterEvidenceHeader(boundary.kind)
 				: headerText
-			// A reading rule the conversation already holds, word for word in an earlier
-			// entry, is not said again: the entry would repeat it for every turn, and
-			// each repeat is more of the cached history. (A block that is not recorded
-			// holds nothing, so it says every rule it needs.)
-			const heldGuidance = held.join('\n')
-			const withoutHeldGuidance = (fields: Record<string, unknown>): Record<string, unknown> => {
-				if (heldGuidance === '') return fields
-				return Object.fromEntries(
-					Object.entries(fields).filter(
-						([key, value]) =>
-							!(
-								key.endsWith('Guidance') &&
-								typeof value === 'string' &&
-								heldGuidance.includes(JSON.stringify(value).slice(1, -1).replace(/</g, '\\u003c'))
-							),
-					),
-				)
-			}
 			const metadata = (
 				included: number,
 				omitted: readonly Passage[],
 				addresses = 0,
 				visibleCount = 0,
 			) =>
-				`${lead}${JSON.stringify(
-					withoutHeldGuidance({
-						...(selectedQuery ? { querySelection: selectedQuery.metadata } : {}),
-						incomplete: batch.incomplete,
-						...(hasExcerptCoverage
-							? {
-									excerptGuidance:
-										'`excerptComplete: true` means the excerpt covers a whole stored text part, so reading that part again adds nothing; otherwise the excerpt is partial or unknown. A complete excerpt does not prove what it claims and does not cover the rest of the history.',
-								}
-							: {}),
-						...(hasAssistantRecords
-							? {
-									recordKindGuidance: EVIDENCE_RECORD_GUIDANCE,
-								}
-							: {}),
-						...(focusTerms
-							? {
-									queryFocus: {
-										terms: focusTerms,
-										matchedTerms: focusTerms.filter((term) =>
-											observedWords.has(evidenceTokenKey(term)),
-										),
-										excludedPassages: excludedFocusPassages,
-									},
-									queryFocusGuidance:
-										'The automatic search required at least one focus word, and the matched words describe only the excerpts shown, not the whole history. No match, or an excluded one, does not prove the record is absent. The focus is a guess at what was meant; a search of your own can use a different query. Keep to the subject that was asked about.',
-								}
-							: {}),
-						...(resolution
-							? {
-									queryResolution: resolution,
-									queryResolutionGuidance:
-										'The search words came from references visible in the conversation. That is an interpretation of the question, not proof that a record is relevant, true or current; the question itself is unchanged.',
-								}
-							: {}),
-						...(batch.excludedSummaries
-							? {
-									excludedSummaries: batch.excludedSummaries,
-									summarySelectionGuidance:
-										'This focused scan left out known summaries. The count is how many times the scan met one, not how many distinct facts. A general search of the history can include them; this scan cannot show they are absent.',
-								}
-							: {}),
-						...(batch.excludedToolResults
-							? {
-									excludedToolResults: batch.excludedToolResults,
-									exclusionGuidance:
-										'Successful tool outputs were left out of this search on purpose. The count is how many times the scan met one, not how many distinct facts. A search of your own may include them; this selection cannot show they are absent.',
-								}
-							: {}),
-						omittedPassages: omitted.length,
-						...(visibleEvidence.length
-							? {
-									visibleEvidence: visibleEvidence.slice(0, visibleCount),
-									omittedVisibleEvidence: visibleEvidence.length - visibleCount,
-									...(visibleCount
-										? {
-												visibleEvidenceGuidance:
-													'Each quote is an exact, short match in text already visible, paired with the stored record it came from; it is not the full record. Use its address for more text. The order of the list is not the order of events.',
-											}
-										: {}),
-								}
-							: {}),
-						...(shed && omitted.length
-							? {
-									additionalEvidence: omitted
-										.slice(0, addresses)
-										.map((group) => address(group.candidate)),
-									omittedAddresses: omitted.length - addresses,
-								}
-							: {}),
-						...(shed && continuations.length
-							? {
-									continuations: continuations.slice(0, included),
-									omittedContinuations: continuations.length - included,
-								}
-							: {}),
-					}),
-				).replace(/</g, '\\u003c')}\n`
+				`${lead}${JSON.stringify({
+					...(selectedQuery ? { querySelection: selectedQuery.metadata } : {}),
+					incomplete: batch.incomplete,
+					...(hasExcerptCoverage
+						? {
+								excerptGuidance:
+									'`excerptComplete: true` means the excerpt covers a whole stored text part, so reading that part again adds nothing; otherwise the excerpt is partial or unknown. A complete excerpt does not prove what it claims and does not cover the rest of the history.',
+							}
+						: {}),
+					...(hasAssistantRecords
+						? {
+								recordKindGuidance: EVIDENCE_RECORD_GUIDANCE,
+							}
+						: {}),
+					...(focusTerms
+						? {
+								queryFocus: {
+									terms: focusTerms,
+									matchedTerms: focusTerms.filter((term) =>
+										observedWords.has(evidenceTokenKey(term)),
+									),
+									excludedPassages: excludedFocusPassages,
+								},
+								queryFocusGuidance:
+									'The automatic search required at least one focus word, and the matched words describe only the excerpts shown, not the whole history. No match, or an excluded one, does not prove the record is absent. The focus is a guess at what was meant; a search of your own can use a different query. Keep to the subject that was asked about.',
+							}
+						: {}),
+					...(resolution
+						? {
+								queryResolution: resolution,
+								queryResolutionGuidance:
+									'The search words came from references visible in the conversation. That is an interpretation of the question, not proof that a record is relevant, true or current; the question itself is unchanged.',
+							}
+						: {}),
+					...(batch.excludedSummaries
+						? {
+								excludedSummaries: batch.excludedSummaries,
+								summarySelectionGuidance:
+									'This focused scan left out known summaries. The count is how many times the scan met one, not how many distinct facts. A general search of the history can include them; this scan cannot show they are absent.',
+							}
+						: {}),
+					...(batch.excludedToolResults
+						? {
+								excludedToolResults: batch.excludedToolResults,
+								exclusionGuidance:
+									'Successful tool outputs were left out of this search on purpose. The count is how many times the scan met one, not how many distinct facts. A search of your own may include them; this selection cannot show they are absent.',
+							}
+						: {}),
+					omittedPassages: omitted.length,
+					...(visibleEvidence.length
+						? {
+								visibleEvidence: visibleEvidence.slice(0, visibleCount),
+								omittedVisibleEvidence: visibleEvidence.length - visibleCount,
+								...(visibleCount
+									? {
+											visibleEvidenceGuidance:
+												'Each quote is an exact, short match in text already visible, paired with the stored record it came from; it is not the full record. Use its address for more text. The order of the list is not the order of events.',
+										}
+									: {}),
+							}
+						: {}),
+					...(shed && omitted.length
+						? {
+								additionalEvidence: omitted
+									.slice(0, addresses)
+									.map((group) => address(group.candidate)),
+								omittedAddresses: omitted.length - addresses,
+							}
+						: {}),
+					...(shed && continuations.length
+						? {
+								continuations: continuations.slice(0, included),
+								omittedContinuations: continuations.length - included,
+							}
+						: {}),
+				}).replace(/</g, '\\u003c')}\n`
 			let omitted = rankedGroups
 			let header = metadata(0, omitted)
 			let used = header.length

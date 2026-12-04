@@ -7,6 +7,7 @@ import type {
 	ProviderCapabilities,
 	ProviderRoute,
 	ReasoningEffort,
+	RequestWireShape,
 	StreamChunk,
 	TokenUsage,
 } from '@namzu/sdk'
@@ -358,6 +359,7 @@ function responseUsage(
 	},
 	servedTier?: unknown,
 	requestedSpeed?: InferenceSpeed,
+	requestShape?: RequestWireShape,
 ): TokenUsage {
 	const promptTokens = usage.input_tokens ?? 0
 	const completionTokens = usage.output_tokens ?? 0
@@ -368,6 +370,7 @@ function responseUsage(
 		cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
 		cacheWriteTokens: 0,
 		...servedSpeed(servedTier, requestedSpeed),
+		...(requestShape ? { requestShape } : {}),
 	}
 }
 
@@ -703,8 +706,18 @@ export class CodexProvider implements LLMProvider {
 			(fast ? { ...body, service_tier: fast.wire } : body) as ResponseCreateParamsStreaming
 		const requestedSpeed =
 			params.speed === 'fast' || params.speed === 'ultrafast' ? params.speed : undefined
-		const send = (body: ResponseCreateParamsStreaming, sessionHeader: boolean) =>
-			this.client.responses.create(withTier(body), {
+		// What the last request put on the wire, after any field the backend refused
+		// was dropped: reported with the usage, so a record can say what was sent.
+		let wire: RequestWireShape = { cacheKey: false, sessionHeader: false, developerRole: false }
+		const send = (body: ResponseCreateParamsStreaming, sessionHeader: boolean) => {
+			wire = {
+				cacheKey: Boolean((body as { prompt_cache_key?: unknown }).prompt_cache_key),
+				sessionHeader: Boolean(sessionHeader && params.cacheKey),
+				developerRole:
+					Array.isArray(body.input) &&
+					body.input.some((item) => 'role' in item && item.role === 'developer'),
+			}
+			return this.client.responses.create(withTier(body), {
 				signal: params.signal,
 				...(fast?.header || (sessionHeader && params.cacheKey)
 					? {
@@ -715,6 +728,7 @@ export class CodexProvider implements LLMProvider {
 						}
 					: {}),
 			}) as Promise<AsyncIterable<ResponseStreamEvent>>
+		}
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
 			try {
@@ -975,6 +989,7 @@ export class CodexProvider implements LLMProvider {
 								event.response.usage ?? {},
 								(event.response as { service_tier?: unknown }).service_tier,
 								requestedSpeed,
+								wire,
 							),
 							replayState,
 						}
@@ -999,6 +1014,7 @@ export class CodexProvider implements LLMProvider {
 								event.response.usage ?? {},
 								(event.response as { service_tier?: unknown }).service_tier,
 								requestedSpeed,
+								wire,
 							),
 						}
 						break

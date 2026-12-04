@@ -1506,7 +1506,7 @@ export class IterationOrchestrator {
 							model: stepModel,
 							tools: llmTools,
 							messages,
-							cacheKey: true,
+							wire: response.usage.requestShape,
 							params: {
 								effort: stepEffort,
 								speed: turnConfig.speed,

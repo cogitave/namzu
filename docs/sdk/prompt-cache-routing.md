@@ -90,12 +90,29 @@ every request to the one before it.
 
 `token_usage_updated` carries an optional `requestPrefix`: hashes of the model,
 the tools, the leading system text, each message after it, and the settings
-that are not part of the start (effort, speed, tool choice), whether a cache key
-was named, which of those moved since the previous request of the conversation
-(`changed`) and the index of the first earlier message not repeated in place
-(`firstChangedItem`). It holds no content. Read it beside `cachedTokens`: a fall
-in the cached share with an empty `changed` and no `firstChangedItem` is not
-caused by what Namzu sent, and points at the provider's routing.
+that are not part of the start (effort, speed, tool choice), which of those
+moved since the previous request of the conversation (`changed`) and the index
+of the first earlier message not repeated in place (`firstChangedItem`). It
+holds no content.
+
+The hashes are taken from the request the loop hands to the driver, before the
+driver builds the wire request. So an unchanged digest with a flat cached count
+rules out only a change in that request; it says nothing about what the driver
+then did to it. To cover that, a driver may report the shape it actually sent
+(`TokenUsage.requestShape`): the subscription driver reports whether
+`prompt_cache_key`, the `session_id` header and the `developer` item were sent
+after any refusal, and the digest records them as `cacheKey`, `sessionHeader`
+and `developerRole`, with `wire` in `changed` when they moved. A `cacheKey` of
+`false` is a cache key the backend refused and the driver dropped. A driver
+that reports nothing leaves the three fields absent; they are never filled in
+from what was asked for. With the shape recorded, an unchanged digest and flat
+cached count also rule out a dropped field, and what remains is the provider's
+own routing.
+
+The digest compares each request with the one before it in the same process, so
+the first request after a restart or a resume has no baseline: `changed` and
+`firstChangedItem` are absent for it, and a low cached share there is not
+traced by the digest.
 
 The turn record already keeps the cached share of each call's prompt tokens
 (`cachedTokens` on the usage and the `cache read tokens` span attribute); read
