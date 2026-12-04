@@ -780,19 +780,27 @@ function dockerIsReadOnly(args: readonly string[]): boolean {
 const GIT_NEUTRAL_GLOBALS: ReadonlySet<string> = new Set(['--no-optional-locks', '--no-pager'])
 
 /**
+ * The spellings `timeout` takes for a duration: a number, an optional
+ * fraction, and at most one unit. `soon`, `1m30s` and anything else outside
+ * this shape is not a duration `timeout` accepts, so a line carrying one is
+ * not a plain wrapper around the command after it.
+ */
+const PLAIN_TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/
+
+/**
  * `timeout DURATION prog …` runs `prog` and nothing else, so the words after a
  * plain duration are the command to judge. Only that plain form unwraps: an
  * option of `timeout`'s own (`-s`/`--signal`, `-k`/`--kill-after`,
- * `--preserve-status`, …), a duration that is not there, an expansion in the
- * duration and a line that leaves nothing to run all return null, and the line
- * asks.
+ * `--preserve-status`, …), a duration that is not there or is not a duration
+ * `timeout` takes, a wrapper name in quotes, an expansion in the duration and
+ * a line that leaves nothing to run all return null, and the line asks.
  */
 function plainTimeoutInner(words: readonly ShellWord[]): readonly ShellWord[] | null {
 	const head = words[0]
-	if (head === undefined || head.value !== 'timeout') return null
+	if (head === undefined || head.value !== 'timeout' || head.quoted) return null
 	const duration = words[1]
-	if (duration === undefined || duration.value === '' || duration.expands) return null
-	if (duration.value.startsWith('-')) return null
+	if (duration === undefined || duration.expands) return null
+	if (!PLAIN_TIMEOUT_DURATION.test(duration.value)) return null
 	const inner = words.slice(2)
 	return inner.length === 0 ? null : inner
 }
@@ -964,11 +972,15 @@ export function isReadOnlyCommandLine(
 		// `timeout DURATION prog …` runs `prog` and nothing else, so a plain
 		// wrapper is read as the command under it. The wrapper and its duration
 		// stay words of the line for the checks below; only the program lookup
-		// moves past them.
+		// moves past them. A program an enabled plugin ships may carry the
+		// wrapper's own name, and then this line runs that program rather than
+		// the system `timeout`, so each layer is asked about before it is
+		// unwrapped.
 		let program: readonly ShellWord[] = words
 		for (;;) {
 			const inner = plainTimeoutInner(program)
 			if (inner === null) break
+			if (pluginSuppliesProgram('timeout')) return false
 			program = inner
 		}
 		const head = program[0] as ShellWord

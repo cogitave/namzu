@@ -203,9 +203,13 @@ describe('a plain timeout is the command it runs', () => {
 		['an unknown option', 'timeout -Z 5 ls'],
 		['an option that is not the plain form', 'timeout --foreground 5 ls'],
 		['a duration decided at run time', 'timeout $D 5 ls'],
+		['a duration that is not a number', 'timeout soon ls'],
+		['a duration with two units', 'timeout 1m30s ls'],
 		['a program that writes', 'timeout 5 rm -rf x'],
 		['a wrapper under it that still asks', 'timeout 5 env ls'],
 		['a quoted wrapper', "'timeout' 5 ls"],
+		['a nested wrapper written in quotes', "timeout 30 'timeout' 5 ls"],
+		['a program written in quotes', 'timeout 5 "ls"'],
 		['a program written with a path', 'timeout 5 /bin/ls'],
 	])('refuses %s', (_why, line) => {
 		expect(allowed(line)).toBe(false)
