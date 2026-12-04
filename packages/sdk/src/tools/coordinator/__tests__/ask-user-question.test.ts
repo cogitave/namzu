@@ -363,10 +363,19 @@ describe('coordinator ask_user_question decision -> output mapping', () => {
 			decision: { action: 'answer_question', selectedOptionIds: ['opt_1'] },
 		})
 		expect(result.success).toBe(true)
-		expect(result.output).toBe('User answered "Who is the audience?": "Board"')
+		expect(result.output).toBe(
+			'User answered "Who is the audience?": "Board"\nWhat the picked options mean:\n- "Board": Executive framing, business outcomes first',
+		)
 		expect(result.data).toEqual({
 			question: 'Who is the audience?',
-			selected: [{ id: 'opt_1', label: 'Board', recommended: true }],
+			selected: [
+				{
+					id: 'opt_1',
+					label: 'Board',
+					description: 'Executive framing, business outcomes first',
+					recommended: true,
+				},
+			],
 			answered: true,
 		})
 	})
@@ -605,7 +614,7 @@ describe('coordinator ask_user_question decision -> output mapping', () => {
 			},
 		})
 		expect(result.success).toBe(true)
-		expect(result.output).toBe('User answered "Who is the audience?": "Board"')
+		expect(result.output).toContain('User answered "Who is the audience?": "Board"')
 	})
 })
 

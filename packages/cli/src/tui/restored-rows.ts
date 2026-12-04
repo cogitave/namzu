@@ -38,6 +38,7 @@ import {
 	workflowNotice,
 } from './agent-transcript-rows.js'
 import { type AgentEvent, toAgentEvent } from './agent.js'
+import type { AskedQuestion } from './answered-questions.js'
 import { isRunning } from './background-agents.js'
 import { GENERATE_IMAGE_TOOL } from './generated-image-rows.js'
 import { type UsedMemory, memoryUsedRow, mergeUsedMemories } from './memory-used-row.js'
@@ -345,6 +346,21 @@ function factsFromReceipt(
 
 const INTERRUPTED_RESULT = 'Tool execution was interrupted and no durable result is available'
 
+/** The questions a question call asked, from its input in either of the shapes it accepts. */
+function askedQuestions(input: unknown): AskedQuestion[] {
+	if (typeof input !== 'object' || input === null) return []
+	const record = input as { questions?: unknown; question?: unknown; header?: unknown }
+	const items = Array.isArray(record.questions) ? record.questions : [record]
+	const out: AskedQuestion[] = []
+	for (const item of items) {
+		if (typeof item !== 'object' || item === null) continue
+		const { question, header } = item as { question?: unknown; header?: unknown }
+		if (typeof question !== 'string' || question.length === 0) continue
+		out.push({ question, ...(typeof header === 'string' ? { header } : {}) })
+	}
+	return out
+}
+
 /** The call's start as the live row held it. */
 function startOf(event: Extract<AgentEvent, { kind: 'tool-start' }>): ToolEndStart {
 	return {
@@ -418,7 +434,8 @@ export function restoredToolRows(
 	const message = results.get(call.id)
 	const text = resultText(message)
 	const interrupted = saved?.end === undefined && (!message || text.startsWith(INTERRUPTED_RESULT))
-	const start = startOf(started)
+	const asked = toolName === 'ask_user_question' ? askedQuestions(parseInput(call)) : []
+	const start = { ...startOf(started), ...(asked.length > 0 ? { asked } : {}) }
 	if (interrupted) {
 		// A call of the turn a live process is still running has not failed: it has not settled.
 		if (turnId !== undefined && trail.liveTurnId === turnId) {

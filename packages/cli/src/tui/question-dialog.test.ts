@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { UserQuestion } from './agent.js'
-import {
-	answerLabel,
-	buildAnswer,
-	dialogQuestions,
-	needsQuestionDialog,
-	summaryLines,
-} from './question-dialog.js'
+import { answerLabel, buildAnswer, dialogQuestions } from './question-dialog.js'
 
 const opts = (...labels: string[]) => labels.map((label, i) => ({ id: `opt_${i + 1}`, label }))
 
@@ -43,14 +37,7 @@ const batch: UserQuestion = {
 	],
 }
 
-describe('which questions need the card', () => {
-	it('leaves a lone single choice to the plain chooser', () => {
-		expect(needsQuestionDialog(single)).toBe(false)
-	})
-	it('takes a batch and a multi-select', () => {
-		expect(needsQuestionDialog(batch)).toBe(true)
-		expect(needsQuestionDialog({ ...single, multiSelect: true })).toBe(true)
-	})
+describe('what the card holds', () => {
 	it('reads a lone question as a batch of one', () => {
 		expect(dialogQuestions(single)).toHaveLength(1)
 		expect(dialogQuestions(single)[0]?.id).toBe('toolu_1')
@@ -98,13 +85,8 @@ describe('the answer the model is given', () => {
 		})
 	})
 
-	it('writes one transcript line per answered question', () => {
+	it('reads each answer as the card lists it on the review tab', () => {
 		const picks = { picked: [['opt_1'], ['opt_1', 'opt_2'], []], text: ['', '', 'ops'] }
-		expect(summaryLines(batch, picks)).toEqual([
-			'Answered "Which audience?": Board',
-			'Answered "Which environments?": Staging, Production',
-			'Answered "What is it for?": ops',
-		])
 		const [first] = dialogQuestions(batch)
 		expect(answerLabel(first as never, picks, 0)).toBe('Board')
 	})
