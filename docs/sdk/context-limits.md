@@ -420,3 +420,7 @@ The text sits in a labelled block closed only by a per-request marker
 operator's request, to count as important information and to read as a
 description of what to keep, not a command to the verifier.
 Blank text is ignored; it is cut to 2,000 characters.
+
+## A word before the limit
+
+`GuardCoordinator.budgetLeft(completedIterations)` reports what is left of the iteration cap and the turn's time limit (a limit set to `0` is left out; elapsed time carries across a checkpoint resume). `runtime/query/budget-nudge.ts` turns that into a stage: 1 when the remainder is at or under the larger of a floor (5 calls, 2 minutes) and 10% of the limit, 2 when it is at or under the larger of 2 calls or 30 seconds and 3%. Each threshold is held to half of the one before it (the first to half the limit), so a ten-call run is told at four calls left, not at its start. When a stage is first reached the loop records one `budget-nudge` turn-context entry, which the request carries from then on: "how much is left; leave the work in a working state, write down what is unfinished, then finish; the limit does not move". It is a request only; the hard stop, the closing directive at 90% and every limit are unchanged. The entry is an ordinary turn-context message, so an older engine reads a stored session the same way.
