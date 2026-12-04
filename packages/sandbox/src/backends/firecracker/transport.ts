@@ -80,6 +80,7 @@ import {
 	type ExecRequest,
 	ExecResultAccumulator,
 	type FlushRequest,
+	GUEST_STDIO_FEATURE,
 	type GuestReplyIdentity,
 	type KillSessionRequest,
 	MIN_STREAM_HEARTBEAT_MS,
@@ -93,6 +94,9 @@ import {
 	STREAM_HEARTBEAT_MAX_ECHO_FACTOR,
 	STREAM_HEARTBEAT_MISS_LIMIT,
 	type StartDetachedRequest,
+	type StdioInputEvent,
+	type StdioOpenRequest,
+	type StdioOutputEvent,
 	type TcpConnectRequest,
 	type TcpInputEvent,
 	type TcpOutputEvent,
@@ -231,6 +235,8 @@ export type AgentRequest = (
 	| { readonly op: 'read-file-stream'; readonly body: ReadFileStreamRequest }
 	| { readonly op: 'write-file'; readonly body: WriteFileRequest }
 	| { readonly op: 'terminal'; readonly body: TerminalOpenRequest }
+	// Sent only to a guest whose `healthz` named {@link GUEST_STDIO_FEATURE}.
+	| { readonly op: 'stdio'; readonly body: StdioOpenRequest }
 	// The four session ops. Every one of them is additive and every one is
 	// sent only to a guest that advertised `sessions` in its `healthz`
 	// features — see {@link SESSIONS_FEATURE}.
@@ -782,12 +788,60 @@ export class AgentSessionDetachedError extends Error {
 	}
 }
 
+/** The guest agent does not advertise `guest-stdio`; nothing was started. */
+export class AgentGuestStdioUnsupportedError extends Error {
+	override readonly name = 'AgentGuestStdioUnsupportedError'
+}
+
+/**
+ * The host's end of one guest `stdio` stream: a process in the guest with
+ * plain stdin/stdout pipes. See {@link VsockAgentTransport.openGuestStdio}.
+ */
+export interface AgentStdioStream {
+	/** Pause or resume reading guest output; the guest stops producing while paused. */
+	pause(): void
+	resume(): void
+	/** Resolves once the guest confirmed the bytes are in the process's stdin pipe. */
+	write(data: Uint8Array, signal?: AbortSignal): Promise<void>
+	kill(signal?: string): void
+	/** Drop the connection now; the guest kills the process group when it sees it close. */
+	destroy(): void
+	/**
+	 * The process ended. Rejects when the stream was lost before an exit
+	 * frame: the guest kills the group when its connection closes, but this
+	 * host cannot confirm it.
+	 */
+	readonly exited: Promise<{ exitCode: number; signal?: number; groupConfirmed: boolean }>
+}
+
+export interface AgentStdioOpenOptions {
+	readonly command: string
+	readonly args?: readonly string[]
+	readonly cwd?: string
+	readonly env?: Record<string, string>
+	readonly signal?: AbortSignal
+	/** Called in order for each output chunk, from the open's ready frame on. */
+	readonly onOutput: (stream: 'stdout' | 'stderr', data: Uint8Array) => void
+}
+
+/** What one `input` frame may carry, decoded; also the guest's limit. */
+export const GUEST_STDIO_MAX_WRITE_BYTES = 1024 * 1024
+const GUEST_STDIO_MAX_FRAME_BYTES = 512 * 1024
+
 export class AgentDialFailedError extends Error {
 	constructor(message: string, options?: { cause?: unknown }) {
 		super(message, options)
 		this.name = 'AgentDialFailedError'
 	}
 }
+
+/**
+ * How many stdin writes one stream may have sent without an answer yet, whether
+ * their caller still waits or gave up. The guest answers each `input` frame once
+ * and in order, so no id is ever forgotten; a write past this count is refused
+ * instead.
+ */
+export const STDIN_WRITES_IN_FLIGHT_MAX = 1024
 
 /** Exact guest wire version accepted by this Firecracker transport. */
 export const FIRECRACKER_AGENT_PROTOCOL_VERSION = REMOTE_EXECUTION_PROTOCOL_VERSION
@@ -826,6 +880,9 @@ const FRAME_BUFFER_RETAIN_BYTES = 1024 * 1024
  * identical errors, identical `bufferedBytes` — only the copying changes.
  */
 class FrameReader {
+	/** Refuse a frame announcing more than this; unset: no ceiling (the long-standing behaviour). */
+	constructor(private readonly maxFrameBytes?: number) {}
+
 	private buf: Buffer = Buffer.alloc(0)
 	/** First byte not yet handed out as part of a frame. */
 	private start = 0
@@ -852,6 +909,11 @@ class FrameReader {
 			const len = Number.parseInt(header, 16)
 			if (!Number.isInteger(len) || len < 0) {
 				throw new Error(`vsock transport: invalid frame length header ${JSON.stringify(header)}`)
+			}
+			if (this.maxFrameBytes !== undefined && len > this.maxFrameBytes) {
+				throw new Error(
+					`vsock transport: frame announces ${len} bytes, over the ${this.maxFrameBytes} byte limit for this stream`,
+				)
 			}
 			const start = nl + 1
 			if (view.length < start + len) break // incomplete payload
@@ -2859,6 +2921,259 @@ export class VsockAgentTransport {
 			},
 			{ detachable: true },
 		)
+	}
+
+	/**
+	 * Start one process in the guest with its stdin and stdout as plain
+	 * pipes, over one framed connection that owns it: closing the connection
+	 * (this host going away, {@link AgentStdioStream.kill} then a drop) makes
+	 * the guest kill the whole process group. The guest must advertise
+	 * `guest-stdio`; an older agent is refused by name, before anything is
+	 * sent, so no process starts anywhere else instead.
+	 */
+	async openGuestStdio(options: AgentStdioOpenOptions): Promise<AgentStdioStream> {
+		options.signal?.throwIfAborted()
+		if (!(await this.guestFeatures(options.signal)).includes(GUEST_STDIO_FEATURE)) {
+			throw new AgentGuestStdioUnsupportedError(
+				`This guest agent does not advertise the '${GUEST_STDIO_FEATURE}' healthz feature, so it cannot start a process with interactive stdin and stdout. Nothing was started. Rebuild the sandbox image from this Namzu release.`,
+			)
+		}
+		const askedHeartbeatMs = this.heartbeatMs
+		const request: StdioOpenRequest = {
+			command: options.command,
+			...(options.args !== undefined ? { args: options.args } : {}),
+			...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+			...(options.env !== undefined ? { env: { ...options.env } } : {}),
+			...(askedHeartbeatMs !== undefined ? { heartbeatMs: askedHeartbeatMs } : {}),
+		}
+		const openPayload = JSON.stringify(this.withCredential({ op: 'stdio', body: request }))
+		this.assertPreauthBudget(openPayload)
+		const socket = await this.dial(options.signal)
+		return await new Promise<AgentStdioStream>((resolve, reject) => {
+			const reader = new FrameReader(GUEST_STDIO_MAX_FRAME_BYTES)
+			let ready = false
+			let settled = false
+			let nextWriteId = 0
+			// Ids whose `input` frame went out and whose caller then gave up. The
+			// guest still answers each of them; that late reply is expected and is
+			// dropped, not treated as an acknowledgement nobody asked for. Never
+			// evicted: the bound is on `writes` plus this set together, enforced when
+			// a write starts, so a guest that never answers cannot grow it.
+			const abandoned = new Set<number>()
+			let liveness: StreamLiveness | undefined
+			const writes = new Map<
+				number,
+				{ resolve(): void; reject(error: Error): void; bytes: number }
+			>()
+			let resolveExit!: (event: {
+				exitCode: number
+				signal?: number
+				groupConfirmed: boolean
+			}) => void
+			let rejectExit!: (error: Error) => void
+			const exited = new Promise<{ exitCode: number; signal?: number; groupConfirmed: boolean }>(
+				(done, fail) => {
+					resolveExit = done
+					rejectExit = fail
+				},
+			)
+			// A caller that only reads output may never look at `exited`.
+			void exited.catch(() => undefined)
+			const idle = new IdleTimer(this.readIdleTimeoutMs, () => {
+				finish(
+					new Error(`vsock transport: stdio read idle timeout after ${this.readIdleTimeoutMs}ms`),
+				)
+			})
+			const finish = (
+				error: Error | null,
+				exit?: { exitCode: number; signal?: number; groupConfirmed: boolean },
+			) => {
+				if (settled) return
+				settled = true
+				idle.clear()
+				liveness?.stop()
+				socket.destroy()
+				const lost =
+					error ??
+					new Error('vsock transport: stdio stream closed before the process reported its exit')
+				for (const pendingWrite of writes.values()) pendingWrite.reject(lost)
+				writes.clear()
+				abandoned.clear()
+				if (exit !== undefined) resolveExit(exit)
+				else rejectExit(lost)
+				if (!ready) reject(lost)
+			}
+			const send = (event: StdioInputEvent) => {
+				if (settled) return
+				socket.write(frame(JSON.stringify(event)))
+			}
+			const stream: AgentStdioStream = {
+				pause: () => {
+					if (!settled) socket.pause()
+				},
+				resume: () => {
+					if (!settled) socket.resume()
+				},
+				async write(data, signal) {
+					signal?.throwIfAborted()
+					if (data.length > GUEST_STDIO_MAX_WRITE_BYTES) {
+						throw new Error(
+							`vsock transport: a stdio write is limited to ${GUEST_STDIO_MAX_WRITE_BYTES} bytes; split the byte stream`,
+						)
+					}
+					if (settled) throw new Error('vsock transport: the stdio stream has ended')
+					if (writes.size + abandoned.size >= STDIN_WRITES_IN_FLIGHT_MAX) {
+						throw new Error(
+							`vsock transport: ${STDIN_WRITES_IN_FLIGHT_MAX} stdin writes are still unanswered by the guest; wait for them before writing more`,
+						)
+					}
+					const id = nextWriteId++
+					await new Promise<void>((done, fail) => {
+						const onAbort = () => {
+							if (writes.delete(id)) abandoned.add(id)
+							fail(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
+						}
+						writes.set(id, {
+							bytes: data.length,
+							resolve: () => {
+								signal?.removeEventListener('abort', onAbort)
+								done()
+							},
+							reject: (error) => {
+								signal?.removeEventListener('abort', onAbort)
+								fail(error)
+							},
+						})
+						signal?.addEventListener('abort', onAbort, { once: true })
+						send({ type: 'input', id, data: Buffer.from(data).toString('base64') })
+					})
+				},
+				kill(signal) {
+					send({ type: 'kill', ...(signal !== undefined ? { signal } : {}) })
+				},
+				destroy: () => finish(new Error('vsock transport: stdio connection released by the host')),
+				exited,
+			}
+			const onAbortOpen = () => finish(new Error('vsock transport: stdio open aborted'))
+			if (options.signal) options.signal.addEventListener('abort', onAbortOpen, { once: true })
+			socket.on('data', (chunk: Buffer) => {
+				if (!ready) idle.bump()
+				liveness?.bump()
+				let payloads: string[]
+				try {
+					payloads = reader.push(chunk)
+				} catch (err) {
+					finish(err instanceof Error ? err : new Error(String(err)))
+					return
+				}
+				for (const payload of payloads) {
+					if (payload.length === 0) continue
+					let event: StdioOutputEvent
+					try {
+						event = JSON.parse(payload) as StdioOutputEvent
+					} catch (err) {
+						finish(err instanceof Error ? err : new Error(String(err)))
+						return
+					}
+					if (event === null || typeof event !== 'object') {
+						finish(new Error('vsock transport: stdio frame is not an object'))
+						return
+					}
+					if (event.type === 'ready') {
+						if (ready) continue
+						ready = true
+						this.observeGuestReply(event)
+						idle.clear()
+						options.signal?.removeEventListener('abort', onAbortOpen)
+						const beat = negotiatedHeartbeatMs(askedHeartbeatMs, event.heartbeatMs)
+						if (beat !== undefined) {
+							liveness = new StreamLiveness(
+								beat,
+								() => send({ type: 'heartbeat' }),
+								() =>
+									finish(
+										new Error(
+											`vsock transport: stdio peer sent nothing for ${beat * STREAM_HEARTBEAT_MISS_LIMIT}ms and is treated as gone`,
+										),
+									),
+							)
+						}
+						resolve(stream)
+						continue
+					}
+					if (!ready) {
+						// A refusal before ready arrives as `{ type: 'error' }`, or as the
+						// bare `{ ok: false, error }` a pinned or fenced agent answers with.
+						const refusal = (event as { error?: unknown }).error
+						finish(
+							new Error(
+								typeof refusal === 'string'
+									? refusal
+									: 'vsock transport: stdio stream spoke before it was ready',
+							),
+						)
+						return
+					}
+					if (event.type === 'heartbeat') continue
+					if (event.type === 'data') {
+						if (
+							(event.stream !== 'stdout' && event.stream !== 'stderr') ||
+							typeof event.data !== 'string' ||
+							event.data.length > GUEST_STDIO_MAX_FRAME_BYTES
+						) {
+							finish(new Error('vsock transport: invalid stdio data frame'))
+							return
+						}
+						const bytes = Buffer.from(event.data, 'base64')
+						if (bytes.toString('base64') !== event.data) {
+							finish(new Error('vsock transport: stdio data frame is not canonical base64'))
+							return
+						}
+						options.onOutput(event.stream, bytes)
+						continue
+					}
+					if (event.type === 'input-ack' || event.type === 'input-error') {
+						if (typeof event.id !== 'number' || !Number.isInteger(event.id)) {
+							finish(
+								new Error('vsock transport: stdio sent a write acknowledgement without a valid id'),
+							)
+							return
+						}
+						const pendingWrite = writes.get(event.id)
+						if (!pendingWrite) {
+							// A reply to a write the host sent and then abandoned (its
+							// request was cancelled) is late, not wrong.
+							if (abandoned.delete(event.id)) continue
+							finish(new Error('vsock transport: stdio acknowledged a write that was not pending'))
+							return
+						}
+						writes.delete(event.id)
+						if (event.type === 'input-ack' && event.bytes === pendingWrite.bytes)
+							pendingWrite.resolve()
+						else pendingWrite.reject(new Error('The guest did not confirm the stdin write.'))
+						continue
+					}
+					if (event.type === 'exit') {
+						finish(null, {
+							exitCode: event.exitCode,
+							...(event.signal !== undefined ? { signal: event.signal } : {}),
+							groupConfirmed: event.groupConfirmed === true,
+						})
+						return
+					}
+					finish(
+						new Error(
+							event.type === 'error' ? event.error : 'vsock transport: unknown stdio frame',
+						),
+					)
+					return
+				}
+			})
+			socket.once('error', (err) => finish(err))
+			socket.once('close', () => finish(null))
+			idle.bump()
+			socket.write(frame(openPayload))
+		})
 	}
 
 	/** Open one TCP stream to a service listening on guest loopback. */
