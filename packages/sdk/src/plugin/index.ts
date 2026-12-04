@@ -50,6 +50,7 @@ export {
 	shellHookMatches,
 	shellHookVerdict,
 } from './shell-hook.js'
+export { restrictHookVerdict } from './shell-hook-restrict.js'
 export {
 	assignedWithin,
 	isPluginFolderVariable,

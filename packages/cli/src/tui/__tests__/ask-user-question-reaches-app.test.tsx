@@ -136,9 +136,7 @@ async function askedOnScreen() {
 	expect(recommendedRow).toContain('[recommended]')
 	const otherRow = frame.split('\n').find((row) => row.includes('Engineers'))
 	expect(otherRow).not.toContain('[recommended]')
-	expect(frame, 'free text was allowed, so the escape hatch is offered').toContain(
-		'Something else…',
-	)
+	expect(frame, 'free text was allowed, so the escape hatch is offered').toContain('Other…')
 	return harness
 }
 
@@ -148,7 +146,8 @@ describe('a question from the model', () => {
 		harness.stdin.write('\r')
 
 		await frameShows(harness.lastFrame, 'MODEL GOT: opt_1')
-		expect(harness.lastFrame() ?? '').toContain('Answered "Which audience is this for?": Board')
+		// The card adds no row of its own: the call's own result is the one record of the answer.
+		expect(harness.lastFrame() ?? '').not.toContain('Answered "Which audience')
 		expect(harness.lastFrame() ?? '').not.toContain('Board [recommended]"')
 	})
 
@@ -159,9 +158,7 @@ describe('a question from the model', () => {
 		harness.stdin.write('\r')
 
 		await frameShows(harness.lastFrame, 'MODEL GOT: opt_2')
-		expect(harness.lastFrame() ?? '', 'the choice is recorded where it happened').toContain(
-			'Answered "Which audience is this for?": Engineers',
-		)
+		expect(harness.lastFrame() ?? '').not.toContain('Answered "Which audience')
 	})
 
 	it('is answered in the operator’s own words through the escape hatch', async () => {
