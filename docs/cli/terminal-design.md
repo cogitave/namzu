@@ -1896,9 +1896,12 @@ written by the [small model](small-model.md#the-away-recap), shown when you come
   after a reply ended, and no sooner than two seconds after the window lost focus. If the window is
   still unfocused then, the rules below are checked and the request is made.
 - **When it does not.** The recap is off; a reply is running; the composer holds a draft; a
-  background agent or workflow is running; a session loop is scheduled; the conversation has fewer
+  session loop is scheduled; the conversation has fewer
   than three typed prompts, or fewer than two since the last recap; its last row is already a
   recap; or three attempts in the current reply have failed. A failed attempt shows nothing.
+- **Background work.** Running background work does not hold the recap back. The recap ends with
+  one short sentence about it: which background tasks finished while you were away (the count and
+  up to three names) and how many are still running, left out when there is neither.
 - **Coming back cancels it.** Regaining focus, or a new reply starting, stops the countdown and
   drops a recap still being written. A conversation switch (`/new`, `/resume`, `/clear`) forgets
   the old countdown.
