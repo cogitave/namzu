@@ -17,7 +17,12 @@
  *
  * One entry that cannot be read never switches off the others.
  */
-import { RENAMED_PLUGIN_HOOK_EVENTS, type ShellHookEvent } from '@namzu/sdk'
+import {
+	RENAMED_PLUGIN_HOOK_EVENTS,
+	type ShellHookEvent,
+	type ShellHookOptions,
+	shellHookEntryLimitProblem,
+} from '@namzu/sdk'
 import { parse as yamlParse } from 'yaml'
 
 import { hookEventForKey, isGuardHookEvent, unknownEventMessage } from './hook-common-shape.js'
@@ -291,4 +296,42 @@ function withoutEvents(
 		}
 	}
 	return result
+}
+
+/**
+ * Applies a host's `handlerTypes` and `matcherForms` to what was read. An
+ * entry over them is dropped and named, never thrown: on a guarding event it
+ * is a problem (`guardLost`, as for an entry that could not be read), on any
+ * other a note. With neither option set the read is returned as it was.
+ */
+export function limitSkillHooks(
+	read: SkillHooksRead,
+	options: Pick<ShellHookOptions, 'handlerTypes' | 'matcherForms'>,
+): SkillHooksRead {
+	if (options.handlerTypes === undefined && options.matcherForms === undefined) return read
+	const problems = [...read.problems]
+	const hooks: Record<string, unknown[]> = {}
+	let count = 0
+	let guardLost = read.guardLost
+	for (const [event, entries] of Object.entries(
+		read.hooks as unknown as Record<string, unknown[]>,
+	)) {
+		const kept: unknown[] = []
+		for (const entry of entries) {
+			const why = shellHookEntryLimitProblem(
+				entry as Parameters<typeof shellHookEntryLimitProblem>[0],
+				options,
+			)
+			if (why === undefined) {
+				kept.push(entry)
+				count += 1
+				continue
+			}
+			const guard = isGuardHookEvent(event as ShellHookEvent)
+			if (guard) guardLost = true
+			problems.push({ event, severity: guard ? 'problem' : 'note', message: `${why}.` })
+		}
+		if (kept.length > 0) hooks[event] = kept
+	}
+	return { hooks: hooks as unknown as HooksConfig, count, guardLost, problems }
 }

@@ -39,6 +39,7 @@ import { customisationLocked } from '../config/customisation-lock.js'
 import type { HooksSwitch } from '../config/hook-layers.js'
 import {
 	type SkillHookProblem,
+	limitSkillHooks,
 	readSkillHooks,
 	withoutConversationEvents,
 	withoutSessionStart,
@@ -212,20 +213,26 @@ export function createSkillHooksHost(options: SkillHooksHostOptions): SkillHooks
 			return refuse('it is in a folder that is not trusted.')
 		}
 		const readAll = withoutSessionStart(readSkillHooks(skill.hooksSource, `skill ${name}`))
-		const read = how.forked ? withoutConversationEvents(readAll) : readAll
+		const readRaw = how.forked ? withoutConversationEvents(readAll) : readAll
 		// Nothing of the block could be told from a guard (not YAML, too large,
 		// or every entry unreadable): the skill is refused. One unreadable entry
 		// among readable ones costs only that entry, and the pre-approval.
-		if (read.guardLost && read.count === 0) {
-			return refuse(firstSentence(read.problems, 'problem'))
+		if (readRaw.guardLost && readRaw.count === 0) {
+			return refuse(firstSentence(readRaw.problems, 'problem'))
 		}
-		if (read.count === 0 && read.problems.length === 0) {
+		if (readRaw.count === 0 && readRaw.problems.length === 0) {
 			return { withholdGrants: false, attach: () => inert }
 		}
 		const manager = options.manager()
 		const base = options.hookOptions()
 		if (!manager || !base) {
 			return refuse('this session has no hook runtime.')
+		}
+		// An entry over the host's handlerTypes or matcherForms is dropped and named here,
+		// so attaching never throws and the skill's other hooks load.
+		const read = limitSkillHooks(readRaw, base)
+		if (read.guardLost && read.count === 0) {
+			return refuse(firstSentence(read.problems, 'problem'))
 		}
 		const root = skill.dirPath ?? ''
 		const digest = digestOf(skill.hooksSource)

@@ -254,6 +254,7 @@ export type {
 	ShellHookOnFailure,
 	ShellHookCall,
 	ShellHookInput,
+	ShellHookHandlerType,
 	ShellHookOptions,
 	ShellHookPathFilter,
 	ShellHookOutcome,
