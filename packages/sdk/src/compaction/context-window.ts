@@ -174,6 +174,17 @@ const WINDOWS: ReadonlyArray<readonly [prefix: string, tokens: number]> = [
 	['claude-3-opus', 200_000],
 	['claude-', 200_000],
 	['gpt-5', 400_000],
+	// The gpt-6 API models state a 1,050,000-token window (922,000 input, 128,000
+	// output) on each model's page, e.g.
+	// https://developers.openai.com/api/docs/models/gpt-6-sol; every id the API
+	// lists is named here rather than matched by a bare `gpt-6`.
+	['gpt-6-astra', 1_050_000],
+	['gpt-6-luna', 1_050_000],
+	['gpt-6-sol', 1_050_000],
+	['gpt-6.1-sol', 1_050_000],
+	['gpt-6.1-terra', 1_050_000],
+	['gpt-6.2-astra', 1_050_000],
+	['gpt-6.2-sol', 1_050_000],
 	['gpt-4.1', 1_047_576],
 	['gpt-4o', 128_000],
 	['gpt-4-turbo', 128_000],
