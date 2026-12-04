@@ -36,6 +36,8 @@ export interface LongContextRates {
 	readonly inputCostPer1M: number
 	readonly outputCostPer1M: number
 	readonly cacheReadCostPer1M: number
+	/** Falls back to the base cache-write rate when omitted. */
+	readonly cacheWriteCostPer1M?: number
 }
 
 export interface ModelPricing {
@@ -58,9 +60,8 @@ export interface ModelPricing {
 	fastMultiplier?: number
 	/**
 	 * A higher rate card the vendor applies to the whole of any request whose
-	 * prompt is longer than `aboveInputTokens` (the prompt count the driver
-	 * reports, cached tokens included). Absent means one rate card at every
-	 * length.
+	 * prompt is longer than `aboveInputTokens`, including cache reads and
+	 * writes. Absent means one rate card at every length.
 	 */
 	longContext?: LongContextRates
 	/**
@@ -126,16 +127,31 @@ function priceTokens(usage: TokenUsage, pricing: ModelPricing): Priced {
 	return priceStandard(usage, pricing)
 }
 
+function countPromptTokens(usage: TokenUsage, cache: CacheRates | undefined): number {
+	return (
+		usage.fullPromptTokens ??
+		usage.promptTokens +
+			(cache?.promptIncludesCacheReads === false ? usage.cachedTokens : 0) +
+			usage.cacheWriteTokens
+	)
+}
+
 function priceStandard(usage: TokenUsage, basePricing: ModelPricing): Priced {
 	const tier = basePricing.longContext
 	const pricing: ModelPricing =
-		tier && usage.promptTokens > tier.aboveInputTokens
+		tier && countPromptTokens(usage, basePricing.cache) > tier.aboveInputTokens
 			? {
 					...basePricing,
 					inputCostPer1M: tier.inputCostPer1M,
 					outputCostPer1M: tier.outputCostPer1M,
 					...(basePricing.cache
-						? { cache: { ...basePricing.cache, readCostPer1M: tier.cacheReadCostPer1M } }
+						? {
+								cache: {
+									...basePricing.cache,
+									readCostPer1M: tier.cacheReadCostPer1M,
+									writeCostPer1M: tier.cacheWriteCostPer1M ?? basePricing.cache.writeCostPer1M,
+								},
+							}
 						: {}),
 				}
 			: basePricing

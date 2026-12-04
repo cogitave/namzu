@@ -63,6 +63,59 @@ describe('golden rates', () => {
 	})
 })
 
+describe('Haiku 5.5 prompt tiers', () => {
+	it.each([
+		['at the threshold', 40_000, 100_000, 0.01255, 0.0027],
+		['above the threshold', 40_001, 100_001, 0.0627505, 0.0135],
+	])(
+		'prices all token categories %s',
+		(_label, promptTokens, fullPromptTokens, total, discount) => {
+			const pricing = resolveModelPricing('anthropic', 'claude-haiku-5-5')
+			if (!pricing) throw new Error('Expected Haiku 5.5 pricing')
+			const request = usage({
+				promptTokens,
+				cachedTokens: 30_000,
+				cacheWriteTokens: 30_000,
+				completionTokens: 9_000,
+				totalTokens: promptTokens + 9_000,
+			})
+			for (const tokens of [request, { ...request, fullPromptTokens }]) {
+				const cost = calculateCost(tokens, pricing)
+				expect(cost.totalCost).toBeCloseTo(total, 10)
+				expect(cost.cacheDiscount).toBeCloseTo(discount, 10)
+				expect(cost.unpricedTokens).toBe(0)
+			}
+		},
+	)
+})
+
+describe('Haiku 5.5 threshold counts each cache category', () => {
+	const tierOf = (over: Partial<Record<string, number>>) => {
+		const pricing = resolveModelPricing('anthropic', 'claude-haiku-5-5')
+		if (!pricing) throw new Error('Expected Haiku 5.5 pricing')
+		return calculateCost(
+			usage({ completionTokens: 1_000_000, totalTokens: 1_000_000, ...over }),
+			pricing,
+		).totalCost
+	}
+	it.each([
+		[
+			'cache reads',
+			{ promptTokens: 50_000, cachedTokens: 50_000 },
+			{ promptTokens: 50_000, cachedTokens: 50_001 },
+		],
+		[
+			'cache writes',
+			{ promptTokens: 50_000, cacheWriteTokens: 50_000 },
+			{ promptTokens: 50_000, cacheWriteTokens: 50_001 },
+		],
+	])('%s toward the threshold', (_label, at, above) => {
+		// 1M output tokens: $0.50 at the standard rates, $2.50 above the threshold.
+		expect(tierOf(at)).toBeLessThan(1)
+		expect(tierOf(above)).toBeGreaterThan(2.5)
+	})
+})
+
 describe('resolution', () => {
 	it('prices a dated snapshot at its family rate', () => {
 		expect(normaliseModelId('claude-opus-5-20260101')).toBe('claude-opus-5')
@@ -77,8 +130,6 @@ describe('resolution', () => {
 		// context-window table uses — would happily resolve it through
 		// `claude-opus-5`. Here that is a wrong bill, not a stale window.
 		expect(resolveModelPricing('anthropic', 'claude-opus-5x')).toBeUndefined()
-		// Priced by prompt length ($0.10 or $0.50 in), which one rate cannot say.
-		expect(resolveModelPricing('anthropic', 'claude-haiku-5-5')).toBeUndefined()
 		expect(resolveModelPricing('openai', 'gpt-4o-audio')).toBeUndefined()
 	})
 

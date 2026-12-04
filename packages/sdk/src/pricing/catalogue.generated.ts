@@ -5,7 +5,7 @@
 // CI re-runs the generator and fails on any difference, so a hand edit here is
 // reverted by the next run at best and reported as drift at worst.
 //
-// 4 vendors, 51 priced models.
+// 4 vendors, 52 priced models.
 
 import type { ModelPricing } from '../utils/cost.js'
 
@@ -61,6 +61,22 @@ export const VENDOR_RATES: readonly VendorRates[] = [
 					inputCostPer1M: 1,
 					outputCostPer1M: 5,
 					cache: { promptIncludesCacheReads: false, readCostPer1M: 0.1, writeCostPer1M: 1.25 },
+					webSearchCostPer1000: 10,
+				},
+			],
+			[
+				'claude-haiku-5-5',
+				{
+					inputCostPer1M: 0.1,
+					outputCostPer1M: 0.5,
+					cache: { promptIncludesCacheReads: false, readCostPer1M: 0.01, writeCostPer1M: 0.125 },
+					longContext: {
+						aboveInputTokens: 100000,
+						inputCostPer1M: 0.5,
+						outputCostPer1M: 2.5,
+						cacheReadCostPer1M: 0.05,
+						cacheWriteCostPer1M: 0.625,
+					},
 					webSearchCostPer1000: 10,
 				},
 			],
