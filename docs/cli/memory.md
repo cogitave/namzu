@@ -397,9 +397,15 @@ the turn's record is written:
   rule (`always`, `never`, `prefer`, `don't`, `must`, `from now on`; `her zaman`,
   `asla`, `tercih`, `kullanma`, `bundan sonra`), at most 240 characters, not a
   question and not a request to do something now. Everything else is dropped.
-- The record's title is `Session notes` with the names of the files the turn
-  touched, never the text of your first message. A turn with nothing lasting to
+- A record written for a turn takes its title from its own first claim (cut at
+  80 characters), never from the text of your first message and no longer the
+  same `Session notes` title for every turn. A turn with nothing lasting to
   record writes no record.
+- The first message of a session is filed as the session's task, not as a
+  claim. It is offered once to the curator as one more stated preference, so
+  `I always use pnpm` as an opening line is not lost; the screen treats it like
+  any other message, and a first message that only asks for something is
+  dropped.
 - Search traces (`Searched: ...`) and raw tool error text are not recorded.
 - A claim that looks like a secret (an API key or token, a private key, a JWT, a
   URL with a password, a long random string) or like an injected instruction
@@ -491,12 +497,20 @@ or deleted it) is dropped; the record you changed wins. Nothing is ever deleted
 by this: a replaced record is archived, and `/memory` does not list it. To bring
 one back, change `status: archived` to `status: active` in its file.
 
-When the small model cannot be used (none is set aside, the route would be the
-conversation's own model, it does not answer within 25 seconds, or it answers
-something unreadable), the claim sets are written as they were before, one
-record each, so a failing small model never makes memory worse than it was. A
-claim set the model said nothing about is written that way too. The claims were
-already screened (see above) before they reached the inbox.
+When no small model can be asked (none is named, or the route would be the
+conversation's own model), nothing is written and the claims stay in the inbox.
+Curation never spends the conversation's model, and a record per turn made
+without a model to judge it only piled up under misleading titles. The inbox
+keeps the newest 200 claims while it waits (the oldest are dropped first), and a
+held drain never counts against a claim's attempts. When a small model can be
+asked (name one with the `smallModel` setting or `NAMZU_SMALL_MODEL`, a
+`provider/model`), the next drain curates what waited. `/memory` says, once at
+the end of its report, how many claims are waiting and why. When a small model
+exists but fails (it does not answer within 25 seconds, or it answers something
+unreadable), the claim sets are written as one record each, titled from their
+own first claim, so a failing small model never makes memory worse than it was.
+A claim set the model said nothing about is written that way too. The claims
+were already screened (see above) before they reached the inbox.
 
 When a drain changed something, one quiet row appears in the transcript, a line
 per change: `Remembered: <title>`, `Updated: <title>`, `Replaced: <old> → <new>`.
@@ -507,10 +521,11 @@ The curation log, `<NAMZU_HOME>/memory/curation.jsonl`, has one line per
 operation: the time, the operation, the ids it touched, the turn, a reason code
 (`added`, `updated`, `superseded`, `noop` (held already, or not worth keeping), `ephemeral`, `secret`,
 `injection`, `invalid-target`, `protected-target`, `conflict`, `duplicate-digest`,
-or for a fallback `no side model`, `main route`, `timeout`, `invalid`, `error`,
-`unanswered`), whether the small model or the fallback ran, how long it took
+or for a fallback `timeout`, `invalid`, `error`, `unanswered`; a `wait` line with
+`no side model` or `main route` is written once per process when claims are held), whether the small model or the fallback ran, how long it took
 and the outcome. It holds no claim, title or conversation text, and a run of
-`fallback` lines is how a small model that is silently failing shows.
+`fallback` lines is how a small model that is silently failing shows, and a `wait`
+line how a missing one does.
 
 Privacy: the small model sees the claims a turn learned (already screened) and
 the titles and descriptions of related memories, sent to your own provider.
