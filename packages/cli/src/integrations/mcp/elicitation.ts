@@ -289,7 +289,7 @@ function askThePerson(
 			)
 			if (signal.aborted) return { action: 'cancel' }
 			if (answer.kind === 'abort') return { action: 'cancel' }
-			if (answer.kind === 'skip') return { action: 'decline' }
+			if (answer.kind === 'skip' || answer.kind === 'discuss') return { action: 'decline' }
 			const given = collect(answer)
 			const content: Record<string, Value> = {}
 			problem = undefined
