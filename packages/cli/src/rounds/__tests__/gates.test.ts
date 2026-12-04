@@ -132,16 +132,20 @@ const CLEAR: RoundGateFacts = {
 
 describe('the gate table', () => {
 	it('agrees with the four original conditions for every combination of facts', () => {
+		// About a million combinations: compare them plainly and describe only the ones
+		// that disagree, so the check costs the comparisons and not a message per case.
+		const disagreements: string[] = []
 		for (const source of ['queue', 'goal', 'peer', 'notice'] as const) {
 			for (let queueLength = 0; queueLength <= 1; queueLength += 1) {
 				for (let bits = 0; bits < 1 << BOOLEANS.length; bits += 1) {
 					const f = facts(bits, queueLength)
-					expect(admissionBlocked(source, f) !== null, `${source} ${JSON.stringify(f)}`).toBe(
-						legacyBlocked(source, f),
-					)
+					if ((admissionBlocked(source, f) !== null) !== legacyBlocked(source, f)) {
+						if (disagreements.length < 20) disagreements.push(`${source} ${JSON.stringify(f)}`)
+					}
 				}
 			}
 		}
+		expect(disagreements).toEqual([])
 	})
 
 	it('lets each source start from a quiet, idle screen once its own need is met', () => {
