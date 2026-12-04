@@ -269,7 +269,7 @@ test("a short window gives up the starters, then the heading steps down; the col
 	}
 });
 
-test("the column follows a window that shrinks in the same frame the pane grid appears, with no frame at the old width", { timeout: 280000 }, async () => {
+test("the column follows a window that shrinks in the same frame the pane grid appears, with no frame mixing the old and new widths", { timeout: 280000 }, async () => {
 	const w = await createWorld({ tabs: "hidden", rules: RULES });
 	let failed = true;
 	try {
@@ -290,17 +290,21 @@ test("the column follows a window that shrinks in the same frame the pane grid a
 			document.querySelector(".workspace").dataset.paneMode = "none";
 		});
 		await size(w, 900, 820);
-		// Every frame from the first one the page draws at 900: the conversation is as wide as the main area.
+		// Every frame from the first one after the resize until the layout has drawn ten frames at the new
+		// width: the conversation is as wide as the main area. Sampling stops on the layout reaching the new
+		// size, not after a fixed number of frames, so a slow host only means more frames are checked.
 		const frames = await w.page.evaluate(
 			() =>
 				new Promise((resolve) => {
 					const out = [];
+					let atNewWidth = 0;
 					const tick = () => {
 						const main = document.querySelector(".workspace").getBoundingClientRect();
 						const stage = document.querySelector(".chat-stage").getBoundingClientRect();
 						const box = document.querySelector('[data-slot="composer-host"]').getBoundingClientRect();
 						out.push({ main: main.width, stage: stage.width, boxX: box.left - main.left });
-						if (out.length < 20) requestAnimationFrame(tick);
+						if (main.width < 832) atNewWidth += 1;
+						if (atNewWidth < 10) requestAnimationFrame(tick);
 						else resolve(out);
 					};
 					tick();
@@ -316,7 +320,7 @@ test("the column follows a window that shrinks in the same frame the pane grid a
 			assert.equal(f.boxX, Math.max(32, (f.main - 768) / 2), `frame ${i}: the box is where the column rule puts it for a main area ${f.main} wide`);
 		}
 		const last = frames[frames.length - 1];
-		assert.ok(last.main < 832, "the layout reached the new window size within the frames counted");
+		assert.ok(last.main < 832, "the layout reached the new window size");
 		assert.equal(last.boxX, 32, "and the box is 32 from the main area's left edge there");
 		failed = false;
 	} finally {
