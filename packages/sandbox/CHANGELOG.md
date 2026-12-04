@@ -1,5 +1,23 @@
 # @namzu/sandbox
 
+## 48.0.0
+
+### Patch Changes
+
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+  - @namzu/sdk@73.0.0
+
 ## 47.0.0
 
 ### Major Changes
