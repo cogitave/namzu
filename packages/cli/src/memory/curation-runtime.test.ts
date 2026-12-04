@@ -274,11 +274,11 @@ describe('curation runtime', () => {
 		runtime.appended()
 		await vi.advanceTimersByTimeAsync(CURATION_IDLE_MS * 4)
 		// A cancelled turn announced nothing: the drain stays held.
-		expect(asked).toEqual([])
-		// The host's exit path settles it.
+		expect(runtime.waiting).toBeUndefined()
+		// The host's exit path settles it, and the drain runs (it finds no small model).
 		lifecycle.turnEnded()
 		await vi.advanceTimersByTimeAsync(CURATION_IDLE_MS)
-		await eventually(() => expect(asked).toEqual(['Always use pnpm']))
+		await eventually(() => expect(runtime.waiting).toBe('no side model'))
 	})
 
 	it('looks again after the next pause when the person is typing, then drains', async () => {
@@ -303,10 +303,10 @@ describe('curation runtime', () => {
 		await inbox.append(candidate('Always use pnpm'))
 		runtime.appended()
 		await vi.advanceTimersByTimeAsync(CURATION_IDLE_MS * 3)
-		expect(asked).toEqual([])
+		expect(runtime.waiting).toBeUndefined()
 		busy = false
 		await vi.advanceTimersByTimeAsync(CURATION_IDLE_MS)
-		await eventually(() => expect(asked).toEqual(['Always use pnpm']))
+		await eventually(() => expect(runtime.waiting).toBe('no side model'))
 	})
 
 	it('does not fire the idle drain while the person is busy', async () => {
@@ -343,13 +343,68 @@ describe('curation runtime', () => {
 		expect(await inbox.pending()).toEqual([])
 	})
 
-	it('without a side model it needs no turn: the screened promoter writes the claims', async () => {
-		const { inbox, runtime, written } = setup({ side: false, turn: false })
+	it('without a side model it needs no turn: the claims wait, nothing is written, and the runtime says why', async () => {
+		const { inbox, runtime, written, store, log } = setup({ side: false, turn: false })
 		await inbox.append(candidate('Always use pnpm'))
 		runtime.start()
-		await eventually(() => expect(written).toHaveLength(1))
-		// The claims are written before the inbox is emptied: wait for the drain's end.
-		await eventually(async () => expect(await inbox.pending()).toEqual([]))
+		await eventually(() => expect(runtime.waiting).toBe('no side model'))
+		expect(written).toEqual([])
+		expect((await store.list({})).entries).toEqual([])
+		expect((await inbox.pending()).length).toBe(1)
+		// A held drain never counts as a failed attempt, however often it runs.
+		for (let round = 0; round < 5; round += 1) await runtime.drain('idle')
+		expect((await inbox.pending()).map((entry) => entry.attempts)).toEqual([0])
+		expect(log.map((entry) => entry.op)).toEqual(['wait'])
+	})
+
+	it('when a small model route appears, the waiting claims drain into curated records', async () => {
+		const harness = setup({ turn: true })
+		const { inbox, store, written } = harness
+		// Same inbox and store, first with no model: build a runtime whose model appears later.
+		let present = false
+		const side = {
+			route: async () => ({ providerId: 'p', model: 'm', source: 'cheapest' as const }),
+			smallProvider: async () => undefined,
+			ask: async () =>
+				JSON.stringify({
+					ops: [
+						{
+							candidate: 1,
+							op: 'add',
+							type: 'feedback',
+							title: 'Package manager',
+							summary: 'The user wants pnpm.',
+							content: 'The user wants pnpm.',
+							durability: 'lasting',
+							reason: 'r',
+						},
+					],
+				}),
+		}
+		const runtime = new CurationRuntime({
+			inbox,
+			curator: new MemoryCurator({
+				store,
+				sideModel: () => (present ? side : undefined),
+				fallback: async (c) => {
+					written.push(c)
+				},
+			}),
+			setTimer: (run, ms) => setTimeout(run, ms),
+			clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+			turn: () => ({ sessionId: 's1' as SessionId, turnId: 't1' as TurnId }),
+			hasSideModel: () => present,
+		})
+		await inbox.append(candidate('Always use pnpm'))
+		await runtime.drain('idle')
+		expect(runtime.waiting).toBe('no side model')
+		expect((await store.list({})).entries).toEqual([])
+		present = true
+		await runtime.drain('idle')
+		expect(runtime.waiting).toBeUndefined()
+		expect(await inbox.pending()).toEqual([])
+		expect((await store.list({})).entries.map((entry) => entry.title)).toEqual(['Package manager'])
+		expect(written).toEqual([])
 	})
 
 	it('drains for the last time when the session closes, so a one-shot run leaves nothing', async () => {
@@ -426,7 +481,7 @@ describe('settling a turn', () => {
 
 	it('on: the claims wait in the inbox and nothing is written in the turn', async () => {
 		const { promotion, promote, inbox } = compose('on')
-		await promotion(candidate('Always use pnpm'))
+		await promotion({ ...candidate('Always use pnpm'), task: '' })
 		expect(promote).not.toHaveBeenCalled()
 		expect((await inbox.pending()).map((entry) => entry.candidate.userRequirements)).toEqual([
 			['Always use pnpm'],
@@ -436,9 +491,27 @@ describe('settling a turn', () => {
 
 	it('on: a claim the screen refuses never reaches the inbox', async () => {
 		const { promotion, inbox } = compose('on')
-		await promotion(candidate('Please fix the login bug', 'what does this do?'))
+		await promotion({ ...candidate('Please fix the login bug', 'what does this do?'), task: '' })
 		expect(await inbox.pending()).toEqual([])
 		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it('on: the first message of a session is offered once as a stated preference, screened like the rest', async () => {
+		const { promotion, inbox } = compose('on')
+		const first = { ...candidate('Always use pnpm'), task: 'I always use pnpm, never npm' }
+		await promotion(first)
+		await promotion({ ...first, turnId: 't2' as TurnId })
+		const offered = (await inbox.pending()).map((entry) => entry.candidate.userRequirements)
+		expect(offered).toEqual([
+			['I always use pnpm, never npm', 'Always use pnpm'],
+			['Always use pnpm'],
+		])
+	})
+
+	it('on: a first message that is only a request never reaches the inbox', async () => {
+		const { promotion, inbox } = compose('on')
+		await promotion({ ...candidate(), task: 'Please fix the login bug' })
+		expect(await inbox.pending()).toEqual([])
 	})
 
 	it('off: the screened claims are written at settle, with no inbox and no timer', async () => {
