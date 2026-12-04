@@ -460,8 +460,8 @@ describe('/resume typed while a turn is running', () => {
 		await untilFrame(harness, 'RESTOREDANSWER', 'the conversation never loaded')
 		await untilFrame(
 			harness,
-			'Discarded 1 queued prompt',
-			'the dropped prompt was not accounted for',
+			'1 queued prompt stays with the conversation you left',
+			'the left prompt was not accounted for',
 		)
 		await tick(200)
 

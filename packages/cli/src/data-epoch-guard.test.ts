@@ -161,6 +161,14 @@ const LITERAL_STAMPS: { format: string; file: string; pattern: RegExp; version: 
 		version: 1,
 	},
 	{
+		// <session folder>/pending-input.json: the messages waiting behind a running reply, written as they
+		// change and given back to the box on a resume. An older command line never opens it.
+		format: 'session pending input file',
+		file: 'tui/pending-input.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'pending-input'/,
+		version: 1,
+	},
+	{
 		format: 'schedule notification throttle',
 		file: 'integrations/notifications/desktop/throttle.ts',
 		pattern: /readonly v: (\d+)/,
