@@ -101,6 +101,16 @@ describe('exit_plan_mode', () => {
 		})
 	})
 
+	it('tells the model to stop, not to implement, when the person starts a new session', async () => {
+		writeFileSync(planPath, '# Plan\n\nStep one\n')
+		const result = await tool({
+			ask: async () => ({ kind: 'new-session', mode: 'prompt' }),
+		}).execute({}, context())
+		expect(result.success).toBe(true)
+		expect(result.output).toContain('End this reply without starting implementation')
+		expect(result.data).toMatchObject({ outcome: 'handed-over' })
+	})
+
 	it('sends the words back when the person keeps planning, and says when there are none', async () => {
 		writeFileSync(planPath, '# Plan')
 		const withWords = await tool({

@@ -2005,6 +2005,7 @@ export interface AgentSession {
 	readonly agentIds: readonly string[]
 	/** Task store of this conversation (`<session-id>/tasks/`); absent before a turn starts. */
 	readonly currentTaskStore?: () => TaskStore | undefined
+	readonly taskStoreFor?: (scope: SessionScope) => TaskStore
 	/** Forget the selected store when the operator leaves its conversation. Does not delete tasks. */
 	readonly resetTaskStore?: () => void
 	/**
@@ -7536,6 +7537,7 @@ export async function createAgentSession(
 		pluginCommandDirs: pluginFiles.commands,
 		agentIds: allowedAgentIds,
 		currentTaskStore,
+		taskStoreFor,
 		resetTaskStore,
 		...(sessionPlugins ? { changeConversation } : {}),
 		...(sessionPlugins

@@ -126,6 +126,14 @@ export function buildExitPlanModeTool(host: ExitPlanModeHost): ToolDefinition {
 					data: { outcome: 'approved', mode: answer.mode },
 				}
 			}
+			if (answer.kind === 'new-session') {
+				return {
+					success: true,
+					output:
+						'The user approved the plan for a separate conversation. End this reply without starting implementation here.',
+					data: { outcome: 'handed-over' },
+				}
+			}
 			return {
 				success: false,
 				output: '',

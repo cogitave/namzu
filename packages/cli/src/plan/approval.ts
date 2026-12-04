@@ -3,10 +3,7 @@ import type { PermissionMode } from '../permissions/mode.js'
 /**
  * The approval the person gives a plan.
  *
- * Rows and order, when no "clear the context" row is configured: when the session can enter auto mode a first row continues in it; then the row leaves plan mode for auto-accepting
- * edits (or, when the session may run without asking, for that), the second for
- * asking before each edit, and the last is a text row, "keep planning", whose
- * typed words go back to the model. Approving keeps the conversation as it is.
+ * The host advertises which ways of continuing it can offer.
  */
 export interface PlanApprovalRequest {
 	/** The plan as the file holds it now. */
@@ -17,6 +14,8 @@ export interface PlanApprovalRequest {
 	readonly bypassAvailable: boolean
 	/** The session can enter auto mode (a model is there to check each call): adds the row that continues in it. */
 	readonly autoAvailable?: boolean
+	readonly newSessionAvailable?: boolean
+	readonly newSessionBypassAvailable?: boolean
 }
 
 export type PlanApprovalAnswer =
@@ -26,6 +25,7 @@ export type PlanApprovalAnswer =
 			readonly mode: PermissionMode
 			readonly feedback?: string
 	  }
+	| { readonly kind: 'new-session'; readonly mode: PermissionMode }
 	/** Stay in plan mode; `feedback` is what to change, absent when the person only backed out. */
 	| { readonly kind: 'keep-planning'; readonly feedback?: string }
 
@@ -42,6 +42,7 @@ export interface PlanApprovalRow {
 		| 'approve-accept-edits'
 		| 'approve-ask'
 		| 'keep-planning'
+		| 'new-session'
 	readonly label: string
 	/** The mode an approving row leaves plan mode for. */
 	readonly mode?: PermissionMode
@@ -53,6 +54,7 @@ export const KEEP_PLANNING_PLACEHOLDER = 'Tell namzu what to change'
 export function planApprovalRows(
 	bypassAvailable: boolean,
 	autoAvailable = false,
+	newSessionAvailable = false,
 ): readonly PlanApprovalRow[] {
 	return [
 		...(autoAvailable
@@ -81,6 +83,9 @@ export function planApprovalRows(
 			mode: 'prompt',
 		},
 		{ id: 'keep-planning', label: 'No, keep planning' },
+		...(newSessionAvailable
+			? [{ id: 'new-session', label: 'Start a new session with this plan' } as const]
+			: []),
 	]
 }
 

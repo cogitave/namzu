@@ -24,6 +24,8 @@ export type QueuedPrompt<Trigger extends string = string> =
 	| {
 			readonly kind: 'human'
 			readonly text: string
+			/** Host-authored first prompt after a person approves a plan for a new session. */
+			readonly planHandover?: true
 			readonly attachments?: readonly MessageAttachment[]
 			/** Composed by `/skills save` or `/skills new`; see `StreamState.skillFlow`. */
 			readonly skillFlow?: true
