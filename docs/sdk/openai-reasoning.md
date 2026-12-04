@@ -75,6 +75,24 @@ projection, refresh, malformed metadata, rejection before transport and exact
 outbound effort fields without live model requests. They establish driver
 behavior, not account access or the backend's execution strategy for a level.
 
+## Output ceiling and sampling on reasoning models
+
+On OpenAI's own host (no `baseURL`, or `api.openai.com`), the Chat Completions
+driver sends the caller's `maxTokens` as `max_completion_tokens` for a reasoning
+model, the GPT-5 family and the o-series (`o1`, `o3`, `o4-mini`, ...), because
+those models reject `max_tokens`. For those models it also leaves out
+`temperature`, `top_p`, `frequency_penalty` and `presence_penalty`, which they
+reject; `gpt-6-astra` keeps them. Chat-tuned ids such as `gpt-5-chat-latest` and
+every other model keep `max_tokens` and the sampling fields. A custom base URL is
+an OpenAI-compatible endpoint that may only know `max_tokens`, so it always keeps
+the classic fields whatever the model id says. A caller that set a sampling field
+for a reasoning model now has it ignored where the request used to fail.
+
+The `gpt-5.6` models take function tools with reasoning only through the Responses
+API, which the API-key driver does not use. A request with tools and an effort
+other than `none` (or none set) on those ids is refused before transport with an
+error that says to set `effort: 'none'`, drop the tools, or pick another model.
+
 ## Compatible API catalogues and reasoning
 
 The API-key Chat Completions driver also reads optional compatible-endpoint
