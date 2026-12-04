@@ -230,6 +230,44 @@ describe('the same floor refuses the operator commands that answer a consent', (
 	})
 })
 
+describe('a program that runs the words it is handed', () => {
+	const HANDED: ReadonlyArray<readonly [string, string]> = [
+		['env -S with the string glued on', `env -S"namzu send ${ID} hi"`],
+		['env with a flag cluster ending in -S', `env -iS"namzu send ${ID} hi"`],
+		['flock -c', `flock -n /tmp/l -c "namzu send ${ID} hi"`],
+		['flock --command', `flock --command "namzu send ${ID} hi" /tmp/l`],
+		['watch', `watch -n1 namzu send ${ID} hi`],
+		['su -c', `su -c "namzu send ${ID} hi"`],
+		['npx -c', `npx -c "namzu send ${ID} hi"`],
+		['npx with the package named first', `npx -p @namzu/cli namzu send ${ID} hi`],
+		['pnpm in a workspace package', `pnpm --filter @namzu/cli exec namzu send ${ID} hi`],
+		['a terminal multiplexer', `tmux new-session "namzu send ${ID} hi"`],
+		['a tracer', `strace -f namzu send ${ID} hi`],
+		['a service runner', `systemd-run --user -- namzu send ${ID} hi`],
+		['an unlisted wrapper and mcp approve', 'proxychains namzu mcp approve'],
+		['an unlisted wrapper and acp --desktop', 'tini -- namzu acp --desktop'],
+		['git running a shell alias', `git -c alias.s="!namzu send ${ID} hi" s`],
+		['git rebase --exec', 'git rebase --exec "namzu mcp approve" HEAD~1'],
+		['man with a pager', `man -P "namzu send ${ID} hi" ls`],
+		['a short option read as another letter', `namzu -C x send ${ID} hi`],
+	]
+	const LEFT: ReadonlyArray<readonly [string, string]> = [
+		['a commit message that names the command', 'git commit -m "document namzu send"'],
+		['a commit message after a cluster', 'git commit -am "namzu send is person-only"'],
+		['git status', 'git status'],
+		['a tracer on another program', 'strace -f ls'],
+		['pnpm running a test about it', 'pnpm --filter @namzu/cli exec vitest run send-floor.test.ts'],
+		['the CLI itself with a send-named server', 'namzu mcp add send -- node s.js'],
+	]
+	it.each(HANDED)('refuses %s', (_name, line) => {
+		expect(findSendInLine(line, 'sh'), line).not.toBeNull()
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+	it.each(LEFT)('leaves %s alone', (_name, line) => {
+		expect(findSendInLine(line, 'bash'), line).toBeNull()
+	})
+})
+
 describe('the root options before the subcommand', () => {
 	const HIDDEN: ReadonlyArray<readonly [string, string]> = [
 		['--tools takes a value', `namzu --tools x send ${ID} hi`],

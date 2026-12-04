@@ -91,6 +91,17 @@ const TEXT_ONLY_HEADS = new Set([
 	'man',
 	'ls',
 	'git',
+	// Programs that move, make or remove files by name: a name that spells the CLI is a file, not a run.
+	'cp',
+	'mv',
+	'rm',
+	'touch',
+	'mkdir',
+	'rmdir',
+	'stat',
+	'realpath',
+	'basename',
+	'dirname',
 ])
 
 /** Shells and runners that execute text the reader may not hold. */
@@ -220,9 +231,11 @@ function cliArguments(words: readonly ShellWord[], extraArguments = false): stri
 		const next = words[index + 1]
 		// Commander accepts clustered short flags. The first value-taking short
 		// flag owns the rest of the cluster, or the next argv word.
-		const flags = value.startsWith('--')
-			? [value.split('=')[0] ?? value]
-			: [...value.slice(1)].map((flag) => `-${flag}`)
+		// Commander reads flags case-sensitively, so a flag is read as written: `-C` is not `-c`.
+		const written = word.value
+		const flags = written.startsWith('--')
+			? [written.split('=')[0] ?? written]
+			: [...written.slice(1)].map((flag) => `-${flag}`)
 		if (
 			flags.some(
 				(flag) =>
@@ -236,7 +249,7 @@ function cliArguments(words: readonly ShellWord[], extraArguments = false): stri
 		const flag = flags[valueIndex]
 		if (
 			flag !== undefined &&
-			!(value.startsWith('--') && value.includes('=')) &&
+			!(written.startsWith('--') && written.includes('=')) &&
 			valueIndex === flags.length - 1 &&
 			(ROOT_VALUES.has(flag) || !next?.value.startsWith('-'))
 		) {
@@ -405,6 +418,46 @@ function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): str
 	return null
 }
 
+/** Programs that print or search text, yet can run a command a word hands them (`git -c alias.x='!…'`, `man -P`). */
+const TEXT_HEADS_THAT_RUN = new Set(['git', 'man'])
+/** Options whose next word is prose (a message), not a command. */
+const PROSE_OPTION = /^-[a-z]*m$|^--(?:message|grep|author|body|title|notes?)$/i
+
+/**
+ * Whether a command that is not itself the CLI hands a program words that spell a run of it: the CLI's
+ * name, then `send`, `mcp approve` or `acp --desktop` after it, in the words or inside one quoted word
+ * (`su -c "namzu send …"`, `flock f -c '…'`, `strace namzu send …`, `env -S"namzu send"`,
+ * `npx -p @namzu/cli namzu send`). The reader does not know every program that runs its arguments as a
+ * command, and one it does not know is read here by what it is handed.
+ */
+function argumentsRunOperation(words: readonly ShellWord[], prose: boolean): string | null {
+	const tokens: string[] = []
+	for (const [index, word] of words.entries()) {
+		const previous = words[index - 1]?.value
+		// Only `git` and `man` have messages among their words; for any other program every word counts.
+		if (prose && previous !== undefined && PROSE_OPTION.test(previous)) continue
+		if (prose && /^-m./.test(word.value)) continue
+		for (const part of lower(word.value).split(/[\s;&|()<>`"'$!={}:,]+/)) {
+			if (part === '') continue
+			tokens.push(part)
+			// A short option with its argument glued on: `-snamzu` is `-s namzu`, `-iSnamzu` is `-i -S namzu`.
+			if (part.startsWith('-') && part.includes('namzu'))
+				tokens.push(part.slice(part.indexOf('namzu')))
+		}
+	}
+	const at = tokens.findIndex((token) => commandName(token) === 'namzu')
+	if (at < 0) return null
+	const after = tokens.slice(at + 1)
+	if (after.includes('send')) return 'it hands a program the words `namzu send`'
+	const mcp = after.indexOf('mcp')
+	if (mcp >= 0 && after.slice(mcp + 1).includes('approve'))
+		return 'it hands a program the words `namzu mcp approve`'
+	const acp = after.indexOf('acp')
+	if (acp >= 0 && after.slice(acp + 1).includes('--desktop'))
+		return 'it hands a program the words `namzu acp --desktop`'
+	return null
+}
+
 /** Whether a command runs text the reader did not read as commands. */
 function runsUnreadText(command: ShellCommand, dialect: 'sh' | 'bash'): boolean {
 	const words = command.words.slice(command.assignments)
@@ -448,6 +501,18 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 		for (const command of reading.commands) {
 			const found = runsSend(command, shell)
 			if (found !== null) return found
+			const own = command.words.slice(command.assignments)
+			const headName = own[0] ? commandName(own[0].value) : ''
+			// A command whose own program is the CLI was read by `runsSend`; any other is read by what it is handed.
+			const runsCliItself = commandName(own[0]?.value ?? '') === 'namzu'
+			if (
+				own.length > 1 &&
+				!runsCliItself &&
+				(!TEXT_ONLY_HEADS.has(headName) || TEXT_HEADS_THAT_RUN.has(headName))
+			) {
+				const handed = argumentsRunOperation(own.slice(1), TEXT_HEADS_THAT_RUN.has(headName))
+				if (handed !== null) return handed
+			}
 			if (command.words[command.assignments]?.expands || runsUnreadText(command, shell))
 				unaccounted = true
 		}
