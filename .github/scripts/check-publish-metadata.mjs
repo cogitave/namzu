@@ -226,6 +226,51 @@ for (const dir of packageDirs()) {
 	}
 }
 
+/**
+ * The zod floor.
+ *
+ * GHSA-mrhx-c7xc-m3w5 (zod can exhaust memory validating oversized constrained
+ * collections) is fixed from 4.6.6. A publishable package whose range admits an
+ * earlier 4.x, or a lockfile that resolves one, ships the hole to consumers.
+ */
+const ZOD_FLOOR = [4, 6, 6]
+const belowZodFloor = (v) => {
+	const [a, b, c] = v.split('-')[0].split('.').map(Number)
+	for (const [x, y] of [
+		[a, ZOD_FLOOR[0]],
+		[b, ZOD_FLOOR[1]],
+		[c, ZOD_FLOOR[2]],
+	]) {
+		if (x !== y) return x < y
+	}
+	return false
+}
+for (const dir of packageDirs()) {
+	const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+	if (manifest.private === true) continue
+	for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+		const range = manifest[field]?.zod
+		if (range === undefined) continue
+		const m = /^[\^~>=\s]*(\d+\.\d+\.\d+)/.exec(range)
+		if (!m || belowZodFloor(m[1]) || /\|\|/.test(range)) {
+			problems.push(
+				`${manifest.name} (${dir}) declares zod \`${range}\` in ${field}; the floor is ${ZOD_FLOOR.join('.')} (GHSA-mrhx-c7xc-m3w5).`,
+			)
+		}
+	}
+}
+if (existsSync('pnpm-lock.yaml')) {
+	const lock = readFileSync('pnpm-lock.yaml', 'utf8')
+	const seen = new Set()
+	for (const m of lock.matchAll(/(?:^|[\s'(])zod@(\d+\.\d+\.\d+)/gm)) seen.add(m[1])
+	for (const m of lock.matchAll(/^\s+'?[^\n:]*>zod'?: (\d+\.\d+\.\d+)\s*$/gm)) seen.add(m[1])
+	for (const v of seen) {
+		if (v.startsWith('4.') && belowZodFloor(v)) {
+			problems.push(`pnpm-lock.yaml resolves zod ${v}; the floor is ${ZOD_FLOOR.join('.')} (GHSA-mrhx-c7xc-m3w5).`)
+		}
+	}
+}
+
 if (problems.length > 0) {
 	console.error('\n✗ publish-metadata gate failed:\n')
 	for (const p of problems) console.error(`  - ${p}`)
