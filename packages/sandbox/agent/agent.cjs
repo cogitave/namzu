@@ -225,6 +225,12 @@ function guestIdentity() {
 //    that predates it answers `unknown_op: pinned` while it would IGNORE an
 //    unknown field and serve the request on whatever guest it is. See
 //    `dispatchPinned`.
+//  - `guest-stdio` — the `stdio` op starts one process with its stdin and
+//    stdout as plain pipes (no PTY) and carries them over the connection as
+//    framed base64, owned by that connection: closing it kills the process
+//    group, and the `exit` frame says whether the group was observed gone.
+//    A host that does not see this string must not send `stdio`: an older
+//    agent answers `unknown_op: stdio`. See `handleStdio`.
 //  - `flush` — the `flush` op runs `syncfs(2)` over the workspace mount, so
 //    a host that is about to take the pod away can make the dirty pages of
 //    everything written through this guest — by `write-file` AND by a
@@ -245,6 +251,7 @@ const AGENT_FEATURES = [
 	'flush',
 	'guest-boot-id',
 	'pinned-guest',
+	'guest-stdio',
 ]
 
 // --- config (mirrors worker/server.js env contract) -----------------------
@@ -3991,6 +3998,7 @@ const QUIESCE_REFUSED_OPS = new Set([
 const QUIESCE_REFUSED_STREAM_OPS = new Set([
 	'execute',
 	'terminal',
+	'stdio',
 	'attach-execution',
 	'attach-session',
 ])
@@ -4966,6 +4974,297 @@ function handleTerminal(socket, body) {
 	}
 }
 
+// --- guest stdio: a started process with a clean framed pipe, no PTY -------
+
+/**
+ * How many `stdio` streams this agent serves at once. One stream is one
+ * process tree the host asked for, so an unbounded count is an unbounded
+ * fork request from anyone holding the bind token.
+ */
+const MAX_STDIO_STREAMS = positiveIntegerConfig('NAMZU_AGENT_MAX_STDIO_STREAMS', 16)
+/** The most bytes one `input` frame may carry, decoded. The host never sends more. */
+const MAX_STDIO_INPUT_BYTES = 1024 * 1024
+/** Output leaves in slices of this size, so one frame is never a large allocation. */
+const STDIO_OUTPUT_SLICE_BYTES = 64 * 1024
+/** `input` frames accepted before the stream is `ready`; the host awaits each ack, so a few are plenty. */
+const MAX_STDIO_PENDING_FRAMES = 64
+/** The longest inbound frame, in characters: base64 of a full input plus its envelope. */
+const MAX_STDIO_FRAME_CHARS = Math.ceil(MAX_STDIO_INPUT_BYTES / 3) * 4 + 256
+const MAX_STDIO_ARGS = 1024
+const MAX_STDIO_ARG_BYTES = 128 * 1024
+const STDIO_GROUP_CONFIRM_MS = 3_000
+let activeStdioStreams = 0
+
+/** Canonical base64 only: a frame whose bytes do not round-trip is a protocol violation. */
+function decodeStrictBase64(value) {
+	if (typeof value !== 'string') return undefined
+	if (value.length > Math.ceil(MAX_STDIO_INPUT_BYTES / 3) * 4) return undefined
+	const bytes = Buffer.from(value, 'base64')
+	if (bytes.toString('base64') !== value) return undefined
+	return bytes
+}
+
+function stdioOpenError(body) {
+	if (!body || typeof body !== 'object') return 'missing_stdio_options'
+	if (typeof body.command !== 'string' || !body.command || body.command.includes('\0'))
+		return 'invalid_stdio_command'
+	if (body.args !== undefined) {
+		if (!Array.isArray(body.args) || body.args.length > MAX_STDIO_ARGS) return 'invalid_stdio_args'
+		for (const arg of body.args) {
+			if (
+				typeof arg !== 'string' ||
+				arg.includes('\0') ||
+				Buffer.byteLength(arg) > MAX_STDIO_ARG_BYTES
+			)
+				return 'invalid_stdio_args'
+		}
+	}
+	if (body.env !== undefined) {
+		if (!body.env || typeof body.env !== 'object' || Array.isArray(body.env))
+			return 'invalid_stdio_env'
+		for (const [key, value] of Object.entries(body.env)) {
+			if (
+				!key ||
+				key.includes('=') ||
+				key.includes('\0') ||
+				typeof value !== 'string' ||
+				value.includes('\0')
+			)
+				return 'invalid_stdio_env'
+		}
+	}
+	if (body.cwd !== undefined && (typeof body.cwd !== 'string' || body.cwd.includes('\0')))
+		return 'invalid_stdio_cwd'
+	return undefined
+}
+
+/**
+ * `stdio`: start ONE process with its stdin and stdout as pipes and carry
+ * them over this connection as base64 frames, with no PTY between.
+ *
+ * Out: `ready` once the process exists, then `data` `{ stream, data }`
+ * (base64, at most {@link STDIO_OUTPUT_SLICE_BYTES} bytes decoded), then one
+ * `exit` `{ exitCode, signal?, groupConfirmed }` or an `error`. In: `input`
+ * `{ id, data }`, answered by `input-ack` `{ id, bytes }` once the bytes are
+ * in the process's stdin pipe, or `input-error` `{ id }`; `kill`
+ * `{ signal }`; `heartbeat`.
+ *
+ * Owned by the connection, exactly as a connection-bound terminal is: when
+ * it closes for any reason the process group and its kernel session are
+ * killed. `exit` is sent only after the group was killed and observed empty
+ * (`groupConfirmed`), so a host that read it knows nothing from this stream
+ * is still running. A malformed frame is a protocol violation and ends the
+ * stream the same way; it never reaches the process.
+ */
+function handleStdio(socket, body) {
+	let child
+	let ready = false
+	let settled = false
+	let ownedSessionIds = []
+	let heartbeat
+	const pending = []
+	const heartbeatMs = normalizeHeartbeatMs(body?.heartbeatMs)
+	let counted = false
+
+	const release = () => {
+		if (!counted) return
+		counted = false
+		activeStdioStreams = Math.max(0, activeStdioStreams - 1)
+	}
+	const killGroup = (signal) => {
+		if (!child?.pid) return Promise.resolve()
+		return signalSessionProcesses(
+			{ processGroupId: child.pid, unixSessionIds: ownedSessionIds },
+			signal,
+		).catch(() => {})
+	}
+	const groupGone = async () => {
+		if (!child?.pid) return true
+		const deadline = Date.now() + STDIO_GROUP_CONFIRM_MS
+		for (;;) {
+			let gone = false
+			try {
+				process.kill(-child.pid, 0)
+			} catch (error) {
+				gone = error?.code === 'ESRCH'
+			}
+			if (gone && (await processesInSessions(ownedSessionIds)).length === 0) return true
+			if (Date.now() >= deadline) return false
+			await new Promise((resolve) => setTimeout(resolve, 20))
+		}
+	}
+	const fail = (message) => {
+		if (settled) return
+		settled = true
+		heartbeat?.stop()
+		void killGroup('SIGKILL')
+		try {
+			writeFrame(socket, { type: 'error', error: message })
+			socket.end()
+		} catch {}
+		release()
+	}
+
+	const apply = (payload) => {
+		// Checked before the parse: the connection's frame ceiling is the
+		// authorized one, far above anything an honest host sends here.
+		if (payload.length > MAX_STDIO_FRAME_CHARS) {
+			fail('stdio_protocol_violation: frame is too large')
+			return
+		}
+		let event
+		try {
+			event = JSON.parse(payload)
+		} catch {
+			fail('stdio_protocol_violation: frame is not JSON')
+			return
+		}
+		if (!event || typeof event !== 'object') {
+			fail('stdio_protocol_violation: frame is not an object')
+			return
+		}
+		if (event.type === 'heartbeat') return
+		if (event.type === 'kill') {
+			const requested = typeof event.signal === 'string' ? event.signal : 'SIGTERM'
+			void killGroup(TERMINAL_SIGNALS.has(requested) ? requested : 'SIGTERM')
+			return
+		}
+		if (event.type === 'input') {
+			const bytes = decodeStrictBase64(event.data)
+			if (!Number.isSafeInteger(event.id) || event.id < 0 || bytes === undefined) {
+				fail('stdio_protocol_violation: invalid input frame')
+				return
+			}
+			if (!child.stdin.writable) {
+				writeFrame(socket, { type: 'input-error', id: event.id })
+				return
+			}
+			const id = event.id
+			const accepted = child.stdin.write(bytes, (error) => {
+				if (settled) return
+				writeFrame(
+					socket,
+					error ? { type: 'input-error', id } : { type: 'input-ack', id, bytes: bytes.length },
+				)
+			})
+			if (!accepted) {
+				socket.pause()
+				heartbeat?.suspend()
+				child.stdin.once('drain', () => {
+					if (settled) return
+					socket.resume()
+					heartbeat?.resume()
+				})
+			}
+			return
+		}
+		fail(`stdio_protocol_violation: unknown frame ${String(event.type)}`)
+	}
+
+	const start = async () => {
+		const invalid = stdioOpenError(body)
+		if (invalid) throw new Error(invalid)
+		if (settled) return
+		if (activeStdioStreams >= MAX_STDIO_STREAMS) throw new Error('stdio_capacity')
+		activeStdioStreams += 1
+		counted = true
+		const cwd = body.cwd ? resolveWithinWorkspace(body.cwd, WORKSPACE_ROOT) : WORKSPACE_ROOT
+		await fs.mkdir(cwd, { recursive: true })
+		if (settled) {
+			release()
+			return
+		}
+		child = spawn(body.command, body.args ?? [], {
+			cwd,
+			env: childEnvironment(body.env),
+			detached: true,
+			stdio: ['pipe', 'pipe', 'pipe'],
+		})
+		// The child leads its own process group and kernel session.
+		ownedSessionIds = child.pid ? [child.pid] : []
+		child.stdin.on('error', () => {})
+		const forward = (source, stream) => {
+			source.on('data', (chunk) => {
+				if (settled) return
+				let backpressure = false
+				for (let offset = 0; offset < chunk.length; offset += STDIO_OUTPUT_SLICE_BYTES) {
+					const slice = chunk.subarray(offset, offset + STDIO_OUTPUT_SLICE_BYTES)
+					if (!writeFrame(socket, { type: 'data', stream, data: slice.toString('base64') }))
+						backpressure = true
+				}
+				if (backpressure) {
+					source.pause()
+					socket.once('drain', () => {
+						if (!settled) source.resume()
+					})
+				}
+			})
+		}
+		forward(child.stdout, 'stdout')
+		forward(child.stderr, 'stderr')
+		child.once('error', (error) => fail(error.message))
+		// The leader is gone: whatever it left in the group goes with it, before
+		// the last bytes are drained and the exit is reported.
+		child.once('exit', () => {
+			void killGroup('SIGKILL')
+		})
+		child.once('close', (exitCode, signal) => {
+			if (settled) return
+			void (async () => {
+				const confirmed = await groupGone()
+				if (settled) return
+				settled = true
+				heartbeat?.stop()
+				try {
+					writeFrame(socket, {
+						type: 'exit',
+						exitCode: typeof exitCode === 'number' ? exitCode : -1,
+						...(signal && osConstants.signals[signal]
+							? { signal: osConstants.signals[signal] }
+							: {}),
+						groupConfirmed: confirmed,
+					})
+					socket.end()
+				} catch {}
+				release()
+			})()
+		})
+		await new Promise((resolve, reject) => {
+			child.once('spawn', resolve)
+			child.once('error', reject)
+		})
+		if (settled) return
+		ready = true
+		writeFrame(socket, readyFrame(undefined, heartbeatMs !== undefined ? { heartbeatMs } : {}))
+		if (heartbeatMs !== undefined)
+			heartbeat = armStreamHeartbeat(socket, heartbeatMs, () => socket.destroy())
+		for (const payload of pending.splice(0)) apply(payload)
+	}
+
+	void start().catch((error) => {
+		if (settled) return
+		fail(error instanceof Error ? error.message : String(error))
+	})
+
+	return {
+		onFrame(payload) {
+			if (settled) return
+			if (ready) apply(payload)
+			else if (pending.length >= MAX_STDIO_PENDING_FRAMES)
+				fail('stdio_protocol_violation: too many frames before ready')
+			else pending.push(payload)
+		},
+		onClose() {
+			heartbeat?.stop()
+			if (!settled) {
+				settled = true
+				void killGroup('SIGKILL')
+			}
+			release()
+		},
+	}
+}
+
 // --- guest-loopback TCP forwarding ---------------------------------------
 
 function handleTcpConnect(socket, body) {
@@ -5548,6 +5847,9 @@ function dispatch(socket, req) {
 	}
 	if (op === 'terminal') {
 		return handleTerminal(socket, req.body)
+	}
+	if (op === 'stdio') {
+		return handleStdio(socket, req.body)
 	}
 	if (op === 'attach-session') {
 		return handleAttachSession(socket, req.body)

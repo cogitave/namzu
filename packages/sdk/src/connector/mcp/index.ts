@@ -1,4 +1,9 @@
 export { StdioTransport } from './stdio.js'
+export { SandboxStdioTransport } from './sandbox-stdio.js'
+export type {
+	SandboxStdioReplyVerdict,
+	SandboxStdioTransportOptions,
+} from './sandbox-stdio.js'
 export { HttpSseTransport } from './http-sse.js'
 export { StreamableHttpTransport } from './streamable-http.js'
 
