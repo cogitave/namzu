@@ -2123,6 +2123,9 @@ export type ShellHookMcpToolCaller = (request: {
 	readonly signal: AbortSignal
 }) => Promise<ShellHookMcpToolAnswer | undefined>
 
+/** A part `matcherForms: 'names'` accepts: a name, or a prefix with one `*` at the end only. */
+const NAME_ONLY_PART = /^[A-Za-z0-9_.:-]+\*?$|^\*$/
+
 /** The types an entry can have (`type` absent reads as `command`). */
 export type ShellHookHandlerType = 'command' | 'http' | 'prompt' | 'mcp_tool'
 
@@ -2144,7 +2147,7 @@ export function shellHookEntryLimitProblem(
 		const matcher = entry.matcher
 		if (matcher === undefined || matcher.trim() === '' || matcher.trim() === '*') return undefined
 		const parts = matcher.split(/[|,]/).map((part) => part.trim())
-		if (!parts.every((part) => MATCHER_LIST_PART.test(part)) || matcher.includes('.*')) {
+		if (!parts.every((part) => NAME_ONLY_PART.test(part)) || matcher.includes('.*')) {
 			return `the matcher "${matcher}" is refused: this host accepts only a name, names joined by |, a prefix ending in * (mcp__server__*), empty or * (matcherForms: names), so the entry was not attached`
 		}
 	}

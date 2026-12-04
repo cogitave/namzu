@@ -100,6 +100,19 @@ describe('matcherForms: names', () => {
 		},
 	)
 
+	it.each(['*Bash', 'a*b', 'a**', 'a*a*a*a*a*a*a*a*a*a*a*a*b', 'mcp__*__search'])(
+		'refuses a star that is not one at the end: %j',
+		(matcher) => {
+			expect(shellHookEntryLimitProblem({ matcher }, { matcherForms: 'names' })).toMatch(
+				/is refused/,
+			)
+		},
+	)
+
+	it.each(['a*', 'Edit|mcp__x__*', '*'])('allows a trailing star: %j', (matcher) => {
+		expect(shellHookEntryLimitProblem({ matcher }, { matcherForms: 'names' })).toBeUndefined()
+	})
+
 	it('reads a matcher as before when the option is absent', () => {
 		expect(shellHookEntryLimitProblem({ matcher: '(a+)+$' }, {})).toBeUndefined()
 	})

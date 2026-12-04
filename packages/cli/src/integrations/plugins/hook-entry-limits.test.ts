@@ -45,7 +45,7 @@ describe('handlerTypes and matcherForms on the plugin runtime', () => {
 				matcherForms: 'names',
 			},
 		)
-		expect(runtime?.manager.listHooks('pre_tool_use' as never)).toHaveLength(1)
+		expect(runtime?.manager.listHooks()).toHaveLength(1)
 		const text = (runtime?.takePluginHookWarnings() ?? []).join('\n')
 		expect(text).toMatch(/http hook is refused/)
 		expect(text).toMatch(/matcher "\(a\+\)\+\$" is refused/)
