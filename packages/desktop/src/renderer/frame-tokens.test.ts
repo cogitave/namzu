@@ -300,6 +300,7 @@ const READS: ReadonlyArray<readonly [string, string, string, string]> = [
 	['style.css', '.window-titlebar-button', 'width', '--frame-control-size'],
 	['style.css', '.window-titlebar-button', 'height', '--frame-control-size'],
 	['style.css', '.topbar', 'padding-left', '--frame-header-start'],
+	['pals-page.css', '.pal-onboarding-header', 'padding-left', '--frame-header-start'],
 	['style.css', '.topbar', 'padding-right', '--frame-controls-inset'],
 	[
 		'style.css',
