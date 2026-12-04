@@ -5,7 +5,9 @@ import {
 	NOTICE_SENTENCES,
 	type NoticePayload,
 	type NoticeSettings,
+	PREVIEW_CHARS,
 	SystemNotices,
+	replyPreview,
 } from './system-notices.js'
 
 function setup(initial: Partial<NoticeSettings> = {}, finishedAfterMs?: number, foldMs?: number) {
@@ -375,5 +377,92 @@ describe('levels per kind', () => {
 		t.notices.turnEnded('c', 'finished', false)
 		t.advance(FOLD_MS)
 		expect(t.shown).toHaveLength(1)
+	})
+})
+
+describe('replyPreview', () => {
+	it('is one trimmed line: breaks and runs of spaces become one space', () => {
+		expect(replyPreview('  Done.\n\nThe file\tis   written.  ')).toBe('Done. The file is written.')
+	})
+
+	it('keeps a reply of exactly the limit whole and cuts a longer one with an ellipsis', () => {
+		const exact = 'a'.repeat(PREVIEW_CHARS)
+		expect(replyPreview(exact)).toBe(exact)
+		expect(replyPreview(`${exact}b`)).toBe(`${exact}…`)
+		expect(PREVIEW_CHARS).toBe(80)
+	})
+
+	it('counts characters, so a cut never splits an emoji, and drops a space left at the cut', () => {
+		const emoji = '😀'.repeat(PREVIEW_CHARS + 5)
+		expect(replyPreview(emoji)).toBe(`${'😀'.repeat(PREVIEW_CHARS)}…`)
+		expect(replyPreview(`${'a'.repeat(PREVIEW_CHARS - 1)} tail`)).toBe(
+			`${'a'.repeat(PREVIEW_CHARS - 1)}…`,
+		)
+	})
+
+	it('has nothing to show for no reply, an empty one or only whitespace', () => {
+		expect(replyPreview(undefined)).toBeUndefined()
+		expect(replyPreview('')).toBeUndefined()
+		expect(replyPreview(' \n\t ')).toBeUndefined()
+	})
+})
+
+describe('a finished turn notification', () => {
+	it('says the first 80 characters of the reply under the project name', () => {
+		const t = setup()
+		const reply = `${'word '.repeat(30)}end`
+		t.notices.turnStarted('a')
+		t.advance(LONG)
+		t.notices.turnEnded('a', 'finished', false, reply)
+		t.advance(FOLD_MS)
+		expect(t.shown.map((item) => item.payload)).toEqual([
+			{ title: 'Alpha', body: `${reply.slice(0, 79).trimEnd()}…`, silent: true },
+		])
+	})
+
+	it('keeps the fixed sentence when the turn ended with no reply text, as a tool-only turn does', () => {
+		const t = setup()
+		t.notices.turnStarted('a')
+		t.advance(LONG)
+		t.notices.turnEnded('a', 'finished', false, undefined)
+		t.advance(FOLD_MS)
+		t.notices.turnStarted('b')
+		t.advance(LONG)
+		t.notices.turnEnded('b', 'finished', false, '  \n ')
+		t.advance(FOLD_MS)
+		expect(t.shown.map((item) => item.payload.body)).toEqual(['Finished', 'Finished'])
+	})
+
+	it('does not carry one turn reply into the next turn of the conversation', () => {
+		const t = setup()
+		t.notices.turnStarted('a')
+		t.advance(LONG)
+		t.notices.turnEnded('a', 'finished', false, 'First answer.')
+		t.advance(FOLD_MS)
+		t.notices.focused()
+		t.notices.turnStarted('a')
+		t.advance(LONG)
+		t.notices.turnEnded('a', 'finished', false, undefined)
+		t.advance(FOLD_MS)
+		expect(t.shown.map((item) => item.payload.body)).toEqual(['First answer.', 'Finished'])
+	})
+
+	it('says a count, never a reply, when several conversations finish together', () => {
+		const t = setup()
+		for (const id of ['a', 'b']) t.notices.turnStarted(id)
+		t.advance(LONG)
+		for (const id of ['a', 'b']) t.notices.turnEnded(id, 'finished', false, `Answer from ${id}.`)
+		t.advance(FOLD_MS)
+		expect(t.shown.map((item) => item.payload)).toEqual([
+			{ title: 'Namzu', body: '2 conversations finished', silent: true },
+		])
+	})
+
+	it('never puts a reply in a needs-you or failed notification', () => {
+		const t = setup()
+		t.notices.turnStarted('a')
+		t.notices.turnEnded('a', 'failed', false, 'secret text')
+		t.advance(FOLD_MS)
+		expect(t.shown.map((item) => item.payload.body)).toEqual([NOTICE_SENTENCES.failed])
 	})
 })
