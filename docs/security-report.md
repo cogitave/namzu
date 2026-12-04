@@ -712,4 +712,4 @@ The current report does not grant that production approval. It provides the sour
 - [Tool execution ordering](sdk/tool-execution.md) - the boundary a tool result crosses before the model reads it.
 - [Plugins in the CLI](cli/plugins.md) - trusted extension loading, which is the surface NAMZU-SEC-013 describes.
 - Sibling dated audits: [Command experience audit](cli/command-experience-audit.md), [Framework and computer-use gap audit](sdk/framework-gap-audit.md) and [Harness efficiency review](cli/harness-efficiency-review.md).
-- [Repository Root](https://github.com/cogitave/namzu)
+- [Repository Root](https://github.com/bahadirarda/namzu)
