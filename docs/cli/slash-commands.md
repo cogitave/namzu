@@ -342,7 +342,7 @@ sentence is left out for a model that publishes no effort levels). A level
 answers `Set effort level to high (this conversation): <what it does>`, with
 ` · Hypermode on` or ` · Hypermode off` on the same row when the pick changed
 both. While a reply is being written each line adds `It applies from your next
-message.` The footer names the mode (`hypermode`) after the effort.
+message.` The footer never names the mode; only the composer's upper rule does.
 Choosing an effort level, in `/effort` or the picker, never touches the mode.
 
 What the model is told. The `workflow` tool is in the tool list on every turn of
