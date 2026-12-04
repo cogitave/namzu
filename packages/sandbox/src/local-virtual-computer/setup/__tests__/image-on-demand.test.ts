@@ -84,7 +84,7 @@ describe('palImageUrl', () => {
 	it('puts the archive the manifest names under the Desktop release', () => {
 		expect(palImageUrl(MANIFEST)).toBe(`${PAL_IMAGE_RELEASE_URL}${FILE}`)
 		expect(PAL_IMAGE_RELEASE_URL).toBe(
-			'https://github.com/cogitave/namzu/releases/download/desktop-latest/',
+			'https://github.com/bahadirarda/namzu/releases/download/desktop-latest/',
 		)
 		expect(palImageUrl(MANIFEST, 'http://x.test/a')).toBe(`http://x.test/a/${FILE}`)
 	})

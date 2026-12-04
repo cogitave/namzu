@@ -17,8 +17,8 @@ generated: { by: human:bahadirarda, at: 2026-08-17T00:00:00Z }
 **Language-server-backed code navigation for Namzu agents.**
 
 [![npm](https://img.shields.io/npm/v/@namzu/lsp.svg)](https://www.npmjs.com/package/@namzu/lsp)
-[![build](https://github.com/cogitave/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/cogitave/namzu/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[![build](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
 
 [Install](#install) · [Usage](#usage) · [Documentation](#documentation)
 
@@ -80,7 +80,7 @@ with an empty result.
 
 ## Documentation
 
-- [Namzu docs](https://github.com/cogitave/namzu/tree/main/docs)
+- [Namzu docs](https://github.com/bahadirarda/namzu/tree/main/docs)
 
 ## License
 

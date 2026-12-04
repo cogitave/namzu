@@ -24,7 +24,7 @@ import { deflateRawSync } from 'node:zlib'
 
 import { findValidatedTree, readZipEntry } from '../../.github/scripts/find-validated-tree.mjs'
 
-const REPO = 'cogitave/namzu'
+const REPO = 'bahadirarda/namzu'
 const TREE = 'a'.repeat(40)
 const OTHER_TREE = 'b'.repeat(40)
 const HEAD_SHA = 'c'.repeat(40)

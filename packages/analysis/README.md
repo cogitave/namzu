@@ -17,8 +17,8 @@ generated: { by: human:bahadirarda, at: 2026-10-21T00:00:00Z }
 **A paged semantic index of JavaScript and TypeScript, for agents that read code they did not write.**
 
 [![npm](https://img.shields.io/npm/v/@namzu/analysis.svg)](https://www.npmjs.com/package/@namzu/analysis)
-[![build](https://github.com/cogitave/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/cogitave/namzu/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[![build](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
 
 [Install](#install) · [Usage](#usage) · [What it answers](#what-it-answers) · [Documentation](#documentation)
 
@@ -157,8 +157,8 @@ the scan.
 
 ## Documentation
 
-- [Code analysis](https://github.com/cogitave/namzu/blob/main/docs/sdk/code-analysis.md)
-- [The `code_analysis` tool in the CLI](https://github.com/cogitave/namzu/blob/main/docs/cli/code-analysis.md)
+- [Code analysis](https://github.com/bahadirarda/namzu/blob/main/docs/sdk/code-analysis.md)
+- [The `code_analysis` tool in the CLI](https://github.com/bahadirarda/namzu/blob/main/docs/cli/code-analysis.md)
 
 ## Benchmark
 
@@ -171,4 +171,4 @@ node packages/analysis/scripts/bench.mjs --root /path/to/tree
 
 ## License
 
-[FSL-1.1-MIT](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[FSL-1.1-MIT](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
