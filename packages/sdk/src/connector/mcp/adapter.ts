@@ -5,6 +5,7 @@ import { zodToJsonSchema } from '../../registry/tool/json-schema.js'
 import { type UntrustedEnvelope, wrapUntrusted } from '../../tools/untrusted-envelope.js'
 import type {
 	MCPJsonSchema,
+	MCPIssuedTask,
 	MCPToolDefinition,
 	MCPToolResult,
 } from '../../types/connector/index.js'
@@ -609,6 +610,71 @@ export function zodToMCPJsonSchema(zodSchema: z.ZodType): MCPJsonSchema {
 	} as MCPJsonSchema
 }
 
+/**
+ * Register a task the server made of this call as a background job, and
+ * return the tool result for the call itself: what was started and how to
+ * read it. The task is followed here rather than inside the call, and its
+ * result lands in the job's own output — so the model is told it through the
+ * exit notice every job already sends, or reads it with `job`, instead of the
+ * turn being held open until the server finishes.
+ *
+ * A job stopped with `job`, torn down with its owner or cut off at host exit
+ * aborts the follow and cancels the task at the server.
+ */
+function startTaskJob(params: {
+	readonly task: MCPIssuedTask
+	readonly jobs: NonNullable<ToolContext['backgroundJobs']>
+	readonly serverName: string
+	readonly toolName: string
+}): MCPToolResult {
+	const { task, jobs, serverName, toolName } = params
+	const start = jobs.startExternal
+	if (!start) throw new Error('The host cannot hold work it did not start itself.')
+	const job = start({
+		command: `mcp ${serverName}/${toolName}`,
+		description: `MCP task ${task.taskId} on ${serverName}`,
+	})
+	const stop = new AbortController()
+	let stopped = false
+	job.onStop(() => {
+		stopped = true
+		stop.abort()
+		task.cancel()
+	})
+	void task.follow({ signal: stop.signal }).then(
+		(raw) => {
+			if (stopped) return
+			const result = frameServerResult(
+				mcpToolResultToToolResult(raw as MCPToolResult),
+				serverName,
+				toolName,
+			)
+			if (result.success) {
+				if (result.output) job.write(result.output)
+				job.settle({ exitCode: 0 })
+				return
+			}
+			// A failed tool result is an error the server reported, not a job
+			// that could not run: stderr, and a non-zero code, says both.
+			if (result.output) job.write(`${result.output}\n`, 'stderr')
+			job.settle({ exitCode: 1 })
+		},
+		(error: unknown) => {
+			if (stopped) return
+			job.write(`${error instanceof Error ? error.message : String(error)}\n`, 'stderr')
+			job.settle({ exitCode: 1 })
+		},
+	)
+	return {
+		content: [
+			{
+				type: 'text',
+				text: `MCP tool "${toolName}" on "${serverName}" is running as background job ${job.id} (task ${task.taskId}). Its result arrives as that job's exit: read it with job, or wait for it with wait_for_job.`,
+			},
+		],
+	}
+}
+
 export function mcpToolToToolDefinition(
 	tool: MCPToolDefinition,
 	client: MCPClient,
@@ -707,6 +773,12 @@ export function mcpToolToToolDefinition(
 		...(Object.keys(mcpMetadata).length > 0 ? { metadata: mcpMetadata } : {}),
 
 		async execute(input: unknown, context: ToolContext): Promise<ToolResult> {
+			// A task the server issues belongs in the host's background job
+			// registry when there is one: the turn is not held open for it, and
+			// its deadline does not cancel the server's work. A host that asked
+			// for the in-call wait, or has no registry, keeps today's behaviour.
+			const backgroundTask =
+				context.backgroundJobs?.startExternal !== undefined && client.backgroundsTasks()
 			try {
 				const result = await client.callTool(tool.name, input as Record<string, unknown>, {
 					signal: context.abortSignal,
@@ -723,6 +795,17 @@ export function mcpToolToToolDefinition(
 										fraction,
 									)
 								},
+							}
+						: {}),
+					...(backgroundTask && context.backgroundJobs
+						? {
+								onTask: (task: MCPIssuedTask) =>
+									startTaskJob({
+										task,
+										jobs: context.backgroundJobs as NonNullable<ToolContext['backgroundJobs']>,
+										serverName,
+										toolName: tool.name,
+									}),
 							}
 						: {}),
 				})
