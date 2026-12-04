@@ -17,7 +17,7 @@ function digest(
 		model: 'm',
 		tools: [{ name: 'a' }],
 		messages,
-		wire: { cacheKey: true, sessionHeader: true, developerRole: true },
+		wire: { cacheKey: true, sessionHeader: true },
 		params: { effort: 'low' },
 		...over,
 	})
@@ -70,10 +70,27 @@ describe('the prefix digest of a request', () => {
 	it('reports what the driver sent, so a dropped cache key reads as false and as a change', () => {
 		digest([system('s'), user('q')])
 		const next = digest([system('s'), user('q'), user('more')], {
-			wire: { cacheKey: false, sessionHeader: true, developerRole: false },
+			wire: { cacheKey: false, sessionHeader: true },
 		})
 		expect(next.cacheKey).toBe(false)
-		expect(next.developerRole).toBe(false)
+		expect(next.developerRefused).toBe(false)
 		expect(next.changed).toEqual(['wire'])
+	})
+
+	it('reads a refused developer role as a change of the wire', () => {
+		digest([system('s'), user('q')])
+		const next = digest([system('s'), user('q'), user('more')], {
+			wire: { cacheKey: true, sessionHeader: true, developerRefused: true },
+		})
+		expect(next.developerRefused).toBe(true)
+		expect(next.changed).toEqual(['wire'])
+	})
+
+	it('does not move wire when a first developer item appears later in a healthy conversation', () => {
+		// The driver reports the same shape whether or not there was guidance to send.
+		digest([system('s'), user('q')])
+		const next = digest([system('s'), user('q'), user('more')])
+		expect(next.developerRefused).toBe(false)
+		expect(next.changed).toEqual([])
 	})
 })

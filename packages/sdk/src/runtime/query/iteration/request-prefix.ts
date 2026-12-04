@@ -95,7 +95,18 @@ export function digestRequestPrefix(input: RequestPrefixInput): RequestPrefixDig
 	const model = hex(input.model, 12)
 	const tools = hex(JSON.stringify(input.tools ?? []), 12)
 	const params = hex(JSON.stringify(input.params ?? null), 12)
-	const wire = input.wire ? hex(JSON.stringify(input.wire), 12) : ''
+	// Only these three move `wire`: a developer item appearing for the first time in a
+	// healthy conversation is not a change of how the driver talks to the backend.
+	const wire = input.wire
+		? hex(
+				JSON.stringify([
+					input.wire.cacheKey,
+					input.wire.sessionHeader,
+					input.wire.developerRefused === true,
+				]),
+				12,
+			)
+		: ''
 
 	const before = earlier.get(input.conversation)
 	let changed: RequestPrefixDigest['changed']
@@ -136,7 +147,7 @@ export function digestRequestPrefix(input: RequestPrefixInput): RequestPrefixDig
 			? {
 					cacheKey: input.wire.cacheKey,
 					sessionHeader: input.wire.sessionHeader,
-					developerRole: input.wire.developerRole,
+					developerRefused: input.wire.developerRefused === true,
 				}
 			: {}),
 		...(changed ? { changed } : {}),

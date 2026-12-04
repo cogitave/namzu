@@ -48,12 +48,12 @@ export interface RequestPrefixDigest {
 	/**
 	 * What the driver reports it sent after the backend's refusals, when it reports it:
 	 * whether a cache key and a session header named the conversation, and whether
-	 * later guidance went as a `developer` item. Absent for a driver that does not say;
+	 * the backend's refusal of the `developer` role made later guidance go as `user` items. Absent for a driver that does not say;
 	 * never assumed from what was asked for.
 	 */
 	cacheKey?: boolean
 	sessionHeader?: boolean
-	developerRole?: boolean
+	developerRefused?: boolean
 	/**
 	 * Which of the above moved since the previous request of this conversation in this
 	 * process (`wire` is the three reported fields together). Absent for the first request

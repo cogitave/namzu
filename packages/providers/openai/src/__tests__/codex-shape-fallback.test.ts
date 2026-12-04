@@ -190,7 +190,7 @@ describe('subscription route shape fallback', () => {
 	it('reports the shape it sent with the usage, after the refusal as before it', async () => {
 		const sent = setup(async () => finishedStream())
 		await sent.run()
-		expect(sent.shapes).toEqual([{ cacheKey: true, sessionHeader: true, developerRole: true }])
+		expect(sent.shapes).toEqual([{ cacheKey: true, sessionHeader: true }])
 
 		resetSubscriptionDowngrade()
 		let n = 0
@@ -199,7 +199,7 @@ describe('subscription route shape fallback', () => {
 			return finishedStream()
 		})
 		await dropped.run()
-		expect(dropped.shapes).toEqual([{ cacheKey: false, sessionHeader: true, developerRole: true }])
+		expect(dropped.shapes).toEqual([{ cacheKey: false, sessionHeader: true }])
 
 		resetSubscriptionDowngrade()
 		n = 0
@@ -208,6 +208,6 @@ describe('subscription route shape fallback', () => {
 			return finishedStream()
 		})
 		await noRole.run()
-		expect(noRole.shapes).toEqual([{ cacheKey: true, sessionHeader: true, developerRole: false }])
+		expect(noRole.shapes).toEqual([{ cacheKey: true, sessionHeader: true, developerRefused: true }])
 	})
 })

@@ -218,14 +218,14 @@ describe('consecutive requests of one subscription conversation', () => {
 				changed?: string[]
 				firstChangedItem?: number
 				cacheKey?: boolean
-				developerRole?: boolean
+				developerRefused?: boolean
 			}[]
 			expect(mainRequests.length).toBeGreaterThanOrEqual(bodies.length)
 			for (const entry of mainRequests.slice(1)) {
 				if (entry.changed?.length === 0) expect(entry.firstChangedItem).toBeUndefined()
 				// What the driver reports it sent, not what the loop asked for.
 				expect(entry.cacheKey).toBe(true)
-				expect(entry.developerRole).toBe(!refuse)
+				expect(entry.developerRefused).toBe(refuse)
 			}
 		})
 	}

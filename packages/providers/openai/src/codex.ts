@@ -708,14 +708,14 @@ export class CodexProvider implements LLMProvider {
 			params.speed === 'fast' || params.speed === 'ultrafast' ? params.speed : undefined
 		// What the last request put on the wire, after any field the backend refused
 		// was dropped: reported with the usage, so a record can say what was sent.
-		let wire: RequestWireShape = { cacheKey: false, sessionHeader: false, developerRole: false }
+		let wire: RequestWireShape = { cacheKey: false, sessionHeader: false }
 		const send = (body: ResponseCreateParamsStreaming, sessionHeader: boolean) => {
 			wire = {
 				cacheKey: Boolean((body as { prompt_cache_key?: unknown }).prompt_cache_key),
 				sessionHeader: Boolean(sessionHeader && params.cacheKey),
-				developerRole:
-					Array.isArray(body.input) &&
-					body.input.some((item) => 'role' in item && item.role === 'developer'),
+				// Recorded from the downgrade state, not from the items built: a request
+				// with no guidance to send is not a refusal.
+				...(subscriptionDowngrade.noDeveloper ? { developerRefused: true } : {}),
 			}
 			return this.client.responses.create(withTier(body), {
 				signal: params.signal,

@@ -123,8 +123,12 @@ export interface RequestWireShape {
 	cacheKey: boolean
 	/** A session header naming the conversation was sent. */
 	sessionHeader: boolean
-	/** Guidance after the opening system text was sent as a `developer` item (not downgraded to `user`). */
-	developerRole: boolean
+	/**
+	 * True exactly when the driver sent guidance after the opening system text as `user`
+	 * items because the backend refused the `developer` role. Absent or false otherwise,
+	 * including a request that simply had no guidance to send.
+	 */
+	developerRefused?: boolean
 }
 
 /** A prompt-cache miss as the provider explains it. See {@link TokenUsage.cacheMiss}. */
