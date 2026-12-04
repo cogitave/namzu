@@ -157,9 +157,9 @@ interface Outcome {
 }
 
 class Screen {
-	readonly term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 500, allowProposedApi: true })
+	term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 500, allowProposedApi: true })
 	raw = ''
-	private readonly waiters: (() => void)[] = []
+	private waiters: (() => void)[] = []
 	private pty: IPty | undefined
 	private exited: Promise<{ exitCode: number; signal?: number | undefined }> | undefined
 
@@ -195,6 +195,8 @@ class Screen {
 		this.pty = pty
 		this.exited = new Promise((resolve) => pty.onExit(resolve))
 		pty.onData((data) => {
+			// Output of a process this screen has since dropped (see `restart`) is not this screen's.
+			if (this.pty !== pty) return
 			this.raw += data
 			// A terminal that speaks the kitty keyboard protocol answers its query (flags in force: none),
 			// and the primary device attributes that follow it, so the protocol is really switched on.
@@ -204,6 +206,18 @@ class Screen {
 				for (const wake of this.waiters.splice(0)) wake()
 			})
 		})
+	}
+
+	/** Drop the process and everything it drew, and start a fresh one on a fresh emulator. */
+	async restart(env: Record<string, string>): Promise<void> {
+		const gone = this.exited
+		this.kill()
+		await gone
+		this.term.dispose()
+		this.term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 500, allowProposedApi: true })
+		this.raw = ''
+		this.waiters = []
+		this.start(env)
 	}
 
 	async until(ready: (rows: string[]) => boolean): Promise<void> {
@@ -341,18 +355,43 @@ const routes: { name: string; env?: Record<string, string>; leave: Leave }[] = [
 	},
 ]
 
+/**
+ * The keyboard protocol is only switched on when the terminal's answer reaches the screen within
+ * the 200 ms its start-up query waits for. The answer here is written by this test process, which on
+ * a loaded host can be slower than that (measured: about half the launches on one starved core), and then the protocol is never switched on for that
+ * process, however long the test waits. So the wait is not for the flags to appear: a key typed
+ * while the query is still pending is held back and delivered only once the query is settled, one
+ * way or the other, so seeing that key in the box means the outcome is final. A process that
+ * settled without the protocol is dropped and started again, so every route leaves a terminal it
+ * really changed.
+ */
+const LAUNCH_ATTEMPTS = 10
+
+async function settle(screen: Screen, fullscreen: boolean): Promise<boolean> {
+	await screen.until(() => {
+		const modes = modesAfter(screen.raw)
+		return modes.bracketedPaste && (!fullscreen || modes.mouse.length > 0)
+	})
+	screen.type('x')
+	await screen.until((rows) => rows.some((row) => row.startsWith('❯ x')))
+	screen.type('\u007f')
+	await screen.until((rows) => !rows.some((row) => row.startsWith('❯ x')))
+	return modesAfter(screen.raw).kittyFlags > 0
+}
+
 async function run(screen: Screen, env: Record<string, string>, leave: Leave): Promise<Outcome> {
 	screen.start(env)
 	await screen.until(ready)
-	// The keyboard protocol is switched on after the terminal answers its query, which on a slow
-	// host can come after the prompt is drawn: wait for the modes to be on before leaving, so every
-	// route leaves a terminal it really changed. A start-up held at the checkout is left as it is.
+	// A start-up held at the checkout is left as it is.
 	if (env.NAMZU_TEST_HOLD_CHECKOUT === undefined) {
 		const fullscreen = env.NAMZU_FULLSCREEN === '1'
-		await screen.until(() => {
-			const modes = modesAfter(screen.raw)
-			return modes.bracketedPaste && modes.kittyFlags > 0 && (!fullscreen || modes.mouse.length > 0)
-		})
+		for (let attempt = 1; !(await settle(screen, fullscreen)); attempt++) {
+			expect(attempt, 'the terminal never got the keyboard protocol switched on').toBeLessThan(
+				LAUNCH_ATTEMPTS,
+			)
+			await screen.restart(env)
+			await screen.until(ready)
+		}
 	}
 	const during = modesAfter(screen.raw)
 	await leave(screen)
