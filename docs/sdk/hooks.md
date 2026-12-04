@@ -62,6 +62,10 @@ A `skip` from `turn_end` or `subagent_stop` keeps the turn going, and the model 
 
 Once `TurnConfig.maxHookRefusals` refusals have been honoured (no limit when unset or `0`: the SDK sets none, so a host that does not opt in sees no change) the next one is not: the turn ends the way it would have with no hook, and one `hook-feedback` message is recorded in the transcript naming the hook ("`closing-gate` asked for more before this turn could end 8 times in a row. Namzu is ending the turn anyway..."). The hook is still asked, and a `halt` it asks for is still honoured. A hook that refuses fewer times than the limit sees no change. The count is per turn and is not carried to the next one. The CLI sets 8 by default through `limits.maxHookRefusals` ([Turn limits](../cli/turn-limits.md#hook-refusals)).
 
+### Hooks on a supervisor run
+
+`SupervisorAgentConfig.pluginManager` takes the same manager as `QueryAgent` and `runAgent`. It is forwarded to the query the supervisor drains, so the supervisor's own tool calls and turns fire `pre_tool_use`, `post_tool_use`, `user_prompt_submit`, `turn_end` and the rest, and it is handed to every agent the supervisor spawns through `AgentTaskContext.pluginManager`, so a worker's turns and the `subagent_start` and `subagent_stop` events fire them as well. A child's own `configOverrides.pluginManager` wins over the inherited one. `SupervisorAgentConfig.maxHookRefusals` is forwarded as `TurnConfig.maxHookRefusals`, so the cap above holds on a supervisor run too. With neither set nothing changes.
+
 ### What `continue`, `skip` and `modify` can carry
 
 Beyond their action, the verdicts that let work go on take three optional fields:
