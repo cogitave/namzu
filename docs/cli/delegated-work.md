@@ -528,7 +528,14 @@ notification, from a foreground `Agent` call, from `wait_for_task` or from a
 saved agent's history; the task id, status and worktree stay outside the block.
 A child whose own turn was cut off at the output limit is asked once more, in
 its own conversation, for the whole answer in brief: everything it meant to
-say, finished well inside the limit. The parent reads that second answer as the
+say, finished well inside the limit. The ask is made inside the delegating
+call, so it applies only while that `Agent` call is still waiting for the child
+(a foreground one whose wait the operator has not released) and the child's
+conversation can be continued. A child that finishes after the call has
+returned — one launched in the background, or whose foreground wait the
+operator released — reports its end as a task notification instead, carrying
+what that run produced with its stop reason and a note that the output may be
+partial. When the ask is made, the parent reads the second answer as the
 result, under the task id it launched. Only when that ask also stops short, or
 the child's conversation can no longer be continued, does the parent get the
 end of the child's last statement instead, with the stop reason and a note that
