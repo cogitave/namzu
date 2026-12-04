@@ -161,6 +161,32 @@ describe('the rows', () => {
 		expect(rewindRowDetail(rows[1]?.files as never)).toBe('No code changes')
 	})
 
+	it('carries skipped writes alongside later checkpoints without using them as a restore start', () => {
+		const { history, editable } = conversation('one', 'two', 'three')
+		const skipped = [{ path: '/w/sandbox.txt', reason: 'sandbox' as const }]
+		const rows = buildRewindRows(
+			editable,
+			[
+				{ ...turn(1, 'one', undefined, []), skipped },
+				{ ...turn(2, 'two', 1, ['/w/host.txt']), skipped },
+			],
+			history,
+		)
+		const files = rows[0]?.files
+		expect(files).toEqual({
+			kind: 'changes',
+			restoreFrom: 2,
+			paths: ['/w/host.txt'],
+			skipped,
+		})
+		if (files?.kind !== 'changes') throw new Error('Expected a restorable row')
+		expect(rewindRowDetail(files)).toBe('1 file cannot be restored · host.txt')
+		const counted = { ...files, summary: { files: [] } }
+		expect(rewindRowDetail(counted)).toBe('1 file cannot be restored')
+		expect(codeLine('both', counted)).toBe('No saved file changes will be restored.')
+		expect(rows[2]?.files).toEqual({ kind: 'none' })
+	})
+
 	it('says no code restore when the history holds changes it cannot tie to a prompt', () => {
 		const { history, editable } = conversation('one', 'two')
 		const rows = buildRewindRows(editable, [turn(1, 'something else')], history)

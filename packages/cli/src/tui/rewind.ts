@@ -16,6 +16,8 @@ import { type CheckpointTurn, type RewindSummary, turnLabel } from '../checkpoin
 import type { EditablePrompt } from './edit-prompts.js'
 import { moveSelection } from './selection-window.js'
 
+type SkippedFiles = NonNullable<CheckpointTurn['skipped']>
+
 // -- which turns come at or after a prompt ---------------------------------
 
 /** One durable user message, as the checkpoint history can name it. */
@@ -99,6 +101,7 @@ export type RewindFiles =
 	| { readonly kind: 'none' }
 	/** The history holds changes that cannot be tied to a prompt, so none is offered. */
 	| { readonly kind: 'unavailable' }
+	| { readonly kind: 'skipped'; readonly skipped: SkippedFiles }
 	| {
 			readonly kind: 'changes'
 			readonly restoreFrom: number
@@ -106,6 +109,7 @@ export type RewindFiles =
 			readonly summary?: RewindSummary
 			/** Paths, known from the manifests alone. */
 			readonly paths: readonly string[]
+			readonly skipped?: SkippedFiles
 	  }
 
 export interface RewindRow {
@@ -120,23 +124,37 @@ export function buildRewindRows(
 	history: readonly Message[],
 ): readonly RewindRow[] {
 	const placed = turns ? placeTurns(turns, durableUsers(history)) : new Map<string, number>()
+	const restorable = turns?.filter((turn) => turn.files.length > 0) ?? []
 	const rows: RewindRow[] = prompts.map((prompt) => {
 		if (!turns) return { kind: 'prompt', prompt, files: { kind: 'off' } }
-		const start = restoreStart(prompt.userOrdinal, turns, placed)
-		if (start === undefined) {
-			const stray = turns.some((t) => !placed.has(t.turnId))
-			return { kind: 'prompt', prompt, files: { kind: stray ? 'unavailable' : 'none' } }
-		}
+		const start = restoreStart(prompt.userOrdinal, restorable, placed)
 		const paths = new Set<string>()
+		const skipped = new Map<string, SkippedFiles[number]>()
 		for (const turn of turns) {
 			const at = placed.get(turn.turnId)
-			if (at !== undefined && at >= prompt.userOrdinal)
-				for (const file of turn.files) paths.add(file)
+			if (at === undefined || at < prompt.userOrdinal) continue
+			for (const file of turn.files) paths.add(file)
+			for (const entry of turn.skipped ?? []) skipped.set(`${entry.reason}:${entry.path}`, entry)
+		}
+		if (start === undefined) {
+			if (skipped.size > 0)
+				return {
+					kind: 'prompt',
+					prompt,
+					files: { kind: 'skipped', skipped: [...skipped.values()] },
+				}
+			const stray = turns.some((t) => !placed.has(t.turnId))
+			return { kind: 'prompt', prompt, files: { kind: stray ? 'unavailable' : 'none' } }
 		}
 		return {
 			kind: 'prompt',
 			prompt,
-			files: { kind: 'changes', restoreFrom: start, paths: [...paths] },
+			files: {
+				kind: 'changes',
+				restoreFrom: start,
+				paths: [...paths],
+				...(skipped.size > 0 ? { skipped: [...skipped.values()] } : {}),
+			},
 		}
 	})
 	rows.push({ kind: 'current', files: { kind: 'off' } })
@@ -171,7 +189,11 @@ export async function countRewindRows(
 /** The time the second lines may take to count, all together. */
 export const REWIND_COUNT_BUDGET_MS = 1000
 
-/** `main.ts +3 -1`, `4 files changed +9 -2`, `No code changes`, or the unavailable notice. */
+function skippedDetail(skipped: SkippedFiles): string {
+	const count = new Set(skipped.map(({ path }) => path)).size
+	return `${count} ${count === 1 ? 'file' : 'files'} cannot be restored`
+}
+
 export function rewindRowDetail(files: RewindFiles): string | undefined {
 	switch (files.kind) {
 		case 'off':
@@ -180,12 +202,16 @@ export function rewindRowDetail(files: RewindFiles): string | undefined {
 			return 'No code changes'
 		case 'unavailable':
 			return '⚠ No code restore'
+		case 'skipped':
+			return skippedDetail(files.skipped)
 		case 'changes': {
 			const names = files.summary?.files ?? files.paths
-			if (names.length === 0) return 'No code changes'
+			const skipped = files.skipped ? skippedDetail(files.skipped) : undefined
+			if (names.length === 0) return skipped ?? 'No code changes'
 			const head =
 				names.length === 1 ? basename(names[0] as string) : `${names.length} files changed`
-			return `${head}${countsText(files.summary)}`
+			const detail = `${head}${countsText(files.summary)}`
+			return skipped ? `${skipped} · ${detail}` : detail
 		}
 	}
 }
@@ -199,7 +225,10 @@ function countsText(summary: RewindSummary | undefined): string {
 export function restoreFilesLine(files: RewindFiles): string | undefined {
 	if (files.kind !== 'changes') return undefined
 	const names = files.summary?.files ?? files.paths
-	if (names.length === 0) return 'The code has not changed (nothing will be restored).'
+	if (names.length === 0)
+		return files.skipped
+			? 'No saved file changes will be restored.'
+			: 'The code has not changed (nothing will be restored).'
 	const where =
 		names.length === 1
 			? basename(names[0] as string)
@@ -265,7 +294,7 @@ export function conversationLine(option: RewindOption): string {
 
 /** The dim line about the files, absent for a summary (it touches none). */
 export function codeLine(option: RewindOption, files: RewindFiles): string | undefined {
-	if (isSummarize(option)) return undefined
+	if (isSummarize(option) || files.kind === 'skipped') return undefined
 	if (files.kind === 'changes' && (option === 'both' || option === 'code')) {
 		return restoreFilesLine(files)
 	}
