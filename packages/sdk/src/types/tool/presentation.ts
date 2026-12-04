@@ -234,6 +234,28 @@ export type ToolFacts =
 			readonly generatedImage?: { readonly prompt: string }
 	  }
 	| {
+			/**
+			 * What the person answered to an `ask_user_question` call, one entry per
+			 * question, as they gave it. A host draws its block from these and never
+			 * reads the person's words back out of the model's receipt.
+			 */
+			readonly kind: 'questions'
+			/** `discussed`: the person set the questions aside to talk them over; nothing was answered. */
+			readonly outcome: 'answered' | 'discussed'
+			readonly questions: readonly {
+				readonly question: string
+				/** The short label a batch answer is keyed by. */
+				readonly header?: string
+				/** The options offered, in order (what a talk-it-over lists). */
+				readonly options?: readonly string[]
+				/** The labels the person picked. */
+				readonly picked?: readonly string[]
+				/** What the person typed: their own words when nothing was picked, or a note beside the pick. */
+				readonly freeText?: string
+				readonly answered: boolean
+			}[]
+	  }
+	| {
 			readonly kind: 'failure'
 			readonly reason: ToolFailureReason
 			/** What it was about: a path, or the tool's name for `unknown_tool`. */
