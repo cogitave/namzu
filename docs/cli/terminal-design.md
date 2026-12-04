@@ -276,9 +276,8 @@ job on `x`. A new question from a tool closes the shell view so the question
 is visible and answerable.
 
 [Hypermode](slash-commands.md#hypermode), while on for the session, is named
-once at the right end of the composer's upper rule in violet, and the footer's
-effort item ends with it (`effort high · hypermode`, or just `hypermode` when no
-effort is named). The rule rests in plain graphite. Turning the mode on sends one
+once at the right end of the composer's upper rule in violet; the footer never
+repeats it, with the standing mode on or the word armed (owner decision 2026-12-01). The rule rests in plain graphite. Turning the mode on sends one
 short lavender glow from the visible rule's center toward both ends, then the rule becomes still again. Repeating
 the selection does not replay it. Motion is skipped in non-interactive terminals,
 for screen readers, and when colour is refused (`NO_COLOR`, `FORCE_COLOR=0`,
