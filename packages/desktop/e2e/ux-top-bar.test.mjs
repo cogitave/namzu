@@ -24,8 +24,12 @@ async function size(w, width, height) {
 	await expect.poll(() => w.page.evaluate(() => window.innerWidth), { timeout: T }).toBe(width);
 }
 const idle = (w) => expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
+// A send is a round trip to the engine. "No reply is running" is true before it has begun as well as
+// after it has ended, so the turn is over only once its answer is on the page.
 async function converse(w, text) {
+	const answer = rules.find((rule) => rule.match.test(text)).steps[0].text;
 	await send(w, text);
+	await expect(w.page.getByText(answer).first()).toBeVisible({ timeout: T });
 	await idle(w);
 }
 const barHeight = (w) =>

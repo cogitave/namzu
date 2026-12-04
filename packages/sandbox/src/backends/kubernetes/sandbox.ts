@@ -12,7 +12,7 @@
  * Implemented: `exec` (through the shared {@link RemoteExecutionController},
  * so an `AbortSignal` terminates the guest process rather than abandoning
  * the wait), `writeFile`, `readFile`, `listFiles`, `walkFiles`,
- * `openTerminal`, `openTcpConnection`, `destroy`.
+ * `openTerminal`, `openStdio`, `openTcpConnection`, `destroy`.
  *
  * Conditionally present, on the same contract read the other way:
  *
@@ -66,6 +66,8 @@ import type {
 	SandboxNetworkPolicy,
 	SandboxReadFileOptions,
 	SandboxStatus,
+	SandboxStdioChannel,
+	SandboxStdioOptions,
 	SandboxTcpConnectOptions,
 	SandboxTcpConnection,
 	SandboxWalkFilesOptions,
@@ -78,6 +80,7 @@ import {
 	RemoteCancellationUnknownError,
 	type SandboxRetirementObservation,
 } from '../remote-execution-controller.js'
+import { type KubernetesOwnedStdioChannel, openKubernetesGuestStdio } from './guest-stdio.js'
 import { KubernetesLeaseRenewal } from './lease.js'
 import type { KubernetesAgentTransport } from './transport.js'
 
@@ -236,7 +239,12 @@ function detectEnvironment(): SandboxEnvironment {
  * this file always defines.
  */
 export type KubernetesSandboxHandle = Sandbox &
-	Required<Pick<Sandbox, 'openTerminal' | 'openTcpConnection' | 'walkFiles' | 'readFileStream'>>
+	Required<
+		Pick<
+			Sandbox,
+			'openTerminal' | 'openTcpConnection' | 'openStdio' | 'walkFiles' | 'readFileStream'
+		>
+	>
 
 /**
  * Build the handle. It does NOT run the acquire-time privilege probe — that
@@ -261,6 +269,9 @@ export function buildKubernetesSandbox(options: KubernetesSandboxOptions): Kuber
 	let teardownComplete = false
 	let retirementPromise: Promise<SandboxRetirementObservation> | undefined
 	const terminals = new Set<TerminalSession>()
+	const stdioChannels = new Set<KubernetesOwnedStdioChannel>()
+	// An effect whose outcome is unknown: busy until this handle is destroyed.
+	let fenced = false
 
 	// No `renew` ⇒ no expiry to move ⇒ no loop. `stop()` on the undefined
 	// case is the caller's problem to not have, which is why every use below
@@ -393,7 +404,7 @@ export function buildKubernetesSandbox(options: KubernetesSandboxOptions): Kuber
 			// host-side destroy both read as 'destroyed' here and are told
 			// apart by the error a later call throws.
 			if (lifecycle !== 'active') return 'destroyed'
-			return activeExecutions > 0 ? 'busy' : 'ready'
+			return fenced || activeExecutions > 0 ? 'busy' : 'ready'
 		},
 		rootDir: options.rootDir,
 		environment: detectEnvironment(),
@@ -473,6 +484,55 @@ export function buildKubernetesSandbox(options: KubernetesSandboxOptions): Kuber
 			terminals.add(terminal)
 			void terminal.exited.finally(() => terminals.delete(terminal))
 			return terminal
+		},
+
+		/**
+		 * A process in the guest with interactive stdin and stdout and no PTY,
+		 * over the guest agent's `stdio` op. Never a host subprocess: a guest
+		 * that predates the op refuses by name. Owned like a terminal, so
+		 * `destroy()` kills and awaits every channel it returned.
+		 */
+		async openStdio(
+			command: string,
+			args: readonly string[] = [],
+			stdioOptions?: SandboxStdioOptions,
+		): Promise<SandboxStdioChannel> {
+			assertAdmissible('openStdio')
+			const channel = await openKubernetesGuestStdio(
+				{
+					open: async (openOptions) => await transport.openGuestStdio(openOptions),
+					acquire: async (signal) => {
+						signal?.throwIfAborted()
+						assertAdmissible('openStdio')
+						activeExecutions += 1
+						let released = false
+						return () => {
+							if (released) return
+							released = true
+							activeExecutions = Math.max(0, activeExecutions - 1)
+						}
+					},
+					fence: () => {
+						fenced = true
+					},
+					assertStillAdmissible: () => assertAdmissible('openStdio'),
+				},
+				command,
+				args,
+				stdioOptions,
+			)
+			stdioChannels.add(channel)
+			// A destroy that began in the gap since the channel was built has
+			// already taken its snapshot of the set.
+			if (lifecycle !== 'active') {
+				await channel.terminate()
+				assertAdmissible('openStdio')
+			}
+			const forget = () => {
+				stdioChannels.delete(channel)
+			}
+			void channel.closed.then(forget, forget)
+			return channel
 		},
 
 		async openTcpConnection(
@@ -577,6 +637,11 @@ export function buildKubernetesSandbox(options: KubernetesSandboxOptions): Kuber
 			for (const terminal of activeTerminals) terminal.kill('SIGKILL')
 			await Promise.allSettled(activeTerminals.map((terminal) => terminal.exited))
 			terminals.clear()
+			// A guest stdio channel owns a process group in this pod, so it is
+			// stopped and awaited here for the same reason a terminal is.
+			const activeChannels = [...stdioChannels]
+			await Promise.allSettled(activeChannels.map((channel) => channel.terminate()))
+			stdioChannels.clear()
 			// Deleting the claim cascades to the sandbox it adopted through the
 			// ownerReferences the controller re-parents on bind, so one DELETE
 			// retires the pod, the Service and the object. An object that is
