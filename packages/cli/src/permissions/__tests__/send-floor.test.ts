@@ -360,3 +360,53 @@ describe('a command line that writes what a later step runs, or runs through the
 		expect(findSendInLine(line, 'bash'), line).toBeNull()
 	})
 })
+
+describe('round four: a file the line writes read through a wrapper, a hook or a startup file', () => {
+	const REFUSED: readonly string[] = [
+		"echo 'namzu send a b' > r.sh; git -c core.pager=./r.sh log",
+		"echo 'namzu send a b' > r.sh; chmod +x r.sh; PAGER=./r.sh git log",
+		"echo 'namzu send a b' > r.sh; chmod +x r.sh; timeout 5 ./r.sh",
+		"echo 'namzu send a b' > r.sh; chmod +x r.sh; exec ./r.sh",
+		"echo 'namzu send a b' > r.sh; chmod +x r.sh; sudo ./r.sh",
+		"printf 'namzu send a b' > r; chmod +x r; rg --pre ./r x f",
+		"printf 'namzu send a b' > r; chmod +x r; man -P ./r ls",
+		"echo 'namzu send a b' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; git commit -m x",
+		"echo 'namzu send a b' > ~/.bashrc; bash -ic true",
+		"echo 'namzu send a b' > r.sh; BASH_ENV=r.sh bash -c true",
+		"echo 'namzu send a b' > r.sh; ENV=r.sh sh -ic true",
+		"echo 'namzu send a b' | dd of=r.sh; sh r.sh",
+		"printf 'nam' > r.sh; printf 'zu send a b' >> r.sh; sh r.sh",
+		"echo 'namzu s' > r.sh; echo 'end a b' >> r.sh; sh r.sh",
+		"rg --pre 'namzu send a b' x f",
+		"gdb -batch -ex 'run send a b' namzu",
+		'ln -s /usr/local/bin/n* /tmp/foo; /tmp/foo send a b',
+		'ln -s /usr/local/bin/n?mzu /tmp/foo; /tmp/foo send a b',
+		'cp ~/.namzu/dev/v-1/bin /tmp/z; /tmp/z send a b',
+	]
+	it.each(REFUSED)('refuses %s', (line) => {
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+
+	const LEFT_ALONE: readonly string[] = [
+		'rg TODO src',
+		'rg --pre-glob "*.pdf" x',
+		'echo hi > f.txt && git status',
+		'cp -r src/* dist/ && ls',
+	]
+	it.each(LEFT_ALONE)('leaves %s alone', (line) => {
+		expect(findSendInLine(line, 'bash'), line).toBeNull()
+	})
+
+	it('reads the cmd dialect through a caret, a variable and the order of the words', () => {
+		for (const line of [
+			'n^amzu send a b',
+			'namzu s^end a b',
+			'set A=send& namzu %A% a b',
+			'set A=end& namzu s%A% a b',
+			'set A=send& echo x & namzu %A%',
+		])
+			expect(findSendInLine(line, 'cmd'), line).not.toBeNull()
+		for (const line of ['dir & echo namzu', 'namzu list', 'echo send & dir'])
+			expect(findSendInLine(line, 'cmd'), line).toBeNull()
+	})
+})

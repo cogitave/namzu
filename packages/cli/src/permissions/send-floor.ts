@@ -44,7 +44,8 @@
  * the file says `namzu send`, written by an earlier call), a copy or a link of the CLI made by an
  * earlier call, an interpreter that assembles the name at runtime (`node -e "…'na'+'mzu'…"`), and any
  * tool whose argument is not a command line. A line that writes a file, links the CLI, or sets a
- * variable a program runs (`PAGER='namzu send' git log`) and then runs something is read as a whole. Those are stopped by
+ * variable a program runs (`PAGER='namzu send' git log`) and then runs a program other than a plain text or file tool is read as a whole
+ * (a wrapper, a hook, a startup file, text written in pieces). Encoded text a shell is fed (`base64 -d | sh`) and a script an earlier call wrote are not seen. Those are stopped by
  * the marker and by process ancestry, not by this rule, and a process that hides both is the residual
  * the account boundary holds (`docs/cli/peer-messaging.md`).
  */
@@ -457,7 +458,9 @@ function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): str
 }
 
 /** Programs that print or search text, yet can run a command a word hands them (`git -c alias.x='!…'`, `man -P`). */
-const TEXT_HEADS_THAT_RUN = new Set(['git', 'man'])
+const TEXT_HEADS_THAT_RUN = new Set(['git', 'man', 'rg', 'ag'])
+/** Debuggers run the program they are given with arguments set in any order (`gdb -ex 'run send a b' namzu`). */
+const DEBUGGERS = new Set(['gdb', 'cgdb', 'lldb', 'rr', 'ddd', 'gdbserver'])
 /** Options whose next word is prose (a message), not a command. */
 const PROSE_OPTION = /^-[a-z]*m$|^--(?:message|grep|author|body|title|notes?)$/i
 
@@ -468,7 +471,11 @@ const PROSE_OPTION = /^-[a-z]*m$|^--(?:message|grep|author|body|title|notes?)$/i
  * `npx -p @namzu/cli namzu send`). The reader does not know every program that runs its arguments as a
  * command, and one it does not know is read here by what it is handed.
  */
-function argumentsRunOperation(words: readonly ShellWord[], prose: boolean): string | null {
+function argumentsRunOperation(
+	words: readonly ShellWord[],
+	prose: boolean,
+	anyOrder = false,
+): string | null {
 	const tokens: string[] = []
 	for (const [index, word] of words.entries()) {
 		const previous = words[index - 1]?.value
@@ -486,7 +493,7 @@ function argumentsRunOperation(words: readonly ShellWord[], prose: boolean): str
 	}
 	const at = tokens.findIndex((token) => commandName(token) === 'namzu')
 	if (at < 0) return null
-	const after = tokens.slice(at + 1)
+	const after = anyOrder ? tokens : tokens.slice(at + 1)
 	if (after.includes('send')) return 'it hands a program the words `namzu send`'
 	const mcp = after.indexOf('mcp')
 	if (mcp >= 0 && after.slice(mcp + 1).includes('approve'))
@@ -504,6 +511,24 @@ function runsUnreadText(
 	written: ReadonlySet<string>,
 ): boolean {
 	const words = command.words.slice(command.assignments)
+	// The line wrote a file and then runs a program that is not a plain text or file tool: what the file
+	// holds may be what runs (a wrapper, a pager, a hook, a startup file). git, man and ripgrep run a
+	// program by what they are handed, and git runs hooks from the places a line can write to.
+	if (written.size > 0 && words[0] && !words[0].expands && !namesCliItself(words[0])) {
+		const name = commandName(words[0].value)
+		if (!BENIGN_HEADS.has(name)) return true
+		if (TEXT_HEADS_THAT_RUN.has(name)) {
+			const handed = command.words.some((word) =>
+				lower(word.value)
+					.split(/[=/:\s,]+/)
+					.some((part) => part !== '' && written.has(part)),
+			)
+			const hooks = [...written].some((entry) =>
+				/^path:.*(?:\.git\/|\.husky|\.gitconfig|\.gitattributes)/.test(entry),
+			)
+			if (handed || hooks) return true
+		}
+	}
 	const nested = nestedShellCommand(words)
 	if (nested !== null && 'payload' in nested) return false
 	// A program run by path, a recipe runner, or a file this same line wrote: what it runs is text the line wrote.
@@ -529,8 +554,11 @@ function runsUnreadText(
 function writtenNames(commands: readonly ShellCommand[]): Set<string> {
 	const names = new Set<string>()
 	const add = (word: ShellWord | undefined) => {
-		if (word && !word.expands && word.value !== '' && !word.value.startsWith('-'))
+		if (word && word.value !== '' && !word.value.startsWith('-')) {
 			names.add(commandName(word.value))
+			// The path kept whole, for the hook and startup-file reading in `runsUnreadText`.
+			names.add(`path:${lower(word.value)}`)
+		}
 	}
 	for (const command of commands) {
 		for (const redirection of command.redirections) {
@@ -540,13 +568,31 @@ function writtenNames(commands: readonly ShellCommand[]): Set<string> {
 		const head = own[0] ? commandName(own[0].value) : ''
 		if (head === 'tee') for (const word of own.slice(1)) add(word)
 		if (['cp', 'mv', 'ln', 'install', 'link'].includes(head)) add(own[own.length - 1])
+		if (head === 'dd')
+			for (const word of own.slice(1))
+				if (word.value.startsWith('of=')) add({ ...word, value: word.value.slice(3) })
 	}
 	return names
 }
 
 /** Whether a word names the CLI itself: its name, a path to it, or a substitution that looks it up (`$(command -v namzu)`). */
 function namesCliItself(word: ShellWord): boolean {
-	if (word.expands) return /namzu/i.test(word.value)
+	if (word.expands && /namzu/i.test(word.value)) return true
+	// The install directory (`~/.namzu/dev/v-1/bin`, `…/@namzu/cli/…`) and a glob that can match the name (`/usr/local/bin/n*`).
+	if (/(?:^|[/\\])(?:\.namzu[/\\]dev|@namzu|namzu)(?:[/\\]|$)/i.test(word.value)) return true
+	const last = word.value.split(/[/\\]/).pop() ?? ''
+	if (/[*?[]/.test(last) && /[a-z]/i.test(last)) {
+		const pattern = last
+			.replace(/[.+^${}()|\\]/g, '\\$&')
+			.replace(/\*/g, '.*')
+			.replace(/\?/g, '.')
+		try {
+			if (new RegExp(`^${pattern}$`, 'i').test('namzu')) return true
+		} catch {
+			// a bracket the translation cannot read is not a match
+		}
+	}
+	if (word.expands) return false
 	const name = commandName(word.value)
 	return name === 'namzu' || /^bin\.[cm]?js$/.test(name) || lower(word.value).includes('@namzu/cli')
 }
@@ -572,8 +618,26 @@ function unreadOperation(line: string, decoded?: string): string | null {
 
 /** Why the line runs `namzu send`, or null. */
 export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): string | null {
-	if (dialect === 'cmd')
-		return unreadOperation(line) ? 'the command line names a person-only CLI command' : null
+	if (dialect === 'cmd') {
+		// `cmd` carries on a caret (`s^end`), a variable set earlier on the line (`set A=send& namzu %A%`)
+		// and runs in any order, so the words are read with those undone and in either order.
+		let plain = lower(line).replace(/\^/g, '').replace(/["'`]/g, '')
+		// `set A=end& namzu s%A%`: a variable set on the line is read as its value.
+		for (const [, name, value] of plain.matchAll(/\bset\s+(?:\/a\s+)?([a-z0-9_]+)=([^&|\r\n]*)/g))
+			plain = plain
+				.split(`%${name}%`)
+				.join(value ?? '')
+				.split(`!${name}!`)
+				.join(value ?? '')
+		const cli =
+			/(?:^|[^a-z0-9_.-])(?:namzu(?:\.(?:exe|cmd|bat|ps1))?|@namzu\/cli|bin\.[cm]?js)(?![a-z0-9_-])/
+		const word = (name: string) => new RegExp(`(?:^|[^a-z0-9_.-])${name}(?![a-z0-9_-])`).test(plain)
+		const operator =
+			word('send') || (word('mcp') && word('approve')) || (word('acp') && /--desktop/.test(plain))
+		return unreadOperation(line) || (cli.test(plain) && operator)
+			? 'the command line names a person-only CLI command'
+			: null
+	}
 	const dialects: readonly ('bash' | 'sh')[] = dialect === 'bash' ? ['bash'] : ['sh', 'bash']
 	const readings: ShellLexResult[] = dialects.map((d) => lexShellCommandLine(line, { dialect: d }))
 	let unaccounted = false
@@ -620,7 +684,11 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 				!runsCliItself &&
 				(!TEXT_ONLY_HEADS.has(headName) || TEXT_HEADS_THAT_RUN.has(headName))
 			) {
-				const handed = argumentsRunOperation(own.slice(1), TEXT_HEADS_THAT_RUN.has(headName))
+				const handed = argumentsRunOperation(
+					own.slice(1),
+					TEXT_HEADS_THAT_RUN.has(headName),
+					DEBUGGERS.has(headName),
+				)
 				if (handed !== null) return handed
 			}
 			if (command.words[command.assignments]?.expands || runsUnreadText(command, shell, written))
@@ -632,7 +700,20 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 	const decoded = readings
 		.flatMap((r) => r.commands.flatMap((c) => c.words.map((w) => lower(w.value))))
 		.join(' ')
-	const unread = unreadOperation(line, decoded)
+	// Text a line writes in pieces (`printf 'nam' > f; printf 'zu send' >> f`) joins into the name.
+	const pieces = readings
+		.flatMap((r) =>
+			r.commands
+				.filter((c) => TEXT_ONLY_HEADS.has(commandName(c.words[c.assignments]?.value ?? '')))
+				.map((c) =>
+					c.words
+						.slice(c.assignments + 1)
+						.map((w) => lower(w.value))
+						.join(' '),
+				),
+		)
+		.join('')
+	const unread = unreadOperation(line, decoded) ?? unreadOperation(pieces)
 	return unread ? `it runs unread text naming the CLI and ${unread}` : null
 }
 
