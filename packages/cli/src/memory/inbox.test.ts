@@ -13,7 +13,13 @@ import type { SessionMemoryCandidate } from '@namzu/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
-import { INBOX_CLAIM_STALE_MS, INBOX_MAX_ATTEMPTS, MemoryInbox } from './inbox.js'
+import {
+	INBOX_CLAIM_STALE_MS,
+	INBOX_MAX_ATTEMPTS,
+	INBOX_MAX_ENTRIES,
+	InboxHold,
+	MemoryInbox,
+} from './inbox.js'
 
 const roots: string[] = []
 afterEach(() => {
@@ -243,5 +249,38 @@ describe('memory inbox', () => {
 		await inbox.append(candidate('real'))
 		writeFileSync(file, `{"torn":\nnot json\n${readFileSync(file, 'utf8')}`)
 		expect(notes(await inbox.pending())).toEqual(['real'])
+	})
+
+	it('a held drain keeps every entry with its attempts unchanged, and asks only once', async () => {
+		const { inbox } = setup()
+		await inbox.append(candidate('Always use pnpm'))
+		await inbox.append(candidate('Never use tabs'))
+		let calls = 0
+		for (let round = 0; round < INBOX_MAX_ATTEMPTS + 2; round += 1) {
+			const result = await inbox.drain(async () => {
+				calls += 1
+				throw new InboxHold()
+			})
+			expect(result).toEqual({ applied: 0, kept: 2, dropped: 0, held: 2 })
+		}
+		expect(calls).toBe(INBOX_MAX_ATTEMPTS + 2)
+		const kept = await inbox.pending()
+		expect(notes(kept)).toEqual(['Always use pnpm', 'Never use tabs'])
+		expect(kept.map((entry) => entry.attempts)).toEqual([0, 0])
+		// Once a model answers, they leave.
+		const done = await inbox.drain(async () => {})
+		expect(done).toEqual({ applied: 2, kept: 0, dropped: 0 })
+	})
+
+	it('a held inbox is bounded: the oldest claims are dropped first', async () => {
+		const { inbox } = setup()
+		for (let n = 0; n < INBOX_MAX_ENTRIES + 3; n += 1) await inbox.append(candidate(`claim ${n}`))
+		const result = await inbox.drain(async () => {
+			throw new InboxHold()
+		})
+		expect(result).toMatchObject({ kept: INBOX_MAX_ENTRIES, dropped: 3, held: INBOX_MAX_ENTRIES })
+		const kept = notes(await inbox.pending())
+		expect(kept[0]).toBe('claim 3')
+		expect(kept.at(-1)).toBe(`claim ${INBOX_MAX_ENTRIES + 2}`)
 	})
 })
