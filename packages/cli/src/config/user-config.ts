@@ -14,6 +14,7 @@
  */
 
 import {
+	chmodSync,
 	closeSync,
 	existsSync,
 	fsyncSync,
@@ -30,7 +31,10 @@ import { dirname, join } from 'node:path'
 import { backupStateFile } from '@namzu/sdk'
 import { Document, isMap, parseDocument } from 'yaml'
 
-import { restrictToOwner } from '../integrations/providers/credential-store.js'
+import {
+	CredentialStoreError,
+	restrictToOwner,
+} from '../integrations/providers/credential-store.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import {
 	newestStateBackup,
@@ -166,18 +170,156 @@ function deleteValue(file: string, path: readonly string[]): boolean {
 	return true
 }
 
+/** What the Windows write path asks of the machine; a test supplies a fake for each step. */
+export interface UserConfigWriteIo {
+	readonly platform: () => NodeJS.Platform
+	/** Make a path private to the current account and prove it (the Windows ACL step). */
+	readonly restrict: (path: string) => void
+	readonly rename: (from: string, to: string) => void
+	/** Clear the read-only attribute of a file. */
+	readonly makeWritable: (file: string) => void
+	/** Wait before asking again. */
+	readonly pause: (ms: number) => void
+}
+
+const REAL_IO: UserConfigWriteIo = {
+	platform,
+	restrict: restrictToOwner,
+	rename: renameSync,
+	makeWritable: (file) => chmodSync(file, 0o666),
+	pause: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+}
+
+/** Windows answers these while another program still holds the file; they pass on their own. */
+const HELD = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const ACL_ATTEMPTS = 3
+const RENAME_ATTEMPTS = 6
+
+export type UserConfigWriteProblem = 'private-folder' | 'private-file' | 'in-use' | 'read-only'
+
+/**
+ * A settings file Namzu could not write on a machine that would not let it, with the reason and
+ * what to do about it. The message is a finished sentence for a person.
+ */
+export class UserConfigWriteError extends Error {
+	override readonly name = 'UserConfigWriteError'
+	constructor(
+		readonly file: string,
+		readonly problem: UserConfigWriteProblem,
+		/** True when Windows did not answer, so asking again later may work. */
+		readonly transient: boolean,
+		options?: { readonly cause?: unknown },
+	) {
+		super(
+			writeSentence(file, problem, transient, (path) => path),
+			options,
+		)
+	}
+	sentence(show: (path: string) => string): string {
+		return writeSentence(this.file, this.problem, this.transient, show)
+	}
+}
+
+function writeSentence(
+	file: string,
+	problem: UserConfigWriteProblem,
+	transient: boolean,
+	show: (path: string) => string,
+): string {
+	const name = show(file)
+	const folder = show(dirname(file))
+	switch (problem) {
+		case 'private-folder':
+		case 'private-file': {
+			const what = problem === 'private-folder' ? `the folder ${folder}` : name
+			return transient
+				? `Windows did not answer when Namzu asked it to make ${what} private to your account, so ${name} was not changed. A security tool or a busy disk can cause that. Try again in a moment.`
+				: `${what[0]?.toUpperCase()}${what.slice(1)} gives other accounts access that Namzu cannot remove, so ${name} was not changed. Ask your administrator to remove that access, or set NAMZU_HOME to a folder inside your own profile and move your settings there.`
+		}
+		case 'in-use':
+			return `Another program is holding ${name} (a cloud-sync folder such as OneDrive, an antivirus scan or an editor), so it was not changed. Close it or pause syncing, then try again.`
+		case 'read-only':
+			return `${name} is read-only or you are not allowed to replace it, so it was not changed. Clear Read-only in its Properties, or ask your administrator, then try again.`
+	}
+}
+
+function restrictWithRetry(
+	io: UserConfigWriteIo,
+	path: string,
+	file: string,
+	problem: 'private-folder' | 'private-file',
+): void {
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			io.restrict(path)
+			return
+		} catch (error) {
+			if (!(error instanceof CredentialStoreError)) throw error
+			// Windows that did not answer is asked again, briefly; one that answered "other accounts
+			// have access" will answer the same again.
+			if (error.transient && attempt < ACL_ATTEMPTS) {
+				io.pause(100 * attempt)
+				continue
+			}
+			throw new UserConfigWriteError(file, problem, error.transient, { cause: error })
+		}
+	}
+}
+
+function renameIntoPlace(io: UserConfigWriteIo, temp: string, file: string): void {
+	let clearedReadOnly = false
+	for (let attempt = 1; ; attempt += 1) {
+		try {
+			io.rename(temp, file)
+			return
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code ?? ''
+			if (!HELD.has(code)) throw error
+			if (attempt < RENAME_ATTEMPTS) {
+				io.pause(25 * attempt)
+				continue
+			}
+			// Still refused after the wait: a read-only attribute on the old file is the one cause
+			// Namzu can clear itself, once.
+			if (!clearedReadOnly && existsSync(file)) {
+				clearedReadOnly = true
+				try {
+					io.makeWritable(file)
+					io.rename(temp, file)
+					return
+				} catch {
+					// Fall through to the sentence below.
+				}
+			}
+			throw new UserConfigWriteError(file, code === 'EBUSY' ? 'in-use' : 'read-only', false, {
+				cause: error,
+			})
+		}
+	}
+}
+
 /** Replacing an old config must never carry its broad mode onto a secret-bearing copy. */
 function writePrivateUserConfig(file: string, doc: Document): void {
+	writePrivateUserConfigWith(file, doc, REAL_IO)
+}
+
+/** Exported for its tests: the write with the Windows steps behind `io`. */
+export function writePrivateUserConfigWith(
+	file: string,
+	doc: Document,
+	io: UserConfigWriteIo,
+): void {
 	const parent = dirname(file)
 	mkdirSync(parent, { recursive: true, mode: 0o700 })
-	if (platform() === 'win32') {
+	const windows = io.platform() === 'win32'
+	if (windows) {
 		const entry = lstatSync(parent)
 		if (entry.isSymbolicLink() || !entry.isDirectory()) {
 			throw new Error(`User config directory must be a real directory: ${parent}`)
 		}
 		// POSIX 0600 has no ACL meaning on Windows. Secure the parent before
 		// opening a temp file and prove that file private while it is still empty.
-		restrictToOwner(parent)
+		restrictWithRetry(io, parent, file, 'private-folder')
 	}
 	// The settings as they were, kept in backups/ before they are replaced.
 	backupStateFile(file, { home: parent })
@@ -185,13 +327,15 @@ function writePrivateUserConfig(file: string, doc: Document): void {
 	let fd: number | undefined
 	try {
 		fd = openSync(temp, 'wx', 0o600)
-		restrictToOwner(temp)
+		if (windows) restrictWithRetry(io, temp, file, 'private-file')
+		else io.restrict(temp)
 		writeFileSync(fd, doc.toString())
 		fsyncSync(fd)
 		closeSync(fd)
 		fd = undefined
-		restrictToOwner(temp)
-		renameSync(temp, file)
+		if (windows) restrictWithRetry(io, temp, file, 'private-file')
+		else io.restrict(temp)
+		renameIntoPlace(io, temp, file)
 	} catch (error) {
 		if (fd !== undefined) {
 			try {
