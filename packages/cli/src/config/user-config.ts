@@ -28,7 +28,7 @@ import {
 import { platform } from 'node:os'
 import { dirname, join } from 'node:path'
 import { backupStateFile } from '@namzu/sdk'
-import { Document, isMap, parseDocument } from 'yaml'
+import { Document, isMap, isScalar, parseDocument } from 'yaml'
 
 import { restrictToOwner } from '../integrations/providers/credential-store.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
@@ -68,6 +68,22 @@ function parseProblem(doc: Document): string | undefined {
 	return undefined
 }
 
+function readWritableDocument(file: string): Document {
+	const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+	const doc = text.trim().length > 0 ? parseDocument(text) : new Document({})
+	const root = doc.contents
+	// A document marker or an explicit YAML null can produce a scalar node.
+	// The config loader treats both as empty settings.
+	if (isScalar(root) && root.value === null) {
+		const mapping = doc.createNode({})
+		mapping.commentBefore = [root.commentBefore, root.comment].filter(Boolean).join('\n') || null
+		doc.contents = mapping
+	}
+	const problem = parseProblem(doc)
+	if (problem) throw unreadableUserConfig(file, problem)
+	return doc
+}
+
 /**
  * Run `operation` holding the user config's lock, so a change that reads the
  * file, checks it and then writes it is one change. The writers below take the
@@ -92,11 +108,7 @@ export function setUserConfigValue(
 }
 
 function setValue(file: string, path: readonly string[], value: unknown): string {
-	const exists = existsSync(file)
-	const text = exists ? readFileSync(file, 'utf8') : ''
-	const doc = text.trim().length > 0 ? parseDocument(text) : new Document({})
-	const problem = parseProblem(doc)
-	if (problem) throw unreadableUserConfig(file, problem)
+	const doc = readWritableDocument(file)
 	for (let depth = 1; depth < path.length; depth += 1) {
 		const parent = doc.getIn(path.slice(0, depth), true)
 		if (parent !== undefined && parent !== null && !isMap(parent)) {
@@ -122,10 +134,7 @@ export function editUserConfigDocument(
 }
 
 function editDocument(file: string, change: (doc: Document) => void): string {
-	const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
-	const doc = text.trim().length > 0 ? parseDocument(text) : new Document({})
-	const problem = parseProblem(doc)
-	if (problem) throw unreadableUserConfig(file, problem)
+	const doc = readWritableDocument(file)
 	change(doc)
 	writePrivateUserConfig(file, doc)
 	return file
@@ -142,10 +151,7 @@ export function deleteUserConfigValue(
 
 function deleteValue(file: string, path: readonly string[]): boolean {
 	if (!existsSync(file)) return false
-	const text = readFileSync(file, 'utf8')
-	const doc = parseDocument(text)
-	const problem = parseProblem(doc)
-	if (problem) throw unreadableUserConfig(file, problem)
+	const doc = readWritableDocument(file)
 	for (let depth = 1; depth < path.length; depth += 1) {
 		const parent = doc.getIn(path.slice(0, depth), true)
 		if (parent === undefined || parent === null) return false
