@@ -123,38 +123,44 @@ flow(
 				timeout: T,
 			})
 			.toBe(true);
-		await setMode(w, "hold");
-		// The window's read is answered with a snapshot taken now, but the answer itself is kept back
+		// The window now hears the second turn: its first event shows a gap, so the window reads main.
+		// That read is answered with a snapshot taken when it arrives, but the answer itself is kept back
 		// until the test lets it go; everything main emits after the snapshot is held on the wire.
 		await w.app.evaluate(({ ipcMain }) => {
 			const channel = "namzu:openConversation";
 			const original = ipcMain._invokeHandlers.get(channel);
 			const wire = globalThis.__e2eWire;
+			let stale = null;
 			ipcMain._invokeHandlers.set(channel, async (...args) => {
+				// Every later read in this flow gets the same stale snapshot, so no re-read can heal the
+				// order: only the events the window held (and applied in order) can bring it up to date.
+				if (stale) return structuredClone(stale);
 				const answer = await original(...args);
-				ipcMain._invokeHandlers.set(channel, original);
+				stale = structuredClone(answer);
+				wire.mode = "hold";
 				wire.snapshotRevision = answer?.thread?.revision ?? null;
 				const gate = new Promise((resolve) => {
-					wire.releaseAnswer = resolve;
+					// The events main sent after the snapshot go out first, then the reply is sent: on one
+					// connection they arrive in that order, so the window holds events above a revision it
+					// has not been given yet.
+					wire.releaseAnswer = () => {
+						wire.mode = "pass";
+						const [send] = wire.raw;
+						for (const held of wire.held.splice(0)) send(...held);
+						wire.released = true;
+						resolve();
+					};
 				});
 				wire.snapshotTaken = true;
 				await gate;
-				// The reply is sent when this promise settles (a microtask); the held events go after it.
-				setImmediate(() => {
-					wire.mode = "pass";
-					const [send] = wire.raw;
-					for (const held of wire.held.splice(0)) send(...held);
-					wire.released = true;
-				});
 				return answer;
 			});
 		});
-		await announceConnection(w);
+		await setMode(w, "pass");
+		await send(w, "Please answer second");
 		await expect
 			.poll(() => wire(w, (x) => x.snapshotTaken === true), { timeout: T })
 			.toBe(true);
-		// The second turn runs entirely after the snapshot.
-		await send(w, "Please answer second");
 		await expect
 			.poll(
 				() =>
@@ -183,7 +189,7 @@ flow(
 			0,
 			"the window has not drawn what came after the snapshot",
 		);
-		// Now the reply goes out first and the held events follow it.
+		// Now the held events go out first and the reply follows them.
 		await w.app.evaluate(() => globalThis.__e2eWire.releaseAnswer());
 		await expect
 			.poll(() => wire(w, (x) => x.released === true), { timeout: T })

@@ -27,16 +27,23 @@ export function applyOrdered(thread: ThreadState, event: DesktopEvent): ThreadSt
 	// Events outside a conversation's row (no number) stand on their own.
 	if (revision === undefined) return applyEvent(thread, event)
 	if (revision <= thread.revision) return thread
-	if (revision === thread.revision + 1) return drainHeld(applyEvent(thread, event))
+	if (revision === thread.revision + 1) return settle(drainHeld(applyEvent(thread, event)))
 	const held = thread.held ?? []
 	if (held.some((item) => item.revision === revision)) return thread
 	if (held.length >= MAX_HELD) {
 		// The lowest waiting events are the ones the next apply needs first, so they stay. One above the
 		// cap is not kept: the thread is marked, and the snapshot read it asks for carries that event.
 		const highest = held[held.length - 1]?.revision ?? 0
-		if (revision > highest) return { ...thread, heldOverflow: true }
+		if (revision > highest)
+			return { ...thread, overflowUpTo: Math.max(thread.overflowUpTo ?? 0, revision) }
 		const next = [...held, event].sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0))
-		return { ...thread, held: next.slice(0, MAX_HELD), heldOverflow: true }
+		// The displaced highest event is the one not kept.
+		const dropped = next[MAX_HELD]?.revision ?? highest
+		return {
+			...thread,
+			held: next.slice(0, MAX_HELD),
+			overflowUpTo: Math.max(thread.overflowUpTo ?? 0, dropped),
+		}
 	}
 	const next = [...held, event].sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0))
 	return { ...thread, held: next }
@@ -52,20 +59,28 @@ function drainHeld(thread: ThreadState): ThreadState {
 		current = { ...open, ...(rest.length ? { held: rest } : {}) }
 		if (first && revision > current.revision) current = applyEvent(current, first)
 	}
-	if (!current.held?.length && current.heldOverflow) {
-		const { heldOverflow: _overflow, ...open } = current
+	return current
+}
+
+/** The mark of a dropped event goes once the thread has reached it. */
+function settle(thread: ThreadState): ThreadState {
+	if (thread.overflowUpTo !== undefined && thread.revision >= thread.overflowUpTo) {
+		const { overflowUpTo: _overflow, ...open } = thread
 		return open
 	}
-	return current
+	return thread
 }
 
 /** Whether this thread is waiting on an event it has not got, so its snapshot should be re-read. */
 export function hasGap(thread: ThreadState | undefined): boolean {
-	return (thread?.held?.length ?? 0) > 0
+	if (!thread) return false
+	if ((thread.held?.length ?? 0) > 0) return true
+	return thread.overflowUpTo !== undefined && thread.overflowUpTo > thread.revision
 }
 
 /**
- * A snapshot of main's thread replaces what the window had; the events it kept waiting (and any
+ * A snapshot of main's thread replaces what the window had (a mark for a dropped event stays on it
+ * until the snapshot or an event reaches that number); the events it kept waiting (and any
  * that were buffered while the snapshot was read) go through the same order on top of it.
  */
 export function rebase(
@@ -73,8 +88,8 @@ export function rebase(
 	waiting: readonly DesktopEvent[] | undefined,
 	replay: readonly DesktopEvent[] = [],
 ): ThreadState {
-	const { held: _held, heldOverflow: _overflow, ...base } = snapshot
+	const { held: _held, ...base } = snapshot
 	let current: ThreadState = base
 	for (const event of [...(waiting ?? []), ...replay]) current = applyOrdered(current, event)
-	return current
+	return settle(current)
 }

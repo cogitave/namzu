@@ -2458,6 +2458,7 @@ export function App({
 							...snapshot,
 							messages: history.messages,
 							partial: history.partial,
+							...(current.overflowUpTo !== undefined ? { overflowUpTo: current.overflowUpTo } : {}),
 						}
 						// Main's snapshot may not have reached the events kept waiting: they stay, none above the
 						// snapshot's number is dropped, and the next event for the conversation reads again.
@@ -2500,7 +2501,7 @@ export function App({
 				gapRetryRef.current?.stop(id)
 				continue
 			}
-			const mark = `${thread.revision}:${thread.held?.map((item) => item.revision).join(',')}`
+			const mark = `${thread.revision}:${thread.overflowUpTo ?? ''}:${thread.held?.map((item) => item.revision).join(',')}`
 			if (reconcileMark.current.get(id) === mark) continue
 			if (reconcileThread(id)) reconcileMark.current.set(id, mark)
 		}

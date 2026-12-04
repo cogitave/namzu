@@ -182,12 +182,12 @@ it('at the cap keeps the lowest waiting events, drops none silently, and marks t
 	// Revision 1 never arrives: everything from 2 waits.
 	for (let n = 2; n <= MAX_HELD + 1; n++) thread = applyOrdered(thread, ev(n))
 	expect(thread.held).toHaveLength(MAX_HELD)
-	expect(thread.heldOverflow).toBeUndefined()
+	expect(thread.overflowUpTo).toBeUndefined()
 	// One more above the cap: the lowest stay, the thread is marked.
 	thread = applyOrdered(thread, ev(MAX_HELD + 2))
 	expect(thread.held).toHaveLength(MAX_HELD)
 	expect(thread.held?.[0]?.revision).toBe(2)
-	expect(thread.heldOverflow).toBe(true)
+	expect(thread.overflowUpTo).toBe(MAX_HELD + 2)
 	expect(hasGap(thread)).toBe(true)
 	// A lower one displaces the highest, never the lowest: 1 and 2 are both missing, 3 is next-but-one.
 	let low = emptyThread()
@@ -196,17 +196,43 @@ it('at the cap keeps the lowest waiting events, drops none silently, and marks t
 	expect(low.held).toHaveLength(MAX_HELD)
 	expect(low.held?.[0]?.revision).toBe(2)
 	expect(low.held?.at(-1)?.revision).toBe(MAX_HELD + 1)
-	expect(low.heldOverflow).toBe(true)
+	expect(low.overflowUpTo).toBe(MAX_HELD + 2)
 	// The missing number arrives: everything drains and the mark goes.
 	low = applyOrdered(low, ev(1))
 	expect(low.revision).toBe(MAX_HELD + 1)
+	// The one that did not fit is still missing, so the thread still asks for a read.
+	expect(hasGap(low)).toBe(true)
+	expect(low.overflowUpTo).toBe(MAX_HELD + 2)
+	low = applyOrdered(low, ev(MAX_HELD + 2))
 	expect(hasGap(low)).toBe(false)
-	expect(low.heldOverflow).toBeUndefined()
+	expect(low.overflowUpTo).toBeUndefined()
 	// The snapshot supersedes: the mark goes with it.
 	const fresh = rebase(
-		{ ...emptyThread(), revision: MAX_HELD + 2, heldOverflow: true },
+		{ ...emptyThread(), revision: MAX_HELD + 2, overflowUpTo: MAX_HELD + 2 },
 		thread.held,
 	)
-	expect(fresh.heldOverflow).toBeUndefined()
+	expect(fresh.overflowUpTo).toBeUndefined()
 	expect(hasGap(fresh)).toBe(false)
+})
+
+it('a dropped event keeps the thread gapped until a snapshot or an event reaches it', () => {
+	const ev = (n: number): DesktopEvent => update(n, chunk(`c${n}`))
+	// Held 10..2009 (the cap), 2010 dropped.
+	let thread: ThreadState = { ...emptyThread(), revision: 8 }
+	for (let n = 10; n <= 2010; n++) thread = applyOrdered(thread, ev(n))
+	expect(thread.held).toHaveLength(MAX_HELD)
+	expect(thread.overflowUpTo).toBe(2010)
+	// A snapshot at 2005 drains the held events 2006..2009 but does not reach 2010.
+	const snapshot: ThreadState = {
+		...emptyThread(),
+		revision: 2005,
+		overflowUpTo: thread.overflowUpTo,
+	}
+	const rebased = rebase(snapshot, thread.held)
+	expect(rebased.revision).toBe(2009)
+	expect(rebased.held).toBeUndefined()
+	expect(hasGap(rebased)).toBe(true)
+	// A snapshot or the event itself closes it.
+	expect(hasGap(applyOrdered(rebased, ev(2010)))).toBe(false)
+	expect(hasGap(rebase({ ...emptyThread(), revision: 2010 }, undefined))).toBe(false)
 })

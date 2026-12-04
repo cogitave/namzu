@@ -16,9 +16,9 @@ it('reads again with a growing wait while the gap stays open, then stops after t
 	const start = Date.now()
 	retry.afterRead('c')
 	for (const wait of GAP_RETRY_DELAYS_MS) {
-		vi.advanceTimersByTime(wait - 1)
-		expect(reads).toHaveLength(reads.length)
 		const before = reads.length
+		vi.advanceTimersByTime(wait - 1)
+		expect(reads).toHaveLength(before)
 		vi.advanceTimersByTime(1)
 		expect(reads).toHaveLength(before + 1)
 		retry.afterRead('c')

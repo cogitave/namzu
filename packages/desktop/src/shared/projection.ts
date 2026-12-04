@@ -138,10 +138,10 @@ export interface ThreadState {
 	 */
 	held?: DesktopEvent[]
 	/**
-	 * Set when events were waiting past the cap on `held`: the ones not kept are in main's snapshot,
-	 * so this thread needs that read, and the read replaces the flag with the snapshot's own state.
+	 * The highest revision that was not kept because `held` was full. The thread is behind main until
+	 * a snapshot or an applied event reaches that number, whatever `held` holds in the meantime.
 	 */
-	heldOverflow?: boolean
+	overflowUpTo?: number
 	/** What the model saw after its newest computer actions (small, the newest few), by call. */
 	computerFrames?: ComputerFrameView[]
 	/** The applications this conversation has allowed and the ones it has used. */
