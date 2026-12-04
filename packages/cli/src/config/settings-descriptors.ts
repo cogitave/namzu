@@ -526,6 +526,7 @@ export function appliesWhenFor(path: string): AppliesWhen {
 		'computerUse.',
 		'permissions.',
 		'codeAnalysis.',
+		'semanticSearch.',
 		'imageGeneration.',
 	]
 	const conversationKeys = new Set([
@@ -2546,6 +2547,25 @@ const DECLARED: readonly SettingDescriptor[] = [
 		{ group: 'code-plugins', keywords: ['lsp', 'definitions', 'references'], default: true },
 	),
 	d(
+		'semanticSearch.mode',
+		'tools',
+		'Semantic code search',
+		'Build an index for searching project code by meaning. Indexing sends code to the embedding provider configured in your user settings.',
+		pick(
+			['auto', 'Local only', 'Index when the configured provider runs on this computer.'],
+			['on', 'On', 'Index with the configured embedding provider, including a remote one.'],
+			['off', 'Off', 'Stop indexing and searching.'],
+		),
+		{
+			group: 'code-plugins',
+			default: 'auto',
+			keywords: ['semantic', 'embeddings', 'index'],
+			confirmValue: 'on',
+			confirm:
+				'A remote embedding provider will receive code from your projects when indexing is on.',
+		},
+	),
+	d(
 		'imageGeneration.enabled',
 		'tools',
 		'Image generation',
@@ -3139,6 +3159,10 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
 
 /** Sub-keys left out on purpose. */
 export const SETTING_SUBKEY_EXCLUSIONS: readonly SettingExclusion[] = [
+	...['provider', 'model', 'baseUrl', 'apiKeyEnv'].map((key) => ({
+		key: `semanticSearch.${key}`,
+		reason: 'The embedding connection is specified in the user or managed config file.',
+	})),
 	{
 		key: 'goal.gatesFrom',
 		reason:

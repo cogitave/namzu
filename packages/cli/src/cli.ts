@@ -38,6 +38,7 @@ import {
 	githubCommand,
 	historyCommand,
 	hooksCommand,
+	indexCommand,
 	learnCommand,
 	learningCommand,
 	mcpCommand,
@@ -830,6 +831,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		providersCommand,
 		updateCommand,
 		serveCommand,
+		indexCommand,
 		stateCommand,
 		scheduleCommand,
 		browserCommand,
@@ -841,6 +843,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				def === learnCommand || def === learningCommand
 					? getLearningContext
 					: def === stateCommand ||
+							def === indexCommand ||
 							def === worktreeCommand ||
 							def === mcpCommand ||
 							def === archiveCommand ||
@@ -1319,6 +1322,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.respectGitignore === false ? { respectGitignore: false } : {}),
 					...(resolvedCtx.config.sandbox ? { sandbox: resolvedCtx.config.sandbox } : {}),
 					...(resolvedCtx.config.decision ? { decision: resolvedCtx.config.decision } : {}),
+					...(resolvedCtx.config.semanticSearch
+						? { semanticSearch: resolvedCtx.config.semanticSearch }
+						: {}),
 					...(resolvedCtx.config.codeAnalysis
 						? { codeAnalysis: resolvedCtx.config.codeAnalysis }
 						: {}),

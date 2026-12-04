@@ -798,6 +798,8 @@ const PROJECT_DROPPED_KEYS = [
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
+	'semanticSearch',
+	'profiles.*.semanticSearch',
 	'apiKeyHelper',
 	'profiles.*.apiKeyHelper',
 	'model',
@@ -828,6 +830,8 @@ const PROJECT_DROPPED_KEYS = [
 
 /** Keys a local file cannot carry: the same limits, less the person's own taste. */
 const LOCAL_DROPPED_KEYS = [
+	'semanticSearch',
+	'profiles.*.semanticSearch',
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
@@ -2166,6 +2170,53 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.afterCalls !== undefined ? { afterCalls: raw.afterCalls as number } : {}),
 		}
 	},
+	semanticSearch: (v, context) => {
+		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		for (const [key, value] of Object.entries(v)) {
+			switch (key) {
+				case 'mode':
+					if (value !== 'auto' && value !== 'on' && value !== 'off')
+						return invalidConfigValue(context, [key], 'must be auto, on or off')
+					break
+				case 'provider':
+					if (value !== 'ollama' && value !== 'lmstudio' && value !== 'openai-compatible')
+						return invalidConfigValue(
+							context,
+							[key],
+							'must identify a supported embedding provider',
+						)
+					break
+				case 'model':
+					if (typeof value !== 'string' || !value.trim())
+						return invalidConfigValue(context, [key], 'must name an embedding model')
+					break
+				case 'baseUrl': {
+					const url = typeof value === 'string' ? URL.parse(value) : null
+					if (
+						!url ||
+						!['http:', 'https:'].includes(url.protocol) ||
+						url.username ||
+						url.password ||
+						url.search ||
+						url.hash
+					)
+						return invalidConfigValue(
+							context,
+							[key],
+							'must be an HTTP or HTTPS API root without credentials, a query or a fragment',
+						)
+					break
+				}
+				case 'apiKeyEnv':
+					if (typeof value !== 'string' || !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(value))
+						return invalidConfigValue(context, [key], 'must name an environment variable')
+					break
+				default:
+					return invalidConfigValue(context, [key], 'is not a semantic search setting')
+			}
+		}
+		return v as NonNullable<NamzuCliConfig['semanticSearch']>
+	},
 	codeAnalysis: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
 		for (const key of Object.keys(v)) {
@@ -3344,6 +3395,7 @@ export const ENV_VARIABLE_NAMES: EnvVariableNames = {
 	// Reads project files into an index kept under the Namzu home; a file
 	// decision, never a variable a shell profile could carry invisibly.
 	codeAnalysis: undefined,
+	semanticSearch: undefined,
 	// Sends prompts and images to the person's plan provider: a file decision.
 	imageGeneration: undefined,
 	// Whether the model is nudged to speak is a file decision, not a shell's.
@@ -4041,6 +4093,13 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				)
 				continue
 			}
+			if (key === 'semanticSearch') {
+				const source = layer.sourceFor(key)
+				if (source.kind !== 'user-file' && source.kind !== 'managed') continue
+				out.semanticSearch = { ...out.semanticSearch, ...layer.config.semanticSearch }
+				provenance[key] = source
+				continue
+			}
 			if (key === 'agentSettings' && isProjectSource(layer.sourceFor(key))) {
 				// A repository cannot decide whether the model may change the person's settings.
 				configWarnings.add(
@@ -4565,6 +4624,7 @@ export function projectLayerHolds(path: string, value: unknown): boolean {
 		case 'promptHistory':
 			return false
 		case 'network':
+		case 'semanticSearch':
 		case 'teams':
 			return false
 		case 'codeAnalysis':

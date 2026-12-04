@@ -23,6 +23,7 @@ export interface IgnoreDeps {
 	readonly path: unknown
 	/** Global exclude files, lowest precedence. The guest has none. */
 	readonly extraFiles?: readonly string[]
+	readonly gitignoreOutsideRepo?: boolean
 }
 
 interface IgnoreModule {

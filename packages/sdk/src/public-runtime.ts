@@ -1065,9 +1065,11 @@ export {
 	SANDBOX_EXEC_STDIN_MAX_BYTES,
 	SandboxExecStdinError,
 	SandboxProviderFactory,
+	walkFilesLocally,
 	walkFilesViaExec,
 } from './sandbox/index.js'
 export type {
+	LocalFileWalkOptions,
 	LocalSandboxProviderOptions,
 	SandboxFileWalkExec,
 } from './sandbox/index.js'

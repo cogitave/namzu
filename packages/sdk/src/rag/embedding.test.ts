@@ -72,6 +72,27 @@ describe('HttpEmbeddingProvider', () => {
 		expect(p.dimensions).toBe(256)
 	})
 
+	it('uses the model width without sending a dimensions parameter', async () => {
+		const transport = vi.fn<typeof fetch>()
+		transport
+			.mockResolvedValueOnce(Response.json({ data: [{ index: 0, embedding: [1, 2] }] }))
+			.mockResolvedValueOnce(Response.json({ data: [{ index: 0, embedding: [1, 2, 3] }] }))
+		const provider = new HttpEmbeddingProvider({
+			apiKey: '',
+			model: 'm',
+			baseUrl: 'http://127.0.0.1:1234/v1',
+			useModelDimensions: true,
+			fetch: transport,
+		})
+
+		await expect(provider.embedQuery('first')).resolves.toEqual([1, 2])
+		expect(provider.dimensions).toBe(2)
+		const request = transport.mock.calls[0]?.[1]
+		expect(JSON.parse(String(request?.body))).toEqual({ model: 'm', input: ['first'] })
+		expect(request?.headers).toEqual({ 'Content-Type': 'application/json' })
+		await expect(provider.embedQuery('second')).rejects.toThrow('2 finite numbers')
+	})
+
 	it('batches into batchSize slices', async () => {
 		fetchMock.mockResolvedValue({
 			ok: true,

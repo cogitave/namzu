@@ -2,6 +2,24 @@ import type { ActionHelp } from '../action-help.js'
 
 const JSON_FLAG = { flag: '--json', description: 'Print JSON instead of text.' } as const
 
+export const INDEX_ACTIONS: readonly ActionHelp[] = [
+	{
+		path: ['status'],
+		summary: 'Show whether semantic search is enabled and this folder has an index.',
+		example: 'namzu index status',
+	},
+	{
+		path: ['rebuild'],
+		summary: 'Re-embed this folder using the configured embedding provider.',
+		example: 'namzu index rebuild',
+	},
+	{
+		path: ['off'],
+		summary: 'Turn off semantic code search in your user settings.',
+		example: 'namzu index off',
+	},
+]
+
 export const STATE_ACTIONS: readonly ActionHelp[] = [
 	{
 		path: ['report'],
