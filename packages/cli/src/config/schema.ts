@@ -180,6 +180,13 @@ export interface TuiConfig {
 	 */
 	readonly showTurnDuration?: boolean
 	/**
+	 * Start a reply by itself when a `!` command ends, so the model answers the
+	 * output the way it answers a message. Default `true`; only an explicit
+	 * `false` records the command and its output without a reply (the model
+	 * still reads it with your next message).
+	 */
+	readonly respondToShellCommands?: boolean
+	/**
 	 * Colour the syntax of a fenced code block that names a language it knows
 	 * (keywords, strings, numbers, comments, names, and the added and removed
 	 * lines of a diff). Default `true`; only an explicit `false` draws every
