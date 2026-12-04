@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-05
+- **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
+
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.
 - **Update** [Kubernetes sandboxes](sdk/kubernetes-sandbox.md#permitting-hostname-families) documents the opt-in family admission companion, anchored ConfigMap patterns, and exact-only destination and DNS rules. Destination ports are pinned to single listed TCP ports in both companions, and the kube-dns rule refuses an endPort.

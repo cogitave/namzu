@@ -1,3 +1,6 @@
+import stringWidth from 'string-width'
+import { wrapAtWords } from '../usage-error.js'
+
 /**
  * Help for one action of a command area: `namzu schedule add --help`,
  * `namzu help schedule service install`.
@@ -25,7 +28,10 @@ export interface ActionHelp {
 	readonly example: string
 }
 
-const HELP_FLAG: ActionFlag = { flag: '-h, --help', description: 'Show this help.' }
+const HELP_FLAG: ActionFlag = {
+	flag: '-h, --help',
+	description: 'Show this help.',
+}
 
 /** The flag names (`--when`, `-s`) a declared flag string spells. */
 export function flagNames(flag: string): string[] {
@@ -40,16 +46,22 @@ function usageLine(area: string, action: ActionHelp): string {
 }
 
 /** The help for one action: usage, what it does, its flags, one example. */
-export function renderActionHelp(area: string, action: ActionHelp): string {
+export function renderActionHelp(
+	area: string,
+	action: ActionHelp,
+	columns = process.stdout.columns ?? 80,
+): string {
 	const rows = [...(action.flags ?? []), HELP_FLAG]
-	const width = Math.max(...rows.map((r) => r.flag.length))
 	return [
 		usageLine(area, action),
 		'',
 		action.summary,
 		'',
 		'Options:',
-		...rows.map((r) => `  ${r.flag.padEnd(width)}  ${r.description}`),
+		...listing(
+			rows.map((r) => [r.flag, r.description]),
+			columns,
+		),
 		'',
 		'Example:',
 		`  ${action.example}`,
@@ -58,9 +70,21 @@ export function renderActionHelp(area: string, action: ActionHelp): string {
 	].join('\n')
 }
 
-function listing(rows: readonly (readonly [string, string])[]): string[] {
-	const width = Math.max(...rows.map(([head]) => head.length))
-	return rows.map(([head, text]) => `  ${head.padEnd(width)}  ${text}`)
+function listing(
+	rows: readonly (readonly [string, string])[],
+	columns = process.stdout.columns ?? 80,
+): string[] {
+	const termWidth = Math.max(0, ...rows.map(([term]) => stringWidth(term)))
+	const inline = columns - termWidth - 4 >= 12
+	const descriptionColumn = inline ? termWidth + 4 : 4
+	const indent = ' '.repeat(descriptionColumn)
+	return rows.flatMap(([term, text]) => {
+		const [first, ...rest] = wrapAtWords(text, columns - descriptionColumn)
+		const label = `  ${term}`
+		const continuation = rest.map((line) => indent + line)
+		if (!inline) return [label, indent + first, ...continuation]
+		return [label + ' '.repeat(descriptionColumn - stringWidth(label)) + first, ...continuation]
+	})
 }
 
 /** One line per action, for the end of an area's own help. */
