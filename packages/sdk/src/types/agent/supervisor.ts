@@ -1,4 +1,5 @@
 import type { CompactionConfig } from '../../config/runtime.js'
+import type { QueryParams } from '../../runtime/query/index.js'
 import type { SteeringChannel } from '../../runtime/query/steering.js'
 import type { Toolset } from '../../toolsets/types.js'
 import type { AdvisoryConfig } from '../advisory/index.js'
@@ -48,6 +49,16 @@ export interface SupervisorAgentConfig extends BaseAgentConfig {
 	 * absolute today for the same reason.
 	 */
 	allowDelegation?: boolean
+
+	/**
+	 * Host lifecycle hooks for this run. Forwarded to the query the supervisor
+	 * drains, so its own tool calls and turns fire `pre_tool_use`,
+	 * `post_tool_use`, `user_prompt_submit`, `turn_end` and the rest, and
+	 * handed to every agent it spawns, so a child's turn and its `subagent_*`
+	 * events fire them too. A child's own `configOverrides.pluginManager`
+	 * wins. Absent, no hook runs, as before.
+	 */
+	pluginManager?: QueryParams['pluginManager']
 
 	scheduler?: TaskScheduler
 
