@@ -219,6 +219,24 @@ describe('createPaneTransport', () => {
 		expect(w.received.filter((m) => m.method === 'Target.attachedToTarget')).toHaveLength(1)
 	})
 
+	it('does not blame a closed tab for a later refusal', async () => {
+		const fake = fakeChannel(['a'])
+		const channel: PaneChannel = {
+			...fake.channel,
+			cdp: (tabId, method, params, sessionId) =>
+				method === 'Target.getTargetInfo'
+					? Promise.reject(new Error('The person has taken over this tab.'))
+					: fake.channel.cdp(tabId, method, params, sessionId),
+		}
+		const w = wire(createPaneTransport(channel))
+		await w.request('Target.setAutoAttach', { autoAttach: true, flatten: true })
+		const first = await w.request('Target.createTarget', { url: 'about:blank' })
+		expect(first.error?.message).toMatch(/taken over/)
+		fake.closeTab('a')
+		const later = await w.request('Target.createTarget', { url: 'about:blank' })
+		expect(later.error?.message).toMatch(/does not let the agent open tabs/)
+	})
+
 	it('announces a tab the app adds later, once auto-attach is on, and detaches a closed one', async () => {
 		const fake = fakeChannel(['a'])
 		const transport = createPaneTransport(fake.channel)

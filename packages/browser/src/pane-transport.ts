@@ -201,6 +201,7 @@ export function createPaneTransport(
 	}
 
 	const forget = (tabId: string): void => {
+		failures.delete(tabId)
 		const t = targets.get(tabId)
 		if (!t) return
 		targets.delete(tabId)
@@ -347,7 +348,8 @@ export function createPaneTransport(
 							if (!first.announced) announce(first)
 							return answer(m, { targetId: first.targetId })
 						}
-						const why = [...failures.values()][0]
+						// Only a tab the channel still lists can explain it; a closed tab's old failure cannot.
+						const why = tabs.map((tab) => failures.get(tab.tabId)).find((w) => w !== undefined)
 						if (why !== undefined)
 							return fail(m, `The browser pane tab cannot be used right now: ${why}`)
 					}
