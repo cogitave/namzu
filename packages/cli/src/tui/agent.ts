@@ -459,6 +459,12 @@ import {
 	retirementNotice,
 } from '../integrations/providers/key-migration.js'
 import {
+	type CachedModelListing,
+	type ModelListingCache,
+	defaultModelListingCache,
+	modelListingCacheKey,
+} from '../integrations/providers/model-listing-cache.js'
+import {
 	PickerProviderTimeoutError,
 	runPickerProviderOperation,
 } from '../integrations/providers/picker-operation.js'
@@ -9434,16 +9440,45 @@ export async function describeProviderReasoning(
 
 const readCatalogueCredential = createCurrentCredentialReader()
 
+/** Seams of `describeProviderModels`: how long it waits, where the last good list is kept, the clock. */
+export interface DescribeModelsOptions {
+	/** How long the live request may take; the side-call deadline when absent. */
+	readonly deadlineMs?: number
+	/** Where a good list is kept; the application home's file when absent, `null` for nowhere. */
+	readonly cache?: ModelListingCache | null | undefined
+	readonly now?: () => number
+}
+
+/** The last good list of a provider and account, if one was kept. Never throws. */
+export async function readCachedModelListing(
+	id: ProviderId,
+	det: DetectedProvider,
+	cache: ModelListingCache | undefined = defaultModelListingCache(),
+): Promise<CachedModelListing | undefined> {
+	try {
+		const found = await cache?.read(modelListingCacheKey(id, det))
+		if (!found) return undefined
+		return {
+			at: found.at,
+			models: found.models.filter((m) => isOfferableModel(id, m.id)),
+		}
+	} catch {
+		return undefined
+	}
+}
+
 /**
  * Ask a detected provider what models it has.
  *
- * Instantiates the provider and calls its optional `listModels()`, inside a 3s
- * race so a wedged local server or a slow catalog cannot stall the UI.
+ * Instantiates the provider and calls its optional `listModels()`, inside a bounded
+ * race (3s unless `deadlineMs` says otherwise) so a wedged local server cannot stall the UI.
+ * A good answer is kept in the application home for the next slow one.
  */
 export async function describeProviderModels(
 	id: ProviderId,
 	det: DetectedProvider,
 	signal?: AbortSignal,
+	options: DescribeModelsOptions = {},
 ): Promise<ModelListing> {
 	try {
 		signal?.throwIfAborted()
@@ -9453,20 +9488,24 @@ export async function describeProviderModels(
 		// listing path must do the same or every provider returns nothing.
 		await ensureRegistered(id)
 		signal?.throwIfAborted()
-		const models = await runPickerProviderOperation(signal, async (operationSignal) => {
-			// Renewal belongs to the same bounded operation as its catalogue.
-			const current = await readCatalogueCredential(det, operationSignal)
-			const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
-				listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
-			}
-			if (typeof provider.listModelsStrict === 'function')
-				return provider.listModelsStrict(operationSignal)
-			if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
-			return undefined
-		})
+		const models = await runPickerProviderOperation(
+			signal,
+			async (operationSignal) => {
+				// Renewal belongs to the same bounded operation as its catalogue.
+				const current = await readCatalogueCredential(det, operationSignal)
+				const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
+					listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
+				}
+				if (typeof provider.listModelsStrict === 'function')
+					return provider.listModelsStrict(operationSignal)
+				if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
+				return undefined
+			},
+			options.deadlineMs,
+		)
 		if (models === undefined) return { kind: 'unsupported' }
 
-		return {
+		const listing: ModelListing = {
 			kind: 'ok',
 			// A Zen id served with no known wire is listed by the driver for hosts
 			// that can name a protocol. This one cannot, so it is not offered.
@@ -9500,6 +9539,14 @@ export async function describeProviderModels(
 					),
 			),
 		}
+		// Kept for the next time the answer is slow. Never a reason to fail or to wait.
+		if (listing.models.length > 0) {
+			const cache = options.cache === undefined ? defaultModelListingCache() : options.cache
+			void cache
+				?.write(modelListingCacheKey(id, det), listing.models, (options.now ?? Date.now)())
+				.catch(() => undefined)
+		}
+		return listing
 	} catch (err) {
 		if (signal?.aborted) throw signal.reason
 		if (err instanceof PickerProviderTimeoutError) return { kind: 'timeout' }
