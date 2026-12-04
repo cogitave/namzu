@@ -305,6 +305,7 @@ export interface HostDescriptor {
 	 * ledger to wake from) and `wait_for_job` stays a loaded tool.
 	 */
 	readonly wakesOnJobEnd: boolean
+	/**
 	 * The model is given `schedule_self`: leave a note for its own job's next run, pause that job,
 	 * or file a proposed change a person accepts later. Only a scheduled run has it, bound to its
 	 * own job; it is never mounted beside `schedule`, in an interactive session, or in a sub-agent.
