@@ -40,10 +40,14 @@ formatter as `namzu --format json exec`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
 
+`--format yaml` prints that same result object as YAML (the way `--format yaml`
+prints the object of any other command), also for a partial result after a
+failed run; only the default text format prints the bare answer.
+
 With `-q`, no status line reaches stderr under `--output-format text` or
 `--output-format json`; a warning still does.
 
-The final result (`--output-format json`, `--format json`) carries, besides
+The final result (`--output-format json`, `--format json`, `--format yaml`) carries, besides
 `text`, `usage`, `budget`, `outcome`, `claimMismatch`, `goalEnding` and
 `handedBack`: `sessionId`, the conversation the run was kept in (an id nothing
 can open with `--resume` when the run kept no record); `subtype`, how the run

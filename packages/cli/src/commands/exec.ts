@@ -1036,7 +1036,7 @@ async function execPrint(
 		// the non-zero verdict is what prevents it being mistaken for complete.
 		const partial = text.trim()
 		if (partial) {
-			ctx.formatter.print(ctx.formatter.name === 'json' ? jsonResult(partial) : partial)
+			ctx.formatter.print(ctx.formatter.name === 'text' ? partial : jsonResult(partial))
 		}
 		ctx.formatter.error({
 			message: `${failed}${partial ? ' — the output above is partial' : ''}`,
@@ -1058,7 +1058,7 @@ async function execPrint(
 	// `max_iterations` stop reports `status: 'completed'`. The sharp case is
 	// the guardrail — a REFUSED answer exited 0 with empty text, so
 	// `namzu exec … > out.txt && deploy` proceeded on the empty file.
-	ctx.formatter.print(ctx.formatter.name === 'json' ? jsonResult(text.trim()) : text.trim())
+	ctx.formatter.print(ctx.formatter.name === 'text' ? text.trim() : jsonResult(text.trim()))
 	// The model handed the task back: what it says and what it needs go to stderr
 	// in the kernel's words and the model's, and the exit status says so (3).
 	if (measured.handedBack) {
