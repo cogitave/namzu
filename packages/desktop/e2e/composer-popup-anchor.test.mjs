@@ -136,7 +136,7 @@ flow(
 		await w.page.evaluate(startRecording);
 		await TRIGGER(w.page).click();
 		await ready(w);
-		await showProvider(w.page, /Anthropic/);
+		await showProvider(w.page, "Anthropic (Claude)");
 		await ready(w);
 		await frames(w.page, 20);
 		await w.page.evaluate(() => {
