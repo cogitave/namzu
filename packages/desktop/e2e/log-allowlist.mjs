@@ -92,6 +92,13 @@ export const ALLOWED = [
 	{
 		source: "main",
 		files: ["recovery.test.mjs"],
+		pattern: /ERROR:gpu\/ipc\/client\/command_buffer_proxy_impl\.cc:\d+\] ContextResult::kTransientFailure: Failed to send GpuControl\.CreateCommandBuffer\./,
+		reason:
+			"A window whose page failed to load is shown before its first paint (the card must be seen), so its compositor asks the GPU process for a drawing context at the moment a bare Xvfb's GPU process, which has no GPU, is restarting or busy on a loaded runner. Chromium reports the transient refusal once and asks again, and the card is drawn. Environment of the load-failure flows, not the app.",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
 		pattern: /ERROR:gpu\/command_buffer\/service\/shared_image\/shared_image_manager\.cc:\d+\] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox\./,
 		reason:
 			"A window whose renderer was just ended on purpose leaves one picture request of its last frame with nothing to answer it; the GPU process reports the missing buffer once. Environment of the crash flows, not the app.",
