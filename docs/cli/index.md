@@ -4,6 +4,7 @@
 
 * [Pals in the CLI](pals.md) - Saved identities, local guest computers, terminal chat and exact conversation ownership.
 * [Command words and help](command-words.md) - How commands are spelled, `namzu help`, help before the Namzu home exists, and the retired spellings with what to type instead.
+* [Shell completion](completion.md) - Enable tab completion for Namzu commands, actions, and flags.
 * [namzu computer](computer.md) - Check, set up and stop the Windows Pal computer, in plain words and as JSON lines for Desktop.
 * [Local authenticated Pal channel adapters](pal-channels.md) - Private local fixture verification, shared SDK inboxes and native recorded reply/review-action routing.
 

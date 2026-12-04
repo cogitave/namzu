@@ -450,43 +450,56 @@ async function writeArtifact(
 	)
 }
 
+function evalProgram(): Command {
+	return new Command('namzu eval')
+		.exitOverride()
+		.description('Run eval suites and set an exit code')
+		.option('-d, --dir <path>', 'Directory to discover *.eval.js suites in', 'packages/evals')
+		.option('-t, --tag <tag>', 'Only run suites declaring this tag')
+		.option('-o, --out <file>', 'Write the full JSON report to this path')
+		.option(
+			'--timeout-ms <ms>',
+			'How long one suite may run before it is called inconclusive',
+			(v) => Number.parseInt(v, 10),
+		)
+		.option('--repeat <n>', 'Run every case n times, from 1 to 100 (default 1)')
+		.option(
+			'--seed <n>',
+			`Seed for the 95% intervals, an integer from 0 to 4294967295 (default ${DEFAULT_EVAL_SEED})`,
+		)
+		.option(
+			'--settings <file>',
+			'Run the suites under the settings in this JSON or YAML file (the shape of the config file, limited to what an eval may vary)',
+		)
+		.option(
+			'--settings-name <name>',
+			'Name the settings snapshot (default: the settings file name; "default" when there is no file)',
+		)
+		.option(
+			'--split <split>',
+			'Run one split of the tasks: tune, held-out or all (default all). Choose settings on tune, judge them on held-out',
+		)
+}
+
 export const evalCommand: CommandDef = {
 	name: 'eval',
 	description: 'Run eval suites and set an exit code',
 	passThrough: true,
+	help: evalProgram().helpInformation(),
+	actions: [
+		{
+			path: ['compare'],
+			operands: '<a> <b>',
+			summary: 'Compare two eval reports, paired by suite and case id.',
+			flags: compareProgram().options.map((option) => ({
+				flag: option.flags,
+				description: option.description,
+			})),
+			example: 'namzu eval compare a.json b.json --json',
+		},
+	],
 	handler: async ({ ctx, rawArgs }): Promise<number> => {
-		const program = new Command('namzu eval')
-			.exitOverride()
-			.description('Run eval suites and set an exit code')
-			.option('-d, --dir <path>', 'Directory to discover *.eval.js suites in', 'packages/evals')
-			.option('-t, --tag <tag>', 'Only run suites declaring this tag')
-			.option('-o, --out <file>', 'Write the full JSON report to this path')
-			.option(
-				'--timeout-ms <ms>',
-				'How long one suite may run before it is called inconclusive',
-				(v) => Number.parseInt(v, 10),
-			)
-			.option('--repeat <n>', 'Run every case n times, from 1 to 100 (default 1)')
-			.option(
-				'--seed <n>',
-				`Seed for the 95% intervals, an integer from 0 to 4294967295 (default ${DEFAULT_EVAL_SEED})`,
-			)
-			.option(
-				'--settings <file>',
-				'Run the suites under the settings in this JSON or YAML file (the shape of the config file, limited to what an eval may vary)',
-			)
-			.option(
-				'--settings-name <name>',
-				'Name the settings snapshot (default: the settings file name; "default" when there is no file)',
-			)
-			.option(
-				'--split <split>',
-				'Run one split of the tasks: tune, held-out or all (default all). Choose settings on tune, judge them on held-out',
-			)
-			.addHelpText(
-				'after',
-				'\nTo compare two reports written with --out: namzu eval compare <a.json> <b.json> [--json] [--seed <n>]',
-			)
+		const program = evalProgram()
 
 		if (rawArgs[0] === 'compare') return runCompare(ctx, rawArgs.slice(1))
 
@@ -551,19 +564,23 @@ async function readReportFile(path: string) {
 	return loadEvalReportFile(json, path)
 }
 
-/**
- * `namzu eval compare <a.json> <b.json>`: two reports written by `--out`,
- * paired by suite and case id. Exits 0 whatever the answer is; the exit code
- * of a comparison does not say who won, and a script reads `--json`.
- */
-async function runCompare(ctx: CommandContext, args: readonly string[]): Promise<number> {
-	const program = new Command('namzu eval compare')
+function compareProgram(): Command {
+	return new Command('namzu eval compare')
 		.exitOverride()
 		.description('Compare two eval reports, paired by suite and case id')
 		.argument('<a>', 'Report written by --out: the baseline')
 		.argument('<b>', 'Report written by --out: the run being judged against it')
 		.option('--json', 'Print the comparison as JSON')
 		.option('--seed <n>', `Seed for the paired bootstrap (default ${DEFAULT_EVAL_SEED})`)
+}
+
+/**
+ * `namzu eval compare <a.json> <b.json>`: two reports written by `--out`,
+ * paired by suite and case id. Exits 0 whatever the answer is; the exit code
+ * of a comparison does not say who won, and a script reads `--json`.
+ */
+async function runCompare(ctx: CommandContext, args: readonly string[]): Promise<number> {
+	const program = compareProgram()
 	try {
 		program.parse([...args], { from: 'user' })
 	} catch (err) {

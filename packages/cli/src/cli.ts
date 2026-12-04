@@ -14,7 +14,9 @@ import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
 import { Command, CommanderError, Option } from 'commander'
+import stringWidth from 'string-width'
 
+import { registerCompletion } from './commands/completion.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
 import {
 	acpCommand,
@@ -411,6 +413,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// Required by Commander 14 so subcommands (doctor) can opt into
 		// passThroughOptions for unparsed argument forwarding.
 		.hook('preAction', async (command, action) => {
+			if (action === completionCommand) return
 			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
 			// `namzu resume <flags>`: the launch options given after the subcommand
 			// are folded into the root's, which is where the launch reads them. A
@@ -585,6 +588,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			}
 		})
 		.enablePositionalOptions(true)
+		.configureHelp({ displayWidth: stringWidth })
 		.exitOverride()
 		.showHelpAfterError(false)
 		.configureOutput({
@@ -1432,6 +1436,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		.description('Show help for a command: namzu help <command> [action...]')
 		.argument('[command]')
 		.argument('[action...]')
+
+	const completionCommand = registerCompletion(program)
 
 	// Default behavior when `namzu` is invoked with no subcommand: launch
 	// the TUI (M3). When stdout is not a TTY (tests, pipes, CI), print a
