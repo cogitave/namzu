@@ -46,8 +46,22 @@ describe('a turn that learned something', () => {
 		const page = await stored(store)
 		expect(page.totalCount).toBe(1)
 		const [entry] = page.entries
-		expect(entry?.title).toBe('ship the invoice job')
+		// The title comes from the record's own content, not from the session's first message.
+		expect(entry?.title).toBe('invoices must never be emailed twice')
 		expect(entry?.tags).toContain(SESSION_MEMORY_TAG)
+	})
+
+	it('titles a record from its first claim, trimmed, never from the task', async () => {
+		const store = new InMemoryMemoryStore()
+		const long = `${'a long claim '.repeat(12)}end`
+		await createMemoryPromoter({ store })(
+			candidate({ task: 'one first message for the whole session', discoveries: [long] }),
+		)
+		const [entry] = (await stored(store)).entries
+		expect(entry?.title).not.toContain('first message')
+		expect(entry?.title.length).toBeLessThanOrEqual(80)
+		expect(entry?.title.endsWith('…')).toBe(true)
+		expect(long.startsWith(entry?.title.slice(0, -1) ?? 'x')).toBe(true)
 	})
 
 	it('writes the requirement into the body, not just a count', async () => {

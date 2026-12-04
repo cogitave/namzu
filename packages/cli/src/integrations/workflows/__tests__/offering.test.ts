@@ -77,12 +77,32 @@ describe('the opt-in rule the model reads', () => {
 			1,
 		)
 		expect(WORKFLOW_TOOL_DESCRIPTION).toContain(
-			'When hypermode is on, that is a standing opt-in for every substantive task',
+			'When hypermode is on, that is a standing opt-in: author and run a workflow for every substantive task',
 		)
 		expect(WORKFLOW_TOOL_DESCRIPTION).toContain(
-			'except that on an unclear request you ask one question first',
+			'work alone only on a conversational or trivial turn',
 		)
+		expect(WORKFLOW_TOOL_DESCRIPTION).not.toContain('you ask one question first')
 		expect(WORKFLOW_TOOL_DESCRIPTION).toContain('saved workflow')
+	})
+
+	it('offers a third path for a task that did not opt in: say what a workflow would cost and ask', () => {
+		expect(WORKFLOW_TOOL_DESCRIPTION).toContain(
+			'roughly what it would cost, and ask whether to run one',
+		)
+	})
+
+	it('has a Hypermode section in the guidance that names the keyword turn and the standing mode', () => {
+		expect(WORKFLOW_AUTHORING_GUIDANCE).toContain('## Hypermode')
+		for (const needle of [
+			'keyword "hypermode"',
+			'author and run a workflow for every substantive task by default',
+			'token cost is not a constraint',
+			'one per phase',
+			'Work alone only on a conversational turn or a trivial mechanical edit',
+			'hypermode is off, the opt-in rule in the tool description applies again',
+		])
+			expect(WORKFLOW_AUTHORING_GUIDANCE.replace(/\n\s+/g, ' ')).toContain(needle)
 	})
 
 	it('sends a status question to the run’s state, not to the launch receipt', () => {

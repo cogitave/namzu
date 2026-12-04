@@ -263,6 +263,7 @@ import { ProviderNameContext } from './provider-name-context.js'
 import { quickEntryReadyToSend } from './quick-entry-ready.js'
 import { RecordingReview } from './record-review.js'
 import { RenameConversationDialog } from './rename-conversation-dialog.js'
+import { createReplaceHold } from './replace-hold.js'
 import { RestoreSkeleton } from './restore-skeleton.js'
 import { retryableReply } from './retry-reply.js'
 import { NEW_SCHEDULE_PROMPT } from './schedule-model.js'
@@ -430,6 +431,25 @@ export function App({
 			mounted.current = false
 		}
 	}, [])
+	// True while an older tab is being closed by a flow that put another conversation in front: the
+	// pane is held still until the host answers, and a box shown before then would lose what is typed.
+	const [replacingTabs, setReplacingTabs] = useState(false)
+	// A close that never settles must not leave a dead box, so each hold also ends on its own after ten
+	// seconds, and every hold ends when the pane unmounts (the page and its box go with it).
+	const replaceHold = useRef(
+		createReplaceHold({
+			onChange: setReplacingTabs,
+			after: (fn, ms) => {
+				const timer = window.setTimeout(fn, ms)
+				return () => window.clearTimeout(timer)
+			},
+			limitMs: 10_000,
+		}),
+	)
+	useEffect(() => {
+		const hold = replaceHold.current
+		return () => hold.release()
+	}, [])
 	const computerIds = computerWorkspaceIds(`${windowId}-${group.id}`)
 	const paneRoot = useRef<HTMLElement>(null)
 	const context = useRef({ group, focused, frozen })
@@ -491,10 +511,15 @@ export function App({
 							updatedAt: row.updatedAt,
 						})
 			setLists((previous) => {
-				const next = new Map(previous)
-				for (const [index, target] of targets.entries())
-					next.set(target.id, results[index]?.status === 'fulfilled' ? 'listed' : 'failed')
-				return next
+				let next: Map<string, ListOutcome> | undefined
+				for (const [index, target] of targets.entries()) {
+					const outcome = results[index]?.status === 'fulfilled' ? 'listed' : 'failed'
+					if (previous.get(target.id) === outcome) continue
+					next ??= new Map(previous)
+					next.set(target.id, outcome)
+				}
+				// An outcome already recorded is not a change; a new map would render again.
+				return next ?? previous
 			})
 		},
 		[],
@@ -2297,6 +2322,8 @@ export function App({
 	}, [])
 	const act = useCallback(
 		async (action: () => Promise<unknown>) => {
+			// A key pressed while a replaced tab is still closing is acted on once the pane has settled.
+			if (replaceHold.current.held()) await replaceHold.current.settled()
 			if (context.current.frozen) return
 			harnessChoiceFailure.current = null
 			setError('')
@@ -2963,8 +2990,10 @@ export function App({
 	// One flow retires a tab at a time, and a tab the pane no longer holds is never asked about: the
 	// host refuses a read for a conversation that is not in this window.
 	const retiringTabs = useRef(new Set<string>())
+	// The tab a flow is reading or closing, and the flow that has it, so an overlapping flow waits for it.
+	const retiringFlights = useRef(new Map<string, Promise<unknown>>())
 	const retireTabs = useCallback(
-		(stale: readonly string[], groupId: string) => {
+		(stale: readonly string[], groupId: string, settle?: boolean) => {
 			const unsent = api.unsentOfTab?.bind(api)
 			return retireStaleTabs({
 				stale,
@@ -2974,11 +3003,23 @@ export function App({
 					...(unsent ? { unsent } : {}),
 				},
 				retiring: retiringTabs.current,
+				inFlight: retiringFlights.current,
 				holds: (id) => context.current.group.tabs.includes(id),
 				close: (tabId) => onAction({ kind: 'close', groupId, tabId }),
+				...(settle ? { settle } : {}),
 			})
 		},
 		[api, onAction],
+	)
+	// Every flow that closes the tabs a conversation replaces goes through here: the box and the keys
+	// stay held until those closes have settled (never awaited, since a flow may be inside an operation
+	// that the close itself waits for).
+	const retireTabsHeld = useCallback(
+		(stale: readonly string[], groupId: string) => {
+			if (stale.length === 0) return
+			replaceHold.current.run(retireTabs(stale, groupId, true))
+		},
+		[retireTabs],
 	)
 	const newConversation = useCallback(async () => {
 		abandonTabRestore()
@@ -3014,7 +3055,10 @@ export function App({
 						context.current.group.tabs,
 						catalogueRows.current.conversations,
 					)
-					void retireTabs(stale, groupId)
+					// A close waits for the operation that asked for it before it holds the pane still, so it
+					// cannot be waited for here. The composer stays off until it has landed instead: it would
+					// otherwise take the first words typed and lose them to the pane being held.
+					retireTabsHeld(stale, groupId)
 				}
 				setSessionId(view.id)
 				// "New skill" starts here with its request in the box, ready to send.
@@ -3040,7 +3084,7 @@ export function App({
 		} finally {
 			if (generation === navigation.current) setLoading(false)
 		}
-	}, [projects, projectId, updateProject, abandonTabRestore, api, retireTabs])
+	}, [projects, projectId, updateProject, abandonTabRestore, api, retireTabsHeld])
 
 	const selectHarness = async (engine: HarnessView['selected']) => {
 		if (
@@ -3183,9 +3227,9 @@ export function App({
 				context.current.group.tabs,
 				catalogueRows.current.conversations,
 			)
-			await retireTabs(stale, pane.id)
+			retireTabsHeld(stale, pane.id)
 		},
-		[retireTabs, onAction],
+		[retireTabsHeld, onAction],
 	)
 	const draftFlights = useRef(new Map<string, Promise<string>>())
 	const createProjectDraft = useCallback(
@@ -3493,7 +3537,7 @@ export function App({
 					]
 					// An older tab that holds an unsent draft or attachments stays open.
 					const groupId = context.current.group.id
-					void retireTabs(stale, groupId)
+					retireTabsHeld(stale, groupId)
 				}
 				closedTabs.current.delete(view.id)
 				setPalScreen(undefined)
@@ -3684,7 +3728,7 @@ export function App({
 			windowId,
 			savedSettings.refresh,
 			attached.reload,
-			retireTabs,
+			retireTabsHeld,
 		],
 	)
 	useEffect(() => {
@@ -6190,6 +6234,13 @@ export function App({
 					conversations,
 				})
 	const runTabChord = (chord: TabChord): boolean => {
+		if (replaceHold.current.held()) {
+			// Queued, not dropped: it runs when the pane settles, against the pane as it is then.
+			void replaceHold.current.settled().then(() => {
+				if (mounted.current) runTabChordRef.current(chord)
+			})
+			return true
+		}
 		if (context.current.frozen || loading) return false
 		const stripIds = chordIds()
 		const at = stripIds.indexOf(frontTabId)
@@ -8495,6 +8546,7 @@ export function App({
 								draftDisabled={
 									loading ||
 									restoringTabs ||
+									replacingTabs ||
 									frozen ||
 									Boolean(group.activeTabId && group.activeTabId !== sessionId)
 								}

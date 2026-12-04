@@ -13,8 +13,10 @@
  *
  * - **It never runs on the conversation's own model.** When the side route
  *   falls back to the main model, or there is no side model, the batch is
- *   written by the screened promoter exactly as before. A memory job must not
- *   spend the large model's tokens or repeat a refusal.
+ *   held: the claims stay in the inbox until a small model can be named, and
+ *   nothing is written meanwhile. A memory job must not spend the large
+ *   model's tokens or repeat a refusal, and a record per turn made without
+ *   a model to judge it only piled up.
  * - **The model proposes, code decides.** The reply is strict JSON; every op
  *   is checked here: a target must be one of that claim's neighbours and
  *   written by a past turn (what a person or the assistant chose to save is
@@ -65,13 +67,10 @@ const NOTE_FIELD_MAX = 200
 const KNOWLEDGE_TAG = 'knowledge:'
 const SUPERSEDES_TAG = 'supersedes:'
 
-export type CurateFallback =
-	| 'no side model'
-	| 'main route'
-	| 'timeout'
-	| 'invalid'
-	| 'error'
-	| 'unanswered'
+/** Why claims are held in the inbox instead of curated. */
+export type CurateWait = 'no side model' | 'main route'
+
+export type CurateFallback = CurateWait | 'timeout' | 'invalid' | 'error' | 'unanswered'
 
 /** Why an op did nothing, or what it did. Codes, never text. */
 export type OpCode =
@@ -92,7 +91,7 @@ export type OpCode =
 
 export interface CurationLogEntry {
 	readonly at: number
-	/** `add`, `update`, `supersede`, `noop`, `reject`, or `fallback` for a claim set written as before. */
+	/** `add`, `update`, `supersede`, `noop`, `reject`, `fallback` for a claim set written as before, or `wait` for claims held until a small model can be named (logged once per process). */
 	readonly op: string
 	/** Memory ids the op touched. */
 	readonly ids: readonly string[]
@@ -132,6 +131,8 @@ export interface CurateResult {
 	/** One line per change, for the transcript: `Remembered: …`, `Updated: …`, `Replaced: … → …`. */
 	readonly lines: readonly string[]
 	readonly engine: 'side model' | 'fallback'
+	/** Set when no small model could be asked: nothing was written and the batch must stay in the inbox. */
+	readonly waiting?: CurateWait
 }
 
 /** A related record as the model sees it: never its body. */
@@ -381,6 +382,7 @@ type Applied = {
 export class MemoryCurator {
 	readonly #deps: CuratorDeps
 	readonly #now: () => number
+	#waitLogged = false
 
 	constructor(deps: CuratorDeps) {
 		this.#deps = deps
@@ -389,6 +391,22 @@ export class MemoryCurator {
 
 	#log(entry: Omit<CurationLogEntry, 'at'>): void {
 		this.#deps.log?.({ at: this.#now(), ...entry })
+	}
+
+	/** Claims that cannot be curated yet. Written nowhere; the first time in a process it is logged. */
+	#wait(reason: CurateWait, started: number): CurateResult {
+		if (!this.#waitLogged) {
+			this.#waitLogged = true
+			this.#log({
+				op: 'wait',
+				ids: [],
+				reason,
+				engine: 'fallback',
+				latencyMs: Math.max(0, this.#now() - started),
+				outcome: 'skipped',
+			})
+		}
+		return { lines: [], engine: 'fallback', waiting: reason }
 	}
 
 	/** Write each claim set as the screened promoter would. */
@@ -450,10 +468,7 @@ export class MemoryCurator {
 		const usable = candidates.filter(holdsClaims)
 		if (usable.length === 0) return { lines: [], engine: 'fallback' }
 		const side = this.#deps.sideModel()
-		if (!side) {
-			await this.#fallback(usable, 'no side model', started)
-			return { lines: [], engine: 'fallback' }
-		}
+		if (!side) return this.#wait('no side model', started)
 
 		const controller = new AbortController()
 		let timedOut = false
@@ -473,6 +488,7 @@ export class MemoryCurator {
 		let reply: string | undefined
 		let neighbours: readonly (readonly Neighbour[])[] = []
 		let fallback: CurateFallback | undefined
+		let waiting: CurateWait | undefined
 		try {
 			const work = (async () => {
 				const route = await side.route(context.sessionId, controller.signal)
@@ -491,7 +507,7 @@ export class MemoryCurator {
 			// A store failure while reading neighbours is the store's, not the model's.
 			work.catch(() => {})
 			const outcome = await Promise.race([work, deadline])
-			if (outcome === 'main route') fallback = 'main route'
+			if (outcome === 'main route') waiting = 'main route'
 			else if (outcome === 'deadline' || timedOut) fallback = 'timeout'
 			else if (outcome === undefined) fallback = 'error'
 			else reply = outcome
@@ -501,6 +517,8 @@ export class MemoryCurator {
 			if (timer) clearTimeout(timer)
 			context.signal?.removeEventListener('abort', onAbort)
 		}
+
+		if (waiting !== undefined) return this.#wait(waiting, started)
 
 		const ops = reply === undefined ? undefined : parseOps(reply, usable.length)
 		if (fallback === undefined && ops === undefined) fallback = 'invalid'

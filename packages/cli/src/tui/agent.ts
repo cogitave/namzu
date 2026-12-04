@@ -242,7 +242,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { WorktreeHookHost } from '@namzu/sdk'
+import type { ToolFacts, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -817,6 +817,8 @@ export type AgentEvent =
 			readonly shell?: import('./shell-cell.js').ShellOutput
 			/** The model named a tool that does not exist; nothing was done. */
 			readonly unknownTool?: true
+			/** What the person answered to a question call, as the tool reported it (see `answered-questions.ts`). */
+			readonly questions?: Extract<ToolFacts, { readonly kind: 'questions' }>
 	  }
 	/**
 	 * The model thinking, for the live region only. `text` is a delta;
@@ -1147,7 +1149,13 @@ export type ScreenPermissionFn = (request: ScreenPermissionRequest) => Promise<P
 export type UserQuestion = Extract<
 	Parameters<ResumeHandler>[0],
 	{ type: 'user_question' }
->['question']
+>['question'] & {
+	/**
+	 * The model asked this through `ask_user_question`, so the person may talk it
+	 * over instead of answering. Absent on the host's own yes/no screens.
+	 */
+	readonly discussable?: true
+}
 
 /**
  * What the operator did with a question. `skip` is "did not answer" — the
@@ -1171,6 +1179,8 @@ export type QuestionAnswer =
 			}[]
 	  }
 	| { readonly kind: 'skip' }
+	/** The person chose to talk the question over; nothing is picked and nothing is assumed. */
+	| { readonly kind: 'discuss' }
 	| { readonly kind: 'abort' }
 
 /**
@@ -1579,6 +1589,14 @@ export interface AgentSession {
 	 * them, in which case no such request is made.
 	 */
 	readonly sideModel?: SideModel
+	/**
+	 * Claims a turn learned that wait in the inbox because no small model can
+	 * be asked, and why; undefined when none wait. `/memory` says so. Absent
+	 * when `memory.curation` is off.
+	 */
+	readonly memoryWaiting?: () => Promise<
+		{ readonly count: number; readonly reason: 'no side model' | 'main route' } | undefined
+	>
 	/**
 	 * What the small model curated from a turn's learning, off the turn: one
 	 * line per change (`Remembered: …`, `Updated: …`, `Replaced: … → …`).
@@ -2709,10 +2727,18 @@ export function eagerToolsWithDelegation(
 /** True when this turn is, or is about to be, working with delegated work. */
 export function delegationIsBusy(state: {
 	readonly hypermode: boolean
+	/**
+	 * The operator's message armed the hypermode or `workflow` keyword: the turn
+	 * opted into the `workflow` tool, so its schema is in the request and not
+	 * behind a search the model might skip.
+	 */
+	readonly keyword?: boolean
 	readonly liveAgents: number
 	readonly runningWorkflows: number
 }): boolean {
-	return state.hypermode || state.liveAgents > 0 || state.runningWorkflows > 0
+	return (
+		state.hypermode || state.keyword === true || state.liveAgents > 0 || state.runningWorkflows > 0
+	)
 }
 
 /**
@@ -5625,7 +5651,7 @@ export async function createAgentSession(
 			if (request.type !== 'user_question') return { action: 'continue' }
 			const ask = currentOnQuestion
 			if (!ask) return { action: 'continue' }
-			const answer = await ask(request.question)
+			const answer = await ask({ ...request.question, discussable: true })
 			switch (answer.kind) {
 				case 'answer':
 					return {
@@ -5645,6 +5671,13 @@ export async function createAgentSession(
 					}
 				case 'abort':
 					return { action: 'abort', reason: 'The user declined to answer.' }
+				case 'discuss':
+					return {
+						action: 'answer_question',
+						selectedOptionIds: [],
+						discuss: true,
+						questionId: request.question.questionId,
+					}
 				default:
 					return { action: 'continue' }
 			}
@@ -7610,6 +7643,12 @@ export async function createAgentSession(
 		...(sideModel ? { sideModel } : {}),
 		...(curation
 			? {
+					memoryWaiting: async () => {
+						const reason = curation.waiting
+						if (reason === undefined) return undefined
+						const count = (await memoryInbox.pending()).length
+						return count > 0 ? { count, reason } : undefined
+					},
 					memoryCuration: {
 						subscribe: (listener: (lines: readonly string[]) => void) => {
 							curationListeners.add(listener)
@@ -8043,6 +8082,7 @@ export async function createAgentSession(
 					// so it never spends a search to read a status or wait for a result.
 					const delegationBusy = delegationIsBusy({
 						hypermode: opts?.hypermode === true,
+						keyword: opts?.workflow === true || opts?.workflowGuidance === true,
 						liveAgents: subagentRuntime?.liveChildSessionIds().size ?? 0,
 						// Owners are read against every run (ownedBy forgets a run the
 						// registry no longer holds), then narrowed to the ones still running.
@@ -10790,6 +10830,7 @@ export function toAgentEvent(
 					? { unknownTool: true as const }
 					: {}),
 				...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+				...(event.facts?.kind === 'questions' ? { questions: event.facts } : {}),
 				...(view.kind === 'generic' && view.visibility === 'hidden' ? { hidden: true } : {}),
 				...(event.isError && view.kind === 'generic' && view.outcome === 'cancelled'
 					? { cancelled: true }
