@@ -164,7 +164,7 @@ colour off (`NO_COLOR`, `FORCE_COLOR=0`, `TERM=dumb`) there is nothing to
 sweep, so the word is bold and underlined, and the row still says everything. After you send, a line under
 your message in the transcript names what it carried —
 `Hypermode is on for this reply: Namzu may use workflows.` — and the queue line names armed
-triggers of queued messages (`⏎ 1 message queued — sending when ready · save as skill`). The footer keeps showing the session's own effort (and `· hypermode` after it while the standing mode is on): a
+triggers of queued messages (`⏎ 1 message queued — sending when ready · save as skill`). The footer keeps showing the session's own effort and never names the mode: a
 one-turn max-effort pin does not change it.
 
 ## Keys
