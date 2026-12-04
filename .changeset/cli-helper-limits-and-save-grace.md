@@ -1,5 +1,0 @@
----
-'@namzu/cli': minor
----
-
-A helper can have limits of its own, and a scheduled run's helpers get a chance to save before they are stopped. The `Agent` tool takes optional `token_budget` and `timeout_ms` for the helper it starts; a value above what the parent turn has left is refused with one sentence that gives the amount left, and the helper's spend still counts in the parent's run record. When a scheduled run's turn is stopping (its time limit or its token budget), helpers still working are told to commit or write what they have and get a grace before they are cancelled with every command they started; `namzu schedule add` and `edit` take `--save-grace <time>` (default 30 seconds, `0` cancels at once). The grace sits inside the job's `--timeout`: the run's turn now stops one grace sooner than before, at most a quarter of the timeout, so a job that opens no helpers ends its turn up to 30 seconds earlier unless it sets `--save-grace 0`. Nothing else changes for existing jobs, and interactive sessions cancel helpers at once as before.
