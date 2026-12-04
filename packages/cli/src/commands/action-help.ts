@@ -7,6 +7,12 @@
  * words itself and the area's own parsing stays as it is.
  */
 
+import {
+	choiceDisplayText,
+	choiceDisplayWidth,
+	wrapChoiceText,
+} from '../tui/terminal-choice-text.js'
+
 export interface ActionFlag {
 	/** The flag as a person types it, with its value: `--when <spec>` or `-s, --scope <user|project>`. */
 	readonly flag: string
@@ -42,14 +48,13 @@ function usageLine(area: string, action: ActionHelp): string {
 /** The help for one action: usage, what it does, its flags, one example. */
 export function renderActionHelp(area: string, action: ActionHelp): string {
 	const rows = [...(action.flags ?? []), HELP_FLAG]
-	const width = Math.max(...rows.map((r) => r.flag.length))
 	return [
 		usageLine(area, action),
 		'',
 		action.summary,
 		'',
 		'Options:',
-		...rows.map((r) => `  ${r.flag.padEnd(width)}  ${r.description}`),
+		...renderHelpRows(rows.map(({ flag, description }) => [flag, description])),
 		'',
 		'Example:',
 		`  ${action.example}`,
@@ -58,9 +63,31 @@ export function renderActionHelp(area: string, action: ActionHelp): string {
 	].join('\n')
 }
 
-function listing(rows: readonly (readonly [string, string])[]): string[] {
-	const width = Math.max(...rows.map(([head]) => head.length))
-	return rows.map(([head, text]) => `  ${head.padEnd(width)}  ${text}`)
+export function renderHelpRows(
+	rows: readonly (readonly [string, string])[],
+	columns = process.stdout.columns,
+): string[] {
+	const width = Math.max(0, ...rows.map(([head]) => choiceDisplayWidth(head)))
+	if (columns === undefined) {
+		return rows.map(([head, text]) => {
+			const label = choiceDisplayText(head)
+			const continuation = ' '.repeat(width + 4)
+			return `  ${label}${' '.repeat(width - choiceDisplayWidth(label) + 2)}${text.replaceAll('\n', `\n${continuation}`)}`
+		})
+	}
+	if (columns < 10)
+		return rows.flatMap(([head, text]) => wrapChoiceText(`${head} ${text}`, columns))
+	const labelWidth = Math.min(width, Math.floor(columns / 2) - 2)
+	const start = labelWidth + 4
+	return rows.flatMap(([head, text]) => {
+		const labels = wrapChoiceText(head, labelWidth)
+		const descriptions = wrapChoiceText(text, columns - start)
+		return Array.from({ length: Math.max(labels.length, descriptions.length) }, (_, index) => {
+			const label = labels[index] ?? ''
+			const description = descriptions[index] ?? ''
+			return `  ${label}${' '.repeat(labelWidth - choiceDisplayWidth(label) + 2)}${description}`.trimEnd()
+		})
+	})
 }
 
 /** One line per action, for the end of an area's own help. */
@@ -69,7 +96,12 @@ export function renderActionIndex(area: string, actions: readonly ActionHelp[]):
 		[...a.path, ...(a.operands ? [a.operands] : [])].join(' '),
 		a.summary,
 	])
-	return ['Actions:', ...listing(rows), '', `namzu ${area} <action> --help for details.`].join('\n')
+	return [
+		'Actions:',
+		...renderHelpRows(rows),
+		'',
+		`namzu ${area} <action> --help for details.`,
+	].join('\n')
 }
 
 /** The actions under a group word (`service`), for `namzu schedule service --help`. */
@@ -84,7 +116,7 @@ function renderGroup(area: string, group: string, actions: readonly ActionHelp[]
 		`namzu ${area} ${group} <action>`,
 		'',
 		'Actions:',
-		...listing(rows),
+		...renderHelpRows(rows),
 		'',
 		`namzu ${area} ${group} <action> --help for details.`,
 	].join('\n')

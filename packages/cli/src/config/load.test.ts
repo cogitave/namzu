@@ -1726,3 +1726,30 @@ describe('tui.editorMode', () => {
 		})
 	})
 })
+
+describe('strict file validation', () => {
+	it('validates managed settings before allowing an environment override', () => {
+		const home = userConfig('unknownUserSetting: true')
+		const cwd = makeTempDir('namzu-cwd-')
+		const managedPath = join(cwd, 'managed.json')
+		writeFileSync(managedPath, '{"quiet":true,"unrecognized":42}')
+		const opts = { home, cwd, managedPath, env: { NAMZU_QUIET: '0' }, ignoreUserConfig: true }
+		expect(loadConfig(opts).quiet).toBe(true)
+		expect(() => loadConfig({ ...opts, strictConfig: true })).toThrow(
+			expect.objectContaining({
+				source: expect.objectContaining({ path: managedPath }),
+				settingPath: 'unrecognized',
+			}),
+		)
+	})
+
+	it('validates a shared server file before checking server approvals', () => {
+		const home = makeTempDir('namzu-home-')
+		const cwd = makeTempDir('namzu-cwd-')
+		const path = join(cwd, '.mcp.json')
+		writeFileSync(path, '{"mcpServers":{"demo":{"command":"demo","argz":[]}}}')
+		expect(() => loadConfig({ home, cwd, env: {}, strictConfig: true })).toThrow(
+			expect.objectContaining({ path, message: expect.stringContaining('argz') }),
+		)
+	})
+})

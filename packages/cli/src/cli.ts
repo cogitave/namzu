@@ -54,6 +54,7 @@ import {
 import { registerCommandOrLazy } from './commands/registry.js'
 import type { CommandContext } from './commands/types.js'
 import type { ConfigDebugSnapshot } from './config/debug.js'
+import { type ConfigFilePolicy, configFilePolicy } from './config/file-policy.js'
 import { hookSwitch } from './config/hook-layers.js'
 import type { LaunchSettingsLayer, loadConfigWithProvenance } from './config/load.js'
 import { positiveTokenCount, readModelLaunchEnvironment } from './config/model-environment.js'
@@ -444,12 +445,26 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				settings?: string
 				debugFile?: string
 			}>()
-			const layers = runtime().launchLayersFor(launchValues)
-			if ('error' in layers)
+			if (action.name() === 'exec' && !asksForHelp(helpArgv)) {
+				try {
+					const { strictConfig, ignoreUserConfig } = runtime().parseExecFlags(action.args)
+					execConfig.strictConfig = strictConfig
+					execConfig.ignoreUserConfig = ignoreUserConfig
+				} catch {
+					// The exec handler reports argument errors in the requested output mode.
+				}
+			}
+			const layers = runtime().launchLayersFor({ ...launchValues, ...execConfig })
+			if ('error' in layers) {
+				if (execConfig.strictConfig)
+					throw new rt.ConfigLoadError(launchValues.settings ?? '--settings', layers.error, {
+						complete: true,
+					})
 				return command.error(layers.error, {
 					exitCode: EX_USAGE,
 					code: 'commander.invalidArgument',
 				})
+			}
 			launchLayers = layers.layers
 			if (launchValues.debugFile !== undefined) {
 				try {
@@ -570,6 +585,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						worktreeNotice,
 					)
 				} catch (cause) {
+					if (
+						execConfig.strictConfig &&
+						(cause instanceof rt.ConfigLoadError || cause instanceof rt.ConfigValueError)
+					)
+						throw cause
 					command.error(cause instanceof Error ? cause.message : String(cause), {
 						exitCode: EX_USAGE,
 						code: 'commander.invalidArgument',
@@ -672,6 +692,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	/** The worktree `-p`/`exec --worktree` ran in, and the folder to go back to. */
 	let printWorktree: import('./integrations/worktrees/launch.js').LaunchWorktree | undefined
 	let printCwdBefore: string | undefined
+	const execConfig: ConfigFilePolicy = {}
 	let launchLayers: readonly LaunchSettingsLayer[] = []
 	const selectedConfigOpts = (
 		cwd?: string,
@@ -1504,7 +1525,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				code: 'commander.unknownCommand',
 			})
 		}
-		await program.parseAsync(argv, { from: 'node' })
+		await configFilePolicy.run(execConfig, () => program.parseAsync(argv, { from: 'node' }))
 		return exitCode
 	} catch (err) {
 		if (err instanceof CommanderError) {

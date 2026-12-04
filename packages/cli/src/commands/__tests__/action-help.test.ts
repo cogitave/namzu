@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { choiceDisplayWidth } from '../../tui/terminal-choice-text.js'
 import { type ActionHelp, flagNames, renderActionHelp, resolveActionHelp } from '../action-help.js'
 import { archiveCommand } from '../archive.js'
 import { createAuthCommand } from '../auth.js'
@@ -184,4 +185,31 @@ describe('declared flags run through the real parsers', () => {
 				expect('error' in parsed ? parsed.error : undefined, `github: ${name}`).toBeUndefined()
 			}
 	})
+})
+
+it.each([32, 100])('aligns Unicode help columns at %i cells', (columns) => {
+	const saved = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+	Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+	try {
+		const help = renderActionHelp('config', {
+			path: ['show'],
+			summary: 'Show settings.',
+			example: 'namzu config show',
+			flags: [
+				{ flag: '--yer <İstanbul>', description: 'Marker for a city and several more words.' },
+				{ flag: '--yer <🏳️‍🌈>', description: 'Marker for an emoji.' },
+				{ flag: '--yer <東京>', description: 'Marker for wide letters.' },
+			],
+		})
+		const options = help.split('Options:\n')[1]?.split('\n\n')[0]?.split('\n') ?? []
+		const starts = options
+			.filter((row) => row.includes('Marker'))
+			.map((row) => choiceDisplayWidth(row.split('Marker')[0] ?? ''))
+		expect(starts).toHaveLength(3)
+		expect(new Set(starts).size).toBe(1)
+		expect(options.every((row) => choiceDisplayWidth(row) <= columns)).toBe(true)
+	} finally {
+		if (saved) Object.defineProperty(process.stdout, 'columns', saved)
+		else Reflect.deleteProperty(process.stdout, 'columns')
+	}
 })
