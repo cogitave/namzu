@@ -480,6 +480,7 @@ import {
 	recordAccountBound,
 } from '../integrations/sessions/store.js'
 import { createTaskContextStep } from '../integrations/sessions/task-context.js'
+import { closeTurnWithoutCheckpoint } from '../integrations/sessions/uncheckpointed-turn.js'
 import { parseSmallModel } from '../integrations/small-model/route.js'
 import { type SideModel, createSideModel } from '../integrations/small-model/side-model.js'
 import { buildSessionCostTool, fileLogBytes } from '../integrations/spend/session-cost.js'
@@ -2251,6 +2252,13 @@ export interface AgentSession {
 		reason: string,
 		options?: { readonly withdrawMessages?: boolean },
 	): Promise<void>
+	/**
+	 * Close this conversation's `interrupted` turn when it never reached a
+	 * checkpoint, so a headless caller can start its next turn without a
+	 * terminal. `false`: the turn has a checkpoint (or the session keeps none),
+	 * and nothing was closed.
+	 */
+	closeUncheckpointedTurn?(turnId: TurnId): Promise<boolean>
 	/**
 	 * Cancel and settle live sends, compactions and durable resumes, then release
 	 * what the session holds — today, the external tool servers.
@@ -8946,6 +8954,31 @@ export async function createAgentSession(
 					...(options.conversationSessions ? { index: options.conversationSessions.index } : {}),
 				})
 			}),
+		...(options.ephemeral
+			? {}
+			: {
+					closeUncheckpointedTurn: (turnId: TurnId) =>
+						operations.promise(undefined, async () => {
+							const log = DiskSessionLog.at(paths, { sessionId: scope.sessionId })
+							return closeTurnWithoutCheckpoint({
+								log,
+								store: new DiskSessionCheckpointStore({
+									paths,
+									log: sessionLogCheckpointView(log),
+									...(log.locator ? { session: log.locator } : {}),
+								}),
+								scope,
+								turnId,
+								abandon: (id, reason) =>
+									abandonTurn(scope.sessionId, id, reason, {
+										log,
+										...(options.conversationSessions
+											? { index: options.conversationSessions.index }
+											: {}),
+									}),
+							})
+						}),
+				}),
 	}
 	const watched = learningFeed ? withSessionLearningFeed(agentSession, learningFeed) : agentSession
 	// Learning by itself: the person's own conversation, never an ephemeral one.
