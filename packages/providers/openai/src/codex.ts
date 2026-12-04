@@ -264,6 +264,8 @@ export function toCodexInput(
 	messages: ChatCompletionParams['messages'],
 	targetRoute: ProviderRoute,
 	openingSystemRun = messages.findIndex((message) => message.role !== 'system'),
+	/** The role a system message after the opening run is sent as. */
+	laterSystemRole: 'developer' | 'user' = 'developer',
 ): ResponseInputItem[] {
 	const input: ResponseInputItem[] = []
 	const opening = openingSystemRun < 0 ? messages.length : openingSystemRun
@@ -271,7 +273,7 @@ export function toCodexInput(
 		if (message.role === 'system') {
 			// The opening run is `instructions`; a later one keeps its place.
 			if (at >= opening && message.content) {
-				input.push({ type: 'message', role: 'developer', content: message.content })
+				input.push({ type: 'message', role: laterSystemRole, content: message.content })
 			}
 			continue
 		}
@@ -425,14 +427,13 @@ function buildRequest(
 	// where they were, as developer messages in the input.
 	let openingRun = 0
 	while (params.messages[openingRun]?.role === 'system') openingRun++
-	// After the backend refused the new shape, every system message goes back
-	// into `instructions` and none is sent as a developer item.
-	if (downgrade.legacyShape) openingRun = params.messages.length
-	const instructions = (
-		downgrade.legacyShape
-			? params.messages.filter((message) => message.role === 'system')
-			: params.messages.slice(0, openingRun)
-	)
+	// What the backend refused of the newer shape changes only the field it
+	// named; it never moves text into `instructions`. A changing preamble
+	// joined into `instructions` sits in front of the whole input, so the
+	// next request shared nothing with it past the tools. A refused
+	// `developer` item is sent as a `user` item in the same place instead.
+	const instructions = params.messages
+		.slice(0, openingRun)
 		.map((message) => message.content)
 		.join('\n\n')
 	const request = {
@@ -440,7 +441,12 @@ function buildRequest(
 		stream: true,
 		store: false,
 		instructions: instructions || undefined,
-		input: toCodexInput(params.messages, targetRoute, openingRun),
+		input: toCodexInput(
+			params.messages,
+			targetRoute,
+			openingRun,
+			downgrade.noDeveloper ? 'user' : 'developer',
+		),
 		// One key for the whole conversation routes every request to the same
 		// cache; without it the backend keys on the request alone.
 		...(params.cacheKey && !downgrade.noCacheKey ? { prompt_cache_key: params.cacheKey } : {}),
@@ -481,38 +487,49 @@ function buildRequest(
 /**
  * What the subscription backend has refused of the newer request shape: the
  * `developer` input item, the `session_id` header, the `prompt_cache_key` body
- * field. Set once for the life of the process, by the one resend that the
- * refusal triggers; later requests go straight to the older shape.
+ * field. Each is recorded only when the refusal named it, for the life of the
+ * process, by the one resend that the refusal triggers; later requests go
+ * straight to the older shape. A refusal that names none of them is not one.
  */
 interface SubscriptionDowngrade {
-	/** All system text joined into `instructions`, no developer items, no `session_id` header. */
-	legacyShape: boolean
-	/** The refusal named `prompt_cache_key`, so it is left off too. */
+	/** Later system messages go as `user` items, in the same place. */
+	noDeveloper: boolean
+	/** The `session_id` header is left off. */
+	noSessionHeader: boolean
+	/** The `prompt_cache_key` body field is left off. */
 	noCacheKey: boolean
 }
 
-const NO_DOWNGRADE: SubscriptionDowngrade = { legacyShape: false, noCacheKey: false }
-const subscriptionDowngrade: SubscriptionDowngrade = { legacyShape: false, noCacheKey: false }
+const NO_DOWNGRADE: SubscriptionDowngrade = {
+	noDeveloper: false,
+	noSessionHeader: false,
+	noCacheKey: false,
+}
+const subscriptionDowngrade: SubscriptionDowngrade = { ...NO_DOWNGRADE }
 
 /** Test seam: forget a downgrade recorded earlier in this process. */
 export function resetSubscriptionDowngrade(): void {
-	subscriptionDowngrade.legacyShape = false
-	subscriptionDowngrade.noCacheKey = false
+	Object.assign(subscriptionDowngrade, NO_DOWNGRADE)
 }
 
-const REFUSED_SHAPE = /\bdeveloper\b|\brole\b|\binput\[\d*\]|session_id|prompt_cache_key/i
-
 /**
- * A bad-request answer that names what the newer shape added. Anything else
- * (a different 400, any other status, a network failure) is not one.
+ * A bad-request answer that names what the newer shape added, by the name of
+ * the field or the role. Anything else (a different 400, a bad image at
+ * `input[3].content`, any other status, a network failure) is not one: taking
+ * it for one drops the cache key or moves the changing guidance for every
+ * later request of the process, and the cache is lost with it.
  */
-function refusedNewShape(error: unknown): { cacheKey: boolean } | undefined {
+function refusedNewShape(error: unknown): Partial<SubscriptionDowngrade> | undefined {
 	if (typeof error !== 'object' || error === null) return undefined
 	const status = (error as { status?: unknown }).status
 	if (!(error instanceof OpenAI.BadRequestError) && status !== 400) return undefined
 	const message = (error as { message?: unknown }).message
-	if (typeof message !== 'string' || !REFUSED_SHAPE.test(message)) return undefined
-	return { cacheKey: /prompt_cache_key/i.test(message) }
+	if (typeof message !== 'string') return undefined
+	const refused: Partial<SubscriptionDowngrade> = {}
+	if (/\bdeveloper\b|input\[\d*\]\.role/i.test(message)) refused.noDeveloper = true
+	if (/session_id/i.test(message)) refused.noSessionHeader = true
+	if (/prompt_cache_key/i.test(message)) refused.noCacheKey = true
+	return Object.keys(refused).length > 0 ? refused : undefined
 }
 
 /**
@@ -701,24 +718,33 @@ export class CodexProvider implements LLMProvider {
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
 			try {
-				stream = await send(built, !subscriptionDowngrade.legacyShape)
+				stream = await send(built, !subscriptionDowngrade.noSessionHeader)
 			} catch (error) {
 				// The backend refusing the newer shape is answered before any
 				// output exists, so one resend in the older shape is safe. It is
 				// remembered, so no later request sends the newer shape and nothing
 				// is resent twice.
-				const refused = subscriptionDowngrade.legacyShape ? undefined : refusedNewShape(error)
+				const refused = refusedNewShape(error)
 				const newShapeSent =
 					built.input !== undefined &&
 					(Boolean(params.cacheKey) ||
 						(Array.isArray(built.input) &&
 							built.input.some((item) => 'role' in item && item.role === 'developer')))
-				if (!refused || !newShapeSent || params.signal?.aborted) throw error
-				subscriptionDowngrade.legacyShape = true
-				if (refused.cacheKey) subscriptionDowngrade.noCacheKey = true
+				// Only what is still being sent can be what was refused.
+				const fresh =
+					refused &&
+					(
+						[
+							'noDeveloper',
+							'noSessionHeader',
+							'noCacheKey',
+						] as const satisfies readonly (keyof SubscriptionDowngrade)[]
+					).filter((key) => refused[key] && !subscriptionDowngrade[key])
+				if (!fresh || fresh.length === 0 || !newShapeSent || params.signal?.aborted) throw error
+				for (const key of fresh) subscriptionDowngrade[key] = true
 				stream = await send(
 					buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade),
-					false,
+					!subscriptionDowngrade.noSessionHeader,
 				)
 			}
 		} catch (error) {

@@ -125,6 +125,24 @@ describe('recalled evidence recorded in the conversation', () => {
 		expect(second?.recordedContext?.[0]?.text).not.toContain('A17')
 	})
 
+	it('says each reading rule once: a later entry leaves out the one an earlier entry holds', async () => {
+		const archive = [candidate('DELTA tracking code: A17', 1, { excerptComplete: true })]
+		const { recall } = fixture(archive)
+		const history: Message[] = [createUserMessage(QUERY)]
+		const first = await recall(context(history))
+		keep(history, first)
+		const rule = (entry: string | undefined) =>
+			(JSON.parse((entry ?? '').split('\n')[1] ?? '{}') as { excerptGuidance?: string })
+				.excerptGuidance
+		expect(rule(first?.recordedContext?.[0]?.text)).toContain('excerptComplete')
+
+		archive.push(candidate('DELTA tracking code: B99', 2, { excerptComplete: true }))
+		history.push(createUserMessage('What was the DELTA tracking code later?'))
+		const second = await recall(context(history))
+		expect(sentLines(second?.recordedContext?.[0]?.text ?? '').map((p) => p.seq)).toEqual([2])
+		expect(rule(second?.recordedContext?.[0]?.text)).toBeUndefined()
+	})
+
 	it('holds at most the session budget, then names further records by address only', async () => {
 		const archive = [candidate(`DELTA tracking code: ${'a'.repeat(300)}`, 1)]
 		const { recall } = fixture(archive, { sessionMaxChars: 2_500 })

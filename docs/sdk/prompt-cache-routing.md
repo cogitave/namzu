@@ -1,12 +1,12 @@
 ---
 type: Reference
-title: Prompt cache routing on the subscription route
-description: How a conversation's requests name one cache and keep their opening bytes identical.
+title: Prompt cache routing and prefix stability
+description: How a conversation's requests name one cache, keep their opening bytes identical, and record where a cache break begins.
 resource: packages/providers/openai/src/codex.ts
 tags: [sdk, providers, cache, codex]
 ---
 
-# Prompt cache routing on the subscription route
+# Prompt cache routing and prefix stability
 
 A provider reuses the start of a request it has already read, but only when the
 next request begins with the same bytes and is sent to the same cache. Two
@@ -70,20 +70,32 @@ request's own runtime-context notes at the end.
 
 ## If the backend refuses the new shape
 
-Whether the subscription backend accepts a `developer`-role item in `input` and
-the `session_id` header is not provable without a live call, so the driver
-guards it. A request that fails with HTTP 400 (the client's bad-request error)
-whose message names the role, `developer`, `input[...]`, `session_id` or
-`prompt_cache_key` is resent once in the previous shape: every system message
-joined into `instructions`, no developer items, no `session_id` header (and no
-`prompt_cache_key` when the message named it). The downgrade is remembered for
-the rest of the process, so later requests go straight to the old shape and
-nothing is resent twice. No other error is retried, and the resend only
-happens when the request itself was refused, before any output streamed. The
-cost of the downgrade is the cache sharing described above, not a failed turn.
+Whether the subscription backend accepts a `developer`-role item in `input`, the
+`session_id` header and `prompt_cache_key` is guarded by one resend. A request
+that fails with HTTP 400 whose message names `developer` (or `input[n].role`),
+`session_id` or `prompt_cache_key` is resent once without exactly the field the
+message named, and that is remembered for the rest of the process. A refused
+`developer` item is sent as a `user` item in the same place; the text is never
+moved into `instructions`, because a changing step note there sits in front of
+the whole input and no later request shares anything with the one before it
+past the tools (the cached count then stays flat while the prompt grows). A 400
+that names none of those (a bad image at `input[3].content`, a context error)
+is not a refusal of the shape and changes nothing. No other error is retried.
 
-Still to confirm against the live backend with one real round trip: that the
-new shape is accepted, so the fallback never needs to fire.
+`codex-conversation-prefix.test.ts` runs a whole tool turn through the loop and
+this driver, once normally and once after a refused `developer` item, and holds
+every request to the one before it.
+
+## Where a cache break began
+
+`token_usage_updated` carries an optional `requestPrefix`: hashes of the model,
+the tools, the leading system text, each message after it, and the settings
+that are not part of the start (effort, speed, tool choice), whether a cache key
+was named, which of those moved since the previous request of the conversation
+(`changed`) and the index of the first earlier message not repeated in place
+(`firstChangedItem`). It holds no content. Read it beside `cachedTokens`: a fall
+in the cached share with an empty `changed` and no `firstChangedItem` is not
+caused by what Namzu sent, and points at the provider's routing.
 
 The turn record already keeps the cached share of each call's prompt tokens
 (`cachedTokens` on the usage and the `cache read tokens` span attribute); read

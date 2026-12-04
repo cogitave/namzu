@@ -540,9 +540,13 @@ export class ToolManager {
 	/**
 	 * Put the tools that were loaded on request after the ones that are loaded
 	 * from the start, in the order they were loaded. A load then extends the
-	 * tools array of the previous request instead of reshaping it, so the
-	 * cached prefix survives it. The order comes from the receipts in the
-	 * history, so a compaction or a resume gives the same one.
+	 * tools array of the previous request instead of reshaping it, so the tools
+	 * the request already had keep their place. It is still a change to the
+	 * tools block, which a provider reads before the system prompt and the
+	 * messages: the request that carries a new tool re-reads those once, and
+	 * only the unchanged start of the tools block is kept. The order comes
+	 * from the receipts in the history, so a compaction or a resume gives the
+	 * same one.
 	 */
 	private loadedLast(tools: ToolDefinition[]): ToolDefinition[] {
 		const order = this.revealOrder()

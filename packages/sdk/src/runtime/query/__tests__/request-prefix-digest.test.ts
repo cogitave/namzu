@@ -1,0 +1,68 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+
+import { createRuntimeContextMessage } from '../../../types/message/index.js'
+import type { Message } from '../../../types/message/index.js'
+import { digestRequestPrefix, resetRequestPrefixDigests } from '../iteration/request-prefix.js'
+
+const system = (content: string): Message => ({ role: 'system', content })
+const user = (content: string): Message => ({ role: 'user', content })
+const note = (content: string) => createRuntimeContextMessage(content, 'step-context')
+
+function digest(
+	messages: Message[],
+	over: Partial<Parameters<typeof digestRequestPrefix>[0]> = {},
+) {
+	return digestRequestPrefix({
+		conversation: 'c1',
+		model: 'm',
+		tools: [{ name: 'a' }],
+		messages,
+		cacheKey: true,
+		params: { effort: 'low' },
+		...over,
+	})
+}
+
+describe('the prefix digest of a request', () => {
+	beforeEach(() => resetRequestPrefixDigests())
+
+	it('has no comparison for the first request and keeps no content', () => {
+		const first = digest([system('standing text'), user('a secret question')])
+		expect(first.changed).toBeUndefined()
+		expect(first.firstChangedItem).toBeUndefined()
+		expect(first.cacheKey).toBe(true)
+		expect(first.items).toHaveLength(6)
+		expect(JSON.stringify(first)).not.toMatch(/secret|standing/)
+	})
+
+	it('says nothing moved when a request only adds to the end and drops its own notes', () => {
+		digest([system('s'), user('q'), note('first note')])
+		const next = digest([system('s'), user('q'), user('more'), note('second note')])
+		expect(next.changed).toEqual([])
+		expect(next.firstChangedItem).toBeUndefined()
+	})
+
+	it('names the first earlier message that was rewritten', () => {
+		digest([system('s'), user('q1'), user('q2'), user('q3')])
+		const next = digest([system('s'), user('q1'), user('q2 changed'), user('q3'), user('q4')])
+		expect(next.firstChangedItem).toBe(1)
+	})
+
+	it('names what moved at the start', () => {
+		digest([system('s'), user('q')])
+		const next = digest([system('s2'), user('q')], {
+			model: 'other',
+			tools: [{ name: 'a' }, { name: 'b' }],
+			params: { effort: 'high' },
+		})
+		expect(next.changed).toEqual(['model', 'tools', 'system', 'params'])
+	})
+
+	it('compares each conversation with its own earlier request', () => {
+		digest([system('s'), user('q')], { conversation: 'one' })
+		digest([system('t'), user('r')], { conversation: 'two' })
+		const again = digest([system('s'), user('q'), user('more')], { conversation: 'one' })
+		expect(again.changed).toEqual([])
+		expect(again.firstChangedItem).toBeUndefined()
+	})
+})
