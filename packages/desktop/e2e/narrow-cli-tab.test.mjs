@@ -6,16 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	dispose,
-	enableTerminalDebug,
-	expect,
-	launch,
-	openModelMore,
-	openProject,
-	repoRoot,
-} from "./harness.mjs";
+import { createWorld, dispose, enableTerminalDebug, expect, launch, openModelMore, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/narrow-20261009");
@@ -100,7 +91,7 @@ async function shot(w, name, text) {
 		mkdirSync(process.env.NARROW_TEXT_DIR, { recursive: true });
 		writeFileSync(join(process.env.NARROW_TEXT_DIR, `${name}.txt`), `${text.join("\n")}\n`);
 	}
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 test(

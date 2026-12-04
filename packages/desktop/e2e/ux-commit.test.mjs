@@ -9,12 +9,12 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
 const SHOTS = resolve(repoRoot, "research/sess-panel-20261117");
 mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 const AUDIT = "I did not run a check: it is a plain text file.";
 
 const git = (cwd, ...args) =>

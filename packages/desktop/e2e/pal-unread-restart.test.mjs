@@ -8,22 +8,13 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED } from "./log-allowlist.mjs";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = join(repoRoot, "research/pal-unread-20261009");
 mkdirSync(SHOTS, { recursive: true });
 
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 const row = (w) => w.page.getByRole("button", { name: /Işık.*Your message is waiting for Işık/ });
 const dot = (w) => w.page.locator(".sidebar-pal-row .sidebar-pal-unread");
 

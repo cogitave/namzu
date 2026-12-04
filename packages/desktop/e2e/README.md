@@ -48,6 +48,14 @@ It was run in WSL under Xvfb, not on the Windows side.
   auto-waiting `expect`, and the per-test timeout catches a real hang.
 - On failure the temp directory is kept and its path printed; `shots/failure.png`
   inside it is the screenshot.
+- **Documentation pictures are opt-in.** The flows that photograph states for a design review
+  (the files that used to write into `research/` or the temp folder on every run) take no picture
+  unless `NAMZU_E2E_PICTURES=1` is set; a picture can outlast the flow it documents on a loaded
+  machine, and a run must not rewrite tracked files. A file's own folder variable (for example
+  `ENGINE_SHOTS`, `NAMZU_UX_OUT`) still works and turns pictures on for that run. The helpers are
+  `picture`, `pictureDir` and `pictureFromBase64` in `harness.mjs`. The failure picture and any
+  picture a test reads or asserts on never go through them. After a run with the switch on, restore
+  tracked folders with `git checkout -- research/`.
 
 ## Logged errors fail a flow
 

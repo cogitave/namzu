@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261010/failed-reply-row");
@@ -65,7 +65,7 @@ async function shots(w, name) {
 		await resize(w, width, height);
 		for (const mode of ["dark", "light"]) {
 			await theme(w, mode);
-			await w.page.screenshot({ path: join(SHOTS, `${name}-${width}-${mode}.png`) });
+			await picture(w.page, { path: join(SHOTS, `${name}-${width}-${mode}.png`) });
 		}
 	}
 	await theme(w, "dark");

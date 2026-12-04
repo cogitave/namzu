@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send, showProvider } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send, showProvider } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/model-switch-20261010");
@@ -86,7 +86,7 @@ async function shot(w, name) {
 	if (!name.startsWith("b-1"))
 		await expect(w.page.getByText("Working").locator("visible=true")).toHaveCount(0, { timeout: T });
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 /** Choose a model in the composer's picker: the provider behind More, then the model. */
