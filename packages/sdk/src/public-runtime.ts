@@ -809,6 +809,7 @@ export {
 	MAX_COMPACTION_SUMMARY_HOOK_CHARS,
 	MAX_LAST_MESSAGE_HOOK_CHARS,
 	createShellHook,
+	shellHookEntryLimitProblem,
 	DEFAULT_SHELL_HOOK_TIMEOUT_MS,
 	definePlugin,
 	frameOperatorHookContext,

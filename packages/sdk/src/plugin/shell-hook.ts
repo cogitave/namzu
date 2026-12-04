@@ -2123,6 +2123,34 @@ export type ShellHookMcpToolCaller = (request: {
 	readonly signal: AbortSignal
 }) => Promise<ShellHookMcpToolAnswer | undefined>
 
+/** The types an entry can have (`type` absent reads as `command`). */
+export type ShellHookHandlerType = 'command' | 'http' | 'prompt' | 'mcp_tool'
+
+/**
+ * Why `entry` may not be registered under `options.handlerTypes` and
+ * `options.matcherForms`, or `undefined` when it may. The wording names what
+ * was refused and which option refused it.
+ */
+export function shellHookEntryLimitProblem(
+	entry: Pick<ShellHookHandler, 'matcher'> & { readonly type?: ShellHookHandlerType },
+	options: Pick<ShellHookOptions, 'handlerTypes' | 'matcherForms'>,
+): string | undefined {
+	const type: ShellHookHandlerType = entry.type ?? 'command'
+	if (options.handlerTypes !== undefined && !options.handlerTypes.includes(type)) {
+		const allowed = options.handlerTypes.length > 0 ? options.handlerTypes.join(', ') : 'none'
+		return `a ${type} hook is refused: this host accepts only ${allowed} hooks (handlerTypes), so the entry was not attached`
+	}
+	if (options.matcherForms === 'names') {
+		const matcher = entry.matcher
+		if (matcher === undefined || matcher.trim() === '' || matcher.trim() === '*') return undefined
+		const parts = matcher.split(/[|,]/).map((part) => part.trim())
+		if (!parts.every((part) => MATCHER_LIST_PART.test(part)) || matcher.includes('.*')) {
+			return `the matcher "${matcher}" is refused: this host accepts only a name, names joined by |, a prefix ending in * (mcp__server__*), empty or * (matcherForms: names), so the entry was not attached`
+		}
+	}
+	return undefined
+}
+
 export interface ShellHookOptions {
 	/** Answers `prompt` hooks. Without it a `prompt` hook is logged and lets the action go ahead. */
 	readonly judge?: ShellHookJudge
@@ -2209,6 +2237,26 @@ export interface ShellHookOptions {
 	 * is read as before.
 	 */
 	readonly restrictVerdicts?: boolean
+	/**
+	 * The entry types this adapter accepts: an allow-list of `command`, `http`,
+	 * `prompt` and `mcp_tool`. An entry of any other type is refused when it is
+	 * registered, before anything is attached, with a refusal that names the
+	 * entry's type and the list (`createShellHook` and `attachShellHooks` throw
+	 * it). For a host that runs untrusted entries and wants no web request, no
+	 * judge call and no tool call to leave from its own process. Absent, every
+	 * type is accepted. An entry with no `type` is a `command`.
+	 */
+	readonly handlerTypes?: readonly ShellHookHandlerType[]
+	/**
+	 * How an entry's `matcher` may be written. `'names'` refuses, when the entry
+	 * is registered, any matcher that is not a plain name list: a name, names
+	 * joined by `|` (or `,`), a prefix ending in `*` (`mcp__server__*`), empty or
+	 * `*`. A regular expression is never compiled or run then, so a pattern that
+	 * backtracks without bound cannot reach the host. The refusal names the
+	 * matcher. Absent, a matcher is read as before (a name list, or a regular
+	 * expression).
+	 */
+	readonly matcherForms?: 'names'
 	/**
 	 * Called when a hook of this adapter ran out its deadline and was ended.
 	 * `hook` is the command, URL or prompt text the entry names.
@@ -2518,6 +2566,8 @@ export function createShellHook(
 	configured: ShellHookHandler,
 	options: ShellHookOptions,
 ): PluginHookDefinition {
+	const refusal = shellHookEntryLimitProblem(configured, options)
+	if (refusal !== undefined) throw new Error(`Shell hook ${event}: ${refusal}`)
 	const log = options.log ?? NOOP_LOGGER
 	const envSlot = nextHookEnvSlot++
 	const eventDefault = options.defaultTimeoutMs?.[event]
@@ -2739,6 +2789,13 @@ export function attachShellHooks(
 			throw new Error(
 				`Shell hook event '${key}' was renamed to '${renamed}'. Rename it in the hooks config.`,
 			)
+		}
+	}
+	// Every entry is checked against the limits first, so a refusal leaves nothing attached.
+	for (const event of SHELL_HOOK_EVENTS) {
+		for (const entry of hooks[event] ?? []) {
+			const refusal = shellHookEntryLimitProblem(entry, options)
+			if (refusal !== undefined) throw new Error(`Shell hook ${event}: ${refusal}`)
 		}
 	}
 	const pluginId = options.pluginId ?? SHELL_HOOKS_PLUGIN_ID
