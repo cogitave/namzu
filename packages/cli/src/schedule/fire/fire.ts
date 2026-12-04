@@ -309,17 +309,27 @@ export async function runFire(
 		return blocked(error instanceof Error ? error.message : String(error))
 	}
 	if (!job) return blocked('the job was removed before the run started')
-	if (job.revision !== args.revision) {
+	// An edit between the claim and this read does not cost the occurrence: the
+	// run goes ahead under the revision now on disk when that revision is active
+	// and still confirmed, and says so in its record. Every other check below
+	// is the one an unmoved job passes, so a paused, unconfirmed or invalid new
+	// revision still blocks.
+	const revisionMoved = job.revision !== args.revision
+	if (job.state !== 'active') {
 		return blocked(
-			`job changed: revision ${job.revision}, the run was claimed for ${args.revision}`,
+			revisionMoved
+				? `job changed: revision ${job.revision}, the run was claimed for ${args.revision}; the job is ${job.state}`
+				: `the job is ${job.state}`,
 		)
 	}
-	if (job.state !== 'active') return blocked(`the job is ${job.state}`)
 	if (!confirmationHolds(job)) {
 		return blocked(
-			`job changed outside namzu since it was confirmed; run namzu schedule confirm ${job.name}`,
+			revisionMoved
+				? `job changed: revision ${job.revision}, the run was claimed for ${args.revision}, and it is not confirmed; run namzu schedule confirm ${job.name}`
+				: `job changed outside namzu since it was confirmed; run namzu schedule confirm ${job.name}`,
 		)
 	}
+	if (revisionMoved) warnings.push(`ran revision ${job.revision}, claimed at ${args.revision}`)
 	const runKind = job.runKind ?? 'agent'
 	if (job.workspace !== undefined && job.workspace !== 'none')
 		return blocked(`the job has an unknown workspace mode: ${String(job.workspace)}`)
