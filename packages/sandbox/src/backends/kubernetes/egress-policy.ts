@@ -515,6 +515,8 @@ export interface KubernetesPermittedHostsParam {
 	readonly name: string
 	/** Its namespace. */
 	readonly namespace: string
+	/** Use the family companion and its ConfigMap's data.families. */
+	readonly families?: boolean
 }
 
 /**
@@ -706,7 +708,9 @@ export class KubernetesPerSandboxEgressConfigError extends Error {
 			| 'labelKey'
 			| 'hostIdentity'
 			| 'permittedHostsParam.name'
-			| 'permittedHostsParam.namespace',
+			| 'permittedHostsParam.namespace'
+			| 'permittedHostsParam.families'
+			| 'narrowing.dnsNames',
 		readonly value: string,
 		reason: string,
 	) {
@@ -816,6 +820,21 @@ export function assertPerSandboxEgressIsUsable(egress: KubernetesEgressConfig | 
 		)
 	}
 	if (permittedHostsParam !== undefined) {
+		const { families } = permittedHostsParam
+		if (families !== undefined && typeof families !== 'boolean') {
+			throw new KubernetesPerSandboxEgressConfigError(
+				'permittedHostsParam.families',
+				String(families),
+				'must be a boolean',
+			)
+		}
+		if (families && !dnsNarrowingIsActive(perSandbox.narrowing?.dnsNames)) {
+			throw new KubernetesPerSandboxEgressConfigError(
+				'narrowing.dnsNames',
+				String(perSandbox.narrowing?.dnsNames),
+				'must enable exact DNS rules because family mode refuses DNS matchPattern',
+			)
+		}
 		for (const field of ['name', 'namespace'] as const) {
 			const value = (permittedHostsParam as Partial<Record<'name' | 'namespace', string>>)[field]
 			if (typeof value !== 'string' || value === '' || value.trim() !== value) {
@@ -1386,7 +1405,7 @@ function dnsNarrowingIsActive(dnsNames: KubernetesCiliumEgressNarrowing['dnsName
 }
 
 /** `dnsNames` reduced to the config it names, or `undefined` when it is off. `true` reduces to every default. */
-function activeDnsNarrowing(
+export function activeDnsNarrowing(
 	dnsNames: KubernetesCiliumEgressNarrowing['dnsNames'],
 ): KubernetesCiliumDnsNarrowing | undefined {
 	if (dnsNames === true) return {}
@@ -1828,11 +1847,11 @@ export function ciliumFqdnEntries(entry: string): readonly Readonly<Record<strin
  * exactly what the `toFQDNs` rule admits, or the half that learns addresses
  * from a lookup never sees one the other half allows.
  */
-function narrowedDnsVisibilityRule(
+export function ciliumDnsEntries(
 	allowedHosts: readonly string[],
 	fallbackNamespace: string,
 	dnsNames: KubernetesCiliumDnsNarrowing,
-): Readonly<Record<string, unknown>> {
+): readonly ({ matchName: string } | { matchPattern: string })[] {
 	const namespace = dnsNames.namespace ?? fallbackNamespace
 	const clusterDomain = dnsNames.clusterDomain ?? 'cluster.local'
 	const suffixes = [
@@ -1841,7 +1860,7 @@ function narrowedDnsVisibilityRule(
 		clusterDomain,
 		...(dnsNames.searchSuffixes ?? []),
 	]
-	const matchNames: Record<string, string>[] = []
+	const matchNames: ({ matchName: string } | { matchPattern: string })[] = []
 	for (const entry of allowedHosts) {
 		// A `.domain` entry resolves through its subdomains as well, so the
 		// DNS proxy has to be allowed to SEE those lookups or `toFQDNs` never
@@ -1862,12 +1881,20 @@ function narrowedDnsVisibilityRule(
 			if (wildcard) matchNames.push({ matchPattern: `*.${host}.${suffix}` })
 		}
 	}
+	return matchNames
+}
+
+function narrowedDnsVisibilityRule(
+	allowedHosts: readonly string[],
+	fallbackNamespace: string,
+	dnsNames: KubernetesCiliumDnsNarrowing,
+): Readonly<Record<string, unknown>> {
 	return {
 		toEndpoints: CILIUM_DNS_VISIBILITY_RULE.toEndpoints,
 		toPorts: [
 			{
 				ports: [{ port: '53', protocol: 'ANY' }],
-				rules: { dns: matchNames },
+				rules: { dns: ciliumDnsEntries(allowedHosts, fallbackNamespace, dnsNames) },
 			},
 		],
 	}

@@ -102,9 +102,11 @@ import {
 	type KubernetesPerSandboxEgressConfig,
 	type KubernetesTranslatedEgressPolicy,
 	PER_SANDBOX_NARROWING_REFUSAL,
+	activeDnsNarrowing,
 	assertHostsFitNarrowing,
 	assertUsableHost,
 	buildCiliumEgressManifest,
+	ciliumDnsEntries,
 	narrowedHostPorts,
 	perSandboxEgressLabelKey,
 	verifyEgressPolicyApplied,
@@ -129,7 +131,6 @@ import {
 	KubernetesAdmissionFenceInertError,
 	KubernetesPermittedHostsError,
 	KubernetesPermittedHostsParamError,
-	type PermittedHosts,
 	assertFenceEnforces,
 	assertPermittedHostsFenceEnforces,
 	assertWithinPermittedHosts,
@@ -278,9 +279,12 @@ export {
  * writer's alone — the canonicalisation, applied before the fence is read and
  * before anything is queued behind a previous call.
  */
-function normalizeHost(entry: string): string {
+function normalizeHost(entry: string, families = false): string {
 	if (typeof entry !== 'string') {
 		throw new KubernetesNetworkPolicyHostError(String(entry), 'is not a string')
+	}
+	if (families && /[^\p{ASCII}]/u.test(entry)) {
+		throw new KubernetesNetworkPolicyHostError(entry, 'family mode requires ASCII hostnames')
 	}
 	const canonical = entry.toLowerCase()
 	assertUsableHost(canonical)
@@ -562,7 +566,9 @@ export function buildPerSandboxPolicySetter(
 		// resolver returns — which are lowercase. Refusing `API.example.com`
 		// on one backend and honouring it on another would be a portability
 		// trap, so it is canonicalised here instead.
-		const hosts = [...(policy?.allowedHosts ?? [])].map(normalizeHost)
+		const hosts = [...(policy?.allowedHosts ?? [])].map((host) =>
+			normalizeHost(host, perSandbox.permittedHostsParam?.families),
+		)
 		// And refused here rather than emitted: an entry the CONFIGURED
 		// narrowing cannot express is one whose policy would read as applied
 		// and deny what it names. The shared guard refuses it again inside the
@@ -614,11 +620,19 @@ export function buildPerSandboxPolicySetter(
 			// for the same reason, so a missing parameter never blocks a revoke.
 			if (perSandbox.permittedHostsParam !== undefined) {
 				const param = perSandbox.permittedHostsParam
-				const permitted: PermittedHosts = await readPermittedHosts(client, param)
-				assertWithinPermittedHosts(param, permitted, hosts, (host) =>
-					perSandbox.narrowing === undefined
-						? undefined
-						: narrowedHostPorts(host, perSandbox.narrowing),
+				const permitted = await readPermittedHosts(client, param)
+				const dns = param.families ? activeDnsNarrowing(perSandbox.narrowing?.dnsNames) : undefined
+				const dnsEntries =
+					dns === undefined ? [{ matchPattern: '*' }] : ciliumDnsEntries(hosts, namespace, dns)
+				assertWithinPermittedHosts(
+					param,
+					permitted,
+					hosts,
+					(host) =>
+						perSandbox.narrowing === undefined
+							? undefined
+							: narrowedHostPorts(host, perSandbox.narrowing),
+					param.families ? dnsEntries : undefined,
 				)
 			}
 			await write(translate(hosts))

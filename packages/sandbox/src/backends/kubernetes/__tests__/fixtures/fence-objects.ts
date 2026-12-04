@@ -39,9 +39,13 @@ export interface FenceObjects {
 }
 
 /** Fresh copies of every shipped admission object and the example parameter. */
-export function shippedFence(): FenceObjects {
+export function shippedFence(families = false): FenceObjects {
 	const main = load('validatingadmissionpolicy-cilium.yaml')
-	const companion = load('validatingadmissionpolicy-cilium-permitted-hosts.yaml')
+	const companion = load(
+		families
+			? 'validatingadmissionpolicy-cilium-permitted-hosts-families.yaml'
+			: 'validatingadmissionpolicy-cilium-permitted-hosts.yaml',
+	)
 	return {
 		policy: clone(pick(main, 'ValidatingAdmissionPolicy')),
 		binding: clone(pick(main, 'ValidatingAdmissionPolicyBinding')),

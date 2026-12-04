@@ -118,8 +118,12 @@ export class KubernetesPermittedHostsParamError extends Error {
 		reason: string,
 		cause?: unknown,
 	) {
+		const entries = param.families
+			? 'data.families (anchored patterns)'
+			: 'data.patterns (*.domain patterns)'
+		const suffix = param.families ? '-families' : ''
 		super(
-			`kubernetes: config.egress.perSandbox.permittedHostsParam names ConfigMap ${param.namespace}/${param.name}, which ${reason}. The admission policy that pins the permitted hosts reads the same object and denies every grant while it is missing or malformed, so this host refuses first, with nothing written. The expected shape is data.hosts (exact hostnames), data.patterns (*.domain patterns) and data.ports (numbers), each one entry per line; see k8s/manifests/validatingadmissionpolicy-cilium-permitted-hosts.yaml.`,
+			`kubernetes: config.egress.perSandbox.permittedHostsParam names ConfigMap ${param.namespace}/${param.name}, which ${reason}. The admission policy that pins the permitted hosts reads the same object and denies every grant while it is missing or malformed, so this host refuses first, with nothing written. The expected shape is data.hosts (exact hostnames), ${entries} and data.ports (numbers), each one entry per line; see k8s/manifests/validatingadmissionpolicy-cilium-permitted-hosts${suffix}.yaml.`,
 			cause === undefined ? undefined : { cause },
 		)
 	}
@@ -142,8 +146,14 @@ export class KubernetesPermittedHostsError extends Error {
 		readonly hosts: readonly string[],
 		readonly ports: readonly number[],
 		readonly unrestrictedPortsFor: readonly string[],
+		matchPatterns: readonly string[] = [],
 	) {
 		const parts: string[] = []
+		if (matchPatterns.length > 0) {
+			parts.push(
+				`family mode refuses matchPattern (${matchPatterns.map((p) => JSON.stringify(p)).join(', ')})`,
+			)
+		}
 		if (hosts.length > 0) {
 			parts.push(`the host(s) ${hosts.map((h) => JSON.stringify(h)).join(', ')} are not in it`)
 		}
@@ -481,7 +491,8 @@ export function permittedHostsFenceNames(perSandbox: KubernetesPerSandboxEgressC
 	readonly policyName: string
 	readonly bindingName: string
 } {
-	const policyName = `${perSandbox.admissionPolicyName}${PERMITTED_HOSTS_POLICY_SUFFIX}`
+	const familySuffix = perSandbox.permittedHostsParam?.families ? '-families' : ''
+	const policyName = `${perSandbox.admissionPolicyName}${PERMITTED_HOSTS_POLICY_SUFFIX}${familySuffix}`
 	return { policyName, bindingName: `${policyName}-binding` }
 }
 
@@ -502,10 +513,7 @@ export const PERMITTED_HOSTS_PARAM_KIND = { apiVersion: 'v1', kind: 'ConfigMap' 
  * missing makes the expression error, and `failurePolicy: Fail` makes an
  * error a refusal.
  */
-export const PERMITTED_HOSTS_VARIABLES: readonly {
-	readonly name: string
-	readonly expression: string
-}[] = [
+export const PERMITTED_HOSTS_VARIABLES = [
 	{
 		name: 'egress',
 		expression: 'has(object.spec) && has(object.spec.egress) ? object.spec.egress : []',
@@ -513,16 +521,70 @@ export const PERMITTED_HOSTS_VARIABLES: readonly {
 	{ name: 'names', expression: "params.data.hosts.split('\\n')" },
 	{ name: 'patterns', expression: "params.data.patterns.split('\\n')" },
 	{ name: 'ports', expression: "params.data.ports.split('\\n')" },
-]
+] as const
+
+/**
+ * One port entry of a `toFQDNs` rule: a listed port, no `endPort` range and
+ * TCP spelled out (an omitted protocol reads as ANY, and the host only ever
+ * writes single TCP ports). Shared by both companions so neither can drift.
+ */
+export const PERMITTED_PORT_ENTRY =
+	"(q.port in variables.ports && !has(q.endPort) && has(q.protocol) && q.protocol == 'TCP')"
 
 export const PERMITTED_HOSTS_VALIDATIONS: readonly { readonly expression: string }[] = [
 	{
+		expression: `variables.egress.all(r, !has(r.toFQDNs) || (has(r.toPorts) && size(r.toPorts) > 0 && r.toPorts.all(p, has(p.ports) && size(p.ports) > 0 && p.ports.all(q, ${PERMITTED_PORT_ENTRY})) && r.toFQDNs.all(f, (has(f.matchName) && f.matchName in variables.names) || (has(f.matchPattern) && f.matchPattern in variables.patterns))))`,
+	},
+]
+
+/**
+ * Grammar for an operator-authored regex, shared by the parser and CEL.
+ * A literal start and at most one variable token keep the hostname prefix
+ * constrained. The final three or more labels are literal DNS labels.
+ * No alternation, groups, flags, escapes other than dots, or Unicode.
+ */
+export const PERMITTED_HOST_FAMILY_GRAMMAR = String.raw`^[\^][a-z0-9][a-z0-9-]*(([.]\*|\[(a-z|0-9|a-z0-9|a-z0-9-)\][+])[a-z0-9-]*)?(\\[.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?){3,}[$]$`
+const familyGrammar = new RegExp(PERMITTED_HOST_FAMILY_GRAMMAR)
+const exactDnsName = '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?([.][a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$'
+const dnsNameGrammar = new RegExp(exactDnsName)
+
+export const PERMITTED_HOST_FAMILY_VARIABLES = [
+	PERMITTED_HOSTS_VARIABLES[0],
+	PERMITTED_HOSTS_VARIABLES[1],
+	PERMITTED_HOSTS_VARIABLES[3],
+	{ name: 'families', expression: "params.data.families.split('\\n').filter(p, p != '')" },
+]
+
+const familyNameIsPermitted = [
+	'!has(f.matchPattern) && has(f.matchName) && size(f.matchName) <= 253',
+	`f.matchName.matches('${exactDnsName}')`,
+	'(f.matchName in variables.names || variables.families.exists(p, f.matchName.matches(p)))',
+].join(' && ')
+
+export const PERMITTED_HOST_FAMILY_VALIDATIONS = [
+	{
+		expression: `variables.families.all(p, p.matches(r'${PERMITTED_HOST_FAMILY_GRAMMAR}'))`,
+	},
+	{
 		expression:
-			'variables.egress.all(r, !has(r.toFQDNs) || (has(r.toPorts) && size(r.toPorts) > 0 && ' +
-			'r.toPorts.all(p, has(p.ports) && size(p.ports) > 0 && ' +
-			'p.ports.all(q, q.port in variables.ports)) && ' +
-			'r.toFQDNs.all(f, (has(f.matchName) && f.matchName in variables.names) || ' +
-			'(has(f.matchPattern) && f.matchPattern in variables.patterns))))',
+			"variables.ports.all(p, p == '' || (p.matches('^[1-9][0-9]{0,4}$') && int(p) <= 65535))",
+	},
+	{
+		expression: [
+			'variables.egress.all(r, !has(r.toFQDNs) || (has(r.toPorts) && size(r.toPorts) > 0 &&',
+			'r.toPorts.all(p, has(p.ports) && size(p.ports) > 0 &&',
+			`p.ports.all(q, ${PERMITTED_PORT_ENTRY})) &&`,
+			`r.toFQDNs.all(f, ${familyNameIsPermitted})))`,
+		].join(' '),
+	},
+	{
+		expression: [
+			'variables.egress.all(r, (!has(r.toEndpoints) || (has(r.toPorts) &&',
+			'size(r.toPorts) > 0 && r.toPorts.all(p, has(p.rules) && has(p.rules.dns) &&',
+			'size(p.rules.dns) > 0))) && (!has(r.toPorts) || r.toPorts.all(p,',
+			'!has(p.rules) || !has(p.rules.dns) ||',
+			`p.rules.dns.all(f, ${familyNameIsPermitted}))))`,
+		].join(' '),
 	},
 ]
 
@@ -558,21 +620,26 @@ export function assertPermittedHostsFenceEnforces(
 	if (!isDeepStrictEqual(policy.paramKind, PERMITTED_HOSTS_PARAM_KIND)) {
 		policyFail('spec.paramKind', describe(PERMITTED_HOSTS_PARAM_KIND), policy.paramKind)
 	}
+	const readExpression = param.families ? (value: unknown) => value : normalizeExpression
 	const variables = (listOf(policy.variables) ?? []).map((v) =>
-		isRecord(v) ? { name: v.name, expression: normalizeExpression(v.expression) } : v,
+		isRecord(v) ? { name: v.name, expression: readExpression(v.expression) } : v,
 	)
-	const expectedVariables = PERMITTED_HOSTS_VARIABLES.map((v) => ({
+	const expectedVariables = (
+		param.families ? PERMITTED_HOST_FAMILY_VARIABLES : PERMITTED_HOSTS_VARIABLES
+	).map((v) => ({
 		name: v.name,
-		expression: normalizeExpression(v.expression),
+		expression: readExpression(v.expression),
 	}))
 	if (!isDeepStrictEqual(variables, expectedVariables)) {
 		policyFail('spec.variables', describe(expectedVariables), variables)
 	}
 	const validations = (listOf(policy.validations) ?? []).map((v) =>
-		isRecord(v) ? { expression: normalizeExpression(v.expression) } : v,
+		isRecord(v) ? { expression: readExpression(v.expression) } : v,
 	)
-	const expectedValidations = PERMITTED_HOSTS_VALIDATIONS.map((v) => ({
-		expression: normalizeExpression(v.expression),
+	const expectedValidations = (
+		param.families ? PERMITTED_HOST_FAMILY_VALIDATIONS : PERMITTED_HOSTS_VALIDATIONS
+	).map((v) => ({
+		expression: readExpression(v.expression),
 	}))
 	if (!isDeepStrictEqual(validations, expectedValidations)) {
 		policyFail('spec.validations', describe(expectedValidations), validations)
@@ -626,6 +693,7 @@ export function assertPermittedHostsFenceEnforces(
 export interface PermittedHosts {
 	readonly hosts: ReadonlySet<string>
 	readonly patterns: ReadonlySet<string>
+	readonly families?: readonly RegExp[]
 	readonly ports: ReadonlySet<number>
 }
 
@@ -639,7 +707,7 @@ export interface PermittedHosts {
 function entriesOf(
 	param: KubernetesPermittedHostsParam,
 	data: Record<string, unknown>,
-	key: 'hosts' | 'patterns' | 'ports',
+	key: 'hosts' | 'patterns' | 'ports' | 'families',
 ): readonly string[] {
 	const value = data[key]
 	if (typeof value !== 'string') {
@@ -702,7 +770,7 @@ export function parsePermittedHosts(
 		hosts.add(entry)
 	}
 	const patterns = new Set<string>()
-	for (const entry of entriesOf(param, data, 'patterns')) {
+	for (const entry of param.families ? [] : entriesOf(param, data, 'patterns')) {
 		if (!entry.startsWith('*.')) bad('pattern', entry, 'is not of the form *.<domain>')
 		const domain = entry.slice(2)
 		try {
@@ -729,7 +797,18 @@ export function parsePermittedHosts(
 		}
 		ports.add(port)
 	}
-	return { hosts, patterns, ports }
+	if (!param.families) return { hosts, patterns, ports }
+	const families = entriesOf(param, data, 'families').map((entry) => {
+		if (familyGrammar.exec(entry)?.[0] !== entry) {
+			bad(
+				'data.families pattern',
+				entry,
+				'must be anchored, start with a literal ASCII letter or digit, and end with at least three literal domain labels (see the family companion manifest for the permitted syntax)',
+			)
+		}
+		return new RegExp(entry)
+	})
+	return { hosts, patterns, ports, families }
 }
 
 /** GET and parse the parameter. A missing or unreadable ConfigMap refuses. */
@@ -778,14 +857,24 @@ export function assertWithinPermittedHosts(
 	permitted: PermittedHosts,
 	hosts: readonly string[],
 	portsFor: (host: string) => readonly number[] | undefined,
+	dnsEntries: readonly ({ matchName: string } | { matchPattern: string })[] = [],
 ): void {
 	const outside: string[] = []
 	const outsidePorts = new Set<number>()
 	const unrestricted: string[] = []
+	const matchPatterns: string[] = []
+	const allowsName = (name: string): boolean =>
+		name.length <= 253 &&
+		dnsNameGrammar.exec(name)?.[0] === name &&
+		(permitted.hosts.has(name) ||
+			permitted.families?.some((pattern) => pattern.exec(name)?.[0] === name) === true)
 	for (const host of hosts) {
 		const exact = host.startsWith('.') ? host.slice(1) : host
-		const allowed =
-			permitted.hosts.has(exact) && (!host.startsWith('.') || permitted.patterns.has(`*.${exact}`))
+		const pattern = host.startsWith('.') ? `*.${exact}` : undefined
+		if (param.families && pattern !== undefined) matchPatterns.push(pattern)
+		const allowed = param.families
+			? allowsName(exact)
+			: permitted.hosts.has(exact) && (pattern === undefined || permitted.patterns.has(pattern))
 		if (!allowed) outside.push(host)
 		const ports = portsFor(host)
 		if (ports === undefined) {
@@ -794,7 +883,22 @@ export function assertWithinPermittedHosts(
 		}
 		for (const port of ports) if (!permitted.ports.has(port)) outsidePorts.add(port)
 	}
-	if (outside.length > 0 || outsidePorts.size > 0 || unrestricted.length > 0) {
-		throw new KubernetesPermittedHostsError(param, outside, [...outsidePorts], unrestricted)
+	for (const entry of dnsEntries) {
+		if ('matchPattern' in entry) matchPatterns.push(entry.matchPattern)
+		else if (!allowsName(entry.matchName)) outside.push(entry.matchName)
+	}
+	if (
+		outside.length > 0 ||
+		outsidePorts.size > 0 ||
+		unrestricted.length > 0 ||
+		matchPatterns.length > 0
+	) {
+		throw new KubernetesPermittedHostsError(
+			param,
+			[...new Set(outside)],
+			[...outsidePorts],
+			unrestricted,
+			[...new Set(matchPatterns)],
+		)
 	}
 }
