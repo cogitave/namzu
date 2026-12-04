@@ -40,6 +40,8 @@ import { runFire } from '../../schedule/fire/fire.js'
 import { plannedScratchFolder } from '../../schedule/folder.js'
 import { appendHistory, foldHistory, readHistory } from '../../schedule/store/history.js'
 import { confirmationHolds, listJobs, readJob, updateJob } from '../../schedule/store/jobs.js'
+import { addNote } from '../../schedule/store/notes.js'
+import { writePendingEdit } from '../../schedule/store/pending-edit.js'
 import { readState, writeState } from '../../schedule/store/state.js'
 import {
 	type PermissionRequest,
@@ -1978,6 +1980,24 @@ describe('/schedule across the installed scheduler services', () => {
 		expect(text.indexOf('This home')).toBeLessThan(text.indexOf('Service autodev'))
 		expect(text.indexOf('autodev-scout')).toBeGreaterThan(text.indexOf('Service autodev'))
 		expect(text.indexOf('local-job')).toBeLessThan(text.indexOf('Service autodev'))
+	})
+
+	it('shows the notes waiting for a job and an edit staged for it in the job list', async () => {
+		const job = confirmedJob(sb, { name: 'local-job' })
+		addNote(sb.paths, job.id, 'Use the staging bucket.', { surface: 'cli' })
+		writePendingEdit(sb.paths, {
+			jobId: job.id,
+			baseRevision: job.revision,
+			argv: ['--when', 'every 2h'],
+			at: new Date().toISOString(),
+			surface: 'cli',
+		})
+		const { said, context: c } = context()
+		await runScheduleCommand([], c)
+		const text = said.join('\n')
+		expect(text).toContain('1 waiting for the next run')
+		expect(text).toContain('Use the staging bucket.')
+		expect(text).toContain('namzu schedule pending apply local-job')
 	})
 
 	it('confirms a service job by a person, on the service’s home', async () => {

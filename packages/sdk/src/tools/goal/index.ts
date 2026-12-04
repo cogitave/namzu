@@ -165,17 +165,29 @@ export function buildSessionGoalTools(
 				}
 			}
 			if (status === 'complete') {
+				// A goal with gates is complete only when the host has run them on the files
+				// as they are, which it does when the answer is finished: the report is held.
+				const gated = confirmation?.gating(current) === true
+				if (confirmation && gated && !confirmation.requiresEvidence) {
+					confirmation.claimEvidence(authority.id, [], reason)
+					return {
+						success: true,
+						output:
+							'Completion reported. This goal has completion gates: when you finish your answer the host runs them, and the goal is complete only if they all pass. Give your final answer now.',
+					}
+				}
 				if (confirmation?.requiresEvidence) {
 					const parsed = parseGoalEvidence(evidence)
 					if (!parsed.ok) throw new TypeError(`${parsed.problem} ${GOAL_AUDIT_RUBRIC}`)
-					if (confirmation.judging) {
+					if (confirmation.judging || gated) {
 						// A judge reads the report together with the final answer, so the
 						// report is held until the model has given it.
 						confirmation.claimEvidence(authority.id, parsed.evidence, reason)
 						return {
 							success: true,
-							output:
-								'Completion reported. The evidence is checked when you finish your answer: give your final answer now, and if something is found missing you will be told what.',
+							output: gated
+								? 'Completion reported. This goal has completion gates: when you finish your answer the host runs them, and the goal is complete only if they all pass. Give your final answer now; if a gate fails you will be told what it printed.'
+								: 'Completion reported. The evidence is checked when you finish your answer: give your final answer now, and if something is found missing you will be told what.',
 						}
 					}
 					const decision = confirmation.selfAudit(authority.id, parsed.evidence)

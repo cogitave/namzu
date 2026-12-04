@@ -379,6 +379,8 @@ export class OutcomeLedger {
 	/** A call ran that could change the workspace and is not a write tool: only the detector could say whether it did. */
 	private couldHaveChangedUnseen = false
 	private writes = 0
+	/** The loop step the last observed calls finished in. */
+	private lastStep = 0
 	private readonly checks = new Map<string, CheckState>()
 	/** Background jobs that run a recognised check, by job id: the command they run. */
 	private readonly jobChecks = new Map<string, string>()
@@ -500,6 +502,7 @@ export class OutcomeLedger {
 
 	/** Feed the calls of one finished step, in order. */
 	async observe(step: number, calls: readonly OutcomeCall[]): Promise<void> {
+		this.lastStep = Math.max(this.lastStep, step)
 		// Checks that finished in this step with nothing after them that could
 		// change the workspace: the detector, asked once at the end of the step,
 		// answers for exactly the state they left.
@@ -591,6 +594,33 @@ export class OutcomeLedger {
 		this.paths.add(clipped)
 	}
 
+	/**
+	 * A check the host ran itself, such as a gate the person set for a goal. It is
+	 * recorded as the latest run of its command on the files as they are now: the
+	 * fingerprint is taken here, so a write or an unseen change after it makes it
+	 * stale as for any other check.
+	 */
+	async recordHostCheck(check: {
+		readonly command: string
+		readonly result: 'passed' | 'failed'
+		readonly exitCode?: number
+	}): Promise<void> {
+		if (this.unrecorded) return
+		const key = normalise(check.command)
+		const fingerprint =
+			this.started && this.startFingerprint !== null ? await this.detect() : undefined
+		this.storeCheck(key, {
+			key,
+			command: clip(key, OUTCOME_MAX_COMMAND_CHARS),
+			step: this.lastStep,
+			result: check.result,
+			...(check.exitCode !== undefined ? { exitCode: check.exitCode } : {}),
+			afterWrite: false,
+			afterUnknown: false,
+			fingerprint,
+		})
+	}
+
 	private recordCheck(step: number, command: string, call: OutcomeCall): CheckState {
 		const key = normalise(command)
 		const { result, exitCode } = this.judge(command, call)
@@ -605,6 +635,10 @@ export class OutcomeLedger {
 			// Not asked for yet: `undefined` until the step's detector call answers.
 			fingerprint: undefined,
 		}
+		return this.storeCheck(key, state)
+	}
+
+	private storeCheck(key: string, state: CheckState): CheckState {
 		// A failure stands until the same command passes. A later run that never
 		// settled (background, timed out) says nothing about the failure.
 		const earlier = this.checks.get(key)

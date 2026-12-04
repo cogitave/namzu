@@ -250,6 +250,7 @@ export function buildSessionCostTool(
 ): ToolDefinition {
 	return defineTool({
 		name: SESSION_COST_TOOL,
+		discoveryHint: 'Answers what this conversation has cost: money spent, last turn, token totals',
 		description:
 			'Answers questions about what this conversation has cost: money spent so far and in the last completed turn, with where the figure comes from, plus token totals. Money is in US dollars; for another currency convert with a current rate looked up on the web, and say the rate. Use it for any question about cost, price, spend or usage of this conversation. Takes no arguments.',
 		inputSchema: mcpJsonSchemaToZod({

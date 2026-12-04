@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { toolDiscoveryHint } from '../../registry/tool/execute.js'
+import { toolCatalogueHint } from '../../registry/tool/execute.js'
 import type { ToolDefinition } from '../../types/tool/index.js'
 import { defineTool } from '../defineTool.js'
 
@@ -202,7 +202,7 @@ export const SearchToolsTool = defineTool({
 		if (nearMisses.length > 0) {
 			const hints = nearMisses
 				.map((t) => {
-					const hint = toolDiscoveryHint(t.description)
+					const hint = toolCatalogueHint(t)
 					return hint.length > 0 ? `- ${t.name}: ${hint}` : `- ${t.name}`
 				})
 				.join('\n')

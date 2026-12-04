@@ -135,6 +135,7 @@ than read, because reading it would drop the fields this build does not know and
 | Trusted folders | `trust.json` | command line, Desktop | `version` (`TRUST_FILE_VERSION` = 1) | a newer version reads as unreadable: it trusts nothing and is never replaced unless the person starts a new list (the old file is kept in `backups/`) |
 | Acknowledgements | `acknowledgements.json` | command line | `version` (`VERSION` = 1) | not checked beyond the shape check |
 | Tool server approvals | `mcp-approvals.json` | command line | `version` (`FILE_VERSION` = 1; the `plugins` section, keyed by plugin id and server name, was added without a version change: an older Namzu keeps it as written) | a newer version reads as unreadable: it approves nothing and is never replaced unless the person starts a new list (`namzu mcp approve --new-list`; the old file is kept in `backups/`) |
+| Goal gate approvals | `goal-gate-approvals.json` | command line | `version` (`FILE_VERSION` = 1; one entry per approved list, keyed by a hash of the folder and the list) | a newer version reads as unreadable: it approves nothing and `/goal approve gates <key>` refuses to replace it; the file name is a protected path, so a model's write to it is asked about |
 | Installed plugins | `plugins/installed_plugins.json` | command line | `version` (`INSTALLED_PLUGINS_VERSION` = 2) | another version reads as unreadable: no installed plugin loads and the plugin commands refuse to write until the person fixes or moves the file; a command line older than this file ignores it |
 | Plugin install manifests | `plugins/.install-manifests/<id>.json` | command line | `version` (`INSTALL_MANIFEST_VERSION` = 1) | another version stops only that plugin, reported as not verified; a command line older than this file never reads it |
 | Tool server sign-ins | `mcp-oauth/<endpoint>.json` | command line | `version: 1` | a record of another version is ignored |
@@ -163,7 +164,10 @@ than read, because reading it would drop the fields this build does not know and
 | Service record, seen marker, environment | `service.json`, `seen.json`, `daemon.env` | `v: 1` on `service.json`; none on the others | not checked |
 | Service index (name to home of each installed service) | `services.json` in the default home's `schedule/` | `v: 1` | an older command line never opens it |
 | Script state and source deliveries | `store/script-state.ts`, delivery records | `v: 1` | not checked |
+| Notes for the next run, staged edit | `notes/<id>.json`, `pending-edits/<id>.json` | `v: 1`, `kind: 'schedule-notes'` or `'schedule-pending-edit'` | an older command line never opens either folder; the job, state and history beside them read and write as before (`note-added`, `note-used`, `note-removed` and `edit-staged*` history lines are plain `job` lines to it), so the epoch stays |
+| Proposals from a run | `proposals/<id>.json` | `v: 1`, `kind: 'schedule-proposals'` | an older command line never opens the folder; a note a run leaves carries the surface `run`, which an older reader's check skips, and a job a run paused carries `pausedBy: 'run'`, which no reader validates, so the epoch stays |
 | Session loops | loops file of a session | `v: 1`, `kind: 'session-loops'` | not checked |
+| Session pending input | `pending-input.json` of a session | `v: 1`, `kind: 'pending-input'` | an older command line never opens it; a file of another version is not read |
 | Notification throttle | schedule notify file | `v: 1` | not checked |
 
 #### Capability packages

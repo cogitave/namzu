@@ -286,6 +286,7 @@ export { buildAgentTool, type AgentToolOptions } from './tools/coordinator/agent
 // jobs, draws the confirmation and computes every field it shows. Register
 // only where a person can confirm (never headless, scheduled or delegated).
 export {
+	buildScheduleSelfTool,
 	buildScheduleTools,
 	buildSessionLoopTools,
 	buildSessionTimerTools,
@@ -293,6 +294,7 @@ export {
 	clampWakeUpDelay,
 	revealHiddenCharacters,
 	scanSchedulePrompt,
+	SCHEDULE_SELF_TOOL_NAME,
 	SCHEDULE_TOOL_NAME,
 	SESSION_LOOP_TOOL_NAME,
 	TIMER_CANCEL_TOOL_NAME,

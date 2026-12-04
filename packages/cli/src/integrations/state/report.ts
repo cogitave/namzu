@@ -26,6 +26,7 @@ const CONFIG_TOP_LEVEL = new Set([
 	'settings.local.json',
 	'config.yaml',
 	'credentials.json',
+	'goal-gate-approvals.json',
 	'identity.json',
 	'mcp-approvals.json',
 	'preferences.json',

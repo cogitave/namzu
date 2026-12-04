@@ -27,6 +27,9 @@ import {
 	readVersioned,
 	writeJsonAtomic,
 } from './atomic.js'
+import { notesPath } from './notes.js'
+import { pendingEditPath } from './pending-edit.js'
+import { proposalsPath } from './proposals.js'
 import { scriptStatePath } from './script-state.js'
 
 export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -108,7 +111,20 @@ export function jobSecurityDigest(job: ScheduleJob): string {
 
 /** Whether a job's confirmation still vouches for what the file says. */
 export function confirmationHolds(job: ScheduleJob): boolean {
-	return job.confirmation !== null && job.confirmation.digest === jobSecurityDigest(job)
+	if (job.confirmation === null || job.confirmation.digest !== jobSecurityDigest(job)) return false
+	// A job that carries `steering` must carry the digest of the value that was confirmed.
+	return (
+		job.steering === undefined || job.confirmation.steeringDigest === steeringDigest(job.steering)
+	)
+}
+
+/**
+ * The digest of the message setting at confirmation. It is kept beside the main digest, not inside it,
+ * so a job without the setting keeps the digest it always had and a build that does not know the field
+ * still reads the main one the same way.
+ */
+export function steeringDigest(steering: NonNullable<ScheduleJob['steering']>): string {
+	return createHash('sha256').update(`steering:${steering}`).digest('hex')
 }
 
 export function readJob(paths: SchedulePaths, id: string): ScheduleJob | undefined {
@@ -333,5 +349,8 @@ export function deleteJob(paths: SchedulePaths, id: string): void {
 	rmSync(paths.claimsOf(id), { recursive: true, force: true })
 	rmSync(paths.watchEventsOf(id), { recursive: true, force: true })
 	rmSync(scriptStatePath(paths, id), { force: true })
+	rmSync(notesPath(paths, id), { force: true })
+	rmSync(pendingEditPath(paths, id), { force: true })
+	rmSync(proposalsPath(paths, id), { force: true })
 	rmSync(join(paths.root, 'session-deliveries', id), { recursive: true, force: true })
 }

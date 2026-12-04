@@ -221,6 +221,8 @@ export function createWorkflowHost(options: WorkflowHostOptions): WorkflowHost {
 		[workflowToolDescription({ skillAvailable }), options.sizeAdvice].filter(Boolean).join('\n\n')
 	const tool = defineTool({
 		name: WORKFLOW_TOOL_NAME,
+		discoveryHint:
+			'Run a script that starts many subagents; only after an opt-in: hypermode or a workflow request',
 		description: describe(false),
 		inputSchema: mcpJsonSchemaToZod({
 			type: 'object',

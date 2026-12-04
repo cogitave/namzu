@@ -43,6 +43,9 @@ export const MAX_PEER_CONNECTIONS = 16
 // only long enough to be verified, never accepts messages, and is not a terminal.
 // 'person' is `namzu send` or the watcher's message key: the operator's own words from another terminal. It
 // listens only long enough to be verified, never accepts messages, and is not a terminal either.
+// 'run' is one scheduled run of a job: it opens a restricted endpoint for the life of the run, takes
+// only plain messages (never an approval or an interrupt), and is not a terminal. An older reader skips
+// a record of this kind, so it simply does not see the run.
 export const PeerSessionKindSchema = z.enum([
 	'tui',
 	'exec',
@@ -51,6 +54,7 @@ export const PeerSessionKindSchema = z.enum([
 	'cli',
 	'person',
 	'net',
+	'run',
 ])
 export type PeerSessionKind = z.infer<typeof PeerSessionKindSchema>
 

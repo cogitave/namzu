@@ -302,15 +302,22 @@ flow("a popup left open while the window shrinks and zooms moves back inside it"
 	}
 });
 
-flow("every popup of a conversation's composer stays inside the window", async (w) => {
-	await send(w, "hello");
-	await expect(w.page.getByText("Hello there.")).toBeVisible({ timeout: T });
-	await sweep(
-		w,
-		POPUPS.filter((popup) => popup.name !== "project"),
-		"conversation",
-	);
-});
+// The turn runs on the API-key route, which refuses function tools together with reasoning on the
+// gpt-5.6 family before sending (the real API answers that pair with a 400), so this flow talks to
+// a model that takes the pair.
+flow(
+	"every popup of a conversation's composer stays inside the window",
+	async (w) => {
+		await send(w, "hello");
+		await expect(w.page.getByText("Hello there.")).toBeVisible({ timeout: T });
+		await sweep(
+			w,
+			POPUPS.filter((popup) => popup.name !== "project"),
+			"conversation",
+		);
+	},
+	{ model: "gpt-6-luna" },
+);
 
 flow("every popup of a Pal's composer stays inside the window", async (w) => {
 	await expect(async () => {

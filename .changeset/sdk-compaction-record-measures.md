@@ -1,0 +1,6 @@
+---
+'@namzu/sdk': minor
+'@namzu/cli': minor
+---
+
+A compaction pass now says what it measured, in a way an older engine reads. The `compaction` record keeps its shape (a `trigger` of `auto`, `manual` or `idle`, no new field) and its `tokensBefore` / `tokensAfter` hold the real estimated sizes instead of `0` for every pass the engine runs (a threshold pass, a reducer pass, and `compactSession` / `compactSessionRange`). What else it measured is a new `ignorable` record, `compaction_measured` (`CompactionMeasuredRecordSchema`), written right after it: what started the pass (`'prepared'` when a summary written ahead of time was installed), `durationMs`, the running `cumulativeDroppedTokens` and `precomputed`. `TurnRecorder.noteCompaction(facts)` and `readCumulativeDropped(log)` are new, `compaction_completed` carries optional `trigger` and `durationMs`, and `namzu sessions export` shows the time and the total dropped. Nothing you call changes. An engine from before this release (the same data epoch) opens, reads and writes back a session that holds these records: it keeps `compaction_measured` in the hash chain and skips it, and loses only the duration, the running total and the `prepared` label; `DATA_EPOCH` is unchanged. A test holds what this engine writes to that engine's own reader code (a generated copy of its sources, checked against its commit).

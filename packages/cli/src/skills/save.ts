@@ -368,9 +368,10 @@ export function buildSaveSkillTool(host: SaveSkillHost): ToolDefinition {
 		readOnly: false,
 		destructive: false,
 		concurrencySafe: false,
-		// A person reads the whole file before answering; the default two
-		// minutes would close the question on them.
-		timeoutMs: 30 * 60_000,
+		// A person reads the whole file before answering, and takes as long as
+		// they take: no deadline. Stopping the turn still closes the screen,
+		// through the signal handed to `host.confirm`.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		presentCall: (input) => ({
 			kind: 'generic',
 			label:

@@ -688,7 +688,9 @@ export async function openLivePeers(options: LivePeersOptions) {
 		// A failed ping is an unavailable observation, not permission to delete
 		// another running process's endpoint (or a replaced registry record).
 		// Every live terminal of this user on this computer, whatever its folder.
-		const records = readPeerRecords(runtime.sessionsDir).filter((peer) => peer.kind === 'tui')
+		const records = readPeerRecords(runtime.sessionsDir).filter(
+			(peer) => peer.kind === 'tui' || peer.kind === 'run',
+		)
 		const live = await Promise.all(
 			records.map(async (peer) => ((await isPeerRecordLive(peer)) ? peer : undefined)),
 		)
@@ -718,7 +720,7 @@ export async function openLivePeers(options: LivePeersOptions) {
 		if (!enabled) return { status: 'refused', reason: 'Peer messaging is off.' }
 		const candidates = readPeerRecords(runtime.sessionsDir).filter(
 			(peer) =>
-				peer.kind === 'tui' &&
+				(peer.kind === 'tui' || peer.kind === 'run') &&
 				(peer.sessionId === target ||
 					peer.ref === target ||
 					peer.title === target ||
@@ -952,6 +954,8 @@ export function buildPeerTools(current: () => LivePeers | null) {
 	return [
 		defineTool({
 			name: 'list_sessions',
+			discoveryHint:
+				'List the other live terminals, here and on your network, before messaging one',
 			description:
 				'List live terminals for peer messaging: the ones on this computer, in any folder, and, when your Namzu network is on, the sessions on your other machines (machine, name, folder, state, permission mode, role). These are independent processes, not child tasks or archived conversations. Tokens are never returned.',
 			inputSchema: mcpJsonSchemaToZod({
@@ -1028,6 +1032,8 @@ export function buildPeerTools(current: () => LivePeers | null) {
 		}),
 		defineTool({
 			name: 'set_session_role',
+			discoveryHint:
+				'Give another session or machine a short role, such as orchestrator; grants no permission',
 			description:
 				'Give a session or a machine in your Namzu network a role: a short description of what it is for (for example "orchestrator" or "you will build the parser"). The role is shown in the list of sessions and told to that session as context. It grants nothing: no permission, no approval, no change of permission mode. An empty role clears it.',
 			inputSchema: mcpJsonSchemaToZod({

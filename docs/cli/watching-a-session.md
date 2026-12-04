@@ -219,7 +219,7 @@ bytes and the lease files before and after).
 | an interactive terminal, a turn running | taken at the next request boundary: after the current tool batch or model response settles, before the next request. It does not interrupt a call in flight. |
 | an interactive terminal, idle (between turns, or finished and still open) | it starts a turn for the message and the message opens it. After a stopped or failed turn, or while a picker is open, it waits, as other mail does, until you go on in that terminal. |
 | waiting on an approval or a question | the message waits in the inbox. It cannot answer the dialog; the turn takes it at the first request boundary after you answer in that terminal. |
-| a background, scheduled or non-interactive run, or a sub-agent | refused: no terminal that reads messages has that conversation open. Nothing is written. |
+| a background, scheduled or non-interactive run, or a sub-agent | refused: no terminal that reads messages has that conversation open. Nothing is written. A scheduled run is not steered by a message; what it can do about its own job is the run-only `schedule_self` tool (a note for its next run, a pause, a proposed edit you accept yourself), see [A run and its own job](scheduled-tasks.md#a-run-and-its-own-job). |
 | finished, with nothing running it | unreachable, and the reason says so. Resume it with `namzu --resume`. |
 | its terminal is gone | unreachable ("its process has ended"). |
 | its terminal runs but does not answer (stopped or stuck) | unreachable ("does not answer"). |
@@ -341,8 +341,12 @@ message; the inbox holds 32.
 
 - Answer an approval or a question, change the permission mode, or run a command.
   The text is for the model only.
-- Reach a session that has no terminal reading messages (background, scheduled,
-  sub-agent, finished).
+- Reach a session that has no terminal reading messages (background, sub-agent, finished). A
+  scheduled run is reachable only while it works and only when its job takes messages
+  (`namzu schedule edit <job> --messages person`): it then opens a restricted inbox and `m` here, `namzu send
+  schedule:<job>` and `namzu schedule say` reach it; see
+  [Telling a run something while it works](scheduled-tasks.md#telling-a-run-something-while-it-works). A
+  run whose job does not take messages still answers as before.
 - Reach anything beyond this machine and this account: the endpoint is a local
   socket in the account's own runtime directory.
 
@@ -353,6 +357,6 @@ has a turn running, "unreachable" otherwise.
 ## What comes next
 
 Not built, on purpose: answering an approval from the watcher, taking a session over,
-messages to background and scheduled sessions (they have no inbox), and a transport
+messages to background sessions (they have no inbox; a scheduled run has one, when its job asks for it), and a transport
 beyond this machine (it needs authentication, a trust record and an encrypted
 channel).

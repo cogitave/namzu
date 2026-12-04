@@ -110,6 +110,39 @@ export function openAIReasoningEffortLevels(model: string): readonly ReasoningEf
 	return undefined
 }
 
+/**
+ * Whether Chat Completions treats a model id as a reasoning model: every
+ * `gpt-5...` id (the base ids, the `-pro`, `-codex`, `-mini`, `-nano` and dated
+ * variants, and `ft:` fine-tunes of them), `gpt-6-astra` and the o-series (`o1`, `o3`, ...).
+ * These take `max_completion_tokens` (not `max_tokens`) and refuse the sampling
+ * fields. Chat-tuned ids (`gpt-5-chat-latest`, `gpt-5.1-chat-latest`) are not
+ * reasoning models and are not matched.
+ */
+function isOpenAIReasoningModel(model: string): boolean {
+	const normalized = model.toLowerCase()
+	if (normalized === 'gpt-6-astra') return true
+	if (/^(?:ft:)?gpt-5(?![a-z0-9])/.test(normalized)) return !/-chat(?:-|$)/.test(normalized)
+	return /^(?:ft:)?o\d/.test(normalized)
+}
+
+/** GPT-5.6 models refuse function tools together with reasoning on Chat Completions. */
+function needsResponsesForToolsWithReasoning(model: string): boolean {
+	return /^gpt-5\.6(?:-(?:sol|terra|luna))?(?:-\d{4}-\d{2}-\d{2})?$/.test(model.toLowerCase())
+}
+
+/**
+ * Refuse, before transport, a request that combines function tools with
+ * reasoning on a model that only allows that pair through the Responses API.
+ */
+function assertToolsWithReasoningAllowed(model: string, params: ChatCompletionParams): void {
+	if (!params.tools || params.tools.length === 0) return
+	if (!needsResponsesForToolsWithReasoning(model)) return
+	if (params.effort === 'none' || params.thinking?.type === 'disabled') return
+	throw new Error(
+		`OpenAIProvider: model "${model}" does not take function tools together with reasoning on Chat Completions (it needs the Responses API, which this driver does not use with an API key). Set \`effort\` to "none" for this request, drop the tools, or choose another model.`,
+	)
+}
+
 /** Whether a base URL names a host other than OpenAI's own API. */
 function isCompatibleHost(baseURL: string | undefined): boolean {
 	return !isFirstPartyOpenAIEndpoint(baseURL)
@@ -592,6 +625,12 @@ export class OpenAIProvider implements LLMProvider {
 		const model = this.resolveModel(params)
 		assertThinkingSupported(params)
 		assertOpenAIReasoningEffort(model, params.effort)
+		// The model's own rules apply on OpenAI's own host only; a compatible
+		// endpoint reached through a custom base URL keeps the classic fields.
+		const reasoningModel = !this.compatibleHost && isOpenAIReasoningModel(model)
+		if (!this.compatibleHost) assertToolsWithReasoningAllowed(model, params)
+		// GPT-6 Astra is the one reasoning model that still takes sampling fields.
+		const dropsSampling = reasoningModel && model.toLowerCase() !== 'gpt-6-astra'
 
 		// A call that asked for no effort (or for thinking to be off) means no
 		// reasoning at all. `reasoning_effort` alone is ignored by some compatible
@@ -632,11 +671,17 @@ export class OpenAIProvider implements LLMProvider {
 						tools: toOpenAITools(params),
 						tool_choice: formatToolChoice(params.toolChoice),
 						parallel_tool_calls: params.parallelToolCalls,
-						temperature: params.temperature,
-						max_tokens: params.maxTokens,
-						top_p: params.topP,
-						frequency_penalty: params.frequencyPenalty,
-						presence_penalty: params.presencePenalty,
+						...(dropsSampling
+							? {}
+							: {
+									temperature: params.temperature,
+									top_p: params.topP,
+									frequency_penalty: params.frequencyPenalty,
+									presence_penalty: params.presencePenalty,
+								}),
+						...(reasoningModel
+							? { max_completion_tokens: params.maxTokens }
+							: { max_tokens: params.maxTokens }),
 						stop: params.stop,
 						response_format: params.responseFormat,
 						...(serviceTier ? { service_tier: serviceTier } : {}),

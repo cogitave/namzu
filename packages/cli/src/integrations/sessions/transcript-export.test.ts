@@ -129,6 +129,47 @@ describe('exporting a conversation from its session log', () => {
 		expect(markdown).not.toContain('42 registered')
 	})
 
+	it('puts the time and the running total of a compaction on its line when its measures were recorded', async () => {
+		const s = await project()
+		const id = await startConversation(s)
+		const record = (compactionId: string) => ({
+			type: 'compaction',
+			sessionId: id,
+			compactionId,
+			strategy: 'context-rewrite',
+			trigger: 'auto',
+			replacesSeqRange: [1, 1],
+			summary: [],
+			keptMessageIds: [],
+			tokensBefore: 180_000,
+			tokensAfter: 12_000,
+		})
+		await recordTurn(s, id, [createUserMessage('hello'), assistant('Hi.')], {
+			records: [
+				record('c1'),
+				{
+					type: 'compaction_measured',
+					sessionId: id,
+					ignorable: true,
+					compactionId: 'c1',
+					trigger: 'prepared',
+					durationMs: 62,
+					cumulativeDroppedTokens: 168_000,
+					precomputed: true,
+				},
+				record('c2'),
+			],
+		})
+
+		const { markdown } = await conversationMarkdown(s, id)
+
+		expect(markdown).toContain(
+			'Context compacted (prepared, summary prepared ahead): 180,000 → 12,000 tokens, 62 ms, 168,000 tokens dropped in all.',
+		)
+		// A compaction an earlier engine wrote has its sizes and nothing else.
+		expect(markdown).toContain('Context compacted (auto): 180,000 → 12,000 tokens.')
+	})
+
 	it('shows an answer the runtime replaced, never the raw one', async () => {
 		const s = await project()
 		const id = await startConversation(s)
