@@ -5,11 +5,17 @@ import type { ToolContext } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
-import { type FixtureSession, sessionLogText, writeSession } from './__fixtures__/logs.js'
+import {
+	type FixtureCall,
+	type FixtureSession,
+	sessionLogText,
+	writeSession,
+} from './__fixtures__/logs.js'
 import {
 	buildSessionCostTool,
 	fileLogBytes,
 	readSessionCost,
+	readSessionTreeCost,
 	renderSessionCost,
 } from './session-cost.js'
 
@@ -231,7 +237,7 @@ describe('session_cost', () => {
 	it('says nothing is recorded yet, without calling it free', async () => {
 		const reading = await readSessionCost(fileLogBytes(join(home, 'missing.jsonl')))
 		expect(reading.hasCalls).toBe(false)
-		expect(renderSessionCost(reading)).toMatch(/No cost is recorded/)
+		expect(renderSessionCost(reading)).toMatch(/No usage is available/)
 	})
 
 	it('fails with a plain sentence when the turn does not own a conversation', async () => {
@@ -241,5 +247,84 @@ describe('session_cost', () => {
 		const result = await tool.execute({}, {} as unknown as ToolContext)
 		expect(result.success).toBe(false)
 		expect(result.error).toMatch(/could not be read/)
+	})
+})
+
+describe('session rollup', () => {
+	const turn = (start: string, calls: FixtureCall[], extra: Record<string, unknown> = {}) => ({
+		startAt: `2026-01-01T${start}:00.000Z`,
+		model: 'claude-sonnet-4-6',
+		servingProvider: 'anthropic',
+		endAt: `2026-01-01T${start}:30.000Z`,
+		calls,
+		...extra,
+	})
+
+	it('folds every sub-agent log, to any depth, into the conversation total', async () => {
+		const root = writeSession(home, {
+			turns: [turn('10:00', [call('2026-01-01T10:00:10.000Z', 0.5)])],
+		})
+		const child = writeSession(home, {
+			rootId: root.id,
+			parentKind: 'agent_spawn',
+			turns: [turn('10:00', [call('2026-01-01T10:00:12.000Z', 0.25)])],
+		})
+		// a grandchild lives under <root>/subagents/<child>/subagents/
+		const grand = writeSession(home, { rootId: root.id, parentKind: 'agent_spawn', turns: [] })
+		const { mkdirSync, writeFileSync } = await import('node:fs')
+		const { sessionLogText } = await import('./__fixtures__/logs.js')
+		const nested = join(
+			home,
+			'projects',
+			'-work-project',
+			root.id,
+			'subagents',
+			child.id,
+			'subagents',
+		)
+		mkdirSync(nested, { recursive: true })
+		const grandchild = sessionLogText({
+			parentKind: 'agent_spawn',
+			rootId: root.id,
+			turns: [turn('10:00', [call('2026-01-01T10:00:14.000Z', 0.125)])],
+		})
+		writeFileSync(join(nested, `${grandchild.id}.jsonl`), grandchild.text)
+		void grand
+
+		const alone = await readSessionCost(fileLogBytes(root.path))
+		expect(alone.cost.totalCost).toBeCloseTo(0.5, 9)
+
+		const tree = await readSessionTreeCost(root.path)
+		expect(tree.cost.totalCost).toBeCloseTo(0.875, 9)
+		expect(tree.agents?.cost.totalCost).toBeCloseTo(0.375, 9)
+		expect(tree.agents?.conversations).toBe(2)
+		expect(renderSessionCost(tree)).toMatch(/Included: 2 sub-agent conversations/)
+		expect(renderSessionCost(tree)).toMatch(/This conversation so far: \$0\.8750/)
+	})
+
+	it('adds compaction passes and resumed turns once each, and keeps unknown prices unknown', async () => {
+		const root = writeSession(home, {
+			turns: [
+				turn('10:00', [
+					call('2026-01-01T10:00:10.000Z', 0.2),
+					{ ...call('2026-01-01T10:00:20.000Z', 0.05), kind: 'compaction' as const },
+				]),
+				// the same conversation resumed later: a new turn, nothing carried over twice
+				turn('11:00', [call('2026-01-01T11:00:10.000Z', 0.1, 500)]),
+			],
+		})
+		const tree = await readSessionTreeCost(root.path)
+		expect(tree.cost.totalCost).toBeCloseTo(0.35, 9)
+		expect(tree.cost.unpricedTokens).toBe(500)
+		expect(tree.agents).toBeUndefined()
+		expect(renderSessionCost(tree)).toMatch(/at least \$0\.3500/)
+	})
+
+	it('reads a conversation with no sub-agent folder as its own log', async () => {
+		const root = writeSession(home, {
+			turns: [turn('10:00', [call('2026-01-01T10:00:10.000Z', 0.5)])],
+		})
+		const tree = await readSessionTreeCost(root.path)
+		expect(tree).toEqual(await readSessionCost(fileLogBytes(root.path)))
 	})
 })

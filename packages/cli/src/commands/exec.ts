@@ -789,6 +789,8 @@ async function execPrint(
 		stop.failed = null
 		stop.paused = null
 		for await (const event of stream) {
+			const treeCost = 'budget' in event ? event.budget?.treeCost : undefined
+			if (treeCost) openTurnUsd = treeCost.totalCost
 			if (event.kind === 'delta') text += event.text
 			else if (event.kind === 'tool-start')
 				ctx.formatter.info(`Tool: ${event.toolName} ${event.summary}`)
@@ -816,7 +818,7 @@ async function execPrint(
 				if (event.kind === 'paused') stop.paused = event
 			} else if (event.kind === 'usage') {
 				measured.usage = event
-				openTurnUsd = event.cost.totalCost
+				openTurnUsd = (treeCost ?? event.cost).totalCost
 				if (event.budget) measured.budget = event.budget
 			} else if (event.kind === 'done') {
 				// Deltas include preliminary and rejected answers. Settlement

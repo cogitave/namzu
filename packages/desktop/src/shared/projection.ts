@@ -166,6 +166,7 @@ export interface ThreadUsage {
 	sizeOutOfDate?: boolean
 	/** Cost so far in US dollars, only when every token was priced. */
 	cost?: number
+	costDescription?: string
 }
 export interface ProviderWait {
 	/** When the host saw the failed attempt; the wait ends `delayMs` after it. */
@@ -534,7 +535,8 @@ function applyUsage(
 	const hasUsage =
 		event.contextTokens !== undefined ||
 		event.contextWindowTokens !== undefined ||
-		event.cost !== undefined
+		event.cost !== undefined ||
+		event.costDescription !== undefined
 	// Each notice is the whole picture the engine has: a figure it left out is gone, not kept.
 	const usage: ThreadUsage | undefined = hasUsage
 		? {
@@ -544,6 +546,7 @@ function applyUsage(
 					: { contextWindowTokens: event.contextWindowTokens }),
 				...(event.contextMeasuredBy ? { measuredBy: event.contextMeasuredBy } : {}),
 				...(event.cost === undefined ? {} : { cost: event.cost }),
+				...(event.costDescription === undefined ? {} : { costDescription: event.costDescription }),
 			}
 		: thread.usage
 	const compaction: ThreadState['compaction'] =

@@ -489,7 +489,7 @@ import { createTaskContextStep } from '../integrations/sessions/task-context.js'
 import { closeTurnWithoutCheckpoint } from '../integrations/sessions/uncheckpointed-turn.js'
 import { parseSmallModel } from '../integrations/small-model/route.js'
 import { type SideModel, createSideModel } from '../integrations/small-model/side-model.js'
-import { buildSessionCostTool, fileLogBytes } from '../integrations/spend/session-cost.js'
+import { buildSessionCostTool } from '../integrations/spend/session-cost.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { readIdentity } from '../integrations/state/identity.js'
 import { ensurePrivateStateDirectory } from '../integrations/state/private-directory.js'
@@ -5048,7 +5048,7 @@ export async function createAgentSession(
 			toolset('session-cost', [
 				buildSessionCostTool((context) => {
 					const owner = owned(context.turnId)
-					if (sessions) return fileLogBytes(conversationLogPath(sessions, owner.sessionId))
+					if (sessions) return conversationLogPath(sessions, owner.sessionId)
 					const log = ephemeralLogs.get(ephemeralScopeKey(owner))
 					if (!log) throw new Error('No transient log exists for this conversation.')
 					return log.medium.stream(0)

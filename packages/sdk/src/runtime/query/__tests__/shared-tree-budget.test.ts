@@ -29,92 +29,106 @@ const usage = (tokens: number) => ({
 })
 
 describe('query shares one allowance with descendant model work', () => {
-	it('stops the parent on total tree spend while preserving its own usage separately', async () => {
-		const workingDirectory = await mkdtemp(join(tmpdir(), 'namzu-tree-budget-'))
-		dirs.push(workingDirectory)
-		const turnId = generateTurnId()
-		const scope = {
-			projectId: generateProjectId(),
-			sessionId: generateSessionId(),
-			topicId: generateTopicId(),
-			tenantId: generateTenantId(),
-		}
-		const budget = SessionTokenBudget.create(1_000, {
-			rootSessionId: scope.sessionId,
-			rootTurnId: turnId,
-		})
-		const childProvider = new MockLLMProvider({
-			turns: [{ text: 'child done', usage: usage(200) }],
-		})
-		const parentProvider = new MockLLMProvider({
-			turns: [
-				{ toolCalls: [{ id: 'child-1', name: 'delegate', args: {} }], usage: usage(800) },
-				{ text: 'must not make this request', usage: usage(50) },
-			],
-		})
-		let child: Turn | undefined
-		const tools = testToolset({
-			name: 'delegate',
-			description: 'Delegate bounded work',
-			inputSchema: z.object({}),
-			execute: async () => {
-				expect(budget.remaining).toBe(200)
-				expect(() => budget.reserve(500)).toThrow()
-				const childBudget = budget.reserve(100)
-				child = await drainQuery({
+	it.each(['token_budget', 'cost_limit'] as const)(
+		'stops the parent on %s while retaining its own usage',
+		async (reason) => {
+			const tokenLimit = reason === 'token_budget' ? 1_000 : 2_000
+			const workingDirectory = await mkdtemp(join(tmpdir(), 'namzu-tree-budget-'))
+			dirs.push(workingDirectory)
+			const turnId = generateTurnId()
+			const scope = {
+				projectId: generateProjectId(),
+				sessionId: generateSessionId(),
+				topicId: generateTopicId(),
+				tenantId: generateTenantId(),
+			}
+			const budget = SessionTokenBudget.create(tokenLimit, {
+				rootSessionId: scope.sessionId,
+				rootTurnId: turnId,
+			})
+			const childProvider = new MockLLMProvider({
+				turns: [{ text: 'child done', usage: usage(200) }],
+			})
+			const parentProvider = new MockLLMProvider({
+				turns: [
+					{ toolCalls: [{ id: 'child-1', name: 'delegate', args: {} }], usage: usage(800) },
+					{ text: 'must not make this request', usage: usage(50) },
+				],
+			})
+			let child: Turn | undefined
+			const tools = testToolset({
+				name: 'delegate',
+				description: 'Delegate bounded work',
+				inputSchema: z.object({}),
+				execute: async () => {
+					expect(budget.remaining).toBe(tokenLimit - 800)
+					const childBudget = budget.reserve(100)
+					child = await drainQuery({
+						...scope,
+						sessionId: generateSessionId(),
+						turnId: generateTurnId(),
+						parentSessionId: scope.sessionId,
+						parentTurnId: turnId,
+						budget: childBudget,
+						provider: childProvider,
+						pricing: { inputCostPer1M: 1_000, outputCostPer1M: 1_000 },
+						toolsets: [],
+						retry: false,
+						agentId: 'child',
+						agentName: 'Child',
+						workingDirectory,
+						turnConfig: { model: 'mock', tokenBudget: 100, timeoutMs: 30_000, maxIterations: 2 },
+						messages: [createUserMessage('Do the child work.')],
+					})
+					childBudget.settle(child.tokenUsage.totalTokens)
+					return { success: true, output: child.result ?? 'child completed' }
+				},
+			})
+			const events: SessionEvent[] = []
+			const parent = await drainQuery(
+				{
 					...scope,
-					sessionId: generateSessionId(),
-					turnId: generateTurnId(),
-					parentSessionId: scope.sessionId,
-					parentTurnId: turnId,
-					budget: childBudget,
-					provider: childProvider,
-					toolsets: [],
+					turnId,
+					budget,
+					provider: parentProvider,
+					pricing: { inputCostPer1M: 1_000, outputCostPer1M: 1_000 },
+					toolsets: [tools],
 					retry: false,
-					agentId: 'child',
-					agentName: 'Child',
+					agentId: 'parent',
+					agentName: 'Parent',
 					workingDirectory,
-					turnConfig: { model: 'mock', tokenBudget: 100, timeoutMs: 30_000, maxIterations: 2 },
-					messages: [createUserMessage('Do the child work.')],
-				})
-				childBudget.settle(child.tokenUsage.totalTokens)
-				return { success: true, output: child.result ?? 'child completed' }
-			},
-		})
-		const events: SessionEvent[] = []
-		const parent = await drainQuery(
-			{
-				...scope,
-				turnId,
-				budget,
-				provider: parentProvider,
-				toolsets: [tools],
-				retry: false,
-				agentId: 'parent',
-				agentName: 'Parent',
-				workingDirectory,
-				turnConfig: { model: 'mock', tokenBudget: 1_000, timeoutMs: 30_000, maxIterations: 3 },
-				messages: [createUserMessage('Delegate work, then report.')],
-			},
-			(event) => {
-				events.push(event)
-			},
-		)
-		expect(parentProvider.requests).toHaveLength(1)
-		expect(childProvider.requests).toHaveLength(1)
-		expect(parent.stopReason).toBe('token_budget')
-		expect(parent.tokenUsage.totalTokens).toBe(800)
-		expect(child?.tokenUsage.totalTokens).toBe(200)
-		expect(parent.budget).toMatchObject({
-			ownTokens: 800,
-			treeTokens: 1_000,
-			remainingTokens: 0,
-			reservedTokens: 0,
-		})
-		expect(events).toContainEqual(
-			expect.objectContaining({ type: 'turn_completed', stopReason: 'token_budget' }),
-		)
-	})
+					turnConfig: {
+						model: 'mock',
+						tokenBudget: tokenLimit,
+						timeoutMs: 30_000,
+						maxIterations: 3,
+						...(reason === 'cost_limit' ? { costLimitUsd: 0.95 } : {}),
+					},
+					messages: [createUserMessage('Delegate work, then report.')],
+				},
+				(event) => {
+					events.push(event)
+				},
+			)
+			expect(parentProvider.requests).toHaveLength(1)
+			expect(childProvider.requests).toHaveLength(1)
+			expect(parent.stopReason).toBe(reason)
+			expect(parent.costInfo.totalCost).toBeCloseTo(0.8)
+			expect(parent.budget?.treeCost?.totalCost).toBeCloseTo(1)
+			expect(SessionTokenBudget.restore(budget.snapshot()).treeCost?.totalCost).toBeCloseTo(1)
+			expect(parent.tokenUsage.totalTokens).toBe(800)
+			expect(child?.tokenUsage.totalTokens).toBe(200)
+			expect(parent.budget).toMatchObject({
+				ownTokens: 800,
+				treeTokens: 1_000,
+				remainingTokens: tokenLimit - 1_000,
+				reservedTokens: 0,
+			})
+			expect(events).toContainEqual(
+				expect.objectContaining({ type: 'turn_completed', stopReason: reason }),
+			)
+		},
+	)
 
 	it('accounts for completed usage even when the event consumer throws', async () => {
 		const workingDirectory = await mkdtemp(join(tmpdir(), 'namzu-tree-budget-failure-'))

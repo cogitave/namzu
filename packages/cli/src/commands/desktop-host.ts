@@ -118,6 +118,7 @@ import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
 import { storedContextReport } from './desktop-stored-context.js'
+import { readDesktopSavedCost } from './desktop-usage-feed.js'
 
 /** What a damaged trusted folders list refusal tells a Desktop user to do. */
 const DESKTOP_NEW_TRUST_LIST =
@@ -1664,6 +1665,11 @@ export function createDesktopHostExtensions(
 					})
 				}
 				const stored = ownedPal ? null : storedContext(snapshot.records, messages)
+				const cost = stored
+					? await readDesktopSavedCost(
+							state.paths.sessionLog({ sessionId: asSessionId(id) }),
+						).catch(() => undefined)
+					: undefined
 				const lastTurn = lastTurnStatus(snapshot.records)
 				const started = snapshot.records.find((record) => record.type === 'session_started')
 				return {
@@ -1671,7 +1677,7 @@ export function createDesktopHostExtensions(
 					partial: partial || rows.length < shown.length || remaining <= 0,
 					...(!ownedPal ? { work: historyWork(snapshot.records, retained) } : {}),
 					// Display reads from the log: no engine is started to answer them.
-					...(stored ? { usage: historyUsage(stored) } : {}),
+					...(stored ? { usage: { ...historyUsage(stored), ...cost } } : {}),
 					...(lastTurn ? { lastTurn } : {}),
 					...(started?.type === 'session_started' ? { environment: { cwd: started.cwd } } : {}),
 				}

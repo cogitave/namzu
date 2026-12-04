@@ -49,7 +49,7 @@ One JSON object on stdin, the shell's working directory is the session's, and
 | `model` | `{ id, display_name }`, both the model name the footer shows |
 | `workspace` | `{ current_dir, project_dir, added_dirs, git_worktree?, repo? }`; `repo` is `{ host, owner, name }` from `origin` |
 | `version` | the CLI version |
-| `cost` | `{ total_cost_usd, total_duration_ms }` for this session |
+| `cost` | `{ total_cost_usd?, included_tokens?, unpriced_tokens?, total_duration_ms }` for the saved conversation tree, including sub-agents. Dollar amounts appear when metered usage can be priced. |
 | `context_window` | `{ total_input_tokens, context_window_size, used_percentage, remaining_percentage }`, once a turn has reported its context |
 | `exceeds_200k_tokens` | whether the context is past 200,000 tokens, with `context_window` |
 | `effort` | `{ level }` when an effort is set |

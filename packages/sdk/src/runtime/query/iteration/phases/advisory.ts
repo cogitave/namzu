@@ -27,7 +27,7 @@ function estimateContextWindowPercent(ctx: IterationContext): number {
 function computeCostBudgetPercent(ctx: IterationContext): number | undefined {
 	const limit = ctx.turnConfig.costLimitUsd
 	if (limit === undefined || limit <= 0) return undefined
-	return (ctx.recorder.costInfo.totalCost / limit) * 100
+	return ((ctx.recorder.treeCostInfo ?? ctx.recorder.costInfo).totalCost / limit) * 100
 }
 
 function extractLastToolCategory(
@@ -67,7 +67,7 @@ export async function runAdvisoryPhase(
 		totalToolCalls: countToolCalls(ctx),
 		totalTokens: ctx.recorder.tokenUsage.totalTokens,
 		contextWindowPercent: estimateContextWindowPercent(ctx),
-		totalCostUsd: ctx.recorder.costInfo.totalCost,
+		totalCostUsd: (ctx.recorder.treeCostInfo ?? ctx.recorder.costInfo).totalCost,
 		costBudgetPercent: computeCostBudgetPercent(ctx),
 		lastError: extractCurrentToolErrors(ctx, response),
 		lastToolCategory: extractLastToolCategory(ctx, response),

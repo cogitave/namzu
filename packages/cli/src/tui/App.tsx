@@ -319,6 +319,7 @@ import {
 	writeConversationExport,
 } from '../integrations/sessions/transcript-export.js'
 import type { SideModel } from '../integrations/small-model/side-model.js'
+import { readSessionTreeCost } from '../integrations/spend/session-cost.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import {
 	DEFAULT_AGENT_WORKFLOW,
@@ -992,7 +993,6 @@ import {
 	type CommandPickerEntry,
 	type SessionSpend,
 	type SlashContext,
-	addSessionSpend,
 	baseBranchReviewPrompt,
 	commandPickerDescription,
 	commitReviewPrompt,
@@ -2709,7 +2709,6 @@ function AppBody({
 			}
 		})
 	}, [announceUnfinishedRuns, session])
-	const [sessionSpend, setSessionSpend] = useState<SessionSpend | null>(null)
 	const [usage, setUsage] = useState<{
 		budget?: Extract<AgentEvent, { kind: 'usage' }>['budget']
 		totalTokens: number
@@ -4493,6 +4492,38 @@ function AppBody({
 	 * deliberately leaves this value alone.
 	 */
 	const conversationGenRef = useRef<number>(0)
+	const readSavedSpend = useCallback(
+		async (conversationId: string): Promise<SessionSpend | null> => {
+			const sessions = sessionsRef.current
+			if (!sessions) return null
+			try {
+				const logPath = sessions.paths.sessionLog({ sessionId: conversationId as SessionId })
+				const reading = await readSessionTreeCost(logPath)
+				if (!reading.hasCalls) return null
+				return {
+					replies: 0,
+					tokens: reading.tokens,
+					totalCost: reading.cost.totalCost,
+					unpricedTokens: reading.cost.unpricedTokens,
+					includedTokens: reading.cost.includedTokens,
+					resumed: true,
+					...(reading.agents
+						? {
+								agents: {
+									tokens: reading.agents.tokens,
+									totalCost: reading.agents.cost.totalCost,
+									unpricedTokens: reading.agents.cost.unpricedTokens,
+									includedTokens: reading.agents.cost.includedTokens,
+								},
+							}
+						: {}),
+				}
+			} catch {
+				return null
+			}
+		},
+		[],
+	)
 	const peersRef = useRef<LivePeers | null>(null)
 	/** What this session lists of its own agents for a workspaces host; only built inside one. */
 	/** The workspaces host was put up around this terminal by its `←`; the agents list is then written to the record. */
@@ -8656,29 +8687,43 @@ function AppBody({
 		enabled: stdout.isTTY === true && phase !== 'trust',
 		cwd: ctx.cwd,
 		columns: terminal.columns,
-		read: () => ({
-			sessionId: scopeRef.current?.sessionId,
-			cwd: ctx.cwd,
-			projectDir: trustedCwdRef.current,
-			addedDirs: ctx.additionalDirectories ?? [],
-			model: session?.modelSummary ?? null,
-			version: ctx.version,
-			permissionMode,
-			...(reasoningEffort ? { effort: reasoningEffort } : {}),
-			...(palDefinitionRef.current ? { agentName: palDefinitionRef.current.name } : {}),
-			pr: prStatus,
-			totalCostUsd: usage?.cost.totalCost ?? 0,
-			sessionStartedAt: statusLineStartedAt.current,
-			...(usage?.context
-				? {
-						context: {
-							tokens: usage.context.tokens,
-							windowTokens: usage.context.windowTokens,
-						},
-					}
-				: {}),
-		}),
+		read: async () => {
+			const sessionId = scopeRef.current?.sessionId
+			const reading = sessionId ? await readSavedSpend(sessionId) : null
+			const spend = sessionId === scopeRef.current?.sessionId ? reading : null
+			return {
+				sessionId,
+				cwd: ctx.cwd,
+				projectDir: trustedCwdRef.current,
+				addedDirs: ctx.additionalDirectories ?? [],
+				model: session?.modelSummary ?? null,
+				version: ctx.version,
+				permissionMode,
+				...(reasoningEffort ? { effort: reasoningEffort } : {}),
+				...(palDefinitionRef.current ? { agentName: palDefinitionRef.current.name } : {}),
+				pr: prStatus,
+				...(spend
+					? {
+							...(spend.unpricedTokens === 0 && spend.includedTokens !== spend.tokens
+								? { totalCostUsd: spend.totalCost }
+								: {}),
+							includedTokens: spend.includedTokens,
+							unpricedTokens: spend.unpricedTokens,
+						}
+					: {}),
+				sessionStartedAt: statusLineStartedAt.current,
+				...(usage?.context
+					? {
+							context: {
+								tokens: usage.context.tokens,
+								windowTokens: usage.context.windowTokens,
+							},
+						}
+					: {}),
+			}
+		},
 		triggers: [
+			scopeRef.current?.sessionId,
 			usage?.totalTokens,
 			usage?.context?.tokens,
 			permissionMode,
@@ -8952,7 +8997,6 @@ function AppBody({
 		// The same state the status bar reads, unformatted. `/cost` prints exact
 		// figures where the bar abbreviates to fit.
 		usage,
-		sessionSpend,
 		permissions: {
 			currentMode: () => ({
 				mode: permissionModeRef.current,
@@ -9468,7 +9512,7 @@ function AppBody({
 					clock: systemClock(),
 				})
 				setMessages((rows) => rows.filter((row) => row.id !== progressId))
-				pushMessage('system', renderSpend(report))
+				pushMessage('system', renderSpend(report, terminal.columns))
 			} catch (err) {
 				setMessages((rows) => rows.filter((row) => row.id !== progressId))
 				pushSystem('error', explainFailure(err, 'Could not read the spend.'))
@@ -9476,7 +9520,7 @@ function AppBody({
 				spendRunningRef.current = false
 			}
 		},
-		[pushMessage, pushSystem],
+		[pushMessage, pushSystem, terminal.columns],
 	)
 
 	/** `/keybindings`: make the file if it is missing, open it, and read it again when the editor closes. */
@@ -9970,7 +10014,7 @@ function AppBody({
 			wakeGoalDriver()
 			cancelPendingModelSwitch()
 			conversationGenRef.current += 1
-			setSessionSpend(null)
+			setUsage(null)
 			// A pause belongs to the conversation it paused; another one does not inherit it.
 			setHandoffPark(null)
 			pausedTurnMayBeWaitingRef.current = false
@@ -10229,7 +10273,7 @@ function AppBody({
 				cancelPendingModelSwitch()
 				switched = true
 				conversationGenRef.current += 1
-				setSessionSpend(null)
+				setUsage(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
 				setHandoffPark(null)
 				pausedTurnMayBeWaitingRef.current = false
@@ -11183,7 +11227,7 @@ function AppBody({
 
 				cancelPendingModelSwitch()
 				conversationGenRef.current += 1
-				setSessionSpend(null)
+				setUsage(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
 				setHandoffPark(null)
 				autoResumeAttemptRef.current = 0
@@ -13715,10 +13759,6 @@ function AppBody({
 						setQueuePause({ outcome: abnormalTerminal.outcome })
 					}
 					modelHistoryRef.current = nextModelHistory
-					if (st.lastUsage) {
-						const spent = st.lastUsage
-						setSessionSpend((total) => addSessionSpend(total, spent))
-					}
 					if (st.completed && st.text.trim().length > 0) {
 						lastCompletedOutputRef.current = {
 							text: st.text,
@@ -15472,6 +15512,23 @@ function AppBody({
 				queueMicrotask(() => {
 					slashWhileReplyRef.current = false
 				})
+			}
+			if (operatorText && /^\/cost(?:\s+(?:details|all))?\s*$/i.test(dispatch.trim())) {
+				const generation = conversationGenRef.current
+				const id = scopeRef.current?.sessionId
+				const settled = (id ? readSavedSpend(id) : Promise.resolve(null)).then((sessionSpend) => {
+					if (generation !== conversationGenRef.current) return
+					const result = runSlash(dispatch, { ...slashCtx, sessionSpend }, hostCommands)
+					if (result?.kind !== 'message') return
+					if (commandCaptureRef.current && result.content.startsWith('Usage:')) {
+						commandRefusalRef.current = result.content
+					}
+					pushMessage('system', dispatch.trim(), false, '›', undefined, tokenColor('accent.user'))
+					pushMessage(result.role, result.content, false, '⎿')
+				})
+				if (commandCaptureRef.current) hostCommandSettledRef.current = settled
+				tipHistory?.recordUse('cost')
+				return
 			}
 			const slash = operatorText ? runSlash(dispatch, slashCtx, hostCommands) : null
 			if (slash) {
@@ -17727,6 +17784,7 @@ function AppBody({
 			setChoicePicker,
 			setCopyPicker,
 			setReasoningEffort,
+			readSavedSpend,
 			// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 			slashCtx,
 			stableExportSource,
