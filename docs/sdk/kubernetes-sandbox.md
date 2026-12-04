@@ -650,6 +650,29 @@ equivalent check for a missing subreaper. Root-caused with in-cluster
 `/proc` evidence in `research/k8s-sandbox/kind-e2e-results.md` ("Defect 2",
 `## 2026-09-16`).
 
+### Limit guest replies on the host
+
+Set `maxReceiveFrameBytes` on `KubernetesBackendConfig` to cap a guest
+reply's announced payload size. Set `maxReceiveBufferBytes` to cap the wire
+bytes in a single frame, including its nine-byte header. Set both as
+non-negative safe integers. The host checks the header before reading the
+payload into its frame buffer. The same caps cover task and workspace
+acquisition, feature negotiation, and connections opened after a rebind.
+Direct TCP clients can set these options on `VsockAgentTransport`.
+
+Pass `{ maxOutputBytes }` to `sandbox.exec` to limit combined stdout and
+stderr in UTF-8 bytes. The host rejects before accumulating an output event
+that would exceed the cap or delivering that event to `onOutput`. On
+`sandbox.readFile`, `{ maxBytes }` limits the requested slice, after
+applying `offset` and `length`. The host checks the guest's size metadata
+before allocating the result and checks the received bytes against the
+same cap. Bounded reads require the guest's file-streaming feature.
+
+A cap violation rejects with `SandboxLimitError` from `@namzu/sdk`. Its
+`kind`, `limit` and `actual` fields identify the cap and the byte counts.
+The host closes the affected connection. Other sessions can continue
+using their own connections.
+
 ### Interactive guest stdio
 
 `openStdio(command, args, { cwd, env, signal, assertExecutionAllowed })` starts

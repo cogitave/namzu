@@ -1,3 +1,4 @@
+import { SandboxLimitError } from '@namzu/sdk'
 import { type SandboxExecOptions, type SandboxExecResult, withHint } from '@namzu/sdk'
 
 import {
@@ -174,6 +175,7 @@ async function readExecution(
 	let buffered = ''
 	let stdout = ''
 	let stderr = ''
+	let outputBytes = 0
 	let terminal: Extract<WorkerEvent, { type: 'result' }> | undefined
 	let terminalCount = 0
 
@@ -182,6 +184,15 @@ async function readExecution(
 		const event = parseWorkerEvent(rawLine)
 		if (terminalCount > 0) {
 			throw new RemoteProtocolError('worker emitted data after its terminal event')
+		}
+		if (
+			opts?.maxOutputBytes !== undefined &&
+			(event.type === 'stdout_delta' || event.type === 'stderr_delta')
+		) {
+			outputBytes += Buffer.byteLength(event.data)
+			if (outputBytes > opts.maxOutputBytes) {
+				throw new SandboxLimitError('exec-output', opts.maxOutputBytes, outputBytes)
+			}
 		}
 		if (event.type === 'stdout_delta') {
 			stdout += event.data
@@ -198,19 +209,26 @@ async function readExecution(
 		terminal = event
 	}
 
-	for (;;) {
-		const { value, done } = await reader.read()
-		if (done) break
-		buffered += decoder.decode(value, { stream: true })
-		let newline = buffered.indexOf('\n')
-		while (newline !== -1) {
-			consume(buffered.slice(0, newline))
-			buffered = buffered.slice(newline + 1)
-			newline = buffered.indexOf('\n')
+	try {
+		for (;;) {
+			const { value, done } = await reader.read()
+			if (done) break
+			buffered += decoder.decode(value, { stream: true })
+			let newline = buffered.indexOf('\n')
+			while (newline !== -1) {
+				consume(buffered.slice(0, newline))
+				buffered = buffered.slice(newline + 1)
+				newline = buffered.indexOf('\n')
+			}
 		}
+		buffered += decoder.decode()
+		if (buffered.trim()) consume(buffered)
+	} catch (error) {
+		void reader.cancel().catch(() => undefined)
+		throw error
+	} finally {
+		reader.releaseLock()
 	}
-	buffered += decoder.decode()
-	if (buffered.trim()) consume(buffered)
 	if (terminalCount !== 1 || !terminal) {
 		throw new RemoteProtocolError('worker response ended without exactly one result event')
 	}

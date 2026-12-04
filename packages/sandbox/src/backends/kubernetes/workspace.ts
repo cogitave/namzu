@@ -175,6 +175,7 @@ import type {
 	SandboxWalkFilesOptions,
 	TerminalSession,
 } from '@namzu/sdk'
+import { validateReceiveLimits } from '../firecracker/transport.js'
 
 import { OperationDeadline, OperationDeadlineExpired, runFailureCleanup } from '../readiness.js'
 import type { SandboxRetirementObservation } from '../remote-execution-controller.js'
@@ -1974,6 +1975,7 @@ export async function createKubernetesWorkspace(
 	const agentAddress = config.agentAddress ?? 'service'
 	// Resolved before anything is POSTed, so a configuration this backend
 	// will never honour is refused rather than leaving an object behind.
+	validateReceiveLimits(config)
 	const streamHeartbeatMs = resolveStreamHeartbeatMs(config.streamHeartbeatMs)
 	const epoch = assertHolderEpoch(options.epoch, 'createKubernetesWorkspace')
 	const client = createKubernetesClient(clientAccess(config), clientOptions(config))
@@ -2210,6 +2212,12 @@ export async function createKubernetesWorkspace(
 		agentPort,
 		agentAddress,
 		streamHeartbeatMs,
+		...(config.maxReceiveFrameBytes !== undefined
+			? { maxReceiveFrameBytes: config.maxReceiveFrameBytes }
+			: {}),
+		...(config.maxReceiveBufferBytes !== undefined
+			? { maxReceiveBufferBytes: config.maxReceiveBufferBytes }
+			: {}),
 		readiness,
 		origin: adopted === undefined ? 'created' : adopted.resumed ? 'resumed' : 'adopted-running',
 		sandboxTemplateName: templateName,
@@ -3410,6 +3418,8 @@ interface WorkspaceHandleOptions {
 	 * already resolved. `0` sends none. See `resolveStreamHeartbeatMs`.
 	 */
 	readonly streamHeartbeatMs: number
+	readonly maxReceiveFrameBytes?: number
+	readonly maxReceiveBufferBytes?: number
 	readonly readiness: { readonly timeoutMs: number; readonly pollIntervalMs: number }
 	/**
 	 * How the object was come by. Reported as the handle's `origin`, and it
@@ -4388,6 +4398,12 @@ async function openWorkspaceHandle(options: WorkspaceHandleOptions): Promise<Kub
 			// The backend opts in to the stream heartbeat; the transport
 			// option it sets stays undefined for every other tier.
 			heartbeatMs: options.streamHeartbeatMs,
+			...(options.maxReceiveFrameBytes !== undefined
+				? { maxReceiveFrameBytes: options.maxReceiveFrameBytes }
+				: {}),
+			...(options.maxReceiveBufferBytes !== undefined
+				? { maxReceiveBufferBytes: options.maxReceiveBufferBytes }
+				: {}),
 			// Installed for BOTH address modes now. Under `'pod-ip'` it
 			// follows an address that died with its pod; under the default
 			// `'service'` mode the address is fine and the TOKEN is what

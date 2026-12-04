@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { NAMZU } from '../../constants/telemetry/index.js'
 import { SCOPE_ATTRIBUTE } from '../../utils/log/types.js'
 import { attributeSandboxFailure } from '../denial.js'
+import { SandboxLimitError } from '../limit-error.js'
 
 import {
 	SANDBOX_DEFAULT_TIMEOUT_MS,
@@ -691,6 +692,13 @@ class LocalSandbox implements Sandbox {
 			throw new Error(`Sandbox ${this.id} is destroyed`)
 		}
 
+		const maxOutputBytes = opts?.maxOutputBytes
+		if (
+			maxOutputBytes !== undefined &&
+			(!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0)
+		) {
+			throw new RangeError('maxOutputBytes must be a non-negative safe integer')
+		}
 		this._status = 'busy'
 		const startTime = Date.now()
 
@@ -731,6 +739,7 @@ class LocalSandbox implements Sandbox {
 				opts?.signal,
 				bwrapInfoFd,
 				bwrapBlockFd,
+				maxOutputBytes,
 			)
 			return { ...result, durationMs: Date.now() - startTime }
 		} finally {
@@ -781,9 +790,12 @@ class LocalSandbox implements Sandbox {
 		}
 
 		const resolved = await resolveWithinAnyReal(this.roots, path)
-		const { offset, length, signal } = options ?? {}
+		const { offset, length, signal, maxBytes } = options ?? {}
 		signal?.throwIfAborted()
-		if (offset === undefined && length === undefined) {
+		if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0)) {
+			throw new RangeError('readFile: maxBytes must be a non-negative safe integer')
+		}
+		if (offset === undefined && length === undefined && maxBytes === undefined) {
 			return await fsReadFile(resolved, signal ? { signal } : undefined)
 		}
 		if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
@@ -797,6 +809,9 @@ class LocalSandbox implements Sandbox {
 			const from = offset ?? 0
 			const remaining = Math.max(0, (await handle.stat()).size - from)
 			const want = Math.min(length ?? remaining, remaining)
+			if (maxBytes !== undefined && want > maxBytes) {
+				throw new SandboxLimitError('read-file', maxBytes, want)
+			}
 			if (want === 0) return Buffer.alloc(0)
 			const buf = Buffer.allocUnsafe(want)
 			const { bytesRead } = await handle.read(buf, 0, want, from)
@@ -986,6 +1001,7 @@ class LocalSandbox implements Sandbox {
 		callerSignal?: AbortSignal,
 		bwrapInfoFd?: number,
 		bwrapBlockFd?: number,
+		maxOutputBytes?: number,
 	): Promise<Omit<SandboxExecResult, 'durationMs'>> {
 		return new Promise((resolvePromise, rejectPromise) => {
 			let child: ReturnType<typeof spawn>
@@ -1011,7 +1027,7 @@ class LocalSandbox implements Sandbox {
 
 			const stdout = new CappedStream(SANDBOX_MAX_OUTPUT_BYTES)
 			const stderr = new CappedStream(SANDBOX_MAX_OUTPUT_BYTES)
-			let cancellation: 'caller' | 'deadline' | undefined
+			let cancellation: 'caller' | 'deadline' | 'output' | undefined
 			let bwrapChildPid: number | undefined
 			let terminationSignal: NodeJS.Signals | undefined
 			let settled = false
@@ -1031,7 +1047,7 @@ class LocalSandbox implements Sandbox {
 				killTree(child, signal)
 				killBwrapChild(bwrapChildPid, signal)
 			}
-			const cancel = (origin: 'caller' | 'deadline') => {
+			const cancel = (origin: NonNullable<typeof cancellation>) => {
 				if (settled || cancellation !== undefined) return
 				cancellation = origin
 				// Own the group while its leader is still ours. Deferring this to
@@ -1047,8 +1063,22 @@ class LocalSandbox implements Sandbox {
 				escalation.unref?.()
 			}
 
-			child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
-			child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
+			let outputBytes = 0
+			let limitError: SandboxLimitError | undefined
+			const output = (stream: CappedStream, chunk: Buffer): void => {
+				if (limitError) return
+				if (maxOutputBytes !== undefined) {
+					outputBytes += chunk.byteLength
+					if (outputBytes > maxOutputBytes) {
+						limitError = new SandboxLimitError('exec-output', maxOutputBytes, outputBytes)
+						cancel('output')
+						return
+					}
+				}
+				stream.push(chunk)
+			}
+			child.stdout?.on('data', (chunk: Buffer) => output(stdout, chunk))
+			child.stderr?.on('data', (chunk: Buffer) => output(stderr, chunk))
 			const bwrapInfo = bwrapInfoFd === undefined ? undefined : child.stdio[bwrapInfoFd]
 			const bwrapBlock = bwrapBlockFd === undefined ? undefined : child.stdio[bwrapBlockFd]
 			let bwrapInfoBuffer = ''
@@ -1095,6 +1125,10 @@ class LocalSandbox implements Sandbox {
 					// descendant which closed its copies has stopped. Force the old group
 					// now: retaining its numeric pid for a later timer risks pid reuse.
 					terminate('SIGKILL')
+				}
+				if (limitError) {
+					rejectPromise(limitError)
+					return
 				}
 				const timedOut = cancellation === 'deadline'
 				const exitCode = code ?? (timedOut ? 124 : 1)
