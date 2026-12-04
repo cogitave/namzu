@@ -36,18 +36,18 @@ async function lastUsage(frames: Frame[]): Promise<TokenUsage | undefined> {
 describe('usage on the subscription sign-in wire', () => {
 	it('keeps the cache figures and reports the whole prompt, not the uncached remainder', async () => {
 		const usage = await lastUsage(recorded.calls[0] as Frame[])
-		expect(usage?.promptTokens).toBe(4)
+		expect(usage?.promptTokens).toBe(4 + 26378)
 		expect(usage?.cacheWriteTokens).toBe(26378)
 		expect(usage?.cachedTokens).toBe(0)
 		expect(usage?.completionTokens).toBe(131)
-		expect(usage?.fullPromptTokens).toBe(4 + 26378)
+		expect(usage?.totalTokens).toBe(4 + 26378 + 131)
 	})
 
 	it('counts a warm call as read plus written plus uncached', async () => {
 		const usage = await lastUsage(recorded.calls[1] as Frame[])
-		expect(usage?.promptTokens).toBe(2)
+		expect(usage?.promptTokens).toBe(2 + 26378 + 163)
 		expect(usage?.cachedTokens).toBe(26378)
 		expect(usage?.cacheWriteTokens).toBe(163)
-		expect(usage?.fullPromptTokens).toBe(2 + 26378 + 163)
+		expect(usage?.totalTokens).toBe(2 + 26378 + 163 + (usage?.completionTokens ?? 0))
 	})
 })

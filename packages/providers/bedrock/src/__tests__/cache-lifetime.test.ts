@@ -74,7 +74,7 @@ describe('cache lifetime on the Converse wire', () => {
 			cacheReadInputTokenCount: 9000,
 			cacheWriteInputTokenCount: 200,
 		})
-		expect(usage.promptTokens).toBe(3)
-		expect(usage.fullPromptTokens).toBe(9203)
+		expect(usage.promptTokens).toBe(9203)
+		expect(usage.cacheTokensInPrompt).toBe(9200)
 	})
 })

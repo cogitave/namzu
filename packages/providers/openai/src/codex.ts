@@ -361,6 +361,7 @@ function responseUsage(
 	servedTier?: unknown,
 	requestedSpeed?: InferenceSpeed,
 	requestShape?: RequestWireShape,
+	apiKey = false,
 ): TokenUsage {
 	const promptTokens = usage.input_tokens ?? 0
 	const completionTokens = usage.output_tokens ?? 0
@@ -370,6 +371,7 @@ function responseUsage(
 		totalTokens: usage.total_tokens ?? promptTokens + completionTokens,
 		cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
 		cacheWriteTokens: 0,
+		billingRoute: apiKey ? 'api' : 'subscription',
 		...servedSpeed(servedTier, requestedSpeed),
 		...(requestShape ? { requestShape } : {}),
 	}
@@ -1041,6 +1043,7 @@ export class CodexProvider implements LLMProvider {
 								(event.response as { service_tier?: unknown }).service_tier,
 								requestedSpeed,
 								wire,
+								Boolean(apiKey),
 							),
 							replayState,
 						}
@@ -1066,6 +1069,7 @@ export class CodexProvider implements LLMProvider {
 								(event.response as { service_tier?: unknown }).service_tier,
 								requestedSpeed,
 								wire,
+								Boolean(apiKey),
 							),
 						}
 						break
