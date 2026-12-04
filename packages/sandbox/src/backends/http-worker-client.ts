@@ -1,4 +1,9 @@
-import { type SandboxExecOptions, type SandboxExecResult, withHint } from '@namzu/sdk'
+import {
+	type SandboxExecOptions,
+	type SandboxExecResult,
+	refuseExecStdin,
+	withHint,
+} from '@namzu/sdk'
 
 import {
 	RemoteCommandError,
@@ -321,6 +326,7 @@ export class HttpWorkerClient {
 		argv: string[] | undefined,
 		opts: SandboxExecOptions | undefined,
 	): Promise<SandboxExecResult> {
+		refuseExecStdin(opts, 'container worker')
 		return await this.controller.exec(command, argv, opts)
 	}
 }

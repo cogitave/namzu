@@ -37,6 +37,7 @@ import type {
 	SandboxTcpConnection,
 	TerminalSession,
 } from '@namzu/sdk'
+import { execStdinOf, refuseExecStdin } from '@namzu/sdk'
 
 import {
 	EXECUTION_ATTACH_FEATURE,
@@ -2529,6 +2530,8 @@ export class KubernetesAgentTransport {
 		argv?: string[],
 		opts?: SandboxExecOptions,
 	): Promise<SandboxExecResult> {
+		// Before any dial or reservation: refused input is never sent.
+		const stdin = execStdinOf(opts)
 		let dialMs = 0
 		let reserveMs = 0
 		let executeMs = 0
@@ -2636,7 +2639,12 @@ export class KubernetesAgentTransport {
 				},
 			}
 
-			return new RemoteExecutionController(adapter).exec(command, argv, opts)
+			return new RemoteExecutionController(adapter).exec(
+				command,
+				argv,
+				opts,
+				stdin === undefined ? undefined : { stdin },
+			)
 		}
 
 		try {
@@ -2814,6 +2822,8 @@ export class KubernetesAgentTransport {
 		argv?: string[],
 		opts: KubernetesDetachedExecOptions = {},
 	): Promise<SandboxExecResult> {
+		// The detached path has no stdin on its wire; refuse rather than drop it.
+		refuseExecStdin(opts, 'detached Kubernetes exec')
 		const executionId = opts.executionId ?? `exec_${randomUUID()}`
 		assertExecutionId(executionId)
 		const startedAt = Date.now()

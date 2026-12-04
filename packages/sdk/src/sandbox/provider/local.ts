@@ -58,6 +58,7 @@ import {
 	setEnvironmentEntry,
 } from '../../utils/process-environment.js'
 import { createTempDir, resolveTempBase } from '../../utils/temp.js'
+import { refuseExecStdin } from '../exec-stdin.js'
 import { walkFilesLocally } from '../file-walk.js'
 import { assertIsolation, describeIsolation } from '../isolation.js'
 import type { PtyLoader } from '../terminal.js'
@@ -690,6 +691,7 @@ class LocalSandbox implements Sandbox {
 		if (this._status === 'destroyed') {
 			throw new Error(`Sandbox ${this.id} is destroyed`)
 		}
+		refuseExecStdin(opts, 'local')
 
 		this._status = 'busy'
 		const startTime = Date.now()

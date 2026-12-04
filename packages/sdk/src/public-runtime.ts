@@ -1059,7 +1059,11 @@ export {
 	describeIsolation,
 	isolationOf,
 	LocalSandboxProvider,
+	execStdinOf,
 	missingIsolation,
+	refuseExecStdin,
+	SANDBOX_EXEC_STDIN_MAX_BYTES,
+	SandboxExecStdinError,
 	SandboxProviderFactory,
 	walkFilesViaExec,
 } from './sandbox/index.js'
@@ -1345,6 +1349,21 @@ export {
 // (`tail`, `grep`) out of the rule it remembers and declines a line that writes.
 export { writesThroughRedirection } from './authorization/command-line.js'
 export { isReadOnlyCommandLine } from './authorization/readonly-commands.js'
+
+// The question the kernel asks before it lets a write through in any mode: is
+// this path one of the protected kinds (hooks, shell rc files, credential
+// homes, skill folders)? A host that runs a command in its own isolated
+// environment and copies the file changes back asks it here, with the same
+// name lists and the same path folding the kernel uses.
+export {
+	isProtectedPath,
+	PROJECT_DIRECTORY_AUTHORED_FOLDERS,
+	PROTECTED_DIRECTORIES,
+	PROTECTED_FILE_NAMES,
+	PROTECTED_NESTED_DIRECTORIES,
+	PROTECTED_ROOT_DIRECTORIES,
+} from './authorization/protected-paths.js'
+export type { ProtectedPathOptions } from './authorization/protected-paths.js'
 
 // Where a command line actually execs a program — unwrapping `sudo`, `env`,
 // `nice`, `timeout` and the rest of a re-exec chain with their own real
