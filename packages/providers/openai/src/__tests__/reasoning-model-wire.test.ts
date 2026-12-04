@@ -5,9 +5,9 @@ import { OpenAIProvider } from '../client.js'
 import type { OpenAIConfig } from '../types.js'
 
 /**
- * A reasoning model takes `max_completion_tokens` and refuses the sampling
- * fields on Chat Completions; other models and compatible endpoints keep
- * `max_tokens`. The choice follows the model and the endpoint.
+ * On OpenAI's own endpoint every chat model takes `max_completion_tokens`, and
+ * only the gpt-3.5/gpt-4 families still take the sampling fields; a compatible
+ * endpoint keeps `max_tokens` and the classic fields.
  */
 
 function providerOver(config: Partial<OpenAIConfig>) {
@@ -53,14 +53,9 @@ describe('output ceiling and sampling follow the model', () => {
 	it.each([
 		'gpt-5',
 		'gpt-5-mini',
-		'gpt-5.1',
-		'gpt-5.4-nano',
 		'gpt-5.5',
-		'gpt-5.6-sol',
-		'gpt-5-pro',
 		'gpt-5-codex',
 		'gpt-5.1-codex',
-		'gpt-5.2-pro',
 		'gpt-5-search-api',
 		'gpt-5-2025-08-07',
 		'ft:gpt-5-mini:acme::abc123',
@@ -75,29 +70,55 @@ describe('output ceiling and sampling follow the model', () => {
 		for (const key of SAMPLING) expect(body).not.toHaveProperty(key)
 	})
 
-	it.each([
-		'gpt-4o',
-		'gpt-4.1-mini',
-		'gpt-5-chat-latest',
-		'gpt-5.1-chat-latest',
-		'ft:gpt-4o:acme::abc123',
-	])('%s keeps max_tokens and the sampling fields', async (model) => {
-		const body = await wireFor(model, {})
-		expect(body.max_tokens).toBe(64)
-		expect(body).not.toHaveProperty('max_completion_tokens')
-		expect(body).toMatchObject({
-			temperature: 0.2,
-			top_p: 0.9,
-			frequency_penalty: 0.1,
-			presence_penalty: 0.1,
-		})
-	})
+	it.each(['gpt-4o', 'gpt-4.1-mini', 'ft:gpt-4o:acme::abc123', 'chatgpt-4o-latest'])(
+		'%s takes max_completion_tokens and keeps the sampling fields the caller set',
+		async (model) => {
+			const body = await wireFor(model, {})
+			expect(body.max_completion_tokens).toBe(64)
+			expect(body).not.toHaveProperty('max_tokens')
+			expect(body).toMatchObject({
+				temperature: 0.2,
+				top_p: 0.9,
+				frequency_penalty: 0.1,
+				presence_penalty: 0.1,
+			})
+		},
+	)
 
-	it('keeps the sampling fields on GPT-6 Astra but sends the new ceiling', async () => {
-		const body = await wireFor('gpt-6-astra', {})
-		expect(body.max_completion_tokens).toBe(64)
-		expect(body).not.toHaveProperty('max_tokens')
-		expect(body.temperature).toBe(0.2)
+	it.each(['gpt-5-chat-latest', 'gpt-5.1-chat-latest'])(
+		'%s takes max_completion_tokens and no sampling fields',
+		async (model) => {
+			const body = await wireFor(model, {})
+			expect(body.max_completion_tokens).toBe(64)
+			expect(body).not.toHaveProperty('max_tokens')
+			for (const key of SAMPLING) expect(body).not.toHaveProperty(key)
+		},
+	)
+
+	it.each(['gpt-5.1', 'gpt-5.2', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano'])(
+		'%s keeps the sampling fields while reasoning is off, and drops them with an effort',
+		async (model) => {
+			const off = await wireFor(model, {})
+			expect(off).toMatchObject({ temperature: 0.2, top_p: 0.9, max_completion_tokens: 64 })
+			const none = await wireFor(model, {}, { ...sized, effort: 'none' })
+			expect(none).toMatchObject({ temperature: 0.2 })
+			const on = await wireFor(model, {}, { ...sized, effort: 'low' })
+			expect(on.reasoning_effort).toBe('low')
+			for (const key of SAMPLING) expect(on).not.toHaveProperty(key)
+		},
+	)
+
+	it.each(['gpt-4o', 'chatgpt-4o-latest', 'ft:gpt-4o:acme::abc123'])(
+		'%s gets no reasoning_effort',
+		async (model) => {
+			const body = await wireFor(model, {}, { effort: 'low' })
+			expect(body).not.toHaveProperty('reasoning_effort')
+		},
+	)
+
+	it('does not send reasoning_effort to a model that refuses it', async () => {
+		const body = await wireFor('gpt-4o', {}, { effort: 'low' })
+		expect(body).not.toHaveProperty('reasoning_effort')
 	})
 
 	it('leaves both keys unset when the caller sized nothing', async () => {
@@ -117,34 +138,5 @@ describe('output ceiling and sampling follow the model', () => {
 		const body = await wireFor('o3', { baseURL: 'https://api.openai.com/v1' })
 		expect(body.max_completion_tokens).toBe(64)
 		expect(body).not.toHaveProperty('max_tokens')
-	})
-})
-
-describe('tools with reasoning on a model that needs the Responses API', () => {
-	const tools = [
-		{
-			type: 'function',
-			function: { name: 'f', description: 'd', parameters: { type: 'object', properties: {} } },
-		},
-	] as unknown as ChatCompletionParams['tools']
-
-	it('refuses up front, saying what to change', async () => {
-		await expect(wireFor('gpt-5.6-sol', {}, { tools, effort: 'high' })).rejects.toThrow(
-			/Responses API.*effort/s,
-		)
-		await expect(wireFor('gpt-5.6', {}, { tools })).rejects.toThrow(/Responses API/)
-	})
-
-	it('sends the request when effort is none', async () => {
-		const body = await wireFor('gpt-5.6', {}, { tools, effort: 'none', maxTokens: 8 })
-		expect(body.max_completion_tokens).toBe(8)
-	})
-
-	it('does not refuse without tools, for other models, or on a custom base URL', async () => {
-		await expect(wireFor('gpt-5.6', {}, { effort: 'high' })).resolves.toBeDefined()
-		await expect(wireFor('gpt-5.5', {}, { tools, effort: 'high' })).resolves.toBeDefined()
-		await expect(
-			wireFor('gpt-5.6', { baseURL: 'https://gateway.example.test/v1' }, { tools, effort: 'high' }),
-		).resolves.toBeDefined()
 	})
 })

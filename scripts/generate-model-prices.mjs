@@ -176,6 +176,22 @@ function validate(source) {
 					`${where} model "${model.id}" has a \`fastMultiplier\` that is not a finite number of at least 1.`,
 				)
 			}
+			if (model.longContext !== undefined) {
+				const tier = model.longContext
+				const fields = ['inputPer1M', 'outputPer1M', 'cacheReadPer1M']
+				if (
+					typeof tier.aboveInputTokens !== 'number' ||
+					!Number.isInteger(tier.aboveInputTokens) ||
+					tier.aboveInputTokens <= 0
+				) {
+					problems.push(`${where} model "${model.id}" has a \`longContext.aboveInputTokens\` that is not a positive integer.`)
+				}
+				for (const field of fields) {
+					if (typeof tier[field] !== 'number' || !Number.isFinite(tier[field]) || tier[field] < 0) {
+						problems.push(`${where} model "${model.id}" has a non-finite or negative \`longContext.${field}\`.`)
+					}
+				}
+			}
 			if (vendor.reportsCacheWrites === false && model.cacheWritePer1M !== undefined) {
 				problems.push(
 					`${where} model "${model.id}" carries a write rate while the vendor declares it never reports cache writes. One of the two is wrong, and a rate nothing multiplies is the kind of declaration this table exists to keep out.`,
@@ -205,6 +221,11 @@ function render(source) {
 						`\t\t\t['${model.id}', { inputCostPer1M: ${model.inputPer1M}, ` +
 						`outputCostPer1M: ${model.outputPer1M}, cache: { ${cache} }` +
 						`${model.fastMultiplier === undefined ? '' : `, fastMultiplier: ${model.fastMultiplier}`}` +
+						`${
+							model.longContext === undefined
+								? ''
+								: `, longContext: { aboveInputTokens: ${model.longContext.aboveInputTokens}, inputCostPer1M: ${model.longContext.inputPer1M}, outputCostPer1M: ${model.longContext.outputPer1M}, cacheReadCostPer1M: ${model.longContext.cacheReadPer1M} }`
+						}` +
 						`${vendor.webSearchPer1000 === undefined ? '' : `, webSearchCostPer1000: ${vendor.webSearchPer1000}`} }],`
 					)
 				})
@@ -316,6 +337,39 @@ const VALIDATOR_CASES = [
 		{
 			vendors: [
 				vendorFixture({ reportsCacheWrites: false, models: [modelFixture({ cacheWritePer1M: 1 })] }),
+			],
+		},
+		1,
+	],
+	[
+		'a long-context tier with a negative rate',
+		{
+			vendors: [
+				vendorFixture({
+					models: [
+						modelFixture({
+							longContext: {
+								aboveInputTokens: 100,
+								inputPer1M: -1,
+								outputPer1M: 2,
+								cacheReadPer1M: 0.1,
+							},
+						}),
+					],
+				}),
+			],
+		},
+		1,
+	],
+	[
+		'a long-context tier with no threshold',
+		{
+			vendors: [
+				vendorFixture({
+					models: [
+						modelFixture({ longContext: { inputPer1M: 2, outputPer1M: 3, cacheReadPer1M: 0.2 } }),
+					],
+				}),
 			],
 		},
 		1,
