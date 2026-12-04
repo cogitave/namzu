@@ -30,6 +30,14 @@ export interface CacheRates {
 	readonly writeCostPer1M?: number
 }
 
+export interface LongContextRates {
+	/** A prompt of more than this many tokens is priced at the rates below. */
+	readonly aboveInputTokens: number
+	readonly inputCostPer1M: number
+	readonly outputCostPer1M: number
+	readonly cacheReadCostPer1M: number
+}
+
 export interface ModelPricing {
 	inputCostPer1M: number
 	outputCostPer1M: number
@@ -48,6 +56,13 @@ export interface ModelPricing {
 	 * charged at the standard rate, which would under-report it.
 	 */
 	fastMultiplier?: number
+	/**
+	 * A higher rate card the vendor applies to the whole of any request whose
+	 * prompt is longer than `aboveInputTokens` (the prompt count the driver
+	 * reports, cached tokens included). Absent means one rate card at every
+	 * length.
+	 */
+	longContext?: LongContextRates
 	/**
 	 * What the vendor charges per 1,000 hosted web searches
 	 * (`TokenUsage.webSearchRequests`). Absent means no published search price:
@@ -111,7 +126,19 @@ function priceTokens(usage: TokenUsage, pricing: ModelPricing): Priced {
 	return priceStandard(usage, pricing)
 }
 
-function priceStandard(usage: TokenUsage, pricing: ModelPricing): Priced {
+function priceStandard(usage: TokenUsage, basePricing: ModelPricing): Priced {
+	const tier = basePricing.longContext
+	const pricing: ModelPricing =
+		tier && usage.promptTokens > tier.aboveInputTokens
+			? {
+					...basePricing,
+					inputCostPer1M: tier.inputCostPer1M,
+					outputCostPer1M: tier.outputCostPer1M,
+					...(basePricing.cache
+						? { cache: { ...basePricing.cache, readCostPer1M: tier.cacheReadCostPer1M } }
+						: {}),
+				}
+			: basePricing
 	const perMillion = (tokens: number, rate: number) => (tokens / 1_000_000) * rate
 
 	const cache = pricing.cache
