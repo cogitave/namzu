@@ -217,7 +217,7 @@ what places an error that has no stage of its own, such as an abort.
 
 ## Where the feed is
 
-The default is `https://github.com/cogitave/namzu/releases/download/kernel-latest/`, used only by a packaged
+The default is `https://github.com/bahadirarda/namzu/releases/download/kernel-latest/`, used only by a packaged
 app. For development `NAMZU_KERNEL_FEED_URL` replaces it, and an app that is not packaged does nothing
 without it: any https (or loopback http) address when the app is not
 packaged, loopback only when it is packaged; a refused value falls back to the default. A packaged

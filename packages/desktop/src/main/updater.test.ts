@@ -167,6 +167,12 @@ describe('configuration', () => {
 				packaged,
 			),
 		).toEqual({ provider: 'github', owner: 'cogitave', repo: 'namzu' })
+		expect(
+			updateFeedFromEnv(
+				{ NAMZU_UPDATE_PROVIDER: 'github', NAMZU_UPDATE_GITHUB: 'bahadirarda/namzu' },
+				packaged,
+			),
+		).toEqual({ provider: 'github', owner: 'bahadirarda', repo: 'namzu' })
 		expect(updateFeedFromEnv({ NAMZU_UPDATE_PROVIDER: 'github' })).toBeUndefined()
 	})
 })
