@@ -27,6 +27,7 @@ import type {
 	ChatCompletionTool,
 	ChatCompletionToolChoiceOption,
 } from 'openai/resources/chat/completions'
+import { CodexProvider } from './codex.js'
 import { assertFastModeAccepted, isFirstPartyOpenAIEndpoint, servedSpeed } from './fast-mode.js'
 import { declaredContextWindow, firstCount } from './model-limits.js'
 import type { OpenAIConfig } from './types.js'
@@ -111,36 +112,53 @@ export function openAIReasoningEffortLevels(model: string): readonly ReasoningEf
 }
 
 /**
- * Whether Chat Completions treats a model id as a reasoning model: every
- * `gpt-5...` id (the base ids, the `-pro`, `-codex`, `-mini`, `-nano` and dated
- * variants, and `ft:` fine-tunes of them), `gpt-6-astra` and the o-series (`o1`, `o3`, ...).
- * These take `max_completion_tokens` (not `max_tokens`) and refuse the sampling
- * fields. Chat-tuned ids (`gpt-5-chat-latest`, `gpt-5.1-chat-latest`) are not
- * reasoning models and are not matched.
+ * Whether OpenAI's own endpoint only takes a request for this model through
+ * the Responses API. Measured against the live API: every `gpt-5.6-*` and
+ * `gpt-6*` id answers a request that carries function tools on Chat
+ * Completions with a 400 ("Function tools with reasoning_effort are not
+ * supported"), and `*-pro` ids are not served there at all. `gpt-5.4-mini` and
+ * `gpt-5.5` refuse the same pair only when a reasoning effort is sent as well.
  */
-function isOpenAIReasoningModel(model: string): boolean {
-	const normalized = model.toLowerCase()
-	if (normalized === 'gpt-6-astra') return true
-	if (/^(?:ft:)?gpt-5(?![a-z0-9])/.test(normalized)) return !/-chat(?:-|$)/.test(normalized)
-	return /^(?:ft:)?o\d/.test(normalized)
-}
-
-/** GPT-5.6 models refuse function tools together with reasoning on Chat Completions. */
-function needsResponsesForToolsWithReasoning(model: string): boolean {
-	return /^gpt-5\.6(?:-(?:sol|terra|luna))?(?:-\d{4}-\d{2}-\d{2})?$/.test(model.toLowerCase())
+export function openAIModelNeedsResponses(model: string, params: ChatCompletionParams): boolean {
+	const id = model.toLowerCase().replace(/^ft:/, '')
+	if (/^gpt-5\.6(?![a-z0-9.])/.test(id) || /^gpt-6(?![a-z0-9])/.test(id)) return true
+	if (/-pro(?:-\d{4}-\d{2}-\d{2})?$/.test(id)) return true
+	if (learnedResponsesModels.has(id)) return true
+	const hasTools = (params.tools?.length ?? 0) > 0
+	if (hasTools && params.effort !== undefined && /^gpt-5\.(?:4-mini|5)(?![a-z0-9.])/.test(id)) {
+		return true
+	}
+	return false
 }
 
 /**
- * Refuse, before transport, a request that combines function tools with
- * reasoning on a model that only allows that pair through the Responses API.
+ * Models this process has seen Chat Completions refuse with the tools-with-reasoning 400.
+ * They go straight to Responses afterwards.
  */
-function assertToolsWithReasoningAllowed(model: string, params: ChatCompletionParams): void {
-	if (!params.tools || params.tools.length === 0) return
-	if (!needsResponsesForToolsWithReasoning(model)) return
-	if (params.effort === 'none' || params.thinking?.type === 'disabled') return
-	throw new Error(
-		`OpenAIProvider: model "${model}" does not take function tools together with reasoning on Chat Completions (it needs the Responses API, which this driver does not use with an API key). Set \`effort\` to "none" for this request, drop the tools, or choose another model.`,
+const learnedResponsesModels = new Set<string>()
+
+/** Test hook: forget what this process learned about which models need Responses. */
+export function resetLearnedResponsesModels(): void {
+	learnedResponsesModels.clear()
+}
+
+function isToolsWithReasoningRefusal(error: unknown): boolean {
+	const e = error as { status?: unknown; message?: unknown } | null
+	return (
+		e?.status === 400 &&
+		typeof e.message === 'string' &&
+		/Function tools with reasoning_effort are not supported/i.test(e.message)
 	)
+}
+
+/** Models whose Chat Completions endpoint still takes the classic sampling fields. */
+function takesSamplingFields(model: string): boolean {
+	return /^(?:ft:)?gpt-(?:3\.5|4)/.test(model.toLowerCase())
+}
+
+/** Models that refuse `reasoning_effort` outright. */
+function refusesReasoningEffort(model: string): boolean {
+	return takesSamplingFields(model)
 }
 
 /** Whether a base URL names a host other than OpenAI's own API. */
@@ -538,6 +556,8 @@ export class OpenAIProvider implements LLMProvider {
 	private thinkingOffFields: OpenAIConfig['thinkingOffFields']
 	/** The base URL requests go to, kept to name the host when fast mode is refused there. */
 	private readonly effectiveBaseURL: string | undefined
+	private readonly config: OpenAIConfig
+	private responses?: CodexProvider
 
 	constructor(config: OpenAIConfig) {
 		if (!config.apiKey) {
@@ -561,6 +581,7 @@ export class OpenAIProvider implements LLMProvider {
 		}
 
 		this.client = new OpenAI(clientOptions)
+		this.config = config
 		this.defaultModel = config.model
 		this.thinkingOffFields = config.thinkingOffFields
 		// The client reads the standard base-URL variable when none is given, so that is where requests go.
@@ -607,6 +628,25 @@ export class OpenAIProvider implements LLMProvider {
 		return this.declaredWindows.get(model)
 	}
 
+	/**
+	 * The Responses transport for this key, built on the subscription driver's
+	 * request and stream handling. Only used on OpenAI's own endpoint.
+	 */
+	private responsesRoute(): CodexProvider {
+		this.responses ??= new CodexProvider({
+			responsesApi: true,
+			apiKey: this.config.apiKey,
+			model: this.defaultModel,
+			...(this.effectiveBaseURL ? { baseURL: this.effectiveBaseURL } : {}),
+			organization: this.config.organization,
+			project: this.config.project,
+			timeout: this.config.timeout,
+			maxRetries: this.config.maxRetries,
+			defaultHeaders: { ...attributionHeaders(), ...(this.config.defaultHeaders ?? {}) },
+		})
+		return this.responses
+	}
+
 	private resolveModel(params: ChatCompletionParams): string {
 		const model = params.model || this.defaultModel
 		if (!model) {
@@ -627,10 +667,16 @@ export class OpenAIProvider implements LLMProvider {
 		assertOpenAIReasoningEffort(model, params.effort)
 		// The model's own rules apply on OpenAI's own host only; a compatible
 		// endpoint reached through a custom base URL keeps the classic fields.
-		const reasoningModel = !this.compatibleHost && isOpenAIReasoningModel(model)
-		if (!this.compatibleHost) assertToolsWithReasoningAllowed(model, params)
-		// GPT-6 Astra is the one reasoning model that still takes sampling fields.
-		const dropsSampling = reasoningModel && model.toLowerCase() !== 'gpt-6-astra'
+		const firstParty = !this.compatibleHost
+		if (firstParty && openAIModelNeedsResponses(model, params)) {
+			yield* this.responsesRoute().chatStream({ ...params, model })
+			return
+		}
+		// First-party Chat Completions always takes `max_completion_tokens`; the
+		// sampling fields go only to the families that still accept them, and only
+		// when the caller set them.
+		const dropsSampling = firstParty && !takesSamplingFields(model)
+		const effort = firstParty && refusesReasoningEffort(model) ? undefined : params.effort
 
 		// A call that asked for no effort (or for thinking to be off) means no
 		// reasoning at all. `reasoning_effort` alone is ignored by some compatible
@@ -679,7 +725,7 @@ export class OpenAIProvider implements LLMProvider {
 									frequency_penalty: params.frequencyPenalty,
 									presence_penalty: params.presencePenalty,
 								}),
-						...(reasoningModel
+						...(firstParty
 							? { max_completion_tokens: params.maxTokens }
 							: { max_tokens: params.maxTokens }),
 						stop: params.stop,
@@ -687,7 +733,7 @@ export class OpenAIProvider implements LLMProvider {
 						...(serviceTier ? { service_tier: serviceTier } : {}),
 						...(offFields ?? {}),
 					},
-					params.effort,
+					effort,
 				),
 				// Per-request abort: a Stop tears the in-flight SSE request down.
 				{ signal: params.signal },
@@ -700,6 +746,14 @@ export class OpenAIProvider implements LLMProvider {
 			// `cause`, because a `cause` is exactly what a structured logger walks.
 			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
 			if (isProviderRequestError(err)) throw err
+			// The model answered before any output that its tools cannot go with
+			// reasoning on this endpoint: remember that for the process and send the
+			// request once through Responses, which takes the pair.
+			if (firstParty && isToolsWithReasoningRefusal(err)) {
+				learnedResponsesModels.add(model.toLowerCase().replace(/^ft:/, ''))
+				yield* this.responsesRoute().chatStream({ ...params, model })
+				return
+			}
 			throw providerVendorError({ providerId: 'openai', error: err })
 		}
 

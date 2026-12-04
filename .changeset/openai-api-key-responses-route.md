@@ -1,0 +1,5 @@
+---
+'@namzu/openai': patch
+---
+
+The API-key route now works for the current OpenAI chat models, tools included. On OpenAI's own endpoint the request carries `max_completion_tokens` for every model (the `gpt-6*` ids used to get `max_tokens` and fail with a 400), sampling fields (`temperature`, `top_p`, penalties) only for the `gpt-3.5`/`gpt-4` families and only when you set them, and no `reasoning_effort` for those families. Requests the Chat Completions endpoint cannot take with function tools (`gpt-5.6-*`, `gpt-6*`, `*-pro`, `gpt-5.4-mini` and `gpt-5.5` when an effort is set, and any model that endpoint answers with that refusal) now go to `/v1/responses` with the same key, through the subscription driver's Responses handling. `gpt-5.6` with tools and an effort is no longer refused before sending. A custom base URL keeps `max_tokens` and Chat Completions as before. Nothing a caller does has to change; a sampling field you set for a `gpt-5*`, `gpt-6*` or o-series model is now ignored, where the request used to fail.

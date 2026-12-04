@@ -96,20 +96,14 @@ async function send(
 	}
 }
 
-describe('reasoning effort reaches the Chat Completions wire', () => {
+describe('reasoning effort reaches the Chat Completions wire (models served there)', () => {
 	const accepted = [
-		['gpt-6-astra', 'low'],
-		['gpt-6-astra', 'medium'],
-		['gpt-6-astra', 'high'],
-		['gpt-6-astra', 'xhigh'],
-		['gpt-6-astra', 'max'],
 		['gpt-5.2', 'none'],
 		['gpt-5', 'minimal'],
 		['gpt-5.2', 'low'],
 		['gpt-5.2', 'medium'],
 		['gpt-5.2', 'high'],
 		['gpt-5.2', 'xhigh'],
-		['gpt-5.6-sol', 'max'],
 		['gateway/future-model', 'ultra'],
 	] as const satisfies readonly (readonly [string, ReasoningEffort])[]
 
@@ -125,7 +119,7 @@ describe('reasoning effort reaches the Chat Completions wire', () => {
 		})
 	})
 
-	it.each(['gpt-5.2', 'gpt-6-astra'])(
+	it.each(['gpt-5.2', 'gpt-5'])(
 		'omits the wire key when nobody selected an effort for %s',
 		async (model) => {
 			const { provider, create } = providerWithCapturedRequest()

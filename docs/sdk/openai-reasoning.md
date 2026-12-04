@@ -75,26 +75,38 @@ projection, refresh, malformed metadata, rejection before transport and exact
 outbound effort fields without live model requests. They establish driver
 behavior, not account access or the backend's execution strategy for a level.
 
-## Output ceiling and sampling on reasoning models
+## Output ceiling, sampling and the Responses route
 
-On OpenAI's own host (no `baseURL`, or `api.openai.com`), the Chat Completions
-driver sends the caller's `maxTokens` as `max_completion_tokens` for a reasoning
-model, every `gpt-5...` id (including `-pro`, `-codex`, `-mini`, `-nano`, dated
-ids and `ft:` fine-tunes of them), `gpt-6-astra` and the o-series (`o1`, `o3`, `o4-mini`, ...,
-also as `ft:` ids), because
-those models reject `max_tokens`. For those models it also leaves out
-`temperature`, `top_p`, `frequency_penalty` and `presence_penalty`, which they
-reject; `gpt-6-astra` keeps them. Chat-tuned ids (`-chat` in the name, such as `gpt-5-chat-latest`) and
-every other model keep `max_tokens` and the sampling fields. A custom base URL is
-an OpenAI-compatible endpoint that may only know `max_tokens`, so it always keeps
-the classic fields whatever the model id says. A caller that set a sampling field
-for a reasoning model now has it ignored where the request used to fail.
+These rules were measured against OpenAI's live API and apply on OpenAI's own host
+only (no `baseURL`, or `api.openai.com`). A custom base URL is an OpenAI-compatible
+endpoint that may only know `max_tokens`: it keeps `max_tokens`, the classic sampling
+fields and Chat Completions whatever the model id says.
 
-The `gpt-5.6` models take function tools with reasoning only through the Responses
-API, which the API-key driver does not use. A request with tools and an effort
-other than `none`, or with none set, on those ids (the API answers the same
-way for each of `gpt-5.6-sol`, `-terra` and `-luna`) is refused before transport with an
-error that says to set `effort: 'none'`, drop the tools, or pick another model.
+- **Output ceiling.** Chat Completions takes `max_completion_tokens` for every chat
+  model (`gpt-4o` and `gpt-4.1` included), and `gpt-5`, `gpt-5.x`, `gpt-6*` and the
+  o-series reject `max_tokens`, so the driver always sends `max_completion_tokens`.
+- **Sampling.** `temperature`, `top_p`, `frequency_penalty` and `presence_penalty` are
+  sent only for the `gpt-3.5` and `gpt-4` families, and only when the caller set them.
+  Every `gpt-5*`, `gpt-6*` and o-series model rejects at least `temperature`, so a field
+  the caller set for one of those is ignored where the request used to fail.
+- **Reasoning effort.** Sent where the model takes it. `gpt-4o`, `gpt-4.1` and the other
+  `gpt-3.5`/`gpt-4` ids refuse `reasoning_effort`, so it is left off for them.
+- **Responses route.** Some models cannot take function tools on Chat Completions: the
+  API answers `Function tools with reasoning_effort are not supported for <model>` for
+  every `gpt-5.6-*` and `gpt-6*` id (even with no effort sent), and for `gpt-5.4-mini`
+  and `gpt-5.5` when tools and an effort are both sent; `*-pro` ids are not served on
+  Chat Completions at all. The driver sends those requests to `/v1/responses` with the
+  same API key. The choice is a rule (`openAIModelNeedsResponses`): the `gpt-5.6*`,
+  `gpt-6*` and `*-pro` families always; `gpt-5.4-mini` and `gpt-5.5` when the request
+  has tools and an effort; and any other model after Chat Completions answered it with
+  that 400, which is remembered for the life of the process and the request is resent
+  once through Responses.
+- **How the Responses route is built.** It is the subscription driver's request
+  building, streaming, tool-call, reasoning-item and usage handling, pointed at
+  `https://api.openai.com/v1` with a plain bearer and no account routing. It sends
+  `max_output_tokens` for the caller's ceiling, no sampling fields, and `reasoning`
+  with the effort. Effort levels are still checked before transport.
+  The earlier up-front refusal of `gpt-5.6` with tools and an effort is gone.
 
 ## Compatible API catalogues and reasoning
 

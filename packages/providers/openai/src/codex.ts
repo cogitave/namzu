@@ -318,7 +318,7 @@ export function toCodexInput(
 	return input
 }
 
-export function toCodexTools(params: ChatCompletionParams): Tool[] | undefined {
+export function toCodexTools(params: ChatCompletionParams, apiKey = false): Tool[] | undefined {
 	const tools: Tool[] = (params.tools ?? []).map((tool) => ({
 		type: 'function',
 		name: tool.function.name,
@@ -341,9 +341,10 @@ export function toCodexTools(params: ChatCompletionParams): Tool[] | undefined {
 		if (params.webSearch.mode !== 'live' && params.webSearch.mode !== 'cached')
 			throw new Error('Invalid web search mode.')
 		// The subscription wire supports this field; the installed API SDK's Tool type predates it.
-		const hosted: Tool & { external_web_access: boolean } = {
+		const hosted: Tool & { external_web_access?: boolean } = {
 			type: 'web_search',
-			external_web_access: params.webSearch.mode === 'live',
+			// The public API takes the plain tool; the access switch is a subscription-wire field.
+			...(apiKey ? {} : { external_web_access: params.webSearch.mode === 'live' }),
 		}
 		tools.push(hosted)
 	}
@@ -402,6 +403,7 @@ function buildRequest(
 	targetRoute: ProviderRoute,
 	supportedEffort: readonly ReasoningEffort[] | undefined,
 	downgrade: SubscriptionDowngrade = NO_DOWNGRADE,
+	apiKey = false,
 ): ResponseCreateParamsStreaming {
 	if (
 		params.effort !== undefined &&
@@ -453,6 +455,9 @@ function buildRequest(
 		// One key for the whole conversation routes every request to the same
 		// cache; without it the backend keys on the request alone.
 		...(params.cacheKey && !downgrade.noCacheKey ? { prompt_cache_key: params.cacheKey } : {}),
+		// An API key reaches the public Responses endpoint, which has the member and
+		// is told the budget the caller set.
+		...(apiKey && params.maxTokens !== undefined ? { max_output_tokens: params.maxTokens } : {}),
 		// The Codex subscription request schema deliberately has no
 		// `max_output_tokens` member. `ChatCompletionParams.maxTokens` is a public
 		// API control, but projecting it onto this route makes the whole request
@@ -461,7 +466,7 @@ function buildRequest(
 		// turn that exposes no tools.  The ordinary public Responses endpoint admits
 		// their omission, which is why the generated client types all make them
 		// optional; the Codex wire does not have the same defaulting contract.
-		tools: toCodexTools(params) ?? [],
+		tools: toCodexTools(params, apiKey) ?? [],
 		tool_choice: (params.toolChoice ?? 'auto') as ResponseCreateParamsStreaming['tool_choice'],
 		parallel_tool_calls: params.parallelToolCalls ?? true,
 		include: ['reasoning.encrypted_content'],
@@ -562,10 +567,30 @@ const WINDOW_LISTING_TIMEOUT_MS = 3_000
 /** How long a failed listing is remembered, so a turn does not ask again every time. */
 const WINDOW_LISTING_RETRY_MS = 5 * 60_000
 
+/**
+ * An API key for OpenAI's own Responses endpoint. The same request building,
+ * streaming, tool-call and reasoning-item handling as the subscription
+ * transport; only the address, the bearer and the account routing differ.
+ */
+export interface ResponsesApiConfig {
+	apiKey: string
+	model?: string
+	baseURL?: string
+	organization?: string
+	project?: string
+	timeout?: number
+	defaultHeaders?: Record<string, string>
+	maxRetries?: number
+}
+
+export const RESPONSES_API_BASE_URL = 'https://api.openai.com/v1'
+
 export class CodexProvider implements LLMProvider {
-	readonly id = 'codex'
-	readonly name = 'OpenAI Codex'
+	readonly id: string
+	readonly name: string
 	readonly capabilities = CODEX_CAPABILITIES
+	/** True when an API key (not a subscription) is the credential. */
+	private readonly apiKeyRoute: boolean
 
 	private client: OpenAI
 	private defaultModel?: string
@@ -581,7 +606,28 @@ export class CodexProvider implements LLMProvider {
 	private windowListing?: Promise<boolean>
 	private readonly listingKey: string
 
-	constructor(config: CodexConfig) {
+	constructor(config: CodexConfig | ({ responsesApi: true } & ResponsesApiConfig)) {
+		if ('responsesApi' in config) {
+			if (!config.apiKey) throw new Error('OpenAI API key is required.')
+			this.id = 'openai'
+			this.name = 'OpenAI'
+			this.apiKeyRoute = true
+			this.client = new OpenAI({
+				apiKey: config.apiKey,
+				baseURL: config.baseURL ?? RESPONSES_API_BASE_URL,
+				...(config.organization ? { organization: config.organization } : {}),
+				...(config.project ? { project: config.project } : {}),
+				...(config.timeout !== undefined ? { timeout: config.timeout } : {}),
+				...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}),
+				defaultHeaders: config.defaultHeaders ?? {},
+			})
+			this.defaultModel = config.model
+			this.listingKey = ''
+			return
+		}
+		this.id = 'codex'
+		this.name = 'OpenAI Codex'
+		this.apiKeyRoute = false
 		if (!config.accessToken) throw new Error('Codex access token is required.')
 		if (!config.accountId) throw new Error('Codex ChatGPT account id is required.')
 		this.client = new OpenAI({
@@ -688,17 +734,21 @@ export class CodexProvider implements LLMProvider {
 			chainIndex: 0,
 		}
 		const effortLevels = this.reasoningEffortLevelsFor(model)
-		const built = buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade)
+		const apiKey = this.apiKeyRoute
+		// An API key has no older shape to fall back to; the shared downgrade
+		// record belongs to the subscription backend.
+		const downgradeState = apiKey ? NO_DOWNGRADE : subscriptionDowngrade
+		const built = buildRequest(params, model, targetRoute, effortLevels, downgradeState, apiKey)
 		// A tier the account's listing does not offer is refused here, before
 		// transport: the backend would drop it and serve standard speed while
 		// the caller believes the request was honoured.
 		const fast =
 			params.speed === 'fast' || params.speed === 'ultrafast'
 				? assertFastModeAccepted({
-						route: 'subscription',
+						route: apiKey ? 'api' : 'subscription',
 						model,
 						tier: params.speed,
-						advertised: this.speedTiersFor(model),
+						advertised: apiKey ? undefined : this.speedTiersFor(model),
 						firstPartyEndpoint: true,
 					})
 				: undefined
@@ -715,7 +765,7 @@ export class CodexProvider implements LLMProvider {
 				sessionHeader: Boolean(sessionHeader && params.cacheKey),
 				// Recorded from the downgrade state, not from the items built: a request
 				// with no guidance to send is not a refusal.
-				...(subscriptionDowngrade.noDeveloper ? { developerRefused: true } : {}),
+				...(downgradeState.noDeveloper ? { developerRefused: true } : {}),
 			}
 			return this.client.responses.create(withTier(body), {
 				signal: params.signal,
@@ -732,7 +782,7 @@ export class CodexProvider implements LLMProvider {
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
 			try {
-				stream = await send(built, !subscriptionDowngrade.noSessionHeader)
+				stream = await send(built, !apiKey && !subscriptionDowngrade.noSessionHeader)
 			} catch (error) {
 				// The backend refusing the newer shape is answered before any
 				// output exists, so one resend in the older shape is safe. It is
@@ -754,10 +804,11 @@ export class CodexProvider implements LLMProvider {
 							'noCacheKey',
 						] as const satisfies readonly (keyof SubscriptionDowngrade)[]
 					).filter((key) => refused[key] && !subscriptionDowngrade[key])
-				if (!fresh || fresh.length === 0 || !newShapeSent || params.signal?.aborted) throw error
+				if (apiKey || !fresh || fresh.length === 0 || !newShapeSent || params.signal?.aborted)
+					throw error
 				for (const key of fresh) subscriptionDowngrade[key] = true
 				stream = await send(
-					buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade),
+					buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade, apiKey),
 					!subscriptionDowngrade.noSessionHeader,
 				)
 			}
@@ -1024,7 +1075,7 @@ export class CodexProvider implements LLMProvider {
 						throw new ProviderRequestError({
 							kind: 'server',
 							providerId: this.id,
-							detail: 'the Codex Responses stream failed',
+							detail: apiKey ? 'the Responses stream failed' : 'the Codex Responses stream failed',
 						})
 				}
 			}
