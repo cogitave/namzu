@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-05
+- **Update** [A slow model list](cli/model-listing.md) explains that `providers list` saves successful lists before exiting, answers from concurrent providers are kept, and the picker shows the problem before the retry shortcut.
+
 ## 2026-12-04
 - **Creation** [A slow model list](cli/model-listing.md): the model picker waits 30 seconds (it gave up at 3) for a provider's live list, opens at once on the last good list of that provider and account (`model-listings.json`) or on Namzu's pick, marked as refreshing, replaces it when the live list arrives, and on a timeout or failure says so and offers Ctrl+R; `providers list --json` rows carry `modelsSource`, `modelsCachedAt` and `modelsAgeSeconds` and never report an empty list for a provider that answered before. `.changeset/cli-model-picker-slow-listing.md`.
 - **Update** [Terminal design](cli/terminal-design.md), [Slash commands](cli/slash-commands.md#hypermode), [Composer triggers](cli/composer-triggers.md): hypermode is named once, on the message box's upper rule, again; the footer's effort item no longer ends `· hypermode` and the footer never names it, with the standing mode on or the word armed. The 2026-12-01 decision had been undone by an earlier change; the tests that guard it now say so. `.changeset/cli-hypermode-named-once-again.md`.

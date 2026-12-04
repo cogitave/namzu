@@ -601,7 +601,7 @@ export function Picker({
 					current.entry.id === 'zen' && !hasApiCredential(current.entry, current.apiKey)
 						? 'Zen’s free models are experimental, and Zen may refuse them. If it does, add a Zen API key.'
 						: null
-				const notice = [note, experimentalNotice, only ? null : withAuto.notice]
+				const notice = [only ? null : withAuto.notice, note, experimentalNotice]
 					.filter(Boolean)
 					.join(' ')
 				return { ...withAuto, notice: notice || null }
@@ -654,12 +654,11 @@ export function Picker({
 				if (!ownsOperation(operation)) return
 				finishOperation(operation)
 				if (listing.kind === 'timeout' || listing.kind === 'failed') {
-					const problem = listingProblem(listing, stepOptions)
 					publish(
 						cached
 							? build(
 									{ kind: 'ok', models: cached.models },
-									`${problem} ${savedNote(cached)} ${RETRY_HINT}`,
+									`${listingProblem(listing, stepOptions)} ${savedNote(cached)} ${RETRY_HINT}`,
 									true,
 								)
 							: build(listing, RETRY_HINT),
@@ -683,6 +682,7 @@ export function Picker({
 			beginOperation,
 			currentModel,
 			currentProvider,
+			cursorRef,
 			describeModels,
 			listingPatienceMs,
 			onAuto,
@@ -1788,7 +1788,7 @@ function modelRowNote(
 				]
 			: [c.note, c.id === currentModel && !c.note?.includes('current') ? '(current)' : '']
 	const note = notes.filter(Boolean).join(' ')
-	const prefixWidth = 2 + String(index + 1).length + 2
+	const prefixWidth = choiceDisplayWidth(`  ${index + 1}. `)
 	const room = width - prefixWidth - choiceDisplayWidth(note) - 1
 	// A name cut a little to keep its marks on its line is still the name; cut
 	// to a stub it is not, which is when the marks move.
@@ -2317,7 +2317,6 @@ function HintLines({
 				const words = line.split(' ')
 				const key = words.indexOf(keyLetter)
 				if (key < 0) {
-					// biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines have no identity beyond their order.
 					return (
 						// biome-ignore lint/suspicious/noArrayIndexKey: these rows have no identity of their own and hold no state, so the index is the key.
 						<Text key={at} color={color}>
@@ -2325,7 +2324,6 @@ function HintLines({
 						</Text>
 					)
 				}
-				// biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines have no identity beyond their order.
 				return (
 					// biome-ignore lint/suspicious/noArrayIndexKey: these rows have no identity of their own and hold no state, so the index is the key.
 					<Text key={at} color={color}>

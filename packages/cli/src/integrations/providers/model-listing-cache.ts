@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { temporaryNameFor } from '../../temp-name.js'
 import type { ListedModel } from '../../tui/agent.js'
 import { resolveNamzuHome } from '../state/home.js'
@@ -94,12 +94,38 @@ async function load(file: string): Promise<Entries> {
 	}
 }
 
+// Share the queue across cache instances in this process. Separate processes can still race.
+// Atomic replacement keeps the file readable, and a later live reply can repopulate a lost list.
+const pendingWrites = new Map<string, Promise<void>>()
+
+async function save(file: string, key: string, models: readonly ListedModel[], at: number) {
+	const entries = await load(file)
+	delete entries[key]
+	entries[key] = { models: [...models], at }
+	const kept = Object.entries(entries)
+		.sort((a, b) => a[1].at - b[1].at)
+		.slice(-MAX_ENTRIES)
+	const temporary = temporaryNameFor(file)
+	try {
+		await mkdir(dirname(file), { recursive: true })
+		await writeFile(
+			temporary,
+			JSON.stringify({ version: VERSION, entries: Object.fromEntries(kept) }),
+			{ mode: 0o600 },
+		)
+		await rename(temporary, file)
+	} catch {
+		await rm(temporary, { force: true }).catch(() => undefined)
+	}
+}
+
 /**
  * A small file in the application home, `model-listings.json`. It holds ids, names, prices and
  * windows a provider itself published, never a path, a credential or an account name. A listing
  * that cannot be read or written costs only the cache.
  */
-export function createModelListingCache(file: string): ModelListingCache {
+export function createModelListingCache(path: string): ModelListingCache {
+	const file = resolve(path)
 	return {
 		async read(key) {
 			const found = (await load(file))[key]
@@ -107,24 +133,11 @@ export function createModelListingCache(file: string): ModelListingCache {
 		},
 		async write(key, models, at) {
 			if (models.length === 0 || models.length > MAX_MODELS) return
-			const entries = await load(file)
-			delete entries[key]
-			entries[key] = { models: [...models], at }
-			const kept = Object.entries(entries)
-				.sort((a, b) => a[1].at - b[1].at)
-				.slice(-MAX_ENTRIES)
-			const temporary = temporaryNameFor(file)
-			try {
-				await mkdir(dirname(file), { recursive: true })
-				await writeFile(
-					temporary,
-					JSON.stringify({ version: VERSION, entries: Object.fromEntries(kept) }),
-					{ mode: 0o600 },
-				)
-				await rename(temporary, file)
-			} catch {
-				await rm(temporary, { force: true }).catch(() => undefined)
-			}
+			const previous = pendingWrites.get(file) ?? Promise.resolve()
+			const write = previous.then(() => save(file, key, models, at)).catch(() => undefined)
+			pendingWrites.set(file, write)
+			await write
+			if (pendingWrites.get(file) === write) pendingWrites.delete(file)
 		},
 	}
 }

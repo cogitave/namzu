@@ -25,8 +25,8 @@ was measured at 5.9 s). A slow list never leaves the picker empty.
 - **The wait is 30 seconds** (`PICKER_LISTING_DEADLINE_MS`), not 3. Nothing at
   start-up waits on the list; it is asked only when the picker opens.
 - **A timeout or failure says so** (`OpenAI did not answer in time.` or the
-  plain reason), keeps the saved list usable, and offers **Ctrl+R** to ask
-  again.
+  plain reason) before showing **Ctrl+R** to ask again. The saved list stays
+  usable, or the picker shows Namzu’s pick when there is no saved list.
 
 ## Where the last good list is kept
 
@@ -43,4 +43,6 @@ did not answer in time or failed, so `models` is the last good list, with
 `modelsCachedAt` in ISO 8601 and `modelsAgeSeconds`) or `none` (nothing was
 ever saved). A detected provider that answered before never reports an empty
 list. With a saved list the command waits 3 seconds for the live one; without
-one it waits 30. Providers are asked at the same time.
+one it waits 30. Providers are asked at the same time. The command saves
+successful lists before it exits. The picker displays live results while
+their lists are being saved.

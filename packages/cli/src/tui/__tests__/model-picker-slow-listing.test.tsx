@@ -11,6 +11,7 @@ import type { CachedModelListing } from '../../integrations/providers/model-list
 import { PROVIDER_REGISTRY } from '../../integrations/providers/registry.js'
 import { Picker, type PickerProps } from '../Picker.js'
 import type { ModelListing } from '../agent.js'
+import { choiceDisplayWidth } from '../terminal-choice-text.js'
 import { type Screen, renderToScreen } from './support/screen.js'
 
 const detected: DetectedProvider[] = [
@@ -46,7 +47,7 @@ const saved = (at: number, ...ids: string[]): CachedModelListing => ({
 	models: ids.map((id) => ({ id, name: `Saved ${id}` })),
 })
 
-async function open(overrides: Partial<PickerProps>) {
+async function open(overrides: Partial<PickerProps>, cols = 110) {
 	const screen = await renderToScreen(
 		<Picker
 			detected={detected}
@@ -58,7 +59,7 @@ async function open(overrides: Partial<PickerProps>) {
 			onCancel={vi.fn()}
 			{...overrides}
 		/>,
-		{ cols: 110, rows: 18 },
+		{ cols, rows: 18 },
 	)
 	mounted.push(screen)
 	return screen
@@ -154,12 +155,48 @@ it('says a timeout plainly, keeps the saved list usable and retries on Ctrl+R', 
 	expect(text).not.toContain('did not answer')
 })
 
-it('with nothing saved, a failed list shows namzu’s pick, the reason and the retry key', async () => {
-	const screen = await open({
-		describeModels: async () => ({ kind: 'failed', reason: 'boom', cause: 'network' }),
-	})
-	await shows(screen, 'Press Ctrl+R to try again.')
-	const text = screen.viewport().join('\n')
-	expect(text).toContain('could not reach Ollama')
-	expect(text).toContain(PROVIDER_REGISTRY.ollama.defaultModel)
+it.each([
+	[{ kind: 'timeout' }, 'Ollama did not answer in time.'],
+	[
+		{ kind: 'failed', reason: 'boom', cause: 'network' },
+		'Namzu could not reach Ollama at localhost:11434. Start it, then try again.',
+	],
+] satisfies [ModelListing, string][])(
+	'with nothing saved, shows %j before the retry key',
+	async (listing, problem) => {
+		const screen = await open({ describeModels: async () => listing })
+		await screen.waitForRender()
+		const text = screen
+			.viewport()
+			.map((row) => row.replace(/│/g, '').trim())
+			.join(' ')
+		expect(text).toContain(`${problem} Showing namzu’s pick for it. Press Ctrl+R to try again.`)
+		expect(text).toContain(PROVIDER_REGISTRY.ollama.defaultModel)
+	},
+)
+
+it.each([42, 110])('keeps model row columns aligned at %i columns', async (cols) => {
+	const names = ['İğne 📷 界', 'ABCDEFGHIJ'] as const
+	const screen = await open(
+		{
+			describeModels: async () => ({
+				kind: 'ok',
+				models: names.map((name) => ({ id: name, name, inputModalities: ['image'] })),
+			}),
+		},
+		cols,
+	)
+	await screen.waitForRender()
+	const rows = screen.viewport()
+	const note = cols < 70 ? '(image)' : '(image input)'
+	for (const name of names) {
+		const row = rows.find((line) => line.includes(name)) ?? ''
+		const nameStart = row.indexOf(name)
+		const noteStart = row.indexOf(note)
+		expect(nameStart).toBeGreaterThan(0)
+		expect(noteStart).toBeGreaterThan(nameStart)
+		expect(choiceDisplayWidth(row.slice(0, nameStart))).toBe(7)
+		expect(choiceDisplayWidth(row.slice(0, noteStart))).toBe(18)
+		expect(choiceDisplayWidth(row.trimEnd())).toBeLessThanOrEqual(cols)
+	}
 })

@@ -169,6 +169,7 @@ export async function providerModels(
 	const listing = await deps
 		.describe(id, det, undefined, {
 			deadlineMs: cached ? LIST_WITH_CACHE_DEADLINE_MS : deps.deadlineMs,
+			awaitCacheWrite: true,
 			...(deps.cache !== undefined ? { cache: deps.cache } : {}),
 			now: deps.now,
 		})

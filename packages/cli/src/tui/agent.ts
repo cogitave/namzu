@@ -629,7 +629,6 @@ import {
 	type ProgressNudgeSettings,
 	QuietStretch,
 	createCliReminderSource,
-	hypermodeExitOwed,
 } from '../reminders/index.js'
 import { goalJudgeWiring } from '../rounds/goal-judge.js'
 import { createSessionSkillCatalog } from '../skills/catalog.js'
@@ -8560,13 +8559,6 @@ export async function createAgentSession(
 						}
 						claimTurn(turnId)
 						const turnTaskStore = selectTaskStore(turnScope)
-						// The standing hypermode is told to the model through the same
-						// channel, so what was said is read back from the conversation.
-						// A host without the other reminders still gets this one while the
-						// mode is on.
-						// A conversation that was told "on" is still owed the exit text
-						// when the mode is off now, whatever the host feeds otherwise.
-						const turnHypermode = opts?.hypermode === true || hypermodeExitOwed(messages)
 						// Plan mode's instructions are the plan-mode reminder, sent
 						// whenever this turn has a plan file, so the cached system prompt
 						// does not change when the mode is toggled.
@@ -9446,6 +9438,8 @@ export interface DescribeModelsOptions {
 	readonly deadlineMs?: number
 	/** Where a good list is kept; the application home's file when absent, `null` for nowhere. */
 	readonly cache?: ModelListingCache | null | undefined
+	/** Let a one-shot caller finish saving before it exits. */
+	readonly awaitCacheWrite?: boolean
 	readonly now?: () => number
 }
 
@@ -9539,12 +9533,13 @@ export async function describeProviderModels(
 					),
 			),
 		}
-		// Kept for the next time the answer is slow. Never a reason to fail or to wait.
+		// The picker can show the live list while it is being saved.
 		if (listing.models.length > 0) {
 			const cache = options.cache === undefined ? defaultModelListingCache() : options.cache
-			void cache
+			const saved = cache
 				?.write(modelListingCacheKey(id, det), listing.models, (options.now ?? Date.now)())
 				.catch(() => undefined)
+			if (options.awaitCacheWrite) await saved
 		}
 		return listing
 	} catch (err) {

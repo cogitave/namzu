@@ -33,6 +33,20 @@ describe('model listing cache', () => {
 		expect(raw).not.toContain('acct-a')
 	})
 
+	it('keeps every provider list when several writes arrive together', async () => {
+		const file = join(dir, 'model-listings.json')
+		const providers = ['codex', 'openai', 'ollama']
+		const cache = createModelListingCache(file)
+		await cache.write('existing', [{ id: 'old', name: 'Old' }], 1)
+		await Promise.all(
+			providers.map((id) => createModelListingCache(file).write(id, [{ id, name: id }], 2)),
+		)
+		expect(await cache.read('existing')).toEqual({ at: 1, models: [{ id: 'old', name: 'Old' }] })
+		for (const id of providers) {
+			expect(await cache.read(id)).toEqual({ at: 2, models: [{ id, name: id }] })
+		}
+	})
+
 	it('ignores an empty list, a foreign file and a damaged entry', async () => {
 		const file = join(dir, 'model-listings.json')
 		const cache = createModelListingCache(file)
