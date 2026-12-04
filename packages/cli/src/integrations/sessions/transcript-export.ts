@@ -83,10 +83,13 @@ export async function conversationMarkdown(
 
 	// The latest replacement of each message wins, as in every fold (§4.4).
 	const replacements = new Map<string, Message>()
+	// What each compaction measured beyond its sizes; an earlier engine wrote none.
+	const measured = new Map<string, MeasuredCompaction>()
 	for (const record of facts.records) {
 		if (record.type === 'message_replaced') {
 			replacements.set(record.targetMessageId, await content(record))
 		}
+		if (record.type === 'compaction_measured') measured.set(record.compactionId, record)
 	}
 
 	const lines = ['# Namzu conversation', '', `Conversation: \`${sessionId}\``, '']
@@ -119,7 +122,7 @@ export async function conversationMarkdown(
 					lines.push(
 						'## Activity',
 						'',
-						`Context compacted (${record.trigger}): ${record.tokensBefore.toLocaleString()} → ${record.tokensAfter.toLocaleString()} tokens.`,
+						compactionLine(record, measured.get(record.compactionId)),
 						'',
 					)
 				}
@@ -491,4 +494,34 @@ function messageOf(error: unknown): string {
 
 function isCode(error: unknown, code: string): boolean {
 	return typeof error === 'object' && error !== null && 'code' in error && error.code === code
+}
+
+type MeasuredCompaction = {
+	trigger: string
+	durationMs?: number
+	cumulativeDroppedTokens?: number
+	precomputed?: boolean
+}
+
+/** One line for a `compaction` record: what started it, the sizes and, when its `compaction_measured` record exists, the time and the total dropped. */
+function compactionLine(
+	record: { trigger: string; tokensBefore: number; tokensAfter: number },
+	measured?: MeasuredCompaction,
+): string {
+	const trigger = measured?.trigger ?? record.trigger
+	const kind = measured?.precomputed ? `${trigger}, summary prepared ahead` : trigger
+	const parts = [
+		`Context compacted (${kind}): ${record.tokensBefore.toLocaleString()} → ${record.tokensAfter.toLocaleString()} tokens`,
+	]
+	if (measured?.durationMs !== undefined) {
+		parts.push(
+			measured.durationMs < 1000
+				? `${measured.durationMs} ms`
+				: `${(measured.durationMs / 1000).toFixed(1)} s`,
+		)
+	}
+	if (measured?.cumulativeDroppedTokens !== undefined) {
+		parts.push(`${measured.cumulativeDroppedTokens.toLocaleString()} tokens dropped in all`)
+	}
+	return `${parts.join(', ')}.`
 }

@@ -516,6 +516,15 @@ export interface CompactionCliConfig {
 	 * extracts without a model. `false` always uses the extracted summary.
 	 */
 	readonly modelSummary?: boolean
+	/**
+	 * Write the model summary before it is needed: when the conversation nears
+	 * the point where it is shortened, one summary request starts in the
+	 * background and is used at once if the conversation it saw is still the
+	 * start of this one. Default `true`; it needs a model set aside for
+	 * summaries and does nothing when automatic shortening is off. `false`
+	 * writes the summary only when it is needed.
+	 */
+	readonly precompute?: boolean
 }
 
 /** See `NamzuCliConfig.computerUse`. */

@@ -228,6 +228,7 @@ import {
 	modeReviewsAllowedCalls,
 	query,
 	readyWhen,
+	releasePreparedSummary,
 	resolveContextWindow,
 	resumeSession,
 	screenshotLimitsForModel,
@@ -6527,6 +6528,10 @@ export async function createAgentSession(
 		await memoryLifecycle.dispose()
 		// Runs stop before the delegation runtime closes under them.
 		workflowHost?.registry.close()
+		// A summary prepared ahead that no pass used still cost tokens: they go on
+		// the ledger before it closes.
+		for (const { usage } of await releasePreparedSummary(scope.sessionId).catch(() => []))
+			countCompactionSpend(scope.sessionId, usage)
 		const results = await Promise.allSettled([
 			Promise.resolve().then(() => manager.dispose()),
 			options.conversationSessions
@@ -9745,6 +9750,7 @@ export function compactionConfigFor(saved: CompactionCliConfig | undefined): Com
 			? { triggerThreshold: compaction.autoCompactPercent / 100 }
 			: {}),
 		...(compaction?.modelSummary !== undefined ? { modelSummary: compaction.modelSummary } : {}),
+		...(compaction?.precompute === false ? { precompute: false } : {}),
 	}
 }
 

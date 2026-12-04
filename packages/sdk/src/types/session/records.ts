@@ -541,6 +541,30 @@ export const CompactionRecordSchema = recordSchema('compaction', {
 	tokensAfter: count,
 })
 
+/**
+ * What a compaction pass measured beyond the sizes its `compaction` record
+ * holds: what really started it, how long it took, the running total of tokens
+ * every pass of the session has dropped, and whether a summary written ahead
+ * of time was installed. Written just after the `compaction` record it names,
+ * flagged `ignorable`, and never a field of that record: a release that does
+ * not know this type keeps it in the hash chain and skips it, where a new
+ * field or a new `trigger` value on the strict `compaction` record would make
+ * it refuse the whole log. `trigger` here may be `prepared`; the record it
+ * names says `auto` then, which an earlier release also reads.
+ */
+export const CompactionMeasuredRecordSchema = recordSchema('compaction_measured', {
+	ignorable: z.literal(true),
+	/** The `compactionId` of the `compaction` record this describes. */
+	compactionId: text.min(1),
+	trigger: z.enum(['auto', 'manual', 'idle', 'prepared']),
+	/** Wall-clock milliseconds the pass took, from the decision to the swap. */
+	durationMs: count.optional(),
+	/** Tokens every compaction in this session has dropped so far, this one included. */
+	cumulativeDroppedTokens: count.optional(),
+	/** True when the summary was written ahead of time and installed at once. */
+	precomputed: z.boolean().optional(),
+})
+
 // Children (the live child_session_* events, plus one record-only type)
 //
 // A child can outlive the parent turn that spawned it (`Turn.abandonedTaskIds`
@@ -729,6 +753,7 @@ const RECORD_ONLY_SCHEMAS = {
 	decision_resolved: DecisionResolvedRecordSchema,
 	decision_expired: DecisionExpiredRecordSchema,
 	compaction: CompactionRecordSchema,
+	compaction_measured: CompactionMeasuredRecordSchema,
 	child_session_ended: ChildSessionEndedRecordSchema,
 	audit: AuditRecordSchema,
 	budget_bound: BudgetBoundRecordSchema,
@@ -1152,6 +1177,7 @@ export type DecisionRequestedRecord = z.infer<typeof DecisionRequestedRecordSche
 export type DecisionResolvedRecord = z.infer<typeof DecisionResolvedRecordSchema>
 export type DecisionExpiredRecord = z.infer<typeof DecisionExpiredRecordSchema>
 export type CompactionRecord = z.infer<typeof CompactionRecordSchema>
+export type CompactionMeasuredRecord = z.infer<typeof CompactionMeasuredRecordSchema>
 export type ChildSessionEndedRecord = z.infer<typeof ChildSessionEndedRecordSchema>
 export type AuditRecord = z.infer<typeof AuditRecordSchema>
 export type BudgetBoundRecord = z.infer<typeof BudgetBoundRecordSchema>
@@ -1174,6 +1200,7 @@ export type SessionRecordOnly =
 	| DecisionResolvedRecord
 	| DecisionExpiredRecord
 	| CompactionRecord
+	| CompactionMeasuredRecord
 	| ChildSessionEndedRecord
 	| AuditRecord
 	| BudgetBoundRecord

@@ -136,6 +136,7 @@ In `namzu.config.json` (project) or `~/.namzu/config.yaml` (user):
 | `resolveEvidenceQueries` | Optional boolean, default `true` when `recallEvidence` is enabled. Resolve conversational references through a bounded, metered model call per operator input; set `false` for literal retrieval without preparation inference. |
 | `consolidate` | `true` selects one consolidated `learning` entry per turn instead of the default extracted-claim promoter. Both write to the project's structured memory store. Omitted or `false` uses promotion; it does not disable durable memory. |
 | `modelSummary` | Optional boolean, default `true`. Let the small model write the compaction summary; see [Who writes the summary](#who-writes-the-summary). `false` keeps the summary Namzu extracts itself, and the previous behaviour of `/compact` making no model call without text. |
+| `precompute` | Optional boolean, default `true`. With a model set aside for summaries, the summary starts in the background when the context is within 20% of the window (or the shortening point, if that comes first) and is installed at once when the point is reached, if the conversation it saw is still the start of this one; otherwise a fresh summary is written then, as before. It makes no request while automatic shortening is off or the conversation is short. See [Summary written ahead](#summary-written-ahead). |
 | `idleCompaction` | Optional boolean, default `true` (inert without `promptCacheTtl: 1h`). Compact a large conversation nobody is using just before its one-hour prompt cache expires; see [Compacting while idle](#compacting-while-idle). |
 | `idleCompactionMinTokens` | Positive integer, default 200,000; a value under 100,000 is raised to 100,000. The smallest context worth compacting while idle. The environment variable `NAMZU_IDLE_COMPACT_MIN_TOKENS` overrides it. |
 | `clearStaleResultsAfterIdle` | Optional boolean, default `true`. When a turn starts after the provider's prompt cache has expired, shed old, large tool results before the first request; see [Shedding old results after the cache expired](#shedding-old-results-after-the-cache-expired). `false` resends them as they were. |
@@ -161,6 +162,14 @@ ordinary budget. Exact originals remain available through
 [SDK retention contract](../sdk/harness-invariants.md) for text/rich-channel
 boundaries. A short preview is an excerpt, not the complete output.
 
+# Summary written ahead
+
+With a model set aside for summaries (see [Who writes the summary](#who-writes-the-summary)) the summary is the slowest part of a compaction: a minute or more of waiting at the moment the window is full. So when the context passes the arm point, 80% of the window or the shortening point when that is lower, one summary request starts in the background for the span the pass would summarise. The turn carries on; nothing waits.
+
+When the shortening point is reached the pass looks at the prepared summary and uses it only if every message it covered is still there, in order, at the start of the conversation and says what it said, the model still has the context window it was written for, no `pre_compact` hook now asks for something different, and the context after the swap stays under the shortening point. What was said after the summary started is kept word for word after it, so no message the summary did not see is dropped. If the summary is still being written, the pass waits for it rather than asking again. If it is refused or failed, a fresh summary is written and the prepared one is thrown away. Three failures or refusals in a row stop it for the conversation, and a failure is not retried for the same prompt.
+
+A compaction that used one is recorded as `prepared` and takes milliseconds instead of a model call. The request's cost is counted once whether it was used or not: on the turn that started it, or, when that turn had ended, on the next turn, on the `/compact` that stopped it, or on the conversation when it closes. One conversation has one summary in flight at a time, and `/compact` stops one that is being written. `compaction.precompute: false` writes every summary when it is needed. The request is the one the pass would have made at the point anyway, so the number of requests rises only when a prepared summary fails, is refused, is stopped by `/compact`, or never used because the conversation ended first; its cost is counted in each case.
+
 # Compacting while idle
 
 A one-hour prompt cache is written once and read cheaply for an hour. Come back to a large conversation after it has lapsed and the whole context is written again at full price. With `compaction.promptCacheTtl: 1h` (and `compaction.idleCompaction`, which is on unless you set it to `false`), Namzu compacts the conversation shortly before the cache would lapse, so coming back re-reads a small context instead.
@@ -179,7 +188,7 @@ A skipped or failed attempt shows nothing and is not retried. A successful one i
 Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false under "compaction" in the config
 ```
 
-A person who comes back while it is running sees the usual compacting state. No usage-limit signal reaches the terminal, so there is no check against one. Like any compaction it hides the footer's context meter until the next reply, and `/context` sizes the conversation from its messages until then. It does not run while the detailed transcript is open. It is a file setting and has no `/config` row: it needs the one-hour cache lifetime chosen when the conversation starts, so a change takes effect from the next start.
+When a summary written ahead is ready and still describes the conversation (see [Summary written ahead](#summary-written-ahead)), the idle pass installs it instead of asking a model, and the record also says `precomputed`; otherwise it writes the summary as before. A person who comes back while it is running sees the usual compacting state. No usage-limit signal reaches the terminal, so there is no check against one. Like any compaction it hides the footer's context meter until the next reply, and `/context` sizes the conversation from its messages until then. It does not run while the detailed transcript is open. It is a file setting and has no `/config` row: it needs the one-hour cache lifetime chosen when the conversation starts, so a change takes effect from the next start.
 
 # Shedding old results after the cache expired
 
@@ -193,6 +202,8 @@ What it does:
 - The transcript and the context meter treat it as a tool-result clear: no row, the meter drops to the new estimate until the next reply.
 
 It acts only when this process has seen a reply that reported a cache lifetime and that reply read or wrote the cache. Nothing is saved to disk, so a conversation resumed in a new process has no shed: coming back after a long gap helps only when the conversation stayed open in the terminal the whole time. A provider that reports no lifetime, a reply that did not touch the cache, another conversation or model than the one that last replied, and a context that was compacted, cleared, rewound or resumed since (each forgets the lifetime) get no shed either. The setting is read when the conversation starts.
+
+The same turn start also installs a summary written ahead, when one is ready and still valid, before the old results are trimmed: the context is rewritten at full price anyway, so the smaller one is what gets sent. It writes no summary of its own and never waits for one still being written; if the ready one no longer fits the conversation, nothing happens and the pass at the shortening point writes a fresh one when it is needed. The compaction record says `prepared`, and the detail behind Ctrl+O says "Compacted because the prompt cache expired, using a summary written earlier". The `pre_compact` and `post_compact` hooks run for it as for any automatic pass.
 
 Limits worth knowing:
 

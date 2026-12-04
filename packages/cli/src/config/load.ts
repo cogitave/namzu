@@ -1521,6 +1521,7 @@ const CONFIG_READERS: ConfigReaders = {
 			clearStaleResultsAfterIdle?: unknown
 			promptCacheTtl?: unknown
 			modelSummary?: unknown
+			precompute?: unknown
 		}
 		for (const key of Object.keys(v)) {
 			if (
@@ -1539,7 +1540,8 @@ const CONFIG_READERS: ConfigReaders = {
 				key !== 'idleCompactionMinTokens' &&
 				key !== 'clearStaleResultsAfterIdle' &&
 				key !== 'promptCacheTtl' &&
-				key !== 'modelSummary'
+				key !== 'modelSummary' &&
+				key !== 'precompute'
 			) {
 				return invalidConfigValue(context, [key], 'is not a compaction key')
 			}
@@ -1577,6 +1579,9 @@ const CONFIG_READERS: ConfigReaders = {
 			typeof raw.clearStaleResultsAfterIdle !== 'boolean'
 		) {
 			return invalidConfigValue(context, ['clearStaleResultsAfterIdle'], 'must be true or false')
+		}
+		if (raw.precompute !== undefined && typeof raw.precompute !== 'boolean') {
+			return invalidConfigValue(context, ['precompute'], 'must be true or false')
 		}
 		if (raw.idleCompaction !== undefined && typeof raw.idleCompaction !== 'boolean') {
 			return invalidConfigValue(context, ['idleCompaction'], 'must be true or false')
@@ -1689,6 +1694,7 @@ const CONFIG_READERS: ConfigReaders = {
 				: {}),
 			...(raw.promptCacheTtl !== undefined ? { promptCacheTtl: raw.promptCacheTtl } : {}),
 			...(raw.modelSummary !== undefined ? { modelSummary: raw.modelSummary } : {}),
+			...(raw.precompute !== undefined ? { precompute: raw.precompute } : {}),
 		} as CompactionCliConfig
 	},
 	additionalDirectories: (v, context) => {
