@@ -5,8 +5,9 @@ import { CodexProvider } from '../index.js'
 
 /**
  * Subscription listing rows as the account lists them. A window is whatever the row states; the
- * driver keeps no table of its own and the SDK carries no gpt-6 row, so a row that states nothing
- * is an honest unknown that falls to the default guess (the CLI shows a note for it).
+ * driver keeps no table of its own and a row that states nothing
+ * falls to the SDK's table for the id, and an id the table lacks to the default guess (the CLI
+ * shows a note for it).
  */
 const LISTED = [
 	{ slug: 'gpt-6.2-sol', context_window: 500_000 },
@@ -34,7 +35,7 @@ describe('the subscription route knows a window only when its listing states one
 			'gpt-6.2-sol': 'provider',
 			'gpt-6.1-terra': 'provider',
 			'gpt-5.6-sol': 'provider',
-			'gpt-6-luna': 'default',
+			'gpt-6-luna': 'model-table',
 			'gpt-6': 'default',
 		})
 	})
