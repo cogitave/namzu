@@ -2681,9 +2681,6 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	// The delegation tool.
 	AGENT_LAUNCH_TOOL,
 	'ask_user_question',
-	// A question about what the conversation cost is common and short; a search
-	// first would double its requests for a schema of a few hundred characters.
-	'session_cost',
 	// The self-paced loop's pacing call: a tick has to be able to end by calling it,
 	// without a search first. Idle sessions pay for one short schema.
 	'wake_up',
@@ -4949,9 +4946,9 @@ export async function createAgentSession(
 	// the spend ledger's fold, so a cost question is one call rather than a search
 	// of the disk. Read-only; it can only read the conversation of the turn that
 	// calls it: the log file of a durable session, the transient log of an
-	// ephemeral one. Mounted plainly, not deferred: finding a deferred tool takes
-	// a `search_tools` step, and loading it changes the tool list, which breaks
-	// the prompt cache for the rest of the turn.
+	// ephemeral one. Deferred: the model asked about cost in 2 of 193 real
+	// sessions, and the person has `/cost`, `namzu cost`, the status line and the
+	// Desktop ring, so its schema stays off every request.
 	if (options.conversationSessions || options.ephemeral) {
 		const sessions = options.conversationSessions
 		const owned = (turnId: TurnId): SessionScope => {

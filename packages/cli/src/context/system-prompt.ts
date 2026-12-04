@@ -75,7 +75,7 @@ export const BROWSER_WEB_TASK_GUIDANCE = [
 ].join('\n')
 
 export const DEFERRED_TOOL_GUIDANCE =
-	'A tool listed under deferred_tools has no schema until it is loaded: call search_tools with its exact name first, then call the tool. A tool whose schema you can already see needs no search. Loading does not change its permissions.'
+	'A tool listed under deferred_tools has no schema until it is loaded: call search_tools with its exact name first, then call the tool. A tool whose schema you can already see needs no search. Loading does not change its permissions. When the step in front of you matches a catalogue line and that tool is not loaded, load it as your next step, even if another route would also work.'
 
 // Said under a section that names tools a deferring session lists but does not send.
 const BROWSER_DEFERRED_NOTE =

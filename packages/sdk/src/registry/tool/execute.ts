@@ -107,3 +107,17 @@ export function toolDiscoveryHint(description: string, maxLength = 100): string 
 	if (sentence.length <= maxLength) return sentence
 	return `${sentence.slice(0, maxLength - 1).trimEnd()}…`
 }
+
+/**
+ * The catalogue line of a deferred tool: its explicit `discoveryHint` when it
+ * has one, else the first-sentence rule of {@link toolDiscoveryHint}.
+ */
+export function toolCatalogueHint(
+	tool: { readonly description: string; readonly discoveryHint?: string },
+	maxLength = 100,
+): string {
+	const explicit = tool.discoveryHint?.trim().replace(/\s+/g, ' ') ?? ''
+	if (explicit.length === 0) return toolDiscoveryHint(tool.description, maxLength)
+	if (explicit.length <= maxLength) return explicit
+	return `${explicit.slice(0, maxLength - 1).trimEnd()}…`
+}

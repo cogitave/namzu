@@ -43,6 +43,8 @@ export function createOpenUrlTool(
 ): ToolDefinition {
 	return defineTool({
 		name: OPEN_URL_TOOL_NAME,
+		discoveryHint:
+			"Open an http(s) URL in the user's own browser; use instead of xdg-open, start or explorer.exe",
 		description:
 			"Open an http(s) URL in the user's default web browser on their desktop (under WSL, the Windows browser). Use this rather than a shell command such as xdg-open, start or explorer.exe. It reports that the browser was launched; nothing can confirm the page appeared.",
 		inputSchema: mcpJsonSchemaToZod(inputSchema),

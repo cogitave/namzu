@@ -3441,6 +3441,8 @@ export async function createSubagentRuntime(
 
 	const narrationTool = defineTool({
 		name: NARRATION_TOOL_NAME,
+		discoveryHint:
+			'While coordinating several agents, show the operator one short line about the work in flight',
 		description: [
 			'Show the operator one short line about the delegated work in flight — what a phase just returned, what you are doing about it, what happens next.',
 			'It renders directly above the agent rail, in your own voice, and changes nothing: no task is started, corrected, stopped or re-ordered by it.',
