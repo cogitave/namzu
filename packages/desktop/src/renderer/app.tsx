@@ -3887,6 +3887,10 @@ export function App({
 		// tab in front now would start a newer navigation and silently abandon that one. The
 		// effect runs again when it ends.
 		if (loading) return
+		// The person is on the Pals page or another page that replaced the conversation: opening the
+		// tab in front now would navigate away from it (and unmount what they are using) whenever the
+		// catalogue is read again. The effect runs again when they come back.
+		if (palsPage || railSection !== null) return
 		const view = conversations.find((item) => item.id === target)
 		if (!view) {
 			const savedOwner = projects.find(
@@ -3983,6 +3987,8 @@ export function App({
 		catalogueReady,
 		catalogueTabsKey,
 		loading,
+		palsPage,
+		railSection,
 		projectsLoaded,
 		conversations,
 		projects,

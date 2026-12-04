@@ -165,34 +165,31 @@ flow(
 	},
 );
 
-// One click only: after a No the agent goes on to its next step, and a second click would ask the
-// same question again, so "the question is gone" could not be told from "the next one is not up yet".
-const LOOK_AND_CLICK_ONCE = {
-	match: /use the screen/i,
-	steps: [
-		LOAD_COMPUTER,
-		{ tool: "computer_use", args: { type: "screenshot" } },
-		{ tool: "computer_use", args: { type: "mouse_click", at: { x: 100, y: 60 } } },
-		{ text: "Done with the screen." },
-	],
-};
-
 flow(
 	"an answer given in the window takes the pill's question away, and Deny is the person's no",
-	{ rules: [LOOK_AND_CLICK_ONCE] },
+	{ rules: [LOOK_AND_CLICK] },
 	async (w) => {
 		await send(w, "Please use the screen");
 		await expect(screenCard(w)).toBeVisible({ timeout: T });
 		await screenCard(w).getByRole("button", { name: "Accept", exact: true }).click();
 		await expect(appCard(w)).toBeVisible({ timeout: T });
 		const pill = await pillPage(w);
+		// The pill has drawn the question about the application, not the earlier one about the screen.
+		await expect(pill.locator("#q")).toHaveText("Allow Namzu to use the screen in this conversation?", { timeout: T });
 		await expect(pill.locator("#ask")).toBeVisible();
+		// A No is not the end of the turn: the script's next step acts on the screen again, so the pill asks a
+		// new question moments after the old one goes. Looking for the question to be absent would depend on
+		// catching that gap, so the page counts each time it drew the view without a question.
+		await pill.evaluate(() => {
+			const ask = document.getElementById("ask");
+			window.__withoutQuestion = 0;
+			new MutationObserver(() => {
+				if (ask.hidden) window.__withoutQuestion += 1;
+			}).observe(ask, { attributes: true, attributeFilter: ["hidden"] });
+		});
 		await appCard(w).getByRole("button", { name: "Deny" }).click();
-		await expect(pill.locator("#ask")).toBeHidden({ timeout: T });
-		// The refusal is the person's: the call row says it was declined, not that it failed. The turn
-		// ends at once after the No, and a finished turn folds its calls into one line: open it.
-		await expect(w.page.getByRole("button", { name: "Retry" })).toBeVisible({ timeout: T });
-		await w.page.getByRole("button", { name: /^Used a tool/ }).click();
+		await expect.poll(() => pill.evaluate(() => window.__withoutQuestion), { timeout: T }).toBeGreaterThan(0);
+		// The refusal is the person's: the call row says it was declined, not that it failed.
 		await expect(w.page.getByText("Declined computer use").first()).toBeVisible({ timeout: T });
 	},
 );

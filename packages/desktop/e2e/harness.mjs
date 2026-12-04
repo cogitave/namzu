@@ -221,6 +221,34 @@ export async function relaunch(world) {
 	return launch(world);
 }
 
+/**
+ * Documentation pictures are opt-in: nothing is photographed (a picture can take longer than the flow
+ * it documents on a loaded machine, and a run must not rewrite tracked files) unless NAMZU_E2E_PICTURES=1,
+ * or the file's own folder variable (for example ENGINE_SHOTS) is set, which turns them on for that run.
+ * A picture a test reads or asserts on, or the failure picture, never goes through here.
+ */
+export const picturesOn = () => process.env.NAMZU_E2E_PICTURES === "1";
+
+/** The folder a file's pictures go to: its own variable when set (which also turns pictures on), else the default. */
+export function pictureDir(override, fallback) {
+	if (override) process.env.NAMZU_E2E_PICTURES = "1";
+	return override ?? fallback;
+}
+
+/** `target.screenshot(options)` when pictures are on, nothing otherwise. The folder is made on the way. */
+export async function picture(target, options) {
+	if (!picturesOn()) return undefined;
+	mkdirSync(dirname(options.path), { recursive: true });
+	return target.screenshot(options);
+}
+
+/** Writes the PNG `makePng` returns (base64) to `file` when pictures are on; `makePng` is not called otherwise. */
+export async function pictureFromBase64(file, makePng) {
+	if (!picturesOn()) return;
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, Buffer.from(await makePng(), "base64"));
+}
+
 export async function shoot(world, name) {
 	try {
 		await world.page?.screenshot({ path: join(world.shots, `${name}.png`) });

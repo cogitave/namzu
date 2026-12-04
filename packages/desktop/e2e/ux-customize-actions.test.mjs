@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot } from "./harness.mjs";
 
 const T = 60000;
-const OUT = process.env.NAMZU_UX_OUT ?? resolve(repoRoot, "research/ux-customize-actions");
+const OUT = pictureDir(process.env.NAMZU_UX_OUT, resolve(repoRoot, "research/ux-customize-actions"));
 const SIZES = [
 	{ name: "1440", width: 1440, height: 960 },
 	{ name: "900", width: 900, height: 900 },
@@ -87,7 +87,7 @@ async function shoot(w, name, { toast = false } = {}) {
 				await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 			});
 			await fits(w, `${name} ${size.name} ${mode}`);
-			await w.page.screenshot({ path: join(OUT, `${name}-${size.name}-${mode}.png`) });
+			await picture(w.page, { path: join(OUT, `${name}-${size.name}-${mode}.png`) });
 		}
 	}
 	await resize(w, 1440, 960);

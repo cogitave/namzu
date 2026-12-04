@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
-const SHOTS = process.env.NAMZU_E2E_SHOTS ?? join(repoRoot, "research/sidebar-unread-20261107");
+const SHOTS = pictureDir(process.env.NAMZU_E2E_SHOTS, join(repoRoot, "research/sidebar-unread-20261107"));
 mkdirSync(SHOTS, { recursive: true });
 
 const RULES = [
@@ -98,7 +98,7 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		await status(one, "alpha chat");
 		await status(two, "charlie chat");
 
-		await one.screenshot({ path: join(SHOTS, "running-mark.png") });
+		await picture(one, { path: join(SHOTS, "running-mark.png") });
 
 		// The turn ends while neither window shows beta.
 		w.model.release("beta");
@@ -113,8 +113,8 @@ test("one mark per row, unread in every window, cleared once", { timeout: 360000
 		assert.equal(set.ids.length, 1);
 		assert.deepEqual(await told(one), [{ ids: set.ids, sequence: base + 1 }]);
 		assert.deepEqual(await told(two), [{ ids: set.ids, sequence: base + 1 }], "both windows heard the same change");
-		await one.screenshot({ path: join(SHOTS, "two-windows-first.png") });
-		await two.screenshot({ path: join(SHOTS, "two-windows-second.png") });
+		await picture(one, { path: join(SHOTS, "two-windows-first.png") });
+		await picture(two, { path: join(SHOTS, "two-windows-second.png") });
 
 		// Showing beta reads it, once, in both windows.
 		await row(one, "beta chat").click();
@@ -208,7 +208,7 @@ test("Recents groups by day with pinned conversations apart, and shows no mark o
 				await expect(sidebar).toHaveClass(/\bopen\b/);
 			}
 			await settled();
-			await page.screenshot({ path: join(SHOTS, `recents-days-${width}.png`) });
+			await picture(page, { path: join(SHOTS, `recents-days-${width}.png`) });
 		}
 		assert.deepEqual(w.faults, [], "the renderer raised no uncaught errors");
 		failed = false;
@@ -245,7 +245,7 @@ test("a conversation waiting for approval shows its own mark in the list", { tim
 		await status(page, "write the file please", "permission");
 		await expect(row(page, "write the file please").locator('[aria-label="Approval needed"]')).toBeVisible();
 		await status(page, "alpha chat");
-		await page.screenshot({ path: join(SHOTS, "approval-mark.png") });
+		await picture(page, { path: join(SHOTS, "approval-mark.png") });
 		assert.deepEqual(w.faults, [], "the renderer raised no uncaught errors");
 		failed = false;
 	} finally {

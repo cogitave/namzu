@@ -8,15 +8,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED } from "./log-allowlist.mjs";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 // Opening Kiro's own tab leaves the model list and engine list of the sender's conversation in flight; the host
 // answers that the conversation belongs to another project (Kiro's work is its own project), which is what it must
@@ -51,7 +43,7 @@ const palRequests = (world) =>
 		const text = JSON.stringify(request.messages ?? []);
 		return /check the note in your workspace/i.test(text) && !/Ask Kiro to check the note/.test(text);
 	});
-const shot = (world, name) => world.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (world, name) => picture(world.page, { path: join(SHOTS, `${name}.png`) });
 
 const DRAFT = "A line I have not sent yet.";
 const BODY = "Check the note in your workspace and tell me what it says.";

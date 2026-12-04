@@ -19,14 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ALLOWED } from "./log-allowlist.mjs";
-import {
-	createWorld,
-	dispose,
-	expect,
-	historySeenBy,
-	launch,
-	openProject,
-	repoRoot, openEngineView } from "./harness.mjs";
+import { createWorld, dispose, expect, historySeenBy, launch, openEngineView, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261009/providers-errors");
@@ -72,7 +65,7 @@ async function theme(w, mode) {
 }
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 /** The picture in the dark theme and again in the light one. */
 async function shots(w, name) {

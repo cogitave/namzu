@@ -5450,6 +5450,8 @@ sent to a host that never asked also closes it first, by the same rule. A host t
 A conversation title comes from the words typed, never from the attached file's text
 (`Attached text file: "name"`): a message with only files is titled with the first file's name.
 
+While the app is closing, main lets go of its projects and conversations before the windows are gone. A draft, message-settings or attached-files read a window still sends in that moment for an owner main no longer holds is answered empty (`releasedWhileClosing`); outside a close, a read for an owner main does not know is refused ("Unknown project.", "Open this conversation first.").
+
 Follow-up drafting and queuing remain available while a
 review waits. Cancellation aborts its permission wait. Approval IDs belong to
 the conversation that asked; navigation does not redirect an answer to another

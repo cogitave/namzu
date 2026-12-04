@@ -7,16 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = join(repoRoot, "research/sidebar-sections-20261009b");
@@ -40,7 +31,7 @@ async function theme(w, mode) {
 async function shoot(w, name) {
 	for (const mode of ["dark", "light"]) {
 		await theme(w, mode);
-		await w.page.screenshot({ path: join(SHOTS, `${name}-${mode}.png`) });
+		await picture(w.page, { path: join(SHOTS, `${name}-${mode}.png`) });
 	}
 	await theme(w, "dark");
 }

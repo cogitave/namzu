@@ -4,11 +4,11 @@
 // research/composer-popups-20261009/ and are looked at, not asserted.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test --test-concurrency=1 e2e/composer-popups.test.mjs
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, pictureFromBase64, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/composer-popups-20261009");
@@ -39,12 +39,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
  * page.screenshot crops the zoomed page to its unzoomed size, which would hide the right edge.
  */
 async function shot(w, name) {
-	mkdirSync(SHOTS, { recursive: true });
-	const png = await w.app.evaluate(async ({ BrowserWindow }) => {
-		const [win] = BrowserWindow.getAllWindows();
-		return (await win.webContents.capturePage()).toPNG().toString("base64");
-	});
-	writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(png, "base64"));
+	await pictureFromBase64(join(SHOTS, `${name}.png`), () =>
+		w.app.evaluate(async ({ BrowserWindow }) => {
+			const [win] = BrowserWindow.getAllWindows();
+			return (await win.webContents.capturePage()).toPNG().toString("base64");
+		}),
+	);
 }
 
 async function setAppearance(w, value) {
