@@ -50,6 +50,8 @@ export type AcpMethod = (typeof ACP_METHODS)[keyof typeof ACP_METHODS]
 export const ACP_CLIENT_NOTIFICATIONS = {
 	SESSION_UPDATE: 'session/update',
 	TASK_UPDATE: 'namzu/tasks/update',
+	/** The agent takes back a request it made (an approval the person no longer needs to answer). */
+	CANCEL_REQUEST: '$/cancel_request',
 } as const
 
 /**

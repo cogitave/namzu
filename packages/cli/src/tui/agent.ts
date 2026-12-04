@@ -642,6 +642,7 @@ import { recordSkillUse } from '../skills/usage.js'
 import { startupNow, startupSpan, startupTime } from '../startup-record.js'
 import { COMMAND_TOOL_NAME, type CommandToolHost, buildCommandTool } from './command-tool.js'
 import { projectTurnConversation } from './conversation-history.js'
+import { planApprovalClosedByMessage, questionClosedByMessage } from './message-closes-ask.js'
 import { type ModelSwitchOutcome, buildSwitchModelTool } from './model-switch-tool.js'
 import { type ModelSwitchRequest, resolveModelSwitch } from './model-switch.js'
 import { type FoldOp, classifyCall } from './read-search-group.js'
@@ -1240,6 +1241,11 @@ export interface SendOptions {
 	readonly waitForInbound?: (signal: AbortSignal) => Promise<void>
 	/** Resolve when the operator wrote and for no other reason; a long tool call is answered for it only. */
 	readonly waitForOperator?: (signal: AbortSignal) => Promise<void>
+	/**
+	 * Whether the operator writing hands a still-running call back as "still running" (default
+	 * true with `waitForOperator`). A host that only wants questions closed by a message says false.
+	 */
+	readonly answerWhileCallsRun?: boolean
 	/** Job exits the SDK actually inserted into model context during this turn. */
 	readonly onJobNoticeDelivered?: (jobIds: readonly string[]) => void
 	/** Monitor events the SDK actually inserted into model context during this turn. */
@@ -8343,13 +8349,22 @@ export async function createAgentSession(
 							}
 						}
 						const curatedMemoryPrompt = composeMemoryPrompt(curatedMemory)
-						currentOnQuestion = opts?.onQuestion
-						elicitationHost.ask = opts?.onQuestion
+						// A message the person writes while a question is open closes it.
+						const wakeOnMessage = opts?.waitForOperator
+						const askOnMessage =
+							opts?.onQuestion && wakeOnMessage
+								? questionClosedByMessage(opts.onQuestion, wakeOnMessage)
+								: opts?.onQuestion
+						currentOnQuestion = askOnMessage
+						elicitationHost.ask = askOnMessage
 						currentPlanHost = planPath
 							? {
 									mode: () => modeControl.current(),
 									planPath,
-									approval: opts?.onPlanExit,
+									approval:
+										opts?.onPlanExit && wakeOnMessage
+											? planApprovalClosedByMessage(opts.onPlanExit, wakeOnMessage)
+											: opts?.onPlanExit,
 									enter: opts?.onPlanEnter,
 									bypassAvailable: opts?.bypassAvailable ?? (() => false),
 								}
@@ -10191,7 +10206,10 @@ async function* runTurn({
 			...(opts?.inboundMessages ? { inboundMessages: opts.inboundMessages } : {}),
 			...(opts?.waitForInbound ? { waitForInbound: opts.waitForInbound } : {}),
 			...(opts?.waitForOperator
-				? { waitForOperator: opts.waitForOperator, answerWhileCallsRun: true }
+				? {
+						waitForOperator: opts.waitForOperator,
+						answerWhileCallsRun: opts.answerWhileCallsRun !== false,
+					}
 				: {}),
 			...(opts?.durableInbound ? { durableInbound: opts.durableInbound } : {}),
 			...(completionInbox ? { completionInbox } : {}),

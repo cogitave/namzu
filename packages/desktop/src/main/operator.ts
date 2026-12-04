@@ -90,6 +90,7 @@ import {
 	readSkillStage,
 	withManifestDetails,
 } from '../shared/customize-protocol.js'
+import { isInRow } from '../shared/event-order.js'
 import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { EXTENSION_BRIDGE_METHODS, readStateEvent } from '../shared/extensions-view.js'
 import {
@@ -600,6 +601,10 @@ function validHandoff(value: unknown): value is DesktopTurnHandoff {
 			item.window === 'pane')
 	)
 }
+
+/** What the model is told when a request for a call could not be put in front of the person. */
+const NOT_SHOWN_FEEDBACK =
+	"[Tool call not completed: the approval request for this call could not be shown, so the call did not run. Nobody refused it, so this is not the user's decision. Ask again if the action is still needed.]"
 
 export class Operator {
 	private readonly communication: PalCommunicationManager
@@ -2848,7 +2853,7 @@ export class Operator {
 					// This is the host's observation time. Provider events have no
 					// source clock on the ACP wire; never imply they do.
 					...(event.at === undefined ? { at: Date.now() } : {}),
-					revision: session.projection.revision + 1,
+					...(isInRow(event) ? { revision: session.projection.revision + 1 } : {}),
 				}
 				const wasRunning = session.projection.running
 				const wasWaiting = session.projection.permissions.length
@@ -7373,15 +7378,13 @@ export class Operator {
 			session.permissions.clear()
 			this.dropOpenAskRecords(session.view.id)
 			this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
-			if (session.client.supportsTurnRetry()) {
-				try {
-					await this.refreshRetry(session)
-				} catch {
-					/* Original failure remains visible. */
-				}
-			}
-			await this.refreshUndoQuietly(session)
-			await this.readTasksSnapshot(session, true)
+			// The reads are independent of each other, so the conversation waits for the slowest of
+			// them rather than their sum, and one that fails cannot keep it from being released.
+			await Promise.allSettled([
+				session.client.supportsTurnRetry() ? this.refreshRetry(session) : undefined,
+				this.refreshUndoQuietly(session),
+				this.readTasksSnapshot(session, true),
+			])
 			this.state(
 				session,
 				liveStatusUnknown
@@ -7441,6 +7444,17 @@ export class Operator {
 		await session.client.request('session/cancel', {
 			sessionId: session.runtimeSessionId,
 		})
+		// The engine stops waiting for an answer the moment it is told to stop. A card left on
+		// screen would offer an answer to nothing, so it goes now, not when the reply settles.
+		this.withdrawPermissions(session)
+	}
+	/** Closes every open approval card of a conversation without sending an answer (a stopped reply). */
+	private withdrawPermissions(session: Conversation): void {
+		if (session.permissions.size === 0) return
+		session.permissions.clear()
+		// One notice for all of them, with no request named: the window reads that as the reply being
+		// stopped, so the turn's closing line still says which action waiting for an answer never ran.
+		this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 	}
 	/**
 	 * Runs a waiting message now. While a reply runs it is stopped and the message starts in its place;
@@ -7950,6 +7964,23 @@ export class Operator {
 			const session = notice ? this.runtimeSession(project, notice.sessionId) : undefined
 			if (notice && session && (!session.view.harness || session.view.harness === 'namzu'))
 				this.emit({ ...notice, kind: 'outcome', sessionId: session.view.id })
+		} else if (frame.method === '$/cancel_request') {
+			// The engine took an approval request back: the person wrote a message instead of
+			// answering it, or the turn stopped. The card comes down; an answer given in the same
+			// moment is refused as no longer pending.
+			const wireId = (frame.params as { requestId?: unknown } | undefined)?.requestId
+			if (typeof wireId === 'string' || typeof wireId === 'number') {
+				for (const session of this.conversations.values()) {
+					if (session.view.projectId !== project.view.id) continue
+					for (const [id, held] of session.permissions) {
+						if (held !== wireId) continue
+						session.permissions.delete(id)
+						this.appRequests.delete(id)
+						this.browserQuestions.delete(id)
+						this.emit({ kind: 'permission-cleared', sessionId: session.view.id, requestId: id })
+					}
+				}
+			}
 		} else if (frame.method === QUESTION_NOTIFICATION) {
 			this.openQuestion(project, frame.params)
 		} else if (frame.method === QUESTION_CLOSED_NOTIFICATION) {
@@ -8007,7 +8038,11 @@ export class Operator {
 						this.operatorComputers.has(session.view.palId))) ||
 				!Array.isArray(params.toolCalls)
 			) {
-				project.client.answer(frame.id, { outcome: 'reject' })
+				// Nobody was asked, so the model is not told anyone refused.
+				project.client.answer(frame.id, {
+					outcome: 'reject',
+					feedback: NOT_SHOWN_FEEDBACK,
+				})
 				return
 			}
 			const calls = readPermissionCalls(params.toolCalls)

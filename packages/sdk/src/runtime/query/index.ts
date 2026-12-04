@@ -2109,6 +2109,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			...(params.durableInbound ? { durableInbound: params.durableInbound } : {}),
 			...(params.resumeFromCheckpoint ? { resumedInput: queuedForThisRun } : {}),
 			...(params.waitForInbound ? { waitForInbound: params.waitForInbound } : {}),
+			...(params.waitForOperator ? { waitForOperator: params.waitForOperator } : {}),
 			...(params.projectInstructionContext
 				? { projectInstructionContext: params.projectInstructionContext }
 				: {}),

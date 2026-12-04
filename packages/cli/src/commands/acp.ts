@@ -1503,12 +1503,15 @@ export function createCliAcpRuntime(
 						isDestructive: boolean
 					})[]
 					screenConsent?: true
+					/** Aborts when the person wrote instead of answering: the card comes down. */
+					signal?: AbortSignal
 				}) => {
 					// A teammate's ask is put to the person with the member's name on it.
 					const teammate = record.session.teammateAsking?.(request)
 					const outcome = await ask({
 						sessionId,
 						...(teammate ? { teammate } : {}),
+						...(request.signal ? { signal: request.signal } : {}),
 						toolCalls: await withPreviews(request.toolCalls, [record.cwd], {
 							askEveryCall: request.screenConsent === true,
 							computer: (call) =>
@@ -1638,6 +1641,11 @@ export function createCliAcpRuntime(
 									return inputInbox.drain()
 								},
 								waitForInbound: inputInbox.wait,
+								// A message written while a question is open closes the question,
+								// as the person writing instead of answering; the running calls
+								// are not answered for them (the Desktop keeps its own pace there).
+								waitForOperator: inputInbox.wait,
+								answerWhileCallsRun: false,
 							}
 						: {}),
 					onConversationMessages: (messages) => {

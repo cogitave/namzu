@@ -48,6 +48,30 @@ consulted during batches, so it must have no side effects. A batch under per-cal
 detached, because it may be waiting on a person. Code:
 `packages/sdk/src/runtime/query/detached-calls.ts`.
 
+## A message while a question is open
+
+A person who writes to a turn while it waits for them has not answered what it
+waits for, and nothing is left open beside a running reply. With
+`waitForOperator` supplied, `createReviewHandler` reads `ResumeContext.waitForOperator`
+and closes an open approval the moment the operator writes (or does not show it at
+all when a message was already waiting): the prompt's `ToolReviewRequest.signal`
+aborts so a card comes down, and the call is answered as not run with this text,
+which is not recorded as the person's No and does not end the turn:
+
+> [Tool call not completed: a message from the user arrived while the approval request for this call was open or about to be shown, so the request was closed and the call did not run. Nobody refused it, so this is not the user's decision. The message follows; ask again if the action is still needed.]
+
+The message itself is delivered at the next boundary through `inboundMessages`.
+A turn stopped instead settles the same prompts as an abort.
+Hosts close their own question and plan cards the same way: in the CLI a question
+the message closes is answered "talk it over" (the model is told: "The user doesn't want to answer yet: they want to talk the question over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next.") and a plan
+approval is answered "keep planning" with: "The user sent a message before deciding
+on the plan, so the plan was neither approved nor turned down. Their message
+follows; carry on from it, and ask for approval again when the plan is ready."
+Over ACP, `AcpPermissionRequest.signal` carries the close and the server sends
+`$/cancel_request` with the request's id so the client takes the card down.
+A question has no deadline; only a message or a stop ends its wait. Code: `packages/sdk/src/runtime/query/review-policy.ts`
+(`askUntilMessage`), `packages/cli/src/tui/message-closes-ask.ts`.
+
 ## Durable source contract
 
 `QueryParams.durableInbound`, `RunAgentOptions.durableInbound` and
