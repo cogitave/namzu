@@ -29,6 +29,7 @@ import type {
 } from 'openai/resources/chat/completions'
 import { CodexProvider } from './codex.js'
 import { assertFastModeAccepted, isFirstPartyOpenAIEndpoint, servedSpeed } from './fast-mode.js'
+import { chatModelsOnly } from './listed-chat-models.js'
 import { declaredContextWindow, firstCount } from './model-limits.js'
 import type { OpenAIConfig } from './types.js'
 
@@ -894,7 +895,9 @@ export class OpenAIProvider implements LLMProvider {
 		signal?.throwIfAborted()
 		const page = await this.client.models.list(signal ? { signal } : undefined)
 		signal?.throwIfAborted()
-		return page.data.map((m) => ({
+		// OpenAI's own listing mixes in speech, image and embedding models; a compatible host's does not.
+		const rows = this.compatibleHost ? page.data : chatModelsOnly(page.data)
+		return rows.map((m) => ({
 			id: m.id,
 			name: m.id,
 			supportsToolUse: true,
