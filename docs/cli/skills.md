@@ -24,6 +24,10 @@ by name only, left to you, or turned off for the project.
 Six tiers are read, lowest precedence first. A skill in a later tier shadows a
 skill of the same name in an earlier one; only the winner is offered.
 
+Two tiers that resolve to the same folder (the project and user tiers when the
+working directory is your home folder) are read once, by the real path, under
+the later tier. A skill never shadows itself; only two different files do.
+
 | Tier | Directory | `source` |
 | --- | --- | --- |
 | Built-in | `skills/` inside the installed `@namzu/cli` package | `system` |

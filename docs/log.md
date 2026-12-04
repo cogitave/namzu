@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-04
+- **Update** [Skills](cli/skills.md#where-skills-come-from): skill roots that resolve to one folder (project and user scope from `$HOME`) are read once, so a skill never shadows itself; two different files still shadow. `.changeset/cli-skills-one-root.md`.
 - **Update** [Project and session state](cli/project-state.md#sockets-namzu-keeps-under-run): `namzu state` takes `run/*.sock` (`netctl.sock`, `<session-id>.sock`) as expected runtime entries, so a healthy home scans complete; a socket anywhere else is still an `unsupported_entry` issue. `.changeset/cli-state-sockets.md`.
 - **Update** [Terminal design](cli/terminal-design.md), [Slash commands](cli/slash-commands.md#hypermode), [Composer triggers](cli/composer-triggers.md): hypermode is named once, on the message box's upper rule, again; the footer's effort item no longer ends `· hypermode` and the footer never names it, with the standing mode on or the word armed. The 2026-12-01 decision had been undone by an earlier change; the tests that guard it now say so. `.changeset/cli-hypermode-named-once-again.md`.
 - **Update** [Installation](cli/installation.md), [Desktop](cli/desktop.md#app-updates): the repository moved to github.com/bahadirarda/namzu; installer, update feed, engine feed, image download, package and docs links name the new address, and the Desktop updater accepts the new and the earlier repository name. `.changeset/repository-address-everywhere.md`.
