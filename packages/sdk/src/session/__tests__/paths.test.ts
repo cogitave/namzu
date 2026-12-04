@@ -232,6 +232,7 @@ describe('SessionPaths', () => {
 		expect(paths.memoryDir()).toBe(`${project}/memory`)
 		expect(paths.sessionLog(at)).toBe(`${project}/${root}.jsonl`)
 		expect(paths.sessionDir(at)).toBe(`${project}/${root}`)
+		expect(paths.sessionMemoryDir(at)).toBe(`${project}/${root}/memory`)
 		expect(paths.lease(at)).toBe(`${project}/${root}/lease.json`)
 		expect(paths.checkpoints(at)).toBe(`${project}/${root}/checkpoints`)
 		expect(paths.checkpointFile(at, fixtureId.checkpoint('c'))).toBe(

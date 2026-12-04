@@ -34,6 +34,7 @@ import { uuidv7 } from '../utils/uuidv7.js'
  *       subagents/<child-id>.jsonl, <child-id>.meta.json, <child-id>/subagents/…
  *       tool-results/  checkpoints/  budgets/  tasks/  plans/  feedback/  goals/
  *       file-history/  lease.json
+ *       memory/  scratch-<date>-<hex>/   (a conversation without a project only)
  * $TMPDIR/namzu-<user>/<slug>/<session-id>/scratchpad/
  * ```
  *
@@ -324,6 +325,14 @@ export class SessionPaths {
 	/** The session's own directory, beside its log. */
 	sessionDir(locator: SessionLocator): string {
 		return join(this.#logParent(locator), checkId(locator.sessionId, 'session'))
+	}
+
+	/**
+	 * `<session-dir>/memory`: stored memory that belongs to one conversation alone, for a
+	 * conversation that has no project. A project's own memory stays at {@link memoryDir}.
+	 */
+	sessionMemoryDir(locator: SessionLocator): string {
+		return join(this.sessionDir(locator), 'memory')
 	}
 
 	#child(parent: SessionLocator, childId: SessionId): SessionLocator {
