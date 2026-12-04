@@ -128,7 +128,7 @@ function ymlPath() {
 }
 const BUILT = [
 	'provider: generic',
-	'url: https://github.com/cogitave/namzu/releases/download/desktop-latest/',
+	'url: https://github.com/bahadirarda/namzu/releases/download/desktop-latest/',
 	'useMultipleRangeRequest: false',
 ]
 
@@ -162,7 +162,7 @@ it('keeps the publish block of electron-builder.yml what bakedFeedDeclared reads
 	const block = /^publish:\s*\n((?:[ \t]+.*\n?)+)/m.exec(config)?.[1] ?? ''
 	expect(block).toMatch(/^\s+provider:\s*generic\s*$/m)
 	expect(block).toMatch(
-		/^\s+url:\s*https:\/\/github\.com\/cogitave\/namzu\/releases\/download\/desktop-latest\/\s*$/m,
+		/^\s+url:\s*https:\/\/github\.com\/bahadirarda\/namzu\/releases\/download\/desktop-latest\/\s*$/m,
 	)
 	const file = ymlPath()
 	writeFileSync(file, `${BUILT.join('\n')}\n`)

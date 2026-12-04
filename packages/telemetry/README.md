@@ -17,8 +17,8 @@ generated: { by: human:bahadirarda, at: 2026-08-17T00:00:00Z }
 **OpenTelemetry traces, metrics and session export for Namzu.**
 
 [![npm](https://img.shields.io/npm/v/@namzu/telemetry.svg)](https://www.npmjs.com/package/@namzu/telemetry)
-[![build](https://github.com/cogitave/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/cogitave/namzu/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[![build](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
 
 [Install](#install) · [Usage](#usage) · [Documentation](#documentation)
 
@@ -74,11 +74,11 @@ call, agent), pinned to convention version 1.41.1 with its schema URL on the
 instrumentation scope. They are added beside the kernel's own names, and no
 prompt or reply is recorded under them. A backend that bills by attribute can
 turn them off with `genAiAttributes: false` in `registerTelemetry`. See
-[span attributes](https://github.com/cogitave/namzu/blob/main/docs/sdk/telemetry-genai.md).
+[span attributes](https://github.com/bahadirarda/namzu/blob/main/docs/sdk/telemetry-genai.md).
 
 ## Documentation
 
-- [Namzu docs](https://github.com/cogitave/namzu/tree/main/docs)
+- [Namzu docs](https://github.com/bahadirarda/namzu/tree/main/docs)
 
 ## License
 

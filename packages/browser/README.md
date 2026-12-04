@@ -18,8 +18,8 @@ generated: { by: human:bahadirarda, at: 2026-09-23T00:00:00Z }
 **A web browser for Namzu agents.**
 
 [![npm](https://img.shields.io/npm/v/@namzu/browser.svg)](https://www.npmjs.com/package/@namzu/browser)
-[![build](https://github.com/cogitave/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/cogitave/namzu/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/cogitave/namzu/blob/main/LICENSE.md)
+[![build](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml/badge.svg)](https://github.com/bahadirarda/namzu/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-FSL--1.1--MIT-blue.svg)](https://github.com/bahadirarda/namzu/blob/main/LICENSE.md)
 
 [Install](#install) · [Usage](#usage) · [WSL](#wsl) · [What it enforces](#what-it-enforces) · [Documentation](#documentation)
 
@@ -146,8 +146,8 @@ Whatever the permission gate allowed:
 
 ## Documentation
 
-- [The browser host](https://github.com/cogitave/namzu/blob/main/docs/sdk/browser-host.md)
-- [The browser tools](https://github.com/cogitave/namzu/blob/main/docs/sdk/browser-tools.md)
+- [The browser host](https://github.com/bahadirarda/namzu/blob/main/docs/sdk/browser-host.md)
+- [The browser tools](https://github.com/bahadirarda/namzu/blob/main/docs/sdk/browser-tools.md)
 
 ## License
 

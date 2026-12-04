@@ -23,7 +23,7 @@ say "engine" and never "kernel" or "bundle".
 
 Everything goes to one rolling prerelease, `kernel-latest` (created with `--latest=false`, like the
 `desktop-latest` installer feed, so the npm releases keep the "Latest" badge). The app reads it from
-`https://github.com/cogitave/namzu/releases/download/kernel-latest/`.
+`https://github.com/bahadirarda/namzu/releases/download/kernel-latest/`.
 
 | File | What it is |
 |---|---|

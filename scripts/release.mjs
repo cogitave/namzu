@@ -754,7 +754,7 @@ export function ptyCommand(cmd, args, platform, pathVar, exists = existsSync) {
 export function realDeps(root) {
 	return {
 		root,
-		repo: process.env.GH_REPO || 'cogitave/namzu',
+		repo: process.env.GH_REPO || 'bahadirarda/namzu',
 		run(cmd, args, opts = {}) {
 			const r = spawnSync(cmd, args, {
 				cwd: root,

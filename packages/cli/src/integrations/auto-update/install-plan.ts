@@ -11,7 +11,7 @@ import type { InstallKind } from './install-kind.js'
 
 /** Where the installation steps are written down; the commands in a message come first. */
 export const INSTALL_DOC_URL =
-	'https://github.com/cogitave/namzu/blob/main/docs/cli/installation.md'
+	'https://github.com/bahadirarda/namzu/blob/main/docs/cli/installation.md'
 
 export type InstallKindName = InstallKind['kind']
 

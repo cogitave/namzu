@@ -68,5 +68,5 @@ nsis:
 # GitHub's asset host does not answer multi-range requests, so differential downloads use one range.
 publish:
   provider: generic
-  url: https://github.com/cogitave/namzu/releases/download/desktop-latest/
+  url: https://github.com/bahadirarda/namzu/releases/download/desktop-latest/
   useMultipleRangeRequest: false

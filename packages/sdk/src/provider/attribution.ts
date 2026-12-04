@@ -40,7 +40,7 @@ export interface AppIdentity {
 export const NAMZU_APP_IDENTITY: AppIdentity = {
 	product: 'namzu',
 	version: VERSION,
-	url: 'https://github.com/cogitave/namzu',
+	url: 'https://github.com/bahadirarda/namzu',
 }
 
 /**
