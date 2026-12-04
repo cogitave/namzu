@@ -53,8 +53,6 @@ describe('output ceiling and sampling follow the model', () => {
 	it.each([
 		'gpt-5',
 		'gpt-5-mini',
-		'gpt-5.1',
-		'gpt-5.4-nano',
 		'gpt-5.5',
 		'gpt-5-codex',
 		'gpt-5.1-codex',
@@ -72,7 +70,7 @@ describe('output ceiling and sampling follow the model', () => {
 		for (const key of SAMPLING) expect(body).not.toHaveProperty(key)
 	})
 
-	it.each(['gpt-4o', 'gpt-4.1-mini', 'ft:gpt-4o:acme::abc123'])(
+	it.each(['gpt-4o', 'gpt-4.1-mini', 'ft:gpt-4o:acme::abc123', 'chatgpt-4o-latest'])(
 		'%s takes max_completion_tokens and keeps the sampling fields the caller set',
 		async (model) => {
 			const body = await wireFor(model, {})
@@ -94,6 +92,27 @@ describe('output ceiling and sampling follow the model', () => {
 			expect(body.max_completion_tokens).toBe(64)
 			expect(body).not.toHaveProperty('max_tokens')
 			for (const key of SAMPLING) expect(body).not.toHaveProperty(key)
+		},
+	)
+
+	it.each(['gpt-5.1', 'gpt-5.2', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano'])(
+		'%s keeps the sampling fields while reasoning is off, and drops them with an effort',
+		async (model) => {
+			const off = await wireFor(model, {})
+			expect(off).toMatchObject({ temperature: 0.2, top_p: 0.9, max_completion_tokens: 64 })
+			const none = await wireFor(model, {}, { ...sized, effort: 'none' })
+			expect(none).toMatchObject({ temperature: 0.2 })
+			const on = await wireFor(model, {}, { ...sized, effort: 'low' })
+			expect(on.reasoning_effort).toBe('low')
+			for (const key of SAMPLING) expect(on).not.toHaveProperty(key)
+		},
+	)
+
+	it.each(['gpt-4o', 'chatgpt-4o-latest', 'ft:gpt-4o:acme::abc123'])(
+		'%s gets no reasoning_effort',
+		async (model) => {
+			const body = await wireFor(model, {}, { effort: 'low' })
+			expect(body).not.toHaveProperty('reasoning_effort')
 		},
 	)
 

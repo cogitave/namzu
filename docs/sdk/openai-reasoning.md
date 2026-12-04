@@ -86,20 +86,23 @@ fields and Chat Completions whatever the model id says.
   model (`gpt-4o` and `gpt-4.1` included), and `gpt-5`, `gpt-5.x`, `gpt-6*` and the
   o-series reject `max_tokens`, so the driver always sends `max_completion_tokens`.
 - **Sampling.** `temperature`, `top_p`, `frequency_penalty` and `presence_penalty` are
-  sent only for the `gpt-3.5` and `gpt-4` families, and only when the caller set them.
-  Every `gpt-5*`, `gpt-6*` and o-series model rejects at least `temperature`, so a field
-  the caller set for one of those is ignored where the request used to fail.
-- **Reasoning effort.** Sent where the model takes it. `gpt-4o`, `gpt-4.1` and the other
-  `gpt-3.5`/`gpt-4` ids refuse `reasoning_effort`, so it is left off for them.
+  sent only where the model accepts them, and only when the caller set them; elsewhere
+  they are dropped with no error. Measured: `gpt-3.5`, `gpt-4*` and `chatgpt-4*` accept
+  them; `gpt-5.1` to `gpt-5.4` (`-mini` and `-nano` included) accept them while reasoning
+  is off, which is their default, and refuse them once an effort other than `none` is
+  sent; `gpt-5`, `gpt-5.5`, `gpt-5.6*`, `gpt-6*` and the o-series refuse them always.
+- **Reasoning effort.** Sent where the model takes it. `gpt-4o`, `gpt-4.1`, `chatgpt-4*`
+  and the other `gpt-3.5`/`gpt-4` ids refuse `reasoning_effort`, so it is left off for them.
 - **Responses route.** Some models cannot take function tools on Chat Completions: the
   API answers `Function tools with reasoning_effort are not supported for <model>` for
   every `gpt-5.6-*` and `gpt-6*` id (even with no effort sent), and for `gpt-5.4-mini`
-  and `gpt-5.5` when tools and an effort are both sent; `*-pro` ids are not served on
-  Chat Completions at all. The driver sends those requests to `/v1/responses` with the
+  and `gpt-5.5` when tools and an effort are both sent; `*-pro` and `gpt-live-*` ids are
+  not served on Chat Completions at all. The driver sends those requests to `/v1/responses` with the
   same API key. The choice is a rule (`openAIModelNeedsResponses`): the `gpt-5.6*`,
-  `gpt-6*` and `*-pro` families always; `gpt-5.4-mini` and `gpt-5.5` when the request
+  `gpt-6*`, `gpt-live-*` and `*-pro` families always; `gpt-5.4-mini` and `gpt-5.5` when the request
   has tools and an effort; and any other model after Chat Completions answered it with
-  that 400, which is remembered for the life of the process and the request is resent
+  that 400, or with a 404 saying the model is only supported in `v1/responses` (or is
+  "not a chat model"), which is remembered for the life of the process and the request is resent
   once through Responses.
 - **How the Responses route is built.** It is the subscription driver's request
   building, streaming, tool-call, reasoning-item and usage handling, pointed at

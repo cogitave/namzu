@@ -122,6 +122,7 @@ export function openAIReasoningEffortLevels(model: string): readonly ReasoningEf
 export function openAIModelNeedsResponses(model: string, params: ChatCompletionParams): boolean {
 	const id = model.toLowerCase().replace(/^ft:/, '')
 	if (/^gpt-5\.6(?![a-z0-9.])/.test(id) || /^gpt-6(?![a-z0-9])/.test(id)) return true
+	if (/^gpt-live(?![a-z0-9])/.test(id)) return true
 	if (/-pro(?:-\d{4}-\d{2}-\d{2})?$/.test(id)) return true
 	if (learnedResponsesModels.has(id)) return true
 	const hasTools = (params.tools?.length ?? 0) > 0
@@ -132,8 +133,8 @@ export function openAIModelNeedsResponses(model: string, params: ChatCompletionP
 }
 
 /**
- * Models this process has seen Chat Completions refuse with the tools-with-reasoning 400.
- * They go straight to Responses afterwards.
+ * Models this process has seen Chat Completions refuse because they need
+ * Responses (the tools-with-reasoning 400, or a 404 naming Responses). They go straight to Responses afterwards.
  */
 const learnedResponsesModels = new Set<string>()
 
@@ -142,23 +143,45 @@ export function resetLearnedResponsesModels(): void {
 	learnedResponsesModels.clear()
 }
 
-function isToolsWithReasoningRefusal(error: unknown): boolean {
+function isResponsesOnlyRefusal(error: unknown): boolean {
 	const e = error as { status?: unknown; message?: unknown } | null
+	if (typeof e?.message !== 'string') return false
+	if (e.status === 400)
+		return /Function tools with reasoning_effort are not supported/i.test(e.message)
+	// Chat Completions answers a Responses-only model with a 404 in one of
+	// three wordings.
 	return (
-		e?.status === 400 &&
-		typeof e.message === 'string' &&
-		/Function tools with reasoning_effort are not supported/i.test(e.message)
+		e.status === 404 &&
+		/not a chat model|only supported in v1\/responses|not supported in the v1\/chat\/completions endpoint|use the v1\/responses endpoint/i.test(
+			e.message,
+		)
 	)
 }
 
-/** Models whose Chat Completions endpoint still takes the classic sampling fields. */
-function takesSamplingFields(model: string): boolean {
-	return /^(?:ft:)?gpt-(?:3\.5|4)/.test(model.toLowerCase())
+/** The classic families: they take the sampling fields always and refuse `reasoning_effort`. */
+function isClassicChatModel(model: string): boolean {
+	return /^(?:ft:)?(?:gpt-3\.5|gpt-4|chatgpt-4)/.test(model.toLowerCase())
+}
+
+/**
+ * Whether Chat Completions takes a caller-set sampling field for this model
+ * with this effort. Measured against the live API: `gpt-3.5`, `gpt-4*` and
+ * `chatgpt-4*` always do; `gpt-5.1` to `gpt-5.4` (including `-mini` and
+ * `-nano`) do only while reasoning is off, which is their default; `gpt-5`,
+ * `gpt-5.5`, `gpt-5.6*`, `gpt-6*` and the o-series never do.
+ */
+function takesSamplingFields(model: string, effort: ChatCompletionParams['effort']): boolean {
+	if (isClassicChatModel(model)) return true
+	const id = model.toLowerCase()
+	return (
+		/^(?:ft:)?gpt-5\.[1-4](?![a-z0-9.])(?!-(?:codex|pro|chat))/.test(id) &&
+		(effort === undefined || effort === 'none')
+	)
 }
 
 /** Models that refuse `reasoning_effort` outright. */
 function refusesReasoningEffort(model: string): boolean {
-	return takesSamplingFields(model)
+	return isClassicChatModel(model)
 }
 
 /** Whether a base URL names a host other than OpenAI's own API. */
@@ -673,9 +696,9 @@ export class OpenAIProvider implements LLMProvider {
 			return
 		}
 		// First-party Chat Completions always takes `max_completion_tokens`; the
-		// sampling fields go only to the families that still accept them, and only
-		// when the caller set them.
-		const dropsSampling = firstParty && !takesSamplingFields(model)
+		// sampling fields go only where the model accepts them, and only when the
+		// caller set them; elsewhere they are dropped with no error.
+		const dropsSampling = firstParty && !takesSamplingFields(model, params.effort)
 		const effort = firstParty && refusesReasoningEffort(model) ? undefined : params.effort
 
 		// A call that asked for no effort (or for thinking to be off) means no
@@ -749,7 +772,7 @@ export class OpenAIProvider implements LLMProvider {
 			// The model answered before any output that its tools cannot go with
 			// reasoning on this endpoint: remember that for the process and send the
 			// request once through Responses, which takes the pair.
-			if (firstParty && isToolsWithReasoningRefusal(err)) {
+			if (firstParty && isResponsesOnlyRefusal(err)) {
 				learnedResponsesModels.add(model.toLowerCase().replace(/^ft:/, ''))
 				yield* this.responsesRoute().chatStream({ ...params, model })
 				return
