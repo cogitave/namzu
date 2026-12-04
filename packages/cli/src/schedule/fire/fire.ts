@@ -28,7 +28,9 @@ import {
 	type CommandShell,
 	type HandBack,
 	POWERSHELL_MAX_SCRIPT_CHARS,
+	SCHEDULE_SELF_TOOL_NAME,
 	asSessionId,
+	buildScheduleSelfTool,
 	describeSchedule,
 	handBackReason,
 	hostTimeZone,
@@ -77,6 +79,7 @@ import { scriptShellUnavailableReason } from '../script-shell.js'
 
 const POWERSHELL_TOO_LONG = `the powershell script is longer than ${POWERSHELL_MAX_SCRIPT_CHARS} characters, which one PowerShell process cannot be given; edit the job and confirm it again`
 import { notesBlock } from '../notes-block.js'
+import { createScheduleSelfHost } from '../self-host.js'
 import { computeProjectDigest, projectDigestChanges } from '../store/digest.js'
 import { appendHistory } from '../store/history.js'
 import { confirmationHolds, readJob } from '../store/jobs.js'
@@ -671,9 +674,20 @@ export async function runFire(
 			projectId: sessions.projectId,
 			tenantId: sessions.tenantId,
 		},
-		rules: policy.rules,
+		// `schedule_self` is the run's own door to its own job (a note, a pause, a proposal). It is
+		// allowed after every rule above, so a job rule or a config deny that names it still wins.
+		rules: HOSTS.scheduled.mountsScheduleSelfTool
+			? [...policy.rules, { type: 'allow_by_name', toolNames: [SCHEDULE_SELF_TOOL_NAME] }]
+			: policy.rules,
 		permissionMode: policy.mode,
 		withheldTools: withheld,
+		...(HOSTS.scheduled.mountsScheduleSelfTool
+			? {
+					extraTools: buildScheduleSelfTool(
+						createScheduleSelfHost({ paths, jobId: job.id, runId: args.runId, config, now }),
+					),
+				}
+			: {}),
 		// Teammates, when the person turned them on and the job's permission set lets the run start and
 		// wait for them. Their asks are decided by that same set, never by a person.
 		teams: unattendedTeams({

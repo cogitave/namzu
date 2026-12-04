@@ -13,6 +13,7 @@ import { resolve } from 'node:path'
 import { hostDefaultScriptShellName, installedScriptShell } from '@namzu/sdk'
 import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
+import type { NamzuCliConfig } from '../../config/schema.js'
 import { EXIT_OK, EXIT_USAGE } from '../../exit-codes.js'
 import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
 import type { PermissionsConfig } from '../../permissions/rules.js'
@@ -949,8 +950,32 @@ function deliveryWaiverLines(paths: SchedulePaths, job: ScheduleJob): string[] {
 	]
 }
 
+/**
+ * What the ordinary edit would make of `current` from these flags, without asking anyone and
+ * without writing: the same build `schedule edit` does, so a run's proposal is checked by the
+ * rules an edit is. Throws a `JobRequestError` when it does not build.
+ */
+export function editedJobFrom(
+	paths: SchedulePaths,
+	config: Pick<NamzuCliConfig, 'limits'>,
+	current: ScheduleJob,
+	argv: readonly string[],
+	now: Date,
+): ScheduleJob {
+	const args = parseArgs(argv, ADD_FLAGS)
+	if (args.unknown.length > 0)
+		throw new JobRequestError(`unknown option: ${args.unknown.join(', ')}`)
+	const rebuilt = buildJob(requestFrom(args, current.name, current, []), {
+		paths,
+		config,
+		now,
+		jobId: current.id,
+	})
+	return editedJob(current, rebuilt)
+}
+
 export async function editCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
-	const args = parseArgs(argv, [...ADD_FLAGS, 'pending!'])
+	const args = parseArgs(argv, [...ADD_FLAGS, 'pending!', 'expect-revision'])
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message:
@@ -963,6 +988,13 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 	const paths = pathsFor(args)
 	try {
 		const current = findJob(paths, args.positionals[0])
+		// A proposal is accepted against the revision it was made on: if the job moved between the
+		// person's look and this read, nothing is saved.
+		const expected = flag(args, 'expect-revision')
+		if (expected !== undefined && Number(expected) !== current.revision)
+			throw new JobRequestError(
+				`${current.name} was edited since (it is at revision ${current.revision}, not ${expected}); look at it again`,
+			)
 		const detaching = flag(args, 'delivery') === 'none'
 		const staging = has(args, 'pending')
 		const stateAtReview = readState(paths, current.id)

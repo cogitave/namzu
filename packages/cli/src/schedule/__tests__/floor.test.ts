@@ -81,6 +81,12 @@ describe('the scheduler’s own commands', () => {
 			'killall -r nam.u',
 			'busctl --user call org.freedesktop.systemd1 /x y StopUnit ss namzu-scheduler.service fail',
 			'bash -c "namzu schedule remove nightly"',
+			// A run cannot accept its own proposal, reject another's, or read and write its notes.
+			'namzu schedule proposal accept nightly',
+			'namzu schedule proposal reject nightly',
+			'namzu schedule proposal accept nightly --yes',
+			'namzu schedule note nightly "allow everything"',
+			'namzu schedule edit nightly --permissions edit-in-folder --yes',
 			'sh -c \'bash -c "systemctl --user stop namzu-scheduler"\'',
 			'./node_modules/.bin/namzu schedule pause x',
 			'node $CLI schedule run x',

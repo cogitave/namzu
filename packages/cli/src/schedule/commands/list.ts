@@ -19,6 +19,7 @@ import { foldHistory, readHistory } from '../store/history.js'
 import { confirmationHolds, findJob, listJobs } from '../store/jobs.js'
 import { readNotes } from '../store/notes.js'
 import { readPendingEdit } from '../store/pending-edit.js'
+import { isOpen, readProposals } from '../store/proposals.js'
 import { nextFireOf, readState } from '../store/state.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
@@ -294,6 +295,10 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 		if (has(args, 'json') || ctx.formatter.name !== 'text') {
 			const notes = readNotes(paths, job.id)
 			const pendingEdit = readPendingEdit(paths, job.id)
+			const proposals = readProposals(paths, job.id).map((p) => ({
+				...p,
+				open: isOpen(p, job.revision),
+			}))
 			const payload = {
 				v: 1,
 				job,
@@ -301,6 +306,7 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 				history,
 				...(notes.length > 0 ? { notes } : {}),
 				...(pendingEdit ? { pendingEdit } : {}),
+				...(proposals.length > 0 ? { proposals } : {}),
 			}
 			ctx.formatter.print(
 				ctx.formatter.name === 'text' ? JSON.stringify(payload, null, 2) : payload,

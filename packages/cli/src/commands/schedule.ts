@@ -45,6 +45,9 @@ export const SCHEDULE_HELP = [
 	'  note list <job> | note remove <job> <id>',
 	'  edit <job> ... --pending      While a run is in progress, stage the edit and confirm it when the run ends',
 	'  pending show|apply|drop <job> A staged edit: look at it, confirm it now, or throw it away',
+	'  proposal list|show|accept|reject <job> [<id>]',
+	'      Changes a run of the job suggested for itself; nothing changes until you accept one here,',
+	'      with the ordinary edit and its confirmation',
 	'  list [--json]                 Jobs, next run, last result',
 	'  show <job> [--json]           One job in full, with its recent history',
 	'  history <job> [--limit 20] [--json]',
@@ -200,6 +203,17 @@ export const scheduleCommand: CommandDef = {
 						),
 					true,
 					['show', 'apply', 'drop'],
+				)
+			case 'proposal':
+				return onService(
+					async (a) =>
+						(await import('../schedule/commands/proposals.js')).proposalCommand(
+							ctx,
+							a,
+							(await add()).editCommand,
+						),
+					true,
+					['list', 'show', 'accept', 'reject'],
 				)
 			case 'list':
 			case 'ls':

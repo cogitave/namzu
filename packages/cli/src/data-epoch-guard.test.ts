@@ -160,6 +160,16 @@ const LITERAL_STAMPS: { format: string; file: string; pattern: RegExp; version: 
 		version: 1,
 	},
 	{
+		// <home>/schedule/proposals/<job-id>.json: changes a scheduled run suggested for its own job.
+		// An older command line never opens the folder; a note left by a run carries the surface
+		// `run`, which an older reader's filter skips, and a job paused by a run carries
+		// `pausedBy: 'run'`, which no reader validates, so the epoch stays.
+		format: 'schedule proposals',
+		file: 'schedule/store/proposals.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-proposals'/,
+		version: 1,
+	},
+	{
 		format: 'schedule staged edit',
 		file: 'schedule/store/pending-edit.ts',
 		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-pending-edit'/,

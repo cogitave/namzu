@@ -231,7 +231,7 @@ export interface ScheduleJob {
 	readonly retention: { readonly keepSessions: number }
 	readonly state: ScheduleJobLifecycle
 	readonly pausedAt?: string
-	readonly pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
+	readonly pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool' | 'run'
 	/** How long a run may stay parked on a decision before it is abandoned. */
 	readonly approvalTtlMs: number
 	readonly projectDigest: ProjectDigest
@@ -551,6 +551,9 @@ export type ScheduleHistoryRecord =
 				| 'steer-delivered'
 				| 'steer-refused'
 				| 'steer-noted'
+				| 'proposal-added'
+				| 'proposal-accepted'
+				| 'proposal-rejected'
 			readonly by: string
 			readonly detail?: string
 			/** For `edited`: the preview lines that differ, `+ added` and `- removed`. */

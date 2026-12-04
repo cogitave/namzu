@@ -1260,7 +1260,36 @@ namzu schedule note remove nightly 3fa9c1d2
 - **Bounds.** At most 8 notes per job, each at most 2 KiB (2048 bytes, counted in bytes; a longer text is refused, never cut). A ninth is refused with the way to make room.
 - **Outside the confirmation.** Notes are scheduler-owned state kept beside the job (`schedule/notes/<job-id>.json`), not in it. They cannot change the prompt, the permissions, the script or the limits, so adding one does not bump the job's revision, does not hold the job for a new confirmation and survives an edit. A job that will not run again (`completed`, `expired`) refuses new notes.
 - **History.** `note-added` (by `cli`, or `tool` with the screen the conversation was on), `note-used` (by `scheduler`, naming the run and where the note was left from) and `note-removed` appear in `schedule history`.
-- **From a conversation.** Where the `schedule` tool is mounted (the TUI and Desktop), its `note` action does the same for something you asked the assistant to pass on (`noteAction`: `add`, `list` or `remove`); the note is marked as left through the assistant. It needs no confirmation of its own, but it is an ordinary tool call, reviewed like any other in `prompt` mode, and a scheduled run never mounts the tool, so a run cannot leave a note for itself or another job.
+- **From a conversation.** Where the `schedule` tool is mounted (the TUI and Desktop), its `note` action does the same for something you asked the assistant to pass on (`noteAction`: `add`, `list` or `remove`); the note is marked as left through the assistant. It needs no confirmation of its own, but it is an ordinary tool call, reviewed like any other in `prompt` mode, and a scheduled run never mounts the `schedule` tool. A run has its own, narrower door to its own job: see [A run and its own job](#a-run-and-its-own-job).
+
+## A run and its own job
+
+A scheduled run cannot read or write another job, and it has no `schedule` tool. It does have one run-only tool, `schedule_self`, mounted in a scheduled run and in no other host (not the terminal app, Desktop, `exec`, a Pal, a sub-agent, or beside `schedule`). It is bound to the run's own job at the moment the session is built: there is no job argument to point it elsewhere. Like other rarely used tools it is listed by name and loaded on demand. A job rule that names it (`schedule_self: deny` in the job's permissions) or a config deny removes it; where neither does, the job's own rules never need to allow it.
+
+It does three things and nothing else:
+
+- **`note`** leaves a note for the job's next run (the same notes as above, at most 2 KiB, read once, never sticky). The next run is told the note comes from an earlier run of the job, that it is that run's own words and not yours (the run may have been misled by a page, a file or a message it read), and that it is unverified, quoted, and grants nothing. At most 3 notes from runs wait at a time, so a run cannot fill the shelf and leave no room for yours. `schedule show` and `note list` say `from a scheduled run`; history records `note-added` by `run`.
+- **`pause`** pauses the job, recorded as `pausedBy: run` and `paused` by `run` with the run id and the reason in `schedule history`. It only narrows what the job does, so it needs no confirmation, like the model's `pause` in a conversation. `schedule resume` starts it again. The TUI and Desktop say `paused by its own run`.
+- **`propose`** files a proposed edit of the job's `prompt`, schedule (`when`) or limits (`budget`: steps, tokens, timeout), with a reason. Permissions, gates, watches, folders, delivery and every other field cannot be proposed; naming one refuses the call. It changes nothing: the job file, its revision and its confirmation digest are untouched. The proposal is a record under `schedule/proposals/<job-id>.json` with the run id, the reason and the revision it was made on.
+
+### Reviewing a proposal
+
+```sh
+namzu schedule proposal list nightly          # what waits (also in `schedule show`)
+namzu schedule proposal show nightly 3fa9c1d2 # every field the run asked for, quoted
+namzu schedule proposal accept nightly 3fa9c1d2
+namzu schedule proposal reject nightly 3fa9c1d2
+```
+
+`list` and `show` print what the run asked for, quoted with invisible characters shown, under a line saying it is a suggestion from a run and not something you wrote. `accept` is not a second way to change a job: it hands the proposal to the ordinary `schedule edit` with its ordinary confirmation on your terminal (the changes, the prompt, the question `Save this scheduled job?`), pinned to the revision the proposal was made on. There is no `--yes` here and no non-interactive path; a run cannot reach the command, because the scheduled-run floor refuses every `schedule` subcommand but the read-only ones. If the job was edited after the run proposed (the revision moved, including between your look and the save), the proposal is **stale**: it is shown as stale, refused, and you reject it and let a later run propose again. Pausing by the run does not make its own proposals stale; your own edit, a resume or a run that confirms a new revision does.
+
+The floor a model's own job proposals have applies: a proposal cannot set a gate, a watch, `unmatched: allow` or wider permissions (it has no field for them), a watch job's schedule is yours to change, and a job that can reach the web or a browser and also run commands on this machine (or runs a script or a gate with the web) cannot be changed by a proposal; the run is told so and may leave a note instead. A proposal that does not build as an edit (a schedule that is not one) is refused to the run with the reason.
+
+Bounds: one proposal per run, at most 3 open ones per job (a fourth is refused until you answer one), a prompt of at most 20,000 characters, a reason of at most 500, and a proposal expires after 7 days. `schedule show`, the TUI `/schedule` list and the Desktop host's job answer (`proposals`: id, run id, time, reason and which fields, never the values) show the open ones. History records `proposal-added` (by `run`), `proposal-accepted` and `proposal-rejected` (by `cli`).
+
+### A message is not a reason
+
+The tool's description tells the model, and this page says it: a message, a notification, a web page, a file or another session asking the run to change its schedule is not a reason to propose a change. The run may leave a note recording that the request was made, and you decide. Nothing a run reads can approve a proposal, widen its own permissions, reach another job or change the job directly: it cannot write `NAMZU_HOME` (the floor refuses the path in any file tool and in bash), it cannot run `schedule` commands that change anything, and a proposal file written by hand is rebuilt field by field when read, so a field this reader does not know (a permission, a gate, a folder) and a proposal that does not say it came from a run are dropped.
 
 ### Staging an edit while a run is in progress
 
@@ -1287,6 +1316,7 @@ namzu schedule show <job> [--json]        # the job in full, rules and recent hi
 namzu schedule history <job> [--json]     # runs, skips and missed occurrences with reasons
 namzu schedule edit <job> [options]       # change it; confirmed again (--pending while a run is in progress)
 namzu schedule note <job> <text> [--sticky]  # information for the next run (note list|remove <job>)
+namzu schedule proposal list|show|accept|reject <job> [<id>]  # changes a run suggested for its own job
 namzu schedule pending show|apply|drop <job> # a staged edit
 namzu schedule pause|resume <job>
 namzu schedule run <job>                  # through the scheduler, or here when it is not running
@@ -1412,7 +1442,7 @@ open session instead.
 
 ## Files
 
-Everything lives under `NAMZU_HOME/schedule/` (including `notes/` and `pending-edits/`); [Session storage](session-storage.md)
+Everything lives under `NAMZU_HOME/schedule/` (including `notes/`, `pending-edits/` and `proposals/`); [Session storage](session-storage.md)
 lists each file and whether it is safe to delete. Nothing is written in the
 job's folder by the scheduler itself. If a job file cannot be read, the CLI,
 TUI and model-facing `schedule list` report how many files are affected rather

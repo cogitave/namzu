@@ -761,6 +761,8 @@ export type {
 	ScheduleJobUpdateProposal,
 	ScheduleNoteSummary,
 	ScheduleRuleEffect,
+	ScheduleSelfChanges,
+	ScheduleSelfHost,
 	ScheduleToolHost,
 	ScheduleUpdateRequest,
 	SelfPacedHost,

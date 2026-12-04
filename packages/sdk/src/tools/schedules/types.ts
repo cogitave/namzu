@@ -481,3 +481,36 @@ export interface SelfPacedHost {
 	/** End the self-paced loop that is waiting for a wake-up. Returns how many ended. */
 	stop(): number
 }
+
+/** What a scheduled run may ask to change about its own job. Every field left out stays as it is. */
+export interface ScheduleSelfChanges {
+	readonly prompt?: string
+	/** Schedule words: `every 30m`, `0 9 * * 1-5`, `at 09:00`. */
+	readonly when?: string
+	readonly budget?: {
+		readonly maxIterations?: number
+		readonly tokenBudget?: number
+		readonly timeoutMs?: number
+	}
+}
+
+/**
+ * The host side of `schedule_self`, bound to one scheduled run and its own
+ * job. There is no job argument anywhere: the run cannot name another job.
+ * None of these writes the job's confirmed fields.
+ */
+export interface ScheduleSelfHost {
+	/** Leave a note for the job's next run. Throws with a message when it is refused. */
+	note(text: string): Promise<{ readonly id: string }>
+	/** Pause the job, recorded as done by the run. */
+	pause(reason: string): Promise<{ readonly alreadyPaused: boolean }>
+	/**
+	 * File a proposed edit beside the job, with the run's id and the reason.
+	 * It changes nothing until a person accepts it. Throws with a message when
+	 * the proposal is refused.
+	 */
+	propose(request: {
+		readonly changes: ScheduleSelfChanges
+		readonly reason: string
+	}): Promise<{ readonly id: string }>
+}

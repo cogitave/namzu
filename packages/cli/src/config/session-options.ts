@@ -305,6 +305,11 @@ export interface HostDescriptor {
 	 * ledger to wake from) and `wait_for_job` stays a loaded tool.
 	 */
 	readonly wakesOnJobEnd: boolean
+	 * The model is given `schedule_self`: leave a note for its own job's next run, pause that job,
+	 * or file a proposed change a person accepts later. Only a scheduled run has it, bound to its
+	 * own job; it is never mounted beside `schedule`, in an interactive session, or in a sub-agent.
+	 */
+	readonly mountsScheduleSelfTool: boolean
 }
 
 /** Every entry point that builds a session, as the descriptor it passes. */
@@ -319,6 +324,7 @@ export const HOSTS = {
 		opensPages: true,
 		mountsScheduleTool: true,
 		wakesOnJobEnd: true,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu acp --desktop`: the desktop app draws the cards. */
 	acpDesktop: {
@@ -330,6 +336,7 @@ export const HOSTS = {
 		opensPages: true,
 		mountsScheduleTool: true,
 		wakesOnJobEnd: true,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu acp` for any other client: no card to ask on. */
 	acpBare: {
@@ -341,6 +348,7 @@ export const HOSTS = {
 		opensPages: false,
 		mountsScheduleTool: false,
 		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** A Pal conversation over ACP: its own computer behind the same tool name. */
 	pal: {
@@ -352,6 +360,7 @@ export const HOSTS = {
 		opensPages: false,
 		mountsScheduleTool: false,
 		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu exec`, `namzu -p`. */
 	exec: {
@@ -363,6 +372,7 @@ export const HOSTS = {
 		opensPages: false,
 		mountsScheduleTool: false,
 		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu exec --json`. */
 	execJson: {
@@ -374,6 +384,7 @@ export const HOSTS = {
 		opensPages: false,
 		mountsScheduleTool: false,
 		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu drain`: a durable background resume. */
 	drain: {
@@ -385,6 +396,7 @@ export const HOSTS = {
 		opensPages: false,
 		mountsScheduleTool: false,
 		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** A scheduled run. */
 	scheduled: {
@@ -396,6 +408,7 @@ export const HOSTS = {
 		opensPages: false,
 		mountsScheduleTool: false,
 		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: true,
 	},
 } as const satisfies Record<string, HostDescriptor>
 
