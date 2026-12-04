@@ -7,6 +7,7 @@ import type {
 } from '../../types/plugin/index.js'
 import { toErrorMessage } from '../../utils/error.js'
 import type { Logger } from '../../utils/logger.js'
+import { restrictHookVerdict } from '../shell-hook-restrict.js'
 import {
 	type ShellHookCall,
 	type ShellHookEvent,
@@ -97,6 +98,27 @@ export const workerTransport: HookModuleTransportFactory = () => {
 	}
 }
 
+/**
+ * The nouns a module reaches the host through on `$`. A host that does not
+ * want a module to touch its files, processes or network names them in
+ * {@link StartHookModuleOptions.refuseCapabilities}.
+ */
+export type HookModuleCapability = 'process' | 'fs' | 'http' | 'store' | 'env'
+
+/**
+ * Every capability that reaches the machine the host runs on: programs
+ * (`process`), files (`fs`, and `store`, which is a file in the plugin's data
+ * folder), the network (`http`) and the host's variables (`env`). Leaves a
+ * module that computes and logs.
+ */
+export const HOST_REACHING_CAPABILITIES: readonly HookModuleCapability[] = Object.freeze([
+	'process',
+	'fs',
+	'http',
+	'store',
+	'env',
+])
+
 export interface StartHookModuleOptions {
 	readonly plugin: {
 		readonly name: string
@@ -119,6 +141,23 @@ export interface StartHookModuleOptions {
 	readonly catchMs?: number
 	readonly clock?: HookModuleClock
 	readonly transport?: HookModuleTransportFactory
+	/**
+	 * Refuse a module whose scan declares a call on any of these nouns of `$`
+	 * (`$.process.run`, `$.fs.read`, `$.http.fetch`, ...). The module is not
+	 * loaded, its guards answer as a failed guard does, and `message` says which
+	 * call and where. The bridge also refuses a call on these nouns whatever a
+	 * worker sends, so a call the scan did not see still goes nowhere. Absent,
+	 * nothing is refused. When `shell.execute` is set and no `bridge` is given,
+	 * `process` is refused too, since the bridge would start the program on the host.
+	 */
+	readonly refuseCapabilities?: readonly HookModuleCapability[]
+	/**
+	 * Answers the calls on `$` instead of the bridge made on this host, so a
+	 * host that runs the worker (see {@link HOOK_WORKER_SOURCE} and
+	 * `transport`) and its calls elsewhere owns both. Only the calls the
+	 * module's scan declared, and `refuseCapabilities` does not name, reach it.
+	 */
+	readonly bridge?: CapabilityBridge
 	readonly environment?: Readonly<Record<string, string | undefined>>
 	readonly fetch?: typeof fetch
 	/** Called once, with the reason, when the module stops running for any cause but being disposed. */
@@ -358,18 +397,49 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 		)
 	}
 
-	const bridge: CapabilityBridge = createCapabilityBridge({
-		root: plugin.root,
-		...(plugin.dataDir !== undefined ? { dataDir: plugin.dataDir } : {}),
-		projectDir: options.projectDir,
-		envNames: scan.envNames,
-		// What the module's own scan declared is all its calls reach, whatever the worker sends.
-		allowedCalls: scan.calls.filter((call) => call.supported).map((call) => call.call),
-		...(options.environment !== undefined ? { environment: options.environment } : {}),
-		...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-		log,
-		pluginName: plugin.name,
-	})
+	// What the host will not let a module reach: named by the host, and a program on the host when
+	// the host's own hooks are run elsewhere and no bridge of its own was given.
+	const refused = new Set<string>(options.refuseCapabilities ?? [])
+	if (options.shell.execute !== undefined && options.bridge === undefined) refused.add('process')
+	const refusedCalls = scan.calls.filter((call) => refused.has(call.call.split('.')[1] ?? ''))
+	if (refusedCalls.length > 0) {
+		const first = refusedCalls[0]
+		const more = refusedCalls.length > 1 ? ` (and ${refusedCalls.length - 1} more)` : ''
+		return unloaded(
+			withRecovery(
+				`hooks module ${label} not loaded: ${first?.file}:${first?.line}: ${first?.call} is a call this host does not allow a module${more}`,
+			),
+			guards,
+		)
+	}
+	const declaredCalls = scan.calls
+		.filter((call) => call.supported && !refused.has(call.call.split('.')[1] ?? ''))
+		.map((call) => call.call)
+	const own: CapabilityBridge | undefined = options.bridge
+	const bridge: CapabilityBridge =
+		own !== undefined
+			? {
+					call: async (noun, method, args) => {
+						// What the module's own scan declared is all its calls reach, whatever the worker sends.
+						if (!declaredCalls.includes(`$.${noun}.${method}`)) {
+							throw new Error(`$.${noun}.${method} is not among the calls this module declares`)
+						}
+						return own.call(noun, method, args)
+					},
+					endProcesses: () => own.endProcesses(),
+				}
+			: createCapabilityBridge({
+					root: plugin.root,
+					...(plugin.dataDir !== undefined ? { dataDir: plugin.dataDir } : {}),
+					projectDir: options.projectDir,
+					envNames: scan.envNames,
+					// What the module's own scan declared is all its calls reach, whatever the worker sends.
+					allowedCalls: declaredCalls,
+					...(options.environment !== undefined ? { environment: options.environment } : {}),
+					...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
+					log,
+					pluginName: plugin.name,
+				})
 
 	// --- the worker --------------------------------------------------------
 	let transport: HookModuleTransport | undefined
@@ -671,13 +741,16 @@ export async function startHookModule(options: StartHookModuleOptions): Promise<
 					...(context.toolName !== undefined ? { toolName: context.toolName } : {}),
 					...(context.toolInput !== undefined ? { toolInput: context.toolInput } : {}),
 				}
-				return shellHookVerdict(
+				const verdict = shellHookVerdict(
 					event,
 					{ type: 'command', command: commandLabel },
 					{ exitCode: 0, timedOut: false, stdout: JSON.stringify(json.json), stderr: '' },
 					log,
 					call,
 				)
+				return options.shell.restrictVerdicts === true
+					? restrictHookVerdict(verdict, log, { event, command: commandLabel })
+					: verdict
 			},
 		} as PluginHookDefinition)
 	}

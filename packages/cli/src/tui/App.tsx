@@ -354,6 +354,7 @@ import {
 	renderNoteNotSaved,
 	renderStoredMemorySection,
 	renderTypedNoteResult,
+	renderWaitingClaims,
 } from '../memory/presentation.js'
 import { appendMemoryWithStatus, readMemory } from '../memory/store.js'
 import {
@@ -714,7 +715,6 @@ import { emptyPluginReport, noPluginsReason, pluginDetails, pluginOption } from 
 import { PointerRegionsContext } from './pointer/context.js'
 import type { PointerRegions } from './pointer/regions.js'
 import { selectPrimaryProvider } from './provider-selection.js'
-import { needsQuestionDialog } from './question-dialog.js'
 import {
 	queuedToolRow,
 	withQueuedRow,
@@ -1190,7 +1190,6 @@ type TextPromptState = {
 	readonly kind:
 		| 'conversation-title'
 		| 'export-file'
-		| 'user-question'
 		| 'goal-create'
 		| 'goal-edit'
 		| 'turn-limit'
@@ -1211,8 +1210,6 @@ type TextPromptState = {
 type ConversationExportDestination =
 	| { readonly kind: 'clipboard' }
 	| { readonly kind: 'file'; readonly path: string }
-/** The value a question row carries: an option id, or the free-text escape. */
-const FREE_TEXT_ANSWER = '__free_text__'
 /**
  * The footer's shell pill as a stop in the rail's focus order: before `main`
  * and the agents: the shells pill comes before the agents.
@@ -1269,19 +1266,6 @@ type ChoicePickerState = {
 			readonly notice: string
 			readonly sessionId: string
 			readonly values: readonly ('resume' | 'later')[]
-			readonly options: readonly ChoicePickerOption[]
-	  }
-	| {
-			/**
-			 * A question the model put to the operator. `values` are option ids
-			 * plus `FREE_TEXT_ANSWER` when the model allowed an answer in the
-			 * operator's own words; the resolver lives in a ref, like a
-			 * permission's, because a picker is state and a promise is not.
-			 */
-			readonly kind: 'user-question'
-			readonly title: string
-			readonly notice?: string
-			readonly values: readonly string[]
 			readonly options: readonly ChoicePickerOption[]
 	  }
 	| {
@@ -6596,46 +6580,6 @@ function AppBody({
 				})()
 				return
 			}
-			if (picker.kind === 'user-question') {
-				const pending = questionRef.current
-				setChoicePicker(null)
-				if (!pending) return
-				if (value === FREE_TEXT_ANSWER) {
-					// The scope on a text prompt is what its other kinds check
-					// against a conversation switch; a question belongs to the turn
-					// that asked it, and the turn holds the promise.
-					const scope = scopeRef.current
-					if (!scope) {
-						resolveQuestion({ kind: 'skip' })
-						return
-					}
-					textPromptTokenRef.current += 1
-					setTextPrompt({
-						token: textPromptTokenRef.current,
-						kind: 'user-question',
-						title: pending.question.question,
-						placeholder: 'Type your answer and press Enter · Esc skips',
-						emptyNotice: 'An empty answer is a skip. Press Esc to skip.',
-						initialValue: '',
-						sessionId: scope.sessionId,
-					})
-					return
-				}
-				// The tool's own result row carries the answer the model saw; this
-				// row is the operator's, so a reader of the transcript sees the
-				// question and the choice together where it happened.
-				pushMessage(
-					'system',
-					`Answered "${pending.question.question}": ${labelOfOption(pending.question, value as string)}`,
-					false,
-					'?',
-				)
-				resolveQuestion({
-					kind: 'answer',
-					selectedOptionIds: [value as string],
-				})
-				return
-			}
 			if (picker.kind === 'review-commit') {
 				advanceQueueContinuation()
 				enqueueQueued({
@@ -10534,24 +10478,6 @@ function AppBody({
 			if (!prompt) return
 			setTextPrompt(null)
 
-			if (prompt.kind === 'user-question') {
-				const text = value.trim()
-				const pending = questionRef.current
-				if (text.length === 0) {
-					resolveQuestion({ kind: 'skip' })
-					return
-				}
-				if (pending) {
-					pushMessage('system', `Answered "${pending.question.question}": ${text}`, false, '?')
-				}
-				resolveQuestion({
-					kind: 'answer',
-					selectedOptionIds: [],
-					freeText: text,
-				})
-				return
-			}
-
 			if (prompt.kind === 'account-step') {
 				accountActionsRef.current?.submitStep(value)
 				return
@@ -10610,12 +10536,10 @@ function AppBody({
 		// can read the same key as an interrupt/exit after the child clears the ref.
 		queueMicrotask(() => {
 			if (textPromptRef.current === prompt) setTextPrompt(null)
-			// A cancelled free-text answer is a skipped question, not a hung tool.
-			if (prompt?.kind === 'user-question') resolveQuestion({ kind: 'skip' })
 			if (prompt?.kind === 'account-step') accountWizardRef.current = null
 			if (prompt?.kind === 'decision-step') decisionDraftRef.current = null
 		})
-	}, [resolveQuestion, setTextPrompt])
+	}, [setTextPrompt])
 
 	/**
 	 * `/fork`: continue in a copy, leaving this conversation where it is.
@@ -11216,9 +11140,9 @@ function AppBody({
 	)
 
 	/**
-	 * `ask_user_question`, on screen. The question becomes a finite chooser —
-	 * the model's options, then "Something else…" when it allowed free text —
-	 * and the tool's promise waits on the row the operator picks. One question
+	 * `ask_user_question`, on screen, as the question card: the model's options,
+	 * then "Other" when it allowed free text, and "Chat about this" for a single
+	 * choice. The tool's promise waits on the card's answer. One question
 	 * at a time: the tool is not concurrency-safe, so a second cannot arrive
 	 * while the first is up.
 	 *
@@ -11238,71 +11162,18 @@ function AppBody({
 				}
 				closeLiveReply()
 				questionRef.current = { question, resolve }
-				if (needsQuestionDialog(question)) {
-					questionDialogTokenRef.current += 1
-					const entry = { token: questionDialogTokenRef.current, question }
-					const onAbort = () => {
-						if (questionDialogRef.current === entry) setQuestionDialog(null)
-						resolveQuestion({ kind: 'abort' })
-					}
-					signal?.addEventListener('abort', onAbort, { once: true })
-					setJobSurface(null)
-					setQuestionDialog(entry)
-					announceApproval()
-					return
-				}
-				const values = [
-					...question.options.map((option) => option.id),
-					...(question.allowFreeText ? [FREE_TEXT_ANSWER] : []),
-				]
-				const picker: ChoicePickerState = {
-					kind: 'user-question',
-					title: question.question,
-					notice: question.header
-						? `${question.header} · Enter answers · Esc skips`
-						: 'Enter answers · Esc skips',
-					values,
-					options: [
-						...question.options.map((option) => ({
-							label: option.label,
-							description: option.description ?? '',
-							// A badge, not label text: the SDK already took any
-							// "(Recommended)" the model wrote out of the label.
-							...(option.recommended === true ? { recommended: true } : {}),
-						})),
-						...(question.allowFreeText
-							? [
-									{
-										label: 'Something else…',
-										description: 'Answer in your own words',
-									},
-								]
-							: []),
-					],
-				}
+				questionDialogTokenRef.current += 1
+				const entry = { token: questionDialogTokenRef.current, question }
 				const onAbort = () => {
-					if (choicePickerRef.current === picker) setChoicePicker(null)
+					if (questionDialogRef.current === entry) setQuestionDialog(null)
 					resolveQuestion({ kind: 'abort' })
 				}
 				signal?.addEventListener('abort', onAbort, { once: true })
-				setSelectedChoice(0)
 				setJobSurface(null)
-				// The chooser is drawn only when no child surface is open, so a cockpit left open
-				// would leave the question on no screen at all.
-				if (agentSurfaceRef.current?.kind === 'cockpit') setAgentSurface(null)
-				setChoicePicker(picker)
+				setQuestionDialog(entry)
 				announceApproval()
 			}),
-		[
-			closeLiveReply,
-			announceApproval,
-			setChoicePicker,
-			setQuestionDialog,
-			setSelectedChoice,
-			setJobSurface,
-			setAgentSurface,
-			resolveQuestion,
-		],
+		[closeLiveReply, announceApproval, setQuestionDialog, setJobSurface, resolveQuestion],
 	)
 	/**
 	 * `exit_plan_mode`, on screen. The box shows the plan from the file; the
@@ -11384,15 +11255,14 @@ function AppBody({
 	 * interrupt of the turn this answer is for.
 	 */
 	const finishQuestionDialog = useCallback(
-		(answer: QuestionAnswer, summary: readonly string[]) => {
+		(answer: QuestionAnswer) => {
 			const entry = questionDialogRef.current
 			queueMicrotask(() => {
 				if (questionDialogRef.current === entry) setQuestionDialog(null)
 			})
-			for (const line of summary) pushMessage('system', line, false, '?')
 			resolveQuestion(answer)
 		},
-		[pushMessage, resolveQuestion, setQuestionDialog],
+		[resolveQuestion, setQuestionDialog],
 	)
 	const submitChildMessage = useCallback(
 		async (viewId: string, text: string) => {
@@ -17635,8 +17505,7 @@ function AppBody({
 		permission !== null ||
 		questionDialog !== null ||
 		planPrompt !== null ||
-		scheduleReviewPrompt !== null ||
-		(choicePicker !== null && choicePicker.kind === 'user-question')
+		scheduleReviewPrompt !== null
 	useEffect(() => {
 		if (awaitingPerson) pauseClockRef.current.begin(Date.now())
 		else pauseClockRef.current.end(Date.now())
@@ -18172,9 +18041,7 @@ function AppBody({
 			mode: () => permissionModeRef.current,
 			state: () =>
 				// A question card waits on the person the same way an approval does.
-				permissionResolveRef.current ||
-				questionDialogRef.current !== null ||
-				choicePickerRef.current?.kind === 'user-question'
+				permissionResolveRef.current || questionDialogRef.current !== null
 					? 'awaiting-permission'
 					: stateRef.current === 'idle'
 						? 'idle'
@@ -18267,9 +18134,7 @@ function AppBody({
 			if (cancelled) return
 			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
 			const reply = [...messages].reverse().find((m) => m.role === 'assistant' && !m.pending)
-			const asked =
-				questionDialog?.question.question ??
-				(choicePicker?.kind === 'user-question' ? choicePicker.title : undefined)
+			const asked = questionDialog?.question.question
 			agentFeedRef.current.setDetail(
 				sessionDetailLine({
 					...(asked ? { question: asked } : {}),
@@ -19700,11 +19565,6 @@ function AppBody({
 							// An unwritable record costs one more question.
 						}
 					}
-					// Esc leaves the question unanswered and the turn running; the
-					// tool tells the model so. Ctrl+C is the operator saying stop.
-					if (picker.kind === 'user-question') {
-						resolveQuestion({ kind: key.escape ? 'skip' : 'abort' })
-					}
 					return
 				}
 				if (
@@ -20825,9 +20685,7 @@ function AppBody({
 											: {})}
 										{...(choicePicker.kind === 'account' ? { hints: ACCOUNT_PICKER_HINTS } : {})}
 										options={filterChoiceOptions(choicePicker.options, choiceQuery)}
-										describeSelected={
-											choicePicker.kind === 'user-question' || choicePicker.kind === 'peers-network'
-										}
+										describeSelected={choicePicker.kind === 'peers-network'}
 										query={choicePickerSearchable(choicePicker) ? choiceQuery : undefined}
 										selected={selectedChoice}
 										windowSize={
@@ -21432,11 +21290,6 @@ function endsTurnOnNo(pending: PendingPermission): boolean {
 	return pending.perCall === true && pending.batchOnly !== true && pending.screenConsent !== true
 }
 
-/** The label the operator saw for the option id they chose. */
-function labelOfOption(question: UserQuestion, optionId: string): string {
-	return question.options.find((option) => option.id === optionId)?.label ?? optionId
-}
-
 /** A run that is not going and was not saved before resuming was possible can be picked up again. */
 function canResumeRun(run: WorkflowRunView): boolean {
 	return run.status !== 'running' && run.resumable !== 'legacy'
@@ -21528,13 +21381,24 @@ async function memoryReport(
 ): Promise<{ readonly text: string; readonly failed?: true }> {
 	const curated = renderMemoryReport(readMemory(undefined, cwd), { cwd })
 	const stored = session?.storedMemoryIndex
-	if (!stored) return { text: curated }
+	// Claims waiting for a small model are said once, at the end of the report.
+	let waiting: string | undefined
+	try {
+		const held = await session?.memoryWaiting?.()
+		if (held) waiting = renderWaitingClaims(held.count, held.reason)
+	} catch {
+		// A status line is never worth failing the report.
+	}
+	const withWaiting = (text: string): string => (waiting ? `${text}\n\n${waiting}` : text)
+	if (!stored) return { text: withWaiting(curated) }
 	try {
 		const { directory, index, derived } = await stored()
 		const section = renderStoredMemorySection(directory, index, derived)
-		if (!section) return { text: curated }
+		if (!section) return { text: withWaiting(curated) }
 		return {
-			text: curated.startsWith('No saved memory.') ? section : `${section}\n\n${curated}`,
+			text: withWaiting(
+				curated.startsWith('No saved memory.') ? section : `${section}\n\n${curated}`,
+			),
 		}
 	} catch (err) {
 		return {
