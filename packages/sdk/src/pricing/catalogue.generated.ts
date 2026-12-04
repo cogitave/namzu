@@ -5,7 +5,7 @@
 // CI re-runs the generator and fails on any difference, so a hand edit here is
 // reverted by the next run at best and reported as drift at worst.
 //
-// 4 vendors, 40 priced models.
+// 4 vendors, 51 priced models.
 
 import type { ModelPricing } from '../utils/cost.js'
 
@@ -363,6 +363,167 @@ export const VENDOR_RATES: readonly VendorRates[] = [
 					outputCostPer1M: 12,
 					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.2 },
 					fastMultiplier: 2,
+				},
+			],
+			[
+				'gpt-6-astra',
+				{
+					inputCostPer1M: 10,
+					outputCostPer1M: 50,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 1 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 20,
+						outputCostPer1M: 75,
+						cacheReadCostPer1M: 2,
+					},
+				},
+			],
+			[
+				'gpt-6-astra-healthcare',
+				{
+					inputCostPer1M: 10,
+					outputCostPer1M: 50,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 1 },
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 20,
+						outputCostPer1M: 75,
+						cacheReadCostPer1M: 2,
+					},
+				},
+			],
+			[
+				'gpt-6-luna',
+				{
+					inputCostPer1M: 0.1,
+					outputCostPer1M: 0.5,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.01 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 0.2,
+						outputCostPer1M: 0.75,
+						cacheReadCostPer1M: 0.02,
+					},
+				},
+			],
+			[
+				'gpt-6-sol',
+				{
+					inputCostPer1M: 2,
+					outputCostPer1M: 10,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.2 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 4,
+						outputCostPer1M: 15,
+						cacheReadCostPer1M: 0.4,
+					},
+				},
+			],
+			[
+				'gpt-6.1-sol',
+				{
+					inputCostPer1M: 2,
+					outputCostPer1M: 10,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.1 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 4,
+						outputCostPer1M: 15,
+						cacheReadCostPer1M: 0.2,
+					},
+				},
+			],
+			[
+				'gpt-6.1-sol-healthcare',
+				{
+					inputCostPer1M: 2,
+					outputCostPer1M: 10,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.1 },
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 4,
+						outputCostPer1M: 15,
+						cacheReadCostPer1M: 0.2,
+					},
+				},
+			],
+			[
+				'gpt-6.1-terra',
+				{
+					inputCostPer1M: 1,
+					outputCostPer1M: 5,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.05 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 2,
+						outputCostPer1M: 7.5,
+						cacheReadCostPer1M: 0.1,
+					},
+				},
+			],
+			[
+				'gpt-6.2-astra',
+				{
+					inputCostPer1M: 8,
+					outputCostPer1M: 40,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.4 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 16,
+						outputCostPer1M: 60,
+						cacheReadCostPer1M: 0.8,
+					},
+				},
+			],
+			[
+				'gpt-6.2-astra-healthcare',
+				{
+					inputCostPer1M: 8,
+					outputCostPer1M: 40,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.4 },
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 16,
+						outputCostPer1M: 60,
+						cacheReadCostPer1M: 0.8,
+					},
+				},
+			],
+			[
+				'gpt-6.2-sol',
+				{
+					inputCostPer1M: 2,
+					outputCostPer1M: 10,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.1 },
+					fastMultiplier: 2,
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 4,
+						outputCostPer1M: 15,
+						cacheReadCostPer1M: 0.2,
+					},
+				},
+			],
+			[
+				'gpt-6.2-sol-healthcare',
+				{
+					inputCostPer1M: 2,
+					outputCostPer1M: 10,
+					cache: { promptIncludesCacheReads: true, readCostPer1M: 0.1 },
+					longContext: {
+						aboveInputTokens: 272000,
+						inputCostPer1M: 4,
+						outputCostPer1M: 15,
+						cacheReadCostPer1M: 0.2,
+					},
 				},
 			],
 			[

@@ -34,8 +34,6 @@ export interface StatusBarProps {
 	readonly model: string | null
 	/** An explicit reasoning-effort override; omitted/undefined means the model's own default, which this footer does not name. */
 	readonly effort?: string | null
-	/** The standing hypermode is on: the effort item reads `effort high · hypermode`. */
-	readonly hypermode?: boolean
 	/**
 	 * Fast inference is on for this conversation: shown as `fast`, or `ultrafast`
 	 * for the faster tier (`true` is the fast tier), never when off.
@@ -222,7 +220,6 @@ export function StatusBar({
 	provider,
 	model,
 	effort,
-	hypermode = false,
 	fast = false,
 	goal,
 	state,
@@ -302,7 +299,6 @@ export function StatusBar({
 		model,
 		provider,
 		effort: effort ?? null,
-		hypermode,
 		fast,
 		hint,
 		notice: notice?.text ?? null,
@@ -399,14 +395,7 @@ export function StatusBar({
 	if (layout.effort) {
 		parts.push(
 			<Text key="effort" color={theme.text.secondary} underline={lit('effort')}>
-				{layout.effortHypermode ? (
-					<>
-						{layout.effort.slice(0, -'hypermode'.length)}
-						<Text color={theme.accent.hypermode}>hypermode</Text>
-					</>
-				) : (
-					layout.effort
-				)}
+				{layout.effort}
 			</Text>,
 		)
 	}
@@ -570,8 +559,6 @@ export interface StatusLineLayout {
 	readonly monitors: string | null
 	readonly pr: { readonly prefix: string | null; readonly label: string } | null
 	readonly effort: string | null
-	/** The effort item ends with the standing-mode word `hypermode` (drawn in its own colour); false once the item is dropped. */
-	readonly effortHypermode: boolean
 	readonly fast: string | null
 	readonly agents: string | null
 	readonly manage: string | null
@@ -609,8 +596,6 @@ export function fitStatusLine(input: {
 	readonly provider: string | null
 	readonly model: string | null
 	readonly effort?: string | null
-	/** Hypermode is on: the effort item ends `· hypermode`, or stands alone when no effort is named. */
-	readonly hypermode?: boolean
 	readonly fast?: boolean | 'fast' | 'ultrafast'
 	readonly hint?: string | undefined
 	/** The notice that is up; ahead of the goal, behind a hint. */
@@ -666,10 +651,8 @@ export function fitStatusLine(input: {
 	let manage: string | null = input.manage ?? null
 	let tasks: string | null = input.tasks ?? null
 	let pr = input.pr ?? null
-	// The effort item carries the standing mode too (`effort high · hypermode`), as well as the
-	// composer frame's upper rule, so the two places a person looks agree.
+	// Hypermode is named once, on the composer frame's upper rule; the footer never repeats it.
 	let effort: string | null = input.effort ? `effort ${input.effort}` : null
-	if (input.hypermode === true) effort = effort ? `${effort} · hypermode` : 'hypermode'
 	let fast: string | null =
 		input.fast === 'ultrafast'
 			? 'ultrafast'
@@ -748,7 +731,6 @@ export function fitStatusLine(input: {
 		monitors,
 		pr,
 		effort,
-		effortHypermode: effort !== null && input.hypermode === true,
 		fast,
 		agents,
 		manage,
