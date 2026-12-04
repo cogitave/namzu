@@ -105,7 +105,7 @@ describe('resolveContextWindow', () => {
 })
 
 describe('the gpt-6 family', () => {
-	it.each(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6'])(
+	it.each(['gpt-6', 'gpt-6-mystery', 'gpt-6.3-sol'])(
 		'has no table row for %s: an unknown window is the default guess',
 		(id) => {
 			expect(lookupContextWindow(id)).toBeUndefined()
@@ -125,6 +125,18 @@ describe('the gpt-6 family', () => {
 			tokens: 200_000,
 			source: 'provider',
 		})
+	})
+
+	it.each([
+		'gpt-6-astra',
+		'gpt-6-luna',
+		'gpt-6-sol',
+		'gpt-6.1-sol',
+		'gpt-6.1-terra',
+		'gpt-6.2-astra',
+		'gpt-6.2-sol',
+	])('%s has the 1,050,000-token window its model page states', (model) => {
+		expect(lookupContextWindow(model)).toBe(1_050_000)
 	})
 
 	it('leaves the gpt-5 row alone', () => {

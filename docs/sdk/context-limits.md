@@ -78,8 +78,11 @@ below would put it. This applies unless the host set `triggerThreshold`,
 `autoCompactWindowTokens` or `contextWindowTokens` (what the host set wins).
 Without a provider limit the rule below applies unchanged.
 
-The table has no gpt-6 rows: a model whose window nobody states is not guessed
-at by name. Its window is the 128,000 default, with the note below.
+The table names the seven `gpt-6*` ids the API lists (`gpt-6-astra`, `gpt-6-luna`,
+`gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol`) at
+1,050,000 tokens, the window each model's page states. A model whose window nobody
+states is not guessed at by name: its window is the 128,000 default, with the note
+below.
 
 A model that falls to the 128,000 guess is said so once: `/context` reads "a
 guess: this model's window is not known; set compaction.contextWindowTokens",
