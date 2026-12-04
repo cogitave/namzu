@@ -6,6 +6,7 @@ import { resolveIdleCompactionMinTokens } from '../integrations/compaction/idle-
 import {
 	createGenerateImageTool,
 	generatedImagesDirectory,
+	prepareGeneratedImagesDirectory,
 } from '../integrations/images/generate-image.js'
 import { createImageAccess } from '../integrations/images/image-access.js'
 import { type LimitsKind, rememberLimitsSource } from '../integrations/limits/sources.js'
@@ -5841,7 +5842,7 @@ export async function createAgentSession(
 	// sign-in is connected, the plan is not Free and the setting is on, so connecting a sign-in or
 	// switching the setting mid-conversation applies at once. An API key alone never enables it.
 	// The folder this session's generated images are saved in; the file tools of this session read it.
-	let generatedImagesFolder: (sessionId: SessionId) => string | undefined = () => undefined
+	let generatedImagesAvailable = () => false
 	if (!options.ephemeral) {
 		const imageAccess = createImageAccess({
 			detected: () => detected,
@@ -5857,10 +5858,7 @@ export async function createAgentSession(
 			options.readImageGenerationEnabled
 				? options.readImageGenerationEnabled()
 				: options.imageGeneration?.enabled !== false
-		generatedImagesFolder = (sessionId) =>
-			imageEnabled() && imageAccess.available()
-				? generatedImagesDirectory(paths.home, String(sessionId))
-				: undefined
+		generatedImagesAvailable = () => imageEnabled() && imageAccess.available()
 		toolsets.push(
 			readyWhen(
 				toolset('image-generation', [
@@ -5870,7 +5868,7 @@ export async function createAgentSession(
 						readsImages: () => turnReadsImages,
 					}),
 				]),
-				() => imageEnabled() && imageAccess.available(),
+				generatedImagesAvailable,
 			),
 		)
 	}
@@ -8720,6 +8718,15 @@ export async function createAgentSession(
 							}
 						}
 						try {
+							const roots = [...directories]
+							if (generatedImagesAvailable()) {
+								const sessionId = String(turnScope.sessionId)
+								const directory =
+									sandbox.provider && sandboxWorkspace === 'working-directory'
+										? await prepareGeneratedImagesDirectory(paths.home, sessionId)
+										: generatedImagesDirectory(paths.home, sessionId)
+								roots.push(directory)
+							}
 							for await (const event of runTurn({
 								provider: textOnlyModels.informing(turnProvider),
 								fileReadTracker: await observationsFor(turnScope.sessionId, messages),
@@ -8779,11 +8786,7 @@ export async function createAgentSession(
 								...(goalConfirmation ? { goalConfirmation } : {}),
 								...(options.handBack === true ? { handBack: true } : {}),
 								workingDirectory: cwd,
-								...(() => {
-									const generated = generatedImagesFolder(turnScope.sessionId)
-									const roots = generated ? [...directories, generated] : [...directories]
-									return roots.length > 0 ? { additionalDirectories: roots } : {}
-								})(),
+								...(roots.length > 0 ? { additionalDirectories: roots } : {}),
 								escalation,
 								limits: turnLimits,
 								sandboxWorkspace,
