@@ -63,16 +63,26 @@ function stripTrailingSlashes(value: string): string {
 export class HttpEmbeddingProvider implements EmbeddingProvider {
 	readonly id = 'http-embedding'
 	readonly model: string
-	readonly dimensions: number
+	private observedDimensions: number | undefined
+
+	get dimensions(): number {
+		return this.observedDimensions ?? this.expectedDimensions
+	}
+
+	private readonly expectedDimensions: number
 
 	private readonly apiKey: string
 	private readonly baseUrl: string
 	private readonly batchSize: number
+	private readonly useModelDimensions: boolean
+	private readonly fetch: NonNullable<HttpEmbeddingConfig['fetch']>
 	private readonly requestTimeoutMs: number
 
 	constructor(config: HttpEmbeddingConfig) {
 		this.model = config.model
-		this.dimensions = resolveDimensions(config.dimensions)
+		this.expectedDimensions = resolveDimensions(config.dimensions)
+		this.useModelDimensions = config.useModelDimensions === true
+		this.fetch = config.fetch ?? ((url, init) => fetch(url, init))
 		this.apiKey = config.apiKey
 		this.baseUrl = stripTrailingSlashes(config.baseUrl)
 		this.batchSize = resolveBatchSize(config.batchSize)
@@ -156,16 +166,18 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
 	}
 
 	private async performEmbeddingRequest(texts: string[], signal: AbortSignal): Promise<number[][]> {
-		const response = await fetch(`${this.baseUrl}/embeddings`, {
+		const response = await this.fetch(`${this.baseUrl}/embeddings`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
-				Authorization: `Bearer ${this.apiKey}`,
+				...(!this.useModelDimensions || this.apiKey
+					? { Authorization: `Bearer ${this.apiKey}` }
+					: {}),
 			},
 			body: JSON.stringify({
 				model: this.model,
 				input: texts,
-				dimensions: this.dimensions,
+				...(!this.useModelDimensions ? { dimensions: this.dimensions } : {}),
 			}),
 			signal,
 		})
@@ -190,6 +202,7 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
 
 		const embeddings = new Array<number[]>(expectedCount)
 		const seen = new Set<number>()
+		let width = this.useModelDimensions ? this.observedDimensions : this.dimensions
 		for (const item of value.data) {
 			if (!isRecord(item) || !Number.isSafeInteger(item.index)) {
 				throw new Error('Embedding API response contains a non-integer index')
@@ -203,20 +216,23 @@ export class HttpEmbeddingProvider implements EmbeddingProvider {
 			}
 			if (
 				!Array.isArray(item.embedding) ||
-				item.embedding.length !== this.dimensions ||
+				item.embedding.length === 0 ||
+				(width !== undefined && item.embedding.length !== width) ||
 				!item.embedding.every(
 					(coordinate) => typeof coordinate === 'number' && Number.isFinite(coordinate),
 				)
 			) {
 				throw new Error(
-					`Embedding API response index ${index} must contain ${this.dimensions} finite numbers`,
+					`Embedding API response index ${index} must contain ${width ?? 'a nonempty array of'} finite numbers`,
 				)
 			}
 
+			width ??= item.embedding.length
 			seen.add(index)
 			embeddings[index] = item.embedding
 		}
 
+		if (this.useModelDimensions) this.observedDimensions = width
 		return embeddings
 	}
 }

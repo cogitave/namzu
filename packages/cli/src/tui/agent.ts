@@ -282,6 +282,7 @@ import type {
 	PluginConfig,
 	RoutingConfig,
 	SandboxConfig,
+	SemanticSearchConfig,
 	SkillsConfig,
 	TeamsConfig,
 	TurnLimitsConfig,
@@ -463,6 +464,10 @@ import {
 	runPickerProviderOperation,
 } from '../integrations/providers/picker-operation.js'
 import { activeZenCatalogue, isOfferableModel } from '../integrations/providers/zen-catalogue.js'
+import { checkEmbeddingConsent } from '../integrations/semantic-search/consent.js'
+import { embeddingTarget } from '../integrations/semantic-search/embedding.js'
+import { SemanticIndex } from '../integrations/semantic-search/index.js'
+import { createSemanticSearchTool } from '../integrations/semantic-search/tool.js'
 import { sessionLogCheckpointView } from '../integrations/sessions/checkpoint-view.js'
 import { createContextInventoryStep } from '../integrations/sessions/context-inventory.js'
 import {
@@ -3345,6 +3350,8 @@ export interface AgentSessionOptions {
 	 * model's first call; the index files live under the Namzu home.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	/** Mount and maintain a project index with the user's embedding settings. */
+	readonly semanticSearch?: SemanticSearchConfig
 	/**
 	 * `generate_image` on the person's subscription plan (`NamzuCliConfig.imageGeneration`). On unless
 	 * `enabled` is `false`; the tool is also absent for the model whenever no subscription plan sign-in is
@@ -5836,6 +5843,21 @@ export async function createAgentSession(
 	if (codeAnalysis) {
 		toolsets.push(deferred(toolset('code-analysis', getCodeAnalysisTools(codeAnalysis))))
 	}
+	const semanticTarget =
+		!sandbox.provider && !options.ephemeral && !options.bare
+			? embeddingTarget(options.semanticSearch)
+			: undefined
+	const semanticIndex = semanticTarget
+		? new SemanticIndex(
+				cwd,
+				paths.projectDir(),
+				semanticTarget,
+				checkEmbeddingConsent(cwd, semanticTarget),
+			)
+		: undefined
+	if (semanticIndex) {
+		toolsets.push(deferred(toolset('semantic-search', [createSemanticSearchTool(semanticIndex)])))
+	}
 	// `generate_image`: the person's subscription plan makes the pictures, whatever model leads the
 	// conversation. Mounted always (except where no tool is offered), offered per request while the
 	// sign-in is connected, the plan is not Free and the setting is on, so connecting a sign-in or
@@ -6625,6 +6647,7 @@ export async function createAgentSession(
 			computerUseHost?.dispose(),
 			browserControl?.dispose(),
 			codeAnalysis?.dispose(),
+			semanticIndex?.close(),
 			jobRegistry?.killOwner(jobOwner),
 			checkpoints.release(),
 		])
@@ -8947,6 +8970,9 @@ export async function createAgentSession(
 				})
 			}),
 	}
+	semanticIndex?.startWatching(() => {
+		cliLogger().debug('Semantic code index refresh failed')
+	})
 	const watched = learningFeed ? withSessionLearningFeed(agentSession, learningFeed) : agentSession
 	// Learning by itself: the person's own conversation, never an ephemeral one.
 	const background = options.backgroundLearning

@@ -317,6 +317,7 @@ export interface TuiContext {
 	readonly readBrowserWindows?: () => 'look' | 'ask' | 'act'
 	/** See `NamzuCliConfig.codeAnalysis`. */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	readonly semanticSearch?: NamzuCliConfig['semanticSearch']
 	/** See `NamzuCliConfig.imageGeneration`. */
 	readonly imageGeneration?: ImageGenerationConfig
 	/** `imageGeneration.enabled` as the settings files say it now, read for every request. */

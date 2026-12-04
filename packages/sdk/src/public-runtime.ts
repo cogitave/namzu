@@ -1061,9 +1061,11 @@ export {
 	LocalSandboxProvider,
 	missingIsolation,
 	SandboxProviderFactory,
+	walkFilesLocally,
 	walkFilesViaExec,
 } from './sandbox/index.js'
 export type {
+	LocalFileWalkOptions,
 	LocalSandboxProviderOptions,
 	SandboxFileWalkExec,
 } from './sandbox/index.js'
