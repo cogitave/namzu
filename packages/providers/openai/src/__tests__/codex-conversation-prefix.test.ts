@@ -189,44 +189,53 @@ function agreed(before: string[], after: string[]): number {
 	return i
 }
 
+// Each case drives the whole query loop with a session store on disk (real filesystem I/O), and the
+// first one also loads the loop's lazily imported modules: alone it takes about a second, but on a
+// loaded runner the first case has taken nine. A genuine hang is still caught, at this bound.
+const CONVERSATION_MS = 30_000
+
 describe('consecutive requests of one subscription conversation', () => {
 	for (const refuse of [false, true]) {
-		it(`keep every earlier entry in place${refuse ? ' after the backend refused the developer item' : ''}`, async () => {
-			const { bodies, prefixes } = await converse(refuse)
-			expect(bodies.length).toBeGreaterThanOrEqual(8)
-			for (let at = 1; at < bodies.length; at++) {
-				const before = start(bodies[at - 1] as Body)
-				const after = start(bodies[at] as Body)
-				// The earlier request ends in its own request-only notes and this step's guidance,
-				// which the next one does not repeat: everything before those must be.
-				let stable = before.length
-				while (
-					stable > 0 &&
-					/Current step context|Step \d+ guidance/.test(before[stable - 1] as string)
-				) {
-					stable--
+		it(
+			`keep every earlier entry in place${refuse ? ' after the backend refused the developer item' : ''}`,
+			async () => {
+				const { bodies, prefixes } = await converse(refuse)
+				expect(bodies.length).toBeGreaterThanOrEqual(8)
+				for (let at = 1; at < bodies.length; at++) {
+					const before = start(bodies[at - 1] as Body)
+					const after = start(bodies[at] as Body)
+					// The earlier request ends in its own request-only notes and this step's guidance,
+					// which the next one does not repeat: everything before those must be.
+					let stable = before.length
+					while (
+						stable > 0 &&
+						/Current step context|Step \d+ guidance/.test(before[stable - 1] as string)
+					) {
+						stable--
+					}
+					expect(
+						agreed(before, after),
+						`request ${at + 1} changed an entry request ${at} had sent`,
+					).toBeGreaterThanOrEqual(stable)
+					expect((bodies[at] as Body).prompt_cache_key).toBe((bodies[0] as Body).prompt_cache_key)
 				}
-				expect(
-					agreed(before, after),
-					`request ${at + 1} changed an entry request ${at} had sent`,
-				).toBeGreaterThanOrEqual(stable)
-				expect((bodies[at] as Body).prompt_cache_key).toBe((bodies[0] as Body).prompt_cache_key)
-			}
-			// The log says the same without any content: every request after the first
-			// kept the tools, the system text and every earlier message in place.
-			const mainRequests = prefixes.filter((entry) => entry !== undefined) as {
-				changed?: string[]
-				firstChangedItem?: number
-				cacheKey?: boolean
-				developerRefused?: boolean
-			}[]
-			expect(mainRequests.length).toBeGreaterThanOrEqual(bodies.length)
-			for (const entry of mainRequests.slice(1)) {
-				if (entry.changed?.length === 0) expect(entry.firstChangedItem).toBeUndefined()
-				// What the driver reports it sent, not what the loop asked for.
-				expect(entry.cacheKey).toBe(true)
-				expect(entry.developerRefused).toBe(refuse)
-			}
-		})
+				// The log says the same without any content: every request after the first
+				// kept the tools, the system text and every earlier message in place.
+				const mainRequests = prefixes.filter((entry) => entry !== undefined) as {
+					changed?: string[]
+					firstChangedItem?: number
+					cacheKey?: boolean
+					developerRefused?: boolean
+				}[]
+				expect(mainRequests.length).toBeGreaterThanOrEqual(bodies.length)
+				for (const entry of mainRequests.slice(1)) {
+					if (entry.changed?.length === 0) expect(entry.firstChangedItem).toBeUndefined()
+					// What the driver reports it sent, not what the loop asked for.
+					expect(entry.cacheKey).toBe(true)
+					expect(entry.developerRefused).toBe(refuse)
+				}
+			},
+			CONVERSATION_MS,
+		)
 	}
 })
