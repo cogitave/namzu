@@ -1,6 +1,6 @@
 # Install the namzu terminal agent on Windows.
 #
-#   irm https://raw.githubusercontent.com/cogitave/namzu/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/bahadirarda/namzu/main/install.ps1 | iex
 #
 # The counterpart to install.sh, and deliberately the same shape: find a Node
 # runtime, check it is new enough, install, then prove the binary answers before

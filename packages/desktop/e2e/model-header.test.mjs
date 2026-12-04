@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openEngineView, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openEngineView, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/model-header-20261009");
@@ -55,7 +55,7 @@ function flow(name, options, body) {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 async function setAppearance(w, value) {

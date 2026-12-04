@@ -33,6 +33,8 @@ export function buildSessionLoopTools(host: SessionLoopHost): ToolDefinition[] {
 	return [
 		defineTool({
 			name: SESSION_LOOP_TOOL_NAME,
+			discoveryHint:
+				'Repeat a prompt on an interval while the session is open, only when the user asks',
 			description:
 				"Re-send a prompt to this conversation on an interval while the session stays open (between turns only; stops when the session closes; expires after 7 days). Use only when the user asks for something to repeat. Minimum interval one minute. Without an interval the loop is self-paced: you get the first tick at once and choose each next wake-up with wake_up. Returns the new loop's id on create, this session's loops on list, and how many loops were stopped on delete.",
 			inputSchema,

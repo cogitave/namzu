@@ -11,7 +11,7 @@ param(
 	[string]$InstallerDir = 'C:\NamzuSandbox\installer',
 	[string]$Out = 'C:\NamzuSandbox\out',
 	[string]$Scripts = 'C:\NamzuSandbox\scripts',
-	[string]$Repo = 'cogitave/namzu',
+	[string]$Repo = 'bahadirarda/namzu',
 	[string]$Tag = 'desktop-latest'
 )
 $ErrorActionPreference = 'Stop'

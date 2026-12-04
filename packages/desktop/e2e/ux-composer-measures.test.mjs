@@ -27,6 +27,12 @@ async function size(w, width, height) {
 	await expect
 		.poll(() => w.page.evaluate(([x, y]) => Math.abs(window.innerWidth - x) + Math.abs(window.innerHeight - y), [width, height]), { timeout: T })
 		.toBeLessThanOrEqual(4);
+	// `innerWidth` can report the new size a frame or two before the page is laid out at it (seen on a
+	// loaded runner: the whole old layout drawn while `innerWidth` already said the new width). Measure
+	// only once the page's own layout fits the new window.
+	await expect
+		.poll(() => w.page.evaluate(() => Math.round(document.documentElement.getBoundingClientRect().width - window.innerWidth)), { timeout: T })
+		.toBeLessThanOrEqual(1);
 }
 
 /** What the page has settled on: the animations have finished. */
@@ -263,6 +269,65 @@ test("a short window gives up the starters, then the heading steps down; the col
 			assert.equal(m.heading !== null, m.home.h >= 60, `${tag}: the heading is dropped only with no room`);
 			assert.equal(m.box.h, 44, `${tag}: the box is still 44`);
 		}
+		failed = false;
+	} finally {
+		await dispose(w, { failed });
+	}
+});
+
+test("the column follows a window that shrinks in the same frame the pane grid appears, with no frame mixing the old and new widths", { timeout: 280000 }, async () => {
+	const w = await createWorld({ tabs: "hidden", rules: RULES });
+	let failed = true;
+	try {
+		await launch(w);
+		await openProject(w);
+		await expect(w.page.locator(".starter-actions button")).toHaveCount(3, { timeout: T });
+		await size(w, 1280, 820);
+		await settled(w);
+		// The pane grid mounts after the first conversation is listed and tells the workspace its mode. Take
+		// that state away, let the layout rest at 1280, then give it back while the window shrinks.
+		await w.page.evaluate(() => {
+			const main = document.querySelector(".workspace");
+			delete main.dataset.paneMode;
+			main.style.removeProperty("--pane-reserved");
+		});
+		await settled(w);
+		await w.page.evaluate(() => {
+			document.querySelector(".workspace").dataset.paneMode = "none";
+		});
+		await size(w, 900, 820);
+		// Every frame from the first one after the resize until the layout has drawn ten frames at the new
+		// width: the conversation is as wide as the main area. Sampling stops on the layout reaching the new
+		// size, not after a fixed number of frames, so a slow host only means more frames are checked.
+		const frames = await w.page.evaluate(
+			() =>
+				new Promise((resolve) => {
+					const out = [];
+					let atNewWidth = 0;
+					const tick = () => {
+						const main = document.querySelector(".workspace").getBoundingClientRect();
+						const stage = document.querySelector(".chat-stage").getBoundingClientRect();
+						const box = document.querySelector('[data-slot="composer-host"]').getBoundingClientRect();
+						out.push({ main: main.width, stage: stage.width, boxX: box.left - main.left });
+						if (main.width < 832) atNewWidth += 1;
+						if (atNewWidth < 10) requestAnimationFrame(tick);
+						else resolve(out);
+					};
+					tick();
+				}),
+		);
+		// The page's layout takes the new window size a frame or two after `innerWidth` reports it, so the
+		// first frames may still be the whole old layout (main area, conversation and box all at the old
+		// width). What must never be drawn is a mixture: in every frame the conversation is as wide as the
+		// main area of that frame, and the box sits where the column rule puts it for that width (centred
+		// in a 768 column, 32 from the edge when the area is narrower than 832).
+		for (const [i, f] of frames.entries()) {
+			assert.equal(f.stage, f.main, `frame ${i}: the conversation is as wide as the main area`);
+			assert.equal(f.boxX, Math.max(32, (f.main - 768) / 2), `frame ${i}: the box is where the column rule puts it for a main area ${f.main} wide`);
+		}
+		const last = frames[frames.length - 1];
+		assert.ok(last.main < 832, "the layout reached the new window size");
+		assert.equal(last.boxX, 32, "and the box is 32 from the main area's left edge there");
 		failed = false;
 	} finally {
 		await dispose(w, { failed });

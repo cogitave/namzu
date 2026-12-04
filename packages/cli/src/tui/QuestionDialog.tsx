@@ -1,13 +1,15 @@
 /**
- * The card for an `ask_user_question` call that carries several questions,
- * or one question that takes several answers.
+ * The card for an `ask_user_question` call: one question or several.
  *
  * A tab for each question, with a mark
  * on the ones answered, then a review tab that lists the answers and submits
  * them together. A single choice moves on to the next question as soon as it
  * is chosen; a multiple choice is toggled and moved on from by its last row.
- * "Something else…" is typed in place. Esc skips the whole call (nothing is
- * answered, nothing is assumed), Ctrl+C stops the turn.
+ * "Other" is typed in place, wrapped at the card's width with a cursor that
+ * moves, so a long answer is readable whole before it is sent. A single
+ * choice also offers "Chat about this", which hands the question back to the
+ * model to talk over without answering it. Esc skips the whole call (nothing
+ * is answered, nothing is assumed), Ctrl+C stops the turn.
  *
  * It owns its keys while it is up, as the other overlays do.
  */
@@ -25,35 +27,45 @@ import {
 	buildAnswer,
 	dialogQuestions,
 	isAnswered,
-	summaryLines,
 } from './question-dialog.js'
 import {
 	capChoiceLines,
 	choiceDisplayText,
 	choiceDisplayWidth,
-	eraseLastChoiceGrapheme,
 	truncateChoiceText,
 	wrapChoiceText,
 } from './terminal-choice-text.js'
 import { theme } from './theme.js'
+import {
+	type TypedLine,
+	cursorPlace,
+	eraseAfter,
+	eraseBefore,
+	eraseWordBefore,
+	graphemesOf,
+	insertAt,
+	wrapTyped,
+} from './typed-answer.js'
 
 export interface QuestionDialogProps {
 	readonly question: UserQuestion
 	readonly columns?: number
-	/** Called once, with the transcript lines for what was answered. */
-	readonly onAnswer: (answer: QuestionAnswer, summary: readonly string[]) => void
+	/** Called once. The transcript row for an answer is the tool's own result, not this card's. */
+	readonly onAnswer: (answer: QuestionAnswer) => void
 }
 
 type Row =
 	| { readonly kind: 'option'; readonly index: number }
 	| { readonly kind: 'other' }
 	| { readonly kind: 'next' }
+	| { readonly kind: 'chat' }
 
-function rowsOf(item: DialogQuestion): readonly Row[] {
+function rowsOf(item: DialogQuestion, discussable: boolean): readonly Row[] {
 	return [
 		...item.options.map((_, index): Row => ({ kind: 'option', index })),
 		...(item.allowFreeText ? [{ kind: 'other' } as const] : []),
 		...(item.multiSelect ? [{ kind: 'next' } as const] : []),
+		...(discussable && !item.multiSelect ? [{ kind: 'chat' } as const] : []),
 	]
 }
 
@@ -63,8 +75,8 @@ interface State {
 	cursors: number[]
 	picked: string[][]
 	text: string[]
-	/** The text a "Something else…" edit started from, while one is open. */
-	typing: { readonly from: string } | null
+	/** The text an "Other" edit started from, and the cursor in it (in characters), while one is open. */
+	typing: { readonly from: string; cursor: number } | null
 	reviewCursor: number
 }
 
@@ -89,14 +101,14 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 	const s = state.current
 
 	const picks = (): QuestionPicks => ({ picked: s.picked, text: s.text })
-	const finish = (answer: QuestionAnswer, summary: readonly string[] = []) => {
+	const discussable = question.discussable === true
+	const finish = (answer: QuestionAnswer) => {
 		if (done.current) return
 		done.current = true
-		onAnswer(answer, summary)
+		onAnswer(answer)
 	}
 	const submit = () => {
-		const answer = buildAnswer(question, picks())
-		finish(answer, answer.kind === 'answer' ? summaryLines(question, picks()) : [])
+		finish(buildAnswer(question, picks()))
 	}
 	const advance = () => {
 		if (lone) submit()
@@ -109,8 +121,13 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 			advance()
 			return
 		}
+		if (row.kind === 'chat') {
+			finish({ kind: 'discuss' })
+			return
+		}
 		if (row.kind === 'other') {
-			s.typing = { from: s.text[at] ?? '' }
+			const from = s.text[at] ?? ''
+			s.typing = { from, cursor: graphemesOf(from).length }
 			return
 		}
 		const option = item.options[row.index]
@@ -146,10 +163,22 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 					s.picked[at] = []
 					advance()
 				}
-			} else if (key.backspace || key.delete) {
-				s.text[at] = eraseLastChoiceGrapheme(s.text[at] ?? '')
-			} else if (input && !key.ctrl && !key.meta) {
-				s.text[at] = `${s.text[at] ?? ''}${input.replace(/[\r\n]+/g, ' ')}`
+			} else {
+				const text = s.text[at] ?? ''
+				const typing = s.typing
+				const edit = (next: { readonly text: string; readonly offset: number }) => {
+					s.text[at] = next.text
+					typing.cursor = next.offset
+				}
+				const length = graphemesOf(text).length
+				if (key.backspace || key.delete) edit(eraseBefore(text, typing.cursor))
+				else if (key.leftArrow) typing.cursor = Math.max(0, typing.cursor - 1)
+				else if (key.rightArrow) typing.cursor = Math.min(length, typing.cursor + 1)
+				else if (key.ctrl && input === 'a') typing.cursor = 0
+				else if (key.ctrl && input === 'e') typing.cursor = length
+				else if (key.ctrl && input === 'd') edit(eraseAfter(text, typing.cursor))
+				else if (key.ctrl && input === 'w') edit(eraseWordBefore(text, typing.cursor))
+				else if (input && !key.ctrl && !key.meta) edit(insertAt(text, typing.cursor, input))
 			}
 			redraw((n) => n + 1)
 			return
@@ -172,7 +201,7 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 			return
 		}
 		const item = items[s.tab] as DialogQuestion
-		const rows = rowsOf(item)
+		const rows = rowsOf(item, discussable)
 		const at = s.tab
 		const cursor = s.cursors[at] ?? 0
 		if (!lone && (key.leftArrow || (key.shift && key.tab))) {
@@ -198,6 +227,7 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 		s.typing
 			? [
 					{ text: 'enter confirm', rank: 5 },
+					{ text: '←→ move', rank: 3 },
 					{ text: 'esc back', rank: 4 },
 				]
 			: [
@@ -257,10 +287,15 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 							<Text color={theme.text.secondary}>
 								{truncateChoiceText(item.question, width - 2)}
 							</Text>
-							<Text color={theme.status.ok}>
-								{'  → '}
-								{truncateChoiceText(answerLabel(item, picks(), index), width - 6)}
-							</Text>
+							{wrapChoiceText(answerLabel(item, picks(), index), Math.max(1, width - 5)).map(
+								(line, lineIndex) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
+									<Text key={lineIndex} color={theme.status.ok}>
+										{lineIndex === 0 ? '  → ' : '    '}
+										{line}
+									</Text>
+								),
+							)}
 						</Box>
 					) : null,
 				)}
@@ -281,7 +316,7 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 		)
 	} else {
 		const item = items[s.tab] as DialogQuestion
-		const rows = rowsOf(item)
+		const rows = rowsOf(item, discussable)
 		const cursor = s.cursors[s.tab] ?? 0
 		const picked = s.picked[s.tab] ?? []
 		const focused = rows[cursor]
@@ -308,6 +343,16 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 					const active = rowIndex === cursor
 					const lead = `${active ? '›' : ' '}${rowIndex < 9 ? `${rowIndex + 1}.` : '  '} `
 					const tone = active ? theme.text.primary : theme.text.secondary
+					if (row.kind === 'chat') {
+						return (
+							<Box key="chat" flexDirection="column">
+								<Text color={theme.border.default}>{'─'.repeat(Math.max(1, width))}</Text>
+								<Text color={tone} bold={active}>
+									{lead}Chat about this
+								</Text>
+							</Box>
+						)
+					}
 					if (row.kind === 'next') {
 						return (
 							<Text key="next" color={tone} bold={active}>
@@ -319,16 +364,18 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 					if (row.kind === 'other') {
 						const typed = s.text[s.tab] ?? ''
 						const editing = s.typing !== null && active
+						const mark = item.multiSelect ? (typed.trim() !== '' ? '[x] ' : '[ ] ') : ''
 						return (
-							<Text key="other" color={tone} bold={active}>
-								{lead}
-								{item.multiSelect ? (typed.trim() !== '' ? '[x] ' : '[ ] ') : ''}
-								{editing
-									? `Something else: ${truncateChoiceText(typed, width - 24)}▌`
-									: typed.trim() !== ''
-										? `Something else: ${truncateChoiceText(typed, width - 24)}`
-										: 'Something else…'}
-							</Text>
+							<OtherRow
+								key="other"
+								lead={`${lead}${mark}`}
+								typed={typed}
+								editing={editing}
+								cursor={s.typing?.cursor ?? 0}
+								width={width}
+								tone={tone}
+								bold={active}
+							/>
 						)
 					}
 					const option = item.options[row.index]
@@ -394,6 +441,62 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 			{tabBar}
 			{body}
 			<Text color={theme.text.muted}>{truncateChoiceText(hints, width)}</Text>
+		</Box>
+	)
+}
+
+/**
+ * The "Other" row: its text wrapped under the row's own lead, whole, with the
+ * cursor drawn where the next character goes. Empty, it reads `Other…`.
+ */
+function OtherRow({
+	lead,
+	typed,
+	editing,
+	cursor,
+	width,
+	tone,
+	bold,
+}: {
+	readonly lead: string
+	readonly typed: string
+	readonly editing: boolean
+	readonly cursor: number
+	readonly width: number
+	readonly tone: string
+	readonly bold: boolean
+}) {
+	const room = Math.max(4, width - choiceDisplayWidth(lead))
+	if (!editing && typed.trim() === '') {
+		return (
+			<Text color={tone} bold={bold}>
+				{lead}Other…
+			</Text>
+		)
+	}
+	const lines: readonly TypedLine[] = wrapTyped(typed, room)
+	const place = editing ? cursorPlace(lines, cursor) : undefined
+	const indent = ' '.repeat(choiceDisplayWidth(lead))
+	return (
+		<Box flexDirection="column">
+			{lines.map((line, index) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
+				<Text key={index} color={tone} bold={bold}>
+					{index === 0 ? lead : indent}
+					{place && place.line === index ? (
+						<>
+							{place.before}
+							<Text inverse>{place.at === '' ? ' ' : place.at}</Text>
+							{place.after}
+						</>
+					) : (
+						line.text
+					)}
+				</Text>
+			))}
+			{editing && typed === '' ? (
+				<Text color={theme.text.muted}>{indent}Type your answer</Text>
+			) : null}
 		</Box>
 	)
 }

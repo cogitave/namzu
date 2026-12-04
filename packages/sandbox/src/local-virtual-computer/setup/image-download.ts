@@ -7,7 +7,7 @@ import { downloadVerified } from './download.js'
  * different archive never has the same name.
  */
 export const PAL_IMAGE_RELEASE_URL =
-	'https://github.com/cogitave/namzu/releases/download/desktop-latest/'
+	'https://github.com/bahadirarda/namzu/releases/download/desktop-latest/'
 
 /** A corrupt download is deleted and fetched once more before it fails. */
 const CORRUPT_RETRIES = 1

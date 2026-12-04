@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, freezeApp, launch, openProject, repoRoot, openEngineView } from "./harness.mjs";
+import { createWorld, dispose, expect, freezeApp, launch, openEngineView, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/hygiene-20261010/t4-desktop");
@@ -104,7 +104,7 @@ const chip = (w) => w.page.getByRole("button", { name: /^Model/ }).first();
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
 	await w.page.waitForTimeout(300);
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 async function pickModel(w, model) {
 	await chip(w).click();

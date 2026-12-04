@@ -1087,6 +1087,15 @@ describe('compaction', () => {
 		expect(() => loadConfig({ home, cwd: tmpdir(), env: {} })).toThrow('compaction.modelSummary')
 	})
 
+	it('reads compaction.precompute and refuses a value that is not true or false', () => {
+		const home = makeTempDir('namzu-compaction-precompute-')
+		mkdirSync(join(home, '.namzu'), { recursive: true })
+		writeFileSync(join(home, '.namzu', 'config.yaml'), 'compaction:\n  precompute: false\n')
+		expect(loadConfig({ home, cwd: tmpdir(), env: {} }).compaction).toEqual({ precompute: false })
+		writeFileSync(join(home, '.namzu', 'config.yaml'), 'compaction:\n  precompute: sometimes\n')
+		expect(() => loadConfig({ home, cwd: tmpdir(), env: {} })).toThrow('compaction.precompute')
+	})
+
 	it('reads the idle-compaction keys and refuses what they cannot hold', () => {
 		const home = makeTempDir('namzu-compaction-idle-')
 		mkdirSync(join(home, '.namzu'), { recursive: true })

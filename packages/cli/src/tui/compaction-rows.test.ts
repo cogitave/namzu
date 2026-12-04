@@ -37,6 +37,28 @@ describe('compaction wording', () => {
 	})
 })
 
+describe('a compaction that used a summary written earlier', () => {
+	const base = {
+		messagesBefore: 24,
+		messagesAfter: 3,
+		tokensBefore: 180_000,
+		tokensAfter: 12_000,
+		measuredBy: 'estimate' as const,
+	}
+
+	it('says so behind ctrl+o', () => {
+		expect(compactionHistoryLines({ ...base, precomputed: true }).at(-1)).toBe(
+			'The summary was written before the context was full, so this was instant.',
+		)
+	})
+
+	it('says when the prompt cache expiring was the reason', () => {
+		expect(
+			compactionHistoryLines({ ...base, precomputed: true, cause: 'cache_expired' }).at(-1),
+		).toBe('Compacted because the prompt cache expired, using a summary written earlier.')
+	})
+})
+
 describe('the displayed summary', () => {
 	const marker =
 		'[COMPACTED CONTEXT] The following is a structured summary of the conversation so far.'

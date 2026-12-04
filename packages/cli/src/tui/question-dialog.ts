@@ -3,8 +3,7 @@
  * and how it becomes the answer the model reads.
  *
  * Kept apart from the screen so the mapping from what the operator did to
- * what `ask_user_question` receives is tested without a terminal. A lone
- * single-choice question never comes here: it stays the plain chooser.
+ * what `ask_user_question` receives is tested without a terminal.
  */
 
 import type { QuestionAnswer, UserQuestion } from './agent.js'
@@ -34,11 +33,6 @@ export function dialogQuestions(question: UserQuestion): readonly DialogQuestion
 			},
 		]
 	)
-}
-
-/** A single choice keeps the plain chooser; anything else needs the card. */
-export function needsQuestionDialog(question: UserQuestion): boolean {
-	return question.questions !== undefined || question.multiSelect
 }
 
 export function isAnswered(picks: QuestionPicks, index: number): boolean {
@@ -71,7 +65,7 @@ export function buildAnswer(question: UserQuestion, picks: QuestionPicks): Quest
 	}
 }
 
-/** What a question's answer reads like on the card and in the transcript. */
+/** What a question's answer reads like on the review tab. */
 export function answerLabel(item: DialogQuestion, picks: QuestionPicks, index: number): string {
 	const labels = (picks.picked[index] ?? []).flatMap((id) => {
 		const option = item.options.find((candidate) => candidate.id === id)
@@ -79,13 +73,4 @@ export function answerLabel(item: DialogQuestion, picks: QuestionPicks, index: n
 	})
 	const text = picks.text[index]?.trim() ?? ''
 	return [...labels, ...(text !== '' ? [text] : [])].map(choiceDisplayText).join(', ')
-}
-
-/** One transcript line per answered question, so the reader sees the choice where it happened. */
-export function summaryLines(question: UserQuestion, picks: QuestionPicks): string[] {
-	return dialogQuestions(question).flatMap((item, index) =>
-		isAnswered(picks, index)
-			? [`Answered "${item.question}": ${answerLabel(item, picks, index)}`]
-			: [],
-	)
 }

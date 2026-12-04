@@ -1177,6 +1177,8 @@ export function createBrowserTools(
 
 	const browser = defineTool({
 		name: BROWSER_TOOL_NAME,
+		discoveryHint:
+			'Real browser: sign-in pages, script-drawn pages, reading what is on screen; use over web_fetch then',
 		description: observeDescription(caps),
 		inputSchema: observeSchema,
 		// An unavailable host keeps the full enum: an empty one is invalid on
@@ -1240,6 +1242,8 @@ export function createBrowserTools(
 
 	const browserAct = defineTool({
 		name: BROWSER_ACT_TOOL_NAME,
+		discoveryHint:
+			'Act on a browser page: click, type, fill a form, select, press a key, upload, answer a dialog',
 		description: actDescription(caps),
 		inputSchema: actSchema,
 		modelInputSchema: actModelSchema(actActions.length > 0 ? actActions : ACT_ACTIONS),

@@ -108,7 +108,15 @@ import {
 } from './BackgroundJobsPanel.js'
 import { ProviderSetup } from './ProviderSetup.js'
 import { TranscriptScreen } from './TranscriptScreen.js'
-import { backgroundRows, isRowRunning } from './background-view.js'
+import {
+	awayBackgroundNote,
+	finishedSince,
+	listedBackgroundRows,
+	listedJobs,
+	nextEvictionAt,
+	runningBackgroundCount,
+} from './background-eviction.js'
+import { isRowRunning } from './background-view.js'
 import { DetailedScreen } from './fullscreen/DetailedScreen.js'
 import { CLEAR_SCREEN, createResizeSettler } from './resize-settle.js'
 import { transcriptPlainText } from './transcript-screen.js'
@@ -118,7 +126,12 @@ import {
 	resolveTrustedProjectContext,
 } from '../config/trusted-project-context.js'
 import { visibleProjectInstructionPath } from '../context/project-path.js'
-import { isModelOnlyContext, runtimeContextRowLabel } from '../context/runtime-message.js'
+import {
+	OPERATOR_SHELL_SOURCE,
+	isModelOnlyContext,
+	isOperatorShellMessage,
+	runtimeContextRowLabel,
+} from '../context/runtime-message.js'
 import { claimPalConversation, listPalConversations } from '../pals/conversations.js'
 import type { Pal } from '../pals/store.js'
 import {
@@ -136,6 +149,7 @@ import {
 	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	toolOptionsFromConfig,
+	waitOptionsFromHost,
 } from '../config/session-options.js'
 import { setUserConfigValue } from '../config/user-config.js'
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
@@ -354,6 +368,7 @@ import {
 	renderNoteNotSaved,
 	renderStoredMemorySection,
 	renderTypedNoteResult,
+	renderWaitingClaims,
 } from '../memory/presentation.js'
 import { appendMemoryWithStatus, readMemory } from '../memory/store.js'
 import {
@@ -381,8 +396,16 @@ import { type SessionAllow, allowsFor, sameAllow } from '../permissions/session-
 import { resolveProgressNudge } from '../reminders/progress-nudge.js'
 import { type RoundGateFacts, admissionBlocked } from '../rounds/gates.js'
 import { admitGoalRound } from '../rounds/goal-admission.js'
+import {
+	approveGatesCommand,
+	goalApprovalRefusedForModel,
+	goalGateShortKey,
+	isGoalApproveGatesLine,
+	isGoalGateListApproved,
+} from '../rounds/goal-gate-approval.js'
 import { goalDefaults, goalSpentSentence, recordGoalRound } from '../rounds/goal-guards.js'
 import { RoundQueue } from '../rounds/queue.js'
+import { RunningWorkHold } from '../rounds/running-work-hold.js'
 import {
 	type QueuePause,
 	type QueuePauseOutcome,
@@ -391,6 +414,7 @@ import {
 	type HumanQueuedPrompt as RoundHumanQueuedPrompt,
 	type LiveInput as RoundLiveInput,
 	type QueuedPrompt as RoundQueuedPrompt,
+	humanPromptLabel,
 	humanPromptMeta,
 	isRecallableHumanPrompt,
 	mergeUndeliveredLiveInput,
@@ -609,7 +633,11 @@ import { isSessionPlanPath } from './display-path.js'
 import { type EditablePrompt, editablePrompts } from './edit-prompts.js'
 import { type EditorMode, describeEditorMode, saveEditorMode } from './editor-mode.js'
 import type { TuiExitSummary } from './exit-summary.js'
-import { ExternalEditorError, editDraftInExternalEditor } from './external-editor.js'
+import {
+	ExternalEditorError,
+	editDraftInExternalEditor,
+	openFileInExternalEditor,
+} from './external-editor.js'
 import {
 	type FastTier,
 	fastAfterModelChange,
@@ -633,7 +661,9 @@ import {
 	hypermodeTail,
 } from './hypermode.js'
 import { jobExitRow, monitorEndRow } from './job-exit-row.js'
-import { isAction, isChordAction, isChordLead } from './keymap.js'
+import { startKeybindings } from './keybindings-watch.js'
+import { ensureKeybindingsFile, keybindingsPath } from './keybindings.js'
+import { isAction, isChordAction, isChordLead, setKeyOverrides } from './keymap.js'
 import { choosesModel, launchPreferences } from './launch-settings.js'
 import { activateLink, createLinkFinder, realFileWorld, realLinkHost } from './links.js'
 import {
@@ -675,6 +705,12 @@ import { noticeDisplay } from './notice-display.js'
 import { isRepeatedNotice } from './notices.js'
 import { autoResumeDelayMs, startAutoResume } from './pause-auto-resume.js'
 import {
+	type HeldInput,
+	PENDING_INPUT_FILE,
+	PendingInputStore,
+	readPendingInput,
+} from './pending-input.js'
+import {
 	type TerminalPerCallReview,
 	appendTypedReason,
 	createTerminalPerCallReview,
@@ -714,7 +750,6 @@ import { emptyPluginReport, noPluginsReason, pluginDetails, pluginOption } from 
 import { PointerRegionsContext } from './pointer/context.js'
 import type { PointerRegions } from './pointer/regions.js'
 import { selectPrimaryProvider } from './provider-selection.js'
-import { needsQuestionDialog } from './question-dialog.js'
 import {
 	queuedToolRow,
 	withQueuedRow,
@@ -940,8 +975,11 @@ import { colourLine, plainOf } from './sgr-colour.js'
 import {
 	describeShellEscape,
 	describeShellEscapeForModel,
+	parseShellRecord,
 	runShellEscape,
 	shellEscapeCommand,
+	shellEscapeRecord,
+	shellEscapeStartsTurn,
 } from './shell-escape.js'
 import { SIGNIN_AUTO_RESUME_CAP, SIGNIN_WATCH_MS, startSignInWatch } from './sign-in-watch.js'
 import {
@@ -1026,6 +1064,15 @@ export interface AppProps {
 	readonly onExitSummary?: (summary: TuiExitSummary) => void
 	/** Test seam for the clipboard: a copier, or the tools and platform one is built over. */
 	readonly clipboard?: ClipboardCopier | CopyHost
+	/**
+	 * Test seam for the goal's wait on running work: the clock the ten minutes are
+	 * counted on and the scheduler of the fallback look. The normal TUI uses
+	 * `Date.now` and a one-second interval.
+	 */
+	readonly goalHold?: {
+		readonly now: () => number
+		readonly every: (look: () => void, ms: number) => () => void
+	}
 	/** Test/embedding seam; the normal TUI uses VISUAL/EDITOR on the host. */
 	readonly externalEditor?: ExternalEditorAdapter
 	/**
@@ -1125,6 +1172,8 @@ type PendingPermission = ScreenPermissionRequest & {
 
 export type ExternalEditorAdapter = (request: {
 	readonly seed: string
+	/** A file to open in place instead of a draft; the answer is then empty. */
+	readonly file?: string
 	readonly cwd: string
 	readonly signal: AbortSignal
 	/** The key that opened the editor, as a person reads it. */
@@ -1175,6 +1224,7 @@ type AgentSurface =
 type PendingExternalEditor = {
 	readonly token: object
 	readonly seed: string
+	readonly file?: string
 	readonly pressed?: string
 	readonly controller: AbortController
 	readonly resolve: (text: string) => void
@@ -1190,7 +1240,6 @@ type TextPromptState = {
 	readonly kind:
 		| 'conversation-title'
 		| 'export-file'
-		| 'user-question'
 		| 'goal-create'
 		| 'goal-edit'
 		| 'turn-limit'
@@ -1211,8 +1260,6 @@ type TextPromptState = {
 type ConversationExportDestination =
 	| { readonly kind: 'clipboard' }
 	| { readonly kind: 'file'; readonly path: string }
-/** The value a question row carries: an option id, or the free-text escape. */
-const FREE_TEXT_ANSWER = '__free_text__'
 /**
  * The footer's shell pill as a stop in the rail's focus order: before `main`
  * and the agents: the shells pill comes before the agents.
@@ -1269,19 +1316,6 @@ type ChoicePickerState = {
 			readonly notice: string
 			readonly sessionId: string
 			readonly values: readonly ('resume' | 'later')[]
-			readonly options: readonly ChoicePickerOption[]
-	  }
-	| {
-			/**
-			 * A question the model put to the operator. `values` are option ids
-			 * plus `FREE_TEXT_ANSWER` when the model allowed an answer in the
-			 * operator's own words; the resolver lives in a ref, like a
-			 * permission's, because a picker is state and a promise is not.
-			 */
-			readonly kind: 'user-question'
-			readonly title: string
-			readonly notice?: string
-			readonly values: readonly string[]
 			readonly options: readonly ChoicePickerOption[]
 	  }
 	| {
@@ -1626,11 +1660,15 @@ function firstTypedPrompt(messages: readonly Message[]): string | undefined {
 
 /** Exact operator-authored prompts that belong in terminal input history. */
 export function promptHistoryFromConversation(messages: readonly Message[]): readonly string[] {
-	return messages.flatMap((message) =>
-		message.role === 'user' && !message.source && message.content.trim().length > 0
-			? [message.content]
-			: [],
-	)
+	return messages.flatMap((message) => {
+		if (message.role !== 'user') return []
+		// A `!` command comes back as it was typed, never as its tagged record.
+		if (isOperatorShellMessage(message)) {
+			const record = parseShellRecord(message.content)
+			return record ? [`!${record.command}`] : []
+		}
+		return !message.source && message.content.trim().length > 0 ? [message.content] : []
+	})
 }
 
 /**
@@ -1713,6 +1751,29 @@ export function projectConversation(
 			// the model; the live transcript never showed them.
 			if (isModelOnlyContext(message)) {
 				return []
+			}
+			// A `!` command comes back as the operator's own rows: the line they typed,
+			// then the command's row with its output, as they were drawn live.
+			if (isOperatorShellMessage(message)) {
+				const record = parseShellRecord(message.content)
+				if (record) {
+					const ok = record.result.exitCode === 0 && !record.result.timedOut
+					const detail =
+						record.result.output.length > 0
+							? record.result.output.replace(/\n$/u, '').split('\n')
+							: undefined
+					return [
+						{ id: nextId(), role: 'user', kind: 'shell', content: `!${record.command}` },
+						{
+							id: nextId(),
+							role: 'tool',
+							content: describeShellEscape(record.command, record.result),
+							glyph: SYSTEM_ROW_GLYPH,
+							glyphColor: ok ? tokenColor('status.ok') : tokenColor('status.error'),
+							...(detail ? { detail } : {}),
+						},
+					]
+				}
 			}
 			if (message.source?.type === 'runtime-context') {
 				// A notice the runtime wrote for the model reads as one plain line.
@@ -1866,12 +1927,20 @@ type JobSurface = {
 	readonly notice?: string
 }
 
-const defaultExternalEditor: ExternalEditorAdapter = ({ seed, cwd, signal, pressed }) =>
-	editDraftInExternalEditor(seed, {
-		cwd,
-		signal,
-		...(pressed !== undefined ? { pressed } : {}),
-	})
+const defaultExternalEditor: ExternalEditorAdapter = async ({
+	seed,
+	file,
+	cwd,
+	signal,
+	pressed,
+}) => {
+	const options = { cwd, signal, ...(pressed !== undefined ? { pressed } : {}) }
+	if (file !== undefined) {
+		await openFileInExternalEditor(file, options)
+		return ''
+	}
+	return editDraftInExternalEditor(seed, options)
+}
 
 /**
  * The App, drawn inside the theme epoch: a theme change redraws this component,
@@ -1900,6 +1969,7 @@ function AppBody({
 	ctx: initialCtx,
 	onExitSummary,
 	clipboard: clipboardSeam,
+	goalHold,
 	externalEditor = defaultExternalEditor,
 	terminationExit,
 	repaint,
@@ -2418,6 +2488,10 @@ function AppBody({
 	// Commands the operator ran with `!` since the last turn. The model did
 	// not see them happen; it reads them here on its next turn.
 	const operatorShellRef = useRef<string[]>([])
+	// The `!` command that is running, if any. Esc and Ctrl+C stop it, the footer
+	// says so, and nothing queued starts a turn until it has ended.
+	const shellRunRef = useRef<AbortController | null>(null)
+	const [shellRunning, setShellRunning] = useState(false)
 	const drainOperatorShell = (): string | undefined => {
 		if (operatorShellRef.current.length === 0) return undefined
 		const blocks = operatorShellRef.current
@@ -2999,6 +3073,35 @@ function AppBody({
 	/** The `workflow` tool's runs; their agents reach `subagents` as projected rows. */
 	const [workflowRuns, setWorkflowRuns] = useState<readonly WorkflowRunView[]>([])
 	const workflowRunsRef = useRef<readonly WorkflowRunView[]>([])
+	// Ended background work leaves the Background list after a short grace
+	// (`./background-eviction.ts`); this clock moves when the next row is due to go.
+	const [bgNow, setBgNow] = useState(() => Date.now())
+	// A change to the work reads the clock afresh, so a row that ended long ago leaves at once.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the work is what moves; the clock is only read.
+	useEffect(() => {
+		setBgNow(Date.now())
+	}, [jobSnapshot.jobs, subagents])
+	// One timer for the next row due to go. It re-arms on every move of the clock,
+	// so rows that end at different times each get their own, and it is cleared on unmount.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `bgNow` is the signal to arm the next timer; the effect reads the clock itself.
+	useEffect(() => {
+		const now = Date.now()
+		const due = nextEvictionAt(jobSnapshot.jobs, subagents, now)
+		if (due === undefined) return
+		const timer = setTimeout(() => setBgNow(Date.now()), due - now + 1)
+		return () => clearTimeout(timer)
+	}, [jobSnapshot.jobs, subagents, bgNow])
+	/** Background work running now: commands, monitors, background agents and workflow runs. */
+	const runningBackgroundNow = useCallback((): number => {
+		const jobs = idleStateRef.current.session?.jobs?.() ?? []
+		return runningBackgroundCount({
+			jobs,
+			agents: subagentsRef.current.filter(
+				(agent) => agent.replayed !== true && !isWorkflowRunAgent(agent),
+			),
+			runningWorkflows: workflowRunsRef.current.filter((run) => run.status === 'running').length,
+		})
+	}, [])
 	/**
 	 * The parent's own commentary on the work it is coordinating, from the same
 	 * monitor and the same subscription as the rows below it. Read through the
@@ -3443,7 +3546,7 @@ function AppBody({
 		setJobClock(Date.now())
 		const timers = scheduleRef.current?.timers.list() ?? []
 		setTimerSnapshot(timers)
-		const entries = backgroundRows(current, subagentsRef.current, timers)
+		const entries = listedBackgroundRows(current, subagentsRef.current, timers, Date.now())
 		setJobSurface({
 			ownerSession: session,
 			selectedKey: (entries.find(isRowRunning) ?? entries[0])?.key ?? null,
@@ -4111,7 +4214,129 @@ function AppBody({
 			.catch(() => undefined)
 			.finally(() => exit())
 	}, [beforeExit, cancelPendingModelSwitch, exit, session])
+	// What is waiting (the queue and the steers a reply has not read) is kept in
+	// the conversation's own folder as it changes, so a quit or a crash does not
+	// lose it; a resume puts it back in the box. See `./pending-input.ts`.
+	const pendingInputStoreRef = useRef(new PendingInputStore())
+	const pendingSteersRef = useRef(pendingSteers)
+	pendingSteersRef.current = pendingSteers
+	const pendingInputFile = useCallback(
+		(sessionId?: SessionId, from?: CliSessions): string | undefined => {
+			const sessions = from ?? sessionsRef.current
+			const id = sessionId ?? scopeRef.current?.sessionId
+			if (!sessions || !id || (sessionId === undefined && !conversationMaterializedRef.current)) {
+				return undefined
+			}
+			try {
+				return join(sessions.paths.sessionDir({ sessionId: id }), PENDING_INPUT_FILE)
+			} catch {
+				return undefined
+			}
+		},
+		[],
+	)
+	const waitingMessages = useCallback(
+		() => mergeUndeliveredLiveInput(roundQueueRef.current.items(), pendingSteersRef.current),
+		[],
+	)
+	/**
+	 * What a resume put in the box and the box still holds. The file mirrors it
+	 * (it is the only copy on disk) until the box is emptied, so a quit or a crash
+	 * right after a resume does not lose it, and a message that was sent or deleted
+	 * never comes back. `pending` is until the box has shown the text.
+	 */
+	const heldInputRef = useRef<{
+		phase: 'pending' | 'live'
+		text: string
+		attachments: readonly MessageAttachment[]
+		triggers: readonly string[]
+	} | null>(null)
+	const boxContentRef = useRef<{ text: string; attachments: readonly MessageAttachment[] }>({
+		text: '',
+		attachments: [],
+	})
+	const currentHeld = useCallback((): HeldInput | undefined => {
+		const held = heldInputRef.current
+		if (!held) return undefined
+		const box = held.phase === 'live' ? boxContentRef.current : held
+		return { text: box.text, attachments: box.attachments, triggers: held.triggers }
+	}, [])
+	const onDraftContent = useCallback(
+		(content: { text: string; attachments: readonly MessageAttachment[] }) => {
+			boxContentRef.current = content
+			const held = heldInputRef.current
+			if (!held) return
+			const empty = content.text.trim().length === 0 && content.attachments.length === 0
+			if (held.phase === 'pending') {
+				if (empty) return
+				held.phase = 'live'
+			} else if (empty) {
+				heldInputRef.current = null
+			}
+			pendingInputStoreRef.current.sync(pendingInputFile(), waitingMessages(), currentHeld())
+		},
+		[currentHeld, pendingInputFile, waitingMessages],
+	)
+	// `state` is a dependency so a file that did not exist yet when a message was
+	// queued is written once the conversation has one.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the set is read through refs; these are the triggers
+	useEffect(() => {
+		pendingInputStoreRef.current.sync(pendingInputFile(), waitingMessages(), currentHeld())
+	}, [queued, pendingSteers, state, pendingInputFile, waitingMessages, currentHeld])
+	/**
+	 * The conversation is about to be left: what waits stays in its folder for when
+	 * it is resumed. On a quit the box's restored text stays with it; on a switch to
+	 * another conversation the box goes with the person, so it is not left behind.
+	 */
+	const leaveWaitingMessages = useCallback(
+		(withBox: boolean) => {
+			pendingInputStoreRef.current.leave(
+				pendingInputFile(),
+				waitingMessages(),
+				withBox ? currentHeld() : undefined,
+			)
+		},
+		[currentHeld, pendingInputFile, waitingMessages],
+	)
+	/**
+	 * A resumed conversation's unsent messages go back to the box, in the order
+	 * they were sent, after whatever is already typed there. They are not sent:
+	 * the person decides. Returns the row to show, or undefined when nothing was
+	 * waiting.
+	 */
+	const restoreWaitingMessages = useCallback(
+		(sessionId: SessionId, from?: CliSessions): string | undefined => {
+			const file = pendingInputFile(sessionId, from)
+			const restored = file ? readPendingInput(file) : null
+			if (!restored || !file) {
+				// Text carried over from a conversation just left is the box's only copy now.
+				if (heldInputRef.current) {
+					pendingInputStoreRef.current.sync(file, [], currentHeld())
+				}
+				return undefined
+			}
+			const typed = boxContentRef.current
+			const hadTyped = typed.text.trim().length > 0 || typed.attachments.length > 0
+			const text = hadTyped ? `${typed.text.replace(/\n+$/, '')}\n${restored.text}` : restored.text
+			const attachments = [...(hadTyped ? typed.attachments : []), ...restored.attachments]
+			const triggers = restored.triggers
+			heldInputRef.current = { phase: 'pending', text, attachments, triggers }
+			pendingInputStoreRef.current.sync(file, [], currentHeld())
+			composerDraftTokenRef.current += 1
+			setComposerDraft({
+				token: composerDraftTokenRef.current,
+				text,
+				...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+				...(triggers.length > 0 ? { triggers: triggers as TriggerId[] } : {}),
+			})
+			const n = restored.count
+			return `${n} message${n === 1 ? '' : 's'} you had waiting ${n === 1 ? 'is' : 'are'} back in the box${hadTyped ? ', after what you had typed' : ''}. Press Enter to send.`
+		},
+		[currentHeld, pendingInputFile],
+	)
 	const exitNow = useCallback(() => {
+		// Whatever still waits stays in the conversation's folder for the next resume.
+		leaveWaitingMessages(true)
 		onExitSummary?.({
 			...(palDefinitionRef.current ? { palId: palDefinitionRef.current.id } : {}),
 			...(conversationMaterializedRef.current && scopeRef.current?.sessionId
@@ -4119,7 +4344,7 @@ function AppBody({
 				: {}),
 		})
 		closeAndExit()
-	}, [closeAndExit, onExitSummary])
+	}, [closeAndExit, leaveWaitingMessages, onExitSummary])
 	const exitAsking = useRef(false)
 	const exitWithSummary = useCallback(() => {
 		if (!onConfirmExit) {
@@ -4234,6 +4459,9 @@ function AppBody({
 	 * then, so its permission prompt is on screen without typing `/resume`.
 	 */
 	const pendingScheduledResumeRef = useRef<string | null>(null)
+	const runningWorkHoldRef = useRef(new RunningWorkHold())
+	const runningWorkHeldRef = useRef(false)
+	const [goalWaitsForWork, setGoalWaitsForWork] = useState(false)
 	const wakeGoalDriver = useCallback(() => setGoalDriveVersion((version) => version + 1), [])
 	/**
 	 * Conversation writes in the order the operator produced them.
@@ -4412,7 +4640,7 @@ function AppBody({
 	}, [terminal, resetTranscript, scrollOpen, transcriptScreen, paintsLiveRegion, fullscreenOn])
 
 	const requestExternalEditor = useCallback(
-		(seed: string, pressed?: string): Promise<string> => {
+		(seed: string, pressed?: string, file?: string): Promise<string> => {
 			if (
 				phase !== 'ready' ||
 				state !== 'idle' ||
@@ -4433,6 +4661,7 @@ function AppBody({
 				const request: PendingExternalEditor = {
 					token: {},
 					seed,
+					...(file !== undefined ? { file } : {}),
 					...(pressed !== undefined ? { pressed } : {}),
 					controller: new AbortController(),
 					resolve,
@@ -4462,6 +4691,7 @@ function AppBody({
 			try {
 				edited = await externalEditor({
 					seed: request.seed,
+					...(request.file !== undefined ? { file: request.file } : {}),
 					...(request.pressed !== undefined ? { pressed: request.pressed } : {}),
 					cwd: trustedCwdRef.current,
 					signal: request.controller.signal,
@@ -4663,6 +4893,31 @@ function AppBody({
 	/** The latest `pushSystem`, for work started once that reports later (the startup sweep). */
 	const pushSystemLatestRef = useRef(pushSystem)
 	pushSystemLatestRef.current = pushSystem
+	/** The person's keybindings file: read now, read again when saved. */
+	const keybindingsRef = useRef<{ reload(): void; stop(): void } | null>(null)
+	useEffect(() => {
+		let reported = ''
+		const handle = startKeybindings({
+			file: keybindingsPath(),
+			onLoad: (result) => {
+				const text = result.warnings.join('\n')
+				if (text === reported) return
+				reported = text
+				if (text === '') return
+				pushSystemLatestRef.current(
+					'warning',
+					'Some keyboard shortcuts in your keybindings file were ignored.',
+					{ detail: result.warnings },
+				)
+			},
+		})
+		keybindingsRef.current = handle
+		return () => {
+			handle.stop()
+			setKeyOverrides(new Map())
+			keybindingsRef.current = null
+		}
+	}, [])
 	/** Write a row a shared builder produced, as `pushMessage` writes a live one. */
 	const pushRow = useCallback(
 		(row: ToolRow) =>
@@ -4870,9 +5125,10 @@ function AppBody({
 			new Date(),
 			undefined,
 			showTurnDurationRef.current,
+			runningBackgroundNow(),
 		)
 		if (line) pushMessage('system', line, false, CLOSING_GLYPH, undefined, tokenColor('text.muted'))
-	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage])
+	}, [subagents, workflowRuns, state, closingWaitVersion, pushMessage, runningBackgroundNow])
 	const takeQueuedPrompt = useCallback(
 		(index: number) => {
 			const pending = roundQueueRef.current.items()
@@ -6596,46 +6852,6 @@ function AppBody({
 				})()
 				return
 			}
-			if (picker.kind === 'user-question') {
-				const pending = questionRef.current
-				setChoicePicker(null)
-				if (!pending) return
-				if (value === FREE_TEXT_ANSWER) {
-					// The scope on a text prompt is what its other kinds check
-					// against a conversation switch; a question belongs to the turn
-					// that asked it, and the turn holds the promise.
-					const scope = scopeRef.current
-					if (!scope) {
-						resolveQuestion({ kind: 'skip' })
-						return
-					}
-					textPromptTokenRef.current += 1
-					setTextPrompt({
-						token: textPromptTokenRef.current,
-						kind: 'user-question',
-						title: pending.question.question,
-						placeholder: 'Type your answer and press Enter · Esc skips',
-						emptyNotice: 'An empty answer is a skip. Press Esc to skip.',
-						initialValue: '',
-						sessionId: scope.sessionId,
-					})
-					return
-				}
-				// The tool's own result row carries the answer the model saw; this
-				// row is the operator's, so a reader of the transcript sees the
-				// question and the choice together where it happened.
-				pushMessage(
-					'system',
-					`Answered "${pending.question.question}": ${labelOfOption(pending.question, value as string)}`,
-					false,
-					'?',
-				)
-				resolveQuestion({
-					kind: 'answer',
-					selectedOptionIds: [value as string],
-				})
-				return
-			}
 			if (picker.kind === 'review-commit') {
 				advanceQueueContinuation()
 				enqueueQueued({
@@ -7200,6 +7416,7 @@ function AppBody({
 				// A title is a courtesy; the conversation opens without it.
 			}
 			const resumedTitle = named ?? firstTypedPrompt(restored)
+			const restoredWaiting = restoreWaitingMessages(asSessionId(requestedConversationId), sessions)
 			setMessages([
 				...projectConversation(restored, nextId, [], {
 					trail: trailFromRecords(journalOf(restored)),
@@ -7213,6 +7430,17 @@ function AppBody({
 								id: nextId(),
 								role: 'system' as const,
 								content: `Resumed: ${displayConversationTitle(resumedTitle)}`,
+								glyph: systemRowStyle('notice').glyph,
+								glyphColor: systemRowStyle('notice').color,
+							},
+						]
+					: []),
+				...(restoredWaiting
+					? [
+							{
+								id: nextId(),
+								role: 'system' as const,
+								content: restoredWaiting,
 								glyph: systemRowStyle('notice').glyph,
 								glyphColor: systemRowStyle('notice').color,
 							},
@@ -7271,7 +7499,7 @@ function AppBody({
 			})()
 		}
 		return scopeRef.current
-	}, [nextId])
+	}, [nextId, restoreWaitingMessages])
 
 	/** Publish the provisional conversation exactly once, at first durable use. */
 	const materializeConversation = useCallback(async (): Promise<SessionScope | undefined> => {
@@ -7528,6 +7756,8 @@ function AppBody({
 							// The code index (on unless switched off) and opening pages, as the host table says
 							// for the terminal; laid over the resolver's value, never merged with it.
 							...toolOptionsFromConfig(activeCtx, HOSTS.terminal),
+							// A job's end wakes this session, so `wait_for_job` waits behind a search.
+							...waitOptionsFromHost(HOSTS.terminal),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
 							...(activeCtx.replaceSystem ? { replaceSystem: activeCtx.replaceSystem } : {}),
@@ -8456,7 +8686,7 @@ function AppBody({
 					? 'Something finished in the background'
 					: prompt.kind === 'peer'
 						? peerMailLabel(prompt.mail)
-						: (prompt.recallText ?? prompt.text),
+						: humanPromptLabel(prompt),
 		attachmentCount: prompt.kind === 'human' ? prompt.attachments?.length : undefined,
 		...(prompt.kind === 'human' && prompt.command ? { command: true } : {}),
 	}))
@@ -9235,6 +9465,26 @@ function AppBody({
 		[pushMessage, pushSystem],
 	)
 
+	/** `/keybindings`: make the file if it is missing, open it, and read it again when the editor closes. */
+	const openKeybindingsInSession = useCallback(async () => {
+		const file = keybindingsPath()
+		try {
+			const { created } = ensureKeybindingsFile(file)
+			pushMessage(
+				'system',
+				created ? `Made ${file} with a starting point. Opening it.` : `Opening ${file}.`,
+			)
+			await requestExternalEditor('', '/keybindings', file)
+			keybindingsRef.current?.reload()
+			pushMessage('system', `Your keyboard shortcuts are in ${file}. /help keys lists them.`)
+		} catch (err) {
+			pushSystem(
+				'error',
+				`${explainFailure(err, 'Could not open the keyboard shortcuts file.')} It is at ${file}.`,
+			)
+		}
+	}, [pushMessage, pushSystem, requestExternalEditor])
+
 	/** `/doctor`: run the health checks once and show the result in plain words. */
 	const doctorRunningRef = useRef(false)
 	const runDoctorInSession = useCallback(async () => {
@@ -9599,13 +9849,16 @@ function AppBody({
 	useEffect(() => {
 		if (!terminationExit) return
 		terminationExit.current = () => {
+			// Before the turn is stopped: stopping it empties the queue, and what
+			// waits must stay in the conversation's folder.
+			leaveWaitingMessages(true)
 			interruptTurn()
 			exitNow()
 		}
 		return () => {
 			terminationExit.current = null
 		}
-	}, [terminationExit, interruptTurn, exitNow])
+	}, [terminationExit, interruptTurn, exitNow, leaveWaitingMessages])
 
 	/**
 	 * Load the chosen conversation into the transcript and continue in it.
@@ -9694,6 +9947,7 @@ function AppBody({
 			// picker. `interruptTurn` correctly reports no RUNNING turn then, but an
 			// early return from it must not make those old prompts cross the switch.
 			const discardedQueued = roundQueueRef.current.items().length
+			leaveWaitingMessages(false)
 			const interrupted = interruptTurn()
 			discardQueued()
 			goalActivation.clear()
@@ -9761,10 +10015,12 @@ function AppBody({
 				'system',
 				`Resumed: ${displayConversationTitle(displayTitleFor(conv.title, msgs))}`,
 			)
+			const restoredWaiting = restoreWaitingMessages(conv.id)
+			if (restoredWaiting) pushMessage('system', restoredWaiting)
 			if (discardedQueued > 0) {
 				pushMessage(
 					'system',
-					`Discarded ${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} from the conversation you left.`,
+					`${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} stay${discardedQueued === 1 ? 's' : ''} with the conversation you left.`,
 				)
 			}
 			if (interrupted) {
@@ -9782,6 +10038,8 @@ function AppBody({
 		[
 			setHandoffPark,
 			discardQueued,
+			leaveWaitingMessages,
+			restoreWaitingMessages,
 			goalActivation,
 			interruptTurn,
 			nextId,
@@ -9904,6 +10162,7 @@ function AppBody({
 					0,
 					roundQueueRef.current.items().length - (keepQueued?.length ?? 0),
 				)
+				leaveWaitingMessages(false)
 				const interrupted = interruptTurn()
 				discardQueued()
 				if (keepQueued?.length) roundQueueRef.current.replace(keepQueued)
@@ -9984,7 +10243,7 @@ function AppBody({
 				if (discardedQueued > 0) {
 					pushMessage(
 						'system',
-						`Discarded ${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} from the conversation you left.`,
+						`${discardedQueued} queued prompt${discardedQueued === 1 ? '' : 's'} stay${discardedQueued === 1 ? 's' : ''} with the conversation you left.`,
 					)
 				}
 				if (interrupted) {
@@ -10009,6 +10268,7 @@ function AppBody({
 		[
 			setHandoffPark,
 			discardQueued,
+			leaveWaitingMessages,
 			goalActivation,
 			interruptTurn,
 			pushMessage,
@@ -10534,24 +10794,6 @@ function AppBody({
 			if (!prompt) return
 			setTextPrompt(null)
 
-			if (prompt.kind === 'user-question') {
-				const text = value.trim()
-				const pending = questionRef.current
-				if (text.length === 0) {
-					resolveQuestion({ kind: 'skip' })
-					return
-				}
-				if (pending) {
-					pushMessage('system', `Answered "${pending.question.question}": ${text}`, false, '?')
-				}
-				resolveQuestion({
-					kind: 'answer',
-					selectedOptionIds: [],
-					freeText: text,
-				})
-				return
-			}
-
 			if (prompt.kind === 'account-step') {
 				accountActionsRef.current?.submitStep(value)
 				return
@@ -10610,12 +10852,10 @@ function AppBody({
 		// can read the same key as an interrupt/exit after the child clears the ref.
 		queueMicrotask(() => {
 			if (textPromptRef.current === prompt) setTextPrompt(null)
-			// A cancelled free-text answer is a skipped question, not a hung tool.
-			if (prompt?.kind === 'user-question') resolveQuestion({ kind: 'skip' })
 			if (prompt?.kind === 'account-step') accountWizardRef.current = null
 			if (prompt?.kind === 'decision-step') decisionDraftRef.current = null
 		})
-	}, [resolveQuestion, setTextPrompt])
+	}, [setTextPrompt])
 
 	/**
 	 * `/fork`: continue in a copy, leaving this conversation where it is.
@@ -11216,9 +11456,9 @@ function AppBody({
 	)
 
 	/**
-	 * `ask_user_question`, on screen. The question becomes a finite chooser —
-	 * the model's options, then "Something else…" when it allowed free text —
-	 * and the tool's promise waits on the row the operator picks. One question
+	 * `ask_user_question`, on screen, as the question card: the model's options,
+	 * then "Other" when it allowed free text, and "Chat about this" for a single
+	 * choice. The tool's promise waits on the card's answer. One question
 	 * at a time: the tool is not concurrency-safe, so a second cannot arrive
 	 * while the first is up.
 	 *
@@ -11237,72 +11477,31 @@ function AppBody({
 					return
 				}
 				closeLiveReply()
-				questionRef.current = { question, resolve }
-				if (needsQuestionDialog(question)) {
-					questionDialogTokenRef.current += 1
-					const entry = { token: questionDialogTokenRef.current, question }
-					const onAbort = () => {
-						if (questionDialogRef.current === entry) setQuestionDialog(null)
-						resolveQuestion({ kind: 'abort' })
-					}
-					signal?.addEventListener('abort', onAbort, { once: true })
-					setJobSurface(null)
-					setQuestionDialog(entry)
-					announceApproval()
-					return
+				const pending: NonNullable<typeof questionRef.current> = { question, resolve }
+				questionRef.current = pending
+				questionDialogTokenRef.current += 1
+				const entry = { token: questionDialogTokenRef.current, question }
+				// Whatever way this question ends, its abort listener goes with it, so a
+				// signal that fires later cannot reach the next question.
+				const settled = (answer: QuestionAnswer): void => {
+					signal?.removeEventListener('abort', onAbort)
+					resolve(answer)
 				}
-				const values = [
-					...question.options.map((option) => option.id),
-					...(question.allowFreeText ? [FREE_TEXT_ANSWER] : []),
-				]
-				const picker: ChoicePickerState = {
-					kind: 'user-question',
-					title: question.question,
-					notice: question.header
-						? `${question.header} · Enter answers · Esc skips`
-						: 'Enter answers · Esc skips',
-					values,
-					options: [
-						...question.options.map((option) => ({
-							label: option.label,
-							description: option.description ?? '',
-							// A badge, not label text: the SDK already took any
-							// "(Recommended)" the model wrote out of the label.
-							...(option.recommended === true ? { recommended: true } : {}),
-						})),
-						...(question.allowFreeText
-							? [
-									{
-										label: 'Something else…',
-										description: 'Answer in your own words',
-									},
-								]
-							: []),
-					],
-				}
-				const onAbort = () => {
-					if (choicePickerRef.current === picker) setChoicePicker(null)
+				pending.resolve = settled
+				// The abort is for THIS question only: once it has been answered or
+				// skipped the ref holds another one (or none), which an old signal must
+				// not close.
+				const onAbort = (): void => {
+					if (questionRef.current !== pending) return
+					if (questionDialogRef.current === entry) setQuestionDialog(null)
 					resolveQuestion({ kind: 'abort' })
 				}
 				signal?.addEventListener('abort', onAbort, { once: true })
-				setSelectedChoice(0)
 				setJobSurface(null)
-				// The chooser is drawn only when no child surface is open, so a cockpit left open
-				// would leave the question on no screen at all.
-				if (agentSurfaceRef.current?.kind === 'cockpit') setAgentSurface(null)
-				setChoicePicker(picker)
+				setQuestionDialog(entry)
 				announceApproval()
 			}),
-		[
-			closeLiveReply,
-			announceApproval,
-			setChoicePicker,
-			setQuestionDialog,
-			setSelectedChoice,
-			setJobSurface,
-			setAgentSurface,
-			resolveQuestion,
-		],
+		[closeLiveReply, announceApproval, setQuestionDialog, setJobSurface, resolveQuestion],
 	)
 	/**
 	 * `exit_plan_mode`, on screen. The box shows the plan from the file; the
@@ -11384,15 +11583,14 @@ function AppBody({
 	 * interrupt of the turn this answer is for.
 	 */
 	const finishQuestionDialog = useCallback(
-		(answer: QuestionAnswer, summary: readonly string[]) => {
+		(answer: QuestionAnswer) => {
 			const entry = questionDialogRef.current
 			queueMicrotask(() => {
 				if (questionDialogRef.current === entry) setQuestionDialog(null)
 			})
-			for (const line of summary) pushMessage('system', line, false, '?')
 			resolveQuestion(answer)
 		},
-		[pushMessage, resolveQuestion, setQuestionDialog],
+		[resolveQuestion, setQuestionDialog],
 	)
 	const submitChildMessage = useCallback(
 		async (viewId: string, text: string) => {
@@ -12268,6 +12466,7 @@ function AppBody({
 							}
 							setClosingWaitVersion((version) => version + 1)
 						}
+						const stillRunning = closingWaitRef.current === null ? runningBackgroundNow() : 0
 						const closing =
 							closingWaitRef.current === null && (delegated.length > 0 || st.completed)
 								? settleLine(
@@ -12276,6 +12475,7 @@ function AppBody({
 										new Date(),
 										undefined,
 										showTurnDurationRef.current,
+										stillRunning,
 									)
 								: undefined
 						// The workflows this turn ran are over: each says how it ended once.
@@ -12435,6 +12635,11 @@ function AppBody({
 			) {
 				return
 			}
+			if (prompt.kind === 'goal') {
+				// The round the wait released has started: the next round waits afresh.
+				runningWorkHoldRef.current.reset()
+				runningWorkHeldRef.current = false
+			}
 			// Reserve the turn synchronously before the first await below. Leaving
 			// state idle while the admission read was pending let a second submit
 			// start beside it and broke the queue's FIFO ownership.
@@ -12532,10 +12737,13 @@ function AppBody({
 			// prompt is already host-authored context and is never reinterpreted as
 			// a file-mention command.
 			const named = prompt.kind === 'human' ? mentionSourcesRef.current : NO_MENTION_SOURCES
+			// A `!` command's record is output, not words: an `@name` in it names nothing
+			// to read.
+			const shellRecord = prompt.kind === 'human' && prompt.shell === true
 			const filesExpanded: ExpandedMessage =
 				prompt.kind === 'human' && prompt.mcpContext !== undefined
 					? { sendText: text, attached: [], inlined: prompt.mcpContext }
-					: prompt.kind === 'human'
+					: prompt.kind === 'human' && !shellRecord
 						? expandMentionsAround(text, prompt.pasted, (clean) =>
 								expandFileMentions(clean, ctx.cwd, undefined, named.known),
 							)
@@ -12543,18 +12751,19 @@ function AppBody({
 			// Resources a tool server publishes are read here, where waiting is
 			// allowed; a message sent into a running turn leaves them as written.
 			const mcpGeneration = conversationGenRef.current
-			const expanded = session?.mcpResources
-				? await attachMentionedResources(
-						filesExpanded,
-						blankRanges(text, prompt.kind === 'human' ? prompt.pasted : undefined),
-						(server, uri) =>
-							session.mcpResources?.read(server, uri, appLifetime.signal, (request) =>
-								conversationGenRef.current === mcpGeneration
-									? onPermission(request)
-									: Promise.resolve({ kind: 'reject' as const }),
-							) ?? Promise.resolve(null),
-					)
-				: filesExpanded
+			const expanded =
+				session?.mcpResources && !shellRecord
+					? await attachMentionedResources(
+							filesExpanded,
+							blankRanges(text, prompt.kind === 'human' ? prompt.pasted : undefined),
+							(server, uri) =>
+								session.mcpResources?.read(server, uri, appLifetime.signal, (request) =>
+									conversationGenRef.current === mcpGeneration
+										? onPermission(request)
+										: Promise.resolve({ kind: 'reject' as const }),
+								) ?? Promise.resolve(null),
+						)
+					: filesExpanded
 			if (conversationGenRef.current !== mcpGeneration || appLifetime.signal.aborted) return
 			const { sendText, attached, inlined } = expanded
 			const historyBeforeTurn = modelHistoryRef.current
@@ -12581,18 +12790,20 @@ function AppBody({
 							round: goalRound.round,
 							maxGoalRounds: goalRound.maxGoalRounds,
 						}
-					: prompt.kind === 'peer'
-						? {
-								type: 'runtime-context',
-								kind: prompt.mail.from.kind === 'person' ? 'person-message' : 'peer-message',
-							}
-						: prompt.kind === 'notice'
+					: shellRecord
+						? OPERATOR_SHELL_SOURCE
+						: prompt.kind === 'peer'
 							? {
 									type: 'runtime-context',
-									kind: noticeKind,
-									...(noticeOrigins.length > 0 ? { origins: mergeOrigins(noticeOrigins) } : {}),
+									kind: prompt.mail.from.kind === 'person' ? 'person-message' : 'peer-message',
 								}
-							: undefined,
+							: prompt.kind === 'notice'
+								? {
+										type: 'runtime-context',
+										kind: noticeKind,
+										...(noticeOrigins.length > 0 ? { origins: mergeOrigins(noticeOrigins) } : {}),
+									}
+								: undefined,
 			)
 			// The pasted stretches stay at the same offsets: what follows `text` in
 			// `sendText` is only appended. They ride on the stored message, so every
@@ -12606,7 +12817,7 @@ function AppBody({
 			// When the person sent it, and how long after their last message: written once,
 			// with the message. Only their own words carry it, never a peer, a notice or a goal round.
 			const timeNote =
-				prompt.kind === 'human'
+				prompt.kind === 'human' && !shellRecord
 					? messageTimeNote({
 							now: plainUserMessage.timestamp ?? Date.now(),
 							previous: previousSentAt(historyBeforeTurn),
@@ -12661,6 +12872,8 @@ function AppBody({
 			} else if (prompt.kind === 'notice') {
 				// The closing line for what ended is already in the conversation; the
 				// model's report is what follows it. Nothing is added here.
+			} else if (prompt.kind === 'human' && prompt.shell) {
+				// The operator's `!` row and its output are already on screen.
 			} else if (goalRound) {
 				pushSystem(
 					'notice',
@@ -12727,7 +12940,7 @@ function AppBody({
 				outcome: null,
 				sessionId: destination,
 				notification: null,
-				...(prompt.kind === 'human'
+				...(prompt.kind === 'human' && !shellRecord
 					? {
 							learning: createTurnActivity(),
 							request: prompt.text,
@@ -13091,14 +13304,17 @@ function AppBody({
 					if (prompt.kind === 'human' && destination) {
 						recapTurnRef.current = { sessionId: destination, turnId }
 						// The name comes from what the person typed; a paste only names the
-						// conversation when it is all there is.
-						const ownWords = blankRanges(promptText, prompt.pasted)
-						startGeneratedTitle(
-							session.sideModel,
-							destination,
-							turnId,
-							ownWords.trim() ? ownWords : promptText,
-						)
+						// conversation when it is all there is. A `!` command's record names
+						// nothing: its tags are not the person's words.
+						if (!shellRecord) {
+							const ownWords = blankRanges(promptText, prompt.pasted)
+							startGeneratedTitle(
+								session.sideModel,
+								destination,
+								turnId,
+								ownWords.trim() ? ownWords : promptText,
+							)
+						}
 					}
 					const typedInput = typedInputOf(prompt)
 					const sendOnce = (prior: readonly Message[]) =>
@@ -14993,6 +15209,20 @@ function AppBody({
 				void rememberProjectNote(note)
 				return
 			}
+			// Whether a reply, or a `!` command, is in progress, so a command typed now
+			// waits for it instead of running beside it.
+			const busyForCommand = (): boolean =>
+				state !== 'idle' ||
+				abortRef.current !== null ||
+				hasUnsettledTurn() ||
+				permissionResolveRef.current !== null ||
+				compactingRef.current ||
+				Boolean(pendingModelSwitchRef.current) ||
+				shellRunRef.current !== null ||
+				// Messages held by a pause are not ahead of it in any useful sense:
+				// the pause only lifts through a command (`/resume`, `/clear`), so
+				// waiting behind them would wait for itself.
+				(roundQueueRef.current.items().length > 0 && roundQueueRef.current.pause() === null)
 			const escaped = operatorText ? shellEscapeCommand(value) : null
 			if (escaped !== null) {
 				if (palDefinitionRef.current) {
@@ -15002,13 +15232,49 @@ function AppBody({
 					)
 					return
 				}
+				// Typed while a reply is being written (or another `!` command runs), the
+				// command itself waits, as typed, and runs after it, in order, with its
+				// own turn behind it. The queue panel shows it as waiting.
+				if (meta.source !== 'queued-command' && busyForCommand()) {
+					enqueueQueued({
+						kind: 'human',
+						text: value,
+						command: true,
+						...(meta.source === 'composer' ? { recallable: true as const } : {}),
+					})
+					return
+				}
 				const echoId = pushMessage('user', value)
 				setMessages((previous) =>
 					previous.map((row) => (row.id === echoId ? { ...row, kind: 'shell' as const } : row)),
 				)
 				const rowId = pushMessage('tool', `Running ${escaped}`, true, SYSTEM_ROW_GLYPH)
-				void runShellEscape(escaped, { cwd: ctx.cwd }).then((result) => {
-					operatorShellRef.current.push(describeShellEscapeForModel(escaped, result))
+				const stopper = new AbortController()
+				shellRunRef.current = stopper
+				setShellRunning(true)
+				void runShellEscape(escaped, { cwd: ctx.cwd, signal: stopper.signal }).then((result) => {
+					if (shellRunRef.current === stopper) shellRunRef.current = null
+					setShellRunning(false)
+					// By default the command and its output become a message of their own and
+					// the model answers it, ahead of whatever was typed while it ran. With the
+					// setting off, or for a command the operator stopped, it is context for
+					// the next message instead.
+					if (
+						shellEscapeStartsTurn(result, ctxRef.current.tui?.respondToShellCommands !== false) &&
+						previousSessionRef.current !== null
+					) {
+						replaceQueued([
+							{
+								kind: 'human',
+								text: shellEscapeRecord(escaped, result),
+								shell: true,
+								recallText: `! ${escaped}`,
+							},
+							...roundQueueRef.current.items(),
+						])
+					} else {
+						operatorShellRef.current.push(describeShellEscapeForModel(escaped, result))
+					}
 					const ok = result.exitCode === 0 && !result.timedOut
 					const detail =
 						result.output.length > 0 ? result.output.replace(/\n$/u, '').split('\n') : undefined
@@ -15084,16 +15350,7 @@ function AppBody({
 				operatorText &&
 				meta.source !== 'queued-command' &&
 				slashTiming(dispatch, userCommands, hostCommands) === 'queue' &&
-				(state !== 'idle' ||
-					abortRef.current !== null ||
-					hasUnsettledTurn() ||
-					permissionResolveRef.current !== null ||
-					compactingRef.current ||
-					Boolean(pendingModelSwitchRef.current) ||
-					// Messages held by a pause are not ahead of it in any useful sense:
-					// the pause only lifts through a command (`/resume`, `/clear`), so
-					// waiting behind them would wait for itself.
-					(roundQueueRef.current.items().length > 0 && roundQueueRef.current.pause() === null))
+				busyForCommand()
 			) {
 				enqueueQueued({
 					kind: 'human',
@@ -15403,6 +15660,10 @@ function AppBody({
 					}
 					case 'doctor': {
 						void runDoctorInSession()
+						return
+					}
+					case 'keybindings': {
+						void openKeybindingsInSession()
 						return
 					}
 					case 'spend': {
@@ -16617,6 +16878,22 @@ function AppBody({
 								wakeGoalDriver()
 							}
 							try {
+								// Typed by the person, never run for the model: approving a list of
+								// commands Namzu runs by itself is theirs to do, after reading it.
+								if (isGoalApproveGatesLine(slash.name, slash.args)) {
+									releaseGoalCommand()
+									pushMessage(
+										'system',
+										approveGatesCommand({
+											config: ctxRef.current.goal,
+											namzuHome: resolveNamzuHome(),
+											cwd: trustedCwdRef.current,
+											trusted: isTrusted(trustedCwdRef.current),
+											...(slash.args[2] !== undefined ? { key: slash.args[2] } : {}),
+										}),
+									)
+									return
+								}
 								if (goalCommand) await materializeConversation()
 								const durableSessions = sessionsRef.current
 								const sessionScope = scopeRef.current
@@ -16634,7 +16911,17 @@ function AppBody({
 														...(ctxRef.current.goal?.confirmedBy
 															? { defaultConfirmedBy: ctxRef.current.goal.confirmedBy }
 															: {}),
-														defaults: goalDefaults(ctxRef.current.goal),
+														defaults: goalDefaults(ctxRef.current.goal, {
+															trusted: isTrusted(trustedCwdRef.current),
+															isApproved: (entries) =>
+																isGoalGateListApproved(
+																	resolveNamzuHome(),
+																	trustedCwdRef.current,
+																	entries,
+																),
+															approvalKey: (entries) =>
+																goalGateShortKey(trustedCwdRef.current, entries),
+														}),
 													},
 												}
 											: {}),
@@ -17350,7 +17637,8 @@ function AppBody({
 	handleSubmitRef.current = handleSubmit
 	commandHostRef.current = {
 		unavailable: (name, args) => {
-			void args
+			const refused = goalApprovalRefusedForModel(name, args)
+			if (refused !== undefined) return refused
 			return hostCommands.find((command) => command.name === name)?.unavailable?.(slashCtx)
 		},
 		run: async (line, options) => {
@@ -17481,10 +17769,19 @@ function AppBody({
 			enabled: () => recapOnRef.current,
 			isTurnRunning: () => abortRef.current !== null,
 			draftPresent: () => composerHasDraftRef.current,
-			backgroundWorkPending: () =>
-				idleStateRef.current.session?.subagents
-					?.getSnapshot()
-					.some((agent) => ['starting', 'queued', 'working'].includes(agent.status)) ?? false,
+			backgroundNote: (since) =>
+				awayBackgroundNote(
+					finishedSince(
+						{
+							jobs: idleStateRef.current.session?.jobs?.() ?? [],
+							agents: subagentsRef.current.filter(
+								(agent) => agent.replayed !== true && !isWorkflowRunAgent(agent),
+							),
+						},
+						since,
+					),
+					runningBackgroundNow(),
+				),
 			loopScheduled: () => scheduleRef.current?.hasPending() ?? false,
 			rows: () => recapRows(messagesLiveRef.current),
 			generate: (signal) => writeRecap(signal),
@@ -17635,8 +17932,7 @@ function AppBody({
 		permission !== null ||
 		questionDialog !== null ||
 		planPrompt !== null ||
-		scheduleReviewPrompt !== null ||
-		(choicePicker !== null && choicePicker.kind === 'user-question')
+		scheduleReviewPrompt !== null
 	useEffect(() => {
 		if (awaitingPerson) pauseClockRef.current.begin(Date.now())
 		else pauseClockRef.current.end(Date.now())
@@ -17848,7 +18144,7 @@ function AppBody({
 		idle: state === 'idle',
 		ready: phase === 'ready',
 		hasProvider: session?.hasProvider === true,
-		turnRunning: Boolean(abortRef.current),
+		turnRunning: Boolean(abortRef.current) || shellRunRef.current !== null,
 		unsettledTurn: hasUnsettledTurn(),
 		pendingModelSwitch: Boolean(pendingModelSwitchRef.current),
 		conversationMutation: Boolean(conversationMutationRef.current) || resumeOpeningRef.current,
@@ -17862,7 +18158,66 @@ function AppBody({
 		queueLength: roundQueueRef.current.items().length,
 		queuePaused: roundQueueRef.current.pause() !== null,
 		noticeQueued: roundQueueRef.current.items().some((prompt) => prompt.kind === 'notice'),
+		runningWork: runningWorkHeldRef.current,
 	})
+
+	/**
+	 * Whether the goal round should still wait for running agents and jobs, read
+	 * fresh from the session. Only a goal round that wants to start calls this, so
+	 * the ten minutes count from the moment a round is first held, and the line
+	 * that says the wait ran out is only ever printed for a goal.
+	 */
+	const readRunningWork = (): boolean => {
+		const read = session?.outstandingWork
+		if (!read) return false
+		let held = false
+		try {
+			const out = runningWorkHoldRef.current.look(read(), (goalHold?.now ?? Date.now)())
+			held = out.holding
+			if (out.justReleased)
+				pushMessage(
+					'system',
+					`The goal continues although ${plural(out.running.length, 'agent or job')} still ${out.running.length === 1 ? 'runs' : 'run'}: it waited ten minutes. The model sees what is still going.`,
+				)
+		} catch {
+			// Work that cannot be read never holds a goal.
+		}
+		runningWorkHeldRef.current = held
+		return held
+	}
+
+	// Only while a goal round is held for running work: wake the goal driver when
+	// the last piece ends or the wait runs out. A job or workflow run that ends
+	// tells the session at once (`onWorkEnd`); running agents offer no end event,
+	// so a one-second look stays as the fallback for them and for the bound.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the look reads the live session through refs; only a new session or a change of waiting restarts it.
+	useEffect(() => {
+		if (!goalWaitsForWork || !session?.outstandingWork) return
+		const look = () => {
+			const sessionId = scopeRef.current?.sessionId
+			if (!sessionId || !goalActivation.get(sessionId)) {
+				// The goal went away while it waited: nothing is waiting any more.
+				runningWorkHoldRef.current.reset()
+				runningWorkHeldRef.current = false
+				wakeGoalDriver()
+				return
+			}
+			const before = runningWorkHeldRef.current
+			if (readRunningWork() !== before) wakeGoalDriver()
+		}
+		const every =
+			goalHold?.every ??
+			((fn: () => void, ms: number) => {
+				const timer = setInterval(fn, ms)
+				return () => clearInterval(timer)
+			})
+		const stopLooking = every(look, 1_000)
+		const stopListening = session.onWorkEnd?.(look)
+		return () => {
+			stopLooking()
+			stopListening?.()
+		}
+	}, [session, goalWaitsForWork, wakeGoalDriver])
 
 	// Keep the footer on the same durable goal record the driver mutates. A ref
 	// alone cannot repaint React, so every goal mutation bumps goalDriveVersion;
@@ -17937,14 +18292,23 @@ function AppBody({
 		// A failed fork/edit can close its mutation boundary while the screen stays
 		// idle, so no other dependency would necessarily re-run this driver.
 		void conversationMutation
-		if (admissionBlocked('goal', roundGateFacts()) !== null) return
+		if (admissionBlocked('goal', { ...roundGateFacts(), runningWork: false }) !== null) return
 		const durableSessions = sessionsRef.current
 		const scope = scopeRef.current
 		if (!durableSessions || !scope || !conversationMaterializedRef.current) return
 		const generation = conversationGenRef.current
 		const sessionId = scope.sessionId
 		const armed = goalActivation.get(sessionId)
-		if (!armed) return
+		if (!armed) {
+			runningWorkHoldRef.current.reset()
+			runningWorkHeldRef.current = false
+			setGoalWaitsForWork(false)
+			return
+		}
+		// A goal round wants to start: wait for running work, at most ten minutes.
+		const waiting = readRunningWork()
+		setGoalWaitsForWork(waiting)
+		if (waiting) return
 
 		goalDriveInFlightRef.current = true
 		void (async () => {
@@ -17988,6 +18352,7 @@ function AppBody({
 			}
 		})()
 	}, [
+		shellRunning,
 		enqueueQueued,
 		goalActivation,
 		goalDriveVersion,
@@ -18046,6 +18411,7 @@ function AppBody({
 			hooksAsked: deferred.hooked === true,
 		})
 	}, [
+		shellRunning,
 		state,
 		phase,
 		queued,
@@ -18093,6 +18459,7 @@ function AppBody({
 		}
 		void runTurn(next)
 	}, [
+		shellRunning,
 		state,
 		phase,
 		queued,
@@ -18172,9 +18539,7 @@ function AppBody({
 			mode: () => permissionModeRef.current,
 			state: () =>
 				// A question card waits on the person the same way an approval does.
-				permissionResolveRef.current ||
-				questionDialogRef.current !== null ||
-				choicePickerRef.current?.kind === 'user-question'
+				permissionResolveRef.current || questionDialogRef.current !== null
 					? 'awaiting-permission'
 					: stateRef.current === 'idle'
 						? 'idle'
@@ -18244,7 +18609,7 @@ function AppBody({
 						agents: subagents,
 						runs: workflowRuns,
 						members: teamSnap.members,
-						jobs: backgroundJobs,
+						jobs: listedJobs(backgroundJobs, bgNow),
 						asks: (permissionAsksRef.current?.values() ?? []).flatMap((pending) => {
 							const asked = reviewSource(pending.source, scopeRef.current?.sessionId)
 							return asked && pending.toolCalls[0] ? [askOf(asked, pending.toolCalls[0])] : []
@@ -18257,7 +18622,17 @@ function AppBody({
 		return () => {
 			cancelled = true
 		}
-	}, [subagents, workflowRuns, teamSnap, jobSnapshot, session, railNow, asksVersion, hostOpened])
+	}, [
+		subagents,
+		workflowRuns,
+		teamSnap,
+		jobSnapshot,
+		bgNow,
+		session,
+		railNow,
+		asksVersion,
+		hostOpened,
+	])
 	// The session's own line for its row: the question it waits on, else the last line of its latest reply.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `messages` and the question are what move; the line is read from them.
 	useEffect(() => {
@@ -18267,9 +18642,7 @@ function AppBody({
 			if (cancelled) return
 			agentFeedRef.current ??= createAgentFeed({ publish: () => peersRef.current?.publish() })
 			const reply = [...messages].reverse().find((m) => m.role === 'assistant' && !m.pending)
-			const asked =
-				questionDialog?.question.question ??
-				(choicePicker?.kind === 'user-question' ? choicePicker.title : undefined)
+			const asked = questionDialog?.question.question
 			agentFeedRef.current.setDetail(
 				sessionDetailLine({
 					...(asked ? { question: asked } : {}),
@@ -18311,6 +18684,7 @@ function AppBody({
 				generation,
 			})
 	}, [
+		shellRunning,
 		phase,
 		state,
 		peerVersion,
@@ -18347,6 +18721,7 @@ function AppBody({
 			generation: conversationGenRef.current,
 		})
 	}, [
+		shellRunning,
 		phase,
 		state,
 		noticeVersion,
@@ -18924,8 +19299,19 @@ function AppBody({
 					setJobSurface(null)
 					return
 				}
-				const entries = backgroundRows(backgroundJobs, subagentsRef.current, timerSnapshot)
-				const selectedId = shellView.detailKey ?? shellView.selectedKey ?? entries[0]?.key
+				const entries = listedBackgroundRows(
+					backgroundJobs,
+					subagentsRef.current,
+					timerSnapshot,
+					Date.now(),
+					shellView.detailKey,
+				)
+				// A selected row that has left the list is not a selection: the panel draws the first row listed, so keys act on that one.
+				const selectedId =
+					shellView.detailKey ??
+					(entries.some((entry) => entry.key === shellView.selectedKey)
+						? shellView.selectedKey
+						: entries[0]?.key)
 				const selectedEntry = entries.find((entry) => entry.key === selectedId)
 				if (shellView.detailKey) {
 					// Detail: ← goes back to the list; esc, enter and space close the dialog.
@@ -18952,7 +19338,12 @@ function AppBody({
 							if (!current || current.ownerSession !== shellView.ownerSession) return
 							const left = scheduler.list()
 							setTimerSnapshot(left)
-							const remaining = backgroundRows(backgroundJobs, subagentsRef.current, left)
+							const remaining = listedBackgroundRows(
+								backgroundJobs,
+								subagentsRef.current,
+								left,
+								Date.now(),
+							)
 							setJobSurface({
 								...current,
 								detailKey: null,
@@ -19700,11 +20091,6 @@ function AppBody({
 							// An unwritable record costs one more question.
 						}
 					}
-					// Esc leaves the question unanswered and the turn running; the
-					// tool tells the model so. Ctrl+C is the operator saying stop.
-					if (picker.kind === 'user-question') {
-						resolveQuestion({ kind: key.escape ? 'skip' : 'abort' })
-					}
 					return
 				}
 				if (
@@ -19969,6 +20355,12 @@ function AppBody({
 				takeAllPendingIntoBox()
 			)
 				return
+			// Esc stops a running `!` command: its row says it was stopped and no
+			// turn follows. Messages typed meanwhile stay queued.
+			if (key.escape && !vimOwnsEscapeRef.current && shellRunRef.current) {
+				shellRunRef.current.abort()
+				return
+			}
 			// Esc interrupts the running turn. Its pending steer can start a fresh
 			// turn, while a next-turn queue remains visible for the operator.
 			if (
@@ -20000,6 +20392,11 @@ function AppBody({
 				return
 			}
 			if (isAction('app:interrupt', input, key) && composerSearchingRef.current) return
+			if (isAction('app:interrupt', input, key) && shellRunRef.current) {
+				// A `!` command is running: Ctrl+C stops it, as Esc does.
+				shellRunRef.current.abort()
+				return
+			}
 			if (isAction('app:interrupt', input, key)) {
 				// A turn is running → first Ctrl+C interrupts it, not exits.
 				// Drops the ref, so a second Ctrl+C arms exit instead of re-aborting
@@ -20825,9 +21222,7 @@ function AppBody({
 											: {})}
 										{...(choicePicker.kind === 'account' ? { hints: ACCOUNT_PICKER_HINTS } : {})}
 										options={filterChoiceOptions(choicePicker.options, choiceQuery)}
-										describeSelected={
-											choicePicker.kind === 'user-question' || choicePicker.kind === 'peers-network'
-										}
+										describeSelected={choicePicker.kind === 'peers-network'}
 										query={choicePickerSearchable(choicePicker) ? choiceQuery : undefined}
 										selected={selectedChoice}
 										windowSize={
@@ -21020,6 +21415,7 @@ function AppBody({
 											setComposerDraft((draft) => (draft?.token === token ? null : draft))
 										}
 										onDraftPresenceChange={setComposerHasDraft}
+										onDraftContent={onDraftContent}
 										onShellModeChange={setComposerShell}
 										editorMode={editorMode}
 										onVimModeChange={setVimIndicator}
@@ -21130,7 +21526,7 @@ function AppBody({
 							hypermode={hypermode}
 							fast={fastMode}
 							goal={statusGoal}
-							state={state}
+							state={shellRunning && state === 'idle' ? 'tool' : state}
 							hint={statusHint}
 							hintDim={exitHint !== null}
 							notice={
@@ -21310,7 +21706,13 @@ function AppBody({
 					) : null}
 					{jobSurface && permission === null && scheduleReviewPrompt === null ? (
 						<BackgroundJobsPanel
-							entries={backgroundRows(backgroundJobs, subagents, timerSnapshot)}
+							entries={listedBackgroundRows(
+								backgroundJobs,
+								subagents,
+								timerSnapshot,
+								bgNow,
+								jobSurface.detailKey,
+							)}
 							selectedKey={jobSurface.selectedKey}
 							detailKey={jobSurface.detailKey}
 							tailOffset={jobSurface.tailOffset}
@@ -21432,11 +21834,6 @@ function endsTurnOnNo(pending: PendingPermission): boolean {
 	return pending.perCall === true && pending.batchOnly !== true && pending.screenConsent !== true
 }
 
-/** The label the operator saw for the option id they chose. */
-function labelOfOption(question: UserQuestion, optionId: string): string {
-	return question.options.find((option) => option.id === optionId)?.label ?? optionId
-}
-
 /** A run that is not going and was not saved before resuming was possible can be picked up again. */
 function canResumeRun(run: WorkflowRunView): boolean {
 	return run.status !== 'running' && run.resumable !== 'legacy'
@@ -21528,13 +21925,24 @@ async function memoryReport(
 ): Promise<{ readonly text: string; readonly failed?: true }> {
 	const curated = renderMemoryReport(readMemory(undefined, cwd), { cwd })
 	const stored = session?.storedMemoryIndex
-	if (!stored) return { text: curated }
+	// Claims waiting for a small model are said once, at the end of the report.
+	let waiting: string | undefined
+	try {
+		const held = await session?.memoryWaiting?.()
+		if (held) waiting = renderWaitingClaims(held.count, held.reason)
+	} catch {
+		// A status line is never worth failing the report.
+	}
+	const withWaiting = (text: string): string => (waiting ? `${text}\n\n${waiting}` : text)
+	if (!stored) return { text: withWaiting(curated) }
 	try {
 		const { directory, index, derived } = await stored()
 		const section = renderStoredMemorySection(directory, index, derived)
-		if (!section) return { text: curated }
+		if (!section) return { text: withWaiting(curated) }
 		return {
-			text: curated.startsWith('No saved memory.') ? section : `${section}\n\n${curated}`,
+			text: withWaiting(
+				curated.startsWith('No saved memory.') ? section : `${section}\n\n${curated}`,
+			),
 		}
 	} catch (err) {
 		return {

@@ -946,6 +946,15 @@ export class AgentManager {
 				childConfig.toolResultGuardrails = inheritedScreens
 			}
 
+			// The parent's hook manager, for the same reason as the screens: a
+			// child's `configBuilder` cannot forward what it was never told about.
+			const inheritedPlugins =
+				(options.configOverrides as { pluginManager?: unknown } | undefined)?.pluginManager ??
+				context.pluginManager
+			if (inheritedPlugins !== undefined) {
+				;(childConfig as { pluginManager?: unknown }).pluginManager = inheritedPlugins
+			}
+
 			// A child of its own reader record over the family's authored ledger, so
 			// what the parent wrote is still "this session's" to a child that runs
 			// it, while what the child has read stays its own and a write by a

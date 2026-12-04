@@ -164,6 +164,7 @@ function buildCtx(opts: {
 		// A simple iteration cap, so a missing stop condition surfaces as the
 		// cap rather than an infinite loop.
 		guard: {
+			budgetLeft: () => ({}),
 			beforeIteration: () => ({
 				shouldStop: iteration >= maxIterations,
 				forceFinalize: false,

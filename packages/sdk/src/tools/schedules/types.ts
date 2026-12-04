@@ -358,6 +358,35 @@ export interface ScheduleToolHost {
 	 * `create`.
 	 */
 	update?(preview: ScheduleJobPreview): Promise<{ readonly name: string; readonly note?: string }>
+	/**
+	 * Leave a note for the job's next run: information from the person, kept
+	 * beside the job and read as quoted data by the run that starts next. A
+	 * note cannot change the prompt, the permissions, the script or the
+	 * limits, so it needs no confirmation. Throws with a message when the
+	 * text is refused or the job already holds its most notes. The tool
+	 * offers the `note` action only when a host has all three of `addNote`,
+	 * `listNotes` and `removeNote`.
+	 */
+	addNote?(
+		job: string,
+		text: string,
+		options: { readonly sticky: boolean },
+	): Promise<ScheduleNoteSummary>
+	/** The notes waiting for a job's next run, oldest first. */
+	listNotes?(job: string): Promise<readonly ScheduleNoteSummary[]>
+	/** Take one note back by id (or a unique prefix). Returns it, or undefined when none matches. */
+	removeNote?(job: string, noteId: string): Promise<ScheduleNoteSummary | undefined>
+}
+
+/** A note waiting for a job's next run. */
+export interface ScheduleNoteSummary {
+	readonly id: string
+	/** The job's name. */
+	readonly job: string
+	readonly text: string
+	readonly at: string
+	/** Kept after a run reads it, until the person removes it. */
+	readonly sticky: boolean
 }
 
 /**
@@ -451,4 +480,37 @@ export interface SelfPacedHost {
 	}
 	/** End the self-paced loop that is waiting for a wake-up. Returns how many ended. */
 	stop(): number
+}
+
+/** What a scheduled run may ask to change about its own job. Every field left out stays as it is. */
+export interface ScheduleSelfChanges {
+	readonly prompt?: string
+	/** Schedule words: `every 30m`, `0 9 * * 1-5`, `at 09:00`. */
+	readonly when?: string
+	readonly budget?: {
+		readonly maxIterations?: number
+		readonly tokenBudget?: number
+		readonly timeoutMs?: number
+	}
+}
+
+/**
+ * The host side of `schedule_self`, bound to one scheduled run and its own
+ * job. There is no job argument anywhere: the run cannot name another job.
+ * None of these writes the job's confirmed fields.
+ */
+export interface ScheduleSelfHost {
+	/** Leave a note for the job's next run. Throws with a message when it is refused. */
+	note(text: string): Promise<{ readonly id: string }>
+	/** Pause the job, recorded as done by the run. */
+	pause(reason: string): Promise<{ readonly alreadyPaused: boolean }>
+	/**
+	 * File a proposed edit beside the job, with the run's id and the reason.
+	 * It changes nothing until a person accepts it. Throws with a message when
+	 * the proposal is refused.
+	 */
+	propose(request: {
+		readonly changes: ScheduleSelfChanges
+		readonly reason: string
+	}): Promise<{ readonly id: string }>
 }

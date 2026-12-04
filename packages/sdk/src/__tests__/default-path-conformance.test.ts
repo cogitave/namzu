@@ -165,6 +165,7 @@ function harness(opts: { decision: HITLResumeDecision; turns: unknown[] }) {
 		resumeHandler: async () => opts.decision,
 		verificationGate: new AuthorizationGate(CLI_GATE, log),
 		guard: {
+			budgetLeft: () => ({}),
 			beforeIteration: () => ({
 				shouldStop: iteration >= 4,
 				forceFinalize: false,

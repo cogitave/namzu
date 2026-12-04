@@ -4,11 +4,11 @@
 // research/composer-popups-20261009/ and are looked at, not asserted.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test --test-concurrency=1 e2e/composer-popups.test.mjs
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, pictureFromBase64, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/composer-popups-20261009");
@@ -39,12 +39,12 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
  * page.screenshot crops the zoomed page to its unzoomed size, which would hide the right edge.
  */
 async function shot(w, name) {
-	mkdirSync(SHOTS, { recursive: true });
-	const png = await w.app.evaluate(async ({ BrowserWindow }) => {
-		const [win] = BrowserWindow.getAllWindows();
-		return (await win.webContents.capturePage()).toPNG().toString("base64");
-	});
-	writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(png, "base64"));
+	await pictureFromBase64(join(SHOTS, `${name}.png`), () =>
+		w.app.evaluate(async ({ BrowserWindow }) => {
+			const [win] = BrowserWindow.getAllWindows();
+			return (await win.webContents.capturePage()).toPNG().toString("base64");
+		}),
+	);
 }
 
 async function setAppearance(w, value) {
@@ -302,15 +302,22 @@ flow("a popup left open while the window shrinks and zooms moves back inside it"
 	}
 });
 
-flow("every popup of a conversation's composer stays inside the window", async (w) => {
-	await send(w, "hello");
-	await expect(w.page.getByText("Hello there.")).toBeVisible({ timeout: T });
-	await sweep(
-		w,
-		POPUPS.filter((popup) => popup.name !== "project"),
-		"conversation",
-	);
-});
+// The turn runs on the API-key route, which refuses function tools together with reasoning on the
+// gpt-5.6 family before sending (the real API answers that pair with a 400), so this flow talks to
+// a model that takes the pair.
+flow(
+	"every popup of a conversation's composer stays inside the window",
+	async (w) => {
+		await send(w, "hello");
+		await expect(w.page.getByText("Hello there.")).toBeVisible({ timeout: T });
+		await sweep(
+			w,
+			POPUPS.filter((popup) => popup.name !== "project"),
+			"conversation",
+		);
+	},
+	{ model: "gpt-6-luna" },
+);
 
 flow("every popup of a Pal's composer stays inside the window", async (w) => {
 	await expect(async () => {

@@ -170,6 +170,8 @@ const MONITOR_WEBSOCKET_NOT_SUPPORTED =
 export function createMonitorTool(options: MonitorToolOptions = {}) {
 	return defineTool({
 		name: MONITOR_TOOL_NAME,
+		discoveryHint:
+			'Watch a command and hear each output line as it prints, while you keep working, instead of polling',
 		description: MONITOR_DESCRIPTION,
 		inputSchema,
 		category: 'shell',

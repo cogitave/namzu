@@ -27,6 +27,49 @@ import type { SubSessionKind } from './sub-session.js'
 import type { LiveTurnSettlement, Origin, TurnBudgetBinding, TurnConfigSnapshot } from './turn.js'
 
 /**
+ * Where a request's start differs from the previous request of its
+ * conversation, without any of its content. A provider cache reads a request
+ * from its start (model, tools, system text, then each message), so the first
+ * thing that moved is where the cache can no longer be read.
+ *
+ * Every field is a hash; none can be turned back into text.
+ */
+export interface RequestPrefixDigest {
+	/** Hash of the model name. */
+	model: string
+	/** Hash of the tools as sent, in order. */
+	tools: string
+	/** Hash of the leading system messages. */
+	system: string
+	/** Hash of the settings that are not part of the start but can still move a cache (effort, speed, tool choice). */
+	params: string
+	/** One 6-character hash per message after the leading system run, in order, concatenated. */
+	items: string
+	/**
+	 * What the driver reports it sent after the backend's refusals, when it reports it:
+	 * whether a cache key and a session header named the conversation, and whether the
+	 * backend's refusal of the `developer` role is in force (true on every request made
+	 * under it, whether or not that request had guidance). Absent for a driver that does
+	 * not say; never assumed from what was asked for.
+	 */
+	cacheKey?: boolean
+	sessionHeader?: boolean
+	developerRefused?: boolean
+	/**
+	 * Which of the above moved since the previous request of this conversation in this
+	 * process (`wire` is the three reported fields together). Absent for the first request
+	 * of the process, including the first after a restart or resume: there is nothing to compare with.
+	 */
+	changed?: ('model' | 'tools' | 'system' | 'params' | 'wire')[]
+	/**
+	 * The index of the first earlier message that this request does not repeat in place
+	 * (the previous request's own request-only notes, which no request repeats, do not count).
+	 * Absent when every earlier message is still where it was.
+	 */
+	firstChangedItem?: number
+}
+
+/**
  * Live events of a session: the stream a host listens to while a turn runs.
  *
  * The model is session → turn → message. Every event names the session it
@@ -267,6 +310,13 @@ type CoreSessionEvent =
 			 * want to surface that the turn is running tight.
 			 */
 			reachedResetThreshold?: boolean
+			/** What started the pass, and how long it took from the decision to the swap. */
+			trigger?: 'auto' | 'manual' | 'idle' | 'prepared'
+			durationMs?: number
+			/** True when a summary written ahead of time was installed at once. */
+			precomputed?: boolean
+			/** `cache_expired`: a turn that started after the provider's prompt cache lapsed installed a summary written earlier. */
+			cause?: 'cache_expired'
 	  }
 	/**
 	 * Oversized tool results were emptied instead of the history being
@@ -956,6 +1006,12 @@ type CoreSessionEvent =
 			 * shows it should do so quietly; a miss after an edit is ordinary.
 			 */
 			cacheMiss?: { reason: string; missedTokens?: number }
+			/**
+			 * What this request's start was, as hashes, and what moved since the
+			 * request before it: the record that says where a fall in the cached
+			 * share began. Optional; an older reader ignores it.
+			 */
+			requestPrefix?: RequestPrefixDigest
 			/**
 			 * How large the CONTEXT is right now, and how large it may get.
 			 *

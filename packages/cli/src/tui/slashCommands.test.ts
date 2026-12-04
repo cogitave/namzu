@@ -2190,3 +2190,11 @@ describe('/resume, /copy and /cost arguments', () => {
 		expect(JSON.stringify(out)).toContain('This conversation')
 	})
 })
+
+it('/keybindings asks the screen to open the shortcuts file and refuses arguments', () => {
+	expect(runSlash('/keybindings', context())).toEqual({ kind: 'keybindings' })
+	expect(runSlash('/keybindings now', context())).toMatchObject({
+		kind: 'message',
+		content: 'Usage: /keybindings',
+	})
+})

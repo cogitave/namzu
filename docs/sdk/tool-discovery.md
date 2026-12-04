@@ -61,6 +61,20 @@ deferred tools exist; a runtime override cannot defer or suspend it. Either
 invalid setup fails before the model request, instead of leaving discovery
 without an executable search tool.
 
+A tool can declare `discoveryHint: string` (on `ToolDefinition` and
+`defineTool`), one line of at most 100 characters that says what a deferred tool
+is for and when to use it. The catalogue under `<deferred_tools>` and the
+near-miss list of `search_tools` show it in place of the first sentence of the
+description, which can be cut before the part that says when to use the tool;
+a tool without one keeps the first-sentence rule. A longer hint is cut at 100
+characters with an ellipsis.
+
+The tools array keeps its cached prefix across a load: the tools loaded from
+the start keep their place, and tools loaded on request follow them in the
+order they were loaded. The order is read from the loads recorded in the
+history (and carried through a compaction summary), so it is the same on the
+next turn, after a compaction and after a resume.
+
 A tool can declare `loadsWith: readonly string[]` (on `ToolDefinition` and
 `defineTool`), the names of tools that are needed right after it. When
 `search_tools` loads such a tool it loads those companions in the same call,
@@ -210,15 +224,24 @@ handles and host composition.
 Desktop host, Pal sessions) with `toolLoading: 'deferred'` unless the caller
 passes `'eager'`. Only a resident set sends its schema on every request:
 `read`, `glob`, `grep`, `write`, `edit`, `bash`, `job` and `wait_for_job` (the
-bash description sends the model to both), `skill`, `search_tools`, the
-delegation tool `Agent`, `ask_user_question` and `session_cost` (a cost
-question is short, and a search first would double it). Everything else,
+bash description sends the model to both; a host that a background job's end
+can wake, the terminal and Desktop, defers `wait_for_job` and keeps the rest,
+see [Waiting for one](../cli/background-jobs.md#waiting-for-one)), `skill`, `search_tools`, the
+delegation tool `Agent` and `ask_user_question`. Everything else,
 including web search and fetch, conversation search and read, the memory and
 task tools, the workflow and coordinator tools, `browser`,
 `browser_act`, `computer_use`, `code_analysis`, `monitor` and every MCP tool
 (unless its server sets `alwaysLoad: true`, see [tool servers](../cli/mcp-servers.md#tool-search)),
 is listed in the system prompt under `<deferred_tools>` with its name and a
 one-line purpose, and its schema arrives through `search_tools`.
+
+`session_cost` is deferred: a model asks what a conversation has cost rarely,
+and the person has `/cost`, `namzu cost`, the status line and the Desktop ring.
+Its catalogue line says it answers what this conversation has cost.
+
+The prompt carries one more sentence for a deferring session: when the step in
+front of the model matches a catalogue line and that tool is not loaded, it
+loads the tool as its next step, even if another route would also work.
 
 A call to a deferred tool before it is loaded is refused with one short
 result, `Tool "<name>" is not loaded yet. Call search_tools with its exact

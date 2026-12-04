@@ -275,6 +275,9 @@ import { terminalFolder } from './terminal-env.js'
 import type { FolderTrustGuard } from './trusted-folders.js'
 import { readUnreadFile, writeUnreadFile } from './unread-file.js'
 
+/** The engine's answer to a load of a conversation it already holds on this connection. */
+const ENGINE_ALREADY_OPEN = 'is already open or being loaded on this connection'
+
 interface PendingMessage {
 	id: string
 	prompt: string
@@ -5159,7 +5162,12 @@ export class Operator {
 		},
 	): Promise<void> {
 		if (!session.needsLoad) return
+		// One load per conversation in flight: a second caller joins the first one's promise. The
+		// check comes before the folder read, which takes real time, and again after it, because the
+		// load that was running when this caller arrived may have finished while it waited.
+		if (session.reattaching) return await session.reattaching
 		await this.assertSettingsUnchanged(this.project(session.view.projectId))
+		if (!session.needsLoad) return
 		if (session.reattaching) return await session.reattaching
 		const project = this.project(session.view.projectId)
 		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
@@ -5191,10 +5199,16 @@ export class Operator {
 			if (session.hasPrompted) {
 				await this.restoreConversationHistory(session)
 				stillOwned()
-				await client.request('session/load', {
-					sessionId: session.runtimeSessionId,
-					cwd: project.view.path,
-				})
+				try {
+					await client.request('session/load', {
+						sessionId: session.runtimeSessionId,
+						cwd: project.view.path,
+					})
+				} catch (error) {
+					// The engine already holds this conversation on this connection: it is open, which
+					// is what the load was for.
+					if (!(error instanceof Error && error.message.includes(ENGINE_ALREADY_OPEN))) throw error
+				}
 			} else {
 				// A never-started session has no durable CLI history to load. Keep
 				// its UI/draft owner and create only its replacement runtime slot.
@@ -5763,6 +5777,7 @@ export class Operator {
 		return projectDraftOwner(ownerId)?.projectId ?? this.draftSession(ownerId).view.projectId
 	}
 	attachments(ownerId: string): AttachmentView[] {
+		if (this.releasedWhileClosing(ownerId)) return []
 		// A conversation the host has not opened yet has no draft files to list.
 		if (
 			typeof ownerId === 'string' &&
@@ -6841,7 +6856,23 @@ export class Operator {
 		}
 		return owner
 	}
+	/**
+	 * Whether the host still holds what a draft owner id names. Once the app is closing, main lets
+	 * go of its projects and conversations while the windows are still up; a window that connected
+	 * a project a moment before still asks for its draft, message settings and files, and those
+	 * reads are answered empty rather than refused. Outside closing the check never applies: an
+	 * owner the host does not know is refused as before.
+	 */
+	private releasedWhileClosing(ownerId: string): boolean {
+		if (!this.closing || typeof ownerId !== 'string') return false
+		const projectOwner = projectDraftOwner(ownerId)
+		if (!projectOwner) return !this.conversations.has(ownerId)
+		return (
+			!this.projects.has(projectOwner.projectId) && !this.unconnectedProject(projectOwner.projectId)
+		)
+	}
 	draft(sessionId: string): string {
+		if (this.releasedWhileClosing(sessionId)) return ''
 		return this.draftOwner(sessionId).draft
 	}
 	/**
@@ -6880,6 +6911,7 @@ export class Operator {
 		})
 	}
 	draftSettings(ownerId: string): DraftSettings {
+		if (this.releasedWhileClosing(ownerId)) return {}
 		const value = this.draftOwner(ownerId).draftSettings
 		const choice = value?.choice ?? this.startingChoice(ownerId)
 		return value || choice

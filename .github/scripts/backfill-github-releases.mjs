@@ -148,7 +148,7 @@ for (const tag of missing) {
 		continue
 	}
 
-	const link = `https://github.com/cogitave/namzu/blob/${encodeURIComponent(tag)}/${dir}/CHANGELOG.md`
+	const link = `https://github.com/bahadirarda/namzu/blob/${encodeURIComponent(tag)}/${dir}/CHANGELOG.md`
 	const body = entry.length > BODY_LIMIT ? summarize(entry, link) : entry
 	const note = entry.length > BODY_LIMIT ? `summarized from ${entry.length} chars` : 'verbatim'
 

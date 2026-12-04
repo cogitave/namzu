@@ -29,7 +29,7 @@ The kernel.
 
 * [Native structured output](native-structured-output.md) - Query response schemas, local validation and bounded correction.
 * [Native provider admission](native-provider-capabilities.md) - Explicit driver support and fallback route checks.
-* [Prompt cache routing](prompt-cache-routing.md) - The conversation cache key and the opening bytes the subscription route keeps identical between requests.
+* [Prompt cache routing and prefix stability](prompt-cache-routing.md) - The conversation cache key, what every request keeps from the one before, the subscription shape fallback and the per-request prefix digest.
 
 * [Structured output review](structured-output-review.md) - Parsed-result validation, bounded corrections and checkpoint recovery.
 * [Tool call budgets](tool-call-budget.md) - Durable per-turn admissions, batch limits and recovery accounting.
@@ -149,6 +149,7 @@ The kernel.
 * [MCP protocol eras](mcp-protocol-eras.md) - The era model behind MCP negotiation, the single-round-trip legacy handshake across four versions, and why there is no waterfall.
 * [MCP content blocks](mcp-content-blocks.md) - Which tool-result content types reach the model, which protocol revision introduced each, and how audio, resource_link and embedded resources are represented.
 * [The MCP toolset](mcp-toolset.md) - mcpToolset(client, options): two live toolsets from a connected MCP server, with mcp__<server>__<rest> naming, deferred resource tools, and list_changed and reconnect updates.
+* [MCP over sandbox stdio](sandbox-stdio-mcp.md) - SandboxStdioTransport: an MCP server run inside a sandbox over Sandbox.openStdio, never on the host, with the framing, the bounds and the per-request effect barrier.
 
 * [Tool-result screening](tool-result-screening.md) - The registry boundary that judges a result before anything reads it, the four verdicts, what the two shipped screens decide and refuse to decide, and how a turn, a registry and the CLI each choose which ones apply.
 * [The web tools](web-tools.md) - web_fetch (url, prompt, offset), pages as markdown, the content extractor seam, the fifteen-minute page cache, redirects to another host handed back, and web_search's missing backend.

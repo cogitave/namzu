@@ -48,6 +48,12 @@ export function statusChip(job: ScheduleJobSummaryAnswer): Chip {
 					tone: 'warn',
 					title: 'What it watches changed too often, so it stopped itself.',
 				}
+			if (job.pausedBy === 'run')
+				return {
+					label: 'Paused by its own run',
+					tone: 'warn',
+					title: 'A run of this job stopped it from running again. Resume it when you are ready.',
+				}
 			return job.pausedBy === 'auto-failure-streak'
 				? {
 						label: 'Paused after failures',

@@ -21,7 +21,8 @@ export const KERNEL_PUBLIC_KEYS: readonly KernelPublicKey[] = COMPILED_KERNEL_KE
 /** The range of `desktopContract` this app accepts, both ends included. */
 export const KERNEL_CONTRACT_RANGE: readonly [number, number] = [1, 1]
 
-export const KERNEL_FEED_URL = 'https://github.com/cogitave/namzu/releases/download/kernel-latest/'
+export const KERNEL_FEED_URL =
+	'https://github.com/bahadirarda/namzu/releases/download/kernel-latest/'
 
 export const KERNEL_CHANNEL = 'latest'
 

@@ -45,11 +45,13 @@ export {
 	SHELL_HOOK_PASCAL_EVENT_NAMES,
 	SHELL_HOOKS_PLUGIN_ID,
 	shellHookIfMatches,
+	shellHookEntryLimitProblem,
 	shellHookIfProblem,
 	shellHookMatcherProblem,
 	shellHookMatches,
 	shellHookVerdict,
 } from './shell-hook.js'
+export { restrictHookVerdict } from './shell-hook-restrict.js'
 export {
 	assignedWithin,
 	isPluginFolderVariable,
@@ -79,6 +81,7 @@ export type {
 	ShellHookOnFailure,
 	ShellHookCall,
 	ShellHookInput,
+	ShellHookHandlerType,
 	ShellHookOptions,
 	ShellHookPathFilter,
 	ShellHookOutcome,

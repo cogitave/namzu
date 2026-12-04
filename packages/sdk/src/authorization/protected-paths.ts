@@ -96,6 +96,10 @@ export const PROTECTED_FILE_NAMES: readonly string[] = [
 	'maven-wrapper.properties',
 	'.devcontainer.json',
 	'pyrightconfig.json',
+	// The person's approval of a project's completion gates. A model that could
+	// write it would approve its own list, so it is asked about wherever the
+	// Namzu home is (a home not named `.namzu` is not covered by the folder name).
+	'goal-gate-approvals.json',
 	// A skill file declares hooks (shell commands run later, outside the bash
 	// prompt) and the tools it pre-approves, wherever the folder it sits in is.
 	'SKILL.md',

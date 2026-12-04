@@ -107,3 +107,16 @@ export function renderStoredMemorySection(
 	}
 	return sections.length > 0 ? sections.join('\n\n') : null
 }
+
+/**
+ * The line `/memory` shows while claims wait for a small model: how many, why
+ * nothing was written, and how to name one.
+ */
+export function renderWaitingClaims(count: number, reason: 'no side model' | 'main route'): string {
+	const claims = count === 1 ? '1 claim' : `${count} claims`
+	const why =
+		reason === 'no side model'
+			? 'no small model is set'
+			: 'the small model route would be the conversation’s own model'
+	return `${claims} learned in recent turns ${count === 1 ? 'is' : 'are'} waiting for a small model (${why}). Nothing is written from them until one is named: name one with the smallModel setting (a provider/model, also NAMZU_SMALL_MODEL), and they are curated on the next drain.`
+}

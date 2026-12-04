@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot } from "./harness.mjs";
 import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 90000;
@@ -17,7 +17,7 @@ const SIDE = process.env.DESK_OUT_SIDE === "before" ? "before" : "after";
 const after = SIDE === "after";
 const SHOTS = resolve(repoRoot, "research/desk-out-20261117");
 mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}-${SIDE}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}-${SIDE}.png`) });
 /** What only the new build promises. */
 const only = (check) => (after ? check() : undefined);
 
