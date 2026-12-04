@@ -1580,6 +1580,14 @@ export interface AgentSession {
 	 */
 	readonly sideModel?: SideModel
 	/**
+	 * Claims a turn learned that wait in the inbox because no small model can
+	 * be asked, and why; undefined when none wait. `/memory` says so. Absent
+	 * when `memory.curation` is off.
+	 */
+	readonly memoryWaiting?: () => Promise<
+		{ readonly count: number; readonly reason: 'no side model' | 'main route' } | undefined
+	>
+	/**
 	 * What the small model curated from a turn's learning, off the turn: one
 	 * line per change (`Remembered: …`, `Updated: …`, `Replaced: … → …`).
 	 * Absent when `memory.curation` is off.
@@ -7615,6 +7623,12 @@ export async function createAgentSession(
 		...(sideModel ? { sideModel } : {}),
 		...(curation
 			? {
+					memoryWaiting: async () => {
+						const reason = curation.waiting
+						if (reason === undefined) return undefined
+						const count = (await memoryInbox.pending()).length
+						return count > 0 ? { count, reason } : undefined
+					},
 					memoryCuration: {
 						subscribe: (listener: (lines: readonly string[]) => void) => {
 							curationListeners.add(listener)

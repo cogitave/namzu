@@ -1,4 +1,5 @@
 import {
+	type HookModuleCapability,
 	type PluginHookDefinition,
 	PluginLifecycleManager,
 	PluginRegistry,
@@ -190,8 +191,13 @@ export async function createCliPluginRuntime(
 	/** What a hook's stdin says about the session; each is read at every hook run. */
 	hookHost?: Pick<
 		ShellHookOptions,
-		'transcriptPath' | 'permissionMode' | 'judge' | 'mcpToolCall'
+		'transcriptPath' | 'permissionMode' | 'judge' | 'mcpToolCall' | 'execute' | 'restrictVerdicts'
 	> & {
+		/**
+		 * Capabilities of `$` a hooks module may not declare (a host that runs its tools in a
+		 * sandbox names the ones that reach the machine). Absent, nothing is refused.
+		 */
+		readonly refuseModuleCapabilities?: readonly HookModuleCapability[]
 		/** The session now, for the hooks the host fires itself (`file_changed`, `cwd_changed`). */
 		readonly sessionId?: () => string
 	},
@@ -236,7 +242,7 @@ export async function createCliPluginRuntime(
 	const settings = new PluginSettingsStore(userRoot)
 	const plugins = new PluginRegistry()
 	const skills = new SkillRegistry(log)
-	const { sessionId: currentSession, ...shellHost } = hookHost ?? {}
+	const { sessionId: currentSession, refuseModuleCapabilities, ...shellHost } = hookHost ?? {}
 	const hookActivity = createSessionHookActivity({
 		hooks,
 		cwd,
@@ -330,6 +336,9 @@ export async function createCliPluginRuntime(
 				entry: located.entry,
 				projectDir: cwd,
 				shell: shellOptions,
+				...(refuseModuleCapabilities !== undefined
+					? { refuseCapabilities: refuseModuleCapabilities }
+					: {}),
 				log,
 				onUnload: (why) => warningLines.push(`Plugin ${plugin.manifest.name}: ${why}`),
 			})
