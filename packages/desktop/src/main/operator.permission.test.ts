@@ -429,6 +429,8 @@ it('closes an open approval card the moment the reply is told to stop, not when 
 	await owner.cancel(session.id)
 	const thread = (await owner.openConversation(project.id, session.id)).thread
 	expect(thread).toMatchObject({ running: true, permissions: [] })
+	// The stop still remembers which call was waiting, so the closing line can say it never ran.
+	expect(thread?.unanswered?.calls.length).toBeGreaterThan(0)
 	// Answering a card the engine no longer waits on reaches nothing and says so.
 	expect(() => owner.respondPermission(session.id, review.id, { outcome: 'approve' })).toThrow(
 		'no longer pending',

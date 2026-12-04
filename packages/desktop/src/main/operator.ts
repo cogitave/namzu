@@ -7448,12 +7448,13 @@ export class Operator {
 		// screen would offer an answer to nothing, so it goes now, not when the reply settles.
 		this.withdrawPermissions(session)
 	}
-	/** Closes every open approval card of a conversation without sending an answer. */
+	/** Closes every open approval card of a conversation without sending an answer (a stopped reply). */
 	private withdrawPermissions(session: Conversation): void {
-		for (const id of [...session.permissions.keys()]) {
-			if (session.permissions.delete(id))
-				this.emit({ kind: 'permission-cleared', sessionId: session.view.id, requestId: id })
-		}
+		if (session.permissions.size === 0) return
+		session.permissions.clear()
+		// One notice for all of them, with no request named: the window reads that as the reply being
+		// stopped, so the turn's closing line still says which action waiting for an answer never ran.
+		this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 	}
 	/**
 	 * Runs a waiting message now. While a reply runs it is stopped and the message starts in its place;
