@@ -1,5 +1,28 @@
 # @namzu/cli
 
+## 63.2.1
+
+### Patch Changes
+
+- 0625d3b: The footer under the message box no longer ends its effort item with `· hypermode`. The mode is named once, on the message box's upper rule, as decided before; nothing a caller does has to change.
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [848ca33]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [f4e1f69]
+  - @namzu/openai@4.8.3
+  - @namzu/sdk@73.1.0
+  - @namzu/anthropic@7.2.2
+  - @namzu/browser@3.2.2
+  - @namzu/computer-use@4.7.1
+  - @namzu/deepseek@2.5.2
+  - @namzu/files@1.1.3
+  - @namzu/ollama@2.4.1
+  - @namzu/openrouter@3.3.1
+  - @namzu/sandbox@48.0.1
+  - @namzu/zen@5.2.1
+
 ## 63.2.0
 
 ### Minor Changes

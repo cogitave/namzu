@@ -1,5 +1,16 @@
 # @namzu/desktop
 
+## 0.8.20
+
+### Patch Changes
+
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [f4e1f69]
+  - @namzu/sdk@73.1.0
+  - @namzu/computer-use@4.7.1
+
 ## 0.8.19
 
 ### Patch Changes
