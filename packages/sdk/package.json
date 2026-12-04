@@ -82,7 +82,7 @@
 	},
 	"peerDependencies": {
 		"@opentelemetry/api": "^1.9.0",
-		"zod": "^4.1.0"
+		"zod": "^4.6.6"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",

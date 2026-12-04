@@ -11,7 +11,7 @@ pnpm add @namzu/ag-ui @namzu/sdk zod@^4
 ```
 
 `@namzu/ag-ui` 3.0 requires Node.js 20 or later, `@namzu/sdk >=48.0.0`,
-and `zod` 4.1 or later.
+and `zod` 4.6.6 or later.
 
 **Compatibility.** Use `@namzu/ag-ui` 2.x with SDK 45.1–47. Version 3.0
 expects `QueryParams.toolsets` from SDK 48; replace a `ToolRegistry` in your

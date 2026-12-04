@@ -203,7 +203,7 @@ capabilities, see [model prices](https://github.com/bahadirarda/namzu/blob/main/
 ## Requirements
 
 - `node` 20 or newer, in an ESM project.
-- Peers: `zod` `^4.1.0`, `@opentelemetry/api` `^1.9.0`.
+- Peers: `zod` `^4.6.6`, `@opentelemetry/api` `^1.9.0`.
 
 ## Status and versioning
 
