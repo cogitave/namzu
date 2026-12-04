@@ -149,6 +149,7 @@ import {
 	capabilityOptionsFromConfig,
 	hypermodeRefusal,
 	toolOptionsFromConfig,
+	waitOptionsFromHost,
 } from '../config/session-options.js'
 import { setUserConfigValue } from '../config/user-config.js'
 import { messageTimeNote, previousSentAt } from '../context/message-time.js'
@@ -7734,6 +7735,8 @@ function AppBody({
 							// The code index (on unless switched off) and opening pages, as the host table says
 							// for the terminal; laid over the resolver's value, never merged with it.
 							...toolOptionsFromConfig(activeCtx, HOSTS.terminal),
+							// A job's end wakes this session, so `wait_for_job` waits behind a search.
+							...waitOptionsFromHost(HOSTS.terminal),
 							rules: activeCtx.rules,
 							...(activeCtx.appendSystem ? { appendSystem: activeCtx.appendSystem } : {}),
 							...(activeCtx.replaceSystem ? { replaceSystem: activeCtx.replaceSystem } : {}),
