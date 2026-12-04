@@ -112,37 +112,112 @@ flow("a reconnect reads the open conversation again, so what main holds is what 
 	await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
 });
 
-flow("a read answered before events main sent earlier does not reorder or repeat the transcript", async (w) => {
-	await send(w, "Please answer first");
-	await expect(w.page.getByText("First reply text, long enough to arrive as several chunks of one answer.")).toHaveCount(1, { timeout: T });
-	await setMode(w, "hold");
-	await send(w, "Please answer second");
-	await expect.poll(() => wire(w, (x) => x.held.some(([, event]) => event.kind === "state" && event.running === false)), { timeout: T }).toBe(true);
-	// The window's read of the conversation is answered first, and the held events follow its answer.
-	await w.app.evaluate(({ ipcMain }) => {
-		const channel = "namzu:openConversation";
-		const original = ipcMain._invokeHandlers.get(channel);
-		ipcMain._invokeHandlers.set(channel, async (...args) => {
-			const answer = await original(...args);
-			// The reply is sent when this promise settles (a microtask); the held events go after it.
-			setImmediate(() => {
+flow(
+	"a read answered before events main sent after its snapshot does not reorder or repeat the transcript",
+	async (w) => {
+		// The window hears nothing of the first turn, so only a read of main can bring it up to date.
+		await setMode(w, "drop");
+		await send(w, "Please answer first");
+		await expect
+			.poll(() => wire(w, (x) => x.dropped.includes("state:stopped")), {
+				timeout: T,
+			})
+			.toBe(true);
+		await setMode(w, "hold");
+		// The window's read is answered with a snapshot taken now, but the answer itself is kept back
+		// until the test lets it go; everything main emits after the snapshot is held on the wire.
+		await w.app.evaluate(({ ipcMain }) => {
+			const channel = "namzu:openConversation";
+			const original = ipcMain._invokeHandlers.get(channel);
+			const wire = globalThis.__e2eWire;
+			ipcMain._invokeHandlers.set(channel, async (...args) => {
+				const answer = await original(...args);
 				ipcMain._invokeHandlers.set(channel, original);
-				const wire = globalThis.__e2eWire;
-				wire.mode = "pass";
-				const [send] = wire.raw;
-				for (const held of wire.held.splice(0)) send(...held);
-				wire.released = true;
+				wire.snapshotRevision = answer?.thread?.revision ?? null;
+				const gate = new Promise((resolve) => {
+					wire.releaseAnswer = resolve;
+				});
+				wire.snapshotTaken = true;
+				await gate;
+				// The reply is sent when this promise settles (a microtask); the held events go after it.
+				setImmediate(() => {
+					wire.mode = "pass";
+					const [send] = wire.raw;
+					for (const held of wire.held.splice(0)) send(...held);
+					wire.released = true;
+				});
+				return answer;
 			});
-			return answer;
 		});
-	});
-	await announceConnection(w);
-	await expect.poll(() => wire(w, (x) => x.released === true), { timeout: T }).toBe(true);
-	await expect(w.page.getByText("Second reply text, also long enough to arrive as several chunks.")).toHaveCount(1, { timeout: T });
-	await expect(w.page.getByText("First reply text, long enough to arrive as several chunks of one answer.")).toHaveCount(1);
-	await expect(w.page.getByRole("button", { name: "Stop reply" })).toHaveCount(0, { timeout: T });
-	const text = await transcriptText(w);
-	const order = ["Please answer first", "First reply text", "Please answer second", "Second reply text"].map((part) => text.indexOf(part));
-	assert.ok(order.every((at) => at >= 0), `every row is drawn: ${JSON.stringify(order)}`);
-	assert.deepEqual([...order].sort((a, b) => a - b), order, "the rows keep the order main sent them in");
-});
+		await announceConnection(w);
+		await expect
+			.poll(() => wire(w, (x) => x.snapshotTaken === true), { timeout: T })
+			.toBe(true);
+		// The second turn runs entirely after the snapshot.
+		await send(w, "Please answer second");
+		await expect
+			.poll(
+				() =>
+					wire(w, (x) =>
+						x.held.some(
+							([, event]) => event.kind === "state" && event.running === false,
+						),
+					),
+				{ timeout: T },
+			)
+			.toBe(true);
+		const lowest = await wire(w, (x) =>
+			Math.min(
+				...x.held.map(
+					([, event]) => event.revision ?? Number.POSITIVE_INFINITY,
+				),
+			),
+		);
+		const snapshotRevision = await wire(w, (x) => x.snapshotRevision);
+		assert.ok(
+			Number.isFinite(snapshotRevision) && lowest > snapshotRevision,
+			`every held event is above the snapshot (${lowest} > ${snapshotRevision})`,
+		);
+		assert.equal(
+			await w.page.getByText("Second reply text").count(),
+			0,
+			"the window has not drawn what came after the snapshot",
+		);
+		// Now the reply goes out first and the held events follow it.
+		await w.app.evaluate(() => globalThis.__e2eWire.releaseAnswer());
+		await expect
+			.poll(() => wire(w, (x) => x.released === true), { timeout: T })
+			.toBe(true);
+		await expect(
+			w.page.getByText(
+				"Second reply text, also long enough to arrive as several chunks.",
+			),
+		).toHaveCount(1, { timeout: T });
+		await expect(
+			w.page.getByText(
+				"First reply text, long enough to arrive as several chunks of one answer.",
+			),
+		).toHaveCount(1);
+		await expect(
+			w.page.getByRole("button", { name: "Stop reply" }),
+		).toHaveCount(0, { timeout: T });
+		const text = await transcriptText(w);
+		const order = [
+			"Please answer first",
+			"First reply text",
+			"Please answer second",
+			"Second reply text",
+		].map((part) => text.indexOf(part));
+		assert.ok(
+			order.every((at) => at >= 0),
+			`every row is drawn: ${JSON.stringify(order)}`,
+		);
+		assert.deepEqual(
+			[...order].sort((a, b) => a - b),
+			order,
+			"the rows keep the order main sent them in",
+		);
+		for (const part of ["Please answer first", "First reply text", "Please answer second", "Second reply text"])
+			assert.equal(text.split(part).length - 1, 1, `${part} is drawn once`);
+	},
+);

@@ -141,6 +141,7 @@ import {
 	lostConnectionText,
 	providerName,
 } from './friendly-errors.js'
+import { type GapRetry, createGapRetry } from './gap-retry.js'
 import { pickAgentTab } from './handoff-card-model.js'
 import { type EngineSurface, type EngineSurfaceControl, engineLabel } from './harness-picker.js'
 import {
@@ -2470,6 +2471,8 @@ export function App({
 				.catch(() => {})
 				.finally(() => {
 					reconciling.current.delete(id)
+					// The snapshot may lag the held events: read again, a few times, while the gap is open.
+					gapRetryRef.current?.afterRead(id)
 				})
 			return true
 		},
@@ -2477,10 +2480,24 @@ export function App({
 	)
 	const reconcileRef = useRef(reconcileThread)
 	reconcileRef.current = reconcileThread
+	const gapRetryRef = useRef<GapRetry | null>(null)
+	if (!gapRetryRef.current) {
+		gapRetryRef.current = createGapRetry({
+			gapOpen: (id) => !removedConversations.current.has(id) && hasGap(threadsRef.current[id]),
+			read: (id) => reconcileRef.current(id),
+		})
+	}
+	useEffect(() => {
+		const retry = gapRetryRef.current
+		return () => {
+			for (const id of Object.keys(threadsRef.current)) retry?.stop(id)
+		}
+	}, [])
 	useEffect(() => {
 		for (const [id, thread] of Object.entries(threads)) {
 			if (!hasGap(thread)) {
 				reconcileMark.current.delete(id)
+				gapRetryRef.current?.stop(id)
 				continue
 			}
 			const mark = `${thread.revision}:${thread.held?.map((item) => item.revision).join(',')}`

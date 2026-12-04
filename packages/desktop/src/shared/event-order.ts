@@ -7,7 +7,7 @@ import type { DesktopEvent } from './protocol.js'
  * the next has missed something, or been handed it out of turn: the event waits in `thread.held`
  * and the window re-reads main's snapshot, which carries the number it follows.
  */
-const MAX_HELD = 2000
+export const MAX_HELD = 2000
 
 /**
  * Events about a conversation that the transcript never draws: a window handles them (the list of
@@ -30,9 +30,16 @@ export function applyOrdered(thread: ThreadState, event: DesktopEvent): ThreadSt
 	if (revision === thread.revision + 1) return drainHeld(applyEvent(thread, event))
 	const held = thread.held ?? []
 	if (held.some((item) => item.revision === revision)) return thread
+	if (held.length >= MAX_HELD) {
+		// The lowest waiting events are the ones the next apply needs first, so they stay. One above the
+		// cap is not kept: the thread is marked, and the snapshot read it asks for carries that event.
+		const highest = held[held.length - 1]?.revision ?? 0
+		if (revision > highest) return { ...thread, heldOverflow: true }
+		const next = [...held, event].sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0))
+		return { ...thread, held: next.slice(0, MAX_HELD), heldOverflow: true }
+	}
 	const next = [...held, event].sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0))
-	// A reader this far behind is better served by the snapshot than by more waiting events.
-	return { ...thread, held: next.slice(-MAX_HELD) }
+	return { ...thread, held: next }
 }
 
 function drainHeld(thread: ThreadState): ThreadState {
@@ -44,6 +51,10 @@ function drainHeld(thread: ThreadState): ThreadState {
 		const { held: _held, ...open } = current
 		current = { ...open, ...(rest.length ? { held: rest } : {}) }
 		if (first && revision > current.revision) current = applyEvent(current, first)
+	}
+	if (!current.held?.length && current.heldOverflow) {
+		const { heldOverflow: _overflow, ...open } = current
+		return open
 	}
 	return current
 }
@@ -62,7 +73,7 @@ export function rebase(
 	waiting: readonly DesktopEvent[] | undefined,
 	replay: readonly DesktopEvent[] = [],
 ): ThreadState {
-	const { held: _held, ...base } = snapshot
+	const { held: _held, heldOverflow: _overflow, ...base } = snapshot
 	let current: ThreadState = base
 	for (const event of [...(waiting ?? []), ...replay]) current = applyOrdered(current, event)
 	return current

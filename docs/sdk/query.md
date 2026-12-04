@@ -60,8 +60,8 @@ which is not recorded as the person's No and does not end the turn:
 
 > [Tool call not completed: a message from the user arrived while the approval request for this call was open or about to be shown, so the request was closed and the call did not run. Nobody refused it, so this is not the user's decision. The message follows; ask again if the action is still needed.]
 
-The message itself is delivered at the next boundary through `inboundMessages`,
-as always. A turn stopped instead settles the same prompts as an abort, as before.
+The message itself is delivered at the next boundary through `inboundMessages`.
+A turn stopped instead settles the same prompts as an abort.
 Hosts close their own question and plan cards the same way: in the CLI a question
 the message closes is answered "talk it over" (the model is told: "The user doesn't want to answer yet: they want to talk the question over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next.") and a plan
 approval is answered "keep planning" with: "The user sent a message before deciding

@@ -137,6 +137,11 @@ export interface ThreadState {
 	 * order, until the missing one comes or a snapshot read passes it; see `applyOrdered`.
 	 */
 	held?: DesktopEvent[]
+	/**
+	 * Set when events were waiting past the cap on `held`: the ones not kept are in main's snapshot,
+	 * so this thread needs that read, and the read replaces the flag with the snapshot's own state.
+	 */
+	heldOverflow?: boolean
 	/** What the model saw after its newest computer actions (small, the newest few), by call. */
 	computerFrames?: ComputerFrameView[]
 	/** The applications this conversation has allowed and the ones it has used. */

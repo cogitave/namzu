@@ -1,6 +1,6 @@
 import type { AcpSessionUpdate } from '@namzu/sdk'
 import { expect, it } from 'vitest'
-import { applyOrdered, hasGap, isInRow, rebase } from './event-order.js'
+import { MAX_HELD, applyOrdered, hasGap, isInRow, rebase } from './event-order.js'
 import { type ThreadState, applyEvent, emptyThread } from './projection.js'
 import type { DesktopEvent, PermissionView } from './protocol.js'
 
@@ -10,7 +10,10 @@ const request: PermissionView = {
 	projectId: 'p',
 	calls: [{ id: 'c1', name: 'shell', input: {}, isDestructive: false }],
 }
-const chunk = (text: string): AcpSessionUpdate => ({ kind: 'agent_thought_chunk', text })
+const chunk = (text: string): AcpSessionUpdate => ({
+	kind: 'agent_thought_chunk',
+	text,
+})
 const update = (n: number, value: AcpSessionUpdate): DesktopEvent => ({
 	kind: 'update',
 	projectId: 'p',
@@ -24,7 +27,12 @@ const row: DesktopEvent[] = [
 	{ kind: 'prompt', sessionId: 's', prompt: 'Do it', revision: 1 },
 	update(2, chunk('thinking')),
 	{ kind: 'permission', request, revision: 3 },
-	{ kind: 'permission-cleared', sessionId: 's', requestId: 'ask-1', revision: 4 },
+	{
+		kind: 'permission-cleared',
+		sessionId: 's',
+		requestId: 'ask-1',
+		revision: 4,
+	},
 	update(5, { kind: 'turn_ended', turnId: 't1', stopReason: 'end_turn' }),
 	{
 		kind: 'state',
@@ -104,7 +112,12 @@ it('does not bring back a compaction note from a buffered usage notice the snaps
 		revision,
 	})
 	let main = applyOrdered(emptyThread(), usage(1, 'started'))
-	main = applyOrdered(main, { kind: 'prompt', sessionId: 's', prompt: 'x', revision: 2 })
+	main = applyOrdered(main, {
+		kind: 'prompt',
+		sessionId: 's',
+		prompt: 'x',
+		revision: 2,
+	})
 	// Main's snapshot is at 2 and shows no note; the buffer carries the old started notice.
 	expect(main.compaction).toBeUndefined()
 	const replayed = rebase(main, undefined, [usage(1, 'started')])
@@ -113,7 +126,11 @@ it('does not bring back a compaction note from a buffered usage notice the snaps
 })
 
 it('places an outcome that passed its turn’s own updates', () => {
-	let thread = applyEvent(emptyThread(), { kind: 'prompt', sessionId: 's', prompt: 'x' })
+	let thread = applyEvent(emptyThread(), {
+		kind: 'prompt',
+		sessionId: 's',
+		prompt: 'x',
+	})
 	thread = applyEvent(thread, {
 		kind: 'outcome',
 		sessionId: 's',
@@ -128,7 +145,10 @@ it('places an outcome that passed its turn’s own updates', () => {
 		sessionId: 's',
 		update: { kind: 'turn_ended', turnId: 't1', stopReason: 'end_turn' },
 	})
-	expect(thread.turns[1]?.outcome).toMatchObject({ verdict: 'checked', changed: 2 })
+	expect(thread.turns[1]?.outcome).toMatchObject({
+		verdict: 'checked',
+		changed: 2,
+	})
 	expect(thread.unplacedOutcomes).toEqual({})
 })
 
@@ -154,4 +174,39 @@ it('keeps an event above the snapshot’s number waiting instead of dropping it'
 	const upToDate = rebase({ ...window, revision: 3, held: undefined }, window.held)
 	expect(upToDate.revision).toBe(main.revision >= 5 ? 5 : upToDate.revision)
 	expect(hasGap(upToDate)).toBe(false)
+})
+
+it('at the cap keeps the lowest waiting events, drops none silently, and marks the thread for a read', () => {
+	const ev = (n: number): DesktopEvent => update(n, chunk(`c${n}`))
+	let thread = emptyThread()
+	// Revision 1 never arrives: everything from 2 waits.
+	for (let n = 2; n <= MAX_HELD + 1; n++) thread = applyOrdered(thread, ev(n))
+	expect(thread.held).toHaveLength(MAX_HELD)
+	expect(thread.heldOverflow).toBeUndefined()
+	// One more above the cap: the lowest stay, the thread is marked.
+	thread = applyOrdered(thread, ev(MAX_HELD + 2))
+	expect(thread.held).toHaveLength(MAX_HELD)
+	expect(thread.held?.[0]?.revision).toBe(2)
+	expect(thread.heldOverflow).toBe(true)
+	expect(hasGap(thread)).toBe(true)
+	// A lower one displaces the highest, never the lowest: 1 and 2 are both missing, 3 is next-but-one.
+	let low = emptyThread()
+	for (let n = 3; n <= MAX_HELD + 2; n++) low = applyOrdered(low, ev(n))
+	low = applyOrdered(low, ev(2))
+	expect(low.held).toHaveLength(MAX_HELD)
+	expect(low.held?.[0]?.revision).toBe(2)
+	expect(low.held?.at(-1)?.revision).toBe(MAX_HELD + 1)
+	expect(low.heldOverflow).toBe(true)
+	// The missing number arrives: everything drains and the mark goes.
+	low = applyOrdered(low, ev(1))
+	expect(low.revision).toBe(MAX_HELD + 1)
+	expect(hasGap(low)).toBe(false)
+	expect(low.heldOverflow).toBeUndefined()
+	// The snapshot supersedes: the mark goes with it.
+	const fresh = rebase(
+		{ ...emptyThread(), revision: MAX_HELD + 2, heldOverflow: true },
+		thread.held,
+	)
+	expect(fresh.heldOverflow).toBeUndefined()
+	expect(hasGap(fresh)).toBe(false)
 })
