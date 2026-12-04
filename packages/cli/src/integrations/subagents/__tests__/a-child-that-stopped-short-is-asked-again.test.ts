@@ -44,8 +44,7 @@ async function delegation(options: { cut?: boolean }) {
 	const childScript = new MockLLMProvider({
 		nextTurn: (params) =>
 			params.messages.some(
-				(message) =>
-					typeof message.content === 'string' && message.content.includes(BRIEF_ASK),
+				(message) => typeof message.content === 'string' && message.content.includes(BRIEF_ASK),
 			)
 				? { text: BRIEF_ANSWER }
 				: options.cut
@@ -114,7 +113,7 @@ async function delegation(options: { cut?: boolean }) {
 	return { runtime, gateway, completions, run }
 }
 
-it('asks a child stopped at the output limit once more and hands its second answer to the parent', async () => {
+it('asks a child cut off at the output limit once more for a brief answer', async () => {
 	const t = await delegation({ cut: true })
 	try {
 		const turn = await t.run()

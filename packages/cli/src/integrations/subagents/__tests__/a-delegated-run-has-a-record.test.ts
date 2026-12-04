@@ -158,13 +158,19 @@ describe('a delegated agent’s result', () => {
 			stopReason: 'output_limit',
 			messages: [{ role: 'assistant', content: 'the partial finding it did produce' }],
 		})
-		const out = await completedAgentResultAfterBriefAsk(cutOff, taskId, async () => ({
+		// The second run settled without a turn of its own: it never started.
+		const failedContinuation = {
 			taskId: '3a3f0f1e-9e58-4a49-9d6a-3f3f03f4c8b7',
 			agentId: 'worker',
 			createdAt: 2,
 			completedAt: 3,
 			state: 'failed',
-		} as unknown as TaskHandle))
+		} as unknown as TaskHandle
+		const out = await completedAgentResultAfterBriefAsk(
+			cutOff,
+			taskId,
+			async () => failedContinuation,
+		)
 		expect(out.success).toBe(false)
 		expect(out.output).toContain('status: incomplete')
 		expect(out.output).toContain('the partial finding it did produce')
@@ -178,7 +184,8 @@ describe('a delegated agent’s result', () => {
 			asked++
 			return child({ status: 'completed', result: 'second' })
 		}
-		for (const stopReason of ['token_budget', 'max_iterations', 'cost_limit', 'timeout'] as const) {
+		const bounds = ['token_budget', 'max_iterations', 'cost_limit', 'timeout'] as const
+		for (const stopReason of bounds) {
 			const out = await completedAgentResultAfterBriefAsk(
 				child({
 					status: 'completed',
