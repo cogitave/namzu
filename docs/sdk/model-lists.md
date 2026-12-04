@@ -33,7 +33,7 @@ is shown as the host sent it, because its ids are its own.
 
 The filter shapes the list and nothing else. A model typed by id (`--model`,
 `/model <id>`, a config file, a sub-agent's `model`) is never refused by it.
-The ChatGPT subscription route lists only what that backend offers and is not
+The subscription route lists only what that backend offers and is not
 filtered.
 
 ## Where it lives

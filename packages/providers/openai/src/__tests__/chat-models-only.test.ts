@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { isOpenAIChatModelId } from '../listed-chat-models.js'
 import { OpenAIProvider } from '../index.js'
+import { isOpenAIChatModelId } from '../listed-chat-models.js'
 
 /** Every id GET https://api.openai.com/v1/models returned on 2026-12-04 (100 rows). */
 const LISTED = [
