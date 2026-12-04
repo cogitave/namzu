@@ -61,7 +61,7 @@ import {
 	scriptShellUnavailableReason,
 } from './script-shell.js'
 import { computeProjectDigest } from './store/digest.js'
-import { JOB_NAME, jobSecurityDigest } from './store/jobs.js'
+import { JOB_NAME, jobSecurityDigest, steeringDigest } from './store/jobs.js'
 import type { ConfirmationSurface, ScheduleBudget, ScheduleJob, ScheduleRunKind } from './types.js'
 import { jobFormatVersion } from './types.js'
 
@@ -82,6 +82,8 @@ export const DEFAULT_SCRIPT_TIMEOUT_MS = 2 * 60_000
 export const DEFAULT_WAKE_GATE_CONTEXT_CHARS = 4_000
 
 export interface JobRequest {
+	/** Whether a run reads messages. Absent: `person` for a new job, what the job has for an edit. */
+	readonly steering?: ScheduleJob['steering']
 	readonly name: string
 	/** Unused (kept empty) for a pure `script` job; the agent's instruction otherwise. */
 	readonly prompt: string
@@ -564,6 +566,11 @@ export function buildJob(
 		...(request.deliveryWaiverRunIds?.length
 			? { deliveryWaiverRunIds: request.deliveryWaiverRunIds }
 			: {}),
+		...(request.steering !== undefined
+			? { steering: request.steering }
+			: context.jobId === undefined && runKind !== 'script'
+				? { steering: 'person' as const }
+				: {}),
 		folder,
 		trust: null,
 		schedule: spec,
@@ -660,7 +667,14 @@ export function confirmJob(
 		...trusted,
 		state: options.paused ? 'paused' : 'active',
 		...(options.paused ? { pausedAt: at, pausedBy: 'operator' as const } : {}),
-		confirmation: { at, surface, digest: jobSecurityDigest(trusted) },
+		confirmation: {
+			at,
+			surface,
+			digest: jobSecurityDigest(trusted),
+			...(trusted.steering !== undefined
+				? { steeringDigest: steeringDigest(trusted.steering) }
+				: {}),
+		},
 	}
 }
 
@@ -682,6 +696,7 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 		workspace: rebuilt.workspace,
 		delivery: rebuilt.delivery,
 		deliveryWaiverRunIds: rebuilt.deliveryWaiverRunIds,
+		steering: rebuilt.steering ?? current.steering,
 		folder:
 			rebuilt.workspace === 'none' && rebuilt.id !== current.id
 				? {
@@ -816,6 +831,9 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 					]),
 		`Runs on     ${job.permissions.execution === 'host' ? 'this machine (host)' : 'the sandbox'}`,
 		...(job.gate ? gateLines(job.gate) : []),
+		...(job.steering !== undefined && job.runKind !== 'script'
+			? [steeringLine(job.steering, job.name)]
+			: []),
 		...(job.childProviders?.length && job.runKind !== 'script'
 			? [
 					`Helpers     the run's helpers may also use ${job.childProviders.join(', ')}, signed in from this job's own home; no other provider`,
@@ -843,4 +861,19 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 			? []
 			: [`Approvals   a call that waits for you expires after ${duration(job.approvalTtlMs)}`]),
 	]
+}
+
+/** The confirmation line for the message setting, in the words the person reads. */
+export function steeringLine(
+	steering: NonNullable<ScheduleJob['steering']>,
+	job = '<job>',
+): string {
+	switch (steering) {
+		case 'off':
+			return 'Messages    a run reads none while it works'
+		case 'person':
+			return `Messages    a run reads what you send it while it works (namzu send schedule:${job}); it is information, never an approval`
+		case 'peers':
+			return `Messages    a run reads what you send it (namzu send schedule:${job}), and what another session on this machine sends, as information only; never an approval`
+	}
 }

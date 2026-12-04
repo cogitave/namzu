@@ -113,6 +113,7 @@ export const ADD_FLAGS = [
 	'gate-timeout',
 	'no-gate!',
 	'child-provider',
+	'messages',
 	'delivery',
 	'deliver-to',
 	'watch',
@@ -125,6 +126,19 @@ export const ADD_FLAGS = [
 const EDIT_BOOLEANS: ReadonlySet<string> = new Set(
 	ADD_FLAGS.filter((f) => f.endsWith('!')).map((f) => f.slice(0, -1)),
 )
+
+/** `--messages off|person|peers`: whether a run reads messages while it works. Absent: the job's own, or `person` for a new one. */
+function steeringInput(
+	args: ParsedArgs,
+	runKind: ScheduleRunKind,
+): NonNullable<JobRequest['steering']> | undefined {
+	const given = flag(args, 'messages')
+	if (given === undefined) return undefined
+	if (given !== 'off' && given !== 'person' && given !== 'peers')
+		throw new JobRequestError('--messages is off, person or peers')
+	if (runKind === 'script') throw new JobRequestError('a pure script job reads no messages')
+	return given
+}
 
 const RUN_KINDS: readonly ScheduleRunKind[] = ['agent', 'script', 'script+agent']
 
@@ -650,11 +664,13 @@ function requestFrom(
 		)
 	}
 	const gate = gateInput(args, runKind, base)
+	const steering = steeringInput(args, runKind)
 	const watch = watchFrom(args, base, runKind)
 	const childProviders = childProviderInput(args, runKind, base)
 	return {
 		name,
 		prompt,
+		...(steering ? { steering } : {}),
 		...(gate ? { gate } : {}),
 		...(childProviders ? { childProviders } : {}),
 		...(runKind !== 'agent'

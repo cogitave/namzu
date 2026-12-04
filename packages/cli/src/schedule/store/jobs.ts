@@ -110,7 +110,20 @@ export function jobSecurityDigest(job: ScheduleJob): string {
 
 /** Whether a job's confirmation still vouches for what the file says. */
 export function confirmationHolds(job: ScheduleJob): boolean {
-	return job.confirmation !== null && job.confirmation.digest === jobSecurityDigest(job)
+	if (job.confirmation === null || job.confirmation.digest !== jobSecurityDigest(job)) return false
+	// A job that carries `steering` must carry the digest of the value that was confirmed.
+	return (
+		job.steering === undefined || job.confirmation.steeringDigest === steeringDigest(job.steering)
+	)
+}
+
+/**
+ * The digest of the message setting at confirmation. It is kept beside the main digest, not inside it,
+ * so a job without the setting keeps the digest it always had and a build that does not know the field
+ * still reads the main one the same way.
+ */
+export function steeringDigest(steering: NonNullable<ScheduleJob['steering']>): string {
+	return createHash('sha256').update(`steering:${steering}`).digest('hex')
 }
 
 export function readJob(paths: SchedulePaths, id: string): ScheduleJob | undefined {

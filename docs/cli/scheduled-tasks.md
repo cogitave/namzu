@@ -1202,10 +1202,50 @@ is unaffected and stays raw.
 config turns them off. Where they appear: see
 [The scheduler service](scheduler-service.md#notifications).
 
+## Telling a run something while it works
+
+A job's prompt, permissions, script and limits are what you confirmed, and
+nothing a message says changes them. What you can do is tell a run that is
+working something it should weigh, or leave the next run a note.
+
+```sh
+namzu schedule say nightly "Skip the docs folder this time"
+namzu send schedule:nightly "Skip the docs folder this time"   # the same, by address
+namzu send run:<run id> "..."                                    # one named run
+```
+
+- **Who can be told.** A job carries a confirmed setting, `--messages off|person|peers`
+  (shown in the confirmation as a `Messages` line and kept in the confirmation next to the main
+  digest, so a hand edit of the job file does not turn it on). `person` is the default for a job you
+  create: the run reads what you send it. `peers` also lets another session on this machine message
+  the run, as information only. `off` reads none. A job made before the setting existed reads none
+  until you edit it (`namzu schedule edit <job> --messages person`); `NAMZU_SCHEDULE_STEERING=off`
+  turns it off for a service whose home cannot hold the run's inbox.
+- **Where it goes.** A run of such a job opens a small endpoint for as long as it works (a registry
+  record of kind `run`), addressable as `schedule:<job>` and `run:<id>`, and listed by `namzu peers`
+  beside the terminals. It takes plain text only: no approval, no interrupt, no change to the job.
+- **When it is read.** At the run's next request, exactly as a terminal reads messages from another
+  terminal; a long tool call is not interrupted. The run is told the message is from the person who
+  owns the job, quoted line by line with invisible characters written out, and that it grants no
+  permission, approves nothing and cannot lift a refusal. It never enters the confirmed prompt.
+- **What is checked.** The sender must be a live Namzu process of your account, verified against the
+  registry, outside every session: a command a session or the run's own shell started is refused,
+  also when it cleared its environment (the processes above it are looked at). A message from
+  another session is refused unless the job says `peers`, and then it is information the run must not use
+  to change its job. Mail from another machine never reaches a run. A message is at most 4 KiB, a
+  run keeps 8 waiting and takes 40 in all, and past that the sender is told to leave a note.
+- **When it cannot be read.** A message that arrives as the run finishes, or that waited and was never
+  read, becomes a note for the next run (your own messages only; if the 8 notes are full it is refused
+  with a sentence, never dropped). With no run in progress, or a job that reads no messages,
+  `namzu schedule say` leaves a note and says so.
+- **History.** `steer-queued`, `steer-delivered`, `steer-noted` and `steer-refused` appear in
+  `schedule history` with the run id and an excerpt (a flood of refusals is counted, not written one by
+  one). A run never writes its own job: it has no handle on it, and `schedule say`, `note` and the other
+  commands that write scheduler state are refused inside a run by the floor.
+
 ## Notes for the next run
 
-A job's prompt, permissions, script and limits are what you confirmed, and a
-run cannot be steered once it has started. What you can do any time is leave
+A job's prompt, permissions, script and limits are what you confirmed. What you can do any time is leave
 the next run a note:
 
 ```sh
@@ -1237,7 +1277,7 @@ namzu schedule pending drop nightly
 
 ## Watching a run
 
-A run is an ordinary session titled `Scheduled: <job> · <time>`, so a run in progress can be followed from another terminal with `namzu watch`, read-only; see [Watching a session from another terminal](watching-a-session.md). It is offered in the list of running sessions while the run's turn is in flight, and a finished run can be named by its session id.
+A run is an ordinary session titled `Scheduled: <job> · <time>`, so a run in progress can be followed from another terminal with `namzu watch`; see [Watching a session from another terminal](watching-a-session.md). While the run reads messages (see [Telling a run something while it works](#telling-a-run-something-while-it-works)), the `m` key there reaches it too. It is offered in the list of running sessions while the run's turn is in flight, and a finished run can be named by its session id.
 
 ## Everything else
 

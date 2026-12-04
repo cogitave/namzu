@@ -60,6 +60,7 @@ import { unattendedTeams } from '../../integrations/teams/unattended.js'
 import { cliLogger, createStderrSink, installCliLogging } from '../../logging.js'
 import type { AgentEvent } from '../../tui/agent.js'
 import { describeTurnInterruption, retryAfterMs } from '../../tui/turn-interruption.js'
+import { CLI_VERSION } from '../../version.js'
 import { DEFAULT_WAKE_GATE_CONTEXT_CHARS } from '../build.js'
 import { readDaemonEnv } from '../env.js'
 import {
@@ -93,6 +94,7 @@ import { readWatchEvent, watchEventNote } from '../watch/event.js'
 import { type BrowserPreflight, browserPreflight } from './browser-preflight.js'
 import { CallTally } from './calls.js'
 import { writeRunResult } from './result.js'
+import { type RunEndpoint, type RunEndpointOptions, openRunEndpoint } from './run-endpoint.js'
 import { capOutput, runScript } from './run-script.js'
 import { parseScriptReport } from './script-report.js'
 import { unattendedNote } from './unattended-note.js'
@@ -230,6 +232,8 @@ export interface FireDependencies {
 	readonly browserPreflight?: typeof browserPreflight
 	/** Test seam: how a job's gate command is run (a fake gives no real process). */
 	readonly gateRunner?: GateRunner
+	/** Test seam: how the run tells a person's terminal from a tool a session started. */
+	readonly steering?: Pick<RunEndpointOptions, 'parentPid' | 'startedBySession'>
 }
 
 /**
@@ -724,8 +728,44 @@ export async function runFire(
 			timeoutMs: job.budget.timeoutMs - saveGraceMs,
 		},
 	})
+	// A run whose job allows it opens a restricted endpoint, so its owner can say something to it while it
+	// works. Failing to open it never stops the run: it simply reads no messages. The job's confirmation
+	// must still hold for the setting, so a file edited by hand never turns it on.
+	let steering: RunEndpoint | undefined
+	const steeringMode = job.steering
+	if (
+		steeringMode !== undefined &&
+		steeringMode !== 'off' &&
+		(deps.env ?? process.env).NAMZU_SCHEDULE_STEERING !== 'off' &&
+		confirmationHolds(job)
+	) {
+		try {
+			steering = await openRunEndpoint({
+				home: paths.home,
+				cwd: folder.canonical,
+				version: CLI_VERSION,
+				...(deps.env ? { env: deps.env } : {}),
+				paths,
+				jobId: job.id,
+				jobName: job.name,
+				runId: args.runId,
+				sessionId,
+				steering: steeringMode,
+				now,
+				...(deps.steering ?? {}),
+			})
+		} catch (error) {
+			log.warn('scheduled run opened no inbox', {
+				'namzu.schedule.run_id': args.runId,
+				'exception.message': error instanceof Error ? error.message : String(error),
+			})
+		}
+	}
 	const closeAll = async (): Promise<void> => {
+		// From here on a message is a note for the next run; it is told so.
+		steering?.finishing()
 		await session.close().catch(() => undefined)
+		await steering?.close().catch(() => undefined)
 		closeSessions(sessions)
 	}
 	if (!session.hasProvider) {
@@ -845,6 +885,7 @@ export async function runFire(
 				signal: abort.signal,
 				permissionMode: policy.mode,
 				reviewHold: { reason: HOLD_REASON },
+				...(steering ? { inboundMessages: () => steering.drain() } : {}),
 				systemNote: unattendedNote(job.name, {
 					browser: grant !== undefined,
 					now: now(),

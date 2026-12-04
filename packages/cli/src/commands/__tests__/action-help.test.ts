@@ -37,6 +37,7 @@ const AREAS: ReadonlyArray<{ def: CommandDef; sources: readonly string[] }> = [
 			'schedule/commands/logs.ts',
 			'schedule/commands/notes.ts',
 			'schedule/commands/pending.ts',
+			'schedule/commands/say.ts',
 			'schedule/commands/service.ts',
 			'schedule/service/target.ts',
 		],

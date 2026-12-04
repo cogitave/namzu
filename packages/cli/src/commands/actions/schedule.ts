@@ -13,6 +13,11 @@ const JOB_OPTIONS: readonly ActionFlag[] = [
 		description: 'What the job may do: read-only, edit-in-folder or a JSON permission set.',
 	},
 	{ flag: '--kind <kind>', description: 'agent, script or script+agent (default agent).' },
+	{
+		flag: '--messages <off|person|peers>',
+		description:
+			'Whether a run reads messages while it works: person (default) reads yours, peers also reads other sessions as information, off reads none.',
+	},
 	{ flag: '--prompt <text>', description: 'What the model is asked each run.' },
 	{ flag: '--prompt-file <file>', description: 'Read the prompt from a file.' },
 	{ flag: '--script <text>', description: 'A shell script to run.' },
@@ -104,6 +109,14 @@ export const SCHEDULE_ACTIONS: readonly ActionHelp[] = [
 			SERVICE_FLAG,
 		],
 		example: 'namzu schedule edit nightly --when "every 12h"',
+	},
+	{
+		path: ['say'],
+		operands: '<job> <text>',
+		summary:
+			'Tell a running job what you want it to know now. A run reads it at its next step; with no run in progress it is left as a note for the next one.',
+		flags: [SERVICE_FLAG],
+		example: 'namzu schedule say nightly "Skip the docs folder this time"',
 	},
 	{
 		path: ['note'],

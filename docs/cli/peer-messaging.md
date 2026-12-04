@@ -79,6 +79,10 @@ This is different from the existing `send_message` tool, which addresses a
 child task of the current conversation, from any of its turns, including one saved by an earlier run of the program. Peer messaging cannot spawn,
 restart, cancel or change another terminal's permissions.
 
+## A scheduled run in the list
+
+A scheduled run whose job takes messages (`--messages person|peers`) appears in `namzu peers list` while it works, titled `schedule:<job>`, as a registry record of kind `run` that names its job and run. It is addressable as `schedule:<job>`, `run:<id>` or its conversation id, takes plain text only, and reads it at its next request. A person's message (`namzu send`, the watcher's `m`, `namzu schedule say`) is read as from the person, quoted and granting nothing; a message from another session reaches it only when the job says `peers`, and then as information it must not use to change its job. See [Telling a run something while it works](scheduled-tasks.md#telling-a-run-something-while-it-works).
+
 ## A person's message is not an agent's
 
 `namzu send <session> <message>` (and the `m` key in `namzu watch`) says something
