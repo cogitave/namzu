@@ -4,8 +4,8 @@ import { MCP_TOOL_DEADLINE_SLACK_MS } from '../../constants/mcp/index.js'
 import { zodToJsonSchema } from '../../registry/tool/json-schema.js'
 import { type UntrustedEnvelope, wrapUntrusted } from '../../tools/untrusted-envelope.js'
 import type {
-	MCPJsonSchema,
 	MCPIssuedTask,
+	MCPJsonSchema,
 	MCPToolDefinition,
 	MCPToolResult,
 } from '../../types/connector/index.js'

@@ -217,6 +217,17 @@ export interface McpServerSpec {
 	 * model. The `deny` list also refuses a skill by its name.
 	 */
 	readonly skills?: boolean
+	/**
+	 * How a `tools/call` this server answers with a task (the 2026-07-28 tasks
+	 * extension) is handled. Default `true`: the call returns at once, the task
+	 * runs as a background job, and the model is told its result when it
+	 * finishes. `"inline"` keeps the older behaviour — the call waits inside
+	 * itself until the task ends or its deadline passes, which cancels the
+	 * server's work. `false` declares no tasks extension at all, so a server
+	 * never returns a task to this client. `NAMZU_MCP_TASKS=inline` makes the
+	 * in-call wait the default for every server that does not set the key.
+	 */
+	readonly tasks?: boolean | 'inline'
 }
 
 export type McpServersConfig = Readonly<Record<string, McpServerSpec>>
@@ -768,6 +779,23 @@ export function connectDeadlineFor(
 
 /** Set to change how long a server without its own `connectTimeoutMs` has to connect. */
 export const MCP_CONNECT_TIMEOUT_ENV = 'NAMZU_MCP_TIMEOUT'
+/** Set to `inline` to make every server wait inside the call for a task it issues. */
+export const MCP_TASKS_ENV = 'NAMZU_MCP_TASKS'
+
+/**
+ * How this server handles a task it answers a tool call with: its own `tasks`
+ * key, else `NAMZU_MCP_TASKS=inline` for every server that set none. Unset is
+ * the default — register it as a background job and tell the model when it
+ * finishes.
+ */
+export function tasksFor(
+	spec: Pick<McpServerSpec, 'tasks'>,
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean | 'inline' | undefined {
+	if (spec.tasks !== undefined) return spec.tasks
+	return env[MCP_TASKS_ENV] === 'inline' ? 'inline' : undefined
+}
+
 /** Set to change how long a tool call may run when its server sets no `requestTimeoutMs`. */
 export const MCP_TOOL_TIMEOUT_ENV = 'NAMZU_MCP_TOOL_TIMEOUT'
 /**
@@ -909,6 +937,9 @@ function toolsetOptionsFor(spec: McpServerSpec, name: string): MCPToolsetOptions
 	}
 	if (spec.skills !== undefined && typeof spec.skills !== 'boolean') {
 		return 'skills must be true or false'
+	}
+	if (spec.tasks !== undefined && spec.tasks !== 'inline' && typeof spec.tasks !== 'boolean') {
+		return 'tasks must be true, false or "inline"'
 	}
 	return {
 		id: `mcp:${name}`,
@@ -1201,6 +1232,9 @@ export function startMcpServers(
 				...progressDeadline,
 				...(options.elicit ? { onElicitation: options.elicit } : {}),
 				...(offersSkills ? { skills: true } : {}),
+				...(tasksFor(spec, process.env) !== undefined
+					? { tasks: tasksFor(spec, process.env) }
+					: {}),
 			})
 		} catch (error) {
 			startupFailed.push({ name, reason: reasonOf(error) })

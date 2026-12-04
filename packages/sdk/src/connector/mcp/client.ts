@@ -1297,7 +1297,8 @@ export class MCPClient {
 				taskId: created.taskId,
 				status: created.status,
 				...(created.statusMessage !== undefined ? { statusMessage: created.statusMessage } : {}),
-				follow: (follow) => this.pumpTask(created, options, follow?.signal ? { signal: follow.signal } : {}),
+				follow: (follow) =>
+					this.pumpTask(created, options, follow?.signal ? { signal: follow.signal } : {}),
 				cancel: () => this.cancelTask(created.taskId, options),
 			})
 		}
