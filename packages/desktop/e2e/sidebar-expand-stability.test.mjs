@@ -8,10 +8,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, send } from "./harness.mjs";
 
 const T = 60000;
-const SHOTS = resolve(process.env.SHOTS ?? join(tmpdir(), "sidebar-expand-stability"));
+const SHOTS = resolve(pictureDir(process.env.SHOTS, join(tmpdir(), "sidebar-expand-stability")));
 const TOLERANCE = 0.5;
 const FRAMES = 60;
 const TOGGLE = ".sidebar-project-toggle";
@@ -182,10 +182,10 @@ test("expanding and collapsing a project in an overflowing sidebar moves no row 
 			await expect(w.page.locator("html")).toHaveClass(
 				appearance === "dark" ? /dark/ : /^(?!.*dark)/,
 			);
-			await w.page.screenshot({ path: join(SHOTS, `1-collapsed-${appearance}.png`) });
+			await picture(w.page, { path: join(SHOTS, `1-collapsed-${appearance}.png`) });
 			if (process.env.GEOMETRY) await dumpIdle(w, `${process.env.GEOMETRY}-${appearance}.json`);
 			analyse(`expand ${appearance}`, await sample(w));
-			await w.page.screenshot({ path: join(SHOTS, `2-expanded-${appearance}.png`) });
+			await picture(w.page, { path: join(SHOTS, `2-expanded-${appearance}.png`) });
 			const overflowing = await w.page.evaluate(() => {
 				const s = document.querySelector(".sidebar-scroll");
 				return s.scrollHeight > s.clientHeight;

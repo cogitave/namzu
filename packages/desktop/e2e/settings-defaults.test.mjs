@@ -5,14 +5,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot } from "./harness.mjs";
 
 const T = 60000;
-const SHOTS = process.env.NAMZU_PICTURES_DIR ?? resolve(repoRoot, "research/settings-defaults");
+const SHOTS = pictureDir(process.env.NAMZU_PICTURES_DIR, resolve(repoRoot, "research/settings-defaults"));
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 async function openSettings(w, section) {

@@ -497,3 +497,70 @@ describe('the managed customisation lock covers hooks', () => {
 		expect(mgr.listHooks()).toEqual([])
 	})
 })
+
+describe('a skill hook over the host’s entry limits', () => {
+	const LIMITED = [
+		'hooks:',
+		'  Notification:',
+		'    - hooks:',
+		'        - type: command',
+		'          command: echo ok',
+		'        - type: http',
+		'          url: http://127.0.0.1:1/x',
+		'  PreToolUse:',
+		'    - matcher: a*b',
+		'      hooks:',
+		'        - type: command',
+		'          command: echo hi',
+	].join('\n')
+
+	function limited() {
+		const mgr = manager()
+		const lines: string[] = []
+		const h = createSkillHooksHost({
+			manager: () => mgr,
+			hookOptions: () => ({
+				cwd: process.cwd(),
+				handlerTypes: ['command'],
+				matcherForms: 'names',
+			}),
+			hooksSwitch: () => undefined,
+			projectTrusted: () => true,
+			isProjectSkill: () => false,
+		})
+		h.subscribe((line) => lines.push(line))
+		return { mgr, h, lines }
+	}
+
+	it('drops that entry, names it, withholds the grants, and attaches the others', () => {
+		const { mgr, h } = limited()
+		const plan = h.prepareHooks(skill(LIMITED), { forked: false })
+		expect(() => plan.attach()).not.toThrow()
+		expect(mgr.listHooks()).toHaveLength(1)
+		expect(plan.withholdGrants).toBe(true)
+		expect(plan.notice).toContain('a http hook is refused')
+		expect(plan.notice).toContain('matcher "a*b" is refused')
+	})
+
+	it('drops a refused entry on a non-guarding event with a note and keeps the grants', () => {
+		const { mgr, h } = limited()
+		const plan = h.prepareHooks(
+			skill(
+				[
+					'hooks:',
+					'  Notification:',
+					'    - hooks:',
+					'        - type: command',
+					'          command: echo ok',
+					'        - type: http',
+					'          url: http://127.0.0.1:1/x',
+				].join('\n'),
+			),
+			{ forked: false },
+		)
+		plan.attach()
+		expect(mgr.listHooks()).toHaveLength(1)
+		expect(plan.withholdGrants).toBe(false)
+		expect(plan.notice).toContain('a http hook is refused')
+	})
+})

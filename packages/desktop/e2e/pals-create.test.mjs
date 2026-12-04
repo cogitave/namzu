@@ -7,16 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	dispose,
-	expect,
-	freezeApp,
-	launch,
-	openProject,
-	repoRoot,
-	shoot,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, freezeApp, launch, openProject, picture, repoRoot, shoot } from "./harness.mjs";
 import { readFileSync } from "node:fs";
 
 const T = 60000;
@@ -112,7 +103,7 @@ flow("a double click on Save makes one Pal, and Customize stays usable while it 
 	await expect(dialog).toBeHidden({ timeout: T });
 	assert.equal(await mainIsInert(w), false, "the page takes clicks while the Pal starts");
 	await shoot(w, "opening");
-	await w.page.screenshot({ path: join(SHOTS, "linux-opening.png") });
+	await picture(w.page, { path: join(SHOTS, "linux-opening.png") });
 
 	// A new dialog starts from nothing: not saving, nothing disabled.
 	const again = await openCreateDialog(w);
@@ -129,7 +120,7 @@ flow("a double click on Save makes one Pal, and Customize stays usable while it 
 	);
 	await expect(again.getByRole("button", { name: "Save" })).toBeDisabled();
 	await expect(again.getByRole("alert")).toHaveCount(0);
-	await w.page.screenshot({ path: join(SHOTS, "linux-duplicate-name.png") });
+	await picture(w.page, { path: join(SHOTS, "linux-duplicate-name.png") });
 	assert.equal(palsOnDisk(w), 1, "exactly one Pal exists");
 	assert.equal(await gateCalls(w), 1, "the Pal was opened once");
 	await again.getByRole("button", { name: "Close customization" }).click();
@@ -156,7 +147,7 @@ flow("a start that fails leaves the Pal created, says what failed and retries", 
 	await expect(w.page.getByText("Give your Pal a name to start.")).toHaveCount(0);
 	await failed.getByRole("button", { name: "Details" }).click();
 	await expect(failed).toContainText("The Pal's host did not start.");
-	await w.page.screenshot({ path: join(SHOTS, "linux-failed.png") });
+	await picture(w.page, { path: join(SHOTS, "linux-failed.png") });
 	assert.equal(palsOnDisk(w), 1);
 	// Nothing is stuck: the dialog opens fresh and its fields take input.
 	const next = await openCreateDialog(w);

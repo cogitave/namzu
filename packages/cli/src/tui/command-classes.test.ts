@@ -86,6 +86,7 @@ describe('what the model may do with each slash command', () => {
 				'config',
 				'exit',
 				'feedback',
+				'keybindings',
 				'login',
 				'logout',
 				'peers',

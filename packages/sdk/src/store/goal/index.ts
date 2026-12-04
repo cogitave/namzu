@@ -4,6 +4,8 @@ import { TenantIsolationError } from '../../session/errors.js'
 import type {
 	GoalBlockReason,
 	GoalConfirmedBy,
+	GoalGateRoundReport,
+	GoalGatesSpec,
 	GoalGuards,
 	GoalPhase,
 	GoalRef,
@@ -21,6 +23,14 @@ import {
 	revisionFileSegment,
 } from '../kv/revision-record-store.js'
 import { defineSchema } from '../schema.js'
+import {
+	GOAL_GATES_BLOCK_CODE,
+	GOAL_GATE_MAX_TAIL_CHARS,
+	goalGateFailedNames,
+	goalGateTail,
+	goalGatesBlockSentence,
+	goalGatesFrom,
+} from './gates.js'
 
 /** Current source-backed limit for a human goal objective. */
 export const MAX_GOAL_OBJECTIVE_CHARS = 4_000
@@ -47,6 +57,12 @@ export interface CreateSessionGoalParams {
 	readonly guards?: GoalGuards
 	/** Set only when this goal chooses; absent leaves the choice to the host's setting. */
 	readonly confirmedBy?: GoalConfirmedBy
+	/**
+	 * Commands the host runs at the end of each round; the goal completes only
+	 * when they all pass. Checked here (see `parseGoalGateEntry`) and fixed for the
+	 * life of the goal.
+	 */
+	readonly gates?: GoalGatesSpec
 }
 
 export interface EditSessionGoalParams {
@@ -93,6 +109,19 @@ export interface SessionGoalStore {
 		tenantId: TenantId,
 		goalId: GoalId,
 		outcome: GoalRoundOutcome,
+	): Promise<SessionGoal | null>
+	/**
+	 * Write down what the gates showed when a round ended: the last result of
+	 * each, and, once per admitted round, whether the round ended with a failing
+	 * gate. The goal is blocked (`gates-failing`) when that many rounds in a row
+	 * did, which is the cap on retries. A goal without gates, or a store written
+	 * before this existed, returns `null` or lacks the method.
+	 */
+	recordGateRound?(
+		sessionId: SessionId,
+		tenantId: TenantId,
+		goalId: GoalId,
+		report: GoalGateRoundReport,
 	): Promise<SessionGoal | null>
 }
 
@@ -309,6 +338,14 @@ function goalGuards(value: GoalGuards | undefined): GoalGuards | undefined {
 	return Object.keys(guards).length > 0 ? guards : undefined
 }
 
+/** The authority's view of the gates that did not pass: what leads the next round. */
+function failuresOf(
+	goal: SessionGoal,
+): Pick<GoalRoundAuthority, 'gateFailures'> | Record<string, never> {
+	const failing = goal.gates?.results.filter((result) => result.status !== 'passed') ?? []
+	return failing.length > 0 ? { gateFailures: failing } : {}
+}
+
 function blockReason(value: GoalBlockReason): GoalBlockReason {
 	if (
 		typeof value?.code !== 'string' ||
@@ -384,6 +421,7 @@ abstract class SessionGoalStoreBase implements SessionGoalStore {
 		const text = objective(params.objective)
 		const maxRounds = maxGoalRounds(params.maxGoalRounds)
 		const guards = goalGuards(params.guards)
+		const gates = goalGatesFrom(params.gates)
 		if (
 			params.confirmedBy !== undefined &&
 			params.confirmedBy !== 'model' &&
@@ -410,6 +448,7 @@ abstract class SessionGoalStoreBase implements SessionGoalStore {
 				roundsAdmitted: 0,
 				...(guards !== undefined ? { guards } : {}),
 				...(params.confirmedBy !== undefined ? { confirmedBy: params.confirmedBy } : {}),
+				...(gates !== undefined ? { gates } : {}),
 				createdAt: now,
 				updatedAt: now,
 			}
@@ -491,9 +530,18 @@ abstract class SessionGoalStoreBase implements SessionGoalStore {
 				filled?.checkInEvery !== undefined &&
 				filled.checkInEvery > 0 &&
 				filled.checkInEvery !== goal.guards?.checkInEvery
+			// A resume gives the gates their retries back; their last results stay, so a
+			// gate that failed on these files is still not run again until they change.
+			const gates = goal.gates
+				? (() => {
+						const { countedRound: _counted, ...kept } = goal.gates
+						return { ...kept, failingRounds: 0 }
+					})()
+				: undefined
 			return {
 				...rest,
 				phase: 'active',
+				...(gates !== undefined ? { gates } : {}),
 				...(newCheckIn ? { checkedInAtRound: goal.roundsAdmitted } : {}),
 				maxGoalRounds:
 					raisedRounds !== undefined && raisedRounds > goal.maxGoalRounds
@@ -603,6 +651,7 @@ abstract class SessionGoalStoreBase implements SessionGoalStore {
 				...(goal.costUsd !== undefined ? { costUsd: goal.costUsd } : {}),
 				...(overBudget ? { wrapUp: true } : {}),
 				...(goal.missing && goal.missing.length > 0 ? { missing: goal.missing } : {}),
+				...failuresOf(goal),
 			}
 			return {
 				record: {
@@ -711,6 +760,66 @@ abstract class SessionGoalStoreBase implements SessionGoalStore {
 				},
 				result: updated,
 			}
+		})
+	}
+
+	async recordGateRound(
+		sessionId: SessionId,
+		tenantId: TenantId,
+		goalId: GoalId,
+		report: GoalGateRoundReport,
+	): Promise<SessionGoal | null> {
+		const checked = await this.requireSession(sessionId, tenantId)
+		const id = asGoalId(goalId)
+		const before = await backendFor(this).read(checked)
+		if (!before || before.goal?.id !== id) return null
+		return await backendFor(this).transact<SessionGoal | null>(checked, (existing) => {
+			if (!existing) throw new GoalNotFoundError(checked)
+			assertTenant(existing, tenantId)
+			const goal = existing.goal
+			const now = this.now()
+			const keep = (result: SessionGoal | null, next: SessionGoal | null = existing.goal) => ({
+				record: {
+					sessionId: checked,
+					tenantId,
+					storageRevision: existing.storageRevision + 1,
+					goal: next,
+					updatedAt: now,
+				},
+				result,
+			})
+			if (!goal || goal.id !== id || goal.gates === undefined) return keep(null)
+			const gates = goal.gates
+			const results = report.results.slice(0, gates.entries.length).map((result) => ({
+				...result,
+				...(result.tail !== undefined
+					? { tail: goalGateTail(result.tail, GOAL_GATE_MAX_TAIL_CHARS) }
+					: {}),
+			}))
+			const failed = goalGateFailedNames(results)
+			// A round that looks twice (the model was sent back and looked again) counts once.
+			const counted = gates.countedRound === report.round
+			const failingRounds =
+				failed.length === 0 ? 0 : counted ? gates.failingRounds : gates.failingRounds + 1
+			const nextGates = {
+				...gates,
+				results,
+				failingRounds,
+				...(failed.length === 0 ? {} : { countedRound: report.round }),
+			}
+			let updated: SessionGoal = { ...goal, gates: nextGates, updatedAt: now }
+			if (goal.phase === 'active' && failed.length > 0 && failingRounds >= gates.maxFailingRounds) {
+				updated = {
+					...updated,
+					revision: goal.revision + 1,
+					phase: 'blocked',
+					blockedReason: {
+						code: GOAL_GATES_BLOCK_CODE,
+						message: goalGatesBlockSentence(gates, failed),
+					},
+				}
+			}
+			return keep(updated, updated)
 		})
 	}
 

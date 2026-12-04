@@ -13,6 +13,7 @@ import {
 	hookModuleRecovery,
 	loadPluginManifestWithFindings,
 	locateHookModule,
+	shellHookEntryLimitProblem,
 	startHookModule,
 	withHookModuleRecovery,
 } from '@namzu/sdk'
@@ -191,7 +192,14 @@ export async function createCliPluginRuntime(
 	/** What a hook's stdin says about the session; each is read at every hook run. */
 	hookHost?: Pick<
 		ShellHookOptions,
-		'transcriptPath' | 'permissionMode' | 'judge' | 'mcpToolCall' | 'execute' | 'restrictVerdicts'
+		| 'transcriptPath'
+		| 'permissionMode'
+		| 'judge'
+		| 'mcpToolCall'
+		| 'execute'
+		| 'restrictVerdicts'
+		| 'handlerTypes'
+		| 'matcherForms'
 	> & {
 		/**
 		 * Capabilities of `$` a hooks module may not declare (a host that runs its tools in a
@@ -359,12 +367,24 @@ export async function createCliPluginRuntime(
 					message: `its data folder ${dataDir} would overlap the plugin's own folder, so its hook entries are not attached.`,
 				})
 			}
+			// A host's limits on entry types and matcher forms: an entry over them is
+			// reported by name and not attached; the plugin's other entries still are.
 			const entries = SHELL_HOOK_EVENTS.flatMap((event) =>
 				(read.hooks[event] ?? []).map((entry) => ({
 					event: event as string,
 					entry,
 				})),
-			)
+			).filter(({ event, entry }) => {
+				const why = shellHookEntryLimitProblem(entry, shellOptions)
+				if (why === undefined) return true
+				problems.push({
+					severity: 'problem',
+					code: 'hook-entries-invalid',
+					file: name,
+					message: `${event}: ${why}`,
+				})
+				return false
+			})
 			shipped.set(plugin.id, {
 				name,
 				entries,
@@ -393,7 +413,20 @@ export async function createCliPluginRuntime(
 	})
 	// The watcher and the variables file need the manager; the manager's hooks need the file.
 	hookActivity.attach(manager)
-	if (hooks && hookCount > 0) attachShellHooks(manager, hooks, shellOptions)
+	if (hooks && hookCount > 0) {
+		// An operator entry over the host's limits is named and left off; the rest attach.
+		const allowed: Record<string, HookEntry[]> = {}
+		for (const [event, list] of Object.entries(hooks as Record<string, readonly HookEntry[]>)) {
+			if (!Array.isArray(list)) continue
+			allowed[event] = list.filter((entry) => {
+				const why = shellHookEntryLimitProblem(entry, shellOptions)
+				if (why === undefined) return true
+				warningLines.push(`Hook problem in your hooks, ${event}: ${why}`)
+				return false
+			})
+		}
+		attachShellHooks(manager, allowed as unknown as HooksConfig, shellOptions)
+	}
 	const allowedScopes = config?.allowedScopes ?? (['project', 'user'] as const)
 	const discovered = pluginsEnabled
 		? await discoverAllPluginDirs(cwd, {

@@ -180,6 +180,13 @@ export interface TuiConfig {
 	 */
 	readonly showTurnDuration?: boolean
 	/**
+	 * Start a reply by itself when a `!` command ends, so the model answers the
+	 * output the way it answers a message. Default `true`; only an explicit
+	 * `false` records the command and its output without a reply (the model
+	 * still reads it with your next message).
+	 */
+	readonly respondToShellCommands?: boolean
+	/**
 	 * Colour the syntax of a fenced code block that names a language it knows
 	 * (keywords, strings, numbers, comments, names, and the added and removed
 	 * lines of a diff). Default `true`; only an explicit `false` draws every
@@ -352,6 +359,38 @@ export interface GoalCliConfig {
 	 * model for quick tasks.
 	 */
 	readonly judgeModel?: string
+	/**
+	 * Commands Namzu itself runs when each round of a goal ends. The goal is
+	 * complete only when every one of them passed on the files as they are. Each
+	 * entry is `{ command: [program, ...arguments], name?, cwd?, timeoutMs? }`: the
+	 * command is a list of words, never a line for a shell, `cwd` is a folder inside
+	 * the project and `timeoutMs` defaults to five minutes. Read from your own
+	 * settings, or from a project folder you trusted; a folder you have not trusted
+	 * never contributes (its files are not read), and a list from a project's own
+	 * file runs only after you approve that exact list for the folder. The list is
+	 * shown when a goal starts and fixed for that goal. Unset: no gates.
+	 */
+	readonly gates?: readonly GoalGateConfig[]
+	/**
+	 * Rounds in a row that may end with a failing gate before the goal stops and
+	 * names the gates that failed. Default 3.
+	 */
+	readonly gateMaxFailures?: number
+	/**
+	 * Whose file `gates` came from: `user` for your own settings, the managed file
+	 * or a launch flag, `project` for a file kept in the folder. Set by the loader;
+	 * a settings file that names it is refused. Gates from a project's file run
+	 * only after you approve that exact list for the folder.
+	 */
+	readonly gatesFrom?: 'user' | 'project'
+}
+
+/** One entry of `goal.gates`; see {@link GoalCliConfig.gates}. */
+export interface GoalGateConfig {
+	readonly command: readonly string[]
+	readonly name?: string
+	readonly cwd?: string
+	readonly timeoutMs?: number
 }
 
 /** See `NamzuCliConfig.handBack`. */
@@ -516,6 +555,15 @@ export interface CompactionCliConfig {
 	 * extracts without a model. `false` always uses the extracted summary.
 	 */
 	readonly modelSummary?: boolean
+	/**
+	 * Write the model summary before it is needed: when the conversation nears
+	 * the point where it is shortened, one summary request starts in the
+	 * background and is used at once if the conversation it saw is still the
+	 * start of this one. Default `true`; it needs a model set aside for
+	 * summaries and does nothing when automatic shortening is off. `false`
+	 * writes the summary only when it is needed.
+	 */
+	readonly precompute?: boolean
 }
 
 /** See `NamzuCliConfig.computerUse`. */

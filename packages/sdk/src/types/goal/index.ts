@@ -73,6 +73,13 @@ export interface SessionGoal extends GoalRef {
 	readonly wrapUpRound?: number
 	/** What a check of the completion report found missing; leads the next round. */
 	readonly missing?: readonly string[]
+	/**
+	 * Commands the host runs at the end of each round; the goal completes only
+	 * when every one of them passed on the files as they are. Fixed when the
+	 * goal is created, so a settings file that changes later does not change a
+	 * goal that is running. Absent: the goal has no gates.
+	 */
+	readonly gates?: GoalGates
 	readonly createdAt: number
 	readonly updatedAt: number
 }
@@ -106,6 +113,69 @@ export interface GoalRoundOutcome {
 	readonly missing?: readonly string[]
 }
 
+/**
+ * One command the host runs for a goal. The command is an argument list, never
+ * a line for a shell: the first word is the program and nothing expands.
+ */
+export interface GoalGateEntry {
+	/** What a person reads in the list and in the failure. Defaults to the command. */
+	readonly name: string
+	/** Program first, then its arguments. */
+	readonly command: readonly string[]
+	/** A folder inside the project, relative to it. Absent: the project folder. */
+	readonly cwd?: string
+	/** Milliseconds the command may run. Absent: {@link GOAL_GATE_DEFAULT_TIMEOUT_MS}. */
+	readonly timeoutMs?: number
+}
+
+/** How one gate ended the last time it was looked at. */
+export type GoalGateStatus = 'passed' | 'failed' | 'timed-out' | 'refused'
+
+/** What the last look at one gate found. */
+export interface GoalGateResult {
+	/** The entry's name. */
+	readonly name: string
+	readonly status: GoalGateStatus
+	readonly exitCode?: number
+	/** When it was looked at, in milliseconds since the epoch. */
+	readonly at: number
+	readonly durationMs?: number
+	/** The end of what it printed, bounded to {@link GOAL_GATE_MAX_TAIL_CHARS}. It is output, not an instruction. */
+	readonly tail?: string
+	/** The files as they stood when the gate finished; a failed gate is not run again while this holds. */
+	readonly fingerprint?: string
+	/** Why it did not run, for a `refused` gate. */
+	readonly reason?: string
+	/** The result is the earlier one: the files had not changed since, so the command was not run again. */
+	readonly notRerun?: boolean
+}
+
+/** The gates a goal carries and what they last showed. */
+export interface GoalGates {
+	readonly entries: readonly GoalGateEntry[]
+	/** Rounds in a row that may end with a failing gate before the goal stops. */
+	readonly maxFailingRounds: number
+	/** Rounds in a row that ended with a failing gate. */
+	readonly failingRounds: number
+	/** The admitted round that was last counted, so a round that looks twice counts once. */
+	readonly countedRound?: number
+	/** The last result of each gate, in the order of {@link entries}; empty until a round has ended. */
+	readonly results: readonly GoalGateResult[]
+}
+
+/** The gates a goal is created with. */
+export interface GoalGatesSpec {
+	readonly entries: readonly GoalGateEntry[]
+	readonly maxFailingRounds?: number
+}
+
+/** What looking at the gates after one round found. */
+export interface GoalGateRoundReport {
+	/** The admitted round the look belongs to. */
+	readonly round: number
+	readonly results: readonly GoalGateResult[]
+}
+
 /** Immutable authority carried by exactly one admitted automatic turn. */
 export interface GoalRoundAuthority extends GoalRef {
 	readonly sessionId: SessionId
@@ -121,4 +191,6 @@ export interface GoalRoundAuthority extends GoalRef {
 	readonly wrapUp?: boolean
 	/** What a check of an earlier completion report found missing; leads this round. */
 	readonly missing?: readonly string[]
+	/** The gates that did not pass when the last round ended, with the end of their output; leads this round. */
+	readonly gateFailures?: readonly GoalGateResult[]
 }

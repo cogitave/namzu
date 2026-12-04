@@ -83,13 +83,22 @@ export function compactionHistoryLines(event: {
 	readonly tokensBefore: number
 	readonly tokensAfter: number
 	readonly measuredBy: 'provider' | 'estimate'
+	readonly precomputed?: boolean
+	readonly cause?: 'cache_expired'
+	readonly durationMs?: number
 }): readonly string[] {
 	const messages = (n: number) => `${n} message${n === 1 ? '' : 's'}`
 	const about = event.measuredBy === 'estimate' ? 'about ' : ''
-	return [
+	const lines = [
 		`${messages(event.messagesBefore)} became ${messages(event.messagesAfter)}.`,
 		`Context went from ${about}${approximate(event.tokensBefore)} to ${about}${approximate(event.tokensAfter)} tokens.`,
 	]
+	if (event.cause === 'cache_expired') {
+		lines.push('Compacted because the prompt cache expired, using a summary written earlier.')
+	} else if (event.precomputed) {
+		lines.push('The summary was written before the context was full, so this was instant.')
+	}
+	return lines
 }
 
 /**

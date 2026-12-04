@@ -66,7 +66,7 @@ describe('buildStatusLinePayload', () => {
 			pr: {
 				kind: 'pr',
 				number: 592,
-				url: 'https://github.com/cogitave/namzu/pull/592',
+				url: 'https://github.com/bahadirarda/namzu/pull/592',
 				review: 'changes',
 			},
 		})
@@ -81,7 +81,7 @@ describe('buildStatusLinePayload', () => {
 			},
 			pr: {
 				number: 592,
-				url: 'https://github.com/cogitave/namzu/pull/592',
+				url: 'https://github.com/bahadirarda/namzu/pull/592',
 				review_state: 'changes_requested',
 			},
 		})

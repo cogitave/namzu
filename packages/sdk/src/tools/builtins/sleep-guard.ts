@@ -27,7 +27,7 @@ export function leadingLongSleep(command: string): string | null {
 
 /** What the model is told when a long leading sleep is refused. */
 export function longSleepRefusal(what: string): string {
-	return `Blocked: ${what}. Do not wait with sleeps. For a condition, run a background until-loop (\`until <check>; do sleep 2; done\`) with run_in_background: true and end your turn, you are told when it exits; for a stream of events, use monitor. Do not chain shorter sleeps to work around this block.`
+	return `Blocked: ${what}. Do not wait with sleeps. To wait until a condition is true, run a background until-loop (\`until <check>; do sleep 2; done\`) with run_in_background: true and end your turn, you are told when it exits, or give the same loop to monitor, where its exit or an output line is the event; for a stream of events, use monitor. Do not chain shorter sleeps to work around this block.`
 }
 
 /**

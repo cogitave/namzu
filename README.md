@@ -27,7 +27,7 @@ generated: { by: human:bahadirarda, at: 2026-10-13T00:00:00Z }
 <a href="LICENSE.md"><img alt="License: FSL-1.1-MIT or MIT" src="https://img.shields.io/badge/license-FSL--1.1--MIT%20%7C%20MIT-blue.svg?style=flat-square"></a>
 <a href="https://www.npmjs.com/package/@namzu/cli"><img alt="npm @namzu/cli" src="https://img.shields.io/npm/v/@namzu/cli.svg?label=%40namzu%2Fcli&style=flat-square"></a>
 <a href="https://www.npmjs.com/package/@namzu/sdk"><img alt="npm @namzu/sdk" src="https://img.shields.io/npm/v/@namzu/sdk.svg?label=%40namzu%2Fsdk&style=flat-square"></a>
-<a href="https://github.com/cogitave/namzu/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/cogitave/namzu/ci.yml?branch=main&label=CI&style=flat-square"></a>
+<a href="https://github.com/bahadirarda/namzu/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/bahadirarda/namzu/ci.yml?branch=main&label=CI&style=flat-square"></a>
 </p>
 
 [Desktop](#what-namzu-desktop-does) · [Terminal](#install-the-terminal-agent) · [Pals](#pals) · [For developers](#for-developers) · [Docs](#docs)
@@ -43,7 +43,7 @@ generated: { by: human:bahadirarda, at: 2026-10-13T00:00:00Z }
   <img alt="Namzu Desktop showing a conversation about a rounding bug, with the changed file beside it" src="docs/assets/desktop-hero-light.png" width="100%">
 </picture>
 
-**Namzu Desktop** · Windows<br>**[Download for Windows](https://github.com/cogitave/namzu/releases/tag/desktop-latest)**
+**Namzu Desktop** · Windows<br>**[Download for Windows](https://github.com/bahadirarda/namzu/releases/tag/desktop-latest)**
 
 </td>
 <td width="50%" valign="top" align="center">
@@ -121,7 +121,7 @@ A Pal can have its own Linux desktop, a guest computer with a browser and a file
 
 | Platform | Namzu Desktop |
 |---|---|
-| Windows 10 or 11 (64-bit) | **[Preview download](https://github.com/cogitave/namzu/releases/tag/desktop-latest)** |
+| Windows 10 or 11 (64-bit) | **[Preview download](https://github.com/bahadirarda/namzu/releases/tag/desktop-latest)** |
 | macOS | Not yet. Use the [terminal agent](#install-the-terminal-agent). |
 | Linux | Not yet. Use the [terminal agent](#install-the-terminal-agent). |
 
@@ -139,13 +139,13 @@ Details, updates and what the preview covers are in [the desktop guide](docs/cli
 On macOS, Linux or WSL:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cogitave/namzu/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bahadirarda/namzu/main/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/cogitave/namzu/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/bahadirarda/namzu/main/install.ps1 | iex
 ```
 
 Then run `namzu doctor` to check your sign-in and sandboxing, and `namzu` to open the terminal app. You need Node.js 22.13 or newer, and `curl` for the first command (on a minimal Debian or Ubuntu, `wget -qO- <url> | sh` does the same, with the same URL). Every shell, and what to do when an install fails, is covered in [installing Namzu](docs/cli/installation.md).
@@ -278,7 +278,7 @@ The project's tests run on Node.js 22 and 24.
 ## Status
 
 - **Published on npm:** the terminal app (`@namzu/cli`), the SDK (`@namzu/sdk`), and the capability packages and model drivers listed above.
-- **Preview:** Namzu Desktop 0.1.0 for Windows, an unsigned preview on [a rolling prerelease](https://github.com/cogitave/namzu/releases/tag/desktop-latest). There is no macOS or Linux build yet.
+- **Preview:** Namzu Desktop 0.1.0 for Windows, an unsigned preview on [a rolling prerelease](https://github.com/bahadirarda/namzu/releases/tag/desktop-latest). There is no macOS or Linux build yet.
 - **Pre-1.0:** only `@namzu/lsp`. Its API still moves.
 - **Major versions move quickly.** Any backward-incompatible change to a public API is released as a major version, however small it is. Pin your dependency and read the changelogs: [SDK](packages/sdk/CHANGELOG.md) and [terminal app](packages/cli/CHANGELOG.md).
 
@@ -291,7 +291,7 @@ The project's tests run on Node.js 22 and 24.
 
 ## Contributing
 
-Issues and pull requests are welcome at [cogitave/namzu](https://github.com/cogitave/namzu). Start with the [SDK contributing guide](packages/sdk/CONTRIBUTING.md). The [working contract for coding agents](AGENTS.md) describes the checks every change must pass.
+Issues and pull requests are welcome at [bahadirarda/namzu](https://github.com/bahadirarda/namzu). Start with the [SDK contributing guide](packages/sdk/CONTRIBUTING.md). The [working contract for coding agents](AGENTS.md) describes the checks every change must pass.
 
 ## Security
 

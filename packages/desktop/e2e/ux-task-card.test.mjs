@@ -7,12 +7,12 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const T = 90000;
 const SHOTS = resolve(repoRoot, "research/sess-panel-20261117");
 mkdirSync(SHOTS, { recursive: true });
-const shot = (w, name) => w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+const shot = (w, name) => picture(w.page, { path: join(SHOTS, `${name}.png`) });
 
 /** The id the task tool named in its answer, found in the conversation so far, for the nth created task. */
 const taskId = (messages, n) => {

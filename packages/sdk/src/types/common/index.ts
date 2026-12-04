@@ -107,6 +107,28 @@ export interface TokenUsage {
 	 * provider reported nothing, a pending answer, or a hit.
 	 */
 	cacheMiss?: CacheMiss
+
+	/**
+	 * The request shape the driver actually put on the wire for this call, when
+	 * it can say: a driver that drops a field after the backend refused it
+	 * reports what remained. Per call, never summed. Absent means the driver
+	 * does not report it, not that nothing was sent.
+	 */
+	requestShape?: RequestWireShape
+}
+
+/** What a driver sent for one call, as far as the prompt cache is concerned. See {@link TokenUsage.requestShape}. */
+export interface RequestWireShape {
+	/** A cache key naming the conversation was sent. */
+	cacheKey: boolean
+	/** A session header naming the conversation was sent. */
+	sessionHeader: boolean
+	/**
+	 * True while the backend's refusal of the `developer` role is in force for the driver
+	 * (it is process-wide), so it is true on every request made under it, whether or not
+	 * that request had guidance to send. Absent or false otherwise.
+	 */
+	developerRefused?: boolean
 }
 
 /** A prompt-cache miss as the provider explains it. See {@link TokenUsage.cacheMiss}. */
@@ -147,7 +169,7 @@ export function accumulateTokenUsage(current: TokenUsage, addition: TokenUsage):
 			? { reportedCostUsd: (current.reportedCostUsd ?? 0) + (addition.reportedCostUsd ?? 0) }
 			: {}),
 		// `fullPromptTokens`, `cacheTtlMs`, `cacheWriteTtlTokens`, `speed`, `serviceTier`,
-		// `inferenceGeo` and `cacheMiss` are per-call facts and are deliberately
+		// `inferenceGeo`, `cacheMiss` and `requestShape` are per-call facts and are deliberately
 		// not carried into a sum.
 	}
 }
@@ -211,6 +233,9 @@ export function mergeTokenUsage(current: TokenUsage, next: TokenUsage): TokenUsa
 			: {}),
 		...(next.cacheMiss !== undefined || current.cacheMiss !== undefined
 			? { cacheMiss: next.cacheMiss ?? current.cacheMiss }
+			: {}),
+		...(next.requestShape !== undefined || current.requestShape !== undefined
+			? { requestShape: next.requestShape ?? current.requestShape }
 			: {}),
 	}
 }

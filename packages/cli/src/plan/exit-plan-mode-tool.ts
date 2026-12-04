@@ -58,8 +58,10 @@ export function buildExitPlanModeTool(host: ExitPlanModeHost): ToolDefinition {
 		readOnly: true,
 		destructive: false,
 		concurrencySafe: false,
-		// A person reads a whole plan before answering.
-		timeoutMs: 30 * 60_000,
+		// A person reads a whole plan before answering, and takes as long as they
+		// take: no deadline. Stopping the turn still closes the box, through the
+		// signal handed to the approver.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		presentCall: () => ({
 			kind: 'generic',
 			label: 'Present plan for approval',

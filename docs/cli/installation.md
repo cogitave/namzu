@@ -23,7 +23,7 @@ neither `curl` nor `wget` until you run `sudo apt-get install curl`.
 On macOS, Linux or the Linux side of WSL:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cogitave/namzu/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bahadirarda/namzu/main/install.sh | sh
 namzu --version
 namzu doctor
 ```
@@ -31,13 +31,13 @@ namzu doctor
 Without `curl`, the same installer runs with `wget`:
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/cogitave/namzu/main/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/bahadirarda/namzu/main/install.sh | sh
 ```
 
 In native Windows PowerShell, including Windows PowerShell 5.1:
 
 ```powershell
-irm https://raw.githubusercontent.com/cogitave/namzu/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/bahadirarda/namzu/main/install.ps1 | iex
 namzu --version
 namzu doctor
 ```

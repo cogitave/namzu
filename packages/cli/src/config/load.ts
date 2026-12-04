@@ -29,10 +29,12 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
+	GOAL_GATE_MAX_ENTRIES,
 	RENAMED_PLUGIN_HOOK_EVENTS,
 	type ReasoningEffort,
 	SHELL_HOOK_EVENTS,
 	isPluginFolderVariable,
+	parseGoalGateEntry,
 	referencedVariables,
 	resolveAutoCompactWindowSetting,
 	shellHookEnvProblems,
@@ -528,7 +530,24 @@ function resolveConfigWithProvenance(
 		merged.config = { ...merged.config, plugins: { ...merged.config.plugins, enabled: true } }
 		if (provenance.plugins === undefined) provenance.plugins = { kind: 'default' }
 	}
-	return merged
+	return withGateOrigin(merged)
+}
+
+/**
+ * Says whose file the completion gates came from, so a goal can ask before it
+ * runs a list a project's checked-in file named. Set here and nowhere else: a
+ * file that carries the key is refused when it is read. The whole `goal` section
+ * comes from one layer, so that layer is where its gates came from.
+ */
+function withGateOrigin(merged: {
+	config: NamzuCliConfig
+	provenance: ConfigProvenance
+}): { config: NamzuCliConfig; provenance: ConfigProvenance } {
+	const goal = merged.config.goal
+	if (goal === undefined || goal.gates === undefined) return merged
+	const source = merged.provenance.goal
+	const gatesFrom = source !== undefined && isProjectSource(source) ? 'project' : 'user'
+	return { ...merged, config: { ...merged.config, goal: { ...goal, gatesFrom } } }
 }
 
 /**
@@ -1521,6 +1540,7 @@ const CONFIG_READERS: ConfigReaders = {
 			clearStaleResultsAfterIdle?: unknown
 			promptCacheTtl?: unknown
 			modelSummary?: unknown
+			precompute?: unknown
 		}
 		for (const key of Object.keys(v)) {
 			if (
@@ -1539,7 +1559,8 @@ const CONFIG_READERS: ConfigReaders = {
 				key !== 'idleCompactionMinTokens' &&
 				key !== 'clearStaleResultsAfterIdle' &&
 				key !== 'promptCacheTtl' &&
-				key !== 'modelSummary'
+				key !== 'modelSummary' &&
+				key !== 'precompute'
 			) {
 				return invalidConfigValue(context, [key], 'is not a compaction key')
 			}
@@ -1577,6 +1598,9 @@ const CONFIG_READERS: ConfigReaders = {
 			typeof raw.clearStaleResultsAfterIdle !== 'boolean'
 		) {
 			return invalidConfigValue(context, ['clearStaleResultsAfterIdle'], 'must be true or false')
+		}
+		if (raw.precompute !== undefined && typeof raw.precompute !== 'boolean') {
+			return invalidConfigValue(context, ['precompute'], 'must be true or false')
 		}
 		if (raw.idleCompaction !== undefined && typeof raw.idleCompaction !== 'boolean') {
 			return invalidConfigValue(context, ['idleCompaction'], 'must be true or false')
@@ -1689,6 +1713,7 @@ const CONFIG_READERS: ConfigReaders = {
 				: {}),
 			...(raw.promptCacheTtl !== undefined ? { promptCacheTtl: raw.promptCacheTtl } : {}),
 			...(raw.modelSummary !== undefined ? { modelSummary: raw.modelSummary } : {}),
+			...(raw.precompute !== undefined ? { precompute: raw.precompute } : {}),
 		} as CompactionCliConfig
 	},
 	additionalDirectories: (v, context) => {
@@ -2262,11 +2287,30 @@ const CONFIG_READERS: ConfigReaders = {
 					if (typeof value !== 'string' || value.trim() === '')
 						return invalidConfigValue(context, [key], 'must be a model name, as provider/model')
 					break
+				case 'gateMaxFailures':
+					if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+						return invalidConfigValue(context, [key], 'must be a safe whole number at least 1')
+					break
+				case 'gates': {
+					if (!Array.isArray(value))
+						return invalidConfigValue(context, [key], 'must be a list of gates')
+					if (value.length > GOAL_GATE_MAX_ENTRIES)
+						return invalidConfigValue(
+							context,
+							[key],
+							`may have at most ${GOAL_GATE_MAX_ENTRIES} gates`,
+						)
+					for (const [index, gate] of value.entries()) {
+						const parsed = parseGoalGateEntry(gate)
+						if (!parsed.ok) return invalidConfigValue(context, [key, String(index)], parsed.problem)
+					}
+					break
+				}
 				default:
 					return invalidConfigValue(
 						context,
 						[key],
-						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel)',
+						'is not a goal setting (confirmedBy, maxRounds, checkInEvery, tokenBudget, stallRounds, judgeModel, gates, gateMaxFailures)',
 					)
 			}
 		}
@@ -3040,6 +3084,7 @@ const CONFIG_READERS: ConfigReaders = {
 			recap?: unknown
 			spinnerTips?: unknown
 			showTurnDuration?: unknown
+			respondToShellCommands?: unknown
 			syntaxHighlight?: unknown
 			maxProseWidth?: unknown
 			terminalProgressBar?: unknown
@@ -3056,6 +3101,8 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, ['spinnerTips'], 'must be a boolean')
 		if (raw.showTurnDuration !== undefined && typeof raw.showTurnDuration !== 'boolean')
 			return invalidConfigValue(context, ['showTurnDuration'], 'must be true or false')
+		if (raw.respondToShellCommands !== undefined && typeof raw.respondToShellCommands !== 'boolean')
+			return invalidConfigValue(context, ['respondToShellCommands'], 'must be true or false')
 		if (raw.syntaxHighlight !== undefined && typeof raw.syntaxHighlight !== 'boolean')
 			return invalidConfigValue(context, ['syntaxHighlight'], 'must be true or false')
 		if (raw.terminalProgressBar !== undefined && typeof raw.terminalProgressBar !== 'boolean')
@@ -3200,6 +3247,9 @@ const CONFIG_READERS: ConfigReaders = {
 			...(raw.recap !== undefined ? { recap: raw.recap } : {}),
 			...(raw.spinnerTips !== undefined ? { spinnerTips: raw.spinnerTips } : {}),
 			...(raw.showTurnDuration !== undefined ? { showTurnDuration: raw.showTurnDuration } : {}),
+			...(raw.respondToShellCommands !== undefined
+				? { respondToShellCommands: raw.respondToShellCommands }
+				: {}),
 			...(raw.syntaxHighlight !== undefined ? { syntaxHighlight: raw.syntaxHighlight } : {}),
 			...(raw.maxProseWidth !== undefined ? { maxProseWidth: raw.maxProseWidth as number } : {}),
 			...(raw.terminalProgressBar !== undefined

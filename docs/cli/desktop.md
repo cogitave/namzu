@@ -318,7 +318,7 @@ dialog).
 
 An installed build reads its feed from `resources/app-update.yml`, which `electron-builder` writes
 from the `publish` block of `electron-builder.yml`: the generic provider on
-`https://github.com/cogitave/namzu/releases/download/desktop-latest/` (the rolling release described
+`https://github.com/bahadirarda/namzu/releases/download/desktop-latest/` (the rolling release described
 under [Releasing the installer](#releasing-the-installer)), with `useMultipleRangeRequest: false`
 because GitHub's asset host does not answer multi-range requests. Builds always run with
 `--publish never` (the generic provider cannot upload); the files are uploaded by
@@ -328,7 +328,7 @@ The environment can still name a feed, for development and the clean-machine tes
 `NAMZU_UPDATE_FEED_URL` names a generic `http(s)` folder holding `latest.yml`; the GitHub provider is
 used only when `NAMZU_UPDATE_PROVIDER=github` and `NAMZU_UPDATE_GITHUB=owner/repo` are both set.
 An installed (packaged) build accepts an environment feed only on loopback (`localhost`,
-`127.0.0.1`, `[::1]`) or the GitHub provider for `cogitave/namzu`, because updates are
+`127.0.0.1`, `[::1]`) or the GitHub provider for `bahadirarda/namzu` (or `cogitave/namzu`, the earlier address), because updates are
 integrity-checked but not yet signed; any other value is ignored. A development build
 accepts any `http(s)` feed.
 A build with neither an environment feed nor a provider in `app-update.yml` has no updater and
@@ -512,7 +512,7 @@ not loaded the image yet has a plan with a `download-image` step before `load-im
 rest of setup: the consent sentence names the size ("download and prepare Kiro's computer (323 MB to download, ...)",
 no Windows permission), pressing the action starts it, the row shows "Downloading Kiro's computer · 120 MB of 323 MB",
 and then "Preparing Kiro's computer...". Setup downloads `namzu-local-computer-<revision>-<digest>.tar.zst` from
-`https://github.com/cogitave/namzu/releases/download/desktop-latest/` into `%LOCALAPPDATA%\Namzu\setup\image\`
+`https://github.com/bahadirarda/namzu/releases/download/desktop-latest/` into `%LOCALAPPDATA%\Namzu\setup\image\`
 with the same resumable downloader that fetches Microsoft's WSL package (`packages/sandbox/src/local-virtual-computer/setup/download.ts`):
 an interrupted download continues from the bytes already on disk with a single `Range` request, accepted only when
 the answer starts at the byte asked for; network trouble and 5xx answers retry with growing waits; a 4xx answer
@@ -5434,7 +5434,7 @@ name loses a letter.
 Closing the last window on Windows or Linux, or quitting, while a reply runs asks "A reply is
 still running" with **Keep working** (the default) and **Quit and stop**; replies that were
 running are marked `closedWhileRunning` in the saved conversation, and the next launch ends
-that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`) or went away first and the next start closed the turn as failed (`error`): the closing, not the engine's timing, is what the person is told.
+that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`), went away first and the next start closed the turn as failed (`error`), or went away before anything recorded an end (`interrupted`): the closing, not the engine's timing, is what the person is told.
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
 with the line "This sends a new message. The stopped reply cannot be resumed." The engine can retry only a
@@ -5449,6 +5449,8 @@ message; a turn another host still holds, and one that was ever paused or resume
 sent to a host that never asked also closes it first, by the same rule. A host that was killed gives its writer lease back to nobody, so the lease would read as live for its five minutes; the lease names its holder as `namzu:<pid>:<turn>@<place>`, and when its place is this process's own (the same host name and process-id namespace) and no process has that pid, the turn is judged as of the lease's expiry and closed at once. A holder of another shape, one with no place (written by an older version), one from another place (a container or a second system sharing the home folder), or a pid that exists, is never judged gone and waits for the lease's five minutes.
 A conversation title comes from the words typed, never from the attached file's text
 (`Attached text file: "name"`): a message with only files is titled with the first file's name.
+
+While the app is closing, main lets go of its projects and conversations before the windows are gone. A draft, message-settings or attached-files read a window still sends in that moment for an owner main no longer holds is answered empty (`releasedWhileClosing`); outside a close, a read for an owner main does not know is refused ("Unknown project.", "Open this conversation first.").
 
 Follow-up drafting and queuing remain available while a
 review waits. Cancellation aborts its permission wait. Approval IDs belong to

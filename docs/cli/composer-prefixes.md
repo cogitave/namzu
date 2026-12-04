@@ -17,7 +17,7 @@ anything ([The model's version](session-loops.md#the-models-version)).
 
 ## `!command` — the operator's own shell
 
-`!ls -la` runs `ls -la` on the host, in the session's working directory, with the operator's environment and authority. It is not the model's `bash` tool: no model call is made, the authorization gate is not consulted, and the command does not enter the sandbox. The operator typing a command is the operator, not a tool call, and the gate exists to review the model.
+`!ls -la` runs `ls -la` on the host, in the session's working directory, with the operator's environment and authority. It is not the model's `bash` tool: the command is not a tool call, the authorization gate is not consulted, and the command does not enter the sandbox. The operator typing a command is the operator, not a tool call, and the gate exists to review the model.
 
 ### Shell mode: the box while you type it
 
@@ -29,11 +29,17 @@ Typing `!` as the first character of an empty message box (or pasting text that 
 - **History.** A shell line is stored with its `!`, in the same history as prompts. Up on one brings it back in shell mode without the `!`; Up onto a prompt brings the box back to a prompt. Ctrl+R finds both kinds.
 - **Colour.** The shell colour is the theme's green (`accent.shellMode`): the same green in the default dark and light themes, the terminal's own green in the two 16-colour themes, and the blue accent in the two colour-blind themes, which avoid green. The bold `!` and the hint row say the same thing without colour.
 
-What the operator sees: their line, then a row `! ls -la · exit 0` with the output under it. While the command runs the row shows `…`; a non-zero exit or a kill shows `✗`.
+What the operator sees: their line, then a row `ls -la finished (exit 0)` with the output under it. While the command runs the row shows `…` and the footer says `esc to interrupt`; a non-zero exit or a kill shows `✗`.
 
-What the model sees: on its next turn, a user-role host observation naming every
-`!` command run since its last turn, with bounded output and the exit. The output
-is an observation, not a new instruction or a shell command the model may repeat.
+What the model sees: when the command ends, the command, its output and how it ended become one message in the conversation, as `<shell-input>`, `<shell-output>` and `<shell-exit>` parts (stdout and stderr together, the exit as `exit 0`, `exit 3` or `killed after 60s`). The whole message stays within 8,000 characters: a command is shortened past 1,000, and the output takes the rest with a note. Because it is a message it is in every later request and comes back on a resume, so a follow-up such as "what files did you see?" is answered from it. The output is an observation, not a new instruction or a shell command the model may repeat: the message is recorded as host context (the runtime-context kind `host-observation`, marked with the key `operator-shell`), not as words you typed, so it never counts as your instruction (for a permission decision, a token target or a memory lookup), never names the conversation, and `@name` inside the output reads no file. An older engine of the same data epoch reads such a conversation and writes it back unchanged, as host context, since the mark is a key and not a new kind. Angle-bracket text in the output that looks like one of the tags is defused, whatever its case or spacing.
+
+The model answers it by itself, like a message you sent, unless the setting `tui.respondToShellCommands` is `false` (Settings, Terminal, "Reply to shell commands"; on by default). With the setting off the output is not lost: it goes to the model as context with your next message.
+
+- **Stopping it.** Esc or Ctrl+C stops a running `!` command. Its row says `sleep 5 was stopped` and no reply follows; messages typed meanwhile stay queued. A command that ran past its 60 seconds still gets its reply.
+- **While it runs.** A message typed while the command runs waits for it; when it ends, the command is answered first, then the message.
+- **During a reply.** A `!` command typed while a reply is being written waits as itself (the queue shows `!command`), runs when the reply ends, and then its reply follows.
+- **On a resume.** The conversation comes back with the line you typed (`!ls -la`) and the command's row with its output, as they were drawn live, never the tags. Up in the box brings back `!ls -la` as typed. A `!` line never names the conversation.
+
 The prefix has the same operator authority in auto mode: it is not sent through
 the model's permission classifier. A model-authored `!` line does not enter this
 operator execution path.

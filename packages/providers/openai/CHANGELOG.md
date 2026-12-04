@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.8.2
+
+### Patch Changes
+
+- f7e2fa2: A call that sets `maxTokens` on a `gpt-5...` model (including `-pro`, `-codex` and `ft:` fine-tunes of them) or an o-series model through the API-key driver now works: on OpenAI's own host the ceiling goes out as `max_completion_tokens`, and `temperature`, `top_p`, `frequency_penalty` and `presence_penalty` are left out because those models reject them (`gpt-6-astra` keeps them). Before, the request failed with `unsupported_parameter` on `max_tokens`. Other models, and any endpoint reached through a custom `baseURL`, are unchanged. A `gpt-5.6` request that combines tools with an effort other than `none`, or with no effort set, is now refused before it is sent, with an error naming the fix (set `effort: 'none'`, drop the tools, or use another model), since that pair needs the Responses API. If you set a sampling field for a reasoning model, it is now ignored instead of failing.
+
+## 4.8.1
+
+### Patch Changes
+
+- 031b75b: A request to the OpenAI API no longer fails with `400 Invalid schema for function 'edit'` (code `invalid_function_parameters`). The driver marked every tool named in `enforceToolInputSchema` as `strict`, but that wire refuses the whole request when a tool declares an optional field (for example `replace_all` in `edit`). It now sends `strict` only for a schema the wire accepts; any other tool keeps its schema without the flag and its input is validated at execution. Nothing to change on your side.
+
 ## 4.8.0
 
 ### Minor Changes

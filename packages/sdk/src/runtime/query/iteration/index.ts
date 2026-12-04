@@ -67,6 +67,7 @@ import { toErrorMessage } from '../../../utils/error.js'
 import { stableDigest } from '../../../utils/hash.js'
 import { generateMessageId } from '../../../utils/id.js'
 import { parseStructuredResultJson } from '../../../utils/structured-result-json.js'
+import { type BudgetNudgeStage, budgetNudgeStage, budgetNudgeText } from '../budget-nudge.js'
 import { createCallbackInference } from '../callback-inference.js'
 import { SandboxAcquisitionStopped } from '../deferred-sandbox.js'
 import { deliverDurableInbound } from '../durable-inbound.js'
@@ -135,6 +136,7 @@ import {
 	streamWithProviderRejectedImageRecovery,
 } from './provider-rejected-image.js'
 import { appendRecordedContext } from './recorded-context.js'
+import { digestRequestPrefix } from './request-prefix.js'
 import { type MediaRemoval, RequestRepair } from './request-repair.js'
 import { placeRequestContext } from './step-context.js'
 import {
@@ -345,6 +347,8 @@ export class IterationOrchestrator {
 	 * sets it.
 	 */
 	private stopDeferredForOutstandingWork = false
+	/** The latest budget line this turn has recorded, so each stage is said once. */
+	private budgetNudgeStage: BudgetNudgeStage = 0
 	/** Nudges sent since the model last finished a call without hitting its output cap. */
 	private outputContinuations = 0
 	/** Watches the turn's steps for reasoning that piles up while nothing changes. */
@@ -888,6 +892,12 @@ export class IterationOrchestrator {
 					// edge BEFORE compaction runs (so the refreshed slot is what
 					// compaction preserves). No-op when no provider is configured.
 					await refreshWorkingMemory(this.ctx)
+					// A turn that starts after the prompt cache lapsed installs a summary
+					// written earlier, when one is ready and still valid, before the old
+					// tool results are trimmed.
+					if (iterationNum === 1 && this.ctx.compactionConfig?.clearStaleToolResultsAtStart) {
+						await runCompactionCheck(this.ctx, { preparedOnly: true })
+					}
 					if (iterationNum === 1) await runStaleResultClear(this.ctx)
 					await runCompactionCheck(this.ctx)
 					yield* this.ctx.drainPending()
@@ -921,6 +931,16 @@ export class IterationOrchestrator {
 								[{ key: 'tools-changed', text: change }],
 								this.ctx.log,
 							)
+					}
+					// Before the limit ends the run, say so once per stage. Recorded, so
+					// the model keeps reading it, and only after the guard has passed
+					// this call: a run that is about to be stopped has no call to spend.
+					const budgetLeft = this.ctx.guard.budgetLeft(iterationNum - 1)
+					const budgetStage = budgetNudgeStage(budgetLeft)
+					if (budgetStage > this.budgetNudgeStage) {
+						this.budgetNudgeStage = budgetStage
+						const text = budgetNudgeText(budgetLeft, budgetStage)
+						if (text) appendRecordedContext(recorder, [{ key: 'budget-nudge', text }], this.ctx.log)
 					}
 					const contextSections =
 						this.ctx.promptContributions?.render('context', { iteration: iterationNum }) ?? []
@@ -1500,6 +1520,19 @@ export class IterationOrchestrator {
 						...(response.usage.cacheMiss !== undefined
 							? { cacheMiss: response.usage.cacheMiss }
 							: {}),
+						requestPrefix: digestRequestPrefix({
+							conversation: recorder.sessionId,
+							model: stepModel,
+							tools: llmTools,
+							messages,
+							wire: response.usage.requestShape,
+							params: {
+								effort: stepEffort,
+								speed: turnConfig.speed,
+								thinking: turnConfig.thinking,
+								choice: step.toolChoice,
+							},
+						}),
 						...contextFigures,
 					})
 
@@ -3627,7 +3660,13 @@ export class IterationOrchestrator {
 					this.hydrateOutcome()
 					return await this.outcomeLedger.preview()
 				},
-				{ finalMessage },
+				{
+					finalMessage,
+					recordCheck: async (check) => {
+						this.hydrateOutcome()
+						await this.outcomeLedger.recordHostCheck(check)
+					},
+				},
 			)
 			if (typeof note !== 'string' || note.trim() === '') return undefined
 			this.beforeEndNotes += 1

@@ -15,6 +15,7 @@ import { cacheLifetimeCheck } from './checks/cache-lifetime.js'
 import { folderFilesCheck } from './checks/folder-files.js'
 import { hooksCheck } from './checks/hooks.js'
 import { builtInDoctorChecks } from './checks/index.js'
+import { keybindingsCheck } from './checks/keybindings.js'
 import { sessionExportCheck } from './checks/session-export.js'
 import {
 	type DoctorRegistry,
@@ -34,6 +35,7 @@ export function buildDoctorRegistry(config: NamzuCliConfig = {}): DoctorRegistry
 	registry.register(hooksCheck(config))
 	registry.register(broadAllowCheck())
 	registry.register(folderFilesCheck())
+	registry.register(keybindingsCheck())
 	return registry
 }
 

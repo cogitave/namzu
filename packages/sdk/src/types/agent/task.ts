@@ -138,6 +138,13 @@ export interface AgentTaskContext {
 	toolResultGuardrails?: readonly import('../guardrail/index.js').ToolResultGuardrailSpec[]
 
 	/**
+	 * The parent's lifecycle hook manager, stamped onto the child config so a
+	 * delegated turn fires the same registered hooks. A child's own
+	 * `configOverrides.pluginManager` wins. Absent, the child runs no hooks.
+	 */
+	pluginManager?: import('../../plugin/lifecycle.js').PluginLifecycleManager
+
+	/**
 	 * The tool denies in force for the actor that owns this context — the
 	 * union of every `toolScope.deny` recorded along its actor chain.
 	 *

@@ -1,6 +1,7 @@
 import type { TurnRecorder } from '../../manager/session/turn-recorder.js'
 import { buildLimitConfig, checkLimitsDetailed } from '../../turn/LimitChecker.js'
 import type { LimitCheckerConfig, StopReason } from '../../types/session/index.js'
+import type { BudgetLeft } from './budget-nudge.js'
 
 export interface GuardConfig {
 	tokenBudget: number
@@ -99,6 +100,27 @@ export class GuardCoordinator {
 	remainingUntilTimeoutMs(): number {
 		if (this.limitConfig.timeoutMs === 0) return Number.POSITIVE_INFINITY
 		return Math.max(0, this.limitConfig.timeoutMs - (Date.now() - this.startTime))
+	}
+
+	/**
+	 * What is left of each limit this turn has, for the request note that
+	 * asks the model to leave its work tidy. `completedIterations` is the
+	 * count before the call being prepared, so the call itself is counted.
+	 * A limit that is off (zero) is left out.
+	 */
+	budgetLeft(completedIterations: number): BudgetLeft {
+		const left: BudgetLeft = {}
+		const { maxIterations, timeoutMs } = this.limitConfig
+		if (maxIterations > 0) {
+			left.iterations = {
+				left: Math.max(0, maxIterations - completedIterations),
+				total: maxIterations,
+			}
+		}
+		if (timeoutMs > 0) {
+			left.timeMs = { left: this.remainingUntilTimeoutMs(), total: timeoutMs }
+		}
+		return left
 	}
 
 	beforeIteration(recorder: TurnRecorder, abortSignal: AbortSignal): GuardCheckResult {

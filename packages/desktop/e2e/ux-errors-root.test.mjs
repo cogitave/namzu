@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { createWorld, dispose, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot } from "./harness.mjs";
 import { ALLOWED } from "./log-allowlist.mjs";
 
 const T = 60000;
@@ -78,7 +78,7 @@ async function shots(w, name) {
 		for (const width of [900, 1280]) {
 			await size(w, width);
 			await settled(w);
-			await w.page.screenshot({ path: join(SHOTS, `${name}-${width}-${scheme}.png`) });
+			await picture(w.page, { path: join(SHOTS, `${name}-${width}-${scheme}.png`) });
 		}
 	}
 }

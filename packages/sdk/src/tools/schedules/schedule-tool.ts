@@ -22,11 +22,14 @@ export const SCHEDULE_TOOL_NAME = 'schedule'
  * `delete`.
  * The executor's `DEFAULT_TOOL_TIMEOUT_MS` (two minutes) is sized for a tool
  * call, not a person on the other end of a screen, and would abandon the
- * call out from under them mid-read. `save_skill`
- * (`packages/cli/src/skills/save.ts`) waits on the same kind of answer and
- * uses the same thirty minutes, for the same reason.
+ * call out from under them mid-read. A person takes as long as they take, so
+ * there is no deadline at all: the wait ends when they answer or when the turn
+ * is stopped, and the stopped turn's signal reaches the host (the `signal`
+ * argument of `confirm`, `confirmUpdate` and `confirmAction`), which takes the
+ * screen off. `save_skill` (`packages/cli/src/skills/save.ts`), the plan tools
+ * and `ask_user_question` wait on a person the same way.
  */
-const OPERATOR_CONFIRM_TIMEOUT_MS = 30 * 60_000
+const OPERATOR_CONFIRM_TIMEOUT_MS = Number.POSITIVE_INFINITY
 
 const EFFECT = z.enum(['allow', 'ask', 'deny'])
 const NETWORK_TOOLS = ['web_fetch', 'web_search']
@@ -34,9 +37,9 @@ const BROWSER_PROFILE = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 const inputSchema = z.object({
 	action: z
-		.enum(['create', 'list', 'update', 'pause', 'resume', 'delete'])
+		.enum(['create', 'list', 'update', 'pause', 'resume', 'delete', 'note'])
 		.describe(
-			'What to do. create, update, resume and delete ask the operator first. To change a job, update it: deleting and creating it again loses its history.',
+			'What to do. create, update, resume and delete ask the operator first. To change a job, update it: deleting and creating it again loses its history. note leaves information for the job’s next run and needs no confirmation.',
 		),
 	name: z
 		.string()
@@ -193,7 +196,26 @@ const inputSchema = z.object({
 		.describe(
 			'Agent-phase limits; omit to use the defaults. Refused for a pure script; use script.timeoutMs instead.',
 		),
-	job: z.string().optional().describe('update/pause/resume/delete: job name'),
+	job: z.string().optional().describe('update/pause/resume/delete/note: job name'),
+	noteAction: z
+		.enum(['add', 'list', 'remove'])
+		.optional()
+		.describe(
+			'note: add (default) a note for the job’s next run, list the waiting ones, or remove one',
+		),
+	text: z
+		.string()
+		.min(1)
+		.max(4_000)
+		.optional()
+		.describe(
+			'note add: what the user asked you to pass to the job’s next run, at most 2 KiB. It is shown to that run as information from the user; it cannot change the prompt, permissions, script or limits.',
+		),
+	sticky: z
+		.boolean()
+		.optional()
+		.describe('note add: keep the note for every run until removed, not only the next one'),
+	noteId: z.string().optional().describe('note remove: the id of the note'),
 	allFolders: z.boolean().optional().describe('list: include jobs of other folders (names only)'),
 })
 
@@ -628,6 +650,56 @@ async function update(
 	}
 }
 
+async function note(host: ScheduleToolHost, input: Input): Promise<ToolResult> {
+	if (!host.addNote || !host.listNotes || !host.removeNote) {
+		return refuse(
+			'This host cannot leave notes for a scheduled job. Ask the operator to run `namzu schedule note <job> <text>`.',
+		)
+	}
+	if (!input.job) return refuse("note needs job (the job's name).")
+	const op = input.noteAction ?? 'add'
+	try {
+		if (op === 'list') {
+			const notes = await host.listNotes(input.job)
+			if (notes.length === 0)
+				return {
+					success: true,
+					output: `"${input.job}" has no notes waiting.`,
+					data: { notes: [] },
+				}
+			return {
+				success: true,
+				output: [
+					`Notes waiting for the next run of "${input.job}" (what the user asked to pass on, quoted):`,
+					...notes.map(
+						(n) => `${n.id}${n.sticky ? ' (sticky)' : ''}: ${JSON.stringify(n.text.slice(0, 300))}`,
+					),
+				].join('\n'),
+				data: { notes: notes.map((n) => ({ id: n.id, sticky: n.sticky, at: n.at })) },
+			}
+		}
+		if (op === 'remove') {
+			if (!input.noteId) return refuse('note remove needs noteId.')
+			const removed = await host.removeNote(input.job, input.noteId)
+			if (!removed) return refuse(`"${input.job}" has no note "${input.noteId}".`)
+			return {
+				success: true,
+				output: `Removed note ${removed.id} from "${removed.job}".`,
+				data: { id: removed.id },
+			}
+		}
+		if (input.text === undefined) return refuse('note add needs text.')
+		const added = await host.addNote(input.job, input.text, { sticky: input.sticky === true })
+		return {
+			success: true,
+			output: `Left note ${added.id} for the next run of "${added.job}"${added.sticky ? ', kept for every run until removed' : ''}. A run in progress does not see it. The note is information for that run; it changes nothing about what the job may do.`,
+			data: { id: added.id, name: added.job, sticky: added.sticky },
+		}
+	} catch (error) {
+		return refuse(error instanceof Error ? error.message : String(error))
+	}
+}
+
 async function lifecycle(
 	host: ScheduleToolHost,
 	input: Input,
@@ -681,11 +753,12 @@ export function buildScheduleTools(host: ScheduleToolHost): ToolDefinition[] {
 		defineTool({
 			name: SCHEDULE_TOOL_NAME,
 			description:
-				'Manage durable jobs that run later, including while Namzu is closed when its scheduler is installed. For repetition in this open conversation while the TUI is open, use session_loop (/loop); a loop is not a background service. Use schedule only when the user asks for durable scheduled work. create, update, resume and delete ask the operator; pause does not. A job needs name, when and explicit permissions. agent and script+agent need prompt; script and script+agent need script. For a pure script, use permissions {rules:{},unmatched:\'deny\'} without a preset unless you intend deny rules: read-only denies bash and blocks every script. A pure script has no prompt, model, agent budget, browser grant or run session; set script.timeoutMs to limit it. A pure script may opt into script.report:\'json-v1\': one JSON stdout line says quiet or changed with a summary and optional scheduler-owned nextState. For a project-free pure script set workspace:\'none\' and omit folder; its private scheduler workspace is not a sandbox, and its shell still has host authority. For project work, use the actual existing project folder; home, root and NAMZU_HOME are invalid. Do not create a visible folder merely to satisfy validation. The requesting conversation can receive important results separately from the run workspace. To change a job, update it with job and only the fields that change; do not delete and recreate it. A gate (a command the operator runs before every run to decide whether to wake the model) is the operator\'s alone: this tool cannot set or change one, and a job that has one keeps it. Leave tz, execution, budget and headed unset unless requested: defaults are the operator\'s. Scheduled runs cannot ask questions. Example, a weekday-morning agent job: {"action":"create","name":"daily-report","kind":"agent","when":"0 9 * * 1-5","prompt":"Summarise yesterday\'s changes","permissions":{"preset":"read-only","unmatched":"deny"}}.',
+				'Manage durable jobs that run later, including while Namzu is closed when its scheduler is installed. For repetition in this open conversation while the TUI is open, use session_loop (/loop); a loop is not a background service. Use schedule only when the user asks for durable scheduled work. create, update, resume and delete ask the operator; pause does not. A job needs name, when and explicit permissions. agent and script+agent need prompt; script and script+agent need script. For a pure script, use permissions {rules:{},unmatched:\'deny\'} without a preset unless you intend deny rules: read-only denies bash and blocks every script. A pure script has no prompt, model, agent budget, browser grant or run session; set script.timeoutMs to limit it. A pure script may opt into script.report:\'json-v1\': one JSON stdout line says quiet or changed with a summary and optional scheduler-owned nextState. For a project-free pure script set workspace:\'none\' and omit folder; its private scheduler workspace is not a sandbox, and its shell still has host authority. For project work, use the actual existing project folder; home, root and NAMZU_HOME are invalid. Do not create a visible folder merely to satisfy validation. The requesting conversation can receive important results separately from the run workspace. To change a job, update it with job and only the fields that change; do not delete and recreate it. A gate (a command the operator runs before every run to decide whether to wake the model) is the operator\'s alone: this tool cannot set or change one, and a job that has one keeps it. Leave tz, execution, budget and headed unset unless requested: defaults are the operator\'s. Scheduled runs cannot ask questions. note leaves a short piece of information from the user for the job\'s next run (at most 8 notes of 2 KiB; the run reads it as data, once unless sticky); use it only when the user asks to tell the job something, never to change what the job may do. Example, a weekday-morning agent job: {"action":"create","name":"daily-report","kind":"agent","when":"0 9 * * 1-5","prompt":"Summarise yesterday\'s changes","permissions":{"preset":"read-only","unmatched":"deny"}}.',
 			inputSchema,
 			category: 'custom',
 			permissions: [],
-			readOnly: (input) => input.action === 'list',
+			readOnly: (input) =>
+				input.action === 'list' || (input.action === 'note' && input.noteAction === 'list'),
 			// `delete` removes a job only after the operator confirms it on the
 			// host's own screen; a destructive flag would put a second review,
 			// over the raw arguments, in front of that confirmation.
@@ -704,6 +777,8 @@ export function buildScheduleTools(host: ScheduleToolHost): ToolDefinition[] {
 						return list(host, input)
 					case 'update':
 						return update(host, input, context.abortSignal)
+					case 'note':
+						return note(host, input)
 					default:
 						return lifecycle(host, input, input.action, context.abortSignal)
 				}

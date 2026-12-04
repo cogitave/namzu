@@ -254,6 +254,7 @@ export type {
 	ShellHookOnFailure,
 	ShellHookCall,
 	ShellHookInput,
+	ShellHookHandlerType,
 	ShellHookOptions,
 	ShellHookPathFilter,
 	ShellHookOutcome,
@@ -464,6 +465,10 @@ export type {
 	SessionGoalStore,
 } from './store/goal/index.js'
 export type { ResolveGoalRoundAuthority } from './tools/goal/index.js'
+export type {
+	GoalGateHost,
+	GoalGateRunInput,
+} from './tools/goal/confirmation.js'
 export type {
 	GoalConfirmationOptions,
 	GoalDecision,
@@ -754,7 +759,10 @@ export type {
 	ScheduleJobPreview,
 	ScheduleJobSummary,
 	ScheduleJobUpdateProposal,
+	ScheduleNoteSummary,
 	ScheduleRuleEffect,
+	ScheduleSelfChanges,
+	ScheduleSelfHost,
 	ScheduleToolHost,
 	ScheduleUpdateRequest,
 	SelfPacedHost,

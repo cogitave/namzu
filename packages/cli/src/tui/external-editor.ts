@@ -199,3 +199,17 @@ async function runEditorProcess(
 		)
 	})
 }
+
+/**
+ * Open a file the person owns in their editor and wait until it closes. The
+ * file is edited in place; nothing is read back. A direct host action the
+ * person asked for with a command, never a tool the model can call.
+ */
+export async function openFileInExternalEditor(
+	file: string,
+	options: ExternalEditorOptions,
+): Promise<void> {
+	options.signal?.throwIfAborted()
+	const command = resolveExternalEditorCommand(options.env, options.pressed ?? 'the command')
+	await runEditorProcess(command, file, options)
+}

@@ -250,6 +250,7 @@ export class SupervisorAgent extends AbstractAgent<SupervisorAgentConfig, Superv
 				...(config.toolResultGuardrails
 					? { toolResultGuardrails: config.toolResultGuardrails }
 					: {}),
+				...(config.pluginManager ? { pluginManager: config.pluginManager } : {}),
 				tenantId,
 				topicId,
 				sessionId,
@@ -416,7 +417,11 @@ export class SupervisorAgent extends AbstractAgent<SupervisorAgentConfig, Superv
 					// remembered to add, and reports nothing when it does.
 					...(config.thinking ? { thinking: config.thinking } : {}),
 					...(config.effort ? { effort: config.effort } : {}),
+					...(config.maxHookRefusals !== undefined
+						? { maxHookRefusals: config.maxHookRefusals }
+						: {}),
 				},
+				...(config.pluginManager ? { pluginManager: config.pluginManager } : {}),
 				questionParks,
 				pendingAnswers,
 				// How wide a fan-out actually runs. Absent leaves the kernel

@@ -19,6 +19,7 @@ import {
 	resolveWebSearch,
 	webSearchLabel,
 } from '../integrations/web/search.js'
+import { createGoalGateHost, hostGateExec, sandboxGateExec } from '../rounds/goal-gate-host.js'
 import { describeProviderFallbackNotice, withDebugDetail } from './capability-notice.js'
 import {
 	COMPACTED_TEXT,
@@ -228,6 +229,7 @@ import {
 	modeReviewsAllowedCalls,
 	query,
 	readyWhen,
+	releasePreparedSummary,
 	resolveContextWindow,
 	resumeSession,
 	screenshotLimitsForModel,
@@ -242,7 +244,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { ToolFacts, WorktreeHookHost } from '@namzu/sdk'
+import type { Liveness, ToolFacts, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -376,6 +378,7 @@ import {
 } from '../integrations/mcp/servers.js'
 import { type MonitorInbox, createMonitorInbox } from '../integrations/monitors/inbox.js'
 import { MONITOR_WEB_ACCESS_HINT } from '../integrations/monitors/web-access-hint.js'
+import { collectOutstanding } from '../integrations/outstanding/collect.js'
 import { createOutstandingFacts } from '../integrations/outstanding/facts.js'
 import { createOutstandingWorkStep } from '../integrations/outstanding/note.js'
 import {
@@ -1622,6 +1625,13 @@ export interface AgentSession {
 	 * only records. The terminal calls it on a timer and when a run changes.
 	 */
 	readonly progressNotices?: () => readonly ProgressNotice[]
+	/** The agents, workflows, jobs and monitors of this session that are still going, read just now. */
+	readonly outstandingWork?: () => readonly Liveness[]
+	/**
+	 * Told when a job or a workflow run of this session ends, so a waiter can look
+	 * at once. Running agents offer no end event: a waiter keeps a slow look for them.
+	 */
+	readonly onWorkEnd?: (listener: () => void) => () => void
 	/** Loaded extensions; idle-session changes can explicitly be remembered across reconstruction. */
 	readonly plugins?: Pick<CliPluginRuntime, 'list' | 'setEnabled' | 'rememberState'>
 	/**
@@ -2653,12 +2663,18 @@ export function credentialGap(
 // insertLine:"end" covers it.)
 const EXCLUDED_BUILTINS = new Set(['verify_outputs'])
 
+/** The memory tools a remember or forget request needs on its first step. */
+export const MEMORY_EAGER_TOOLS = ['save_memory', 'update_memory', 'search_memory'] as const
+
 /**
  * Tools whose schemas ride every request. Everything else is listed by name
  * and a one-line purpose, and loaded through `search_tools` before it is called.
  * `job` and `wait_for_job` stay because the bash tool's own description sends
- * the model to them; `ask_user_question` only exists where a person can answer.
+ * the model to them (a host that can be woken when a job ends defers `wait_for_job`: see
+ * {@link eagerToolsFor}); `ask_user_question` only exists where a person can answer.
  */
+const WAIT_FOR_JOB_TOOL_NAME = 'wait_for_job'
+
 export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'read',
 	'glob',
@@ -2667,19 +2683,19 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'edit',
 	'bash',
 	'job',
-	'wait_for_job',
+	WAIT_FOR_JOB_TOOL_NAME,
 	// Reading a page is the first step of most web work; a search first would hide
 	// it behind a catalogue line cut short.
 	'web_fetch',
 	// The delegation tool.
 	AGENT_LAUNCH_TOOL,
 	'ask_user_question',
-	// A question about what the conversation cost is common and short; a search
-	// first would double its requests for a schema of a few hundred characters.
-	'session_cost',
 	// The self-paced loop's pacing call: a tick has to be able to end by calling it,
 	// without a search first. Idle sessions pay for one short schema.
 	'wake_up',
+	// Saving and forgetting a note is a request of one turn: behind a search the first save or
+	// forget cost a step and a forget was left half done. `delete_memory` stays deferred and asks.
+	...MEMORY_EAGER_TOOLS,
 	// The skills manifest tells the model to load a skill through this tool;
 	// deferring it would make every skill a two-step search first.
 	'skill',
@@ -2748,10 +2764,18 @@ export function delegationIsBusy(state: {
  * requests and change the tool list in the middle of the plan. It stays loaded
  * outside plan mode too, so entering or leaving plan mode never changes the list.
  */
-export function eagerToolsFor(opts: { readonly planApproval?: boolean }): readonly string[] {
-	return opts.planApproval
-		? [...EAGER_TOOLS_WHEN_DEFERRED, EXIT_PLAN_MODE_TOOL_NAME]
+export function eagerToolsFor(opts: {
+	readonly planApproval?: boolean
+	readonly wakesOnJobEnd?: boolean
+}): readonly string[] {
+	// A host that can be woken when a background job ends (the terminal, the desktop app) ends the
+	// turn on a background command and hears about its exit; a blocking wait is the harder way to
+	// do that, so `wait_for_job` waits behind `search_tools` there. A host that ends with its turn
+	// keeps it loaded: nothing can wake it later.
+	const base = opts.wakesOnJobEnd
+		? EAGER_TOOLS_WHEN_DEFERRED.filter((name) => name !== WAIT_FOR_JOB_TOOL_NAME)
 		: EAGER_TOOLS_WHEN_DEFERRED
+	return opts.planApproval ? [...base, EXIT_PLAN_MODE_TOOL_NAME] : base
 }
 
 /**
@@ -3357,6 +3381,13 @@ export interface AgentSessionOptions {
 	 * deferred. Ignored where `monitorTool` is false.
 	 */
 	readonly monitorEager?: boolean
+	/**
+	 * The host can be woken when a background job ends, so the model ends its turn on one instead
+	 * of blocking on it: `wait_for_job` then waits behind `search_tools`. Set from the host's
+	 * descriptor (`HostDescriptor.wakesOnJobEnd`); a host that ends with its turn leaves it off and
+	 * keeps `wait_for_job` loaded.
+	 */
+	readonly wakesOnJobEnd?: boolean
 	/**
 	 * Offer `get_settings` and `set_setting` (deferred): the model reads the safe settings and,
 	 * with the person's yes on a card, changes one. Present only for a host that can ask a person
@@ -4150,6 +4181,11 @@ export async function createAgentSession(
 	// Withheld under a sandbox for the reason the kernel gives: the registry
 	// runs on the host and must not sit beside a sandbox in one tool context.
 	const jobRegistry = backgroundJobs ? new BackgroundJobRegistry() : undefined
+	/** Told when a job of this session or a workflow run ends; agents offer no such event. */
+	const workEndListeners = new Set<() => void>()
+	const notifyWorkEnd = () => {
+		for (const listener of [...workEndListeners]) listener()
+	}
 	const jobOwner = scope.sessionId
 	const ownedJobs = jobRegistry ? bindOwner(jobRegistry, jobOwner) : undefined
 	// What this session's monitors said between turns (or after a turn's last
@@ -4169,6 +4205,7 @@ export async function createAgentSession(
 		})
 		jobRegistry.onExit((job) => {
 			if (job.owner !== jobOwner) return
+			notifyWorkEnd()
 			if (job.kind === 'monitor') {
 				monitorInbox.addEnd(job, jobRegistry.monitorStats(job.id))
 				return
@@ -4663,6 +4700,35 @@ export async function createAgentSession(
 				// judge on the small model reads it; without, the report is held once
 				// for a self-audit and no extra model is asked.
 				requireEvidence: true,
+				// The commands the person set for a goal run here when a round ends: as a list,
+				// with no shell, in a trusted folder, under the operator's deny rules.
+				gates: createGoalGateHost({
+					cwd: () => cwd,
+					trusted: () => options.folderTrusted === true || isTrusted(cwd),
+					exec: sandbox.provider
+						? sandboxGateExec(sandbox.provider, () =>
+								sandboxWorkspace === 'working-directory' ? cwd : undefined,
+							)
+						: hostGateExec(),
+					fingerprint:
+						changeDetectorFor(cwd, {
+							active: Boolean(sandbox.provider),
+							workspace: sandboxWorkspace,
+						}) ?? (async () => null),
+					sandboxed: () => sandbox.provider !== undefined,
+					refusal: (command) => {
+						const bash = getBuiltinTools().find((tool) => tool.name === 'bash')
+						if (bash === undefined) return 'the shell tool is not available'
+						const verdict = new AuthorizationGate(gateFor(sessionRules), cliLogger()).evaluate({
+							toolName: 'bash',
+							toolInput: { command },
+							toolDef: bash,
+							commandDialect:
+								bash.commandDialect?.({ sandboxed: sandbox.provider !== undefined }) ?? 'sh',
+						})
+						return verdict.decision === 'deny' ? verdict.reason : undefined
+					},
+				}),
 				...goalJudgeWiring({
 					sideModel: () => sideModel,
 					model: options.goalJudgeModel,
@@ -4924,9 +4990,9 @@ export async function createAgentSession(
 	// the spend ledger's fold, so a cost question is one call rather than a search
 	// of the disk. Read-only; it can only read the conversation of the turn that
 	// calls it: the log file of a durable session, the transient log of an
-	// ephemeral one. Mounted plainly, not deferred: finding a deferred tool takes
-	// a `search_tools` step, and loading it changes the tool list, which breaks
-	// the prompt cache for the rest of the turn.
+	// ephemeral one. Deferred: the model asked about cost in 2 of 193 real
+	// sessions, and the person has `/cost`, `namzu cost`, the status line and the
+	// Desktop ring, so its schema stays off every request.
 	if (options.conversationSessions || options.ephemeral) {
 		const sessions = options.conversationSessions
 		const owned = (turnId: TurnId): SessionScope => {
@@ -5521,6 +5587,7 @@ export async function createAgentSession(
 			},
 			onEnd: (end) => {
 				for (const listener of [...workflowEndListeners]) listener(end)
+				notifyWorkEnd()
 			},
 		})
 	} catch (err) {
@@ -5647,11 +5714,13 @@ export async function createAgentSession(
 	let questionToolMounted = false
 	if ((options.askUser || options.questions) && subagentRuntime) {
 		questionToolMounted = true
-		const parkQuestion: ResumeHandler = async (request) => {
+		const parkQuestion: ResumeHandler = async (request, context) => {
 			if (request.type !== 'user_question') return { action: 'continue' }
 			const ask = currentOnQuestion
 			if (!ask) return { action: 'continue' }
-			const answer = await ask({ ...request.question, discussable: true })
+			// The turn's signal goes to the screen, so a question nobody is waiting
+			// on any more (the turn was stopped) comes off it.
+			const answer = await ask({ ...request.question, discussable: true }, context?.signal)
 			switch (answer.kind) {
 				case 'answer':
 					return {
@@ -6219,7 +6288,10 @@ export async function createAgentSession(
 	// active for the rest of the session, including after `namzu resume`,
 	// instead of being lost on the very next send.
 	const eagerToolNames = [
-		...eagerToolsFor({ planApproval: options.planApproval && !options.ephemeral }),
+		...eagerToolsFor({
+			planApproval: options.planApproval && !options.ephemeral,
+			wakesOnJobEnd: options.wakesOnJobEnd === true,
+		}),
 		...(monitorListed ? ['monitor'] : []),
 	]
 	const sessionToolsetsWith = (eager: readonly string[]): readonly Toolset[] =>
@@ -6525,6 +6597,10 @@ export async function createAgentSession(
 		await memoryLifecycle.dispose()
 		// Runs stop before the delegation runtime closes under them.
 		workflowHost?.registry.close()
+		// A summary prepared ahead that no pass used still cost tokens: they go on
+		// the ledger before it closes.
+		for (const { usage } of await releasePreparedSummary(scope.sessionId).catch(() => []))
+			countCompactionSpend(scope.sessionId, usage)
 		const results = await Promise.allSettled([
 			Promise.resolve().then(() => manager.dispose()),
 			options.conversationSessions
@@ -7638,6 +7714,14 @@ export async function createAgentSession(
 					}))(workflowHost),
 				}
 			: {}),
+		onWorkEnd: (listener) => {
+			workEndListeners.add(listener)
+			return () => {
+				workEndListeners.delete(listener)
+			}
+		},
+		outstandingWork: () =>
+			collectOutstanding({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		progressNotices: () =>
 			progressNotices.look({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		...(sideModel ? { sideModel } : {}),
@@ -9743,6 +9827,7 @@ export function compactionConfigFor(saved: CompactionCliConfig | undefined): Com
 			? { triggerThreshold: compaction.autoCompactPercent / 100 }
 			: {}),
 		...(compaction?.modelSummary !== undefined ? { modelSummary: compaction.modelSummary } : {}),
+		...(compaction?.precompute === false ? { precompute: false } : {}),
 	}
 }
 

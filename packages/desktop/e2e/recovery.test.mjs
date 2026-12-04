@@ -4,19 +4,11 @@
 // Nothing here waits on the wall clock: each step awaits the state it needs (the Playwright
 // auto-waiting `expect`, or `expect.poll` on a fact read from the main process).
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	freezeApp,
-	launch,
-	relaunch,
-	repoRoot,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, freezeApp, launch, pictureFromBase64, relaunch, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 
@@ -72,11 +64,11 @@ const APP_READY = `location.protocol === 'file:' && document.readyState === 'com
 const appIsBack = (w) => until(w, APP_READY);
 
 async function shoot(w, name) {
-	mkdirSync(SHOTS, { recursive: true });
-	const base64 = await w.app.evaluate(async ({ BrowserWindow }) =>
-		(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"),
+	await pictureFromBase64(join(SHOTS, `${name}.png`), () =>
+		w.app.evaluate(async ({ BrowserWindow }) =>
+			(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"),
+		),
 	);
-	writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(base64, "base64"));
 }
 
 /** A real mouse click on the element the selector finds, through the input path. */

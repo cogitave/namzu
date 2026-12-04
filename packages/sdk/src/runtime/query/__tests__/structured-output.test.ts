@@ -171,6 +171,7 @@ function harness(opts: {
 		resumeHandler: async () => ({ action: 'approve_tools' }),
 		planManager: { active: null } as unknown as PlanManager,
 		guard: {
+			budgetLeft: () => ({}),
 			beforeIteration: () => ({
 				shouldStop: iteration >= maxIterations,
 				forceFinalize: false,

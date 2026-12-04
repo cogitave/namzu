@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionMemoryStore } from '../../__fixtures__/session-memory.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { HOSTS, waitOptionsFromHost } from '../../config/session-options.js'
 import * as mcp from '../../integrations/mcp/servers.js'
 import {
 	type DetectedProvider,
@@ -60,11 +61,15 @@ const core = [
 	// Reading a page is the first step of most web work, so it rides every request
 	// where web fetch is on (these sessions turn it on).
 	'web_fetch',
+	// Saving and forgetting are a request of one turn; delete_memory stays behind a search.
+	'save_memory',
+	'update_memory',
+	'search_memory',
 ]
 // Deferred by default: named in the catalogue, loaded through search_tools.
 const deferredByDefault = [
 	'web_search',
-	'save_memory',
+	'delete_memory',
 	'task_create',
 	'task_list',
 	'monitor',
@@ -178,6 +183,44 @@ describe('explicit tool loading reaches the real session and query', () => {
 		} finally {
 			await session.close()
 		}
+	})
+
+	// One real session and request per entry point, with the options its descriptor gives it.
+	// A host that a background job's end can wake loads `wait_for_job` behind a search (and names it
+	// in the deferred catalogue); a host that ends with its turn keeps it loaded.
+	for (const name of Object.keys(HOSTS) as (keyof typeof HOSTS)[]) {
+		const wakes = HOSTS[name].wakesOnJobEnd
+		it(`${name}: wait_for_job is ${wakes ? 'deferred' : 'loaded'}`, async () => {
+			mockProvider(() => response())
+			const session = await open({ ...waitOptionsFromHost(HOSTS[name]) })
+			try {
+				for await (const _ of session.send([createUserMessage('Inspect the fixture')])) {
+					// Drain the real query through the fake provider transport.
+				}
+				const sent = names(requests[0])
+				const catalogue = JSON.stringify(requests[0].messages)
+				if (wakes) {
+					expect(sent).not.toContain('wait_for_job')
+					expect(catalogue).toContain('wait_for_job')
+					// The rest of the shell set is unchanged.
+					expect(sent).toEqual(
+						[...core.filter((tool) => tool !== 'wait_for_job'), 'search_tools'].sort(),
+					)
+				} else {
+					expect(sent).toContain('wait_for_job')
+					expect(sent).toEqual([...core, 'search_tools'].sort())
+				}
+			} finally {
+				await session.close()
+			}
+		})
+	}
+
+	it('names which hosts are woken by a job ending', () => {
+		const woken = Object.entries(HOSTS)
+			.filter(([, host]) => host.wakesOnJobEnd)
+			.map(([name]) => name)
+		expect(woken).toEqual(['terminal', 'acpDesktop'])
 	})
 
 	it('keeps the plan exit tool loaded where plan approval is on, and leaves it out elsewhere', async () => {
@@ -448,15 +491,10 @@ describe('explicit tool loading reaches the real session and query', () => {
 	})
 
 	it.each(['plan', 'strict', 'explicit deny', 'explicit allow'] as const)(
-		'keeps %s permission enforcement after a memory tool is loaded',
+		'keeps %s permission enforcement on a memory save',
 		async (policy) => {
 			mockProvider((_request, index) => {
-				if (index === 0)
-					return response({
-						name: 'search_tools',
-						input: { query: 'save_memory' },
-					})
-				if (index === 1) return response({ name: 'save_memory', input: save })
+				if (index === 0) return response({ name: 'save_memory', input: save })
 				return response()
 			})
 			const session = await open({
@@ -475,23 +513,23 @@ describe('explicit tool loading reaches the real session and query', () => {
 					permissionMode: policy === 'plan' || policy === 'strict' ? policy : 'auto',
 				}))
 					events.push(event)
-				expect(requests, JSON.stringify(events)).toHaveLength(3)
-				expect(names(requests[0])).not.toContain('save_memory')
-				expect(names(requests[1])).toContain('save_memory')
+				expect(requests, JSON.stringify(events)).toHaveLength(2)
+				// The memory tools ride the first request: no search comes before a save.
+				expect(names(requests[0])).toContain('save_memory')
 				// With no stateRoot option the session keeps memory in the application
 				// home, partitioned by the directory's Project. The positive allow case
 				// proves this is the store the tool actually uses.
 				const memories = await sessionMemoryStore(cwd).list()
 				if (policy === 'explicit allow') {
-					expect(JSON.stringify(requests[2].messages)).toContain('Memory saved:')
+					expect(JSON.stringify(requests[1].messages)).toContain('Memory saved:')
 					expect(memories.totalCount).toBe(1)
 					expect(memories.entries[0]).toMatchObject({
 						title: save.title,
 						summary: save.summary,
 					})
 				} else {
-					expect(JSON.stringify(requests[2].messages)).toMatch(/refus|denied/i)
-					expect(JSON.stringify(requests[2].messages)).not.toContain('Memory saved:')
+					expect(JSON.stringify(requests[1].messages)).toMatch(/refus|denied/i)
+					expect(JSON.stringify(requests[1].messages)).not.toContain('Memory saved:')
 					expect(memories).toEqual({ entries: [], totalCount: 0 })
 				}
 			} finally {
