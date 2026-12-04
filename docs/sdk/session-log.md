@@ -366,7 +366,8 @@ The `compaction` record is what the fold reads. The live
 `compaction_completed`, `compaction_failed` or `compaction_tool_results_cleared`),
 `compaction_completed`, `compaction_shed` and `compaction_tool_results_cleared`
 events are persisted beside it as history: `compaction_shed` keeps what a pass
-removed in the log for audit and undo.
+removed for audit and undo. Oversized shed records carry a verified message
+spill. See [Large compaction records](retained-tool-evidence.md#large-compaction-records).
 
 The recorder's message-identity indexes use weak keys, so identity bookkeeping
 alone does not keep message objects removed from the live context alive.

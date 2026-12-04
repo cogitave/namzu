@@ -976,6 +976,7 @@ export class SessionLogCore implements SessionLog {
 			type !== 'message_replaced' &&
 			type !== 'message_edited' &&
 			type !== 'compaction' &&
+			type !== 'compaction_shed' &&
 			type !== 'turn_completed'
 		)
 			return candidate
@@ -984,6 +985,31 @@ export class SessionLogCore implements SessionLog {
 		// single large one never sits inline and bloats the log.
 		const spillAbove = type === 'compaction' ? this.#compactionSpillAbove : this.#spillAbove
 		if (size <= spillAbove) return candidate
+		if (type === 'compaction_shed') {
+			if (!Array.isArray(candidate.messages) || candidate.messagesSpill !== undefined)
+				return candidate
+			const messages = candidate.messages as Message[]
+			const messagesSpill = await this.#spills.write(
+				`shed:${String(candidate.id)}`,
+				'messages',
+				JSON.stringify(messages),
+			)
+			// Keep the exact searchable text and tool pairing inline when they fit.
+			const projected = messages.map((message) => {
+				if (message.role === 'tool' && Array.isArray(message.content)) {
+					return {
+						...message,
+						content: message.content.filter((block) => block.type === 'text'),
+					}
+				}
+				if (message.role === 'user') return { ...message, attachments: undefined }
+				return message
+			})
+			const record = { ...candidate, messages: projected, messagesSpill }
+			return Buffer.byteLength(`${JSON.stringify(record)}\n`, 'utf8') <= this.#spillAbove
+				? record
+				: { ...record, messages: [] }
+		}
 		if (type === 'turn_completed') {
 			if (typeof candidate.result !== 'string') return candidate
 			const ref = await this.#spillOrLose(

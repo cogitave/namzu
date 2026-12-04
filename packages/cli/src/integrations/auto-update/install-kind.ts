@@ -4,7 +4,7 @@
  * recognise is `unknown`, and only the layouts it owns are ever replaced.
  */
 
-import { constants, accessSync, existsSync, realpathSync } from 'node:fs'
+import { constants, accessSync, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, posix, win32 } from 'node:path'
 
 import { npmGlobalPrefixFor } from '../npm-global.js'
@@ -32,6 +32,17 @@ export type InstallKind =
 	| { readonly kind: 'ephemeral'; readonly root: string }
 	/** The copy inside the Desktop app, which moves only with the app. */
 	| { readonly kind: 'desktop'; readonly root: string }
+	/**
+	 * A private folder with its own `package.json` and `node_modules/@namzu/cli` inside, that
+	 * a script or `npm install --prefix` made. `spec` says what the folder's manifest asks for:
+	 * a registry version, or local files (`file:` tarballs, links), which a script owns.
+	 */
+	| {
+			readonly kind: 'wrapper'
+			readonly root: string
+			readonly wrapperDir: string
+			readonly spec: 'registry' | 'local'
+	  }
 	| { readonly kind: 'unknown'; readonly root: string }
 
 export interface ClassifyInstallInput {
@@ -43,6 +54,8 @@ export interface ClassifyInstallInput {
 	readonly isElectron?: boolean
 	readonly exists?: (path: string) => boolean
 	readonly writable?: (path: string) => boolean
+	/** Reads a text file; throws when it cannot. Defaults to the real file system. */
+	readonly readText?: (path: string) => string
 }
 
 function writableDir(path: string): boolean {
@@ -86,11 +99,53 @@ export function pnpmGlobalDirFor(packageRoot: string): string | null {
  */
 const DESKTOP_KERNEL_ROOT = /[\\/](?:resources[\\/]cli|kernel[\\/]versions[\\/][^\\/]+)[\\/]?$/i
 
+/** Does a manifest's dependency on this package point at local files rather than the registry? */
+function isLocalSpec(spec: unknown): boolean {
+	return (
+		typeof spec === 'string' &&
+		/^(file:|link:|portal:|workspace:|\.{1,2}[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(spec)
+	)
+}
+
+/**
+ * The private folder a package root sits in as `<folder>/node_modules/@namzu/cli`, when that
+ * folder has a `package.json` of its own; its dependency on Namzu says who owns the copy.
+ */
+function wrapperFor(
+	root: string,
+	platform: NodeJS.Platform,
+	exists: (path: string) => boolean,
+	readText: (path: string) => string,
+): InstallKind | null {
+	const paths = platform === 'win32' ? win32 : posix
+	const scope = paths.dirname(root)
+	const modules = paths.dirname(scope)
+	if (paths.basename(root) !== 'cli' || paths.basename(scope) !== '@namzu') return null
+	if (paths.basename(modules) !== 'node_modules') return null
+	const wrapperDir = paths.dirname(modules)
+	const manifest = paths.join(wrapperDir, 'package.json')
+	if (!exists(manifest)) return null
+	try {
+		const parsed = JSON.parse(readText(manifest)) as {
+			dependencies?: Record<string, unknown>
+			optionalDependencies?: Record<string, unknown>
+		}
+		const spec = parsed.dependencies?.['@namzu/cli'] ?? parsed.optionalDependencies?.['@namzu/cli']
+		if (spec === undefined) return null
+		return { kind: 'wrapper', root, wrapperDir, spec: isLocalSpec(spec) ? 'local' : 'registry' }
+	} catch {
+		return null
+	}
+}
+
 export function classifyInstall(input: ClassifyInstallInput): InstallKind {
 	const exists = input.exists ?? existsSync
 	const canWrite = input.writable ?? writableDir
 	const root = input.packageRoot
 	const platform = input.platform
+	const readText = input.readText ?? ((path: string) => readFileSync(path, 'utf8'))
+	const orWrapper = (): InstallKind =>
+		wrapperFor(root, platform, exists, readText) ?? { kind: 'unknown', root }
 
 	if (input.isElectron || DESKTOP_KERNEL_ROOT.test(root)) return { kind: 'desktop', root }
 	if (/[\\/](_npx|dlx-[^\\/]*|\.bun[\\/]install[\\/]cache|bunx-[^\\/]*)[\\/]/i.test(root)) {
@@ -117,13 +172,13 @@ export function classifyInstall(input: ClassifyInstallInput): InstallKind {
 		// On Windows `node_modules\@namzu\cli` is also what a project-local install looks like.
 		// A real global prefix has the launcher npm wrote beside it, or is Namzu's own home.
 		if (platform === 'win32' && !owned && !exists(win32.join(prefix, 'namzu.cmd'))) {
-			return { kind: 'unknown', root }
+			return orWrapper()
 		}
 		// npm replaces the package folder inside its scope folder and writes the launcher into the prefix.
 		const writable = canWrite(dirname(root)) && canWrite(prefix)
 		return { kind: 'npm-global', root, prefix, owned, writable }
 	}
-	return { kind: 'unknown', root }
+	return orWrapper()
 }
 
 /** The running package root with symlinks resolved, or the path as given. */

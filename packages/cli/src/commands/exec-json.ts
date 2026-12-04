@@ -67,6 +67,7 @@ import {
 	type SessionId,
 	type StructuredOutputConfig,
 	TurnCancelled,
+	type TurnId,
 	generateSessionId,
 	jsonLinesSink,
 } from '@namzu/sdk'
@@ -95,6 +96,7 @@ import {
 	resolveConversation,
 	setTitle,
 } from '../integrations/sessions/store.js'
+import { drainCommandLine } from '../integrations/sessions/uncheckpointed-turn.js'
 import { cliLogger, contextLogging, installCliLogging } from '../logging.js'
 import { warnBroadAllowRules } from '../permissions/broad-allow.js'
 import { decideHeadlessTrust } from '../permissions/headless-trust.js'
@@ -684,7 +686,7 @@ export async function execJson(
 					code: 'terminated',
 					message: settled
 						? `stopped by ${signal} ${settled.state}`
-						: `stopped by ${signal}; the turn was left interrupted${inConversation}. Close it with /abandon in the TUI, or continue it with /resume or \`namzu drain\`.`,
+						: `stopped by ${signal}; the turn was left interrupted${inConversation}. The next run in this conversation closes it if it never reached a checkpoint; otherwise continue it with /resume or \`${drainCommandLine(cli?.root, conversationId ?? '<session>')}\`.`,
 				})
 				write(
 					settled?.last ?? {
@@ -737,20 +739,40 @@ export async function execJson(
 	): Promise<void> => {
 		if (budget) earlierBudgets.push(budget)
 		budget = undefined
-		for await (const event of session.send(turn, {
-			...turnOptions,
-			...(typedInput !== undefined ? { typedInput } : {}),
-			...(limits ? { limits } : {}),
-		})) {
-			if (stopped) continue
-			if (event.kind === 'usage') openTurnUsd = event.cost.totalCost
-			if ('budget' in event && event.budget) budget = event.budget
-			if (event.kind === 'paused') paused = event
-			if (event.kind === 'error' && event.turnInProgress) {
-				busy = event.turnInProgress
-				writeRun({ ...event, code: 'turn_in_progress' })
-			} else if (event.kind === 'done') terminalEvent = event
-			else writeRun(event)
+		// Once at most: a turn interrupted before its first checkpoint is closed and
+		// this turn starts in its place (see `closeUncheckpointedTurn`).
+		for (let closedDead = false; ; ) {
+			let retry = false
+			for await (const event of session.send(turn, {
+				...turnOptions,
+				...(typedInput !== undefined ? { typedInput } : {}),
+				...(limits ? { limits } : {}),
+			})) {
+				if (stopped) continue
+				if (event.kind === 'usage') openTurnUsd = event.cost.totalCost
+				if ('budget' in event && event.budget) budget = event.budget
+				if (event.kind === 'paused') paused = event
+				if (event.kind === 'error' && event.turnInProgress) {
+					const dead = event.turnInProgress
+					if (
+						!closedDead &&
+						dead.state === 'interrupted' &&
+						(await session.closeUncheckpointedTurn?.(dead.activeTurnId as TurnId))
+					) {
+						closedDead = true
+						retry = true
+						write({
+							kind: 'notice',
+							message: `closed turn ${dead.activeTurnId} of conversation ${dead.sessionId}: it was interrupted before its first checkpoint and could not be continued`,
+						})
+						break
+					}
+					busy = dead
+					writeRun({ ...event, code: 'turn_in_progress' })
+				} else if (event.kind === 'done') terminalEvent = event
+				else writeRun(event)
+			}
+			if (!retry) return
 		}
 	}
 	try {
@@ -907,7 +929,7 @@ export async function execJson(
 						: {}),
 				},
 				state: paused
-					? `while the turn was paused: it keeps checkpoint ${paused.checkpointId}${inConversation}. Continue it with /resume or \`namzu drain\`, or close it with /abandon in the TUI.`
+					? `while the turn was paused: it keeps checkpoint ${paused.checkpointId}${inConversation}. Continue it with /resume or \`${drainCommandLine(cli?.root, conversationId ?? '<session>')}\`, or close it with /abandon in the TUI or \`--abandon\` added to that command.`
 					: `after the turn ended; it is recorded${inConversation}, and nothing is left to close.`,
 			}
 	// A stdio tool server is a child process; a command that returns without

@@ -449,7 +449,9 @@ function createSource(
 					}
 					const { page, cacheHit } = indexed
 					const matches: SessionTextEvidenceMatch[] = []
-					const unavailable: string[] = []
+					const unavailable = page.unavailableShedSeqs
+						.filter((seq) => input.seq === undefined || input.seq === seq)
+						.map((seq) => `Text record ${seq} is available only in the full transcript.`)
 					let partial = false
 					let excludedToolResults = 0
 					let excludedSummaries = 0

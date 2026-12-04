@@ -887,7 +887,7 @@ function RecentList({
 								active={active && item.id === sessionId}
 								onClick={() => onConversation(item)}
 								rowActions={rowActions}
-								projectLabel={project.name}
+								projectLabel={project.isChat ? 'No project' : project.name}
 							/>
 						) : null
 					})}

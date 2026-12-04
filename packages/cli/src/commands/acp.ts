@@ -31,7 +31,7 @@ import { type LimitsFeed, createLimitsFeed } from './desktop-limits-feed.js'
 import { localSpendEstimate } from './desktop-limits-spend.js'
 
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,6 +50,7 @@ import {
 	IdleCompactor,
 	type IdleCompactorDeps,
 } from '../integrations/compaction/idle-compaction.js'
+import { chatConversationScope, isDesktopChatFolder } from './desktop-chat-workspace.js'
 
 import { FileCheckpointStore, type TurnUndoStatus, type UndoPreview } from '../checkpoints/store.js'
 import { flushCompileCacheWhenIdle } from '../compile-cache.js'
@@ -1177,7 +1178,23 @@ export function createCliAcpRuntime(
 						: HOSTS.acpBare
 				const liveConfig = () =>
 					(deps.refreshProjectContext ?? deps.resolveProjectContext)(bootstrapCtx, cwd).config
+				// A conversation in the app's chats folder has no project: it gets its own empty working
+				// folder and its own memory, inside its session folder. One that began earlier keeps the
+				// shared folder and memory it always had.
+				const chatScope =
+					conversationState && !palBinding && isDesktopChatFolder(cwd)
+						? chatConversationScope({
+								sessionDir: conversationState.paths.sessionDir({ sessionId: target.sessionId }),
+								sessionMemoryDir: conversationState.paths.sessionMemoryDir({
+									sessionId: target.sessionId,
+								}),
+								hasLog: existsSync(
+									conversationState.paths.sessionLog({ sessionId: target.sessionId }),
+								),
+							})
+						: undefined
 				candidate = await deps.createSession(prefs, probe.detected, {
+					...(chatScope ? { memoryDirectory: chatScope.memoryDirectory } : {}),
 					// What a background command did between prompts rides with the next prompt, as a monitor's events do.
 					jobExitsInInbox: true,
 					...(palEnvironment ? { palEnvironment } : {}),
@@ -1235,7 +1252,7 @@ export function createCliAcpRuntime(
 					projectCtx.config.agentSettings !== false
 						? { settingsTools: settingsContext(cwd) }
 						: {}),
-					cwd,
+					cwd: chatScope?.workspace ?? cwd,
 					sessionId: target.sessionId,
 					...(conversationState
 						? {
@@ -1503,12 +1520,15 @@ export function createCliAcpRuntime(
 						isDestructive: boolean
 					})[]
 					screenConsent?: true
+					/** Aborts when the person wrote instead of answering: the card comes down. */
+					signal?: AbortSignal
 				}) => {
 					// A teammate's ask is put to the person with the member's name on it.
 					const teammate = record.session.teammateAsking?.(request)
 					const outcome = await ask({
 						sessionId,
 						...(teammate ? { teammate } : {}),
+						...(request.signal ? { signal: request.signal } : {}),
 						toolCalls: await withPreviews(request.toolCalls, [record.cwd], {
 							askEveryCall: request.screenConsent === true,
 							computer: (call) =>
@@ -1638,6 +1658,11 @@ export function createCliAcpRuntime(
 									return inputInbox.drain()
 								},
 								waitForInbound: inputInbox.wait,
+								// A message written while a question is open closes the question,
+								// as the person writing instead of answering; the running calls
+								// are not answered for them (the Desktop keeps its own pace there).
+								waitForOperator: inputInbox.wait,
+								answerWhileCallsRun: false,
 							}
 						: {}),
 					onConversationMessages: (messages) => {

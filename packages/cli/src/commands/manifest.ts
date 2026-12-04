@@ -244,6 +244,15 @@ export const serveCommand = lazyCommand(
 	async () => (await import('./serve.js')).serveCommand,
 )
 
+export const indexCommand = lazyCommand(
+	{
+		name: 'index',
+		description: 'Inspect or control the semantic code index',
+		passThrough: true,
+	},
+	async () => (await import('./index-project.js')).indexCommand,
+)
+
 export const stateCommand = lazyCommand(
 	{
 		name: 'state',

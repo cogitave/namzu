@@ -152,7 +152,7 @@ function ignCreate(deps) {
   };
   const loadDirectory = async (directory, inRepo) => {
     const rules = [];
-    if (inRepo) rules.push(...await load(path.join(directory, '.gitignore')));
+    if (inRepo || deps.gitignoreOutsideRepo) rules.push(...await load(path.join(directory, '.gitignore')));
     rules.push(...await load(path.join(directory, '.ignore')));
     return rules;
   };

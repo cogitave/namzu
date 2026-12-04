@@ -4547,6 +4547,44 @@ instead of an opaque 403. Unset, none of this runs, the companion is not read,
 and the emitted manifests are unchanged. The host needs `get` on that one
 ConfigMap (the companion file includes the Role).
 
+#### Permitting hostname families
+
+Set `perSandbox.permittedHostsParam.families: true` and name the ConfigMap in
+`k8s/manifests/validatingadmissionpolicy-cilium-permitted-hosts-families.yaml`.
+The host verifies the `<admissionPolicyName>-hosts-families` policy and its
+`-binding`. Choose one companion binding per host identity and namespace.
+Matching bindings are cumulative, so an exact-list binding would still
+refuse grants outside its own list. Existing exact-list deployments can
+continue using their current policy, binding and ConfigMap.
+
+The family ConfigMap uses `data.hosts`, `data.ports` and `data.families`. Put
+one pattern per line in `data.families`, using `^` and `$` as anchors. A
+pattern starts with a lowercase ASCII letter or digit and ends with at least
+three literal DNS labels, each preceded by an escaped dot. For example,
+`^api-[0-9]+\.tenant\.example\.com$` admits `api-42.tenant.example.com`.
+The prefix can contain lowercase ASCII letters, digits and hyphens, plus
+one optional variable token after the literal start. The supported tokens
+are `.*`, `[a-z]+`, `[0-9]+`, `[a-z0-9]+` and `[a-z0-9-]+`. Alternation,
+groups, flags, and escapes other than literal dots are refused. Use a
+literal suffix scoped to the tenant whose hosts may be granted.
+
+Family mode requires `perSandbox.narrowing.dnsNames` and explicit destination
+ports. Both the destination and DNS rules require exact names listed in
+`data.hosts` or fully matched by a family. Include the generated DNS
+search-suffix names in the ConfigMap as well. The same entries also permit
+those names as destinations on the configured ports. The shipped example
+shows all default suffixes. Every `matchPattern` is refused, including a leading-dot
+`allowedHosts` entry and the default DNS wildcard. The host reports malformed
+family data or an out-of-bounds grant before writing a policy. An empty
+`data.families` string permits exact names only within family mode.
+
+Each destination port entry must be a single listed port with `protocol: TCP`: a
+`toPorts` entry with an `endPort` range, or with UDP, SCTP or ANY, is refused by
+both companions, and the kube-dns rule in the main policy refuses an `endPort`.
+
+The shared grammar and host checks are tested locally. The CEL rules still
+need measurement on a cluster with the network policy CRD installed.
+
 **The union is re-checked after every write.** After the read-back, the backend
 enumerates every `NetworkPolicy` and `CiliumNetworkPolicy` selecting the pod's
 labels and requires that none allows more than the baseline translation plus

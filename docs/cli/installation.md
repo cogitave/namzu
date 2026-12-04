@@ -96,6 +96,16 @@ otherwise it shows the exact command. See [Updates](updates.md) for what is
 updated, the safety steps and the `updates` settings; `namzu update` does the
 same once, on request.
 
+## If `namzu update` says it cannot update this copy
+
+A copy started from a private folder (a script that unpacks tarballs into a folder of its
+own, `npm install --prefix`) or from a layout Namzu does not recognize is never replaced by
+guessing. `namzu update` says which kind of copy it is and prints the exact command; `namzu
+doctor` starts its update line with the same kind, version and folder. To move such a copy to
+a global npm installation in the Namzu home, which `namzu update` then keeps current, run
+`namzu update --migrate` (see [Updates](updates.md#moving-to-a-supported-install)). The
+installer in this page does the same from scratch.
+
 ## Reopen the same conversation
 
 From its project directory, use `namzu resume <session-id>` on POSIX systems,

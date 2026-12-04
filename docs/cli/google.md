@@ -22,7 +22,11 @@ installed-account integrations. Installing Gemini CLI alone does not establish a
 A usable owner credential appears as **Gemini session · this device**. A missing,
 malformed or expired credential without a refresh token is not offered as a
 signed-in account. `/doctor` reports the selected credential's owner path without
-printing tokens.
+printing tokens. A session with a refresh token is reported as `expired` by
+`namzu auth status` if either renewal variable is missing or blank and its
+access token has at most one minute left. `namzu doctor` warns when a fallback
+depends on that session. Refresh it in the owning CLI or configure both OAuth
+variables.
 
 Google account credentials use the Code Assist endpoint, not the API-key
 endpoint. The driver resolves the existing Code Assist project with

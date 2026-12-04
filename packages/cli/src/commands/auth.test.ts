@@ -1,8 +1,12 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { DetectedProvider } from '../integrations/providers/discover.js'
+import { type DetectedProvider, discoverProviders } from '../integrations/providers/discover.js'
 import { PROVIDER_REGISTRY } from '../integrations/providers/registry.js'
 import type { Formatter } from '../output/index.js'
+import { choiceDisplayWidth } from '../tui/terminal-choice-text.js'
 import { authStatusRows, renderAuthStatus } from './auth-status.js'
 import { createAuthCommand } from './auth.js'
 
@@ -109,6 +113,90 @@ describe('namzu auth status', () => {
 	it('treats a sign-in with a refresh token as usable past its expiry', () => {
 		const rows = authStatusRows(detected().slice(0, 1), NOW)
 		expect(rows[0]?.state).toBe('usable')
+	})
+
+	it.each([
+		['missing', {}, 'expired', 1],
+		[
+			'blank secret',
+			{ GOOGLE_OAUTH_CLIENT_ID: 'client', GOOGLE_OAUTH_CLIENT_SECRET: ' ' },
+			'expired',
+			1,
+		],
+		[
+			'configured',
+			{ GOOGLE_OAUTH_CLIENT_ID: 'client', GOOGLE_OAUTH_CLIENT_SECRET: 'secret' },
+			'usable',
+			0,
+		],
+	] as const)(
+		'reports an expired Google session with %s renewal settings',
+		async (_case, env, state, exitCode) => {
+			const home = mkdtempSync(join(tmpdir(), 'namzu-auth-status-'))
+			const writes: string[] = []
+			const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+				writes.push(String(chunk))
+				return true
+			})
+			try {
+				mkdirSync(join(home, '.gemini'))
+				writeFileSync(
+					join(home, '.gemini', 'oauth_creds.json'),
+					JSON.stringify({
+						access_token: SECRET_ACCESS,
+						refresh_token: SECRET_REFRESH,
+						expiry_date: 1,
+					}),
+				)
+				const providers = await discoverProviders({
+					home,
+					env,
+					skipKeychain: true,
+					skipProbes: true,
+				})
+				const h = harness(providers.filter((d) => d.entry.id === 'google'))
+				expect(await h.run(['status'])).toBe(exitCode)
+				if (state === 'expired')
+					expect(h.printed.join('')).toContain('Refresh this session in its CLI')
+				expect(await h.run(['status', '--json'])).toBe(exitCode)
+				expect(JSON.parse(writes.join(''))).toMatchObject([{ provider: 'google', state }])
+			} finally {
+				spy.mockRestore()
+				rmSync(home, { recursive: true, force: true })
+			}
+		},
+	)
+
+	it.each([40, 100])('aligns status columns at %i terminal cells', (columns) => {
+		const rows = [
+			{
+				provider: 'İş🐈',
+				label: 'first',
+				account: '日本 🔑 credential source',
+				kind: 'api-key',
+				state: 'usable',
+			},
+			{
+				provider: '日本',
+				label: 'second',
+				account: 'İz 🧪 credential source',
+				kind: 'api-key',
+				state: 'usable',
+			},
+		] as const
+		const lines = renderAuthStatus(rows, columns).split('\n')
+		const statusLines = lines.filter((line) => line.endsWith('usable'))
+		expect(statusLines).toHaveLength(2)
+		expect(statusLines[0]).toContain('İş🐈')
+		expect(statusLines[0]).toContain('日本 🔑')
+		expect(statusLines[1]).toContain('İz 🧪')
+		const columnOf = (line: string, marker: string) =>
+			choiceDisplayWidth(line.slice(0, line.indexOf(marker)))
+		const [first = '', second = ''] = statusLines
+		expect(columnOf(first, 'API key')).toBe(columnOf(second, 'API key'))
+		expect(columnOf(first, '日本 🔑')).toBe(columnOf(second, 'İz 🧪'))
+		expect(columnOf(first, 'usable')).toBe(columnOf(second, 'usable'))
+		expect(lines.every((line) => choiceDisplayWidth(line) <= columns)).toBe(true)
 	})
 
 	it('refuses an unknown action or option', async () => {

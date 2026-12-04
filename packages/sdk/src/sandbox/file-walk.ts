@@ -183,13 +183,24 @@ function directoryMatcher(plan: WalkPlan): (relative: string) => boolean {
 		})
 }
 
+/** Host-only extensions for a walk inside an already authorized filesystem root. */
+export interface LocalFileWalkOptions extends SandboxWalkFilesOptions {
+	/** Skip the per-file size read when the caller will open and check the file. */
+	readonly withoutSizes?: boolean
+	/** Read .gitignore even in a folder with no repository metadata. */
+	readonly gitignoreOutsideRepo?: boolean
+	/** Prune entries before descent, in addition to the ignore files. */
+	readonly skipEntry?: (absolutePath: string, isDirectory: boolean) => boolean
+	/** Called for each directory opened by the walk. */
+	readonly onDirectory?: (absolutePath: string) => void
+}
+
 /** Local traversal uses the same compiled matching/pruning plan as the guest. */
 async function* executeWalk(
 	plan: WalkPlan,
-	signal?: AbortSignal,
-	onSummary?: (summary: SandboxWalkSummary) => void,
-	withoutSizes = false,
+	options: LocalFileWalkOptions,
 ): AsyncGenerator<SandboxFileEntry> {
+	const { signal, onSummary, withoutSizes = false } = options
 	const fs = await import('node:fs/promises')
 	const path = await import('node:path')
 	const { EventEmitter } = await import('node:events')
@@ -206,7 +217,12 @@ async function* executeWalk(
 	let ignoredDirectories = 0
 	let stopped: SandboxWalkSummary['stopped']
 	const ignore = plan.respectIgnore
-		? createIgnoreStack({ fs, path, extraFiles: globalIgnoreFiles() })
+		? createIgnoreStack({
+				fs,
+				path,
+				extraFiles: globalIgnoreFiles(),
+				gitignoreOutsideRepo: options.gitignoreOutsideRepo === true,
+			})
 		: undefined
 	const matchers = plan.expressions.map(({ source, flags }) => new RegExp(source, `${flags}s`))
 	const canDescend = directoryMatcher(plan)
@@ -324,6 +340,7 @@ async function* executeWalk(
 				})
 				if (layered) await ignore?.enter(absolute)
 				open.push({ dir, relative, depth, layered })
+				options.onDirectory?.(absolute)
 			} catch (error) {
 				if (!missing(error)) throw error
 			}
@@ -358,6 +375,7 @@ async function* executeWalk(
 			if (VCS_NAMES.has(entry.name)) continue
 			const relative = frame.relative ? `${frame.relative}/${entry.name}` : entry.name
 			const absolute = path.join(plan.root, relative)
+			if (options.skipEntry?.(absolute, entry.isDirectory())) continue
 			const depth = frame.depth + 1
 			if (entry.isDirectory()) {
 				if (depth >= maxDepth || !canDescend(relative)) continue
@@ -407,24 +425,13 @@ function globalIgnoreFiles(): string[] {
 	return base ? [join(base, 'git', 'ignore')] : []
 }
 
-/** Internal host path; the caller first resolves its authorized filesystem root. */
+/** Enumerate files under an authorized, canonical host filesystem root. */
 export async function* walkFilesLocally(
 	rootPath: string,
-	options: SandboxWalkFilesOptions & {
-		/**
-		 * Skip the per-file size read: entries carry `size: 0`. For a caller that
-		 * opens every file itself and takes the size from the handle.
-		 */
-		readonly withoutSizes?: boolean
-	},
+	options: LocalFileWalkOptions,
 ): AsyncGenerator<SandboxFileEntry> {
 	options.signal?.throwIfAborted()
-	yield* executeWalk(
-		planWalk(rootPath, options),
-		options.signal,
-		options.onSummary,
-		options.withoutSizes === true,
-	)
+	yield* executeWalk(planWalk(rootPath, options), options)
 }
 
 /** The existing sandbox execution seam; no separate worker protocol is needed. */

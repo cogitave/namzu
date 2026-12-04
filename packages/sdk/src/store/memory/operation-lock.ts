@@ -122,11 +122,16 @@ async function inspect(path: string, env: Resolved): Promise<Inspection | undefi
 		return { stats: before, content: '', pid: undefined, staleReason: undefined }
 	const content = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
 		if (error.code === 'ENOENT') return undefined
+		// Windows can deny reads while another handle still holds the lock file.
+		// Treat an unreadable owner as unverifiable, so it cannot be broken.
+		if (error.code === 'EACCES' || error.code === 'EPERM' || error.code === 'EBUSY') return null
 		throw error
 	})
 	if (content === undefined) return undefined
 	const after = await lstat(path).catch(() => undefined)
 	if (!after || after.dev !== before.dev || after.ino !== before.ino) return undefined
+	if (content === null)
+		return { stats: before, content: '', pid: undefined, staleReason: undefined }
 
 	const owner = parseOwner(content)
 	if (owner) {
@@ -167,7 +172,20 @@ async function createOwned(
 	try {
 		handle = await open(path, 'wx', 0o600)
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === 'EEXIST') return undefined
+		const code = (error as NodeJS.ErrnoException).code
+		if (code === 'EEXIST') return undefined
+		// Windows reports an exclusive create over a file another process still
+		// holds open (or is deleting) as a sharing error, not EEXIST. When the
+		// path is there, it is occupied; otherwise the error is real.
+		if (code === 'EACCES' || code === 'EPERM' || code === 'EBUSY') {
+			if (
+				await lstat(path).then(
+					() => true,
+					() => false,
+				)
+			)
+				return undefined
+		}
 		throw error
 	}
 	const owner = `${JSON.stringify({

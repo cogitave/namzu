@@ -1,6 +1,6 @@
 {
   "name": "@namzu/decision",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Provider-agnostic System-1 decision models: fast, non-generative yes/no, choice and score decisions with typed probabilities. First driver: Azure AI Foundry Microsoft-Decision-1.",
   "license": "FSL-1.1-MIT",
   "private": true,
@@ -53,7 +53,7 @@
     "prepublishOnly": "pnpm lint && pnpm typecheck && pnpm build"
   },
   "dependencies": {
-    "zod": "^4.1.0"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@namzu/sdk": ">=36.0.0"

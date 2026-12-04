@@ -1,5 +1,62 @@
 # @namzu/cli
 
+## 63.3.0
+
+### Minor Changes
+
+- 90a8082: A headless turn interrupted before its first checkpoint (Ctrl+C in the first seconds, a crash, a kill) no longer leaves its conversation unusable. `-c`, `-r` and `exec -r` close that turn as abandoned with a one-line notice and start the new turn instead of exiting 75, and `namzu drain` closes it (reported in a new `abandoned` list) instead of reporting `noCheckpoint` on every run. A turn that has a checkpoint is refused and continued as before. If a script depended on exit 75 for a conversation whose turn never checkpointed, it now gets the new turn. New: `namzu drain --abandon` closes the active turn without continuing it, and `--tenant` and `--project` may be left out because they are read from the session; the recovery command in the 75 message and the interrupt message is now printed in full (`namzu drain --store <home> --session <id>`) and runs as printed.
+- 2bd8248: Choose **Start a new session with this plan** during terminal plan approval to implement it in a fresh conversation with your chosen permission mode, the saved plan, open todos and a short handover. The planning conversation records the new session ID.
+- 2b68ac6: Add `namzu completion [shell]` for tab completion of commands, actions, and flags. See `namzu completion --help` for setup.
+- 41812ac: Complete slash command arguments in the terminal composer with Tab. Cycle through matching subcommands, model IDs, permission modes, options and values with Tab or Shift+Tab. Unmatched arguments stay as typed.
+- 8173a8e: `namzu update` no longer ends in a one-line refusal for a copy it does not own. A copy that lives in a private folder (`<folder>/node_modules/@namzu/cli` with its own `package.json`, as a script or `npm install --prefix` leaves it), a source checkout, the copy inside Desktop, an `npx` run and any unrecognized layout each get the reason and the exact command to run, in `namzu update`, `namzu update --check`, the footer notice and `namzu doctor` alike; `--check` no longer says "run `namzu update`" for a copy the command would then refuse, and `namzu doctor`'s update line now begins with the install kind, version and folder. New `namzu update --migrate [--yes]` moves a private-folder or unrecognized copy to a global npm installation in the Namzu home and points the launcher at it only when the launcher starts exactly the old Namzu entry (any other launcher is left alone and the line to change is printed); the old copy is left in place. Additive: a script that checks the exit code still gets 69 for a copy Namzu does not update, now with the command printed on stdout; nothing a caller does has to change. A copy that was only reachable through a private folder before reported `unknown`; it now reports `wrapper`.
+- 4325f02: A message written while an approval, a question or a plan is waiting for the person now settles it, so the reply no longer runs beside a request nobody will answer. In the Desktop app and the terminal, the approval card comes down, the call is answered to the model as not run ("Nobody refused it, so this is not the user's decision") and the message follows it; a question is answered "talk it over" and a plan is kept open for approval again. New in `@namzu/sdk`: `ResumeContext.waitForOperator`, `ToolReviewRequest.signal` on every review request when a host supplies it (it was only set for per-call review), and `AcpPermissionRequest.signal`; the ACP server sends `$/cancel_request` when it takes a request back, which a client that does not know the notice ignores. Nothing a caller does has to change; a host that supplies `waitForOperator` gets the new behaviour. The "Turn on computer use?" question closed by a message is no longer remembered as a no, and no longer expires after five minutes. In Desktop, a message that cannot reach the running reply (an engine that takes no new message, a Pal, an attachment) is queued behind it, the request stays open, and the empty bar and the queued row say so; a request that cannot be shown is answered to the model as not shown instead of as a refusal.
+- 7f79241: Add a deferred semantic code search tool for terminal and Desktop conversations, backed by a persistent project index. Configure a local embedding model to enable indexing automatically, or opt in before sending source code to a remote provider.
+
+  The SDK adds a host file walker and supports embedding endpoints that choose their own vector dimensions.
+
+### Patch Changes
+
+- 314d3a4: `namzu --format yaml exec` (and `-p`) now prints the same result object `--format json` prints (`text`, `sessionId`, `subtype`, `usage`, `budget`, `outcome`, ...) as YAML, also for a partial result after a failed run. Before it printed only the answer text. A script that read the bare answer from `--format yaml` should read the `text` field, or use the default text format.
+- aee7a2f: `namzu exec --json` (and `--output-format stream-json`) now writes only NDJSON to stderr, from the first record. The start-up records ("namzu starting", "Configuration resolved", the telemetry notice) used to be pretty text written before the log format was known, so a host parsing stderr line by line failed on line 1. A host that scraped those three pretty lines must read them as JSON records now; every other mode is unchanged.
+- df6ba21: `-q` now keeps status lines off stderr when `exec` or `-p` is run with `--output-format text` or `--output-format json`, as it already did without that flag. Before, the "namzu · provider · model" and "Tokens: ..." lines were still written; a script that relied on a quiet stderr in those two formats now gets one. Warnings still appear.
+- a7c9773: Report borrowed Google sessions as expired in auth status and doctor when the access token needs renewal and the OAuth client settings are missing. The health commands tell you to refresh the session in its owning CLI.
+- 0625d3b: The footer under the message box no longer ends its effort item with `· hypermode`. The mode is named once, on the message box's upper rule, as decided before; nothing a caller does has to change.
+- b68825b: Fix fresh sandboxed sessions failing to start when image generation is available. Namzu prepares the private session image directory before passing it to the sandbox.
+- 17daef3: A Desktop conversation that has no project now keeps its own empty working folder and its own stored memory, inside its session folder (`projects/<chats>/<session-id>/scratch-<date>-<hex>/` and `.../memory/`). Before, every such conversation shared one folder and one memory. A second no-project conversation, and every project conversation, no longer sees what the first one remembered. Conversations that began before this change keep the shared folder and memory they had. The composer's project picker lists "Don’t work in a project" at the top, and the sidebar row of such a conversation reads "No project". `SessionPaths.sessionMemoryDir(locator)` is new. Nothing a caller does has to change.
+- 10346f8: Manual compaction works again after reopening a conversation with an interrupted reply. SDK hosts can opt in with `abandonInterrupted: true` on `compactSession` or `compactSessionRange` to close that turn under the writer lease and keep its recorded messages. The CLI opts in for manual compaction and explains when a reply is running or paused.
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [17daef3]
+- Updated dependencies [1d35f0b]
+- Updated dependencies [10346f8]
+- Updated dependencies [4325f02]
+- Updated dependencies [848ca33]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [0fa01f7]
+- Updated dependencies [63049e7]
+- Updated dependencies [1a2a066]
+- Updated dependencies [6b5accf]
+- Updated dependencies [fe84788]
+- Updated dependencies [d4bee56]
+- Updated dependencies [48dc873]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [0fa01f7]
+- Updated dependencies [0f99d06]
+- Updated dependencies [7f79241]
+- Updated dependencies [d2d9d50]
+  - @namzu/sdk@74.0.0
+  - @namzu/anthropic@7.2.2
+  - @namzu/openai@4.8.3
+  - @namzu/browser@3.2.2
+  - @namzu/computer-use@4.7.1
+  - @namzu/deepseek@2.5.2
+  - @namzu/files@1.1.3
+  - @namzu/ollama@2.4.1
+  - @namzu/openrouter@3.3.1
+  - @namzu/sandbox@49.0.0
+  - @namzu/zen@5.2.1
+
 ## 63.2.0
 
 ### Minor Changes

@@ -4,6 +4,12 @@ import { renderActionIndex, resolveActionHelp } from './action-help.js'
 import { type LazyCommandDef, isLazyCommand } from './lazy.js'
 import type { CommandContext, CommandDef } from './types.js'
 
+const commandDefinitions = new WeakMap<Command, () => Promise<CommandDef>>()
+
+export function resolveCommandDefinition(command: Command): Promise<CommandDef> | undefined {
+	return commandDefinitions.get(command)?.()
+}
+
 export interface RegisterOptions {
 	/** Lazily-resolved command context — built only after global flags are parsed. */
 	readonly getContext: () => CommandContext
@@ -30,6 +36,7 @@ export function registerCommandOrLazy(
 ): void {
 	const resolve = async (): Promise<CommandDef> => (isLazyCommand(def) ? def.load() : def)
 	const cmd = program.command(def.name).description(def.description)
+	commandDefinitions.set(cmd, resolve)
 
 	if (def.passThrough) {
 		cmd

@@ -6,11 +6,18 @@
  */
 
 import { mkdtempSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { SearchToolsTool, type ToolContext, ToolManager, type Toolset } from '@namzu/sdk'
+import {
+	type SandboxProvider,
+	SearchToolsTool,
+	type ToolContext,
+	ToolManager,
+	type Toolset,
+} from '@namzu/sdk'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import type { DetectedProvider, Preferences } from '../../integrations/providers/index.js'
@@ -18,19 +25,30 @@ import type { DetectedProvider, Preferences } from '../../integrations/providers
 let queryToolNames: readonly string[] = []
 let queryToolsets: readonly Toolset[] = []
 let queryDirectories: readonly string[] = []
+let sandboxStartup: Promise<void> | undefined
 vi.mock('@namzu/sdk', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('@namzu/sdk')>()
 	return {
 		...actual,
-		query: (params: {
+		query: async function* (params: {
 			toolsets: readonly Toolset[]
 			additionalDirectories?: readonly string[]
-		}) => {
+			workingDirectory: string
+			sandboxProvider?: SandboxProvider
+		}) {
 			const manager = new ToolManager({ toolsets: params.toolsets, messages: () => [] })
 			queryToolNames = manager.toLLMTools().map((tool) => tool.function.name)
 			queryToolsets = params.toolsets
 			queryDirectories = params.additionalDirectories ?? []
-			return (async function* () {})()
+			if (params.sandboxProvider) {
+				sandboxStartup = params.sandboxProvider
+					.create({
+						workingDirectory: params.workingDirectory,
+						additionalDirectories: queryDirectories,
+					})
+					.then((sandbox) => sandbox.destroy())
+				await sandboxStartup
+			}
 		},
 	}
 })
@@ -69,6 +87,7 @@ beforeEach(() => {
 	queryToolNames = []
 	queryToolsets = []
 	queryDirectories = []
+	sandboxStartup = undefined
 })
 
 afterEach(async () => {
@@ -142,12 +161,14 @@ async function sessionWith(
 	list: readonly DetectedProvider[],
 	imageGeneration?: { enabled?: boolean },
 	toolLoading: 'eager' | 'deferred' = 'eager',
+	sandboxEnabled = false,
 ) {
 	const { createAgentSession } = await import('../agent.js')
 	const session = await createAgentSession(prefs, list as DetectedProvider[], {
 		cwd: workDir,
 		stateRoot,
 		toolLoading,
+		sandbox: { enabled: sandboxEnabled },
 		...(imageGeneration ? { imageGeneration } : {}),
 	})
 	open.push(session)
@@ -163,6 +184,18 @@ describe('generate_image reaches the session', () => {
 		expect(queryToolNames).toContain('generate_image')
 		// The folder the images are saved in is readable by this session's file tools.
 		expect(queryDirectories.some((dir) => /generated_images/.test(dir))).toBe(true)
+	})
+
+	it('prepares the fresh image folder before the sandbox starts', async () => {
+		await sessionWith([...deepseek, codex('plus')], undefined, 'eager', true)
+
+		expect(queryToolNames).toContain('generate_image')
+		expect(sandboxStartup).toBeDefined()
+		await sandboxStartup
+		expect(queryDirectories).toHaveLength(1)
+		const folder = await stat(queryDirectories[0]!)
+		expect(folder.isDirectory()).toBe(true)
+		if (process.platform !== 'win32') expect(folder.mode & 0o777).toBe(0o700)
 	})
 
 	it('is absent with no subscription sign-in', async () => {

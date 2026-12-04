@@ -45,6 +45,7 @@ export type IndexPosition = z.infer<typeof positionSchema>
 export interface IndexPage {
 	start: IndexPosition
 	entries: IndexEntry[]
+	unavailableShedSeqs: number[]
 	next: IndexPosition | null
 	records: number
 }
@@ -154,6 +155,7 @@ export async function indexPage(
 	let buffered = Buffer.alloc(0)
 	let readOffset = offset
 	const entries: IndexEntry[] = []
+	const unavailableShedSeqs: number[] = []
 	while (offset < size && records < 64 && entries.length < 64) {
 		budget.signal?.throwIfAborted()
 		let newline = buffered.indexOf(10)
@@ -176,6 +178,14 @@ export async function indexPage(
 			(offset === 0 && record.type !== 'session_started')
 		)
 			throw new Error('Session log identity or record sequence is invalid.')
+		if (
+			record.type === 'compaction_shed' &&
+			record.messagesSpill !== undefined &&
+			Array.isArray(record.messages) &&
+			record.messages.length === 0
+		) {
+			unavailableShedSeqs.push(seq + 1)
+		}
 		const parts = recordTexts(record)
 		if (textIndex > parts.length) throw new Error('Invalid textual part position.')
 		const hash = digest(raw)
@@ -212,6 +222,7 @@ export async function indexPage(
 	const page: IndexPage = {
 		start,
 		entries,
+		unavailableShedSeqs,
 		records,
 		next: offset < size ? { offset, seq, textIndex } : null,
 	}

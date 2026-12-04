@@ -118,6 +118,7 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	computerUse: 'deniedComputerApps',
 	browser: 'excluded: the browser needs a host to own it (Desktop builds it in the ACP host)',
 	codeAnalysis: 'codeAnalysis',
+	semanticSearch: 'excluded: toolOptionsFromConfig mounts semantic search in interactive sessions',
 	imageGeneration: 'imageGeneration',
 	decision: 'decision',
 	model: 'excluded: picks the model, which the host decides with `routing` and its provider flags',
@@ -484,15 +485,18 @@ export function capabilityOptionsFromConfig(
  * - goals are set by the person in the terminal, and only the terminal drives their rounds.
  */
 export function toolOptionsFromConfig(
-	config: Pick<NamzuCliConfig, 'codeAnalysis'>,
+	config: Pick<NamzuCliConfig, 'codeAnalysis' | 'semanticSearch'>,
 	host: HostDescriptor,
-): Pick<AgentSessionOptions, 'codeAnalysis' | 'openUrl'> {
+): Pick<AgentSessionOptions, 'codeAnalysis' | 'semanticSearch' | 'openUrl'> {
 	if (host.isPal) return {}
 	const configured = config.codeAnalysis
 	return {
 		...(configured?.enabled === false || !host.codeIndexByDefault
 			? {}
 			: { codeAnalysis: configured ?? {} }),
+		...(host.codeIndexByDefault && config.semanticSearch
+			? { semanticSearch: config.semanticSearch }
+			: {}),
 		...(host.opensPages ? { openUrl: true } : {}),
 	}
 }

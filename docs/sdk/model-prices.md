@@ -36,7 +36,7 @@ A driver that knows a rate writes it. A driver that does not, omits the field.
 
 | Driver | Rates it publishes |
 | --- | --- |
-| `anthropic` | The bundled offline catalogue carries its published prices. The live `models.list` listing carries none, so it omits them. |
+| `anthropic` | The bundled offline catalogue carries its published prices. The live `models.list` listing carries none, so it omits them. The offline entry for `claude-haiku-5-5` displays standard input and output prices. The SDK uses the long-context rates for the entire request above 100,000 prompt tokens, counting cache reads and writes toward the threshold. Both tiers include the published five-minute cache-write rate. |
 | `openai`, `codex` | The vendor's listing endpoint publishes no rates; both are omitted. The SDK's table prices the `gpt-6*` ids with a length tier: `ModelPricing.longContext` is the rate card the vendor applies to the whole of a request whose prompt is longer than 272,000 tokens (cached tokens included in the count). |
 | `deepseek` | Omitted. |
 | `google` | A two-row table prices `gemini-2.5-flash` and `gemini-2.5-pro`. Every other model the API returns is unpriced. |

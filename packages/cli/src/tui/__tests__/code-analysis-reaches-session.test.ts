@@ -25,6 +25,7 @@ import {
 } from '@namzu/sdk'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import type { SemanticSearchConfig } from '../../config/schema.js'
 import type { DetectedProvider, Preferences } from '../../integrations/providers/index.js'
 
 let queryToolNames: readonly string[] = []
@@ -118,6 +119,7 @@ const detected = [
 async function sessionWith(
 	codeAnalysis?: { enabled?: boolean },
 	toolLoading?: 'eager' | 'deferred',
+	semanticSearch?: SemanticSearchConfig,
 ) {
 	const { createAgentSession } = await import('../agent.js')
 	const session = await createAgentSession(prefs, detected, {
@@ -125,6 +127,7 @@ async function sessionWith(
 		stateRoot,
 		...(toolLoading ? { toolLoading } : {}),
 		...(codeAnalysis ? { codeAnalysis } : {}),
+		...(semanticSearch ? { semanticSearch } : {}),
 	})
 	open.push(session)
 	for await (const _ of session.send([{ role: 'user', content: 'hello' } as never])) {
@@ -224,4 +227,16 @@ describe('code_analysis reaches the session', () => {
 		const cache = readdirSync(join(stateRoot, 'cache', 'analysis'))
 		expect(cache.some((name) => name.endsWith('.sqlite'))).toBe(true)
 	})
+})
+
+it('adds semantic search to the deferred roster for a configured local model', async () => {
+	const session = await sessionWith(undefined, undefined, { provider: 'ollama', model: 'test' })
+	expect(session.toolNames()).toContain('semantic_search')
+	expect(queryToolNames).not.toContain('semantic_search')
+	const deferredTools = queryToolsets
+		.filter((ts) => ts.availability === 'deferred')
+		.flatMap((ts) => ts.tools())
+	expect(deferredTools.find((tool) => tool.name === 'semantic_search')?.discoveryHint).toMatch(
+		/grep/,
+	)
 })

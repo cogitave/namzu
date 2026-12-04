@@ -152,8 +152,45 @@ a package manager and never replaces a copy it does not own.
 |---|---|
 | `npm install --global` (including the installer's own `~/.namzu` folder) | Installed at once under open windows on macOS and Linux, and after the last window closes on Windows, when Namzu may write to the folder; otherwise the footer shows the exact command to run (`sudo npm install --global --prefix … @namzu/cli@X`). |
 | `pnpm add --global` | Installed the same way when its global folder is writable (macOS, Linux, WSL); otherwise the footer shows `pnpm add --global @namzu/cli@X`. |
-| A source checkout, `npx` / `pnpm dlx`, the copy inside the Desktop app | Never touched and never announced. The Desktop app updates its own copy. |
-| Any other layout | The footer says a newer version exists and to reinstall; nothing is changed. |
+| A source checkout, `npx` / `pnpm dlx`, the copy inside the Desktop app | Never touched and never announced. The Desktop app updates its own copy. `namzu update` still says what the copy is and the command that moves it forward. |
+| A private folder with its own `package.json` and `node_modules/@namzu/cli` (a wrapper: `npm install --prefix`, or a script that installs local tarballs) | Never touched. The footer offers `namzu update --migrate`; `namzu update` names the folder and the exact command. |
+| Any other layout | The footer offers `namzu update --migrate`; nothing is changed. |
+
+### One answer for every command
+
+`namzu update`, `namzu update --check`, the footer notice and `namzu doctor` all read one
+resolver, so they cannot disagree. It names the install kind, whether Namzu updates the copy
+itself, the exact command that brings it forward and why. A copy Namzu does not replace is
+never offered `namzu update`: `--check` and the command print the same lines, the reason
+first and then the command, and the command exits with status 69. `namzu doctor` gives
+the reason and the exact command for a source checkout, a Desktop copy and an `npx` run too.
+The first line of the `namzu doctor` update check is `Running: <kind> (Namzu <version>) from <root>.`
+
+| Kind | What `namzu update` does | The command it prints |
+|---|---|---|
+| npm global | Updates it. | `namzu update` (`sudo npm install --global --prefix … @namzu/cli@X` where the folder is not writable) |
+| pnpm global | Updates it (not on Windows). | `pnpm add --global @namzu/cli@X` |
+| Private folder, local tarballs | Nothing: a script owns it. | `npm install --global --prefix <Namzu home> @namzu/cli@X`, or `namzu update --migrate` |
+| Private folder, registry version | Nothing. | `npm install --prefix <folder> @namzu/cli@X`, or `namzu update --migrate` |
+| Source checkout | Nothing. | `git -C <repo> pull && pnpm --dir <repo> install && pnpm --dir <repo> -r build` |
+| Desktop copy | Nothing; it moves with Desktop. | `npm install --global @namzu/cli@X` for a terminal copy |
+| `npx` run | Nothing; the next run is the newest. | `npm install --global @namzu/cli@X` |
+| Anything else | Nothing, with the folder it runs from named. | `npm install --global --prefix <Namzu home> @namzu/cli@X`, or `namzu update --migrate` |
+
+### Moving to a supported install
+
+`namzu update --migrate` is the way out for a private folder or an unrecognized layout. It
+shows what it will do and asks once (`--yes` answers for you, and is needed where nobody can
+answer): it installs the registry release, checked against the registry's digest and started
+once, as a global npm installation in the Namzu home; then it points the launcher
+(`~/.local/bin/namzu`) at it, but only when the launcher starts exactly the old Namzu entry
+(its `dist/bin.js`, or the `namzu` link the package manager wrote for it), compared by
+resolved path: a link to it, or a one-line script that runs it and passes `"$@"` on. A
+launcher that starts another program in the same folder, or the entry with extra arguments, is
+left alone and the line to change is printed. The old copy is never deleted: going back means pointing the launcher at it again,
+and the command prints the old target. After that, `namzu update` and the background updater
+keep the new copy current. On an npm or pnpm global copy it has nothing to move; on a source
+checkout, Desktop copy or `npx` run it refuses.
 
 In CI the terminal still looks, but it does not install unless you ask for it
 (see below).
@@ -296,11 +333,12 @@ progress. It ignores a version the background update gave up on: asking for it
 is a request to try again. With no target it follows the
 configured channel and only ever moves forward. `namzu update --check` reports
 what is available without changing anything. It also updates pnpm global installs;
-it refuses a layout it does not recognise instead of guessing.
+for a layout it does not own it never guesses: it says why and prints the exact
+command (see the table above).
 
 ### Choosing a version
 
-`namzu update [target] [--check] [--force]` takes one target: `stable`, `latest`, or
+`namzu update [target] [--check] [--force]` and `namzu update --migrate [--yes]` (which takes no target and no other option) are the two forms. The first takes one target: `stable`, `latest`, or
 an exact version number such as `14.1.0`. A range, a URL, a path or any other word is
 a usage error and nothing is requested. The registry is asked for that one name only,
 and its answer must be the version asked for; the download is then checked against the

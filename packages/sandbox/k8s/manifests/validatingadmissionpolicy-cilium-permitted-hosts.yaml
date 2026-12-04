@@ -93,7 +93,7 @@ spec:
     - expression: >-
         variables.egress.all(r, !has(r.toFQDNs) || (has(r.toPorts) &&
         size(r.toPorts) > 0 && r.toPorts.all(p, has(p.ports) &&
-        size(p.ports) > 0 && p.ports.all(q, q.port in variables.ports)) &&
+        size(p.ports) > 0 && p.ports.all(q, (q.port in variables.ports && !has(q.endPort) && has(q.protocol) && q.protocol == 'TCP'))) &&
         r.toFQDNs.all(f, (has(f.matchName) && f.matchName in variables.names) ||
         (has(f.matchPattern) && f.matchPattern in variables.patterns))))
       message: >-

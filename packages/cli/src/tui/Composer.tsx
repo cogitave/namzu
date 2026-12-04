@@ -74,8 +74,19 @@ import {
 	widenOverChips,
 } from './paste-chips.js'
 import { explainFailure } from './plain-failure.js'
-import { type SlashCommand, argumentHintFor, matchSlashCommands } from './slashCommands.js'
-import { wrapChoiceText } from './terminal-choice-text.js'
+import { type ArgumentMatches, matchSlashArguments } from './slash-argument-completion.js'
+import {
+	CLI_LOCAL_COMMANDS,
+	type SlashCommand,
+	argumentHintFor,
+	matchSlashCommands,
+} from './slashCommands.js'
+import {
+	capChoiceLines,
+	choiceDisplayWidth,
+	truncateChoiceText,
+	wrapChoiceText,
+} from './terminal-choice-text.js'
 import { terminalDisplayText } from './terminal-display.js'
 import { paint, theme } from './theme.js'
 import { tagRow } from './triggers/copy.js'
@@ -189,6 +200,8 @@ export interface ComposerProps {
 	readonly userCommands?: readonly UserCommand[]
 	/** The command vocabulary actually available in this session. */
 	readonly builtins?: readonly SlashCommand[]
+	readonly slashServers?: readonly string[]
+	readonly loadModelArguments?: (signal: AbortSignal) => Promise<readonly string[]>
 	/** Project-relative paths admitted once by App for `@` completion. */
 	readonly mentionCandidates?: readonly string[]
 	/** Sub-agents and tool-server resources the `@` picker offers beside files. */
@@ -557,15 +570,7 @@ export function suggestionWindowSize(rows: number | undefined): number {
  * ends in `…` where the description goes on, so nothing is cut without saying so.
  */
 export function clampDescription(description: string, width: number): readonly string[] {
-	const lines = wrapChoiceText(description, width)
-	if (lines.length <= 2) return lines
-	const second = lines[1] ?? ''
-	const room = Math.max(1, width - 1)
-	const cut =
-		second.length > room
-			? second.slice(0, room).replace(/\s+\S*$/, '') || second.slice(0, room)
-			: second
-	return [lines[0] ?? '', `${cut.trimEnd()}…`]
+	return capChoiceLines(wrapChoiceText(description, width), 2, width)
 }
 
 function graphemeBoundaries(source: string): number[] {
@@ -777,7 +782,9 @@ export function Composer({
 	onSubmit,
 	history,
 	userCommands = [],
-	builtins,
+	builtins = CLI_LOCAL_COMMANDS,
+	slashServers,
+	loadModelArguments,
 	mentionCandidates = [],
 	mentionExtras = [],
 	hidden = false,
@@ -817,6 +824,27 @@ export function Composer({
 	onVimModeChange,
 }: ComposerProps) {
 	const terminal = useWindowSize()
+	type ArgumentCycle = {
+		readonly draft: string
+		readonly matches: ArgumentMatches
+		readonly index: number
+		readonly value: string
+		readonly cursor: number
+	}
+	const [argumentCycle, setArgumentCycle] = useState<ArgumentCycle | null>(null)
+	const argumentCycleRef = useRef<ArgumentCycle | null>(null)
+	const modelCompletionRef = useRef<{ controller: AbortController; index: number } | null>(null)
+	const clearArgumentCycle = useCallback(() => {
+		modelCompletionRef.current?.controller.abort()
+		modelCompletionRef.current = null
+		if (!argumentCycleRef.current) return
+		argumentCycleRef.current = null
+		setArgumentCycle(null)
+	}, [])
+	useEffect(() => {
+		if (disabled || hidden || !loadModelArguments) clearArgumentCycle()
+		return () => clearArgumentCycle()
+	}, [clearArgumentCycle, disabled, hidden, loadModelArguments])
 	const [value, setValueState] = useState<string>('')
 	const leftGestureRef = useRef(new LeftGesture())
 	/** When the first `←` of the agents gesture was pressed (see `onOpenAgents`). */
@@ -1076,14 +1104,27 @@ export function Composer({
 				2,
 			)
 		: composerDisplayValue(value, cursor)
-	const commandColumnWidth = Math.min(
-		24,
-		Math.max(10, ...visibleCommandSuggestions.map((command) => command.name.length + 4)),
-	)
 	// The menu sits inside the message frame: its border and padding take four
 	// columns and the menu's own padding two more.
 	const menuTextWidth = Math.max(1, (terminal.columns ?? 80) - 6)
-	const descriptionWidth = Math.max(8, menuTextWidth - commandColumnWidth - 1)
+	const commandColumnWidth = Math.min(
+		24,
+		Math.max(1, Math.floor(menuTextWidth / 2)),
+		Math.max(
+			10,
+			...visibleCommandSuggestions.map((command) => choiceDisplayWidth(command.name) + 4),
+		),
+	)
+	const descriptionWidth = Math.max(1, menuTextWidth - commandColumnWidth)
+	const visibleArguments =
+		argumentCycle?.value === value &&
+		argumentCycle.cursor === cursor &&
+		!plainText &&
+		!shellMode &&
+		!hidden
+			? argumentCycle
+			: null
+	const argumentStart = Math.max(0, (visibleArguments?.index ?? 0) - suggestionWindow + 1)
 
 	/**
 	 * Replace the whole draft. `spans` says which characters were not typed
@@ -1097,6 +1138,7 @@ export function Composer({
 			origin: EditOrigin = 'recalled',
 			spans?: readonly Span[],
 		) => {
+			clearArgumentCycle()
 			if (valueRef.current.length > 0 && nextValue.length === 0)
 				leftGestureRef.current.noteEmptied()
 			else if (nextValue.length > 0) leftGestureRef.current.noteFilled()
@@ -1107,7 +1149,7 @@ export function Composer({
 			setValueState(nextValue)
 			setCursorState(nextCursor)
 		},
-		[],
+		[clearArgumentCycle],
 	)
 
 	const promptSuggestionRef = useRef(promptSuggestion)
@@ -1679,6 +1721,82 @@ export function Composer({
 		return true
 	}
 
+	const applyArgument = (source: string, matches: ArgumentMatches, step: number) => {
+		const count = matches.choices.length
+		if (count === 0) return
+		const index = ((step % count) + count) % count
+		const candidate = matches.choices[index]
+		if (candidate === undefined) return
+		const replacement = candidate + (matches.end === source.length ? ' ' : '')
+		const next = source.slice(0, matches.start) + replacement + source.slice(matches.end)
+		const nextCursor = matches.start + replacement.length
+		editBuffer(next, nextCursor, 'completion')
+		const cycle = { draft: source, matches, index, value: next, cursor: nextCursor }
+		argumentCycleRef.current = cycle
+		setArgumentCycle(cycle)
+	}
+
+	const completeSlashArgument = (backwards: boolean): boolean => {
+		const draft = valueRef.current
+		if (plainText || shellRef.current || historySearchRef.current || !draft.startsWith('/'))
+			return false
+		const position = cursorRef.current
+		const previous = argumentCycleRef.current
+		const direction = backwards ? -1 : 1
+		if (previous?.value === draft && previous.cursor === position) {
+			applyArgument(previous.draft, previous.matches, previous.index + direction)
+			return true
+		}
+		// Shift+Tab only walks back through a list Tab opened; with none open it
+		// keeps its meaning, cycling the permission mode.
+		if (backwards) return false
+		const context = {
+			efforts: reasoningEffortLevels ?? [],
+			servers: slashServers ?? [],
+			get skills() {
+				return userCommands
+					.filter((command) => command.source === 'skill' && !command.problem)
+					.map((command) => command.name)
+			},
+			get commands() {
+				return builtins
+					.filter((command) => command.discoverable !== false)
+					.map((command) => command.name)
+					.concat(userCommands.map((command) => command.name))
+			},
+		}
+		const matches = matchSlashArguments(draft, position, builtins, context)
+		if (!matches) return false
+		// Nothing to offer: Tab keeps its other meaning (queueing the draft).
+		if (matches.choices.length === 0 && !(loadModelArguments && matches.source === 'models'))
+			return false
+		const first = 0
+		if (!loadModelArguments || matches.source !== 'models') {
+			applyArgument(draft, matches, first)
+			return true
+		}
+		const pending = modelCompletionRef.current
+		if (pending) {
+			pending.index += direction
+			return true
+		}
+		const request = { controller: new AbortController(), index: first }
+		modelCompletionRef.current = request
+		void loadModelArguments(request.controller.signal).then(
+			(models) => {
+				if (modelCompletionRef.current !== request) return
+				modelCompletionRef.current = null
+				if (valueRef.current !== draft || cursorRef.current !== position) return
+				const modelMatches = matchSlashArguments(draft, position, builtins, { models })
+				if (modelMatches) applyArgument(draft, modelMatches, request.index)
+			},
+			() => {
+				if (modelCompletionRef.current === request) modelCompletionRef.current = null
+			},
+		)
+		return true
+	}
+
 	const withKeyHandler = (handler: (input: string, key: Key, vimBypass?: boolean) => void) => {
 		const wrapped = (input: string, key: Key, vimBypass = false): void => {
 			handler(input, key, vimBypass)
@@ -1700,6 +1818,10 @@ export function Composer({
 			// Hidden means the screen belongs to something else, so a keypress
 			// aimed at that must not also land here.
 			if (disabled || hidden) return
+			const argumentMenuOpen = argumentCycleRef.current !== null
+			const argumentTab = key.tab && !key.ctrl && !key.meta
+			if (!argumentTab) clearArgumentCycle()
+			if (argumentMenuOpen && isAction('chat:cancel', input, key) && !escapeInterrupts) return
 			if (key.return && imageReadRef.current) {
 				deferredEnterRef.current = { input, key }
 				return
@@ -2095,6 +2217,7 @@ export function Composer({
 				submit('submit')
 				return
 			}
+			if (argumentTab && liveSuggestionKind !== 'file' && completeSlashArgument(key.shift)) return
 			if (isAction('chat:cycleMode', input, key)) {
 				// Shift+Tab cycles the permission mode. Before the plain-Tab
 				// branch below, which would otherwise queue the draft.
@@ -2692,7 +2815,38 @@ export function Composer({
 					</Text>
 				</Box>
 			) : null}
-			{suggestionKind === 'command' ? (
+			{visibleArguments ? (
+				<Box flexDirection="column" paddingTop={1} width="100%">
+					{visibleArguments.matches.choices
+						.slice(argumentStart, argumentStart + suggestionWindow)
+						.map((choice, offset) => {
+							const active = argumentStart + offset === visibleArguments.index
+							return (
+								<Text
+									key={choice}
+									color={active ? theme.accent.user : theme.text.secondary}
+									bold={active}
+									wrap="truncate-end"
+								>
+									{truncateChoiceText(`${active ? '› ' : '  '}${choice}`, menuTextWidth)}
+								</Text>
+							)
+						})}
+					<Text color={theme.text.muted}>
+						{fitHints(
+							[
+								{
+									text: `${visibleArguments.index + 1}/${visibleArguments.matches.choices.length}`,
+									rank: 5,
+								},
+								{ text: 'Tab next', rank: 5 },
+								{ text: 'Shift+Tab back', rank: 5 },
+							],
+							menuTextWidth,
+						)}
+					</Text>
+				</Box>
+			) : suggestionKind === 'command' ? (
 				<Box flexDirection="column" paddingTop={1} width="100%">
 					{visibleCommandSuggestions.map((cmd, i) => {
 						const absoluteIndex = suggestionStart + i
@@ -2703,7 +2857,10 @@ export function Composer({
 										color={absoluteIndex === selIdx ? theme.accent.user : theme.text.secondary}
 										bold={absoluteIndex === selIdx}
 									>
-										{absoluteIndex === selIdx ? '› ' : '  '}/{cmd.name}
+										{truncateChoiceText(
+											`${absoluteIndex === selIdx ? '› ' : '  '}/${cmd.name}`,
+											Math.max(1, commandColumnWidth - 1),
+										)}
 									</Text>
 								</Box>
 								<Box flexGrow={1} minWidth={0} flexDirection="column">

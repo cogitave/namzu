@@ -127,7 +127,8 @@ export function createComputerUseEnableTool(deps: ComputerUseEnableToolDeps): To
 		readOnly: true,
 		destructive: false,
 		concurrencySafe: false,
-		timeoutMs: 300_000,
+		// A question waits for the person however long they take; a message or Stop ends the wait.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		presentCall: () => ({ kind: 'generic', label: 'Ask to turn on computer use' }),
 		async execute(input, context) {
 			if (deps.isOn())
@@ -169,6 +170,11 @@ export function createComputerUseEnableTool(deps: ComputerUseEnableToolDeps): To
 				},
 				context?.abortSignal,
 			)
+			// A message written instead of choosing is not a no: nothing is remembered, nothing is turned on.
+			if (answer.kind === 'discuss')
+				return fail(
+					'The person has not decided about computer use: they want to talk it over first. Nothing was turned on. Do not assume consent and do not ask again yet. Reply briefly, ask what is unclear, and follow what they say next.',
+				)
 			if (answer.kind !== 'answer' || !answer.selectedOptionIds.includes('enable')) {
 				declined = true
 				deps.onDeclined?.()

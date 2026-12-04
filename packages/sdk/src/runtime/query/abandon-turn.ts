@@ -8,6 +8,7 @@ import {
 } from '../../store/session-log/index.js'
 import { NamzuError } from '../../types/errors/index.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
+import { TurnInProgressError } from '../../types/session/turn.js'
 
 /** How a session-level operation finds the session's log. */
 export interface SessionLocatorOptions {
@@ -91,6 +92,14 @@ export async function withSessionLease<T>(
 		ttlMs: OPERATION_LEASE_TTL_MS,
 	})
 	if (!claimed) {
+		const active = await log.activeTurn()
+		if (active?.state === 'running') {
+			throw new TurnInProgressError({
+				sessionId: log.sessionId,
+				activeTurnId: active.turnId,
+				state: active.state,
+			})
+		}
 		throw new NamzuError({
 			code: 'invalid_config',
 			message: `Session ${log.sessionId} is leased by a live writer; pass its lease, or wait for it to finish.`,

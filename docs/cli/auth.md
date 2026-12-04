@@ -37,9 +37,12 @@ Credentials:
   environment variable, `signed in with Namzu`, `saved by Namzu`, or a session another
   program keeps on this machine. It is never a token, a key, any part of one, or an
   account id the provider issued.
-- **state** is `usable` or `expired`. A sign-in whose access token has lapsed is still
-  usable when it carries a refresh token, because it renews itself on the next use.
-  An expired sign-in needs `namzu auth login <provider>` again.
+- **state** is `usable` or `expired` based on local credential information.
+  For a borrowed Google session whose access token needs renewal, `usable` requires
+  a refresh token and both `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
+  If renewal settings are missing, refresh the session in the CLI that owns it.
+  For an expired Namzu sign-in, run `namzu auth login <provider>` again.
+  A `usable` row does not verify that the provider will accept the credential.
 
 Local model servers and the anonymous free option are not credentials and are not listed.
 

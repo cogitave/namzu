@@ -277,7 +277,7 @@ importers:
   packages/decision:
     dependencies:
       zod:
-        specifier: ^4.1.0
+        specifier: ^4.6.6
         version: 4.6.7
     devDependencies:
       '@biomejs/biome':

@@ -115,3 +115,18 @@ describe('layoutTable', () => {
 		expect(tableHeight(table(), 156)).toBe(layoutTable(table(), 156).lines.length)
 	})
 })
+
+it.each([19, 100])('aligns Unicode columns at %i terminal cells', (width) => {
+	const layout = layoutTable(
+		table('| Öğe | Durum |\n|---|---|\n| Görüntü 📷 | 界面 |\n| Yazı | Tamam |'),
+		width,
+	)
+	expect(layout.mode).toBe('grid')
+	const lines = layout.lines.map(text)
+	const divider = stringWidth(lines[0]!.split('┬')[0]!)
+	for (const line of lines.filter((line) => line.startsWith('│'))) {
+		expect(stringWidth(line.split('│')[1]!) + 1).toBe(divider)
+		expect(stringWidth(line)).toBe(stringWidth(lines[0]!))
+		expect(stringWidth(line)).toBeLessThanOrEqual(width)
+	}
+})

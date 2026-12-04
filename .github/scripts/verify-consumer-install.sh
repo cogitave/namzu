@@ -955,7 +955,7 @@ run_install \
   @opentelemetry/api@^1.9.0 \
   @opentelemetry/sdk-trace-base@^1.30.0 \
   @opentelemetry/sdk-trace-node@^1.30.0 \
-  zod@^4.1.0
+  zod@^4.6.6
 
 test -d "node_modules/@namzu/sdk" || { echo "    ✗ @namzu/sdk did not install"; exit 1; }
 test -d "node_modules/@namzu/telemetry" || { echo "    ✗ @namzu/telemetry did not install"; exit 1; }

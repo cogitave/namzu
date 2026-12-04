@@ -1,3 +1,5 @@
+import stringWidth from 'string-width'
+
 /**
  * How a command-line mistake reads.
  *
@@ -13,19 +15,19 @@ const HELP_POINTER = 'Run namzu --help to see what is available.'
 
 /** Wrap one line at spaces to `width` columns. A word longer than the width keeps its own row. */
 export function wrapAtWords(line: string, width: number): string[] {
-	if (width < 20 || line.length <= width) return [line]
+	if (width < 1 || stringWidth(line) <= width) return [line]
 	const rows: string[] = []
 	const indent = /^\s*/.exec(line)?.[0] ?? ''
 	let current = ''
 	for (const word of line.trim().split(/\s+/)) {
-		if (current.length === 0) current = `${indent}${word}`
-		else if (current.length + 1 + word.length <= width) current += ` ${word}`
+		if (current === '') current = `${indent}${word}`
+		else if (stringWidth(current) + 1 + stringWidth(word) <= width) current += ` ${word}`
 		else {
 			rows.push(current)
 			current = `${indent}${word}`
 		}
 	}
-	if (current.length > 0) rows.push(current)
+	if (current !== '') rows.push(current)
 	return rows
 }
 

@@ -6,6 +6,7 @@ import { resolveIdleCompactionMinTokens } from '../integrations/compaction/idle-
 import {
 	createGenerateImageTool,
 	generatedImagesDirectory,
+	prepareGeneratedImagesDirectory,
 } from '../integrations/images/generate-image.js'
 import { createImageAccess } from '../integrations/images/image-access.js'
 import { type LimitsKind, rememberLimitsSource } from '../integrations/limits/sources.js'
@@ -282,6 +283,7 @@ import type {
 	PluginConfig,
 	RoutingConfig,
 	SandboxConfig,
+	SemanticSearchConfig,
 	SkillsConfig,
 	TeamsConfig,
 	TurnLimitsConfig,
@@ -463,6 +465,10 @@ import {
 	runPickerProviderOperation,
 } from '../integrations/providers/picker-operation.js'
 import { activeZenCatalogue, isOfferableModel } from '../integrations/providers/zen-catalogue.js'
+import { checkEmbeddingConsent } from '../integrations/semantic-search/consent.js'
+import { embeddingTarget } from '../integrations/semantic-search/embedding.js'
+import { SemanticIndex } from '../integrations/semantic-search/index.js'
+import { createSemanticSearchTool } from '../integrations/semantic-search/tool.js'
 import { sessionLogCheckpointView } from '../integrations/sessions/checkpoint-view.js'
 import { createContextInventoryStep } from '../integrations/sessions/context-inventory.js'
 import {
@@ -480,6 +486,7 @@ import {
 	recordAccountBound,
 } from '../integrations/sessions/store.js'
 import { createTaskContextStep } from '../integrations/sessions/task-context.js'
+import { closeTurnWithoutCheckpoint } from '../integrations/sessions/uncheckpointed-turn.js'
 import { parseSmallModel } from '../integrations/small-model/route.js'
 import { type SideModel, createSideModel } from '../integrations/small-model/side-model.js'
 import { buildSessionCostTool, fileLogBytes } from '../integrations/spend/session-cost.js'
@@ -640,6 +647,7 @@ import { recordSkillUse } from '../skills/usage.js'
 import { startupNow, startupSpan, startupTime } from '../startup-record.js'
 import { COMMAND_TOOL_NAME, type CommandToolHost, buildCommandTool } from './command-tool.js'
 import { projectTurnConversation } from './conversation-history.js'
+import { planApprovalClosedByMessage, questionClosedByMessage } from './message-closes-ask.js'
 import { type ModelSwitchOutcome, buildSwitchModelTool } from './model-switch-tool.js'
 import { type ModelSwitchRequest, resolveModelSwitch } from './model-switch.js'
 import { type FoldOp, classifyCall } from './read-search-group.js'
@@ -1238,6 +1246,11 @@ export interface SendOptions {
 	readonly waitForInbound?: (signal: AbortSignal) => Promise<void>
 	/** Resolve when the operator wrote and for no other reason; a long tool call is answered for it only. */
 	readonly waitForOperator?: (signal: AbortSignal) => Promise<void>
+	/**
+	 * Whether the operator writing hands a still-running call back as "still running" (default
+	 * true with `waitForOperator`). A host that only wants questions closed by a message says false.
+	 */
+	readonly answerWhileCallsRun?: boolean
 	/** Job exits the SDK actually inserted into model context during this turn. */
 	readonly onJobNoticeDelivered?: (jobIds: readonly string[]) => void
 	/** Monitor events the SDK actually inserted into model context during this turn. */
@@ -2005,6 +2018,7 @@ export interface AgentSession {
 	readonly agentIds: readonly string[]
 	/** Task store of this conversation (`<session-id>/tasks/`); absent before a turn starts. */
 	readonly currentTaskStore?: () => TaskStore | undefined
+	readonly taskStoreFor?: (scope: SessionScope) => TaskStore
 	/** Forget the selected store when the operator leaves its conversation. Does not delete tasks. */
 	readonly resetTaskStore?: () => void
 	/**
@@ -2251,6 +2265,13 @@ export interface AgentSession {
 		reason: string,
 		options?: { readonly withdrawMessages?: boolean },
 	): Promise<void>
+	/**
+	 * Close this conversation's `interrupted` turn when it never reached a
+	 * checkpoint, so a headless caller can start its next turn without a
+	 * terminal. `false`: the turn has a checkpoint (or the session keeps none),
+	 * and nothing was closed.
+	 */
+	closeUncheckpointedTurn?(turnId: TurnId): Promise<boolean>
 	/**
 	 * Cancel and settle live sends, compactions and durable resumes, then release
 	 * what the session holds — today, the external tool servers.
@@ -2922,14 +2943,19 @@ export function builtinToolPresenter(): ToolPresenter {
 	return builtinPresenter
 }
 
-function buildBaseToolsets(paths: SessionPaths, backgroundJobs: boolean): BaseToolsets {
+function buildBaseToolsets(
+	paths: SessionPaths,
+	backgroundJobs: boolean,
+	memoryRoot?: string,
+): BaseToolsets {
 	const builtin = toolset('builtin', builtinTools(backgroundJobs))
 	// Stored memory: the agent gets search_memory / read_memory / save_memory
 	// over typed Markdown files, one per memory, in this project's `memory/`
 	// under the application home (`projects/<slug>/memory`), so every
 	// workspace keeps its own. Separate from the operator-curated files, which
 	// are prompt text.
-	const directory = ensurePrivateStateDirectory(paths.projectDir(), 'memory')
+	// A conversation without a project keeps its own, inside its session folder.
+	const directory = memoryRoot ?? ensurePrivateStateDirectory(paths.projectDir(), 'memory')
 	const memoryStore = new MarkdownMemoryStore({ directory })
 	// Search through the store's async boundary. Its concrete index is lazy:
 	// handing `getIndex()` to the synchronous overload before the first store
@@ -3013,6 +3039,11 @@ export interface AgentSessionOptions {
 	 * under {@link stateRoot}.
 	 */
 	readonly conversationSessions?: ConversationContext
+	/**
+	 * Where this conversation's stored memory lives, in place of the project's `memory/` folder.
+	 * Set for a conversation that has no project, so what it remembers stays with it.
+	 */
+	readonly memoryDirectory?: string
 	/**
 	 * Keep every turn in memory: an in-memory session log per send, nothing
 	 * written under `NAMZU_HOME`. For a stateless host (`exec --json` without
@@ -3345,6 +3376,8 @@ export interface AgentSessionOptions {
 	 * model's first call; the index files live under the Namzu home.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	/** Mount and maintain a project index with the user's embedding settings. */
+	readonly semanticSearch?: SemanticSearchConfig
 	/**
 	 * `generate_image` on the person's subscription plan (`NamzuCliConfig.imageGeneration`). On unless
 	 * `enabled` is `false`; the tool is also absent for the model whenever no subscription plan sign-in is
@@ -3587,7 +3620,7 @@ export async function createAgentSession(
 		// Refuse an aliased or otherwise unsafe generated-state root before any
 		// provider, sandbox or plugin runtime is constructed.
 		ensurePrivateStateDirectory(resolve(paths.projectDir(), '..'), paths.slug)
-		ensurePrivateStateDirectory(paths.projectDir(), 'memory')
+		if (!options.memoryDirectory) ensurePrivateStateDirectory(paths.projectDir(), 'memory')
 	} catch (error) {
 		return emptySession(
 			explainFailure(error, 'Namzu could not open its saved data for this folder.'),
@@ -3600,7 +3633,9 @@ export async function createAgentSession(
 	// load) still saves a `#note` where a working session would: plain files
 	// under the Namzu home, no provider needed. Never the repository's file.
 	const refuse = (hint: string, kind?: 'invocation' | 'environment', raw?: string): AgentSession =>
-		emptySession(hint, kind, raw, { rememberNote: storedNoteSaver(paths) })
+		emptySession(hint, kind, raw, {
+			rememberNote: storedNoteSaver(paths, options.memoryDirectory),
+		})
 	const scope = options.scope ?? mintScope(projectId, options.sessionId)
 	// Failures and unrecovered stops this conversation already classifies are kept
 	// as learning observations (references and a short redacted sentence, local
@@ -4250,7 +4285,11 @@ export async function createAgentSession(
 	// absent, so the kernel's default applies exactly as it does for any
 	// other host.
 	const screensConfig = resolveToolResultScreens(options.toolResultScreens)
-	const { builtin, memory, memoryStore, memoryDirectory } = buildBaseToolsets(paths, backgroundJobs)
+	const { builtin, memory, memoryStore, memoryDirectory } = buildBaseToolsets(
+		paths,
+		backgroundJobs,
+		options.memoryDirectory,
+	)
 	// Every tool this session mounts, as named toolsets (plan.md v3 §8),
 	// combined into one `ToolManager` once composition finishes below. A
 	// sub-agent's own roster reuses `builtin`/`memory` directly rather than
@@ -5836,12 +5875,27 @@ export async function createAgentSession(
 	if (codeAnalysis) {
 		toolsets.push(deferred(toolset('code-analysis', getCodeAnalysisTools(codeAnalysis))))
 	}
+	const semanticTarget =
+		!sandbox.provider && !options.ephemeral && !options.bare
+			? embeddingTarget(options.semanticSearch)
+			: undefined
+	const semanticIndex = semanticTarget
+		? new SemanticIndex(
+				cwd,
+				paths.projectDir(),
+				semanticTarget,
+				checkEmbeddingConsent(cwd, semanticTarget),
+			)
+		: undefined
+	if (semanticIndex) {
+		toolsets.push(deferred(toolset('semantic-search', [createSemanticSearchTool(semanticIndex)])))
+	}
 	// `generate_image`: the person's subscription plan makes the pictures, whatever model leads the
 	// conversation. Mounted always (except where no tool is offered), offered per request while the
 	// sign-in is connected, the plan is not Free and the setting is on, so connecting a sign-in or
 	// switching the setting mid-conversation applies at once. An API key alone never enables it.
 	// The folder this session's generated images are saved in; the file tools of this session read it.
-	let generatedImagesFolder: (sessionId: SessionId) => string | undefined = () => undefined
+	let generatedImagesAvailable = () => false
 	if (!options.ephemeral) {
 		const imageAccess = createImageAccess({
 			detected: () => detected,
@@ -5857,10 +5911,7 @@ export async function createAgentSession(
 			options.readImageGenerationEnabled
 				? options.readImageGenerationEnabled()
 				: options.imageGeneration?.enabled !== false
-		generatedImagesFolder = (sessionId) =>
-			imageEnabled() && imageAccess.available()
-				? generatedImagesDirectory(paths.home, String(sessionId))
-				: undefined
+		generatedImagesAvailable = () => imageEnabled() && imageAccess.available()
 		toolsets.push(
 			readyWhen(
 				toolset('image-generation', [
@@ -5870,7 +5921,7 @@ export async function createAgentSession(
 						readsImages: () => turnReadsImages,
 					}),
 				]),
-				() => imageEnabled() && imageAccess.available(),
+				generatedImagesAvailable,
 			),
 		)
 	}
@@ -6625,6 +6676,7 @@ export async function createAgentSession(
 			computerUseHost?.dispose(),
 			browserControl?.dispose(),
 			codeAnalysis?.dispose(),
+			semanticIndex?.close(),
 			jobRegistry?.killOwner(jobOwner),
 			checkpoints.release(),
 		])
@@ -7378,7 +7430,7 @@ export async function createAgentSession(
 						compactSession({
 							...common,
 							sessionId,
-							...(trigger === 'idle' ? { trigger } : {}),
+							...(trigger === 'idle' ? { trigger } : { abandonInterrupted: true }),
 							// `pre_compact` and `post_compact` fire for this pass as they do for an
 							// automatic one; the kernel tells them whether a person or the host asked.
 							...(pluginRuntime ? { hooks: { manager: pluginRuntime.manager } } : {}),
@@ -7434,6 +7486,7 @@ export async function createAgentSession(
 						compactSessionRange({
 							...common,
 							sessionId,
+							abandonInterrupted: true,
 							...(pluginRuntime ? { hooks: { manager: pluginRuntime.manager } } : {}),
 							...(from?.id ? { from: from.id } : {}),
 							...(until?.id ? { until: until.id } : {}),
@@ -7536,6 +7589,7 @@ export async function createAgentSession(
 		pluginCommandDirs: pluginFiles.commands,
 		agentIds: allowedAgentIds,
 		currentTaskStore,
+		taskStoreFor,
 		resetTaskStore,
 		...(sessionPlugins ? { changeConversation } : {}),
 		...(sessionPlugins
@@ -8334,13 +8388,22 @@ export async function createAgentSession(
 							}
 						}
 						const curatedMemoryPrompt = composeMemoryPrompt(curatedMemory)
-						currentOnQuestion = opts?.onQuestion
-						elicitationHost.ask = opts?.onQuestion
+						// A message the person writes while a question is open closes it.
+						const wakeOnMessage = opts?.waitForOperator
+						const askOnMessage =
+							opts?.onQuestion && wakeOnMessage
+								? questionClosedByMessage(opts.onQuestion, wakeOnMessage)
+								: opts?.onQuestion
+						currentOnQuestion = askOnMessage
+						elicitationHost.ask = askOnMessage
 						currentPlanHost = planPath
 							? {
 									mode: () => modeControl.current(),
 									planPath,
-									approval: opts?.onPlanExit,
+									approval:
+										opts?.onPlanExit && wakeOnMessage
+											? planApprovalClosedByMessage(opts.onPlanExit, wakeOnMessage)
+											: opts?.onPlanExit,
 									enter: opts?.onPlanEnter,
 									bypassAvailable: opts?.bypassAvailable ?? (() => false),
 								}
@@ -8720,6 +8783,15 @@ export async function createAgentSession(
 							}
 						}
 						try {
+							const roots = [...directories]
+							if (generatedImagesAvailable()) {
+								const sessionId = String(turnScope.sessionId)
+								const directory =
+									sandbox.provider && sandboxWorkspace === 'working-directory'
+										? await prepareGeneratedImagesDirectory(paths.home, sessionId)
+										: generatedImagesDirectory(paths.home, sessionId)
+								roots.push(directory)
+							}
 							for await (const event of runTurn({
 								provider: textOnlyModels.informing(turnProvider),
 								fileReadTracker: await observationsFor(turnScope.sessionId, messages),
@@ -8779,11 +8851,7 @@ export async function createAgentSession(
 								...(goalConfirmation ? { goalConfirmation } : {}),
 								...(options.handBack === true ? { handBack: true } : {}),
 								workingDirectory: cwd,
-								...(() => {
-									const generated = generatedImagesFolder(turnScope.sessionId)
-									const roots = generated ? [...directories, generated] : [...directories]
-									return roots.length > 0 ? { additionalDirectories: roots } : {}
-								})(),
+								...(roots.length > 0 ? { additionalDirectories: roots } : {}),
 								escalation,
 								limits: turnLimits,
 								sandboxWorkspace,
@@ -8946,7 +9014,35 @@ export async function createAgentSession(
 					...(options.conversationSessions ? { index: options.conversationSessions.index } : {}),
 				})
 			}),
+		...(options.ephemeral
+			? {}
+			: {
+					closeUncheckpointedTurn: (turnId: TurnId) =>
+						operations.promise(undefined, async () => {
+							const log = DiskSessionLog.at(paths, { sessionId: scope.sessionId })
+							return closeTurnWithoutCheckpoint({
+								log,
+								store: new DiskSessionCheckpointStore({
+									paths,
+									log: sessionLogCheckpointView(log),
+									...(log.locator ? { session: log.locator } : {}),
+								}),
+								scope,
+								turnId,
+								abandon: (id, reason) =>
+									abandonTurn(scope.sessionId, id, reason, {
+										log,
+										...(options.conversationSessions
+											? { index: options.conversationSessions.index }
+											: {}),
+									}),
+							})
+						}),
+				}),
 	}
+	semanticIndex?.startWatching(() => {
+		cliLogger().debug('Semantic code index refresh failed')
+	})
 	const watched = learningFeed ? withSessionLearningFeed(agentSession, learningFeed) : agentSession
 	// Learning by itself: the person's own conversation, never an ephemeral one.
 	const background = options.backgroundLearning
@@ -10152,7 +10248,10 @@ async function* runTurn({
 			...(opts?.inboundMessages ? { inboundMessages: opts.inboundMessages } : {}),
 			...(opts?.waitForInbound ? { waitForInbound: opts.waitForInbound } : {}),
 			...(opts?.waitForOperator
-				? { waitForOperator: opts.waitForOperator, answerWhileCallsRun: true }
+				? {
+						waitForOperator: opts.waitForOperator,
+						answerWhileCallsRun: opts.answerWhileCallsRun !== false,
+					}
 				: {}),
 			...(opts?.durableInbound ? { durableInbound: opts.durableInbound } : {}),
 			...(completionInbox ? { completionInbox } : {}),
@@ -11602,11 +11701,14 @@ function emptySession(
  * `#note` and `/memory add` for a refused session: the same typed store under
  * `projects/<slug>/memory` a working session saves to, opened on first use.
  */
-function storedNoteSaver(paths: SessionPaths): NonNullable<AgentSession['rememberNote']> {
+function storedNoteSaver(
+	paths: SessionPaths,
+	memoryRoot?: string,
+): NonNullable<AgentSession['rememberNote']> {
 	let store: MarkdownMemoryStore | undefined
 	return (text, type) => {
 		store ??= new MarkdownMemoryStore({
-			directory: ensurePrivateStateDirectory(paths.projectDir(), 'memory'),
+			directory: memoryRoot ?? ensurePrivateStateDirectory(paths.projectDir(), 'memory'),
 		})
 		return saveTypedNote(store, text, type)
 	}
