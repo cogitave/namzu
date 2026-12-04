@@ -876,6 +876,11 @@ export {
 	scanHookModule,
 	startHookModule,
 	summarizeHookModule,
+	HOOK_WORKER_SOURCE,
+	HOST_REACHING_CAPABILITIES,
+	createCapabilityBridge,
+	workerTransport,
+	restrictHookVerdict,
 } from './plugin/index.js'
 export type {
 	CommonLayoutOptions,
