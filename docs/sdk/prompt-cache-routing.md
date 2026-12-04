@@ -104,10 +104,12 @@ then did to it. To cover that, a driver may report the shape it actually sent
 whether it is sending guidance as `user` items because the backend refused the
 `developer` role. The digest records them as `cacheKey`, `sessionHeader` and
 `developerRefused`, with `wire` in `changed` when one of the three moved.
-`developerRefused` is true only for that refusal; a request with no guidance to
-send, or a first developer item appearing later in a healthy conversation, is
-not a change. A `cacheKey` of `false` is a cache key the backend refused and the
-driver dropped. A driver that reports nothing leaves the three fields absent; they are never filled in
+`developerRefused` follows the driver's process-wide state: it is true on every
+request made while the backend's refusal of the `developer` role is in force,
+whether or not that request had guidance to send. A first developer item
+appearing later in a healthy conversation is not a change. A `cacheKey` of
+`false` is a cache key the backend refused and the driver dropped. A driver
+that reports nothing leaves the three fields absent; they are never filled in
 from what was asked for. With the shape recorded, an unchanged digest and flat
 cached count also rule out a dropped field, and what remains is the provider's
 own routing.

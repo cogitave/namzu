@@ -47,9 +47,10 @@ export interface RequestPrefixDigest {
 	items: string
 	/**
 	 * What the driver reports it sent after the backend's refusals, when it reports it:
-	 * whether a cache key and a session header named the conversation, and whether
-	 * the backend's refusal of the `developer` role made later guidance go as `user` items. Absent for a driver that does not say;
-	 * never assumed from what was asked for.
+	 * whether a cache key and a session header named the conversation, and whether the
+	 * backend's refusal of the `developer` role is in force (true on every request made
+	 * under it, whether or not that request had guidance). Absent for a driver that does
+	 * not say; never assumed from what was asked for.
 	 */
 	cacheKey?: boolean
 	sessionHeader?: boolean

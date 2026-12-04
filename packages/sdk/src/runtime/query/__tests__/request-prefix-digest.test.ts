@@ -87,7 +87,8 @@ describe('the prefix digest of a request', () => {
 	})
 
 	it('does not move wire when a first developer item appears later in a healthy conversation', () => {
-		// The driver reports the same shape whether or not there was guidance to send.
+		// The digest never sees developer items; that the driver reports the same shape when
+		// one first appears is covered in the openai codex-shape-fallback test.
 		digest([system('s'), user('q')])
 		const next = digest([system('s'), user('q'), user('more')])
 		expect(next.developerRefused).toBe(false)

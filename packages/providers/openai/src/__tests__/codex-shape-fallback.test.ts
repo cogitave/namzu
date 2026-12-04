@@ -27,8 +27,8 @@ function setup(create: (...args: unknown[]) => Promise<unknown>) {
 		create: fn,
 	}
 	const shapes: unknown[] = []
-	const run = async () => {
-		for await (const chunk of provider.chatStream(PARAMS)) {
+	const run = async (params: ChatCompletionParams = PARAMS) => {
+		for await (const chunk of provider.chatStream(params)) {
 			if (chunk.usage) shapes.push(chunk.usage.requestShape)
 		}
 	}
@@ -209,5 +209,24 @@ describe('subscription route shape fallback', () => {
 		})
 		await noRole.run()
 		expect(noRole.shapes).toEqual([{ cacheKey: true, sessionHeader: true, developerRefused: true }])
+	})
+
+	it('reports the same shape when a healthy request first carries a developer item', async () => {
+		const { run, calls, shapes } = setup(async () => finishedStream())
+		await run({
+			model: 'gpt-fixture',
+			cacheKey: 'conv-1',
+			messages: [
+				{ role: 'system', content: 'Standing.' },
+				{ role: 'user', content: 'hello' },
+			],
+		})
+		await run()
+		expect(hasDeveloper(calls()[0]?.[0] as Record<string, unknown>)).toBe(false)
+		expect(hasDeveloper(calls()[1]?.[0] as Record<string, unknown>)).toBe(true)
+		expect(shapes).toEqual([
+			{ cacheKey: true, sessionHeader: true },
+			{ cacheKey: true, sessionHeader: true },
+		])
 	})
 })

@@ -124,9 +124,9 @@ export interface RequestWireShape {
 	/** A session header naming the conversation was sent. */
 	sessionHeader: boolean
 	/**
-	 * True exactly when the driver sent guidance after the opening system text as `user`
-	 * items because the backend refused the `developer` role. Absent or false otherwise,
-	 * including a request that simply had no guidance to send.
+	 * True while the backend's refusal of the `developer` role is in force for the driver
+	 * (it is process-wide), so it is true on every request made under it, whether or not
+	 * that request had guidance to send. Absent or false otherwise.
 	 */
 	developerRefused?: boolean
 }
