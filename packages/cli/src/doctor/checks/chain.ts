@@ -9,6 +9,7 @@ import {
 	unresolvedMembers,
 } from '../../integrations/providers/chain-capabilities.js'
 import { type DiscoverOptions, discoverProviders } from '../../integrations/providers/discover.js'
+import { EXPIRED_GOOGLE_SESSION_HINT } from '../../integrations/providers/gemini-credentials.js'
 import { preferencesPath, readPreferences } from '../../integrations/providers/preferences.js'
 import { resolveChainCapabilities } from '../../integrations/providers/register.js'
 import { PROVIDER_REGISTRY } from '../../integrations/providers/registry.js'
@@ -142,7 +143,8 @@ export async function describeProviderChain(
 		const model = member.model ?? `${entry.defaultModel} (namzu default)`
 		const det = detected.find((d) => d.entry.id === member.id)
 		const needsKey = requiresCredentialForModel(entry, member.model ?? entry.defaultModel)
-		const usable = needsKey ? hasApiCredential(entry, det?.apiKey) : Boolean(det)
+		const expired = det?.source.kind === 'gemini-file' && det.source.expired
+		const usable = !expired && (needsKey ? hasApiCredential(entry, det?.apiKey) : Boolean(det))
 		if (entry.id === 'zen' && usable && !hasApiCredential(entry, det?.apiKey)) anonymousZen = true
 		if (!usable) {
 			unusable++
@@ -159,7 +161,8 @@ export async function describeProviderChain(
 				: usable
 					? 'reachable'
 					: 'NOT REACHABLE'
-		lines.push(`${index + 1}. ${position} · ${entry.label} · ${model} · ${state}`)
+		const credentialState = expired ? `credential expired. ${EXPIRED_GOOGLE_SESSION_HINT}` : state
+		lines.push(`${index + 1}. ${position} · ${entry.label} · ${model} · ${credentialState}`)
 	}
 
 	const chain = lines.join('\n')
