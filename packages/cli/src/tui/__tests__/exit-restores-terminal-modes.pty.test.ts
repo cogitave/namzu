@@ -344,6 +344,16 @@ const routes: { name: string; env?: Record<string, string>; leave: Leave }[] = [
 async function run(screen: Screen, env: Record<string, string>, leave: Leave): Promise<Outcome> {
 	screen.start(env)
 	await screen.until(ready)
+	// The keyboard protocol is switched on after the terminal answers its query, which on a slow
+	// host can come after the prompt is drawn: wait for the modes to be on before leaving, so every
+	// route leaves a terminal it really changed. A start-up held at the checkout is left as it is.
+	if (env.NAMZU_TEST_HOLD_CHECKOUT === undefined) {
+		const fullscreen = env.NAMZU_FULLSCREEN === '1'
+		await screen.until(() => {
+			const modes = modesAfter(screen.raw)
+			return modes.bracketedPaste && modes.kittyFlags > 0 && (!fullscreen || modes.mouse.length > 0)
+		})
+	}
 	const during = modesAfter(screen.raw)
 	await leave(screen)
 	const exit = await screen.finish()
