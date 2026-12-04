@@ -304,7 +304,37 @@ describe('ask_user_question answers', () => {
 			answers: [{ questionId: `${TOOL_USE_ID}#0`, selectedOptionIds: ['opt_2'] }],
 		})
 		const result = await run(q('Which audience?', 'Audience'))
-		expect(result.output).toBe('User answered "Which audience?": "Two"')
+		expect(result.output).toBe(
+			'User answered "Which audience?": "Two"\nWhat the picked options mean:\n- "Two": second',
+		)
+	})
+
+	it('hands a talk-it-over back as an error result, naming each question and its options', async () => {
+		const { run } = setup({
+			action: 'answer_question',
+			selectedOptionIds: [],
+			questionId: TOOL_USE_ID,
+			discuss: true,
+		})
+		const result = await run(q('Which audience?', 'Audience'))
+		expect(result.success).toBe(false)
+		expect(result.output).toContain('want to talk the question over first')
+		expect(result.output).toContain('Do not assume a choice or consent')
+		expect(result.output).toContain(
+			'Questions asked:\n- "Which audience?"\n  Options: One / Two / Three\n  (No answer provided)',
+		)
+		expect(result.data).toMatchObject({ answered: false, discuss: true })
+	})
+
+	it('names the picked option in the context of its question when several are asked', async () => {
+		const { run } = setup({
+			action: 'answer_question',
+			selectedOptionIds: [],
+			answers: [{ questionId: `${TOOL_USE_ID}#0`, selectedOptionIds: ['opt_2'] }],
+		})
+		const result = await run(THREE)
+		expect(result.output).toContain('What the picked options mean:')
+		expect(result.output).toMatch(/- "Two" \(Audience\): second/)
 	})
 })
 

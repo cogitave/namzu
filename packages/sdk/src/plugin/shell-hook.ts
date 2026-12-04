@@ -157,7 +157,9 @@ import {
 	shellPathOutsideEnv,
 	substituteMovedFolders,
 } from './shell-hook-env.js'
+import { type ShellHookExecutor, runThroughExecutor } from './shell-hook-execute.js'
 import { postHookJson } from './shell-hook-http.js'
+import { restrictHookVerdict } from './shell-hook-restrict.js'
 import { type ShellHookToolNames, shellHookToolName } from './shell-hook-tool-names.js'
 import { worktreeHookVerdict } from './worktree-hook-answer.js'
 
@@ -1004,11 +1006,18 @@ function isExecutableFile(path: string): boolean {
 	}
 }
 
-/** Run one hook command to completion, bounded by its deadline and capture. */
+/**
+ * Run one hook command to completion, bounded by its deadline and capture.
+ *
+ * With `execute` the command goes to that executor and nothing is started in
+ * this process: no fallback exists, and the host's own environment is not
+ * handed over (the command gets the hook's variables and `extraEnv` only).
+ */
 export function runShellHook(
 	entry: ShellHookEntry,
 	input: ShellHookInput,
 	signal?: AbortSignal,
+	execute?: ShellHookExecutor,
 ): Promise<ShellHookOutcome> {
 	const timeoutMs = Math.min(
 		MAX_SHELL_HOOK_TIMEOUT_MS,
@@ -1023,7 +1032,7 @@ export function runShellHook(
 		NAMZU_TURN_ID: _inheritedTurnId,
 		NAMZU_ENV_FILE: _inheritedEnvFile,
 		...inherited
-	} = process.env
+	} = execute !== undefined ? ({} as NodeJS.ProcessEnv) : process.env
 	const projectDir = input.projectDir ?? input.cwd
 	const kernel = {
 		NAMZU_HOOK_EVENT: input.event,
@@ -1074,6 +1083,27 @@ export function runShellHook(
 					args: entry.args.map((arg) => substituteMovedFolders(arg, env)),
 				}
 	const unsetVariables = unset.length > 0 ? { unsetVariables: unset } : {}
+	if (execute !== undefined) {
+		// Nothing below this block runs: no host folder is made, no host process is started.
+		const sent: Record<string, string> = {}
+		for (const [name, value] of Object.entries(withSessionChildMarker(withSafeGitConfig(env)))) {
+			if (typeof value === 'string') sent[name] = value
+		}
+		return runThroughExecutor(
+			execute,
+			{
+				command: placed.command,
+				...(placed.args !== undefined ? { args: placed.args } : {}),
+				stdin: payload,
+				env: sent,
+				cwd: input.cwd,
+				timeoutMs,
+			},
+			MAX_CAPTURE_BYTES,
+			signal,
+			unsetVariables,
+		)
+	}
 	if (pluginFolders !== undefined) {
 		try {
 			// Created when first needed; never inside the plugin's own folder.
@@ -2160,6 +2190,26 @@ export interface ShellHookOptions {
 	 */
 	readonly hookEnv?: SessionHookEnv
 	/**
+	 * Runs every command hook of this adapter somewhere other than this process
+	 * (a sandbox the host keeps its tools in). With it set, no hook command is
+	 * ever started as a child of the host, whatever the event: a request the
+	 * executor cannot serve fails the hook, it does not run on the host. The
+	 * command gets the hook's own variables and `extraEnv`, not the host's
+	 * environment, and the plugin's data folder is not made here. A hook that
+	 * writes variables for later commands (`NAMZU_ENV_FILE`) is not given the
+	 * file, which is a host path. `http`, `prompt` and `mcp_tool` hooks start no
+	 * process and are not routed through it.
+	 */
+	readonly execute?: ShellHookExecutor
+	/**
+	 * Accept only the answers that narrow: `deny`, `block`, `skip`, errors,
+	 * `additionalContext`, notices and `halt`. An `allow`, `permissionDecision:
+	 * allow`, `updatedInput`, `retry` and the other answers that widen what the
+	 * session may do are dropped, whichever hook gave them. Absent, every answer
+	 * is read as before.
+	 */
+	readonly restrictVerdicts?: boolean
+	/**
 	 * Called when a hook of this adapter ran out its deadline and was ended.
 	 * `hook` is the command, URL or prompt text the entry names.
 	 */
@@ -2346,6 +2396,7 @@ async function runWorktreeHook(
 	input: ShellHookInput,
 	signal: AbortSignal | undefined,
 	reportTimeout: (timedOut: boolean) => void,
+	execute: ShellHookExecutor | undefined,
 ): Promise<PluginHookResult> {
 	const label = describeShellHook(entry)
 	if (entry.type === 'prompt' || entry.type === 'mcp_tool') {
@@ -2373,7 +2424,7 @@ async function runWorktreeHook(
 			...(response.error !== undefined ? { spawnError: response.error } : {}),
 		})
 	}
-	const outcome = await runShellHook(entry, input, signal)
+	const outcome = await runShellHook(entry, input, signal, execute)
 	reportTimeout(outcome.timedOut)
 	return worktreeHookVerdict(event, label, outcome)
 }
@@ -2483,7 +2534,7 @@ export function createShellHook(
 	let spent = false
 	// The shell verdict branches on `event`, but TypeScript cannot retain that
 	// correlation across the async handler closure and the union of events.
-	return {
+	const definition = {
 		event,
 		...(entry.statusMessage !== undefined ? { statusMessage: entry.statusMessage } : {}),
 		// A file named by the matcher is watched for as long as the hook is attached.
@@ -2570,8 +2621,9 @@ export function createShellHook(
 					? event
 					: undefined
 			const runsACommand = entry.type === undefined || entry.type === 'command'
+			// The variables file is a host path; a command run elsewhere is not given it.
 			const envFile =
-				envEvent !== undefined && runsACommand
+				envEvent !== undefined && runsACommand && options.execute === undefined
 					? options.hookEnv?.fileFor(envEvent, envSlot)
 					: undefined
 			const hookInput = shellHookInputFor(event, context, options, {
@@ -2583,7 +2635,14 @@ export function createShellHook(
 				...(context.toolInput !== undefined ? { toolInput: context.toolInput } : {}),
 			}
 			if (event === 'worktree_create' || event === 'worktree_remove') {
-				return runWorktreeHook(event, entry, hookInput, context.signal, reportTimeout)
+				return runWorktreeHook(
+					event,
+					entry,
+					hookInput,
+					context.signal,
+					reportTimeout,
+					options.execute,
+				)
 			}
 			if (entry.type === 'http') {
 				const response = await postHookJson({
@@ -2627,9 +2686,10 @@ export function createShellHook(
 			if (entry.async === true) {
 				// Started and left running: it decides nothing, so nothing waits
 				// for it and its own failure is only written down.
-				void runShellHook(entry, hookInput)
+				void runShellHook(entry, hookInput, undefined, options.execute)
 					.then((outcome) => {
-						if (envEvent !== undefined) options.hookEnv?.absorb(envEvent, envSlot)
+						if (envEvent !== undefined && options.execute === undefined)
+							options.hookEnv?.absorb(envEvent, envSlot)
 						const verdict = shellHookVerdict(event, entry, outcome, log, verdictCall)
 						if (verdict.action !== 'continue') {
 							log.warn('an async hook answered, and its answer is not applied', {
@@ -2642,13 +2702,21 @@ export function createShellHook(
 					.catch(() => undefined)
 				return { action: 'continue' }
 			}
-			const outcome = await runShellHook(entry, hookInput, context.signal)
+			const outcome = await runShellHook(entry, hookInput, context.signal, options.execute)
 			// What the hook appended counts even when it was ended or failed after
 			// writing it: the lines are data it already gave.
-			if (envEvent !== undefined) options.hookEnv?.absorb(envEvent, envSlot)
+			if (envEvent !== undefined && options.execute === undefined)
+				options.hookEnv?.absorb(envEvent, envSlot)
 			reportTimeout(outcome.timedOut)
 			return shellHookVerdict(event, entry, outcome, log, verdictCall)
 		},
+	} as PluginHookDefinition
+	if (options.restrictVerdicts !== true) return definition
+	const where = { event, command: describeShellHook(entry) }
+	return {
+		...definition,
+		handler: async (context: PluginHookContext) =>
+			restrictHookVerdict(await definition.handler(context as never), log, where),
 	} as PluginHookDefinition
 }
 
