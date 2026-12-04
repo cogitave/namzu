@@ -641,16 +641,22 @@ function startTaskJob(params: {
 		})
 	} catch (error) {
 		// The server has already made the task; the host has nowhere to keep
-		// it. Cancel rather than leave work running with nobody to read its
-		// result, and say that the cancellation may arrive after work began.
-		task.cancel()
+		// it. Ask for cancellation rather than leave work running with nobody
+		// to read its result — but `tasks/cancel` is best effort and never
+		// acknowledged, so report a request, not a fact, and allow for the
+		// server having started work before it arrived.
+		try {
+			task.cancel()
+		} catch {
+			// Unconfirmed either way; the message below already says so.
+		}
 		const reason = error instanceof Error ? error.message : String(error)
 		return {
 			isError: true,
 			content: [
 				{
 					type: 'text',
-					text: `MCP tool "${toolName}" on "${serverName}" was answered with task ${task.taskId}, but this host could not keep it as a background job: ${reason}. The task was cancelled, and it may already have started work before the cancellation.`,
+					text: `MCP tool "${toolName}" on "${serverName}" was answered with task ${task.taskId}, but this host could not keep it as a background job: ${reason}. Cancellation was requested but is not confirmed: the task may still be running, and may already have started work.`,
 				},
 			],
 		}
@@ -724,11 +730,16 @@ function asToolResult(raw: unknown, taskId: string, serverName: string): MCPTool
  * Write a finished task's result to the job's output, which is text the model
  * reads with `job`.
  *
- * Text arrives as it would have inside the call. A result made only of an
- * image, a document or a pointer would otherwise end the job `exited 0` with
- * nothing in it, while the in-call path delivers the block itself — so the
- * blocks text cannot carry are written after the text as JSON, bytes
- * included, in the same untrusted frame as the rest of the result.
+ * Text arrives as it would have inside the call, and so does a block that
+ * only names something — a `resource_link` lands in `content` as a text
+ * block `output` never saw — so it is written too rather than leaving a
+ * link-only result as an empty success.
+ *
+ * A job's output is text, and the registry caps its retained tail: base64 in
+ * it is not an image anyone can see, and a payload over the cap arrives cut
+ * in half. So a block of that kind is named, with its media type and size,
+ * and the job says plainly that it cannot deliver it and how to get it — a
+ * second call with `tasks: "inline"` returns it inside the call.
  */
 function writeTaskResult(
 	job: BackgroundExternalJob,
@@ -738,17 +749,55 @@ function writeTaskResult(
 ): void {
 	if (result.output) job.write(result.output)
 	const blocks = result.content === undefined ? [] : toToolResultBlocks(result.content)
-	const rich = blocks.filter((block) => block.type !== 'text')
+	const pointerText = blocks
+		.filter(
+			(block): block is { readonly type: 'text'; readonly text: string } => block.type === 'text',
+		)
+		.map((block) => block.text)
+		.filter((text) => text.length > 0 && !result.output.includes(text))
+	if (pointerText.length > 0) job.write(`${pointerText.join('\n')}\n`)
+	const rich = blocks.filter(
+		(block) =>
+			block.type !== 'text' &&
+			// A withheld image already has its notice in `output`, and inline
+			// mode would not deliver it either.
+			!(block.type === 'image' && block.modelOmission !== undefined),
+	)
 	if (rich.length === 0) return
 	const framed = frameServerResult(
 		{
 			success: true,
-			output: `[MCP task result content, ${rich.length} block(s) that text cannot carry, as JSON]\n${JSON.stringify(rich)}`,
+			output: `[MCP task result: the task returned ${describeUndeliverableBlocks(rich)}, which a job's text output cannot deliver. Run the tool again with tasks inline to receive it in the call.]`,
 		},
 		serverName,
 		toolName,
 	)
 	job.write(`${framed.output}\n`)
+}
+
+/** Name what a job cannot carry, so the model knows it existed rather than missing it. */
+function describeUndeliverableBlocks(blocks: readonly ToolResultBlock[]): string {
+	return blocks
+		.map((block) => {
+			switch (block.type) {
+				case 'image':
+					return `an image (${block.mediaType}, ${describeBase64Bytes(block.data)})`
+				case 'document':
+					return `a document${block.name ? ` "${block.name}"` : ''} (${block.mediaType}, ${describeBase64Bytes(block.data)})`
+				case 'text':
+					return ''
+			}
+		})
+		.filter((part) => part.length > 0)
+		.join(', ')
+}
+
+/** Approximate decoded bytes of a base64 payload, for a readable notice. */
+function describeBase64Bytes(base64: string): string {
+	const bytes = Math.floor((base64.length * 3) / 4)
+	if (bytes < 1024) return `${bytes} B`
+	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 export function mcpToolToToolDefinition(

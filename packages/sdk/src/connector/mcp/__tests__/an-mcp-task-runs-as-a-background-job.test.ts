@@ -66,12 +66,20 @@ function server(options: ServerOptions = {}) {
 			sent.push(message)
 			const answer = message.method === undefined ? undefined : answers[message.method]
 			if (!answer) return
+			const answered = answer(message)
+			// An answer shaped as `{ error }` is the server refusing the
+			// request; anything else is its result.
+			const isError = typeof answered === 'object' && answered !== null && 'error' in answered
 			queueMicrotask(() =>
-				onMessage?.({
-					jsonrpc: '2.0',
-					id: message.id,
-					result: answer(message),
-				} as MCPJsonRpcMessage),
+				onMessage?.(
+					(isError
+						? {
+								jsonrpc: '2.0',
+								id: message.id,
+								error: (answered as { error: MCPJsonRpcMessage['error'] }).error,
+							}
+						: { jsonrpc: '2.0', id: message.id, result: answered }) as MCPJsonRpcMessage,
+				),
 			)
 		},
 		onMessage: (handler) => {
@@ -176,6 +184,7 @@ describe('an MCP task inside a tool call runs as a background job', () => {
 
 			expect(result.success).toBe(false)
 			expect(result.error).toContain('could not keep it as a background job')
+			expect(result.error).toContain('not confirmed')
 			expect(result.error).toContain('may already have started work')
 			expect(sent.filter((m) => m.method === 'tasks/cancel')).toHaveLength(1)
 		} finally {
@@ -183,7 +192,38 @@ describe('an MCP task inside a tool call runs as a background job', () => {
 		}
 	})
 
-	it('puts a result made only of an image into the job output', async () => {
+	it('still reports an unconfirmed cancellation when the cancel is rejected', async () => {
+		vi.useFakeTimers()
+		try {
+			const { client, sent } = await connected({
+				answers: {
+					'tasks/cancel': () => ({
+						error: { code: -32602, message: 'no such task' },
+					}),
+				},
+			})
+			const registry = new BackgroundJobRegistry({ maxJobsPerOwner: 1 })
+			const jobs = bindOwner(registry, 'turn-1')
+			startHeldJob(jobs)
+
+			const result = await toolFor(client).execute({}, {
+				backgroundJobs: jobs,
+			} as unknown as ToolContext)
+			await vi.advanceTimersByTimeAsync(0)
+
+			// The cancel went out and nothing acknowledged it, so the call
+			// must say the task may still be running rather than claim it
+			// stopped.
+			expect(sent.filter((m) => m.method === 'tasks/cancel')).toHaveLength(1)
+			expect(result.success).toBe(false)
+			expect(result.error).toContain('Cancellation was requested but is not confirmed')
+			expect(result.error).toContain('may still be running')
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('names an image the job cannot deliver instead of dumping its bytes', async () => {
 		vi.useFakeTimers()
 		try {
 			const { client } = await connected({
@@ -205,10 +245,51 @@ describe('an MCP task inside a tool call runs as a background job', () => {
 
 			const read = registry.read(job.id)
 			expect(registry.get(job.id)).toMatchObject({ status: 'exited', exitCode: 0 })
-			// The block text cannot carry is in the output in a form the model
-			// can read back, not silently dropped for an empty success.
-			expect(read.chunk).toContain('image/png')
-			expect(read.chunk).toContain(PNG_1X1)
+			// Base64 in the job's text is not an image the model can see, and
+			// the retained tail can cut it, so the job says what it could not
+			// carry rather than shipping bytes as prose.
+			expect(read.chunk).toContain('an image (image/png')
+			expect(read.chunk).toContain('cannot deliver')
+			expect(read.chunk).toContain('tasks inline')
+			expect(read.chunk).not.toContain(PNG_1X1)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('writes a link-only result as the link it is', async () => {
+		vi.useFakeTimers()
+		try {
+			const { client } = await connected({
+				answers: {
+					'tasks/get': () => ({
+						taskId: 'T-1',
+						status: 'completed',
+						result: {
+							content: [
+								{
+									type: 'resource_link',
+									name: 'report.pdf',
+									uri: 'https://example.test/report.pdf',
+								},
+							],
+						},
+					}),
+				},
+			})
+			const registry = new BackgroundJobRegistry()
+			const jobs = bindOwner(registry, 'turn-1')
+
+			await toolFor(client).execute({}, { backgroundJobs: jobs } as unknown as ToolContext)
+			const job = jobs.list()[0]
+			if (!job) throw new Error('no job was registered')
+			await vi.advanceTimersByTimeAsync(150)
+
+			const read = registry.read(job.id)
+			expect(registry.get(job.id)).toMatchObject({ status: 'exited', exitCode: 0 })
+			expect(read.chunk).toContain(
+				'MCP resource link: report.pdf (https://example.test/report.pdf)',
+			)
 		} finally {
 			vi.useRealTimers()
 		}

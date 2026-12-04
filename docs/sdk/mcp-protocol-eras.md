@@ -412,7 +412,11 @@ declares nothing, so a server never returns a task to that client.
   `onProgress` on a client built with `resetTimeoutOnProgress`, each change of
   the task's status, message or `lastUpdatedAt` renews that timeout, up to
   `maxTotalTimeoutMs`. A backgrounded task has no deadline of its own: the
-  job's life — its owner's turn, or the host — is what ends it.
+  job's life — its owner's turn, or the host — is what ends it. The owner is
+  whatever scope the host bound its registry to: an SDK host that binds per
+  turn ends the job with that turn, while the CLI binds per session, so a task
+  there can finish after the initiating turn and is stopped when the session
+  closes.
 - **Progress.** Each change is passed to `onProgress` as an update whose
   `progress` rises by one and whose `message` is the task's `statusMessage`
   (control characters removed, 512 bytes), the shape of a progress notification.
@@ -421,7 +425,11 @@ declares nothing, so a server never returns a task to that client.
   `notifications/cancelled` to cancel the task, which the extension forbids; a
   `tasks/get` in flight at that moment is abandoned with its own
   `notifications/cancelled`, as any request is) and rejects with the signal's
-  reason or a `TimeoutError`. The cancel is best effort and not awaited.
+  reason or a `TimeoutError`. The cancel is best effort and not awaited, so a
+  stopped job tells the model that cancellation was requested, not confirmed.
+  When a task was already made but the host could not register it as a job —
+  the owner's job limit, say — the call fails at once and says the same: a
+  `tasks/cancel` was sent, and the task may still be running.
   `disconnect()` ends the wait at once with a disconnect error and sends nothing.
 - **Outcomes.** `completed` resolves; `failed` rejects with the JSON-RPC error
   as an `MCPProtocolError` (a failure with no code is an ordinary error naming the
@@ -430,7 +438,13 @@ declares nothing, so a server never returns a task to that client.
   task and rejects with `MCPInputRequiredError`, the same typed outcome as an
   unmet multi round-trip request, because a modern connection has nobody to ask.
   A backgrounded task's failure ends its job with a non-zero code, and the
-  server's message is in the job's output.
+  server's message is in the job's output. A completed task's result is
+  written to that output as text, including a link a block only names; a
+  block the text output cannot carry — an image or a document — is named with
+  its media type and size, and the job says it was not delivered, because
+  base64 in a text tail is not something the model can see and the retained
+  tail is capped. A second call with `tasks: "inline"` returns it inside the
+  call.
 - **Against an older server.** Nothing is declared and no task is awaited.
 
 Not built: `tasks/update` (answering a task's input requests),
