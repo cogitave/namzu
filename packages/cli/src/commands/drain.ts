@@ -34,6 +34,7 @@ import {
 	type TenantId,
 	type TopicId,
 	type TurnId,
+	abandonTurn,
 	asProjectId,
 	asSessionId,
 	asTenantId,
@@ -83,6 +84,8 @@ export interface DrainFlags {
 	provider: string | null
 	model: string | null
 	trust: boolean
+	/** Close the active turn as abandoned instead of continuing it. */
+	abandon: boolean
 	unknown: string[]
 }
 
@@ -106,6 +109,7 @@ export function parseDrainFlags(rawArgs: readonly string[]): DrainFlags {
 		provider: null,
 		model: null,
 		trust: false,
+		abandon: false,
 		unknown: [],
 	}
 	const value = (a: string, name: string, i: { v: number }): string | undefined => {
@@ -128,6 +132,10 @@ export function parseDrainFlags(rawArgs: readonly string[]): DrainFlags {
 		const a = rawArgs[idx.v] as string
 		if (a === '--trust') {
 			out.trust = true
+			continue
+		}
+		if (a === '--abandon') {
+			out.abandon = true
 			continue
 		}
 		let matched = false
@@ -206,10 +214,48 @@ export function resolveDrainScope(flags: Pick<DrainFlags, 'tenant' | 'project' |
 	}
 }
 
+/**
+ * The tenant and project a session was opened under, read from the session
+ * index and the session log's own header. `null` for either when the home or
+ * the session cannot be found: the flag's own refusal then says what is
+ * missing, as it does for a caller who left the flag out and named no session.
+ */
+export async function deriveDrainScope(
+	home: string,
+	sessionId: string,
+): Promise<{ tenant: string | null; project: string | null }> {
+	const none = { tenant: null, project: null }
+	try {
+		if (!isNamzuHome(home)) return none
+		const id = asSessionId(sessionId)
+		const index = await openSessionIndex({ home })
+		try {
+			const indexed = await index.getSession(id)
+			if (!indexed) return none
+			const opened = await readSessionStart(
+				home,
+				new SessionPaths({ home, slug: indexed.slug }).sessionLog({ sessionId: id }),
+			)
+			return {
+				tenant: opened ? String(opened.tenantId) : null,
+				project: String(indexed.projectId),
+			}
+		} finally {
+			index.close()
+		}
+	} catch {
+		return none
+	}
+}
+
 /** A per-process holder when the operator names none. */
 export function defaultHolder(): string {
 	return `namzu-drain-${process.pid}-${Date.now().toString(36)}`
 }
+
+/** Recorded on a turn closed because its process died before the first checkpoint. */
+const NO_CHECKPOINT_REASON =
+	'The process running this turn stopped before its first checkpoint, so there was nothing to continue from; closed by namzu drain.'
 
 /** What one pass over a session did with its active turn. */
 export interface DrainPassResult {
@@ -218,8 +264,10 @@ export interface DrainPassResult {
 	readonly resumed: readonly TurnId[]
 	/** Parked on a human decision: reported, never resumed past. */
 	readonly awaitingDecision: readonly TurnId[]
-	/** Nothing to continue from. */
+	/** Nothing to continue from: such a turn can never be continued, so the pass closes it (see `abandoned`). */
 	readonly noCheckpoint: readonly TurnId[]
+	/** Closed as abandoned: it had no checkpoint to continue from, or the operator asked with `--abandon`. */
+	readonly abandoned: readonly TurnId[]
 	/** Another process holds the session's lease. */
 	readonly heldByOthers: readonly TurnId[]
 	/** Settled or replaced between the listing and the claim. */
@@ -241,6 +289,10 @@ export interface DrainPassDeps {
 	release(lease: SessionLease): Promise<void>
 	/** Continue the turn under the lease (`resumeSession` with this host's half attached). */
 	resume(turnId: TurnId, lease: SessionLease): Promise<ResumeOutcome>
+	/** Close the turn under the lease as abandoned (`abandonTurn`): the session can then begin its next turn. */
+	abandon(turnId: TurnId, lease: SessionLease, reason: string): Promise<void>
+	/** The operator asked for the turn to be closed, not continued (`--abandon`). */
+	readonly abandonRequested?: boolean
 	readonly info: (message: string) => void
 }
 
@@ -264,6 +316,7 @@ export async function drainSessionPass(deps: DrainPassDeps): Promise<DrainPassRe
 		resumed: [] as TurnId[],
 		awaitingDecision: [] as TurnId[],
 		noCheckpoint: [] as TurnId[],
+		abandoned: [] as TurnId[],
 		heldByOthers: [] as TurnId[],
 		alreadyHandled: [] as TurnId[],
 		failed: [] as { turnId: TurnId; error: string }[],
@@ -273,7 +326,7 @@ export async function drainSessionPass(deps: DrainPassDeps): Promise<DrainPassRe
 	if (!active) return result
 	result.listed = 1
 	const { turnId } = active
-	if (deps.pendingDecisionTurns.has(turnId)) {
+	if (deps.pendingDecisionTurns.has(turnId) && !deps.abandonRequested) {
 		result.awaitingDecision.push(turnId)
 		deps.info(`Waiting: ${turnId} · human decision required`)
 		return result
@@ -294,6 +347,12 @@ export async function drainSessionPass(deps: DrainPassDeps): Promise<DrainPassRe
 			deps.info(`↷ ${turnId} · settled before this pass took it`)
 			return result
 		}
+		if (deps.abandonRequested) {
+			await deps.abandon(turnId, lease, 'Closed by namzu drain --abandon; it was not continued.')
+			result.abandoned.push(turnId)
+			deps.info(`✕ ${turnId} · closed as abandoned`)
+			return result
+		}
 		const outcome = await deps.resume(turnId, lease)
 		if (outcome.resumed) {
 			if (outcome.turn.status === 'failed' || outcome.turn.status === 'cancelled') {
@@ -306,8 +365,13 @@ export async function drainSessionPass(deps: DrainPassDeps): Promise<DrainPassRe
 			result.awaitingDecision.push(turnId)
 			deps.info(`Waiting: ${turnId} · human decision required`)
 		} else {
+			// A turn that never reached its first checkpoint can never be
+			// continued, and nothing else would ever close it: the session would
+			// refuse every next turn. It is closed here, and said so.
 			result.noCheckpoint.push(turnId)
-			deps.info(`∅ ${turnId} · no checkpoint to continue from`)
+			await deps.abandon(turnId, lease, NO_CHECKPOINT_REASON)
+			result.abandoned.push(turnId)
+			deps.info(`✕ ${turnId} · no checkpoint to continue from; closed as abandoned`)
 		}
 	} catch (error) {
 		result.failed.push({ turnId, error: errorText(error) })
@@ -345,7 +409,7 @@ export const drainCommand: CommandDef = {
 	description: 'Continue a turn another process left behind (one pass, then exit)',
 	passThrough: true,
 	help: [
-		'Usage: namzu drain --store <dir> --tenant <id> --project <id> --session <id>',
+		'Usage: namzu drain --store <dir> --session <id> [--tenant <id> --project <id>]',
 		'',
 		'Take the session’s parked or interrupted turn if no worker holds the',
 		'session, continue it from its last checkpoint under the session lease, and',
@@ -355,8 +419,8 @@ export const drainCommand: CommandDef = {
 		'',
 		'Options:',
 		'  --store <dir>         The namzu home whose sessions to drain (NAMZU_HOME)',
-		'  --tenant <id>         Isolation boundary. Required; there is no default',
-		'  --project <id>        Required — checked against the session log',
+		'  --tenant <id>         Isolation boundary. Read from the session when left out',
+		'  --project <id>        Read from the session when left out; checked against its log',
 		'  --session <id>        Required: the session whose turn to continue',
 		'  --holder <id>         Who is taking the session. Must be unique PER PROCESS',
 		'  --ttl <ms>            Lease length (default 600000)',
@@ -365,7 +429,13 @@ export const drainCommand: CommandDef = {
 		'  --cwd <path>          Directory the resumed turn works in',
 		'  --provider <id>       Provider to continue with',
 		'  --model <id>          Model to continue with',
+		'  --abandon             Close the session’s active turn as abandoned instead of',
+		'                        continuing it (a turn parked on a decision included)',
 		'  --trust               Accept this folder for this pass',
+		'',
+		'A turn that never reached its first checkpoint has nothing to continue from',
+		'and can never be: the pass closes it as abandoned and says so, so the',
+		'conversation can take its next turn.',
 		'',
 		'A turn that is parked on a human decision is REPORTED, never resumed past.',
 		'The answer belongs to a person; a drainer that continued without it would',
@@ -389,6 +459,14 @@ export const drainCommand: CommandDef = {
 					'--store is required: name the namzu home whose sessions to drain. There is no default, because an empty queue and a directory nobody writes to would report the same thing.',
 			})
 			return EXIT_USAGE
+		}
+		// `--tenant` and `--project` are what the session's own log header says, so a
+		// caller who has only the session id (the one every message names) gets them
+		// from there. A value the caller did name is still checked against the header.
+		if (flags.session && (!flags.tenant || !flags.project)) {
+			const derived = await deriveDrainScope(resolve(flags.store), flags.session)
+			flags.tenant ??= derived.tenant
+			flags.project ??= derived.project
 		}
 		const scope = resolveDrainScope(flags)
 		if ('error' in scope) {
@@ -571,6 +649,9 @@ export const drainCommand: CommandDef = {
 						// took the session over.
 						lease,
 					}),
+				abandon: (turnId, lease, reason) =>
+					abandonTurn(scope.sessionId, turnId, reason, { log, lease }),
+				abandonRequested: flags.abandon,
 				info: (message) => ctx.formatter.info(message),
 			})
 
@@ -579,6 +660,7 @@ export const drainCommand: CommandDef = {
 				resumed: result.resumed.length,
 				awaitingDecision: result.awaitingDecision,
 				noCheckpoint: result.noCheckpoint,
+				abandoned: result.abandoned,
 				heldByOthers: result.heldByOthers,
 				alreadyHandled: result.alreadyHandled,
 				failed: result.failed,

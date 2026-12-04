@@ -221,6 +221,54 @@ describe('one terminal event per streamed run', () => {
 		expect(events.at(-1)).toMatchObject({ kind: 'done', sessionId: 'conv-1' })
 	})
 
+	describe('a conversation whose last turn was interrupted', () => {
+		const INTERRUPTED = {
+			kind: 'error' as const,
+			message: 'This conversation already has a interrupted reply.',
+			turnInProgress: {
+				sessionId: 'conv-1',
+				activeTurnId: '019a0000-0000-7000-8000-00000000abcd',
+				state: 'interrupted' as const,
+			},
+		}
+		const sessionWith = (closeUncheckpointedTurn: (turnId: never) => Promise<boolean>) => {
+			let sends = 0
+			return fakeAgentSession({
+				closeUncheckpointedTurn,
+				send: async function* () {
+					sends += 1
+					if (sends === 1) {
+						yield INTERRUPTED
+						return
+					}
+					yield { kind: 'done', stopReason: 'end_turn', text: 'fresh' }
+				},
+			})
+		}
+
+		it('closes a turn with no checkpoint, says so once, and starts the new turn', async () => {
+			const close = vi.fn(async () => true)
+			vi.mocked(createAgentSession).mockResolvedValue(sessionWith(close))
+			const { out, code } = await run(['--session', '0614a7ea-f67e-4e8a-b36c-6de629acfb18', 'hi'])
+			expect(code).toBe(0)
+			expect(close).toHaveBeenCalledWith('019a0000-0000-7000-8000-00000000abcd')
+			const events = out
+				.trim()
+				.split('\n')
+				.map((line) => JSON.parse(line))
+			expect(events.filter((event) => event.kind === 'notice')).toHaveLength(1)
+			expect(events.some((event) => event.code === 'turn_in_progress')).toBe(false)
+			expect(events.at(-1)).toMatchObject({ kind: 'done', text: 'fresh' })
+		})
+
+		it('still exits 75 when the interrupted turn has a checkpoint', async () => {
+			vi.mocked(createAgentSession).mockResolvedValue(sessionWith(async () => false))
+			const { out, code } = await run(['--session', '0614a7ea-f67e-4e8a-b36c-6de629acfb18', 'hi'])
+			expect(code).toBe(75)
+			expect(out).toContain('turn_in_progress')
+		})
+	})
+
 	it('keeps the stop reason and emits done once', async () => {
 		const { out, code } = await run(['hello'])
 		expect(code).toBe(0)
