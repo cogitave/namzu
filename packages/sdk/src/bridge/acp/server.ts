@@ -379,6 +379,13 @@ export class ACPServer {
 		method: string,
 		params: Record<string, unknown>,
 		signal?: AbortSignal,
+		/**
+		 * The turn's own signal, when the request is a question to the person. A request taken back
+		 * while the turn goes on is told to the client (`$/cancel_request`) so its card comes down;
+		 * one that ends because the turn stopped is not, since the stop settles the client's cards
+		 * itself and says which actions never ran.
+		 */
+		turn?: AbortSignal,
 	): Promise<T> {
 		this.requestSeq += 1
 		const id = `agent_${this.requestSeq}`
@@ -390,6 +397,14 @@ export class ACPServer {
 				return true
 			}
 			const onAbort = (): void => {
+				// The client is told the question is closed, so a card it shows comes down. The
+				// protocol's own cancellation notice; a client that does not know it ignores it.
+				if (this.pending.get(id) === entry && !this.stopped && turn?.aborted === false)
+					void this.send({
+						jsonrpc: '2.0',
+						method: '$/cancel_request',
+						params: { requestId: id },
+					}).catch(() => {})
 				const reason =
 					signal?.reason instanceof Error
 						? signal.reason
@@ -850,6 +865,9 @@ export class ACPServer {
 		signal: AbortSignal,
 	): Promise<AcpPermissionOutcome> {
 		signal.throwIfAborted()
+		// Closed by the turn stopping or by the question itself being withdrawn.
+		const asking = request.signal ? AbortSignal.any([signal, request.signal]) : signal
+		asking.throwIfAborted()
 		// The latch, read from the SESSION. Checked here rather than in the
 		// gateway so no gateway can forget it.
 		// A call marked `alwaysAsk` exists to put a question to a person, so the
@@ -866,9 +884,10 @@ export class ACPServer {
 				toolCalls: request.toolCalls,
 				...(request.teammate ? { teammate: request.teammate } : {}),
 			},
+			asking,
 			signal,
 		)
-		signal.throwIfAborted()
+		asking.throwIfAborted()
 
 		switch (answer?.outcome) {
 			case 'approve':

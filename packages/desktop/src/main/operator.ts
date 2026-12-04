@@ -7950,6 +7950,23 @@ export class Operator {
 			const session = notice ? this.runtimeSession(project, notice.sessionId) : undefined
 			if (notice && session && (!session.view.harness || session.view.harness === 'namzu'))
 				this.emit({ ...notice, kind: 'outcome', sessionId: session.view.id })
+		} else if (frame.method === '$/cancel_request') {
+			// The engine took an approval request back: the person wrote a message instead of
+			// answering it, or the turn stopped. The card comes down; an answer given in the same
+			// moment is refused as no longer pending.
+			const wireId = (frame.params as { requestId?: unknown } | undefined)?.requestId
+			if (typeof wireId === 'string' || typeof wireId === 'number') {
+				for (const session of this.conversations.values()) {
+					if (session.view.projectId !== project.view.id) continue
+					for (const [id, held] of session.permissions) {
+						if (held !== wireId) continue
+						session.permissions.delete(id)
+						this.appRequests.delete(id)
+						this.browserQuestions.delete(id)
+						this.emit({ kind: 'permission-cleared', sessionId: session.view.id, requestId: id })
+					}
+				}
+			}
 		} else if (frame.method === QUESTION_NOTIFICATION) {
 			this.openQuestion(project, frame.params)
 		} else if (frame.method === QUESTION_CLOSED_NOTIFICATION) {

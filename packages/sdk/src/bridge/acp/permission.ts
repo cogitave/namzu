@@ -20,6 +20,12 @@ export interface AcpPermissionRequest {
 	 * name with the question; the answer goes back to that teammate's call only.
 	 */
 	readonly teammate?: { readonly name: string; readonly team: string }
+	/**
+	 * Aborts when the question stops being open on the agent's side: the person wrote a message
+	 * instead of answering, or the turn was stopped. The client is told to take the question off
+	 * screen (`$/cancel_request`) and any answer that still arrives is ignored.
+	 */
+	readonly signal?: AbortSignal
 	readonly toolCalls: readonly (ToolCallSummary & {
 		/** Rides to the client untouched; see {@link AcpFileChangePreview}. */
 		readonly preview?: AcpFileChangePreview
