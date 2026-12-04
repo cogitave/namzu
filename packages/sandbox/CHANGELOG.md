@@ -1,5 +1,33 @@
 # @namzu/sandbox
 
+## 49.0.0
+
+### Minor Changes
+
+- 0fa01f7: `exec` on the Firecracker and Kubernetes backends accepts `SandboxExecOptions.stdin` and sends it on the guest agent's existing exec request; input over 1 MiB is refused before anything is dialled. The Docker, ACI and local virtual computer workers and Kubernetes detached exec refuse a call that carries `stdin` with a `SandboxExecStdinError` instead of running the command on an empty stdin. Callers that never set `stdin` see no change.
+- 63049e7: Opt in to per-sandbox hostname families with `egress.perSandbox.permittedHostsParam.families`. The family admission companion and local validation allow exact names from the ConfigMap or a full match against an anchored hostname family, with explicit permitted destination ports. Family mode refuses wildcard policy entries.
+
+### Patch Changes
+
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [17daef3]
+- Updated dependencies [1d35f0b]
+- Updated dependencies [10346f8]
+- Updated dependencies [4325f02]
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [1a2a066]
+- Updated dependencies [6b5accf]
+- Updated dependencies [fe84788]
+- Updated dependencies [d4bee56]
+- Updated dependencies [48dc873]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [0fa01f7]
+- Updated dependencies [0f99d06]
+- Updated dependencies [7f79241]
+- Updated dependencies [d2d9d50]
+  - @namzu/sdk@74.0.0
+
 ## 48.0.0
 
 ### Patch Changes
