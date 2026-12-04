@@ -1,5 +1,25 @@
 # @namzu/desktop
 
+## 0.8.19
+
+### Patch Changes
+
+- f7e2fa2: A scheduled job that one of its own runs paused reads "Paused by its own run" instead of "Paused by you".
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+  - @namzu/sdk@73.0.0
+  - @namzu/computer-use@4.7.0
+
 ## 0.8.18
 
 ### Patch Changes
