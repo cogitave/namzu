@@ -1059,7 +1059,11 @@ export {
 	describeIsolation,
 	isolationOf,
 	LocalSandboxProvider,
+	execStdinOf,
 	missingIsolation,
+	refuseExecStdin,
+	SANDBOX_EXEC_STDIN_MAX_BYTES,
+	SandboxExecStdinError,
 	SandboxProviderFactory,
 	walkFilesViaExec,
 } from './sandbox/index.js'
