@@ -57,3 +57,36 @@ describe('a length-tiered rate card', () => {
 		}
 	})
 })
+
+describe('the gpt-5.6 length tier and the Haiku 5.5 US-only surcharge', () => {
+	it.each([
+		['gpt-5.6-sol', 10, 45, 1],
+		['gpt-5.6-terra', 4, 18, 0.4],
+		['gpt-5.6-luna', 0.4, 1.8, 0.04],
+	])(
+		'%s prices a long prompt at the vendor tier, and fast at twice that',
+		(id, inp, out, cached) => {
+			const card = resolveModelPricing('openai', id)
+			if (!card) throw new Error(`${id} has no row`)
+			const long = usage({
+				promptTokens: 300_000,
+				cachedTokens: 100_000,
+				completionTokens: 1_000_000,
+			})
+			const standard = (200_000 * inp + 100_000 * cached + 1_000_000 * out) / 1_000_000
+			expect(calculateCost(long, card).totalCost).toBeCloseTo(standard, 6)
+			expect(calculateCost({ ...long, speed: 'fast' }, card).totalCost).toBeCloseTo(2 * standard, 6)
+		},
+	)
+
+	it('claude-haiku-5-5 carries 1.1x US-only at the base and the long tier', () => {
+		const card = resolveModelPricing('anthropic', 'claude-haiku-5-5')
+		if (!card) throw new Error('claude-haiku-5-5 has no row')
+		expect(card.usMultiplier).toBe(1.1)
+		for (const promptTokens of [1_000_000 / 10, 200_000]) {
+			const u = usage({ promptTokens, completionTokens: 100_000 })
+			const base = calculateCost(u, card).totalCost
+			expect(calculateCost({ ...u, inferenceGeo: 'us' }, card).totalCost).toBeCloseTo(base * 1.1, 9)
+		}
+	})
+})

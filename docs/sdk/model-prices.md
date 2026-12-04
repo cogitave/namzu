@@ -36,8 +36,8 @@ A driver that knows a rate writes it. A driver that does not, omits the field.
 
 | Driver | Rates it publishes |
 | --- | --- |
-| `anthropic` | The bundled offline catalogue carries its published prices. The live `models.list` listing carries none, so it omits them. The offline entry for `claude-haiku-5-5` displays standard input and output prices. The SDK uses the long-context rates for the entire request above 100,000 prompt tokens, counting cache reads and writes toward the threshold. Both tiers include the published five-minute cache-write rate. |
-| `openai`, `codex` | The vendor's listing endpoint publishes no rates; both are omitted. The SDK's table prices the `gpt-6*` ids with a length tier: `ModelPricing.longContext` is the rate card the vendor applies to the whole of a request whose prompt is longer than 272,000 tokens (cached tokens included in the count). |
+| `anthropic` | The bundled offline catalogue carries its published prices. The live `models.list` listing carries none, so it omits them. The offline entry for `claude-haiku-5-5` displays standard input and output prices. The SDK uses the long-context rates for the entire request above 100,000 prompt tokens, counting cache reads and writes toward the threshold. Both tiers include the published five-minute and one-hour cache-write rates. |
+| `openai`, `codex` | The vendor's listing endpoint publishes no rates; both are omitted. The SDK's table prices `gpt-5.4`, `gpt-5.5`, the `gpt-5.6` ids and the `gpt-6*` ids with a length tier: `ModelPricing.longContext` is the rate card the vendor applies to the whole of a request whose prompt is longer than 272,000 tokens (cached tokens included in the count): twice the input and cached-input rate and 1.5 times the output rate. |
 | `deepseek` | Omitted. |
 | `google` | A two-row table prices `gemini-2.5-flash` and `gemini-2.5-pro`. Every other model the API returns is unpriced. |
 | `openrouter` | The vendor's own `pricing` block. A model priced `"0"` is free and still reports `0`; a model with no pricing block is unpriced. |
@@ -52,12 +52,36 @@ is the one answer known for every model that could ever appear, and
 `unmetered: true`. Such a driver "is priced at zero, which is KNOWN-free and
 therefore distinct from unknown".
 
+## Cache writes by lifetime, long prompts and US-only inference
+
+Published rates can vary by cache lifetime, prompt length and serving location.
+
+- **One-hour cache writes.** Anthropic charges 1.25x the input rate for a
+  five-minute cache write and 2x for a one-hour write.
+  `CacheRates.writeCostPer1MOneHour` carries the second (`cacheWrite1hPer1M` in
+  `rates.source.json`). The call is split with `TokenUsage.cacheWriteTtlTokens`
+  (`fiveMin`, `oneHour`); without a split, a `cacheTtlMs` of one hour prices every
+  write at the one-hour rate, and anything else at the five-minute rate. A card with no
+  one-hour rate charges every write at `writeCostPer1M`. With
+  `compaction.promptCacheTtl: '1h'` the writes used to be priced at the five-minute rate, 37.5% low.
+- **Which length a tier is tested on.** A `longContext` tier applies when the
+  whole prompt is longer than `aboveInputTokens`. Cache reads and writes count.
+  Haiku 5.5 uses `LongContextRates.cacheWriteCostPer1M` and
+  `LongContextRates.cacheWriteCostPer1MOneHour` above 100,000 prompt tokens.
+- **US-only inference.** `ModelPricing.usMultiplier` (`usMultiplier` in the source,
+  1.1 on eligible Anthropic models) multiplies token charges when the first-party
+  API serves the call and `TokenUsage.inferenceGeo` is `us`.
+  An organisation default can select US-only inference.
+
+`formatCost` rounds on the decimal digits (`$0.995` shows as `$1.00`) and shows a
+cost under a hundredth of a cent as `<$0.0001`.
+
 ## Fast mode
 
 A call served in fast mode costs a published multiple of every rate on its
 card. `ModelPricing.fastMultiplier` carries it (`fastMultiplier` in
 `rates.source.json`; 2 on `claude-opus-5-5`, `claude-fable-5-2`,
-`claude-mythos-5-2`, `claude-opus-5` and `claude-opus-4-8`; on the OpenAI side 2
+`claude-mythos-5-2` and `claude-opus-5`; on the OpenAI side 2
 on `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.6-sol`, `gpt-5.6-terra` and `gpt-5.6-luna`,
 and 2.5 on `gpt-5.5`, which lists fast at $12.50 in and $75 out and standard at
 $5 in and $30 out) and applies to input, output and cache tokens alike. A driver reports the
@@ -65,7 +89,9 @@ speed that served the call as `TokenUsage.speed`; OpenAI reports its fast tier
 there and never as `serviceTier: 'priority'`. A fast call on a card with no
 multiplier is counted as unpriced, never charged at the standard rate, so
 `costLimitUsd` refuses rather than under-counts. The `gpt-6` models carry the vendor's 2x, applied to
-the tier the request falls in. `'ultrafast'` has no published per-token
+the tier the request falls in through `LongContextRates.fastMultiplier`.
+Fast calls above 272,000 prompt tokens on `gpt-5.4` and `gpt-5.5`, and fast
+calls on `claude-opus-4-8`, report an unknown price. `'ultrafast'` has no published per-token
 price and is always unpriced, and the multiplier does not apply to it. See
 [Fast mode on OpenAI models](fast-mode.md).
 
@@ -131,18 +157,19 @@ then reports nothing is unpriced and stops the turn as `cost_unmeasurable`.
 
 ## Whole prompt size
 
-`TokenUsage.promptTokens` is what the driver counts as input, and drivers
-disagree: some include cached tokens, Anthropic and Bedrock (and the HTTP
-driver's Anthropic dialect) report only what follows the last cache breakpoint. `TokenUsage.fullPromptTokens` is the whole
-prompt of one call, cache reads and writes included, set by a driver that keeps
-cache apart; `promptSizeOf(usage)` returns it, or `promptTokens` when it is
-absent. It is a per-call fact, never summed. The context size the compaction
-trigger and the context meter read, and the input-token attribute on each
-model call's span (streamed or not), use it; the turn's root span and the
-budget log line keep the cumulative `promptTokens`, a sum of calls that
-`fullPromptTokens` is deliberately not part of; cost still reads `promptTokens`, `cachedTokens` and `cacheWriteTokens`
-separately through the rate card's `promptIncludesCacheReads`.
+`TokenUsage.promptTokens` counts fresh input, cache reads and cache writes.
+`TokenUsage.totalTokens` adds completion tokens. Drivers whose wire format
+reports cache separately can set `TokenUsage.cacheTokensInPrompt` to identify
+the cache tokens inside that total. The SDK uses that count to price fresh
+input and applies the separate cache rates to reads and writes.
 
-An advisor's consultation follows the same order: the reported charge first, then
-the advisor's own pricing, then the catalogue, so an advisor on a model with no
-price row shows the real charge instead of unpriced tokens.
+`promptSizeOf(usage)` continues to read `TokenUsage.fullPromptTokens` when
+provided by a driver that reports its prompt count separately. It represents
+the context size of one request.
+
+## Subscription billing
+
+`TokenUsage.billingRoute` identifies subscription or API-key use when the
+driver knows which route served the call. Subscription requests contribute
+`CostInfo.includedTokens`, displayed as “included in your plan” with the token
+count. API-key requests use reported charges or published API rates.

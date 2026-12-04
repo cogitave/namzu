@@ -177,37 +177,80 @@ function validate(source) {
 				)
 			}
 			if (model.longContext !== undefined) {
-				const tier = model.longContext
-				const fields = ['inputPer1M', 'outputPer1M', 'cacheReadPer1M']
-				if (tier.cacheWritePer1M !== undefined) fields.push('cacheWritePer1M')
+				const tier = model.longContext;
+				const fields = ["inputPer1M", "outputPer1M", "cacheReadPer1M"];
+				if (tier.cacheWritePer1M !== undefined) fields.push("cacheWritePer1M");
+				if (tier.cacheWrite1hPer1M !== undefined)
+					fields.push("cacheWrite1hPer1M");
 				if (
-					typeof tier.aboveInputTokens !== 'number' ||
+					tier.fastMultiplier !== undefined &&
+					(typeof tier.fastMultiplier !== "number" ||
+						!Number.isFinite(tier.fastMultiplier) ||
+						tier.fastMultiplier < 1)
+				) {
+					problems.push(
+						`${where} model "${model.id}" has an invalid long-context fast multiplier.`,
+					);
+				}
+				if (
+					typeof tier.aboveInputTokens !== "number" ||
 					!Number.isInteger(tier.aboveInputTokens) ||
 					tier.aboveInputTokens <= 0
 				) {
-					problems.push(`${where} model "${model.id}" has a \`longContext.aboveInputTokens\` that is not a positive integer.`)
+					problems.push(
+						`${where} model "${model.id}" has a \`longContext.aboveInputTokens\` that is not a positive integer.`,
+					);
 				}
 				for (const field of fields) {
-					if (typeof tier[field] !== 'number' || !Number.isFinite(tier[field]) || tier[field] < 0) {
-						problems.push(`${where} model "${model.id}" has a non-finite or negative \`longContext.${field}\`.`)
+					if (
+						typeof tier[field] !== "number" ||
+						!Number.isFinite(tier[field]) ||
+						tier[field] < 0
+					) {
+						problems.push(
+							`${where} model "${model.id}" has a non-finite or negative \`longContext.${field}\`.`,
+						);
 					}
 				}
 			}
+			for (const field of ["cacheWrite1hPer1M", "usMultiplier"]) {
+				const value = model[field];
+				if (
+					value !== undefined &&
+					(typeof value !== "number" || !Number.isFinite(value) || value < 0)
+				) {
+					problems.push(
+						`${where} model "${model.id}" has a non-finite or negative \`${field}\`.`,
+					);
+				}
+			}
+			if (
+				model.cacheWrite1hPer1M !== undefined &&
+				model.cacheWritePer1M === undefined
+			) {
+				problems.push(
+					`${where} model "${model.id}" carries a one-hour write rate without a five-minute one.`,
+				);
+			}
 			if (
 				vendor.reportsCacheWrites === false &&
-				(model.cacheWritePer1M !== undefined || model.longContext?.cacheWritePer1M !== undefined)
+				(model.cacheWritePer1M !== undefined ||
+					model.longContext?.cacheWritePer1M !== undefined ||
+					model.longContext?.cacheWrite1hPer1M !== undefined)
 			) {
 				problems.push(
 					`${where} model "${model.id}" carries a write rate while the vendor declares it never reports cache writes. One of the two is wrong, and a rate nothing multiplies is the kind of declaration this table exists to keep out.`,
-				)
+				);
 			}
 		}
 	}
-	return problems
+	return problems;
 }
 
 function render(source) {
-	const vendors = [...source.vendors].sort((a, b) => a.providerId.localeCompare(b.providerId))
+	const vendors = [...source.vendors].sort((a, b) =>
+		a.providerId.localeCompare(b.providerId),
+	);
 
 	const body = vendors
 		.map((vendor) => {
@@ -220,38 +263,56 @@ function render(source) {
 						...(model.cacheWritePer1M === undefined
 							? []
 							: [`writeCostPer1M: ${model.cacheWritePer1M}`]),
-					].join(', ')
-					const tier = model.longContext
+						...(model.cacheWrite1hPer1M === undefined
+							? []
+							: [`writeCostPer1MOneHour: ${model.cacheWrite1hPer1M}`]),
+					].join(", ");
+					const tier = model.longContext;
 					const tierCacheWrite =
 						tier?.cacheWritePer1M === undefined
-							? ''
-							: `, cacheWriteCostPer1M: ${tier.cacheWritePer1M}`
+							? ""
+							: `, cacheWriteCostPer1M: ${tier.cacheWritePer1M}`;
+					const tierFast =
+						tier?.fastMultiplier === undefined
+							? ""
+							: `, fastMultiplier: ${tier.fastMultiplier}`;
+					const tierCacheWrite1h =
+						tier?.cacheWrite1hPer1M === undefined
+							? ""
+							: `, cacheWriteCostPer1MOneHour: ${tier.cacheWrite1hPer1M}`;
 					return (
 						`\t\t\t['${model.id}', { inputCostPer1M: ${model.inputPer1M}, ` +
 						`outputCostPer1M: ${model.outputPer1M}, cache: { ${cache} }` +
-						`${model.fastMultiplier === undefined ? '' : `, fastMultiplier: ${model.fastMultiplier}`}` +
+						`${model.fastMultiplier === undefined ? "" : `, fastMultiplier: ${model.fastMultiplier}`}` +
+						`${model.usMultiplier === undefined ? "" : `, usMultiplier: ${model.usMultiplier}`}` +
 						`${
 							tier === undefined
-								? ''
-								: `, longContext: { aboveInputTokens: ${tier.aboveInputTokens}, inputCostPer1M: ${tier.inputPer1M}, outputCostPer1M: ${tier.outputPer1M}, cacheReadCostPer1M: ${tier.cacheReadPer1M}${tierCacheWrite} }`
+								? ""
+								: `, longContext: { aboveInputTokens: ${tier.aboveInputTokens}, inputCostPer1M: ${tier.inputPer1M}, outputCostPer1M: ${tier.outputPer1M}, cacheReadCostPer1M: ${tier.cacheReadPer1M}${tierCacheWrite}${tierCacheWrite1h}${tierFast} }`
 						}` +
-						`${vendor.webSearchPer1000 === undefined ? '' : `, webSearchCostPer1000: ${vendor.webSearchPer1000}`} }],`
-					)
-				})
-			const models = rows.length === 0 ? '\t\t\t// none — see `unmetered`.\n' : `${rows.join('\n')}\n`
+						`${vendor.webSearchPer1000 === undefined ? "" : `, webSearchCostPer1000: ${vendor.webSearchPer1000}`} }],`
+					);
+				});
+			const models =
+				rows.length === 0
+					? "\t\t\t// none — see `unmetered`.\n"
+					: `${rows.join("\n")}\n`;
 			return [
 				`\t{`,
 				`\t\tproviderId: '${vendor.providerId}',`,
 				`\t\tunmetered: ${vendor.unmetered},`,
 				`\t\tmodels: new Map([`,
-				models.replace(/\n$/, ''),
+				models.replace(/\n$/, ""),
 				`\t\t]),`,
 				`\t},`,
-			].join('\n')
+			].join("\n");
 		})
-		.join('\n')
+		.join("\n");
 
-	const counted = vendors.reduce((total, vendor) => total + vendor.models.length, 0)
+	const counted = vendors.reduce(
+		(total, vendor) => total + vendor.models.length,
+		0,
+	);
 
 	return `// GENERATED FILE — DO NOT EDIT.
 //
@@ -280,7 +341,7 @@ export interface VendorRates {
 export const VENDOR_RATES: readonly VendorRates[] = [
 ${body}
 ]
-`
+`;
 }
 
 /**
