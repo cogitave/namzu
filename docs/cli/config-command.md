@@ -147,3 +147,9 @@ map controls choose the value to save with two copies of one set of functions
 (`desktop/src/shared/config-settings-values.ts` and `cli/src/config/setting-values.ts`), because neither
 package can import the other. `config-settings-terminal-parity.test.ts` in Desktop feeds one table of
 inputs to both (the number parsers and the list and map functions) and fails when they differ.
+
+## The global `--format`
+
+`namzu --format json config list` and `config get` print the same data as their own `--json`; `--format yaml` prints it as YAML. `config set` and `config unset` answer `{"message": …}` (or its YAML) in those formats. `namzu --format json doctor` prints the report `doctor --json` prints, and `--format yaml` the same report as YAML.
+
+A command that prints only text refuses `--format json` and `--format yaml` with a usage error (exit 64) instead of printing text: `acp`, `agents`, `computer`, `drain`, `eval`, `exec` (use `--json` or `--output-format`), `extension`, `github`, `learn`, `resume`, `send`, `serve`, `watch` and `workspaces`.
