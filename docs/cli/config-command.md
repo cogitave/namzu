@@ -152,4 +152,6 @@ inputs to both (the number parsers and the list and map functions) and fails whe
 
 `namzu --format json config list` and `config get` print the same data as their own `--json`; `--format yaml` prints it as YAML. `config set` and `config unset` answer `{"message": …}` (or its YAML) in those formats. `namzu --format json doctor` prints the report `doctor --json` prints, and `--format yaml` the same report as YAML.
 
-A command that prints only text refuses `--format json` and `--format yaml` with a usage error (exit 64) instead of printing text: `acp`, `agents`, `computer`, `drain`, `eval`, `exec` (use `--json` or `--output-format`), `extension`, `github`, `learn`, `resume`, `send`, `serve`, `watch` and `workspaces`.
+`agents`, `resume`, `watch`, and `workspaces` refuse the global `--format json` and `--format yaml` with a usage error (exit 64). Omit the flag or use `--format text` for their terminal output.
+
+`namzu --format json exec` and `namzu --format json -p` still print the [final result as JSON](exec-json.md#explicit-input-and-output-formats). `eval` accepts the global formatter for its reports.

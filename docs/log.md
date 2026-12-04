@@ -1,7 +1,10 @@
 # Documentation update log
 
+## 2026-12-05
+- **Update** [Global output formats](cli/config-command.md#the-global---format) and [Exec JSON](cli/exec-json.md#explicit-input-and-output-formats) describe the formats for `exec`, `-p`, and `eval`, and the exit 64 restriction for `agents`, `resume`, `watch`, and `workspaces`. `.changeset/cli-format-honoured.md`.
+
 ## 2026-12-04
-- **Update** [The config command](cli/config-command.md#the-global---format): the global `--format json|yaml` reaches `doctor` and `config list|get|set|unset`; text-only commands refuse it with exit 64 instead of printing text. `.changeset/cli-format-honoured.md`.
+- **Update** [The config command](cli/config-command.md#the-global---format): the global `--format json|yaml` reaches `doctor` and `config list|get|set|unset`. `.changeset/cli-format-honoured.md`.
 - **Update** [Skills](cli/skills.md#where-skills-come-from): skill roots that resolve to one folder (project and user scope from `$HOME`) are read once, so a skill never shadows itself; two different files still shadow. `.changeset/cli-skills-one-root.md`.
 - **Update** [Project and session state](cli/project-state.md#sockets-namzu-keeps-under-run): `namzu state` takes `run/*.sock` (`netctl.sock`, `<session-id>.sock`) as expected runtime entries, so a healthy home scans complete; a socket anywhere else is still an `unsupported_entry` issue. `.changeset/cli-state-sockets.md`.
 - **Update** [Terminal design](cli/terminal-design.md), [Slash commands](cli/slash-commands.md#hypermode), [Composer triggers](cli/composer-triggers.md): hypermode is named once, on the message box's upper rule, again; the footer's effort item no longer ends `· hypermode` and the footer never names it, with the standing mode on or the word armed. The 2026-12-01 decision had been undone by an earlier change; the tests that guard it now say so. `.changeset/cli-hypermode-named-once-again.md`.

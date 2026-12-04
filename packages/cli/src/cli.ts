@@ -418,7 +418,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			const requested = program.opts<{ format?: string }>().format
 			const refusal = formatRefusal(
 				action.name(),
-				requested !== undefined && isFormatName(requested) ? requested : undefined,
+				!asksForHelp(helpArgv) && requested !== undefined && isFormatName(requested)
+					? requested
+					: undefined,
 			)
 			if (refusal !== undefined)
 				program.error(refusal, { exitCode: EX_USAGE, code: 'commander.invalidArgument' })

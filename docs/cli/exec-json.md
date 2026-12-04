@@ -36,7 +36,7 @@ name rather than ignored. With `--output-schema <file>` the settled answer in
 `namzu exec --print` (or `-p`) explicitly selects headless execution; `exec`
 is already headless. `--output-format text` prints the final text,
 `--output-format json` prints the native final-result JSON value (the same
-formatter as `namzu --format json exec`), and `--output-format stream-json`
+formatter as `namzu --format json exec` and `namzu --format json -p`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
 

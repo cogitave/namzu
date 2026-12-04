@@ -3,17 +3,36 @@ import { describe, expect, it } from 'vitest'
 import { formatRefusal } from './format-support.js'
 
 describe('formatRefusal', () => {
-	it('lets text, an absent format and the commands that print data through', () => {
-		expect(formatRefusal('exec', 'text')).toBeUndefined()
-		expect(formatRefusal('exec', undefined)).toBeUndefined()
-		expect(formatRefusal('doctor', 'json')).toBeUndefined()
-		expect(formatRefusal('config', 'yaml')).toBeUndefined()
-		expect(formatRefusal('state', 'json')).toBeUndefined()
+	it.each([
+		'acp',
+		'computer',
+		'config',
+		'doctor',
+		'drain',
+		'eval',
+		'exec',
+		'extension',
+		'github',
+		'learn',
+		'send',
+		'serve',
+		'state',
+	])('lets %s through with json and yaml', (command) => {
+		expect(formatRefusal(command, 'json')).toBeUndefined()
+		expect(formatRefusal(command, 'yaml')).toBeUndefined()
 	})
 
-	it('refuses a text-only command under json and yaml, naming the command and the format', () => {
-		expect(formatRefusal('watch', 'json')).toContain('namzu watch does not support --format json')
-		expect(formatRefusal('exec', 'yaml')).toContain('--format yaml')
-		expect(formatRefusal('exec', 'json')).toContain('namzu exec --json')
-	})
+	it.each(['agents', 'resume', 'watch', 'workspaces'])(
+		'refuses structured formats for %s and accepts text or an absent format',
+		(command) => {
+			expect(formatRefusal(command, 'json')).toContain(
+				`namzu ${command} does not support --format json`,
+			)
+			expect(formatRefusal(command, 'yaml')).toContain(
+				`namzu ${command} does not support --format yaml`,
+			)
+			expect(formatRefusal(command, 'text')).toBeUndefined()
+			expect(formatRefusal(command, undefined)).toBeUndefined()
+		},
+	)
 })
