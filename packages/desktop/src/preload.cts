@@ -306,6 +306,7 @@ const api: DesktopApi = {
 	projectChanges: (id) => invoke('projectChanges', id),
 	projectDiff: (id, path) => invoke('projectDiff', id, path),
 	projectCompare: (id, request) => invoke('projectCompare', id, request),
+	watchProjectFiles: (id, folders) => invoke('watchProjectFiles', id, folders),
 	listProjectDirectory: (id, dir) => invoke('listProjectDirectory', id, dir),
 	projectFileIndex: (id) => invoke('projectFileIndex', id),
 	readProjectFile: (id, path) => invoke('readProjectFile', id, path),

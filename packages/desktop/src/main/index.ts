@@ -143,6 +143,7 @@ import { PendingQueue } from './pending-entries.js'
 import { projectDraftOwner } from './project-draft-owner.js'
 import { setFileSortLocale } from './project-files.js'
 import { ProjectNameStore } from './project-names.js'
+import { ProjectWatch } from './project-watch.js'
 import {
 	QUICK_ENTRY_CANCEL,
 	QUICK_ENTRY_SIZE,
@@ -295,6 +296,7 @@ const streamProxy = new PalStreamProxy(() =>
 	diagnostics.record('computer_stream_failed', { severity: 'error' }),
 )
 const windows = new WorkspaceWindowRegistry<BrowserWindow>()
+const projectWatches = new Map<string, ProjectWatch>()
 /** Each window's Browser pane pages; see browser-pane.ts for how a page is kept apart from the app. */
 const browserPanes = new Map<string, BrowserPaneHost>()
 /**
@@ -828,6 +830,15 @@ const operator = new Operator(
 				diagnostics.record('ipc_failed', { operation: 'workspaceAction', error })
 			}
 		}
+		const unavailableProject =
+			event.kind === 'project-removed'
+				? event.projectId
+				: event.kind === 'connection' &&
+						(!event.project.trusted || event.project.status !== 'ready' || event.project.missing)
+					? event.project.id
+					: undefined
+		if (unavailableProject)
+			for (const watcher of projectWatches.values()) watcher.stopProject(unavailableProject)
 		// A folder that is no longer trusted keeps no running terminal.
 		const untrusted =
 			event.kind === 'connection' && !event.project.trusted ? event.project.id : undefined
@@ -2316,6 +2327,26 @@ function register(): void {
 	handle('projectChanges', (id: string) => operator.projectChanges(id))
 	handle('projectDiff', (id: string, path: string) => operator.projectDiff(id, path))
 	handle('projectCompare', (id: string, request: unknown) => operator.projectCompare(id, request))
+	handleWindow('watchProjectFiles', ({ id, window }, projectId?: unknown, folders?: unknown) => {
+		if (projectId !== undefined && (typeof projectId !== 'string' || !Array.isArray(folders)))
+			return
+		let watcher = projectWatches.get(id)
+		if (!watcher) {
+			if (!projectId) return
+			watcher = new ProjectWatch(
+				(project) => operator.projectWatchRoot(project),
+				(event, root) => {
+					if (root) operator.invalidateProjectFiles(root)
+					if (!window.isDestroyed()) window.webContents.send('namzu:event', event)
+				},
+			)
+			projectWatches.set(id, watcher)
+		}
+		return watcher.setScope(
+			typeof projectId === 'string' ? projectId : undefined,
+			Array.isArray(folders) ? folders : undefined,
+		)
+	})
 	handle('listProjectDirectory', (id: string, dir: string) =>
 		operator.listProjectDirectory(id, dir),
 	)
@@ -2893,6 +2924,7 @@ async function createWindow(
 	// A focused window is the person looking; losing focus with something waiting signals again.
 	window.on('focus', () => {
 		lastFocusedWindowId = windowId
+		projectWatches.get(windowId)?.focused()
 		attention.refresh()
 		notices.focused()
 		bringBack.focused()
@@ -2958,6 +2990,8 @@ async function createWindow(
 		closeTimers.set(windowId, timer)
 	})
 	window.on('closed', () => {
+		projectWatches.get(windowId)?.close()
+		projectWatches.delete(windowId)
 		recovery.dispose()
 		localSpeechRouting.cancelWindow(windowId)
 		voiceInput.stopWindow(windowId)

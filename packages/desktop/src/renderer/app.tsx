@@ -131,7 +131,7 @@ import {
 import { type FileMark, FileTree } from './file-panel/file-tree.js'
 import { useEditors } from './file-panel/open-in.js'
 import { ProjectFilesContext } from './file-panel/project-files.js'
-import { createLinkCache } from './file-panel/project-refs.js'
+import { createLinkCache, parentOf } from './file-panel/project-refs.js'
 import { FolderAccessDialog } from './folder-access-dialog.js'
 import {
 	combineStopped,
@@ -259,6 +259,7 @@ import {
 	projectHomeHeading,
 	projectHomeHeadingParts,
 } from './project-home.js'
+import { refreshAllFiles, refreshChangedFiles } from './project-refresh.js'
 import { projectStage } from './project-stage.js'
 import { ProjectConnecting, ProjectFolderMissing, ProjectOpenError } from './project-views.js'
 import { ProviderNameContext } from './provider-name-context.js'
@@ -1360,7 +1361,10 @@ export function App({
 		[sessionId],
 	)
 	// A conversation that cannot show files never lists file tabs, though it keeps them stored.
-	const filesTabs = filesEnabled ? filePaths(panelTabs) : []
+	const filesTabs = useMemo(
+		() => (filesEnabled ? filePaths(panelTabs) : []),
+		[filesEnabled, panelTabs],
+	)
 	const activePath = filesEnabled ? activeFilePath(panelTabs) : undefined
 	// What the conversation wrote, from the receipts the Changes panel reads.
 	const outputsEnabled = Boolean(api.readSessionOutput && !palConversation && sessionId)
@@ -1878,11 +1882,55 @@ export function App({
 	const turnRunning = thread.running
 	const undoKept = useUndoKept(api.undoPreview, sessionId, thread.undo)
 	// A settled turn may have written files; the open file and the tree read the disk again.
-	const [filesRefresh, setFilesRefresh] = useState(0)
+	const [{ tree: filesRefresh, preview: previewRefresh }, setFilesRefresh] = useState({
+		tree: 0,
+		preview: 0,
+	})
 	// What a change in the working tree shows beside the file in the Files pane: U for a file git has not
 	// seen yet, M for one it has. Read when that pane is open, and again after each turn settles.
 	const [fileMarks, setFileMarks] = useState<{ projectId: string; marks: Map<string, FileMark> }>()
 	const filesPaneOpen = detailsOpen && hasPane(paneLayout, 'files')
+	const changesPaneOpen = detailsOpen && hasPane(paneLayout, 'changes')
+	const watchedProject =
+		filesEnabled && (filesPaneOpen || changesPaneOpen) ? filesProjectId : undefined
+	const [expandedFileTree, setExpandedFileTree] = useState<{
+		sessionId: string
+		folders: readonly string[]
+	}>()
+	const setExpandedFileFolders = useCallback(
+		(folders: readonly string[]) => setExpandedFileTree({ sessionId, folders }),
+		[sessionId],
+	)
+	const watchFolders = useMemo(() => {
+		const fileFolders = filesPaneOpen ? filesTabs.map(parentOf) : []
+		const treeFolders =
+			filesPaneOpen && expandedFileTree?.sessionId === sessionId ? expandedFileTree.folders : []
+		return [...new Set([...fileFolders, ...treeFolders])]
+	}, [filesPaneOpen, filesTabs, expandedFileTree, sessionId])
+	useLayoutEffect(() => {
+		if (!watchedProject) return
+		return api.onEvent((event) => {
+			if (event.kind !== 'project-files-changed') return
+			setFilesRefresh((value) =>
+				refreshChangedFiles(
+					value,
+					watchedProject,
+					activePath,
+					event,
+					/Win/.test(navigator.platform),
+				),
+			)
+		})
+	}, [api, watchedProject, activePath])
+	useEffect(() => {
+		void api.watchProjectFiles?.(watchedProject, watchFolders).catch(() => {})
+	}, [api, watchedProject, watchFolders])
+	useEffect(
+		() => () => {
+			void api.watchProjectFiles?.().catch(() => {})
+		},
+		[api],
+	)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a settled turn (filesRefresh) reads the tree again.
 	useEffect(() => {
 		if (!filesPaneOpen || !workingTree) return
@@ -1905,7 +1953,7 @@ export function App({
 	}, [filesPaneOpen, workingTree, filesRefresh])
 	const wasRunning = useRef(false)
 	useEffect(() => {
-		if (wasRunning.current && !turnRunning) setFilesRefresh((value) => value + 1)
+		if (wasRunning.current && !turnRunning) setFilesRefresh(refreshAllFiles)
 		wasRunning.current = turnRunning
 	}, [turnRunning])
 	// Read when the popover opens, and again if a turn ends while it is open. The host caches briefly.
@@ -2535,7 +2583,7 @@ export function App({
 			return
 		}
 		return api.onEvent((event: DesktopEvent) => {
-			if (event.kind === 'workspace') return
+			if (event.kind === 'workspace' || event.kind === 'project-files-changed') return
 			if (event.kind === 'pending-entry') {
 				pullPendingRef.current()
 				return
@@ -7204,6 +7252,7 @@ export function App({
 				project && filesEnabled ? (
 					activePath ? (
 						<FilePanelBody
+							key={sessionId}
 							api={api}
 							projectId={project.id}
 							projectName={project.name}
@@ -7216,11 +7265,16 @@ export function App({
 							onOpenPath={openProjectFile}
 							onNotice={announce}
 							refreshToken={filesRefresh}
+							previewRefreshToken={previewRefresh}
+							onExpandedFolders={setExpandedFileFolders}
+							marks={fileMarks?.projectId === project.id ? fileMarks.marks : undefined}
 						/>
 					) : (
 						<div className="file-panel" data-wide data-files-home>
 							<FileTree
+								key={sessionId}
 								api={api}
+								onExpandedFolders={setExpandedFileFolders}
 								projectId={project.id}
 								home
 								onOpen={(path) => openProjectFile(path)}
@@ -7650,7 +7704,7 @@ export function App({
 									)
 									// The files moved: the open file, the tree and the Changes view read the disk again.
 									if (result.status !== 'plan-changed') {
-										setFilesRefresh((value) => value + 1)
+										setFilesRefresh(refreshAllFiles)
 										const summary = undoNotice(result)
 										notify(summary.text, {
 											tone: summary.tone,

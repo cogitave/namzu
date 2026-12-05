@@ -118,6 +118,7 @@ function Tree({
 	reveal,
 	onOpen,
 	refreshToken,
+	onExpandedFolders,
 	marks,
 }: {
 	api: DesktopApi
@@ -126,6 +127,7 @@ function Tree({
 	reveal?: TreeReveal
 	onOpen: (path: string) => void
 	refreshToken?: number
+	onExpandedFolders?: (folders: readonly string[]) => void
 	marks?: ReadonlyMap<string, FileMark>
 }) {
 	const folders = useMemo(() => (marks ? markedFolders(marks) : undefined), [marks])
@@ -164,6 +166,12 @@ function Tree({
 		},
 		features: [asyncDataLoaderFeature, hotkeysCoreFeature],
 	})
+	// The controlled expansion list changes only when a folder opens or closes.
+	const expandedItems = tree.getState().expandedItems
+	useEffect(() => {
+		onExpandedFolders?.(expandedItems ?? [])
+	}, [expandedItems, onExpandedFolders])
+	useEffect(() => () => onExpandedFolders?.([]), [onExpandedFolders])
 	const items = tree.getItems()
 	const rows = useVirtualizer({
 		count: items.length,
@@ -298,10 +306,12 @@ export function FileTree({
 	reveal,
 	onOpen,
 	refreshToken,
+	onExpandedFolders,
 	marks,
 	home,
 }: {
 	refreshToken?: number
+	onExpandedFolders?: (folders: readonly string[]) => void
 	/** Working-tree changes by project path. */
 	marks?: ReadonlyMap<string, FileMark>
 	/** The tree is the whole pane, not a column beside a document. */
@@ -321,10 +331,10 @@ export function FileTree({
 	// The whole-project listing is a walk of the repository, so it waits for the first query.
 	const [wantIndex, setWantIndex] = useState(false)
 	if (!wantIndex && query.trim().length > 0) setWantIndex(true)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the refreshed project may have new paths.
 	useEffect(() => {
 		if (!wantIndex) return
 		let current = true
-		setIndex(undefined)
 		const list = api.projectFileIndex
 		if (!list) {
 			setIndex('failed')
@@ -336,7 +346,7 @@ export function FileTree({
 		return () => {
 			current = false
 		}
-	}, [api, projectId, wantIndex])
+	}, [api, projectId, wantIndex, refreshToken])
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new token asks for focus.
 	useEffect(() => {
 		if (!focusFilter) return
@@ -419,6 +429,7 @@ export function FileTree({
 					reveal={reveal}
 					onOpen={onOpen}
 					refreshToken={refreshToken}
+					onExpandedFolders={onExpandedFolders}
 					marks={marks}
 				/>
 			</div>

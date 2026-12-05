@@ -76,7 +76,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform
 const SHORTCUT_GO = isMac ? '⌘P' : 'Ctrl+P'
 const SHORTCUT_LIST = isMac ? '⌘⇧Y' : 'Ctrl+Shift+Y'
 
-const keyOfBody = (viaKey: string, seq: string, path: string) => `${viaKey}:${seq}:${path}`
+const keyOfBody = (viaKey: string, path: string) => `${viaKey}:${path}`
 const failure = (error: unknown, context: string) => plainErrorText(error, context)
 const storageKey = (scopeKey: string, base: string) => `namzu.changes.viewed.${scopeKey}.${base}`
 
@@ -297,18 +297,28 @@ export function ChangesReview({
 
 	// The text of each file, read when its section comes near and is open.
 	const [bodies, setBodies] = useState<Record<string, DiffBody>>({})
-	const requested = useRef(new Set<string>())
 	const limit = useMemo(() => createLimiter(READ_AT_ONCE), [])
-	const seq = `${version}:${refreshToken ?? 0}`
-	const bodyKey = (path: string) => keyOfBody(viaKey, seq, path)
+	const seq = `${viaKey}:${version}:${refreshToken ?? 0}`
+	// Keep the previous diff mounted while its update is read so scroll and selection stay in place.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new sequence gets a clean read scope.
+	const reads = useMemo(() => ({ live: true, paths: new Set<string>() }), [seq, source])
+	useLayoutEffect(() => {
+		reads.live = true
+		return () => {
+			reads.live = false
+			reads.paths.clear()
+		}
+	}, [reads])
+	const bodyKey = (path: string) => keyOfBody(viaKey, path)
 	const request = useCallback(
 		(file: ReviewFile) => {
 			if (!source || via.via === 'receipts' || file.status === 'binary') return
-			const key = keyOfBody(viaKey, seq, file.path)
-			if (requested.current.has(key)) return
-			requested.current.add(key)
-			limit(() =>
-				via.via === 'host'
+			const key = keyOfBody(viaKey, file.path)
+			if (reads.paths.has(key)) return
+			reads.paths.add(key)
+			limit(() => {
+				if (!reads.live) return Promise.resolve(undefined)
+				return via.via === 'host'
 					? source.diff(file.path)
 					: (
 							source.compare?.({ op: 'diff', base: via.base, path: file.path }) ??
@@ -316,17 +326,21 @@ export function ChangesReview({
 						).then((reply) => {
 							if (reply?.op !== 'diff') throw new Error('Unavailable.')
 							return reply
-						}),
-			).then(
-				(view) => setBodies((all) => ({ ...all, [key]: { state: 'ready', ...view } })),
+						})
+			}).then(
+				(view) => {
+					if (reads.live && view)
+						setBodies((all) => ({ ...all, [key]: { state: 'ready', ...view } }))
+				},
 				(error) =>
+					reads.live &&
 					setBodies((all) => ({
 						...all,
 						[key]: { state: 'error', message: failure(error, 'read this file') },
 					})),
 			)
 		},
-		[source, via, viaKey, seq, limit],
+		[source, via, viaKey, reads, limit],
 	)
 	const bodyOf = (file: ReviewFile): DiffBody => {
 		if (via.via === 'receipts')
@@ -549,11 +563,7 @@ export function ChangesReview({
 								open: Object.fromEntries(ordered.map((file) => [file.path, true])),
 							})
 						}
-						onRefresh={() => {
-							requested.current.clear()
-							setBodies({})
-							setVersion((value) => value + 1)
-						}}
+						onRefresh={() => setVersion((value) => value + 1)}
 					/>
 				</>
 			),
@@ -649,6 +659,7 @@ export function ChangesReview({
 												onToggleViewed={
 													via.via === 'receipts' ? undefined : () => toggleViewed(file)
 												}
+												readVersion={seq}
 												onRead={() => request(file)}
 											/>
 										)
