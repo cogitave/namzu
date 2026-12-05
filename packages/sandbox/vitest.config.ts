@@ -29,8 +29,12 @@ import { defineConfig } from 'vitest/config'
  */
 export default defineConfig({
 	test: {
-		// Keeps the kernel's default state root out of the user's home.
-		globalSetup: ['../../tools/vitest-state-root.mjs'],
+		globalSetup: [
+			// Short, canonical paths for host-backed guest fixtures (#1479).
+			'./src/__tests__/fixtures/test-scratch-setup.ts',
+			// Keeps the kernel's default state root out of the user's home.
+			'../../tools/vitest-state-root.mjs',
+		],
 		// The fake API and short-deadline suites use real event-loop timers.
 		// Dozens of workers on a many-core host can starve them long enough to
 		// fail valid lifecycle assertions. Keep useful parallelism without that
