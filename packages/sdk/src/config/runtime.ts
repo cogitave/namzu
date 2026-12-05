@@ -72,6 +72,23 @@ export const CompactionConfigSchema = z.object({
 	 * compaction on.
 	 */
 	autoCompact: z.boolean().optional(),
+	/**
+	 * Write the summary before it is needed. When the context nears the
+	 * trigger and the host has a model set aside for summaries, one summary
+	 * request starts in the background; at the trigger the pass installs it at
+	 * once if the conversation it saw is still the start of this one, and makes
+	 * a fresh summary when it is not. Nothing runs when automatic compaction is
+	 * off, and a short session never reaches the arm point. Absent or `true` keeps it on; `false`
+	 * keeps every summary to the moment it is needed.
+	 */
+	precompute: z.boolean().optional(),
+	/**
+	 * How far before the window is full the summary starts: the arm point is
+	 * `1 - precomputeArmFraction` of the window (0.2 when absent, so 0.8 of it), or
+	 * the trigger when that is lower. `0` arms only at the trigger, which is no
+	 * head start.
+	 */
+	precomputeArmFraction: z.number().min(0).max(1).optional(),
 	/** Optional automatic-summary window; capped to the actual model window. */
 	autoCompactWindowTokens: z.number().int().positive().safe().optional(),
 	/**
@@ -196,11 +213,11 @@ export const CompactionConfigSchema = z.object({
 	 * type-checks.
 	 */
 	modelSummary: z.boolean().optional(),
-	/** Longest model-written summary, in tokens. Default 4,096. */
+	/** Longest model-written summary, in tokens. Default: 5% of the summary model's window, between 8,192 and 16,384. */
 	modelSummaryMaxTokens: z.number().int().positive().optional(),
-	/** Characters of transcript the summary model reads; the newest and the first request are kept when it is longer. Default 240,000. */
+	/** Characters of transcript the summary model reads; when it is longer the oldest tool output and replies go first and every message the person typed stays. Default: 60% of the summary model's window left after its reply, between 24,000 and 800,000. */
 	modelSummaryInputChars: z.number().int().positive().optional(),
-	/** Characters of one tool result the summary model reads. Default 1,500. */
+	/** Characters of one tool result the summary model reads; a failed result and one among the newest messages keep twice as many. Default 4,000. */
 	modelSummaryToolResultChars: z.number().int().positive().optional(),
 	/** Longest the whole summary call may take, in milliseconds, however steadily it streams. Past it the extracted summary is used. Default 120,000. */
 	modelSummaryTimeoutMs: z.number().int().positive().optional(),

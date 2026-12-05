@@ -6,6 +6,7 @@ import { resolveIdleCompactionMinTokens } from '../integrations/compaction/idle-
 import {
 	createGenerateImageTool,
 	generatedImagesDirectory,
+	prepareGeneratedImagesDirectory,
 } from '../integrations/images/generate-image.js'
 import { createImageAccess } from '../integrations/images/image-access.js'
 import { type LimitsKind, rememberLimitsSource } from '../integrations/limits/sources.js'
@@ -19,6 +20,7 @@ import {
 	resolveWebSearch,
 	webSearchLabel,
 } from '../integrations/web/search.js'
+import { createGoalGateHost, hostGateExec, sandboxGateExec } from '../rounds/goal-gate-host.js'
 import { describeProviderFallbackNotice, withDebugDetail } from './capability-notice.js'
 import {
 	COMPACTED_TEXT,
@@ -228,6 +230,7 @@ import {
 	modeReviewsAllowedCalls,
 	query,
 	readyWhen,
+	releasePreparedSummary,
 	resolveContextWindow,
 	resumeSession,
 	screenshotLimitsForModel,
@@ -242,7 +245,7 @@ import {
 	worktreeHookHost,
 	wrapUntrusted,
 } from '@namzu/sdk'
-import type { WorktreeHookHost } from '@namzu/sdk'
+import type { Liveness, ToolFacts, WorktreeHookHost } from '@namzu/sdk'
 import {
 	type Account,
 	CredentialWithdrawnError as AccountCredentialWithdrawnError,
@@ -280,6 +283,7 @@ import type {
 	PluginConfig,
 	RoutingConfig,
 	SandboxConfig,
+	SemanticSearchConfig,
 	SkillsConfig,
 	TeamsConfig,
 	TurnLimitsConfig,
@@ -370,12 +374,14 @@ import {
 	type ConnectedMcpServer,
 	type FailedMcpServer,
 	type McpResourceListing,
+	type McpServerSpec,
 	type McpServersConfig,
 	connectMcpServers,
 	startMcpServers,
 } from '../integrations/mcp/servers.js'
 import { type MonitorInbox, createMonitorInbox } from '../integrations/monitors/inbox.js'
 import { MONITOR_WEB_ACCESS_HINT } from '../integrations/monitors/web-access-hint.js'
+import { collectOutstanding } from '../integrations/outstanding/collect.js'
 import { createOutstandingFacts } from '../integrations/outstanding/facts.js'
 import { createOutstandingWorkStep } from '../integrations/outstanding/note.js'
 import {
@@ -456,10 +462,20 @@ import {
 	retirementNotice,
 } from '../integrations/providers/key-migration.js'
 import {
+	type CachedModelListing,
+	type ModelListingCache,
+	defaultModelListingCache,
+	modelListingCacheKey,
+} from '../integrations/providers/model-listing-cache.js'
+import {
 	PickerProviderTimeoutError,
 	runPickerProviderOperation,
 } from '../integrations/providers/picker-operation.js'
 import { activeZenCatalogue, isOfferableModel } from '../integrations/providers/zen-catalogue.js'
+import { checkEmbeddingConsent } from '../integrations/semantic-search/consent.js'
+import { embeddingTarget } from '../integrations/semantic-search/embedding.js'
+import { SemanticIndex } from '../integrations/semantic-search/index.js'
+import { createSemanticSearchTool } from '../integrations/semantic-search/tool.js'
 import { sessionLogCheckpointView } from '../integrations/sessions/checkpoint-view.js'
 import { createContextInventoryStep } from '../integrations/sessions/context-inventory.js'
 import {
@@ -477,9 +493,10 @@ import {
 	recordAccountBound,
 } from '../integrations/sessions/store.js'
 import { createTaskContextStep } from '../integrations/sessions/task-context.js'
+import { closeTurnWithoutCheckpoint } from '../integrations/sessions/uncheckpointed-turn.js'
 import { parseSmallModel } from '../integrations/small-model/route.js'
 import { type SideModel, createSideModel } from '../integrations/small-model/side-model.js'
-import { buildSessionCostTool, fileLogBytes } from '../integrations/spend/session-cost.js'
+import { buildSessionCostTool } from '../integrations/spend/session-cost.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { readIdentity } from '../integrations/state/identity.js'
 import { ensurePrivateStateDirectory } from '../integrations/state/private-directory.js'
@@ -499,6 +516,11 @@ import {
 	createAgentHooksHost,
 } from '../integrations/subagents/agent-hooks.js'
 import { discoverAgentDefinitions } from '../integrations/subagents/definitions.js'
+import {
+	type HelperProviderPolicy,
+	helperProviderRefusal,
+	pinHelperProvider,
+} from '../integrations/subagents/helper-providers.js'
 import { prepareDelegatedEffort } from '../integrations/subagents/model-effort.js'
 import {
 	acknowledgeChildOperatorNotices,
@@ -615,7 +637,6 @@ import {
 	type ProgressNudgeSettings,
 	QuietStretch,
 	createCliReminderSource,
-	hypermodeExitOwed,
 } from '../reminders/index.js'
 import { goalJudgeWiring } from '../rounds/goal-judge.js'
 import { createSessionSkillCatalog } from '../skills/catalog.js'
@@ -632,6 +653,7 @@ import { recordSkillUse } from '../skills/usage.js'
 import { startupNow, startupSpan, startupTime } from '../startup-record.js'
 import { COMMAND_TOOL_NAME, type CommandToolHost, buildCommandTool } from './command-tool.js'
 import { projectTurnConversation } from './conversation-history.js'
+import { planApprovalClosedByMessage, questionClosedByMessage } from './message-closes-ask.js'
 import { type ModelSwitchOutcome, buildSwitchModelTool } from './model-switch-tool.js'
 import { type ModelSwitchRequest, resolveModelSwitch } from './model-switch.js'
 import { type FoldOp, classifyCall } from './read-search-group.js'
@@ -640,21 +662,28 @@ import { admitToolView, createCliToolPresenter, hasOwnedView } from './tool-pres
 /**
  * The kernel's own tools (the task tools, the hand-back tool, the tool search)
  * at the given availability, each `disabled` when `--tools` leaves it out. The
- * tool search stays unless the list is empty, because a listed tool may be one
- * that is only found through it.
+ * tool search stays when a listed tool needs discovery.
  */
 function runtimeToolOverridesFor(
 	only: readonly string[] | undefined,
 	availability: 'active' | 'deferred',
+	toolsets: readonly Toolset[],
 ): Record<string, 'active' | 'deferred' | 'disabled'> {
 	const pick = (name: string): 'active' | 'deferred' | 'disabled' =>
 		toolOnOffer(only, name) ? availability : 'disabled'
-	return {
+	const tasks = {
 		task_create: pick('task_create'),
 		task_update: pick('task_update'),
 		task_list: pick('task_list'),
+	}
+	// The SDK counts empty live toolsets so unrestricted turns can discover tools
+	// that arrive later. With an explicit list, use the filtered turn roster.
+	const needsDiscovery =
+		only === undefined || Object.values(tasks).includes('deferred') || anyDeferred(toolsets)
+	return {
+		...tasks,
 		...(only === undefined ? {} : { hand_back_task: pick('hand_back_task') }),
-		...(only !== undefined && only.length === 0 ? { search_tools: 'disabled' as const } : {}),
+		...(needsDiscovery ? {} : { search_tools: 'disabled' as const }),
 	}
 }
 
@@ -812,6 +841,8 @@ export type AgentEvent =
 			readonly shell?: import('./shell-cell.js').ShellOutput
 			/** The model named a tool that does not exist; nothing was done. */
 			readonly unknownTool?: true
+			/** What the person answered to a question call, as the tool reported it (see `answered-questions.ts`). */
+			readonly questions?: Extract<ToolFacts, { readonly kind: 'questions' }>
 	  }
 	/**
 	 * The model thinking, for the live region only. `text` is a delta;
@@ -836,10 +867,9 @@ export type AgentEvent =
 			/** The output share of `totalTokens`: what the model has written this turn. */
 			readonly outputTokens?: number
 			/**
-			 * The input share of `totalTokens`, cumulative for the turn. For a
-			 * driver that keeps cache tokens apart this is
-			 * only the uncached remainder: add the two cache figures below for
-			 * what the model was sent.
+			 * The input share of `totalTokens`, cumulative for the turn: the whole
+			 * prompt on every driver, cache reads and writes included. The two cache
+			 * figures below are parts of it, not additions.
 			 */
 			readonly inputTokens?: number
 			/** Input tokens served from the prompt cache, cumulative for the turn. */
@@ -1142,7 +1172,13 @@ export type ScreenPermissionFn = (request: ScreenPermissionRequest) => Promise<P
 export type UserQuestion = Extract<
 	Parameters<ResumeHandler>[0],
 	{ type: 'user_question' }
->['question']
+>['question'] & {
+	/**
+	 * The model asked this through `ask_user_question`, so the person may talk it
+	 * over instead of answering. Absent on the host's own yes/no screens.
+	 */
+	readonly discussable?: true
+}
 
 /**
  * What the operator did with a question. `skip` is "did not answer" — the
@@ -1166,6 +1202,8 @@ export type QuestionAnswer =
 			}[]
 	  }
 	| { readonly kind: 'skip' }
+	/** The person chose to talk the question over; nothing is picked and nothing is assumed. */
+	| { readonly kind: 'discuss' }
 	| { readonly kind: 'abort' }
 
 /**
@@ -1220,6 +1258,11 @@ export interface SendOptions {
 	readonly waitForInbound?: (signal: AbortSignal) => Promise<void>
 	/** Resolve when the operator wrote and for no other reason; a long tool call is answered for it only. */
 	readonly waitForOperator?: (signal: AbortSignal) => Promise<void>
+	/**
+	 * Whether the operator writing hands a still-running call back as "still running" (default
+	 * true with `waitForOperator`). A host that only wants questions closed by a message says false.
+	 */
+	readonly answerWhileCallsRun?: boolean
 	/** Job exits the SDK actually inserted into model context during this turn. */
 	readonly onJobNoticeDelivered?: (jobIds: readonly string[]) => void
 	/** Monitor events the SDK actually inserted into model context during this turn. */
@@ -1575,6 +1618,14 @@ export interface AgentSession {
 	 */
 	readonly sideModel?: SideModel
 	/**
+	 * Claims a turn learned that wait in the inbox because no small model can
+	 * be asked, and why; undefined when none wait. `/memory` says so. Absent
+	 * when `memory.curation` is off.
+	 */
+	readonly memoryWaiting?: () => Promise<
+		{ readonly count: number; readonly reason: 'no side model' | 'main route' } | undefined
+	>
+	/**
 	 * What the small model curated from a turn's learning, off the turn: one
 	 * line per change (`Remembered: …`, `Updated: …`, `Replaced: … → …`).
 	 * Absent when `memory.curation` is off.
@@ -1599,6 +1650,13 @@ export interface AgentSession {
 	 * only records. The terminal calls it on a timer and when a run changes.
 	 */
 	readonly progressNotices?: () => readonly ProgressNotice[]
+	/** The agents, workflows, jobs and monitors of this session that are still going, read just now. */
+	readonly outstandingWork?: () => readonly Liveness[]
+	/**
+	 * Told when a job or a workflow run of this session ends, so a waiter can look
+	 * at once. Running agents offer no end event: a waiter keeps a slow look for them.
+	 */
+	readonly onWorkEnd?: (listener: () => void) => () => void
 	/** Loaded extensions; idle-session changes can explicitly be remembered across reconstruction. */
 	readonly plugins?: Pick<CliPluginRuntime, 'list' | 'setEnabled' | 'rememberState'>
 	/**
@@ -1914,6 +1972,7 @@ export interface AgentSession {
 	 */
 	readonly mcpFailed: readonly FailedMcpServer[]
 	/** One coherent present-tense view for operator surfaces such as `/mcp`. */
+	readonly startApprovedProjectServer?: (name: string, spec: McpServerSpec) => void
 	readonly mcpStatus?: () => {
 		readonly connected: readonly ConnectedMcpServer[]
 		readonly failed: readonly FailedMcpServer[]
@@ -1972,6 +2031,7 @@ export interface AgentSession {
 	readonly agentIds: readonly string[]
 	/** Task store of this conversation (`<session-id>/tasks/`); absent before a turn starts. */
 	readonly currentTaskStore?: () => TaskStore | undefined
+	readonly taskStoreFor?: (scope: SessionScope) => TaskStore
 	/** Forget the selected store when the operator leaves its conversation. Does not delete tasks. */
 	readonly resetTaskStore?: () => void
 	/**
@@ -2218,6 +2278,13 @@ export interface AgentSession {
 		reason: string,
 		options?: { readonly withdrawMessages?: boolean },
 	): Promise<void>
+	/**
+	 * Close this conversation's `interrupted` turn when it never reached a
+	 * checkpoint, so a headless caller can start its next turn without a
+	 * terminal. `false`: the turn has a checkpoint (or the session keeps none),
+	 * and nothing was closed.
+	 */
+	closeUncheckpointedTurn?(turnId: TurnId): Promise<boolean>
 	/**
 	 * Cancel and settle live sends, compactions and durable resumes, then release
 	 * what the session holds — today, the external tool servers.
@@ -2630,12 +2697,18 @@ export function credentialGap(
 // insertLine:"end" covers it.)
 const EXCLUDED_BUILTINS = new Set(['verify_outputs'])
 
+/** The memory tools a remember or forget request needs on its first step. */
+export const MEMORY_EAGER_TOOLS = ['save_memory', 'update_memory', 'search_memory'] as const
+
 /**
  * Tools whose schemas ride every request. Everything else is listed by name
  * and a one-line purpose, and loaded through `search_tools` before it is called.
  * `job` and `wait_for_job` stay because the bash tool's own description sends
- * the model to them; `ask_user_question` only exists where a person can answer.
+ * the model to them (a host that can be woken when a job ends defers `wait_for_job`: see
+ * {@link eagerToolsFor}); `ask_user_question` only exists where a person can answer.
  */
+const WAIT_FOR_JOB_TOOL_NAME = 'wait_for_job'
+
 export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'read',
 	'glob',
@@ -2644,19 +2717,19 @@ export const EAGER_TOOLS_WHEN_DEFERRED = [
 	'edit',
 	'bash',
 	'job',
-	'wait_for_job',
+	WAIT_FOR_JOB_TOOL_NAME,
 	// Reading a page is the first step of most web work; a search first would hide
 	// it behind a catalogue line cut short.
 	'web_fetch',
 	// The delegation tool.
 	AGENT_LAUNCH_TOOL,
 	'ask_user_question',
-	// A question about what the conversation cost is common and short; a search
-	// first would double its requests for a schema of a few hundred characters.
-	'session_cost',
 	// The self-paced loop's pacing call: a tick has to be able to end by calling it,
 	// without a search first. Idle sessions pay for one short schema.
 	'wake_up',
+	// Saving and forgetting a note is a request of one turn: behind a search the first save or
+	// forget cost a step and a forget was left half done. `delete_memory` stays deferred and asks.
+	...MEMORY_EAGER_TOOLS,
 	// The skills manifest tells the model to load a skill through this tool;
 	// deferring it would make every skill a two-step search first.
 	'skill',
@@ -2704,10 +2777,18 @@ export function eagerToolsWithDelegation(
 /** True when this turn is, or is about to be, working with delegated work. */
 export function delegationIsBusy(state: {
 	readonly hypermode: boolean
+	/**
+	 * The operator's message armed the hypermode or `workflow` keyword: the turn
+	 * opted into the `workflow` tool, so its schema is in the request and not
+	 * behind a search the model might skip.
+	 */
+	readonly keyword?: boolean
 	readonly liveAgents: number
 	readonly runningWorkflows: number
 }): boolean {
-	return state.hypermode || state.liveAgents > 0 || state.runningWorkflows > 0
+	return (
+		state.hypermode || state.keyword === true || state.liveAgents > 0 || state.runningWorkflows > 0
+	)
 }
 
 /**
@@ -2717,10 +2798,18 @@ export function delegationIsBusy(state: {
  * requests and change the tool list in the middle of the plan. It stays loaded
  * outside plan mode too, so entering or leaving plan mode never changes the list.
  */
-export function eagerToolsFor(opts: { readonly planApproval?: boolean }): readonly string[] {
-	return opts.planApproval
-		? [...EAGER_TOOLS_WHEN_DEFERRED, EXIT_PLAN_MODE_TOOL_NAME]
+export function eagerToolsFor(opts: {
+	readonly planApproval?: boolean
+	readonly wakesOnJobEnd?: boolean
+}): readonly string[] {
+	// A host that can be woken when a background job ends (the terminal, the desktop app) ends the
+	// turn on a background command and hears about its exit; a blocking wait is the harder way to
+	// do that, so `wait_for_job` waits behind `search_tools` there. A host that ends with its turn
+	// keeps it loaded: nothing can wake it later.
+	const base = opts.wakesOnJobEnd
+		? EAGER_TOOLS_WHEN_DEFERRED.filter((name) => name !== WAIT_FOR_JOB_TOOL_NAME)
 		: EAGER_TOOLS_WHEN_DEFERRED
+	return opts.planApproval ? [...base, EXIT_PLAN_MODE_TOOL_NAME] : base
 }
 
 /**
@@ -2867,14 +2956,19 @@ export function builtinToolPresenter(): ToolPresenter {
 	return builtinPresenter
 }
 
-function buildBaseToolsets(paths: SessionPaths, backgroundJobs: boolean): BaseToolsets {
+function buildBaseToolsets(
+	paths: SessionPaths,
+	backgroundJobs: boolean,
+	memoryRoot?: string,
+): BaseToolsets {
 	const builtin = toolset('builtin', builtinTools(backgroundJobs))
 	// Stored memory: the agent gets search_memory / read_memory / save_memory
 	// over typed Markdown files, one per memory, in this project's `memory/`
 	// under the application home (`projects/<slug>/memory`), so every
 	// workspace keeps its own. Separate from the operator-curated files, which
 	// are prompt text.
-	const directory = ensurePrivateStateDirectory(paths.projectDir(), 'memory')
+	// A conversation without a project keeps its own, inside its session folder.
+	const directory = memoryRoot ?? ensurePrivateStateDirectory(paths.projectDir(), 'memory')
 	const memoryStore = new MarkdownMemoryStore({ directory })
 	// Search through the store's async boundary. Its concrete index is lazy:
 	// handing `getIndex()` to the synchronous overload before the first store
@@ -2958,6 +3052,11 @@ export interface AgentSessionOptions {
 	 * under {@link stateRoot}.
 	 */
 	readonly conversationSessions?: ConversationContext
+	/**
+	 * Where this conversation's stored memory lives, in place of the project's `memory/` folder.
+	 * Set for a conversation that has no project, so what it remembers stays with it.
+	 */
+	readonly memoryDirectory?: string
 	/**
 	 * Keep every turn in memory: an in-memory session log per send, nothing
 	 * written under `NAMZU_HOME`. For a stateless host (`exec --json` without
@@ -3074,6 +3173,12 @@ export interface AgentSessionOptions {
 	readonly teams?: {
 		readonly config: () => TeamsConfig | undefined
 		readonly env?: () => NodeJS.ProcessEnv
+		/**
+		 * A headless host (exec, print mode, a scheduled run) says here that it decides a teammate's asks by
+		 * the run's permission set, which lets teammates start without `askUser`. `refusal` is the one
+		 * sentence saying why this run's permission set does not allow them, when it does not.
+		 */
+		readonly unattended?: { readonly refusal?: string }
 	}
 	/**
 	 * Mount `ask_user_question`, its prompt guidance and the answerer for a tool
@@ -3284,6 +3389,8 @@ export interface AgentSessionOptions {
 	 * model's first call; the index files live under the Namzu home.
 	 */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	/** Mount and maintain a project index with the user's embedding settings. */
+	readonly semanticSearch?: SemanticSearchConfig
 	/**
 	 * `generate_image` on the person's subscription plan (`NamzuCliConfig.imageGeneration`). On unless
 	 * `enabled` is `false`; the tool is also absent for the model whenever no subscription plan sign-in is
@@ -3321,12 +3428,32 @@ export interface AgentSessionOptions {
 	 */
 	readonly monitorEager?: boolean
 	/**
+	 * The host can be woken when a background job ends, so the model ends its turn on one instead
+	 * of blocking on it: `wait_for_job` then waits behind `search_tools`. Set from the host's
+	 * descriptor (`HostDescriptor.wakesOnJobEnd`); a host that ends with its turn leaves it off and
+	 * keeps `wait_for_job` loaded.
+	 */
+	readonly wakesOnJobEnd?: boolean
+	/**
 	 * Offer `get_settings` and `set_setting` (deferred): the model reads the safe settings and,
 	 * with the person's yes on a card, changes one. Present only for a host that can ask a person
 	 * (the terminal app, the desktop host); the host leaves it out when `agentSettings` is off.
 	 * `desktop` is how the Desktop app's own preferences are reached. See `config/agent-settings.ts`.
 	 */
 	readonly settingsTools?: import('../config/agent-settings.js').AgentSettingsContext
+	/**
+	 * An unattended run's helper providers. Present only for a scheduled run: `detected` then
+	 * holds the job's own provider and the `named` ones that were signed in, nothing else. A
+	 * helper that asks for a provider outside that is refused in one plain sentence that names
+	 * it and the fix; it is never moved onto another model.
+	 */
+	readonly helperProviders?: HelperProviderPolicy
+	/**
+	 * An unattended run's save grace in milliseconds: when the turn closes (its time limit, its
+	 * token budget, the run ending) children still running are told to save their work and get
+	 * this long before they are cancelled. Absent or 0: cancelled at once, as in an interactive session.
+	 */
+	readonly saveGraceMs?: number
 	/**
 	 * Tools this session's rules refuse whatever their input, left out of its
 	 * registry so their schemas are not sent with every model call. A
@@ -3506,7 +3633,7 @@ export async function createAgentSession(
 		// Refuse an aliased or otherwise unsafe generated-state root before any
 		// provider, sandbox or plugin runtime is constructed.
 		ensurePrivateStateDirectory(resolve(paths.projectDir(), '..'), paths.slug)
-		ensurePrivateStateDirectory(paths.projectDir(), 'memory')
+		if (!options.memoryDirectory) ensurePrivateStateDirectory(paths.projectDir(), 'memory')
 	} catch (error) {
 		return emptySession(
 			explainFailure(error, 'Namzu could not open its saved data for this folder.'),
@@ -3519,7 +3646,9 @@ export async function createAgentSession(
 	// load) still saves a `#note` where a working session would: plain files
 	// under the Namzu home, no provider needed. Never the repository's file.
 	const refuse = (hint: string, kind?: 'invocation' | 'environment', raw?: string): AgentSession =>
-		emptySession(hint, kind, raw, { rememberNote: storedNoteSaver(paths) })
+		emptySession(hint, kind, raw, {
+			rememberNote: storedNoteSaver(paths, options.memoryDirectory),
+		})
 	const scope = options.scope ?? mintScope(projectId, options.sessionId)
 	// Failures and unrecovered stops this conversation already classifies are kept
 	// as learning observations (references and a short redacted sentence, local
@@ -4100,6 +4229,11 @@ export async function createAgentSession(
 	// Withheld under a sandbox for the reason the kernel gives: the registry
 	// runs on the host and must not sit beside a sandbox in one tool context.
 	const jobRegistry = backgroundJobs ? new BackgroundJobRegistry() : undefined
+	/** Told when a job of this session or a workflow run ends; agents offer no such event. */
+	const workEndListeners = new Set<() => void>()
+	const notifyWorkEnd = () => {
+		for (const listener of [...workEndListeners]) listener()
+	}
 	const jobOwner = scope.sessionId
 	const ownedJobs = jobRegistry ? bindOwner(jobRegistry, jobOwner) : undefined
 	// What this session's monitors said between turns (or after a turn's last
@@ -4119,6 +4253,7 @@ export async function createAgentSession(
 		})
 		jobRegistry.onExit((job) => {
 			if (job.owner !== jobOwner) return
+			notifyWorkEnd()
 			if (job.kind === 'monitor') {
 				monitorInbox.addEnd(job, jobRegistry.monitorStats(job.id))
 				return
@@ -4163,7 +4298,11 @@ export async function createAgentSession(
 	// absent, so the kernel's default applies exactly as it does for any
 	// other host.
 	const screensConfig = resolveToolResultScreens(options.toolResultScreens)
-	const { builtin, memory, memoryStore, memoryDirectory } = buildBaseToolsets(paths, backgroundJobs)
+	const { builtin, memory, memoryStore, memoryDirectory } = buildBaseToolsets(
+		paths,
+		backgroundJobs,
+		options.memoryDirectory,
+	)
 	// Every tool this session mounts, as named toolsets (plan.md v3 §8),
 	// combined into one `ToolManager` once composition finishes below. A
 	// sub-agent's own roster reuses `builtin`/`memory` directly rather than
@@ -4613,6 +4752,35 @@ export async function createAgentSession(
 				// judge on the small model reads it; without, the report is held once
 				// for a self-audit and no extra model is asked.
 				requireEvidence: true,
+				// The commands the person set for a goal run here when a round ends: as a list,
+				// with no shell, in a trusted folder, under the operator's deny rules.
+				gates: createGoalGateHost({
+					cwd: () => cwd,
+					trusted: () => options.folderTrusted === true || isTrusted(cwd),
+					exec: sandbox.provider
+						? sandboxGateExec(sandbox.provider, () =>
+								sandboxWorkspace === 'working-directory' ? cwd : undefined,
+							)
+						: hostGateExec(),
+					fingerprint:
+						changeDetectorFor(cwd, {
+							active: Boolean(sandbox.provider),
+							workspace: sandboxWorkspace,
+						}) ?? (async () => null),
+					sandboxed: () => sandbox.provider !== undefined,
+					refusal: (command) => {
+						const bash = getBuiltinTools().find((tool) => tool.name === 'bash')
+						if (bash === undefined) return 'the shell tool is not available'
+						const verdict = new AuthorizationGate(gateFor(sessionRules), cliLogger()).evaluate({
+							toolName: 'bash',
+							toolInput: { command },
+							toolDef: bash,
+							commandDialect:
+								bash.commandDialect?.({ sandboxed: sandbox.provider !== undefined }) ?? 'sh',
+						})
+						return verdict.decision === 'deny' ? verdict.reason : undefined
+					},
+				}),
 				...goalJudgeWiring({
 					sideModel: () => sideModel,
 					model: options.goalJudgeModel,
@@ -4817,6 +4985,8 @@ export async function createAgentSession(
 	// between turns (the small model's summary); a compaction has no turn of its own.
 	let latestTurn: { readonly sessionId: SessionId; readonly turnId: TurnId } | undefined
 	const delegationLimits = new Map<TurnId, TurnLimitsConfig>()
+	/** When each turn began, so a helper's time limit is measured from the turn's start, not from its first helper. */
+	const delegationStartedAt = new Map<TurnId, number>()
 	// The token target ("+500k") the person typed for a turn: the ceiling a
 	// workflow started in it sees as `budget.total`.
 	const workflowTokenTargets = new Map<TurnId, number>()
@@ -4872,9 +5042,9 @@ export async function createAgentSession(
 	// the spend ledger's fold, so a cost question is one call rather than a search
 	// of the disk. Read-only; it can only read the conversation of the turn that
 	// calls it: the log file of a durable session, the transient log of an
-	// ephemeral one. Mounted plainly, not deferred: finding a deferred tool takes
-	// a `search_tools` step, and loading it changes the tool list, which breaks
-	// the prompt cache for the rest of the turn.
+	// ephemeral one. Deferred: the model asked about cost in 2 of 193 real
+	// sessions, and the person has `/cost`, `namzu cost`, the status line and the
+	// Desktop ring, so its schema stays off every request.
 	if (options.conversationSessions || options.ephemeral) {
 		const sessions = options.conversationSessions
 		const owned = (turnId: TurnId): SessionScope => {
@@ -4891,7 +5061,7 @@ export async function createAgentSession(
 			toolset('session-cost', [
 				buildSessionCostTool((context) => {
 					const owner = owned(context.turnId)
-					if (sessions) return fileLogBytes(conversationLogPath(sessions, owner.sessionId))
+					if (sessions) return conversationLogPath(sessions, owner.sessionId)
 					const log = ephemeralLogs.get(ephemeralScopeKey(owner))
 					if (!log) throw new Error('No transient log exists for this conversation.')
 					return log.medium.stream(0)
@@ -4977,12 +5147,16 @@ export async function createAgentSession(
 	)
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
 	let subagentRuntime: SubagentRuntime | undefined
-	// Teammates: only a session with a person at it can start them.
+	// Teammates: a session with a person at it, or a headless host that decides their asks by the
+	// run's permission set (`unattended`).
 	const teamsHost =
-		options.teams && options.askUser
+		options.teams && (options.askUser || options.teams.unattended !== undefined)
 			? createTeamsHost({
 					config: options.teams.config,
 					...(options.teams.env ? { env: options.teams.env } : {}),
+					...(!options.askUser && options.teams.unattended
+						? { unattended: options.teams.unattended }
+						: {}),
 				})
 			: undefined
 	// Stays empty when the runtime below throws, which is the honest answer: the
@@ -5051,6 +5225,9 @@ export async function createAgentSession(
 			},
 			...(options.ephemeral ? { ephemeral: true } : {}),
 			...(teamsHost ? { teams: teamsHost } : {}),
+			...(teamsHost && !options.askUser && options.teams?.unattended
+				? { unattendedTeams: true }
+				: {}),
 			// An operator is watching: agents run in the background by default and
 			// the turn ends without waiting for them.
 			...(options.askUser ? { backgroundByDefault: true } : {}),
@@ -5078,8 +5255,10 @@ export async function createAgentSession(
 			maxIterations: options.limits?.maxIterations,
 			maxResponseTokens: options.limits?.maxResponseTokens,
 			resolveLimits: (turnId) => delegationLimits.get(turnId),
+			resolveTurnStartedAt: (turnId) => delegationStartedAt.get(turnId),
 			resolveTurnModel: (turnId) => delegationModels.get(turnId),
 			timeoutMs: options.limits?.timeoutMs,
+			...(options.saveGraceMs ? { saveGraceMs: options.saveGraceMs } : {}),
 			definitions: discovered.definitions,
 			agentHooks,
 			refusedDefinitions: discovered.refused,
@@ -5167,12 +5346,22 @@ export async function createAgentSession(
 				}),
 			// Each child has its own provider instance, never the parent's fallback cursor.
 			resolveModel: async (request, signal) => {
-				const resolution = await resolveModelSwitch(request, {
-					currentProvider: primary.id,
-					detected,
-					describeModels: describeProviderModels,
-					signal,
-				})
+				const refusal = options.helperProviders
+					? helperProviderRefusal(options.helperProviders, primary.id, request.provider)
+					: undefined
+				if (refusal) throw new Error(refusal)
+				// A scheduled job's helper reaches a named provider only by naming it:
+				// a model with no provider stays on the job's own, so an outage or a
+				// gap in its listing cannot move the child onto another provider.
+				const resolution = await resolveModelSwitch(
+					options.helperProviders ? pinHelperProvider(request, primary.id) : request,
+					{
+						currentProvider: primary.id,
+						detected,
+						describeModels: describeProviderModels,
+						signal,
+					},
+				)
 				if (resolution.kind === 'rejected')
 					throw new Error(`${resolution.reason} ${JSON.stringify(resolution.choices ?? [])}`)
 				const selection = resolution.selection
@@ -5409,6 +5598,7 @@ export async function createAgentSession(
 					runTurnId,
 					delegationLimits.get(originTurnId) ?? resolveTurnGuards(options.limits, undefined),
 				)
+				delegationStartedAt.set(runTurnId, delegationStartedAt.get(originTurnId) ?? Date.now())
 				delegatedResumeHandlers.set(runTurnId, control.handler)
 				delegatedReviewAllowedCalls.set(runTurnId, control.reviewAllowedCalls)
 				delegatedModeControls.set(runTurnId, control)
@@ -5422,6 +5612,7 @@ export async function createAgentSession(
 							liveModeControls.delete(control)
 							delegationScopes.delete(runTurnId)
 							delegationLimits.delete(runTurnId)
+							delegationStartedAt.delete(runTurnId)
 							delegatedResumeHandlers.delete(runTurnId)
 							delegatedReviewAllowedCalls.delete(runTurnId)
 							delegatedModeControls.delete(runTurnId)
@@ -5448,6 +5639,7 @@ export async function createAgentSession(
 			},
 			onEnd: (end) => {
 				for (const listener of [...workflowEndListeners]) listener(end)
+				notifyWorkEnd()
 			},
 		})
 	} catch (err) {
@@ -5574,11 +5766,13 @@ export async function createAgentSession(
 	let questionToolMounted = false
 	if ((options.askUser || options.questions) && subagentRuntime) {
 		questionToolMounted = true
-		const parkQuestion: ResumeHandler = async (request) => {
+		const parkQuestion: ResumeHandler = async (request, context) => {
 			if (request.type !== 'user_question') return { action: 'continue' }
 			const ask = currentOnQuestion
 			if (!ask) return { action: 'continue' }
-			const answer = await ask(request.question)
+			// The turn's signal goes to the screen, so a question nobody is waiting
+			// on any more (the turn was stopped) comes off it.
+			const answer = await ask({ ...request.question, discussable: true }, context?.signal)
 			switch (answer.kind) {
 				case 'answer':
 					return {
@@ -5598,6 +5792,13 @@ export async function createAgentSession(
 					}
 				case 'abort':
 					return { action: 'abort', reason: 'The user declined to answer.' }
+				case 'discuss':
+					return {
+						action: 'answer_question',
+						selectedOptionIds: [],
+						discuss: true,
+						questionId: request.question.questionId,
+					}
 				default:
 					return { action: 'continue' }
 			}
@@ -5687,12 +5888,27 @@ export async function createAgentSession(
 	if (codeAnalysis) {
 		toolsets.push(deferred(toolset('code-analysis', getCodeAnalysisTools(codeAnalysis))))
 	}
+	const semanticTarget =
+		!sandbox.provider && !options.ephemeral && !options.bare
+			? embeddingTarget(options.semanticSearch)
+			: undefined
+	const semanticIndex = semanticTarget
+		? new SemanticIndex(
+				cwd,
+				paths.projectDir(),
+				semanticTarget,
+				checkEmbeddingConsent(cwd, semanticTarget),
+			)
+		: undefined
+	if (semanticIndex) {
+		toolsets.push(deferred(toolset('semantic-search', [createSemanticSearchTool(semanticIndex)])))
+	}
 	// `generate_image`: the person's subscription plan makes the pictures, whatever model leads the
 	// conversation. Mounted always (except where no tool is offered), offered per request while the
 	// sign-in is connected, the plan is not Free and the setting is on, so connecting a sign-in or
 	// switching the setting mid-conversation applies at once. An API key alone never enables it.
 	// The folder this session's generated images are saved in; the file tools of this session read it.
-	let generatedImagesFolder: (sessionId: SessionId) => string | undefined = () => undefined
+	let generatedImagesAvailable = () => false
 	if (!options.ephemeral) {
 		const imageAccess = createImageAccess({
 			detected: () => detected,
@@ -5708,10 +5924,7 @@ export async function createAgentSession(
 			options.readImageGenerationEnabled
 				? options.readImageGenerationEnabled()
 				: options.imageGeneration?.enabled !== false
-		generatedImagesFolder = (sessionId) =>
-			imageEnabled() && imageAccess.available()
-				? generatedImagesDirectory(paths.home, String(sessionId))
-				: undefined
+		generatedImagesAvailable = () => imageEnabled() && imageAccess.available()
 		toolsets.push(
 			readyWhen(
 				toolset('image-generation', [
@@ -5721,7 +5934,7 @@ export async function createAgentSession(
 						readsImages: () => turnReadsImages,
 					}),
 				]),
-				() => imageEnabled() && imageAccess.available(),
+				generatedImagesAvailable,
 			),
 		)
 	}
@@ -6139,7 +6352,10 @@ export async function createAgentSession(
 	// active for the rest of the session, including after `namzu resume`,
 	// instead of being lost on the very next send.
 	const eagerToolNames = [
-		...eagerToolsFor({ planApproval: options.planApproval && !options.ephemeral }),
+		...eagerToolsFor({
+			planApproval: options.planApproval && !options.ephemeral,
+			wakesOnJobEnd: options.wakesOnJobEnd === true,
+		}),
 		...(monitorListed ? ['monitor'] : []),
 	]
 	const sessionToolsetsWith = (eager: readonly string[]): readonly Toolset[] =>
@@ -6156,7 +6372,7 @@ export async function createAgentSession(
 	const delegationOffered =
 		(workflowHost !== undefined && options.workflow?.enabled !== false) ||
 		toolsets.some((ts) => ts.tools().some((tool) => tool.name === 'agent'))
-	const sessionToolsets: readonly Toolset[] = sessionToolsetsWith(
+	let sessionToolsets = sessionToolsetsWith(
 		eagerToolsWithDelegation(eagerToolNames, delegationOffered),
 	)
 	// The same toolsets with the agent and workflow tools loaded, for a turn that
@@ -6184,11 +6400,13 @@ export async function createAgentSession(
 	// `toolResultScreens`) — never for execution, which `query()` does with
 	// its own manager built fresh per turn from the same toolsets. `messages`
 	// is a constant empty window: nothing here reads derived availability.
-	const manager = new ToolManager({
-		toolsets: sessionToolsets,
-		...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
-		messages: () => [],
-	})
+	const makeManager = () =>
+		new ToolManager({
+			toolsets: sessionToolsets,
+			...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
+			messages: () => [],
+		})
+	let manager = makeManager()
 	// Read per turn: computer use can be switched on after the session starts, and the host is
 	// only there from then.
 	const browserDesktopRouting = (): string | undefined =>
@@ -6445,6 +6663,10 @@ export async function createAgentSession(
 		await memoryLifecycle.dispose()
 		// Runs stop before the delegation runtime closes under them.
 		workflowHost?.registry.close()
+		// A summary prepared ahead that no pass used still cost tokens: they go on
+		// the ledger before it closes.
+		for (const { usage } of await releasePreparedSummary(scope.sessionId).catch(() => []))
+			countCompactionSpend(scope.sessionId, usage)
 		const results = await Promise.allSettled([
 			Promise.resolve().then(() => manager.dispose()),
 			options.conversationSessions
@@ -6469,6 +6691,7 @@ export async function createAgentSession(
 			computerUseHost?.dispose(),
 			browserControl?.dispose(),
 			codeAnalysis?.dispose(),
+			semanticIndex?.close(),
 			jobRegistry?.killOwner(jobOwner),
 			checkpoints.release(),
 		])
@@ -6844,6 +7067,7 @@ export async function createAgentSession(
 			curation?.turnStarted()
 			memoryLifecycle.turnStarted()
 			delegationLimits.set(entry.turnId, resumedLimits)
+			delegationStartedAt.set(entry.turnId, Date.now())
 			if (route && pinned)
 				delegationModels.set(entry.turnId, {
 					provider: pinned.provider,
@@ -6867,7 +7091,11 @@ export async function createAgentSession(
 					// A resumed turn re-registers the task tools; leaving them at
 					// the kernel's `deferred` default would hand the model a plan
 					// it started with active tools and can no longer update.
-					runtimeToolOverrides: runtimeToolOverridesFor(options.onlyTools, 'active'),
+					runtimeToolOverrides: runtimeToolOverridesFor(
+						options.onlyTools,
+						'active',
+						sessionToolsets,
+					),
 					...(subagentRuntime
 						? {
 								taskScheduler: await subagentRuntime.gatewayForTurn(entry.turnId),
@@ -7009,6 +7237,7 @@ export async function createAgentSession(
 					delegatedModeControls.delete(entry.turnId)
 					delegationScopes.delete(entry.turnId)
 					delegationLimits.delete(entry.turnId)
+					delegationStartedAt.delete(entry.turnId)
 					delegationModels.delete(entry.turnId)
 					await subagentRuntime?.releaseTurn(entry.turnId)
 				}
@@ -7220,7 +7449,7 @@ export async function createAgentSession(
 						compactSession({
 							...common,
 							sessionId,
-							...(trigger === 'idle' ? { trigger } : {}),
+							...(trigger === 'idle' ? { trigger } : { abandonInterrupted: true }),
 							// `pre_compact` and `post_compact` fire for this pass as they do for an
 							// automatic one; the kernel tells them whether a person or the host asked.
 							...(pluginRuntime ? { hooks: { manager: pluginRuntime.manager } } : {}),
@@ -7276,6 +7505,7 @@ export async function createAgentSession(
 						compactSessionRange({
 							...common,
 							sessionId,
+							abandonInterrupted: true,
 							...(pluginRuntime ? { hooks: { manager: pluginRuntime.manager } } : {}),
 							...(from?.id ? { from: from.id } : {}),
 							...(until?.id ? { until: until.id } : {}),
@@ -7378,6 +7608,7 @@ export async function createAgentSession(
 		pluginCommandDirs: pluginFiles.commands,
 		agentIds: allowedAgentIds,
 		currentTaskStore,
+		taskStoreFor,
 		resetTaskStore,
 		...(sessionPlugins ? { changeConversation } : {}),
 		...(sessionPlugins
@@ -7556,11 +7787,25 @@ export async function createAgentSession(
 					}))(workflowHost),
 				}
 			: {}),
+		onWorkEnd: (listener) => {
+			workEndListeners.add(listener)
+			return () => {
+				workEndListeners.delete(listener)
+			}
+		},
+		outstandingWork: () =>
+			collectOutstanding({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		progressNotices: () =>
 			progressNotices.look({ ...outstandingFacts(scope.sessionId), now: Date.now() }),
 		...(sideModel ? { sideModel } : {}),
 		...(curation
 			? {
+					memoryWaiting: async () => {
+						const reason = curation.waiting
+						if (reason === undefined) return undefined
+						const count = (await memoryInbox.pending()).length
+						return count > 0 ? { count, reason } : undefined
+					},
 					memoryCuration: {
 						subscribe: (listener: (lines: readonly string[]) => void) => {
 							curationListeners.add(listener)
@@ -7628,6 +7873,7 @@ export async function createAgentSession(
 							curation?.turnStarted()
 							memoryLifecycle.turnStarted()
 							delegationLimits.set(turnId, resolveTurnGuards(options.limits, opts?.limits))
+							delegationStartedAt.set(turnId, Date.now())
 							delegatedResumeHandlers.set(turnId, control.handler)
 							delegatedReviewAllowedCalls.set(turnId, control.reviewAllowedCalls)
 							delegatedModeControls.set(turnId, control)
@@ -7641,6 +7887,7 @@ export async function createAgentSession(
 									liveModeControls.delete(control)
 									delegationScopes.delete(turnId)
 									delegationLimits.delete(turnId)
+									delegationStartedAt.delete(turnId)
 									delegatedResumeHandlers.delete(turnId)
 									delegatedReviewAllowedCalls.delete(turnId)
 									delegatedModeControls.delete(turnId)
@@ -7763,6 +8010,18 @@ export async function createAgentSession(
 			return mcp.failed
 		},
 		mcpStatus: () => mcp.current(),
+		startApprovedProjectServer: (name, spec) => {
+			const additions = mcp.addServer?.(name, spec)
+			if (!additions?.length) return
+			toolsets.push(...additions)
+			sessionToolsets = sessionToolsetsWith(
+				eagerToolsWithDelegation(eagerToolNames, delegationOffered),
+			)
+			busySessionToolsets = undefined
+			const previous = manager
+			manager = makeManager()
+			previous.dispose()
+		},
 		...(pluginRemote
 			? {
 					pluginRemoteStatus: () => pluginRemote.status(),
@@ -7992,6 +8251,7 @@ export async function createAgentSession(
 					// so it never spends a search to read a status or wait for a result.
 					const delegationBusy = delegationIsBusy({
 						hypermode: opts?.hypermode === true,
+						keyword: opts?.workflow === true || opts?.workflowGuidance === true,
 						liveAgents: subagentRuntime?.liveChildSessionIds().size ?? 0,
 						// Owners are read against every run (ownedBy forgets a run the
 						// registry no longer holds), then narrowed to the ones still running.
@@ -8159,13 +8419,22 @@ export async function createAgentSession(
 							}
 						}
 						const curatedMemoryPrompt = composeMemoryPrompt(curatedMemory)
-						currentOnQuestion = opts?.onQuestion
-						elicitationHost.ask = opts?.onQuestion
+						// A message the person writes while a question is open closes it.
+						const wakeOnMessage = opts?.waitForOperator
+						const askOnMessage =
+							opts?.onQuestion && wakeOnMessage
+								? questionClosedByMessage(opts.onQuestion, wakeOnMessage)
+								: opts?.onQuestion
+						currentOnQuestion = askOnMessage
+						elicitationHost.ask = askOnMessage
 						currentPlanHost = planPath
 							? {
 									mode: () => modeControl.current(),
 									planPath,
-									approval: opts?.onPlanExit,
+									approval:
+										opts?.onPlanExit && wakeOnMessage
+											? planApprovalClosedByMessage(opts.onPlanExit, wakeOnMessage)
+											: opts?.onPlanExit,
 									enter: opts?.onPlanEnter,
 									bypassAvailable: opts?.bypassAvailable ?? (() => false),
 								}
@@ -8379,13 +8648,6 @@ export async function createAgentSession(
 						}
 						claimTurn(turnId)
 						const turnTaskStore = selectTaskStore(turnScope)
-						// The standing hypermode is told to the model through the same
-						// channel, so what was said is read back from the conversation.
-						// A host without the other reminders still gets this one while the
-						// mode is on.
-						// A conversation that was told "on" is still owed the exit text
-						// when the mode is off now, whatever the host feeds otherwise.
-						const turnHypermode = opts?.hypermode === true || hypermodeExitOwed(messages)
 						// Plan mode's instructions are the plan-mode reminder, sent
 						// whenever this turn has a plan file, so the cached system prompt
 						// does not change when the mode is toggled.
@@ -8545,6 +8807,15 @@ export async function createAgentSession(
 							}
 						}
 						try {
+							const roots = [...directories]
+							if (generatedImagesAvailable()) {
+								const sessionId = String(turnScope.sessionId)
+								const directory =
+									sandbox.provider && sandboxWorkspace === 'working-directory'
+										? await prepareGeneratedImagesDirectory(paths.home, sessionId)
+										: generatedImagesDirectory(paths.home, sessionId)
+								roots.push(directory)
+							}
 							for await (const event of runTurn({
 								provider: textOnlyModels.informing(turnProvider),
 								fileReadTracker: await observationsFor(turnScope.sessionId, messages),
@@ -8604,11 +8875,7 @@ export async function createAgentSession(
 								...(goalConfirmation ? { goalConfirmation } : {}),
 								...(options.handBack === true ? { handBack: true } : {}),
 								workingDirectory: cwd,
-								...(() => {
-									const generated = generatedImagesFolder(turnScope.sessionId)
-									const roots = generated ? [...directories, generated] : [...directories]
-									return roots.length > 0 ? { additionalDirectories: roots } : {}
-								})(),
+								...(roots.length > 0 ? { additionalDirectories: roots } : {}),
 								escalation,
 								limits: turnLimits,
 								sandboxWorkspace,
@@ -8683,6 +8950,7 @@ export async function createAgentSession(
 								runtimeToolOverrides: runtimeToolOverridesFor(
 									options.onlyTools,
 									toolLoadingDeferred ? 'deferred' : 'active',
+									runToolsets,
 								),
 								onSessionEvent: (event) => {
 									// A model that refused an image: remember it, so the next turn
@@ -8771,7 +9039,35 @@ export async function createAgentSession(
 					...(options.conversationSessions ? { index: options.conversationSessions.index } : {}),
 				})
 			}),
+		...(options.ephemeral
+			? {}
+			: {
+					closeUncheckpointedTurn: (turnId: TurnId) =>
+						operations.promise(undefined, async () => {
+							const log = DiskSessionLog.at(paths, { sessionId: scope.sessionId })
+							return closeTurnWithoutCheckpoint({
+								log,
+								store: new DiskSessionCheckpointStore({
+									paths,
+									log: sessionLogCheckpointView(log),
+									...(log.locator ? { session: log.locator } : {}),
+								}),
+								scope,
+								turnId,
+								abandon: (id, reason) =>
+									abandonTurn(scope.sessionId, id, reason, {
+										log,
+										...(options.conversationSessions
+											? { index: options.conversationSessions.index }
+											: {}),
+									}),
+							})
+						}),
+				}),
 	}
+	semanticIndex?.startWatching(() => {
+		cliLogger().debug('Semantic code index refresh failed')
+	})
 	const watched = learningFeed ? withSessionLearningFeed(agentSession, learningFeed) : agentSession
 	// Learning by itself: the person's own conversation, never an ephemeral one.
 	const background = options.backgroundLearning
@@ -9259,16 +9555,47 @@ export async function describeProviderReasoning(
 
 const readCatalogueCredential = createCurrentCredentialReader()
 
+/** Seams of `describeProviderModels`: how long it waits, where the last good list is kept, the clock. */
+export interface DescribeModelsOptions {
+	/** How long the live request may take; the side-call deadline when absent. */
+	readonly deadlineMs?: number
+	/** Where a good list is kept; the application home's file when absent, `null` for nowhere. */
+	readonly cache?: ModelListingCache | null | undefined
+	/** Let a one-shot caller finish saving before it exits. */
+	readonly awaitCacheWrite?: boolean
+	readonly now?: () => number
+}
+
+/** The last good list of a provider and account, if one was kept. Never throws. */
+export async function readCachedModelListing(
+	id: ProviderId,
+	det: DetectedProvider,
+	cache: ModelListingCache | undefined = defaultModelListingCache(),
+): Promise<CachedModelListing | undefined> {
+	try {
+		const found = await cache?.read(modelListingCacheKey(id, det))
+		if (!found) return undefined
+		return {
+			at: found.at,
+			models: found.models.filter((m) => isOfferableModel(id, m.id)),
+		}
+	} catch {
+		return undefined
+	}
+}
+
 /**
  * Ask a detected provider what models it has.
  *
- * Instantiates the provider and calls its optional `listModels()`, inside a 3s
- * race so a wedged local server or a slow catalog cannot stall the UI.
+ * Instantiates the provider and calls its optional `listModels()`, inside a bounded
+ * race (3s unless `deadlineMs` says otherwise) so a wedged local server cannot stall the UI.
+ * A good answer is kept in the application home for the next slow one.
  */
 export async function describeProviderModels(
 	id: ProviderId,
 	det: DetectedProvider,
 	signal?: AbortSignal,
+	options: DescribeModelsOptions = {},
 ): Promise<ModelListing> {
 	try {
 		signal?.throwIfAborted()
@@ -9278,20 +9605,24 @@ export async function describeProviderModels(
 		// listing path must do the same or every provider returns nothing.
 		await ensureRegistered(id)
 		signal?.throwIfAborted()
-		const models = await runPickerProviderOperation(signal, async (operationSignal) => {
-			// Renewal belongs to the same bounded operation as its catalogue.
-			const current = await readCatalogueCredential(det, operationSignal)
-			const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
-				listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
-			}
-			if (typeof provider.listModelsStrict === 'function')
-				return provider.listModelsStrict(operationSignal)
-			if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
-			return undefined
-		})
+		const models = await runPickerProviderOperation(
+			signal,
+			async (operationSignal) => {
+				// Renewal belongs to the same bounded operation as its catalogue.
+				const current = await readCatalogueCredential(det, operationSignal)
+				const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
+					listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
+				}
+				if (typeof provider.listModelsStrict === 'function')
+					return provider.listModelsStrict(operationSignal)
+				if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
+				return undefined
+			},
+			options.deadlineMs,
+		)
 		if (models === undefined) return { kind: 'unsupported' }
 
-		return {
+		const listing: ModelListing = {
 			kind: 'ok',
 			// A Zen id served with no known wire is listed by the driver for hosts
 			// that can name a protocol. This one cannot, so it is not offered.
@@ -9325,6 +9656,15 @@ export async function describeProviderModels(
 					),
 			),
 		}
+		// The picker can show the live list while it is being saved.
+		if (listing.models.length > 0) {
+			const cache = options.cache === undefined ? defaultModelListingCache() : options.cache
+			const saved = cache
+				?.write(modelListingCacheKey(id, det), listing.models, (options.now ?? Date.now)())
+				.catch(() => undefined)
+			if (options.awaitCacheWrite) await saved
+		}
+		return listing
 	} catch (err) {
 		if (signal?.aborted) throw signal.reason
 		if (err instanceof PickerProviderTimeoutError) return { kind: 'timeout' }
@@ -9652,6 +9992,7 @@ export function compactionConfigFor(saved: CompactionCliConfig | undefined): Com
 			? { triggerThreshold: compaction.autoCompactPercent / 100 }
 			: {}),
 		...(compaction?.modelSummary !== undefined ? { modelSummary: compaction.modelSummary } : {}),
+		...(compaction?.precompute === false ? { precompute: false } : {}),
 	}
 }
 
@@ -9976,7 +10317,10 @@ async function* runTurn({
 			...(opts?.inboundMessages ? { inboundMessages: opts.inboundMessages } : {}),
 			...(opts?.waitForInbound ? { waitForInbound: opts.waitForInbound } : {}),
 			...(opts?.waitForOperator
-				? { waitForOperator: opts.waitForOperator, answerWhileCallsRun: true }
+				? {
+						waitForOperator: opts.waitForOperator,
+						answerWhileCallsRun: opts.answerWhileCallsRun !== false,
+					}
 				: {}),
 			...(opts?.durableInbound ? { durableInbound: opts.durableInbound } : {}),
 			...(completionInbox ? { completionInbox } : {}),
@@ -10739,6 +11083,7 @@ export function toAgentEvent(
 					? { unknownTool: true as const }
 					: {}),
 				...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+				...(event.facts?.kind === 'questions' ? { questions: event.facts } : {}),
 				...(view.kind === 'generic' && view.visibility === 'hidden' ? { hidden: true } : {}),
 				...(event.isError && view.kind === 'generic' && view.outcome === 'cancelled'
 					? { cancelled: true }
@@ -11425,11 +11770,14 @@ function emptySession(
  * `#note` and `/memory add` for a refused session: the same typed store under
  * `projects/<slug>/memory` a working session saves to, opened on first use.
  */
-function storedNoteSaver(paths: SessionPaths): NonNullable<AgentSession['rememberNote']> {
+function storedNoteSaver(
+	paths: SessionPaths,
+	memoryRoot?: string,
+): NonNullable<AgentSession['rememberNote']> {
 	let store: MarkdownMemoryStore | undefined
 	return (text, type) => {
 		store ??= new MarkdownMemoryStore({
-			directory: ensurePrivateStateDirectory(paths.projectDir(), 'memory'),
+			directory: memoryRoot ?? ensurePrivateStateDirectory(paths.projectDir(), 'memory'),
 		})
 		return saveTypedNote(store, text, type)
 	}

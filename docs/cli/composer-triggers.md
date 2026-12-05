@@ -18,7 +18,7 @@ is there before you press Enter.
 
 ```text
 ────────────────────────────────────────────────────────────────────────────────
-Hypermode · this reply: offers workflows, effort unchanged · alt+w drop
+Hypermode · workflows requested for this reply · alt+w drop
 ❯ hypermode ile şu repodaki TODO'ları iki agent'a bölerek say▏
 ────────────────────────────────────────────────────────────────────────────────
 ```
@@ -44,7 +44,7 @@ Three rules hold for every trigger:
 
 | Trigger | You type | Default | What it does |
 | --- | --- | --- | --- |
-| `hypermode` | the word `hypermode` at the start or end of a clause | arms | For this turn only: namzu tells the model the message opts this turn into the `workflow` tool, and the effort is left as it is (the one-turn form of [`/hypermode`](slash-commands.md#hypermode)); you still read and approve a script before anything starts. |
+| `hypermode` | the whole word `hypermode` anywhere in the message, in any case, with or without a Turkish suffix (`hypermode'u`, `hypermode ile`), unless joined by a hyphen or given the `'suz` suffix | arms | namzu tells the model this message opts it into the `workflow` tool, and the effort is left as it is (the one-turn form of [`/hypermode`](slash-commands.md#hypermode)); you still read and approve a script before anything starts. |
 | `workflow` | the word `workflow` or `workflows` at the start or end of a clause | arms | For this turn only: namzu tells the model a workflow was asked for, which opts the turn into the `workflow` tool. You still read and approve the script before anything starts ([Workflows](workflows.md)). |
 | `save-skill` | "save this as a skill", "turn it into a skill", "bunu skill olarak kaydet", "bunu skill'e çevir", "bundan bir skill yap" … | arms | After the turn, if it completed and did tool work, runs exactly `/skills save` ([Learning from a task](skills.md#learning-from-a-task)). |
 | `schedule` | "schedule this", "run it every day", "bunu her sabah çalıştır" … | suggests | Armed with Alt+W: namzu asks the model to propose a job with the `schedule` tool, which you confirm on screen ([Scheduled tasks](scheduled-tasks.md)). |
@@ -73,11 +73,22 @@ Matching is local and deterministic: no model call. Text is folded (case,
 accents, `ı`/`İ`) before it is compared, so `KAYDET`, `kaydet` and `Kaydét`
 are one word; the highlight still lands on the characters you typed.
 
-- **A keyword arms only at the edge of its clause**: first or last word
-  (`hypermode fix the flaky test`, `fix the flaky test, hypermode`). In the
-  middle of a clause it is talk about the word and only suggests
-  (`mesela hypermode yazınca farklı gözüküyor`). `hypermode'u` is a
-  different word.
+- **`hypermode` arms wherever the whole word stands**: at the start, the end
+  or in the middle of a sentence (`please run hypermode on the parser module`),
+  in a question (`what is hypermode?`), beside `keyword` or `mode`, in any
+  case, and with a Turkish suffix after an apostrophe (`hypermode'u`,
+  `hypermode'da`, `hypermode'yı`) or a space (`hypermode ile`). It does not arm,
+  and is not even suggested, when a hyphen touches it, when it carries the
+  Turkish "without" suffix (`hypermode'suz`), or when it is the English
+  possessive (see below). Words around it are not read for negation: a guess
+  from nearby words turned real requests off, so `don't use hypermode` arms
+  too, and Alt+W drops it. The highlight and the row above
+  the input show it before you press Enter, and **Alt+W** (or **Backspace**
+  right after it) drops it. The other keywords (`workflow`, `ultrathink`) arm
+  only at the edge of their clause (first or last word, as in `fix the flaky
+  test, workflow`); in the middle of a clause they only suggest. With
+  `composerTriggers.builtin.hypermode` set to `suggest`, the word only suggests
+  and Alt+W arms it.
 - **An English phrase arms between clause edges**; a Turkish phrase, whose
   verb comes last, has to end at one. A clause ends at `. ; ! ? … , :`, a
   bracket, a newline, an en or em dash, or a hyphen with space on both sides;
@@ -86,15 +97,21 @@ are one word; the highlight still lands on the characters you typed.
 - **A question is not a request** unless it asks for one. In a clause ending
   with `?`, a match arms only with `please`, `can/could/would/will you`, or a
   polite Turkish form (`kaydeder misin`, `kaydedebilir misin`, `kaydedelim mi`).
-  "what is hypermode?" and "how do I fix this and save it as a skill?" only
-  suggest; "hypermode, can you split this?" arms.
+  "how do I fix this and save it as a skill?" only suggests; "hypermode, can
+  you split this?" arms. The `hypermode` word needs no frame.
 - **A phrase followed by `:` is a label**, not a request.
-- **Negation cancels.** An English `not`, `don't`, `never`, `no`, `without` (and
-  the like) up to three words before a phrase cancels it, except "don't
-  forget to". Turkish negative verbs (`kaydetme`, `kaydetmeyin`, `kaydetmeden`)
+- **Negation cancels a phrase** (not the `hypermode` word). An English `not`,
+  `don't`, `never`, `no`, `without` (and the like) up to three words before a
+  phrase cancels it, except "don't forget to". Turkish negative verbs (`kaydetme`, `kaydetmeyin`, `kaydetmeden`)
   are never in the verb table, so they cannot match.
-- **Talk about the word is not the word.** `hypermode` next to `keyword`,
-  `mode`, `command`, `kelimesi`, `modu`, `komutu` … only suggests.
+- **A hyphen next to `hypermode` makes a longer token**: `hypermode-like`,
+  `pre-hypermode`, `--hypermode` and `-hypermode` do not arm. A hyphen with
+  space on both sides is a clause edge, so `fix it - hypermode` arms. The
+  English possessive `hypermode's` talks about the word and does not arm; a bare
+  apostrophe after the word (`hypermode' fix it`) changes nothing.
+- **Talk about the word** (`workflow` next to `keyword`, `mode`, `command`,
+  `kelimesi`, `modu`, `komutu` …) only suggests. `hypermode` is not subject to
+  this rule.
 - **Nothing inside these matches at all:** code (`` `…` `` and fenced
   blocks), quotations (`"…"`, `“…”`, `«…»`, `‘…’`, and `'…'` where the quote
   stands at a word edge, so `skill'e` is not a quote), URLs, `@mentions`,
@@ -115,7 +132,7 @@ One row between the composer's rules, above the input, in the place of the
 never a symbol); the state is always a word or a mark:
 
 ```text
-Hypermode · this reply: offers workflows, effort unchanged · alt+w drop
+Hypermode · workflows requested for this reply · alt+w drop
 Hypermode · enter steers without it · tab: new message with it · alt+w drop     (a turn is running)
 Save as skill · after this reply, if it did work; you confirm the file · alt+w drop
 Save as skill · enter: after the running reply · tab: after the next · alt+w drop
@@ -137,12 +154,17 @@ width (`Hypermode?`, `Hypermode (off)`).
 Hypermode names no effort and pins none; only the max-effort trigger names a
 level (the highest the model publishes).
 
-The armed words are drawn bold and underlined in the trigger colour (sky,
-ANSI 117), a colour of their own: violet stays the session mode's. With colour
-off (`NO_COLOR`) the row still says everything. After you send, a line under
+The armed words are drawn in the trigger colour, a lavender (ANSI 147 on a
+dark theme, a lighter relative of the session mode's violet), and when a word
+first arms it gets one sweep: a bold, lighter letter (ANSI 189) moves across it
+one letter every 125 ms with its neighbours bold, then the word rests in plain
+lavender. Reduced motion (`/config motion`), a screen reader and a terminal
+that is not interactive skip the sweep and show the resting colour at once. With
+colour off (`NO_COLOR`, `FORCE_COLOR=0`, `TERM=dumb`) there is nothing to
+sweep, so the word is bold and underlined, and the row still says everything. After you send, a line under
 your message in the transcript names what it carried —
 `Hypermode is on for this reply: Namzu may use workflows.` — and the queue line names armed
-triggers of queued messages (`⏎ 1 message queued — sending when ready · save as skill`). The footer keeps showing the session's own effort: a
+triggers of queued messages (`⏎ 1 message queued — sending when ready · save as skill`). The footer keeps showing the session's own effort and never names the mode: a
 one-turn max-effort pin does not change it.
 
 ## Keys

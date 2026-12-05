@@ -57,6 +57,7 @@ import { randomUUID } from 'node:crypto'
 import net from 'node:net'
 import tls from 'node:tls'
 
+import { SandboxLimitError } from '@namzu/sdk'
 import type {
 	OpenTerminalOptions,
 	SandboxExecOptions,
@@ -66,6 +67,7 @@ import type {
 	SandboxTcpConnection,
 	TerminalSession,
 } from '@namzu/sdk'
+import { execStdinOf } from '@namzu/sdk'
 import { OperationDeadline, OperationDeadlineExpired } from '../readiness.js'
 import {
 	REMOTE_EXECUTION_PROTOCOL_VERSION,
@@ -80,6 +82,7 @@ import {
 	type ExecRequest,
 	ExecResultAccumulator,
 	type FlushRequest,
+	GUEST_STDIO_FEATURE,
 	type GuestReplyIdentity,
 	type KillSessionRequest,
 	MIN_STREAM_HEARTBEAT_MS,
@@ -93,6 +96,9 @@ import {
 	STREAM_HEARTBEAT_MAX_ECHO_FACTOR,
 	STREAM_HEARTBEAT_MISS_LIMIT,
 	type StartDetachedRequest,
+	type StdioInputEvent,
+	type StdioOpenRequest,
+	type StdioOutputEvent,
 	type TcpConnectRequest,
 	type TcpInputEvent,
 	type TcpOutputEvent,
@@ -231,6 +237,8 @@ export type AgentRequest = (
 	| { readonly op: 'read-file-stream'; readonly body: ReadFileStreamRequest }
 	| { readonly op: 'write-file'; readonly body: WriteFileRequest }
 	| { readonly op: 'terminal'; readonly body: TerminalOpenRequest }
+	// Sent only to a guest whose `healthz` named {@link GUEST_STDIO_FEATURE}.
+	| { readonly op: 'stdio'; readonly body: StdioOpenRequest }
 	// The four session ops. Every one of them is additive and every one is
 	// sent only to a guest that advertised `sessions` in its `healthz`
 	// features — see {@link SESSIONS_FEATURE}.
@@ -344,6 +352,10 @@ export interface FirecrackerTransportTiming {
 }
 
 export interface VsockTransportOptions {
+	/** Maximum announced reply payload in bytes. */
+	readonly maxReceiveFrameBytes?: number
+	/** Maximum buffered wire bytes for an incoming frame, including its nine-byte header. */
+	readonly maxReceiveBufferBytes?: number
 	/** Per-attempt connect + handshake timeout. Default 5000ms. */
 	readonly connectTimeoutMs?: number
 	/** Total time budget for connect retries (resume survival). Default 30000ms. */
@@ -782,12 +794,60 @@ export class AgentSessionDetachedError extends Error {
 	}
 }
 
+/** The guest agent does not advertise `guest-stdio`; nothing was started. */
+export class AgentGuestStdioUnsupportedError extends Error {
+	override readonly name = 'AgentGuestStdioUnsupportedError'
+}
+
+/**
+ * The host's end of one guest `stdio` stream: a process in the guest with
+ * plain stdin/stdout pipes. See {@link VsockAgentTransport.openGuestStdio}.
+ */
+export interface AgentStdioStream {
+	/** Pause or resume reading guest output; the guest stops producing while paused. */
+	pause(): void
+	resume(): void
+	/** Resolves once the guest confirmed the bytes are in the process's stdin pipe. */
+	write(data: Uint8Array, signal?: AbortSignal): Promise<void>
+	kill(signal?: string): void
+	/** Drop the connection now; the guest kills the process group when it sees it close. */
+	destroy(): void
+	/**
+	 * The process ended. Rejects when the stream was lost before an exit
+	 * frame: the guest kills the group when its connection closes, but this
+	 * host cannot confirm it.
+	 */
+	readonly exited: Promise<{ exitCode: number; signal?: number; groupConfirmed: boolean }>
+}
+
+export interface AgentStdioOpenOptions {
+	readonly command: string
+	readonly args?: readonly string[]
+	readonly cwd?: string
+	readonly env?: Record<string, string>
+	readonly signal?: AbortSignal
+	/** Called in order for each output chunk, from the open's ready frame on. */
+	readonly onOutput: (stream: 'stdout' | 'stderr', data: Uint8Array) => void
+}
+
+/** What one `input` frame may carry, decoded; also the guest's limit. */
+export const GUEST_STDIO_MAX_WRITE_BYTES = 1024 * 1024
+const GUEST_STDIO_MAX_FRAME_BYTES = 512 * 1024
+
 export class AgentDialFailedError extends Error {
 	constructor(message: string, options?: { cause?: unknown }) {
 		super(message, options)
 		this.name = 'AgentDialFailedError'
 	}
 }
+
+/**
+ * How many stdin writes one stream may have sent without an answer yet, whether
+ * their caller still waits or gave up. The guest answers each `input` frame once
+ * and in order, so no id is ever forgotten; a write past this count is refused
+ * instead.
+ */
+export const STDIN_WRITES_IN_FLIGHT_MAX = 1024
 
 /** Exact guest wire version accepted by this Firecracker transport. */
 export const FIRECRACKER_AGENT_PROTOCOL_VERSION = REMOTE_EXECUTION_PROTOCOL_VERSION
@@ -816,88 +876,99 @@ const FRAME_BUFFER_RETAIN_BYTES = 1024 * 1024
  * payloads. A zero-length frame is the exec stream terminator and is
  * surfaced as an empty string so the caller can stop.
  *
- * It accumulates into ONE buffer it grows geometrically, with a read
- * cursor, rather than re-`concat`ing every arriving chunk onto a fresh
- * allocation. The distinction only matters for a large frame, where it is
- * the difference between linear and quadratic: a `read-file` reply for a
- * 64 MiB file arrives as ~1400 socket chunks, and copying everything
- * received so far onto each one of them spent half a minute of memcpy on
- * a reply the socket delivered in under a second. Identical framing,
- * identical errors, identical `bufferedBytes` — only the copying changes.
+ * Validate the fixed-size header before copying any payload.
+ * Grow fragmented payloads geometrically and decode contiguous payloads
+ * directly from the supplied socket chunk.
  */
 class FrameReader {
-	private buf: Buffer = Buffer.alloc(0)
-	/** First byte not yet handed out as part of a frame. */
-	private start = 0
-	/** One past the last byte received. */
-	private end = 0
+	private readonly header = Buffer.alloc(LENGTH_PREFIX_HEX + 1)
+	private headerBytes = 0
+	private length = 0
+	private body = Buffer.alloc(0)
+	private bodyBytes = 0
+
+	constructor(
+		private readonly maxFrameBytes?: number,
+		private readonly maxBufferBytes?: number,
+	) {}
 
 	push(chunk: Buffer): string[] {
-		this.append(chunk)
-		const out: string[] = []
-		for (;;) {
-			const view = this.buf.subarray(this.start, this.end)
-			const nl = view.indexOf(0x0a) // '\n'
-			if (nl < 0 || nl < LENGTH_PREFIX_HEX) {
-				// Need at least the hex header + newline.
-				if (nl >= 0 && nl < LENGTH_PREFIX_HEX) {
-					throw new Error(`vsock transport: malformed frame header (newline at ${nl})`)
+		return [...this.read(chunk)]
+	}
+
+	*read(chunk: Buffer): Generator<string> {
+		let cursor = 0
+		while (cursor < chunk.length) {
+			if (this.headerBytes < this.header.length) {
+				const count = Math.min(this.header.length - this.headerBytes, chunk.length - cursor)
+				this.checkBuffer(this.headerBytes + count)
+				chunk.copy(this.header, this.headerBytes, cursor, cursor + count)
+				this.headerBytes += count
+				cursor += count
+				if (this.headerBytes < this.header.length) break
+
+				const header = this.header.toString('latin1')
+				if (!/^[0-9a-fA-F]{8}\n$/.test(header)) {
+					throw new Error('vsock transport: invalid frame length header')
 				}
-				break
+				this.length = Number.parseInt(header, 16)
+				if (this.maxFrameBytes !== undefined && this.length > this.maxFrameBytes) {
+					throw new SandboxLimitError('receive-frame', this.maxFrameBytes, this.length)
+				}
+				this.checkBuffer(this.header.length + this.length)
 			}
-			const header = view.subarray(0, nl).toString('ascii')
-			if (!/^[0-9a-fA-F]{8}$/.test(header)) {
-				throw new Error(`vsock transport: invalid frame length header ${JSON.stringify(header)}`)
+
+			const count = Math.min(this.length - this.bodyBytes, chunk.length - cursor)
+			if (this.bodyBytes === 0 && count === this.length) {
+				yield chunk.toString('utf8', cursor, cursor + count)
+			} else {
+				const needed = this.bodyBytes + count
+				if (needed > this.body.length) {
+					const capacity = Math.min(
+						this.length,
+						Math.max(needed, this.body.length * 2, FRAME_BUFFER_INITIAL_BYTES),
+					)
+					const grown = Buffer.allocUnsafe(capacity)
+					this.body.copy(grown, 0, 0, this.bodyBytes)
+					this.body = grown
+				}
+				chunk.copy(this.body, this.bodyBytes, cursor, cursor + count)
+				this.bodyBytes = needed
+				if (this.bodyBytes < this.length) break
+				yield this.body.toString('utf8', 0, this.bodyBytes)
 			}
-			const len = Number.parseInt(header, 16)
-			if (!Number.isInteger(len) || len < 0) {
-				throw new Error(`vsock transport: invalid frame length header ${JSON.stringify(header)}`)
-			}
-			const start = nl + 1
-			if (view.length < start + len) break // incomplete payload
-			out.push(view.subarray(start, start + len).toString('utf8'))
-			this.consume(start + len)
+			cursor += count
+			this.headerBytes = 0
+			this.bodyBytes = 0
+			if (this.body.length > FRAME_BUFFER_RETAIN_BYTES) this.body = Buffer.alloc(0)
 		}
-		return out
 	}
 
 	get bufferedBytes(): number {
-		return this.end - this.start
+		return this.headerBytes + this.bodyBytes
 	}
 
-	/** Copy `chunk` in, growing (and first compacting) only when needed. */
-	private append(chunk: Buffer): void {
-		if (chunk.length === 0) return
-		if (this.buf.length - this.end < chunk.length) {
-			const needed = this.bufferedBytes + chunk.length
-			if (this.buf.length >= needed) {
-				// Compacting the unread bytes to the front is enough.
-				this.buf.copy(this.buf, 0, this.start, this.end)
-			} else {
-				let capacity = this.buf.length > 0 ? this.buf.length : FRAME_BUFFER_INITIAL_BYTES
-				// Geometric, so the total copying across a whole reply stays
-				// proportional to its length rather than to its length squared.
-				while (capacity < needed) capacity *= 2
-				const grown = Buffer.allocUnsafe(capacity)
-				this.buf.copy(grown, 0, this.start, this.end)
-				this.buf = grown
-			}
-			this.end = this.bufferedBytes
-			this.start = 0
+	private checkBuffer(bytes: number): void {
+		if (this.maxBufferBytes !== undefined && bytes > this.maxBufferBytes) {
+			throw new SandboxLimitError('receive-buffer', this.maxBufferBytes, bytes)
 		}
-		chunk.copy(this.buf, this.end)
-		this.end += chunk.length
 	}
+}
 
-	/** Mark `bytes` from the read cursor as consumed. */
-	private consume(bytes: number): void {
-		this.start += bytes
-		if (this.start !== this.end) return
-		this.start = 0
-		this.end = 0
-		// A reply that grew the buffer to hundreds of megabytes should not
-		// keep holding them for the life of a long-lived connection.
-		if (this.buf.length > FRAME_BUFFER_RETAIN_BYTES) this.buf = Buffer.alloc(0)
+function validateReadFileLimit(maxBytes?: number): void {
+	if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0)) {
+		throw new RangeError('readFile: maxBytes must be a non-negative safe integer')
+	}
+}
+
+export function validateReceiveLimits({
+	maxReceiveFrameBytes,
+	maxReceiveBufferBytes,
+}: Pick<VsockTransportOptions, 'maxReceiveFrameBytes' | 'maxReceiveBufferBytes'>): void {
+	for (const [name, value] of Object.entries({ maxReceiveFrameBytes, maxReceiveBufferBytes })) {
+		if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+			throw new RangeError(`${name} must be a non-negative safe integer`)
+		}
 	}
 }
 
@@ -909,6 +980,8 @@ class FrameReader {
  */
 export class VsockAgentTransport {
 	private readonly handle: SandboxAgentHandle
+	private readonly maxReceiveFrameBytes?: number
+	private readonly maxReceiveBufferBytes?: number
 	private readonly connectTimeoutMs: number
 	private readonly connectRetryBudgetMs: number
 	private readonly connectRetryIntervalMs: number
@@ -934,6 +1007,9 @@ export class VsockAgentTransport {
 
 	constructor(handle: SandboxAgentHandle, options: VsockTransportOptions = {}) {
 		this.handle = handle
+		validateReceiveLimits(options)
+		this.maxReceiveFrameBytes = options.maxReceiveFrameBytes
+		this.maxReceiveBufferBytes = options.maxReceiveBufferBytes
 		this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
 		this.connectRetryBudgetMs = options.connectRetryBudgetMs ?? DEFAULT_CONNECT_RETRY_BUDGET_MS
 		this.connectRetryIntervalMs =
@@ -1322,6 +1398,14 @@ export class VsockAgentTransport {
 		)
 	}
 
+	private frameReader(streamLimit?: number): FrameReader {
+		const frameLimit =
+			streamLimit === undefined
+				? this.maxReceiveFrameBytes
+				: Math.min(streamLimit, this.maxReceiveFrameBytes ?? streamLimit)
+		return new FrameReader(frameLimit, this.maxReceiveBufferBytes)
+	}
+
 	/**
 	 * Hand one accepted reply to {@link VsockTransportOptions.onGuestReply},
 	 * and never let the listener's failure reach the caller.
@@ -1369,7 +1453,7 @@ export class VsockAgentTransport {
 		this.assertPreauthBudget(payload)
 		const socket = await this.dial(signal, ledger)
 		return await new Promise<T>((resolve, reject) => {
-			const reader = new FrameReader()
+			const reader = this.frameReader()
 			let settled = false
 			let response: T | undefined
 			let closeTimer: ReturnType<typeof setTimeout> | undefined
@@ -1453,8 +1537,8 @@ export class VsockAgentTransport {
 		const envelope = this.withCredential({ op: 'execute', body } satisfies AgentRequest)
 		const payload = JSON.stringify(envelope)
 		this.assertPreauthBudget(payload)
+		const acc = new ExecResultAccumulator(Date.now(), opts?.onOutput, opts?.maxOutputBytes)
 		const socket = await this.dial(signal, ledger)
-		const start = Date.now()
 		// The instant the request goes on the wire. The three execute
 		// sub-phases of {@link FirecrackerTransportTiming} are measured from
 		// here, so they answer "how long after the guest was asked" rather
@@ -1465,8 +1549,7 @@ export class VsockAgentTransport {
 		// measures the peer's close and not the whole round trip.
 		let terminatorAt = 0
 		return await new Promise<SandboxExecResult>((resolve, reject) => {
-			const reader = new FrameReader()
-			const acc = new ExecResultAccumulator(start, opts?.onOutput)
+			const reader = this.frameReader()
 			let settled = false
 			let terminated = false
 			let terminalResult: SandboxExecResult | undefined
@@ -1653,8 +1736,13 @@ export class VsockAgentTransport {
 		command: string,
 		argv: string[] | undefined,
 		opts: SandboxExecOptions | undefined,
-		context?: Pick<ExecRequest, 'stdin' | 'maxOutputBytes'>,
+		requested?: Pick<ExecRequest, 'stdin' | 'maxOutputBytes'>,
 	): Promise<SandboxExecResult> {
+		// Checked before a reservation is made: input that is not text or is over
+		// the bound is refused with nothing sent and nothing started.
+		const stdin = execStdinOf({ stdin: requested?.stdin ?? opts?.stdin })
+		const context: Pick<ExecRequest, 'stdin' | 'maxOutputBytes'> | undefined =
+			stdin === undefined ? requested : { ...requested, stdin }
 		const hook = this.onExecTiming
 		if (hook === undefined) {
 			return await new RemoteExecutionController(this.executionAdapter()).exec(
@@ -1783,7 +1871,7 @@ export class VsockAgentTransport {
 			return true
 		} catch (error) {
 			if (signal?.aborted) throw signal.reason
-			if (error instanceof RemoteProtocolError) throw error
+			if (error instanceof RemoteProtocolError || error instanceof SandboxLimitError) throw error
 			return false
 		}
 	}
@@ -1807,7 +1895,7 @@ export class VsockAgentTransport {
 				lastErr = new Error('healthz returned not-ok')
 			} catch (err) {
 				lastErr = err
-				if (err instanceof RemoteProtocolError) throw err
+				if (err instanceof RemoteProtocolError || err instanceof SandboxLimitError) throw err
 				if (err instanceof OperationDeadlineExpired) break
 			}
 			try {
@@ -2000,7 +2088,7 @@ export class VsockAgentTransport {
 		const socket = await this.dial(signal)
 		const observationTimeoutMs = Math.min(MAX_TIMER_DELAY_MS, options.observationTimeoutMs)
 		return await new Promise<void>((resolve, reject) => {
-			const reader = new FrameReader()
+			const reader = this.frameReader()
 			let settled = false
 			let terminated = false
 			let closeTimer: ReturnType<typeof setTimeout> | undefined
@@ -2192,7 +2280,7 @@ export class VsockAgentTransport {
 	 * caller asked for:
 	 *
 	 *  - **No options, guest advertises {@link READ_FILE_STREAM_FEATURE}** —
-	 *    served by {@link readFileStream} and concatenated here. Neither
+	 *    served by the file stream and copied into the result buffer. Neither
 	 *    side ever holds the base64 form or the JSON envelope whole, so the
 	 *    ~384 MiB ceiling (V8 refuses a string longer than `0x1fffffe8`
 	 *    characters, which is what a base64-encoded file of that size
@@ -2202,36 +2290,37 @@ export class VsockAgentTransport {
 	 *    {@link readFileStream} directly.
 	 *  - **No options, guest does not advertise it** — today's single
 	 *    whole-file reply, byte for byte, with today's ceiling.
-	 *  - **`offset` and `length`** — one ranged `read-file`: a single round
+	 *  - **`length` without `maxBytes`** — one ranged `read-file`: a single round
 	 *    trip for a single slice, which is the point of asking for one.
 	 *    `offset` WITHOUT `length` is an unbounded tail, so it goes through
 	 *    the stream instead; the guest refuses an uncapped range on
 	 *    `read-file` for exactly that reason.
 	 *
-	 * A ranged read against a guest that does not advertise the feature is
+	 * A bounded read uses the stream so size metadata can be checked before
+	 * allocating the result. A ranged or bounded read without the feature is
 	 * REFUSED with {@link AgentReadFileStreamUnsupportedError} rather than
 	 * downgraded: such an agent ignores `offset`/`length` and answers with
 	 * the whole file, which the caller would read as its slice.
 	 */
 	async readFile(path: string, options?: SandboxReadFileOptions): Promise<Buffer> {
-		const signal = options?.signal
-		const { offset, length } = options ?? {}
+		const { offset, length, maxBytes, signal } = options ?? {}
+		validateReadFileLimit(maxBytes)
 		if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
 			throw new Error('readFile: offset must be a non-negative safe integer')
 		}
 		if (length !== undefined && (!Number.isSafeInteger(length) || length < 0)) {
 			throw new Error('readFile: length must be a non-negative safe integer')
 		}
-		const ranged = offset !== undefined || length !== undefined
+		const ranged = offset !== undefined || length !== undefined || maxBytes !== undefined
 		if (!(await this.guestSupportsReadFileStream(signal))) {
 			if (ranged) {
 				throw new AgentReadFileStreamUnsupportedError(
-					`read-file: this guest does not advertise the '${READ_FILE_STREAM_FEATURE}' healthz feature, so it would ignore offset/length and answer with the whole file. Rebuild the guest image from this Namzu release, or read the file whole.`,
+					`read-file: this guest does not advertise the '${READ_FILE_STREAM_FEATURE}' healthz feature, so it cannot safely serve a ranged or bounded read. Rebuild the guest image from this Namzu release, or read the file whole.`,
 				)
 			}
 			return await this.readFileWhole(path, signal)
 		}
-		if (length !== undefined) {
+		if (length !== undefined && maxBytes === undefined) {
 			return await this.readFileRange(path, offset ?? 0, length, signal)
 		}
 		// Copied into ONE buffer sized from the guest's `meta` frame rather
@@ -2245,24 +2334,6 @@ export class VsockAgentTransport {
 		let out: Buffer | undefined
 		let at = 0
 		for await (const chunk of this.readFileFrames(path, options, (meta) => {
-			// The one guest-supplied number this side turns into an
-			// allocation, so it is the one worth bounding. The guest derives
-			// `length` and `sizeBytes` from the same `stat` and never
-			// announces more of a file than the file has, so a `length` past
-			// `sizeBytes` is a guest this host should not be sizing a buffer
-			// from. `allocUnsafe` would refuse the extreme values on its own;
-			// this makes the refusal name what was wrong with the frame.
-			if (
-				!Number.isSafeInteger(meta.sizeBytes) ||
-				meta.sizeBytes < 0 ||
-				!Number.isSafeInteger(meta.length) ||
-				meta.length < 0 ||
-				meta.length > meta.sizeBytes
-			) {
-				throw new Error(
-					`vsock transport: read-file-stream announced ${meta.length} bytes of a ${meta.sizeBytes}-byte file`,
-				)
-			}
 			out = Buffer.allocUnsafe(meta.length)
 		})) {
 			if (out === undefined) {
@@ -2358,8 +2429,9 @@ export class VsockAgentTransport {
 		options?: SandboxReadFileOptions,
 		onMeta?: (meta: { sizeBytes: number; offset: number; length: number }) => void,
 	): AsyncGenerator<Buffer, void, undefined> {
-		const signal = options?.signal
+		const { signal, maxBytes } = options ?? {}
 		signal?.throwIfAborted()
+		validateReadFileLimit(maxBytes)
 		if (!(await this.guestSupportsReadFileStream(signal))) {
 			throw new AgentReadFileStreamUnsupportedError(
 				`read-file-stream: this guest does not advertise the '${READ_FILE_STREAM_FEATURE}' healthz feature, so it has no streamed read at all. Rebuild the guest image from this Namzu release, or use readFile for a file small enough to cross the wire in one frame.`,
@@ -2402,7 +2474,7 @@ export class VsockAgentTransport {
 				),
 			),
 		)
-		const reader = new FrameReader()
+		const reader = this.frameReader()
 		let terminated = false
 
 		const onAbort = (): void => fail(signalError(signal))
@@ -2413,93 +2485,109 @@ export class VsockAgentTransport {
 			// consumer will ever pull from.
 			if (failure) return
 			idle.bump()
-			let frames: string[]
 			try {
-				frames = reader.push(chunk)
+				for (const frameBody of reader.read(chunk)) {
+					if (terminated) {
+						fail(new Error('vsock transport: read-file-stream emitted data after its terminator'))
+						return
+					}
+					if (frameBody.length === 0) {
+						terminated = true
+						continue
+					}
+					const event = JSON.parse(frameBody) as ReadFileStreamEvent
+					if (event.type === 'meta') {
+						if (meta !== undefined) {
+							fail(new Error('vsock transport: read-file-stream sent a second meta frame'))
+							return
+						}
+						meta = { sizeBytes: event.sizeBytes, offset: event.offset, length: event.length }
+						if (
+							!Number.isSafeInteger(event.sizeBytes) ||
+							event.sizeBytes < 0 ||
+							!Number.isSafeInteger(event.length) ||
+							event.length < 0 ||
+							event.length > event.sizeBytes
+						) {
+							throw new Error('vsock transport: read-file-stream sent invalid size metadata')
+						}
+						declared = event.length
+						if (maxBytes !== undefined) {
+							const offset = options?.offset ?? 0
+							const rest = Math.max(0, event.sizeBytes - offset)
+							const expected = Math.min(rest, options?.length ?? rest)
+							const actual = Math.max(expected, declared)
+							if (actual > maxBytes) {
+								throw new SandboxLimitError('read-file', maxBytes, actual)
+							}
+							if (event.offset !== offset || declared !== expected) {
+								throw new Error(
+									'vsock transport: read-file-stream sent inconsistent slice metadata',
+								)
+							}
+						}
+						onMeta?.(meta)
+						continue
+					}
+					if (event.type === 'data') {
+						if (meta === undefined) {
+							fail(new Error('vsock transport: read-file-stream sent data before its meta frame'))
+							return
+						}
+						if (maxBytes !== undefined) {
+							const actual = received + Buffer.byteLength(event.data, 'base64')
+							if (actual > maxBytes) {
+								fail(new SandboxLimitError('read-file', maxBytes, actual))
+								return
+							}
+						}
+						const bytes = Buffer.from(event.data, 'base64')
+						received += bytes.byteLength
+						queue.push(bytes)
+						queuedBytes += bytes.byteLength
+						if (!paused && queuedBytes >= READ_FILE_STREAM_HIGH_WATER_BYTES) {
+							paused = true
+							socket.pause()
+							// The idle timer guards a guest that went silent, and
+							// while WE are the reason it is silent it would be
+							// measuring the consumer instead. A host draining a
+							// gigabyte onto slow storage must not have its stream
+							// torn down for reading carefully.
+							idle.clear()
+						}
+						notify()
+						continue
+					}
+					if (event.type === 'end') {
+						// The guest counts what it sent; this side counts what it
+						// decoded. A mismatch is a lost or duplicated frame, and a
+						// truncated file handed back as a whole one is exactly the
+						// silent corruption a streamed read must not introduce.
+						if (event.bytesSent !== received) {
+							fail(
+								new Error(
+									`vsock transport: read-file-stream declared ${event.bytesSent} bytes and delivered ${received}`,
+								),
+							)
+							return
+						}
+						if (declared !== undefined && received !== declared) {
+							fail(
+								new Error(
+									`vsock transport: read-file-stream announced ${declared} bytes and delivered ${received}`,
+								),
+							)
+							return
+						}
+						ended = true
+						notify()
+						continue
+					}
+					fail(new Error(event.error))
+					return
+				}
 			} catch (err) {
 				fail(err instanceof Error ? err : new Error(String(err)))
-				return
-			}
-			for (const frameBody of frames) {
-				if (terminated) {
-					fail(new Error('vsock transport: read-file-stream emitted data after its terminator'))
-					return
-				}
-				if (frameBody.length === 0) {
-					terminated = true
-					continue
-				}
-				let event: ReadFileStreamEvent
-				try {
-					event = JSON.parse(frameBody) as ReadFileStreamEvent
-				} catch (err) {
-					fail(err instanceof Error ? err : new Error(String(err)))
-					return
-				}
-				if (event.type === 'meta') {
-					if (meta !== undefined) {
-						fail(new Error('vsock transport: read-file-stream sent a second meta frame'))
-						return
-					}
-					meta = { sizeBytes: event.sizeBytes, offset: event.offset, length: event.length }
-					declared = event.length
-					try {
-						onMeta?.(meta)
-					} catch (err) {
-						fail(err instanceof Error ? err : new Error(String(err)))
-						return
-					}
-					continue
-				}
-				if (event.type === 'data') {
-					if (meta === undefined) {
-						fail(new Error('vsock transport: read-file-stream sent data before its meta frame'))
-						return
-					}
-					const bytes = Buffer.from(event.data, 'base64')
-					received += bytes.byteLength
-					queue.push(bytes)
-					queuedBytes += bytes.byteLength
-					if (!paused && queuedBytes >= READ_FILE_STREAM_HIGH_WATER_BYTES) {
-						paused = true
-						socket.pause()
-						// The idle timer guards a guest that went silent, and
-						// while WE are the reason it is silent it would be
-						// measuring the consumer instead. A host draining a
-						// gigabyte onto slow storage must not have its stream
-						// torn down for reading carefully.
-						idle.clear()
-					}
-					notify()
-					continue
-				}
-				if (event.type === 'end') {
-					// The guest counts what it sent; this side counts what it
-					// decoded. A mismatch is a lost or duplicated frame, and a
-					// truncated file handed back as a whole one is exactly the
-					// silent corruption a streamed read must not introduce.
-					if (event.bytesSent !== received) {
-						fail(
-							new Error(
-								`vsock transport: read-file-stream declared ${event.bytesSent} bytes and delivered ${received}`,
-							),
-						)
-						return
-					}
-					if (declared !== undefined && received !== declared) {
-						fail(
-							new Error(
-								`vsock transport: read-file-stream announced ${declared} bytes and delivered ${received}`,
-							),
-						)
-						return
-					}
-					ended = true
-					notify()
-					continue
-				}
-				fail(new Error(event.error))
-				return
 			}
 		})
 		socket.once('error', (err) => fail(err))
@@ -2646,7 +2734,7 @@ export class VsockAgentTransport {
 
 		return await new Promise<AgentTerminalStream>((resolve, reject) => {
 			const KILL_GRACE_MS = 5_000
-			const reader = new FrameReader()
+			const reader = this.frameReader()
 			const listeners = new Set<(chunk: string) => void>()
 			const buffered: string[] = []
 			let bufferedBytes = 0
@@ -2861,6 +2949,259 @@ export class VsockAgentTransport {
 		)
 	}
 
+	/**
+	 * Start one process in the guest with its stdin and stdout as plain
+	 * pipes, over one framed connection that owns it: closing the connection
+	 * (this host going away, {@link AgentStdioStream.kill} then a drop) makes
+	 * the guest kill the whole process group. The guest must advertise
+	 * `guest-stdio`; an older agent is refused by name, before anything is
+	 * sent, so no process starts anywhere else instead.
+	 */
+	async openGuestStdio(options: AgentStdioOpenOptions): Promise<AgentStdioStream> {
+		options.signal?.throwIfAborted()
+		if (!(await this.guestFeatures(options.signal)).includes(GUEST_STDIO_FEATURE)) {
+			throw new AgentGuestStdioUnsupportedError(
+				`This guest agent does not advertise the '${GUEST_STDIO_FEATURE}' healthz feature, so it cannot start a process with interactive stdin and stdout. Nothing was started. Rebuild the sandbox image from this Namzu release.`,
+			)
+		}
+		const askedHeartbeatMs = this.heartbeatMs
+		const request: StdioOpenRequest = {
+			command: options.command,
+			...(options.args !== undefined ? { args: options.args } : {}),
+			...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+			...(options.env !== undefined ? { env: { ...options.env } } : {}),
+			...(askedHeartbeatMs !== undefined ? { heartbeatMs: askedHeartbeatMs } : {}),
+		}
+		const openPayload = JSON.stringify(this.withCredential({ op: 'stdio', body: request }))
+		this.assertPreauthBudget(openPayload)
+		const socket = await this.dial(options.signal)
+		return await new Promise<AgentStdioStream>((resolve, reject) => {
+			const reader = this.frameReader(GUEST_STDIO_MAX_FRAME_BYTES)
+			let ready = false
+			let settled = false
+			let nextWriteId = 0
+			// Ids whose `input` frame went out and whose caller then gave up. The
+			// guest still answers each of them; that late reply is expected and is
+			// dropped, not treated as an acknowledgement nobody asked for. Never
+			// evicted: the bound is on `writes` plus this set together, enforced when
+			// a write starts, so a guest that never answers cannot grow it.
+			const abandoned = new Set<number>()
+			let liveness: StreamLiveness | undefined
+			const writes = new Map<
+				number,
+				{ resolve(): void; reject(error: Error): void; bytes: number }
+			>()
+			let resolveExit!: (event: {
+				exitCode: number
+				signal?: number
+				groupConfirmed: boolean
+			}) => void
+			let rejectExit!: (error: Error) => void
+			const exited = new Promise<{ exitCode: number; signal?: number; groupConfirmed: boolean }>(
+				(done, fail) => {
+					resolveExit = done
+					rejectExit = fail
+				},
+			)
+			// A caller that only reads output may never look at `exited`.
+			void exited.catch(() => undefined)
+			const idle = new IdleTimer(this.readIdleTimeoutMs, () => {
+				finish(
+					new Error(`vsock transport: stdio read idle timeout after ${this.readIdleTimeoutMs}ms`),
+				)
+			})
+			const finish = (
+				error: Error | null,
+				exit?: { exitCode: number; signal?: number; groupConfirmed: boolean },
+			) => {
+				if (settled) return
+				settled = true
+				idle.clear()
+				liveness?.stop()
+				socket.destroy()
+				const lost =
+					error ??
+					new Error('vsock transport: stdio stream closed before the process reported its exit')
+				for (const pendingWrite of writes.values()) pendingWrite.reject(lost)
+				writes.clear()
+				abandoned.clear()
+				if (exit !== undefined) resolveExit(exit)
+				else rejectExit(lost)
+				if (!ready) reject(lost)
+			}
+			const send = (event: StdioInputEvent) => {
+				if (settled) return
+				socket.write(frame(JSON.stringify(event)))
+			}
+			const stream: AgentStdioStream = {
+				pause: () => {
+					if (!settled) socket.pause()
+				},
+				resume: () => {
+					if (!settled) socket.resume()
+				},
+				async write(data, signal) {
+					signal?.throwIfAborted()
+					if (data.length > GUEST_STDIO_MAX_WRITE_BYTES) {
+						throw new Error(
+							`vsock transport: a stdio write is limited to ${GUEST_STDIO_MAX_WRITE_BYTES} bytes; split the byte stream`,
+						)
+					}
+					if (settled) throw new Error('vsock transport: the stdio stream has ended')
+					if (writes.size + abandoned.size >= STDIN_WRITES_IN_FLIGHT_MAX) {
+						throw new Error(
+							`vsock transport: ${STDIN_WRITES_IN_FLIGHT_MAX} stdin writes are still unanswered by the guest; wait for them before writing more`,
+						)
+					}
+					const id = nextWriteId++
+					await new Promise<void>((done, fail) => {
+						const onAbort = () => {
+							if (writes.delete(id)) abandoned.add(id)
+							fail(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
+						}
+						writes.set(id, {
+							bytes: data.length,
+							resolve: () => {
+								signal?.removeEventListener('abort', onAbort)
+								done()
+							},
+							reject: (error) => {
+								signal?.removeEventListener('abort', onAbort)
+								fail(error)
+							},
+						})
+						signal?.addEventListener('abort', onAbort, { once: true })
+						send({ type: 'input', id, data: Buffer.from(data).toString('base64') })
+					})
+				},
+				kill(signal) {
+					send({ type: 'kill', ...(signal !== undefined ? { signal } : {}) })
+				},
+				destroy: () => finish(new Error('vsock transport: stdio connection released by the host')),
+				exited,
+			}
+			const onAbortOpen = () => finish(new Error('vsock transport: stdio open aborted'))
+			if (options.signal) options.signal.addEventListener('abort', onAbortOpen, { once: true })
+			socket.on('data', (chunk: Buffer) => {
+				if (!ready) idle.bump()
+				liveness?.bump()
+				let payloads: string[]
+				try {
+					payloads = reader.push(chunk)
+				} catch (err) {
+					finish(err instanceof Error ? err : new Error(String(err)))
+					return
+				}
+				for (const payload of payloads) {
+					if (payload.length === 0) continue
+					let event: StdioOutputEvent
+					try {
+						event = JSON.parse(payload) as StdioOutputEvent
+					} catch (err) {
+						finish(err instanceof Error ? err : new Error(String(err)))
+						return
+					}
+					if (event === null || typeof event !== 'object') {
+						finish(new Error('vsock transport: stdio frame is not an object'))
+						return
+					}
+					if (event.type === 'ready') {
+						if (ready) continue
+						ready = true
+						this.observeGuestReply(event)
+						idle.clear()
+						options.signal?.removeEventListener('abort', onAbortOpen)
+						const beat = negotiatedHeartbeatMs(askedHeartbeatMs, event.heartbeatMs)
+						if (beat !== undefined) {
+							liveness = new StreamLiveness(
+								beat,
+								() => send({ type: 'heartbeat' }),
+								() =>
+									finish(
+										new Error(
+											`vsock transport: stdio peer sent nothing for ${beat * STREAM_HEARTBEAT_MISS_LIMIT}ms and is treated as gone`,
+										),
+									),
+							)
+						}
+						resolve(stream)
+						continue
+					}
+					if (!ready) {
+						// A refusal before ready arrives as `{ type: 'error' }`, or as the
+						// bare `{ ok: false, error }` a pinned or fenced agent answers with.
+						const refusal = (event as { error?: unknown }).error
+						finish(
+							new Error(
+								typeof refusal === 'string'
+									? refusal
+									: 'vsock transport: stdio stream spoke before it was ready',
+							),
+						)
+						return
+					}
+					if (event.type === 'heartbeat') continue
+					if (event.type === 'data') {
+						if (
+							(event.stream !== 'stdout' && event.stream !== 'stderr') ||
+							typeof event.data !== 'string' ||
+							event.data.length > GUEST_STDIO_MAX_FRAME_BYTES
+						) {
+							finish(new Error('vsock transport: invalid stdio data frame'))
+							return
+						}
+						const bytes = Buffer.from(event.data, 'base64')
+						if (bytes.toString('base64') !== event.data) {
+							finish(new Error('vsock transport: stdio data frame is not canonical base64'))
+							return
+						}
+						options.onOutput(event.stream, bytes)
+						continue
+					}
+					if (event.type === 'input-ack' || event.type === 'input-error') {
+						if (typeof event.id !== 'number' || !Number.isInteger(event.id)) {
+							finish(
+								new Error('vsock transport: stdio sent a write acknowledgement without a valid id'),
+							)
+							return
+						}
+						const pendingWrite = writes.get(event.id)
+						if (!pendingWrite) {
+							// A reply to a write the host sent and then abandoned (its
+							// request was cancelled) is late, not wrong.
+							if (abandoned.delete(event.id)) continue
+							finish(new Error('vsock transport: stdio acknowledged a write that was not pending'))
+							return
+						}
+						writes.delete(event.id)
+						if (event.type === 'input-ack' && event.bytes === pendingWrite.bytes)
+							pendingWrite.resolve()
+						else pendingWrite.reject(new Error('The guest did not confirm the stdin write.'))
+						continue
+					}
+					if (event.type === 'exit') {
+						finish(null, {
+							exitCode: event.exitCode,
+							...(event.signal !== undefined ? { signal: event.signal } : {}),
+							groupConfirmed: event.groupConfirmed === true,
+						})
+						return
+					}
+					finish(
+						new Error(
+							event.type === 'error' ? event.error : 'vsock transport: unknown stdio frame',
+						),
+					)
+					return
+				}
+			})
+			socket.once('error', (err) => finish(err))
+			socket.once('close', () => finish(null))
+			idle.bump()
+			socket.write(frame(openPayload))
+		})
+	}
+
 	/** Open one TCP stream to a service listening on guest loopback. */
 	async openTcpConnection(options: SandboxTcpConnectOptions): Promise<SandboxTcpConnection> {
 		if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65_535) {
@@ -2884,7 +3225,7 @@ export class VsockAgentTransport {
 		const socket = await this.dial()
 
 		return await new Promise<SandboxTcpConnection>((resolve, reject) => {
-			const reader = new FrameReader()
+			const reader = this.frameReader()
 			const listeners = new Set<(chunk: Uint8Array) => void>()
 			const buffered: Buffer[] = []
 			let bufferedBytes = 0

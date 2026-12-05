@@ -57,6 +57,7 @@ export interface ConversationActionCapabilities {
 	rename: boolean
 	pin: boolean
 	fork: boolean
+	sideChat?: boolean
 	markdown: boolean
 	copy: boolean
 	archive: boolean
@@ -140,26 +141,32 @@ export function conversationActionGroups(
 				icon: input.unread ? 'mark-read' : 'mark-unread',
 			})
 		groups.push(first)
+		const sideActions: ConversationActionEntry[] = []
+		if (namzu && input.can.sideChat)
+			sideActions.push({
+				id: 'side-chat',
+				label: 'New side chat',
+				icon: 'side-chat',
+				...(input.loaded === false ? { reason: OPEN_FIRST } : {}),
+			})
 		if (namzu && input.can.fork) {
 			const reason = forkBlockedReason(input)
-			groups.push([
-				{ id: 'side-chat', label: 'New side chat', icon: 'side-chat', reason },
-				{
-					id: 'fork',
-					label: 'Fork',
-					icon: 'fork',
-					reason,
-					children: [
-						{
-							id: 'fork',
-							label: 'Into a new conversation',
-							icon: 'fork',
-							reason,
-						},
-					],
-				},
-			])
+			sideActions.push({
+				id: 'fork',
+				label: 'Fork',
+				icon: 'fork',
+				reason,
+				children: [
+					{
+						id: 'fork',
+						label: 'Into a new conversation',
+						icon: 'fork',
+						reason,
+					},
+				],
+			})
 		}
+		groups.push(sideActions)
 		if (input.can.copy) {
 			const children: ConversationActionEntry[] = [
 				{

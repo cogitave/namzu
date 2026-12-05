@@ -448,7 +448,10 @@ describe('what a person is told to run', () => {
 				'linux',
 			),
 		).toBe('pnpm add --global @namzu/cli@2.0.0')
-		expect(manualUpdateCommand({ kind: 'unknown', root: '/x' }, '2.0.0', 'linux')).toBeNull()
+		expect(manualUpdateCommand({ kind: 'unknown', root: '/x' }, '2.0.0', 'linux')).toBe(
+			'npm install --global @namzu/cli@2.0.0',
+		)
+		expect(manualUpdateCommand({ kind: 'development', root: '/x' }, '2.0.0', 'linux')).toBeNull()
 	})
 
 	it('names the cause from what the installer printed', () => {

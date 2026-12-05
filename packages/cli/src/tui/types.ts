@@ -272,6 +272,8 @@ export interface TuiContext {
 	 * they declared has to be there whichever way they started namzu.
 	 */
 	readonly mcpServers?: McpServersConfig
+	/** Project tools are excluded by --strict-mcp-config. */
+	readonly strictMcpConfig?: boolean
 	/** Executable plugins from the trusted, project-aware config. */
 	readonly plugins?: PluginConfig
 	/** See `NamzuCliConfig.skills`. */
@@ -317,6 +319,7 @@ export interface TuiContext {
 	readonly readBrowserWindows?: () => 'look' | 'ask' | 'act'
 	/** See `NamzuCliConfig.codeAnalysis`. */
 	readonly codeAnalysis?: CodeAnalysisConfig
+	readonly semanticSearch?: NamzuCliConfig['semanticSearch']
 	/** See `NamzuCliConfig.imageGeneration`. */
 	readonly imageGeneration?: ImageGenerationConfig
 	/** `imageGeneration.enabled` as the settings files say it now, read for every request. */

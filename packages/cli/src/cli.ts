@@ -8,13 +8,16 @@
  */
 
 import { resolve } from 'node:path'
+import { formatRefusal } from './commands/format-support.js'
 import { flushCompileCacheWhenIdle } from './compile-cache.js'
 import { applyPromptSettings, promptSettingsFromOptions } from './context/prompt-settings.js'
 import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
 import { Command, CommanderError, Option } from 'commander'
+import stringWidth from 'string-width'
 
+import { registerCompletion } from './commands/completion.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
 import {
 	acpCommand,
@@ -36,6 +39,7 @@ import {
 	githubCommand,
 	historyCommand,
 	hooksCommand,
+	indexCommand,
 	learnCommand,
 	learningCommand,
 	mcpCommand,
@@ -54,6 +58,7 @@ import {
 import { registerCommandOrLazy } from './commands/registry.js'
 import type { CommandContext } from './commands/types.js'
 import type { ConfigDebugSnapshot } from './config/debug.js'
+import { type ConfigFilePolicy, configFilePolicy } from './config/file-policy.js'
 import { hookSwitch } from './config/hook-layers.js'
 import type { LaunchSettingsLayer, loadConfigWithProvenance } from './config/load.js'
 import { positiveTokenCount, readModelLaunchEnvironment } from './config/model-environment.js'
@@ -185,7 +190,7 @@ function addLaunchOptions(command: Command): Command {
 		)
 		.option(
 			'--teams',
-			'Let the Agent tool start named teammates for this launch only (the same as the teams.enabled setting or NAMZU_TEAMS=1). Off in one-shot runs. NAMZU_TEAMS=0 still stops them.',
+			'Let the Agent tool start named teammates for this launch only (the same as the teams.enabled setting or NAMZU_TEAMS=1). In exec and print mode they run when the permission rules of the run allow the team tools; nobody is asked, the rules decide. NAMZU_TEAMS=0 still stops them.',
 		)
 		.option(
 			'--debug-file <path>',
@@ -411,7 +416,19 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// Required by Commander 14 so subcommands (doctor) can opt into
 		// passThroughOptions for unparsed argument forwarding.
 		.hook('preAction', async (command, action) => {
+			if (action === completionCommand) return
 			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
+			// A command that prints text only does not take `--format json|yaml`
+			// quietly: it is refused here, before it runs.
+			const requested = program.opts<{ format?: string }>().format
+			const refusal = formatRefusal(
+				action.name(),
+				!asksForHelp(helpArgv) && requested !== undefined && isFormatName(requested)
+					? requested
+					: undefined,
+			)
+			if (refusal !== undefined)
+				program.error(refusal, { exitCode: EX_USAGE, code: 'commander.invalidArgument' })
 			// `namzu resume <flags>`: the launch options given after the subcommand
 			// are folded into the root's, which is where the launch reads them. A
 			// flag given on both sides is not an error: the one after `resume`
@@ -444,12 +461,26 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				settings?: string
 				debugFile?: string
 			}>()
-			const layers = runtime().launchLayersFor(launchValues)
-			if ('error' in layers)
+			if (action.name() === 'exec' && !asksForHelp(helpArgv)) {
+				try {
+					const { strictConfig, ignoreUserConfig } = runtime().parseExecFlags(action.args)
+					execConfig.strictConfig = strictConfig
+					execConfig.ignoreUserConfig = ignoreUserConfig
+				} catch {
+					// The exec handler reports argument errors in the requested output mode.
+				}
+			}
+			const layers = runtime().launchLayersFor({ ...launchValues, ...execConfig })
+			if ('error' in layers) {
+				if (execConfig.strictConfig)
+					throw new rt.ConfigLoadError(launchValues.settings ?? '--settings', layers.error, {
+						complete: true,
+					})
 				return command.error(layers.error, {
 					exitCode: EX_USAGE,
 					code: 'commander.invalidArgument',
 				})
+			}
 			launchLayers = layers.layers
 			if (launchValues.debugFile !== undefined) {
 				try {
@@ -570,6 +601,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						worktreeNotice,
 					)
 				} catch (cause) {
+					if (
+						execConfig.strictConfig &&
+						(cause instanceof rt.ConfigLoadError || cause instanceof rt.ConfigValueError)
+					)
+						throw cause
 					command.error(cause instanceof Error ? cause.message : String(cause), {
 						exitCode: EX_USAGE,
 						code: 'commander.invalidArgument',
@@ -585,6 +621,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			}
 		})
 		.enablePositionalOptions(true)
+		.configureHelp({ displayWidth: stringWidth })
 		.exitOverride()
 		.showHelpAfterError(false)
 		.configureOutput({
@@ -594,6 +631,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 
 	addLaunchOptions(program)
 
+	// Set once the command line is final: `exec --json` writes NDJSON on stderr
+	// from its first record, so the log format is settled before any boot record.
+	let execJsonRun = false
 	const buildContext = (
 		load: () => ReturnType<typeof loadConfigWithProvenance>,
 	): ResolvedCommandContext => {
@@ -657,7 +697,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				verbose: globalOpts.verbose,
 				quiet: globalOpts.quiet,
 			}),
-			format: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
+			format: execJsonRun
+				? 'json'
+				: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
 		}
 		return {
 			formatter: createFormatter(format, { quiet }),
@@ -672,6 +714,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	/** The worktree `-p`/`exec --worktree` ran in, and the folder to go back to. */
 	let printWorktree: import('./integrations/worktrees/launch.js').LaunchWorktree | undefined
 	let printCwdBefore: string | undefined
+	const execConfig: ConfigFilePolicy = {}
 	let launchLayers: readonly LaunchSettingsLayer[] = []
 	const selectedConfigOpts = (
 		cwd?: string,
@@ -821,6 +864,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		providersCommand,
 		updateCommand,
 		serveCommand,
+		indexCommand,
 		stateCommand,
 		scheduleCommand,
 		browserCommand,
@@ -832,6 +876,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				def === learnCommand || def === learningCommand
 					? getLearningContext
 					: def === stateCommand ||
+							def === indexCommand ||
 							def === worktreeCommand ||
 							def === mcpCommand ||
 							def === archiveCommand ||
@@ -1203,6 +1248,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					},
 					...(launchOpts.addDir?.length ? { additionalDirectories: launchOpts.addDir } : {}),
 					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
+					...(launchOpts.strictMcpConfig ? { strictMcpConfig: true } : {}),
 				})
 				const additionalDirectories = sessionOptions.additionalDirectories
 				const fullPlanResult = permissionPlanFor(resolvedCtx.config)
@@ -1243,6 +1289,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(conversationId ? { initialConversationId: conversationId } : {}),
 					...(openResumePicker ? { openResumePicker } : {}),
 					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
+					...(launchOpts.strictMcpConfig ? { strictMcpConfig: true } : {}),
 					...(resolvedCtx.config.disableMcpSkills === true ? { disableMcpSkills: true } : {}),
 					...(resolvedCtx.config.plugins ? { plugins: resolvedCtx.config.plugins } : {}),
 					...(resolvedCtx.config.skills ? { skills: resolvedCtx.config.skills } : {}),
@@ -1310,6 +1357,9 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(resolvedCtx.config.respectGitignore === false ? { respectGitignore: false } : {}),
 					...(resolvedCtx.config.sandbox ? { sandbox: resolvedCtx.config.sandbox } : {}),
 					...(resolvedCtx.config.decision ? { decision: resolvedCtx.config.decision } : {}),
+					...(resolvedCtx.config.semanticSearch
+						? { semanticSearch: resolvedCtx.config.semanticSearch }
+						: {}),
 					...(resolvedCtx.config.codeAnalysis
 						? { codeAnalysis: resolvedCtx.config.codeAnalysis }
 						: {}),
@@ -1433,6 +1483,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		.argument('[command]')
 		.argument('[action...]')
 
+	const completionCommand = registerCompletion(program)
+
 	// Default behavior when `namzu` is invoked with no subcommand: launch
 	// the TUI (M3). When stdout is not a TTY (tests, pipes, CI), print a
 	// one-line marker instead so the binary stays scriptable and our test
@@ -1466,6 +1518,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		const hoisted = hoistExecLaunchFlags(program, argv.slice(2))
 		if (hoisted !== undefined) argv = [...argv.slice(0, 2), ...hoisted]
 	}
+
+	execJsonRun = runsExecJson(program, argv.slice(2))
 
 	try {
 		// `namzu help [command] [action...]` prints what `namzu <command> [action...]
@@ -1504,7 +1558,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				code: 'commander.unknownCommand',
 			})
 		}
-		await program.parseAsync(argv, { from: 'node' })
+		await configFilePolicy.run(execConfig, () => program.parseAsync(argv, { from: 'node' }))
 		return exitCode
 	} catch (err) {
 		if (err instanceof CommanderError) {
@@ -1658,6 +1712,24 @@ export function hoistExecLaunchFlags(
 	}
 	if (moved.length === 0 && carried.length === 0) return undefined
 	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
+}
+
+/**
+ * True when the command line is `exec` in its event-stream mode (`--json` or
+ * `--output-format stream-json`): stderr is then NDJSON from the first record.
+ */
+function runsExecJson(program: Command, args: readonly string[]): boolean {
+	const end = args.indexOf('--')
+	const head = end === -1 ? args : args.slice(0, end)
+	const at = firstRootOperandIndex(program, head)
+	if (at === undefined || head[at] !== 'exec') return false
+	const rest = head.slice(at + 1)
+	return rest.some(
+		(arg, i) =>
+			arg === '--json' ||
+			arg === '--output-format=stream-json' ||
+			(arg === '--output-format' && rest[i + 1] === 'stream-json'),
+	)
 }
 
 function isCommandName(program: Command, name: string): boolean {

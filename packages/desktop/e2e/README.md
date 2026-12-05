@@ -48,6 +48,14 @@ It was run in WSL under Xvfb, not on the Windows side.
   auto-waiting `expect`, and the per-test timeout catches a real hang.
 - On failure the temp directory is kept and its path printed; `shots/failure.png`
   inside it is the screenshot.
+- **Documentation pictures are opt-in.** The flows that photograph states for a design review
+  (the files that used to write into `research/` or the temp folder on every run) take no picture
+  unless `NAMZU_E2E_PICTURES=1` is set; a picture can outlast the flow it documents on a loaded
+  machine, and a run must not rewrite tracked files. A file's own folder variable (for example
+  `ENGINE_SHOTS`, `NAMZU_UX_OUT`) still works and turns pictures on for that run. The helpers are
+  `picture`, `pictureDir` and `pictureFromBase64` in `harness.mjs`. The failure picture and any
+  picture a test reads or asserts on never go through them. After a run with the switch on, restore
+  tracked folders with `git checkout -- research/`.
 
 ## Logged errors fail a flow
 
@@ -66,7 +74,7 @@ its own error and the lines are printed beside it. The allow-list is one file wi
 for a line that is correct behaviour of the code under test. `dispose(world, { allow })` takes a list for a single flow
 that provokes an error on purpose. `log-check.test.mjs` plants an error and checks that it is caught.
 
-CI runs it on every pull request: the `desktop-e2e` job in `.github/workflows/ci.yml` builds the workspace, installs `xvfb` and the Electron runtime libraries, and runs four shards (`--test-shard=N/4`) side by side. A failed shard uploads the kept temp folders (`/tmp/namzu-e2e-*`, with `shots/failure.png`). `release.yml` exempts it by name in `check-workflow-gate-parity.mjs`: a direct push still runs every other gate. **Quarantine.** The suite was not in CI for a long time and drifted from the app: when it first ran there, 59 of its 100 files (60 with one that proved flaky) had at least one red flow (149 of 466 flows; a renamed label, a moved control, a changed measure), and two files left a window open and hung. Those files are listed in `quarantine.json` with the first thing each waited for, and `run-suite.mjs` skips them, so the gate is green on the files that pass and a regression in one of those fails the pull request. Fix a quarantined file at its cause, then delete its entry (`node e2e/run-suite.mjs --quarantined` runs only the listed files). The list only shrinks: do not add a file to it to get a branch green. Run one shard locally the same way: `pnpm --filter @namzu/desktop test:e2e --test-shard=1/4`.
+CI runs it on every pull request: the `desktop-e2e` job in `.github/workflows/ci.yml` builds the workspace, installs `xvfb` and the Electron runtime libraries, and runs four shards (`--test-shard=N/4`) side by side. A failed shard uploads the kept temp folders (`/tmp/namzu-e2e-*`, with `shots/failure.png`). `release.yml` exempts it by name in `check-workflow-gate-parity.mjs`: a direct push still runs every other gate. **Quarantine.** The suite was not in CI for a long time and drifted from the app: when it first ran there, 59 of its 100 files (60 with one that proved flaky) had at least one red flow (149 of 466 flows; a renamed label, a moved control, a changed measure), and two files left a window open and hung. Those files are listed in `quarantine.json` with the first thing each waited for, and `run-suite.mjs` skips them, so the gate is green on the files that pass and a regression in one of those fails the pull request. Fix a quarantined file at its cause, then delete its entry (`node e2e/run-suite.mjs --quarantined` runs only the listed files). Every file has since been fixed and the list is empty. The list only shrinks: do not add a file to it to get a branch green. Run one shard locally the same way: `pnpm --filter @namzu/desktop test:e2e --test-shard=1/4`.
 
 ## Engine delivery on real engines
 

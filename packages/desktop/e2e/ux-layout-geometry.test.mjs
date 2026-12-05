@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ALLOWED } from "./log-allowlist.mjs";
-import { createWorld, dispose, enableTerminalDebug, expect, launch, openProject, repoRoot } from "./harness.mjs";
+import { createWorld, dispose, enableTerminalDebug, expect, launch, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261010/layout-geometry");
@@ -72,7 +72,7 @@ async function shots(w, name) {
 		for (const mode of ["dark", "light"]) {
 			await theme(w, mode);
 			await settled(w);
-			await w.page.screenshot({ path: join(SHOTS, `${name}-${width}-${mode}.png`) });
+			await picture(w.page, { path: join(SHOTS, `${name}-${width}-${mode}.png`) });
 		}
 	}
 	await theme(w, "dark");
@@ -229,6 +229,22 @@ async function assertContained(w, label) {
 		}),
 	);
 	assert.ok(!intersects(first, second), `${label}: the panes do not overlap`);
+	// Every button of a tab strip (new tab, more, terminal, overflow) lies inside its strip, so none of
+	// them is drawn under the pane buttons that follow the strip.
+	const spilled = await w.page.evaluate(() => {
+		const out = [];
+		for (const strip of document.querySelectorAll(".workspace-canvas-pane .conversation-tabs")) {
+			const box = strip.getBoundingClientRect();
+			for (const button of strip.querySelectorAll(".conversation-tab-controls button")) {
+				const r = button.getBoundingClientRect();
+				if (!r.width || !r.height) continue;
+				if (r.left < box.left - 0.5 || r.right > box.right + 0.5)
+					out.push(`${button.getAttribute("aria-label")} ${Math.round(r.left)}-${Math.round(r.right)} outside the strip ${Math.round(box.left)}-${Math.round(box.right)}`);
+			}
+		}
+		return out;
+	});
+	assert.deepEqual(spilled, [], `${label}: every strip button is inside its strip`);
 }
 
 flow("split panes share the width, or stack, and never push the window sideways", {}, async (w) => {
@@ -244,7 +260,7 @@ flow("split panes share the width, or stack, and never push the window sideways"
 			await sidebar(w, open);
 			await assertContained(w, `${width}px, sidebar ${open ? "open" : "closed"}`);
 			mkdirSync(SHOTS, { recursive: true });
-			await w.page.screenshot({ path: join(SHOTS, `split-${width}-sidebar-${open ? "open" : "closed"}-dark.png`) });
+			await picture(w.page, { path: join(SHOTS, `split-${width}-sidebar-${open ? "open" : "closed"}-dark.png`) });
 		}
 	}
 	// Below 768 px the sidebar is a drawer over the page; opening it moves nothing underneath.
@@ -252,7 +268,7 @@ flow("split panes share the width, or stack, and never push the window sideways"
 	await w.page.getByRole("button", { name: "Toggle sidebar" }).click();
 	await expect(w.page.locator("#namzu-sidebar.open")).toBeVisible({ timeout: T });
 	await assertContained(w, "760px, drawer open");
-	await w.page.screenshot({ path: join(SHOTS, "split-760-drawer-open-dark.png") });
+	await picture(w.page, { path: join(SHOTS, "split-760-drawer-open-dark.png") });
 	// Widening the window puts them side by side again.
 	await resize(w, 1280, 820);
 	await sidebar(w, false);
@@ -310,7 +326,7 @@ flow("a further split in stacked panes opens when the pane has room, and says so
 	assert.ok(!intersects(notice, canvas), "the notice shares no pixel with the panes and their tab strips");
 	assert.ok(plus.length > 0 && plus.every((item) => !intersects(item, notice)), "the + button is not under the notice");
 	await expect(alert.getByRole("button", { name: "Try again" })).toHaveCount(0);
-	await w.page.screenshot({ path: join(SHOTS, "window-notice-760-dark.png") });
+	await picture(w.page, { path: join(SHOTS, "window-notice-760-dark.png") });
 	const before = await w.page.locator(".workspace-canvas").boundingBox();
 	await alert.getByRole("button", { name: "Dismiss error" }).click();
 	await expect(alert).toHaveCount(0, { timeout: T });
@@ -440,7 +456,7 @@ flow("a pane's body never draws over a tab strip, at one, two and three stacked 
 		});
 		assert.ok(!heading.drawn || !heading.cutOff, `${panes} pane(s) at ${height}px: the welcome heading is not cut off`);
 		mkdirSync(SHOTS, { recursive: true });
-		await w.page.screenshot({ path: join(SHOTS, `stacked-${panes}-${height}-dark.png`) });
+		await picture(w.page, { path: join(SHOTS, `stacked-${panes}-${height}-dark.png`) });
 	};
 	for (const height of [700, 900]) await check(1, height);
 	await resize(w, 960, 1500);

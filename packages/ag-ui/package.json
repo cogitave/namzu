@@ -1,20 +1,20 @@
 {
 	"name": "@namzu/ag-ui",
-	"version": "5.0.1",
+	"version": "6.0.0",
 	"description": "AG-UI protocol adapter for the Namzu agent kernel: typed event streams and Fetch-compatible HTTP handling.",
 	"license": "FSL-1.1-MIT",
 	"engines": {
 		"node": ">=20.0.0"
 	},
 	"type": "module",
-	"homepage": "https://github.com/cogitave/namzu#readme",
+	"homepage": "https://github.com/bahadirarda/namzu#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/cogitave/namzu.git",
+		"url": "git+https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/ag-ui"
 	},
 	"bugs": {
-		"url": "https://github.com/cogitave/namzu/issues"
+		"url": "https://github.com/bahadirarda/namzu/issues"
 	},
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -57,7 +57,7 @@
 	},
 	"peerDependencies": {
 		"@namzu/sdk": ">=70.1.0",
-		"zod": "^4.1.0"
+		"zod": "^4.6.6"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",

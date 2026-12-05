@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { WorkingStateManager } from '../../../../compaction/manager.js'
 import { recordRestorable } from '../../../../compaction/restore.js'
-import { COMPACTION_HEADER } from '../../../../compaction/summary.js'
+import {
+	COMPACTION_HEADER,
+	COMPACTION_RESUME_NOTE,
+	COMPACTION_RESUME_NOTE_MAY_ASK,
+} from '../../../../compaction/summary.js'
 import { CompactionConfigSchema } from '../../../../config/runtime.js'
 import type { CompactionConfig } from '../../../../config/runtime.js'
 import type { Message } from '../../../../types/message/index.js'
@@ -14,7 +18,11 @@ import type { IterationContext } from './context.js'
  * back in front of it, and a host can add its own line.
  */
 
-function harness(options: { hostNote?: () => string | undefined | Promise<string | undefined> }) {
+function harness(options: {
+	hostNote?: () => string | undefined | Promise<string | undefined>
+	tools?: string[]
+	askWhenUnclear?: boolean
+}) {
 	const messages: Message[] = [
 		{ role: 'system', content: 'prompt', timestamp: 1 },
 		...Array.from({ length: 40 }, (_, i) => ({
@@ -36,7 +44,8 @@ function harness(options: { hostNote?: () => string | undefined | Promise<string
 		compactionConfig: config,
 		workingStateManager: manager,
 		turnConfig: { model: 'primary-model' },
-		tools: { listNames: () => [] },
+		tools: { listNames: () => options.tools ?? [] },
+		...(options.askWhenUnclear ? { compactionAskWhenUnclear: true } : {}),
 		recorder: {
 			id: '0b69064f-36a8-4ec0-87c8-5ec601789313',
 			messages,
@@ -141,5 +150,29 @@ describe('what comes back after a compaction', () => {
 		await runCompactionCheck(h.ctx, { force: true })
 
 		expect(summaryOf(h.ctx)).toContain(COMPACTION_HEADER)
+	})
+})
+
+describe('what an in-turn pass says about agents and how to resume', () => {
+	it('points at the tool that lists the agents when it is mounted', async () => {
+		const h = harness({ tools: ['create_task'] })
+		await runCompactionCheck(h.ctx, { force: true })
+		expect(summaryOf(h.ctx)).toContain('listed in the description of the create_task tool')
+	})
+
+	it('adds no agents pointer without that tool', async () => {
+		const h = harness({ tools: ['read'] })
+		await runCompactionCheck(h.ctx, { force: true })
+		expect(summaryOf(h.ctx)).not.toContain('### Agents available')
+	})
+
+	it('closes with the continue-directly wording, or the may-ask wording when the host asks', async () => {
+		const direct = harness({})
+		await runCompactionCheck(direct.ctx, { force: true })
+		expect(summaryOf(direct.ctx).endsWith(COMPACTION_RESUME_NOTE)).toBe(true)
+
+		const asking = harness({ askWhenUnclear: true })
+		await runCompactionCheck(asking.ctx, { force: true })
+		expect(summaryOf(asking.ctx).endsWith(COMPACTION_RESUME_NOTE_MAY_ASK)).toBe(true)
 	})
 })

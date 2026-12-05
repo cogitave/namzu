@@ -209,7 +209,7 @@ spec:
         'k8s:k8s-app' in e.matchLabels &&
         e.matchLabels['k8s:k8s-app'] == 'kube-dns') &&
         (!has(r.toPorts) || r.toPorts.all(p,
-        has(p.ports) && p.ports.all(q, q.port == '53'))))))
+        has(p.ports) && p.ports.all(q, q.port == '53' && !has(q.endPort)))))))
       message: >-
         every egress rule must be either toFQDNs or the kube-dns rule on port
         53; toCIDR, toCIDRSet, toEntities, toServices, toGroups, toNodes and

@@ -71,6 +71,87 @@ const summaryOf = (ctx: IterationContext): string =>
 	)
 
 describe('an automatic pass with a model set aside for the summary', () => {
+	it('compacts image-heavy history at the threshold and keeps the latest pixels', async () => {
+		const summary = new MockLLMProvider({ turns: [{ text: SUMMARY }] })
+		const { ctx } = harness(async () => ({ provider: summary, model: 'small-1' }), {
+			contextWindowTokens: 20_000,
+			triggerThreshold: 0.8,
+			keepRecentMessages: 6,
+			keepRecentTokens: 4_000,
+			clearToolResults: false,
+			precompute: false,
+		})
+		const pixels = 'a'.repeat(100_000)
+		const history: Message[] = Array.from({ length: 8 }, (_, i): Message[] => [
+			{
+				role: 'user',
+				content: 'Compare the screens.',
+				attachments: [{ data: pixels, mediaType: 'image/png' }],
+			},
+			{
+				role: 'assistant',
+				content: null,
+				toolCalls: [
+					{ id: `frame-${i}`, type: 'function', function: { name: 'screenshot', arguments: '{}' } },
+				],
+			},
+			{
+				role: 'tool',
+				toolCallId: `frame-${i}`,
+				content: Array.from({ length: 5 }, () => ({
+					type: 'image',
+					data: pixels,
+					mediaType: 'image/png',
+				})),
+			},
+		]).flat()
+		ctx.recorder.messages.splice(1, ctx.recorder.messages.length, ...history)
+		const emit = vi.fn()
+		Object.assign(ctx, { emitEvent: emit })
+
+		await runCompactionCheck(ctx)
+
+		expect(summary.requests).toHaveLength(1)
+		expect(JSON.stringify(summary.requests[0])).toContain('[image')
+		expect(JSON.stringify(summary.requests[0])).not.toContain(pixels)
+		const kept = JSON.stringify(ctx.recorder.messages)
+		expect(kept.includes('image omitted by compaction')).toBe(true)
+		expect(kept).toContain('screenshot')
+		expect(kept.includes(pixels)).toBe(true)
+		expect(kept.split(pixels).length - 1).toBeLessThanOrEqual(3)
+		expect(emit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: 'compaction_shed',
+				messages: expect.arrayContaining([history[2]]),
+			}),
+		)
+	})
+
+	it('reclaims images when the latest turn is the only safe exchange', async () => {
+		const route = vi.fn(async () => undefined)
+		const { ctx } = harness(route, {
+			contextWindowTokens: 8_000,
+			triggerThreshold: 0.8,
+			clearToolResults: false,
+			precompute: false,
+		})
+		const message: Message = {
+			role: 'user',
+			content: 'Compare these images.',
+			attachments: Array.from({ length: 20 }, () => ({ data: 'aaaa', mediaType: 'image/png' })),
+		}
+		ctx.recorder.messages.splice(1, ctx.recorder.messages.length, message)
+
+		await runCompactionCheck(ctx)
+
+		expect(route).not.toHaveBeenCalled()
+		const kept = ctx.recorder.messages[1]
+		expect(kept?.content).toContain('Compare these images.')
+		expect(kept?.content).toContain('image omitted by compaction')
+		expect(kept?.role === 'user' && kept.attachments?.length).toBeLessThan(8)
+		expect(message.attachments).toHaveLength(20)
+	})
+
 	it('uses its summary and charges the turn at that model’s price', async () => {
 		const small = new MockLLMProvider({
 			turns: [

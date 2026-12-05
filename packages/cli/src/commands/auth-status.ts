@@ -10,7 +10,8 @@
 
 import { hasApiCredential } from '../integrations/providers/access.js'
 import type { DetectedProvider, DetectionSource } from '../integrations/providers/discover.js'
-import { terminalDisplayText } from '../tui/terminal-display.js'
+import { EXPIRED_GOOGLE_SESSION_HINT } from '../integrations/providers/gemini-credentials.js'
+import { choiceDisplayWidth, wrapChoiceText } from '../tui/terminal-choice-text.js'
 
 export type AuthKind = 'subscription' | 'api-key' | 'environment'
 export type AuthState = 'usable' | 'expired'
@@ -75,10 +76,15 @@ export function authStatusRows(
 			continue
 		}
 		const expiresAt = d.oauth?.expiresAt ?? d.codex?.expiresAt
-		// A sign-in that carries a refresh token renews itself when it is next used.
+		// Borrowed Google sessions have their own renewal requirements.
 		const refreshes = d.oauth?.refreshToken !== undefined
 		const expired =
-			primary.kind === 'subscription' && expiresAt !== undefined && expiresAt <= now && !refreshes
+			d.source.kind === 'gemini-file'
+				? d.source.expired === true
+				: primary.kind === 'subscription' &&
+					expiresAt !== undefined &&
+					expiresAt <= now &&
+					!refreshes
 		rows.push({
 			provider: d.entry.id,
 			label: d.entry.label,
@@ -86,36 +92,68 @@ export function authStatusRows(
 			kind: primary.kind,
 			state: expired ? 'expired' : 'usable',
 		})
-		// Other places that also supply this provider. Only the kinds that do not
-		// expire are listed: for a sign-in the report has no expiry to check.
+		// Discovery records the health of borrowed Google sessions even when an
+		// API key takes precedence. Other alternate sign-ins have no expiry data.
 		for (const alt of d.alternatives) {
 			const described = describeSource(alt)
-			if (described === null || described.kind === 'subscription') continue
+			if (described === null || (described.kind === 'subscription' && alt.kind !== 'gemini-file'))
+				continue
 			rows.push({
 				provider: d.entry.id,
 				label: d.entry.label,
 				account: described.account,
 				kind: described.kind,
-				state: 'usable',
+				state: alt.kind === 'gemini-file' && alt.expired ? 'expired' : 'usable',
 			})
 		}
 	}
 	return rows
 }
 
-export function renderAuthStatus(rows: readonly AuthStatusRow[]): string {
+export function renderAuthStatus(rows: readonly AuthStatusRow[], columns = 84): string {
 	if (rows.length === 0) {
-		return 'No credentials found. Sign in with `namzu auth login claude` or `namzu auth login codex`, or set an API key such as ANTHROPIC_API_KEY.'
+		return wrapChoiceText(
+			'No credentials found. Sign in with `namzu auth login claude` or `namzu auth login codex`, or set an API key such as ANTHROPIC_API_KEY.',
+			columns,
+		).join('\n')
 	}
-	const one = (text: string) => terminalDisplayText(text).replace(/[\t\n\r]+/g, ' ')
 	const lines = ['Credentials:']
+	const providerWidth = Math.min(12, Math.max(1, Math.floor((columns - 12) / 4)))
+	const kindWidth = Math.min(22, Math.max(1, Math.floor((columns - 12) / 3)))
+	const accountWidth = Math.min(38, Math.max(1, columns - 12 - providerWidth - kindWidth))
+	const pad = (value: string, width: number) =>
+		value + ' '.repeat(width - choiceDisplayWidth(value))
 	for (const row of rows) {
+		if (columns < 20) {
+			lines.push(
+				...wrapChoiceText(
+					`${row.provider} ${KIND_TEXT[row.kind]} ${row.account} ${row.state}`,
+					columns,
+				),
+			)
+			continue
+		}
+		const providers = wrapChoiceText(row.provider, providerWidth)
+		const kinds = wrapChoiceText(KIND_TEXT[row.kind], kindWidth)
+		const accounts = wrapChoiceText(row.account, accountWidth)
+		const height = Math.max(providers.length, kinds.length, accounts.length)
+		for (let line = 0; line < height; line++) {
+			lines.push(
+				`  ${pad(providers[line] ?? '', providerWidth)} ${pad(kinds[line] ?? '', kindWidth)} ${pad(accounts[line] ?? '', accountWidth)} ${line === 0 ? row.state : ''}`.trimEnd(),
+			)
+		}
+	}
+	if (rows.some((row) => row.provider === 'google' && row.state === 'expired')) {
 		lines.push(
-			`  ${one(row.provider).padEnd(12)} ${one(KIND_TEXT[row.kind]).padEnd(22)} ${one(row.account).padEnd(38)} ${row.state}`,
+			'',
+			...wrapChoiceText(`Google credential expired. ${EXPIRED_GOOGLE_SESSION_HINT}`, columns),
 		)
 	}
-	if (rows.some((row) => row.state === 'expired')) {
-		lines.push('', 'An expired sign-in needs `namzu auth login <provider>` again.')
+	if (rows.some((row) => row.provider !== 'google' && row.state === 'expired')) {
+		lines.push(
+			'',
+			...wrapChoiceText('An expired sign-in needs `namzu auth login <provider>` again.', columns),
+		)
 	}
 	return lines.join('\n')
 }

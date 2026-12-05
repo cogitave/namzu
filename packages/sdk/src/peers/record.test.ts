@@ -190,4 +190,16 @@ describe('PeerRecordSchema', () => {
 			false,
 		)
 	})
+
+	it('a scheduled run is a record of kind run that names its job and run, and a reader keeps both', () => {
+		const run = { ...validRecord(), kind: 'run', jobName: 'nightly', runId: 'run-1' }
+		const parsed = PeerRecordReaderSchema.safeParse(run)
+		expect(parsed.success).toBe(true)
+		expect(parsed.success && parsed.data.jobName).toBe('nightly')
+		expect(PeerRecordSchema.safeParse(run).success).toBe(true)
+		// An earlier reader's list of kinds does not have it, so it skips the record rather than misreading it.
+		const earlier = ['tui', 'exec', 'resident', 'scheduled', 'cli', 'person', 'net']
+		expect(earlier.includes(run.kind)).toBe(false)
+		expect(PeerRecordReaderSchema.safeParse({ ...run, jobName: '' }).success).toBe(false)
+	})
 })

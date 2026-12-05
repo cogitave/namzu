@@ -1,5 +1,11 @@
 # @namzu/files
 
+## 1.1.3
+
+### Patch Changes
+
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+
 ## 1.1.2
 
 ### Patch Changes

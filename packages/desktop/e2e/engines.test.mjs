@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, openEngineView } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openEngineView, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/engines-20261009");
@@ -101,7 +101,7 @@ const alive = (pid) => {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 /** The model trigger is the composer's button that names the model (or, while one starts, says so). */
@@ -124,7 +124,10 @@ flow("choosing Codex says it is starting, then one process serves the list and t
 	// The engine popup has finished closing, so the picture shows the composer as it stays.
 	await expect(w.page.getByRole("radiogroup", { name: "Available engines" })).toBeHidden({ timeout: T });
 	await shot(w, "starting-codex");
-	assert.equal(started(w).length, 1, "the choice started the engine once");
+	// The trigger says "Starting" from the moment of the click; the engine process is spawned a few
+	// steps later (a conversation is made, then the choice reaches the host). The fake logs its start
+	// from inside that process, so the start is awaited as the event it is, not read off the screen.
+	await expect.poll(() => started(w).length, { timeout: T, message: "the choice started the engine once" }).toBe(1);
 	rmSync(join(w.control, "hold"));
 	await expect(trigger(w)).toHaveAccessibleName(/Fake Sol/, { timeout: T });
 	// Opening the picker again is not another start.

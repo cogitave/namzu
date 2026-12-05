@@ -1,7 +1,16 @@
 import { Menu } from '@base-ui/react/menu'
-import { type ReactNode, cloneElement, useEffect, useRef, useState } from 'react'
+import {
+	Fragment,
+	type ReactNode,
+	cloneElement,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from 'react'
 import { formatLineCount } from './changes-totals.js'
 import {
+	CheckIcon,
 	FileDiffIcon,
 	FileTextIcon,
 	GlobeIcon,
@@ -256,7 +265,7 @@ export interface PaneButtonsProps {
 	mac: boolean
 	disabled?: boolean
 	/** The conversation's own "…" menu, last in the row. */
-	more?: ReactNode
+	viewOptions: Omit<ViewOptionsProps, 'mac' | 'paneItems'>
 }
 
 /**
@@ -307,10 +316,16 @@ const ICONS = {
 	tasks: ListTodoIcon,
 } as const
 
-/**
- * Session | Terminal, Changes, Browser, Files, "…". Each one toggles its pane: pressed is a filled
- * rounded square behind the icon and means the pane is open; pressing again closes it.
- */
+const PANE_ORDER: readonly PaneKind[] = [
+	'session',
+	'terminal',
+	'changes',
+	'browser',
+	'files',
+	'tasks',
+]
+
+/** Session, Terminal, Changes, Browser, Files, Background tasks and View options. */
 export function PaneButtons({
 	open,
 	onToggle,
@@ -319,59 +334,93 @@ export function PaneButtons({
 	tasks,
 	mac,
 	disabled,
-	more,
+	viewOptions,
 }: PaneButtonsProps) {
-	const button = (kind: PaneKind) => {
-		const Icon = ICONS[kind]
+	const toolbar = useRef<HTMLDivElement>(null)
+	const [compact, setCompact] = useState(false)
+	useLayoutEffect(() => {
+		const bar = toolbar.current?.closest('.conversation-bar')
+		if (!bar) return
+		// Leave room for the title, its menu and kept drafts as well as the pane buttons.
+		const update = (width: number) => setCompact(width < 328)
+		update(bar.getBoundingClientRect().width)
+		const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width))
+		observer.observe(bar)
+		return () => observer.disconnect()
+	}, [])
+
+	const controls = PANE_ORDER.filter((kind) => kind !== 'tasks' || tasks?.show).map((kind) => {
 		const reason = unavailable?.[kind]
 		const name =
 			kind === 'changes'
 				? changesButtonLabel(changes.files, changes.added, changes.removed)
-				: kind === 'session'
-					? 'Session'
-					: kind === 'tasks'
-						? 'Background tasks'
-						: kind[0]?.toUpperCase() + kind.slice(1)
+				: kind === 'tasks'
+					? 'Background tasks'
+					: kind.charAt(0).toUpperCase() + kind.slice(1)
 		const running = kind === 'tasks' ? (tasks?.running ?? 0) : 0
-		return (
-			<PaneButtonTip
-				key={kind}
-				tip={reason ?? paneTooltip(kind, open[kind], mac)}
-				plain={Boolean(reason) || Boolean(disabled)}
-			>
-				<Button
-					type="button"
-					variant="ghost-muted"
-					size="icon-sm"
-					className="pane-button"
-					aria-label={running > 0 ? `${name}, ${running} running` : name}
-					aria-pressed={open[kind]}
-					disabled={disabled || Boolean(reason)}
-					data-pane-button={kind}
-					data-open={open[kind] || undefined}
-					data-testid={kind === 'session' ? 'session-panel-toggle' : undefined}
-					onClick={() => onToggle(kind)}
-				>
-					<Icon aria-hidden="true" />
-					{running > 0 && (
-						<span className="conversation-bar-count" aria-hidden="true">
-							{running}
-						</span>
-					)}
-				</Button>
-			</PaneButtonTip>
-		)
-	}
+		return {
+			kind,
+			reason,
+			running,
+			name: running > 0 ? `${name}, ${running} running` : name,
+			Icon: ICONS[kind],
+		}
+	})
 	return (
-		<div className="pane-buttons" role="toolbar" aria-label="Panes">
-			{button('session')}
-			<span className="pane-buttons-divider" aria-hidden="true" />
-			{button('terminal')}
-			{button('changes')}
-			{button('browser')}
-			{button('files')}
-			{tasks?.show && button('tasks')}
-			{more}
+		<div ref={toolbar} className="pane-buttons" role="toolbar" aria-label="Panes">
+			{!compact &&
+				controls.map(({ kind, reason, running, name, Icon }) => (
+					<Fragment key={kind}>
+						<PaneButtonTip
+							tip={reason ?? paneTooltip(kind, open[kind], mac)}
+							plain={Boolean(reason) || Boolean(disabled)}
+						>
+							<Button
+								type="button"
+								variant="ghost-muted"
+								size="icon-sm"
+								className="pane-button"
+								aria-label={name}
+								aria-pressed={open[kind]}
+								disabled={disabled || Boolean(reason)}
+								data-pane-button={kind}
+								data-open={open[kind] || undefined}
+								data-testid={kind === 'session' ? 'session-panel-toggle' : undefined}
+								onClick={() => onToggle(kind)}
+							>
+								<Icon aria-hidden="true" />
+								{running > 0 && (
+									<span className="conversation-bar-count" aria-hidden="true">
+										{running}
+									</span>
+								)}
+							</Button>
+						</PaneButtonTip>
+						{kind === 'session' && <span className="pane-buttons-divider" aria-hidden="true" />}
+					</Fragment>
+				))}
+			<ViewOptionsMenu
+				{...viewOptions}
+				mac={mac}
+				paneItems={
+					compact &&
+					controls.map(({ kind, reason, name, Icon }) => (
+						<Menu.CheckboxItem
+							key={kind}
+							className="conversation-actions-item"
+							checked={open[kind]}
+							disabled={disabled || Boolean(reason)}
+							title={reason}
+							closeOnClick
+							onCheckedChange={() => onToggle(kind)}
+						>
+							<Icon aria-hidden="true" />
+							<span className="conversation-actions-label">{name}</span>
+							<span aria-hidden="true">{open[kind] && <CheckIcon />}</span>
+						</Menu.CheckboxItem>
+					))
+				}
+			/>
 		</div>
 	)
 }
@@ -380,13 +429,20 @@ export interface ViewOptionsProps {
 	/** Opens a side chat; absent or disabled where the conversation cannot be forked. */
 	onSideChat?: (() => void) | undefined
 	sideChatReason?: string | undefined
+	paneItems?: ReactNode
 	mac: boolean
 	/** Items after Side chat, set off by a rule: "Keep computer awake". */
 	children?: ReactNode
 }
 
 /** "…" at the end of the pane buttons: a small card with Side chat and the switches for this session. */
-export function ViewOptionsMenu({ onSideChat, sideChatReason, mac, children }: ViewOptionsProps) {
+function ViewOptionsMenu({
+	onSideChat,
+	sideChatReason,
+	mac,
+	paneItems,
+	children,
+}: ViewOptionsProps) {
 	return (
 		<Menu.Root>
 			<PaneButtonTip tip="View options" plain={false}>
@@ -411,6 +467,10 @@ export function ViewOptionsMenu({ onSideChat, sideChatReason, mac, children }: V
 					sideOffset={MENU_OFFSET}
 				>
 					<Menu.Popup className="conversation-actions-popup" aria-label="View options">
+						{paneItems}
+						{paneItems && (onSideChat || children) && (
+							<Menu.Separator className="conversation-actions-separator" />
+						)}
 						{onSideChat && (
 							<Menu.Item
 								className="conversation-actions-item"

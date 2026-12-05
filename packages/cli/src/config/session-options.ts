@@ -118,6 +118,7 @@ export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
 	computerUse: 'deniedComputerApps',
 	browser: 'excluded: the browser needs a host to own it (Desktop builds it in the ACP host)',
 	codeAnalysis: 'codeAnalysis',
+	semanticSearch: 'excluded: toolOptionsFromConfig mounts semantic search in interactive sessions',
 	imageGeneration: 'imageGeneration',
 	decision: 'decision',
 	model: 'excluded: picks the model, which the host decides with `routing` and its provider flags',
@@ -299,6 +300,18 @@ export interface HostDescriptor {
 	 * never does, because a job runs later with nobody watching.
 	 */
 	readonly mountsScheduleTool: boolean
+	/**
+	 * A background job's end can start a turn on an idle session here, so the model ends its turn
+	 * on one and is told when it exits. Where it is false the run ends with its turn (or has no
+	 * ledger to wake from) and `wait_for_job` stays a loaded tool.
+	 */
+	readonly wakesOnJobEnd: boolean
+	/**
+	 * The model is given `schedule_self`: leave a note for its own job's next run, pause that job,
+	 * or file a proposed change a person accepts later. Only a scheduled run has it, bound to its
+	 * own job; it is never mounted beside `schedule`, in an interactive session, or in a sub-agent.
+	 */
+	readonly mountsScheduleSelfTool: boolean
 }
 
 /** Every entry point that builds a session, as the descriptor it passes. */
@@ -312,6 +325,8 @@ export const HOSTS = {
 		codeIndexByDefault: true,
 		opensPages: true,
 		mountsScheduleTool: true,
+		wakesOnJobEnd: true,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu acp --desktop`: the desktop app draws the cards. */
 	acpDesktop: {
@@ -322,6 +337,8 @@ export const HOSTS = {
 		codeIndexByDefault: true,
 		opensPages: true,
 		mountsScheduleTool: true,
+		wakesOnJobEnd: true,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu acp` for any other client: no card to ask on. */
 	acpBare: {
@@ -332,6 +349,8 @@ export const HOSTS = {
 		codeIndexByDefault: true,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** A Pal conversation over ACP: its own computer behind the same tool name. */
 	pal: {
@@ -342,6 +361,8 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu exec`, `namzu -p`. */
 	exec: {
@@ -352,6 +373,8 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu exec --json`. */
 	execJson: {
@@ -362,6 +385,8 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** `namzu drain`: a durable background resume. */
 	drain: {
@@ -372,6 +397,8 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: false,
 	},
 	/** A scheduled run. */
 	scheduled: {
@@ -382,6 +409,8 @@ export const HOSTS = {
 		codeIndexByDefault: false,
 		opensPages: false,
 		mountsScheduleTool: false,
+		wakesOnJobEnd: false,
+		mountsScheduleSelfTool: true,
 	},
 } as const satisfies Record<string, HostDescriptor>
 
@@ -456,17 +485,31 @@ export function capabilityOptionsFromConfig(
  * - goals are set by the person in the terminal, and only the terminal drives their rounds.
  */
 export function toolOptionsFromConfig(
-	config: Pick<NamzuCliConfig, 'codeAnalysis'>,
+	config: Pick<NamzuCliConfig, 'codeAnalysis' | 'semanticSearch'>,
 	host: HostDescriptor,
-): Pick<AgentSessionOptions, 'codeAnalysis' | 'openUrl'> {
+): Pick<AgentSessionOptions, 'codeAnalysis' | 'semanticSearch' | 'openUrl'> {
 	if (host.isPal) return {}
 	const configured = config.codeAnalysis
 	return {
 		...(configured?.enabled === false || !host.codeIndexByDefault
 			? {}
 			: { codeAnalysis: configured ?? {} }),
+		...(host.codeIndexByDefault && config.semanticSearch
+			? { semanticSearch: config.semanticSearch }
+			: {}),
 		...(host.opensPages ? { openUrl: true } : {}),
 	}
+}
+
+/**
+ * The session option a host's wake-up ability decides: `wait_for_job` waits behind `search_tools`
+ * only where a job's end can wake an idle session. One function, so each entry point states only
+ * its descriptor.
+ */
+export function waitOptionsFromHost(
+	host: HostDescriptor,
+): Pick<AgentSessionOptions, 'wakesOnJobEnd'> {
+	return host.wakesOnJobEnd ? { wakesOnJobEnd: true } : {}
 }
 
 /**

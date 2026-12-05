@@ -10,7 +10,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "FSL-1.1-MIT"
-repository = "https://github.com/cogitave/namzu"
+repository = "https://github.com/bahadirarda/namzu"
 publish = false
 
 [workspace.dependencies]

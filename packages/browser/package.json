@@ -1,20 +1,20 @@
 {
   "name": "@namzu/browser",
-  "version": "3.2.0",
+  "version": "3.2.3",
   "description": "Playwright-based browser host for @namzu/sdk: accessibility snapshots with element refs, a host-side site policy checked after every navigation, sign-in and CAPTCHA detection that hands the page to a person, and persistent profiles.",
   "license": "FSL-1.1-MIT",
   "engines": {
     "node": ">=20.0.0"
   },
   "type": "module",
-  "homepage": "https://github.com/cogitave/namzu#readme",
+  "homepage": "https://github.com/bahadirarda/namzu#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cogitave/namzu.git",
+    "url": "git+https://github.com/bahadirarda/namzu.git",
     "directory": "packages/browser"
   },
   "bugs": {
-    "url": "https://github.com/cogitave/namzu/issues"
+    "url": "https://github.com/bahadirarda/namzu/issues"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

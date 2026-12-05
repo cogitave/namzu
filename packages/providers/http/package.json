@@ -1,20 +1,20 @@
 {
   "name": "@namzu/http",
-  "version": "5.2.0",
+  "version": "5.3.0",
   "description": "Zero-dependency LLM provider for any OpenAI- or Anthropic-compatible HTTP endpoint. Use with vLLM, TGI, llama-server, Groq, DeepInfra, Together.ai, or any custom inference server.",
   "license": "FSL-1.1-MIT",
   "engines": {
     "node": ">=20.0.0"
   },
   "type": "module",
-  "homepage": "https://github.com/cogitave/namzu#readme",
+  "homepage": "https://github.com/bahadirarda/namzu#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cogitave/namzu.git",
+    "url": "git+https://github.com/bahadirarda/namzu.git",
     "directory": "packages/providers/http"
   },
   "bugs": {
-    "url": "https://github.com/cogitave/namzu/issues"
+    "url": "https://github.com/bahadirarda/namzu/issues"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, historySeenBy, launch, openProject, relaunch, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, historySeenBy, launch, openProject, picture, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/hygiene-20261010/message-put-back");
@@ -53,7 +53,7 @@ async function shots(w, name) {
 		await size(w, width, 820);
 		for (const mode of ["dark", "light"]) {
 			await theme(w, mode);
-			await w.page.screenshot({ path: join(SHOTS, `${name}-${width}-${mode}.png`) });
+			await picture(w.page, { path: join(SHOTS, `${name}-${width}-${mode}.png`) });
 		}
 	}
 	await theme(w, "dark");

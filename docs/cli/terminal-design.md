@@ -187,9 +187,12 @@ The keys the hints name:
   `tui.leftArrowOpensAgents: false` (Settings > Terminal, **Left arrow opens
   agents**) takes that off the key. With anything typed, pasted or
   attached, or with Shift/Ctrl/Alt held, it is cursor movement as always. A
-  press right after the draft was emptied by editing only shows `Press ← again
-  to open workspaces`; presses less than 150 ms apart (key repeat) or within a
-  second of one that opened or armed are ignored. With the workspaces screen
+  press within 2 seconds of the draft being emptied by editing or by sending it,
+  or while a reply is running, only shows `Press ← again to open agents` (the
+  notice names the screen), and a second press within 3 seconds opens it, so an
+  arrow typed right after a message never hides the turn that is starting;
+  presses less than 150 ms apart (key repeat) or within a second of one that
+  opened or armed are ignored. With the workspaces screen
   available the footer does not offer `← N agents`.
 
 The footer is always exactly one row. On narrow screens it drops, in order: the
@@ -273,8 +276,8 @@ job on `x`. A new question from a tool closes the shell view so the question
 is visible and answerable.
 
 [Hypermode](slash-commands.md#hypermode), while on for the session, is named
-once at the right end of the composer's upper rule in violet. The rule rests in
-plain graphite. The footer does not repeat it. Turning the mode on sends one
+once at the right end of the composer's upper rule in violet; the footer never
+repeats it, with the standing mode on or the word armed (owner decision 2026-12-01). The rule rests in plain graphite. Turning the mode on sends one
 short lavender glow from the visible rule's center toward both ends, then the rule becomes still again. Repeating
 the selection does not replay it. Motion is skipped in non-interactive terminals,
 for screen readers, and when colour is refused (`NO_COLOR`, `FORCE_COLOR=0`,
@@ -309,10 +312,12 @@ The two 800 ms windows are separate and never count toward each other. Any other
 A [composer trigger](composer-triggers.md) — `hypermode`, "bunu skill olarak
 kaydet" — gets one row inside the composer's rules, above the input, where the
 `Effort:`/`Model:` previews go:
-`Hypermode · this reply: offers workflows, effort unchanged · alt+w drop`.
-The armed words in the draft are bold and underlined in sky (ANSI 117), the
-trigger's own colour: violet belongs to the session mode, which lasts, and a
-trigger lasts one message. The highlight is cut from the draft before unsafe
+`Hypermode · workflows requested for this reply · alt+w drop`.
+The armed words in the draft are drawn in lavender (ANSI 147), the trigger's
+own colour and a lighter relative of the session mode's violet, with one
+125 ms-per-letter sweep of a bold lighter letter when the word first arms (bold
+and underlined instead where colour is refused; static under reduced motion).
+The highlight is cut from the draft before unsafe
 characters are escaped for the terminal, so it stays on the right cells. The
 row is sentence case and has no glyph; the state is a word or mark (`?`,
 `(off)`, `unavailable …`), so a terminal without colour loses nothing. The row is one row at every width and
@@ -1632,6 +1637,16 @@ with state-dependent availability explain why an action cannot run; execution
 checks again before changing state. Opening a menu keeps the draft and its
 attachments mounted beneath the overlay.
 
+### The question card
+
+Every question from the model (`ask_user_question`), one or several, one choice or many, is drawn as one card: a tab for each question when there are several, the options numbered, then `Other…` when the model allowed an answer in the person's own words, and, for a single choice, a `Chat about this` row under a rule. A multiple choice has `[ ]` marks and a `Next` row instead of `Chat about this`. The card is the same on the scrollback screen and the full screen.
+
+`Other…` is typed in place. The text wraps at the card's width under the row's own number, with one cell kept free for the cursor, so a long answer is on screen whole before it is sent and the first line is never cut off. `←` and `→` move the cursor, `Ctrl+A` and `Ctrl+E` go to the start and the end, `Backspace` and `Ctrl+D` erase before and at the cursor, `Ctrl+W` erases a word, and a paste is inserted at the cursor (line breaks become spaces). `Enter` takes the answer, `Esc` goes back to the row without it. On the review tab a long answer wraps too.
+
+`Chat about this` sits under a rule as wide as the card, answers nothing and tells the model the person wants to talk the question over first: it is told not to assume a choice, not to ask again, and to follow the next message. It is offered only for questions the model asked, never on the program's own yes or no screens.
+
+What the person typed is kept as one string, with no splitting at a `", "` and no unescaping, in every row. After an answer the card leaves nothing of its own in the conversation. The call's result is the one record: a heading `● Answered Namzu's questions:` and a row `⎿ · question → answer` for each question that was answered (several picks joined with commas). A question set aside with `Chat about this` comes back to the model as an error result, and reads `● Declined to answer Namzu's questions:` with a row `⎿ · question (option / option)` for each question and its options. A resumed conversation draws the same rows, from the saved result.
+
 The common choice row separates the label, current/default markers,
 description and unavailable reason. A question from the model marks the
 option it recommends with `[recommended]` in the same marker column, from the
@@ -1641,23 +1656,22 @@ than JavaScript string length. Narrow screens put the description beneath the
 label and reduce the visible page to leave room for navigation. The selected
 row can show additional detail without hiding its current marker.
 
-A call that asks several questions, or one question that takes several answers
-(a multiple choice), is a card of its own rather than the plain chooser, laid
+A call that asks questions is a card of its own rather than the plain chooser
+(see [The question card](#the-question-card)), laid
 out as tabs. A tab for each question shows its header and a mark
 (`☐`, `☒` once answered), and a last `✓ Submit` tab reviews the answers
 together. On a question, `↑↓` move and Enter chooses: a single choice moves on
 to the next question by itself, a multiple choice is toggled with Space or
 Enter and left from its last row (`Next`, `Review` or, for a lone question,
 `Submit`). The focused option's `preview`, when it has one, is shown beneath
-the list in the muted colour (six lines at most). `Something else…` is typed
+the list in the muted colour (six lines at most). `Other…` is typed
 in place: Enter keeps the text, Esc puts the old text back. `←→` (or Shift+Tab
 and Tab) move between questions and keep what was chosen. The review tab says
 `You have not answered all questions` when one was left alone, and offers
 `Submit answers` or `Cancel`; the questions left alone are reported to the
 model as not answered, never guessed. Esc skips the whole call (as does
-`Cancel`), Ctrl+C stops the turn. One line per answered question is written to
-the transcript when the card closes. A lone single choice keeps the plain
-chooser above.
+`Cancel`), Ctrl+C stops the turn. The card writes nothing to the transcript
+when it closes; the call's own result is the record.
 
 Command, settings, goal, skill, branch and commit menus accept text filtering.
 Digits belong to the search query in these menus. Arrow keys navigate and
@@ -1881,9 +1895,12 @@ written by the [small model](small-model.md#the-away-recap), shown when you come
   after a reply ended, and no sooner than two seconds after the window lost focus. If the window is
   still unfocused then, the rules below are checked and the request is made.
 - **When it does not.** The recap is off; a reply is running; the composer holds a draft; a
-  background agent or workflow is running; a session loop is scheduled; the conversation has fewer
+  session loop is scheduled; the conversation has fewer
   than three typed prompts, or fewer than two since the last recap; its last row is already a
   recap; or three attempts in the current reply have failed. A failed attempt shows nothing.
+- **Background work.** Running background work does not hold the recap back. The recap ends with
+  one short sentence about it: which background tasks finished while you were away (the count and
+  up to three names) and how many are still running, left out when there is neither.
 - **Coming back cancels it.** Regaining focus, or a new reply starting, stops the countdown and
   drops a recap still being written. A conversation switch (`/new`, `/resume`, `/clear`) forgets
   the old countdown.
@@ -1983,10 +2000,29 @@ writer of Namzu's own (`packages/cli/src/tui/paint/`) that sits between the rend
   region (as many rows as the terminal made of it at the new width) and draws one frame. No frame is drawn at the
   old width. Printed rows keep the line breaks the terminal gave them: after a narrowing resize, rows already printed are
   wrapped by the terminal and can break in the middle of a word (every row is still there, once, in order); it
-  is the price of never rewriting the scrollback, and widening again does not undo it. A region taller than the terminal's new height (a long reply being written, with its plan under it, in a window that
-  became shorter) has its top rows pushed into scrollback by the terminal before Namzu could erase them; those rows
-  stay where they are, and when they are exactly the rows about to be written again (the part of the reply that was
-  live, and the rows printed from it since) they are not written a second time.
+  is the price of never rewriting the scrollback, and widening again does not undo it. A narrower terminal wraps
+  the live region into more rows, and a terminal may push the region's top rows into scrollback before Namzu
+  could erase them (a region taller than the new height, or a cursor that was not on the bottom row, as in
+  xterm.js, which keeps its blank rows). So once the size has settled, Namzu asks the terminal where its cursor is
+  (`ESC [ 6 n`, answered on the input and removed from what the message box reads; the answer is expected only
+  while the question is open and for one second (`LATE_REPLY_MS`, five times the wait, counted on the monotonic
+  clock) after it was given up on, so a slow answer is dropped rather than typed and a modified F3 (`ESC [ 1 ; 5 R`)
+  is a key again on a terminal that never answers; a modified F3 pressed inside that short window looks exactly
+  like an answer, so it is not typed and can be taken for the cursor's row, which at worst leaves a row of that one
+  redraw not drawn again) and counts the rows of the old region
+  that are still on screen from that row. The rows that went up stay where they are, and the lines of the new
+  frame that say the same words as those rows (matched by words, because the new frame is wrapped again for the
+  new width, and with a rule of any length counting as a rule) are not written a second time, so a line that was
+  only partly pushed up (the one-time model-window notice, say) is in the buffer once. A terminal that does not answer within 200 ms
+  (`CURSOR_WAIT_MS`) is drawn for as if the cursor were on the bottom row, which was the behaviour before the
+  question existed; nothing waits on the answer except the redraw itself, and input is never held. Two limits are
+  plain. The answer is a row number, so a terminal that does not reflow (its rows stay as they were) reports the same
+  row as a reflowing one whose region starts at the top, and Namzu cannot tell them apart; it reads the answer as
+  coming from a reflowing terminal; the cursor never goes up more rows than the terminal reported above it, and
+  no line is left out of the redraw unless its words are the words of rows now in scrollback. And rows a terminal already holds in scrollback are not unwrapped when the pane grows again: a
+  rule drawn 100 columns wide and pushed up at 40 stays there as the pieces it was wrapped into (shrink, grow, shrink
+  leaves a few rule-shaped rows in scrollback, as it did before the question existed). The screen shows one rule above
+  and one below the message box, and the notice and the reply once.
 - **A conversation replaced in place is passed through, then drawn under.** `/resume`, `/clear` and `/new` have
   the renderer clear the terminal and write the conversation again. That block is written as it came, except that
   the rows on the screen are pushed up into the scrollback first and only the screen is cleared (the sequence that

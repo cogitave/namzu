@@ -123,6 +123,14 @@ export type HITLResumeDecision =
 			 * question.
 			 */
 			questionId?: string
+			/**
+			 * The person chose to talk the question over instead of answering
+			 * it. Nothing is picked (send `[]`); the tool returns an error
+			 * result telling the model the person wants to talk the questions
+			 * over first, lists them with no answer, and says not to assume a
+			 * choice and to take the person's next message as the way forward.
+			 */
+			discuss?: true
 	  }
 	| { action: 'pause'; reason: string }
 	| { action: 'abort'; reason: string }
@@ -180,6 +188,17 @@ export interface ResumeContext {
 	readonly transcript: () => readonly Message[]
 	/** The turn's cancellation signal, when it has one. */
 	readonly signal?: AbortSignal
+	/**
+	 * Resolves when the person wrote a message to this turn, and for no other
+	 * reason; the supplied signal ends the wait and releases its listener. Present
+	 * only when the host has a live message box for the turn.
+	 *
+	 * A handler that puts a question to a person reads it: a message that arrives
+	 * while the question is open (or was already waiting when it would be asked)
+	 * closes the question, so the turn never carries on beside a request nobody
+	 * will answer. The message itself is delivered in the turn's usual way.
+	 */
+	readonly waitForOperator?: (signal: AbortSignal) => Promise<void>
 	/**
 	 * The script files a shell line launches that the agent wrote, or that came
 	 * into being during the session, read now. Absent when the host keeps no

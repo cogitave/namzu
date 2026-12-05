@@ -28,6 +28,7 @@ import { type BrowserPaneRequest, readBrowserRequest } from '../shared/browser-p
 import type { CommitRequestView } from '../shared/commit-protocol.js'
 import { UNAVAILABLE_ENGINE_VIEW } from '../shared/engine-delivery-protocol.js'
 import { readEngineUpdateRequest } from '../shared/engine-update-protocol.js'
+import { ExpectedHostAnswer, answerExpected } from '../shared/expected-host-answer.js'
 import { readBounds, readExtensionId, readPageId, readTheme } from '../shared/extension-ui.js'
 import { EXTENSION_BRIDGE_METHODS } from '../shared/extensions-view.js'
 import { type OsState, trayName } from '../shared/os-state.js'
@@ -114,6 +115,7 @@ import {
 import { LocalSpeechRouting } from './local-speech-routing.js'
 import { LocalSpeechService } from './local-speech.js'
 import { applyLoginItem, loginItemAvailable, readLoginItem } from './login-item.js'
+import { openMainWindow, secondInstance } from './main-window-open.js'
 import { installMediaPermissions } from './media-permissions.js'
 import { MeteredWatch, windowsCostQuery } from './metered-network.js'
 import { nativeFailureBody } from './native-failure.js'
@@ -194,6 +196,7 @@ import { trayRepresentations, trayTheme } from './tray-icons.js'
 import { paintTestMark } from './tray-mark.js'
 import { EngineTrustList } from './trust-list.js'
 import { TrustedFolderStore, createFolderTrustGuard } from './trusted-folders.js'
+import { unsentOfTab } from './unsent-tab.js'
 import { clearInstalledPending } from './updater-cache.js'
 import {
 	type AutoUpdaterLike,
@@ -223,6 +226,9 @@ import {
 // One operator owns this profile's sessions and persistent view metadata.
 // Additional native views are created only through the authenticated workspace API.
 if (!app.requestSingleInstanceLock()) app.exit(0)
+// Windows shows a notification only under the identity the installer registered for the app; without
+// this, a toast is dropped or credited to the runtime instead of Namzu.
+if (process.platform === 'win32') app.setAppUserModelId('com.cogitave.namzu')
 
 const here = dirname(fileURLToPath(import.meta.url))
 // The scheme an extension's page is served from has to be known before the app is ready.
@@ -402,9 +408,11 @@ const localSpeech = new LocalSpeechService({
 /** The window is open, writable, not closing, and (when named) owns the conversation. */
 function assertWindowOwner(windowId: string, sessionId?: string): void {
 	const window = windows.entries().find(([id]) => id === windowId)?.[1]
-	if (!window || window.isDestroyed()) throw new Error('This speech window has closed.')
+	if (!window || window.isDestroyed())
+		throw new ExpectedHostAnswer('This speech window has closed.')
 	workspace.assertWindowWritable(windowId)
-	if (workspace.view(windowId).closingWindow) throw new Error('This speech window is closing.')
+	if (workspace.view(windowId).closingWindow)
+		throw new ExpectedHostAnswer('This speech window is closing.')
 	if (sessionId !== undefined) workspace.assertOwner(windowId, sessionId)
 }
 const localSpeechRouting = new LocalSpeechRouting(localSpeech, {
@@ -471,7 +479,6 @@ function finishWindowClose(id: string, window: BrowserWindow): void {
 		)
 	if (target || staysRunningWithoutWindows()) {
 		workspace.closeWindow(id, target?.[0])
-		windows.remove(id)
 		discardAbortedWindows()
 		allowNativeClose.add(id)
 		window.close()
@@ -493,17 +500,14 @@ function watchTransfer(id: string): void {
 	timer.unref()
 	transferTimers.set(id, timer)
 }
-app.on('second-instance', (_event, argv) => {
-	if (argv.includes(CONTINUE_SETUP_FLAG)) void palComputerSetup.continueAfterRestart()
-	const pending = new Set(workspace.pendingNativeWindows())
-	const target = windows
-		.entries()
-		.find(([id, window]) => !pending.has(id) && !window.isDestroyed())?.[1]
-	if (!target) return
-	if (target.isMinimized()) target.restore()
-	target.show()
-	target.focus()
-})
+app.on('second-instance', (_event, argv) =>
+	secondInstance(
+		argv,
+		CONTINUE_SETUP_FLAG,
+		() => void palComputerSetup.continueAfterRestart(),
+		showMainWindow,
+	),
+)
 const cliEntry =
 	process.env.NAMZU_DESKTOP_CLI ??
 	bundledCliEntry({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath })
@@ -1005,6 +1009,7 @@ const loginItemApi = {
 const canStartAtLogin = loginItemAvailable(process.platform, app.isPackaged)
 let loginItemProblem: string | undefined
 const trayController = new TrayController({
+	platform: process.platform,
 	// The installed app has no loose icon file; the system can hand back the executable's own.
 	loadIcon: async () => {
 		// Namzu's own mark in the tile that reads against the system's bar; never any extension state.
@@ -1199,11 +1204,7 @@ function openQuickEntry(): void {
 }
 /** Bring an app window forward and tell it something is waiting; a window not open yet asks on its own. */
 function deliverPending(): void {
-	const target = windows
-		.entries()
-		.map(([, window]) => window)
-		.find((window) => !window.isDestroyed())
-	showMainWindow()
+	const target = showMainWindow()
 	if (!target) return
 	try {
 		target.webContents.send('namzu:event', { kind: 'pending-entry' })
@@ -1228,22 +1229,23 @@ function syncShortcuts(): void {
 	const settings = settingsStore.get()
 	shortcuts.sync({ quickEntry: settings.quickEntryShortcut, voice: settings.voiceShortcut })
 }
-/** A window to the front: the first open one, or a new one from the saved layout when none is open. */
-function showMainWindow(): void {
-	const target = windows
-		.entries()
-		.map(([, window]) => window)
-		.find((window) => !window.isDestroyed())
-	if (target) {
-		if (target.isMinimized()) target.restore()
-		target.show()
-		target.focus()
-		return
-	}
-	const saved = workspace.snapshot().windows[0]
-	void createWindow(saved?.id, saved?.bounds).catch((error) =>
-		diagnostics.record('startup_failed', { error }),
-	)
+let canOpenMainWindow = false
+let lastFocusedWindowId: string | undefined
+
+/** Bring the last focused workspace forward, or reopen the saved workspace after close. */
+function showMainWindow(): BrowserWindow | undefined {
+	if (!canOpenMainWindow || quitting || stopped) return
+	return openMainWindow({
+		windows: windows.entries(),
+		pending: workspace.pendingNativeWindows(),
+		...(lastFocusedWindowId ? { preferred: lastFocusedWindowId } : {}),
+		create: () => {
+			const saved = workspace.persisted().windows[0]
+			void createWindow(saved?.id, saved?.bounds).catch((error) =>
+				diagnostics.record('startup_failed', { error }),
+			)
+		},
+	})
 }
 async function osState(): Promise<OsState> {
 	await trayController.settled()
@@ -1415,7 +1417,7 @@ async function openDataFolder(kind: unknown): Promise<void> {
 	const folders = dataFolders()
 	if (typeof kind !== 'string' || !Object.hasOwn(folders, kind)) throw new Error('Unknown folder.')
 	const failure = await shell.openPath(folders[kind as DataFolderKind])
-	if (failure) throw new Error('This folder does not exist yet.')
+	if (failure) throw new ExpectedHostAnswer('This folder does not exist yet.')
 }
 function register(): void {
 	let sequence = 0
@@ -1486,6 +1488,8 @@ function register(): void {
 		['renameConversation', 0],
 		['setConversationPinned', 0],
 		['forkConversation', 0],
+		['askSideChat', 0],
+		['cancelSideChat', 0],
 		['writeTerminal', 0],
 	])
 	const catalogueActions = new Set([
@@ -1532,52 +1536,55 @@ function register(): void {
 		action: (context: WindowContext, args: unknown[]) => unknown,
 	) => {
 		ipcMain.handle(`namzu:${name}`, (event, ...args) =>
-			observeDesktopIpc(
-				diagnostics,
-				name,
-				() => {
-					const context = windows.authenticate(event, page)
-					const writeIndex = writeOwners.get(name)
-					if (writeIndex !== undefined || globalWrites.has(name))
-						workspace.assertWindowWritable(context.id)
-					if (globalWrites.has(name) && workspace.view(context.id).closingWindow)
-						throw new Error('This window is preparing to close.')
-					const readIndex = readOwners.get(name)
-					const owner = args[writeIndex ?? readIndex ?? -1]
-					const projectOwner = projectDraftOwner(owner)
-					if (projectOwner?.workspace) {
-						if (projectOwner.workspace.windowId !== context.id)
-							throw new Error('This draft belongs to another window.')
-						workspace.assertProjectDraft(
-							context.id,
-							projectOwner.workspace.groupId,
-							writeIndex !== undefined,
-						)
-					}
-					// A sidebar row has no tab anywhere. Only a tab in another window makes these
-					// actions that window's to take; the operator adopts a tab-less conversation.
-					const catalogueOnly =
-						catalogueActions.has(name) &&
-						typeof owner === 'string' &&
-						!locateWorkspaceTab(workspace.snapshot(), owner)
-					if (
-						owner !== undefined &&
-						!catalogueOnly &&
-						!(typeof owner === 'string' && owner.startsWith('project:'))
-					) {
-						if (writeIndex !== undefined) workspace.assertOwner(context.id, owner)
-						else if (readIndex !== undefined) workspace.assertReadable(context.id, owner)
-					}
-					if (name === 'moveAttachments') workspace.assertOwner(context.id, args[1])
-					return action(context, args)
-				},
-				++sequence,
-			).catch((error: unknown) => {
-				// A request still in flight when the app begins to quit is refused by the layer below;
-				// nobody is left to read the refusal, and Electron would print it as a handler error.
-				if (quitting && isQuitRefusal(error)) return undefined
-				throw error
-			}),
+			// An expected condition answers as a value, so Electron logs no handler error.
+			answerExpected(
+				observeDesktopIpc(
+					diagnostics,
+					name,
+					() => {
+						const context = windows.authenticate(event, page)
+						const writeIndex = writeOwners.get(name)
+						if (writeIndex !== undefined || globalWrites.has(name))
+							workspace.assertWindowWritable(context.id)
+						if (globalWrites.has(name) && workspace.view(context.id).closingWindow)
+							throw new ExpectedHostAnswer('This window is preparing to close.')
+						const readIndex = readOwners.get(name)
+						const owner = args[writeIndex ?? readIndex ?? -1]
+						const projectOwner = projectDraftOwner(owner)
+						if (projectOwner?.workspace) {
+							if (projectOwner.workspace.windowId !== context.id)
+								throw new ExpectedHostAnswer('This draft belongs to another window.')
+							workspace.assertProjectDraft(
+								context.id,
+								projectOwner.workspace.groupId,
+								writeIndex !== undefined,
+							)
+						}
+						// A sidebar row has no tab anywhere. Only a tab in another window makes these
+						// actions that window's to take; the operator adopts a tab-less conversation.
+						const catalogueOnly =
+							catalogueActions.has(name) &&
+							typeof owner === 'string' &&
+							!locateWorkspaceTab(workspace.snapshot(), owner)
+						if (
+							owner !== undefined &&
+							!catalogueOnly &&
+							!(typeof owner === 'string' && owner.startsWith('project:'))
+						) {
+							if (writeIndex !== undefined) workspace.assertOwner(context.id, owner)
+							else if (readIndex !== undefined) workspace.assertReadable(context.id, owner)
+						}
+						if (name === 'moveAttachments') workspace.assertOwner(context.id, args[1])
+						return action(context, args)
+					},
+					++sequence,
+				).catch((error: unknown) => {
+					// A request still in flight when the app begins to quit is refused by the layer below;
+					// nobody is left to read the refusal, and Electron would print it as a handler error.
+					if (quitting && isQuitRefusal(error)) return undefined
+					throw error
+				}),
+			),
 		)
 	}
 	const handle = (name: string, action: (...args: never[]) => unknown) =>
@@ -1624,7 +1631,8 @@ function register(): void {
 		let size: { width: number; height: number } | undefined
 		if (action.kind === 'move') {
 			const target = windows.entries().find(([windowId]) => windowId === action.targetWindowId)?.[1]
-			if (!target || target.isDestroyed()) throw new Error('The destination window is unavailable.')
+			if (!target || target.isDestroyed())
+				throw new ExpectedHostAnswer('The destination window is unavailable.')
 			const [width, height] = target.getContentSize()
 			size = { width, height: Math.max(1, height - 32) }
 			if (action.size && Number.isFinite(action.size.width) && Number.isFinite(action.size.height))
@@ -1875,7 +1883,7 @@ function register(): void {
 	)
 	handleWindow('stageSkills', ({ id }, paths: unknown, projectId?: string) => {
 		const taken = skillPaths.take(id, paths)
-		if ('error' in taken) throw new Error(taken.error)
+		if ('error' in taken) throw new ExpectedHostAnswer(taken.error)
 		return operator.stageSkills(taken.paths, projectId)
 	})
 	handle('installSkills', (change: unknown, projectId?: string) =>
@@ -1883,6 +1891,9 @@ function register(): void {
 	)
 	handle('createSkill', (change: unknown, projectId?: string) =>
 		operator.createSkill(change, projectId),
+	)
+	handle('changeSkill', (change: unknown, projectId?: string) =>
+		operator.changeSkill(change, projectId),
 	)
 	handle('removeSkill', (name: unknown, tier: unknown, projectId?: string) =>
 		operator.removeSkill(name, tier, projectId),
@@ -1920,7 +1931,7 @@ function register(): void {
 	)
 	handleWindow('stagePlugin', ({ id }, path: unknown, opId?: unknown, projectId?: string) => {
 		const taken = skillPaths.takePlugin(id, path)
-		if ('error' in taken) throw new Error(taken.error)
+		if ('error' in taken) throw new ExpectedHostAnswer(taken.error)
 		return operator.stagePlugin(taken.path, opId, projectId)
 	})
 	handle('previewMarketplace', (source: unknown, projectId?: string) =>
@@ -2196,7 +2207,9 @@ function register(): void {
 	handleWindow('restoreProject', async ({ id: windowId }, token: string) => {
 		const path = readdTokens.take(token, windowId)
 		if (!path)
-			throw new Error('Adding it back expired. Use Add new project to choose the folder again.')
+			throw new ExpectedHostAnswer(
+				'Adding it back expired. Use Add new project to choose the folder again.',
+			)
 		const project = await folderAccess.picked(windowId, path)
 		saveProjects()
 		return project
@@ -2207,6 +2220,12 @@ function register(): void {
 	)
 	handle('setConversationPinned', (id: string, pinned: boolean) =>
 		operator.setConversationPinned(id, pinned),
+	)
+	handle('askSideChat', (id: string, request: import('../shared/protocol.js').SideChatRequest) =>
+		operator.askSideChat(id, request),
+	)
+	handle('cancelSideChat', (id: string, requestId: string) =>
+		operator.cancelSideChat(id, requestId),
 	)
 	handle('forkConversation', (id: string) => operator.forkConversation(id))
 	handle('conversationMarkdown', (id: string) => operator.conversationMarkdown(id))
@@ -2305,7 +2324,7 @@ function register(): void {
 	handle('readSessionOutput', (id: string, path: string) => operator.readSessionOutput(id, path))
 	handleWindow('browserPane', ({ id }, sessionId: string, request: BrowserPaneRequest) => {
 		const host = browserPanes.get(id)
-		if (!host) throw new Error('The browser is not available here.')
+		if (!host) throw new ExpectedHostAnswer('The browser is not available here.')
 		const read = readBrowserRequest(request)
 		// The person's take-over and hand-back go through the relay, which tells the engine.
 		if (read.kind === 'takeover') agentPaneRelay.takeOver(sessionId, read.tabId)
@@ -2440,7 +2459,7 @@ function register(): void {
 	handleWindow('locateProject', async ({ id: windowId, window }, id: string) => {
 		if (!window) return null
 		const missing = operator.missingProject(id)
-		if (!missing) throw new Error('This project is no longer waiting for its folder.')
+		if (!missing) throw new ExpectedHostAnswer('This project is no longer waiting for its folder.')
 		const picked = await dialog.showOpenDialog(window, {
 			title: `Find the folder for \u201c${missing.name}\u201d`,
 			properties: ['openDirectory'],
@@ -2508,7 +2527,7 @@ function register(): void {
 		try {
 			let read = conversationReads.get(id)
 			if (read && read.projectId !== project)
-				throw new Error('This conversation belongs to another project.')
+				throw new ExpectedHostAnswer('This conversation belongs to another project.')
 			if (!read) {
 				const promise = operator.openConversation(project, id).finally(() => {
 					if (conversationReads.get(id)?.promise === promise) conversationReads.delete(id)
@@ -2572,7 +2591,8 @@ function register(): void {
 	const choosingFiles = new Set<string>()
 	handleWindow('pickAttachments', async ({ id: windowId, window }, owner: string) => {
 		operator.attachments(owner)
-		if (choosingFiles.has(windowId)) throw new Error('Finish choosing files before adding more.')
+		if (choosingFiles.has(windowId))
+			throw new ExpectedHostAnswer('Finish choosing files before adding more.')
 		choosingFiles.add(windowId)
 		try {
 			const picked = await dialog.showOpenDialog(window, {
@@ -2657,6 +2677,21 @@ function register(): void {
 			operator.undoTurn(id, turnId, planToken, options),
 	)
 	handle('draft', (id: string) => operator.draft(id))
+	// Not in `readOwners`: a tab this window no longer has is answered `gone`, not refused.
+	handleWindow('unsentOfTab', ({ id: windowId }, tabId: unknown) =>
+		unsentOfTab(tabId, {
+			holds: (id) => {
+				try {
+					workspace.assertReadable(windowId, id)
+					return true
+				} catch {
+					return false
+				}
+			},
+			draft: async (id) => operator.draft(id),
+			attachments: async (id) => operator.attachments(id),
+		}),
+	)
 	handle('saveDraft', (id: string, draft: string) => operator.saveDraft(id, draft))
 	handle('draftSettings', (owner: string) => operator.draftSettings(owner))
 	handle('saveDraftSettings', (owner: string, value: DraftSettings) =>
@@ -2857,6 +2892,7 @@ async function createWindow(
 	window.on('restore', reconcileViewed)
 	// A focused window is the person looking; losing focus with something waiting signals again.
 	window.on('focus', () => {
+		lastFocusedWindowId = windowId
 		attention.refresh()
 		notices.focused()
 		bringBack.focused()
@@ -2940,17 +2976,10 @@ async function createWindow(
 	try {
 		await window.loadURL(page)
 	} catch {
-		// The window stays: did-fail-load has put the card in it, and Reload loads the page again.
-		// A load that failed without that event (the window was destroyed under it) has nothing to keep.
-		if (window.isDestroyed()) {
-			windows.remove(windowId)
-			workspace.closeWindow(windowId, windows.entries()[0]?.[0])
-		}
+		// The recovery card handles load failures. The closed event handles destroyed windows.
 	}
 }
-app.on('activate', () => {
-	if (!windows.entries().length) showMainWindow()
-})
+app.on('activate', showMainWindow)
 app.on('window-all-closed', () => {
 	if (!staysRunningWithoutWindows()) app.quit()
 })
@@ -3014,7 +3043,10 @@ function updateTerminalProject(preferred: string | undefined): string {
 		.listProjects()
 		.filter((item) => item.status === 'ready' && item.trusted && !item.palId && !item.isChat)
 	const chosen = usable.find((item) => item.id === preferred) ?? usable[0]
-	if (!chosen) throw new Error('Open a trusted folder in Namzu first, or run the command yourself.')
+	if (!chosen)
+		throw new ExpectedHostAnswer(
+			'Open a trusted folder in Namzu first, or run the command yourself.',
+		)
 	return chosen.id
 }
 function sendToWindow(windowId: string | undefined, channel: string, payload: unknown): void {
@@ -3419,6 +3451,7 @@ void app
 			settle: (path) => operator.settleExpectedProject(path),
 			failed: (error) => diagnostics.record('project_restore_failed', { error }),
 		})
+		canOpenMainWindow = true
 		// Every window is made first and they load side by side; each is shown as soon as it paints.
 		if (saved.length)
 			await Promise.all(saved.map((layout) => createWindow(layout.id, layout.bounds)))

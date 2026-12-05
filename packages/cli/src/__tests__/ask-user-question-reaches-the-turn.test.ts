@@ -217,6 +217,21 @@ describe('ask_user_question', () => {
 		expect(result.output).not.toContain('Önerilen')
 	})
 
+	it('marks the question as one the person may talk over, and relays a talk-it-over as an error result', async () => {
+		const session = await openSession(true)
+		let asked: UserQuestion | undefined
+		const tool = await sendOnce(session, async (question) => {
+			asked = question
+			return { kind: 'discuss' }
+		})
+		if (!tool) throw new Error('no tool')
+		const result = await tool.execute(askInput, toolContext())
+		expect(asked?.discussable).toBe(true)
+		expect(result.success).toBe(false)
+		expect(result.output).toContain('want to talk the question over first')
+		expect(result.output).toContain('Do not assume a choice or consent')
+	})
+
 	it('carries free text, and reports a skip as no answer rather than a choice', async () => {
 		const session = await openSession(true)
 		const tool = await sendOnce(session, async () => ({
@@ -283,6 +298,22 @@ describe('ask_user_question', () => {
 		expect(result.output).toContain('Audience: "Engineers"')
 		expect(result.output).toContain('Environment: "Staging", "Production"')
 		expect(result.output).toContain('Purpose (own words): "monthly cost report"')
+	})
+
+	it("hands the answerer the call's abort signal, and declares no deadline of its own", async () => {
+		const session = await openSession(true)
+		let seen: AbortSignal | undefined
+		const tool = await sendOnce(session, async (_question, signal) => {
+			seen = signal
+			return { kind: 'skip' }
+		})
+		if (!tool) throw new Error('no tool')
+		const context = toolContext()
+		await tool.execute(askInput, context)
+		// A question waits for the person for as long as they take; what ends it
+		// early is the turn stopping, and that reaches the screen through this.
+		expect(seen).toBe(context.abortSignal)
+		expect(tool.timeoutMs).toBe(Number.POSITIVE_INFINITY)
 	})
 
 	it('reports no answer when the turn brought nobody to ask', async () => {

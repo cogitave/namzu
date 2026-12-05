@@ -210,7 +210,7 @@ describe('the message anchor sits at the end of the conversation prefix', () => 
 })
 
 describe('cache usage is read back off the wire', () => {
-	it('reports reads and writes separately, not folded into prompt tokens', async () => {
+	it('reports reads and writes separately within the prompt total', async () => {
 		const { provider } = bodyCapturer()
 		;(provider as unknown as { client: { messages: { create: unknown } } }).client = {
 			messages: {
@@ -242,10 +242,10 @@ describe('cache usage is read back off the wire', () => {
 			chunks.push(chunk)
 		}
 
-		// The two are priced differently, so folding either into
-		// promptTokens would misreport what the run actually cost.
 		expect(chunks[0]?.usage).toMatchObject({
-			promptTokens: 10,
+			promptTokens: 950,
+			cacheTokensInPrompt: 940,
+			totalTokens: 952,
 			cachedTokens: 900,
 			cacheWriteTokens: 40,
 		})

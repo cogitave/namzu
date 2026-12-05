@@ -128,8 +128,8 @@
 		{
 			"file": "packages/cli/src/commands/doctor.ts",
 			"symbol": "process.stdout.write",
-			"count": 3,
-			"reason": "the doctor command's own report renderer (help text, JSON report, human report) — like exec-json.ts, this command bypasses the shared output/Formatter."
+			"count": 2,
+			"reason": "the doctor command's own report renderer (help text, and the report as JSON, YAML or text) — like exec-json.ts, this command bypasses the shared output/Formatter."
 		},
 		{
 			"file": "packages/cli/src/commands/exec-json.ts",

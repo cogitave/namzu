@@ -1,5 +1,150 @@
 # @namzu/desktop
 
+## 0.8.22
+
+### Patch Changes
+
+- a9a9b37: A project tool server's approval card no longer sits in front of a running reply's own permission or question. The reply's request is shown first, and the approval card follows once it is answered.
+
+## 0.8.21
+
+### Patch Changes
+
+- a8d0d37: Conversation cost includes delegated work in the terminal, spend report and Desktop. The terminal reads the active conversation’s saved log when displaying cost. Subscription requests display their tokens as included in your plan. The spend report adds `includedTokens` for recorded subscription usage.
+- a8d0d37: Edit your own or project skills from Desktop Customize, or copy a skill and its supporting files under a new name and edit it independently. Desktop hosts advertise the optional `skillsChange` group for these actions.
+- a8d0d37: Signing in to a site through an outside provider in the Browser pane (Continue with Google, a government sign-in portal) no longer stops on a blank tab. A popup the page opens is now the new tab itself, so the page can point it at the provider afterwards, receive the result, and close it; before, the popup's address was loaded into an unrelated tab and the opener was lost. Nothing needs to be done.
+- a8d0d37: A notification for a finished reply now shows the reply's first 80 characters instead of "Finished" (a turn with no reply text keeps "Finished"), and the Windows app registers its identity so the toast is shown under Namzu.
+- a8d0d37: Fix Windows installer builds that rejected optional WebAssembly fallbacks for the bundled native parser.
+- a8d0d37: Keep View options reachable at minimum window width by moving pane toggles into the menu when the conversation header runs out of room.
+- a8d0d37: Keep the Meet your Pal title clear of the window navigation buttons with the sidebar expanded or collapsed.
+- 82bcb1b: Plugins can be turned on or off from Customize while a project's tool server approval card is open. The card no longer counts as active work.
+- a8d0d37: Renaming a conversation from the sidebar while its reply is still running no longer fails with "busy"; the name is kept and saved when the reply ends. Closes #1334.
+- a8d0d37: Reopen the last conversation when you click the tray icon, choose Open Namzu, or launch Namzu again while it is running in the tray.
+- a8d0d37: Include Scheduled in the title-bar navigation history so Back returns to the previous screen and Forward reopens Scheduled.
+- a8d0d37: Use `namzu schedule` from Desktop's terminal on Windows with the bundled runtime. The schedule service starts that runtime in Node mode after you sign in. The service list keeps its columns aligned for names with wide characters.
+- a8d0d37: Use `namzu mcp add -s local` for a tool server you want to keep private to one project. The default scope remains `user`. New shared servers can be reviewed and started in an open terminal or Desktop conversation. `namzu mcp test` identifies servers waiting for approval, and the command gate accepts expanded arguments to a literal `namzu mcp add` command.
+- a8d0d37: `/btw [question]` opens a temporary chat for follow-up questions. Closing it discards its messages. In Desktop, use **Fork** to keep a separate copy in the sidebar. In the terminal, press Esc to return to the main composer.
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+  - @namzu/sdk@74.1.0
+
+## 0.8.20
+
+### Patch Changes
+
+- 17daef3: A Desktop conversation that has no project now keeps its own empty working folder and its own stored memory, inside its session folder (`projects/<chats>/<session-id>/scratch-<date>-<hex>/` and `.../memory/`). Before, every such conversation shared one folder and one memory. A second no-project conversation, and every project conversation, no longer sees what the first one remembered. Conversations that began before this change keep the shared folder and memory they had. The composer's project picker lists "Don’t work in a project" at the top, and the sidebar row of such a conversation reads "No project". `SessionPaths.sessionMemoryDir(locator)` is new. Nothing a caller does has to change.
+- 95df64a: The transcript and the approval cards now follow the engine: events are applied in the order the app numbered them, a missed event or a lost connection makes the window read the conversation again, an approval that was answered or withdrawn no longer stays on screen (stopping a reply closes its cards at once, and a closed tab no longer keeps or misses one), and usage and outcome notices no longer reappear stale or get lost. A window whose snapshot lags the events it holds reads again a bounded number of times with a growing wait, and an event it could not keep keeps the conversation marked as behind until a snapshot or an event reaches it. Nothing has to change.
+- 4325f02: A message written while an approval, a question or a plan is waiting for the person now settles it, so the reply no longer runs beside a request nobody will answer. In the Desktop app and the terminal, the approval card comes down, the call is answered to the model as not run ("Nobody refused it, so this is not the user's decision") and the message follows it; a question is answered "talk it over" and a plan is kept open for approval again. New in `@namzu/sdk`: `ResumeContext.waitForOperator`, `ToolReviewRequest.signal` on every review request when a host supplies it (it was only set for per-call review), and `AcpPermissionRequest.signal`; the ACP server sends `$/cancel_request` when it takes a request back, which a client that does not know the notice ignores. Nothing a caller does has to change; a host that supplies `waitForOperator` gets the new behaviour. The "Turn on computer use?" question closed by a message is no longer remembered as a no, and no longer expires after five minutes. In Desktop, a message that cannot reach the running reply (an engine that takes no new message, a Pal, an attachment) is queued behind it, the request stays open, and the empty bar and the queued row say so; a request that cannot be shown is answered to the model as not shown instead of as a refusal.
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [17daef3]
+- Updated dependencies [1d35f0b]
+- Updated dependencies [10346f8]
+- Updated dependencies [4325f02]
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [1a2a066]
+- Updated dependencies [6b5accf]
+- Updated dependencies [fe84788]
+- Updated dependencies [d4bee56]
+- Updated dependencies [48dc873]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [0fa01f7]
+- Updated dependencies [0f99d06]
+- Updated dependencies [7f79241]
+- Updated dependencies [d2d9d50]
+  - @namzu/sdk@74.0.0
+  - @namzu/computer-use@4.7.1
+
+## 0.8.19
+
+### Patch Changes
+
+- f7e2fa2: A scheduled job that one of its own runs paused reads "Paused by its own run" instead of "Paused by you".
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+  - @namzu/sdk@73.0.0
+  - @namzu/computer-use@4.7.0
+
+## 0.8.18
+
+### Patch Changes
+
+- bb10f4a: A reply stopped by closing Namzu always says "Stopped because Namzu was closed." when the conversation is opened again. Before, a close that left no recorded end for the reply showed "This reply could not finish." instead.
+- bb10f4a: While Namzu is closing, the draft, message settings and files a window still asks for, for a project or conversation the app has already let go, are answered empty instead of being logged as a host error ("Unknown project.", "Open this conversation first."). Outside a close, those reads are refused as before.
+- bb10f4a: The Pals page (and Customize, Scheduled and the other pages that replace the conversation) no longer closes by itself when the conversation list is read again while you are on it. The tab that was in front is opened again only once you are back on a conversation, so the model choice on "Meet your Pal" stays where you left it.
+- bb10f4a: A Pal's Start no longer goes straight to starting its computer while Namzu is still checking what this PC needs; it appears once the check has answered, so setup is never skipped.
+
+## 0.8.17
+
+### Patch Changes
+
+- 6d323c9: The app ships `ws` 8.23.1 (was 8.21.3), closing the `ws` advisory fixed in 8.23.0 (memory exhaustion from unbounded automatic pong replies).
+- 3ba9d11: When Namzu browses in the app's Browser pane, a screenshot of one of its own background tabs now comes back promptly, also when it is asked for again. Before, the first one took about four seconds and the next ones got no answer until the call gave up after 30 seconds.
+- 32fbc83: Nothing needs git or Node installed by hand. The installer now carries node, npm and npx (the app's own Node and a pinned npm) and, on Windows, a portable Git, and the engine uses them only when the computer has no usable one. A new setting, **Use Namzu's own Node**, runs tool servers, plugins and hooks on the app's Node even when the computer has one; it is off by default. Packaging fails, and the packed installer is started to check, when the toolchain is missing or its programs do not answer `--version`.
+- 30c86ca: A reply cut off by closing Namzu says "Stopped because Namzu was closed." after the next start every time. When the engine had not yet written a stop before it went away, the conversation read "This reply could not finish." instead.
+- b591618: The conversation no longer draws a few frames at its old width when the window is resized just as the panes beside it first appear.
+- 3451a43: A read of the changes that runs past its ten-second bound (a large repository, a busy machine) is now answered by the host as a value instead of a rejected call, so it is no longer logged as a host error. The Changes pane still says "Reading the changes took too long." and asks again on the next refresh; a missing git, a bad request or an unreadable repository still fail as before.
+- cf539d8: Opening or readying a conversation twice at nearly the same moment no longer loads it twice: the second request joins the first, and a conversation the engine already holds on the connection counts as open instead of showing an error.
+- 3ba9d11: When the check of a newly downloaded engine could not finish, the log now says which signal ended it (for example "signal SIGSEGV") instead of "no code". On Linux the check also no longer decodes an image with the engine's image library, which crashed under Electron's own copy of glib and made the app refuse every new engine there; Windows is unchanged.
+- 3383144: The log of the engine check (`updates.log` in the app's data folder) now says which step a check was in when it ended (fetching the description, its signature, the download, unpacking, the engine's own check), how long each step took and how late the app's event loop ran meanwhile. A check that is stopped or fails with a generic error such as "The operation was aborted" can now be placed, which a support log did not allow before. Nothing a person sees changes.
+- 5847906: A newly downloaded engine is now proven to load its native image, parser and terminal parts on this computer before the app switches to it. An engine whose native part does not load is not used: the app keeps the engine it has and records why in its log.
+- 2313a13: A refusal Desktop tells you in words (a conversation that moved to another window or changed while it was opening, a tab not open here, a folder not yet trusted, a window that is closing, a Pal that is busy with a change, a message that is too long or a full queue, a file that cannot be attached, something this computer lacks, a missing engine capability) no longer shows up as a failed host call in the app's log. The sentence on screen is the same; real faults still fail and are still logged. The same holds for a screen recording sent after it expired or was discarded, a second recording started while one runs, a voice reply replaced by a newer one, a skill file that cannot be added, a project name that does not pass its check and the trusted-folders list while another window holds it. A recording that cannot take its pictures, a window that cannot be hidden from them and a malformed request still fail and are still logged.
+- 83a6713: Words typed right after a conversation takes the place of older tabs (a new conversation, a sidebar click, a project's draft, a chord that brings a draft forward) are no longer lost. The message box stays off until every tab being replaced has finished closing, even when two such moves overlap; Ctrl+N and the tab chords pressed in that moment are acted on once the pane settles; and a close that never finishes can no longer leave the box off for good.
+- 440165b: A screenshot of one of Namzu's own background tabs in the Browser pane has one more way to be taken where the page was never on screen and gave no picture (seen on machines that draw with software only): the page is shown with one pixel inside the window for the capture. That pixel sits in the window's bottom-right corner for the moment of the capture. When a picture still fails, the message says how many tries were made and what the last refusal was.
+- cd267d0: A message sent right after trusting a new project no longer ends up behind an empty conversation. The message box was usable while the project's first conversation was being made, so a message sent in that moment started its own conversation and the app then switched to the empty one, leaving a permission card the agent asked for in a tab nobody was looking at while the agent waited. The message box now stays disabled until the first conversation is in front.
+- 454a883: A window opened or split right after the start no longer stops with a React error ("Maximum update depth exceeded"). The conversation listing kept answering with a new, identical catalogue while it waited for the first project's list, so the page rendered again without end.
+- b89fc13: The pane buttons in the conversation bar no longer run past its right edge in a window of about 820 px with the sidebar open: the title gives up part of its minimum width in a bar that narrow. Nothing needs to be done.
+- 5e02411: At a high zoom or in a narrow window, the permission menu in the message box could open partly off the right edge of the window and stay there, and in a narrow split pane the New tab button sat under the pane buttons so it could not be clicked. The menu now slides back inside the window, and a tab strip is never narrower than its buttons (New tab, More, New terminal and the list of hidden tabs). Nothing needs to be done to take the fix.
+- 23aa335: In a window too narrow to show a pane beside the conversation, pressing the button of a pane that is open but behind the one in front now brings that pane forward instead of closing it, and opening a pane shows it at once. The conversation also keeps following the end of a reply after you press Accept on a card: before, the card closing under the click could be read as you scrolling up, and the view stopped following.
+- b89fc13: Asking for the sizes of a conversation's output files while the conversation is not open in the host (a window closing, or a conversation not loaded yet) no longer logs `Open this conversation first.` as an error in the app's own log. It answers with no sizes, and the window asks again when the conversation's file list changes. A conversation that was removed still refuses.
+
+  Clicking a project's row twice before its new conversation has been made no longer leaves a second empty conversation: the clicks share the one being made.
+
+- 69f399a: The app no longer logs "Open this conversation first." when a Pal conversation asks for the messages you sent that Pal before the conversation has finished opening (or after it closed). That read now answers an empty list, and asks again when a turn starts or ends.
+- 5cfa3bf: Clicking a project's name in the sidebar right after the app starts no longer leaves a second empty conversation behind. The row is drawn a moment before the project's conversations are listed, and a click in that moment did not see the empty conversation kept from before the restart and made a new one; the click now waits for the list and reuses it.
+- b89fc13: The Scheduled row in the sidebar is drawn on the first frame when the previous start had it, so the Pals, projects and conversations under it no longer move down by one row when the schedule answers.
+- b607fe2: The engine update check no longer leaves a `namzu-engine-check-*` folder in the temporary folder. The check used to stop the engine it was testing and delete that engine's scratch folder while the engine could still be writing into it, so the delete sometimes failed and the folder stayed. It now waits for the engine to exit first and retries the delete where Windows still holds the files. Nothing needs to be done; folders left by earlier versions can be deleted by hand.
+- 516923d: A freshly installed Desktop with nobody signed in no longer shows "Couldn’t load your Pals. Retry" in the sidebar. The cause was the engine (fixed in `@namzu/cli`), and Desktop no longer files a storage or permission fault of the engine's own folders under `authentication-failed` (it is recorded as `storage-permission-denied`, and still shown). A real sign-in refusal of the Pal list or the scheduled job list reads as an empty list and is not logged as a failure; a network, engine or storage fault is shown.
+- 3a89101: Switching conversations quickly with the conversation strip hidden no longer makes the app ask about the files and draft of a conversation whose tab has just been closed, which the app's host refused and logged as "This conversation moved to another window". Two quick moves that replace the same older tab now leave it to the first one, and a tab that is already gone is not read or closed again. A tab that holds an unsent draft or attachments still stays open.
+- 8a8ab52: Opening the Terminal pane no longer flashes the shell over the conversation, and a second shell opened right after it (Ctrl+Shift+`) is no longer pushed behind the conversation by a late "put the conversation back". The pane's shell now joins the group behind the tab in front in one change, so Ctrl+Tab from the last shell returns to the conversation as expected. A size change that reaches a terminal that has already closed, ended or moved to another window is now ignored instead of logging a host error, and the model and engine lists are no longer requested for a conversation of a project other than the one on screen while you switch tabs (the host still refuses such a pair).
+- b89fc13: A Markdown document the agent writes now opens by itself as a tab of the Files pane while the reply runs, as the setting "Auto-open files Namzu writes" says. Before, only a page or a picture opened (in the Browser pane) and a written document stayed closed.
+- 5847906: `@namzu/sdk` now exports `temporaryPathFor(path)`, the scratch name a write-then-rename uses (pid, a counter and random bytes, in the same folder as `path`). Hook-module store writes, Desktop's model-list and engine-update caches, and the sandbox's restart marker and image record used the process id alone, so two writes in one process shared one scratch file and one rename could fail or publish half a write; they now use it, as do six more CLI stores that built their own name. Nothing to do on upgrade.
+- 3077e5d: The Windows installer no longer carries the 323 MB Pal computer image: it carries the image's manifest, and the first time a Pal's computer is needed Namzu downloads the archive from the Desktop release, checks its size and SHA-256 against that manifest, loads it, checks the loaded image id and deletes the archive. The Pal row shows the download size before anything starts and the bytes done while it runs; an interrupted download continues where it stopped, and a file with the wrong digest is deleted and fetched once more before a plain "try again" sentence. A PC that already loaded the image downloads nothing, and an installer that still carries the archive beside its manifest loads that file as before.
+
+  `@namzu/sandbox` (major, two breaking changes): a Windows setup plan for a PC without the image now has a `download-image` step before `load-image`, so a caller that switches over `WslcSetupStepKind` or `WslcSetupFailureCode` should handle `download-image`, `image-download-failed` and `image-download-corrupt` (a caller that only prints the step's label, as `namzu computer setup` does, needs nothing else); an exhaustive `Record<WslcSetupStepKind, ...>` stops compiling until it has them. `readiness.image.bundled` is now set whenever the manifest is readable, even when the archive is missing, and carries `archivePresent`; it used to be absent when the archive was missing. A caller that read `bundled` as 'the archive is here' must read `bundled?.archivePresent === true` instead. New exports: `downloadPalImage`, `palImageUrl`, `PAL_IMAGE_RELEASE_URL`, and an `imageSource` option on the setup entry points (`baseUrl`, `fetch`) to point the download elsewhere. `loadWslcImage` takes an optional `archivePath`.
+
+- Updated dependencies [42cf601]
+- Updated dependencies [6d323c9]
+- Updated dependencies [5847906]
+- Updated dependencies [f83d999]
+- Updated dependencies [5847906]
+- Updated dependencies [5847906]
+- Updated dependencies [87ab8b6]
+- Updated dependencies [36a697a]
+- Updated dependencies [96d29cf]
+- Updated dependencies [4832585]
+- Updated dependencies [32fbc83]
+- Updated dependencies [e9c5fca]
+- Updated dependencies [5847906]
+- Updated dependencies [e9c5fca]
+  - @namzu/sdk@72.0.0
+  - @namzu/computer-use@4.7.0
+
 ## 0.8.16
 
 ### Patch Changes

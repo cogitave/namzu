@@ -31,6 +31,13 @@ export interface EmbeddingConfig {
  * loud.
  */
 export interface HttpEmbeddingConfig extends EmbeddingConfig {
+	/** Let the server choose the vector width and omit dimensions from the request. */
+	useModelDimensions?: boolean
+	/** Override the HTTP transport, for example to connect directly to a local server. */
+	fetch?: (
+		url: string,
+		init: RequestInit,
+	) => Promise<Pick<Response, 'ok' | 'status' | 'text' | 'json'>>
 	apiKey: string
 	/** Root of an embeddings API; `/embeddings` is appended. */
 	baseUrl: string

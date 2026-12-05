@@ -72,3 +72,5 @@ export type {
 	MonitorEvent,
 	StartJobParams,
 } from './runtime/jobs/registry.js'
+
+export { hasGitCheckoutMarker } from './sandbox/ignore-matcher.js'

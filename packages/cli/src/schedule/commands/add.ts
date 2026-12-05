@@ -13,6 +13,7 @@ import { resolve } from 'node:path'
 import { hostDefaultScriptShellName, installedScriptShell } from '@namzu/sdk'
 import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
+import type { NamzuCliConfig } from '../../config/schema.js'
 import { EXIT_OK, EXIT_USAGE } from '../../exit-codes.js'
 import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
 import type { PermissionsConfig } from '../../permissions/rules.js'
@@ -67,6 +68,7 @@ import {
 	pathsFor,
 } from './args.js'
 import { askYesNo } from './confirm-prompt.js'
+import { stageEdit } from './pending.js'
 
 export const ADD_FLAGS = [
 	'home',
@@ -86,6 +88,7 @@ export const ADD_FLAGS = [
 	'token-budget',
 	'timeout',
 	'wait-for-provider',
+	'save-grace',
 	'approval-ttl',
 	'keep-sessions',
 	'pause-after-failures',
@@ -110,6 +113,8 @@ export const ADD_FLAGS = [
 	'gate-shell',
 	'gate-timeout',
 	'no-gate!',
+	'child-provider',
+	'messages',
 	'delivery',
 	'deliver-to',
 	'watch',
@@ -117,6 +122,24 @@ export const ADD_FLAGS = [
 	'watch-min-interval',
 	'watch-max-events',
 ] as const
+
+/** The edit flags that take no value, for staging an edit for later. */
+const EDIT_BOOLEANS: ReadonlySet<string> = new Set(
+	ADD_FLAGS.filter((f) => f.endsWith('!')).map((f) => f.slice(0, -1)),
+)
+
+/** `--messages off|person|peers`: whether a run reads messages while it works. Absent: the job's own, or `person` for a new one. */
+function steeringInput(
+	args: ParsedArgs,
+	runKind: ScheduleRunKind,
+): NonNullable<JobRequest['steering']> | undefined {
+	const given = flag(args, 'messages')
+	if (given === undefined) return undefined
+	if (given !== 'off' && given !== 'person' && given !== 'peers')
+		throw new JobRequestError('--messages is off, person or peers')
+	if (runKind === 'script') throw new JobRequestError('a pure script job reads no messages')
+	return given
+}
 
 const RUN_KINDS: readonly ScheduleRunKind[] = ['agent', 'script', 'script+agent']
 
@@ -198,6 +221,35 @@ function gateInput(
 		...(shell ? { shell } : {}),
 		...(timeoutMs !== undefined ? { timeoutMs } : {}),
 	}
+}
+
+/**
+ * `--child-provider <id>` (repeatable): the providers beside the job's own that
+ * its helpers may use. On an edit an id is added to the job's list; `none`
+ * clears the list. A pure script job has none.
+ */
+export function childProviderInput(
+	args: ParsedArgs,
+	runKind: ScheduleRunKind,
+	base?: ScheduleJob,
+): string[] | undefined {
+	const given = args.flags.get('child-provider') ?? []
+	if (runKind === 'script') {
+		if (given.length > 0)
+			throw new JobRequestError(
+				'a pure script job has no helpers; remove --child-provider, or make it an agent job',
+			)
+		return undefined
+	}
+	const kept = [...(base?.childProviders ?? [])]
+	if (given.includes('none')) {
+		if (given.length > 1)
+			throw new JobRequestError('--child-provider none cannot be combined with provider ids')
+		return undefined
+	}
+	const all = [...kept]
+	for (const id of given) if (!all.includes(id.trim())) all.push(id.trim())
+	return all.length > 0 ? all : undefined
 }
 
 /**
@@ -480,6 +532,11 @@ function requestFrom(
 			: base
 				? { waitForProviderMs: base.budget.waitForProviderMs }
 				: {}),
+		...(parseMs('--save-grace', flag(args, 'save-grace')) !== undefined
+			? { saveGraceMs: parseMs('--save-grace', flag(args, 'save-grace')) as number }
+			: base?.budget.saveGraceMs !== undefined
+				? { saveGraceMs: base.budget.saveGraceMs }
+				: {}),
 	}
 	const approval = parseMs('--approval-ttl', flag(args, 'approval-ttl'))
 	const keep = parseCount('--keep-sessions', flag(args, 'keep-sessions'))
@@ -525,6 +582,7 @@ function requestFrom(
 			'token-budget',
 			'timeout',
 			'wait-for-provider',
+			'save-grace',
 			'approval-ttl',
 			'keep-sessions',
 		] as const
@@ -607,11 +665,15 @@ function requestFrom(
 		)
 	}
 	const gate = gateInput(args, runKind, base)
+	const steering = steeringInput(args, runKind)
 	const watch = watchFrom(args, base, runKind)
+	const childProviders = childProviderInput(args, runKind, base)
 	return {
 		name,
 		prompt,
+		...(steering ? { steering } : {}),
 		...(gate ? { gate } : {}),
+		...(childProviders ? { childProviders } : {}),
 		...(runKind !== 'agent'
 			? {
 					runKind,
@@ -888,28 +950,66 @@ function deliveryWaiverLines(paths: SchedulePaths, job: ScheduleJob): string[] {
 	]
 }
 
-export async function editCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
+/**
+ * What the ordinary edit would make of `current` from these flags, without asking anyone and
+ * without writing: the same build `schedule edit` does, so a run's proposal is checked by the
+ * rules an edit is. Throws a `JobRequestError` when it does not build.
+ */
+export function editedJobFrom(
+	paths: SchedulePaths,
+	config: Pick<NamzuCliConfig, 'limits'>,
+	current: ScheduleJob,
+	argv: readonly string[],
+	now: Date,
+): ScheduleJob {
 	const args = parseArgs(argv, ADD_FLAGS)
+	if (args.unknown.length > 0)
+		throw new JobRequestError(`unknown option: ${args.unknown.join(', ')}`)
+	const rebuilt = buildJob(requestFrom(args, current.name, current, []), {
+		paths,
+		config,
+		now,
+		jobId: current.id,
+	})
+	return editedJob(current, rebuilt)
+}
+
+export async function editCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
+	const args = parseArgs(argv, [...ADD_FLAGS, 'pending!', 'expect-revision'])
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message:
 				args.unknown.length > 0
 					? `unknown option: ${args.unknown.join(', ')}`
-					: 'usage: namzu schedule edit <job> [flags]',
+					: 'usage: namzu schedule edit <job> [flags] [--pending]',
 		})
 		return EXIT_USAGE
 	}
 	const paths = pathsFor(args)
 	try {
 		const current = findJob(paths, args.positionals[0])
+		// A proposal is accepted against the revision it was made on: if the job moved between the
+		// person's look and this read, nothing is saved.
+		const expected = flag(args, 'expect-revision')
+		if (expected !== undefined && Number(expected) !== current.revision)
+			throw new JobRequestError(
+				`${current.name} was edited since (it is at revision ${current.revision}, not ${expected}); look at it again`,
+			)
 		const detaching = flag(args, 'delivery') === 'none'
+		const staging = has(args, 'pending')
 		const stateAtReview = readState(paths, current.id)
-		if (detaching && stateAtReview.activeRun?.delivery)
+		if (staging && !stateAtReview.activeRun)
+			throw new JobRequestError(
+				`${current.name} has no run in progress; edit it now, without --pending`,
+			)
+		// A staged edit is judged again when it is applied, so what a run in progress means for
+		// detaching is decided then, not now.
+		if (!staging && detaching && stateAtReview.activeRun?.delivery)
 			throw new JobRequestError(
 				'wait for the source-bound run to finish before removing delivery; its result has not been reviewed yet',
 			)
 		const waiverRunIds = detaching ? pendingSourceRunIds(paths, current.id) : []
-		if (detaching && !current.delivery && waiverRunIds.length === 0)
+		if (!staging && detaching && !current.delivery && waiverRunIds.length === 0)
 			throw new JobRequestError('this job has no source binding or pending source result to detach')
 		const now = new Date()
 		const session = await sessionFromFlag(args, paths, current)
@@ -920,6 +1020,7 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 			jobId: current.id,
 		})
 		const candidate = editedJob(current, rebuilt)
+		if (staging) return await stageEdit(ctx, paths, current, args, now, editCommand, EDIT_BOOLEANS)
 		const view = (job: ScheduleJob) =>
 			confirmationView(
 				job,

@@ -4,6 +4,7 @@ import { InMemoryTaskStore, type Message } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Preferences } from '../../integrations/providers/index.js'
+import type { SideRequest } from '../../integrations/small-model/side-model.js'
 import type { UserCommand } from '../../user-commands/store.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession, SendOptions } from '../agent.js'
@@ -26,6 +27,7 @@ const image = { data: 'AAAA', mediaType: 'image/png' as const }
 const sent: Message[][] = []
 const sentOptions: SendOptions[] = []
 const delivered: Message[][] = []
+const sideRequests: SideRequest[] = []
 let taskStore = new InMemoryTaskStore()
 const { defaultEditor, discoveredUserCommands } = vi.hoisted(() => ({
 	defaultEditor: vi.fn(),
@@ -84,6 +86,14 @@ vi.mock('../agent.js', async (importOriginal) => {
 		}),
 		createAgentSession: async (): Promise<AgentSession> => ({
 			hasProvider: true,
+			sideModel: {
+				route: async () => ({ providerId: 'provider', model: 'model', source: 'main' }),
+				smallProvider: async () => undefined,
+				ask: async (request) => {
+					sideRequests.push(request)
+					return 'Temporary answer'
+				},
+			},
 			sandbox: { unconfined: true, enforced: [], required: [] },
 			compact: async () => null,
 			providerSummary: 'provider',
@@ -171,6 +181,7 @@ beforeEach(() => {
 	sent.length = 0
 	sentOptions.length = 0
 	delivered.length = 0
+	sideRequests.length = 0
 	taskStore = new InMemoryTaskStore()
 	discoveredUserCommands.length = 0
 	defaultEditor.mockReset().mockResolvedValue('edited by configured host editor')
@@ -183,6 +194,41 @@ beforeEach(() => {
 afterEach(() => {
 	releaseFirstTurn()
 	vi.restoreAllMocks()
+})
+
+it('opens a side chat during a main reply, keeps follow-ups there, and discards it on Esc', async () => {
+	const screen = await renderToScreen(<App ctx={ctx} />, { cols: 110, rows: 28 })
+	const visible = (text: string) => screen.viewport().some((line) => line.includes(text))
+	try {
+		await waitUntil(screen, () => visible('Type a message'), 'App never became ready')
+		await typeAndPress(screen, 'main prompt', '\r')
+		await waitUntil(screen, () => sent.length === 1, 'the main turn did not start')
+		await typeAndPress(screen, '/btw private question', '\r')
+		await waitUntil(screen, () => visible('Temporary answer'), 'side reply was not rendered')
+		expect(visible('Temporary side chat')).toBe(true)
+		await typeAndPress(screen, 'private follow-up', '\r')
+		await waitUntil(screen, () => sideRequests.length === 2, 'follow-up never reached the model')
+		expect(sideRequests[1]?.body).toContain('Person: private question')
+		expect(sideRequests[1]?.body).toContain('Namzu: Temporary answer')
+		// Ink waits briefly to distinguish a standalone Esc from an escape sequence.
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+		try {
+			screen.press('\x1b')
+			await screen.waitForRender()
+			await vi.advanceTimersByTimeAsync(20)
+		} finally {
+			vi.useRealTimers()
+		}
+		await screen.waitForRender()
+		expect(visible('Temporary side chat')).toBe(false)
+		expect(visible('private question')).toBe(false)
+		expect(visible('private follow-up')).toBe(false)
+		expect(sent).toHaveLength(1)
+		expect(sentOptions[0]?.signal?.aborted).not.toBe(true)
+		releaseFirstTurn()
+	} finally {
+		await screen.unmount()
+	}
 })
 
 describe('the two composer destinations', () => {

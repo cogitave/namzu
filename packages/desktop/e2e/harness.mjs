@@ -107,6 +107,7 @@ export async function createWorld(opts = {}) {
 		electronArgs: opts.electronArgs,
 		tabs: opts.tabs,
 		noCli: opts.noCli === true,
+		pageNeverLoads: opts.pageNeverLoads === true,
 	};
 	await opts.seed?.(world);
 	return world;
@@ -179,7 +180,10 @@ export async function launch(world) {
 	await app.evaluate(({ BrowserWindow }) => {
 		for (const w of BrowserWindow.getAllWindows()) w.setSize(1280, 820);
 	});
-	await page.waitForLoadState("domcontentloaded");
+	// A flow that makes the page fail to load on purpose (`pageNeverLoads`) has no document to wait for:
+	// the window shows the app's own card, a navigation Playwright's lifecycle events for the first
+	// frame may never report as loaded. That flow awaits the card from the main process instead.
+	if (!world.pageNeverLoads) await page.waitForLoadState("domcontentloaded");
 	world.page = page;
 	world.faults = [];
 	page.on("pageerror", (e) => world.faults.push(e.message));
@@ -215,6 +219,34 @@ export async function enableTerminalDebug(world) {
 export async function relaunch(world) {
 	await world.app?.close().catch(() => undefined);
 	return launch(world);
+}
+
+/**
+ * Documentation pictures are opt-in: nothing is photographed (a picture can take longer than the flow
+ * it documents on a loaded machine, and a run must not rewrite tracked files) unless NAMZU_E2E_PICTURES=1,
+ * or the file's own folder variable (for example ENGINE_SHOTS) is set, which turns them on for that run.
+ * A picture a test reads or asserts on, or the failure picture, never goes through here.
+ */
+export const picturesOn = () => process.env.NAMZU_E2E_PICTURES === "1";
+
+/** The folder a file's pictures go to: its own variable when set (which also turns pictures on), else the default. */
+export function pictureDir(override, fallback) {
+	if (override) process.env.NAMZU_E2E_PICTURES = "1";
+	return override ?? fallback;
+}
+
+/** `target.screenshot(options)` when pictures are on, nothing otherwise. The folder is made on the way. */
+export async function picture(target, options) {
+	if (!picturesOn()) return undefined;
+	mkdirSync(dirname(options.path), { recursive: true });
+	return target.screenshot(options);
+}
+
+/** Writes the PNG `makePng` returns (base64) to `file` when pictures are on; `makePng` is not called otherwise. */
+export async function pictureFromBase64(file, makePng) {
+	if (!picturesOn()) return;
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, Buffer.from(await makePng(), "base64"));
 }
 
 export async function shoot(world, name) {
@@ -262,9 +294,11 @@ export async function openProject(world) {
 	const consent = page.getByRole("dialog", { name: "Trust this folder?" });
 	await expect(consent).toBeVisible({ timeout: 30000 });
 	await consent.getByRole("button", { name: "Trust and open" }).click();
+	// Typing starts only once the box accepts it: the app holds sending while the project's first
+	// conversation is made.
 	await expect(
 		page.getByRole("textbox", { name: "Message Namzu" }),
-	).toBeVisible({ timeout: 60000 });
+	).toBeEnabled({ timeout: 60000 });
 }
 
 export async function send(world, text) {

@@ -24,8 +24,12 @@ never drains, and a scheduled run parked on a decision waits for a person just
 as `drain` refuses to resume past one.
 
 ```bash
-namzu drain --store ~/.namzu --tenant <id> --project <id> --session <id>
+namzu drain --store ~/.namzu --session <id>
 ```
+
+The tenant and project are read from the session's own log, so the home and the
+session id, which every message about a stuck conversation prints, are enough.
+`--tenant` and `--project` can still be given; they are checked against the log.
 
 ## How a pass works
 
@@ -49,8 +53,18 @@ namzu drain --store ~/.namzu --tenant <id> --project <id> --session <id>
 
 A turn parked on a **human decision** is reported and never resumed past. The
 answer belongs to a person; a drainer that continued without it would discard
-the question the turn stopped to ask. A turn with no checkpoint to continue
-from is reported separately, because the two mean opposite things.
+the question the turn stopped to ask.
+
+A turn with **no checkpoint** to continue from (its process died before the
+first one: Ctrl+C in the first seconds, a crash, a kill) can never be continued
+and nothing else would close it, so the session would refuse every next turn.
+The pass closes it under the lease it holds, as abandoned, names it in
+`noCheckpoint` and `abandoned`, and the next pass finds nothing. A turn that
+has a checkpoint is continued as before.
+
+`--abandon` closes the session's active turn on purpose instead of continuing
+it, a paused one or one parked on a decision included: the non-interactive
+`/abandon`.
 
 A drain is a launch like any other session-opening command. It refreshes the
 Zen model catalogue in the background and reads the last-good copy (see
@@ -79,9 +93,10 @@ a key the resolver produces is neither taken nor listed.
 | Flag | Meaning |
 |---|---|
 | `--store <dir>` | The application home whose sessions are drained (a `NAMZU_HOME`). Required: an empty queue and a directory nobody writes to would otherwise report the same thing. |
-| `--tenant <id>` | Isolation boundary. Required; there is no default. |
-| `--project <id>` | Required. |
+| `--tenant <id>` | Isolation boundary. Read from the session when left out; checked against it when given. |
+| `--project <id>` | Read from the session when left out; checked against its log. |
 | `--session <id>` | Required. |
+| `--abandon` | Close the active turn as abandoned instead of continuing it. |
 | `--holder <id>` | Who is taking the sessions. Must be unique per process; defaults to one derived from the process id. |
 | `--ttl <ms>` | Lease length (default 600000). |
 | `--max-concurrent <n>` | Turns in flight at once (default 1). |
@@ -96,12 +111,12 @@ scope nobody asked for.
 ## Output and exit codes
 
 The pass prints one summary: turns listed, resumed, awaiting a decision,
-with no checkpoint, held by others, already handled, failed, and leases not
+with no checkpoint, closed as abandoned, held by others, already handled, failed, and leases not
 released. Each failure and each unreleased lease is also named on stderr.
 
 | Code | Meaning |
 |---|---|
-| 0 | Every turn it took was continued. |
+| 0 | Every turn it took was continued or closed. |
 | 1 | A turn failed or was cancelled after resuming, or the pass could not run: no provider, or state under `--store` that could not be read (an unreadable directory, an index that would not open). Entering the resumed loop alone does not count as success. |
 | 64 | An argument was wrong, including a scope the store does not hold: a `--store` with no `projects/` directory, a session the index does not know, a session under another project or tenant, or a child session. |
 | 77 | The folder has not been trusted. |

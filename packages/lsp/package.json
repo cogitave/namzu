@@ -1,20 +1,20 @@
 {
 	"name": "@namzu/lsp",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"description": "Language-server-backed code navigation for @namzu/sdk. Resolves definitions and references through a real language server over stdio, so an agent asked for call sites gets symbol resolution rather than regex matches.",
 	"license": "FSL-1.1-MIT",
 	"engines": {
 		"node": ">=20.0.0"
 	},
 	"type": "module",
-	"homepage": "https://github.com/cogitave/namzu#readme",
+	"homepage": "https://github.com/bahadirarda/namzu#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/cogitave/namzu.git",
+		"url": "git+https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/lsp"
 	},
 	"bugs": {
-		"url": "https://github.com/cogitave/namzu/issues"
+		"url": "https://github.com/bahadirarda/namzu/issues"
 	},
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",

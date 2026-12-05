@@ -31,6 +31,9 @@ const CONSTANTS: Record<string, { version: number; onDisk: boolean }> = {
 	// `namzu/hooks/list`): printed or sent, never stored.
 	'config/hooks-report.ts#HOOKS_REPORT_VERSION': { version: 1, onDisk: false },
 	'integrations/harness/model-cache.ts#VERSION': { version: 1, onDisk: true },
+	// <home>/model-listings.json: the last good model list of each provider and account. New with the
+	// slow-listing fix; an older command line never reads it, and a version it does not know is ignored.
+	'integrations/providers/model-listing-cache.ts#VERSION': { version: 1, onDisk: true },
 	'integrations/mcp/project-approval.ts#FILE_VERSION': { version: 1, onDisk: true },
 	// <home>/plugins/.install-manifests/<id>.json: new with plugin installs. An older command line
 	// does not know the file and never reads it; a version it does not know stops only that plugin.
@@ -50,12 +53,16 @@ const CONSTANTS: Record<string, { version: number; onDisk: boolean }> = {
 	'integrations/providers/preferences.ts#PREFERENCES_FILE_VERSION': { version: 3, onDisk: true },
 	// <home>/spend-ledger.json: a rebuildable summary of the session logs. An older command line
 	// ignores the file; a newer or older version of it is rebuilt from the logs, never migrated.
-	'integrations/spend/ledger.ts#SPEND_LEDGER_VERSION': { version: 3, onDisk: true },
+	// Version 4 adds the included-in-plan token count to each row; a version 3 command line finds
+	// version 4 a version it does not know and rebuilds the file, so DATA_EPOCH stays as it is.
+	'integrations/spend/ledger.ts#SPEND_LEDGER_VERSION': { version: 4, onDisk: true },
 	// `namzu cost --json`: printed for scripts, never written to disk.
 	'integrations/spend/report.ts#SPEND_REPORT_SCHEMA_VERSION': { version: 1, onDisk: false },
 	'integrations/trust/store.ts#TRUST_FILE_VERSION': { version: 1, onDisk: true },
 	'memory/usage.ts#VERSION': { version: 1, onDisk: true },
 	'permissions/consent.ts#VERSION': { version: 1, onDisk: true },
+	// A new file beside the other approval lists; an older command line never reads it, so it asks again.
+	'rounds/goal-gate-approval.ts#FILE_VERSION': { version: 1, onDisk: true },
 	'schedule/types.ts#SCHEDULE_FORMAT_VERSION': { version: 3, onDisk: true },
 	'schedule/types.ts#SCHEDULE_FORMAT_VERSION_LEGACY': { version: 1, onDisk: true },
 	'schedule/types.ts#SCHEDULE_FORMAT_VERSION_SCRIPT': { version: 2, onDisk: true },
@@ -149,6 +156,31 @@ const LITERAL_STAMPS: { format: string; file: string; pattern: RegExp; version: 
 		version: 1,
 	},
 	{
+		// <home>/schedule/notes/<job-id>.json and pending-edits/<job-id>.json: new with notes for a
+		// job's next run. An older command line never opens either folder, and a job, state or
+		// history file beside them reads and writes as before, so the epoch stays.
+		format: 'schedule notes',
+		file: 'schedule/store/notes.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-notes'/,
+		version: 1,
+	},
+	{
+		// <home>/schedule/proposals/<job-id>.json: changes a scheduled run suggested for its own job.
+		// An older command line never opens the folder; a note left by a run carries the surface
+		// `run`, which an older reader's filter skips, and a job paused by a run carries
+		// `pausedBy: 'run'`, which no reader validates, so the epoch stays.
+		format: 'schedule proposals',
+		file: 'schedule/store/proposals.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-proposals'/,
+		version: 1,
+	},
+	{
+		format: 'schedule staged edit',
+		file: 'schedule/store/pending-edit.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'schedule-pending-edit'/,
+		version: 1,
+	},
+	{
 		format: 'skills/.suggestions.json',
 		file: 'tui/skills/suggestion-ledger.ts',
 		pattern: /readonly v: (\d+)/,
@@ -158,6 +190,14 @@ const LITERAL_STAMPS: { format: string; file: string; pattern: RegExp; version: 
 		format: 'session loops file',
 		file: 'tui/schedule/loop-host.ts',
 		pattern: /readonly v: (\d+)\s*readonly kind: 'session-loops'/,
+		version: 1,
+	},
+	{
+		// <session folder>/pending-input.json: the messages waiting behind a running reply, written as they
+		// change and given back to the box on a resume. An older command line never opens it.
+		format: 'session pending input file',
+		file: 'tui/pending-input.ts',
+		pattern: /readonly v: (\d+)\s*readonly kind: 'pending-input'/,
 		version: 1,
 	},
 	{

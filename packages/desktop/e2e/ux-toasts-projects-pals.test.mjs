@@ -7,15 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	launch,
-	openProject,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/hygiene-20261010/toasts-projects-pals");
@@ -71,7 +63,7 @@ async function shots(w, name, { widths = [1280, 900] } = {}) {
 			await resize(w, width, 800);
 			await setAppearance(w, scheme);
 			await settled(w);
-			await w.page.screenshot({ path: join(SHOTS, `${name}-${width}-${scheme}.png`) });
+			await picture(w.page, { path: join(SHOTS, `${name}-${width}-${scheme}.png`) });
 		}
 }
 
@@ -110,13 +102,20 @@ flow("archiving three conversations leaves one toast and one Undo that restores 
 	await chat(w, "two");
 	await w.page.getByRole("button", { name: "New conversation tab" }).click();
 	await chat(w, "three");
-	for (const word of ["one", "two", "three"]) {
+	// Each archive settles on its own time, so wait for the notice that says how many are in it
+	// before archiving the next: the count is the real event, not a toast that was already there.
+	const said = [/^Conversation archived/, /^2 conversations archived/, /^3 conversations archived/];
+	for (const [index, word] of ["one", "two", "three"].entries()) {
 		const row = sidebar(w).locator("li[data-thread-item]", { hasText: `${word} chat` });
 		await row.hover();
 		await row.getByRole("button", { name: "Archive", exact: true }).click();
-		await expect(w.page.locator(".toast-root")).toHaveCount(1, { timeout: T });
+		await expect(w.page.locator(".toast-root:not([data-ending-style])", { hasText: said[index] })).toBeVisible({
+			timeout: T,
+		});
 	}
-	await expect(w.page.getByText(/^3 conversations archived/)).toBeVisible({ timeout: T });
+	// A merged-away notice fades out for a moment before it leaves the page; one toast is what is
+	// left once it has, so wait for that rather than reading the page mid-fade.
+	await expect(w.page.locator(".toast-root")).toHaveCount(1, { timeout: T });
 	assert.equal(await w.page.locator(".toast-root").count(), 1, "exactly one toast on screen");
 	await shots(w, "archive-three");
 	await w.page.getByRole("button", { name: "Undo", exact: true }).click();

@@ -562,6 +562,7 @@ it('turning hypermode on leaves the effort alone and says so', async () => {
 	expect(frameTop).toContain('hypermode')
 	expect(frameBottom).toBeGreaterThanOrEqual(0)
 	// The composer's rule names the mode; the footer shows the effort and does not repeat it.
+	// Owner decision 2026-12-01 (#1225): hypermode is named once, on the message box rule; the footer never repeats it. Do not change without the owner.
 	expect(viewport[frameBottom + 1]).toContain('effort low')
 	expect(viewport[frameBottom + 1]).not.toContain('hypermode')
 	await submit(screen, 'go')

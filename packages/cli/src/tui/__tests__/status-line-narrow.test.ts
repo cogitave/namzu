@@ -128,8 +128,13 @@ describe('the footer never names hypermode', () => {
 		expect(fitStatusLine({ ...base, effort: 'high' }).effort).toBe('effort high')
 		expect(fitStatusLine({ ...base }).effort).toBeNull()
 	})
-	it('has no hypermode item in the laid-out line', () => {
+	it('has no hypermode item, and no word, in the laid-out line', () => {
+		// Owner decision 2026-12-01 (#1225): hypermode is named once, on the message box rule; the footer never repeats it. Do not change without the owner.
 		const layout = fitStatusLine({ ...base, effort: 'high', hypermode: true } as never)
 		expect(Object.keys(layout)).not.toContain('hypermode')
+		expect(JSON.stringify(layout).toLowerCase()).not.toContain('hypermode')
+		const alone = fitStatusLine({ ...base, hypermode: true } as never)
+		expect(alone.effort).toBeNull()
+		expect(JSON.stringify(alone).toLowerCase()).not.toContain('hypermode')
 	})
 })

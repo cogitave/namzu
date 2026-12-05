@@ -10,6 +10,8 @@ import { refuseSecret } from './secret-guard.js'
 export function buildSaveMemoryTool(store: MemoryStore): ToolDefinition {
 	return defineTool({
 		name: 'save_memory',
+		discoveryHint:
+			'Save one lasting fact for later sessions when asked to remember it; not what code or docs hold',
 		description: [
 			'Save one memory for later sessions in this project: a single fact that the code, the history and the docs do not already hold.',
 			'Choose a type: user (who the person is and how they like to work), feedback (a rule they gave about how to work), project (a fact or decision about the work), reference (where to look for something).',

@@ -252,7 +252,8 @@ Read access therefore also requires permission to create and remove the lock.
 
 `lockTimeoutMs` defaults to 10,000 and must be a positive safe integer. It bounds
 waiting to acquire a busy lock, not the duration of the operation after acquiring
-it. An occupied symlink or non-regular lock file is refused.
+it. A sharing error while reading an occupied regular lock file also uses
+that wait bound. An occupied symlink or non-regular lock file is refused.
 
 A lock left behind by a process that died is recovered automatically, and only
 when its owner is provably gone. The owner record holds the pid, a token, the
@@ -603,6 +604,12 @@ extractor and `extractFromUserMessage` are not affected. `findSecretShape(text,
 `provider_token`, `jwt`, `credentialed_url`, and with `entropy: true`
 `high_entropy`) and never the text itself; `save_memory` uses it without the
 entropy test.
+
+A promoted record's title is its first claim, in the order the sections are
+rendered (user requirements first), cut at 80 characters; the same text heads the
+body. It is not the candidate's `task`, which is the session's first message and
+would name every record of a session alike. A candidate with no usable claim
+writes no record. Records written earlier keep their titles and stay readable.
 
 Promoted records carry the `session-memory` tag, the `session:<id>` and `turn:<id>` tags, a digest of the selected
 claim sections, `type: 'project'`, and `verification: 'unverified'`. The promoter trims claims and

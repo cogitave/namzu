@@ -82,7 +82,7 @@ function armed(hit: TriggerHit, detection: Detection, context: TagCopyContext): 
 						short: 'add the task',
 					}
 				return {
-					full: 'this reply: offers workflows, effort unchanged',
+					full: 'workflows requested for this reply',
 					short: 'this reply: workflows',
 					tiny: 'workflows',
 				}

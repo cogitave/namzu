@@ -58,6 +58,22 @@ describe('the notice under a stopped turn', () => {
 		expect(turnNotice(ended(started()), true)).toBe('Stopped because Namzu was closed.')
 		expect(turnNotice({ ...ended(started()), stopReason: 'end_turn' }, true)).toBeUndefined()
 	})
+
+	it('names the closing too when the engine only learned of the lost host on the next start', () => {
+		// The host went away before it could write a stop; the next start closes the turn as failed.
+		const lost = { ...ended(started()), stopReason: 'error', turns: { 1: { reason: 'error' } } }
+		expect(turnNotice(lost as never, true)).toBe('Stopped because Namzu was closed.')
+		expect(turnNotice(lost as never)).toBe('This reply could not finish.')
+	})
+
+	it('names the closing when the history only shows a turn with no recorded end', () => {
+		const unfinished = {
+			...ended(started()),
+			stopReason: 'interrupted',
+			turns: { 1: { reason: 'interrupted' } },
+		}
+		expect(turnNotice(unfinished as never, true)).toBe('Stopped because Namzu was closed.')
+	})
 })
 
 describe('what a person said when they declined and asked for something else', () => {

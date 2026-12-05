@@ -22,6 +22,7 @@ const can = {
 	rename: true,
 	pin: true,
 	fork: true,
+	sideChat: true,
 	markdown: true,
 	copy: true,
 	archive: true,
@@ -100,7 +101,9 @@ describe('the actions matrix', () => {
 	})
 	it('hides what the host cannot do', () => {
 		const result = ids(
-			input({ can: { ...can, rename: false, fork: false, markdown: false, copy: false } }),
+			input({
+				can: { ...can, rename: false, fork: false, sideChat: false, markdown: false, copy: false },
+			}),
 		)
 		for (const hidden of ['rename', 'fork', 'side-chat', 'copy', 'copy-markdown'])
 			expect(result).not.toContain(hidden)
@@ -110,9 +113,8 @@ describe('the actions matrix', () => {
 		expect(find(input({ view: { ...view, pinned: true } }), 'pin')?.label).toBe('Unpin')
 	})
 	it('says why a fork is refused', () => {
-		expect(find(input({ running: true }), 'side-chat')?.reason).toBe(
-			'Wait for the reply to finish.',
-		)
+		expect(find(input({ running: true }), 'fork')?.reason).toBe('Wait for the reply to finish.')
+		expect(find(input({ running: true }), 'side-chat')?.reason).toBeUndefined()
 		expect(find(input({ hasMessages: false }), 'fork')?.reason).toBe(
 			'There is nothing to fork yet.',
 		)

@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ALLOWED } from "./log-allowlist.mjs";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, openEngineView, openModelMore } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openEngineView, openModelMore, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261009/engines-setup");
@@ -72,7 +72,7 @@ async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
 	// Let the popup's 150ms height transition finish; only the picture depends on it, never an assertion.
 	await w.page.waitForTimeout(400);
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 const install = (dir, name, source) => {

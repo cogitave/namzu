@@ -8,6 +8,7 @@ import {
 } from '../config/load.js'
 import { bothFilesNotes, presentFolderFiles } from '../config/project-files.js'
 import { findSetting, unknownSettingMessage } from '../config/setting-cli.js'
+import { SETTING_DESCRIPTORS } from '../config/settings-descriptors.js'
 import { installationRows } from '../installation.js'
 import type { PluginHookProblem } from '../integrations/plugins/hook-entries.js'
 import { sourcePolicyOf } from '../integrations/plugins/installed-source.js'
@@ -17,7 +18,9 @@ import type { PluginHookEntryView } from '../integrations/plugins/runtime.js'
 import {
 	type ApiKeyLogoutTarget,
 	apiKeyLogoutTarget,
+	apiKeyLogoutWord,
 } from '../integrations/providers/connections.js'
+import { ALL_PROVIDER_IDS } from '../integrations/providers/registry.js'
 import { DEFAULT_SPEND_DAYS, MAX_SPEND_DAYS } from '../integrations/spend/day.js'
 import { namzuHomePath } from '../integrations/state/home.js'
 import type { AttachedAgentHook } from '../integrations/subagents/agent-hooks.js'
@@ -35,11 +38,16 @@ import { type PermissionEffect, isPermissionEffect } from '../permissions/rules.
 import { type SessionAllow, permissionsForAllows } from '../permissions/session-allow.js'
 import type { AttachedSkillHook } from '../skills/skill-hooks.js'
 import { CLI_VERSION } from '../version.js'
+import { widthOf } from './fullscreen/cells.js'
 import { displayPath, homePath, plural } from './person-terms.js'
 import { statusCard } from './status-card.js'
-import { terminalDisplayText } from './terminal-display.js'
+import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { isToolServerTimeout } from './tool-server-rows.js'
-import { type TurnLimitsAction, turnLimitsAction } from './turn-limits-settings.js'
+import {
+	TURN_LIMIT_FIELDS,
+	type TurnLimitsAction,
+	turnLimitsAction,
+} from './turn-limits-settings.js'
 /**
  * Slash command registry + parser. Pure logic — no React. Unit-tested.
  *
@@ -69,6 +77,7 @@ import {
 	type AuthorizationRule,
 	type CostInfo,
 	type HostCommandOutcome,
+	MEMORY_TYPES,
 	type MemoryType,
 	type ReasoningEffort,
 	RegistryCollisionError,
@@ -110,9 +119,10 @@ import { keysHelpText } from './keymap.js'
 import { isCompletionArgument } from './login-prompt.js'
 import { type ModelRunDeclaration, byForm, declarationOf } from './model-run.js'
 import { terminalSetupText, tuiCommandText } from './screen-command.js'
+import type { SlashArgumentSpec } from './slash-argument-completion.js'
 import { KEYWORD_COMMANDS, type ParsedSlash, parseSlash } from './slash-parse.js'
 import { THEME_USAGE, parseThemeArgument } from './theme-command.js'
-import type { ThemeSetting } from './theme-palettes.js'
+import { THEME_NAMES, type ThemeSetting } from './theme-palettes.js'
 
 /** One row in the interactive `/help` command palette. */
 export interface CommandPickerEntry {
@@ -146,6 +156,8 @@ export type SlashAction =
 	| { kind: 'tasks' }
 	/** `/doctor`: run the health checks and show the result in plain words. */
 	| { kind: 'doctor' }
+	/** `/keybindings`: create the keyboard shortcuts file if missing and open it in the editor. */
+	| { kind: 'keybindings' }
 	/** `/cost days [n]`: spend across conversations by local day and model, read from the session logs. */
 	| { kind: 'spend'; days: number }
 	| { kind: 'settings-picker' }
@@ -169,7 +181,7 @@ export type SlashAction =
 	| { kind: 'repick' }
 	/** Select how the next TUI turn resolves otherwise-undecided tool calls. */
 	| { kind: 'permission-mode'; mode: PermissionMode; thenPrompt?: string }
-	/** Answer a quick side question without writing it into the conversation. */
+	/** Open a temporary side chat. */
 	| { kind: 'side-question'; question: string }
 	/** Open the finite permission-mode chooser. */
 	| { kind: 'permission-mode-picker' }
@@ -486,6 +498,8 @@ export interface SlashContext {
 			readonly name: string
 			readonly reason: string
 		}[]
+		/** Shared servers awaiting the person's approval. */
+		readonly waiting?: readonly string[]
 		/** Tool servers still being reached. */
 		readonly pending?: readonly string[]
 	} | null
@@ -601,6 +615,7 @@ export { parseSlash, type ParsedSlash }
 export interface SlashCommand {
 	readonly name: string
 	readonly description: string
+	readonly argumentSpec?: SlashArgumentSpec
 	/** Read-only usage, kept beside the action rather than inferred by executing it. */
 	readonly help?: {
 		readonly usage: readonly string[]
@@ -963,6 +978,39 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 const CONFIG_USAGE =
 	'Usage: /config [sources|limits|triggers|theme|motion|recap|tips] or /config <setting> [value|unset]. List every setting with: namzu config list'
 
+const onOff = { choices: ['on', 'off'] } satisfies SlashArgumentSpec
+const onOffList = { choices: [...onOff.choices, 'list'] } satisfies SlashArgumentSpec
+const themeArguments = { choices: ['auto', ...THEME_NAMES] } satisfies SlashArgumentSpec
+const permissionEffects = { choices: ['allow', 'ask', 'deny'] } satisfies SlashArgumentSpec
+const mcpServerArguments: SlashArgumentSpec = { choices: ({ servers }) => servers ?? [] }
+const goalOptions = {
+	'--confirmed-by': { values: ['record', 'model'], equals: true },
+	'--token-budget': { values: [], equals: true },
+	'--max-rounds': { values: [], equals: true },
+} satisfies SlashArgumentSpec['options']
+const scheduleLookupOptions = {
+	'--service': { values: [], equals: true },
+	'--home': { values: [] },
+}
+const scheduleLookup: SlashArgumentSpec = {
+	options: scheduleLookupOptions,
+	next: { options: scheduleLookupOptions },
+}
+const toggleSettings = ['triggers', 'motion', 'recap', 'tips', 'showTurnDuration']
+const configBranches: Readonly<Record<string, SlashArgumentSpec>> = {
+	...Object.fromEntries(
+		SETTING_DESCRIPTORS.map(({ path }) => [path, { choices: ['unset', 'reset'] }]),
+	),
+	...Object.fromEntries(toggleSettings.map((name) => [name, onOffList])),
+	limits: {
+		choices: [...TURN_LIMIT_FIELDS.map(({ name }) => name), 'unlimited'],
+		after: Object.fromEntries(
+			TURN_LIMIT_FIELDS.map(({ name }) => [name, { choices: ['unlimited'] }]),
+		),
+	},
+	theme: themeArguments,
+}
+
 export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	{
 		name: 'setup',
@@ -972,6 +1020,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'config',
+		argumentSpec: { choices: ['sources', ...Object.keys(configBranches)], after: configBranches },
 		modelRun: 'never',
 		immediate: (args) => args.length > 0,
 		description: 'View or change model, reasoning, permissions and limits.',
@@ -1077,22 +1126,21 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'btw',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
-			usage: ['/btw <question>'],
+			usage: ['/btw [question]'],
 			details: [
-				'Asks a quick side question while the main work goes on. The small model answers from the conversation so far and cannot read files or run commands; the question and the answer are shown once and are not added to the conversation.',
+				'Opens a temporary chat with the small model while the main work goes on. Ask follow-up questions in the panel. Esc closes it and discards its messages.',
 			],
 		},
-		description: 'Ask a quick side question; the work carries on.',
-		action: (_ctx, args) =>
-			args.length === 0
-				? { kind: 'message', role: 'system', content: 'Usage: /btw <question>' }
-				: { kind: 'side-question', question: args.join(' ') },
+		description: 'Open a temporary side chat.',
+		action: (_ctx, args) => ({ kind: 'side-question', question: args.join(' ') }),
 	},
 	{
 		name: 'plan',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		help: {
 			usage: ['/plan', '/plan <description>'],
@@ -1124,6 +1172,22 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'peers',
+		argumentSpec: {
+			choices: [
+				'list',
+				'on',
+				'off',
+				'send',
+				'role',
+				'allow',
+				'deny',
+				'remove',
+				'rename',
+				'add',
+				'cancel',
+			],
+			after: { role: { choices: ['clear'] } },
+		},
 		modelRun: 'never',
 		immediate: true,
 		description: 'Your sessions and your other machines: list, message, set roles, allow or deny.',
@@ -1142,6 +1206,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'team',
+		argumentSpec: { choices: ['tasks', 'stop'] },
 		modelRun: 'never',
 		immediate: true,
 		description: 'List your teammates and what each is on, or stop one.',
@@ -1150,6 +1215,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'stop',
+		argumentSpec: {},
 		modelRun: 'never',
 		immediate: true,
 		discoverable: false,
@@ -1163,6 +1229,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'tell',
+		argumentSpec: {},
 		modelRun: 'never',
 		immediate: true,
 		discoverable: false,
@@ -1183,6 +1250,11 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'goal',
+		argumentSpec: {
+			choices: ['status', 'set', 'edit', 'pause', 'resume', 'clear'],
+			options: goalOptions,
+			after: { set: { options: goalOptions } },
+		},
 		modelRun: byForm('confirm', (args) =>
 			args.length === 0 || (args.length === 1 && (args[0] === 'set' || args[0] === 'edit'))
 				? 'never'
@@ -1218,6 +1290,16 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'schedule',
+		argumentSpec: {
+			choices: ['list', 'help', 'confirm', 'pause', 'resume', 'run', 'remove', 'add'],
+			after: {
+				confirm: scheduleLookup,
+				pause: scheduleLookup,
+				resume: scheduleLookup,
+				run: scheduleLookup,
+				remove: scheduleLookup,
+			},
+		},
 		modelRun: byForm('confirm', (args) =>
 			args.length === 0 || args[0] === 'list' ? 'run' : 'confirm',
 		),
@@ -1238,6 +1320,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'browser',
+		argumentSpec: { choices: ['profile'] },
 		modelRun: 'never',
 		immediate: (args) => args.length === 0,
 		description:
@@ -1253,6 +1336,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'loop',
+		argumentSpec: { choices: ['list', 'stop'], after: { stop: { choices: ['all'] } } },
 		modelRun: byForm('confirm', (args) => (args[0] === 'list' ? 'run' : 'confirm')),
 		immediate: true,
 		description: 'Re-send a prompt on an interval, between replies.',
@@ -1266,6 +1350,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'help',
+		argumentSpec: { choices: ({ commands }) => ['keys', ...(commands ?? [])] },
 		modelRun: 'run',
 		immediate: true,
 		description: 'Browse commands, or show usage with /help <command>.',
@@ -1302,6 +1387,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'feedback',
+		argumentSpec: { choices: ['good', 'bad'] },
 		modelRun: 'never',
 		immediate: true,
 		help: { usage: ['/feedback', '/feedback good|bad [note]'] },
@@ -1384,6 +1470,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'rename',
+		argumentSpec: { choices: ['clear'] },
 		modelRun: byForm('confirm', (args) => (args.length === 0 ? 'never' : 'confirm')),
 		immediate: true,
 		help: { usage: ['/rename [name]', '/rename clear'] },
@@ -1393,6 +1480,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'branch',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		description: 'Create a branch of the current conversation at this point',
 		help: {
@@ -1410,6 +1498,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		// Today the same copy as /branch. The name is kept for copying the
 		// conversation into a new background session, which will replace this.
 		name: 'fork',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		// Changes which conversation is open, so it never runs over a reply: it is
 		// kept as typed and runs, with its guards met, when the reply has ended.
@@ -1418,6 +1507,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'worktree',
+		argumentSpec: { choices: ['list', 'create', 'fork', 'resume'] },
 		modelRun: 'confirm',
 		help: {
 			usage: ['/worktree [list|create [name]|fork [name]|resume <name>]'],
@@ -1427,6 +1517,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'add dir',
+		argumentSpec: {},
 		modelRun: 'never',
 		immediate: (args) => args.length > 0,
 		help: {
@@ -1479,6 +1570,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'restore',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		help: {
 			usage: ['/restore [number]'],
@@ -1502,6 +1594,14 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'memory',
+		argumentSpec: {
+			choices: ['show', 'list', 'delete', 'tidy', 'add', 'import-notes', '--user'],
+			after: {
+				'--user': { choices: ['add'] },
+				add: { options: { '--type': { values: MEMORY_TYPES } } },
+				delete: { choices: ['--recorded', '--all'] },
+			},
+		},
 		modelRun: byForm('confirm', (args) =>
 			args.length === 0
 				? 'never'
@@ -1603,6 +1703,10 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'skills',
+		argumentSpec: {
+			choices: ({ skills }) => ['list', 'new', 'save', ...(skills ?? [])],
+			after: { save: onOff },
+		},
 		modelRun: byForm('confirm', (args) =>
 			args.length === 0 ? 'never' : args.length === 1 && args[0] === 'list' ? 'run' : 'confirm',
 		),
@@ -1655,6 +1759,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'plugin',
+		argumentSpec: { choices: ['list'] },
 		modelRun: 'never',
 		immediate: true,
 		description: 'See tool servers, plugins and skills, their errors and use.',
@@ -1679,6 +1784,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'plugins',
+		argumentSpec: { choices: ['list'] },
 		modelRun: 'never',
 		immediate: true,
 		description: 'Same as /plugin.',
@@ -1703,6 +1809,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'resume',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		// Changes which conversation is open, so it never runs over a reply: it is
 		// kept as typed and runs, with its guards met, when the reply has ended.
@@ -1717,6 +1824,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'abandon',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		immediate: true,
 		description: 'Close a paused or stopped reply without resuming it.',
@@ -1728,6 +1836,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'model',
+		argumentSpec: { choices: 'models' },
 		modelRun: byForm('confirm', (args) => (args.length === 0 ? 'never' : 'confirm')),
 		immediate: true,
 		description: 'Choose a model, or change providers.',
@@ -1742,6 +1851,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'login',
+		argumentSpec: {},
 		modelRun: 'never',
 		description: 'Sign in with a Claude or Codex subscription.',
 		help: {
@@ -1757,6 +1867,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'auth',
+		argumentSpec: { choices: ['add'] },
 		modelRun: 'never',
 		description: 'Choose the account this conversation uses, or add one.',
 		help: {
@@ -1775,6 +1886,9 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'logout',
+		argumentSpec: {
+			choices: ['all', ...ALL_PROVIDER_IDS.map(apiKeyLogoutWord).filter(apiKeyLogoutTarget)],
+		},
 		modelRun: 'never',
 		help: { usage: ['/logout [claude|codex|gemini|all]'] },
 		description: 'Remove a Namzu-owned credential: /logout [claude|codex|gemini|<provider>|all].',
@@ -1798,6 +1912,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'cost',
+		argumentSpec: { choices: ['details', 'days'] },
 		modelRun: 'run',
 		immediate: true,
 		help: { usage: ['/cost [details]', '/cost days [n]'] },
@@ -1820,6 +1935,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'vim',
+		argumentSpec: onOff,
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
@@ -1838,6 +1954,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'tui',
+		argumentSpec: { choices: ['default', 'fullscreen'] },
 		modelRun: byForm('confirm', (args) => (args.length === 0 ? 'run' : 'confirm')),
 		immediate: true,
 		help: {
@@ -1866,6 +1983,22 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 				: { kind: 'message', role: 'system', content: 'Usage: /terminal setup' },
 	},
 	{
+		name: 'keybindings',
+		modelRun: 'never',
+		immediate: true,
+		help: {
+			usage: ['/keybindings'],
+			details: [
+				'Opens your keyboard shortcuts file in your editor (VISUAL or EDITOR), creating it with a commented starting point when it is missing. Saving the file applies the change at once. /help keys lists the keys now in force.',
+			],
+		},
+		description: 'Open your keyboard shortcuts file.',
+		action: (_ctx, args) =>
+			args.length === 0
+				? { kind: 'keybindings' }
+				: { kind: 'message', role: 'system', content: 'Usage: /keybindings' },
+	},
+	{
 		name: 'doctor',
 		modelRun: 'run',
 		immediate: true,
@@ -1878,6 +2011,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'tasks',
+		argumentSpec: { choices: ['list'] },
 		modelRun: byForm('run', (args) => (args.length === 1 && args[0] === 'list' ? 'run' : 'never')),
 		immediate: true,
 		description: 'View and manage everything running in the background',
@@ -1896,6 +2030,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	{
 		// The same dialog under its second name; only /tasks is listed.
 		name: 'bashes',
+		argumentSpec: { choices: ['list'] },
 		modelRun: 'run',
 		immediate: true,
 		description: 'View and manage everything running in the background',
@@ -1914,6 +2049,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'release notes',
+		argumentSpec: {},
 		modelRun: 'run',
 		immediate: true,
 		help: { usage: ['/release notes [version]'] },
@@ -1937,6 +2073,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'context',
+		argumentSpec: { choices: ['details', 'all'] },
 		modelRun: 'run',
 		// Pure information, read from state a reply only replaces when it ends.
 		immediate: true,
@@ -1952,6 +2089,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'review',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		help: {
 			usage: ['/review [instructions]'],
@@ -1967,6 +2105,15 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'mcp',
+		argumentSpec: {
+			choices: ['tools', 'details', 'prompts', 'prompt', 'resources', 'resource'],
+			after: {
+				prompts: mcpServerArguments,
+				prompt: mcpServerArguments,
+				resources: mcpServerArguments,
+				resource: mcpServerArguments,
+			},
+		},
 		modelRun: byForm('run', (args) =>
 			['prompts', 'prompt', 'resources', 'resource'].includes(args[0] ?? '') ? 'confirm' : 'run',
 		),
@@ -1984,7 +2131,12 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		action: (ctx, args) =>
 			['prompts', 'prompt', 'resources', 'resource'].includes(args[0] ?? '')
 				? { kind: 'mcp-person', args }
-				: reportCommand('mcp', args, (details) => renderMcp(ctx.mcp(), details), 'tools'),
+				: reportCommand(
+						'mcp',
+						args,
+						(details) => renderMcp(ctx.mcp(), details, ctx.columns),
+						'tools',
+					),
 	},
 	{
 		name: 'diff',
@@ -1995,6 +2147,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'compact',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		description: 'Summarise older messages to free up context.',
 		help: {
@@ -2011,6 +2164,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'autocompact',
+		argumentSpec: { choices: ['on', 'off', 'auto'] },
 		modelRun: 'confirm',
 		immediate: true,
 		description:
@@ -2026,6 +2180,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'copy',
+		argumentSpec: {},
 		modelRun: 'run',
 		// Opens a picker over the latest finished answer; kept as typed and run when
 		// the reply has ended, like the commands that change the conversation.
@@ -2045,6 +2200,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'raw',
+		argumentSpec: onOff,
 		modelRun: 'confirm',
 		immediate: true,
 		help: { usage: ['/raw [on|off]'] },
@@ -2063,6 +2219,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'export',
+		argumentSpec: {},
 		modelRun: 'confirm',
 		help: {
 			usage: ['/export [path]'],
@@ -2078,6 +2235,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'status',
+		argumentSpec: { choices: ['details', 'config', 'tools'] },
 		modelRun: 'run',
 		immediate: true,
 		help: { usage: ['/status [details|config|tools]'] },
@@ -2119,6 +2277,10 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'permissions',
+		argumentSpec: {
+			choices: [...PERMISSION_MODE_NAMES, 'details', 'rules', 'add', 'remove', 'denied', 'dirs'],
+			after: { rules: permissionEffects, add: permissionEffects },
+		},
 		modelRun: 'never',
 		immediate: true,
 		description: 'Choose which actions need your approval.',
@@ -2173,6 +2335,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'theme',
+		argumentSpec: themeArguments,
 		modelRun: byForm('confirm', (args) => (args.length === 0 ? 'run' : 'confirm')),
 		immediate: true,
 		help: {
@@ -2191,6 +2354,11 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'effort',
+		argumentSpec: {
+			choices: ({ efforts }) => ['default', 'hypermode', ...(efforts ?? [])],
+			after: { hypermode: onOff },
+			next: { choices: ['hypermode'], after: { hypermode: onOff } },
+		},
 		modelRun: byForm('confirm', (args) => (args.length === 0 ? 'run' : 'confirm')),
 		immediate: true,
 		help: {
@@ -2269,6 +2437,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'hypermode',
+		argumentSpec: onOff,
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
@@ -2283,6 +2452,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'fast',
+		argumentSpec: onOff,
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
@@ -2298,6 +2468,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'ultrafast',
+		argumentSpec: onOff,
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
@@ -2313,6 +2484,7 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 	},
 	{
 		name: 'orchestrate',
+		argumentSpec: onOff,
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
@@ -2879,6 +3051,13 @@ export function contextCleanupLines(
 
 /** Keep unknown prices distinct from measured zero, in status and cost alike. */
 function costAmount(cost: CostInfo): string {
+	if (cost.includedTokens !== undefined) {
+		const { includedTokens, ...metered } = cost
+		const plan = `included in your plan (${includedTokens.toLocaleString('en-US')} tokens)`
+		return metered.totalCost === 0 && metered.unpricedTokens === 0
+			? plan
+			: `${costAmount(metered)} + ${plan}`
+	}
 	if (cost.unpricedTokens > 0) {
 		return cost.totalCost > 0 ? `at least $${cost.totalCost.toFixed(4)}` : 'not known'
 	}
@@ -2891,6 +3070,19 @@ export interface SessionSpend {
 	readonly tokens: number
 	readonly totalCost: number
 	readonly unpricedTokens: number
+	readonly includedTokens?: number
+	/**
+	 * Set when the figures began from the conversation's saved log (a resumed
+	 * conversation): `replies` then counts only the replies finished since.
+	 */
+	readonly resumed?: boolean
+	/** What the sub-agents this conversation started cost, from their logs; already part of the figures above. */
+	readonly agents?: {
+		readonly tokens: number
+		readonly totalCost: number
+		readonly unpricedTokens: number
+		readonly includedTokens?: number
+	}
 }
 
 /** Add one finished reply's own usage to a conversation's running total. */
@@ -2903,6 +3095,8 @@ export function addSessionSpend(
 		tokens: (total?.tokens ?? 0) + reply.totalTokens,
 		totalCost: (total?.totalCost ?? 0) + reply.cost.totalCost,
 		unpricedTokens: (total?.unpricedTokens ?? 0) + reply.cost.unpricedTokens,
+		...(total?.resumed ? { resumed: true } : {}),
+		...(total?.agents ? { agents: total.agents } : {}),
 	}
 }
 
@@ -2912,18 +3106,21 @@ export function renderCost(
 	details = false,
 	sessionSpend: SessionSpend | null = null,
 ): string {
-	if (usage === null) return 'No usage reported yet. Send a message to begin.'
-	const lines = [
-		'Latest reply',
-		`Tokens: ${usage.totalTokens.toLocaleString('en-US')}`,
-		`Cost: ${costAmount(usage.cost)}`,
-	]
-	if (usage.cost.unpricedTokens > 0) {
+	if (usage === null && sessionSpend === null) return 'No usage reported yet.'
+	const lines =
+		usage === null
+			? []
+			: [
+					'Latest reply',
+					`Tokens: ${usage.totalTokens.toLocaleString('en-US')}`,
+					`Cost: ${costAmount(usage.cost)}`,
+				]
+	if (usage && usage.cost.unpricedTokens > 0) {
 		lines.push(
 			`${usage.cost.unpricedTokens.toLocaleString('en-US')} tokens have no known price and are left out of the cost.`,
 		)
 	}
-	if (usage.budget) {
+	if (usage?.budget) {
 		lines.push(
 			`With the agents it started: ${usage.budget.treeTokens.toLocaleString('en-US')} tokens`,
 		)
@@ -2936,27 +3133,38 @@ export function renderCost(
 		if (usage.budget.poisoned)
 			lines.push('Further spending is blocked until usage for those requests is confirmed.')
 	}
-	if (sessionSpend !== null && sessionSpend.replies > 0) {
-		const total = { totalCost: sessionSpend.totalCost, unpricedTokens: sessionSpend.unpricedTokens }
+	if (sessionSpend !== null && (sessionSpend.replies > 0 || sessionSpend.tokens > 0)) {
+		const total = {
+			totalCost: sessionSpend.totalCost,
+			unpricedTokens: sessionSpend.unpricedTokens,
+			includedTokens: sessionSpend.includedTokens,
+		}
 		lines.push(
 			'',
-			`This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
+			sessionSpend.resumed
+				? 'This conversation'
+				: `This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
 			`Tokens: ${sessionSpend.tokens.toLocaleString('en-US')}`,
 			`Cost: ${costAmount({ ...total, cacheDiscount: 0 })}`,
 		)
+		if (sessionSpend.agents && sessionSpend.agents.tokens > 0) {
+			lines.push(
+				`With the agents it started: ${costAmount({ ...sessionSpend.agents, cacheDiscount: 0 })}, already counted above.`,
+			)
+		}
 	}
 	if (details) {
 		lines.push(
-			'Latest-reply figures cover that reply’s own model calls, excluding delegated work and earlier replies. The conversation figures add up the replies finished since it was opened here.',
+			'The conversation figures cover saved calls and include sub-agents. Calls awaiting a log write may still be missing.',
 		)
-		if (usage.cost.unpricedTokens > 0) {
+		if (usage && usage.cost.unpricedTokens > 0) {
 			lines.push('Missing prices do not mean those tokens were free.')
-		} else {
+		} else if (usage && usage.cost.includedTokens === undefined) {
 			lines.push('All reported tokens have a known rate.')
 		}
-		if (usage.cost.cacheDiscount > 0)
+		if (usage && usage.cost.cacheDiscount > 0)
 			lines.push(`Cache discount: $${usage.cost.cacheDiscount.toFixed(4)}`)
-		if (usage.context && usage.context.windowTokens > 0) {
+		if (usage?.context && usage.context.windowTokens > 0) {
 			lines.push('', ...contextMeasurement(usage, true), '/context details for automatic cleanup.')
 		}
 		if (compaction) lines.push(`Cleanup passes in this conversation: ${compaction.passes}.`)
@@ -3065,22 +3273,54 @@ function reviewTargetPrompt(target: readonly string[]): string {
 	].join('\n')
 }
 
-export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false): string {
+export function renderMcp(
+	mcp: ReturnType<SlashContext['mcp']>,
+	details = false,
+	columns?: number,
+): string {
 	if (mcp === null) return 'Not connected yet. Tool servers have not been checked.'
 	const pending = mcp.pending ?? []
-	if (mcp.connected.length === 0 && mcp.failed.length === 0 && pending.length === 0) {
-		return 'No tool servers configured. Add mcpServers to namzu.config.json.'
+	const waiting = mcp.waiting ?? []
+	if (
+		mcp.connected.length === 0 &&
+		mcp.failed.length === 0 &&
+		pending.length === 0 &&
+		waiting.length === 0
+	) {
+		return 'No tool servers configured. Try `namzu mcp add -s local filesystem -- npx -y @modelcontextprotocol/server-filesystem .`, or share a server in .mcp.json.'
+	}
+	const names = [...mcp.connected, ...mcp.failed]
+		.map((server) => server.name)
+		.concat(pending, waiting)
+	const nameWidth =
+		columns === undefined
+			? 0
+			: Math.max(
+					1,
+					Math.min(
+						Math.floor(columns / 3),
+						Math.max(...names.map((name) => widthOf(scriptText(name)))),
+					),
+				)
+	const row = (name: string, status: string): string => {
+		const label = scriptText(name, nameWidth ? { maxCells: nameWidth } : {})
+		const padding = ' '.repeat(Math.max(0, nameWidth - widthOf(label)))
+		return `${label}:${padding} ${status}`
 	}
 	const lines = [
 		`Tool servers: ${[
 			`${mcp.connected.length} connected`,
 			...(mcp.failed.length > 0 ? [`${mcp.failed.length} unavailable`] : []),
 			...(pending.length > 0 ? [`${pending.length} connecting`] : []),
+			...(waiting.length > 0 ? [`${waiting.length} waiting for approval`] : []),
 		].join(', ')}.`,
 	]
 	for (const server of mcp.connected) {
 		lines.push(
-			`${server.name}: connected, ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`,
+			row(
+				server.name,
+				`connected, ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`,
+			),
 		)
 		const drift = server.drift
 		if (drift) {
@@ -3102,9 +3342,10 @@ export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false)
 	}
 	for (const server of mcp.failed) {
 		const reason = isToolServerTimeout(server.reason) ? 'did not answer in time' : server.reason
-		lines.push(`${server.name}: unavailable — ${reason}`)
+		lines.push(row(server.name, `unavailable — ${reason}`))
 	}
-	for (const name of pending) lines.push(`${name}: connecting…`)
+	for (const name of pending) lines.push(row(name, 'connecting…'))
+	for (const name of waiting) lines.push(row(name, 'waiting for your approval'))
 	if (!details && mcp.connected.length > 0) lines.push('/mcp tools to list available tools.')
 	return lines.join('\n')
 }

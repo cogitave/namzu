@@ -1,5 +1,93 @@
 # @namzu/sandbox
 
+## 49.1.0
+
+### Minor Changes
+
+- a8d0d37: Hosts can cap framed guest replies, combined command output, and file reads. Limit failures expose the cap and byte counts through `SandboxLimitError`.
+
+### Patch Changes
+
+- a8d0d37: A folder now counts as a repository checkout only when its `.git` holds valid Git metadata: a repository directory with `HEAD`, `objects` and `refs`, or a linked-worktree file whose `gitdir:` line points at an existing directory. An empty or malformed `.git` entry no longer ends the search for project instructions, skills and ignore files, and no longer makes a temporary folder look like it sits inside a repository. If you create a bare `.git` directory by hand in a fixture or script to mark a project root, run `git init` there instead. The SDK also exports `hasGitCheckoutMarker(directory)` for hosts that need the same check. The SDK test runner now fails a run when a fixture leaves files outside its own temporary directory.
+
+## 49.0.0
+
+### Minor Changes
+
+- 0fa01f7: `exec` on the Firecracker and Kubernetes backends accepts `SandboxExecOptions.stdin` and sends it on the guest agent's existing exec request; input over 1 MiB is refused before anything is dialled. The Docker, ACI and local virtual computer workers and Kubernetes detached exec refuse a call that carries `stdin` with a `SandboxExecStdinError` instead of running the command on an empty stdin. Callers that never set `stdin` see no change.
+- 63049e7: Opt in to per-sandbox hostname families with `egress.perSandbox.permittedHostsParam.families`. The family admission companion and local validation allow exact names from the ConfigMap or a full match against an anchored hostname family, with explicit permitted destination ports. Family mode refuses wildcard policy entries.
+
+### Patch Changes
+
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+- Updated dependencies [17daef3]
+- Updated dependencies [1d35f0b]
+- Updated dependencies [10346f8]
+- Updated dependencies [4325f02]
+- Updated dependencies [848ca33]
+- Updated dependencies [8aa49fe]
+- Updated dependencies [1a2a066]
+- Updated dependencies [6b5accf]
+- Updated dependencies [fe84788]
+- Updated dependencies [d4bee56]
+- Updated dependencies [48dc873]
+- Updated dependencies [f4e1f69]
+- Updated dependencies [0fa01f7]
+- Updated dependencies [0f99d06]
+- Updated dependencies [7f79241]
+- Updated dependencies [d2d9d50]
+  - @namzu/sdk@74.0.0
+
+## 48.0.0
+
+### Patch Changes
+
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+- Updated dependencies [f7e2fa2]
+  - @namzu/sdk@73.0.0
+
+## 47.0.0
+
+### Major Changes
+
+- 3077e5d: The Windows installer no longer carries the 323 MB Pal computer image: it carries the image's manifest, and the first time a Pal's computer is needed Namzu downloads the archive from the Desktop release, checks its size and SHA-256 against that manifest, loads it, checks the loaded image id and deletes the archive. The Pal row shows the download size before anything starts and the bytes done while it runs; an interrupted download continues where it stopped, and a file with the wrong digest is deleted and fetched once more before a plain "try again" sentence. A PC that already loaded the image downloads nothing, and an installer that still carries the archive beside its manifest loads that file as before.
+
+  `@namzu/sandbox` (major, two breaking changes): a Windows setup plan for a PC without the image now has a `download-image` step before `load-image`, so a caller that switches over `WslcSetupStepKind` or `WslcSetupFailureCode` should handle `download-image`, `image-download-failed` and `image-download-corrupt` (a caller that only prints the step's label, as `namzu computer setup` does, needs nothing else); an exhaustive `Record<WslcSetupStepKind, ...>` stops compiling until it has them. `readiness.image.bundled` is now set whenever the manifest is readable, even when the archive is missing, and carries `archivePresent`; it used to be absent when the archive was missing. A caller that read `bundled` as 'the archive is here' must read `bundled?.archivePresent === true` instead. New exports: `downloadPalImage`, `palImageUrl`, `PAL_IMAGE_RELEASE_URL`, and an `imageSource` option on the setup entry points (`baseUrl`, `fetch`) to point the download elsewhere. `loadWslcImage` takes an optional `archivePath`.
+
+### Minor Changes
+
+- 4832585: A Kubernetes task sandbox now implements `Sandbox.openStdio`: a process in the pod with interactive stdin and stdout and no PTY, over a new `stdio` operation of the guest agent. It is owned by its connection and by the sandbox, so closing the channel or calling `destroy()` stops the process and anything it left in its group, and `closed` settles only on a confirmed stop. The guest agent advertises the operation as the `guest-stdio` feature; a host talking to an older guest image is refused with `AgentGuestStdioUnsupportedError` and starts nothing. Nothing changes for callers that do not use `openStdio`; to use it, rebuild the sandbox image from this release. The new agent setting `NAMZU_AGENT_MAX_STDIO_STREAMS` (default 16) bounds how many streams one agent serves.
+
+### Patch Changes
+
+- 6d323c9: `ws` moves from 8.21.3 to 8.23.1, closing the `ws` advisory fixed in 8.23.0 (memory exhaustion from unbounded automatic pong replies). Nothing needs to be done; the API is unchanged.
+- 5847906: `@namzu/sdk` now exports `temporaryPathFor(path)`, the scratch name a write-then-rename uses (pid, a counter and random bytes, in the same folder as `path`). Hook-module store writes, Desktop's model-list and engine-update caches, and the sandbox's restart marker and image record used the process id alone, so two writes in one process shared one scratch file and one rename could fail or publish half a write; they now use it, as do six more CLI stores that built their own name. Nothing to do on upgrade.
+- Updated dependencies [42cf601]
+- Updated dependencies [6d323c9]
+- Updated dependencies [5847906]
+- Updated dependencies [f83d999]
+- Updated dependencies [5847906]
+- Updated dependencies [5847906]
+- Updated dependencies [87ab8b6]
+- Updated dependencies [36a697a]
+- Updated dependencies [96d29cf]
+- Updated dependencies [4832585]
+- Updated dependencies [32fbc83]
+- Updated dependencies [e9c5fca]
+- Updated dependencies [5847906]
+- Updated dependencies [e9c5fca]
+  - @namzu/sdk@72.0.0
+
 ## 46.0.0
 
 ### Patch Changes

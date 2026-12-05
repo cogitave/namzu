@@ -20,7 +20,7 @@ import type {
 	UserQuestionOption,
 } from '../../types/hitl/index.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
-import type { ToolDefinition } from '../../types/tool/index.js'
+import type { ToolDefinition, ToolFacts, ToolResult } from '../../types/tool/index.js'
 import { generateCheckpointId } from '../../utils/id.js'
 import { defineTool } from '../defineTool.js'
 import { questionOptions } from './question-options.js'
@@ -246,6 +246,23 @@ export interface AskUserQuestionToolOptions {
 const NO_ANSWER_TEXT =
 	'The user did not answer this question. Do not assume a choice or consent; proceed on your best judgment or continue without this information.'
 
+const DISCUSS_TEXT =
+	"The user doesn't want to answer yet: they want to talk the question over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next."
+
+const DISCUSS_BATCH_TEXT =
+	"The user doesn't want to answer yet: they want to talk these questions over first. Do not assume a choice or consent, and do not ask again. Reply briefly, ask what is unclear, and follow what they say next."
+
+/** The questions a talk-it-over left open, each with its options and the fact that nothing was answered. */
+function discussQuestions(items: readonly UserQuestionItem[]): string {
+	return items
+		.map((i) => {
+			const options =
+				i.options.length > 0 ? `\n  Options: ${i.options.map((o) => o.label).join(' / ')}` : ''
+			return `- "${i.question}"${options}\n  (No answer provided)`
+		})
+		.join('\n')
+}
+
 const NO_ANSWER_BATCH_TEXT =
 	'The user did not answer these questions. Do not assume a choice or consent; proceed on your best judgment or continue without this information.'
 
@@ -255,6 +272,7 @@ interface ReadAnswer {
 	readonly selected: readonly {
 		id: string
 		label: string
+		description?: string
 		recommended?: true
 	}[]
 	readonly freeText: string
@@ -299,15 +317,53 @@ function readAnswers(
 		const selected = (item.multiSelect ? chosen : chosen.slice(0, 1)).map((opt) => ({
 			id: opt.id,
 			label: opt.label,
+			...(opt.description ? { description: opt.description } : {}),
 			...(opt.recommended === true ? { recommended: true as const } : {}),
 		}))
 		return { item, selected, freeText: entry?.freeText?.trim() ?? '' }
 	})
 }
 
+/**
+ * What each picked option means, in the context of the question it answers:
+ * the option's description, which the model wrote and the person read when
+ * choosing. Nothing for an option that carried none, and nothing broader
+ * than the options that were actually picked.
+ */
+function pickedMeanings(answers: readonly ReadAnswer[], batch: boolean): string {
+	const lines = answers.flatMap(({ item, selected }) =>
+		selected.flatMap((s) =>
+			s.description
+				? [`- "${s.label}"${batch ? ` (${labelOf(item)})` : ''}: ${s.description}`]
+				: [],
+		),
+	)
+	return lines.length > 0 ? `\nWhat the picked options mean:\n${lines.join('\n')}` : ''
+}
+
+/** What the person answered, as typed fields: the host draws its block from these, not from the receipt text. */
+function questionFacts(
+	outcome: 'answered' | 'discussed',
+	answers: readonly ReadAnswer[],
+): ToolFacts {
+	return {
+		kind: 'questions',
+		outcome,
+		questions: answers.map(({ item, selected, freeText }) => ({
+			question: item.question,
+			...(item.header !== undefined ? { header: item.header } : {}),
+			options: item.options.map((o) => o.label),
+			...(selected.length > 0 ? { picked: selected.map((s) => s.label) } : {}),
+			...(freeText ? { freeText } : {}),
+			answered: outcome === 'answered' && isAnswered({ item, selected, freeText }),
+		})),
+	}
+}
+
 function describeSingle(answer: ReadAnswer): {
 	output: string
 	data: Record<string, unknown>
+	facts: ToolFacts
 } {
 	const { item, selected, freeText } = answer
 	let output: string
@@ -318,8 +374,10 @@ function describeSingle(answer: ReadAnswer): {
 	} else {
 		output = `User answered "${item.question}" in their own words: "${freeText}"`
 	}
+	output += pickedMeanings([answer], false)
 	return {
 		output,
+		facts: questionFacts('answered', [answer]),
 		data: {
 			question: item.question,
 			selected,
@@ -334,6 +392,7 @@ const labelOf = (item: UserQuestionItem): string => item.header ?? item.question
 function describeBatch(answers: readonly ReadAnswer[]): {
 	output: string
 	data: Record<string, unknown>
+	facts: ToolFacts
 } {
 	const lines = answers.map((answer) => {
 		const { item, selected, freeText } = answer
@@ -346,7 +405,8 @@ function describeBatch(answers: readonly ReadAnswer[]): {
 	})
 	const answered = answers.filter(isAnswered).length
 	return {
-		output: `The user answered ${answered} of ${answers.length} questions:\n${lines.join('\n')}`,
+		output: `The user answered ${answered} of ${answers.length} questions:\n${lines.join('\n')}${pickedMeanings(answers, true)}`,
+		facts: questionFacts('answered', answers),
 		data: {
 			questions: answers.map(({ item }) => ({
 				questionId: item.id,
@@ -377,7 +437,7 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 		description:
 			'Ask the user when you are blocked on a decision that is genuinely theirs to make: one you cannot resolve from their request, your tools, the files you can read, or sensible defaults. The question must be the one undecidable thing in this task. Look up anything a tool can discover (what you can read, list or search) and reuse what the conversation already answered, because asking for it wastes the user\'s time. Leave out questions like "Shall I proceed?"; plan ratification goes through ' +
 			planApproval +
-			'. Provide 2-4 genuinely distinct options derived from the actual context, with concrete paths rather than generic placeholders (for example, asked to prepare a presentation, ask who the audience is, with an option for each plausible audience). Give each option a short label (1-5 words) and a one-line description of what practically changes if it is chosen; put qualifiers in the description, since a label with a trailing note reads as two choices. To recommend an option, put it first and set recommended: true on it: the host marks it for the user, so the label stays plain. Set multiSelect: true only when several options can apply at once. An option may carry a preview (plain text or markdown) that the host shows beside the list while it is focused; use it only when seeing the thing helps the choice. A free-text "Something else" choice is always shown by the host, so the options cover only the real alternatives. Put the questions in the questions array: one entry for a single decision. Put several entries in the same call only when they are related decisions that all block your next step and the user can answer them together (for example which account, for what purpose, which environment before a credentialed step), at most 4, each with a short unique header; the user answers them all in one card and you get one answer per question. Ask questions that depend on one another\'s answers one at a time, since the first answer changes the second. Most work needs at most 2-3 questions in all, so prefer proceeding on stated defaults over interrogating the user. Answers come only from the user, because a made-up answer or synthetic content would pass for their decision (unless they explicitly asked for a random/test scenario). The answers arrive as this tool\'s result; a question the result says was not answered stays open, and if the result says the user did not answer at all, do not ask again: proceed on your best judgment without assuming consent. Example call: {"questions":[{"header":"Scope","question":"Which part of the project should the change cover?","options":[{"label":"One module","description":"Only the module you named","recommended":true},{"label":"Whole project","description":"Every module that uses it"}]}]}.',
+			'. Provide 2-4 genuinely distinct options derived from the actual context, with concrete paths rather than generic placeholders (for example, asked to prepare a presentation, ask who the audience is, with an option for each plausible audience). Give each option a short label (1-5 words) and a one-line description of what practically changes if it is chosen; put qualifiers in the description, since a label with a trailing note reads as two choices. To recommend an option, put it first and set recommended: true on it: the host marks it for the user, so the label stays plain. Set multiSelect: true only when several options can apply at once. An option may carry a preview (plain text or markdown) that the host shows beside the list while it is focused; use it only when seeing the thing helps the choice. A free-text "Other" choice is always shown by the host, so the options cover only the real alternatives. Put the questions in the questions array: one entry for a single decision. Put several entries in the same call only when they are related decisions that all block your next step and the user can answer them together (for example which account, for what purpose, which environment before a credentialed step), at most 4, each with a short unique header; the user answers them all in one card and you get one answer per question. Ask questions that depend on one another\'s answers one at a time, since the first answer changes the second. Most work needs at most 2-3 questions in all, so prefer proceeding on stated defaults over interrogating the user. Answers come only from the user, because a made-up answer or synthetic content would pass for their decision (unless they explicitly asked for a random/test scenario). The answers arrive as this tool\'s result; a question the result says was not answered stays open, and if the result says the user did not answer at all, do not ask again: proceed on your best judgment without assuming consent. Example call: {"questions":[{"header":"Scope","question":"Which part of the project should the change cover?","options":[{"label":"One module","description":"Only the module you named","recommended":true},{"label":"Whole project","description":"Every module that uses it"}]}]}.',
 		inputSchema,
 		modelInputSchema: structuredClone(askUserQuestionModelInputSchema),
 		enforceModelInput: true,
@@ -393,7 +453,22 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 		// registries by turn — concurrent parks on one turn clobber each
 		// other and the first promise never resolves (the turn hangs to TTL).
 		concurrencySafe: false,
+		// No deadline: the wait is a person's, and a person takes as long as
+		// they take. The executor's two-minute default is a bound for a tool
+		// call; at that bound it gave up on the question, told the model it had
+		// timed out, and the answers typed afterwards reached nobody. The wait
+		// still ends when the turn is stopped: `context.abortSignal` fires, is
+		// handed to the host below, and the host takes the question off screen.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		async execute(input, context) {
+			const gone = (): ToolResult => ({
+				success: false,
+				output: '',
+				error:
+					'The question was withdrawn before the user answered it, so nothing was asked or answered.',
+			})
+			// A call that was abandoned before it began asks nothing.
+			if (context.abortSignal?.aborted) return gone()
 			// A host that calls the tool without going through the registry
 			// hands over the older single-question shape or unfilled defaults;
 			// parsing again is a no-op for input the registry already parsed.
@@ -456,15 +531,23 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 
 			const decision =
 				carried ??
-				(await parkHandler({
-					type: 'user_question',
-					sessionId: config.sessionId ?? context.sessionId,
-					turnId: config.turnId ?? context.turnId,
-					// Provider correlation ids remain verbatim in questionData;
-					// an unpersisted park gets its own safe checkpoint identifier.
-					checkpointId: parkedAt ?? generateCheckpointId(),
-					question: questionData,
-				}))
+				(await parkHandler(
+					{
+						type: 'user_question',
+						sessionId: config.sessionId ?? context.sessionId,
+						turnId: config.turnId ?? context.turnId,
+						// Provider correlation ids remain verbatim in questionData;
+						// an unpersisted park gets its own safe checkpoint identifier.
+						checkpointId: parkedAt ?? generateCheckpointId(),
+						question: questionData,
+					},
+					// The signal is how the host learns nobody is waiting any more
+					// (the turn was stopped) and takes the question off screen.
+					{
+						transcript: () => context.conversation?.messages() ?? [],
+						...(context.abortSignal ? { signal: context.abortSignal } : {}),
+					},
+				))
 
 			// Clear the park once the answer is in, so an approval queue
 			// stops serving a question that has been answered.
@@ -489,6 +572,10 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 					: { question: first.question, answered: false },
 			}
 
+			// Answers that arrive after the call was abandoned have no one to
+			// receive them: the turn that asked has stopped.
+			if (context.abortSignal?.aborted) return gone()
+
 			if (decision.action === 'abort') {
 				// One decline ends the whole batch: there is no partial refusal.
 				return {
@@ -500,6 +587,25 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 			}
 
 			if (decision.action !== 'answer_question') return noAnswer
+			if (decision.discuss === true) {
+				if (decision.questionId !== undefined && decision.questionId !== toolUseId) return noAnswer
+				// An error result, not a success: nothing was answered, and the
+				// model must not read the call as having gone through.
+				return {
+					success: false,
+					output: `${batch ? DISCUSS_BATCH_TEXT : DISCUSS_TEXT}\n\nQuestions asked:\n${discussQuestions(items)}`,
+					facts: questionFacts(
+						'discussed',
+						items.map((item) => ({ item, selected: [], freeText: '' })),
+					),
+					data: {
+						question: first.question,
+						...(batch ? { questions: items.map((i) => i.question) } : {}),
+						answered: false,
+						discuss: true,
+					},
+				}
+			}
 			if (decision.questionId !== undefined && decision.questionId !== toolUseId) {
 				// Misdirection guard: this answer was meant for a different
 				// question parked under the same turn (stale client). Never
@@ -511,7 +617,12 @@ export function buildAskUserQuestionTool(config: AskUserQuestionToolOptions): To
 			if (!answers.some(isAnswered)) return noAnswer
 
 			const described = batch ? describeBatch(answers) : describeSingle(answers[0] as ReadAnswer)
-			return { success: true, output: described.output, data: described.data }
+			return {
+				success: true,
+				output: described.output,
+				data: described.data,
+				facts: described.facts,
+			}
 		},
 	})
 }

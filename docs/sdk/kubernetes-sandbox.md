@@ -620,6 +620,7 @@ request envelope.
 | `listFiles` | Implemented | `find -printf '%p\t%s\n'`, parsed line by line; a root that does not exist is an empty list. |
 | `walkFiles` | Implemented | Bounded, lazy discovery through the SDK's own `walkFilesViaExec` over `exec` — see [bounded search](#bounded-search-and-the-glob-and-grep-builtins). |
 | `openTerminal` | Implemented | A real PTY owned by the guest. `destroy()` kills and awaits every terminal it returned, which is what makes offering it compliant at all. Its teardown reaches [the whole session](#a-terminal-or-a-program-can-outlive-the-host-process), not only `script`'s process group. On a workspace it also takes `sessionId`/`persistent`. |
+| `openStdio` | Implemented on a task sandbox | A process in the guest with plain stdin and stdout pipes and no PTY, over the agent's `stdio` op. `destroy()` kills and awaits every channel it returned. A guest that predates the op is refused by name; nothing starts on the host. See [interactive guest stdio](#interactive-guest-stdio). Not offered on a persistent workspace handle yet. |
 | `openTcpConnection` | Implemented | Guest loopback only. |
 | `destroy` | Implemented | DELETEs the object this backend created, which cascades to the Pod, Service and Sandbox. Idempotent; an object already gone counts as released. |
 | `setNetworkPolicy` | Implemented when `egress.perSandbox` is configured | Without that configuration it stays **omitted**: egress is then a `NetworkPolicy` attached to the pool's `SandboxTemplate` and there is no per-running-pod knob, and the SDK's contract says a backend that cannot enforce one must omit it rather than accept it and quietly not apply it. With it, each sandbox gets a claim-owned `CiliumNetworkPolicy` behind an operator-applied admission fence — see [per-sandbox egress](#per-sandbox-egress-setnetworkpolicy-on-a-live-sandbox). Presence follows configuration, never a runtime probe. A `KubernetesWorkspace` handle never carries it, whatever the config says, and `createKubernetesWorkspace` refuses `egress.perSandbox` by name rather than omitting the method it asks for. |
@@ -648,6 +649,93 @@ above verifies capabilities rather than trusting them, though it has no
 equivalent check for a missing subreaper. Root-caused with in-cluster
 `/proc` evidence in `research/k8s-sandbox/kind-e2e-results.md` ("Defect 2",
 `## 2026-09-16`).
+
+### Limit guest replies on the host
+
+Set `maxReceiveFrameBytes` on `KubernetesBackendConfig` to cap a guest
+reply's announced payload size. Set `maxReceiveBufferBytes` to cap the wire
+bytes in a single frame, including its nine-byte header. Set both as
+non-negative safe integers. The host checks the header before reading the
+payload into its frame buffer. The same caps cover task and workspace
+acquisition, feature negotiation, and connections opened after a rebind.
+Direct TCP clients can set these options on `VsockAgentTransport`.
+
+Pass `{ maxOutputBytes }` to `sandbox.exec` to limit combined stdout and
+stderr in UTF-8 bytes. The host rejects before accumulating an output event
+that would exceed the cap or delivering that event to `onOutput`. On
+`sandbox.readFile`, `{ maxBytes }` limits the requested slice, after
+applying `offset` and `length`. The host checks the guest's size metadata
+before allocating the result and checks the received bytes against the
+same cap. Bounded reads require the guest's file-streaming feature.
+
+A cap violation rejects with `SandboxLimitError` from `@namzu/sdk`. Its
+`kind`, `limit` and `actual` fields identify the cap and the byte counts.
+The host closes the affected connection. Other sessions can continue
+using their own connections.
+
+### Interactive guest stdio
+
+`openStdio(command, args, { cwd, env, signal, assertExecutionAllowed })` starts
+`command` inside the pod and returns a `SandboxStdioChannel`: its stdout and
+stderr as one bounded stream of byte chunks (`events`), `write` for stdin,
+`beginOperation` for a request's effect barrier, and `close` / `closed`. It is
+what a host uses to run an MCP server in the sandbox instead of on the host;
+[`SandboxStdioTransport`](sandbox-stdio-mcp.md) speaks MCP over it.
+
+It is not `openTerminal`: there is no PTY, no echo and no line discipline, so
+a JSON-RPC server sees exactly the bytes written and the host reads exactly the
+bytes the server printed.
+
+**The wire.** One framed connection carries the `stdio` op. The guest answers
+`ready` once the process exists, then `data` frames (`{ stream, data }`, base64,
+at most 64 KiB decoded each), then one `exit` frame carrying `groupConfirmed`,
+or `error`. The host sends `input` frames (`{ id, data }`, base64, at most 1 MiB
+decoded) and the guest acknowledges each with `input-ack` once the bytes are in
+the process's stdin pipe (`input-error` otherwise), so `write` resolves only on
+a confirmed delivery. `kill` and `heartbeat` frames are the same as on a
+terminal.
+
+**Ownership.**
+
+- The connection owns the process. When it closes, for any reason, the agent
+  kills the process's group and kernel session. A process that ends on its own
+  has anything it left in its group killed before `exit` is sent, and `exit`
+  says whether the group was observed gone (`groupConfirmed`). `closed`
+  resolves only on a confirmed stop and rejects on a lost or unconfirmed one.
+- The sandbox owns the channel. `destroy()` kills and awaits every channel it
+  returned before the claim is deleted, the way it does for terminals. An
+  `openStdio` that was still opening when `destroy()` began kills what it
+  started and refuses.
+- A request holds the sandbox `busy` from `beginOperation` until `complete()`.
+  An `outcomeUnknown()` (or a failed write, or a lost stream while one is
+  open) fences the sandbox: its status stays `busy` until it is destroyed, and
+  the request must never be replayed.
+- `assertExecutionAllowed` is called when the channel opens and again before
+  every write and operation; once it throws, nothing more is sent.
+
+**Bounds.** The agent serves at most 16 streams at once
+(`NAMZU_AGENT_MAX_STDIO_STREAMS`) and refuses the next with `stdio_capacity`.
+The command, arguments (1,024 of at most 128 KiB each), environment and working
+directory are validated before anything is spawned, and the working directory
+must be inside the workspace. An inbound frame that is not JSON, is not an
+`input`, `kill` or `heartbeat`, carries bytes that are not canonical base64, or
+is larger than an input frame may be ends the stream and kills the process. On
+the host, output waits in a 4 MiB queue for one consumer; past it the
+connection is paused, which stops the guest reading the process's pipes, and a
+frame announcing more than 512 KiB fails the stream before it is read. A
+`close()` drops what is still queued and reads the guest again so its `exit`
+can arrive; if the guest does not confirm within five seconds the connection is
+dropped (which makes the agent kill the group) and `close()` rejects.
+
+**Older guests.** The op is advertised as the `guest-stdio` `healthz` feature.
+A host asks before it relies on it: a guest image that does not advertise it is
+refused with `AgentGuestStdioUnsupportedError` and no frame that starts a
+process is sent. Rebuild the sandbox image from the same release to get it.
+
+**What it does not cover.** A process that starts a daemon in a new session
+(`setsid`) leaves the group and the session the agent can signal; destroying
+the sandbox still removes the pod and everything in it. A persistent workspace
+handle does not offer `openStdio` yet.
 
 ### Two ways a sandbox ends
 
@@ -4481,6 +4569,44 @@ The admission rule is the authority; the local check gives a precise error
 instead of an opaque 403. Unset, none of this runs, the companion is not read,
 and the emitted manifests are unchanged. The host needs `get` on that one
 ConfigMap (the companion file includes the Role).
+
+#### Permitting hostname families
+
+Set `perSandbox.permittedHostsParam.families: true` and name the ConfigMap in
+`k8s/manifests/validatingadmissionpolicy-cilium-permitted-hosts-families.yaml`.
+The host verifies the `<admissionPolicyName>-hosts-families` policy and its
+`-binding`. Choose one companion binding per host identity and namespace.
+Matching bindings are cumulative, so an exact-list binding would still
+refuse grants outside its own list. Existing exact-list deployments can
+continue using their current policy, binding and ConfigMap.
+
+The family ConfigMap uses `data.hosts`, `data.ports` and `data.families`. Put
+one pattern per line in `data.families`, using `^` and `$` as anchors. A
+pattern starts with a lowercase ASCII letter or digit and ends with at least
+three literal DNS labels, each preceded by an escaped dot. For example,
+`^api-[0-9]+\.tenant\.example\.com$` admits `api-42.tenant.example.com`.
+The prefix can contain lowercase ASCII letters, digits and hyphens, plus
+one optional variable token after the literal start. The supported tokens
+are `.*`, `[a-z]+`, `[0-9]+`, `[a-z0-9]+` and `[a-z0-9-]+`. Alternation,
+groups, flags, and escapes other than literal dots are refused. Use a
+literal suffix scoped to the tenant whose hosts may be granted.
+
+Family mode requires `perSandbox.narrowing.dnsNames` and explicit destination
+ports. Both the destination and DNS rules require exact names listed in
+`data.hosts` or fully matched by a family. Include the generated DNS
+search-suffix names in the ConfigMap as well. The same entries also permit
+those names as destinations on the configured ports. The shipped example
+shows all default suffixes. Every `matchPattern` is refused, including a leading-dot
+`allowedHosts` entry and the default DNS wildcard. The host reports malformed
+family data or an out-of-bounds grant before writing a policy. An empty
+`data.families` string permits exact names only within family mode.
+
+Each destination port entry must be a single listed port with `protocol: TCP`: a
+`toPorts` entry with an `endPort` range, or with UDP, SCTP or ANY, is refused by
+both companions, and the kube-dns rule in the main policy refuses an `endPort`.
+
+The shared grammar and host checks are tested locally. The CEL rules still
+need measurement on a cluster with the network policy CRD installed.
 
 **The union is re-checked after every write.** After the read-back, the backend
 enumerates every `NetworkPolicy` and `CiliumNetworkPolicy` selecting the pod's

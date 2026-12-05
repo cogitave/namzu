@@ -58,6 +58,8 @@ export interface PeerListing {
 	/** Epoch ms the terminal started. */
 	readonly startedAt: number
 	readonly role?: string
+	/** A scheduled run reading messages while it works (its title is `schedule:<job>`), not a terminal. */
+	readonly run?: boolean
 }
 
 export interface PeerCommandOptions {
@@ -70,7 +72,10 @@ export interface PeerCommandOptions {
 /** The listed sessions: every live terminal of this user on this computer, any folder, never their tokens or addresses. */
 export async function listLocalTerminals(options: PeerCommandOptions): Promise<PeerListing[]> {
 	const runtime = resolvePeerRuntime(options.home, options.env ?? process.env)
-	const records = readPeerRecords(runtime.sessionsDir).filter((peer) => peer.kind === 'tui')
+	// A scheduled run that opened an inbox is listed beside the terminals, as `schedule:<job>`.
+	const records = readPeerRecords(runtime.sessionsDir).filter(
+		(peer) => peer.kind === 'tui' || peer.kind === 'run',
+	)
 	const live = await Promise.all(
 		records.map(async (peer) => ((await isPeerRecordLive(peer)) ? peer : undefined)),
 	)
@@ -86,7 +91,8 @@ export async function listLocalTerminals(options: PeerCommandOptions): Promise<P
 			acceptsMessages: peer.acceptsMessages,
 			folder: basename(peer.cwd),
 			path: tildeFolder(peer.cwd),
-			named: peer.title !== undefined && peer.title !== basename(peer.cwd),
+			named: peer.kind === 'run' || (peer.title !== undefined && peer.title !== basename(peer.cwd)),
+			...(peer.kind === 'run' ? { run: true } : {}),
 			startedAt: peer.startedAt,
 			...(peer.role ? { role: peer.role } : {}),
 		}))
@@ -131,7 +137,7 @@ export async function sendToTerminal(
 	const cwd = realpathSync(options.cwd)
 	const candidates = readPeerRecords(runtime.sessionsDir).filter(
 		(peer) =>
-			peer.kind === 'tui' &&
+			(peer.kind === 'tui' || peer.kind === 'run') &&
 			(peer.sessionId === options.target ||
 				peer.ref === options.target ||
 				peer.title === options.target),

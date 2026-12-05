@@ -60,6 +60,8 @@ export function createWorkspacePaneApi(
 		renameConversation,
 		setConversationPinned,
 		forkConversation,
+		askSideChat,
+		cancelSideChat,
 		conversationMarkdown,
 		projectGit,
 		mcpServers,
@@ -455,6 +457,12 @@ export function createWorkspacePaneApi(
 							serializeOwner: id,
 						}),
 				}
+			: {}),
+		...(askSideChat
+			? { askSideChat: (id, request) => invoke(() => askSideChat(id, request), [id]) }
+			: {}),
+		...(cancelSideChat
+			? { cancelSideChat: (id, requestId) => invoke(() => cancelSideChat(id, requestId), [id]) }
 			: {}),
 		...(forkConversation
 			? {

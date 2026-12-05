@@ -263,7 +263,7 @@ bytes and hashes and are not reclassified from their text. See
 | `decision_requested` | `decisionId`, `checkpointId`, `request` (what the human is shown; `perCall: true` when it asks about some calls of a batch, see [asking one call at a time](review-policy.md#asking-one-call-at-a-time)), `deadlineAt?` |
 | `decision_resolved` | `decisionId`, `decision`, `resolvedBy` |
 | `decision_expired` | `decisionId` |
-| `compaction` | `compactionId`, `strategy`, `trigger` (`auto`/`manual`/`idle`; `idle` is a host compacting an unused conversation before its prompt cache lapses), `replacesSeqRange`, `summary` (messages, or a spill), `keptMessageIds`, `pinned?`, `tokensBefore`, `tokensAfter` |
+| `compaction` | `compactionId`, `strategy`, `trigger` (`auto`/`manual`/`idle`; `idle` is a host compacting an unused conversation before its prompt cache lapses; a pass that installed a summary written ahead of time says `auto` here and `prepared` in `compaction_measured`), `replacesSeqRange`, `summary` (messages, or a spill), `keptMessageIds`, `pinned?`, `tokensBefore`, `tokensAfter` (the context's size in estimated tokens before and after the pass; `0` only when the writer measured nothing) |
 | `child_session_ended` | `childSessionId`, `status`, `stopReason?`, `resultMessageId?`, `usage`, `cost`; `turnId` optional (below) |
 | `audit` | `auditId`, `actor`, `persona?`, `action`, `tool?`, `resource?`, `outcome` (`success`, `failure`, `refused` or `approved`), `cost?`, `reason?`, `traceId?` and `spanId?` (together or not at all) |
 | `budget_bound` | `rootSessionId`, `rootTurnId`, `accountId` |
@@ -272,6 +272,7 @@ bytes and hashes and are not reclassified from their text. See
 | `turn_outcome_recorded` | `ignorable: true`, `outcome` (the turn's [outcome record](turn-outcome.md)); inside the turn, just before its `turn_completed` or `turn_failed` |
 | `child_outcome_recorded` | `ignorable: true`, `childSessionId`, `outcome` (the child's own [outcome record](turn-outcome.md)); in the parent's log just before the child's `child_session_ended`; `turnId` optional, as there |
 | `outcome_progress_written` | `ignorable: true`, `checkpointId`, `progress` (what the outcome record had gathered, so a resume can restore it); inside the turn, just before the `checkpoint_written` of the same `checkpointId` |
+| `compaction_measured` | `ignorable: true`, `compactionId` (the `compaction` record it follows), `trigger` (`auto`/`manual`/`idle`/`prepared`), `durationMs?` (from the decision to the swap), `cumulativeDroppedTokens?` (every pass's `tokensBefore - tokensAfter`, never below zero, summed up to and including this one), `precomputed?` (`true` when the summary was written ahead of time); written right after its `compaction` record, and only when the pass measured something |
 | `message_edited` | `ignorable: true`, `targetMessageId`, `content`, `reason` (free text: `compaction` for a pass, `resume` for a restored context that differs), `spill?`; one per message a compaction pass edited in place (a narration cut to its first sentence, a large tool result cleared), inside the turn |
 
 The three `*outcome*` records are flagged `ignorable` and are the only place the outcome record is stored: it is not a field of `turn_completed`, `turn_failed`, `child_session_ended` or the checkpoint, because a release that validates those strictly would refuse a log or checkpoint that carried one. A release that has not heard of these types keeps them in the hash chain and skips them (see [records from a newer writer](#records-from-a-newer-writer)), so it reads the log and loses only the outcome. A test pins the key sets of those three shapes so none gains a field.
@@ -345,7 +346,7 @@ moves the fold, which only `message`, `message_replaced`, `message_edited` and
 `compaction` records do. The flag excuses nothing else: a known type is validated by its own
 schema whatever the flag says, an unknown type without the flag is refused so a
 record that does move the fold fails loudly, and a flagged record cannot be the
-first of a log. This release writes five: the three [turn outcome](turn-outcome.md) records above, `message_edited` and `skill_hooks_attached` (a skill's hooks were attached to the conversation; see [After a resume](hooks.md#after-a-resume)); every other record it writes is one older readers know. An older release skips `message_edited` and so folds the message with the text it was first recorded with (see [a compaction edit](#a-compaction-edit)).
+first of a log. This release writes six: the three [turn outcome](turn-outcome.md) records above, `message_edited`, `compaction_measured` (what a compaction pass measured; an older release skips it and still has the `compaction` record's real sizes) and `skill_hooks_attached` (a skill's hooks were attached to the conversation; see [After a resume](hooks.md#after-a-resume)); every other record it writes is one older readers know. An older release skips `message_edited` and so folds the message with the text it was first recorded with (see [a compaction edit](#a-compaction-edit)).
 
 ### Children that outlive their turn
 
@@ -365,7 +366,8 @@ The `compaction` record is what the fold reads. The live
 `compaction_completed`, `compaction_failed` or `compaction_tool_results_cleared`),
 `compaction_completed`, `compaction_shed` and `compaction_tool_results_cleared`
 events are persisted beside it as history: `compaction_shed` keeps what a pass
-removed in the log for audit and undo.
+removed for audit and undo. Oversized shed records carry a verified message
+spill. See [Large compaction records](retained-tool-evidence.md#large-compaction-records).
 
 The recorder's message-identity indexes use weak keys, so identity bookkeeping
 alone does not keep message objects removed from the live context alive.

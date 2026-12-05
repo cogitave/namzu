@@ -1,20 +1,20 @@
 {
 	"name": "@namzu/analysis",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"description": "Native, paged semantic index of JavaScript and TypeScript for @namzu/sdk. Answers \"which function holds this string, what is its source, who calls it\" with cited, evidence-carrying results, built on oxc-parser and node:sqlite.",
 	"license": "FSL-1.1-MIT",
 	"engines": {
 		"node": ">=22.13.0"
 	},
 	"type": "module",
-	"homepage": "https://github.com/cogitave/namzu#readme",
+	"homepage": "https://github.com/bahadirarda/namzu#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/cogitave/namzu.git",
+		"url": "git+https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/analysis"
 	},
 	"bugs": {
-		"url": "https://github.com/cogitave/namzu/issues"
+		"url": "https://github.com/bahadirarda/namzu/issues"
 	},
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",

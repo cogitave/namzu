@@ -23,7 +23,7 @@ neither `curl` nor `wget` until you run `sudo apt-get install curl`.
 On macOS, Linux or the Linux side of WSL:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/cogitave/namzu/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bahadirarda/namzu/main/install.sh | sh
 namzu --version
 namzu doctor
 ```
@@ -31,13 +31,13 @@ namzu doctor
 Without `curl`, the same installer runs with `wget`:
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/cogitave/namzu/main/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/bahadirarda/namzu/main/install.sh | sh
 ```
 
 In native Windows PowerShell, including Windows PowerShell 5.1:
 
 ```powershell
-irm https://raw.githubusercontent.com/cogitave/namzu/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/bahadirarda/namzu/main/install.ps1 | iex
 namzu --version
 namzu doctor
 ```
@@ -95,6 +95,16 @@ Namzu owns the install folder (an npm or pnpm global install it can write to),
 otherwise it shows the exact command. See [Updates](updates.md) for what is
 updated, the safety steps and the `updates` settings; `namzu update` does the
 same once, on request.
+
+## If `namzu update` says it cannot update this copy
+
+A copy started from a private folder (a script that unpacks tarballs into a folder of its
+own, `npm install --prefix`) or from a layout Namzu does not recognize is never replaced by
+guessing. `namzu update` says which kind of copy it is and prints the exact command; `namzu
+doctor` starts its update line with the same kind, version and folder. To move such a copy to
+a global npm installation in the Namzu home, which `namzu update` then keeps current, run
+`namzu update --migrate` (see [Updates](updates.md#moving-to-a-supported-install)). The
+installer in this page does the same from scratch.
 
 ## Reopen the same conversation
 

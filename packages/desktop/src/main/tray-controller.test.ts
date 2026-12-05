@@ -1,13 +1,20 @@
 import { describe, expect, it, vi } from 'vitest'
+import { openMainWindow, secondInstance } from './main-window-open.js'
 import { TrayController, type TrayHost, type TrayLike } from './tray-controller.js'
 
 function setup(over: Partial<TrayHost> = {}) {
-	const trays: (TrayLike & { clicks: (() => void)[]; destroyed: boolean; menu?: unknown })[] = []
+	const trays: (TrayLike & {
+		clicks: Map<string, () => void>
+		destroyed: boolean
+		menu?: unknown
+	})[] = []
 	const host = {
+		platform: 'win32',
 		loadIcon: vi.fn(async () => 'icon' as unknown),
 		makeTray: vi.fn(() => {
 			const tray = {
-				clicks: [] as (() => void)[],
+				clicks: new Map<string, () => void>(),
+				popUpContextMenu: vi.fn(),
 				destroyed: false,
 				menu: undefined as unknown,
 				setToolTip: vi.fn(),
@@ -15,8 +22,8 @@ function setup(over: Partial<TrayHost> = {}) {
 				setContextMenu(menu: unknown) {
 					tray.menu = menu
 				},
-				on(_event: 'click', listener: () => void) {
-					tray.clicks.push(listener)
+				on(event: 'click' | 'double-click' | 'right-click', listener: () => void) {
+					tray.clicks.set(event, listener)
 				},
 				destroy() {
 					tray.destroyed = true
@@ -43,10 +50,23 @@ describe('the tray', () => {
 		const items = trays[0]?.menu as { label?: string; click?: () => void }[]
 		expect(items.map((item) => item.label)).toEqual(['Open Namzu', undefined, 'Quit Namzu'])
 		items[0]?.click?.()
-		trays[0]?.clicks[0]?.()
-		expect(host.open).toHaveBeenCalledTimes(2)
+		trays[0]?.clicks.get('click')?.()
+		trays[0]?.clicks.get('double-click')?.()
+		expect(host.open).toHaveBeenCalledTimes(3)
 		items[2]?.click?.()
 		expect(host.quit).toHaveBeenCalledTimes(1)
+	})
+
+	it('opens on macOS click and shows the menu on right click', async () => {
+		const menu = [{ label: 'Open Namzu' }]
+		const { host, trays, controller } = setup({ platform: 'darwin', menu: () => menu })
+		await controller.sync(true, 'Menu bar')
+		const tray = trays[0]
+		expect(tray?.menu).toBeUndefined()
+		tray?.clicks.get('click')?.()
+		expect(host.open).toHaveBeenCalledOnce()
+		tray?.clicks.get('right-click')?.()
+		expect(tray?.popUpContextMenu).toHaveBeenCalledWith(menu)
 	})
 
 	it('reads Namzu in the tooltip, and the test profile when it has one', async () => {
@@ -129,4 +149,80 @@ describe('the tray', () => {
 		expect(host.record).toHaveBeenCalledWith(failure)
 		expect(controller.problem()).toContain('closing the window still quits')
 	})
+})
+
+function windowStub(state: string) {
+	return {
+		isDestroyed: () => state === 'destroyed',
+		isMinimized: () => state === 'minimised',
+		restore: vi.fn(),
+		show: vi.fn(),
+		focus: vi.fn(),
+	}
+}
+
+describe.each([
+	...(['click', 'double-click', 'menu Open'] as const).map((event) => ({
+		name: `tray ${event}`,
+		trigger: async (open: () => void) => {
+			const { trays, controller } = setup({ open })
+			await controller.sync(true, 'System tray')
+			const tray = trays[0]
+			if (event === 'menu Open') {
+				const items = tray?.menu as { click?: () => void }[]
+				items[0]?.click?.()
+			} else tray?.clicks.get(event)?.()
+		},
+	})),
+	{
+		name: 'second instance',
+		trigger: (open: () => void) => secondInstance([], '--setup', vi.fn(), open),
+	},
+])('$name', ({ trigger }) => {
+	it.each(['hidden', 'minimised', 'destroyed', 'absent'])('handles a %s window', async (state) => {
+		const window = windowStub(state)
+		const replacement = windowStub('hidden')
+		const windows: [string, typeof window][] = state === 'absent' ? [] : [['saved', window]]
+		const create = vi.fn(() => windows.splice(0, windows.length, ['saved', replacement]))
+		const open = () => openMainWindow({ windows, pending: [], create })
+
+		await trigger(open)
+		if (state === 'destroyed' || state === 'absent') {
+			expect(create).toHaveBeenCalledOnce()
+			expect(window.show).not.toHaveBeenCalled()
+			await trigger(open)
+			expect(create).toHaveBeenCalledOnce()
+			expect(replacement.focus).toHaveBeenCalledOnce()
+		} else {
+			expect(create).not.toHaveBeenCalled()
+			expect(window.show).toHaveBeenCalledOnce()
+			expect(window.focus).toHaveBeenCalledOnce()
+			expect(window.restore).toHaveBeenCalledTimes(state === 'minimised' ? 1 : 0)
+		}
+	})
+})
+
+it('uses the last focused window and skips a pending transfer destination', () => {
+	const first = windowStub('hidden')
+	const last = windowStub('hidden')
+	const pending = windowStub('hidden')
+	const windows: [string, typeof first][] = [
+		['first', first],
+		['last', last],
+		['pending', pending],
+	]
+	const create = vi.fn()
+	expect(openMainWindow({ windows, pending: ['pending'], preferred: 'last', create })).toBe(last)
+	expect(openMainWindow({ windows, pending: ['pending'], preferred: 'pending', create })).toBe(
+		first,
+	)
+	expect(pending.show).not.toHaveBeenCalled()
+})
+
+it('continues setup and opens the window for a setup relaunch', () => {
+	const continueSetup = vi.fn()
+	const open = vi.fn()
+	secondInstance(['--setup'], '--setup', continueSetup, open)
+	expect(continueSetup).toHaveBeenCalledOnce()
+	expect(open).toHaveBeenCalledOnce()
 })

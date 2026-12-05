@@ -32,9 +32,17 @@ in one sentence and wait for a yes.
   protected). Text: `pdftotext -layout -f N -l M file.pdf -`. To see layout,
   scans or charts, `read` the file by page range (at most 20 pages a request).
   A long file: take the pages the question needs, say which you read.
-- **Tables.** `pdftotext -layout`, then structure it; `pdfplumber` when present.
-  Look at the page picture to check the columns, and call the result
-  approximate when it came from text.
+- **Tables.** `pdftotext -layout` (never without `-layout`: plain mode writes
+  cells in reading order and a row's cells land beside its neighbours'), then
+  structure it; `pdfplumber` when present. A cell belongs to a row only by its
+  height on the page, so text alone cannot prove it. A wrapped cell continues
+  the row above it, an empty cell is not filled from the row above or below,
+  and a row that does not have the same number of cells as its header is
+  suspect. Before you give the person any value from one row (a city, an
+  amount, a name beside a number), `read` that page as a picture and match the
+  row there, and answer from what the picture shows. If you did not look, say
+  the values come from extracted text and may sit in the wrong row; never
+  present them as checked.
 - **Merge.** `pdfunite a.pdf b.pdf out.pdf`, else `qpdf --empty --pages a.pdf b.pdf -- out.pdf`, else `pypdf`.
 - **Split or pick pages.** `pdfseparate -f N -l M file.pdf dir/p-%d.pdf` then
   `pdfunite` to regroup, else `qpdf in.pdf --pages . N-M -- out.pdf`, else `pypdf`.

@@ -59,7 +59,7 @@ function rig(
 		enabled: () => state.enabled,
 		isTurnRunning: () => state.turnRunning,
 		draftPresent: () => state.draft,
-		backgroundWorkPending: () => state.background,
+		backgroundNote: (since) => (state.background ? `since ${since}: 2 still running.` : undefined),
 		loopScheduled: () => state.loop,
 		rows: () => state.rows,
 		generate,
@@ -87,6 +87,19 @@ describe('the away recap', () => {
 		await vi.advanceTimersByTimeAsync(1)
 		expect(generate).toHaveBeenCalledTimes(1)
 		expect(appended).toEqual([`Doing the thing.${RECAP_SUFFIX}`])
+	})
+
+	it('is not held back by background work and adds what it knows about it', async () => {
+		const { recap, focus, appended, generate, state } = rig()
+		state.background = true
+		recap.turnSettled()
+		const blurredAt = Date.now()
+		focus.set(false)
+		await vi.advanceTimersByTimeAsync(RECAP_WAIT_MS)
+		expect(generate).toHaveBeenCalledTimes(1)
+		expect(appended).toEqual([
+			`Doing the thing. since ${blurredAt}: 2 still running.${RECAP_SUFFIX}`,
+		])
 	})
 
 	it('waits two seconds after a late blur', async () => {
@@ -157,12 +170,6 @@ describe('the away recap', () => {
 			'a draft in the composer',
 			(s: Rig['state']) => {
 				s.draft = true
-			},
-		],
-		[
-			'background work running',
-			(s: Rig['state']) => {
-				s.background = true
 			},
 		],
 		[

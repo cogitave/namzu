@@ -29,6 +29,7 @@ import { withTokenBudget } from '../../provider/token-budget.js'
 import type { SessionPaths } from '../../session/paths.js'
 import type { SessionTokenBudget, SessionTokenBudgetStore } from '../../store/budget/index.js'
 import type { SessionCheckpointStore } from '../../store/checkpoint/index.js'
+import { DiskSessionLog } from '../../store/session-log/index.js'
 import type { SessionLease, SessionLog } from '../../store/session-log/index.js'
 import {
 	GENAI,
@@ -922,6 +923,13 @@ export interface QueryParams {
 	 * resolving nothing, or a call that fails, keeps the extracted summary.
 	 */
 	compactionSummaryRoute?: CompactionSummaryRouter
+
+	/**
+	 * Close a compaction summary with the wording that lets the model ask when
+	 * something is unclear, instead of telling it to continue directly. Absent
+	 * or false, it continues directly.
+	 */
+	compactionAskWhenUnclear?: boolean
 
 	/**
 	 * Where this conversation's durable state lives.
@@ -1944,6 +1952,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			contributions: promptContributions,
 		})
 
+		ctx.recorder.budget?.setCostLimit(turnConfig.costLimitUsd)
 		const guard = new GuardCoordinator({
 			tokenBudget: turnConfig.tokenBudget,
 			timeoutMs: turnConfig.timeoutMs,
@@ -2101,15 +2110,18 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			...(params.durableInbound ? { durableInbound: params.durableInbound } : {}),
 			...(params.resumeFromCheckpoint ? { resumedInput: queuedForThisRun } : {}),
 			...(params.waitForInbound ? { waitForInbound: params.waitForInbound } : {}),
+			...(params.waitForOperator ? { waitForOperator: params.waitForOperator } : {}),
 			...(params.projectInstructionContext
 				? { projectInstructionContext: params.projectInstructionContext }
 				: {}),
+			...(ctx.storage.log instanceof DiskSessionLog ? { sessionFile: ctx.storage.log.file } : {}),
 			...(params.postCompactionContext
 				? { postCompactionContext: params.postCompactionContext }
 				: {}),
 			...(params.compactionSummaryRoute
 				? { compactionSummaryRoute: params.compactionSummaryRoute }
 				: {}),
+			...(params.compactionAskWhenUnclear ? { compactionAskWhenUnclear: true } : {}),
 			...(providerContextWindow !== undefined ? { providerContextWindow } : {}),
 			...(providerAutoCompactLimit !== undefined ? { providerAutoCompactLimit } : {}),
 			resolveModelAutoCompactLimit: async (model) => {

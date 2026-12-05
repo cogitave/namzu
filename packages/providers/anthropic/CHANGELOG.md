@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.3.0
+
+### Minor Changes
+
+- a8d0d37: The Anthropic and Bedrock drivers and the HTTP driver’s Anthropic dialect include cache reads and writes in prompt and total tokens. Cache counts remain available separately. Token totals and `--token-budget` on these routes are therefore larger than before and comparable with the Codex subscription's; a budget set against the old totals trips sooner, so raise it to keep the old headroom. Closes #1367. Anthropic and OpenAI usage identifies subscription or API-key billing when the request route is known.
+
+## 7.2.2
+
+### Patch Changes
+
+- 1d35f0b: Price Haiku 5.5 requests at the published rates for their prompt length, counting
+  cache reads and writes toward the 100,000-token threshold. Custom long-context
+  rate cards can now set `longContext.cacheWriteCostPer1M`. The driver includes
+  Haiku 5.5 in its offline model list.
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+
 ## 7.2.1
 
 ### Patch Changes

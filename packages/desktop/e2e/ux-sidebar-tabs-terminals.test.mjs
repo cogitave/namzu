@@ -5,17 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	dispose,
-	enableTerminalDebug,
-	expect,
-	launch,
-	openProject,
-	relaunch,
-	repoRoot,
-	send,
-} from "./harness.mjs";
+import { createWorld, dispose, enableTerminalDebug, expect, launch, openProject, picture, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/ux-20261009/sidebar-tabs-terminals");
@@ -40,7 +30,7 @@ function flow(name, options, body) {
 
 async function shot(w, name) {
 	mkdirSync(SHOTS, { recursive: true });
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 async function resize(w, width, height) {
@@ -290,11 +280,17 @@ flow(
 		assert.equal(await tabs(w).count(), first, "no tab piled up");
 		// Restarting does not make the empty conversation a duplicate either.
 		await relaunch(w);
+		// The click comes as soon as the row is drawn, before the conversations are listed: it waits for the
+		// list and reuses the empty conversation rather than making another. Its outcome is the message box
+		// of a conversation in front, and only then is the count read.
 		await sidebar(w).locator(".project-row").first().click();
+		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 		const afterRestart = await tabs(w).count();
+		assert.equal(afterRestart, first, "the restart kept the one empty conversation");
 		await sidebar(w).locator(".project-row").first().click();
 		await sidebar(w).locator(".project-row").first().click();
-		assert.equal(await tabs(w).count(), afterRestart);
+		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
+		assert.equal(await tabs(w).count(), afterRestart, "no tab piled up after the restart");
 	},
 );
 

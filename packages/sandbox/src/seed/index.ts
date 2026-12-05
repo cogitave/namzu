@@ -399,7 +399,7 @@ const CHECK = `
 while [ "$#" -ge 5 ]; do
 	dir=$1; url=$2; want=$3; ref=$4; exact=$5; shift 5
 	if [ ! -e "$dir" ]; then printf 'missing -\\n'; continue; fi
-	if [ ! -e "$dir/.git" ]; then printf 'occupied -\\n'; continue; fi
+	if ! git rev-parse --resolve-git-dir "$dir/.git" >/dev/null 2>&1; then printf 'occupied -\\n'; continue; fi
 	origin=$(git -C "$dir" config --get remote.origin.url 2>/dev/null || true)
 	head=$(git -C "$dir" rev-parse --verify --quiet HEAD 2>/dev/null || printf -- '-')
 	if [ "$origin" != "$url" ]; then printf 'origin %s\\n' "$head"; continue; fi

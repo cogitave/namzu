@@ -58,8 +58,10 @@ export function buildExitPlanModeTool(host: ExitPlanModeHost): ToolDefinition {
 		readOnly: true,
 		destructive: false,
 		concurrencySafe: false,
-		// A person reads a whole plan before answering.
-		timeoutMs: 30 * 60_000,
+		// A person reads a whole plan before answering, and takes as long as they
+		// take: no deadline. Stopping the turn still closes the box, through the
+		// signal handed to the approver.
+		timeoutMs: Number.POSITIVE_INFINITY,
 		presentCall: () => ({
 			kind: 'generic',
 			label: 'Present plan for approval',
@@ -122,6 +124,14 @@ export function buildExitPlanModeTool(host: ExitPlanModeHost): ToolDefinition {
 					success: true,
 					output: approvedPlanText(plan, planPath, answer),
 					data: { outcome: 'approved', mode: answer.mode },
+				}
+			}
+			if (answer.kind === 'new-session') {
+				return {
+					success: true,
+					output:
+						'The user approved the plan for a separate conversation. End this reply without starting implementation here.',
+					data: { outcome: 'handed-over' },
 				}
 			}
 			return {

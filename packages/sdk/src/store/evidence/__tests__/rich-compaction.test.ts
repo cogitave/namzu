@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { buildCompactionMessage } from '../../../compaction/summary.js'
+import { SessionQuery } from '../../../session-query/index.js'
 import type { Message, ToolResultBlock } from '../../../types/message/index.js'
 import { createUserMessage } from '../../../types/message/index.js'
+import { SESSION_RECORD_MAX_BYTES } from '../../../types/session/records.js'
 import type { SessionTextEvidenceMatch, SessionTextEvidenceSource } from '../types.js'
 import { evidenceSession } from './support/session-log.js'
 
@@ -46,7 +48,7 @@ async function fixture(mode: 'live' | 'closed' | 'snapshot', removed: Message[])
 	/** The compaction pass as the log recorded it. */
 	const shedRecord = async () =>
 		(await session.log.readAll()).entries
-			.map((entry) => entry.record as { type: string; messages?: unknown })
+			.map((entry) => entry.record)
 			.find((record) => record.type === 'compaction_shed')
 	return { source, reopen, session, shedRecord }
 }
@@ -250,3 +252,49 @@ it.each([
 		)
 	},
 )
+
+it('retains screenshots when removed messages exceed the session record limit', async () => {
+	const screenshot = 'AAAA'.repeat(240_000)
+	const original = messages([
+		{ type: 'text', text: 'ORCHID ekran görüntüsü 😀 界' },
+		...Array.from({ length: 5 }, () => ({
+			type: 'image' as const,
+			data: screenshot,
+			mediaType: 'image/png',
+		})),
+	])
+	const f = await fixture('closed', original)
+	expect(await f.shedRecord()).toMatchObject({
+		messagesSpill: { path: expect.any(String) },
+	})
+	const found = await all(f.reopen(), 'ORCHID')
+	expect(found.map((match) => match.part)).toEqual([0, 1, 2])
+	expect((await f.reopen().read({ address: found[2]!.address })).text).toBe(
+		'ORCHID ekran görüntüsü 😀 界',
+	)
+	const query = new SessionQuery({ log: f.session.log })
+	expect(await query.fullTranscript([])).toEqual(original)
+	const spill = (await f.shedRecord())?.messagesSpill
+	expect(spill).toBeDefined()
+	await writeFile(join(f.session.sessionDir, spill!.path), '[]')
+	await expect(query.shedHistory()).rejects.toMatchObject({
+		reason: 'spill-unavailable',
+	})
+	expect((await f.reopen().read({ address: found[2]!.address })).text).toBe(
+		'ORCHID ekran görüntüsü 😀 界',
+	)
+})
+
+it('restores shed text bigger than one record and reports the search coverage gap', async () => {
+	const original = [createUserMessage('界'.repeat(Math.ceil(SESSION_RECORD_MAX_BYTES / 3)))]
+	const f = await fixture('closed', original)
+	expect(await f.shedRecord()).toMatchObject({
+		messages: [],
+		messagesSpill: { path: expect.any(String) },
+	})
+	const page = await f.reopen().search({ query: '界' })
+	expect(page.unavailable).toEqual([
+		`Text record ${SHED_SEQ} is available only in the full transcript.`,
+	])
+	expect(await new SessionQuery({ log: f.session.log }).fullTranscript([])).toEqual(original)
+})

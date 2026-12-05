@@ -12,6 +12,11 @@ export interface TokenUsage {
 	cachedTokens: number
 	cacheWriteTokens: number
 
+	/** Cache reads and writes already included in the prompt count, when explicitly measured. */
+	cacheTokensInPrompt?: number
+	/** Billing route selected for this model request. */
+	billingRoute?: 'subscription' | 'api'
+
 	/**
 	 * The whole prompt this call processed, cache reads and cache writes
 	 * included: the size of the context the model was given.
@@ -107,6 +112,28 @@ export interface TokenUsage {
 	 * provider reported nothing, a pending answer, or a hit.
 	 */
 	cacheMiss?: CacheMiss
+
+	/**
+	 * The request shape the driver actually put on the wire for this call, when
+	 * it can say: a driver that drops a field after the backend refused it
+	 * reports what remained. Per call, never summed. Absent means the driver
+	 * does not report it, not that nothing was sent.
+	 */
+	requestShape?: RequestWireShape
+}
+
+/** What a driver sent for one call, as far as the prompt cache is concerned. See {@link TokenUsage.requestShape}. */
+export interface RequestWireShape {
+	/** A cache key naming the conversation was sent. */
+	cacheKey: boolean
+	/** A session header naming the conversation was sent. */
+	sessionHeader: boolean
+	/**
+	 * True while the backend's refusal of the `developer` role is in force for the driver
+	 * (it is process-wide), so it is true on every request made under it, whether or not
+	 * that request had guidance to send. Absent or false otherwise.
+	 */
+	developerRefused?: boolean
 }
 
 /** A prompt-cache miss as the provider explains it. See {@link TokenUsage.cacheMiss}. */
@@ -133,6 +160,12 @@ export function accumulateTokenUsage(current: TokenUsage, addition: TokenUsage):
 		totalTokens: current.totalTokens + addition.totalTokens,
 		cachedTokens: current.cachedTokens + addition.cachedTokens,
 		cacheWriteTokens: current.cacheWriteTokens + addition.cacheWriteTokens,
+		...(current.cacheTokensInPrompt !== undefined || addition.cacheTokensInPrompt !== undefined
+			? {
+					cacheTokensInPrompt:
+						(current.cacheTokensInPrompt ?? 0) + (addition.cacheTokensInPrompt ?? 0),
+				}
+			: {}),
 		// Summed only when at least one side reported it. Coercing absent to
 		// zero would turn 'this driver does not tell us' into 'it spent none',
 		// and a turn mixing a reporting driver with a silent one would read as
@@ -147,7 +180,7 @@ export function accumulateTokenUsage(current: TokenUsage, addition: TokenUsage):
 			? { reportedCostUsd: (current.reportedCostUsd ?? 0) + (addition.reportedCostUsd ?? 0) }
 			: {}),
 		// `fullPromptTokens`, `cacheTtlMs`, `cacheWriteTtlTokens`, `speed`, `serviceTier`,
-		// `inferenceGeo` and `cacheMiss` are per-call facts and are deliberately
+		// `inferenceGeo`, `cacheMiss` and `requestShape` are per-call facts and are deliberately
 		// not carried into a sum.
 	}
 }
@@ -180,6 +213,17 @@ export function mergeTokenUsage(current: TokenUsage, next: TokenUsage): TokenUsa
 		totalTokens: Math.max(current.totalTokens, next.totalTokens, promptTokens + completionTokens),
 		cachedTokens: Math.max(current.cachedTokens, next.cachedTokens),
 		cacheWriteTokens: Math.max(current.cacheWriteTokens, next.cacheWriteTokens),
+		...((next.billingRoute ?? current.billingRoute)
+			? { billingRoute: next.billingRoute ?? current.billingRoute }
+			: {}),
+		...(current.cacheTokensInPrompt !== undefined || next.cacheTokensInPrompt !== undefined
+			? {
+					cacheTokensInPrompt: Math.max(
+						current.cacheTokensInPrompt ?? 0,
+						next.cacheTokensInPrompt ?? 0,
+					),
+				}
+			: {}),
 		...(current.fullPromptTokens !== undefined || next.fullPromptTokens !== undefined
 			? { fullPromptTokens: Math.max(current.fullPromptTokens ?? 0, next.fullPromptTokens ?? 0) }
 			: {}),
@@ -212,10 +256,15 @@ export function mergeTokenUsage(current: TokenUsage, next: TokenUsage): TokenUsa
 		...(next.cacheMiss !== undefined || current.cacheMiss !== undefined
 			? { cacheMiss: next.cacheMiss ?? current.cacheMiss }
 			: {}),
+		...(next.requestShape !== undefined || current.requestShape !== undefined
+			? { requestShape: next.requestShape ?? current.requestShape }
+			: {}),
 	}
 }
 
 export interface CostInfo {
+	/** Tokens covered by a subscription plan. */
+	includedTokens?: number
 	/**
 	 * The input rate this total was accumulated at — present only when ONE rate
 	 * card describes the whole total.

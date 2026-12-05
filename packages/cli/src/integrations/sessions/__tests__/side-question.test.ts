@@ -1,5 +1,5 @@
 import type { SessionId, TurnId } from '@namzu/sdk'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { SideModel, SideRequest } from '../../small-model/side-model.js'
 import type { RecapTurn } from '../recap.js'
@@ -8,6 +8,8 @@ import {
 	SIDE_QUESTION_INSTRUCTION,
 	SIDE_QUESTION_TURNS,
 	SIDE_QUESTION_TURN_MAX_CHARS,
+	SideChat,
+	type SideChatState,
 	askSideQuestion,
 	parseSideAnswer,
 	sideQuestionBody,
@@ -93,5 +95,49 @@ describe('asking the small model', () => {
 	it('resolves undefined when the side model could not answer', async () => {
 		const { model } = fake(undefined)
 		expect(await askSideQuestion({ ...base, sideModel: model })).toBeUndefined()
+	})
+})
+
+describe('temporary side chat', () => {
+	it('sends earlier side messages with follow-ups and starts fresh after close', async () => {
+		const main = [prompt('start the server')]
+		const asks = vi.fn().mockResolvedValue('Yes.').mockResolvedValueOnce('Port 3000.')
+		const makeChat = () =>
+			new SideChat(
+				(question, history) => asks(sideQuestionBody(question, main, history)),
+				() => {},
+			)
+		const chat = makeChat()
+		await chat.send('What port?')
+		await chat.send('Is it local?')
+		expect(asks).toHaveBeenNthCalledWith(
+			2,
+			expect.stringContaining('<side-chat>\nPerson: What port?\nNamzu: Port 3000.\n</side-chat>'),
+		)
+		expect(main).toEqual([prompt('start the server')])
+		chat.close()
+		await makeChat().send('Is it local?')
+		expect(asks.mock.calls[2]?.[0]).not.toContain('<side-chat>')
+	})
+
+	it('cancels on close and ignores a late reply', async () => {
+		let resolveAnswer = (_answer: string) => {}
+		const answer = new Promise<string>((resolve) => {
+			resolveAnswer = resolve
+		})
+		const updates: SideChatState[] = []
+		const ask = vi.fn((_question, _history, signal: AbortSignal) => {
+			expect(signal.aborted).toBe(false)
+			return answer
+		})
+		const chat = new SideChat(ask, (state) => updates.push(state))
+		const sending = chat.send('Question')
+		await chat.send('Another question')
+		chat.close()
+		expect(ask.mock.calls[0]?.[2].aborted).toBe(true)
+		resolveAnswer('Late reply')
+		await sending
+		expect(ask).toHaveBeenCalledTimes(1)
+		expect(updates).toEqual([{ messages: [prompt('Question')], pending: true, failed: false }])
 	})
 })

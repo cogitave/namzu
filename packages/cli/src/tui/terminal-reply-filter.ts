@@ -23,10 +23,14 @@
  * Anything past `ESC [ ?` or `ESC ] 1 1` is nothing but an answer and may wait longer.
  */
 
+import { cursorReplyArrived, cursorReplyExpected } from './paint/cursor-report.js'
+
 const ESC = '\u001b'
 
 /** How long a read-ending `ESC`, `ESC [`, `ESC ]` or `ESC ] 1` waits for its next byte. */
 export const SHORT_HOLD_MS = 30
+/** How long a read-ending `ESC [ <digits> ; <digits>` waits while a cursor position answer is expected. */
+export const CURSOR_HOLD_MS = 100
 /** How long a read-ending `ESC [ ? <digits>` or `ESC ] 1 1 ...` waits for the rest of the answer. */
 export const ANSWER_HOLD_MS = 2000
 
@@ -37,8 +41,30 @@ const SHORT_TAIL = /\u001b(?:\[|\]1?)?$/
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the answers are made of escape and bell characters.
 const ANSWER_TAIL = /\u001b(?:\[\?\d*|\]11(?:;[^\u0007\u001b]*\u001b?)?)$/
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the answer is made of escape characters.
+const CURSOR_REPLY = /\u001b\[(\d+);(\d+)R/g
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the answer is made of escape characters.
+const CURSOR_TAIL = /\u001b\[\d*(?:;\d*)?$/
+
+/**
+ * Take the cursor position answers out of `text` while one is expected (see `paint/cursor-report.ts`).
+ * `ESC [ 1 ; 5 R` is also a modified F3, so nothing is taken when no question is outstanding.
+ */
+function takeCursorReplies(text: string): string {
+	if (!cursorReplyExpected() || !text.includes(`${ESC}[`)) return text
+	return text.replace(CURSOR_REPLY, (_all, row: string) => {
+		cursorReplyArrived(Number(row))
+		return ''
+	})
+}
+
 /** The length of the read-ending part of `text` that may be the start of an answer, and its bound. */
 function heldTail(text: string): { length: number; bound: number } | null {
+	if (cursorReplyExpected()) {
+		const cursor = CURSOR_TAIL.exec(text)
+		if (cursor !== null && cursor[0].length > 2)
+			return { length: cursor[0].length, bound: CURSOR_HOLD_MS }
+	}
 	const answer = ANSWER_TAIL.exec(text)
 	if (answer !== null) return { length: answer[0].length, bound: ANSWER_HOLD_MS }
 	const at = text.lastIndexOf(ESC)
@@ -87,7 +113,7 @@ export function createTerminalReplyFilter(
 			ready = ''
 			held = ''
 			if (listening()) return input === '' ? null : input
-			const text = stripTerminalReplies(input)
+			const text = takeCursorReplies(stripTerminalReplies(input))
 			const tail = heldTail(text)
 			if (tail !== null) {
 				held = text.slice(text.length - tail.length)

@@ -4,6 +4,7 @@
 
 * [Pals in the CLI](pals.md) - Saved identities, local guest computers, terminal chat and exact conversation ownership.
 * [Command words and help](command-words.md) - How commands are spelled, `namzu help`, help before the Namzu home exists, and the retired spellings with what to type instead.
+* [Shell completion](completion.md) - Enable tab completion for Namzu commands, actions, and flags.
 * [namzu computer](computer.md) - Check, set up and stop the Windows Pal computer, in plain words and as JSON lines for Desktop.
 * [Local authenticated Pal channel adapters](pal-channels.md) - Private local fixture verification, shared SDK inboxes and native recorded reply/review-action routing.
 
@@ -11,6 +12,7 @@
 * [Updates](updates.md) - Background updates in the terminal: which installs update themselves, the safety steps, the `updates` keys and environment variables, and `namzu update`.
 * [Installing and reopening Namzu](installation.md) - Correct shell commands, installer diagnostics and portable conversation resume handoffs.
 * [Code analysis in the terminal](code-analysis.md) - The `code_analysis` tool: cited, paged lookups of a string, its function, source and callers; where its index lives, what it costs, and the `codeAnalysis` key that turns it off.
+* [Semantic code search](semantic-code-search.md) - Search project code by meaning using a local index and a configured embedding provider.
 * [Image generation](image-generation.md) - The `generate_image` tool: create and edit images with the person's subscription plan whichever model leads, when it is offered, where the files go, and the `imageGeneration` key.
 * [Auto model routing](auto-model-routing.md) - `model: auto` and the `routing` block: per-task fast, default or big model, sized by the decision model, failing open to `routing.default`.
 * [Decision points](decision-points.md) - `decision.points`: yes/no questions the CLI can ask the decision model beside its own rule, in `off`, `shadow` or `on` mode, starting with whether a finished reply is worth a chime.
@@ -28,6 +30,7 @@
 * [Project instructions](project-instructions.md) - Your own file, each directory's AGENTS.md, rule files and the private AGENTS.local.md, the order they apply in, @path includes, conditional rules and what is refused.
 * [Notes the model reads as a turn goes](turn-notes.md) - The quiet-stretch nudge and its `progressNudge` key, the time line on a message, and the clauses some tool results carry.
 * [Plan mode](plan-mode.md) - The plan file, the exit_plan_mode tool and its approval box, the mode the approval switches to, and the hidden reminders (plan mode's and the task-list nudge).
+* [Subagents and teammates](subagents.md) - What a subagent and a teammate are, how they differ, and where each is described, with what an unattended run can do with them.
 * [Delegated work](delegated-work.md) - Background child sessions, queued corrections, completion, ownership and replay from child logs.
 * [Workflows in the CLI](workflows.md) - The workflow tool: when the model is offered it, the review before it starts, how its agents run and appear, how to stop or skip, and what the model is told when it ends.
 
@@ -90,6 +93,7 @@ The operator application.
 * [namzu drain](drain.md) - One bounded pass that continues parked turns another process left behind, through the session index and each session's lease.
 * [Session task context](task-context.md) - Bounded reminders of a session's open tasks and those closed in the current turn, scope and research boundaries.
 * [Google accounts and model access](google.md) - Existing Gemini CLI Google sign-in, explicit API-key routing and read-only credential refresh.
+* [A slow model list](model-listing.md) - What the model picker and providers list do when a provider's live model list is slow or fails: the saved list, the refresh marker, the Ctrl+R retry.
 * [The model catalogue refresh](model-catalogue.md) - How every launch refreshes the Zen and Zen Go model catalogue in the background, the last-good copy, what a failure keeps, and the modelCatalogueRefresh key that turns it off.
 * [When a model declines to answer](model-refusal.md) - What the terminal and namzu exec say when a model declines a message, the one automatic retry on another model and that model kept for the conversation, and the refusalFallback key that turns the swap off.
 * [The small model for side jobs](small-model.md) - The smallModel key and how a side job picks its model, conversation titles written by it, the answer web_fetch extracts, and why it never blocks or fails a turn and is counted on the turn's ledger.
@@ -120,3 +124,4 @@ The operator application.
 * [Record your screen in Desktop](desktop-record-your-screen.md) - Windows only: a recording of pictures, the controls you use, ordinary text and optional voice kept in memory, the chooser and pill, the limits, the review sheet, how it becomes a message and a skill through the save card, the Privacy settings and the antivirus note.
 * [Extensions in Desktop](desktop-extensions.md) - Settings, Extensions: one row for each extension and its own screen, the notice screen, What is collected, the pages an extension draws in the main pane, where its tray mark belongs and the namzu/extensions methods.
 * [Releasing by hand](releasing.md) - `pnpm release local` and `pnpm release desktop`: the checks, the gate record, signing in to npm, dry runs, the Windows packaging step and the feed upload.
+* [Keyboard shortcuts file](keybindings.md) - Rebind or unbind terminal shortcuts in keybindings.json, with chords, reload on save, reserved keys, `/keybindings` and every action id.

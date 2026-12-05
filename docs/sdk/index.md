@@ -29,7 +29,7 @@ The kernel.
 
 * [Native structured output](native-structured-output.md) - Query response schemas, local validation and bounded correction.
 * [Native provider admission](native-provider-capabilities.md) - Explicit driver support and fallback route checks.
-* [Prompt cache routing](prompt-cache-routing.md) - The conversation cache key and the opening bytes the subscription route keeps identical between requests.
+* [Prompt cache routing and prefix stability](prompt-cache-routing.md) - The conversation cache key, what every request keeps from the one before, the subscription shape fallback and the per-request prefix digest.
 
 * [Structured output review](structured-output-review.md) - Parsed-result validation, bounded corrections and checkpoint recovery.
 * [Tool call budgets](tool-call-budget.md) - Durable per-turn admissions, batch limits and recovery accounting.
@@ -60,6 +60,7 @@ The kernel.
 * [Model-owned reasoning capabilities](model-reasoning.md) - Provider-neutral catalogue metadata and exact session effort menus.
 * [Fast mode on OpenAI models](fast-mode.md) - The fast and ultrafast tiers on the API key and the Codex subscription, which models admit them, what is refused before any request, how the served tier is read back and what each costs.
 * [Model prices, and what an absent one means](model-prices.md) - Optional per-million rates on ModelInfo, why a driver omits a rate it never learned, and how a reader renders the absence.
+* [Model lists show chat models only](model-lists.md) - The rule each provider driver uses to leave speech, image, embedding and other non-chat models out of a picker, and how to still use one by id.
 
 * [Tool execution barriers](tool-execution.md) - Explicit batch ordering while independent read segments remain parallel.
 * [Unreadable tool input](unreadable-tool-input.md) - Streamed tool arguments that do not parse: truncated or malformed by finish reason, what the model and host are told, and how tool-call fragments are grouped.
@@ -75,6 +76,7 @@ The kernel.
 * [AG-UI clients](ag-ui.md) - Explicit host admission, backend and frontend tools, interrupts and resume, shared UI state and CopilotKit connection.
 * [Kubernetes sandboxes](kubernetes-sandbox.md) - Warm-pool claims on an agent-sandbox cluster, the pristine-claim rule, the per-instance agent credential, persistent block-disk workspaces and what is not built yet.
 * [Firecracker sandboxes](firecracker-sandbox.md) - The Firecracker microvm tier against a self-hosted orchestrator, the reserve-then-execute path over the framed guest-agent wire, per-phase exec timing and the half-close contract a relay has to honour.
+* [Standard input for a sandbox exec](sandbox-exec-stdin.md) - `SandboxExecOptions.stdin`, its 1 MiB bound, the agent-backed backends that carry it and the ones that refuse it.
 * [The container sandbox worker's credential](container-sandbox-worker.md) - The per-instance bearer token the container backend mints and the worker requires on every route but /healthz, the refusal that makes a routable bind without one impossible, the named escape and what it gives up, and the workers nobody can authenticate against.
 * [Sandbox egress profiles](sandbox-egress-profiles.md) - One named, validated host allowlist with optional ports for the docker, runsc, firecracker and kubernetes backends, the port union rule, and what each backend refuses at construction.
 * [When a turn acquires its sandbox](sandbox-acquisition.md) - `turnConfig.sandbox.acquire`: `'eager'` (default), `'concurrent'` to take allocation off the first-token path and `'on-first-use'`; what tools, failures, timeouts, aborts and `sandbox_created` see.
@@ -108,6 +110,7 @@ The kernel.
 * [The review policy](review-policy.md) - The seven modes a turn resolves undecided tool calls under (including `bypass` and `classify`), which calls skip review, and how a host supplies the person to ask.
 * [The auto-review classifier](auto-review.md) - The model behind the `classify` review mode: two passes, what it is shown, the rule lists, failing closed, block limits.
 * [Crossing the tool boundary](escalations.md) - A file tool's path outside the turn's roots, or a command outside its sandbox, as a reviewed question: `outsideRootAccess`, `sandboxEscape`, `confirmedEscalations` and the audit records.
+* [Protected paths](protected-paths.md) - `isProtectedPath` and the name lists exported from `@namzu/sdk`, how a path is folded, what is not resolved, and what a list change costs a host.
 * [Git in a folder that only looks like a repository](git-in-planted-folders.md) - A planted bare-looking folder cannot make git run a program: the read-only decision on a git line, the settings every shell command and host git call carries, and naming a real bare repository.
 * [The salience-scored working set](salience-working-set.md) - Context scoring, multimodal token estimates, retention and recovery limits.
 
@@ -149,6 +152,7 @@ The kernel.
 * [MCP protocol eras](mcp-protocol-eras.md) - The era model behind MCP negotiation, the single-round-trip legacy handshake across four versions, and why there is no waterfall.
 * [MCP content blocks](mcp-content-blocks.md) - Which tool-result content types reach the model, which protocol revision introduced each, and how audio, resource_link and embedded resources are represented.
 * [The MCP toolset](mcp-toolset.md) - mcpToolset(client, options): two live toolsets from a connected MCP server, with mcp__<server>__<rest> naming, deferred resource tools, and list_changed and reconnect updates.
+* [MCP over sandbox stdio](sandbox-stdio-mcp.md) - SandboxStdioTransport: an MCP server run inside a sandbox over Sandbox.openStdio, never on the host, with the framing, the bounds and the per-request effect barrier.
 
 * [Tool-result screening](tool-result-screening.md) - The registry boundary that judges a result before anything reads it, the four verdicts, what the two shipped screens decide and refuse to decide, and how a turn, a registry and the CLI each choose which ones apply.
 * [The web tools](web-tools.md) - web_fetch (url, prompt, offset), pages as markdown, the content extractor seam, the fifteen-minute page cache, redirects to another host handed back, and web_search's missing backend.

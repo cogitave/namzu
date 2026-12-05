@@ -24,7 +24,10 @@ export interface CheckedChild {
 	stderr: NodeJS.ReadableStream | null
 	stdin: NodeJS.WritableStream | null
 	on(event: 'error', listener: (error: Error) => void): unknown
-	on(event: 'close', listener: (code: number | null) => void): unknown
+	on(
+		event: 'close',
+		listener: (code: number | null, signal?: NodeJS.Signals | null) => void,
+	): unknown
 	on(event: 'exit', listener: (code: number | null) => void): unknown
 	kill(signal?: NodeJS.Signals): unknown
 }
@@ -57,10 +60,37 @@ export interface SelfCheckDeps {
 	removeHome?: (path: string) => Promise<void>
 	/** The version of the app, told to the host at initialize. */
 	clientVersion?: string
+	/**
+	 * The native packages the probe imports but does not put through their operation. Defaults to
+	 * sharp on Linux under Electron: its bundled glib and the glib Electron links collide on the
+	 * first image it decodes and the process ends with SIGSEGV (see `defaultImportOnly`).
+	 */
+	importOnly?: readonly string[]
 	/** The most the native-parts probe may take; defaults to the step time. */
 	probeTimeoutMs?: number
 	/** Told once when the temporary home could not be removed; nothing else is logged here. */
 	log?: KernelLog
+}
+
+/**
+ * On Linux, Electron links the system glib/gobject into its process, and sharp's own libvips brings
+ * a second glib. The first decode of an image (a PNG read back with `sharp(png).metadata()`, or any
+ * raw output) then calls the wrong g_object_unref from a worker thread and the process ends with
+ * SIGSEGV, every time on a machine where the two differ. Importing sharp still works there, so the
+ * check keeps the import and leaves out the operation. Desktop ships for Windows, where there is no
+ * such clash and the operation stays.
+ */
+export function defaultImportOnly(
+	platform: NodeJS.Platform = process.platform,
+	electron: string | undefined = process.versions.electron,
+): readonly string[] {
+	return platform === 'linux' && electron !== undefined ? ['sharp'] : []
+}
+
+/** How a child that ended is told in a log: its exit code, or the signal that ended it. */
+export function endedWith(code: number | null, signal?: NodeJS.Signals | null): string {
+	if (code !== null) return `code ${code}`
+	return signal ? `signal ${signal}` : 'no code'
 }
 
 /** Names the engine needs to start at all; everything else is left out. */
@@ -118,7 +148,7 @@ function runStep<T>(
 		stream: 'stdout' | 'stderr',
 		finish: (value: T) => void,
 	) => string | undefined,
-	onClose: (code: number | null, stderr: string) => Outcome<T>,
+	onClose: (code: number | null, stderr: string, signal?: NodeJS.Signals | null) => Outcome<T>,
 ): Promise<Outcome<T>> {
 	return new Promise((resolve) => {
 		let settled = false
@@ -169,8 +199,8 @@ function runStep<T>(
 			exited()
 		})
 		child.on('exit', exited)
-		child.on('close', (code) => {
-			settle(onClose(code, stderr))
+		child.on('close', (code, signal) => {
+			settle(onClose(code, stderr, signal))
 			exited()
 		})
 		const running = child
@@ -206,7 +236,7 @@ async function probeNatives(
 	const result = await runStep<string>(
 		{ ...deps, stepTimeoutMs: deps.probeTimeoutMs ?? deps.stepTimeoutMs },
 		spawnChild,
-		['--input-type=module', '-e', probeScript(names)],
+		['--input-type=module', '-e', probeScript(names, deps.importOnly ?? defaultImportOnly())],
 		options,
 		'the native parts check',
 		(chunk, stream) => {
@@ -214,12 +244,12 @@ async function probeNatives(
 			output = (output + chunk).slice(-MAX_VERSION_OUTPUT)
 			return undefined
 		},
-		(code, stderr) => {
+		(code, stderr, signal) => {
 			const failures = readProbeReport(output)
 			if (!failures)
 				return {
 					ok: false,
-					problem: `the native parts check did not report (${code === null ? 'no code' : `code ${code}`})${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
+					problem: `the native parts check did not report (${endedWith(code, signal)})${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
 				}
 			return failures.length === 0
 				? { ok: true, value: '' }
@@ -286,12 +316,12 @@ export function createProbe(
 					output += chunk
 					return output.length > MAX_VERSION_OUTPUT ? '--version printed too much' : undefined
 				},
-				(code, stderr) =>
+				(code, stderr, signal) =>
 					code === 0
 						? { ok: true, value: output }
 						: {
 								ok: false,
-								problem: `--version ended with ${code === null ? 'no code' : `code ${code}`}${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
+								problem: `--version ended with ${endedWith(code, signal)}${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
 							},
 			)
 			if (!version.ok) return version
@@ -324,9 +354,9 @@ export function createProbe(
 						? 'initialize answered with too much'
 						: undefined
 				},
-				(code, stderr) => ({
+				(code, stderr, signal) => ({
 					ok: false,
-					problem: `acp --desktop ended (${code === null ? 'no code' : `code ${code}`}) before answering initialize${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
+					problem: `acp --desktop ended (${endedWith(code, signal)}) before answering initialize${stderr.trim() ? ` (${stderr.trim().slice(-200)})` : ''}`,
 				}),
 			)
 			if (!initialize.ok) return initialize

@@ -106,6 +106,8 @@ describe('hidden files are searched by default', () => {
 	it('keeps a gitignored .env out, and reaches it only when asked', async () => {
 		const root = await workspace()
 		await put(root, '.git/HEAD', 'ref: refs/heads/main')
+		await put(root, '.git/objects/.fixture', '')
+		await put(root, '.git/refs/.fixture', '')
 		await put(root, '.gitignore', '.env\n')
 		await put(root, '.env', 'needle')
 		await put(root, '.env.example', 'needle')

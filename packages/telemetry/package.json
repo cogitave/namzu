@@ -1,20 +1,20 @@
 {
 	"name": "@namzu/telemetry",
-	"version": "3.2.0",
+	"version": "3.2.1",
 	"description": "OpenTelemetry exporter pipeline for @namzu/sdk — OTLP traces + metrics, resource attributes, platform metrics. Extracted from @namzu/sdk so consumers who never emit telemetry don't transitively install the OTEL Node SDK.",
 	"license": "FSL-1.1-MIT",
 	"engines": {
 		"node": ">=20.0.0"
 	},
 	"type": "module",
-	"homepage": "https://github.com/cogitave/namzu#readme",
+	"homepage": "https://github.com/bahadirarda/namzu#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/cogitave/namzu.git",
+		"url": "git+https://github.com/bahadirarda/namzu.git",
 		"directory": "packages/telemetry"
 	},
 	"bugs": {
-		"url": "https://github.com/cogitave/namzu/issues"
+		"url": "https://github.com/bahadirarda/namzu/issues"
 	},
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",

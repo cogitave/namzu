@@ -67,6 +67,7 @@ import { toErrorMessage } from '../../../utils/error.js'
 import { stableDigest } from '../../../utils/hash.js'
 import { generateMessageId } from '../../../utils/id.js'
 import { parseStructuredResultJson } from '../../../utils/structured-result-json.js'
+import { type BudgetNudgeStage, budgetNudgeStage, budgetNudgeText } from '../budget-nudge.js'
 import { createCallbackInference } from '../callback-inference.js'
 import { SandboxAcquisitionStopped } from '../deferred-sandbox.js'
 import { deliverDurableInbound } from '../durable-inbound.js'
@@ -135,6 +136,7 @@ import {
 	streamWithProviderRejectedImageRecovery,
 } from './provider-rejected-image.js'
 import { appendRecordedContext } from './recorded-context.js'
+import { digestRequestPrefix } from './request-prefix.js'
 import { type MediaRemoval, RequestRepair } from './request-repair.js'
 import { placeRequestContext } from './step-context.js'
 import {
@@ -345,6 +347,8 @@ export class IterationOrchestrator {
 	 * sets it.
 	 */
 	private stopDeferredForOutstandingWork = false
+	/** The latest budget line this turn has recorded, so each stage is said once. */
+	private budgetNudgeStage: BudgetNudgeStage = 0
 	/** Nudges sent since the model last finished a call without hitting its output cap. */
 	private outputContinuations = 0
 	/** Watches the turn's steps for reasoning that piles up while nothing changes. */
@@ -385,6 +389,7 @@ export class IterationOrchestrator {
 	private stopHookActive = false
 	/** End-of-turn refusals honoured since the last tool call. */
 	private consecutiveHookRefusals = 0
+	private readonly schemaFailures = new Map<string, number>()
 	/** The cap was reached and its notice recorded; refusals are ignored for the rest of the turn. */
 	private hookRefusalCapReached = false
 	get turnEndHooksFired(): boolean {
@@ -888,6 +893,12 @@ export class IterationOrchestrator {
 					// edge BEFORE compaction runs (so the refreshed slot is what
 					// compaction preserves). No-op when no provider is configured.
 					await refreshWorkingMemory(this.ctx)
+					// A turn that starts after the prompt cache lapsed installs a summary
+					// written earlier, when one is ready and still valid, before the old
+					// tool results are trimmed.
+					if (iterationNum === 1 && this.ctx.compactionConfig?.clearStaleToolResultsAtStart) {
+						await runCompactionCheck(this.ctx, { preparedOnly: true })
+					}
 					if (iterationNum === 1) await runStaleResultClear(this.ctx)
 					await runCompactionCheck(this.ctx)
 					yield* this.ctx.drainPending()
@@ -921,6 +932,16 @@ export class IterationOrchestrator {
 								[{ key: 'tools-changed', text: change }],
 								this.ctx.log,
 							)
+					}
+					// Before the limit ends the run, say so once per stage. Recorded, so
+					// the model keeps reading it, and only after the guard has passed
+					// this call: a run that is about to be stopped has no call to spend.
+					const budgetLeft = this.ctx.guard.budgetLeft(iterationNum - 1)
+					const budgetStage = budgetNudgeStage(budgetLeft)
+					if (budgetStage > this.budgetNudgeStage) {
+						this.budgetNudgeStage = budgetStage
+						const text = budgetNudgeText(budgetLeft, budgetStage)
+						if (text) appendRecordedContext(recorder, [{ key: 'budget-nudge', text }], this.ctx.log)
 					}
 					const contextSections =
 						this.ctx.promptContributions?.render('context', { iteration: iterationNum }) ?? []
@@ -1489,6 +1510,7 @@ export class IterationOrchestrator {
 						usage: recorder.tokenUsage,
 						budget: recorder.budget?.summary(),
 						cost: recorder.costInfo,
+						...(response.usage.billingRoute ? { billingRoute: response.usage.billingRoute } : {}),
 						...(response.usage.cacheTtlMs !== undefined
 							? {
 									cache: {
@@ -1500,6 +1522,19 @@ export class IterationOrchestrator {
 						...(response.usage.cacheMiss !== undefined
 							? { cacheMiss: response.usage.cacheMiss }
 							: {}),
+						requestPrefix: digestRequestPrefix({
+							conversation: recorder.sessionId,
+							model: stepModel,
+							tools: llmTools,
+							messages,
+							wire: response.usage.requestShape,
+							params: {
+								effort: stepEffort,
+								speed: turnConfig.speed,
+								thinking: turnConfig.thinking,
+								choice: step.toolChoice,
+							},
+						}),
 						...contextFigures,
 					})
 
@@ -2217,18 +2252,19 @@ export class IterationOrchestrator {
 						return
 					}
 
-					// A hook asked for the turn to stop once this step's calls were
-					// answered. Every `tool_use` has its `tool_result` by now, so the
-					// transcript is whole; what is left is to end the turn and say why.
+					// End only after the batch has answered every tool call.
 					const hookHalt = this.ctx.toolExecutor.takeHalt?.()
-					if (hookHalt !== undefined) {
-						this.ctx.log.info('A hook stopped the turn', {
-							[NAMZU.TURN_ID]: recorder.turnId,
-							[NAMZU.ITERATION]: iterationNum,
-							'namzu.hook.reason': hookHalt,
-						})
-						recorder.setLastError(`Stopped by a hook: ${hookHalt}`)
-						recorder.setStopReason('stop_condition')
+					const validationHalt = this.repeatedValidationFailure(reviewOutcome.results)
+					if (hookHalt !== undefined || validationHalt !== undefined) {
+						if (hookHalt !== undefined) {
+							this.ctx.log.info('A hook stopped the turn', {
+								[NAMZU.TURN_ID]: recorder.turnId,
+								[NAMZU.ITERATION]: iterationNum,
+								'namzu.hook.reason': hookHalt,
+							})
+							recorder.setLastError(`Stopped by a hook: ${hookHalt}`)
+							recorder.setStopReason('stop_condition')
+						}
 						await this.ctx.emitEvent({
 							type: 'iteration_completed',
 							turnId: recorder.turnId,
@@ -2236,6 +2272,9 @@ export class IterationOrchestrator {
 							hasToolCalls: true,
 						})
 						yield* this.ctx.drainPending()
+						if (hookHalt === undefined && validationHalt !== undefined) {
+							throw new Error(validationHalt)
+						}
 						break
 					}
 
@@ -2944,6 +2983,21 @@ export class IterationOrchestrator {
 		return true
 	}
 
+	/** Admission failures have no execution receipt for the repeat-call advisory. */
+	private repeatedValidationFailure(results: readonly ToolCallOutcome[]): string | undefined {
+		for (const { toolName, inputFailure, output } of results) {
+			// Structured output has a separate, configurable correction allowance.
+			if (inputFailure !== 'schema_validation' || toolName === STRUCTURED_OUTPUT_TOOL_NAME) continue
+			const key = JSON.stringify([toolName, output])
+			const count = (this.schemaFailures.get(key) ?? 0) + 1
+			this.schemaFailures.set(key, count)
+			if (count === 4) {
+				return `Stopped after ${count} identical validation failures for "${toolName}" in this turn. ${output}`
+			}
+		}
+		return undefined
+	}
+
 	private async recordToolStructuredFailure(
 		results: readonly ToolCallOutcome[],
 		iteration: number,
@@ -3627,7 +3681,13 @@ export class IterationOrchestrator {
 					this.hydrateOutcome()
 					return await this.outcomeLedger.preview()
 				},
-				{ finalMessage },
+				{
+					finalMessage,
+					recordCheck: async (check) => {
+						this.hydrateOutcome()
+						await this.outcomeLedger.recordHostCheck(check)
+					},
+				},
 			)
 			if (typeof note !== 'string' || note.trim() === '') return undefined
 			this.beforeEndNotes += 1

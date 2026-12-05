@@ -7,8 +7,8 @@
  * for the plan, no fills. It owns its keys while it is up and App steps aside,
  * as it does for the skill-save box.
  *
- * Keys: ↑/↓ or 1-3 pick a row, Enter takes it, PgUp/PgDn page the plan, Esc
- * keeps planning without a word, Ctrl+C stops the reply. The last row is a text
+ * Keys: ↑/↓ or a digit picks a row, Enter takes it, PgUp/PgDn page the plan, Esc
+ * keeps planning without a word, Ctrl+C stops the reply. The keep-planning row is a text
  * row: type what to change and press Enter, and the words go back to the model.
  * Shift+Tab approves the first row with whatever is typed. Approving waits out the settle window
  * every consent screen waits out,
@@ -19,6 +19,7 @@
 import { Box, Text, useInput } from 'ink'
 import { Fragment, useMemo, useRef, useState } from 'react'
 
+import { permissionModeLabel } from '../permissions/mode.js'
 import {
 	KEEP_PLANNING_PLACEHOLDER,
 	type PlanApprovalAnswer,
@@ -46,8 +47,8 @@ export interface PlanApprovalOverlayProps {
 /**
  * Rows the box spends on everything but the plan: the blank row above it, the
  * two border rows, the title, the blank row above the plan, the paging line,
- * the blank row above the question, the question, the key line, and the three
- * answers. A fourth answer (auto mode) costs one more.
+ * the blank row above the question, the question, the key line, and three
+ * answers. Extra answers cost one row each.
  */
 const BOX_ROWS = 12
 /** The path line under the title, shown only for a plan that is not in the session's own folder. */
@@ -73,8 +74,17 @@ export function PlanApprovalOverlay({
 	onInterrupt,
 	now = Date.now,
 }: PlanApprovalOverlayProps) {
-	const choices = planApprovalRows(request.bypassAvailable, request.autoAvailable === true)
-	const textRow = choices.length - 1
+	const [choosingMode, setChoosingMode] = useState(false)
+	const choices = choosingMode
+		? planApprovalRows(false, request.autoAvailable)
+				.filter((row) => row.mode)
+				.concat(
+					request.newSessionBypassAvailable
+						? [{ id: 'approve-auto', label: permissionModeLabel('bypass'), mode: 'bypass' }]
+						: [],
+				)
+		: planApprovalRows(request.bypassAvailable, request.autoAvailable, request.newSessionAvailable)
+	const textRow = choices.findIndex((row) => row.id === 'keep-planning')
 	const [cursor, setCursor] = useState(0)
 	const [text, setText] = useState('')
 	const [offset, setOffset] = useState(0)
@@ -99,7 +109,16 @@ export function PlanApprovalOverlay({
 	const approve = (index: number, withText: boolean): void => {
 		if (!approvalIsDeliberate(shownAt.current, now())) return
 		const row = choices[index]
+		if (row?.id === 'new-session') {
+			setChoosingMode(true)
+			setCursor(0)
+			return
+		}
 		if (!row?.mode) return
+		if (choosingMode) {
+			onAnswer({ kind: 'new-session', mode: row.mode })
+			return
+		}
 		onAnswer({
 			kind: 'approve',
 			mode: row.mode,
@@ -113,11 +132,16 @@ export function PlanApprovalOverlay({
 			return
 		}
 		if (key.escape) {
+			if (choosingMode) {
+				setChoosingMode(false)
+				setCursor(0)
+				return
+			}
 			onAnswer({ kind: 'keep-planning' })
 			return
 		}
 		if (key.shift && key.tab) {
-			approve(0, true)
+			if (!choosingMode) approve(0, true)
 			return
 		}
 		if (key.pageUp) {
@@ -133,7 +157,7 @@ export function PlanApprovalOverlay({
 			return
 		}
 		if (key.downArrow || key.tab) {
-			setCursor((value) => Math.min(textRow, value + 1))
+			setCursor((value) => Math.min(choices.length - 1, value + 1))
 			return
 		}
 		if (key.return) {
@@ -161,13 +185,14 @@ export function PlanApprovalOverlay({
 		}
 		if (key.ctrl || key.meta || input.length === 0) return
 		// A digit on a row is a pick; on the text row it is text.
-		if (cursor !== textRow && /^[1-9]$/.test(input)) {
+		if ((cursor !== textRow || choosingMode) && /^[1-9]$/.test(input)) {
 			const index = Number(input) - 1
 			if (index >= choices.length) return
 			if (index === textRow) setCursor(textRow)
 			else approve(index, false)
 			return
 		}
+		if (choosingMode) return
 		// Typing starts the feedback, wherever the cursor was.
 		setCursor(textRow)
 		setText((value) => value + input.replace(/[\r\n]+/g, ' '))
@@ -223,7 +248,7 @@ export function PlanApprovalOverlay({
 			) : null}
 			<Box flexDirection="column" paddingTop={1}>
 				<Text color={theme.text.primary} bold>
-					Do you want to start on this plan?
+					{choosingMode ? 'Permissions for the new session' : 'Do you want to start on this plan?'}
 				</Text>
 				{choices.map((row, index) => {
 					const selected = index === cursor
@@ -232,14 +257,14 @@ export function PlanApprovalOverlay({
 						return (
 							<Text key={row.id} color={color}>
 								{selected ? '❯ ' : '  '}
-								{index + 1}. {row.label}
+								{index + 1}. {choosingMode && row.mode ? permissionModeLabel(row.mode) : row.label}
 							</Text>
 						)
 					}
 					return (
 						<Text key={row.id} color={color}>
 							{selected ? '❯ ' : '  '}
-							{index + 1}. {row.label}
+							{index + 1}. {choosingMode && row.mode ? permissionModeLabel(row.mode) : row.label}
 							{text.length > 0 || selected ? ': ' : ''}
 							{text.length > 0 ? (
 								<Text color={theme.text.primary}>{terminalDisplayText(text)}</Text>
@@ -257,11 +282,15 @@ export function PlanApprovalOverlay({
 						{ text: '↑↓ select', rank: 5 },
 						{ text: 'enter confirm', rank: 5 },
 						{ text: 'esc cancel', rank: 5 },
-						{
-							text: 'shift+tab approve with note',
-							short: 'shift+tab',
-							rank: 2,
-						},
+						...(!choosingMode
+							? [
+									{
+										text: 'shift+tab approve with note',
+										short: 'shift+tab',
+										rank: 2,
+									},
+								]
+							: []),
 						{ text: 'ctrl+c stop', rank: 4 },
 					],
 					hintWidth,

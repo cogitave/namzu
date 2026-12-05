@@ -8,7 +8,7 @@ status: stable
 
 # @namzu/zen
 
-Zen and Zen Go model drivers for [Namzu](https://github.com/cogitave/namzu),
+Zen and Zen Go model drivers for [Namzu](https://github.com/bahadirarda/namzu),
 connecting to OpenCode's Zen and Go services.
 Both implement the SDK's existing `LLMProvider` interface. Namzu continues to
 own the agent loop, tools, permissions, budgets, retries, persistence and

@@ -269,10 +269,18 @@ export interface IterationContext {
 	readonly resumedInput?: readonly import('../../../../types/message/index.js').Message[]
 	/** Observes pending input without draining it; abort releases the waiter. */
 	readonly waitForInbound?: (signal: AbortSignal) => Promise<void>
+	/** Resolves when the person wrote to this turn; handed to resume handlers, see `ResumeContext`. */
+	readonly waitForOperator?: (signal: AbortSignal) => Promise<void>
 	readonly durableInbound?: DurableInboundSource
 
 	/** Live project policy; separate from human inbound continuation. */
 	readonly projectInstructionContext?: ProjectInstructionContext
+
+	/** The file the session's full record is stored in, named in a compaction summary so exact text can be found again. Absent for an in-memory session. */
+	readonly sessionFile?: string
+
+	/** Close a compaction summary with the wording that lets the model ask when something is unclear. */
+	readonly compactionAskWhenUnclear?: boolean
 
 	/** Host text appended to the restored context after a compaction. */
 	readonly postCompactionContext?: () => string | undefined | Promise<string | undefined>
@@ -475,6 +483,7 @@ function resumeContextOf(ctx: IterationContext, scope?: AskScope): ResumeContext
 	return {
 		transcript: () => ctx.recorder.messages,
 		...(signal ? { signal } : {}),
+		...(ctx.waitForOperator ? { waitForOperator: ctx.waitForOperator } : {}),
 		...(typeof ctx.toolExecutor?.launchedScripts === 'function'
 			? {
 					launchedScripts: (callId, line, dialect) =>

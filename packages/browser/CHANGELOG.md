@@ -1,5 +1,23 @@
 # @namzu/browser
 
+## 3.2.3
+
+### Patch Changes
+
+- a8d0d37: The Browser tool no longer fails with "The browser pane does not let the agent open tabs" when the pane's tab was only briefly unavailable (for example while the person held it). The tab is taken up again when a page is asked for, and when it cannot be used the message says why. Nothing a caller does has to change.
+
+## 3.2.2
+
+### Patch Changes
+
+- 8aa49fe: The repository now lives at github.com/bahadirarda/namzu, and every link, installer address, update message and attribution URL the packages carry names it. Nothing a caller does has to change. The Desktop app's update check accepts both the new address and the earlier one, so a build that still names the earlier one is not refused, and the engine feed and the installer's update feed point at the new address.
+
+## 3.2.1
+
+### Patch Changes
+
+- 6d323c9: `ws` moves from ^8.21.3 to ^8.23.1, closing the `ws` advisory fixed in 8.23.0 (memory exhaustion from unbounded automatic pong replies). Nothing needs to be done; the API is unchanged.
+
 ## 3.2.0
 
 ### Minor Changes

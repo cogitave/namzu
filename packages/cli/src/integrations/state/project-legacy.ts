@@ -502,6 +502,7 @@ async function planMoves(
 	env: NodeJS.ProcessEnv,
 ): Promise<Plan[]> {
 	const checkout = cliProjectRoot(cwd)
+	// A damaged checkout marker is enough to require Git's answer before moving data.
 	const repositoryExpected = existsSync(join(checkout, '.git'))
 	let tracked = new Set<string>()
 	let worktrees: Worktree[] = []

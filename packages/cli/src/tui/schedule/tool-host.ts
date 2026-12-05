@@ -76,6 +76,13 @@ import {
 	listJobs,
 	updateJob,
 } from '../../schedule/store/jobs.js'
+import {
+	type ScheduleNote,
+	ScheduleNoteError,
+	addNote,
+	readNotes,
+	removeNote,
+} from '../../schedule/store/notes.js'
 import { nextFireOf, readState, restartFailureStreak } from '../../schedule/store/state.js'
 import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
@@ -96,6 +103,8 @@ export interface ScheduleUi {
 	readonly sessionId: () => string | undefined
 	/** The persisted requesting conversation, if this session has been materialized. */
 	readonly sourceConversation?: () => SourceConversationDelivery | undefined
+	/** Which screen the conversation is on, for the history of a note left from it. Default `tui`. */
+	readonly surface?: 'tui' | 'desktop'
 	/** Show a system line in the transcript. */
 	readonly say: (text: string) => void
 	/** Ask the person on the terminal. */
@@ -387,6 +396,8 @@ export function updateRequest(
 		// through unchanged, so an update that touches nothing else keeps it
 		// (and `buildJob` refuses a kind change that would strand it).
 		...(current.gate ? { gate: current.gate } : {}),
+		// Same for the helpers' extra providers: only the operator's flag or job file sets them.
+		...(current.childProviders?.length ? { childProviders: current.childProviders } : {}),
 		permissions,
 		budget: { ...current.budget, ...(changes.budget ?? {}) },
 		...(runKind === 'script'
@@ -597,6 +608,13 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 			action,
 			by: 'tool',
 		})
+	const noteView = (job: ScheduleJob, note: ScheduleNote) => ({
+		id: note.id,
+		job: job.name,
+		text: note.text,
+		at: note.at,
+		sticky: note.sticky,
+	})
 	return {
 		// The job stores the grant, the fire enforces it, and the
 		// confirmation shows it line by line, so the model may propose one.
@@ -950,6 +968,42 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 			}))
 			restartFailureStreak(paths(), job.id)
 			history(job, 'resumed')
+		},
+
+		async addNote(ref, text, options) {
+			const job = findJob(paths(), ref)
+			if (job.state === 'completed' || job.state === 'expired')
+				throw new ScheduleNoteError(`${job.name} is ${job.state} and will not run again`)
+			const note = addNote(paths(), job.id, text, { surface: 'tool', sticky: options.sticky })
+			appendHistory(paths(), job.id, {
+				v: 1,
+				kind: 'job',
+				at: note.at,
+				action: 'note-added',
+				by: 'tool',
+				detail: `note ${note.id}, ${Buffer.byteLength(note.text, 'utf8')} bytes${note.sticky ? ', sticky' : ''}, from a ${ui.surface ?? 'tui'} conversation`,
+			})
+			return noteView(job, note)
+		},
+
+		async listNotes(ref) {
+			const job = findJob(paths(), ref)
+			return readNotes(paths(), job.id).map((n) => noteView(job, n))
+		},
+
+		async removeNote(ref, noteId) {
+			const job = findJob(paths(), ref)
+			const removed = removeNote(paths(), job.id, noteId)
+			if (!removed) return undefined
+			appendHistory(paths(), job.id, {
+				v: 1,
+				kind: 'job',
+				at: new Date().toISOString(),
+				action: 'note-removed',
+				by: 'tool',
+				detail: `note ${removed.id}, from a ${ui.surface ?? 'tui'} conversation`,
+			})
+			return noteView(job, removed)
 		},
 
 		async delete(ref) {

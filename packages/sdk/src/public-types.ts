@@ -254,12 +254,26 @@ export type {
 	ShellHookOnFailure,
 	ShellHookCall,
 	ShellHookInput,
+	ShellHookHandlerType,
 	ShellHookOptions,
 	ShellHookPathFilter,
 	ShellHookOutcome,
 	ShellHooksConfig,
 } from './plugin/shell-hook.js'
 export type { ShellHookToolNames } from './plugin/shell-hook-tool-names.js'
+export type {
+	ShellHookExecRequest,
+	ShellHookExecResult,
+	ShellHookExecutor,
+} from './plugin/shell-hook-execute.js'
+export type {
+	CapabilityBridge,
+	CapabilityBridgeOptions,
+	HookModuleCapability,
+	HookModuleClock,
+	HookModuleTransport,
+	HookModuleTransportFactory,
+} from './plugin/hook-module/index.js'
 export type { HookEnvEvent, SessionHookEnvOptions } from './plugin/session-hook-env.js'
 export type {
 	FileChange,
@@ -451,6 +465,10 @@ export type {
 	SessionGoalStore,
 } from './store/goal/index.js'
 export type { ResolveGoalRoundAuthority } from './tools/goal/index.js'
+export type {
+	GoalGateHost,
+	GoalGateRunInput,
+} from './tools/goal/confirmation.js'
 export type {
 	GoalConfirmationOptions,
 	GoalDecision,
@@ -741,7 +759,10 @@ export type {
 	ScheduleJobPreview,
 	ScheduleJobSummary,
 	ScheduleJobUpdateProposal,
+	ScheduleNoteSummary,
 	ScheduleRuleEffect,
+	ScheduleSelfChanges,
+	ScheduleSelfHost,
 	ScheduleToolHost,
 	ScheduleUpdateRequest,
 	SelfPacedHost,

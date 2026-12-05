@@ -52,6 +52,26 @@ export const HIGH_RES_SCREENSHOT_LIMITS: ScreenshotLimits = Object.freeze({
 	maxTiles: 4784,
 })
 
+/**
+ * The limits to fit a screenshot to for `model`: the high-resolution tier for
+ * a model known to read it (the 4.7 and later models of the vendor behind that
+ * tier, with or without a vendor prefix or a dated suffix), the standard tier for every
+ * other model, including one the table does not know. A wrong "high" costs a
+ * rejected tool result; a wrong "standard" only costs detail, so an unknown
+ * model gets the standard tier.
+ */
+export function screenshotLimitsForModel(model: string | undefined): ScreenshotLimits {
+	if (model === undefined) return STANDARD_SCREENSHOT_LIMITS
+	const match = /claude-(?:opus|sonnet|haiku|fable)-(\d+)(?:[-.](\d{1,2})(?!\d))?/i.exec(model)
+	if (!match) return STANDARD_SCREENSHOT_LIMITS
+	const major = Number(match[1])
+	const minor = match[2] === undefined ? 0 : Number(match[2])
+	// A dated id such as `claude-sonnet-4-20250514` has no minor: the date is not one.
+	return major > 4 || (major === 4 && minor >= 7)
+		? HIGH_RES_SCREENSHOT_LIMITS
+		: STANDARD_SCREENSHOT_LIMITS
+}
+
 export interface ImageSize {
 	readonly width: number
 	readonly height: number

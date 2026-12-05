@@ -75,7 +75,7 @@ export const BROWSER_WEB_TASK_GUIDANCE = [
 ].join('\n')
 
 export const DEFERRED_TOOL_GUIDANCE =
-	'A tool listed under deferred_tools has no schema until it is loaded: call search_tools with its exact name first, then call the tool. A tool whose schema you can already see needs no search. Loading does not change its permissions.'
+	'A tool listed under deferred_tools has no schema until it is loaded: call search_tools with its exact name first, then call the tool. A tool whose schema you can already see needs no search. Loading does not change its permissions. When the step in front of you matches a catalogue line and that tool is not loaded, load it as your next step, even if another route would also work.'
 
 // Said under a section that names tools a deferring session lists but does not send.
 const BROWSER_DEFERRED_NOTE =
@@ -83,7 +83,7 @@ const BROWSER_DEFERRED_NOTE =
 const CONVERSATION_DEFERRED_NOTE =
 	'search_conversation and read_conversation are deferred: load them with search_tools, by exact name, before the first call.'
 const MEMORY_DEFERRED_NOTE =
-	'The memory tools (save_memory, update_memory, search_memory, read_memory) are deferred: load the one you need with search_tools, by exact name, before the first call.'
+	'The memory tools (save_memory, update_memory, search_memory, read_memory, delete_memory) are deferred: load the one you need with search_tools, by exact name, before the first call.'
 
 export interface SessionPromptInput {
 	/** Pre-rendered optional blocks, in the order they are read. */
@@ -243,6 +243,7 @@ export function composeSessionSystemPrompt(input: SessionPromptInput): string | 
 		attributionNote(input.attribution),
 		input.browserDesktopRouting,
 		input.browserWebTask,
+		'To add a packaged MCP tool server, use `namzu mcp add <name> -- npx -y <package> <args>`. Prefer `-s local` for the person’s own server in this folder. Use `-s project` only when they want to share it. The person answers project server approvals.',
 		// Advice on delegating, for a turn that has the Agent tool: a run whose
 		// job withholds it would only be told how to use a tool it was not sent.
 		!input.delegationAvailable ? undefined : NAMZU_DELEGATION_DOCTRINE,

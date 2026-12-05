@@ -128,6 +128,11 @@ export interface SandboxExecResult {
 // ---------------------------------------------------------------------------
 
 export interface SandboxExecOptions {
+	/**
+	 * Maximum combined stdout and stderr bytes accepted by the host.
+	 * The host rejects with `SandboxLimitError` when output exceeds it.
+	 */
+	maxOutputBytes?: number
 	readonly timeout?: number
 	readonly env?: Record<string, string>
 	readonly cwd?: string
@@ -178,6 +183,25 @@ export interface SandboxExecOptions {
 	 * returns an explicit unsupported error before running the command.
 	 */
 	readonly signal?: AbortSignal
+	/**
+	 * Text to give the command on its standard input; stdin is closed once it
+	 * has been written, so a program that reads to the end sees end-of-file.
+	 *
+	 * **Who honours it.** The agent-backed backends in `@namzu/sandbox`
+	 * (Firecracker microVMs and Kubernetes pods) carry it on the wire request
+	 * the guest agent already accepts, under the same abort, timeout and
+	 * output rules as the rest of `exec`. A backend without a guest agent (the
+	 * in-process local sandbox, the Docker and ACI HTTP workers, the local
+	 * virtual computer) **refuses** a call that carries it, before anything
+	 * runs, with a {@link SandboxExecStdinError}; it never drops the input and
+	 * runs the command on an empty stdin. A detached Kubernetes exec refuses
+	 * it too.
+	 *
+	 * Bounded: the UTF-8 encoding may be at most
+	 * {@link SANDBOX_EXEC_STDIN_MAX_BYTES} bytes. Larger input is refused
+	 * before it is sent; stage a big document with `writeFile` instead.
+	 */
+	readonly stdin?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +369,12 @@ export interface SandboxTcpConnectOptions {
  * file.
  */
 export interface SandboxReadFileOptions {
+	/**
+	 * Maximum bytes in the requested file slice. A larger slice is refused
+	 * with `SandboxLimitError`. A backend that cannot enforce this limit
+	 * must refuse the operation.
+	 */
+	readonly maxBytes?: number
 	/** First byte to read. Defaults to 0. */
 	readonly offset?: number
 	/**
@@ -358,7 +388,7 @@ export interface SandboxReadFileOptions {
 	 * asked for 4 MiB, got 1 MiB and was told nothing would read the short
 	 * answer as the end of its range. The agent-backed backends cap it at
 	 * `NAMZU_AGENT_READ_FILE_RANGE_BYTES` (1 MiB by default), because one
-	 * range is one wire frame there; a provider reading from local disk has
+	 * range without `maxBytes` is one wire frame there; a provider reading from local disk has
 	 * no such ceiling. A caller that wants more than a frame's worth in one
 	 * call iterates {@link Sandbox.readFileStream} instead, which is not
 	 * capped.

@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, realpath, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeTempDirs } from '../../__fixtures__/temp-dir.js'
 import type {
@@ -12,7 +11,6 @@ import type {
 } from '../../types/sandbox/index.js'
 import { type SandboxFileWalkExec, walkFilesLocally, walkFilesViaExec } from '../file-walk.js'
 
-const execAsync = promisify(execFile)
 const dirs: string[] = []
 afterEach(async () => {
 	await removeTempDirs(dirs)
@@ -20,27 +18,26 @@ afterEach(async () => {
 })
 const exec: SandboxFileWalkExec = async (command, argv, options) => {
 	expect(command).toBe('node')
-	try {
-		const result = await execAsync(process.execPath, argv, {
+	const root = await mkdtemp(join(tmpdir(), 'namzu-walk-output-'))
+	dirs.push(root)
+	const stdoutPath = join(root, 'stdout')
+	const stderrPath = join(root, 'stderr')
+	await using stdout = await open(stdoutPath, 'w')
+	await using stderr = await open(stderrPath, 'w')
+	const exitCode = await new Promise<number>((resolve, reject) => {
+		const child = spawn(process.execPath, argv ?? [], {
 			signal: options?.signal,
-			maxBuffer: 1024 * 1024,
+			stdio: ['ignore', stdout.fd, stderr.fd],
 		})
-		return {
-			exitCode: 0,
-			stdout: result.stdout,
-			stderr: result.stderr,
-			timedOut: false,
-			durationMs: 0,
-		}
-	} catch (error) {
-		const result = error as Error & { code?: number; stdout?: string; stderr?: string }
-		return {
-			exitCode: result.code ?? 1,
-			stdout: result.stdout ?? '',
-			stderr: result.stderr ?? '',
-			timedOut: false,
-			durationMs: 0,
-		}
+		child.on('error', reject)
+		child.on('close', (code) => resolve(code ?? 1))
+	})
+	return {
+		exitCode,
+		stdout: await readFile(stdoutPath, 'utf8'),
+		stderr: await readFile(stderrPath, 'utf8'),
+		timedOut: false,
+		durationMs: 0,
 	}
 }
 async function collect(source: AsyncIterable<SandboxFileEntry>) {
@@ -156,7 +153,9 @@ async function ignoreFixture() {
 	const root = await realpath(await mkdtemp(join(tmpdir(), 'namzu-walk-ignore-program-')))
 	dirs.push(root)
 	for (const [name, text] of Object.entries({
-		'.git/HEAD': 'ref',
+		'.git/HEAD': 'ref: refs/heads/main',
+		'.git/objects/.fixture': '',
+		'.git/refs/.fixture': '',
 		'.git/info/exclude': 'excluded.ts\n',
 		'.gitignore': 'dist/\n*.log\n!keep.log\n/root-only.ts\n',
 		'.ignore': '!rescued.log\nprivate/\n',
@@ -247,6 +246,31 @@ describe.skipIf(process.platform === 'win32')('ignore rules in the actual guest 
 			expect(local.length).toBeGreaterThan(0)
 		},
 	)
+	it.each(['empty', 'garbage', 'worktree'])('detects a %s marker in the guest', async (kind) => {
+		const base = await realpath(await mkdtemp(join(tmpdir(), 'namzu-walk-checkout-')))
+		dirs.push(base)
+		const root = join(base, 'checkout')
+		await mkdir(join(root, 'src'), { recursive: true })
+		await writeFile(join(root, '.gitignore'), '*.log\n')
+		await writeFile(join(root, 'src', 'output.log'), '')
+		const marker = join(root, '.git')
+		if (kind === 'empty') await mkdir(marker)
+		else if (kind === 'garbage') await writeFile(marker, 'garbage')
+		else {
+			const common = join(base, 'metadata')
+			const admin = join(common, 'worktrees', 'linked')
+			await mkdir(admin, { recursive: true })
+			await mkdir(join(common, 'objects'))
+			await mkdir(join(common, 'refs'))
+			await writeFile(join(admin, 'HEAD'), 'ref: refs/heads/main\n')
+			await writeFile(join(admin, 'commondir'), '../..\n')
+			await writeFile(marker, 'gitdir: ../metadata/worktrees/linked\n')
+		}
+		const files = await collect(walkFilesViaExec(exec, join(root, 'src'), { maxEntries: 10 }))
+		expect(files.map((file) => file.path)).toEqual(
+			kind === 'worktree' ? [] : [join(root, 'src', 'output.log')],
+		)
+	})
 	it('applies the rules a repository holds, in the guest', async () => {
 		const root = await ignoreFixture()
 		const names = (
@@ -275,6 +299,8 @@ describe.skipIf(process.platform === 'win32')('ignore rules in the actual guest 
 		dirs.push(root)
 		const files: Record<string, string> = {
 			'.git/HEAD': 'ref: refs/heads/main',
+			'.git/objects/.fixture': '',
+			'.git/refs/.fixture': '',
 			'.gitignore': '.env\n',
 			'.env': 'secret',
 			'.env.example': 'x',

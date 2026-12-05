@@ -40,7 +40,11 @@ import { customisationLocked } from '../../config/customisation-lock.js'
 import { isGuardHookEvent } from '../../config/hook-common-shape.js'
 import { type HooksSwitch, hookIdentity } from '../../config/hook-layers.js'
 import type { HooksConfig } from '../../config/schema.js'
-import { type SkillHookProblem, readSkillHooks } from '../../config/skill-hooks-reader.js'
+import {
+	type SkillHookProblem,
+	limitSkillHooks,
+	readSkillHooks,
+} from '../../config/skill-hooks-reader.js'
 
 /** The events no child session ever fires: the host fires them for the main conversation. */
 const EVENTS_OF_THE_MAIN_CONVERSATION: ReadonlySet<ShellHookEvent> = new Set<ShellHookEvent>([
@@ -291,16 +295,23 @@ export function createAgentHooksHost(options: AgentHooksHostOptions): AgentHooks
 			if (options.hooksSwitch() !== undefined) return none
 			// The managed customisation lock covers hooks: a person's or project's agent file attaches none.
 			if (customisationLocked('hooks') && agent.source !== 'plugin') return none
-			const read = readAgentHooks(agent.hooksSource, agent.name)
-			if (read.guardLost) {
+			const readRaw = readAgentHooks(agent.hooksSource, agent.name)
+			if (readRaw.guardLost) {
+				throw new Error(refusalLine(agent.name, agent.path, lines(readRaw.problems, 'problem')))
+			}
+			const manager = options.manager()
+			const base = options.hookOptions()
+			// An entry over the host's handlerTypes or matcherForms is dropped and named, never
+			// thrown from createShellHook. On a guarding event it is a lost guard, and an agent has
+			// no half state, so that one is refused with a line that names it, as any guard is.
+			const read = base ? limitSkillHooks(readRaw, base) : readRaw
+			if (read.guardLost && !readRaw.guardLost) {
 				throw new Error(refusalLine(agent.name, agent.path, lines(read.problems, 'problem')))
 			}
 			const setAside = lines(read.problems, 'note')
 			if (setAside) tell(cut(`Agent ${agent.name}: ${setAside}`))
 			if (read.count === 0) return none
 			const trusted = agent.source !== 'project' || options.projectTrusted()
-			const manager = options.manager()
-			const base = options.hookOptions()
 			const guards = SHELL_HOOK_EVENTS.filter(
 				(event) =>
 					isGuardHookEvent(event) &&

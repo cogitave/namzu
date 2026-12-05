@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId, createUserMessage } from '@namzu/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
+import { git } from '../../../__fixtures__/git-repo.js'
 
 import { recordTurn } from '../../../__fixtures__/session-log.js'
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
@@ -103,7 +104,7 @@ describe('the conversation layout under NAMZU_HOME', () => {
 		const root = await temp('namzu-checkout-')
 		const stateRoot = await temp('namzu-checkout-home-')
 		const nested = join(root, 'packages', 'cli')
-		mkdirSync(join(root, '.git'))
+		git(root, 'init', '-q')
 		mkdirSync(nested, { recursive: true })
 		const alias = join(await temp('namzu-checkout-alias-'), 'package')
 		symlinkSync(nested, alias, process.platform === 'win32' ? 'junction' : 'dir')
@@ -129,14 +130,20 @@ describe('the conversation layout under NAMZU_HOME', () => {
 	it('keeps nested repositories and worktrees in separate projects', async () => {
 		const root = await temp('namzu-checkout-boundaries-')
 		const stateRoot = await temp('namzu-boundaries-home-')
-		mkdirSync(join(root, '.git'))
+		git(root, 'init', '-q')
 		const parent = await openSessions(root, { stateRoot })
 		for (const kind of ['repository', 'worktree']) {
 			const child = join(root, kind)
 			const nested = join(child, 'src')
 			mkdirSync(nested, { recursive: true })
-			if (kind === 'repository') mkdirSync(join(child, '.git'))
-			else writeFileSync(join(child, '.git'), 'gitdir: ../.git/worktrees/child\n')
+			if (kind === 'repository') git(child, 'init', '-q')
+			else {
+				const admin = join(root, '.git', 'worktrees', 'child')
+				mkdirSync(admin, { recursive: true })
+				writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/child\n')
+				writeFileSync(join(admin, 'commondir'), '../..\n')
+				writeFileSync(join(child, '.git'), 'gitdir: ../.git/worktrees/child\n')
+			}
 			const sessions = await openSessions(nested, { stateRoot })
 			expect(sessions.projectId).not.toBe(parent.projectId)
 			expect(sessions.projectRoot).toBe(child)

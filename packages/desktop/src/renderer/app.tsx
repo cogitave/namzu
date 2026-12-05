@@ -7,6 +7,7 @@ import {
 } from '../shared/background-work-protocol.js'
 import { MAX_BROWSER_TABS } from '../shared/browser-pane.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
+import { applyOrdered, hasGap, rebase } from '../shared/event-order.js'
 import type { LimitsNotification } from '../shared/limits-protocol.js'
 import { duplicatePalNameMessage, isDuplicatePalName } from '../shared/pal-name.js'
 import { type ThreadState, applyEvent, emptyThread, restoreMessages } from '../shared/projection.js'
@@ -57,6 +58,7 @@ import {
 	type TasksFocus,
 	useTaskChoices,
 } from './background-tasks-pane.js'
+import { createCatalogueWait } from './catalogue-wait.js'
 import { ChangesPanel } from './changes-panel.js'
 import { ChangesHeaderSlot } from './changes-review/header-store.js'
 import { type ChangeTotals, changeTotals, receiptOf } from './changes-totals.js'
@@ -65,6 +67,7 @@ import { applyClosedTabEvent } from './closed-tab.js'
 import { CommandPalette, type CommandPaletteItem } from './command-palette.js'
 import { CommitDialog } from './commit-dialog.js'
 import { changedPaths, commitButtonState } from './commit-model.js'
+import { unlessSlow } from './compare-reply.js'
 import type { AddMenuToolServers } from './composer-add-menu.js'
 import { historyEntries } from './composer-history.js'
 import { closedModeFallback, offeredPermissionModes } from './composer-permissions.js'
@@ -88,7 +91,7 @@ import {
 	conversationSources,
 	lastReplyText,
 } from './conversation-actions.js'
-import { ConversationBar, PaneButtons, ViewOptionsMenu } from './conversation-bar.js'
+import { ConversationBar, PaneButtons } from './conversation-bar.js'
 import { compareConversationRecency } from './conversation-order.js'
 import {
 	blankConversationTabs,
@@ -138,6 +141,7 @@ import {
 	lostConnectionText,
 	providerName,
 } from './friendly-errors.js'
+import { type GapRetry, createGapRetry } from './gap-retry.js'
 import { pickAgentTab } from './handoff-card-model.js'
 import { type EngineSurface, type EngineSurfaceControl, engineLabel } from './harness-picker.js'
 import {
@@ -219,7 +223,7 @@ import {
 } from './pal-navigation.js'
 import { palRecentActivity } from './pal-recent-activity.js'
 import { palMarker, palStartCard, palWaitingLine } from './pal-start-model.js'
-import { closableStaleTabs, stalePalTabs } from './pal-tab-siblings.js'
+import { retireStaleTabs, stalePalTabs } from './pal-tab-siblings.js'
 import { unreadAfterOpen, unreadAfterSends } from './pal-unread.js'
 import { PalCustomizeDialog, type PalOpening, PalSidebarSection, PalsPage } from './pals-page.js'
 import { BrowserBody, BrowserTabs, PaneTabs, fileTabItem, useBrowserPane } from './pane-bodies.js'
@@ -245,6 +249,7 @@ import { NEW_PLUGIN_EVENT, NEW_PLUGIN_PROMPT } from './plugin-create.js'
 import {
 	EMPTY_CONVERSATION_TITLE,
 	emptyProjectConversation,
+	landWithSendHeld,
 	reusableProjectDraft,
 } from './project-draft-reuse.js'
 import {
@@ -260,6 +265,7 @@ import { ProviderNameContext } from './provider-name-context.js'
 import { quickEntryReadyToSend } from './quick-entry-ready.js'
 import { RecordingReview } from './record-review.js'
 import { RenameConversationDialog } from './rename-conversation-dialog.js'
+import { createReplaceHold } from './replace-hold.js'
 import { RestoreSkeleton } from './restore-skeleton.js'
 import { retryableReply } from './retry-reply.js'
 import { NEW_SCHEDULE_PROMPT } from './schedule-model.js'
@@ -270,6 +276,7 @@ import { SessionPanel } from './session-panel.js'
 import { type SessionServers, type SessionWork, sessionSummary } from './session-summary-model.js'
 import { projectRemovalCopy, removalNotice, settingsRoute } from './settings-model.js'
 import { SettingsDialog } from './settings-page.js'
+import { SideChatPanel } from './side-chat-panel.js'
 import type { ArchiveView } from './sidebar-archive.js'
 import {
 	type ListOutcome,
@@ -427,6 +434,25 @@ export function App({
 			mounted.current = false
 		}
 	}, [])
+	// True while an older tab is being closed by a flow that put another conversation in front: the
+	// pane is held still until the host answers, and a box shown before then would lose what is typed.
+	const [replacingTabs, setReplacingTabs] = useState(false)
+	// A close that never settles must not leave a dead box, so each hold also ends on its own after ten
+	// seconds, and every hold ends when the pane unmounts (the page and its box go with it).
+	const replaceHold = useRef(
+		createReplaceHold({
+			onChange: setReplacingTabs,
+			after: (fn, ms) => {
+				const timer = window.setTimeout(fn, ms)
+				return () => window.clearTimeout(timer)
+			},
+			limitMs: 10_000,
+		}),
+	)
+	useEffect(() => {
+		const hold = replaceHold.current
+		return () => hold.release()
+	}, [])
 	const computerIds = computerWorkspaceIds(`${windowId}-${group.id}`)
 	const paneRoot = useRef<HTMLElement>(null)
 	const context = useRef({ group, focused, frozen })
@@ -465,6 +491,8 @@ export function App({
 	// A clicked notification's conversation, until the window can open it.
 	const [noticeConversation, setNoticeConversation] = useState<string | null>(null)
 	const [catalogueReady, setCatalogueReady] = useState(false)
+	const catalogueWait = useRef(createCatalogueWait())
+	const [catalogueEpoch, setCatalogueEpoch] = useState(0)
 	// How each project's own conversation list went this session, and the sort keys those lists
 	// delivered. The sidebar draws remembered rows until a project's list arrives, and keeps what
 	// it shows in place while the start settles; nothing else reads either.
@@ -486,10 +514,15 @@ export function App({
 							updatedAt: row.updatedAt,
 						})
 			setLists((previous) => {
-				const next = new Map(previous)
-				for (const [index, target] of targets.entries())
-					next.set(target.id, results[index]?.status === 'fulfilled' ? 'listed' : 'failed')
-				return next
+				let next: Map<string, ListOutcome> | undefined
+				for (const [index, target] of targets.entries()) {
+					const outcome = results[index]?.status === 'fulfilled' ? 'listed' : 'failed'
+					if (previous.get(target.id) === outcome) continue
+					next ??= new Map(previous)
+					next.set(target.id, outcome)
+				}
+				// An outcome already recorded is not a change; a new map would render again.
+				return next ?? previous
 			})
 		},
 		[],
@@ -692,6 +725,11 @@ export function App({
 	catalogueRows.current = { projects, conversations }
 	const palCatalogueActivity = useRef(new PalCatalogueActivity())
 	const [sessionId, setSessionId] = useState('')
+	const [sideChat, setSideChat] = useState<{ sessionId: string; question: string; key: string }>()
+	useEffect(() => {
+		setSideChat((current) => (current?.sessionId === sessionId ? current : undefined))
+	}, [sessionId])
+
 	useEffect(() => {
 		if (projectId) return
 		const first = projects.find((item) => !item.palId)
@@ -735,29 +773,47 @@ export function App({
 	} | null>(null)
 	const conversationCollection =
 		conversationSelection?.sessionId === sessionId ? conversationSelection.collection : 'projects'
+	const [railSection, setRailSection] = useState<'spaces' | 'customize' | 'scheduled' | null>(null)
 	const [navigationHistory, setNavigationHistory] = useState<{
-		entries: { projectId: string; sessionId: string }[]
+		entries: (
+			| { view: 'conversation'; projectId: string; sessionId: string }
+			| { view: 'scheduled' }
+		)[]
 		index: number
 	}>({ entries: [], index: -1 })
 	const historyReplay = useRef<string | null>(null)
 	const historyBusy = useRef(false)
 	const [historyLoading, setHistoryLoading] = useState(false)
+	const scheduledVisible = railSection === 'scheduled'
+	const historyProjectId = scheduledVisible ? '' : projectId
+	const historySessionId = scheduledVisible ? '' : sessionId
 	useEffect(() => {
-		if (!projectId) return
-		const key = `${projectId}/${sessionId}`
+		if (!scheduledVisible && !historyProjectId) return
+		const key = scheduledVisible ? 'scheduled' : `${historyProjectId}/${historySessionId}`
 		const replay = historyReplay.current === key
 		historyReplay.current = null
 		setNavigationHistory((previous) => {
 			const current = previous.entries[previous.index]
-			if (replay || (current?.projectId === projectId && current.sessionId === sessionId))
+			if (replay) return previous
+			if (
+				scheduledVisible
+					? current?.view === 'scheduled'
+					: current?.view === 'conversation' &&
+						current.projectId === historyProjectId &&
+						current.sessionId === historySessionId
+			)
 				return previous
-			const entries = [
-				...previous.entries.slice(0, previous.index + 1),
-				{ projectId, sessionId },
-			].slice(-100)
+			const entry = scheduledVisible
+				? { view: 'scheduled' as const }
+				: {
+						view: 'conversation' as const,
+						projectId: historyProjectId,
+						sessionId: historySessionId,
+					}
+			const entries = [...previous.entries.slice(0, previous.index + 1), entry].slice(-100)
 			return { entries, index: entries.length - 1 }
 		})
-	}, [projectId, sessionId])
+	}, [scheduledVisible, historyProjectId, historySessionId])
 	const [threads, setThreads] = useState<Record<string, ThreadState>>({})
 	// Display provenance is separate from write admission. A closed tab may show
 	// its last loaded history while main refreshes it; it cannot reuse metadata.
@@ -932,7 +988,6 @@ export function App({
 		return () => window.removeEventListener('keydown', key)
 	}, [toggleSidebar, commandOpen])
 	const setAppearance = onAppearanceChange
-	const [railSection, setRailSection] = useState<'spaces' | 'customize' | 'scheduled' | null>(null)
 	/** The task the Scheduled page opens as soon as its list has it (the created card's link). */
 	const [scheduledFocus, setScheduledFocus] = useState<string>()
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
@@ -1508,7 +1563,9 @@ export function App({
 							api.projectDiff?.(filesProjectId, path) ?? Promise.reject(new Error('Unavailable.')),
 						compare: api.projectCompare
 							? (request: ProjectCompareRequest) =>
-									api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)
+									(api.projectCompare?.(filesProjectId, request) ?? Promise.resolve(null)).then(
+										unlessSlow,
+									)
 							: undefined,
 					}
 				: undefined,
@@ -2090,12 +2147,21 @@ export function App({
 			setSessionPanelOpen(!paneLayout.sessionWanted)
 			return
 		}
+		// A window too narrow for columns draws one pane over the conversation. A button for a pane
+		// that is open but behind the one in front brings it forward; only the front one closes.
+		const host = paneRoot.current
+		const overlayed = host?.dataset.paneMode === 'overlay'
+		if (overlayed && hasPane(paneLayout, kind) && host?.dataset.paneFront !== kind) {
+			setOverlayPane(kind)
+			return
+		}
 		if (detailsOpen && hasPane(paneLayout, kind)) {
 			updatePaneLayout((value) => closePane(value, kind))
 			focusPaneButton(kind)
 			return
 		}
 		openPane(kind)
+		if (overlayed) setOverlayPane(kind)
 		// The pane only hides: a live terminal of this project is shown again, and a fresh one starts
 		// only when there is none (an ended one stays for its Restart).
 		if (kind === 'terminal' && terminalReady) {
@@ -2281,6 +2347,8 @@ export function App({
 	}, [])
 	const act = useCallback(
 		async (action: () => Promise<unknown>) => {
+			// A key pressed while a replaced tab is still closing is acted on once the pane has settled.
+			if (replaceHold.current.held()) await replaceHold.current.settled()
 			if (context.current.frozen) return
 			harnessChoiceFailure.current = null
 			setError('')
@@ -2384,6 +2452,83 @@ export function App({
 			current = false
 		}
 	}, [api])
+	// A conversation that is waiting on an event it has not got is read again from main, which holds
+	// the whole row: the snapshot says which number it follows, the waiting events go on top of it.
+	const reconciling = useRef(new Set<string>())
+	// What a conversation's row looked like when it was last read without closing its gap, so the same
+	// gap is not read again in a loop; a new event or a closed gap changes it.
+	const reconcileMark = useRef(new Map<string, string>())
+	const reconcileThread = useCallback(
+		(id: string): boolean => {
+			if (!api || reconciling.current.has(id) || removedConversations.current.has(id)) return false
+			// A conversation being opened is read whole by the open itself.
+			if (snapshotRead.current?.sessionId === id || openFlights.current.has(id)) return false
+			const projectId = catalogueRows.current.conversations.find(
+				(item) => item.id === id,
+			)?.projectId
+			if (!projectId) return false
+			reconciling.current.add(id)
+			void api
+				.openConversation(projectId, id)
+				.then((history) => {
+					const snapshot = history.thread
+					if (!snapshot) return
+					setThreads((all) => {
+						const current = all[id]
+						if (!current) return all
+						const fresh: ThreadState = {
+							...emptyThread(),
+							...snapshot,
+							messages: history.messages,
+							partial: history.partial,
+							...(current.overflowUpTo !== undefined ? { overflowUpTo: current.overflowUpTo } : {}),
+						}
+						// Main's snapshot may not have reached the events kept waiting: they stay, none above the
+						// snapshot's number is dropped, and the next event for the conversation reads again.
+						const rebased = rebase(
+							fresh.revision >= current.revision ? fresh : current,
+							current.held,
+						)
+						return { ...all, [id]: rebased }
+					})
+				})
+				.catch(() => {})
+				.finally(() => {
+					reconciling.current.delete(id)
+					// The snapshot may lag the held events: read again, a few times, while the gap is open.
+					gapRetryRef.current?.afterRead(id)
+				})
+			return true
+		},
+		[api],
+	)
+	const reconcileRef = useRef(reconcileThread)
+	reconcileRef.current = reconcileThread
+	const gapRetryRef = useRef<GapRetry | null>(null)
+	if (!gapRetryRef.current) {
+		gapRetryRef.current = createGapRetry({
+			gapOpen: (id) => !removedConversations.current.has(id) && hasGap(threadsRef.current[id]),
+			read: (id) => reconcileRef.current(id),
+		})
+	}
+	useEffect(() => {
+		const retry = gapRetryRef.current
+		return () => {
+			for (const id of Object.keys(threadsRef.current)) retry?.stop(id)
+		}
+	}, [])
+	useEffect(() => {
+		for (const [id, thread] of Object.entries(threads)) {
+			if (!hasGap(thread)) {
+				reconcileMark.current.delete(id)
+				gapRetryRef.current?.stop(id)
+				continue
+			}
+			const mark = `${thread.revision}:${thread.overflowUpTo ?? ''}:${thread.held?.map((item) => item.revision).join(',')}`
+			if (reconcileMark.current.get(id) === mark) continue
+			if (reconcileThread(id)) reconcileMark.current.set(id, mark)
+		}
+	}, [threads, reconcileThread])
 	useEffect(() => {
 		if (!api) {
 			setError('Open Namzu using the desktop application.')
@@ -2575,6 +2720,11 @@ export function App({
 				if (event.project.palId) palCatalogueActivity.current.changed(event.project.palId)
 				for (const [id, owner] of loadedHistory.current)
 					if (owner.projectId === event.project.id) loadedHistory.current.delete(id)
+				// Events sent while the connection was away are not coming back: the tabs on screen are
+				// read again from main, so what they show is what main holds.
+				for (const id of ids)
+					if (context.current.group.tabs.includes(id) || activeSession.current === id)
+						reconcileRef.current(id)
 				if (
 					providerReadOwner.current === JSON.stringify([event.project.id, activeSession.current])
 				) {
@@ -2684,7 +2834,12 @@ export function App({
 				activeSession.current !== id
 			) {
 				// Only whether it runs and how full it is; a finished turn clears its compaction note.
-				if (event.kind === 'state' || event.kind === 'usage')
+				if (
+					event.kind === 'state' ||
+					event.kind === 'usage' ||
+					event.kind === 'permission' ||
+					event.kind === 'permission-cleared'
+				)
 					setThreads((all) => ({
 						...all,
 						[id]: applyClosedTabEvent(all[id] ?? emptyThread(), event),
@@ -2693,8 +2848,12 @@ export function App({
 			}
 			setThreads((all) => ({
 				...all,
-				[id]: applyEvent(all[id] ?? emptyThread(), event),
+				[id]: applyOrdered(all[id] ?? emptyThread(), event),
 			}))
+			// The refresh after a turn is the last thing for a conversation. The early return above spares
+			// a tab this page already knows is closed; the page's layout lags the host's, so a tab that
+			// has just left the window (closed, moved, promoted) can still reach the host here, which
+			// refuses the read and the refusal is shown only while the conversation is in front.
 			if (event.kind === 'state' && !event.running) {
 				const generation = navigation.current
 				void attached.reload(event.sessionId).catch((failure) => {
@@ -2939,6 +3098,41 @@ export function App({
 	])
 	// The text the next new conversation opens with in its message box, set by "New skill".
 	const pendingSeed = useRef<string | null>(null)
+	// Older tabs a new conversation or a sidebar click replaces (strip hidden, or a Pal's sibling).
+	// One flow retires a tab at a time, and a tab the pane no longer holds is never asked about: the
+	// host refuses a read for a conversation that is not in this window.
+	const retiringTabs = useRef(new Set<string>())
+	// The tab a flow is reading or closing, and the flow that has it, so an overlapping flow waits for it.
+	const retiringFlights = useRef(new Map<string, Promise<unknown>>())
+	const retireTabs = useCallback(
+		(stale: readonly string[], groupId: string, settle?: boolean) => {
+			const unsent = api.unsentOfTab?.bind(api)
+			return retireStaleTabs({
+				stale,
+				reader: {
+					draft: (id) => api.draft(id),
+					attachments: (id) => api.attachments(id),
+					...(unsent ? { unsent } : {}),
+				},
+				retiring: retiringTabs.current,
+				inFlight: retiringFlights.current,
+				holds: (id) => context.current.group.tabs.includes(id),
+				close: (tabId) => onAction({ kind: 'close', groupId, tabId }),
+				...(settle ? { settle } : {}),
+			})
+		},
+		[api, onAction],
+	)
+	// Every flow that closes the tabs a conversation replaces goes through here: the box and the keys
+	// stay held until those closes have settled (never awaited, since a flow may be inside an operation
+	// that the close itself waits for).
+	const retireTabsHeld = useCallback(
+		(stale: readonly string[], groupId: string) => {
+			if (stale.length === 0) return
+			replaceHold.current.run(retireTabs(stale, groupId, true))
+		},
+		[retireTabs],
+	)
 	const newConversation = useCallback(async () => {
 		abandonTabRestore()
 		const generation = ++navigation.current
@@ -2973,10 +3167,10 @@ export function App({
 						context.current.group.tabs,
 						catalogueRows.current.conversations,
 					)
-					void closableStaleTabs(stale, api).then((closable) => {
-						for (const tabId of closable)
-							void onAction({ kind: 'close', groupId, tabId }).catch(() => undefined)
-					})
+					// A close waits for the operation that asked for it before it holds the pane still, so it
+					// cannot be waited for here. The composer stays off until it has landed instead: it would
+					// otherwise take the first words typed and lose them to the pane being held.
+					retireTabsHeld(stale, groupId)
 				}
 				setSessionId(view.id)
 				// "New skill" starts here with its request in the box, ready to send.
@@ -3002,7 +3196,7 @@ export function App({
 		} finally {
 			if (generation === navigation.current) setLoading(false)
 		}
-	}, [projects, projectId, updateProject, abandonTabRestore, api, onAction])
+	}, [projects, projectId, updateProject, abandonTabRestore, api, retireTabsHeld])
 
 	const selectHarness = async (engine: HarnessView['selected']) => {
 		if (
@@ -3145,16 +3339,17 @@ export function App({
 				context.current.group.tabs,
 				catalogueRows.current.conversations,
 			)
-			const closable = await closableStaleTabs(stale, api)
-			for (const tabId of closable)
-				void onAction({ kind: 'close', groupId: pane.id, tabId }).catch(() => undefined)
+			retireTabsHeld(stale, pane.id)
 		},
-		[api, onAction],
+		[retireTabsHeld, onAction],
 	)
 	const draftFlights = useRef(new Map<string, Promise<string>>())
 	const createProjectDraft = useCallback(
 		async (item: ProjectView) => {
 			if (!item.trusted || item.status !== 'ready') return ''
+			// Until the conversations are listed an untouched one cannot be told from none, so a click
+			// right after a restart waits for the list instead of making another empty conversation.
+			await catalogueWait.current.whenReady()
 			// After a restart nothing remembers which conversation was the project's draft, so an
 			// untouched one that is already in the list is reused before another is made.
 			const candidate =
@@ -3254,17 +3449,25 @@ export function App({
 			else if (item.riskySettings)
 				setFolderAccess({ projectId: item.id, risky: item.riskySettings })
 			if (generation !== navigation.current) return
-			const target = await createProjectDraft(item)
+			// Sending stays held until the draft is in front: a message sent in between would make
+			// its own conversation, and the landing would then put the empty draft over it.
+			await landWithSendHeld({
+				hold: setLoading,
+				current: () => generation === navigation.current,
+				make: () => createProjectDraft(item),
+				arrive: (target) => {
+					carryPendingDraft(item.id, target)
+					setProjectId(item.id)
+					setSessionId(target)
+					setConversationSelection(null)
+					setPalScreen(undefined)
+					setRailSection(null)
+					setPalsPage(false)
+					setSideOpen(false)
+					setJobsOpen(false)
+				},
+			})
 			if (generation !== navigation.current) return
-			carryPendingDraft(item.id, target)
-			setProjectId(item.id)
-			setSessionId(target)
-			setConversationSelection(null)
-			setPalScreen(undefined)
-			setRailSection(null)
-			setPalsPage(false)
-			setSideOpen(false)
-			setJobsOpen(false)
 			// The composer of a project that was just added mounts, and is enabled, after this
 			// render; a menu that started the add hands focus back to its button as it closes.
 			// The effect below focuses it once it can take focus, for this navigation only.
@@ -3446,10 +3649,7 @@ export function App({
 					]
 					// An older tab that holds an unsent draft or attachments stays open.
 					const groupId = context.current.group.id
-					void closableStaleTabs(stale, api).then((closable) => {
-						for (const tabId of closable)
-							void onAction({ kind: 'close', groupId, tabId }).catch(() => undefined)
-					})
+					retireTabsHeld(stale, groupId)
 				}
 				closedTabs.current.delete(view.id)
 				setPalScreen(undefined)
@@ -3566,8 +3766,10 @@ export function App({
 								messages: history.messages,
 								partial: history.partial,
 							}
-							if (!history.thread) restored = restoreMessages(restored, history.messages)
-							for (const event of replay) restored = applyEvent(restored, event)
+							if (!history.thread) {
+								restored = restoreMessages(restored, history.messages)
+								for (const event of replay) restored = applyEvent(restored, event)
+							} else restored = rebase(restored, undefined, replay)
 							return (all[view.id]?.revision ?? 0) > restored.revision
 								? all
 								: { ...all, [view.id]: restored }
@@ -3633,7 +3835,15 @@ export function App({
 			void pending.then(settled, settled)
 			return pending
 		},
-		[abandonTabRestore, api, onAction, windowId, savedSettings.refresh, attached.reload],
+		[
+			abandonTabRestore,
+			api,
+			onAction,
+			windowId,
+			savedSettings.refresh,
+			attached.reload,
+			retireTabsHeld,
+		],
 	)
 	useEffect(() => {
 		let current = true
@@ -3733,6 +3943,7 @@ export function App({
 			else if (state.inflight === 0) {
 				catalogueOwner.current = state.latest
 				setCatalogueReady(true)
+				setCatalogueEpoch((count) => count + 1)
 			}
 		})
 	}, [
@@ -3746,6 +3957,15 @@ export function App({
 		catalogueReady,
 		noteListing,
 	])
+	// The catalogue counts as listed once it was read for the projects now known: it can be "ready"
+	// from an empty project list a moment before the first project's conversations arrive.
+	useEffect(() => {
+		void catalogueEpoch
+		void conversations
+		catalogueWait.current.set(
+			projectsLoaded && catalogueReady && catalogueOwner.current?.projects === projects,
+		)
+	}, [projectsLoaded, catalogueReady, catalogueEpoch, projects, conversations])
 	useEffect(() => {
 		void metadataEpoch
 		setOpenTabIds([...group.tabs])
@@ -3781,6 +4001,10 @@ export function App({
 		// tab in front now would start a newer navigation and silently abandon that one. The
 		// effect runs again when it ends.
 		if (loading) return
+		// The person is on the Pals page or another page that replaced the conversation: opening the
+		// tab in front now would navigate away from it (and unmount what they are using) whenever the
+		// catalogue is read again. The effect runs again when they come back.
+		if (palsPage || railSection !== null) return
 		const view = conversations.find((item) => item.id === target)
 		if (!view) {
 			const savedOwner = projects.find(
@@ -3877,6 +4101,8 @@ export function App({
 		catalogueReady,
 		catalogueTabsKey,
 		loading,
+		palsPage,
+		railSection,
 		projectsLoaded,
 		conversations,
 		projects,
@@ -4167,6 +4393,7 @@ export function App({
 				rename: Boolean(api.renameConversation),
 				pin: Boolean(api.setConversationPinned),
 				fork: Boolean(api.forkConversation),
+				sideChat: Boolean(api.askSideChat) && view.id === sessionId,
 				markdown: Boolean(api.conversationMarkdown),
 				copy: Boolean(window.namzu?.copyText),
 				archive: Boolean(api.removeConversation),
@@ -4259,19 +4486,8 @@ export function App({
 				})
 				return
 			case 'side-chat':
-				if (!api.forkConversation) return
-				void act(async () => {
-					const copy = await api.forkConversation?.(view.id)
-					if (!copy) return
-					upsertConversation(copy)
-					// The copy joins this pane first so that it can leave as a split to the right.
-					const groupId = context.current.group.id
-					await onAction({ kind: 'open', tabId: copy.id, groupId })
-					// Opening activates the copy here; bring the source back before the copy leaves,
-					// so the left pane keeps showing the conversation the side chat came from.
-					await onAction({ kind: 'activate', groupId, tabId: view.id })
-					onSplit(groupId, copy.id, 'right')
-				})
+				if (api.askSideChat && view.id === sessionId)
+					setSideChat({ sessionId, question: '', key: crypto.randomUUID() })
 				return
 			case 'copy-reply': {
 				const text = lastReplyText(state.messages)
@@ -4753,6 +4969,10 @@ export function App({
 		}
 	}
 	const setupAvailable = palSetup.state?.available === true
+	// Until main has answered what this PC needs, an ordinary Start could skip setup altogether.
+	const setupPending =
+		api.palComputerSetup !== undefined &&
+		(palSetup.state === undefined || palSetup.state.phase === 'checking')
 	const refreshSetup = palSetup.refresh
 	// The Pal panel asks again when it opens: the person may have changed this PC meanwhile.
 	useEffect(() => {
@@ -4799,6 +5019,7 @@ export function App({
 	/** Start from a waiting message: it follows the same states as the Pal computer row. */
 	const startFromMessages = (target: PalView) => {
 		const setup = palSetup.state
+		if (setupPending) return
 		if (!setup?.available) return void palStarts.start(target.id)
 		if (setup.running) return
 		switch (setup.phase) {
@@ -5349,7 +5570,7 @@ export function App({
 				onSetupAction,
 				onSetupAnswer,
 				onDismissWaiting: () => palStarts.clearFailure(pal.id),
-				onStartComputer: pal.paused ? undefined : () => void startPalComputer(pal),
+				onStartComputer: pal.paused || setupPending ? undefined : () => void startPalComputer(pal),
 				onOpenComputer: () => void openPalScreen(pal),
 				onStopComputer:
 					palComputer?.status === 'ready' || palComputer?.requiresStop
@@ -5375,11 +5596,17 @@ export function App({
 		if (!destination) return
 		historyBusy.current = true
 		setHistoryLoading(true)
-		const key = `${destination.projectId}/${destination.sessionId}`
+		const key =
+			destination.view === 'scheduled'
+				? 'scheduled'
+				: `${destination.projectId}/${destination.sessionId}`
 		historyReplay.current = key
 		const generation = navigation.current + 1
 		try {
-			if (destination.sessionId) {
+			if (destination.view === 'scheduled') {
+				setScheduledFocus(undefined)
+				openScheduled()
+			} else if (destination.sessionId) {
 				const view = conversations.find(
 					(item) => item.id === destination.sessionId && item.projectId === destination.projectId,
 				)
@@ -6122,6 +6349,13 @@ export function App({
 					conversations,
 				})
 	const runTabChord = (chord: TabChord): boolean => {
+		if (replaceHold.current.held()) {
+			// Queued, not dropped: it runs when the pane settles, against the pane as it is then.
+			void replaceHold.current.settled().then(() => {
+				if (mounted.current) runTabChordRef.current(chord)
+			})
+			return true
+		}
 		if (context.current.frozen || loading) return false
 		const stripIds = chordIds()
 		const at = stripIds.indexOf(frontTabId)
@@ -6724,7 +6958,13 @@ export function App({
 		const runAction = (id: ConversationActionId) => () => {
 			if (conversation) runConversationAction(id, conversation, null)
 		}
-		if (offered.has('side-chat')) slashHandlers.btw = runAction('side-chat')
+		if (offered.has('side-chat'))
+			slashHandlers.btw = (question) =>
+				setSideChat({
+					sessionId,
+					question: question.trim().slice(0, 2000),
+					key: crypto.randomUUID(),
+				})
 		if (offered.has('fork')) slashHandlers.fork = runAction('fork')
 		if (offered.has('rename'))
 			slashHandlers.rename = (argument) => {
@@ -7019,23 +7259,18 @@ export function App({
 					}}
 					mac={macPlatform}
 					disabled={loading || harnessBusy || frozen}
-					more={
-						<ViewOptionsMenu
-							mac={macPlatform}
-							onSideChat={
-								api.forkConversation && !palConversation
-									? () => runConversationAction('side-chat', conversation, null)
-									: undefined
-							}
-							sideChatReason={
-								loading || harnessBusy || frozen ? 'Wait for the reply to finish.' : undefined
-							}
-						>
-							{sessionId && api.keepAwake && !palConversation ? (
+					viewOptions={{
+						onSideChat:
+							api.askSideChat && !palConversation && !externalHarness
+								? () => runConversationAction('side-chat', conversation, null)
+								: undefined,
+						sideChatReason:
+							loading || harnessBusy || frozen ? 'Wait for the conversation to open.' : undefined,
+						children:
+							sessionId && api.keepAwake && !palConversation ? (
 								<KeepAwakeItem api={api} sessionId={sessionId} />
-							) : null}
-						</ViewOptionsMenu>
-					}
+							) : null,
+					}}
 				/>
 			</div>
 		) : null
@@ -7323,9 +7558,17 @@ export function App({
 												const proof = folderAccess.broad?.token ?? folderAccess.risky?.token
 												if (!proof || !api.trustFolder)
 													throw new Error('Restart the desktop app, then choose the folder again.')
-												const added = await api.trustFolder(proof)
-												setFolderAccess(undefined)
-												await landOnProject(added, ++navigation.current)
+												// Sending is held from the answer until the first conversation is in front, not
+												// only while it is made: the trusted folder is usable in between.
+												const generation = ++navigation.current
+												setLoading(true)
+												try {
+													const added = await api.trustFolder(proof)
+													setFolderAccess(undefined)
+													await landOnProject(added, generation)
+												} finally {
+													if (generation === navigation.current) setLoading(false)
+												}
 												return
 											}
 											const token = folderAccess.broad?.token ?? folderAccess.risky?.token
@@ -7676,6 +7919,7 @@ export function App({
 				data-pane-id={group.id}
 				data-moving={frozen}
 				className="workspace"
+				data-side-chat={sideChat?.sessionId === sessionId || undefined}
 				data-conversation-bar={!stripVisible || undefined}
 				data-pal-workspace={palWorkspace}
 				data-computer-chat={computerPage ? chatMotion.renderedLayout : undefined}
@@ -8419,6 +8663,7 @@ export function App({
 								draftDisabled={
 									loading ||
 									restoringTabs ||
+									replacingTabs ||
 									frozen ||
 									Boolean(group.activeTabId && group.activeTabId !== sessionId)
 								}
@@ -8796,6 +9041,19 @@ export function App({
 								/>
 							) : undefined
 						}
+					/>
+				)}
+				{sideChat?.sessionId === sessionId && (
+					<SideChatPanel
+						key={sideChat.key}
+						api={api}
+						sessionId={sessionId}
+						context={thread.messages}
+						question={sideChat.question}
+						onClose={() => {
+							setSideChat(undefined)
+							input.current?.focus()
+						}}
 					/>
 				)}
 			</main>

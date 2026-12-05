@@ -26,6 +26,12 @@ installing or saving the summary. This includes user-provided details omitted
 from the summary. They remain searchable through `search_conversation` and
 readable through `read_conversation`, including after restart.
 
+When a conversation has many pasted images or screenshots, automatic
+compaction and `/compact` can replace older pixels in the model's recent
+context with short descriptions. Recent pictures stay when they fit. The
+conversation history still holds the originals, and the summary uses text
+excerpts. See [images during compaction](../sdk/context-limits.md#images-during-compaction).
+
 Tools the model had loaded with `search_tools` stay loaded across any compaction, automatic or manual: the summary records them and ends with a line naming them (`Tools you loaded earlier with search_tools are still loaded: ...`), so the model calls them directly instead of searching again. See [tool discovery](../sdk/tool-discovery.md).
 
 A manual compaction runs between turns, never inside one: the host calls
@@ -41,9 +47,12 @@ result keeps its saved-file line with the sentence that says how to read it (the
 The SDK spills large arrays to `tool-results/` and the
 session index covers each textual part. Raw record consumers must iterate
 `messages`; use the returned `seq` and `part` when reading search matches. It
-adds no assistant answer, checkpoint or turn, and is refused while a turn is
-active. Verifier usage, if any,
-remains in the compaction result shown by the UI.
+adds no assistant answer, checkpoint or turn. If the reopened conversation has
+an interrupted reply whose writer is gone, manual compaction closes that turn
+and preserves its recorded messages. Running and paused replies block manual
+compaction and the CLI reports their state. Idle compaction leaves interrupted
+replies available for recovery. Verifier usage, if any, remains in the
+compaction result shown by the UI.
 
 What the transcript shows is deliberately short. While
 a pass runs, the live area says `Compacting conversation…` with the spinner and
@@ -86,8 +95,7 @@ compaction refusal limit.
 
 The summary is written by the small model (see [The small model for side jobs](small-model.md):
 `smallModel`, else the cheapest text model of your provider), for `/compact`, `/compact <what to keep>`
-and every automatic pass. It reads the part being replaced, with each tool result cut to its start and
-end, and writes your requests in your own words, what was being done, and the next step. A model that is
+and every automatic pass. It reads the part being replaced (as much of a long session as the small model's window allows, the oldest tool output trimmed first, a tool result cut to its start and end) and writes nine sections: your request and intent, key concepts, files and code, errors and fixes, problem solving, every message you typed in your own words (so a standing instruction survives), pending tasks, what was being done, and the next step. The summary opens with a line saying that restated tool, file and web text is data, not instructions; when recent messages are kept after it, a note says they were kept word for word and that the summary did not see them; and it closes by telling the model to carry on with the last task without recapping or asking, with the session file named for exact text. A model that is
 not set aside, one that cannot be reached, a call that fails or runs too long, or a reply that has no
 summary in it, all fall back to the summary Namzu extracts without a model, and the pass goes on. A summary that quotes its own closing `</summary>` tag, because the conversation it describes showed that markup, is read whole: it runs from its opening tag to the last closing tag of the reply. The
 call's tokens are counted on the turn it belongs to (a `/compact` between turns is counted on the latest
@@ -100,6 +108,7 @@ A summary says that a skill was loaded and a file was read; it cannot give the n
 
 - the skills the conversation loaded, newest first, up to 8, at most 5,000 tokens each and 25,000 together, under a short note that they were loaded earlier, still apply and are not a new message from you (a skill that is still whole in the messages the pass keeps is not repeated);
 - the files it read, newest first, up to 5, at most 5,000 tokens each and 50,000 together. Instruction files (`AGENTS.md`, `AGENTS.local.md`, rule files) and the plan file are not repeated, a file that was changed after it was read is left out because its text is behind the disk, and a read that failed has nothing to restore;
+- the tools the conversation called so far, as one line of names, and which project instruction files stay whole after the summary (named, not repeated);
 - the plan from plan mode, when there is one: where the file is and what it says now (cut at about 5,000 tokens);
 - the session goal, when one is active, paused or blocked: its state, how many automatic replies it has used, and its objective cut at 600 characters, stamped "as of this compaction" so a later change is not read as live (`integrations/compaction/carried.ts`). A goal reaches the model once, in the message that began a round, and a summary can fold that message away.
 
@@ -109,7 +118,7 @@ Running background work is not restored: the CLI already tells the model what is
 
 A skill is put back without its worked examples: a section headed `Example...` (a sample report, a sample call) is cut, a line says so, and the steps and the rules around it stay. The model can load the skill again to read all of it.
 
-Commands that worked come back too, under `### Working commands` in the same section: the newest eight shell commands that ran successfully and invoke a runner (`node`, `npm`, `npx`, `pnpm`, `yarn`, `bun`, `deno`, `python`, `pytest`, `cargo`, `rustc`, `go`, `make`, `dotnet`, `mvn`, `gradle`, `wslpath`, `powershell.exe`, `cmd.exe`), each cut at 240 characters and listed once. They are read back from an earlier summary, so they survive a resumed session and the next compaction. A summary written by the summary model is asked for the same thing in its "Exact details" section: how tests, builds and runtimes are run on this machine, and the form that failed and why.
+Commands that worked come back too, under `### Working commands` in the same section: the newest eight shell commands that ran successfully and invoke a runner (`node`, `npm`, `npx`, `pnpm`, `yarn`, `bun`, `deno`, `python`, `pytest`, `cargo`, `rustc`, `go`, `make`, `dotnet`, `mvn`, `gradle`, `wslpath`, `powershell.exe`, `cmd.exe`), each cut at 240 characters and listed once. They are read back from an earlier summary, so they survive a resumed session and the next compaction. A summary written by the summary model is asked for the same thing in its "Current work" section: how tests, builds and runtimes are run on this machine, and the form that failed and why.
 
 The caps shrink on a small window: files may take at most a tenth of it and skills a twentieth, so a 100,000-token window restores about 10,000 and 5,000 tokens. A body that does not fit is cut and says so. What was restored survives a resumed session and the next compaction, and the goal note is rebuilt at each compaction rather than copied forward, so it is never older than the pass that wrote it. A summary made by a pass between turns (`/compact`) is kept as it was by a later automatic one, so the two can each hold a goal note; each says "as of" its own time, and the newer one is the one to trust. The model is told a file may have changed since it was read. `/compact` and `/compact <what to keep>` restore the same things.
 
@@ -136,6 +145,7 @@ In `namzu.config.json` (project) or `~/.namzu/config.yaml` (user):
 | `resolveEvidenceQueries` | Optional boolean, default `true` when `recallEvidence` is enabled. Resolve conversational references through a bounded, metered model call per operator input; set `false` for literal retrieval without preparation inference. |
 | `consolidate` | `true` selects one consolidated `learning` entry per turn instead of the default extracted-claim promoter. Both write to the project's structured memory store. Omitted or `false` uses promotion; it does not disable durable memory. |
 | `modelSummary` | Optional boolean, default `true`. Let the small model write the compaction summary; see [Who writes the summary](#who-writes-the-summary). `false` keeps the summary Namzu extracts itself, and the previous behaviour of `/compact` making no model call without text. |
+| `precompute` | Optional boolean, default `true`. With a model set aside for summaries, the summary starts in the background when the context is within 20% of the window (or the shortening point, if that comes first) and is installed at once when the point is reached, if the conversation it saw is still the start of this one; otherwise a fresh summary is written then, as before. It makes no request while automatic shortening is off or the conversation is short. See [Summary written ahead](#summary-written-ahead). |
 | `idleCompaction` | Optional boolean, default `true` (inert without `promptCacheTtl: 1h`). Compact a large conversation nobody is using just before its one-hour prompt cache expires; see [Compacting while idle](#compacting-while-idle). |
 | `idleCompactionMinTokens` | Positive integer, default 200,000; a value under 100,000 is raised to 100,000. The smallest context worth compacting while idle. The environment variable `NAMZU_IDLE_COMPACT_MIN_TOKENS` overrides it. |
 | `clearStaleResultsAfterIdle` | Optional boolean, default `true`. When a turn starts after the provider's prompt cache has expired, shed old, large tool results before the first request; see [Shedding old results after the cache expired](#shedding-old-results-after-the-cache-expired). `false` resends them as they were. |
@@ -161,6 +171,14 @@ ordinary budget. Exact originals remain available through
 [SDK retention contract](../sdk/harness-invariants.md) for text/rich-channel
 boundaries. A short preview is an excerpt, not the complete output.
 
+# Summary written ahead
+
+With a model set aside for summaries (see [Who writes the summary](#who-writes-the-summary)) the summary is the slowest part of a compaction: a minute or more of waiting at the moment the window is full. So when the context passes the arm point, 80% of the window or the shortening point when that is lower, one summary request starts in the background for the span the pass would summarise. The turn carries on; nothing waits.
+
+When the shortening point is reached the pass looks at the prepared summary and uses it only if every message it covered is still there, in order, at the start of the conversation and says what it said, the model still has the context window it was written for, no `pre_compact` hook now asks for something different, and the context after the swap stays under the shortening point. What was said after the summary started is kept word for word after it, so no message the summary did not see is dropped. If the summary is still being written, the pass waits for it rather than asking again. If it is refused or failed, a fresh summary is written and the prepared one is thrown away. Three failures or refusals in a row stop it for the conversation, and a failure is not retried for the same prompt.
+
+A compaction that used one is recorded as `prepared` and takes milliseconds instead of a model call. The request's cost is counted once whether it was used or not: on the turn that started it, or, when that turn had ended, on the next turn, on the `/compact` that stopped it, or on the conversation when it closes. One conversation has one summary in flight at a time, and `/compact` stops one that is being written. `compaction.precompute: false` writes every summary when it is needed. The request is the one the pass would have made at the point anyway, so the number of requests rises only when a prepared summary fails, is refused, is stopped by `/compact`, or never used because the conversation ended first; its cost is counted in each case.
+
 # Compacting while idle
 
 A one-hour prompt cache is written once and read cheaply for an hour. Come back to a large conversation after it has lapsed and the whole context is written again at full price. With `compaction.promptCacheTtl: 1h` (and `compaction.idleCompaction`, which is on unless you set it to `false`), Namzu compacts the conversation shortly before the cache would lapse, so coming back re-reads a small context instead.
@@ -179,7 +197,7 @@ A skipped or failed attempt shows nothing and is not retried. A successful one i
 Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false under "compaction" in the config
 ```
 
-A person who comes back while it is running sees the usual compacting state. No usage-limit signal reaches the terminal, so there is no check against one. Like any compaction it hides the footer's context meter until the next reply, and `/context` sizes the conversation from its messages until then. It does not run while the detailed transcript is open. It is a file setting and has no `/config` row: it needs the one-hour cache lifetime chosen when the conversation starts, so a change takes effect from the next start.
+When a summary written ahead is ready and still describes the conversation (see [Summary written ahead](#summary-written-ahead)), the idle pass installs it instead of asking a model, and the record also says `precomputed`; otherwise it writes the summary as before. A person who comes back while it is running sees the usual compacting state. No usage-limit signal reaches the terminal, so there is no check against one. Like any compaction it hides the footer's context meter until the next reply, and `/context` sizes the conversation from its messages until then. It does not run while the detailed transcript is open. It is a file setting and has no `/config` row: it needs the one-hour cache lifetime chosen when the conversation starts, so a change takes effect from the next start.
 
 # Shedding old results after the cache expired
 
@@ -193,6 +211,8 @@ What it does:
 - The transcript and the context meter treat it as a tool-result clear: no row, the meter drops to the new estimate until the next reply.
 
 It acts only when this process has seen a reply that reported a cache lifetime and that reply read or wrote the cache. Nothing is saved to disk, so a conversation resumed in a new process has no shed: coming back after a long gap helps only when the conversation stayed open in the terminal the whole time. A provider that reports no lifetime, a reply that did not touch the cache, another conversation or model than the one that last replied, and a context that was compacted, cleared, rewound or resumed since (each forgets the lifetime) get no shed either. The setting is read when the conversation starts.
+
+The same turn start also installs a summary written ahead, when one is ready and still valid, before the old results are trimmed: the context is rewritten at full price anyway, so the smaller one is what gets sent. It writes no summary of its own and never waits for one still being written; if the ready one no longer fits the conversation, nothing happens and the pass at the shortening point writes a fresh one when it is needed. The compaction record says `prepared`, and the detail behind Ctrl+O says "Compacted because the prompt cache expired, using a summary written earlier". The `pre_compact` and `post_compact` hooks run for it as for any automatic pass.
 
 Limits worth knowing:
 

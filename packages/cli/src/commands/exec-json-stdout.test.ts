@@ -185,7 +185,8 @@ it('keeps stdout to events through a model turn, and reports the whole prompt', 
 			})
 		expect(events.at(-1)).toMatchObject({ kind: 'done', text: 'hello' })
 		expect(events.find((event) => event.kind === 'usage')).toMatchObject({
-			inputTokens: 4,
+			// The whole prompt: 4 fresh tokens plus the 26378 written to the cache.
+			inputTokens: 26382,
 			cacheWriteTokens: 26378,
 			contextTokens: 26382,
 			contextMeasuredBy: 'provider',

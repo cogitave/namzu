@@ -289,6 +289,26 @@ export { DEFAULT_SANDBOX_TEARDOWN_TIMEOUT_MS } from './runtime/query/sandbox-lif
 
 export { isTrustedReadOnly } from './tools/trusted-read-only.js'
 export {
+	GOAL_GATES_BLOCK_CODE,
+	GOAL_GATE_DEFAULT_MAX_FAILING_ROUNDS,
+	GOAL_GATE_DEFAULT_TIMEOUT_MS,
+	GOAL_GATE_MAX_ARGS,
+	GOAL_GATE_MAX_ARG_CHARS,
+	GOAL_GATE_MAX_CWD_CHARS,
+	GOAL_GATE_MAX_ENTRIES,
+	GOAL_GATE_MAX_NAME_CHARS,
+	GOAL_GATE_MAX_TAIL_CHARS,
+	GOAL_GATE_MAX_TIMEOUT_MS,
+	GOAL_GATE_MIN_TIMEOUT_MS,
+	goalGateCommandText,
+	goalGateFailedNames,
+	goalGatePassed,
+	goalGateTail,
+	goalGatesBlockSentence,
+	goalGatesFrom,
+	parseGoalGateEntry,
+} from './store/goal/gates.js'
+export {
 	GoalRoundAuthorityError,
 	MIN_GOAL_BLOCK_ROUND,
 	SESSION_GOAL_TOOL_NAMES,
@@ -301,6 +321,7 @@ export {
 	NO_CHECK_REASON_CODE,
 	decideGoalConfirmation,
 	describeGoalEnding,
+	gateFailureNote,
 	parseGoalEvidence,
 	recordSentence,
 } from './tools/goal/confirmation.js'
@@ -488,6 +509,10 @@ export type { AbandonTurnOptions, SessionLocatorOptions } from './runtime/query/
 export { CacheClock } from './runtime/cache-clock.js'
 export type { CacheClockState } from './runtime/cache-clock.js'
 export { compactSession, compactSessionRange } from './runtime/query/compact-session.js'
+export {
+	type PreparedSpend,
+	releasePreparedSummary,
+} from './compaction/precompute.js'
 export type {
 	CompactSessionParams,
 	CompactSessionRangeParams,
@@ -809,6 +834,7 @@ export {
 	MAX_COMPACTION_SUMMARY_HOOK_CHARS,
 	MAX_LAST_MESSAGE_HOOK_CHARS,
 	createShellHook,
+	shellHookEntryLimitProblem,
 	DEFAULT_SHELL_HOOK_TIMEOUT_MS,
 	definePlugin,
 	frameOperatorHookContext,
@@ -876,6 +902,11 @@ export {
 	scanHookModule,
 	startHookModule,
 	summarizeHookModule,
+	HOOK_WORKER_SOURCE,
+	HOST_REACHING_CAPABILITIES,
+	createCapabilityBridge,
+	workerTransport,
+	restrictHookVerdict,
 } from './plugin/index.js'
 export type {
 	CommonLayoutOptions,
@@ -1028,14 +1059,21 @@ export {
 	describeIsolation,
 	isolationOf,
 	LocalSandboxProvider,
+	execStdinOf,
 	missingIsolation,
+	refuseExecStdin,
+	SANDBOX_EXEC_STDIN_MAX_BYTES,
+	SandboxExecStdinError,
 	SandboxProviderFactory,
+	walkFilesLocally,
 	walkFilesViaExec,
 } from './sandbox/index.js'
 export type {
+	LocalFileWalkOptions,
 	LocalSandboxProviderOptions,
 	SandboxFileWalkExec,
 } from './sandbox/index.js'
+export { SandboxLimitError } from './sandbox/limit-error.js'
 
 // The classified provider-failure surface: a driver states what went wrong
 // first-hand, and the turn boundary reads it to choose between a pause and a
@@ -1143,6 +1181,7 @@ export {
 	// The only transport in the tree that can RUN an `MCPServer`. It reached
 	// `connector/mcp/index.ts` and stopped there, so the server was public
 	// with no public way to serve it.
+	SandboxStdioTransport,
 	ServerStdioTransport,
 	StdioTransport,
 	StreamableHttpTransport,
@@ -1168,6 +1207,8 @@ export type {
 	McpSkillsClient,
 	McpSkillsRefresh,
 	McpSkillsRefreshStatus,
+	SandboxStdioReplyVerdict,
+	SandboxStdioTransportOptions,
 	McpEnvelope,
 	McpEnvelopeInput,
 	McpEraProbe,
@@ -1311,6 +1352,21 @@ export {
 // (`tail`, `grep`) out of the rule it remembers and declines a line that writes.
 export { writesThroughRedirection } from './authorization/command-line.js'
 export { isReadOnlyCommandLine } from './authorization/readonly-commands.js'
+
+// The question the kernel asks before it lets a write through in any mode: is
+// this path one of the protected kinds (hooks, shell rc files, credential
+// homes, skill folders)? A host that runs a command in its own isolated
+// environment and copies the file changes back asks it here, with the same
+// name lists and the same path folding the kernel uses.
+export {
+	isProtectedPath,
+	PROJECT_DIRECTORY_AUTHORED_FOLDERS,
+	PROTECTED_DIRECTORIES,
+	PROTECTED_FILE_NAMES,
+	PROTECTED_NESTED_DIRECTORIES,
+	PROTECTED_ROOT_DIRECTORIES,
+} from './authorization/protected-paths.js'
+export type { ProtectedPathOptions } from './authorization/protected-paths.js'
 
 // Where a command line actually execs a program — unwrapping `sudo`, `env`,
 // `nice`, `timeout` and the rest of a re-exec chain with their own real
@@ -1582,6 +1638,7 @@ export {
 	COMPACTION_HEADER,
 	COMPACTION_RECOVERY_NOTE,
 	COMPACTION_RESUME_NOTE,
+	COMPACTION_RESUME_NOTE_MAY_ASK,
 	isCompactionMessage,
 } from './compaction/summary.js'
 export {
@@ -2115,6 +2172,7 @@ export {
 export {
 	ChildOutcomeRecordedRecordSchema,
 	ChildSessionMetaSchema,
+	CompactionMeasuredRecordSchema,
 	CompactionRecordSchema,
 	ExternalRefSchema,
 	IgnorableRecordSchema,

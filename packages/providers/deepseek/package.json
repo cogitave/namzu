@@ -1,20 +1,20 @@
 {
   "name": "@namzu/deepseek",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "DeepSeek LLM provider for @namzu/sdk. Chat Completions with streaming, tool use, and thinking mode mapped onto the kernel's reasoning blocks.",
   "license": "FSL-1.1-MIT",
   "engines": {
     "node": ">=20.0.0"
   },
   "type": "module",
-  "homepage": "https://github.com/cogitave/namzu#readme",
+  "homepage": "https://github.com/bahadirarda/namzu#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cogitave/namzu.git",
+    "url": "git+https://github.com/bahadirarda/namzu.git",
     "directory": "packages/providers/deepseek"
   },
   "bugs": {
-    "url": "https://github.com/cogitave/namzu/issues"
+    "url": "https://github.com/bahadirarda/namzu/issues"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

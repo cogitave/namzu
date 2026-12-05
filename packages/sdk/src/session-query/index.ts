@@ -86,7 +86,7 @@ export class SessionQuery {
 
 	/** Every message compaction removed, one entry per pass, oldest first. */
 	async shedHistory(): Promise<readonly ShedPass[]> {
-		return shedPassesFrom(await this.records())
+		return this.shedPassesFrom(await this.records())
 	}
 
 	/**
@@ -98,7 +98,7 @@ export class SessionQuery {
 	 */
 	async fullTranscript(messages?: readonly Message[]): Promise<readonly Message[]> {
 		const records = await this.records()
-		const shed = shedPassesFrom(records)
+		const shed = await this.shedPassesFrom(records)
 		let surviving: readonly Message[]
 		if (messages !== undefined) {
 			surviving = messages
@@ -135,18 +135,27 @@ export class SessionQuery {
 		registry.replay(await this.records())
 		return registry.get<SessionStatusState>(SESSION_STATUS_READ_MODEL_ID)
 	}
-}
 
-function shedPassesFrom(records: readonly SessionRecord[]): ShedPass[] {
-	const passes: ShedPass[] = []
-	for (const record of records) {
-		if (record.type !== 'compaction_shed') continue
-		passes.push({
-			iteration: record.iteration,
-			reason: record.reason,
-			messages: record.messages,
-			seq: record.seq,
-		})
+	private async shedPassesFrom(records: readonly SessionRecord[]): Promise<ShedPass[]> {
+		const passes: ShedPass[] = []
+		for (const record of records) {
+			if (record.type !== 'compaction_shed') continue
+			let messages = record.messages
+			if (record.messagesSpill !== undefined) {
+				try {
+					const body: unknown = JSON.parse(await this.options.log.readSpill(record.messagesSpill))
+					if (!Array.isArray(body)) throw new Error('A shed message spill must hold an array.')
+					messages = body
+				} catch (cause) {
+					throw new SessionTranscriptUnavailableError({
+						reason: 'spill-unavailable',
+						throughSeq: record.seq,
+						cause,
+					})
+				}
+			}
+			passes.push({ iteration: record.iteration, reason: record.reason, messages, seq: record.seq })
+		}
+		return passes
 	}
-	return passes
 }

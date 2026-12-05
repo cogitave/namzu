@@ -4,19 +4,11 @@
 // Nothing here waits on the wall clock: each step awaits the state it needs (the Playwright
 // auto-waiting `expect`, or `expect.poll` on a fact read from the main process).
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-	createWorld,
-	dispose,
-	expect,
-	freezeApp,
-	launch,
-	relaunch,
-	repoRoot,
-} from "./harness.mjs";
+import { createWorld, dispose, expect, freezeApp, launch, pictureFromBase64, relaunch, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 
@@ -72,11 +64,11 @@ const APP_READY = `location.protocol === 'file:' && document.readyState === 'com
 const appIsBack = (w) => until(w, APP_READY);
 
 async function shoot(w, name) {
-	mkdirSync(SHOTS, { recursive: true });
-	const base64 = await w.app.evaluate(async ({ BrowserWindow }) =>
-		(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"),
+	await pictureFromBase64(join(SHOTS, `${name}.png`), () =>
+		w.app.evaluate(async ({ BrowserWindow }) =>
+			(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"),
+		),
 	);
-	writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(base64, "base64"));
 }
 
 /** A real mouse click on the element the selector finds, through the input path. */
@@ -178,7 +170,7 @@ flow("the card follows the scheme main last heard, and a window showing it can b
 		.toBe(0);
 });
 
-flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", {}, async (w) => {
+flow("a page that does not load shows the card, keeps the window, and Reload loads it once it is back", { pageNeverLoads: true }, async (w) => {
 	const page = join(freezeApp(w.root), "dist/renderer/index.html");
 	const original = readFileSync(page);
 	rmSync(page);
@@ -196,6 +188,8 @@ flow("a page that does not load shows the card, keeps the window, and Reload loa
 });
 
 flow("a development server that is not running reads as that", {
+	// Its first load fails on purpose too (nothing listens on the port), so there is no document to wait for.
+	pageNeverLoads: true,
 	seed: async (w) => {
 		// A port that was free a moment ago and has nothing listening on it now.
 		const server = createServer();

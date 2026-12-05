@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the namzu terminal agent.
 #
-#   curl -fsSL https://raw.githubusercontent.com/cogitave/namzu/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/bahadirarda/namzu/main/install.sh | sh
 #
 # The repository URL is the one advertised, because it is the one that serves
 # this file. A short vanity URL is a nicer thing to type and would be a claim

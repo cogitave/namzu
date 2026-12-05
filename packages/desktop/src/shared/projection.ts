@@ -125,6 +125,23 @@ export interface ThreadState {
 	tools: Record<string, ProjectedToolCall>
 	activeToolIds: string[]
 	permissions: PermissionView[]
+	/**
+	 * Requests already answered or withdrawn, newest last and short. A card whose settlement was
+	 * seen before the card itself is never drawn afterwards.
+	 */
+	settledPermissions?: string[]
+	/** A turn's outcome notice that came before the turn was known; placed when the turn shows up. */
+	unplacedOutcomes?: Record<string, TurnOutcomeSummary>
+	/**
+	 * Versioned events that arrived ahead of one this thread has not seen yet. They wait here, in
+	 * order, until the missing one comes or a snapshot read passes it; see `applyOrdered`.
+	 */
+	held?: DesktopEvent[]
+	/**
+	 * The highest revision that was not kept because `held` was full. The thread is behind main until
+	 * a snapshot or an applied event reaches that number, whatever `held` holds in the meantime.
+	 */
+	overflowUpTo?: number
 	/** What the model saw after its newest computer actions (small, the newest few), by call. */
 	computerFrames?: ComputerFrameView[]
 	/** The applications this conversation has allowed and the ones it has used. */
@@ -149,6 +166,7 @@ export interface ThreadUsage {
 	sizeOutOfDate?: boolean
 	/** Cost so far in US dollars, only when every token was priced. */
 	cost?: number
+	costDescription?: string
 }
 export interface ProviderWait {
 	/** When the host saw the failed attempt; the wait ends `delayMs` after it. */
@@ -461,9 +479,22 @@ function settledAnswer(
 		selected.slice(1),
 	)
 }
+/** The card for a project's tool server waiting for approval, which belongs to no running turn. */
+export function isHostCard(request: {
+	question?: { questions: readonly { id: string }[] }
+}): boolean {
+	return request.question?.questions[0]?.id === 'project-mcp-approval'
+}
+
 export function applyEvent(previous: ThreadState, event: DesktopEvent): ThreadState {
-	if (event.kind === 'usage') return applyUsage(previous, event)
-	if (event.kind === 'outcome') return applyOutcome(previous, event)
+	if (event.kind === 'usage' || event.kind === 'outcome') {
+		// These notices are stamped like every other event: one seen twice (a buffered copy replayed
+		// over a snapshot that already holds it) is dropped, and one that is new advances the count.
+		if (event.revision !== undefined && event.revision <= previous.revision) return previous
+		const next =
+			event.kind === 'usage' ? applyUsage(previous, event) : applyOutcome(previous, event)
+		return event.revision === undefined ? next : { ...next, revision: event.revision }
+	}
 	const next = applyEventCore(previous, event)
 	if (!next.compaction) return next
 	// Compaction runs inside a turn: it ends with the turn, and a finished note lasts until the turn goes on.
@@ -478,18 +509,24 @@ export function applyEvent(previous: ThreadState, event: DesktopEvent): ThreadSt
  * a reconnect, or from another window) is dropped rather than put on whichever turn is current;
  * a restored conversation brings the outcome back from its history.
  */
+const MAX_UNPLACED_OUTCOMES = 8
+const MAX_SETTLED_PERMISSIONS = 32
 function applyOutcome(
 	thread: ThreadState,
 	event: Extract<DesktopEvent, { kind: 'outcome' }>,
 ): ThreadState {
 	const named = Object.entries(thread.turns).find(([, state]) => state.turnId === event.turnId)
-	if (!named) return thread
-	const turn = Number(named[0])
 	const outcome: TurnOutcomeSummary = {
 		verdict: event.verdict,
 		...(event.line ? { line: event.line } : {}),
 		changed: event.changed,
 	}
+	if (!named) {
+		// The notice can pass the turn's own updates on the way here: keep it until the turn is named.
+		const kept = Object.entries({ ...thread.unplacedOutcomes, [event.turnId]: outcome })
+		return { ...thread, unplacedOutcomes: Object.fromEntries(kept.slice(-MAX_UNPLACED_OUTCOMES)) }
+	}
+	const turn = Number(named[0])
 	return {
 		...thread,
 		turns: {
@@ -505,7 +542,8 @@ function applyUsage(
 	const hasUsage =
 		event.contextTokens !== undefined ||
 		event.contextWindowTokens !== undefined ||
-		event.cost !== undefined
+		event.cost !== undefined ||
+		event.costDescription !== undefined
 	// Each notice is the whole picture the engine has: a figure it left out is gone, not kept.
 	const usage: ThreadUsage | undefined = hasUsage
 		? {
@@ -515,6 +553,7 @@ function applyUsage(
 					: { contextWindowTokens: event.contextWindowTokens }),
 				...(event.contextMeasuredBy ? { measuredBy: event.contextMeasuredBy } : {}),
 				...(event.cost === undefined ? {} : { cost: event.cost }),
+				...(event.costDescription === undefined ? {} : { costDescription: event.costDescription }),
 			}
 		: thread.usage
 	const compaction: ThreadState['compaction'] =
@@ -738,10 +777,17 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 	if (event.kind === 'computer-apps')
 		return { ...thread, computerApps: { granted: event.granted, used: event.used } }
 	if (event.kind === 'permission') {
+		// Its settlement already came: the card is over before it was drawn.
+		if (thread.settledPermissions?.includes(event.request.id)) return thread
 		const index = thread.permissions.findIndex((permission) => permission.id === event.request.id)
 		const permissions = [...thread.permissions]
-		if (index < 0) permissions.push(event.request)
-		else permissions[index] = event.request
+		if (index < 0) {
+			// A project tool server's approval card is the host's, not the turn's: the turn's own
+			// permissions and questions are shown before it, whenever each arrived.
+			const firstHost = isHostCard(event.request) ? -1 : permissions.findIndex(isHostCard)
+			if (firstHost < 0) permissions.push(event.request)
+			else permissions.splice(firstHost, 0, event.request)
+		} else permissions[index] = event.request
 		// The first open request starts a wait: the turn's clock stops counting from here.
 		const at = timestamp(event.at)
 		const state = thread.turns[thread.turn]
@@ -766,6 +812,12 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		const permissions = event.requestId
 			? thread.permissions.filter((permission) => permission.id !== event.requestId)
 			: []
+		const settledPermissions = event.requestId
+			? [
+					...(thread.settledPermissions ?? []).filter((id) => id !== event.requestId),
+					event.requestId,
+				].slice(-MAX_SETTLED_PERMISSIONS)
+			: thread.settledPermissions
 		// The last answer ends the wait; its length is kept out of the turn's total.
 		const at = timestamp(event.at)
 		const state = thread.turns[thread.turn]
@@ -784,6 +836,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		return {
 			...thread,
 			permissions,
+			...(settledPermissions ? { settledPermissions } : {}),
 			...(ended ? { turns: { ...thread.turns, [thread.turn]: ended } } : {}),
 			...(calls.length ? { unanswered: { turn: thread.turn, calls } } : {}),
 		}
@@ -823,14 +876,22 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		thread.turns[turn]?.turnId !== update.turnId
 	)
 		return thread
-	if ('turnId' in update && update.turnId && !thread.turns[turn]?.turnId)
+	if ('turnId' in update && update.turnId && !thread.turns[turn]?.turnId) {
+		const early = thread.unplacedOutcomes?.[update.turnId]
+		const { [update.turnId]: _placed, ...rest } = thread.unplacedOutcomes ?? {}
 		thread = {
 			...thread,
 			turns: {
 				...thread.turns,
-				[turn]: { ...thread.turns[turn], turnId: update.turnId },
+				[turn]: {
+					...thread.turns[turn],
+					turnId: update.turnId,
+					...(early ? { outcome: early } : {}),
+				},
 			},
+			...(early ? { unplacedOutcomes: rest } : {}),
 		}
+	}
 	if (update.kind === 'agent_message_chunk') {
 		const partId = update.textPart?.id
 		const last = thread.timeline.at(-1)

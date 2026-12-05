@@ -24,9 +24,16 @@ import {
 	planCompaction,
 	planSalienceWorkingSet,
 } from '../../../../compaction/plan.js'
+import { precomputeStoreFor } from '../../../../compaction/precompute.js'
 import type { ContextReducer, ContextReduction } from '../../../../compaction/reducer.js'
 import { createSlidingWindowReducer } from '../../../../compaction/reducer.js'
-import { carriedWorkingCommands, renderRestoredContext } from '../../../../compaction/restore.js'
+import {
+	carriedWorkingCommands,
+	collectToolsUsed,
+	keptInstructionFiles,
+	renderRestoredContext,
+} from '../../../../compaction/restore.js'
+import { fitRetainedImages } from '../../../../compaction/retained-images.js'
 import { findRetainedIndices } from '../../../../compaction/retention.js'
 import { serializeState } from '../../../../compaction/serializer.js'
 import {
@@ -35,7 +42,10 @@ import {
 	collectRevealedTools,
 	isCompactionMessage,
 } from '../../../../compaction/summary.js'
-import { estimateMessagesTokens } from '../../../../compaction/token-estimate.js'
+import {
+	estimateMessagesTokens,
+	estimateMessagesTokensForModel,
+} from '../../../../compaction/token-estimate.js'
 import { clearStaleToolResults } from '../../../../compaction/tool-result-editing.js'
 import { buildVerifiedSummaryWithBoundedProvider } from '../../../../compaction/verifier.js'
 import type { CompactionConfig } from '../../../../config/runtime.js'
@@ -55,6 +65,7 @@ import {
 	estimateRefillTokens,
 } from './compaction-breaker.js'
 import type { IterationContext } from './context.js'
+import { armPrecompute, bookPreparedSpend, takePrepared } from './precompute.js'
 import { isWorkingMemoryMessage } from './working-memory.js'
 
 // `isCompactionMessage` and the header moved to `compaction/summary.ts` —
@@ -124,7 +135,12 @@ function estimateToolCatalogTokens(ctx: IterationContext): number {
 }
 
 function estimateTokens(ctx: IterationContext): number {
-	return estimateMessagesTokens(ctx.recorder.messages) + estimateToolCatalogTokens(ctx)
+	return (
+		estimateMessagesTokensForModel(
+			ctx.recorder.messages,
+			ctx.contextModel ?? ctx.turnConfig.model,
+		) + estimateToolCatalogTokens(ctx)
+	)
 }
 
 type ToolResultClearPlan = Extract<CompactionPlan, { kind: 'cleared' }>
@@ -359,7 +375,12 @@ export function measureContext(ctx: IterationContext): {
 	if (reported !== undefined && reported > 0) {
 		const measuredThrough = ctx.recorder.lastPromptMessageCount ?? ctx.recorder.messages.length
 		const appended = ctx.recorder.messages.slice(measuredThrough)
-		return { tokens: reported + estimateMessagesTokens(appended), source: 'provider' }
+		return {
+			tokens:
+				reported +
+				estimateMessagesTokensForModel(appended, ctx.contextModel ?? ctx.turnConfig.model),
+			source: 'provider',
+		}
 	}
 	return { tokens: estimateTokens(ctx), source: 'estimate' }
 }
@@ -647,6 +668,7 @@ async function applyReducer(
 		windowSource: 'config' | 'provider' | 'model-table' | 'default'
 	},
 ): Promise<void> {
+	const startedAt = performance.now()
 	const messages = ctx.recorder.messages
 	const before = messages.length
 	const beforeChars = totalChars(messages)
@@ -719,6 +741,13 @@ async function applyReducer(
 	// Found by a test written for the decline paths asserting that success does
 	// NOT report a failure, which is the only reason anybody looked here.
 	const tokensAfter = estimateTokens(ctx)
+	const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+	ctx.recorder.noteCompaction?.({
+		trigger: 'auto',
+		tokensBefore: reduction.estimatedTokens,
+		tokensAfter,
+		durationMs,
+	})
 	await ctx.emitEvent?.({
 		type: 'compaction_completed',
 		turnId: ctx.recorder.turnId,
@@ -730,6 +759,8 @@ async function applyReducer(
 		measuredBy: measurement.measuredBy,
 		contextWindowTokens: reduction.contextWindowTokens,
 		windowSource: measurement.windowSource,
+		trigger: 'auto',
+		durationMs,
 	})
 	await emitContextUsageSnapshot(
 		ctx,
@@ -796,17 +827,22 @@ interface CompactionPass {
 	hookInstructions?: string
 	/** The summary the pass installed, for `post_compact`. */
 	summary?: string
+	/** The summary was written ahead of time and installed at once. */
+	precomputed?: boolean
+	/** A turn that started after the prompt cache lapsed asked for it. */
+	cause?: 'cache_expired'
 	tokensBefore: number
 	contextWindowTokens: number
 }
 
 export async function runCompactionCheck(
 	ctx: IterationContext,
-	options?: { force?: boolean; deeper?: boolean },
+	options?: { force?: boolean; deeper?: boolean; preparedOnly?: boolean },
 ): Promise<void> {
 	const pass: CompactionPass = {
 		attempted: false,
 		reason: options?.force ? 'overflow' : 'threshold',
+		...(options?.preparedOnly ? { cause: 'cache_expired' as const } : {}),
 		tokensBefore: 0,
 		contextWindowTokens: 0,
 	}
@@ -847,13 +883,23 @@ export async function runCompactionCheck(
 async function runCompactionCheckInner(
 	ctx: IterationContext,
 	pass: CompactionPass,
-	options?: { force?: boolean; deeper?: boolean },
+	options?: { force?: boolean; deeper?: boolean; preparedOnly?: boolean },
 ): Promise<void> {
+	const startedAt = performance.now()
+	// What summaries prepared earlier cost, before any early return below.
+	bookPreparedSpend(ctx)
 	const configured = ctx.compactionConfig
 	if (!configured) return
 	if (configured.strategy === 'disabled') return
 	// Automatic compaction off: only a pass the provider forced (an overflow) runs.
 	if (configured.autoCompact === false && !options?.force) return
+	if (options?.preparedOnly) {
+		// Only a summary already written, and only where one could be used: a
+		// reducer owns reduction, and nothing prepared means nothing to install.
+		if (configured.precompute === false || !ctx.compactionSummaryRoute) return
+		if (ctx.contextReducer || configured.strategy === 'sliding-window') return
+		if (precomputeStoreFor(ctx.recorder.sessionId).entry?.status !== 'ready') return
+	}
 	const deepened = options?.deeper ? deepenConfig(configured, ctx.recorder.messages) : configured
 
 	const measured = measureContext(ctx)
@@ -902,7 +948,20 @@ async function runCompactionCheckInner(
 		config.autoCompactWindowTokens,
 	)
 	const startAt = salience ? Math.min(config.softTarget ?? DEFAULT_SOFT_TARGET, trigger) : trigger
-	if (!options?.force && usage < startAt) return
+	if (!options?.force && !options?.preparedOnly && usage < startAt) {
+		// Short of the trigger. Near it, a summary starts in the background so it
+		// is ready by the time the trigger is reached; far from it, nothing runs.
+		armPrecompute(ctx, {
+			config,
+			usage,
+			trigger,
+			budget,
+			estimatedTokens,
+			...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+			source: 'estimate',
+		})
+		return
+	}
 
 	// A pass that can shed nothing and has not reached the summary trigger
 	// does nothing but announce itself: two hooks, a started event and a log
@@ -914,10 +973,21 @@ async function runCompactionCheckInner(
 	if (
 		salience &&
 		!options?.force &&
+		!options?.preparedOnly &&
 		!ctx.contextReducer &&
 		usage < trigger &&
 		!canShedSalienceWorkingSet(ctx.recorder.messages, config)
 	) {
+		// Nothing to shed yet, but the summary can still start near the trigger.
+		armPrecompute(ctx, {
+			config,
+			usage,
+			trigger,
+			budget,
+			estimatedTokens,
+			...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+			source: 'estimate',
+		})
 		return
 	}
 
@@ -1051,7 +1121,7 @@ async function runCompactionCheckInner(
 	// The decision is `planCompaction`'s; installing it is this file's. The
 	// planner touches no `ctx` at all, which is what lets the boundary
 	// arithmetic be tested without a turn.
-	if (salience) {
+	if (salience && !options?.preparedOnly) {
 		let openTasks: string[] | undefined
 		if (ctx.taskStore) {
 			try {
@@ -1079,16 +1149,69 @@ async function runCompactionCheckInner(
 		// Under the trigger, the working set was the whole pass: the summary
 		// path is for the trigger, not for the soft target.
 		if (!options?.force && (estimatedTokens - working.reclaimedTokens) / budget < trigger) {
+			armPrecompute(ctx, {
+				config,
+				usage: (estimatedTokens - working.reclaimedTokens) / budget,
+				trigger,
+				budget,
+				estimatedTokens: estimatedTokens - working.reclaimedTokens,
+				...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+				source: 'estimate',
+			})
 			return
 		}
 	}
+	const fitWithoutSummary = async (candidate: readonly Message[]): Promise<boolean> => {
+		if (options?.preparedOnly) return false
+		const copy = [...candidate]
+		const fitted = fitRetainedImages(
+			copy,
+			Math.floor(budget * config.resetThreshold) - estimateToolCatalogTokens(ctx),
+			model,
+		)
+		if (fitted === copy) return false
+
+		const live = ctx.recorder.messages
+		await recordShed(ctx, live, fitted, pass.reason)
+		installMessages(live, fitted)
+		ctx.recorder.clearLastPromptTokens?.()
+		const tokensAfter = estimateTokens(ctx)
+		const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+		ctx.recorder.noteCompaction?.({
+			trigger: 'auto',
+			tokensBefore: estimatedTokens,
+			tokensAfter,
+			durationMs,
+		})
+		await ctx.emitEvent?.({
+			type: 'compaction_completed',
+			turnId: ctx.recorder.turnId,
+			iteration: ctx.recorder.currentIteration,
+			messagesBefore: live.length,
+			messagesAfter: live.length,
+			tokensBefore: estimatedTokens,
+			tokensAfter,
+			measuredBy: measured.source,
+			contextWindowTokens: budget,
+			windowSource: window.source,
+			reachedResetThreshold: tokensAfter / budget <= config.resetThreshold,
+			trigger: 'auto',
+			durationMs,
+		})
+		await emitContextUsageSnapshot(ctx, tokensAfter, budget, window.source)
+		breaker?.recordRelief()
+		return true
+	}
 	const clearPlan = planCompaction({
+		model,
 		messages: ctx.recorder.messages,
 		config,
 		contextWindowTokens: budget,
 		...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
 		estimatedTokens,
 		...(options?.force ? { force: true } : {}),
+		// Installing a prepared summary leaves the tool results to the stale clear.
+		...(options?.preparedOnly ? { skipToolResultClear: true } : {}),
 	})
 
 	if (clearPlan.kind === 'cleared') {
@@ -1109,6 +1232,7 @@ async function runCompactionCheckInner(
 	const stagedClear = clearPlan.kind === 'cleared' ? clearPlan : undefined
 	const messages = stagedClear?.messages ?? ctx.recorder.messages
 	const plan = planCompaction({
+		model,
 		messages,
 		config,
 		contextWindowTokens: budget,
@@ -1119,6 +1243,7 @@ async function runCompactionCheckInner(
 	})
 
 	if (plan.kind !== 'plan') {
+		if (await fitWithoutSummary(messages)) return
 		// One log line per reason, with the fields each one was already
 		// reporting. The planner names the reason; what it means to an
 		// operator reading a turn is this file's to say.
@@ -1163,52 +1288,82 @@ async function runCompactionCheckInner(
 		return
 	}
 
-	const { systemMessages, olderMessages, recentMessages, keepStart } = plan
+	let { olderMessages, recentMessages, keepStart } = plan
+	const { systemMessages } = plan
 
 	let compactedContent: string
+
+	// A summary written ahead of time stands in for the one this pass would
+	// write, when it still describes the start of the conversation. What was
+	// said after it was armed stays verbatim after the summary.
+	const prepared =
+		ctx.compactionSummaryRoute && config.precompute !== false && !ctx.contextReducer
+			? await takePrepared(ctx, {
+					messages,
+					floorLength: systemMessages.length,
+					hookInstructions: pass.hookInstructions,
+					overheadTokens: estimateToolCatalogTokens(ctx),
+					budget,
+					triggerTokens: trigger * budget,
+					...(options?.preparedOnly ? { readyOnly: true } : {}),
+				})
+			: undefined
+	// A turn that starts after the cache lapsed installs a summary that is
+	// ready, and writes none: a refusal is a skip.
+	if (options?.preparedOnly && !prepared) return
+	if (prepared) {
+		keepStart = prepared.keepStart
+		olderMessages = messages.slice(systemMessages.length, keepStart)
+		recentMessages = messages.slice(keepStart)
+		pass.precomputed = true
+	}
 
 	// A model the host set aside writes the summary when it can. Its own cost
 	// goes on the turn's ledger at the price of the model that answered. When
 	// there is no such model, or its call does not give a summary, the
 	// extracted state below is used, with its verifier step where that applies.
 	let modelRoute: { providerId: string; model: string } | undefined
-	const modelWritten = !ctx.compactionSummaryRoute
-		? undefined
-		: await summarizeWithModel({
-				manager,
-				olderMessages,
-				previousSummaries: replaceableSummaries(systemMessages),
-				config,
-				...(pass.hookInstructions !== undefined ? { hookInstructions: pass.hookInstructions } : {}),
-				resolveRoute: async (signal) => {
-					const route = await ctx.compactionSummaryRoute?.(signal)
-					if (route) {
-						modelRoute = {
-							providerId: route.providerId ?? ctx.recorder.servingProviderId,
-							model: route.model,
+	const modelWritten = prepared
+		? prepared.summary
+		: !ctx.compactionSummaryRoute
+			? undefined
+			: await summarizeWithModel({
+					manager,
+					olderMessages,
+					previousSummaries: replaceableSummaries(systemMessages),
+					config,
+					...(pass.hookInstructions !== undefined
+						? { hookInstructions: pass.hookInstructions }
+						: {}),
+					resolveRoute: async (signal) => {
+						const route = await ctx.compactionSummaryRoute?.(signal)
+						if (route) {
+							modelRoute = {
+								providerId: route.providerId ?? ctx.recorder.servingProviderId,
+								model: route.model,
+							}
 						}
-					}
-					return route
-				},
-				onUsage: (usage) => {
-					if (modelRoute) ctx.recorder.accumulateUsage(usage, modelRoute)
-				},
-				signal: ctx.abortController.signal,
-				onFallback: (reason, error) => {
-					if (reason === 'no_route') return
-					if (error !== undefined) noteCompactionError(ctx, error)
-					ctx.log.warn(
-						'The model-written compaction summary was not used — using the extracted state',
-						{
-							[NAMZU.TURN_ID]: ctx.recorder.turnId,
-							'namzu.runtime.reason': reason,
-							...(error !== undefined
-								? { 'exception.message': error instanceof Error ? error.message : String(error) }
-								: {}),
-						},
-					)
-				},
-			})
+						return route
+					},
+					onUsage: (usage) => {
+						if (modelRoute) ctx.recorder.accumulateUsage(usage, modelRoute)
+					},
+					signal: ctx.abortController.signal,
+					onFallback: (reason, error) => {
+						if (reason === 'no_route') return
+						if (error !== undefined) noteCompactionError(ctx, error)
+						ctx.log.warn(
+							'The model-written compaction summary was not used — using the extracted state',
+							{
+								[NAMZU.TURN_ID]: ctx.recorder.turnId,
+								'namzu.runtime.reason': reason,
+								...(error !== undefined
+									? { 'exception.message': error instanceof Error ? error.message : String(error) }
+									: {}),
+							},
+						)
+					},
+				})
 
 	if (modelWritten !== undefined) {
 		compactedContent = modelWritten
@@ -1302,18 +1457,30 @@ async function runCompactionCheckInner(
 	// shown by an earlier pass, is not put back a second time.
 	const wholeSkills = handledSkillNames([...preservedSystem, ...retainedOlder, ...recentMessages])
 	const putBack: { rendered?: RenderedSkills } = {}
+	const mounted = new Set(ctx.tools?.listNames?.() ?? [])
 	const restored = renderRestoredContext(manager.getState(), {
 		contextWindowTokens: budget,
 		wholeSkills,
 		onSkills: (rendered) => {
 			putBack.rendered = rendered
 		},
+		// What the model was working with, named so it keeps using it: the tools it
+		// called (this pass's span and what earlier summaries listed) and the
+		// project instructions that stay whole after the summary.
+		toolsUsed: collectToolsUsed(messages),
+		instructionFiles: keptInstructionFiles([
+			...preservedSystem,
+			...retainedOlder,
+			...recentMessages,
+		]),
+		// The roster of agents is in the description of the tool that hands work to
+		// them, which every request carries; say so instead of copying it.
+		...(mounted.has('create_task') ? { agentsTool: 'create_task' } : {}),
 		...(hostNote ? { hostNote } : {}),
 	})
 	if (restored) compactedContent = `${compactedContent}\n\n${restored}`
 
 	// The pointer is only worth a line when both tools it names are mounted.
-	const mounted = new Set(ctx.tools?.listNames?.() ?? [])
 	const compactionMessage = buildCompactionMessage(
 		compactedContent,
 		mounted.has('search_conversation') && mounted.has('read_conversation')
@@ -1322,9 +1489,26 @@ async function runCompactionCheckInner(
 		// The tools the model had loaded stay loaded: the messages that loaded
 		// them are what this pass cuts.
 		collectRevealedTools(messages),
+		{
+			// The summary was written without the messages kept after it.
+			keptTail: retainedOlder.length + recentMessages.length > 0,
+			toolsUsed: collectToolsUsed(messages),
+			...(ctx.sessionFile ? { sessionFile: ctx.sessionFile } : {}),
+			...(ctx.compactionAskWhenUnclear ? { askWhenUnclear: true } : {}),
+		},
 	)
 
-	const newMessages = [...preservedSystem, compactionMessage, ...retainedOlder, ...recentMessages]
+	const newMessages = fitRetainedImages(
+		[...preservedSystem, compactionMessage, ...retainedOlder, ...recentMessages],
+		Math.floor(budget * config.resetThreshold) - estimateToolCatalogTokens(ctx),
+		model,
+		config.keepRecentTokens === undefined
+			? undefined
+			: {
+					start: preservedSystem.length + 1 + retainedOlder.length,
+					tokens: config.keepRecentTokens,
+				},
+	)
 
 	// OPAQUE survival guard: the pinned working-memory slot is a
 	// leading system message, so it is kept in `preservedSystem` (the compaction
@@ -1355,7 +1539,11 @@ async function runCompactionCheckInner(
 	// comparing provider usage against an estimate or trusting message count.
 	// When a clear was staged, require the summary itself to improve on it;
 	// otherwise publish the useful clear without consuming its savings.
-	if (estimateMessagesTokens(newMessages) >= estimateMessagesTokens(messages)) {
+	if (
+		estimateMessagesTokensForModel(newMessages, model) >=
+		estimateMessagesTokensForModel(messages, model)
+	) {
+		if (await fitWithoutSummary(messages)) return
 		if (stagedClear && stagedClear.reclaimedTokens > 0) {
 			await commitToolResultClear(ctx, stagedClear, budget, window.source, pass.reason)
 		} else {
@@ -1369,6 +1557,16 @@ async function runCompactionCheckInner(
 	pass.summary = compactedContent
 
 	const newEstimate = estimateTokens(ctx)
+	// Said before anything below emits: an emit reconciles the log with the new
+	// context, and the `compaction` record it writes carries what was said here.
+	const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+	ctx.recorder.noteCompaction?.({
+		trigger: pass.precomputed ? 'prepared' : 'auto',
+		tokensBefore: estimatedTokens,
+		tokensAfter: newEstimate,
+		durationMs,
+		...(pass.precomputed ? { precomputed: true } : {}),
+	})
 
 	// The provider's count described the PRE-compaction prompt; the window
 	// it just shrank to has not been sent yet, so the post number is
@@ -1422,6 +1620,10 @@ async function runCompactionCheckInner(
 		contextWindowTokens: budget,
 		windowSource: window.source,
 		reachedResetThreshold: reachedReset,
+		trigger: pass.precomputed ? 'prepared' : 'auto',
+		durationMs,
+		...(pass.precomputed ? { precomputed: true } : {}),
+		...(pass.cause ? { cause: pass.cause } : {}),
 	})
 	await emitContextUsageSnapshot(ctx, newEstimate, budget, window.source)
 	if (putBack.rendered && putBack.rendered.carried.length > 0) {

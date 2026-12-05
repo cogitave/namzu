@@ -101,7 +101,19 @@ lines.on('line', (line) => {
 	else if (method === 'namzu/conversations/unarchive') reply(id, { id: params.sessionId, title: 'Restored title', updatedAt: '2026-10-05T00:00:00.000Z' })
 	else if (method === 'namzu/conversations/markdown') reply(id, { markdown: '# Exported', truncated: false })
 	else if (method === 'namzu/project/pr') reply(id, JSON.parse(process.env.FIXTURE_PR))
-	else if (method === 'namzu/mcp/servers') reply(id, JSON.parse(process.env.FIXTURE_MCP))
+	else if (method === 'namzu/mcp/servers') {
+		if (process.env.FIXTURE_IDLE_QUESTION && sessions.size > 0) {
+			const sessionId = [...sessions].at(-1)
+			const requestId = `idle-question-${id}`
+			questions.set(requestId, { sessionId })
+			send({ method: 'namzu/session/question', params: {
+				sessionId,
+				requestId,
+				question: JSON.parse(process.env.FIXTURE_IDLE_QUESTION),
+			} })
+		}
+		reply(id, JSON.parse(process.env.FIXTURE_MCP))
+	}
 	else if (method === 'namzu/hooks/list') reply(id, JSON.parse(process.env.FIXTURE_HOOKS))
 	else if (method.startsWith('namzu/schedule/')) reply(id, JSON.parse(process.env.FIXTURE_SCHEDULE)[method.slice('namzu/schedule/'.length)])
 	else if (method === 'namzu/extensions/list') reply(id, JSON.parse(process.env.FIXTURE_EXTENSIONS))
@@ -168,7 +180,9 @@ lines.on('line', (line) => {
 		if (process.env.FIXTURE_LIVE_MODE_REFUSE && params.mode === 'bypass') send({ id, error: { code: -32603, message: process.env.FIXTURE_LIVE_MODE_REFUSE } })
 		else reply(id, { mode: params.mode, applied: 'now' })
 	}
-	else if (method === 'session/load') { sessions.add(params.sessionId); reply(id, { sessionId: params.sessionId }) }
+	else if (method === 'session/load') {
+		if (process.env.FIXTURE_REFUSE_REOPEN && (process.env.FIXTURE_REFUSE_REOPEN === 'always' || sessions.has(params.sessionId))) { send({ id, error: { code: -32602, message: `Session id "${params.sessionId}" is already open or being loaded on this connection.` } }); return }
+		sessions.add(params.sessionId); reply(id, { sessionId: params.sessionId }) }
 	else if (method === 'session/new') { const sessionId = `session-${randomUUID()}`; sessions.add(sessionId); reply(id, { sessionId }) }
 	else if (method === 'session/prompt') {
 		if (process.env.FIXTURE_LIVE_INPUT) liveScopes.set(params.sessionId, { scopeId: randomUUID(), available: true, inputs: new Map() })
@@ -214,6 +228,7 @@ lines.on('line', (line) => {
 		if (!waiting || waiting.sessionId !== params.sessionId) { send({ id, error: { code: -32603, message: 'This question is no longer open.' } }); return }
 		questions.delete(params.requestId)
 		reply(id, { answered: true })
+		if (waiting.id === undefined) return
 		// The fixture echoes the answer it was given as the assistant's reply, so the wire shape is what is checked.
 		send({ method: 'session/update', params: { sessionId: waiting.sessionId, update: { kind: 'agent_message_chunk', text: `Answer: ${JSON.stringify(params.answer)}` } } })
 		send({ method: 'session/update', params: { sessionId: waiting.sessionId, update: { kind: 'turn_ended', stopReason: 'end_turn' } } })
@@ -229,6 +244,8 @@ lines.on('line', (line) => {
 		}
 		for (const [requestId, prompt] of pending) {
 			if (prompt.sessionId !== params.sessionId) continue
+			// The engine stopped waiting but the reply is still being wound up.
+			if (process.env.FIXTURE_CANCEL_KEEPS_PROMPT) continue
 			pending.delete(requestId)
 			reply(prompt.id, { stopReason: 'cancelled' })
 		}

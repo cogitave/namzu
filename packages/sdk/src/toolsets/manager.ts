@@ -2,7 +2,7 @@ import { SpanStatusCode, context as otelContext, trace } from '@opentelemetry/ap
 import { isCompactionMessage } from '../compaction/summary.js'
 import { assertStrictSchema } from '../provider/strict-schema.js'
 import { callableToolNames, formatToolNames } from '../registry/tool/callable.js'
-import { assertToolName, describeWithOutput, toolDiscoveryHint } from '../registry/tool/execute.js'
+import { assertToolName, describeWithOutput, toolCatalogueHint } from '../registry/tool/execute.js'
 import { renderToolSchema, toolWireSchema } from '../registry/tool/schema.js'
 import { ToolResultHalted, screenToolResult } from '../registry/tool/screen.js'
 import { GENAI, NAMZU, toolSpanName } from '../telemetry/attributes.js'
@@ -416,9 +416,7 @@ export class ToolManager {
 			const entries = deferredNow.map((name) => {
 				const tool = this.toolsByName.get(name)
 				const hint =
-					!tool || this.sourceKindOf(name) === 'mcp_server'
-						? ''
-						: toolDiscoveryHint(tool.description)
+					!tool || this.sourceKindOf(name) === 'mcp_server' ? '' : toolCatalogueHint(tool)
 				return hint.length > 0 ? `- ${name}: ${hint}` : `- ${name}`
 			})
 			const { shown, more } = capEntries(entries)
@@ -535,7 +533,61 @@ export class ToolManager {
 		const candidates = filter
 			? filter.map((name) => this.getOrThrow(name))
 			: [...this.toolsByName.values()]
-		return candidates.filter((tool) => states.includes(this.availability(tool.name)))
+		const picked = candidates.filter((tool) => states.includes(this.availability(tool.name)))
+		return states.includes('active') ? this.loadedLast(picked) : picked
+	}
+
+	/**
+	 * Put the tools that were loaded on request after the ones that are loaded
+	 * from the start, in the order they were loaded. A load then extends the
+	 * tools array of the previous request instead of reshaping it, so the tools
+	 * the request already had keep their place. It is still a change to the
+	 * tools block, which a provider reads before the system prompt and the
+	 * messages: the request that carries a new tool re-reads those once, and
+	 * only the unchanged start of the tools block is kept. The order comes
+	 * from the receipts in the history, so a compaction or a resume gives the
+	 * same one.
+	 */
+	private loadedLast(tools: ToolDefinition[]): ToolDefinition[] {
+		const order = this.revealOrder()
+		if (order.size === 0) return tools
+		const fixed: ToolDefinition[] = []
+		const loaded: { tool: ToolDefinition; at: number }[] = []
+		for (const tool of tools) {
+			const at =
+				(this.defaultAvailabilityByName.get(tool.name) ?? 'active') === 'active'
+					? undefined
+					: order.get(tool.name)
+			if (at === undefined) fixed.push(tool)
+			else loaded.push({ tool, at })
+		}
+		if (loaded.length === 0) return tools
+		loaded.sort((a, b) => a.at - b.at)
+		return [...fixed, ...loaded.map((entry) => entry.tool)]
+	}
+
+	/** The position at which each loaded-on-request tool first appears in the history. */
+	private revealOrder(): Map<string, number> {
+		const order = new Map<string, number>()
+		const note = (receipts: readonly ToolRevealReceipt[] | undefined) => {
+			for (const receipt of receipts ?? []) {
+				if (order.has(receipt.name)) continue
+				const owner = this.ownerToolsetByName.get(receipt.name)
+				if (
+					!owner ||
+					receipt.sourceId !== owner.source.id ||
+					receipt.sourceKind !== owner.source.kind
+				)
+					continue
+				order.set(receipt.name, order.size)
+			}
+		}
+		const { summary, window } = postCompactionWindow(this.messagesAccessor())
+		note(summary?.revealedTools)
+		for (const message of window) {
+			if (message.role === 'tool' && !message.isError) note(message.revealedTools)
+		}
+		return order
 	}
 
 	// ---- Discovery ----------------------------------------------------------
@@ -737,8 +789,7 @@ Executable tool names, descriptions, and JSON input schemas are attached through
 					// SYSTEM would promote that remote text to host instruction.
 					// Keep the name discoverable here; put its hint in the
 					// request-only, provenance-labelled context below.
-					const hint =
-						this.sourceOf(t.name)?.kind === 'mcp_server' ? '' : toolDiscoveryHint(t.description)
+					const hint = this.sourceOf(t.name)?.kind === 'mcp_server' ? '' : toolCatalogueHint(t)
 					const base = hint.length > 0 ? `- ${t.name}: ${hint}` : `- ${t.name}`
 					return t.loadsWith && t.loadsWith.length > 0
 						? `${base} (loads with ${t.loadsWith.join(', ')})`
@@ -772,7 +823,7 @@ Executable tool names, descriptions, and JSON input schemas are attached through
 		const candidates = this.getByAvailability(['deferred'])
 			.filter((tool) => this.sourceOf(tool.name)?.kind === 'mcp_server')
 			.map((tool) => {
-				const hint = toolDiscoveryHint(tool.description)
+				const hint = toolCatalogueHint(tool)
 				return {
 					name: tool.name,
 					text: hint ? `- ${tool.name}: ${hint}` : `- ${tool.name}`,

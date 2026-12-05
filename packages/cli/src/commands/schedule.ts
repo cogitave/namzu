@@ -23,9 +23,10 @@ export const SCHEDULE_HELP = [
 	'      [--kind agent|script|script+agent] --prompt <text>|--prompt-file <file>',
 	'      [--script <text>|--script-file <file> --shell bash|sh|powershell [--script-timeout 2m]]',
 	'      [--gate <command>|--gate-file <file> [--gate-shell bash|sh] [--gate-timeout 30s]]',
+	'      [--child-provider <id> …]',
 	'      [--folder <dir>] [--unmatched park|deny|allow] [--execution host|sandbox]',
 	'      [--tz <zone>] [--expires <in 7d|at 2026-12-31 17:00>] [--model <provider>/<model>] [--token-budget <n>]',
-	'      [--max-iterations <n>] [--timeout 30m] [--wait-for-provider 10m]',
+	'      [--max-iterations <n>] [--timeout 30m] [--wait-for-provider 10m] [--save-grace 30s]',
 	'      [--approval-ttl 7d] [--keep-sessions 20] [--pause-after-failures 5]',
 	'      [--deliver-to <session>] [--add-dir <dir>] [--notify-summary] [--notify-finished true|false]',
 	'      [--paused] [--yes]',
@@ -36,6 +37,17 @@ export const SCHEDULE_HELP = [
 	'      --no-gate drops the gate, --expires never drops the expiry,',
 	'      --delivery none drops the result delivery',
 	'  confirm <job> [--paused]      Confirm a job on this terminal',
+	'  say <job> <text>              Tell a running job something now; it reads it at its next step. With no run',
+	'      in progress, or a job that reads no messages, it is left as a note for the next run',
+	'  edit <job> --messages off|person|peers   Whether a run reads messages while it works (default person)',
+	'  note <job> <text> [--sticky]  Leave information for the job’s next run (up to 8 notes of 2 KiB;',
+	'      read once by that run, or by every run with --sticky; they grant it no permission)',
+	'  note list <job> | note remove <job> <id>',
+	'  edit <job> ... --pending      While a run is in progress, stage the edit and confirm it when the run ends',
+	'  pending show|apply|drop <job> A staged edit: look at it, confirm it now, or throw it away',
+	'  proposal list|show|accept|reject <job> [<id>]',
+	'      Changes a run of the job suggested for itself; nothing changes until you accept one here,',
+	'      with the ordinary edit and its confirmation',
 	'  list [--json]                 Jobs, next run, last result',
 	'  show <job> [--json]           One job in full, with its recent history',
 	'  history <job> [--limit 20] [--json]',
@@ -73,6 +85,15 @@ export const SCHEDULE_HELP = [
 	'--gate is a command that runs first: the model is called only when it exits',
 	'0 and prints something; otherwise the run is skipped and costs nothing.',
 	'',
+	'--child-provider names a provider besides the job’s own that the run’s helpers',
+	'may use, signed in from the job’s own home. A helper that asks for a provider',
+	'not named there does not start.',
+	'',
+	'--save-grace is how long the run’s helpers (subagents, teammates) still working',
+	'get to commit or write their work once the run is stopping, before they are',
+	'cancelled; default 30s, 0 cancels at once. The run’s turn stops that much',
+	'before --timeout, so the grace sits inside the time limit, not after it.',
+	'',
 	'--browser lets a run drive the browser profile you signed in with',
 	'`namzu browser login <profile> <url>`, on the listed sites only: read opens',
 	'and reads, act also clicks and types, ask waits for you before each change',
@@ -108,15 +129,20 @@ export const scheduleCommand: CommandDef = {
 		const [verb, ...rest] = rawArgs
 		const add = () => import('../schedule/commands/add.js')
 		const list = () => import('../schedule/commands/list.js')
+		const notes = () => import('../schedule/commands/notes.js')
 		const lifecycle = () => import('../schedule/commands/lifecycle.js')
 		const service = () => import('../schedule/commands/service.js')
 		// A job command's `--service <name>` runs it on that service's home.
 		// `byName`: with no `--service` and no `--home`, the job is looked for by name
 		// in this home and in every installed service's home.
-		const onService = async (act: (argv: string[]) => Promise<number>, byName = false) => {
+		const onService = async (
+			act: (argv: string[]) => Promise<number>,
+			byName = false,
+			keywords: readonly string[] = [],
+		) => {
 			let args = rest
 			let found = false
-			const ref = rest[0]
+			const ref = keywords.includes(rest[0] ?? '') && rest.length > 1 ? rest[1] : rest[0]
 			if (
 				byName &&
 				ref !== undefined &&
@@ -156,6 +182,39 @@ export const scheduleCommand: CommandDef = {
 				return onService(async (a) => (await add()).editCommand(ctx, a), true)
 			case 'confirm':
 				return onService(async (a) => (await add()).confirmCommand(ctx, a), true)
+			case 'say':
+				return onService(
+					async (a) => (await import('../schedule/commands/say.js')).sayCommand(ctx, a),
+					true,
+				)
+			case 'note':
+				return onService(async (a) => (await notes()).noteCommand(ctx, a), true, [
+					'list',
+					'remove',
+					'add',
+				])
+			case 'pending':
+				return onService(
+					async (a) =>
+						(await import('../schedule/commands/pending.js')).pendingCommand(
+							ctx,
+							a,
+							(await add()).editCommand,
+						),
+					true,
+					['show', 'apply', 'drop'],
+				)
+			case 'proposal':
+				return onService(
+					async (a) =>
+						(await import('../schedule/commands/proposals.js')).proposalCommand(
+							ctx,
+							a,
+							(await add()).editCommand,
+						),
+					true,
+					['list', 'show', 'accept', 'reject'],
+				)
 			case 'list':
 			case 'ls':
 				return onService(async (a) => (await list()).listCommand(ctx, a))

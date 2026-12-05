@@ -54,7 +54,7 @@ export type DetectionSource =
 	/** A read-only ChatGPT/Codex OAuth envelope owned by the Codex CLI. */
 	| { readonly kind: 'codex-file'; readonly path: string }
 	/** A Google account session owned by Gemini CLI. */
-	| { readonly kind: 'gemini-file'; readonly path: string }
+	| { readonly kind: 'gemini-file'; readonly path: string; readonly expired?: true }
 	/** A Gemini API key Namzu stored after the operator pasted it. */
 	| { readonly kind: 'stored-gemini-key'; readonly path: string }
 	/** An API key a person pasted for this provider and Namzu saved privately. */
@@ -165,7 +165,8 @@ export function signedInSubscriptionProviders(
 	detected: readonly DetectedProvider[],
 ): readonly DetectedProvider[] {
 	return detected.filter((provider) => {
-		if (provider.entry.id === 'google') return provider.source.kind === 'gemini-file'
+		if (provider.entry.id === 'google')
+			return provider.source.kind === 'gemini-file' && !provider.source.expired
 		if (provider.entry.subscriptionLogin === undefined) return false
 		return [provider.source, ...provider.alternatives].some(
 			(source) =>
@@ -451,7 +452,11 @@ export async function discoverProviders(
 						...(projectId ? { projectId } : {}),
 					}
 				}
-				sources.push({ kind: 'gemini-file', path: borrowed.path })
+				sources.push({
+					kind: 'gemini-file',
+					path: borrowed.path,
+					...(borrowed.expired ? { expired: true } : {}),
+				})
 			}
 		}
 		if (id === 'zen' || id === 'zen-go') {

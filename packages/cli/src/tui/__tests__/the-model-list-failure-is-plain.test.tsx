@@ -42,6 +42,7 @@ describe.each([40, 60, 80])('a rejected key at %i columns', (cols) => {
 					onSubmit={vi.fn()}
 					onCancel={vi.fn()}
 					onCredential={vi.fn()}
+					readCachedListing={async () => undefined}
 					describeModels={async () => ({
 						kind: 'failed',
 						reason: RAW,
@@ -81,6 +82,8 @@ describe.each([40, 60, 80])('a local server that is not running at %i columns', 
 					onSubmit={vi.fn()}
 					onCancel={vi.fn()}
 					onCredential={vi.fn()}
+					// Nothing saved: the screen under test is the one with only the failure on it.
+					readCachedListing={async () => undefined}
 					describeModels={async () => ({
 						kind: 'failed',
 						reason: 'ECONNREFUSED',

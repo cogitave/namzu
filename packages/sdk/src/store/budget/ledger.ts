@@ -1,6 +1,7 @@
-import { EMPTY_TOKEN_USAGE } from '../../constants/limits.js'
-import { type TokenUsage, accumulateTokenUsage } from '../../types/common/index.js'
+import { EMPTY_TOKEN_USAGE, ZERO_COST } from '../../constants/limits.js'
+import { type CostInfo, type TokenUsage, accumulateTokenUsage } from '../../types/common/index.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
+import { CostInfoSchema } from '../../types/session/checkpoint.js'
 import type { TurnBudgetBinding } from '../../types/session/turn.js'
 import { entityIdPattern } from '../../utils/id-format.js'
 import { isEntityId } from '../../utils/id.js'
@@ -36,6 +37,9 @@ export interface SessionTokenBudgetAccountSnapshot {
 	turn?: SessionTokenBudgetTurn
 	/** Cumulative own usage, keyed by the bound turn's id; descendants never appear here. */
 	usage: Record<string, TokenUsage>
+	cost?: CostInfo
+	pricedThroughTokens?: number
+	costLimitUsd?: number
 }
 
 export interface SessionTokenBudgetRequestSnapshot {
@@ -76,6 +80,7 @@ export interface SessionTokenBudgetSummary {
 	limit: number
 	ownTokens: number
 	treeTokens: number
+	treeCost?: CostInfo
 	reservedTokens: number
 	/** null means unlimited; unlike Infinity this survives JSON serialization. */
 	remainingTokens: number | null
@@ -154,6 +159,11 @@ function usageValue(value: unknown): TokenUsage {
 		totalTokens: count(source.totalTokens, 'totalTokens'),
 		cachedTokens: count(source.cachedTokens, 'cachedTokens'),
 		cacheWriteTokens: count(source.cacheWriteTokens, 'cacheWriteTokens'),
+		...(source.cacheTokensInPrompt === undefined
+			? {}
+			: {
+					cacheTokensInPrompt: count(source.cacheTokensInPrompt, 'cacheTokensInPrompt'),
+				}),
 		...(source.reasoningTokens === undefined
 			? {}
 			: { reasoningTokens: count(source.reasoningTokens, 'reasoningTokens') }),
@@ -177,6 +187,14 @@ function maxUsage(left: TokenUsage, right: TokenUsage): TokenUsage {
 		totalTokens: Math.max(left.totalTokens, right.totalTokens),
 		cachedTokens: Math.max(left.cachedTokens, right.cachedTokens),
 		cacheWriteTokens: Math.max(left.cacheWriteTokens, right.cacheWriteTokens),
+		...(left.cacheTokensInPrompt === undefined && right.cacheTokensInPrompt === undefined
+			? {}
+			: {
+					cacheTokensInPrompt: Math.max(
+						left.cacheTokensInPrompt ?? 0,
+						right.cacheTokensInPrompt ?? 0,
+					),
+				}),
 		...(left.reasoningTokens === undefined && right.reasoningTokens === undefined
 			? {}
 			: { reasoningTokens: Math.max(left.reasoningTokens ?? 0, right.reasoningTokens ?? 0) }),
@@ -252,6 +270,15 @@ export function validateSessionTokenBudgetSnapshot(value: unknown): SessionToken
 			settled: account.settled,
 			...(turn === undefined ? {} : { turn }),
 			usage,
+			...(account.costLimitUsd === undefined
+				? {}
+				: { costLimitUsd: CostInfoSchema.shape.totalCost.parse(account.costLimitUsd) }),
+			...(account.cost === undefined
+				? {}
+				: {
+						cost: CostInfoSchema.parse(account.cost),
+						pricedThroughTokens: count(account.pricedThroughTokens, 'pricedThroughTokens'),
+					}),
 		}
 	})
 	const byId = new Map(accounts.map((account) => [account.id, account]))
@@ -504,6 +531,68 @@ export class SessionTokenBudget {
 	get treeTokens(): number {
 		return this.totals(this.node).tree
 	}
+	/** Dollar ceiling of this turn, inherited by requests in its descendants. */
+	setCostLimit(limit: number | undefined): void {
+		if (limit === undefined || limit <= 0 || this.node.costLimitUsd === limit) return
+		this.node.costLimitUsd = limit
+		this.persist()
+	}
+
+	ancestorCostStop(): 'cost_limit' | 'cost_unmeasurable' | undefined {
+		let parentId = this.node.parentId
+		while (parentId !== undefined) {
+			const parent = this.requireAccount(parentId)
+			if (parent.costLimitUsd !== undefined) {
+				const spend = this.costOfAccounts(this.descendants(parent))
+				if (spend.totalCost >= parent.costLimitUsd) return 'cost_limit'
+				if (spend.unpricedTokens > 0) return 'cost_unmeasurable'
+			}
+			parentId = parent.parentId
+		}
+		return undefined
+	}
+
+	get treeCost(): CostInfo | undefined {
+		const ids = this.descendants(this.node)
+		return ids.size > 1 ? this.costOfAccounts(ids) : undefined
+	}
+
+	private costOfAccounts(ids: ReadonlySet<string>): CostInfo {
+		const total = { ...ZERO_COST }
+		for (const id of ids) {
+			const account = this.requireAccount(id)
+			const cost = account.cost ?? ZERO_COST
+			total.totalCost += cost.totalCost
+			total.cacheDiscount += cost.cacheDiscount
+			total.unpricedTokens += cost.unpricedTokens
+			if (cost.includedTokens !== undefined) {
+				total.includedTokens = (total.includedTokens ?? 0) + cost.includedTokens
+			}
+			if (!this.hasRequest(account)) {
+				const ownTokens = Object.values(account.usage).reduce(
+					(sum, usage) => sum + usage.totalTokens,
+					0,
+				)
+				total.unpricedTokens += Math.max(0, ownTokens - (account.pricedThroughTokens ?? 0))
+			}
+		}
+		return total
+	}
+
+	get recordedCost(): { cost: CostInfo; tokens: number } | undefined {
+		const { cost, pricedThroughTokens } = this.node
+		return cost && pricedThroughTokens !== undefined
+			? { cost, tokens: pricedThroughTokens }
+			: undefined
+	}
+
+	recordCost(cost: CostInfo, accountedTokens: number): void {
+		if (accountedTokens < (this.node.pricedThroughTokens ?? 0)) return
+		this.node.cost = { ...cost }
+		this.node.pricedThroughTokens = accountedTokens
+		this.persist()
+	}
+
 	/** This account's request is still awaiting its final receipt; descendants are independent. */
 	get hasInFlightRequest(): boolean {
 		return this.hasRequest(this.node)
@@ -724,7 +813,9 @@ export class SessionTokenBudget {
 	summary(): SessionTokenBudgetSummary {
 		const totals = this.totals(this.node)
 		const descendants = this.descendants(this.node)
+		const treeCost = descendants.size > 1 ? this.costOfAccounts(descendants) : undefined
 		return {
+			...(treeCost ? { treeCost } : {}),
 			limit: this.limit,
 			ownTokens: totals.own,
 			treeTokens: totals.tree,

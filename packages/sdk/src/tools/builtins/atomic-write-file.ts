@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, realpathSync } from 'node:fs'
-import { type FileHandle, mkdir, open, realpath, rename, stat, unlink } from 'node:fs/promises'
+import { constants, lstatSync, realpathSync } from 'node:fs'
+import {
+	type FileHandle,
+	access,
+	mkdir,
+	open,
+	realpath,
+	rename,
+	stat,
+	unlink,
+} from 'node:fs/promises'
 import nodePath, { basename, dirname, join, sep } from 'node:path'
 
 /** A write refused because its path runs through a symbolic link or out of its root. */
@@ -71,6 +80,25 @@ function assertNoLinkBelow(anchor: string, file: string): void {
 	}
 }
 
+async function writableMode(filePath: string): Promise<number | undefined> {
+	const existing = await stat(filePath).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== 'ENOENT') throw error
+		return undefined
+	})
+	if (existing === undefined) return undefined
+
+	const mode = existing.mode & 0o7777
+	// A privileged process can pass W_OK even when every write bit is clear.
+	if ((mode & 0o222) === 0) {
+		throw Object.assign(new Error(`EACCES: permission denied, file is read-only: ${filePath}`), {
+			code: 'EACCES',
+			path: filePath,
+		})
+	}
+	await access(filePath, constants.W_OK)
+	return mode
+}
+
 /**
  * Commit a complete file body without exposing a truncated destination.
  *
@@ -92,12 +120,20 @@ export async function atomicWriteFile(
 	if (anchor !== undefined) assertNoLinkBelow(anchor, requestedPath)
 	const filePath =
 		anchor === undefined ? await realpath(requestedPath).catch(() => requestedPath) : requestedPath
+	return atomicWriteResolvedFile(filePath, content, hooks)
+}
+
+/** Commit at a path already resolved by the caller's containment policy. */
+export async function atomicWriteResolvedFile(
+	filePath: string,
+	content: string | Buffer,
+	hooks: AtomicWriteOptions = {},
+): Promise<void> {
 	const directory = dirname(filePath)
+	const existingMode = await writableMode(filePath)
 	await mkdir(directory, { recursive: true })
 
-	const existingMode = await stat(filePath)
-		.then((value) => value.mode)
-		.catch(() => undefined)
+	const preservedMode = hooks.mode === undefined ? existingMode : undefined
 	const tempPath = join(
 		directory,
 		`.${basename(filePath)}.namzu-${process.pid}-${randomUUID()}.tmp`,
@@ -106,13 +142,19 @@ export async function atomicWriteFile(
 	let committed = false
 
 	try {
-		handle = await open(tempPath, 'wx', hooks.mode ?? existingMode ?? 0o666)
+		handle = await open(tempPath, 'wx', preservedMode === undefined ? (hooks.mode ?? 0o666) : 0o600)
 		await handle.writeFile(content, 'utf-8')
+		// Creation applies the umask. Set the retained bits after writing, which
+		// can clear special mode bits on some filesystems.
+		if (preservedMode !== undefined) await handle.chmod(preservedMode)
 		await handle.sync()
 		await handle.close()
 		handle = undefined
 		await hooks.beforeCommit?.()
-		if (anchor !== undefined) assertNoLinkBelow(anchor, filePath)
+		if (hooks.refuseLinksBelow !== undefined) assertNoLinkBelow(hooks.refuseLinksBelow, filePath)
+		if ((await writableMode(filePath)) !== existingMode) {
+			throw new Error(`File permissions changed before the write could commit: ${filePath}`)
+		}
 		await rename(tempPath, filePath)
 		committed = true
 		await syncDirectory(directory)

@@ -1894,6 +1894,9 @@ async function spawnDockerSandbox(
 		 * `fetch`.
 		 */
 		async readFile(path: string, options?: SandboxReadFileOptions): Promise<Buffer> {
+			if (options?.maxBytes !== undefined) {
+				throw new Error('readFile: this backend cannot enforce maxBytes')
+			}
 			assertActive()
 			if (options?.offset !== undefined || options?.length !== undefined) {
 				throw new Error(

@@ -22,7 +22,7 @@ Later text wins where two files disagree, so the order is the override rule. A s
    - every `*.md` under its `.namzu/rules/` (sub-folders included), sorted by path;
    - its `AGENTS.local.md`, for notes that are yours alone. Keep it out of version control with a `.gitignore` line (`AGENTS.local.md`); Namzu never writes to your `.gitignore`.
 
-The search stops at the repository root (the first directory holding a `.git`). With no repository above the working folder, only that folder is read. Instructions in a folder below the working directory are picked up when a file there is read, written or edited.
+The search stops at the repository root (the nearest directory with valid Git metadata). With no repository above the working folder, only that folder is read. Instructions in a folder below the working directory are picked up when a file there is read, written or edited.
 
 `/context` lists these files under Memory files, and `/init` names the ones that exist before it proposes edits.
 

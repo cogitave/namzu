@@ -100,7 +100,7 @@ export const costCommand: CommandDef = {
 			if (parsed.json) {
 				createFormatter('json', { quiet: false }).print(report)
 			} else if (ctx.formatter.name === 'text') {
-				ctx.formatter.print({ text: renderSpend(report) })
+				ctx.formatter.print({ text: renderSpend(report, process.stdout.columns) })
 			} else {
 				ctx.formatter.print(report)
 			}

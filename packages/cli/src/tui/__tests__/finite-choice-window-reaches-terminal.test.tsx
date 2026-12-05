@@ -151,7 +151,11 @@ it('pages to model boundaries while keeping the absolute id visible and selectab
 	mounted.push(screen)
 
 	screen.press('\r')
+	// The model step opens with its title while the listing is still on its way
+	// ("Asking … what it has…"); keys pressed then move nothing, and the cursor
+	// starts over when the listing lands. Wait for the count it brings.
 	await waitUntil(screen, () => viewport(screen).includes('Choose a model'))
+	await waitUntil(screen, () => viewport(screen).includes('/31'))
 	screen.press('\x1b[6~')
 	screen.press('\x1b[6~')
 	screen.press('\x1b[F')

@@ -807,7 +807,13 @@ function parseCacheMiss(raw: RawCacheDiagnostics | null | undefined): CacheMiss 
 /** Frames of one request are cumulative: the larger of each count is the request's own. */
 function highWater(current: TokenUsage | undefined, next: TokenUsage): TokenUsage {
 	if (!current) return next
-	const promptTokens = Math.max(current.promptTokens, next.promptTokens)
+	const cachedTokens = Math.max(current.cachedTokens, next.cachedTokens)
+	const cacheWriteTokens = Math.max(current.cacheWriteTokens, next.cacheWriteTokens)
+	const freshTokens = Math.max(
+		current.promptTokens - current.cachedTokens - current.cacheWriteTokens,
+		next.promptTokens - next.cachedTokens - next.cacheWriteTokens,
+	)
+	const promptTokens = freshTokens + cachedTokens + cacheWriteTokens
 	const completionTokens = Math.max(current.completionTokens, next.completionTokens)
 	const reasoning = Math.max(current.reasoningTokens ?? 0, next.reasoningTokens ?? 0)
 	const searches = Math.max(current.webSearchRequests ?? 0, next.webSearchRequests ?? 0)
@@ -817,9 +823,9 @@ function highWater(current: TokenUsage | undefined, next: TokenUsage): TokenUsag
 		promptTokens,
 		completionTokens,
 		totalTokens: promptTokens + completionTokens,
-		cachedTokens: Math.max(current.cachedTokens, next.cachedTokens),
-		cacheWriteTokens: Math.max(current.cacheWriteTokens, next.cacheWriteTokens),
-		fullPromptTokens: Math.max(current.fullPromptTokens ?? 0, next.fullPromptTokens ?? 0),
+		cachedTokens,
+		cacheWriteTokens,
+		cacheTokensInPrompt: cachedTokens + cacheWriteTokens,
 		...(current.reasoningTokens !== undefined || next.reasoningTokens !== undefined
 			? { reasoningTokens: reasoning }
 			: {}),
@@ -842,6 +848,8 @@ function addUsage(base: TokenUsage | undefined, request: TokenUsage): TokenUsage
 		totalTokens: base.totalTokens + request.totalTokens,
 		cachedTokens: base.cachedTokens + request.cachedTokens,
 		cacheWriteTokens: base.cacheWriteTokens + request.cacheWriteTokens,
+		cacheTokensInPrompt: (base.cacheTokensInPrompt ?? 0) + (request.cacheTokensInPrompt ?? 0),
+		cacheWriteTtlTokens: { oneHour: oneHourWrites(base) + oneHourWrites(request) },
 		...(base.reasoningTokens !== undefined || request.reasoningTokens !== undefined
 			? { reasoningTokens: (base.reasoningTokens ?? 0) + (request.reasoningTokens ?? 0) }
 			: {}),
@@ -849,6 +857,11 @@ function addUsage(base: TokenUsage | undefined, request: TokenUsage): TokenUsage
 			? { webSearchRequests: (base.webSearchRequests ?? 0) + (request.webSearchRequests ?? 0) }
 			: {}),
 	}
+}
+
+function oneHourWrites(usage: TokenUsage): number {
+	if (usage.cacheWriteTtlTokens) return usage.cacheWriteTtlTokens.oneHour ?? 0
+	return usage.cacheTtlMs === ONE_HOUR_MS ? usage.cacheWriteTokens : 0
 }
 
 function emptyUsage(): TokenUsage {
@@ -885,20 +898,18 @@ function parseUsage(
 					: requestedTtl === '1h'
 						? ONE_HOUR_MS
 						: FIVE_MINUTES_MS
-	const input = raw.input_tokens ?? 0
+	const cached = raw.cache_read_input_tokens ?? 0
+	const written = raw.cache_creation_input_tokens ?? 0
+	const input = (raw.input_tokens ?? 0) + cached + written
 	const output = raw.output_tokens ?? 0
 	const thinking = raw.output_tokens_details?.thinking_tokens
 	return {
 		promptTokens: input,
 		completionTokens: output,
 		totalTokens: input + output,
-		cachedTokens: raw.cache_read_input_tokens ?? 0,
-		cacheWriteTokens: raw.cache_creation_input_tokens ?? 0,
-		// `input_tokens` is only what came after the last cache breakpoint: a
-		// warm turn reports 2-4 of them beside tens of thousands of cache reads
-		// and writes. The context the model was given is all three.
-		fullPromptTokens:
-			input + (raw.cache_read_input_tokens ?? 0) + (raw.cache_creation_input_tokens ?? 0),
+		cachedTokens: cached,
+		cacheWriteTokens: written,
+		cacheTokensInPrompt: cached + written,
 		// Only when reported. Defaulting to 0 would say "this turn did no
 		// thinking" about every turn on every driver that stays silent, and
 		// about every streamed event before the last one.
@@ -1517,7 +1528,14 @@ export class AnthropicProvider implements LLMProvider {
 			diagnostics?: RawCacheDiagnostics | null,
 		): TokenUsage => {
 			current = highWater(current, parseUsage(raw, ttl, requestedSpeed, diagnostics))
-			return addUsage(spent, current)
+			const usage = addUsage(spent, current)
+			const direct =
+				this.config.compatibleEndpoint !== true && isVendorEndpoint(this.config.baseURL)
+			if (direct) {
+				return { ...usage, billingRoute: this.config.authToken ? 'subscription' : 'api' }
+			}
+			const { inferenceGeo: _geo, ...managed } = usage
+			return managed
 		}
 		let messageId = ''
 		let responseId = ''
@@ -2144,6 +2162,16 @@ export const OFFLINE_MODEL_CATALOGUE: readonly ModelInfo[] = [
 		contextWindow: 1_000_000,
 		inputPrice: 5.0,
 		outputPrice: 25.0,
+		supportsToolUse: true,
+		supportsStreaming: true,
+	},
+	{
+		id: 'claude-haiku-5-5',
+		name: 'Claude Haiku 5.5',
+		contextWindow: 1_000_000,
+		maxOutputTokens: 128_000,
+		inputPrice: 0.1,
+		outputPrice: 0.5,
 		supportsToolUse: true,
 		supportsStreaming: true,
 	},

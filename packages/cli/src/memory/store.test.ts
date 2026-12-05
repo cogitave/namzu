@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { git } from '../__fixtures__/git-repo.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -88,8 +89,8 @@ describe('project memory', () => {
 	it('shares checkout memory across packages without creating package-local state', () => {
 		const root = join(home, 'checkout')
 		const nested = join(root, 'packages', 'cli')
-		mkdirSync(join(root, '.git'), { recursive: true })
 		mkdirSync(nested, { recursive: true })
+		git(root, 'init', '-q')
 		const path = appendMemory('one checkout memory', { scope: 'project', cwd: nested, home })
 		expect(path).toBe(join(root, '.namzu', 'MEMORY.md'))
 		expect(readMemory(home, nested).project).toBe('- one checkout memory')
@@ -100,8 +101,8 @@ describe('project memory', () => {
 	it.each(['- existing package fact\n', ''])('preserves an existing package memory: %j', (text) => {
 		const root = join(home, 'checkout')
 		const nested = join(root, 'packages', 'cli')
-		mkdirSync(join(root, '.git'), { recursive: true })
 		mkdirSync(join(nested, '.namzu'), { recursive: true })
+		git(root, 'init', '-q')
 		writeFileSync(join(nested, '.namzu', 'MEMORY.md'), text)
 		appendMemory('root fact', { scope: 'project', cwd: root, home })
 		expect(readMemory(home, nested).project).toBe(text.trim() || null)

@@ -1358,6 +1358,13 @@ export interface ToolDefinition<TInput = unknown> extends ToolPresentation<TInpu
 	 */
 	loadsWith?: readonly string[]
 	/**
+	 * One line, at most 100 characters, that says what a deferred tool is for
+	 * and when to use it. The catalogue of deferred tools shows it in place of
+	 * the first sentence of `description`, which can be cut before the part
+	 * that says when to use the tool. Longer text is cut at 100 characters.
+	 */
+	discoveryHint?: string
+	/**
 	 * A refusal that needs no person's answer: the call cannot run as it stands,
 	 * and the tool can already tell.
 	 *

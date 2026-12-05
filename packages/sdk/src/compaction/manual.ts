@@ -1,5 +1,5 @@
 import type { CompactionConfig } from '../config/runtime.js'
-import { EMPTY_TOKEN_USAGE } from '../constants/limits.js'
+import { CHARS_PER_TOKEN, EMPTY_TOKEN_USAGE } from '../constants/limits.js'
 import { resolveStreamIdleTimeoutMs } from '../provider/idle-timeout.js'
 import { isOperatorUserMessage } from '../runtime/query/steering.js'
 import { type TokenUsage, accumulateTokenUsage } from '../types/common/index.js'
@@ -31,10 +31,18 @@ import {
 	summarizeWithModel,
 } from './model-summary.js'
 import { planCompaction } from './plan.js'
-import { carriedWorkingCommands, recordRestorable, renderRestoredContext } from './restore.js'
+import { type PreparedSpend, claimPrepared, precomputeStoreFor } from './precompute.js'
+import {
+	carriedWorkingCommands,
+	collectToolsUsed,
+	keptInstructionFiles,
+	recordRestorable,
+	renderRestoredContext,
+} from './restore.js'
+import { fitRetainedImages } from './retained-images.js'
 import { findRetainedIndices } from './retention.js'
 import { buildCompactionMessage, collectRevealedTools, isCompactionMessage } from './summary.js'
-import { estimateMessagesTokens } from './token-estimate.js'
+import { estimateMessagesTokensForModel } from './token-estimate.js'
 import { type CompactionVerificationOptions, buildVerifiedSummary } from './verifier.js'
 
 /**
@@ -59,13 +67,17 @@ export interface CompactionResult {
 	/** The summary that replaced them, as it appears in `messages`. */
 	readonly summary: Message
 	/**
-	 * Tokens spent by this host-triggered pass's optional verifier call.
+	 * Tokens spent by this host-triggered pass: its optional verifier call and any
+	 * summary prepared ahead (see `precompute.ts`) that this pass used, refused or
+	 * stopped.
 	 *
 	 * A zero record means no verifier model call ran. The manual path has no
 	 * `TurnRecorder` to account for side-channel usage, so returning it is the
 	 * only way a host can include that real provider work in its own ledger.
 	 */
 	readonly usage: TokenUsage
+	/** True when the summary was written ahead of time (see `precompute.ts`) and installed at once. */
+	readonly precomputed?: boolean
 }
 
 export interface CompactNowInput extends CompactionVerificationOptions {
@@ -85,6 +97,14 @@ export interface CompactNowInput extends CompactionVerificationOptions {
 	 * model at the originals ({@link COMPACTION_RECOVERY_NOTE}). Absent adds none.
 	 */
 	readonly recoveryNote?: string
+	/** The file the full conversation is stored in, when the host has one; the summary says where exact text can be found. */
+	readonly sessionFile?: string
+	/**
+	 * Close the summary with the wording that lets the model ask when something
+	 * is unclear, instead of telling it to continue directly. Absent or false,
+	 * it continues directly. See {@link COMPACTION_RESUME_NOTE_MAY_ASK}.
+	 */
+	readonly askWhenUnclear?: boolean
 	/** Text the host wants carried across, such as where its plan file is; added to the restored context. */
 	readonly restoreNote?: string
 	/**
@@ -101,6 +121,14 @@ export interface CompactNowInput extends CompactionVerificationOptions {
 	 * `instructions`. Absent, no hook runs.
 	 */
 	readonly hooks?: ManualCompactionHooks
+	/**
+	 * Use the summary prepared ahead for this session when it is still valid.
+	 * The prepared one in flight is waited for. `only` makes a refusal a no-op
+	 * (`null`) instead of writing a fresh summary: for a host that wants the
+	 * instant swap or nothing. Absent, a prepared summary is neither used nor
+	 * left running (the caller stops it).
+	 */
+	readonly prepared?: { readonly sessionId: string; readonly only?: boolean }
 }
 
 /** The model-written summary of `span` for a host-triggered pass, if one can be had. */
@@ -143,7 +171,7 @@ async function beforePass(
 			reason: 'manual',
 			trigger: hooks.trigger === 'idle' ? 'auto' : 'manual',
 			instructions: hooks.trigger === 'idle' ? null : input.instructions?.trim() || null,
-			tokensBefore: estimateMessagesTokens(input.messages),
+			tokensBefore: estimateMessagesTokensForModel(input.messages, input.model),
 			contextWindowTokens: windowTokens,
 		},
 	)
@@ -175,8 +203,8 @@ async function afterPass(
 				compaction: {
 					reason: 'manual',
 					trigger: hooks.trigger === 'idle' ? 'auto' : 'manual',
-					tokensBefore: estimateMessagesTokens(input.messages),
-					tokensAfter: estimateMessagesTokens(result.messages),
+					tokensBefore: estimateMessagesTokensForModel(input.messages, input.model),
+					tokensAfter: estimateMessagesTokensForModel(result.messages, input.model),
 					contextWindowTokens: windowTokens,
 					...postCompactSummary(messageText(result.summary.content)),
 				},
@@ -231,6 +259,8 @@ function splice(
 	recentMessages: readonly Message[],
 	recoveryNote?: string,
 	cut: readonly Message[] = [],
+	sessionFile?: string,
+	askWhenUnclear?: boolean,
 ): { messages: Message[]; summary: Message } {
 	// A host-triggered pass has no turn-scoped WorkingStateManager to carry the
 	// summary into a later query. Pin this summary itself: until a future turn
@@ -239,7 +269,12 @@ function splice(
 	// `cut` is every message the pass read: the tools it loaded are still loaded
 	// once the messages that loaded them are gone.
 	const summary = {
-		...buildCompactionMessage(summaryBody, recoveryNote, collectRevealedTools(cut)),
+		...buildCompactionMessage(summaryBody, recoveryNote, collectRevealedTools(cut), {
+			keptTail: retainedOlder.length + recentMessages.length > 0,
+			toolsUsed: collectToolsUsed(cut),
+			...(sessionFile ? { sessionFile } : {}),
+			...(askWhenUnclear ? { askWhenUnclear } : {}),
+		}),
 		retain: true,
 	}
 	return { messages: [...preservedSystem, summary, ...retainedOlder, ...recentMessages], summary }
@@ -251,6 +286,7 @@ function withRestoredContext(
 	manager: WorkingStateManager,
 	input: CompactNowInput,
 	kept: readonly Message[],
+	cut: readonly Message[],
 ): string {
 	const window = resolveContextWindow(
 		input.contextWindowTokens ?? input.config.contextWindowTokens,
@@ -260,6 +296,8 @@ function withRestoredContext(
 		contextWindowTokens: window.tokens,
 		// Instructions already whole in what the pass keeps are not put back twice.
 		wholeSkills: handledSkillNames(kept),
+		toolsUsed: collectToolsUsed(cut),
+		instructionFiles: keptInstructionFiles(kept),
 		...(input.restoreNote ? { hostNote: input.restoreNote } : {}),
 	})
 	return restored ? `${body}\n\n${restored}` : body
@@ -349,6 +387,7 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 		config: input.config,
 		contextWindowTokens: window.tokens,
 		estimatedTokens: window.tokens,
+		...(input.model ? { model: input.model } : {}),
 		force: true,
 		allowNoSystemFloor: true,
 		skipToolResultClear: true,
@@ -356,12 +395,12 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 	if (plan.kind !== 'plan') return null
 
 	const retained = findRetainedIndices(input.messages)
-	const retainedOlder = plan.olderMessages.filter((_, offset) =>
-		retained.has(plan.systemMessages.length + offset),
-	)
+	const retainedOlderOf = (older: readonly Message[], floor: number): Message[] =>
+		older.filter((_, offset) => retained.has(floor + offset))
+	const retainedOlderPlanned = retainedOlderOf(plan.olderMessages, plan.systemMessages.length)
 	const preservedSystem = preservedSystemFloor(plan.systemMessages)
 	const projectedLength =
-		preservedSystem.length + 1 + retainedOlder.length + plan.recentMessages.length
+		preservedSystem.length + 1 + retainedOlderPlanned.length + plan.recentMessages.length
 	// Decide before building a summary (and before a possible verifier call).
 	// A pinned older message remains verbatim, so replacing one removable
 	// message with one summary has shed nothing and must be reported as a no-op.
@@ -371,24 +410,84 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 	if (hooked === 'cancelled') return null
 	const hookInstructions = hooked.instructions
 
-	const manager = new WorkingStateManager(input.config)
-	populateWorkingState(manager, plan.olderMessages, input.config)
 	let usage: TokenUsage = { ...EMPTY_TOKEN_USAGE }
 	const onUsage = (reported: TokenUsage) => {
 		usage = accumulateTokenUsage(usage, reported)
 	}
+	// A summary prepared ahead stands in for the one written here when it still
+	// describes the start of the history; what came after stays verbatim.
+	let olderMessages = plan.olderMessages
+	let recentMessages = plan.recentMessages
+	let retainedOlder = retainedOlderPlanned
+	let preparedBody: string | undefined
+	// What the prepared summary cost is in `usage` once the pass produces a result;
+	// a pass that ends without one leaves it with the session for the next to book.
+	let claimedSpend: readonly PreparedSpend[] = []
+	const keepSpend = (): void => {
+		if (input.prepared) precomputeStoreFor(input.prepared.sessionId).addUnbooked(claimedSpend)
+	}
+	if (input.prepared) {
+		const claimed = await claimPrepared(
+			precomputeStoreFor(input.prepared.sessionId),
+			input.messages,
+			{
+				floorLength: plan.systemMessages.length,
+				hookInstructions,
+				awaitPending: true,
+				// The swap must leave the history smaller than it is.
+				limitTokens: estimateMessagesTokensForModel(input.messages, input.model),
+				// Only a window the host stated: the one resolved here may not know the
+				// provider's own figure the summary was sized for, and a guess must not
+				// refuse a summary that is still good.
+				...(input.contextWindowTokens !== undefined
+					? { windowTokens: input.contextWindowTokens }
+					: {}),
+				tokensAfterSwap: (keepStart, summary) =>
+					estimateMessagesTokensForModel(
+						input.messages.slice(0, plan.systemMessages.length),
+						input.model,
+					) +
+					estimateMessagesTokensForModel(input.messages.slice(keepStart), input.model) +
+					Math.ceil(summary.length / CHARS_PER_TOKEN),
+			},
+		)
+		claimedSpend = claimed.spend
+		for (const { usage: spent } of claimed.spend) onUsage(spent)
+		if (claimed.ok) {
+			olderMessages = input.messages.slice(plan.systemMessages.length, claimed.keepStart)
+			recentMessages = input.messages.slice(claimed.keepStart)
+			retainedOlder = retainedOlderOf(olderMessages, plan.systemMessages.length)
+			preparedBody = claimed.summary
+		} else if (input.prepared.only) {
+			keepSpend()
+			return null
+		}
+	}
+	if (
+		preparedBody !== undefined &&
+		input.messages.length -
+			(preservedSystem.length + 1 + retainedOlder.length + recentMessages.length) <
+			1
+	) {
+		keepSpend()
+		return null
+	}
+
+	const manager = new WorkingStateManager(input.config)
+	populateWorkingState(manager, olderMessages, input.config)
 	const body =
+		preparedBody ??
 		(await modelWrittenBody(
 			input,
 			manager,
-			plan.olderMessages,
+			olderMessages,
 			plan.systemMessages,
 			onUsage,
 			hookInstructions,
 		)) ??
 		(await buildVerifiedSummary(
 			manager,
-			[...plan.olderMessages],
+			[...olderMessages],
 			input.provider,
 			input.config,
 			onUsage,
@@ -403,21 +502,36 @@ export async function compactNow(input: CompactNowInput): Promise<CompactionResu
 
 	const { messages, summary } = splice(
 		preservedSystem,
-		withRestoredContext(body, manager, input, [
-			...preservedSystem,
-			...retainedOlder,
-			...plan.recentMessages,
-		]),
+		withRestoredContext(
+			body,
+			manager,
+			input,
+			[...preservedSystem, ...retainedOlder, ...recentMessages],
+			input.messages,
+		),
 		retainedOlder,
-		plan.recentMessages,
+		recentMessages,
 		input.recoveryNote,
 		input.messages,
+		input.sessionFile,
+		input.askWhenUnclear,
 	)
 	const published = await publishManualCompaction(input, {
-		messages,
+		messages: fitRetainedImages(
+			messages,
+			Math.floor(window.tokens * input.config.resetThreshold),
+			input.model,
+			input.config.keepRecentTokens === undefined
+				? undefined
+				: {
+						start: preservedSystem.length + 1 + retainedOlder.length,
+						tokens: input.config.keepRecentTokens,
+					},
+		),
 		shed: input.messages.length - messages.length,
 		summary,
 		usage,
+		...(preparedBody !== undefined ? { precomputed: true } : {}),
 	})
 	await afterPass(input, published, window.tokens)
 	return published
@@ -523,13 +637,21 @@ export async function compactRegion(input: CompactRegionInput): Promise<Compacti
 	// replaced outside a turn, so its only surviving account is pinned.
 	const summary = {
 		...buildCompactionMessage(
-			withRestoredContext(body, manager, input, [
-				...messages.slice(0, start),
-				...retainedSelected,
-				...messages.slice(end),
-			]),
+			withRestoredContext(
+				body,
+				manager,
+				input,
+				[...messages.slice(0, start), ...retainedSelected, ...messages.slice(end)],
+				messages,
+			),
 			input.recoveryNote,
 			collectRevealedTools(messages),
+			{
+				keptTail: retainedSelected.length + (messages.length - end) > 0,
+				toolsUsed: collectToolsUsed(messages),
+				...(input.sessionFile ? { sessionFile: input.sessionFile } : {}),
+				...(input.askWhenUnclear ? { askWhenUnclear: true } : {}),
+			},
 		),
 		retain: true,
 	}

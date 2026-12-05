@@ -1,7 +1,10 @@
+import { isTurnInProgressError } from '@namzu/sdk'
+import { UserConfigWriteError } from '../config/user-config.js'
 import {
 	installWasReplaced,
 	replacedInstallLine,
 } from '../integrations/auto-update/replaced-install.js'
+import { CredentialStoreError } from '../integrations/providers/credential-store.js'
 import { StateFileBusyError, StateFileUnreadableError } from '../integrations/state/state-file.js'
 import { homePath } from './person-terms.js'
 import { debugRequested } from './plain-interruption.js'
@@ -34,7 +37,6 @@ export function explainFailure(
 	// A file of this install that a newer version removed: the one line, not a "missing file".
 	if (installWasReplaced({ error: err })) return replacedInstallLine()
 	const code = codeOf(err)
-	const name = err instanceof Error ? err.name : ''
 	let cause: string | undefined
 	const lockPath = memoryLockPath(err)
 	if (lockPath !== undefined) {
@@ -47,13 +49,28 @@ export function explainFailure(
 		cause = 'A file Namzu needs is missing.'
 	} else if (code === 'EROFS') {
 		cause = 'The folder is read-only.'
-	} else if (name === 'TurnInProgressError') {
-		cause = 'Another reply is still running in this conversation.'
-	} else if (name === 'AbortError') {
+	} else if (isTurnInProgressError(err)) {
+		switch (err.state) {
+			case 'running':
+				cause = 'Another reply is still running in this conversation.'
+				break
+			case 'paused':
+				cause = 'A reply is paused. Resume it with /resume, or close it with /abandon.'
+				break
+			case 'interrupted':
+				cause =
+					'The previous reply was interrupted. Resume it with /resume, or close it with /abandon.'
+				break
+		}
+	} else if (err instanceof Error && err.name === 'AbortError') {
 		cause = 'It was stopped.'
 	}
 	if (cause) return `${couldNot} ${cause}`
 	if (err instanceof StartupRefusal) return `${couldNot} ${err.message}`
+	// A settings file Windows would not let Namzu make private or replace: the reason and the step.
+	if (err instanceof UserConfigWriteError) return `${couldNot} ${err.sentence(homePath)}`
+	if (err instanceof CredentialStoreError)
+		return `${couldNot} Namzu could not confirm that the file is private to your account, so it did not write it${err.transient ? '; Windows did not answer, so try again in a moment' : '; another account has access that Namzu cannot remove'}. Details: ${homePath(err.message)}${/[.!?]$/.test(err.message) ? '' : '.'}`
 	// A state file that was refused, not replaced: where its copies are is the whole point.
 	if (err instanceof StateFileUnreadableError || err instanceof StateFileBusyError)
 		return `${couldNot} ${err.sentence(homePath)}`

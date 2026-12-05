@@ -7,6 +7,7 @@ import type {
 	ProviderCapabilities,
 	ProviderRoute,
 	ReasoningEffort,
+	RequestWireShape,
 	StreamChunk,
 	TokenUsage,
 } from '@namzu/sdk'
@@ -264,6 +265,8 @@ export function toCodexInput(
 	messages: ChatCompletionParams['messages'],
 	targetRoute: ProviderRoute,
 	openingSystemRun = messages.findIndex((message) => message.role !== 'system'),
+	/** The role a system message after the opening run is sent as. */
+	laterSystemRole: 'developer' | 'user' = 'developer',
 ): ResponseInputItem[] {
 	const input: ResponseInputItem[] = []
 	const opening = openingSystemRun < 0 ? messages.length : openingSystemRun
@@ -271,7 +274,7 @@ export function toCodexInput(
 		if (message.role === 'system') {
 			// The opening run is `instructions`; a later one keeps its place.
 			if (at >= opening && message.content) {
-				input.push({ type: 'message', role: 'developer', content: message.content })
+				input.push({ type: 'message', role: laterSystemRole, content: message.content })
 			}
 			continue
 		}
@@ -315,7 +318,7 @@ export function toCodexInput(
 	return input
 }
 
-export function toCodexTools(params: ChatCompletionParams): Tool[] | undefined {
+export function toCodexTools(params: ChatCompletionParams, apiKey = false): Tool[] | undefined {
 	const tools: Tool[] = (params.tools ?? []).map((tool) => ({
 		type: 'function',
 		name: tool.function.name,
@@ -338,9 +341,10 @@ export function toCodexTools(params: ChatCompletionParams): Tool[] | undefined {
 		if (params.webSearch.mode !== 'live' && params.webSearch.mode !== 'cached')
 			throw new Error('Invalid web search mode.')
 		// The subscription wire supports this field; the installed API SDK's Tool type predates it.
-		const hosted: Tool & { external_web_access: boolean } = {
+		const hosted: Tool & { external_web_access?: boolean } = {
 			type: 'web_search',
-			external_web_access: params.webSearch.mode === 'live',
+			// The public API takes the plain tool; the access switch is a subscription-wire field.
+			...(apiKey ? {} : { external_web_access: params.webSearch.mode === 'live' }),
 		}
 		tools.push(hosted)
 	}
@@ -356,6 +360,8 @@ function responseUsage(
 	},
 	servedTier?: unknown,
 	requestedSpeed?: InferenceSpeed,
+	requestShape?: RequestWireShape,
+	apiKey = false,
 ): TokenUsage {
 	const promptTokens = usage.input_tokens ?? 0
 	const completionTokens = usage.output_tokens ?? 0
@@ -365,7 +371,9 @@ function responseUsage(
 		totalTokens: usage.total_tokens ?? promptTokens + completionTokens,
 		cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
 		cacheWriteTokens: 0,
+		billingRoute: apiKey ? 'api' : 'subscription',
 		...servedSpeed(servedTier, requestedSpeed),
+		...(requestShape ? { requestShape } : {}),
 	}
 }
 
@@ -397,6 +405,7 @@ function buildRequest(
 	targetRoute: ProviderRoute,
 	supportedEffort: readonly ReasoningEffort[] | undefined,
 	downgrade: SubscriptionDowngrade = NO_DOWNGRADE,
+	apiKey = false,
 ): ResponseCreateParamsStreaming {
 	if (
 		params.effort !== undefined &&
@@ -425,14 +434,13 @@ function buildRequest(
 	// where they were, as developer messages in the input.
 	let openingRun = 0
 	while (params.messages[openingRun]?.role === 'system') openingRun++
-	// After the backend refused the new shape, every system message goes back
-	// into `instructions` and none is sent as a developer item.
-	if (downgrade.legacyShape) openingRun = params.messages.length
-	const instructions = (
-		downgrade.legacyShape
-			? params.messages.filter((message) => message.role === 'system')
-			: params.messages.slice(0, openingRun)
-	)
+	// What the backend refused of the newer shape changes only the field it
+	// named; it never moves text into `instructions`. A changing preamble
+	// joined into `instructions` sits in front of the whole input, so the
+	// next request shared nothing with it past the tools. A refused
+	// `developer` item is sent as a `user` item in the same place instead.
+	const instructions = params.messages
+		.slice(0, openingRun)
 		.map((message) => message.content)
 		.join('\n\n')
 	const request = {
@@ -440,10 +448,18 @@ function buildRequest(
 		stream: true,
 		store: false,
 		instructions: instructions || undefined,
-		input: toCodexInput(params.messages, targetRoute, openingRun),
+		input: toCodexInput(
+			params.messages,
+			targetRoute,
+			openingRun,
+			downgrade.noDeveloper ? 'user' : 'developer',
+		),
 		// One key for the whole conversation routes every request to the same
 		// cache; without it the backend keys on the request alone.
 		...(params.cacheKey && !downgrade.noCacheKey ? { prompt_cache_key: params.cacheKey } : {}),
+		// An API key reaches the public Responses endpoint, which has the member and
+		// is told the budget the caller set.
+		...(apiKey && params.maxTokens !== undefined ? { max_output_tokens: params.maxTokens } : {}),
 		// The Codex subscription request schema deliberately has no
 		// `max_output_tokens` member. `ChatCompletionParams.maxTokens` is a public
 		// API control, but projecting it onto this route makes the whole request
@@ -452,7 +468,7 @@ function buildRequest(
 		// turn that exposes no tools.  The ordinary public Responses endpoint admits
 		// their omission, which is why the generated client types all make them
 		// optional; the Codex wire does not have the same defaulting contract.
-		tools: toCodexTools(params) ?? [],
+		tools: toCodexTools(params, apiKey) ?? [],
 		tool_choice: (params.toolChoice ?? 'auto') as ResponseCreateParamsStreaming['tool_choice'],
 		parallel_tool_calls: params.parallelToolCalls ?? true,
 		include: ['reasoning.encrypted_content'],
@@ -481,38 +497,49 @@ function buildRequest(
 /**
  * What the subscription backend has refused of the newer request shape: the
  * `developer` input item, the `session_id` header, the `prompt_cache_key` body
- * field. Set once for the life of the process, by the one resend that the
- * refusal triggers; later requests go straight to the older shape.
+ * field. Each is recorded only when the refusal named it, for the life of the
+ * process, by the one resend that the refusal triggers; later requests go
+ * straight to the older shape. A refusal that names none of them is not one.
  */
 interface SubscriptionDowngrade {
-	/** All system text joined into `instructions`, no developer items, no `session_id` header. */
-	legacyShape: boolean
-	/** The refusal named `prompt_cache_key`, so it is left off too. */
+	/** Later system messages go as `user` items, in the same place. */
+	noDeveloper: boolean
+	/** The `session_id` header is left off. */
+	noSessionHeader: boolean
+	/** The `prompt_cache_key` body field is left off. */
 	noCacheKey: boolean
 }
 
-const NO_DOWNGRADE: SubscriptionDowngrade = { legacyShape: false, noCacheKey: false }
-const subscriptionDowngrade: SubscriptionDowngrade = { legacyShape: false, noCacheKey: false }
+const NO_DOWNGRADE: SubscriptionDowngrade = {
+	noDeveloper: false,
+	noSessionHeader: false,
+	noCacheKey: false,
+}
+const subscriptionDowngrade: SubscriptionDowngrade = { ...NO_DOWNGRADE }
 
 /** Test seam: forget a downgrade recorded earlier in this process. */
 export function resetSubscriptionDowngrade(): void {
-	subscriptionDowngrade.legacyShape = false
-	subscriptionDowngrade.noCacheKey = false
+	Object.assign(subscriptionDowngrade, NO_DOWNGRADE)
 }
 
-const REFUSED_SHAPE = /\bdeveloper\b|\brole\b|\binput\[\d*\]|session_id|prompt_cache_key/i
-
 /**
- * A bad-request answer that names what the newer shape added. Anything else
- * (a different 400, any other status, a network failure) is not one.
+ * A bad-request answer that names what the newer shape added, by the name of
+ * the field or the role. Anything else (a different 400, a bad image at
+ * `input[3].content`, any other status, a network failure) is not one: taking
+ * it for one drops the cache key or moves the changing guidance for every
+ * later request of the process, and the cache is lost with it.
  */
-function refusedNewShape(error: unknown): { cacheKey: boolean } | undefined {
+function refusedNewShape(error: unknown): Partial<SubscriptionDowngrade> | undefined {
 	if (typeof error !== 'object' || error === null) return undefined
 	const status = (error as { status?: unknown }).status
 	if (!(error instanceof OpenAI.BadRequestError) && status !== 400) return undefined
 	const message = (error as { message?: unknown }).message
-	if (typeof message !== 'string' || !REFUSED_SHAPE.test(message)) return undefined
-	return { cacheKey: /prompt_cache_key/i.test(message) }
+	if (typeof message !== 'string') return undefined
+	const refused: Partial<SubscriptionDowngrade> = {}
+	if (/\bdeveloper\b|input\[\d*\]\.role/i.test(message)) refused.noDeveloper = true
+	if (/session_id/i.test(message)) refused.noSessionHeader = true
+	if (/prompt_cache_key/i.test(message)) refused.noCacheKey = true
+	return Object.keys(refused).length > 0 ? refused : undefined
 }
 
 /**
@@ -542,10 +569,30 @@ const WINDOW_LISTING_TIMEOUT_MS = 3_000
 /** How long a failed listing is remembered, so a turn does not ask again every time. */
 const WINDOW_LISTING_RETRY_MS = 5 * 60_000
 
+/**
+ * An API key for OpenAI's own Responses endpoint. The same request building,
+ * streaming, tool-call and reasoning-item handling as the subscription
+ * transport; only the address, the bearer and the account routing differ.
+ */
+export interface ResponsesApiConfig {
+	apiKey: string
+	model?: string
+	baseURL?: string
+	organization?: string
+	project?: string
+	timeout?: number
+	defaultHeaders?: Record<string, string>
+	maxRetries?: number
+}
+
+export const RESPONSES_API_BASE_URL = 'https://api.openai.com/v1'
+
 export class CodexProvider implements LLMProvider {
-	readonly id = 'codex'
-	readonly name = 'OpenAI Codex'
+	readonly id: string
+	readonly name: string
 	readonly capabilities = CODEX_CAPABILITIES
+	/** True when an API key (not a subscription) is the credential. */
+	private readonly apiKeyRoute: boolean
 
 	private client: OpenAI
 	private defaultModel?: string
@@ -561,7 +608,28 @@ export class CodexProvider implements LLMProvider {
 	private windowListing?: Promise<boolean>
 	private readonly listingKey: string
 
-	constructor(config: CodexConfig) {
+	constructor(config: CodexConfig | ({ responsesApi: true } & ResponsesApiConfig)) {
+		if ('responsesApi' in config) {
+			if (!config.apiKey) throw new Error('OpenAI API key is required.')
+			this.id = 'openai'
+			this.name = 'OpenAI'
+			this.apiKeyRoute = true
+			this.client = new OpenAI({
+				apiKey: config.apiKey,
+				baseURL: config.baseURL ?? RESPONSES_API_BASE_URL,
+				...(config.organization ? { organization: config.organization } : {}),
+				...(config.project ? { project: config.project } : {}),
+				...(config.timeout !== undefined ? { timeout: config.timeout } : {}),
+				...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}),
+				defaultHeaders: config.defaultHeaders ?? {},
+			})
+			this.defaultModel = config.model
+			this.listingKey = ''
+			return
+		}
+		this.id = 'codex'
+		this.name = 'OpenAI Codex'
+		this.apiKeyRoute = false
 		if (!config.accessToken) throw new Error('Codex access token is required.')
 		if (!config.accountId) throw new Error('Codex ChatGPT account id is required.')
 		this.client = new OpenAI({
@@ -668,17 +736,21 @@ export class CodexProvider implements LLMProvider {
 			chainIndex: 0,
 		}
 		const effortLevels = this.reasoningEffortLevelsFor(model)
-		const built = buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade)
+		const apiKey = this.apiKeyRoute
+		// An API key has no older shape to fall back to; the shared downgrade
+		// record belongs to the subscription backend.
+		const downgradeState = apiKey ? NO_DOWNGRADE : subscriptionDowngrade
+		const built = buildRequest(params, model, targetRoute, effortLevels, downgradeState, apiKey)
 		// A tier the account's listing does not offer is refused here, before
 		// transport: the backend would drop it and serve standard speed while
 		// the caller believes the request was honoured.
 		const fast =
 			params.speed === 'fast' || params.speed === 'ultrafast'
 				? assertFastModeAccepted({
-						route: 'subscription',
+						route: apiKey ? 'api' : 'subscription',
 						model,
 						tier: params.speed,
-						advertised: this.speedTiersFor(model),
+						advertised: apiKey ? undefined : this.speedTiersFor(model),
 						firstPartyEndpoint: true,
 					})
 				: undefined
@@ -686,8 +758,18 @@ export class CodexProvider implements LLMProvider {
 			(fast ? { ...body, service_tier: fast.wire } : body) as ResponseCreateParamsStreaming
 		const requestedSpeed =
 			params.speed === 'fast' || params.speed === 'ultrafast' ? params.speed : undefined
-		const send = (body: ResponseCreateParamsStreaming, sessionHeader: boolean) =>
-			this.client.responses.create(withTier(body), {
+		// What the last request put on the wire, after any field the backend refused
+		// was dropped: reported with the usage, so a record can say what was sent.
+		let wire: RequestWireShape = { cacheKey: false, sessionHeader: false }
+		const send = (body: ResponseCreateParamsStreaming, sessionHeader: boolean) => {
+			wire = {
+				cacheKey: Boolean((body as { prompt_cache_key?: unknown }).prompt_cache_key),
+				sessionHeader: Boolean(sessionHeader && params.cacheKey),
+				// Recorded from the downgrade state, not from the items built: a request
+				// with no guidance to send is not a refusal.
+				...(downgradeState.noDeveloper ? { developerRefused: true } : {}),
+			}
+			return this.client.responses.create(withTier(body), {
 				signal: params.signal,
 				...(fast?.header || (sessionHeader && params.cacheKey)
 					? {
@@ -698,27 +780,38 @@ export class CodexProvider implements LLMProvider {
 						}
 					: {}),
 			}) as Promise<AsyncIterable<ResponseStreamEvent>>
+		}
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
 			try {
-				stream = await send(built, !subscriptionDowngrade.legacyShape)
+				stream = await send(built, !apiKey && !subscriptionDowngrade.noSessionHeader)
 			} catch (error) {
 				// The backend refusing the newer shape is answered before any
 				// output exists, so one resend in the older shape is safe. It is
 				// remembered, so no later request sends the newer shape and nothing
 				// is resent twice.
-				const refused = subscriptionDowngrade.legacyShape ? undefined : refusedNewShape(error)
+				const refused = refusedNewShape(error)
 				const newShapeSent =
 					built.input !== undefined &&
 					(Boolean(params.cacheKey) ||
 						(Array.isArray(built.input) &&
 							built.input.some((item) => 'role' in item && item.role === 'developer')))
-				if (!refused || !newShapeSent || params.signal?.aborted) throw error
-				subscriptionDowngrade.legacyShape = true
-				if (refused.cacheKey) subscriptionDowngrade.noCacheKey = true
+				// Only what is still being sent can be what was refused.
+				const fresh =
+					refused &&
+					(
+						[
+							'noDeveloper',
+							'noSessionHeader',
+							'noCacheKey',
+						] as const satisfies readonly (keyof SubscriptionDowngrade)[]
+					).filter((key) => refused[key] && !subscriptionDowngrade[key])
+				if (apiKey || !fresh || fresh.length === 0 || !newShapeSent || params.signal?.aborted)
+					throw error
+				for (const key of fresh) subscriptionDowngrade[key] = true
 				stream = await send(
-					buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade),
-					false,
+					buildRequest(params, model, targetRoute, effortLevels, subscriptionDowngrade, apiKey),
+					!subscriptionDowngrade.noSessionHeader,
 				)
 			}
 		} catch (error) {
@@ -949,6 +1042,8 @@ export class CodexProvider implements LLMProvider {
 								event.response.usage ?? {},
 								(event.response as { service_tier?: unknown }).service_tier,
 								requestedSpeed,
+								wire,
+								Boolean(apiKey),
 							),
 							replayState,
 						}
@@ -973,6 +1068,8 @@ export class CodexProvider implements LLMProvider {
 								event.response.usage ?? {},
 								(event.response as { service_tier?: unknown }).service_tier,
 								requestedSpeed,
+								wire,
+								Boolean(apiKey),
 							),
 						}
 						break
@@ -982,7 +1079,7 @@ export class CodexProvider implements LLMProvider {
 						throw new ProviderRequestError({
 							kind: 'server',
 							providerId: this.id,
-							detail: 'the Codex Responses stream failed',
+							detail: apiKey ? 'the Responses stream failed' : 'the Codex Responses stream failed',
 						})
 				}
 			}

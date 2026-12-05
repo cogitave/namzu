@@ -3,11 +3,13 @@ export interface TrayLike {
 	setToolTip(text: string): void
 	setImage(icon: unknown): void
 	setContextMenu(menu: unknown): void
-	on(event: 'click', listener: () => void): unknown
+	popUpContextMenu(menu: unknown): void
+	on(event: 'click' | 'double-click' | 'right-click', listener: () => void): unknown
 	destroy(): void
 }
 
 export interface TrayHost {
+	platform: NodeJS.Platform
 	/** The icon to draw, or nothing when none could be found. Asked once until `refreshIcon`. */
 	loadIcon(): Promise<unknown | undefined>
 	makeTray(icon: unknown): TrayLike
@@ -94,14 +96,16 @@ export class TrayController {
 			}
 			const tray = this.host.makeTray(icon)
 			tray.setToolTip(this.host.title ?? 'Namzu')
-			tray.setContextMenu(
-				this.host.menu([
-					{ label: 'Open Namzu', click: () => this.host.open() },
-					{ type: 'separator' },
-					{ label: 'Quit Namzu', click: () => this.host.quit() },
-				]),
-			)
+			const menu = this.host.menu([
+				{ label: 'Open Namzu', click: () => this.host.open() },
+				{ type: 'separator' },
+				{ label: 'Quit Namzu', click: () => this.host.quit() },
+			])
+			// A context menu set on the macOS icon consumes its click events.
+			if (this.host.platform === 'darwin') tray.on('right-click', () => tray.popUpContextMenu(menu))
+			else tray.setContextMenu(menu)
 			tray.on('click', () => this.host.open())
+			tray.on('double-click', () => this.host.open())
 			this.tray = tray
 			this.failure = undefined
 		} catch (error) {

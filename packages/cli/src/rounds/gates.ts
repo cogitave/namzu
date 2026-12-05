@@ -34,6 +34,11 @@ export interface RoundGateFacts {
 	readonly textPrompt: boolean
 	readonly choicePicker: boolean
 	readonly copyPicker: boolean
+	/**
+	 * Agents, workflows or background jobs of this session are still going, and the
+	 * bounded wait for them (`running-work-hold.ts`) has not run out.
+	 */
+	readonly runningWork: boolean
 	/** A /goal command is still writing. */
 	readonly goalCommandInFlight: boolean
 	/** The goal driver already has an admission on disk. */
@@ -59,6 +64,8 @@ export interface SourceGate {
 	readonly onePendingNotice: boolean
 	/** Not again while its own previous reservation is still being written. */
 	readonly oneInFlight: boolean
+	/** Waits for the session's running agents and jobs (for a bounded time) before it starts. */
+	readonly waitsForRunningWork: boolean
 }
 
 export const SOURCE_GATES: Readonly<Record<RoundSource, SourceGate>> = {
@@ -69,6 +76,7 @@ export const SOURCE_GATES: Readonly<Record<RoundSource, SourceGate>> = {
 		needsProvider: false,
 		onePendingNotice: false,
 		oneInFlight: false,
+		waitsForRunningWork: false,
 	},
 	goal: {
 		ignoresPause: true,
@@ -77,6 +85,7 @@ export const SOURCE_GATES: Readonly<Record<RoundSource, SourceGate>> = {
 		needsProvider: true,
 		onePendingNotice: false,
 		oneInFlight: true,
+		waitsForRunningWork: true,
 	},
 	peer: {
 		ignoresPause: false,
@@ -85,6 +94,7 @@ export const SOURCE_GATES: Readonly<Record<RoundSource, SourceGate>> = {
 		needsProvider: false,
 		onePendingNotice: false,
 		oneInFlight: false,
+		waitsForRunningWork: false,
 	},
 	notice: {
 		ignoresPause: false,
@@ -93,6 +103,7 @@ export const SOURCE_GATES: Readonly<Record<RoundSource, SourceGate>> = {
 		needsProvider: false,
 		onePendingNotice: true,
 		oneInFlight: false,
+		waitsForRunningWork: false,
 	},
 }
 
@@ -116,6 +127,7 @@ export function admissionBlocked(source: RoundSource, facts: RoundGateFacts): st
 	if (facts.choicePicker) return 'a choice is open'
 	if (facts.copyPicker) return 'a copy picker is open'
 	if (facts.goalCommandInFlight) return 'a /goal command is running'
+	if (gate.waitsForRunningWork && facts.runningWork) return 'agents or jobs are still running'
 	if (gate.onePendingNotice && facts.noticeQueued) return 'a notice is already waiting'
 	return null
 }

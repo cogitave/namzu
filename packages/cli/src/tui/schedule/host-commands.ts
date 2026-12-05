@@ -32,6 +32,7 @@ import { callEndpoint, readEndpoint } from '../../schedule/daemon/endpoint.js'
 import { callsCount } from '../../schedule/fire/calls.js'
 import { gateLines, gateRefusal } from '../../schedule/gate.js'
 import { type SchedulePaths, schedulePaths } from '../../schedule/paths.js'
+import { pendingLines } from '../../schedule/pending-view.js'
 import {
 	allowsCommands,
 	compileJobPolicy,
@@ -146,6 +147,7 @@ async function listHome(ctx: ScheduleCommandContext, paths: SchedulePaths): Prom
 		lines.push(
 			`${job.name}  [${displayState(job)}]${kind}${mark}\n    ${describeSchedule(job.schedule, { tz })} · next ${when(nextFireOf(job, state), tz)}${state.lastRun ? ` · last ${state.lastRun.status}${callsCount(state.lastRun) ? ` (${callsCount(state.lastRun)})` : ''} ${when(state.lastRun.endedAt, tz)}` : ''}\n    ${job.workspace === 'none' ? 'Private scheduler workspace (no project)' : job.folder.canonical}`,
 		)
+		for (const waiting of pendingLines(paths, job.id, job.name)) lines.push(`    ${waiting}`)
 		if (job.delivery?.kind === 'source-conversation')
 			lines.push(`    Results return to source conversation ${job.delivery.sessionId}`)
 		if (job.delivery?.kind === 'session')

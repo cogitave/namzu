@@ -139,6 +139,7 @@ async function driveAgent(turns: unknown[]): Promise<Turn> {
 		resumeHandler: async () => ({ action: 'approve_tools' }),
 		stopWhen: hasToolCall('finish'),
 		guard: {
+			budgetLeft: () => ({}),
 			beforeIteration: () => ({
 				shouldStop: iteration >= 10,
 				forceFinalize: false,

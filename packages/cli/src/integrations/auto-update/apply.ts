@@ -16,6 +16,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { compareVersions } from '../updates.js'
 import { DownloadError, downloadVerifiedTarball } from './download.js'
 import type { InstallKind } from './install-kind.js'
+import { describeInstall } from './install-plan.js'
 import { scopeOf, sharedStateHome } from './shared-state.js'
 import { START_CHECK_FLAG } from './start-check.js'
 import {
@@ -281,6 +282,9 @@ export function manualUpdateCommand(
 		return install.writable ? 'namzu update' : platform === 'win32' ? base : `sudo ${base}`
 	}
 	if (install.kind === 'pnpm-global') return `pnpm add --global @namzu/cli@${version}`
+	// A copy Namzu will not replace still has a command: the plan names it.
+	if (install.kind === 'wrapper' || install.kind === 'unknown')
+		return describeInstall({ install, version, platform }).command
 	return null
 }
 

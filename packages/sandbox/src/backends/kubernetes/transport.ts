@@ -26,6 +26,7 @@
 
 import { randomUUID } from 'node:crypto'
 import net from 'node:net'
+import { SandboxLimitError } from '@namzu/sdk'
 
 import type {
 	BackgroundJobStatus,
@@ -37,6 +38,7 @@ import type {
 	SandboxTcpConnection,
 	TerminalSession,
 } from '@namzu/sdk'
+import { execStdinOf, refuseExecStdin } from '@namzu/sdk'
 
 import {
 	EXECUTION_ATTACH_FEATURE,
@@ -58,6 +60,8 @@ import {
 import {
 	AgentDialFailedError,
 	type AgentRequest,
+	type AgentStdioOpenOptions,
+	type AgentStdioStream,
 	type AgentTerminalStream,
 	type SandboxAgentHandle,
 	VsockAgentTransport,
@@ -759,6 +763,8 @@ interface AttachTerminal {
  * delivered has to be behind it.
  */
 interface OutputCursor {
+	maxOutputBytes?: number
+	outputBytes?: number
 	offset: number
 	stdout: string
 	stderr: string
@@ -847,6 +853,13 @@ function applyDelta(
 		)
 	}
 	cursor.offset = nextOffset
+	if (cursor.maxOutputBytes !== undefined) {
+		const actual = (cursor.outputBytes ?? 0) + Buffer.byteLength(data)
+		if (actual > cursor.maxOutputBytes) {
+			throw new SandboxLimitError('exec-output', cursor.maxOutputBytes, actual)
+		}
+		cursor.outputBytes = actual
+	}
 	if (stream === 'stdout') cursor.stdout += data
 	else cursor.stderr += data
 	onOutput?.({ stream, data })
@@ -2498,6 +2511,16 @@ export class KubernetesAgentTransport {
 		)
 	}
 
+	/**
+	 * Start a process in the guest with plain stdin/stdout pipes, owned by
+	 * one connection (see {@link VsockAgentTransport.openGuestStdio}). A guest
+	 * without the `guest-stdio` feature is refused with
+	 * {@link AgentGuestStdioUnsupportedError} and nothing starts.
+	 */
+	async openGuestStdio(options: AgentStdioOpenOptions): Promise<AgentStdioStream> {
+		return await this.withRebind(async () => await this.wire.openGuestStdio(options))
+	}
+
 	async openTcpConnection(options: SandboxTcpConnectOptions): Promise<SandboxTcpConnection> {
 		return await this.withRebind(async () => await this.wire.openTcpConnection(options))
 	}
@@ -2517,6 +2540,8 @@ export class KubernetesAgentTransport {
 		argv?: string[],
 		opts?: SandboxExecOptions,
 	): Promise<SandboxExecResult> {
+		// Before any dial or reservation: refused input is never sent.
+		const stdin = execStdinOf(opts)
 		let dialMs = 0
 		let reserveMs = 0
 		let executeMs = 0
@@ -2624,7 +2649,12 @@ export class KubernetesAgentTransport {
 				},
 			}
 
-			return new RemoteExecutionController(adapter).exec(command, argv, opts)
+			return new RemoteExecutionController(adapter).exec(
+				command,
+				argv,
+				opts,
+				stdin === undefined ? undefined : { stdin },
+			)
 		}
 
 		try {
@@ -2802,6 +2832,8 @@ export class KubernetesAgentTransport {
 		argv?: string[],
 		opts: KubernetesDetachedExecOptions = {},
 	): Promise<SandboxExecResult> {
+		// The detached path has no stdin on its wire; refuse rather than drop it.
+		refuseExecStdin(opts, 'detached Kubernetes exec')
 		const executionId = opts.executionId ?? `exec_${randomUUID()}`
 		assertExecutionId(executionId)
 		const startedAt = Date.now()
@@ -2818,7 +2850,20 @@ export class KubernetesAgentTransport {
 		}
 		await this.assertExecutionAttachSupported(opts.signal)
 
-		const cursor: OutputCursor = { offset: 0, stdout: '', stderr: '', droppedBytes: 0 }
+		const maxOutputBytes = opts.maxOutputBytes
+		if (
+			maxOutputBytes !== undefined &&
+			(!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0)
+		) {
+			throw new RangeError('maxOutputBytes must be a non-negative safe integer')
+		}
+		const cursor: OutputCursor = {
+			...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
+			offset: 0,
+			stdout: '',
+			stderr: '',
+			droppedBytes: 0,
+		}
 		const observationTimeoutMs = Math.min(
 			MAX_TIMER_DELAY_MS,
 			(typeof opts.timeout === 'number' && Number.isFinite(opts.timeout) && opts.timeout > 0
@@ -2874,6 +2919,7 @@ export class KubernetesAgentTransport {
 						observationTimeoutMs,
 					)
 				} catch (error) {
+					if (error instanceof SandboxLimitError) throw error
 					lastError = error
 					// A second host process that reserved the same id and won
 					// the race owns the command now. Its refusal says so, and
@@ -2925,6 +2971,7 @@ export class KubernetesAgentTransport {
 					)
 				} catch (error) {
 					lastError = error
+					if (error instanceof SandboxLimitError) throw error
 					if (isTerminalAttachError(error)) break
 					if (opts.detachSignal?.aborted) break
 					if (reattached) windowEndsAt = Date.now() + reattachWindowMs

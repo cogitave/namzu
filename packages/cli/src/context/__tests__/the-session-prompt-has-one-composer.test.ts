@@ -136,7 +136,7 @@ describe('the session system prompt', () => {
 			'The browser tools (browser, browser_act) are deferred: load them with search_tools',
 		)
 		expect(deferring).toContain(
-			'The memory tools (save_memory, update_memory, search_memory, read_memory) are deferred',
+			'The memory tools (save_memory, update_memory, search_memory, read_memory, delete_memory) are deferred',
 		)
 		expect(deferring).toContain('search_conversation and read_conversation are deferred')
 		const eager = fromFacts({ ...sections, anyToolDeferred: false, toolLoading: 'eager' })
@@ -290,4 +290,12 @@ describe('the question guidance', () => {
 		expect(ASK_USER_QUESTION_GUIDANCE).toContain('the shell has no keyboard')
 		expect(ASK_USER_QUESTION_GUIDANCE).toContain('never ask for a password')
 	})
+})
+
+it('teaches the package runner and leaves project approval to the person', () => {
+	const prompt = compose({ delegationAvailable: false, toolsDeferred: false })
+	expect(prompt).toContain('namzu mcp add <name> -- npx -y <package> <args>')
+	expect(prompt).toContain('Prefer `-s local`')
+	expect(prompt).toContain('Use `-s project` only when they want to share it')
+	expect(prompt).toContain('The person answers project server approvals')
 })

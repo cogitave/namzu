@@ -27,6 +27,18 @@ export const ALLOWED = [
 	},
 	{
 		source: "main",
+		pattern: /ERROR:components\/viz\/service\/display\/display\.cc:\d+\] Frame latency is negative: -[\d.]+ ms/,
+		reason:
+			"Chromium's compositor compares a frame's presentation time with when it was drawn; on a bare Xvfb with software drawing and a virtual machine's clock the two can come out a fraction of a millisecond the wrong way round, and it logs that. Seen on a flow that only changes engines. Environment, not the app.",
+	},
+	{
+		source: "main",
+		pattern: /ERROR:ui\/base\/x\/x11_software_bitmap_presenter\.cc:\d+\] XGetWindowAttributes failed for window \d+/,
+		reason:
+			"On a bare Xvfb Chromium draws in software and hands each frame to X11; when a window is closed while a frame is on its way (a flow closing the app at its end), the X11 call finds the window already gone and Chromium logs it. Seen at the end of flows that change engines and in unrelated flows across shards. Environment, not the app.",
+	},
+	{
+		source: "main",
 		pattern: /ERROR:ui\/gfx\/x\/atom_cache\.cc.*_NET_WM_STATE_MODAL/,
 		reason:
 			"A bare Xvfb runs no window manager, so a modal window's state atom is unknown to the X server and the toolkit says so once. Environment, not the app.",
@@ -86,6 +98,13 @@ export const ALLOWED = [
 	{
 		source: "main",
 		files: ["recovery.test.mjs"],
+		pattern: /ERROR:gpu\/ipc\/client\/command_buffer_proxy_impl\.cc:\d+\] ContextResult::kTransientFailure: Failed to send GpuControl\.CreateCommandBuffer\./,
+		reason:
+			"Chromium's GPU client reports that the GPU process refused to create a drawing context for now (kTransientFailure, a refusal it retries by itself). Seen once on CI, at the end of the load-failure card flow on a bare Xvfb with no GPU; the flow's own checks had passed and the card was drawn. Not reproduced locally in 13 loaded runs, so its trigger is not known; it is a transient report of the GPU process, not of the app.",
+	},
+	{
+		source: "main",
+		files: ["recovery.test.mjs"],
 		pattern: /ERROR:gpu\/command_buffer\/service\/shared_image\/shared_image_manager\.cc:\d+\] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox\./,
 		reason:
 			"A window whose renderer was just ended on purpose leaves one picture request of its last frame with nothing to answer it; the GPU process reports the missing buffer once. Environment of the crash flows, not the app.",
@@ -93,9 +112,9 @@ export const ALLOWED = [
 	{
 		source: "main",
 		files: ["recovery.test.mjs"],
-		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.WidgetHost/,
+		pattern: /ERROR:mojo\/public\/cpp\/bindings\/lib\/interface_endpoint_client\.cc:\d+\] Message \d+ rejected by interface blink\.mojom\.Widget(Host)?\b/,
 		reason:
-			"A renderer that was ended on purpose by the recovery flows can still have one message in flight to its widget host; Chromium refuses it and says so. Environment of the crash flows, not the app.",
+			"A window of the recovery flows loses its renderer (ended on purpose, or swapped out when the page that failed to load is replaced by the card), and can have one message still in flight to its widget or widget host (which of the two depends on which end Chromium tears down first); Chromium refuses it and says so. Seen on a flow that only removes the page, so it is Chromium's renderer swap, not the app. The list scopes an entry by file, not by flow, so every flow of recovery.test.mjs may log this line without failing; the file is the recovery flows, and most of them take a window's renderer away on purpose.",
 	},
 	{
 		source: "main",

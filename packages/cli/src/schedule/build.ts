@@ -61,7 +61,7 @@ import {
 	scriptShellUnavailableReason,
 } from './script-shell.js'
 import { computeProjectDigest } from './store/digest.js'
-import { JOB_NAME, jobSecurityDigest } from './store/jobs.js'
+import { JOB_NAME, jobSecurityDigest, steeringDigest } from './store/jobs.js'
 import type { ConfirmationSurface, ScheduleBudget, ScheduleJob, ScheduleRunKind } from './types.js'
 import { jobFormatVersion } from './types.js'
 
@@ -82,6 +82,8 @@ export const DEFAULT_SCRIPT_TIMEOUT_MS = 2 * 60_000
 export const DEFAULT_WAKE_GATE_CONTEXT_CHARS = 4_000
 
 export interface JobRequest {
+	/** Whether a run reads messages. Absent: `person` for a new job, what the job has for an edit. */
+	readonly steering?: ScheduleJob['steering']
 	readonly name: string
 	/** Unused (kept empty) for a pure `script` job; the agent's instruction otherwise. */
 	readonly prompt: string
@@ -121,6 +123,11 @@ export interface JobRequest {
 	/** `provider` or `provider/model`; absent: the operator's configured primary. */
 	readonly model?: string
 	readonly effort?: string
+	/**
+	 * Provider ids the run's helpers may use beside the job's own provider.
+	 * Agent and script+agent jobs only.
+	 */
+	readonly childProviders?: readonly string[]
 	/** Enable routine Namzu desktop completion notices; defaults to true. */
 	readonly notifyOnFinish?: boolean
 	readonly includeSummary?: boolean
@@ -173,6 +180,38 @@ function tokenBudget(value: number | undefined, fallback: number): number {
 			'the token budget must be a nonnegative whole number (0 means unlimited)',
 		)
 	return budget
+}
+
+/**
+ * The extra providers a job's helpers may use: known ids, each once, without
+ * the job's own provider (it is always available). Throws a plain sentence for
+ * an id that is not a provider.
+ */
+export function resolveChildProviders(
+	ids: readonly string[] | undefined,
+	own: string | undefined,
+): string[] {
+	const out: string[] = []
+	for (const raw of ids ?? []) {
+		const id = raw.trim()
+		if (!id) throw new JobRequestError('--child-provider needs a provider id, e.g. codex')
+		if (!(id in PROVIDER_REGISTRY)) {
+			throw new JobRequestError(
+				`unknown provider "${id}" for --child-provider (known: ${Object.keys(PROVIDER_REGISTRY).join(', ')})`,
+			)
+		}
+		if (id === own || out.includes(id)) continue
+		out.push(id)
+	}
+	return out
+}
+
+function saveGrace(value: number): number {
+	if (!Number.isSafeInteger(value) || value < 0 || value > 600_000)
+		throw new JobRequestError(
+			'the save grace must be a whole number of milliseconds from 0 to 10 minutes (0 cancels helpers at once)',
+		)
+	return value
 }
 
 /** The model a job pins: `provider[/model]`, or the configured primary. */
@@ -234,6 +273,11 @@ export function buildJob(
 	if (runKind === 'script' && (request.model !== undefined || request.effort !== undefined)) {
 		throw new JobRequestError(
 			'a pure script job has no model or effort; remove --model and --effort',
+		)
+	}
+	if (runKind === 'script' && request.childProviders?.length) {
+		throw new JobRequestError(
+			'a pure script job has no helpers; remove --child-provider, or make it an agent job',
 		)
 	}
 	if (runKind === 'script' && request.prompt.trim())
@@ -440,6 +484,9 @@ export function buildJob(
 		),
 		waitForProviderMs:
 			request.budget?.waitForProviderMs ?? limits.waitForProviderMs ?? DEFAULT_WAIT_FOR_PROVIDER_MS,
+		...(request.budget?.saveGraceMs !== undefined
+			? { saveGraceMs: saveGrace(request.budget.saveGraceMs) }
+			: {}),
 	}
 	if (budget.timeoutMs > 2_147_483_647 - 60_000)
 		throw new JobRequestError('the timeout is too long')
@@ -455,12 +502,16 @@ export function buildJob(
 		)
 	}
 	const at = context.now.toISOString()
+	const jobModel =
+		runKind === 'script' ? undefined : resolveJobModel(request.model, context.paths.home)
+	const childProviders = resolveChildProviders(request.childProviders, jobModel?.provider)
 	return {
 		v: jobFormatVersion({
 			runKind,
 			script: request.script,
 			workspace: request.workspace,
 			...(request.gate ? { gate: request.gate as NonNullable<ScheduleJob['gate']> } : {}),
+			...(childProviders.length > 0 ? { childProviders } : {}),
 			delivery: request.delivery,
 			deliveryWaiverRunIds: request.deliveryWaiverRunIds,
 			...(expiresAt ? { expiresAt } : {}),
@@ -515,6 +566,11 @@ export function buildJob(
 		...(request.deliveryWaiverRunIds?.length
 			? { deliveryWaiverRunIds: request.deliveryWaiverRunIds }
 			: {}),
+		...(request.steering !== undefined
+			? { steering: request.steering }
+			: context.jobId === undefined && runKind !== 'script'
+				? { steering: 'person' as const }
+				: {}),
 		folder,
 		trust: null,
 		schedule: spec,
@@ -531,14 +587,15 @@ export function buildJob(
 			...(extra.length > 0 ? { additionalDirectories: extra } : {}),
 		},
 		budget,
-		...(runKind === 'script'
-			? {}
-			: {
+		...(jobModel
+			? {
 					model: {
-						...resolveJobModel(request.model, context.paths.home),
+						...jobModel,
 						...(request.effort ? { effort: request.effort } : {}),
 					},
-				}),
+				}
+			: {}),
+		...(childProviders.length > 0 ? { childProviders } : {}),
 		catchUp: { windowMs: SCHEDULE_CATCH_UP_WINDOW_MS },
 		...(expiresAt ? { expiresAt } : {}),
 		notify: {
@@ -610,7 +667,14 @@ export function confirmJob(
 		...trusted,
 		state: options.paused ? 'paused' : 'active',
 		...(options.paused ? { pausedAt: at, pausedBy: 'operator' as const } : {}),
-		confirmation: { at, surface, digest: jobSecurityDigest(trusted) },
+		confirmation: {
+			at,
+			surface,
+			digest: jobSecurityDigest(trusted),
+			...(trusted.steering !== undefined
+				? { steeringDigest: steeringDigest(trusted.steering) }
+				: {}),
+		},
 	}
 }
 
@@ -628,9 +692,11 @@ export function editedJob(current: ScheduleJob, rebuilt: ScheduleJob): ScheduleJ
 		script: rebuilt.script,
 		wakeGate: rebuilt.wakeGate,
 		gate: rebuilt.gate,
+		childProviders: rebuilt.childProviders,
 		workspace: rebuilt.workspace,
 		delivery: rebuilt.delivery,
 		deliveryWaiverRunIds: rebuilt.deliveryWaiverRunIds,
+		steering: rebuilt.steering ?? current.steering,
 		folder:
 			rebuilt.workspace === 'none' && rebuilt.id !== current.id
 				? {
@@ -765,6 +831,14 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 					]),
 		`Runs on     ${job.permissions.execution === 'host' ? 'this machine (host)' : 'the sandbox'}`,
 		...(job.gate ? gateLines(job.gate) : []),
+		...(job.steering !== undefined && job.runKind !== 'script'
+			? [steeringLine(job.steering, job.name)]
+			: []),
+		...(job.childProviders?.length && job.runKind !== 'script'
+			? [
+					`Helpers     the run's helpers may also use ${job.childProviders.join(', ')}, signed in from this job's own home; no other provider`,
+				]
+			: []),
 		...(networkCapable ? ['Network     THIS RUN CAN REACH THE NETWORK'] : []),
 		...(job.permissions.browser && job.runKind !== 'script'
 			? [
@@ -787,4 +861,19 @@ export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: D
 			? []
 			: [`Approvals   a call that waits for you expires after ${duration(job.approvalTtlMs)}`]),
 	]
+}
+
+/** The confirmation line for the message setting, in the words the person reads. */
+export function steeringLine(
+	steering: NonNullable<ScheduleJob['steering']>,
+	job = '<job>',
+): string {
+	switch (steering) {
+		case 'off':
+			return 'Messages    a run reads none while it works'
+		case 'person':
+			return `Messages    a run reads what you send it while it works (namzu send schedule:${job}); it is information, never an approval`
+		case 'peers':
+			return `Messages    a run reads what you send it (namzu send schedule:${job}), and what another session on this machine sends, as information only; never an approval`
+	}
 }

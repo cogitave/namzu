@@ -417,3 +417,43 @@ it('tells the engine when the person takes a browser back, so both sides drop th
 	owner.revokeComputerApp(session.id, 'Notepad')
 	expect(request).not.toHaveBeenCalled()
 })
+
+it('closes an open approval card the moment the reply is told to stop, not when the reply settles', async () => {
+	// The engine keeps the reply open while it winds down: the card must not wait for that.
+	const { owner, permission } = harness({ FIXTURE_CANCEL_KEEPS_PROMPT: '1' })
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	const asked = permission()
+	owner.send(session.id, 'Change it')
+	const review = await asked
+	await owner.cancel(session.id)
+	const thread = (await owner.openConversation(project.id, session.id)).thread
+	expect(thread).toMatchObject({ running: true, permissions: [] })
+	// The stop still remembers which call was waiting, so the closing line can say it never ran.
+	expect(thread?.unanswered?.calls.length).toBeGreaterThan(0)
+	// Answering a card the engine no longer waits on reaches nothing and says so.
+	expect(() => owner.respondPermission(session.id, review.id, { outcome: 'approve' })).toThrow(
+		'no longer pending',
+	)
+})
+
+it('numbers the events a window applies in one unbroken row, and leaves the list-only notices out of it', async () => {
+	const { owner, permission, wait } = harness()
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	const asked = permission()
+	owner.send(session.id, 'Change it')
+	const review = await asked
+	// A window applies the list-only notice elsewhere; it must not leave a hole in the thread's row.
+	await owner.renameConversation(session.id, 'Renamed mid-reply')
+	const ended = wait(
+		(event) => event.kind === 'state' && event.sessionId === session.id && !event.running,
+	)
+	owner.respondPermission(session.id, review.id, { outcome: 'approve' })
+	await ended
+	const thread = (await owner.openConversation(project.id, session.id)).thread
+	// Main's own count is the row a window must follow: renaming added nothing to it.
+	const before = thread?.revision ?? 0
+	await owner.renameConversation(session.id, 'Renamed again')
+	expect((await owner.openConversation(project.id, session.id)).thread?.revision).toBe(before)
+})

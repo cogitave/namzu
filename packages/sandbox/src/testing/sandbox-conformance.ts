@@ -1084,7 +1084,10 @@ export function defineSandboxConformance(options: SandboxConformanceOptions): vo
 				'skips what .gitignore excludes in a repository and never enters .git, unless told not to',
 				withSandbox(async (sandbox) => {
 					if (!sandbox.walkFiles) return
+					// A checkout counts only when its .git holds real Git metadata: HEAD, objects and refs.
 					await sandbox.writeFile('conformance-ignore/.git/HEAD', 'ref: refs/heads/main')
+					await sandbox.writeFile('conformance-ignore/.git/objects/.fixture', '')
+					await sandbox.writeFile('conformance-ignore/.git/refs/.fixture', '')
 					await sandbox.writeFile('conformance-ignore/.gitignore', 'dist/\n*.log\n')
 					await sandbox.writeFile('conformance-ignore/src/a.ts', 'a')
 					await sandbox.writeFile('conformance-ignore/src/debug.log', 'l')

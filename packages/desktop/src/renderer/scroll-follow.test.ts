@@ -105,6 +105,11 @@ describe('whose scroll it is', () => {
 		vi.advanceTimersByTime(301)
 		expect(input.recent()).toBe(false)
 	})
+	it('does not become the reader when a pointer comes up with no press on the scrollbar', () => {
+		const input = createReaderInput()
+		input.release()
+		expect(input.recent()).toBe(false)
+	})
 	it('stays the reader through a fling after the finger lifts, then stops', () => {
 		const input = createReaderInput()
 		input.touch(1_500)

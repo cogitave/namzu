@@ -93,6 +93,7 @@ export const BARE_SETTINGS: Readonly<Record<string, unknown>> = {
 export function readSettingsFlag(
 	raw: string,
 	base: string = process.cwd(),
+	strict = false,
 ): LaunchSettingsLayer | { readonly error: string } {
 	const value = raw.trim()
 	if (!value) return { error: '--settings needs a JSON file or a JSON object.' }
@@ -109,7 +110,7 @@ export function readSettingsFlag(
 		} catch {
 			return { error: `--settings could not read ${path}.` }
 		}
-		label = `--settings ${value}`
+		label = `--settings ${strict ? path : value}`
 	}
 	let parsed: unknown
 	try {
@@ -120,16 +121,25 @@ export function readSettingsFlag(
 		}
 	}
 	try {
-		return launchSettingsLayer(label, parsed)
+		return launchSettingsLayer(label, parsed, strict)
 	} catch (error) {
 		const message = error instanceof Error ? error.message.split('\n')[0] : String(error)
-		return { error: message ?? `${label} could not be read.` }
+		return {
+			error: strict
+				? `${message} Fix or remove the named setting.`
+				: (message ?? `${label} could not be read.`),
+		}
 	}
 }
 
 /** The layers `--bare` and `--settings` add, lowest first, or the first thing wrong. */
 export function launchLayersFor(
-	flags: { readonly bare?: boolean; readonly teams?: boolean; readonly settings?: string },
+	flags: {
+		readonly bare?: boolean
+		readonly teams?: boolean
+		readonly settings?: string
+		readonly strictConfig?: boolean
+	},
 	base: string = process.cwd(),
 ): { readonly layers: readonly LaunchSettingsLayer[] } | { readonly error: string } {
 	const layers: LaunchSettingsLayer[] = []
@@ -137,7 +147,7 @@ export function launchLayersFor(
 	if (flags.teams === true)
 		layers.push(launchSettingsLayer('--teams', { teams: { enabled: true } }))
 	if (flags.settings !== undefined) {
-		const layer = readSettingsFlag(flags.settings, base)
+		const layer = readSettingsFlag(flags.settings, base, flags.strictConfig)
 		if ('error' in layer) return layer
 		layers.push(layer)
 	}

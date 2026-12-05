@@ -30,6 +30,8 @@ import {
 	sessionOptionsFromConfig,
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
+import { unattendedTeams } from '../integrations/teams/unattended.js'
+import { renderHelpRows } from './action-help.js'
 
 import {
 	BOOT_EVENT_NAMES,
@@ -39,7 +41,7 @@ import {
 	createAssistantMessage,
 	generateSessionId,
 } from '@namzu/sdk'
-import type { Message, StopReason, StructuredOutputConfig } from '@namzu/sdk'
+import type { Message, StopReason, StructuredOutputConfig, TurnId } from '@namzu/sdk'
 import type { AgentEvent } from '../tui/agent.js'
 import { execResultSubtype } from './exec-result-subtype.js'
 
@@ -55,6 +57,7 @@ import {
 	setTitle,
 	startConversation,
 } from '../integrations/sessions/store.js'
+import { busyTurnMessage, drainCommandLine } from '../integrations/sessions/uncheckpointed-turn.js'
 import {
 	type AttachedSessionExport,
 	attachSessionExport,
@@ -166,12 +169,13 @@ function stoppedBy(
 	sessionId: string,
 	phase: 'running' | 'paused' | 'ended' | 'not-started',
 	paused: Extract<AgentEvent, { kind: 'paused' }> | null,
+	home: string | undefined,
 ): string {
 	switch (phase) {
 		case 'running':
-			return `stopped by ${signal}: the turn in conversation ${sessionId} was left interrupted — close it with /abandon in the TUI, or continue it with /resume or \`namzu drain\``
+			return `stopped by ${signal}: the turn in conversation ${sessionId} was left interrupted — the next run in this conversation closes it if it never reached a checkpoint, or continue it with /resume or \`${drainCommandLine(home, sessionId)}\``
 		case 'paused':
-			return `stopped by ${signal} while the turn was paused: it keeps checkpoint ${paused?.checkpointId ?? '(unknown)'} in conversation ${sessionId} — continue it with /resume or \`namzu drain\`, or close it with /abandon in the TUI`
+			return `stopped by ${signal} while the turn was paused: it keeps checkpoint ${paused?.checkpointId ?? '(unknown)'} in conversation ${sessionId} — continue it with /resume or \`${drainCommandLine(home, sessionId)}\`, or close it with /abandon in the TUI or \`${drainCommandLine(home, sessionId)} --abandon\``
 		case 'ended':
 			return `stopped by ${signal} after the turn ended; it is recorded in conversation ${sessionId}, and nothing is left to close`
 		case 'not-started':
@@ -298,6 +302,7 @@ async function execPrint(
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
+		flags.strictConfig,
 	)
 	if ('error' in mcpServers) {
 		ctx.formatter.error({ message: mcpServers.error })
@@ -534,6 +539,18 @@ async function execPrint(
 		rules: browserRun ? browserRun.rules : permissions.rules,
 		...(browserRun ? { browser: browserRun.browser } : {}),
 		...(refusedTools.length > 0 ? { withheldTools: refusedTools } : {}),
+		// `--teams`, the setting or NAMZU_TEAMS start teammates here too; a teammate's ask is decided by
+		// this run's permission mode and rules, as a sub-agent's is, since nobody is here to answer.
+		...(ctx.bare
+			? {}
+			: {
+					teams: unattendedTeams({
+						config: () => ctx.config.teams,
+						withheld: refusedTools,
+						who: 'This run',
+						howToAllow: 'Remove the rule that refuses them to use teammates.',
+					}),
+				}),
 		...(run.appendSystem ? { appendSystem: run.appendSystem } : {}),
 		...(run.replaceSystem ? { replaceSystem: run.replaceSystem } : {}),
 		...(run.onlyTools ? { onlyTools: run.onlyTools } : {}),
@@ -736,10 +753,13 @@ async function execPrint(
 		paused: Extract<AgentEvent, { kind: 'paused' }> | null
 		/** The conversation already had an active turn, so none was begun. */
 		busy: boolean
+		/** That turn, when `busy`. */
+		busyTurn: { sessionId: string; state: string; activeTurnId: string } | null
 	} = {
 		failed: null,
 		paused: null,
 		busy: false,
+		busyTurn: null,
 	}
 	// Stopped from outside (SIGTERM, SIGHUP, Ctrl+C): the conversation's
 	// lease is already given back when this runs (`termination.ts`). Stop the
@@ -759,7 +779,7 @@ async function execPrint(
 		ctx.formatter.error({
 			message: ephemeral
 				? `stopped by ${signal}; this run is not kept`
-				: stoppedBy(signal, sessionId, phase, stop.paused),
+				: stoppedBy(signal, sessionId, phase, stop.paused, sessions?.root),
 		})
 		turnAbort.abort(new TurnCancelled('user'))
 		await session.close()
@@ -771,6 +791,8 @@ async function execPrint(
 		stop.failed = null
 		stop.paused = null
 		for await (const event of stream) {
+			const treeCost = 'budget' in event ? event.budget?.treeCost : undefined
+			if (treeCost) openTurnUsd = treeCost.totalCost
 			if (event.kind === 'delta') text += event.text
 			else if (event.kind === 'tool-start')
 				ctx.formatter.info(`Tool: ${event.toolName} ${event.summary}`)
@@ -792,12 +814,13 @@ async function execPrint(
 				stop.failed = describeTurnInterruption(event)
 				if (event.kind === 'error' && event.turnInProgress) {
 					stop.busy = true
-					stop.failed = `conversation ${event.turnInProgress.sessionId} already has a ${event.turnInProgress.state} turn ${event.turnInProgress.activeTurnId}; nothing was started. Finish it with \`namzu drain\`, or abandon it with /abandon in the TUI.`
+					stop.busyTurn = event.turnInProgress
+					stop.failed = busyTurnMessage(event.turnInProgress, sessions?.root)
 				}
 				if (event.kind === 'paused') stop.paused = event
 			} else if (event.kind === 'usage') {
 				measured.usage = event
-				openTurnUsd = event.cost.totalCost
+				openTurnUsd = (treeCost ?? event.cost).totalCost
 				if (event.budget) measured.budget = event.budget
 			} else if (event.kind === 'done') {
 				// Deltas include preliminary and rejected answers. Settlement
@@ -882,12 +905,32 @@ async function execPrint(
 	}
 	// Only the first turn carries words the person typed; the report turns after a
 	// workflow or monitor are written by Namzu and can never set a token target.
-	await consume(
-		session.send([...prior, firstMessage], {
-			...turnOptions,
-			typedInput: expansion.kind === 'expanded' ? prompt : finalPrompt,
-		}),
-	)
+	const startFirstTurn = () =>
+		consume(
+			session.send([...prior, firstMessage], {
+				...turnOptions,
+				typedInput: expansion.kind === 'expanded' ? prompt : finalPrompt,
+			}),
+		)
+	await startFirstTurn()
+	// The conversation's last turn was interrupted before its first checkpoint
+	// (a Ctrl+C in the first seconds, a crash): nothing can continue it and nobody
+	// else will close it, so it is closed here, as the terminal's next prompt does,
+	// and this turn starts in its place. A turn that has a checkpoint is not touched.
+	const dead = stop.busyTurn
+	if (
+		!stopped &&
+		dead?.state === 'interrupted' &&
+		(await session.closeUncheckpointedTurn?.(dead.activeTurnId as TurnId))
+	) {
+		ctx.formatter.info(
+			`closed turn ${dead.activeTurnId} of conversation ${dead.sessionId}: it was interrupted before its first checkpoint and could not be continued`,
+		)
+		stop.failed = null
+		stop.busy = false
+		stop.busyTurn = null
+		await startFirstTurn()
+	}
 	afterPhase()
 
 	// A provider pause is answered by waiting, when the caller gave time to
@@ -1023,7 +1066,7 @@ async function execPrint(
 		// the non-zero verdict is what prevents it being mistaken for complete.
 		const partial = text.trim()
 		if (partial) {
-			ctx.formatter.print(ctx.formatter.name === 'json' ? jsonResult(partial) : partial)
+			ctx.formatter.print(ctx.formatter.name === 'text' ? partial : jsonResult(partial))
 		}
 		ctx.formatter.error({
 			message: `${failed}${partial ? ' — the output above is partial' : ''}`,
@@ -1045,7 +1088,7 @@ async function execPrint(
 	// `max_iterations` stop reports `status: 'completed'`. The sharp case is
 	// the guardrail — a REFUSED answer exited 0 with empty text, so
 	// `namzu exec … > out.txt && deploy` proceeded on the empty file.
-	ctx.formatter.print(ctx.formatter.name === 'json' ? jsonResult(text.trim()) : text.trim())
+	ctx.formatter.print(ctx.formatter.name === 'text' ? text.trim() : jsonResult(text.trim()))
 	// The model handed the task back: what it says and what it needs go to stderr
 	// in the kernel's words and the model's, and the exit status says so (3).
 	if (measured.handedBack) {
@@ -1077,11 +1120,8 @@ async function execPrint(
 export const AUTO_MODE_STOPPED_HEADLESS_NOTICE =
 	'auto mode could not get a safety decision three times in a row, so nothing more was run and the turn stopped'
 
-export const execCommand: CommandDef = {
-	name: 'exec',
-	description: 'Run a single prompt headlessly: print the reply, or stream events with --json',
-	passThrough: true,
-	help: [
+function renderExecHelp(): string {
+	return [
 		'Usage: namzu exec [options] <prompt...>',
 		'       echo "<prompt>" | namzu exec',
 		'       cat file.txt | namzu exec "summarise this"',
@@ -1096,82 +1136,105 @@ export const execCommand: CommandDef = {
 		'is about. `namzu exec -` reads the prompt from stdin explicitly.',
 		'',
 		'Options:',
-		'  --json                Stream one JSON event per line instead of the reply',
-		'  --print, -p           Explicit headless print mode (exec is already headless);',
-		'                        `namzu -p "<prompt>"` runs this command',
-		'  --output-format <f>   text | json (final result) | stream-json (same as --json)',
-		'  --input-format <f>    text | stream-json; explicit text stdin is prompt material.',
-		'                        stream-json requires streaming output; one native user',
-		'                        message per line: {"role":"user","content":"..."}.',
-		'                        Each line starts a turn as it arrives, before stdin EOF.',
-		'                        No prompt arguments; each turn ends with done.',
-		'  --output-schema <f>   Bind the final answer to the JSON Schema in file f,',
-		'                        using the provider’s native structured output',
-		'  --mcp-config <f>      Add the tool servers in file f (or inline JSON) for this run;',
-		'                        repeatable',
-		'  --strict-mcp-config   Use only the servers from --mcp-config, none configured',
-		'  --name, -n <name>     Name the conversation this run is kept in',
-		'  --system-prompt <text|@file>',
-		'                        Replace Namzu’s own system prompt text for this run',
-		'  --tools <list>        Offer only these tools to the model: "" none, "default" all,',
-		'                        else names such as "read edit bash"',
-		'  --bare                Minimal run: no hooks, plugins, project instruction files,',
-		'                        saved memory notes, learning, code index or update check',
-		'  --settings <f|json>   One more settings layer for this run, above your files',
-		'  --debug-file <path>   Write every log record, debug level included, to this file',
-		'  --cwd <path>          Directory the agent works in (default: this one)',
-		'  --add-dir <path>      Another folder the file tools may reach this run; repeatable.',
-		'                        It must exist and be a folder; permissions still apply in it',
-		'  --provider <id>       Provider to answer with',
-		'  --model <id>          Model to answer with',
-		'  --account <label>     Account to run under: a label from /auth, or provider:label',
-		'  --skills <a,b,c>      Load these skills as context for the turn',
-		'  --continue, -c        Resume the most recent conversation here',
-		'  --resume, -r <id>     Resume that conversation, and no other',
-		'  --fork-session        With --continue or --resume: carry on in a copy, leaving',
-		'                        the original as it was',
-		'  --hand-back           Let the model hand the task back to a person when it cannot be',
-		'                        done as specified (config: handBack.enabled). The command then',
-		'                        exits 3, and the result carries a handedBack key with --output-format json',
-		'  --browser             Offer the browser tools in this run (off otherwise: the saved browser',
-		'                        setting is for the terminal app and Desktop). Nobody is at the window:',
-		'                        it runs headless where it can, a sign-in page is not put to anyone, and a',
-		'                        site the rules would ask about is refused',
-		'  --no-session-persistence',
-		'                        Keep no record of this run; a resumed conversation is',
-		'                        worked on in memory and the original is not written to.',
-		'                        With --json: explicit stateless mode; refuses --session',
-		'  --session <id>        With --json: bind the turn to the host conversation',
-		'                        keyed by this id',
-		'  --gate <command>      Verify proposed answers with this command; repeatable',
-		'  --gate-retries <n>    Fix attempts a failing gate allows (default 3)',
-		'  --max-iterations <n>  Main-loop iteration limit (default 50; 0 unlimited)',
-		'  --token-budget <n>    Tree token limit (default unlimited; 0 removes a configured cap)',
-		'  --max-output-tokens <n> Per-call output allowance, including reasoning; overrides',
-		'                        NAMZU_MAX_OUTPUT_TOKENS and limits.maxResponseTokens',
-		'  --append-system-prompt <text|@file>',
-		'                        Add standing instructions for this run; @file reads them',
-		'                        from a file. They go after the cached part of the prompt.',
-		'  --max-budget-usd <n>  Stop when the priced spend reaches n dollars (checked between',
-		'                        model calls; each delegated agent is held to n on its own,',
-		'                        so total spend can be higher; config: limits.costLimitUsd)',
-		'  --allowed-tools <list>',
-		'                        Allow these tools without asking, e.g. "edit bash(git status*)";',
-		'                        repeatable. A deny rule still wins.',
-		'  --disallowed-tools <list>',
-		'                        Refuse these tools, e.g. "bash(rm *)"; repeatable',
-		'  --fallback-model <provider/model[,…]>',
-		'                        Models to fall over to, in order, when the first cannot',
-		'                        answer; replaces the saved fallbacks for this run',
-		'  --effort <level>      Explicit reasoning effort (supported levels depend on the model)',
-		'  --wait-for-provider <d>  Wait out provider pauses (a rate limit, an outage)',
-		'                        for up to this long in total — 90s, 30m, 2h — resuming',
-		'                        from the checkpoint each time (default: none; exit 75)',
-		'  --permission-mode <m> prompt | accept-edits | auto | strict | plan —',
-		'                        what happens to a call no [permissions] rule',
-		'                        decided (default: auto)',
-		'  --trust               Accept this folder for THIS turn',
-		'  --                    End of options; the rest is the prompt verbatim',
+		...renderHelpRows([
+			['--json', 'Stream one JSON event per line instead of the reply'],
+			[
+				'--print, -p',
+				'Explicit headless print mode (exec is already headless);\n`namzu -p "<prompt>"` runs this command',
+			],
+			['--output-format <f>', 'text | json (final result) | stream-json (same as --json)'],
+			[
+				'--input-format <f>',
+				'text | stream-json; explicit text stdin is prompt material.\nstream-json requires streaming output; one native user\nmessage per line: {"role":"user","content":"..."}.\nEach line starts a turn as it arrives, before stdin EOF.\nNo prompt arguments; each turn ends with done.',
+			],
+			[
+				'--output-schema <f>',
+				'Bind the final answer to the JSON Schema in file f,\nusing the provider’s native structured output',
+			],
+			[
+				'--mcp-config <f>',
+				'Add the tool servers in file f (or inline JSON) for this run;\nrepeatable',
+			],
+			['--strict-config', 'Fail on unknown or invalid settings in the files read'],
+			['--ignore-user-config', 'Skip the user config.yaml and keep project settings'],
+			['--strict-mcp-config', 'Use only the servers from --mcp-config, none configured'],
+			['--name, -n <name>', 'Name the conversation this run is kept in'],
+			['--system-prompt <text|@file>', 'Replace Namzu’s own system prompt text for this run'],
+			[
+				'--tools <list>',
+				'Offer only these tools to the model: "" none, "default" all,\nelse names such as "read edit bash"',
+			],
+			[
+				'--bare',
+				'Minimal run: no hooks, plugins, project instruction files,\nsaved memory notes, learning, code index or update check',
+			],
+			['--settings <f|json>', 'One more settings layer for this run, above your files'],
+			['--debug-file <path>', 'Write every log record, debug level included, to this file'],
+			['--cwd <path>', 'Directory the agent works in (default: this one)'],
+			[
+				'--add-dir <path>',
+				'Another folder the file tools may reach this run; repeatable.\nIt must exist and be a folder; permissions still apply in it',
+			],
+			['--provider <id>', 'Provider to answer with'],
+			['--model <id>', 'Model to answer with'],
+			['--account <label>', 'Account to run under: a label from /auth, or provider:label'],
+			['--skills <a,b,c>', 'Load these skills as context for the turn'],
+			['--continue, -c', 'Resume the most recent conversation here'],
+			['--resume, -r <id>', 'Resume that conversation, and no other'],
+			[
+				'--fork-session',
+				'With --continue or --resume: carry on in a copy, leaving\nthe original as it was',
+			],
+			[
+				'--hand-back',
+				'Let the model hand the task back to a person when it cannot be\ndone as specified (config: handBack.enabled). The command then\nexits 3, and the result carries a handedBack key with --output-format json',
+			],
+			[
+				'--browser',
+				'Offer the browser tools in this run (off otherwise: the saved browser\nsetting is for the terminal app and Desktop). Nobody is at the window:\nit runs headless where it can, a sign-in page is not put to anyone, and a\nsite the rules would ask about is refused',
+			],
+			[
+				'--no-session-persistence',
+				'Keep no record of this run; a resumed conversation is\nworked on in memory and the original is not written to.\nWith --json: explicit stateless mode; refuses --session',
+			],
+			['--session <id>', 'With --json: bind the turn to the host conversation\nkeyed by this id'],
+			['--gate <command>', 'Verify proposed answers with this command; repeatable'],
+			['--gate-retries <n>', 'Fix attempts a failing gate allows (default 3)'],
+			['--max-iterations <n>', 'Main-loop iteration limit (default 50; 0 unlimited)'],
+			['--token-budget <n>', 'Tree token limit (default unlimited; 0 removes a configured cap)'],
+			[
+				'--max-output-tokens <n> Per-call output allowance, including reasoning; overrides',
+				'NAMZU_MAX_OUTPUT_TOKENS and limits.maxResponseTokens',
+			],
+			[
+				'--append-system-prompt <text|@file>',
+				'Add standing instructions for this run; @file reads them\nfrom a file. They go after the cached part of the prompt.',
+			],
+			[
+				'--max-budget-usd <n>',
+				'Stop when the priced spend reaches n dollars (checked between\nmodel calls; each delegated agent is held to n on its own,\nso total spend can be higher; config: limits.costLimitUsd)',
+			],
+			[
+				'--allowed-tools <list>',
+				'Allow these tools without asking, e.g. "edit bash(git status*)";\nrepeatable. A deny rule still wins.',
+			],
+			['--disallowed-tools <list>', 'Refuse these tools, e.g. "bash(rm *)"; repeatable'],
+			[
+				'--fallback-model <provider/model[,…]>',
+				'Models to fall over to, in order, when the first cannot\nanswer; replaces the saved fallbacks for this run',
+			],
+			['--effort <level>', 'Explicit reasoning effort (supported levels depend on the model)'],
+			[
+				'--wait-for-provider <d>',
+				'Wait out provider pauses (a rate limit, an outage)\nfor up to this long in total — 90s, 30m, 2h — resuming\nfrom the checkpoint each time (default: none; exit 75)',
+			],
+			[
+				'--permission-mode <m> prompt | accept-edits | auto | strict | plan —',
+				'what happens to a call no [permissions] rule\ndecided (default: auto)',
+			],
+			['--trust', 'Accept this folder for THIS turn'],
+			['--', 'End of options; the rest is the prompt verbatim'],
+		]),
 		'',
 		'A folder has to be trusted before namzu will work in it, because namzu',
 		'reads its files, runs commands in it and executes its code. Run `namzu`',
@@ -1207,6 +1270,10 @@ export const execCommand: CommandDef = {
 		'Needs a provider. Set a credential in the environment, or run namzu',
 		'once to pick one interactively.',
 		'',
+		'A turn interrupted before its first checkpoint (Ctrl+C in the first seconds,',
+		'a crash) cannot be continued: the next --continue, --resume or exec -r in',
+		'that conversation closes it with a one-line notice and starts the new turn.',
+		'',
 		'A turn the provider pauses keeps a checkpoint. Without --wait-for-provider',
 		'it exits 75 at once and a wrapper decides when to try again; with it, the',
 		'turn waits the provider’s own delay when it named one (otherwise a minute,',
@@ -1218,8 +1285,9 @@ export const execCommand: CommandDef = {
 		'prompt was supplied, 64 when an argument is wrong, 75 when the provider',
 		'paused the turn (a rate limit or an outage) and a checkpoint was kept —',
 		'wait, then try again — or when the conversation already has an active',
-		'turn (a paused one: finish it with `namzu drain`, or abandon it in the',
-		'TUI with /abandon), and 77 when the folder has not been trusted and',
+		'turn (a paused one, or an interrupted one that reached a checkpoint:',
+		'finish it with `namzu drain --store <home> --session <id>`, or close it',
+		'with `--abandon` added or /abandon in the TUI), and 77 when the folder has not been trusted and',
 		'nothing was done.',
 		'',
 		'With --json:',
@@ -1237,10 +1305,21 @@ export const execCommand: CommandDef = {
 		'(a wrong option, no prompt, a bad --cwd) and when a turn started and',
 		'failed; 1 when it would not (no provider, a tool server that is not',
 		'there, a conversation that cannot be opened); 75 when the --session',
-		'conversation already has an active turn (a paused one: finish it with',
-		'`namzu drain`), and the error event carries code "turn_in_progress"; 77',
+		'conversation already has an active turn (a paused one, or an interrupted',
+		'one that reached a checkpoint: finish it with `namzu drain --store <home>',
+		'--session <id>`; one interrupted before its first checkpoint is closed for',
+		'you and the new turn starts), and the error event carries code "turn_in_progress"; 77',
 		'when the folder has not been trusted, which only a person can change.',
-	].join('\n'),
+	].join('\n')
+}
+
+export const execCommand: CommandDef = {
+	name: 'exec',
+	description: 'Run a single prompt headlessly: print the reply, or stream events with --json',
+	passThrough: true,
+	get help() {
+		return renderExecHelp()
+	},
 	handler: withTerminationHandling(async (args, termination) => {
 		let flags: ExecFlags
 		try {
@@ -1272,7 +1351,11 @@ export const execCommand: CommandDef = {
 						ctx: {
 							...args.ctx,
 							formatter: createFormatter(flags.outputFormat, {
-								quiet: contextLogging(args.ctx).level === 'silent',
+								// The same switch the plain formatter was built with
+								// (`-q`, NAMZU_QUIET, the config key), not the log level:
+								// `-q` lowers the level to `warn`, never to `silent`.
+								quiet:
+									args.ctx.config.quiet === true || contextLogging(args.ctx).level === 'silent',
 							}),
 						},
 					}

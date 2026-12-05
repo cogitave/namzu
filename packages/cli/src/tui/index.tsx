@@ -15,7 +15,7 @@ import { mouseOn, resolveMouseMode, writeLaunchMouseReset } from '../workspaces/
 import { type AgentsFocus, hostedByHost, workspacesSignal } from '../workspaces/signal.js'
 import { App } from './App.js'
 import { openConsoleInput } from './console-input.js'
-import { installEnterSplit, installReplayGuard, startupInputIsOpen } from './early-input.js'
+import { installEnterSplit, installReplayGuard } from './early-input.js'
 import {
 	type TuiExitSummary,
 	type TuiResumeInvocation,
@@ -34,6 +34,7 @@ import { fileQueuedHintCount } from './hint-counts.js'
 import { installKeypadKeys } from './keypad-keys.js'
 import { installTuiLogSink } from './log-pane.js'
 import { watchOutputSize } from './output-size-watch.js'
+import { askCursorRow } from './paint/cursor-report.js'
 import {
 	type LivePaint,
 	createLivePaint,
@@ -157,9 +158,10 @@ export async function launchTui(
 	const stopFocusReporting = installFocusReporting(inputStream, process.stdout, (focused) =>
 		terminalFocus.set(focused),
 	)
-	// Outermost: while the start is not finished, typed text and the Enter after it that were read together
-	// are handed over as two keys, so the Enter sends the message and is not typed into it.
-	const stopEnterSplit = installEnterSplit(inputStream, startupInputIsOpen)
+	// Outermost: typed text and the Enter after it that were read together (a busy program reads what
+	// queued up in one piece) are handed over as separate keys, so the Enter sends the message and is not
+	// typed into it. A bracketed paste stays whole.
+	const stopEnterSplit = installEnterSplit(inputStream)
 	// A session the workspaces host started has no workspaces screen of its own: its `←` asks the host
 	// to leave it (see `workspaces/signal.ts`). Any other session at a terminal on a POSIX system has
 	// Ink mounted on a pair of pass-through streams, so the workspaces screen can be put up on demand
@@ -295,7 +297,12 @@ export async function launchTui(
 		process.stdout.isTTY === true &&
 		process.env.NAMZU_LEGACY_PAINT !== '1' &&
 		liveRenderOption(process.stdout, inputStream, consoleInput !== undefined).interactive === true
-			? createLivePaint(inkOut, { bypass: () => proxy?.mode === 'zoomed' })
+			? createLivePaint(inkOut, {
+					bypass: () => proxy?.mode === 'zoomed',
+					// After a resize the terminal is asked which row its cursor is on, so rows it pushed into
+					// scrollback while it reflowed the region are not written again.
+					locateCursor: (done) => askCursorRow((text) => inkOut.write(text), done),
+				})
 			: null
 	// Ink asks the terminal whether it speaks the kitty keyboard protocol the moment it starts,
 	// before any screen has asked for raw input. A terminal that answers at once would have its
@@ -371,41 +378,12 @@ export async function launchTui(
 			: undefined
 	const panicReset = fullscreen ? () => process.stdout.write(FULLSCREEN_PANIC_RESET) : undefined
 	if (panicReset) process.on('exit', panicReset)
-	termination.onTerminate(async (signal) => {
-		terminatedBy = signal
-		// A signal is a deliberate leave, not a screen that failed to start.
-		bootCanary?.retire()
-		if (signal === 'SIGHUP') {
-			// The terminal is gone, so Ink's last frame and the terminal reset fail
-			// to write. That must not end the process ahead of the cleanup.
-			process.stdout.on('error', () => undefined)
-			process.stderr.on('error', () => undefined)
-		}
-		if (terminationExit.current) terminationExit.current()
-		else instance.unmount()
-		await instance.waitUntilExit()
-		// The process ends when this step does, so hanging up the other sessions and handing the
-		// terminal back from the workspaces screen has to finish inside it.
-		if (workspaces.current !== null) await (await workspaces.current).shutdown()
-	})
-	// The first frame is drawn by now; the start counts as healthy 10 seconds later.
-	bootCanary?.firstFrame()
-	// A session started in a managed checkout says so, so another process's
-	// removal of that checkout is refused instead of taking this session's files
-	// with it. Asked after the first frame: it must not slow the screen's start.
-	const heldCheckout = holdSessionCheckout(ctx.cwd, `session:${process.pid}`).catch(() => undefined)
-	try {
-		await instance.waitUntilExit()
-	} catch (error) {
-		bootCanary?.failed()
-		throw error
-	} finally {
-		bootCanary?.retire()
-		// Leaving with the workspaces screen up hangs up the other sessions and hands the terminal back first.
-		if (workspaces.current !== null) await (await workspaces.current).shutdown()
-		const releaseCheckout = await heldCheckout
-		if (releaseCheckout) await releaseCheckout().catch(() => undefined)
-		termination.dispose()
+	// Everything that was switched on for this screen is switched off, once, whichever way out ran
+	// first: the normal end below, or a signal whose cleanup is the last thing before the process dies.
+	let terminalGivenBack = false
+	const giveTerminalBack = (): void => {
+		if (terminalGivenBack) return
+		terminalGivenBack = true
 		// The last frame is painted and the cursor shown before anything else is written.
 		// The input box and the footer are taken off the screen (the transcript stays), so the next
 		// command or session does not stack under a box that no longer works. A hangup has no screen.
@@ -427,6 +405,55 @@ export async function launchTui(
 		stopReplayGuard()
 		if (panicReset) process.off('exit', panicReset)
 		consoleInput?.release()
+	}
+	termination.onTerminate(async (signal) => {
+		terminatedBy = signal
+		// A signal is a deliberate leave, not a screen that failed to start.
+		bootCanary?.retire()
+		if (signal === 'SIGHUP') {
+			// The terminal is gone, so Ink's last frame and the terminal reset fail
+			// to write. That must not end the process ahead of the cleanup.
+			process.stdout.on('error', () => undefined)
+			process.stderr.on('error', () => undefined)
+		}
+		if (terminationExit.current) terminationExit.current()
+		else instance.unmount()
+		await instance.waitUntilExit()
+		// The process ends when this step does, so hanging up the other sessions and handing the
+		// terminal back from the workspaces screen has to finish inside it.
+		if (workspaces.current !== null) await (await workspaces.current).shutdown()
+		// The signal ends the process by re-raising itself the moment this step is done, which runs no
+		// `exit` hook, and the `finally` below may still be waiting on the checkout hold: the terminal
+		// is handed back here, not only there.
+		giveTerminalBack()
+	})
+	// The first frame is drawn by now; the start counts as healthy 10 seconds later.
+	bootCanary?.firstFrame()
+	// A session started in a managed checkout says so, so another process's
+	// removal of that checkout is refused instead of taking this session's files
+	// with it. Asked after the first frame: it must not slow the screen's start.
+	// Test-only hold point: NAMZU_TEST_HOLD_CHECKOUT=1 leaves the hold unanswered for good, so a test
+	// can send a signal at the one moment the screen's modes are on and the start-up wait is not over,
+	// every time. Never set outside the real-terminal test; inert when unset.
+	const heldCheckout: Promise<(() => Promise<void>) | undefined> =
+		process.env.NAMZU_TEST_HOLD_CHECKOUT === '1'
+			? new Promise(() => undefined)
+			: holdSessionCheckout(ctx.cwd, `session:${process.pid}`).catch(() => undefined)
+	try {
+		await instance.waitUntilExit()
+	} catch (error) {
+		bootCanary?.failed()
+		throw error
+	} finally {
+		bootCanary?.retire()
+		// Leaving with the workspaces screen up hangs up the other sessions and hands the terminal back first.
+		if (workspaces.current !== null) await (await workspaces.current).shutdown()
+		// Before the wait on the checkout hold: a signal during that wait ends the process through its own
+		// cleanup, which has the terminal handed back already.
+		giveTerminalBack()
+		const releaseCheckout = await heldCheckout
+		if (releaseCheckout) await releaseCheckout().catch(() => undefined)
+		termination.dispose()
 		logs.close()
 		// A hangup means the terminal is gone: nobody is there to read the
 		// handoff, and writing to it fails.

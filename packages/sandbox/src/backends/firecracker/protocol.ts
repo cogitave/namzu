@@ -15,6 +15,7 @@
  * these data events. HTTP uses endpoints; the framed guest uses dedicated ops.
  */
 
+import { SandboxLimitError } from '@namzu/sdk'
 import type { SandboxExecOptions, SandboxExecResult } from '@namzu/sdk'
 
 import { RemoteCommandError, RemoteProtocolError } from '../remote-execution-controller.js'
@@ -696,6 +697,54 @@ export const STREAM_HEARTBEAT_MAX_ECHO_FACTOR = 4
  */
 export const STREAM_HEARTBEAT_FEATURE = 'stream-heartbeat'
 
+// ---------------------------------------------------------------------------
+// Guest stdio: one started process, its stdin and stdout as plain pipes
+// ---------------------------------------------------------------------------
+
+/**
+ * The `healthz` feature string an agent advertises when it serves the
+ * `stdio` op. A host that does not see it must not send `stdio`: an older
+ * agent answers `unknown_op: stdio`, and the host refuses the open by name
+ * instead of falling back to a process on the host or to a PTY.
+ */
+export const GUEST_STDIO_FEATURE = 'guest-stdio'
+
+/** Initial request for one process whose stdin/stdout the host drives. */
+export interface StdioOpenRequest {
+	readonly command: string
+	readonly args?: readonly string[]
+	readonly cwd?: string
+	readonly env?: Record<string, string>
+	/** See {@link StreamHeartbeat}. Absent: no heartbeat on this stream. */
+	readonly heartbeatMs?: number
+}
+
+/**
+ * Host to guest messages after `ready`. `input.data` is base64 of at most
+ * 1 MiB; the guest answers each with `input-ack` or `input-error` carrying
+ * the same `id`.
+ */
+export type StdioInputEvent =
+	| { readonly type: 'input'; readonly id: number; readonly data: string }
+	| { readonly type: 'kill'; readonly signal?: string }
+	| StreamHeartbeat
+
+/** Guest to host events for the lifetime of the stream. */
+export type StdioOutputEvent =
+	| TerminalReadyEvent
+	| { readonly type: 'data'; readonly stream: 'stdout' | 'stderr'; readonly data: string }
+	| { readonly type: 'input-ack'; readonly id: number; readonly bytes: number }
+	| { readonly type: 'input-error'; readonly id: number }
+	| {
+			readonly type: 'exit'
+			readonly exitCode: number
+			readonly signal?: number
+			/** True only when the guest observed the whole process group gone. */
+			readonly groupConfirmed: boolean
+	  }
+	| { readonly type: 'error'; readonly error: string }
+	| StreamHeartbeat
+
 /** `/read-file` response. `content` is base64 on success. */
 export interface ReadFileResponse {
 	readonly ok: boolean
@@ -742,7 +791,19 @@ export class ExecResultAccumulator {
 	private readonly start: number
 	private readonly onOutput: SandboxExecOptions['onOutput']
 
-	constructor(start: number = Date.now(), onOutput?: SandboxExecOptions['onOutput']) {
+	private outputBytes = 0
+
+	constructor(
+		start: number = Date.now(),
+		onOutput?: SandboxExecOptions['onOutput'],
+		private readonly maxOutputBytes?: number,
+	) {
+		if (
+			maxOutputBytes !== undefined &&
+			(!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0)
+		) {
+			throw new RangeError('maxOutputBytes must be a non-negative safe integer')
+		}
 		this.start = start
 		this.onOutput = onOutput
 	}
@@ -756,6 +817,15 @@ export class ExecResultAccumulator {
 	push(event: ExecEvent): boolean {
 		if (this.settled) {
 			throw new RemoteProtocolError('exec stream emitted data after its terminal event')
+		}
+		if (
+			this.maxOutputBytes !== undefined &&
+			(event.type === 'stdout_delta' || event.type === 'stderr_delta')
+		) {
+			this.outputBytes += Buffer.byteLength(event.data)
+			if (this.outputBytes > this.maxOutputBytes) {
+				throw new SandboxLimitError('exec-output', this.maxOutputBytes, this.outputBytes)
+			}
 		}
 		if (event.type === 'stdout_delta') {
 			this.stdout += event.data

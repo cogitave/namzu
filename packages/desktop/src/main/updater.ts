@@ -38,6 +38,8 @@ export type UpdateFeed =
 	| { provider: 'generic'; url: string }
 	| { provider: 'github'; owner: string; repo: string }
 
+const OWN_REPOSITORIES = ['bahadirarda/namzu', 'cogitave/namzu']
+
 export const firstCheckDelayMs = 30_000
 export const checkIntervalMs = 4 * 60 * 60_000
 export const idleRetryMs = 3_000
@@ -54,8 +56,10 @@ export function updateFeedFromEnv(
 	if (env.NAMZU_UPDATE_PROVIDER === 'github') {
 		const [owner, repo] = (env.NAMZU_UPDATE_GITHUB ?? '').split('/')
 		if (!owner || !repo) return undefined
-		// An installed app only ever updates from its own repository.
-		if (options.packaged && `${owner}/${repo}`.toLowerCase() !== 'cogitave/namzu') return undefined
+		// An installed app only ever updates from its own repository, under its current address or
+		// the earlier one (a build that still names it is not refused).
+		if (options.packaged && !OWN_REPOSITORIES.includes(`${owner}/${repo}`.toLowerCase()))
+			return undefined
 		return { provider: 'github', owner, repo }
 	}
 	const raw = env.NAMZU_UPDATE_FEED_URL

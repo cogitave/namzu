@@ -144,6 +144,10 @@ describe('the built-in skills', () => {
 			'command -v python',
 		])
 			expect(body).toContain(tool)
+		// A table row read from text is matched against the page picture before it is stated.
+		expect(body).toMatch(/never without `-layout`/)
+		expect(body).toMatch(/`read` that page as a picture and match the\s+row there/)
+		expect(body).toMatch(/never\s+present them as checked/)
 		// A taken name is never overwritten, and split pages go to a folder of their own.
 		expect(body).toMatch(/never replace a file the person did not name/)
 		expect(body).toMatch(/new empty folder/)

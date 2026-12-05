@@ -2,6 +2,7 @@ import type { DoctorCheck, DoctorCheckResult } from '@namzu/sdk'
 
 import { hasApiCredential } from '../../integrations/providers/access.js'
 import { discoverProviders } from '../../integrations/providers/discover.js'
+import { EXPIRED_GOOGLE_SESSION_HINT } from '../../integrations/providers/gemini-credentials.js'
 import { claudeCredentialSearchPaths as sessionSearchPaths } from '../../integrations/providers/harness-credentials.js'
 import { KEYCHAIN_SERVICE } from '../../integrations/providers/keychain.js'
 import { windowsHomeForDiscovery } from '../../integrations/providers/windows-home.js'
@@ -78,7 +79,7 @@ export const credentialSourcesCheck: DoctorCheck = {
 				case 'claude-file':
 					return `${d.entry.id} (Claude session · ${d.source.path})`
 				case 'gemini-file':
-					return `${d.entry.id} (Gemini session · ${d.source.path})`
+					return `${d.entry.id} (Gemini session · ${d.source.path}${d.source.expired ? ' · expired' : ''})`
 				case 'stored-gemini-key':
 					return `${d.entry.id} (saved Gemini API key · ${d.source.path})`
 				case 'stored-api-key':
@@ -98,9 +99,11 @@ export const credentialSourcesCheck: DoctorCheck = {
 		const onlyAnonymousZen = detected.every(
 			(d) => d.entry.id === 'zen' && !hasApiCredential(d.entry, d.apiKey),
 		)
+		const expiredGoogle = detected.some((d) => d.source.kind === 'gemini-file' && d.source.expired)
 		return {
-			status: onlyAnonymousZen ? 'warn' : 'pass',
+			status: expiredGoogle || onlyAnonymousZen ? 'warn' : 'pass',
 			message: `${detected.length} provider source(s) discovered: ${lines.join(', ')}${missingNote ? `\n${missingNote}` : ''}`,
+			...(expiredGoogle ? { remediation: EXPIRED_GOOGLE_SESSION_HINT } : {}),
 			...(onlyAnonymousZen
 				? {
 						remediation:

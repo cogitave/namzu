@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import stringWidth from 'string-width'
 import { describe, expect, it } from 'vitest'
+import { choiceDisplayWidth } from '../../tui/terminal-choice-text.js'
 import { type ActionHelp, flagNames, renderActionHelp, resolveActionHelp } from '../action-help.js'
 import { archiveCommand } from '../archive.js'
 import { createAuthCommand } from '../auth.js'
@@ -35,6 +37,10 @@ const AREAS: ReadonlyArray<{ def: CommandDef; sources: readonly string[] }> = [
 			'schedule/commands/lifecycle.ts',
 			'schedule/commands/list.ts',
 			'schedule/commands/logs.ts',
+			'schedule/commands/notes.ts',
+			'schedule/commands/pending.ts',
+			'schedule/commands/say.ts',
+			'schedule/commands/proposals.ts',
 			'schedule/commands/service.ts',
 			'schedule/service/target.ts',
 		],
@@ -180,4 +186,58 @@ describe('declared flags run through the real parsers', () => {
 				expect('error' in parsed ? parsed.error : undefined, `github: ${name}`).toBeUndefined()
 			}
 	})
+})
+
+it.each([24, 100])('aligns action help by terminal cells at %i columns', (columns) => {
+	const descriptions = ['Türkiye örneği', 'Emoji örneği', '漢字 örneği']
+	const help = renderActionHelp(
+		'demo',
+		{
+			path: ['show'],
+			summary: 'Show output.',
+			flags: [
+				{ flag: '--ş <girdi>', description: descriptions[0] },
+				{ flag: '--y <👩‍💻>', description: descriptions[1] },
+				{ flag: '--z <漢字>', description: descriptions[2] },
+			],
+			example: 'namzu demo show',
+		},
+		columns,
+	)
+	const rows = help.split('Options:\n')[1].split('\n\n')[0].split('\n')
+	const starts = descriptions.map((text) => {
+		const first = text.split(' ')[0]
+		const row = rows.find((line) => line.includes(text))
+		expect(row).toBeDefined()
+		return stringWidth(row?.slice(0, row.lastIndexOf(first)) ?? '')
+	})
+	expect(starts).toEqual(Array(3).fill(columns === 24 ? 4 : 15))
+	expect(Math.max(...rows.map((row) => stringWidth(row)))).toBeLessThanOrEqual(columns)
+})
+
+it.each([32, 100])('aligns Unicode help columns at %i cells', (columns) => {
+	const saved = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+	Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+	try {
+		const help = renderActionHelp('config', {
+			path: ['show'],
+			summary: 'Show settings.',
+			example: 'namzu config show',
+			flags: [
+				{ flag: '--yer <İstanbul>', description: 'Marker for a city and several more words.' },
+				{ flag: '--yer <🏳️‍🌈>', description: 'Marker for an emoji.' },
+				{ flag: '--yer <東京>', description: 'Marker for wide letters.' },
+			],
+		})
+		const options = help.split('Options:\n')[1]?.split('\n\n')[0]?.split('\n') ?? []
+		const starts = options
+			.filter((row) => row.includes('Marker'))
+			.map((row) => choiceDisplayWidth(row.split('Marker')[0] ?? ''))
+		expect(starts).toHaveLength(3)
+		expect(new Set(starts).size).toBe(1)
+		expect(options.every((row) => choiceDisplayWidth(row) <= columns)).toBe(true)
+	} finally {
+		if (saved) Object.defineProperty(process.stdout, 'columns', saved)
+		else Reflect.deleteProperty(process.stdout, 'columns')
+	}
 })

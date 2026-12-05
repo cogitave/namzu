@@ -26,6 +26,11 @@ export type ChildWorkspaceRequest =
 			readonly mode: 'isolated'
 			readonly backend: 'git-worktree'
 			readonly baseRef?: string
+			/**
+			 * Name of the checkout below the managed worktree folder, and so of its branch
+			 * (`<branch prefix>/<label>`). Absent, the child's sub-session id names both.
+			 */
+			readonly label?: string
 			/** Relative directory within the checkout where this child starts. */
 			readonly subdirectory?: string
 			/**
@@ -131,6 +136,13 @@ export interface AgentTaskContext {
 	 * host configured nothing.
 	 */
 	toolResultGuardrails?: readonly import('../guardrail/index.js').ToolResultGuardrailSpec[]
+
+	/**
+	 * The parent's lifecycle hook manager, stamped onto the child config so a
+	 * delegated turn fires the same registered hooks. A child's own
+	 * `configOverrides.pluginManager` wins. Absent, the child runs no hooks.
+	 */
+	pluginManager?: import('../../plugin/lifecycle.js').PluginLifecycleManager
 
 	/**
 	 * The tool denies in force for the actor that owns this context — the

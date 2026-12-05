@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
-const OUT = process.env.NAMZU_UX_OUT ?? resolve(repoRoot, "research/ux-customize");
+const OUT = pictureDir(process.env.NAMZU_UX_OUT, resolve(repoRoot, "research/ux-customize"));
 const SIZES = [
 	{ name: "1440", width: 1440, height: 960 },
 	{ name: "900", width: 900, height: 900 },
@@ -44,7 +44,7 @@ async function shoot(w, name) {
 				await Promise.allSettled(document.getAnimations().map((animation) => animation.finished));
 				await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 			});
-			await w.page.screenshot({ path: join(OUT, `${name}-${size.name}-${mode}.png`) });
+			await picture(w.page, { path: join(OUT, `${name}-${size.name}-${mode}.png`) });
 		}
 	}
 	await resize(w, 1440, 960);

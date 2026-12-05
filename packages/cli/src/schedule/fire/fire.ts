@@ -28,8 +28,9 @@ import {
 	type CommandShell,
 	type HandBack,
 	POWERSHELL_MAX_SCRIPT_CHARS,
-	TurnCancelled,
+	SCHEDULE_SELF_TOOL_NAME,
 	asSessionId,
+	buildScheduleSelfTool,
 	describeSchedule,
 	handBackReason,
 	hostTimeZone,
@@ -56,9 +57,12 @@ import {
 	setTitle,
 	startConversation,
 } from '../../integrations/sessions/store.js'
+import { hardStopReason } from '../../integrations/subagents/hard-stop.js'
+import { unattendedTeams } from '../../integrations/teams/unattended.js'
 import { cliLogger, createStderrSink, installCliLogging } from '../../logging.js'
 import type { AgentEvent } from '../../tui/agent.js'
 import { describeTurnInterruption, retryAfterMs } from '../../tui/turn-interruption.js'
+import { CLI_VERSION } from '../../version.js'
 import { DEFAULT_WAKE_GATE_CONTEXT_CHARS } from '../build.js'
 import { readDaemonEnv } from '../env.js'
 import {
@@ -74,8 +78,12 @@ import { verifyScheduledScript } from '../script-check.js'
 import { scriptShellUnavailableReason } from '../script-shell.js'
 
 const POWERSHELL_TOO_LONG = `the powershell script is longer than ${POWERSHELL_MAX_SCRIPT_CHARS} characters, which one PowerShell process cannot be given; edit the job and confirm it again`
+import { notesBlock } from '../notes-block.js'
+import { createScheduleSelfHost } from '../self-host.js'
 import { computeProjectDigest, projectDigestChanges } from '../store/digest.js'
+import { appendHistory } from '../store/history.js'
 import { confirmationHolds, readJob } from '../store/jobs.js'
+import { takeNotes } from '../store/notes.js'
 import { readScriptState } from '../store/script-state.js'
 import {
 	type GateSkipKind,
@@ -89,6 +97,7 @@ import { readWatchEvent, watchEventNote } from '../watch/event.js'
 import { type BrowserPreflight, browserPreflight } from './browser-preflight.js'
 import { CallTally } from './calls.js'
 import { writeRunResult } from './result.js'
+import { type RunEndpoint, type RunEndpointOptions, openRunEndpoint } from './run-endpoint.js'
 import { capOutput, runScript } from './run-script.js'
 import { parseScriptReport } from './script-report.js'
 import { unattendedNote } from './unattended-note.js'
@@ -96,7 +105,23 @@ import { parseWakeGateOutput } from './wake-gate.js'
 
 export const HOLD_REASON = 'Scheduled run: waiting for the operator to approve'
 /** How long past the turn's own timeout the child waits before it stops itself. */
+const WATCHDOG_CLOSE_MS = 5_000
 export const WATCHDOG_GRACE_MS = 60_000
+/** How long a run's helpers get to save their work once the run's turn closes, unless the job says otherwise. */
+export const DEFAULT_SAVE_GRACE_MS = 30_000
+
+/**
+ * The save grace a run uses: the job's own, or the default, never more than a quarter of the
+ * job's time limit (a short job keeps most of its time). The turn is stopped by this much
+ * sooner, so the grace runs inside the job's own `timeoutMs`, not after it.
+ */
+export function saveGraceFor(budget: {
+	readonly timeoutMs: number
+	readonly saveGraceMs?: number
+}): number {
+	const asked = budget.saveGraceMs ?? DEFAULT_SAVE_GRACE_MS
+	return Math.max(0, Math.min(asked, Math.floor(budget.timeoutMs / 4)))
+}
 
 export interface FireArgs {
 	readonly jobId: string
@@ -210,6 +235,8 @@ export interface FireDependencies {
 	readonly browserPreflight?: typeof browserPreflight
 	/** Test seam: how a job's gate command is run (a fake gives no real process). */
 	readonly gateRunner?: GateRunner
+	/** Test seam: how the run tells a person's terminal from a tool a session started. */
+	readonly steering?: Pick<RunEndpointOptions, 'parentPid' | 'startedBySession'>
 }
 
 /**
@@ -289,17 +316,27 @@ export async function runFire(
 		return blocked(error instanceof Error ? error.message : String(error))
 	}
 	if (!job) return blocked('the job was removed before the run started')
-	if (job.revision !== args.revision) {
+	// An edit between the claim and this read does not cost the occurrence: the
+	// run goes ahead under the revision now on disk when that revision is active
+	// and still confirmed, and says so in its record. Every other check below
+	// is the one an unmoved job passes, so a paused, unconfirmed or invalid new
+	// revision still blocks.
+	const revisionMoved = job.revision !== args.revision
+	if (job.state !== 'active') {
 		return blocked(
-			`job changed: revision ${job.revision}, the run was claimed for ${args.revision}`,
+			revisionMoved
+				? `job changed: revision ${job.revision}, the run was claimed for ${args.revision}; the job is ${job.state}`
+				: `the job is ${job.state}`,
 		)
 	}
-	if (job.state !== 'active') return blocked(`the job is ${job.state}`)
 	if (!confirmationHolds(job)) {
 		return blocked(
-			`job changed outside namzu since it was confirmed; run namzu schedule confirm ${job.name}`,
+			revisionMoved
+				? `job changed: revision ${job.revision}, the run was claimed for ${args.revision}, and it is not confirmed; run namzu schedule confirm ${job.name}`
+				: `job changed outside namzu since it was confirmed; run namzu schedule confirm ${job.name}`,
 		)
 	}
+	if (revisionMoved) warnings.push(`ran revision ${job.revision}, claimed at ${args.revision}`)
 	const runKind = job.runKind ?? 'agent'
 	if (job.workspace !== undefined && job.workspace !== 'none')
 		return blocked(`the job has an unknown workspace mode: ${String(job.workspace)}`)
@@ -557,6 +594,28 @@ export async function runFire(
 	const source = credentialSource(detected.source as { kind: string })
 	found.credential = source.text
 	if (source.borrowed) warnings.push(BORROWED_CREDENTIAL_WARNING)
+	// ── the providers the run's helpers may use beside the job's own: each one
+	// read from the same place the main provider's credential was, and no other.
+	// A named one with no credential is not a reason to stop the run: a helper
+	// that asks for it says so; the rest of the job may not need it. ──
+	const namedHelperProviders = (job.childProviders ?? []).filter((id) => id !== model.provider)
+	const helperProviders = namedHelperProviders.flatMap((id) => {
+		const found = probe.detected.find((d) => d.entry.id === id)
+		return found ? [found] : []
+	})
+	const unsignedHelperProviders = namedHelperProviders.filter(
+		(id) => !helperProviders.some((d) => d.entry.id === id),
+	)
+	for (const extra of helperProviders) {
+		if (credentialSource(extra.source as { kind: string }).borrowed) {
+			warnings.push(`${extra.entry.id}: ${BORROWED_CREDENTIAL_WARNING}`)
+		}
+	}
+	for (const id of unsignedHelperProviders) {
+		warnings.push(
+			`helpers may use ${id}, but no credential for it was found in the scheduler’s environment`,
+		)
+	}
 	const prefs: Preferences = {
 		version: 3,
 		providers: [
@@ -594,8 +653,17 @@ export async function runFire(
 	writeRunResult(paths, { ...base(), status: 'running', exitCode: 0 })
 
 	const config = projectCtx.config
-	const session = await agent.createAgentSession(prefs, [detected], {
+	const saveGraceMs = saveGraceFor(job.budget)
+	const session = await agent.createAgentSession(prefs, [detected, ...helperProviders], {
 		cwd: folder.canonical,
+		// Which providers a helper may ask for, so a helper that asks for another one
+		// is refused in a sentence that says why, never moved onto the job's own model.
+		helperProviders: {
+			jobName: job.name,
+			named: namedHelperProviders,
+			unsigned: unsignedHelperProviders,
+			credentialFile: paths.daemonEnv,
+		},
 		// One turn, then the session closes: a monitor would be killed unreported.
 		monitorTool: false,
 		stateRoot: paths.home,
@@ -606,9 +674,29 @@ export async function runFire(
 			projectId: sessions.projectId,
 			tenantId: sessions.tenantId,
 		},
-		rules: policy.rules,
+		// `schedule_self` is the run's own door to its own job (a note, a pause, a proposal). It is
+		// allowed after every rule above, so a job rule or a config deny that names it still wins.
+		rules: HOSTS.scheduled.mountsScheduleSelfTool
+			? [...policy.rules, { type: 'allow_by_name', toolNames: [SCHEDULE_SELF_TOOL_NAME] }]
+			: policy.rules,
 		permissionMode: policy.mode,
 		withheldTools: withheld,
+		...(HOSTS.scheduled.mountsScheduleSelfTool
+			? {
+					extraTools: buildScheduleSelfTool(
+						createScheduleSelfHost({ paths, jobId: job.id, runId: args.runId, config, now }),
+					),
+				}
+			: {}),
+		// Teammates, when the person turned them on and the job's permission set lets the run start and
+		// wait for them. Their asks are decided by that same set, never by a person.
+		teams: unattendedTeams({
+			config: () => config.teams,
+			env: () => discoveryEnv,
+			withheld,
+			who: `The job "${job.name}"`,
+			howToAllow: `Allow them by name in the job's permissions (namzu schedule edit ${job.name}) to use teammates.`,
+		}),
 		// Every key the saved configuration sets (the person's hooks included), less the ones
 		// `SCHEDULED_EXCLUSIONS` names with a reason: the job's own grant and budget decide those.
 		...oneTurnSessionOptions(config, { cwd: folder.canonical }, SCHEDULED_EXCLUSIONS),
@@ -644,14 +732,54 @@ export async function runFire(
 					},
 				}
 			: {}),
+		// The turn stops this much before the job's time limit; helpers still running then are
+		// told to save and get the difference before they are cancelled, so the whole run, grace
+		// included, ends inside the job's `timeoutMs`.
+		...(saveGraceMs > 0 ? { saveGraceMs } : {}),
 		limits: {
 			maxIterations: job.budget.maxIterations,
 			tokenBudget: job.budget.tokenBudget,
-			timeoutMs: job.budget.timeoutMs,
+			timeoutMs: job.budget.timeoutMs - saveGraceMs,
 		},
 	})
+	// A run whose job allows it opens a restricted endpoint, so its owner can say something to it while it
+	// works. Failing to open it never stops the run: it simply reads no messages. The job's confirmation
+	// must still hold for the setting, so a file edited by hand never turns it on.
+	let steering: RunEndpoint | undefined
+	const steeringMode = job.steering
+	if (
+		steeringMode !== undefined &&
+		steeringMode !== 'off' &&
+		(deps.env ?? process.env).NAMZU_SCHEDULE_STEERING !== 'off' &&
+		confirmationHolds(job)
+	) {
+		try {
+			steering = await openRunEndpoint({
+				home: paths.home,
+				cwd: folder.canonical,
+				version: CLI_VERSION,
+				...(deps.env ? { env: deps.env } : {}),
+				paths,
+				jobId: job.id,
+				jobName: job.name,
+				runId: args.runId,
+				sessionId,
+				steering: steeringMode,
+				now,
+				...(deps.steering ?? {}),
+			})
+		} catch (error) {
+			log.warn('scheduled run opened no inbox', {
+				'namzu.schedule.run_id': args.runId,
+				'exception.message': error instanceof Error ? error.message : String(error),
+			})
+		}
+	}
 	const closeAll = async (): Promise<void> => {
+		// From here on a message is a note for the next run; it is told so.
+		steering?.finishing()
 		await session.close().catch(() => undefined)
+		await steering?.close().catch(() => undefined)
 		closeSessions(sessions)
 	}
 	if (!session.hasProvider) {
@@ -670,13 +798,25 @@ export async function runFire(
 	const exit = deps.exit ?? ((code: number) => process.exit(code))
 	const watchdog = setTimeout(
 		() => {
-			abort.abort(new TurnCancelled('user'))
+			abort.abort(hardStopReason())
 			void (async () => {
 				finish('timed-out', 1, {
 					reason: `the run exceeded its ${job.budget.timeoutMs} ms wall clock`,
 				})
 				settledByWatchdog = true
 				await releaseHeldSessionLeases().catch(() => undefined)
+				// Stop what the turn started (teammates, background agents, their commands) before the
+				// process goes: the hard stop skips the save grace, so this is quick; a close that still
+				// hangs does not hold the exit past WATCHDOG_CLOSE_MS.
+				let closeTimer: ReturnType<typeof setTimeout> | undefined
+				await Promise.race([
+					closeAll(),
+					new Promise<void>((resolve) => {
+						closeTimer = setTimeout(resolve, WATCHDOG_CLOSE_MS)
+						;(closeTimer as { unref?: () => void }).unref?.()
+					}),
+				])
+				if (closeTimer !== undefined) clearTimeout(closeTimer)
 				exit(1)
 			})()
 		},
@@ -691,6 +831,30 @@ export async function runFire(
 	let failed: string | null = null
 	let stopReason: string | undefined
 	let handedBack: HandBack | undefined
+	// The notes a person left for this run, read now and consumed unless sticky. They are
+	// quoted data beside the confirmed prompt, never part of it or of its digest; a failure to
+	// read them never stops the run.
+	let notesText: string | undefined
+	try {
+		const notes = takeNotes(paths, job.id)
+		notesText = notesBlock(notes)
+		for (const note of notes) {
+			const findings = scanSchedulePrompt(note.text)
+			if (findings.length > 0) warnings.push(...findings.map((f) => `note ${note.id}: ${f}`))
+			appendHistory(paths, job.id, {
+				v: 1,
+				kind: 'job',
+				at: now().toISOString(),
+				action: 'note-used',
+				by: 'scheduler',
+				detail: `note ${note.id} (left from ${note.surface}) read by run ${args.runId}${note.sticky ? ', kept' : ''}`,
+			})
+		}
+	} catch (error) {
+		warnings.push(
+			`notes for this run could not be read: ${error instanceof Error ? error.message : String(error)}`,
+		)
+	}
 	const consume = async (stream: AsyncIterable<AgentEvent>): Promise<void> => {
 		paused = null
 		failed = null
@@ -735,6 +899,7 @@ export async function runFire(
 				signal: abort.signal,
 				permissionMode: policy.mode,
 				reviewHold: { reason: HOLD_REASON },
+				...(steering ? { inboundMessages: () => steering.drain() } : {}),
 				systemNote: unattendedNote(job.name, {
 					browser: grant !== undefined,
 					now: now(),
@@ -742,6 +907,7 @@ export async function runFire(
 					...(wakeGateContext !== undefined ? { wakeGateContext } : {}),
 					...(gateOutput !== undefined ? { gateOutput } : {}),
 					...(watchEvent !== undefined ? { watchEvent } : {}),
+					...(notesText !== undefined ? { notes: notesText } : {}),
 				}),
 				...(model.effort ? { effort: model.effort as never } : {}),
 				// The user's `hypermode` key reaches a scheduled run: a run that

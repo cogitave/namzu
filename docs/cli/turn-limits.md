@@ -133,11 +133,15 @@ When the answer says a check passed and the same turn's record says otherwise, o
 
 `namzu exec --output-format json` has the record as `outcome` on its result, and `exec --json` puts it on the `done` line ([exec --json](exec-json.md)). A mismatch of the kind above is a `claimMismatch` key beside it, absent when there is none. A delegated agent's result names its record in one line after the agent's own words.
 
+## A word before the limit
+
+A turn with an iteration cap or a time limit is told before it is stopped. When the calls or the time left fall to the larger of a fixed floor (5 calls, 2 minutes) and a share of the limit (10%), held to half of the limit so a short run is not told from its first call, one line joins the conversation: how much is left, and a request to leave the work in a working state and write down what is unfinished. A second, tighter line follows at the larger of 2 calls or 30 seconds and 3%. Each line is said once, never in a run with no limit, and the limit itself does not move. It applies to interactive sessions and scheduled runs alike (`--max-iterations`, `--timeout`, the configured `limits`), because both run on the same kernel guard. See [Context limits](../sdk/context-limits.md#a-word-before-the-limit).
+
 ## Spend limit
 
 A turn can be stopped by what it has spent as well as by how long it ran. `limits.costLimitUsd` (a number of dollars, `0` or omitted for none) applies to interactive turns and to `exec` and `drain` (a scheduled run keeps the budget of its job), and `namzu exec --max-budget-usd 2.50` sets it for one run, `exec --json` included. The flag takes a number above zero; the config key takes `0` to lift a limit a lower layer set.
 
-- **What is counted.** The turn's priced spend: tokens at the model's list price, cache reads and writes at theirs. The check runs between model calls, so the call that crosses the limit finishes and the turn stops after it; the spend can end a little past the limit.
+- **What is counted.** Priced spend across the turn and its descendants. Published rates depend on route, model and cache use. The check runs between model calls, so the call that crosses the limit finishes and the turn stops after it; the spend can end a little past the limit.
 - **A command is one budget.** When a finished workflow or a monitor makes `exec` run a reporting turn, that turn gets what is left of the limit, and none is started once it is used up.
 - **When it stops.** The turn ends with the stop reason `cost_limit`. `namzu exec` prints what it has, says `stopped at the spend limit of $2.50; raise it with --max-budget-usd to let the run go on` on stderr and exits 1, like any turn that did not finish. In `exec --json` the `done` event carries `stopReason: "cost_limit"`.
 - **A model with no price.** A limit cannot be counted against a model Namzu has no price for, because its tokens would never add up. The turn is refused before it spends anything, with `Namzu has no price on file for <model>, so it cannot count spend against the limit.` and a pointer to a token limit (`--token-budget`) instead. A fallback model with no price stops the turn with `cost_unmeasurable` the moment it takes over.
@@ -195,11 +199,11 @@ reported usage; an in-flight response can cross a threshold, so these are not
 provider-side billing caps. The configured token budget is shared by the parent
 and its descendants. Under a finite parent limit each child reserves a finite allowance, and its unused
 portion returns after execution settles. Unlimited children retain measured usage in the same ledger without a finite reservation. Parent calls, child calls and SDK
-advisory/compaction calls consume the same tree allowance. Iteration, elapsed-time
-and dollar limits remain local to each turn; see [Token budgets](../sdk/token-budgets.md).
+advisory/compaction calls consume the same tree allowance. Dollar ceilings apply to the turn and its descendants. Iteration and elapsed-time
+limits are local to each turn; see [Token budgets](../sdk/token-budgets.md).
 
 Usage events retain the turn's own `usage` and add a `budget` summary.
-`budget.ownTokens` is this turn's measured spend, `budget.treeTokens` includes its
+Fresh input, cache reads, cache writes and output count toward `--token-budget` and `budget.ownTokens`. `budget.treeTokens` includes the turn’s
 descendants, and `budget.reservedTokens` is allowance still held by unfinished
 children. These are cumulative snapshots; do not sum successive events.
 

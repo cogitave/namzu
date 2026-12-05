@@ -50,6 +50,13 @@ export interface ScheduleBudget {
 	/** Required above zero: an unattended run always has a wall clock. */
 	readonly timeoutMs: number
 	readonly waitForProviderMs: number
+	/**
+	 * How long the run's helpers still working get to save their work once the run's turn is
+	 * stopping (its time limit, its token budget) before they are cancelled, in milliseconds. The
+	 * turn is stopped this much before `timeoutMs`, so the grace sits inside it. Absent: 30 seconds
+	 * (or a quarter of `timeoutMs` for a short job); 0: helpers are cancelled at once.
+	 */
+	readonly saveGraceMs?: number
 }
 
 /** A digest of the project config that executes code, pinned at confirmation. */
@@ -119,6 +126,14 @@ export interface ScheduleJobWatch {
 	readonly serverSummary: string
 }
 
+/**
+ * Whether a run of the job reads messages while it works. `off`: it does not. `person`: it reads the
+ * ones its owner sends from their own terminal (`namzu send schedule:<job>`, `namzu schedule say`, the
+ * watcher's message key). `peers`: it also reads what another session on this machine sends, as
+ * information only. Absent on a job made before the field existed, which reads as `off`.
+ */
+export type JobSteering = 'off' | 'person' | 'peers'
+
 export interface ScheduleJob {
 	readonly v: 1 | 2 | 3
 	readonly kind: 'schedule-job'
@@ -170,6 +185,12 @@ export interface ScheduleJob {
 	readonly deliveryWaiverRunIds?: readonly string[]
 	/** Present exactly when `schedule.kind` is `'watch'`. Bound by the confirmation digest. */
 	readonly watch?: ScheduleJobWatch
+	/**
+	 * Whether a run reads messages (see {@link JobSteering}). Confirmed with the job: its digest is kept
+	 * in `confirmation.steeringDigest`, beside the main digest, so a build that does not know the field
+	 * still checks the main one as before.
+	 */
+	readonly steering?: JobSteering
 	readonly folder: { readonly path: string; readonly canonical: string }
 	readonly trust: {
 		readonly canonical: string
@@ -185,6 +206,14 @@ export interface ScheduleJob {
 		readonly model?: string
 		readonly effort?: string
 	}
+	/**
+	 * Agent jobs only: other providers the run's helpers (subagents, teammates)
+	 * may use beside the job's own `model.provider`, by provider id. Their
+	 * credentials come from the job's own home exactly as the main provider's
+	 * do; a provider not listed here is not available to a helper. Bound by
+	 * the confirmation digest.
+	 */
+	readonly childProviders?: readonly string[]
 	readonly catchUp: { readonly windowMs: number }
 	/**
 	 * The job's time box, ISO-8601 UTC: it never runs at or after this instant
@@ -202,7 +231,7 @@ export interface ScheduleJob {
 	readonly retention: { readonly keepSessions: number }
 	readonly state: ScheduleJobLifecycle
 	readonly pausedAt?: string
-	readonly pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool'
+	readonly pausedBy?: 'operator' | 'auto-failure-streak' | 'auto-event-rate' | 'tool' | 'run'
 	/** How long a run may stay parked on a decision before it is abandoned. */
 	readonly approvalTtlMs: number
 	readonly projectDigest: ProjectDigest
@@ -212,6 +241,8 @@ export interface ScheduleJob {
 		readonly surface: ConfirmationSurface
 		/** sha256 of the security fields at confirmation. */
 		readonly digest: string
+		/** Present when the job carries `steering`: sha256 of that value as confirmed. */
+		readonly steeringDigest?: string
 	} | null
 }
 
@@ -253,6 +284,7 @@ export function jobFormatVersion(job: {
 	readonly script?: { readonly report?: 'json-v1' }
 	readonly workspace?: 'none'
 	readonly gate?: ScheduleJob['gate']
+	readonly childProviders?: ScheduleJob['childProviders']
 	readonly delivery?: ScheduleJob['delivery']
 	readonly deliveryWaiverRunIds?: readonly string[]
 	readonly expiresAt?: string
@@ -263,6 +295,7 @@ export function jobFormatVersion(job: {
 		job.watch ||
 		job.expiresAt ||
 		job.gate ||
+		job.childProviders?.length ||
 		job.workspace ||
 		job.delivery ||
 		job.deliveryWaiverRunIds?.length
@@ -508,6 +541,19 @@ export type ScheduleHistoryRecord =
 				| 'expired'
 				| 'tampered'
 				| 'blocked'
+				| 'note-added'
+				| 'note-used'
+				| 'note-removed'
+				| 'edit-staged'
+				| 'edit-staged-applied'
+				| 'edit-staged-dropped'
+				| 'steer-queued'
+				| 'steer-delivered'
+				| 'steer-refused'
+				| 'steer-noted'
+				| 'proposal-added'
+				| 'proposal-accepted'
+				| 'proposal-rejected'
 			readonly by: string
 			readonly detail?: string
 			/** For `edited`: the preview lines that differ, `+ added` and `- removed`. */

@@ -51,6 +51,20 @@ describe('setUserConfigValue', () => {
 		expect(loadConfig({ cwd: tmpdir(), env }).skills).toEqual({ builtin: false, suggest: false })
 	})
 
+	it('keeps the comments when a null document receives its first setting', () => {
+		const home = namzuHome()
+		const env = { NAMZU_HOME: home }
+		const file = join(home, 'config.yaml')
+		writeFileSync(file, '# my settings\nnull # empty for now\n')
+
+		setUserConfigValue(['computerUse', 'enabled'], true, { env })
+
+		const saved = readFileSync(file, 'utf8')
+		expect(parse(saved)).toEqual({ computerUse: { enabled: true } })
+		expect(saved).toContain('# my settings')
+		expect(saved).toContain('# empty for now')
+	})
+
 	it.each([
 		['broken YAML', 'skills: [\n', /not valid YAML/],
 		['a list at the top', '- a\n- b\n', /not a mapping/],

@@ -13,6 +13,18 @@ export interface GeminiCredential {
 	readonly expiresAt?: number
 }
 
+export const EXPIRED_GOOGLE_SESSION_HINT = 'Refresh this session in its CLI.'
+
+function needsRefresh(credential: GeminiCredential, now: number): boolean {
+	return credential.expiresAt !== undefined && credential.expiresAt <= now + 60_000
+}
+
+function refreshClient(env: NodeJS.ProcessEnv) {
+	const clientId = env.GOOGLE_OAUTH_CLIENT_ID?.trim()
+	const clientSecret = env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
+	return clientId && clientSecret ? { clientId, clientSecret } : undefined
+}
+
 export function readGeminiCredentialFile(path: string): GeminiCredential | null {
 	let fd: number | undefined
 	try {
@@ -56,7 +68,11 @@ export function readGeminiFileCredentialCandidates(
 	home: string | undefined,
 	env: NodeJS.ProcessEnv = process.env,
 	windowsHome: string | null | undefined = home === undefined ? wslWindowsHome(env) : null,
-): readonly { readonly path: string; readonly credential: GeminiCredential }[] {
+): readonly {
+	readonly path: string
+	readonly credential: GeminiCredential
+	readonly expired: boolean
+}[] {
 	// Gemini CLI's Storage appends .gemini to its overridden home. An explicit
 	// owner location must not fall through to a different signed-in account.
 	const paths = env.GEMINI_CLI_HOME
@@ -65,14 +81,14 @@ export function readGeminiFileCredentialCandidates(
 				join(home ?? homedir(), '.gemini', 'oauth_creds.json'),
 				...(windowsHome ? [join(windowsHome, '.gemini', 'oauth_creds.json')] : []),
 			]
+	const now = Date.now()
+	const client = refreshClient(env)
 	return [...new Set(paths)].flatMap((path) => {
 		const credential = readGeminiCredentialFile(path)
-		return credential &&
-			(credential.expiresAt === undefined ||
-				credential.expiresAt > Date.now() + 60_000 ||
-				credential.refreshToken)
-			? [{ path, credential }]
-			: []
+		if (!credential) return []
+		const lapsed = needsRefresh(credential, now)
+		if (lapsed && !credential.refreshToken) return []
+		return [{ path, credential, expired: lapsed && !client }]
 	})
 }
 
@@ -97,13 +113,11 @@ export function createGeminiAccessTokenResolver(
 			pending = undefined
 		}
 		const current = cached ?? owner
-		if (current.expiresAt === undefined || current.expiresAt > Date.now() + 60_000)
-			return current.accessToken
+		if (!needsRefresh(current, Date.now())) return current.accessToken
 		if (!current.refreshToken)
 			throw new Error('Gemini CLI sign-in has expired. Sign in with Gemini CLI again.')
-		const clientId = env.GOOGLE_OAUTH_CLIENT_ID?.trim()
-		const clientSecret = env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
-		if (!clientId || !clientSecret)
+		const client = refreshClient(env)
+		if (!client)
 			throw new Error(
 				'Gemini CLI sign-in has expired. Refresh it in Gemini CLI, or configure the matching GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET.',
 			)
@@ -116,8 +130,8 @@ export function createGeminiAccessTokenResolver(
 					signal: AbortSignal.timeout(15_000),
 					headers: { 'content-type': 'application/x-www-form-urlencoded' },
 					body: new URLSearchParams({
-						client_id: clientId,
-						client_secret: clientSecret,
+						client_id: client.clientId,
+						client_secret: client.clientSecret,
 						refresh_token: refresh,
 						grant_type: 'refresh_token',
 					}),

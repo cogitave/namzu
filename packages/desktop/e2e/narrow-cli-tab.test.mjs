@@ -6,16 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-	createWorld,
-	dispose,
-	enableTerminalDebug,
-	expect,
-	launch,
-	openModelMore,
-	openProject,
-	repoRoot,
-} from "./harness.mjs";
+import { createWorld, dispose, enableTerminalDebug, expect, launch, openModelMore, openProject, picture, repoRoot } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = resolve(repoRoot, "research/narrow-20261009");
@@ -73,12 +64,20 @@ function drawnFor({ cols, lines, screen }) {
 	// reaches; what it keeps there is the emulator's reflow, not a second copy drawn on the screen.
 	// So the reply must be somewhere once, and on the screen not more than once.
 	const once = (needle) => lines.filter((line) => line.includes(needle)).length === 1;
+	// The program draws the frame for a new size at once and then, when the size has stopped changing,
+	// clears the screen and draws it whole. Until that second drawing the screen still holds what the
+	// first one left of the older width (a row wider than the terminal, the model-window notice twice,
+	// extra rules), so a screen that has any is not yet the program's answer to this size.
+	const wide = lines.some((line) => [...line].length > cols);
+	const warnings = lines.filter((line) => line.includes("window for this model")).length;
 	const onScreen = (needle) => screen.filter((line) => line.includes(needle)).length;
 	return (
+		!wide &&
+		warnings <= 1 &&
+		rules.length === 2 &&
 		once("› hello from") &&
 		lines.some((line) => line.includes("SCRIPTED-ANTHROPIC-OK")) &&
 		onScreen("SCRIPTED-ANTHROPIC-OK") <= 1 &&
-		rules.length >= 2 &&
 		rules.slice(-2).every((rule) => [...rule.trimEnd()].length >= cols - 4) &&
 		footer !== undefined &&
 		footer.trimEnd().endsWith("gpt-e2e-0") &&
@@ -92,7 +91,7 @@ async function shot(w, name, text) {
 		mkdirSync(process.env.NARROW_TEXT_DIR, { recursive: true });
 		writeFileSync(join(process.env.NARROW_TEXT_DIR, `${name}.txt`), `${text.join("\n")}\n`);
 	}
-	await w.page.screenshot({ path: join(SHOTS, `${name}.png`) });
+	await picture(w.page, { path: join(SHOTS, `${name}.png`) });
 }
 
 test(

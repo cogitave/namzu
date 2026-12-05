@@ -48,7 +48,7 @@ const click = (w, index) => w.app.evaluate((_e, i) => globalThis.__namzuNoticeCl
 const card = (w) => w.page.getByRole("region", { name: "Permission to act" });
 
 test(
-	"each event shows one payload with the project name and a fixed sentence, only while unfocused, and a click opens the conversation",
+	"each event shows one payload with the project name, a fixed sentence or the finished reply's first line, only while unfocused, and a click opens the conversation",
 	{ timeout: 240000 },
 	async () => {
 		const world = await createWorld({
@@ -119,12 +119,13 @@ test(
 			await expect(world.page.getByText("this will take a while").first()).toBeVisible({ timeout: T });
 			world.model.release("slow");
 			seen = await settled(3);
-			assert.deepEqual(seen[2], { title: project, body: sentences[1], silent: false });
+			// A finished reply is previewed: its first 80 characters, on one line.
+			assert.deepEqual(seen[2], { title: project, body: "That took a while.", silent: false });
 
-			// Whatever the payloads hold, none of it came from the conversation.
-			const text = JSON.stringify(seen);
+			// The needs-answer and failure notices carry a fixed sentence and nothing from the conversation.
+			const fixed = JSON.stringify([seen[0], seen[1]]);
 			for (const word of ["secret", "plans", "launch", "write", "Incorrect API key", "while"])
-				assert.ok(!text.includes(word), `no "${word}" in any payload`);
+				assert.ok(!fixed.includes(word), `no "${word}" in a needs-answer or failure payload`);
 			for (const item of seen) assert.deepEqual(Object.keys(item).sort(), ["body", "silent", "title"]);
 			assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 			failed = false;

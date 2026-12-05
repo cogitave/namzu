@@ -343,6 +343,25 @@ export type ActionId = (typeof ACTIONS)[number]['id']
 
 const BY_ID: ReadonlyMap<string, ActionSpec> = new Map(ACTIONS.map((spec) => [spec.id, spec]))
 
+/**
+ * Keys the person's keybindings file replaced (see `keybindings.ts`). An action
+ * absent here keeps the keys the table above gives it; an action present with
+ * an empty list is unbound. Only `setKeyOverrides` writes it.
+ */
+let overrides: ReadonlyMap<string, readonly string[]> = new Map()
+
+/** Replace the person's key overrides; an empty map restores every default. */
+export function setKeyOverrides(next: ReadonlyMap<string, readonly string[]>): void {
+	overrides = new Map(next)
+}
+
+/** The keys that run an action now: the person's, else the default. */
+export function keysOf(id: string): readonly string[] {
+	const own = overrides.get(id)
+	if (own !== undefined) return own
+	return BY_ID.get(id)?.keys ?? []
+}
+
 /** The registry's entry for an action. */
 export function actionSpec(id: ActionId): ActionSpec {
 	const spec = BY_ID.get(id)
@@ -350,7 +369,7 @@ export function actionSpec(id: ActionId): ActionSpec {
 	return spec
 }
 
-interface Stroke {
+export interface Stroke {
 	readonly ctrl: boolean
 	readonly meta: boolean
 	readonly shift: boolean
@@ -409,13 +428,23 @@ function matchStroke(text: string, input: string, key: KeyEvent): boolean {
 	return input === stroke.base
 }
 
+/** One stroke split into its modifiers and base key, for the keybindings file's checks. */
+export function describeStroke(text: string): Stroke {
+	return parseStroke(text)
+}
+
+/** Whether a base key is one this registry can match: a named key or a single character. */
+export function isKnownBase(base: string): boolean {
+	return base in NAMED || base.length === 1
+}
+
 function strokesOf(chord: string): readonly string[] {
 	return chord.split(' ')
 }
 
 /** Whether a keypress runs a single-stroke action. */
 export function isAction(id: ActionId, input: string, key: KeyEvent): boolean {
-	for (const chord of actionSpec(id).keys) {
+	for (const chord of keysOf(id)) {
 		const strokes = strokesOf(chord)
 		if (strokes.length === 1 && matchStroke(chord, input, key)) return true
 	}
@@ -425,7 +454,7 @@ export function isAction(id: ActionId, input: string, key: KeyEvent): boolean {
 /** Whether a keypress is the first stroke of any two-stroke action (`ctrl+x`). */
 export function isChordLead(input: string, key: KeyEvent): boolean {
 	for (const spec of ACTIONS) {
-		for (const chord of spec.keys) {
+		for (const chord of keysOf(spec.id)) {
 			const strokes = strokesOf(chord)
 			const lead = strokes[0]
 			if (strokes.length === 2 && lead !== undefined && matchStroke(lead, input, key)) return true
@@ -436,7 +465,7 @@ export function isChordLead(input: string, key: KeyEvent): boolean {
 
 /** Whether a keypress is the second stroke of a chord action, the lead having just been pressed. */
 export function isChordAction(id: ActionId, input: string, key: KeyEvent): boolean {
-	for (const chord of actionSpec(id).keys) {
+	for (const chord of keysOf(id)) {
 		const strokes = strokesOf(chord)
 		const second = strokes[1]
 		if (strokes.length === 2 && second !== undefined && matchStroke(second, input, key)) return true
@@ -455,7 +484,7 @@ export function pressedKeyLabel(
 	key: KeyEvent,
 	afterLead = false,
 ): string {
-	for (const chord of actionSpec(id).keys) {
+	for (const chord of keysOf(id)) {
 		const strokes = strokesOf(chord)
 		const stroke = afterLead ? strokes[1] : strokes[0]
 		if (afterLead ? strokes.length !== 2 : strokes.length !== 1) continue
@@ -499,7 +528,7 @@ export function keyLabel(chord: string): string {
 
 /** The key `/help keys` and hints name for an action. */
 export function primaryKeyLabel(id: ActionId): string {
-	const first = actionSpec(id).keys[0]
+	const first = keysOf(id)[0]
 	return first === undefined ? '' : keyLabel(first)
 }
 
@@ -516,13 +545,17 @@ export function keysHelpText(): string {
 	for (const group of GROUP_ORDER) {
 		const rows = ACTIONS.filter((spec) => spec.group === group && spec.help !== '')
 		if (rows.length === 0) continue
-		const labels = rows.map((spec) => spec.keys.map(keyLabel).join(' or '))
+		const labels = rows.map((spec) => {
+			const keys = keysOf(spec.id)
+			return keys.length === 0 ? 'unbound' : keys.map(keyLabel).join(' or ')
+		})
 		const width = Math.max(...labels.map((label) => label.length))
 		lines.push('', group)
 		rows.forEach((spec, index) => {
 			lines.push(`  ${(labels[index] ?? '').padEnd(width)}  ${spec.help}`)
 		})
 	}
+	lines.push('', 'Change these with /keybindings.')
 	return lines.join('\n')
 }
 
